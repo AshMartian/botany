@@ -1,5 +1,6 @@
 import { AIR, OPEN_SKY_AWARD, airAt, atClimateTarget } from '@/models/scene/Climate';
 import { PLANET_INDUSTRY, industryPurpose } from '@/models/machines/PlanetIndustry';
+import { orderFor } from '@/models/machines/QuarryOrders';
 import { useSupplyStore } from './supplyStore';
 import { worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import { duration } from '@/models/machines/SupplyRunway';
@@ -425,13 +426,27 @@ export const useQuestStore = defineStore('quests', {
                 : 'water_ice';
           return !!item && (units[candidate.id]?.produced?.[item] ?? 0) > 0;
         });
+        const quarry =
+          source.blueprintId === 'excavator_01' &&
+          units[source.id]?.excavationPlan?.mode !== 'tunnel';
+        const order = orderFor(production.data, source.id);
+        const quarryDetail =
+          order?.hold ||
+          (order?.budget
+            ? 'Automatic replacement is armed. Keep the Service Depot powered and reserve supplies in Storage.'
+            : order?.candidate
+              ? 'Review the site and approve the new Terr-C after the last pickup.'
+              : order
+                ? 'The scout is checking fresh ground and delivery routes.'
+                : 'Open Quarry replacement to scout for a new Terr-C and keep your delivery route. You can also build and reconnect manually.');
         rows.push({
           id: 'replace:' + source.key,
+          inspectId: quarry ? source.id : undefined,
           title: 'Renew ' + source.kind + ' supply',
-          detail: `${source.left.toFixed(1)} remaining · ${duration(source.seconds)} at full extraction.${point ? ` Suggested site: ${point.left.toFixed(1)} ${source.kind === 'Buried water' ? 'L' : 'units'} · ${duration(point.seconds)} at full extraction · ${Math.round(point.distance)} m away.${point.preferred ? '' : ' Limited nearby reserve; survey for a stronger source if practical.'}` : ''} Build in a fresh cell, reconnect utilities or update the rover route, then observe new output. Pause the old collector if generation cannot cover both sites.`,
+          detail: `${source.left.toFixed(1)} remaining · ${duration(source.seconds)} at full extraction.${point ? ` Suggested site: ${point.left.toFixed(1)} ${source.kind === 'Buried water' ? 'L' : 'units'} · ${duration(point.seconds)} at full extraction · ${Math.round(point.distance)} m away.${point.preferred ? '' : ' Limited nearby reserve; survey for a stronger source if practical.'}` : ''} ${quarry ? quarryDetail : 'Build in a fresh cell, reconnect utilities or update the rover route, then observe new output. Pause the old collector if generation cannot cover both sites.'}`,
           blueprintId: source.blueprintId,
           waypoint: point,
-          complete: replacement,
+          complete: !order && replacement,
           optional: true,
         });
       }
@@ -491,7 +506,14 @@ export const useQuestStore = defineStore('quests', {
         warnings.push(
           `Grid shortfall: ${Math.max(0, grid.totalDemandKw - grid.totalGenerationKw).toFixed(1)} kW. Build generation or pause a consumer.`
         );
-      for (const source of useSupplyStore().sources.filter((s) => s.critical)) {
+      for (const { source } of useSupplyStore().replacements) {
+        const activeOrder = orderFor(production.data, source.id);
+        if (activeOrder) {
+          if (activeOrder.hold) warnings.push(source.kind + ' · ' + activeOrder.hold);
+          else if (!activeOrder.budget && activeOrder.candidate && !source.left)
+            warnings.push(source.kind + ' · Review the replacement site in the Terr-C console.');
+          continue;
+        }
         if (this.objectives.find((row) => row.id === 'replace:' + source.key)?.complete) continue;
         warnings.push(
           `${source.kind}${source.active ? '' : ' (paused source)'}: ${source.left.toFixed(1)} remaining (${duration(source.seconds)} at full extraction). Prepare a replacement outpost before depletion.`
@@ -560,7 +582,7 @@ export const useQuestStore = defineStore('quests', {
         /* Presentation checkpoints do not block gameplay. */
       }
     },
-    openTarget(objective: QuestObjective) {
+    openTarget(objective: Pick<QuestObjective, 'inspectId' | 'blueprintId'> | QuestObjective) {
       const buildings = useBuildingStore();
       if (buildings.isPlacementPending) return;
       if (buildings.worldBuild) buildings.exitWorldBuild();

@@ -295,6 +295,30 @@ function pinPosition(site: (typeof sites.value)[number]) {
   }
   return site.position;
 }
+function sitePinStyle(site: (typeof sites.value)[number]) {
+  const position = pinPosition(site);
+  const height =
+    site.blueprintId === 'hauler_01'
+      ? 0.35
+      : Math.min(5, 0.55 + (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) * 0.65);
+  const style = project(position, height, position.y);
+  // Keep the active excavator and its workface visible when zooming in to
+  // review a replacement. Route handles still sit directly on their ports.
+  if (
+    style.top &&
+    mode.value === 'inspect' &&
+    selected.value === site.id &&
+    site.blueprintId === 'excavator_01'
+  ) {
+    const y = parseFloat(style.top);
+    const lift = Math.min(
+      0.2 * window.innerHeight,
+      22 + (1.7 * window.innerHeight) / Math.max(7, altitude.value)
+    );
+    style.top = y - Math.max(0, Math.min(y - 165, lift)) + 'px';
+  }
+  return style;
+}
 const pins = computed(() =>
   sites.value
     .filter(
@@ -311,13 +335,7 @@ const pins = computed(() =>
       label: name(s.id),
       mobile: s.blueprintId === 'hauler_01',
       stop: haulOrder.value?.from === s.id ? 'A' : haulOrder.value?.to === s.id ? 'B' : '',
-      style: project(
-        pinPosition(s),
-        s.blueprintId === 'hauler_01'
-          ? 0.35
-          : Math.min(5, 0.55 + (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) * 0.65),
-        pinPosition(s).y
-      ),
+      style: sitePinStyle(s),
     }))
 );
 // Offer the next compatible structure when there is no endpoint to click yet.
@@ -687,7 +705,7 @@ function finish() {
   document.getElementById('canvas')?.focus();
 }
 function consoleFor(id = selected.value) {
-  const site = find(id);
+  const site = buildings.placedBuildings.find((s) => s.id === id);
   finish();
   machines.openMachine(site?.id ?? 'terr_a', site?.blueprintId ?? 'terr_a');
 }
@@ -1638,7 +1656,7 @@ onBeforeUnmount(() => {
           v-if="station"
           :site="station"
           @connect="connect"
-          @console="consoleFor()"
+          @console="consoleFor"
           @rooms="roomsView"
           @haul="haul"
           @fit="fitRoute"
@@ -2671,7 +2689,8 @@ footer :deep(.row + .row),
     display: none;
   }
   .flight-strip {
-    left: 8px;
+    /* Leave the top left available for Flow and its issue counter. */
+    left: min(195px, 32vw);
     bottom: auto;
     top: 94px;
   }
@@ -2718,6 +2737,7 @@ footer :deep(.row + .row),
   pointer-events: none;
 }
 @media (pointer: coarse), (max-width: 820px) {
+  .world > footer.command-panel:has(.quarry):not(.expanded):not(.minimized),
   .world.freight > footer.command-panel:not(.expanded) {
     max-height: 38dvh;
   }
@@ -2725,6 +2745,20 @@ footer :deep(.row + .row),
 @media (min-width: 700px) and (max-height: 540px) {
   .world.freight > footer.command-panel:not(.expanded) {
     max-height: none;
+  }
+}
+/* Keep the selected rig visible at screen centre on wide touch displays. */
+@media (pointer: coarse) and (min-width: 1120px) and (min-height: 660px) {
+  .world:has(.quarry) .navigation {
+    top: 94px;
+    right: 14px;
+    width: 396px;
+  }
+  .world > footer.command-panel:has(.quarry):not(.expanded):not(.minimized) {
+    inset: 156px 14px 14px auto;
+    transform: none;
+    width: 396px;
+    max-height: calc(100dvh - 170px);
   }
 }
 .footprint {

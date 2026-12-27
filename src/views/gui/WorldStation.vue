@@ -9,6 +9,7 @@ import BiologyPanel from './BiologyPanel.vue';
 import StockView from './StockView.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
+import QuarryPanel from './QuarryPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
 import FactoryBays from './FactoryBays.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -34,7 +35,7 @@ import type { PlacedBuildingData } from '@/stores/buildingStore';
 const props = defineProps<{ site: PlacedBuildingData }>();
 const emit = defineEmits<{
   (e: 'connect', kind: LineKind, source: boolean, item?: string): void;
-  (e: 'console'): void;
+  (e: 'console', id?: string): void;
   (e: 'rooms'): void;
   (e: 'haul'): void;
   (e: 'fit'): void;
@@ -236,6 +237,12 @@ const pauseLabel = computed(
       </div>
     </header>
     <div class="station-body">
+      <QuarryPanel
+        v-if="site.blueprintId === 'excavator_01'"
+        :id="site.id"
+        :key="'quarry-' + site.id"
+        @open="emit('console', $event)"
+      />
       <TransitDesigner v-if="district(site)" :key="site.id" :site="site" />
       <BiologyPanel v-if="!moving" :key="site.id" :id="site.id" />
       <div v-if="site.blueprintId === 'terrain_pad_01'" class="station-metrics">

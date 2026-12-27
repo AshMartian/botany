@@ -55,6 +55,15 @@
           {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
         >
       </span>
+      <button
+        v-else-if="quarryAlert && !buildings.isPlacing"
+        class="sky-monitor"
+        data-testid="quarry-alert"
+        @pointerdown.stop
+        @click.stop="machine.openMachine(quarryAlert.id, 'excavator_01')"
+      >
+        <strong>Terr-C · {{ quarryAlert.message }} ›</strong>
+      </button>
       <span v-else-if="quests.next" class="next-objective"
         >Next: {{ quests.next.title }} ·
         {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
@@ -139,6 +148,7 @@ import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import PlacementSurvey from './PlacementSurvey.vue';
+import { quarryReserve } from '@/models/machines/QuarrySurvey';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -170,6 +180,17 @@ const shortageCountdown = computed(() => {
 });
 const foot = ref({ x: 0, z: 0 });
 const globalFoot = ref(WorldManager.getGlobalPlayerPosition());
+const quarryAlert = computed(() => {
+  for (const order of production.data.quarries?.orders ?? []) {
+    const id = order.sourceId;
+    const site = buildings.placedBuildings.find((s) => s.id === id);
+    if (!site || !machine.isMachineEnabled(id)) continue;
+    if (order.hold) return { id, message: 'Check replacement plan' };
+    if (!order.budget && order.candidate && quarryReserve(site, production.data)?.left === 0)
+      return { id, message: 'Review replacement' };
+  }
+  return undefined;
+});
 const outdoors = computed(() => {
   const air = colony.data.atmosphere;
   if (!air || air.awards < OPEN_SKY_AWARD - 1 || buildings.isPlacing) return;

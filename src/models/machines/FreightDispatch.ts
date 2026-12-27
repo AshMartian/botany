@@ -254,6 +254,18 @@ export function freightDispatch(
   const wait = (reason: string) => ({ status: 'Autopilot · ' + reason });
   const truck = state.units[hauler.id];
   if (truck?.cargo) return wait('finish the current delivery');
+  // Prefer the approved quarry for the first real delivery, draining any
+  // remainder first. Existing trips, demand and every dispatch guard still apply.
+  const handoff =
+    !truck?.sourceId &&
+    state.quarryFreight?.find(
+      (h) => h.truckId === hauler.id && h.kind === 'autopilot' && h.phase === 'assigned'
+    );
+  const preferred =
+    handoff &&
+    ((state.units[handoff.sourceId]?.stock[handoff.itemId] ?? 0) > 0
+      ? handoff.sourceId
+      : handoff.replacementId);
   const { origin = { x: 0, z: 0 }, ground, power } = options;
   const active = sites
     .filter((s) => state.recovery?.['building:' + s.id]?.phase !== 'reserved')
@@ -364,9 +376,13 @@ export function freightDispatch(
           continue;
         }
         if (
-          truck?.sourceId === source.id &&
-          truck.destinationId === dest.id &&
-          truck.itemId === item
+          (truck?.sourceId === source.id &&
+            truck.destinationId === dest.id &&
+            truck.itemId === item) ||
+          (handoff &&
+            preferred === source.id &&
+            handoff.destinationId === dest.id &&
+            handoff.itemId === item)
         )
           return { job, status: 'Autopilot · ' + job.reason };
         const travel = (distance(truck?.motion?.position ?? home, a) + leg) / ROVER_DRIVE.speed;

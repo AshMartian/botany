@@ -91,6 +91,12 @@
             powerGridStats.totalGenerationKw > 0
           "
         />
+        <QuarryPanel
+          v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
+          :id="activeBuildingId"
+          :key="'quarry-' + activeBuildingId"
+          @open="machineStore.openMachine($event, 'excavator_01')"
+        />
         <ProductionPanel />
         <ExcavatorWorkPanel v-if="activeBlueprintId === 'excavator_01'" />
         <button
@@ -550,6 +556,7 @@ import UtilityPanel from './UtilityPanel.vue';
 import ExcavationPanel from './ExcavationPanel.vue';
 import OreSurveyPanel from './OreSurveyPanel.vue';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
+import QuarryPanel from './QuarryPanel.vue';
 import ExcavatorWorkPanel from './ExcavatorWorkPanel.vue';
 import TradePanel from './TradePanel.vue';
 import ServicePanel from './ServicePanel.vue';

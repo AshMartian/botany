@@ -1,3 +1,10 @@
+import { toRaw } from 'vue';
+import {
+  advanceQuarryOrders,
+  commissionQuarries,
+  cancelOrder,
+} from '@/models/machines/QuarryOrders';
+import { useQuarryStore, retireQuarries } from './quarryStore';
 import { atClimateTarget } from '@/models/scene/Climate';
 import { bufferMismatch } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
@@ -232,6 +239,7 @@ export const useProductionStore = defineStore('production', {
         if (site.blueprintId !== 'excavator_01') throw new Error('Choose a Terr-C excavator.');
         const unit = unitFor(production, id);
         if (depositId === null) {
+          if (unit.oreDepositId) cancelOrder(production, id);
           delete unit.oreDepositId;
           unit.progress = 0;
           unit.status = 'Local regolith work order saved';
@@ -258,7 +266,10 @@ export const useProductionStore = defineStore('production', {
           throw new Error(
             'Place Terr-C 6–24 m beside the vein marker and within 24 m vertically. Keep its foundation clear of the deposit.'
           );
-        if (unit.oreDepositId !== depositId) unit.oreCursor = 0;
+        if (unit.oreDepositId !== depositId) {
+          cancelOrder(production, id);
+          unit.oreCursor = 0;
+        }
         unit.oreDepositId = depositId;
         unit.progress = 0;
         unit.status = 'Ore work order saved · preparing work cycle';
@@ -305,6 +316,7 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a valid work order.');
         const unit = unitFor(production, id);
+        if (plan.mode === 'tunnel' && !unit.oreDepositId) cancelOrder(production, id);
         unit.excavationPlan = {
           mode: plan.mode,
           yaw: ((plan.yaw % 360) + 360) % 360,
@@ -810,7 +822,13 @@ export const useProductionStore = defineStore('production', {
       )
         return;
       const machines = useMachineStore();
+      let dispatchId: string | undefined;
+      let ground: ProductionNavigation | undefined;
+      let retired: string[] = [];
       const advanced = await this.transact((draft) => {
+        const state = draft.production;
+        retired = commissionQuarries(state, sites);
+        ground = navigation?.();
         const energy = sites.some((s) => s.factoryLayout === 1)
           ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
           : undefined;
@@ -827,7 +845,7 @@ export const useProductionStore = defineStore('production', {
               : efficiency;
           },
           draft.polarSpent,
-          navigation?.(),
+          ground,
           useColonyStore().flightTime,
           useColonyStore().level,
           efficiency,
@@ -835,8 +853,18 @@ export const useProductionStore = defineStore('production', {
           useColonyStore().data,
           (id) => atClimateTarget(useColonyStore().data.atmosphere, id)
         );
+        if (ground && state.quarries)
+          dispatchId = advanceQuarryOrders(state, {
+            sites: toRaw(sites),
+            disabled: machines.disabledBuildingIds,
+            powered: efficiency > 0,
+            navigation: ground,
+          });
         return '';
       }, true);
+      if (advanced && retired.length) retireQuarries(retired);
+      if (advanced && dispatchId && ground)
+        await useQuarryStore().dispatch(dispatchId, true, ground);
       if (advanced && this.data.biology)
         await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id));
     },

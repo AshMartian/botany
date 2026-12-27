@@ -84,6 +84,12 @@
         {{ source.kind }} · {{ source.left.toFixed(1) }} / {{ source.capacity }} ·
         {{ duration(source.seconds) }} at full output{{ source.active ? '' : ' · paused' }}
         <button
+          v-if="source.blueprintId === 'excavator_01'"
+          @click="quests.openTarget({ inspectId: source.id })"
+        >
+          <WorldBuildIcon name="console" /> Open Terr-C
+        </button>
+        <button
           v-if="
             source.critical && supply.replacements.some((r) => r.source.id === source.id && r.point)
           "

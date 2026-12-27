@@ -130,7 +130,12 @@ export function payConstructionMaterials(
   draft: ProductionDraft,
   cost: Record<string, number>,
   sources: readonly ProductionSite[],
-  identity: { id: string; playerId: string; kit?: { stackId: string; blueprintId: string } }
+  identity: {
+    id: string;
+    playerId: string;
+    kit?: { stackId: string; blueprintId: string };
+    storageOnly?: boolean;
+  }
 ): ConstructionPaymentReceipt {
   if (!draft.constructionPayments)
     throw new Error('Construction requires an exclusive durable payment transaction.');
@@ -152,6 +157,8 @@ export function payConstructionMaterials(
     item.quantity -= quantity;
   };
   if (identity.kit) {
+    if (identity.storageOnly)
+      throw new Error('Automated construction cannot spend a personal kit.');
     const index = items.findIndex((item) => item.stackId === identity.kit!.stackId);
     if (
       index < 0 ||
@@ -169,7 +176,7 @@ export function payConstructionMaterials(
   ].sort((a, b) => a.id.localeCompare(b.id));
   for (const [id, quantity] of Object.entries(normalizedMaterialCost(cost))) {
     let needed = quantity;
-    for (let index = 0; index < items.length && needed > 0; index++) {
+    for (let index = 0; !identity.storageOnly && index < items.length && needed > 0; index++) {
       if (items[index].id.toLowerCase() !== id.toLowerCase()) continue;
       const take = Math.min(needed, items[index].quantity);
       if (take > 0) {
@@ -191,7 +198,11 @@ export function payConstructionMaterials(
       }
     }
     if (needed > 0)
-      throw new Error('Not enough materials in inventory and enabled Storage Zones within 300 m.');
+      throw new Error(
+        identity.storageOnly
+          ? 'Not enough materials in enabled Storage Zones within 300 m of the work site.'
+          : 'Not enough materials in inventory and enabled Storage Zones within 300 m.'
+      );
   }
   items = items.filter((item) => item.quantity > 0);
   // Publish the plan only after every cost and kit has been validated.

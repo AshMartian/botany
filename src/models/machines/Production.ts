@@ -5,6 +5,7 @@ import {
   bufferMismatch,
   TARGET_MET,
 } from './PlanetIndustry';
+import { validQuarryOrders, type QuarryOrders } from './QuarryOrders';
 import { bill } from '@/models/building/BuildObject';
 import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
 import { validTransitPlans, type RoutePlan } from '@/models/building/TransitPlan';
@@ -83,6 +84,13 @@ import {
   type FreightOrder,
 } from './FreightOrders';
 import { freightDispatch, freightKey } from './FreightDispatch';
+import { haulDock, haulDrive } from './HaulEnvironment';
+import {
+  advanceQuarryFreight,
+  recordQuarryDelivery,
+  validQuarryFreight,
+  type QuarryHandoff,
+} from './QuarryFreight';
 import { planDockRoute, ROVER_DRIVE, type GroundEnvironment } from './GroundNavigation';
 import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { REGOLITH_CELL_CAPACITY, LEGACY_REGOLITH_CELL_CAPACITY } from './ResourceBudgets';
@@ -160,6 +168,8 @@ export interface ProductionState {
   /** Lifetime powered seconds by site. Climate receipts are committed separately. */
   planetCycles?: Record<string, number>;
   hauled: number;
+  quarryFreight?: QuarryHandoff[];
+  quarries?: QuarryOrders;
   flightDeck?: { fuel: number; dispatch: boolean; flights: number; lastFlight?: string };
   supplyClaims?: Record<string, boolean>;
   waterCredits?: Record<string, WaterCredit>;
@@ -340,6 +350,7 @@ export function advanceProduction(
       loadInlets(u, colonyLevel, site.id, energy);
   }
   advanceBelts(state, live, power, gridEfficiency, energy, atTarget);
+  advanceQuarryFreight(state, live);
   const origin = navigation?.engineOrigin ?? { x: 0, z: 0 };
   advanceBiology(state, sites, power, origin, population);
   const pads: ServicePad[] = sites
@@ -528,7 +539,7 @@ export function advanceProduction(
         unit.status = 'Ground navigation unavailable · cargo retained';
         continue;
       }
-      const home = worldPosition(site, navigation.engineOrigin);
+      const drive = haulDrive(state, sites, site, navigation);
       const port = (endpoint?: ProductionSite): CargoPort | undefined => {
         if (
           !endpoint ||
@@ -537,56 +548,14 @@ export function advanceProduction(
           endpoint.blueprintId === 'hauler_01'
         )
           return;
-        const foundation = live.get(endpoint.foundationId ?? '');
-        const dockSite = foundation?.blueprintId === 'terrain_pad_01' ? foundation : endpoint;
-        const dockPosition = worldPosition(dockSite, navigation.engineOrigin);
         return {
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
-          dock: {
-            x: dockPosition.x,
-            z: dockPosition.z,
-            radius: BuildRegistry.getById(dockSite.blueprintId)?.footprintRadius ?? 2,
-          },
+          dock: haulDock(endpoint, live, navigation.engineOrigin),
           stock: unitFor(state, endpoint.id).stock,
           capacity:
             bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
-      };
-      const obstacles = sites
-        .filter((other) => other.id !== site.id)
-        .map((other) => {
-          const driving =
-            other.blueprintId === 'hauler_01' ? state.units[other.id]?.motion : undefined;
-          const point = driving?.position ?? worldPosition(other, navigation.engineOrigin);
-          return {
-            id: other.id,
-            mobile: other.blueprintId === 'hauler_01',
-            onLane: driving?.path[driving.waypoint]?.lane,
-            y: point.y,
-            x: point.x,
-            z: point.z,
-            radius:
-              other.blueprintId === 'hauler_01'
-                ? ROVER_DRIVE.radius
-                : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2),
-          };
-        });
-      const drive = {
-        home,
-        heading: site.rotation
-          ? Math.atan2(
-              2 * (site.rotation.w * site.rotation.y + site.rotation.x * site.rotation.z),
-              1 - 2 * (site.rotation.x ** 2 + site.rotation.y ** 2)
-            )
-          : 0,
-        environment: {
-          ...navigation.ground,
-          roads: state.roads ?? navigation.ground.roads,
-          vehicleId: site.id,
-          obstacles: [...obstacles, ...navigation.ground.obstacles],
-          bounds: { center: home, radius: ROVER_DRIVE.range },
-        },
       };
       if (advanceRoverService(unit, drive, pads, serviceBudgets)) {
         // A truck at the charger cannot reserve a pickup indefinitely.
@@ -669,8 +638,10 @@ export function advanceProduction(
       const before = unit.motion?.odometer ?? 0;
       const beforeTurn = unit.motion?.turnOdometer ?? 0;
       const delivered = advanceHaulJob(unit, context, step);
-      if (delivered) finishAutoDelivery(unit);
-      else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
+      if (delivered) {
+        recordQuarryDelivery(state, site.id, unit);
+        finishAutoDelivery(unit);
+      } else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
       else if (dispatch && !unit.cargo && motion?.phase === 'to-source' && !motion.path.length)
         deferPickup(unit, unit.status ?? 'Pickup blocked');
       state.hauled += delivered;
@@ -872,6 +843,10 @@ export function restoreProduction(value: unknown): ProductionState {
       new Set(state.lines.map((l) => l.id)).size !== state.lines.length)
   )
     throw new Error('Invalid site plan.');
+  // Fail closed on corrupted automation settings without discarding production.
+  if (state.quarries !== undefined && !validQuarryOrders(state.quarries)) delete state.quarries;
+  if (state.quarryFreight !== undefined && !validQuarryFreight(state.quarryFreight))
+    throw new Error('Invalid quarry freight handoff.');
   if (state.roads !== undefined && !validRoads(state.roads))
     throw new Error('Invalid road network.');
   if (state.transitPlans !== undefined && !validTransitPlans(state.transitPlans))

@@ -695,6 +695,7 @@ watch(
   async (id) => {
     if (!id) return;
     transferMessage.value = '';
+    if (production.ready) production.message = '';
     if (!production.ready) await production.load();
     const saved = production.data.units[id];
     recipeId.value = saved?.recipeId || 'refine_iron';

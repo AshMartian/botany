@@ -79,6 +79,8 @@ export interface PlacedBuildingData {
   foundationId?: string;
   paidMaterials?: Record<string, number>;
   lastRemodelPayment?: string;
+  /** One paid Terr-C successor per exhausted quarry, even before freight handoff completes. */
+  replacesQuarryId?: string;
   foundationFootprint?: FoundationFootprint;
 }
 
@@ -179,7 +181,7 @@ async function getBuildingDb(): Promise<IDBPDatabase> {
 // A tower already exists before an interior payment. Its presence alone
 // cannot settle that receipt. Each paid edit stores the receipt alongside
 // its floor plan. The construction lock recovers old receipts before reuse.
-async function hasSavedConstruction(receipt: string) {
+export async function hasSavedConstruction(receipt: string) {
   const db = await getBuildingDb();
   if (!receipt.startsWith('remodel:')) return !!(await db.get(STORE_NAME, receipt));
   const id = receipt.split(':').slice(2).join(':');
@@ -189,6 +191,32 @@ async function hasSavedConstruction(receipt: string) {
 async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise<void> {
   const db = await getBuildingDb();
   await db.put(STORE_NAME, buildingData);
+}
+
+/** Recheck the saved fleet in the same transaction as the insert. Another tab may
+ * already have replaced or dismantled the source since the last local survey. */
+export async function saveQuarryReplacement(
+  site: PlacedBuildingData,
+  validate: (saved: readonly PlacedBuildingData[]) => string | null
+): Promise<void> {
+  const db = await getBuildingDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
+  const saved: PlacedBuildingData[] = await tx.store.getAll();
+  if (saved.some((s) => s.replacesQuarryId === site.replacesQuarryId))
+    throw new Error('Replacement excavator already saved.');
+  const blocked = validate(saved);
+  if (blocked) throw new Error(blocked);
+  await tx.store.add(site);
+  await tx.done;
+}
+
+export async function savedQuarryReplacement(
+  previousId: string
+): Promise<PlacedBuildingData | undefined> {
+  const db = await getBuildingDb();
+  const saved: PlacedBuildingData[] = await db.getAll(STORE_NAME);
+  return saved.find((s) => s.replacesQuarryId === previousId && s.blueprintId === 'excavator_01');
 }
 
 async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
