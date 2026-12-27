@@ -112,6 +112,21 @@ test('two connected stations use one paid asynchronous launch, with no duplicate
     expect(drone.position.y).toBeGreaterThan(8);
     // Opaque traffic shares one detail tile, while the glass and emitters stay clear.
     expect(scene.meshes).toHaveLength(6);
+    const road = network.getVerticesData('ttLane');
+    if (!road) throw Error('Missing pavement coordinates');
+    expect(road.length).toBe(network.getTotalVertices() * 3);
+    const roles = new Set<number>();
+    for (let i = 0; i < road.length; i += 3) {
+      roles.add(road[i + 2]);
+      if (road[i + 2]) expect(Math.abs(road[i])).toBeLessThan(1.56);
+    }
+    expect(roles).toEqual(new Set([0, 1, 2]));
+    const windows = scene.getMeshByName('Pressurised walkways');
+    const panes = windows?.getVerticesData('ttLane');
+    if (!windows || !panes) throw Error('Missing glass seal coordinates');
+    expect(panes.length).toBe(windows.getTotalVertices() * 3);
+    expect(Array.from(panes).every(Number.isFinite)).toBe(true);
+    expect(panes.some((v, i) => i % 3 === 0 && v > 2)).toBe(true);
     setSurfaceQuality(scene, 'high');
     for (const mesh of scene.meshes) {
       expect(mesh.subMeshes).toHaveLength(1);

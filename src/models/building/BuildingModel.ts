@@ -79,7 +79,7 @@ export async function createBuildingModel(
   const materials = new Set<Material>();
   let bottom = Infinity;
   for (const mesh of root.getChildMeshes()) {
-    if (root.metadata.modelSource === 'prefab') detailModel(mesh);
+    if (root.metadata.modelSource === 'prefab') detailModel(mesh, true);
     mesh.computeWorldMatrix(true);
     if (mesh.getTotalVertices() > 0)
       bottom = Math.min(bottom, mesh.getBoundingInfo().boundingBox.minimumWorld.y);

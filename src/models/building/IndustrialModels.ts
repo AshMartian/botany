@@ -955,7 +955,7 @@ export function buildIndustrial(
       mat.alpha = 0.21;
       mat.roughness = 0.18;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-      detailSurface(mat, 'glass');
+      detailSurface(mat, 'glazing');
     } else if (surface === 'light') {
       mat.emissiveColor = Color3.FromHexString(signal).toLinearSpace();
       mat.emissiveIntensity = 1.36;
@@ -978,7 +978,7 @@ export function buildIndustrial(
         type === 'landing_pad' ||
         type === 'maintenance_kit' ||
         type === 'storage_depot';
-      detailSurface(mat, cast ? 'casting' : 'cladding');
+      detailSurface(mat, type === 'terrain_pad' ? 'paving' : cast ? 'casting' : 'cladding');
     }
   }
 }

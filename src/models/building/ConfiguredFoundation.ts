@@ -7,7 +7,6 @@ import {
   Color3,
   MeshBuilder,
   Scene,
-  StandardMaterial,
   TransformNode,
 } from '@babylonjs/core';
 import {
@@ -81,9 +80,12 @@ export function createConfiguredFoundation(
   deck.metallic = 0;
   deck.roughness = 0.92;
   deck.albedoTexture = concreteTile(scene);
-  detailSurface(deck, 'stone');
-  const trim = new StandardMaterial(`${prefix}_rim_material`, scene);
-  trim.diffuseColor = Color3.FromHexString('#da9f38');
+  detailSurface(deck, 'paving');
+  const trim = new PBRMaterial(`${prefix}_rim_material`, scene);
+  trim.albedoColor = Color3.FromHexString('#da9f38').toLinearSpace();
+  trim.metallic = 0.31;
+  trim.roughness = 0.61;
+  detailSurface(trim, 'casting');
   const panel =
     f.shape === 'polygon'
       ? castSlab(f, prefix, scene)

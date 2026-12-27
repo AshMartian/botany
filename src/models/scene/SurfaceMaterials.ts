@@ -11,12 +11,28 @@ import {
   VertexBuffer,
   UniformBuffer,
 } from '@babylonjs/core';
-import { Cladding } from './Cladding';
+import { Cladding, type CoatingFinish } from './Cladding';
 import { toRaw } from 'vue';
 import type { QualityLevel } from '@/models/performance/QualityProfiles';
 
 type Grain = 'alloy' | 'cloth' | 'stone' | 'bark' | 'foliage';
-type Finish = Grain | 'cladding' | 'casting' | 'skin' | 'leaf' | 'ice' | 'glass';
+type Finish = Grain | CoatingFinish | 'skin' | 'leaf' | 'ice' | 'glass';
+// Match the micro-normal to the substrate. Clear films use only the
+// weather layer, keeping sightlines through the district unobstructed.
+const coatings: Record<CoatingFinish, Grain | 'glass'> = {
+  cladding: 'alloy',
+  casting: 'alloy',
+  route: 'alloy',
+  utility: 'alloy',
+  fitting: 'alloy',
+  glazing: 'glass',
+  fixedGlass: 'glass',
+  paving: 'stone',
+  biomass: 'cloth',
+};
+function exposed(finish: Finish): finish is CoatingFinish {
+  return Object.hasOwn(coatings, finish);
+}
 const SIZE = 128;
 
 // Periodic value noise. The coarse layer shapes pits, the fine one breaks up highlights.
@@ -289,17 +305,21 @@ export function detailSurface(source: PBRMaterial, finish: Finish) {
   const entry = library(scene);
   if (entry.materials.has(material) || material.unlit || material.detailMap.texture) return;
   const lighting = scene.getEngine().isWebGPU ? null : new SurfaceLighting(material);
-  const metalwork = finish === 'cladding' || finish === 'casting';
-  const plates = metalwork && lighting ? new Cladding(material, finish === 'casting') : null;
+  const coating = exposed(finish);
+  const plates = coating && lighting ? new Cladding(material, finish) : null;
   const detail = material.detailMap;
   const canopy = finish === 'foliage';
   if (canopy && lighting) new CanopyWind(material);
-  const organic = finish === 'skin' || finish === 'leaf' || canopy;
+  const organic = finish === 'biomass' || finish === 'skin' || finish === 'leaf' || canopy;
   const scatter =
     organic &&
     !material.subSurface.isTranslucencyEnabled &&
     !material.subSurface.isRefractionEnabled;
-  const grain = metalwork ? 'alloy' : finish === 'leaf' || finish === 'skin' ? 'cloth' : finish;
+  const grain = coating
+    ? coatings[finish]
+    : finish === 'leaf' || finish === 'skin'
+      ? 'cloth'
+      : finish;
   let texture: Texture | undefined;
   let color: Texture | undefined;
 
@@ -350,10 +370,12 @@ export function detailSurface(source: PBRMaterial, finish: Finish) {
       // Burley diffuse transmission on thin surfaces. No screen-space scattering prepass.
       const sub = material.subSurface;
       if (high) {
-        sub.translucencyIntensity = finish === 'skin' ? 0.1 : 0.26;
+        sub.translucencyIntensity = finish === 'skin' || finish === 'biomass' ? 0.1 : 0.26;
         sub.minimumThickness = 0.32;
         sub.diffusionDistance =
-          finish === 'skin' ? new Color3(1, 0.45, 0.24) : new Color3(0.42, 1, 0.28);
+          finish === 'skin' || finish === 'biomass'
+            ? new Color3(1, 0.45, 0.24)
+            : new Color3(0.42, 1, 0.28);
         sub.useAlbedoToTintTranslucency = true;
       }
       sub.isTranslucencyEnabled = high;
@@ -380,11 +402,11 @@ export function projectDetailUVs(positions: ArrayLike<number>) {
   return uvs;
 }
 
-export function detailModel(mesh: AbstractMesh) {
+export function detailModel(mesh: AbstractMesh, building = false) {
   const material = mesh.material;
   if (!(material instanceof PBRMaterial) || !mesh.getTotalVertices()) return;
   if (material.alpha < 1 || /visor|glass|solar filter/i.test(material.name)) {
-    detailSurface(material, 'glass');
+    detailSurface(material, building ? 'glazing' : 'glass');
     return;
   }
   if (/^signal$|status lights/i.test(material.name)) return;
@@ -396,14 +418,19 @@ export function detailModel(mesh: AbstractMesh) {
   }
   const skin = /^(skin|face)$/i.test(material.name);
   const fabric = /cloth|satin|weave|pressure layer|quilt/i.test(material.name);
-  detailSurface(material, skin ? 'skin' : fabric ? 'cloth' : 'alloy');
+  detailSurface(material, skin ? 'skin' : fabric ? 'cloth' : building ? 'casting' : 'alloy');
 }
 
-export function coatedMetal(scene: Scene, name: string, hex: string) {
+export function coatedMetal(
+  scene: Scene,
+  name: string,
+  hex: string,
+  finish: 'utility' | 'alloy' = 'alloy'
+) {
   const material = new PBRMaterial(name, scene);
   material.albedoColor = Color3.FromHexString(hex).toLinearSpace();
   material.roughness = 0.54;
   material.metallic = 0.26;
-  detailSurface(material, 'alloy');
+  detailSurface(material, finish);
   return material;
 }

@@ -8,6 +8,7 @@ import {
   TransformNode,
   type VertexData,
 } from '@babylonjs/core';
+import { detailSurface } from '../scene/SurfaceMaterials';
 import { animateDoor } from './PressureDoors';
 
 const stock = new WeakMap<Scene, Mesh>();
@@ -19,6 +20,7 @@ function leaf(scene: Scene) {
   const mat = new PBRMaterial('brushed titanium', scene);
   mat.metallic = 0.38;
   mat.roughness = 0.39;
+  detailSurface(mat, 'fitting');
   const parts: VertexData[] = [];
   function box(x: number, y: number, w: number, h: number, d: number, tint: string) {
     const v = CreateBoxVertexData({ width: w, height: h, depth: d });

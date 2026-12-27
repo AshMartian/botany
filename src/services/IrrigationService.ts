@@ -58,9 +58,9 @@ export function startIrrigation(scene: Scene) {
   startOnboarding(scene);
   const renderLines = siteLineMeshes(scene);
   const hoses = new Map<string, Mesh>();
-  const flowing = coatedMetal(scene, 'irrigation-flow', '#198FAA');
+  const flowing = coatedMetal(scene, 'irrigation-flow', '#198FAA', 'utility');
   flowing.emissiveColor = Color3.FromHexString('#074D61');
-  const idle = coatedMetal(scene, 'irrigation-idle', '#805437');
+  const idle = coatedMetal(scene, 'irrigation-idle', '#805437', 'utility');
   const effect = BuildRegistry.getById(SEEDER)?.onPlacedEffect;
   let elapsed = 0;
   let lastOrigin = '';

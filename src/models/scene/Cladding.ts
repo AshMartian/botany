@@ -8,7 +8,18 @@ import {
   UniformBuffer,
 } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
+import { depositedDust, exposureTile, EXPOSURE_SIZE } from './ExposureTile';
 
+export type CoatingFinish =
+  | 'biomass'
+  | 'cladding'
+  | 'casting'
+  | 'glazing'
+  | 'fixedGlass'
+  | 'route'
+  | 'utility'
+  | 'paving'
+  | 'fitting';
 const SIZE = 512;
 const clamp = (v: number) => Math.max(0, Math.min(1, v));
 
@@ -107,7 +118,8 @@ interface Coating {
   frame: number;
   x: number;
   z: number;
-  weather: number;
+  weather?: number;
+  exposure: RawTexture;
 }
 const tiles = new WeakMap<Scene, Coating>();
 function coating(scene: Scene) {
@@ -126,7 +138,20 @@ function coating(scene: Scene) {
     texture.gammaSpace = false;
     texture.wrapU = texture.wrapV = Texture.WRAP_ADDRESSMODE;
     texture.anisotropicFilteringLevel = 4;
-    state = { texture, frame: -1, x: 0, z: 0, weather: 0 };
+    const exposure = RawTexture.CreateRGBATexture(
+      exposureTile(),
+      EXPOSURE_SIZE,
+      EXPOSURE_SIZE,
+      scene,
+      true,
+      false,
+      Texture.TRILINEAR_SAMPLINGMODE
+    );
+    exposure.name = 'Oxidation, runoff, aggregate and fractures';
+    exposure.gammaSpace = false;
+    exposure.wrapU = exposure.wrapV = Texture.WRAP_ADDRESSMODE;
+    exposure.anisotropicFilteringLevel = 4;
+    state = { texture, exposure, frame: -1, x: 0, z: 0 };
     tiles.set(scene, state);
     scene.onDisposeObservable.addOnce(() => tiles.delete(scene));
   }
@@ -139,9 +164,25 @@ export class Cladding extends MaterialPluginBase {
   private state?: Coating;
   constructor(
     material: PBRMaterial,
-    private casting = false
+    private finish: CoatingFinish = 'cladding'
   ) {
-    super(material, 'Cladding', 162, { TT_CLADDING: false, TT_CASTING: false }, true, true);
+    super(
+      material,
+      'Cladding',
+      162,
+      {
+        TT_CLADDING: false,
+        TT_CASTING: false,
+        TT_ROUTE: false,
+        TT_GLAZING: false,
+        TT_FIXED: false,
+        TT_PAVING: false,
+        TT_FITTING: false,
+        TT_BIOMASS: false,
+      },
+      true,
+      true
+    );
     this.doNotSerialize = true;
   }
   getClassName() {
@@ -154,10 +195,22 @@ export class Cladding extends MaterialPluginBase {
   }
   prepareDefines(defines: MaterialDefines & { TT_CLADDING: boolean; TT_CASTING?: boolean }) {
     defines.TT_CLADDING = !!this.state;
-    defines.TT_CASTING = !!this.state && this.casting;
+    defines.TT_CASTING = !!this.state && this.finish !== 'cladding';
+    Object.assign(defines, {
+      TT_ROUTE: !!this.state && this.finish === 'route',
+      TT_GLAZING: !!this.state && (this.finish === 'glazing' || this.finish === 'fixedGlass'),
+      TT_PAVING: !!this.state && this.finish === 'paving',
+      TT_FIXED: !!this.state && ['route', 'fixedGlass', 'utility'].includes(this.finish),
+      TT_FITTING: !!this.state && this.finish === 'fitting',
+      TT_BIOMASS: !!this.state && this.finish === 'biomass',
+    });
+  }
+  getAttributes(names: string[]) {
+    if (this.state && (this.finish === 'route' || this.finish === 'fixedGlass'))
+      names.push('ttLane');
   }
   getSamplers(names: string[]) {
-    names.push('ttCladding');
+    names.push('ttCladding', 'ttExposure');
   }
   getUniforms() {
     return { ubo: [{ name: 'ttSite', size: 3, type: 'vec3' }], vertex: 'uniform vec3 ttSite;' };
@@ -171,55 +224,132 @@ export class Cladding extends MaterialPluginBase {
       s.x = origin.x;
       s.z = origin.z;
       const climate = scene.metadata?.climate;
-      s.weather = (climate?.dust ?? 0.4) * 0.24 - (climate?.moss ?? 0) * 0.17;
+      s.weather = depositedDust(
+        s.weather,
+        climate?.dust ?? 0.4,
+        climate?.moss ?? 0,
+        climate?.basin ?? 0,
+        scene.getEngine().getDeltaTime() || 16.67
+      );
     }
-    buffer.updateFloat3('ttSite', s.x, s.z, s.weather);
+    buffer.updateFloat3('ttSite', s.x, s.z, s.weather ?? 0.4);
+    buffer.setTexture('ttExposure', s.exposure);
     buffer.setTexture('ttCladding', s.texture);
   }
   getCustomCode(stage: string): Record<string, string> {
     const varyings = `
-    #if defined(TT_CLADDING) && defined(DETAIL) && defined(NORMAL)
+    #if defined(TT_CLADDING) && defined(NORMAL)
       varying vec4 ttPart;
       varying vec4 ttFace;
+      #if defined(TT_ROUTE) || (defined(TT_GLAZING) && defined(TT_FIXED))
+        varying vec3 ttSpan;
+      #endif
     #endif
     `;
     if (stage === 'vertex')
       return {
-        CUSTOM_VERTEX_DEFINITIONS: varyings,
+        CUSTOM_VERTEX_DEFINITIONS:
+          varyings +
+          `
+        #if defined(TT_ROUTE) || (defined(TT_GLAZING) && defined(TT_FIXED))
+          attribute vec3 ttLane;
+        #endif`,
         CUSTOM_VERTEX_UPDATE_WORLDPOS: `
-      #if defined(TT_CLADDING) && defined(DETAIL) && defined(NORMAL)
+      #if defined(TT_CLADDING) && defined(NORMAL)
         vec2 site=finalWorld[3].xz+ttSite.xy;
         ttPart=vec4(positionUpdated,fract(dot(site,vec2(.0143,.0213))));
         ttFace=vec4(normalUpdated,ttSite.z);
+        #ifdef TT_FIXED
+          // Utility tubes and the transit draw contain merged world vertices.
+          ttPart=vec4(vPositionW,0.);
+          ttPart.xz+=ttSite.xy;
+        #endif
+        #ifdef TT_PAVING
+          // The editable round foundation stretches its source cylinder.
+          ttPart.xz*=vec2(length(finalWorld[0].xyz),length(finalWorld[2].xyz));
+        #endif
+        #ifdef TT_FITTING
+          ttPart.w=0.;
+        #endif
+        #if defined(TT_ROUTE) || (defined(TT_GLAZING) && defined(TT_FIXED))
+          ttSpan=ttLane;
+        #endif
       #endif`,
       };
     return {
       CUSTOM_FRAGMENT_DEFINITIONS:
         varyings +
         `
-      #if defined(TT_CLADDING) && defined(DETAIL) && defined(NORMAL)
+      #if defined(TT_CLADDING) && defined(NORMAL)
         uniform sampler2D ttCladding;
+        uniform sampler2D ttExposure;
+        float ttRust;
+        float ttPavement;
         float ttPowder;
         float ttCavity;
       #endif`,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
-      #if defined(TT_CLADDING) && defined(DETAIL) && defined(NORMAL)
+      #if defined(TT_CLADDING) && defined(NORMAL)
         vec3 axis=abs(ttFace.xyz);
         vec2 faceUV=axis.y>max(axis.x,axis.z)?ttPart.xz:
                      (axis.x>axis.z?ttPart.zy:ttPart.xy);
-        #ifdef TT_CASTING
+        ttRust=0.;
+        ttPavement=0.;
+        // Oblique coordinates avoid a hard axis switch over curved collars.
+        vec2 continuousUV=vec2(ttPart.x+.613*ttPart.z,ttPart.y-.383*ttPart.z+.133*ttPart.x);
+        vec2 patinaUV=mix(continuousUV,ttPart.xz,smoothstep(.83,.985,axis.y));
+        #ifdef TT_FIXED
+          patinaUV=axis.y>.94?ttPart.xz:continuousUV;
+        #endif
+        vec4 wear=texture2D(ttExposure,patinaUV*.429+vec2(ttPart.w));
+        float rustSeat=0.;
+        #ifdef TT_BIOMASS
+          // Soil and growing tissue catch dust, without metal oxides.
+          ttCavity=1.;
+          ttPowder=(.02+.12*ttFace.w)*wear.r*smoothstep(-.1,.87,geometricNormalW.y);
+          surfaceAlbedo=mix(surfaceAlbedo,vec3(.34,.149,.072),ttPowder);
+        #elif defined(TT_GLAZING)
+          // A translucent film on exposed panes and upward faces. Keep the
+          // view through the centre clear even during peak dust events.
+          float mist=smoothstep(.31,.83,wear.r*.84+wear.g*.12+wear.b*.04);
+          float angleDust=smoothstep(.35,.98,geometricNormalW.y);
+          float rimDust=.61;
+          #ifdef TT_FIXED
+            float ribDistance=abs(fract(ttSpan.y+.5)-.5);
+            float ribs=1.-smoothstep(.02,.16,ribDistance);
+            float sill=1.-smoothstep(.24,1.01,ttSpan.x);
+            rimDust=.14+.86*max(max(sill,ribs),angleDust);
+          #endif
+          ttPowder=(.036+.19*ttFace.w+.08*angleDust)*mist*rimDust;
+          ttCavity=1.;
+          surfaceAlbedo=mix(surfaceAlbedo,vec3(.44,.23,.12),ttPowder);
+          alpha+=min(1.-alpha,ttPowder*.42);
+        #elif defined(TT_CASTING)
           // Cast housings have real seams and fasteners. Use only the tile's
           // noise channel, preserving the authored relief and alloy detail.
+          #ifdef TT_FIXED
+            faceUV=patinaUV;
+          #endif
           float grain=texture2D(ttCladding,faceUV*1.15).g;
           float deposit=texture2D(ttCladding,faceUV*vec2(.42,.25)+ttPart.w).g;
           float base=1.-smoothstep(.06,.34,ttPart.y+.16*(deposit-.5));
           float shelf=smoothstep(.35,.95,geometricNormalW.y);
           float exposure=smoothstep(-.72,.1,geometricNormalW.y);
-          ttCavity=.78+.22*smoothstep(.0,.28,ttPart.y);
-          ttPowder=clamp((base*.48+shelf*.21+.11+ttFace.w*.35)*
+          #ifdef TT_FIXED
+            base=0.;
+          #endif
+          #ifdef TT_FITTING
+            base*=.24;
+          #endif
+          ttCavity=1.-.22*base;
+          ttPowder=clamp((base*.41+shelf*.23+.042+ttFace.w*.28)*
                          exposure*(.2+smoothstep(.18,.78,.55*deposit+.45*grain)),0.,.72);
           surfaceAlbedo=mix(surfaceAlbedo,vec3(.34,.154,.079),ttPowder);
           surfaceAlbedo*=.65+.55*grain+.16*deposit;
+          rustSeat=.16+.40*base+.16*shelf+.25*grain;
+          #ifdef TT_FITTING
+            rustSeat*=.36;
+          #endif
         #else
         vec2 uvPlate=faceUV*.3125+vec2(.25,.064);
         vec4 plate=texture2D(ttCladding,uvPlate);
@@ -228,25 +358,86 @@ export class Cladding extends MaterialPluginBase {
         float up=smoothstep(.22,.94,geometricNormalW.y);
         float baseDust=1.-smoothstep(.08,1.4,ttPart.y+.48*(deposit-.5));
         float exposed=smoothstep(-.8,-.03,geometricNormalW.y);
-        float buildup=(baseDust*.55+up*.26+.043+ttFace.w*.56)*exposed;
+        float buildup=(baseDust*.55+up*.24+.035+ttFace.w*.215)*exposed;
         float fleck=smoothstep(.21,.9,.68*deposit+.32*plate.g);
         ttCavity=smoothstep(.18,.85,plate.r)*(1.-.43*(1.-smoothstep(-.05,.42,ttPart.y)));
         ttPowder=clamp(buildup*(.19+1.14*fleck)+.14*(1.-ttCavity),0.,.89);
         vec3 ironDust=vec3(.39,.173,.083)*(.61+.60*plate.g);
         surfaceAlbedo=mix(surfaceAlbedo,ironDust,ttPowder);
         surfaceAlbedo*=.13+1.01*plate.r;
+        vec2 joint=abs(fract(uvPlate*vec2(2.,4.)+.5)-.5);
+        float edge=1.-smoothstep(.006,.071,min(joint.x,joint.y));
+        float drip=(1.-smoothstep(.02,.44,fract(-uvPlate.y*4.)))*smoothstep(.54,.83,wear.g);
+        rustSeat=.105+.55*edge+.52*drip+.28*baseDust;
+        #ifdef DETAIL
         vec2 slope=plate.ba*2.-1.;
         mat3 framePlate=cotangent_frame(normalW,vPositionW,uvPlate,vec2(1.));
         normalW=normalize(normalW+(framePlate[0]*slope.x+framePlate[1]*slope.y)*(1.-.46*ttPowder));
         #endif
+        #endif
+        #if defined(TT_PAVING) || defined(TT_ROUTE)
+          #ifdef TT_ROUTE
+            ttPavement=step(.5,ttSpan.z);
+            float paint=step(1.5,ttSpan.z);
+            float lateral=abs(ttSpan.x);
+            float tracks=1.-smoothstep(.065,.23,abs(lateral-.79));
+            float shoulder=smoothstep(.94,1.52,lateral);
+            vec2 slab=ttPart.xz;
+          #else
+            ttPavement=1.;
+            float paint=0.,tracks=0.,shoulder=0.;
+            vec2 slab=ttPart.xz+ttPart.w;
+          #endif
+          // Derivatives and mip selection stay continuous across segment
+          // boundaries, painted lines and tyre grooves.
+          vec2 roadUV=slab*.165;
+          vec4 gravel=texture2D(ttExposure,roadUV);
+          vec4 speckle=texture2D(ttExposure,slab*.896);
+          if(ttPavement>.5){
+            float breakup=smoothstep(.18,.65,wear.r);
+            float cut=smoothstep(.26,.89,gravel.a+(speckle.b-.5)*.31)*(.65+.35*breakup);
+            float spall=smoothstep(.015,.24,gravel.a)*(1.-cut)*(.46+speckle.b);
+            float grit=.58*speckle.b+.42*gravel.b;
+            float chips=smoothstep(.59,.8,speckle.b*.52+gravel.r*.28+wear.r*.20);
+            ttCavity=1.-.44*cut;
+            float clearStrip=0.;
+            #ifdef TT_ROUTE
+              float traffic=1.-smoothstep(.82,1.25,lateral+.3*(gravel.r-.5));
+              float atJoint=1.-smoothstep(.012,.084,abs(fract(ttSpan.y+.5)-.5));
+              clearStrip=(.62*traffic+.24*paint)*(1.-.58*atJoint);
+            #endif
+            ttPowder=clamp(((.115+.27*ttFace.w+.48*shoulder-.15*tracks)*
+              (.18+1.4*gravel.r)+.105*grit)*(1.-clearStrip),.018,.84);
+            surfaceAlbedo=mix(surfaceAlbedo,vec3(.098,.094,.088),paint*chips);
+            surfaceAlbedo*=.76+.48*speckle.b;
+            surfaceAlbedo=mix(surfaceAlbedo,vec3(.40,.19,.087),ttPowder);
+            surfaceAlbedo*=.43+grit*.86+gravel.r*.19-.14*tracks+.46*spall;
+            surfaceAlbedo*=1.-.86*cut;
+          }
+        #endif
+        #if !defined(TT_GLAZING) && !defined(TT_PAVING) && !defined(TT_BIOMASS)
+          if(ttPavement<.5){
+            float rustField=wear.r*.63+wear.g*.24+wear.b*.13;
+            float pits=smoothstep(.56,.76,rustField);
+            ttRust=clamp((pits+.18*smoothstep(.72,.94,wear.g))*rustSeat*1.55,0.,.88);
+            vec3 oxide=mix(vec3(.095,.031,.012),vec3(.46,.129,.033),wear.b);
+            surfaceAlbedo=mix(surfaceAlbedo,oxide,ttRust);
+            ttCavity*=1.-.24*ttRust;
+          }
+        #endif
       #endif`,
       CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS: `
-      #if defined(TT_CLADDING) && defined(DETAIL) && defined(NORMAL)
-        metallicRoughness.r *= 1.-ttPowder;
-        metallicRoughness.g=clamp(mix(metallicRoughness.g,.94,ttPowder)+.08*(1.-ttCavity),.08,1.);
+      #if defined(TT_CLADDING) && defined(NORMAL)
+        metallicRoughness.r *= (1.-ttPowder)*(1.-ttRust)*(1.-ttPavement);
+        metallicRoughness.g=mix(metallicRoughness.g,.86,max(ttRust,ttPavement));
+        #ifdef TT_GLAZING
+          metallicRoughness.g=mix(metallicRoughness.g,.44,ttPowder);
+        #else
+          metallicRoughness.g=clamp(mix(metallicRoughness.g,.94,ttPowder)+.08*(1.-ttCavity),.08,1.);
+        #endif
       #endif`,
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
-      #if defined(TT_CLADDING) && defined(DETAIL) && defined(NORMAL) && !defined(UNLIT)
+      #if defined(TT_CLADDING) && defined(NORMAL) && !defined(UNLIT)
         float ttRecess=.52+.48*ttCavity;
         finalAmbient*=ttRecess;
         #ifdef REFLECTION

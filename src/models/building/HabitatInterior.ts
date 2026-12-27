@@ -28,7 +28,7 @@ export function furnishHabitat(root: TransformNode) {
         m.backFaceCulling = false;
         m.twoSidedLighting = true;
       }
-      detailSurface(m, leaves ? 'leaf' : name === 'quilt' ? 'cloth' : 'alloy');
+      detailSurface(m, leaves ? 'leaf' : name === 'quilt' ? 'cloth' : 'fitting');
     }
     batches.set(m, []);
     return m;

@@ -68,6 +68,49 @@ function pressing(width: number, height: number, depth: number, bevel: number, t
 
 class Parts {
   shapes: VertexData[] = [];
+  // One opaque draw, one glazing draw. Along-span data lets the shader
+  // locate worn tracks and dusty seals without disturbing the alloy UVs.
+  private surfaces = new Map<VertexData, { link: Link; paint?: boolean }>();
+  panes(link: Link, first: number) {
+    for (let i = first; i < this.shapes.length; i++) this.surfaces.set(this.shapes[i], { link });
+  }
+  road(link: Link, paint: boolean) {
+    this.surfaces.set(this.shapes[this.shapes.length - 1], { link, paint });
+  }
+  private laneBuffer() {
+    const coords = new Float32Array(
+      this.shapes.reduce((n, s) => n + (s.positions?.length ?? 0), 0)
+    );
+    let offset = 0;
+    for (const shape of this.shapes) {
+      const v = shape.positions;
+      if (!v) continue;
+      const surface = this.surfaces.get(shape);
+      if (surface) {
+        const {
+          link: { start, yaw, length, slope },
+          paint,
+        } = surface;
+        const sin = Math.sin(yaw),
+          cos = Math.cos(yaw);
+        for (let k = 0; k < v.length; k += 3) {
+          const x = v[k] - start.x,
+            z = v[k + 2] - start.z;
+          const along = x * sin + z * cos;
+          if (paint === undefined) {
+            coords[offset + k] = v[k + 1] - start.y - along * slope;
+            coords[offset + k + 1] = (along * Math.ceil(length / 3.5)) / length;
+          } else {
+            coords[offset + k] = x * cos - z * sin - 3.55;
+            coords[offset + k + 1] = (along * (surface.link.road.length - 1)) / length;
+            coords[offset + k + 2] = paint ? 2 : 1;
+          }
+        }
+      }
+      offset += v.length;
+    }
+    return coords;
+  }
   add(data: VertexData, tint: string, position: Vector3, rotation: Quaternion, circumference = 0) {
     const color = Color3.FromHexString(tint).toLinearSpace();
     if (!data.positions || !data.normals) return;
@@ -176,10 +219,12 @@ class Parts {
       )
     );
   }
-  mesh(scene: Scene, name: string, finish: 'glass' | 'alloy' | 'light' = 'alloy') {
+  mesh(scene: Scene, name: string, finish: 'fixedGlass' | 'route' | 'alloy' | 'light' = 'alloy') {
     const mesh = new Mesh(name, scene);
+    const lanes = this.surfaces.size ? this.laneBuffer() : undefined;
     const [first, ...others] = this.shapes;
     if (first) first.merge(others, true).applyToMesh(mesh);
+    if (lanes) mesh.setVerticesData('ttLane', lanes, false, 3);
     mesh.isPickable = false;
     const mat = new PBRMaterial(name, scene);
     mat.roughness = 0.52;
@@ -188,13 +233,15 @@ class Parts {
       mat.unlit = true;
       mat.emissiveColor.set(0.14, 0.33, 0.44);
     } else {
-      if (finish === 'glass') {
+      if (finish === 'fixedGlass') {
         mat.roughness = 0.16;
         mat.metallic = 0;
         mat.alpha = 0.16;
         mat.backFaceCulling = false;
         mat.useAlphaFresnel = true;
-        mat.useRadianceOverAlpha = true;
+        mat.useRadianceOverAlpha = false;
+        mat.useSpecularOverAlpha = false;
+        mat.specularIntensity = 0.68;
       }
       detailSurface(mat, finish);
     }
@@ -205,6 +252,7 @@ class Parts {
 
 function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
   const { length, yaw, road } = link;
+  const firstPane = glass.shapes.length;
   const batches = [frame, glass, lights].map((batch) => ({ batch, first: batch.shapes.length }));
   const startInset = link.sideA === undefined ? 0 : 0.48;
   const endInset = link.sideB === undefined ? 0 : 0.48;
@@ -334,6 +382,7 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
         );
     }
   }
+  glass.panes(link, firstPane);
   // Mitre the end of the sleeve against a rotated wall. Only the end
   // fittings and terminal vertices of the long rails need to move. Keep the
   // walkway centre, grade, piers and shuttle path fixed.
@@ -410,15 +459,17 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       side: number,
       w: number,
       h: number,
-      offset: number
+      offset: number,
+      surface?: 'asphalt' | 'paint'
     ) => {
       const p = point(link, ((i - 1) * length) / (road.length - 1), 3.55 + side);
       const q = point(link, (i * length) / (road.length - 1), 3.55 + side);
       p.y = road[i - 1] + offset;
       q.y = road[i] + offset;
       batch.beam(color, p, q, w, h, yaw);
+      if (surface && batch === frame) batch.road(link, surface === 'paint');
     };
-    lane(frame, i % 2 ? '#535964' : '#545a66', 0, 3.1, 0.36, -0.18);
+    lane(frame, i % 2 ? '#535964' : '#545a66', 0, 3.1, 0.36, -0.18, 'asphalt');
     const joint = point(link, ((i - 1) * length) / (road.length - 1), 3.55);
     joint.y = road[i - 1] + 0.004;
     frame.add(
@@ -427,9 +478,9 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       joint,
       Quaternion.RotationYawPitchRoll(yaw, 0, 0)
     );
-    if (i % 2 === 0) lane(frame, '#d9b677', 0, 0.075, 0.016, 0.009);
+    if (i % 2 === 0) lane(frame, '#d9b677', 0, 0.075, 0.016, 0.009, 'paint');
     for (const side of [-1, 1]) {
-      lane(frame, '#474e59', side * 0.79, 0.26, 0.009, 0.005);
+      lane(frame, '#474e59', side * 0.79, 0.26, 0.009, 0.005, 'asphalt');
       lane(frame, steel, side * 1.5, 0.22, 0.24, 0.03);
       lane(
         i % 3 === 0 ? lights : frame,
@@ -437,7 +488,8 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
         side * 1.26,
         0.08,
         0.025,
-        0.02
+        0.02,
+        'paint'
       );
     }
   }
@@ -722,9 +774,9 @@ export function startDistrictTransit(scene: Scene) {
             glass = new Parts(),
             lights = new Parts();
           for (const line of lines) buildSpan(line, frame, glass, lights);
-          network = frame.mesh(scene, 'District transit');
+          network = frame.mesh(scene, 'District transit', 'route');
           network.receiveShadows = true;
-          const windows = glass.mesh(scene, 'Pressurised walkways', 'glass');
+          const windows = glass.mesh(scene, 'Pressurised walkways', 'fixedGlass');
           windows.parent = network;
           if (lines.some((l) => l.kind === 'tube') && windows.material instanceof PBRMaterial) {
             windows.material.alpha = 0.28;

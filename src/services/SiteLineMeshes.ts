@@ -66,9 +66,9 @@ function conveyor(path: Vector3[], scene: Scene) {
 export function siteLineMeshes(scene: Scene) {
   const signals = routeSignals(scene);
   const renderMachines = machineSignals(scene);
-  const steel = coatedMetal(scene, 'conveyor-graphite', '#364450');
-  const idle = coatedMetal(scene, 'utility-paused', '#866957');
-  const stalled = coatedMetal(scene, 'utility-stalled', '#e87638');
+  const steel = coatedMetal(scene, 'conveyor-graphite', '#364450', 'utility');
+  const idle = coatedMetal(scene, 'utility-paused', '#866957', 'utility');
+  const stalled = coatedMetal(scene, 'utility-stalled', '#e87638', 'utility');
   stalled.emissiveColor = Color3.FromHexString('#ff7c38').scale(0.32);
   const materials = new Map<string, ReturnType<typeof coatedMetal>>();
   const cache = new Map<string, Mesh[]>();
@@ -139,7 +139,7 @@ export function siteLineMeshes(scene: Scene) {
       }
       if (!materials.has(line.kind)) {
         const color = lineTools[line.kind].color;
-        const mat = coatedMetal(scene, 'site-' + line.kind, color);
+        const mat = coatedMetal(scene, 'site-' + line.kind, color, 'utility');
         mat.emissiveColor = Color3.FromHexString(color).scale(0.24);
         materials.set(line.kind, mat);
       }

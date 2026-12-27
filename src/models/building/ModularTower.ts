@@ -1,6 +1,7 @@
 import { Color3, PBRMaterial, type Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { Layer } from '../biology/OrganicLayer';
 import { petal } from '../biology/FungalGeometry';
+import { detailSurface } from '../scene/SurfaceMaterials';
 import { toRaw } from 'vue';
 import { lanes } from '@/services/DistrictRoutes';
 import { finishes, type Palette } from './Arcology';
@@ -106,6 +107,7 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   panes.backFaceCulling = false;
   panes.useAlphaFresnel = true;
   panes.roughness = 0.16;
+  detailSurface(panes, 'glazing');
   root.onDisposeObservable.addOnce(() => {
     for (const mat of [...Object.values(m), panes]) mat.dispose(false, false);
   });

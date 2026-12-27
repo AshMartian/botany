@@ -131,8 +131,9 @@ export class Layer {
         material.useSpecularOverAlpha = false;
         material.specularIntensity = 0.22;
         material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        detailSurface(material, 'glazing');
       } else if (kind === 'glow') material.emissiveColor.set(0.13, 0.27, 0.21);
-      else detailSurface(material, 'skin');
+      else detailSurface(material, name === root.name ? 'biomass' : 'skin');
     } else if (kind === 'glass') {
       material.alpha = 0.21;
       material.useAlphaFresnel = true;
@@ -141,7 +142,7 @@ export class Layer {
       material.useRadianceOverAlpha = false;
       material.useSpecularOverAlpha = true;
       material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-      detailSurface(material, 'glass');
+      detailSurface(material, 'glazing');
     } else if (kind === 'leaf') {
       material.backFaceCulling = false;
       material.twoSidedLighting = true;

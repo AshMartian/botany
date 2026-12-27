@@ -26,7 +26,7 @@ export function finishes(root: TransformNode, prefix: string) {
     mat.metallic = metal;
     mat.roughness = rough;
     if (glow) mat.emissiveColor = mat.albedoColor.scale(glow);
-    else detailSurface(mat, name === 'glazing' ? 'glass' : 'cladding');
+    else detailSurface(mat, name === 'glazing' ? 'glazing' : 'cladding');
     return mat;
   }
   return {

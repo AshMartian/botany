@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Surface wear · Terraform Together</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1217;color:#e9edf0;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1160px,94vw,119vh);margin:0 auto;padding:24px 0}
+header,nav,footer{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+header{margin-bottom:14px}
+h1{margin:2px 0;font-size:clamp(23px,3.5vw,34px);letter-spacing:-.025em;font-weight:530}
+small,span{font:600 11px/1.4 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase}
+small{color:#8bd8db}
+a{color:#91e5e6;text-underline-offset:4px}
+nav{justify-content:flex-start;gap:6px;margin-bottom:11px}
+button{font:inherit;border:1px solid #43535d;border-radius:6px;background:#121f27;color:#cae3eb;cursor:pointer;padding:7px 13px}
+button[aria-pressed=true]{background:#d5edeb;color:#12232e;border-color:#d5edeb}
+button:hover{border-color:#d5edeb}
+figure{margin:0;position:relative;overflow:hidden;border-radius:9px;aspect-ratio:8/5;--split:38%;background:#263138}
+figure img,input{display:block;width:100%;height:100%;position:absolute;inset:0;margin:0}
+#base{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
+input{opacity:0;cursor:ew-resize}
+figure:focus-within{outline:3px solid #8adde4;outline-offset:3px}
+span{display:block;position:absolute;top:13px;left:13px;border-radius:4px;background:#08141ce3;padding:6px 10px}
+span+span{left:auto;right:13px}
+i{position:absolute;top:0;bottom:0;left:var(--split);border-left:2px solid white;box-shadow:0 0 6px #0006}
+i::after{content:'↔';position:absolute;top:50%;left:-1px;transform:translate(-50%,-50%);font:22px/37px sans-serif;text-align:center;border-radius:50%;width:37px;background:#132a37;color:white;border:2px solid white}
+p{color:#b7c6ce;margin:14px 0 8px;max-width:75ch}
+footer{font-size:13px;color:#96a6b2}
+@media(max-width:650px){main{padding:12px 0}button{font-size:13px;padding:6px 9px}span{font-size:9px;top:6px}nav{gap:5px}}
+</style>
+<main>
+  <header>
+    <div><small>Terraform Together &nbsp; / &nbsp; Surface study</small><h1>Weathering the district</h1></div>
+    <a href="district.jpg">Open 4K render ↗</a>
+  </header>
+  <nav aria-label="Camera views">
+    <button data-view="paving" aria-pressed="true">Shuttle road</button>
+    <button data-view="gate" aria-pressed="false">Street entrance</button>
+    <button data-view="coupler" aria-pressed="false">Tube frame</button>
+    <button data-view="glass" aria-pressed="false">Crossing</button>
+  </nav>
+  <figure>
+    <img id="current" src="paving.jpg" alt="Weathered shuttle road" width="1600" height="1000">
+    <img id="base" src="before/paving.jpg" alt="Original shuttle road" width="1600" height="1000">
+    <span>Before</span><span>Weathered</span><i aria-hidden="true"></i>
+    <input aria-label="Percent showing the earlier finish" type="range" min="0" max="100" value="38">
+  </figure>
+  <p aria-live="polite" id="caption"></p>
+  <footer>Drag the divider or focus it and use the arrow keys. <a href="../decks/README.md">Floor plan guide</a></footer>
+</main>
+<script>
+const captions={
+  paving:'Look along the centre stripe. Fractures cross paint and concrete. Dust collects at the kerbs and thins in the wheel paths.',
+  gate:'Rust starts in chipped seams and around fasteners. The lower panels pick up more dust than the upper windows.',
+  coupler:'Compare the protective hoops, the painted lower rail and the thin dust film on the glazing.',
+  glass:'From the walkway, check the floor, the lower wall and the view through the pressure sleeve.'
+};
+const slider=document.querySelector('input'),figure=document.querySelector('figure');
+slider.oninput=()=>figure.style.setProperty('--split',slider.value+'%');
+const buttons=document.querySelectorAll('button'),base=document.querySelector('#base'),current=document.querySelector('#current');
+for(const b of buttons)b.onclick=()=>{
+  const key=b.dataset.view;
+  for(const item of buttons)item.setAttribute('aria-pressed',String(item===b));
+  base.src='before/'+key+'.jpg';current.src=key+'.jpg';
+  base.alt='Original '+b.textContent;current.alt='Weathered '+b.textContent;
+  document.querySelector('#caption').textContent=captions[key];
+};
+buttons[0].click();
+</script>
+</html>

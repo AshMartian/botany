@@ -52,8 +52,9 @@ function createMaterial(
     mat.alpha = options.alpha;
     mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
   }
-  if (mat.alpha < 1) detailSurface(mat, 'glass');
-  else if ((options.emissiveIntensity ?? 0) < 1) detailSurface(mat, name.endsWith('_solar') ? 'alloy' : 'cladding');
+  if (mat.alpha < 1) detailSurface(mat, 'glazing');
+  else if ((options.emissiveIntensity ?? 0) < 1)
+    detailSurface(mat, name.endsWith('_solar') ? 'glazing' : 'cladding');
   return mat;
 }
 
