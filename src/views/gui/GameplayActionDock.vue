@@ -1,0 +1,49 @@
+<template>
+  <aside class="gameplay-action-dock no_focus_game" aria-label="Tools and target actions">
+    <ToolSettingsOverlay />
+    <CrosshairTooltip docked :placement="!!buildings.placementError" />
+  </aside>
+</template>
+<script setup lang="ts">
+import { useBuildingStore } from '@/stores/buildingStore';
+import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
+import CrosshairTooltip from './CrosshairTooltip.vue';
+const buildings = useBuildingStore();
+</script>
+<style scoped>
+.gameplay-action-dock {
+  --dock-top: calc(var(--minimap-bottom, 162px) + 8px);
+  position: fixed;
+  z-index: 105;
+  top: var(--dock-top);
+  right: max(var(--minimap-right, 10px), env(safe-area-inset-right));
+  width: min(220px, 40vw);
+  max-height: max(44px, calc(100dvh - var(--dock-top) - 144px - env(safe-area-inset-bottom)));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
+.gameplay-action-dock > :deep(*) {
+  flex-shrink: 0;
+}
+@media (orientation: portrait) and (max-width: 620px) {
+  .gameplay-action-dock {
+    width: clamp(118px, 40vw, 200px);
+  }
+  :global(body:has(.gameplay-action-dock .tool-overlay) .field .readout) {
+    max-width: calc(100vw - clamp(118px, 40vw, 200px) - 44px);
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .gameplay-action-dock {
+    width: min(250px, 34vw);
+  }
+  :global(body:has(.gameplay-action-dock .tool-overlay) .field .readout) {
+    max-width: calc(100vw - min(250px, 34vw) - 44px);
+  }
+}
+</style>
