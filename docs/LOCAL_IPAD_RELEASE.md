@@ -25,7 +25,7 @@ Tap a highlighted material icon to see the recipe and missing ingredients. The q
 * Use `npm run dev` for Vite hot reload, or `npm run dev:play` for a session insulated from source reloads. Keep development ports local.
 * The iPad server runs the compiled game. The normal production entry is `npm run build:app` using `vite.app.config.ts` and `dist-app`. Native packaging and CI share that entry. They can build independently of the local publisher.
 * On Ashbox a local Git post-commit hook queues **main** and **ipad-release**. Use **ipad-release** for an isolated tested game baseline when the shared checkout has unrelated pending changes. Both publish to the same iPad URL. It does not commit files, push, publish feature branches, switch the legacy 4174 game, or touch the primary HTTPS site. A fast-forward or updating a ref without a commit hook requires the manual queue below.
-* Integrate the tested game changes on main, including new assets and imports. Uncommitted edits are excluded from automatic builds. A thread ending without a commit does not trigger publishing. Each queued release checks TypeScript, the available construction, interaction and update tests, and the build identity before the browser checks. Check the journal and compare the live revision to the commit before calling it deployed.
+* Integrate the tested game changes on main, including new assets and imports. Uncommitted edits are excluded from automatic builds. A thread ending without a commit does not trigger publishing. Each queued release checks TypeScript, the available construction, interaction and update tests, and the build identity before the browser checks. For a changed game, check the journal and compare the live revision to the commit before calling it deployed.
 * Installed packaging tools live under `~/.local/share/terraform-ipad`. The publisher uses the committed web application and its npm lockfile. Older revisions missing the app shell use the copy of the Vite app config, entry template, install metadata and icons captured at setup. Install again after changing the host, hook, checks or fallback packaging. The installer refuses to replace an unrelated post-commit hook.
 
 ## Local operations
@@ -64,3 +64,16 @@ systemctl --user start terraform-publish.path
 ```
 
 Pause the path and let an active build finish before rolling back if the version must stay pinned. A manual rollback swaps current and previous. The queue retains requests made during a pause. The service has no access to the Tailscale admin configuration.
+
+### Storage and repeat commits
+
+The publisher waits five seconds to combine commits and checks for newer requests between expensive steps. If the committed game, build configuration, dependencies and release scripts match the clean live revision, the queue leaves the running build and its revision unchanged. For a documentation-only change, look for `Release inputs unchanged` in the journal. Manual verification still runs the full checks.
+
+The publisher keeps the current and previous builds and one matching npm installation. It checks free space before export and before installing a changed dependency set. Under the publish lock, the next run removes abandoned build directories, recovers an interrupted dependency swap and retires older publisher-generated releases. Failed validation leaves the game running. Manual preview folders, other listeners, QA evidence and Git worktrees are outside this cleanup.
+
+Progression, excavation, storage and automation QA servers use private temporary Vite caches. Normal exit removes the cache. The next QA server reclaims caches from dead processes. Run the isolated cleanup and hook tests from the repository root.
+
+```sh
+node --test scripts/qa/temporary-cache.test.mjs
+bash scripts/release/local/test.sh
+```

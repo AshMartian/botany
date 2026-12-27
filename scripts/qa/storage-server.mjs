@@ -1,13 +1,12 @@
 import { createServer } from 'vite';
 import path from 'node:path';
+import { temporaryViteCache } from './temporary-cache.mjs';
 const auditRoot = process.env.STORAGE_QA_ROOT || process.cwd();
 // Independent optimizer cache avoids stale Babylon chunks from other live QA sessions.
 const server = await createServer({
   root: auditRoot,
   configFile: path.join(auditRoot, 'vite.config.js'),
-  cacheDir: process.env.STORAGE_QA_ROOT
-    ? path.join(auditRoot, '.vite-cache')
-    : 'node_modules/.vite-storage-audit',
+  cacheDir: temporaryViteCache(),
   plugins: [
     {
       name: 'qa-disable-source-watch',

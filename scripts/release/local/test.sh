@@ -4,7 +4,7 @@ set -euo pipefail
 tools=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
+export TMPDIR="$tmp" HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 home="$HOME/.local/share/terraform-ipad"
 mkdir -p "$home" "$tmp/repo"
@@ -53,3 +53,31 @@ test "$(readlink "$home/current")" = "$tmp/live"
 test "$(readlink "$home/current")" = "$tmp/older"
 test "$(readlink "$home/current.previous")" = "$tmp/live"
 echo 'Main and iPad hooks, feature exclusion, failed candidate preservation and rollback passed.'
+
+# The first request after an interruption reaps only publisher-owned candidates.
+store="$home/releases"
+active="$store/20261201T000000Z-0123456789ab-ABC123"
+prior="$store/20261101T000000Z-bootstrap-aBc123"
+stale="$store/20261001T000000Z-bootstrap-def456"
+scratch="$TMPDIR/terraform-release.$UID.$(stat -c %i "$home")"
+mkdir -p "$active" "$prior" "$stale" "$store/manual" "$home/build.ABCDEFGH" \
+  "$home/build.personal-data" "$scratch/build.87654321" "$home/deps.previous"
+ln -s "$tmp/live" "$store/20260901T000000Z-bootstrap-abc123"
+touch "$active/index.html" "$prior/index.html" "$home/deps.previous/preserved"
+ln -sfnT "$active" "$home/current"
+ln -sfnT "$prior" "$home/current.previous"
+printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse HEAD)" > "$active/build-info.json"
+echo docs > README.md
+git add README.md
+git commit -qm docs
+"$tools/publish.sh" --queued | grep -F 'Release inputs unchanged'
+test -f "$home/current/index.html"
+test -f "$home/current.previous/index.html"
+test -f "$home/deps/preserved"
+test ! -e "$stale"
+test -d "$home/build.personal-data"
+test -d "$store/manual"
+test -L "$store/20260901T000000Z-bootstrap-abc123"
+test -f "$tmp/live/index.html"
+test -z "$(find "$home" "$scratch" -maxdepth 1 -name 'build.????????' -print -quit)"
+echo 'Unchanged inputs, interrupted cleanup, dependency recovery and retention passed.'

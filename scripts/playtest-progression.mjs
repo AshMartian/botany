@@ -4,6 +4,7 @@ import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { temporaryViteCache } from './qa/temporary-cache.mjs';
 import { runLateGame } from './qa/late-game.mjs';
 import { runLateReview } from './qa/late-review.mjs';
 import { runOreLoop } from './qa/ore-loop.mjs';
@@ -48,7 +49,7 @@ const server = await createServer({
     ),
   },
   optimizeDeps: { entries: [path.join(root, 'index.html')] },
-  cacheDir: path.resolve('playtest-results/.vite-cache', path.basename(root)),
+  cacheDir: temporaryViteCache(),
   server: { host: '127.0.0.1', port: Number(args.port || 4182), strictPort: true, watch: null },
 });
 await server.listen();

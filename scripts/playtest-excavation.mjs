@@ -4,6 +4,7 @@ import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { temporaryViteCache } from './qa/temporary-cache.mjs';
 import crypto from 'node:crypto';
 const args = Object.fromEntries(process.argv.slice(2).map((s) => s.replace(/^--/, '').split('=')));
 const root = path.resolve(args.root || '.'),
@@ -19,7 +20,7 @@ const server = await createServer({
     ),
   },
   configFile: path.join(root, 'vite.config.js'),
-  cacheDir: path.join(root, '.vite-excavation'),
+  cacheDir: temporaryViteCache(),
   server: { host: '127.0.0.1', port: 4184, strictPort: true },
   logLevel: 'warn',
 });
