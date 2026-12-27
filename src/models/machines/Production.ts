@@ -1,6 +1,7 @@
 import type { FloorPlan } from '@/models/building/FloorPlan';
 import {
   advanceBiology,
+  DOME,
   bioStations,
   splitGround,
   validBiosphere,
@@ -58,6 +59,7 @@ import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { REGOLITH_CELL_CAPACITY, LEGACY_REGOLITH_CELL_CAPACITY } from './ResourceBudgets';
 
 export interface ProductionSite {
+  parentDomeId?: string;
   floorPlan?: FloorPlan;
   lineage?: Lineage;
   /** Absent on existing single-processor factories. */
@@ -681,6 +683,12 @@ function advanceBelts(
       [a, b].some((s) => state.recovery?.['building:' + s.id]?.phase === 'reserved')
     ) {
       line.status = 'Port unavailable';
+      continue;
+    }
+    // Keep supplies at the source if the receiving dome has died.
+    // Outgoing belts may still recover the contents of its buffer.
+    if (b.blueprintId === DOME && state.biology?.beds[b.id]?.health === 0) {
+      line.status = 'Dome lost';
       continue;
     }
     const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);

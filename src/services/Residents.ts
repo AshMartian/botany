@@ -21,6 +21,8 @@ export interface Resident {
   energy: number;
   social: number;
   bonds: Record<number, number>;
+  /** Reassigned each shift. Never restored without a valid walking route. */
+  dome?: string;
   harvest: number;
   dispatch: number;
   charge: number;
@@ -192,7 +194,7 @@ export function liveShift(
     operators: Resident[] = [];
   const tables = new Map<string, Resident>();
   for (const r of d.residents) {
-    const { task, active } = schedule(r, d.clock);
+    const { task, active, phase } = schedule(r, d.clock);
     const inside = powered && !!r.home && active;
     r.nutrition = limit(r.nutrition - 0.32 + 0.36 * foodFraction);
     r.hydration = limit(r.hydration - 0.45 + 0.5 * waterFraction);
@@ -201,13 +203,15 @@ export function liveShift(
     if (!inside) continue;
     if (task === 'gather') {
       r.social = limit(r.social + 0.46);
-      const friend = tables.get(r.home);
+      if (r.dome && phase >= 18 && phase < 30) r.social = limit(r.social + 0.8);
+      const table = r.dome ?? r.home;
+      const friend = tables.get(table);
       if (friend) {
         const affinity = limit((r.bonds[friend.id] ?? 0) + 1);
         r.bonds[friend.id] = friend.bonds[r.id] = affinity;
         r.social = limit(r.social + 1);
         friend.social = limit(friend.social + 1);
-      } else tables.set(r.home, r);
+      } else tables.set(table, r);
     }
     if (Math.min(r.energy, r.hydration, r.nutrition) < 10) continue;
     if (task === 'tend') growers.push(r);

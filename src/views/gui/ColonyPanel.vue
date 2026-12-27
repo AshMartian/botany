@@ -295,7 +295,8 @@ const support = computed(() =>
     d.disabled,
     d.stored,
     d.food,
-    machine.powerGridStats.efficiency
+    machine.powerGridStats.efficiency,
+    useProductionStore().data.biology
   )
 );
 const stats = computed(() => {

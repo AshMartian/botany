@@ -1,3 +1,6 @@
+import { budStart } from './DomeProfile';
+import { sustainDome } from './DomeHealth';
+import { type Garden, validGarden, advanceGarden } from './Garden';
 import alea from 'alea';
 import { schedule, type Population } from '@/services/Residents';
 import type { ProductionSite, ProductionState, ProductionUnit } from '../machines/Production';
@@ -23,7 +26,15 @@ export interface Lineage {
   lobes: number;
   vigor: number;
 }
+export const budSeconds = 48;
+export const budReserve = 24;
+// A lateral daughter has already joined one of its two lobes to its parent.
+export const budCapacity = (s?: { parentDomeId?: string }) => (s?.parentDomeId ? 1 : 2);
 export interface Habitat {
+  budding?: number;
+  contained?: boolean;
+  garden?: Garden;
+  health?: number;
   genes: Lineage;
   nutrients: number;
   growth: number;
@@ -38,6 +49,7 @@ export interface Habitat {
   petals: number;
 }
 export interface SoilPatch extends Point2 {
+  sporeAge?: number;
   radius: number;
   quality: number;
   carry: number;
@@ -82,7 +94,7 @@ export function newHabitat(seed: string, genes = lineage(seed)): Habitat {
 }
 export function pickSpore(bio: Biosphere, id: string) {
   const bed = bio.beds[id];
-  if (!bed || !bed.pods) throw Error('Wait for a ripe spore pod.');
+  if (!bed || bed.health === 0 || !bed.pods) throw Error('Wait for a ripe spore pod.');
   bed.pods--;
   return lineage(id + ':' + ++bed.harvested, bed.genes);
 }
@@ -115,6 +127,10 @@ export function validBiosphere(b: Biosphere) {
       (h) =>
         h &&
         validLineage(h.genes) &&
+        (h.budding === undefined || whole(h.budding, 2 * budSeconds)) &&
+        (h.contained === undefined || typeof h.contained === 'boolean') &&
+        (h.garden === undefined || validGarden(h.garden)) &&
+        (h.health === undefined || range(h.health)) &&
         range(h.nutrients, 120) &&
         range(h.growth) &&
         range(h.forest) &&
@@ -135,6 +151,7 @@ export function validBiosphere(b: Biosphere) {
         Number.isFinite(p.z) &&
         range(p.quality) &&
         range(p.radius, 36) &&
+        (p.sporeAge === undefined || whole(p.sporeAge, sporeMaturity)) &&
         range(p.carry) &&
         p.carry < 1
     )
@@ -170,7 +187,7 @@ export function studyBlock(b: Biosphere) {
   if (b.research >= 96) return 'Research complete';
   if (b.research === 70 && !Object.values(b.beds).some((h) => h.forest >= 0.5))
     return 'Grow a forest to 50% for pollinator research.';
-  if (b.research === 42 && !Object.values(b.beds).some((h) => h.growth >= 0.5))
+  if (b.research === 42 && !Object.values(b.beds).some((h) => h.health !== 0 && h.growth >= 0.5))
     return 'Raise a living dome to 50% to study forests.';
   if (b.research === 18 && !Object.values(b.patches).some((p) => p.quality >= 0.35))
     return 'Raise a surface bed to 35% quality to study spores.';
@@ -186,7 +203,7 @@ export function researchers(population: Population) {
   );
 }
 export function gardenFood(h?: Habitat) {
-  return h ? (h.forest * (1 + h.pollinators * 0.08)) / 40 : 0;
+  return h && h.health !== 0 ? (h.forest * (1 + h.pollinators * 0.08)) / 40 : 0;
 }
 function enrich(h: Habitat, stock: ProductionUnit['stock'], water = false) {
   if (h.nutrients > 30) return;
@@ -198,13 +215,80 @@ function enrich(h: Habitat, stock: ProductionUnit['stock'], water = false) {
     h.nutrients += 36;
   }
 }
-function succession(id: string, h: Habitat, bio: Biosphere, glass: boolean, quality: number) {
+// Ripening releases a cloud of loose spores. The intact, harvestable pod
+// is still required to plant a building through the usual placement checks.
+export const sporeFlight = 7;
+export const sporeMaturity = sporeFlight + 30;
+export const sporeSites = (id: string) => [0, 1, 2].map((slot) => 'drift:' + id + ':' + slot);
+
+function disperse(
+  b: Biosphere,
+  id: string,
+  point: Point2,
+  sites: readonly ProductionSite[],
+  origin: Point2
+) {
+  const keys = sporeSites(id);
+  const key = keys.find((k) => !b.patches[k]);
+  if (!key) return;
+  const random = alea(key);
+  const wind = random() * 2 * Math.PI;
+  const occupied = sites.map((site) => worldPosition(site, origin));
+  // Look for an open patch beyond the parent's foundation. Never stamp
+  // terrain or claim a construction site on the player's behalf.
+  for (let j = 0; j < 18; j++) {
+    const a = wind + j * 2.39996;
+    const reach = 28 + random() * 6;
+    const x = point.x + Math.sin(a) * reach,
+      z = point.z + Math.cos(a) * reach;
+    if (occupied.some((p) => Math.hypot(x - p.x, z - p.z) < 26)) continue;
+    if (
+      Object.values(b.patches).some(
+        (p) => p.sporeAge !== undefined && Math.hypot(x - p.x, z - p.z) < 26
+      )
+    )
+      continue;
+    b.patches[key] = { x, z, quality: 0, radius: 0, carry: 0, sporeAge: 0 };
+    return;
+  }
+}
+
+function settleSpores(b: Biosphere) {
+  for (const patch of Object.values(b.patches)) {
+    if (patch.sporeAge === undefined || patch.sporeAge >= sporeMaturity) continue;
+    patch.sporeAge++;
+    const t = clamp((patch.sporeAge - sporeFlight) / (sporeMaturity - sporeFlight));
+    patch.radius = 6 * Math.sqrt(t);
+    patch.quality = 0.58 * t;
+  }
+}
+
+function succession(
+  id: string,
+  h: Habitat,
+  bio: Biosphere,
+  glass: boolean,
+  quality: number,
+  gardener: boolean
+) {
   const step = 0.8 + 0.4 * h.genes.vigor + 0.45 * quality;
   if (!glass) h.growth = clamp(h.growth + step / 85);
-  if ((glass || (h.growth >= 0.72 && bio.research >= 70)) && h.nutrients > 0) {
-    h.forest = clamp(h.forest + step / 75);
-    h.nutrients = Math.max(0, h.nutrients - (h.forest < 1 ? 1 : 0.15));
+  if (!glass) {
+    sustainDome(h);
+    if (h.health === 0) return;
   }
+  const established = h.growth >= 0.72 && bio.research >= 70;
+  if (glass ? h.nutrients > 0 : established) {
+    // Slow natural succession even without supplies. Feeding and a gardener
+    // speed it up, but a failing membrane cannot sustain a dense canopy.
+    const seconds = h.nutrients > 0 ? 75 : 900;
+    const ceiling = Math.min(1, (h.health ?? 1) * 4);
+    h.forest = Math.min(ceiling, h.forest + (step * (gardener ? 1.25 : 1)) / seconds);
+    h.nutrients = Math.max(0, h.nutrients - (h.forest < 1 ? 1 : 0.15));
+  } else if (!glass && h.growth === 1) {
+    h.nutrients = Math.max(0, h.nutrients - 0.15);
+  }
+  if (!glass && established) advanceGarden(h, gardener);
   if (h.forest >= 0.65 && bio.research >= 96 && h.nutrients > 0) {
     h.fruit += 1 + h.pollinators * 0.12;
     if (h.fruit >= 45) {
@@ -247,6 +331,7 @@ export function advanceBiology(
   const stations = sites.filter((s) => bioStations.includes(s.blueprintId));
   if (!stations.length && !state.biology) return;
   const b = (state.biology ??= newBiosphere());
+  settleSpores(b);
   const living = new Set(stations.map((s) => s.id));
   for (const id of Object.keys(b.beds)) if (!living.has(id)) delete b.beds[id];
   // Patches outlast the equipment that conditioned the ground.
@@ -254,6 +339,13 @@ export function advanceBiology(
   const residents =
     population?.residents.filter((r) => r.home && r.nutrition > 0 && r.hydration > 0).length ?? 0;
   b.waste = Math.min(24, (Math.round(b.waste * 24) + residents) / 24);
+  const gardeners = new Map<string, string>();
+  if (population)
+    for (const r of population.residents) {
+      if (!r.dome || !r.home || Math.min(r.energy, r.hydration, r.nutrition) < 10) continue;
+      const { task, phase } = schedule(r, population.clock);
+      if (task === 'tend' && phase >= 18 && phase < 30) gardeners.set(r.dome, r.name);
+    }
   let assigned = 0;
   for (const s of stations.sort((a, b) => a.id.localeCompare(b.id))) {
     const { id, blueprintId: type } = s;
@@ -298,10 +390,17 @@ export function advanceBiology(
       }
       continue;
     }
-    const h = (b.beds[id] ??= newHabitat(
-      id,
-      s.lineage && validLineage(s.lineage) ? s.lineage : undefined
-    ));
+    if (!b.beds[id]) {
+      const seed = newHabitat(id, s.lineage && validLineage(s.lineage) ? s.lineage : undefined);
+      if (type === DOME && s.parentDomeId) {
+        // The small lateral cap has already formed. Its first nutrients
+        // were paid by the parent over the preceding growth period.
+        seed.growth = budStart;
+        seed.nutrients = budReserve;
+      }
+      b.beds[id] = seed;
+    }
+    const h = b.beds[id];
     const point = worldPosition(s, origin);
     if (type === MAT) {
       const p = (b.patches[id] ??= { x: point.x, z: point.z, quality: 0.04, radius: 2, carry: 0 });
@@ -318,19 +417,49 @@ export function advanceBiology(
       continue;
     }
     const glass = type === GLASSHOUSE;
-    if (glass || b.research >= 70) enrich(h, stock);
+    if (glass || (h.health !== 0 && (h.growth === 1 || b.research >= 70))) enrich(h, stock, !glass);
     const quality = soilAt(b, point).quality;
     const mature = h.growth === 1;
-    succession(id, h, b, glass, quality);
+    const before = h.pods;
+    const gardener = gardeners.get(id);
+    succession(id, h, b, glass, quality, !!gardener);
+    if (!glass && h.health === 0) {
+      unit.status = 'Dome lost · dismantle and replant';
+      continue;
+    }
     if (!glass) {
+      // Each bud stores a finite share of the parent's nutrient surplus.
+      // Pausing preserves progress. No second payment when terrain loads.
+      if (
+        mature &&
+        !h.contained &&
+        (h.health ?? 1) >= 0.75 &&
+        h.forest >= 0.5 &&
+        h.nutrients >= 12 + budReserve / budSeconds &&
+        (h.budding ?? 0) < budCapacity(s) * budSeconds
+      ) {
+        h.budding = (h.budding ?? 0) + 1;
+        h.nutrients -= budReserve / budSeconds;
+      }
       if (!mature && h.growth === 1) h.pods = Math.min(3, h.pods + 1);
+      if (h.pods > before) disperse(b, id, point, sites, origin);
       const p = (b.patches[id] ??= { x: point.x, z: point.z, quality: 0, radius: 0, carry: 0 });
       p.radius = h.growth * 18;
       p.quality = h.growth * 0.32 + h.forest * 0.38;
     }
     unit.status =
       !glass && !mature
-        ? 'Inflating membrane'
+        ? s.parentDomeId && h.growth < 0.53
+          ? 'Expanding side bud'
+          : h.growth < 0.08
+            ? 'Rooting in regolith'
+            : h.growth < 0.33
+              ? 'Raising mushroom cap'
+              : h.growth < 0.53
+                ? 'Expanding stem'
+                : h.growth < 0.63
+                  ? 'Forming airlock'
+                  : 'Inflating membrane'
         : !glass && b.research < 70
           ? 'Waiting for forest research'
           : !h.nutrients
@@ -338,5 +467,10 @@ export function advanceBiology(
             : h.forest < 1
               ? 'Forest growing'
               : 'Forest flourishing';
+    if (!glass && h.growth === 1) {
+      if (!h.nutrients) unit.status = 'Feed soil or water · health declining';
+      else if (gardener) unit.status = gardener + ' · tending the garden';
+      else if ((h.health ?? 1) < 1) unit.status = 'Recovering';
+    }
   }
 }

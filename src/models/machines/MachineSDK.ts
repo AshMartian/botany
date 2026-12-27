@@ -232,7 +232,7 @@ const machinePurpose: Record<string, string> = {
   biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
   soil_reclaimer_01: 'Each cycle converts one regolith and one unit of habitat waste into soil.',
   mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
-  living_dome_01: 'Feed the forest and collect ripe pods to plant a new generation.',
+  living_dome_01: 'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
   mycelium_dome_01: 'Forest recreation and 48 extra pantry spaces. Supply soil to grow food.',
   commons_01: 'Provides recreation that helps the colony welcome more residents.',
   terrain_pad_01: 'Levels a building deck and provides access to the mine shaft below.',

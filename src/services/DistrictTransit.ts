@@ -2,6 +2,7 @@ import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { slidingGate } from '@/models/building/SlidingGate';
 import { useProductionStore } from '@/stores/productionStore';
 import { DOME } from '@/models/biology/Biosphere';
+import { graftReach } from '@/models/biology/Grafts';
 import {
   Color3,
   CreateBoxVertexData,
@@ -263,7 +264,14 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
   // Reserve the axial belt run even before a factory orders its first shipment.
   // The conveyor ends at 0.415 m and the near kerb starts at 1.94 m.
   const freight = link.a.blueprintId === FACTORY || link.b.blueprintId === FACTORY;
-  const pierSide = freight ? 1.2 : 0;
+  // Bear the bridge from the shoulder opposite the rover road. Keep the
+  // centre clear for a living passage below, even before both caps mature.
+  const graft =
+    link.a.blueprintId === DOME &&
+    link.b.blueprintId === DOME &&
+    Math.hypot(link.a.position.x - link.b.position.x, link.a.position.z - link.b.position.z) <=
+      graftReach;
+  const pierSide = graft ? -2.93 : freight ? 1.2 : 0;
   const firstPane = glass.shapes.length;
   const batches = [frame, glass, lights].map((batch) => ({ batch, first: batch.shapes.length }));
   const startInset = link.sideA === undefined ? 0 : 0.48;
@@ -342,9 +350,9 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       frame.drum(white, p.x, y + 0.14, p.z, freight ? 1.24 : 1.44, 1.1, 0.45);
       frame.drum(amber, p.x, y + 0.42, p.z, 0.97, 0.97, 0.11);
       const collar = p.add(new Vector3(0, -1.55, 0));
-      if (freight) {
+      if (freight || graft) {
         // The cantilever bears under both deck rails, clear of the belt and its freight.
-        const tip = point(link, d, -1.12);
+        const tip = point(link, d, graft ? 1.12 : -1.12);
         tip.y -= 0.48;
         frame.beam(steel, tip, p.add(new Vector3(0, -0.48, 0)), 0.46, 0.36, yaw + Math.PI / 2);
         frame.beam(white, collar, tip, 0.28, 0.25, yaw + Math.PI / 2);

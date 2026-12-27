@@ -10,6 +10,8 @@ import {
   StandardMaterial,
   Vector3,
 } from '@babylonjs/core';
+import { DOME } from '@/models/biology/Biosphere';
+import { mushroomForm } from '@/models/biology/DomeProfile';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
 import Prefabs from '@/models/scene/Prefabs';
@@ -56,7 +58,16 @@ it('grounds every procedural structure at its saved support surface, including r
   for (const bp of BuildRegistry.getAllBlueprints()) {
     const data = site(bp.id);
     await BuildingSpawnService.spawnSingleBuilding(scene, store, data);
-    expect(bottom(data.id), bp.id).toBeCloseTo(40, 4);
+    // Only the initial fruiting body sits partly underground. The roots and
+    // the level building anchor stay on the same surface as every other site.
+    if (bp.id === DOME) {
+      const fan = scene.meshes.find(
+        (m) => m.metadata?.buildingId === data.id && m.name.endsWith('_fan_tissue')
+      );
+      expect(fan?.computeWorldMatrix(true).getTranslation().y).toBeCloseTo(40, 4);
+      expect(fan?.getBoundingInfo().boundingBox.minimumWorld.y).toBeCloseTo(40, 4);
+      expect(bottom(data.id)).toBeCloseTo(40 - mushroomForm(0).depth, 4);
+    } else expect(bottom(data.id), bp.id).toBeCloseTo(40, 4);
   }
 });
 it('grounds all prefab roots and keeps the cached materials intact after dismantling', async () => {

@@ -20,6 +20,10 @@ const occupants = new WeakMap<Scene, Visitor[]>();
 export function reportOccupants(scene: Scene, crew: Visitor[]) {
   occupants.set(toRaw(scene), crew);
 }
+// Includes middle-distance silhouettes as well as articulated residents.
+export function crewVisitors(scene: Scene): readonly Visitor[] {
+  return occupants.get(toRaw(scene)) ?? [];
+}
 const proximity = new WeakMap<Scene, number>();
 export function doorwayInfluence(scene: Scene) {
   return proximity.get(toRaw(scene)) ?? 0;

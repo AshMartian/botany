@@ -79,7 +79,8 @@ export const useQuestStore = defineStore('quests', {
         data.disabled,
         data.stored,
         data.food,
-        machines.powerGridStats.efficiency
+        machines.powerGridStats.efficiency,
+        production.data.biology
       );
       const generation = machines.powerGridStats.totalGenerationKw;
       const rows: QuestObjective[] = [

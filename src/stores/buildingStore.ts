@@ -1,4 +1,5 @@
 import { type FloorPlan, copyPlan, planRadius, plotCost } from '@/models/building/FloorPlan';
+import { nextDaughter } from '@/models/biology/Budding';
 import { DOME, validLineage, type Lineage } from '@/models/biology/Biosphere';
 import type { PolygonPad } from '@/models/building/PadPolygon';
 import type { LineDraft } from '@/models/building/SitePlan';
@@ -47,6 +48,9 @@ const STORE_NAME = 'placed-structures';
 let buildingDbInstance: IDBPDatabase | null = null;
 
 export interface PlacedBuildingData {
+  parentDomeId?: string;
+  /** One bit per fully funded daughter. Dismantling never regrows a spent bud. */
+  expandedBuds?: number;
   floorPlan?: FloorPlan;
   id: string;
   blueprintId: string;
@@ -291,6 +295,48 @@ export const useBuildingStore = defineStore('building', {
       await tx.done;
     },
 
+    // A lateral bud is funded by the parent's saved nutrient reserve. Save
+    // its spent slot and the new anchor atomically in the structures DB.
+    async spreadDomes(enabled: (id: string) => boolean) {
+      const terrain = globalThis.terrainManager;
+      if (!terrain || this.isPlacementPending || this.isPlacing) return;
+      const state = useProductionStore().data;
+      if (!state.biology) return;
+      for (const parent of this.placedBuildings) {
+        if (parent.blueprintId !== DOME || !enabled(parent.id)) continue;
+        const sprout = nextDaughter(
+          parent,
+          this.placedBuildings,
+          state,
+          (x, z) => terrain.sampleHeightAtEngine(x, z)?.y
+        );
+        if (!sprout) continue;
+        this.isPlacementPending = true;
+        try {
+          const db = await getBuildingDb();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          const saved: PlacedBuildingData | undefined = await tx.store.get(parent.id);
+          if (!saved || (saved.expandedBuds ?? 0) !== (parent.expandedBuds ?? 0)) {
+            await tx.done;
+            return;
+          }
+          const mask = (saved.expandedBuds ?? 0) | sprout.bit;
+          await Promise.all([
+            tx.store.add(sprout.child),
+            tx.store.put({ ...saved, expandedBuds: mask }),
+            tx.done,
+          ]);
+          parent.expandedBuds = mask;
+          this.placedBuildings.push(sprout.child);
+          return sprout.child.id;
+        } catch (error) {
+          console.warn('Could not save daughter dome. The bud will retry.', error);
+          return;
+        } finally {
+          this.isPlacementPending = false;
+        }
+      }
+    },
     async initializeBuildingStore() {
       this.placedBuildings = await loadPlacedBuildingsFromDB();
       console.log('Building store initialized, loaded buildings:', this.placedBuildings);

@@ -1,0 +1,162 @@
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { rotationYaw } from '@/models/building/FoundationFootprint';
+import { DOME, type Biosphere } from '@/models/biology/Biosphere';
+import type { ProductionSite } from '@/models/machines/Production';
+import { smooth, type CrewPose } from './CrewRoute';
+import { BLOCK, schedule, type Population, type Resident } from './Residents';
+
+function approach(site: ProductionSite, x: number, z: number) {
+  const a = rotationYaw(site.rotation);
+  return {
+    x: site.position.x + x * Math.cos(a) + z * Math.sin(a),
+    z: site.position.z + z * Math.cos(a) - x * Math.sin(a),
+  };
+}
+function doorstep(home: ProductionSite, person: Resident) {
+  return approach(home, person.bed - 1.5, home.blueprintId === 'residential_tower_01' ? 7 : 5.5);
+}
+
+// Look for a short, clear walk between the two exterior doors. Fall back to
+// the usual habitat schedule if the approach runs through another building.
+function walkLength(
+  home: ProductionSite,
+  dome: ProductionSite,
+  r: Resident,
+  sites: readonly ProductionSite[]
+) {
+  const start = doorstep(home, r),
+    end = approach(dome, 0, 10.5);
+  const dx = end.x - start.x,
+    dz = end.z - start.z;
+  const length = Math.hypot(dx, dz);
+  if (length > 30 || Math.abs(home.position.y - dome.position.y) > 5) return Infinity;
+  for (const s of sites) {
+    if (s.blueprintId === 'terrain_pad_01') continue;
+    const x = s.position.x - start.x,
+      z = s.position.z - start.z;
+    const t = Math.max(0, Math.min(1, (x * dx + z * dz) / (length * length || 1)));
+    const clearance =
+      s === home
+        ? home.blueprintId === 'residential_tower_01'
+          ? 6
+          : 4.4
+        : s === dome
+          ? 9
+          : (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) + 0.35;
+    if (Math.hypot(x - dx * t, z - dz * t) < clearance) return Infinity;
+  }
+  return length;
+}
+
+export function assignVisits(
+  population: Population,
+  sites: readonly ProductionSite[],
+  bio: Biosphere | undefined,
+  disabled: Record<string, boolean>,
+  studying: Set<number>,
+  online: boolean
+) {
+  const gardens = sites.filter((s) => {
+    const h = bio?.beds[s.id];
+    return online && s.blueprintId === DOME && !disabled[s.id] && h?.growth === 1 && h.health !== 0;
+  });
+  const occupied = new Set<string>();
+  const starting: Resident[] = [];
+  for (const person of population.residents) {
+    if (!gardens.length) {
+      if (person.dome) delete person.dome;
+      continue;
+    }
+    const { task, phase } = schedule(person, population.clock);
+    const available =
+      person.home &&
+      (task === 'tend' || task === 'gather') &&
+      !studying.has(person.id) &&
+      Math.min(person.energy, person.hydration, person.nutrition) >= 10;
+    // Do not redirect workers in mid-stride if a closer plot ripens.
+    if (available && phase > 0 && person.dome && gardens.some((g) => g.id === person.dome)) {
+      occupied.add(person.dome);
+      continue;
+    }
+    if (person.dome) delete person.dome;
+    if (available && phase === 0) starting.push(person);
+  }
+  for (const person of starting) {
+    const { task } = schedule(person, population.clock);
+    const home = sites.find((s) => s.id === person.home);
+    if (!home) continue;
+    let best = Infinity;
+    for (const g of gardens) {
+      if (occupied.has(g.id)) continue;
+      const h = bio?.beds[g.id];
+      if (!h) continue;
+      if (task === 'gather' && h.forest < 0.25) continue;
+      const distance = walkLength(home, g, person, sites);
+      const score = distance - (task === 'tend' && h.garden?.plots.some(Boolean) ? 30 : 0);
+      if (score < best) {
+        best = score;
+        person.dome = g.id;
+      }
+    }
+    if (person.dome) occupied.add(person.dome);
+  }
+}
+
+// The same 48 s duty clock drives walking, both pressure seals and tending.
+// Coordinates are recalculated from current anchors after an origin shift.
+export function visitRoute(
+  home: ProductionSite,
+  dome: ProductionSite,
+  r: Resident,
+  time: number
+): CrewPose {
+  const { phase, task } = schedule(r, time);
+  const t = Math.min(phase, BLOCK - phase);
+  const start = doorstep(home, r),
+    end = approach(dome, 0, 10.5);
+  const yaw = rotationYaw(dome.rotation);
+  const goal = task === 'tend' ? 1.72 : -1.6;
+  function at(s: number) {
+    if (s < 11.5) {
+      const f = Math.max(0, s / 11.5);
+      return { x: start.x + (end.x - start.x) * f, z: start.z + (end.z - start.z) * f };
+    }
+    // Hold in the throat for both diaphragms to cycle.
+    const z =
+      10.5 -
+      4.28 * Math.min(1, (s - 11.5) / 2.5) -
+      3.62 * Math.max(0, Math.min(1, (s - 14.95) / 2.45));
+    return approach(dome, goal * smooth((s - 16) / 1.8), z);
+  }
+  const p = at(t),
+    a = at(t - 0.01),
+    b = at(t + 0.01);
+  const speed = Math.hypot(b.x - a.x, b.z - a.z) / 0.02;
+  const returning = phase > BLOCK / 2;
+  const facing =
+    speed > 0.01
+      ? Math.atan2(b.x - a.x, b.z - a.z) + (returning ? Math.PI : 0)
+      : yaw +
+        (t >= 17.8
+          ? task === 'tend'
+            ? Math.PI / 2
+            : Math.PI + 0.6 * Math.sin(phase * 0.55)
+          : returning
+            ? 0
+            : Math.PI);
+  return {
+    x: p.x - home.position.x,
+    z: p.z - home.position.z,
+    facing,
+    speed,
+    moving: speed > 0.01,
+    floor: smooth((t - 12.6) / 0.75),
+    sealed: true,
+    removal: 0,
+    job: task === 'tend' ? 'tend' : 'gather',
+    seatSide: 0,
+    station: -1,
+    activity: task === 'tend' ? smooth((t - 17.8) / 0.5) : 0,
+    phase: 12 + 1.1 * Math.sin(phase * 1.15),
+  };
+}

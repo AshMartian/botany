@@ -1,3 +1,4 @@
+import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, MAT, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { useMaterialStore } from './materialStore';
 import { candidatesNear, discoverOre, newOreState } from '@/models/terrain/UndergroundOre';
@@ -615,6 +616,26 @@ export const useProductionStore = defineStore('production', {
         return 'Route saved. Cargo moves while this rover is enabled and its battery has charge.';
       });
     },
+    async containDome(id: string, contained: boolean) {
+      return this.transact(({ production }) => {
+        const h = production.biology?.beds[id];
+        if (this.site(id).blueprintId !== DOME || !h || h.health === 0)
+          throw Error('Choose a living dome.');
+        h.contained = contained;
+        return contained ? 'Side expansion paused.' : 'Side buds can expand on clear ground.';
+      });
+    },
+    async manageGarden(id: string, action: GardenAction) {
+      return this.transact(({ production }) => {
+        if (
+          this.site(id).blueprintId !== DOME ||
+          !production.biology ||
+          !useMachineStore().isMachineEnabled(id)
+        )
+          throw Error('Select an active living dome.');
+        return manageGarden(production.biology, id, action);
+      });
+    },
     async collectCulture(id: string, item: 'mycelium_culture' | 'dome_spore') {
       return this.transact((draft) => {
         const site = this.site(id);
@@ -674,6 +695,8 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Service Depot buffers accept Maintenance Kits.');
         if (direction === 'deposit') {
+          if (site.blueprintId === DOME && draft.production.biology?.beds[id]?.health === 0)
+            throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
             throw new Error('Machine buffer full.');
           if (itemId === 'dome_spore' && draft.items.some((i) => i.id === itemId && i.lineage))
@@ -725,7 +748,7 @@ export const useProductionStore = defineStore('production', {
       )
         return;
       const machines = useMachineStore();
-      await this.transact((draft) => {
+      const advanced = await this.transact((draft) => {
         const energy = sites.some((s) => s.factoryLayout === 1)
           ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
           : undefined;
@@ -751,6 +774,8 @@ export const useProductionStore = defineStore('production', {
         );
         return '';
       }, true);
+      if (advanced && this.data.biology)
+        await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id));
     },
   },
 });

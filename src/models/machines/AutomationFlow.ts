@@ -112,6 +112,8 @@ export function readRoute(
       'No water is crossing this span. Check demand and other connections.'
     );
   }
+  if (dest.blueprintId === DOME && data.biology?.beds[l.to]?.health === 0)
+    return blocked('Dome lost', 'Reroute the belt to another dome.', l.to);
   const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
   if (payer) {
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
@@ -231,6 +233,20 @@ export function automationFlow({
     }
     if (type === MAT || type === DOME || type === GLASSHOUSE) {
       const h = data.biology?.beds[id];
+      if (type === DOME && h?.health === 0)
+        return blocked('Dome lost', 'Dismantle and plant a fresh spore.');
+      if (type === DOME && h?.growth === 1 && !h.nutrients) {
+        const health = h.health ?? 1;
+        const alert = reading(
+          'blocked',
+          Math.ceil(health * 100) + '% health',
+          'Feed soil or water by hand or belt.' + (h.pods ? ' ' + h.pods + ' ripe pods.' : ''),
+          undefined,
+          health
+        );
+        alert.need = { itemId: 'soil', quantity: 1 };
+        return alert;
+      }
       const patch = data.biology?.patches[id];
       const value =
         type === MAT

@@ -104,6 +104,11 @@ import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import { activePlacement } from '@/services/BuildingPlacementService';
+import { DOME, soilAt } from '@/models/biology/Biosphere';
+import { maxDomeSpacing } from '@/models/biology/DomeSpacing';
+import { graftRoute, graftReach } from '@/models/biology/Grafts';
+import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -111,6 +116,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
 import { EXTRACTOR, TANK, PIPE, FARM, SEEDER, HOSE_RANGE } from '@/models/machines/Irrigation';
+const production = useProductionStore();
 const quests = useQuestStore();
 const colony = useColonyStore(),
   machine = useMachineStore(),
@@ -151,6 +157,37 @@ const markers = shallowRef<{ key: string; left: number }[]>([]);
 const line = computed(() => {
   const aim = colony.aim,
     type = buildings.selectedBlueprintId;
+  if (buildings.isPlacing && aim && type === DOME) {
+    const bio = production.data.biology;
+    const { quality } = soilAt(bio, WorldManager.toGlobal(new Vector3(aim.x, 0, aim.z)));
+    const label = 'Soil ' + Math.round(quality * 100) + '%';
+    const ghost = activePlacement()?.getGhostMesh();
+    if (!ghost?.rotationQuaternion || !buildings.canPlace) return label;
+    const preview = {
+      id: 'dome-preview',
+      blueprintId: DOME,
+      placedByPlayerId: '',
+      position: { ...aim, y: ghost.position.y },
+      rotation: ghost.rotationQuaternion,
+    };
+    let nearby = false;
+    for (const other of buildings.placedBuildings) {
+      if (other.blueprintId !== DOME || bio?.beds[other.id]?.health === 0) continue;
+      const d = Math.hypot(aim.x - other.position.x, aim.z - other.position.z);
+      if (d > graftReach) continue;
+      if (d <= maxDomeSpacing)
+        return label + ' · Shared roof as domes grow (' + d.toFixed(1) + ' m)';
+      nearby = true;
+      if (graftRoute(preview, other, buildings.placedBuildings, production.data.lines ?? []))
+        return label + ' · Can join neighbour at maturity (' + d.toFixed(1) + ' m)';
+    }
+    return (
+      label +
+      (nearby
+        ? ' · Align side walls and clear the route'
+        : ' · Overlap at 12–16.6 m or link at 26–34 m')
+    );
+  }
   if (
     !buildings.isPlacing ||
     !aim ||

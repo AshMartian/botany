@@ -29,6 +29,9 @@ import {
   newBiosphere,
   newHabitat,
   pickSpore,
+  sporeFlight,
+  sporeSites,
+  sporeMaturity,
   splitGround,
   soilAt,
   gardenFood,
@@ -90,7 +93,8 @@ it('uses one awake resident per powered center and waits for field evidence betw
   expect(h.growth).toBe(1);
   expect(h.pods).toBeGreaterThanOrEqual(1);
   expect(state.biology?.research).toBe(70);
-  expect(h.forest).toBe(0);
+  expect(h.forest).toBeGreaterThan(0);
+  expect(h.forest).toBeLessThan(0.2);
   state.units.dome.stock.soil = 2;
   run(240);
   expect(state.biology?.research).toBe(96);
@@ -248,4 +252,65 @@ it('runs from a staffed lab to a field harvest using saved inventory and the on-
   await glance.perform(dome);
   expect(pack.items.find((i) => i.id === 'dome_spore')?.lineage?.generation).toBe(2);
   expect(production.data.biology?.beds[dome].pods).toBe(0);
+});
+
+it('settles loose spores after travel, keeps the pod and grows daughters faster on the patch', () => {
+  const state = newProduction(),
+    bio = (state.biology = newBiosphere());
+  const mother = site('parent', DOME);
+  const h = (bio.beds.parent = newHabitat('parent'));
+  h.growth = 0.999;
+  const keys = sporeSites('parent');
+  for (let i = 0; i < 4; i++) advanceBiology(state, [mother], () => 1, origin);
+  const first = bio.patches[keys[0]];
+  expect(first.sporeAge).toBe(3);
+  expect(h.pods).toBe(1);
+  const distance = Math.hypot(first.x - origin.x, first.z - origin.z);
+  expect(distance).toBeGreaterThanOrEqual(28);
+  expect(distance).toBeLessThanOrEqual(34);
+  const saved = restoreProduction(JSON.parse(JSON.stringify(state)));
+  const resumed = saved.biology;
+  if (!resumed) throw Error('Lost spore patches on reload');
+  const offset = { x: 100, z: -90 };
+  const shifted = { ...mother, position: { x: origin.x - offset.x, z: origin.z - offset.z, y: 0 } };
+  const tick = () => advanceBiology(saved, [shifted], () => 1, offset);
+  for (let t = 3; t < sporeFlight; t++) tick();
+  expect(soilAt(resumed, first).quality).toBe(0);
+  for (let t = sporeFlight; t < sporeMaturity; t++) tick();
+  expect(resumed.patches[keys[0]]).toMatchObject({
+    x: first.x,
+    z: first.z,
+    quality: 0.58,
+    radius: 6,
+  });
+  expect(splitGround(resumed, first, 10)).toEqual({ soil: 4, regolith: 6 });
+  const genes = pickSpore(resumed, 'parent');
+  for (let i = 0; i < 240; i++) tick();
+  expect(resumed.beds.parent.pods).toBe(3);
+  expect(Object.keys(resumed.beds)).toEqual(['parent']);
+  expect(Object.keys(resumed.patches).sort()).toEqual(['parent', ...keys].sort());
+  const daughter = {
+    ...site('sprout', DOME),
+    lineage: genes,
+    globalPosition: { x: first.x, y: 0, z: first.z },
+  };
+  const control = { ...site('control', DOME, 1000), lineage: genes };
+  advanceBiology(saved, [shifted, daughter, control], () => 1, offset);
+  expect(resumed.beds.sprout.growth).toBeGreaterThan(resumed.beds.control.growth);
+  resumed.patches[keys[0]].sporeAge = sporeMaturity + 1;
+  expect(() => restoreProduction(saved)).toThrow(/biosphere/);
+});
+
+it('keeps harvest possible if the colony already surrounds the parent', () => {
+  const state = newProduction(),
+    bio = (state.biology = newBiosphere());
+  const h = (bio.beds.parent = newHabitat('parent'));
+  h.growth = 0.999;
+  const neighbours = Array.from({ length: 8 }, (_, i) => ({
+    ...site('other' + i, 'storage_depot_01'),
+    position: { x: 30 * Math.sin((i * Math.PI) / 4), y: 0, z: 30 * Math.cos((i * Math.PI) / 4) },
+  }));
+  advanceBiology(state, [site('parent', DOME), ...neighbours], () => 1, origin);
+  expect(Object.keys(bio.patches)).toEqual(['parent']);
+  expect(pickSpore(bio, 'parent').generation).toBe(2);
 });

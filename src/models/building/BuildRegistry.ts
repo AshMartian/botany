@@ -362,7 +362,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'living_dome_01',
       'Living Spore Dome',
-      'Plant a lab spore or a harvested pod. Fertile ground accelerates growth. Supply soil for a forest, then harvest daughter spores.',
+      'Plant on fertile ground. Feed soil or water to grow two full-size daughters. Plant 12–16.6 m from another dome to share a roof.',
       { 'Dome Spore': 1 },
       '',
       Vector3.Zero(),

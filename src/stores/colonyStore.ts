@@ -1,4 +1,13 @@
-import { LAB, GLASSHOUSE, DOME, gardenFood, researchers, studyBlock } from '@/models/biology/Biosphere';
+import { assignVisits } from '@/services/DomeVisits';
+import {
+  LAB,
+  GLASSHOUSE,
+  DOME,
+  type Biosphere,
+  gardenFood,
+  researchers,
+  studyBlock,
+} from '@/models/biology/Biosphere';
 import type { WaterOutbox } from '@/models/machines/UtilityTransfers';
 import { newShortage, restoreShortage, advanceShortage } from '@/models/machines/EssentialServices';
 import {
@@ -62,6 +71,7 @@ export function initial() {
   return {
     spent: {} as Quantities,
     waterProduced: {} as Quantities,
+    gardenReceipts: {} as Quantities,
     waterReceipts: {} as Record<string, boolean>,
     waterOutbox: {} as Record<string, WaterOutbox>,
     waterFrame: null as ResourceFrame | null,
@@ -190,6 +200,7 @@ function load(): ReturnType<typeof initial> {
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
+    restored.gardenReceipts = entries(saved.gardenReceipts, (v): v is number => finite(v));
     restored.spent = entries(saved.spent, (value): value is number => finite(value));
     restored.stored = entries(saved.stored, (value): value is number => finite(value, 0, CAPACITY));
     restored.inlets = entries(saved.inlets, (value): value is string => typeof value === 'string');
@@ -250,7 +261,8 @@ export function readiness(
   disabled: Record<string, boolean>,
   stored: Quantities,
   food: number,
-  power: number
+  power: number,
+  bio?: Biosphere
 ) {
   const count = (type: string) =>
     sites.filter((s) => s.blueprintId === type && !disabled[s.id]).length;
@@ -259,9 +271,21 @@ export function readiness(
     0
   );
   const homes = (count('habitat_dome_01') + count('residential_tower_01')) * 4;
+  const gardens = sites.filter((s) => {
+    const h = bio?.beds[s.id];
+    return s.blueprintId === DOME && !disabled[s.id] && h?.growth === 1 && h.health !== 0;
+  });
   const jobs =
-    count(LAB) + count(FARM) * 2 + count(EXTRACTOR) + count(LANDER) + count('industrial_factory_01') * 8;
-  const recreation = count('commons_01') * 6 + count('mycelium_dome_01') * 24;
+    gardens.length +
+    count(LAB) +
+    count(FARM) * 2 +
+    count(EXTRACTOR) +
+    count(LANDER) +
+    count('industrial_factory_01') * 8;
+  const recreation =
+    count('commons_01') * 6 +
+    count(GLASSHOUSE) * 24 +
+    gardens.filter((s) => (bio?.beds[s.id]?.forest ?? 0) >= 0.5).length * 6;
   return {
     homes,
     jobs,
@@ -398,6 +422,7 @@ export const useColonyStore = defineStore('colony', {
       delete d.mines[id];
       delete d.names[id];
       delete d.stored[id];
+      delete d.gardenReceipts[id];
       delete d.inlets[id];
       for (const [consumer, source] of Object.entries(d.inlets))
         if (source === id) delete d.inlets[consumer];
@@ -548,7 +573,18 @@ export const useColonyStore = defineStore('colony', {
         if (d.disabled[s.id]) continue;
         if (bio && (s.blueprintId === DOME || (s.blueprintId === GLASSHOUSE && efficiency >= 1))) {
           const bed = bio.beds[s.id];
-          if (bed?.nutrients && d.food < pantry) d.food = Math.min(pantry, d.food + gardenFood(bed));
+          // Production and colony snapshots commit separately. Credit only
+          // the unclaimed portion of the lifetime harvest, including after
+          // a reload or a harvest made while the pantry was full.
+          const receipts = d.gardenReceipts[s.id] ?? 0;
+          const unclaimed = (bed?.garden?.produce ?? 0) - receipts;
+          if (unclaimed > 0 && d.food < pantry) {
+            const food = Math.min(unclaimed, pantry - d.food);
+            d.gardenReceipts[s.id] = receipts + food;
+            d.food += food;
+          }
+          if (bed?.nutrients && d.food < pantry)
+            d.food = Math.min(pantry, d.food + gardenFood(bed));
         }
         const c = routes.get(s.id);
         if (c?.drawn) {
@@ -592,7 +628,7 @@ export const useColonyStore = defineStore('colony', {
           }
         }
       }
-      const support = readiness(sites, d.disabled, d.stored, d.food, efficiency);
+      const support = readiness(sites, d.disabled, d.stored, d.food, efficiency, bio);
       if (support.capacity > d.settlers) {
         if (++d.arrival >= 30) {
           d.settlers++;
@@ -626,10 +662,11 @@ export const useColonyStore = defineStore('colony', {
             .slice(0, labs)
             .map((r) => r.id)
         );
+        assignVisits(d, sites, bio, d.disabled, studying, efficiency >= 1);
         // One worker per active circuit. Only credit the extra output that fits.
         farms.sort((a, b) => b - a);
         growers
-          .filter((r) => !studying.has(r.id))
+          .filter((r) => !r.dome && !studying.has(r.id))
           .slice(0, farms.length)
           .forEach((worker, i) => {
             const gain = Math.min(

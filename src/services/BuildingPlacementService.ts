@@ -1,3 +1,5 @@
+import { DOME } from '@/models/biology/Biosphere';
+import { domeOverlapIssue } from '@/models/biology/DomeSpacing';
 import { planRadius } from '@/models/building/FloorPlan';
 import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
 import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
@@ -673,6 +675,9 @@ export default class BuildingPlacementService {
       }
     }
     const placedBuildings = this.buildingStore.placedBuildings;
+    const spore = this.currentBlueprint.id === DOME
+      ? { position: this.targetGhostPosition, rotation: Quaternion.FromEulerAngles(0, this.currentRotationY, 0) }
+      : undefined;
 
     for (let i = 0; i < placedBuildings.length; i++) {
       const placed = placedBuildings[i];
@@ -705,7 +710,18 @@ export default class BuildingPlacementService {
         if (touchesOutline(candidate,other,clearance)) return false;
       } else if (circleCollision) {
         const minDistance = candidateRadius + placedRadius + clearance;
-        if ((candidateX-position.x)**2 + (candidateZ-position.z)**2 < minDistance**2) return false;
+        if ((candidateX-position.x)**2 + (candidateZ-position.z)**2 >= minDistance**2) continue;
+        // Only living shells can share ground. The regular earthworks quote
+        // still excludes the existing dome's protected support vertices.
+        if (!spore || placed.blueprintId !== DOME) return false;
+        const state = useProductionStore().data;
+        if (state.biology?.beds[placed.id]?.health === 0 ||
+            state.recovery?.['building:' + placed.id]?.phase === 'reserved') {
+          this.routeConflict = 'Choose a living neighbour or dismantle the old shell';
+          return false;
+        }
+        this.routeConflict = domeOverlapIssue(spore, placed, placedBuildings);
+        if (this.routeConflict) return false;
       } else {
         const candidateShape = footprintPolygon(candidateFootprint, candidateX, candidateZ, this.currentRotationY, clearance / 2);
         const placedShape = footprintPolygon(placedFootprint, position.x, position.z, rotationYaw(placed.rotation), clearance / 2);
@@ -801,6 +817,12 @@ export default class BuildingPlacementService {
       this.evaluateEarthworksNow();
     }
 
+    // A neighbouring dome can die or sprout another branch between a
+    // preview and a click. Recheck before charging the player for a spore.
+    if (this.currentBlueprint.id === DOME && !this.validatePosition()) {
+      this.syncPlacementFeedback(false);
+      return;
+    }
     if (this.buildingStore.canPlace && this.currentBlueprint) {
       const chunkId = this.lastHitChunkId;
       const groundPoint = this.lastHitGroundPoint.clone();

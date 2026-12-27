@@ -5,6 +5,7 @@ import { headJoint } from './CrewHelmet';
 import { actor } from './CrewActor';
 import { crewCrowd, rigSlots, type CrewSample } from './CrewCrowd';
 import { isHabitatGlazed } from '@/models/building/HabitatLOD';
+import { visitRoute } from './DomeVisits';
 import type { Resident } from './Residents';
 import { crewRoute, turn, type CrewPose } from './CrewRoute';
 import { TOWER, commute, trip } from './DistrictRoutes';
@@ -209,6 +210,7 @@ function createCrew(scene: Scene) {
 
   type Home = { building: PlacedBuildingData; yaw: number; powered: boolean; opaque: boolean };
   const homes = new Map<string, Home>();
+  const gardens = new Map<string, PlacedBuildingData>();
   let time = colony.data.clock;
   const maxDistance = 120;
   function locate(person: Resident, index: number, home: Home) {
@@ -216,7 +218,11 @@ function createCrew(scene: Scene) {
     const p = building.position;
     let route: CrewPose;
     let y = p.y + 0.36;
-    if (building.blueprintId === TOWER) {
+    const destination = person.dome && gardens.get(person.dome);
+    if (destination) {
+      route = visitRoute(building, destination, person, time);
+      y = destination.position.y + 0.11;
+    } else if (building.blueprintId === TOWER) {
       // An assigned resident follows a single route. Fallback rounds stay
       // outside the tower's +Z airlock when there is no powered connection.
       const walk = commute(scene, person, time);
@@ -259,19 +265,21 @@ function createCrew(scene: Scene) {
 
   function reconcile(roster: Resident[]) {
     homes.clear();
+    gardens.clear();
     const camera = scene.activeCamera?.globalPosition;
     if (!camera) return;
     const grid = machines.powerGridStats;
     const online = grid.totalGenerationKw > 0 && grid.efficiency >= 1;
     for (const building of toRaw(buildings.placedBuildings)) {
+      if (building.blueprintId === 'living_dome_01') gardens.set(building.id, building);
       if (
         (building.blueprintId !== 'habitat_dome_01' && building.blueprintId !== TOWER) ||
         colony.data.disabled[building.id]
       )
         continue;
       const { position: p, rotation: q } = building;
-      // A tower commuter can be nearly a full span away from their home.
-      const range = maxDistance + (building.blueprintId === TOWER ? 48 : 10);
+      // A tower commuter or gardener may be a full span away from home.
+      const range = maxDistance + 48;
       if ((p.x - camera.x) ** 2 + (p.z - camera.z) ** 2 > range ** 2) continue;
       homes.set(building.id, {
         building,
