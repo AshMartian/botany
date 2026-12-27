@@ -93,6 +93,11 @@ function validatePatch(patch: VolumePatch): void {
 function validateBrush(brush: VolumeBrush): void {
   assertFinite([brush.center.x, brush.center.y, brush.center.z, brush.radius], 'volume brush');
   if (brush.radius <= 0) throw new Error('Volume brush radius must be positive.');
+  if (brush.axis) {
+    const { x, y, z } = brush.axis;
+    assertFinite([x, y, z], 'bore axis');
+    if (Math.hypot(x, y, z) <= 0) throw new Error('Bore axis must be nonzero.');
+  }
   for (const column of brush.protectedColumns ?? []) {
     assertFinite(
       [column.x, column.z, column.radius, column.top, column.bottom],
@@ -139,20 +144,38 @@ function createColumn(patch: VolumePatch): Manifold {
   );
 }
 
+function brushShape(brush: VolumeBrush): Manifold {
+  const { Manifold: Solid } = runtime();
+  if (!brush.axis) return Solid.sphere(brush.radius, 32);
+  const { x, y, z } = brush.axis;
+  const cylinder = Solid.cylinder(2 * Math.hypot(x, y, z), brush.radius, brush.radius, 32, true);
+  try {
+    // Manifold cylinders run along local +Z. Pitch before yaw to follow the grade.
+    const degrees = 180 / Math.PI;
+    return cylinder.rotate([
+      -Math.atan2(y, Math.hypot(x, z)) * degrees,
+      Math.atan2(x, z) * degrees,
+      0,
+    ]);
+  } finally {
+    cylinder.delete();
+  }
+}
+
 function cutterFor(patch: VolumePatch, brush: VolumeBrush): Manifold {
   validateBrush(brush);
   const { Manifold: Solid } = runtime();
   const { origin } = patch;
-  const sphere = Solid.sphere(brush.radius, 32);
+  const shape = brushShape(brush);
   let cutter: Manifold;
   try {
-    cutter = sphere.translate([
+    cutter = shape.translate([
       brush.center.x - origin.x,
       brush.center.y - origin.y,
       brush.center.z - origin.z,
     ]);
   } finally {
-    sphere.delete();
+    shape.delete();
   }
   try {
     for (const column of brush.protectedColumns ?? []) {
@@ -322,7 +345,9 @@ export function measureVolumeCutRegions(
           region.center.y - brush.center.y,
           region.center.z - brush.center.z
         ) >=
-        region.radius + brush.radius
+        region.radius +
+          brush.radius +
+          (brush.axis ? Math.hypot(brush.axis.x, brush.axis.y, brush.axis.z) : 0)
       ) {
         amounts[region.id] = 0;
         continue;

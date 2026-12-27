@@ -2,7 +2,6 @@ import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { slidingGate } from '@/models/building/SlidingGate';
 import { useProductionStore } from '@/stores/productionStore';
 import { DOME } from '@/models/biology/Biosphere';
-import { graftReach } from '@/models/biology/Grafts';
 import {
   Color3,
   CreateBoxVertexData,
@@ -22,11 +21,16 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useTransitStore } from '@/stores/transitStore';
 import { useAppStore } from '@/stores/appStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { recoverBasementRider } from './StationLift';
 import {
   districtRoutes,
   district,
   FACTORY,
   point,
+  roadPoint,
+  ROAD_SIDE,
+  ROAD_RADIUS,
   shuttleOffset,
   lanes,
   type Link,
@@ -97,7 +101,7 @@ class Parts {
       const surface = this.surfaces.get(shape);
       if (surface) {
         const {
-          link: { start, yaw, length, slope },
+          link: { start, yaw, length },
           paint,
         } = surface;
         const sin = Math.sin(yaw),
@@ -107,11 +111,14 @@ class Parts {
             z = v[k + 2] - start.z;
           const along = x * sin + z * cos;
           if (paint === undefined) {
-            coords[offset + k] = v[k + 1] - start.y - along * slope;
+            coords[offset + k] = v[k + 1] - point(surface.link, along).y;
             coords[offset + k + 1] = (along * Math.ceil(length / 3.5)) / length;
           } else {
-            coords[offset + k] = x * cos - z * sin - 3.55;
-            coords[offset + k + 1] = (along * (surface.link.road.length - 1)) / length;
+            coords[offset + k] = x * cos - z * sin - ROAD_SIDE;
+            coords[offset + k + 1] =
+              ((along - (surface.link.roadStart ?? 0)) *
+                Math.ceil(roadLength(surface.link) / 3.5)) /
+              roadLength(surface.link);
             coords[offset + k + 2] = paint ? 2 : 1;
           }
         }
@@ -259,32 +266,76 @@ class Parts {
   }
 }
 
+const roadLength = (line: Link) => (line.roadEnd ?? line.length) - (line.roadStart ?? 0);
+
+// Extrude the four longitudinal faces between changes of grade. Give adjacent
+// panels matching, vertical ends and no internal caps for a smooth collision
+// surface, including the inside of a curved pressure sleeve.
+function profile(line: Link, road = false) {
+  const start = road ? (line.roadStart ?? 0) : 0;
+  const length = road ? roadLength(line) : line.length;
+  const heights = road ? line.road : (line.deck ?? [line.start.y, point(line, line.length).y]);
+  const sections = heights.flatMap((y, i) =>
+    i && i < heights.length - 1 && Math.abs(2 * y - heights[i - 1] - heights[i + 1]) < 1e-6
+      ? []
+      : [{ d: (length * i) / (heights.length - 1), y }]
+  );
+  return (
+    batch: Parts,
+    color: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    roll = 0
+  ) => {
+    const shape = new VertexData();
+    const vertices: number[] = [],
+      indices: number[] = [],
+      normals: number[] = [],
+      lift: number[] = [];
+    const box = CreateBoxVertexData({ width, height, depth: 1 });
+    const { positions: pos, normals: n, indices: idx } = box;
+    if (!pos || !idx || !n) return;
+    for (let i = 1; i < sections.length; i++) {
+      for (let f = 0; f < 6; f++) {
+        const face = f * 12;
+        if ((n[face + 2] < 0 && i > 1) || (n[face + 2] > 0 && i < sections.length - 1)) continue;
+        const base = vertices.length / 3;
+        for (let j = face; j < face + 12; j += 3) {
+          const sample = sections[pos[j + 2] > 0 ? i : i - 1];
+          vertices.push(pos[j], pos[j + 1], sample.d - length / 2);
+          normals.push(n[j], n[j + 1], n[j + 2]);
+          lift.push(sample.y - heights[0]);
+        }
+        for (let j = f * 6; j < f * 6 + 6; j++) indices.push(base + idx[j] - 4 * f);
+      }
+    }
+    shape.positions = vertices;
+    shape.indices = indices;
+    shape.normals = normals;
+    const center = point(line, start + length / 2, x + (road ? ROAD_SIDE : 0));
+    center.y = heights[0] + y;
+    batch.add(shape, color, center, Quaternion.RotationYawPitchRoll(line.yaw, 0, roll));
+    for (let i = 0; i < lift.length; i++) vertices[i * 3 + 1] += lift[i];
+    VertexData.ComputeNormals(vertices, indices, normals);
+  };
+}
+
 function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
   const { length, yaw, road } = link;
   // Reserve the axial belt run even before a factory orders its first shipment.
-  // The conveyor ends at 0.415 m and the near kerb starts at 1.94 m.
+  // The conveyor ends at 0.415 m and the near kerb starts at 1.79 m.
   const freight = link.a.blueprintId === FACTORY || link.b.blueprintId === FACTORY;
-  // Bear the bridge from the shoulder opposite the rover road. Keep the
-  // centre clear for a living passage below, even before both caps mature.
-  const graft =
-    link.a.blueprintId === DOME &&
-    link.b.blueprintId === DOME &&
-    Math.hypot(link.a.position.x - link.b.position.x, link.a.position.z - link.b.position.z) <=
-      graftReach;
-  const pierSide = graft ? -2.93 : freight ? 1.2 : 0;
   const firstPane = glass.shapes.length;
   const batches = [frame, glass, lights].map((batch) => ({ batch, first: batch.shapes.length }));
   const startInset = link.sideA === undefined ? 0 : 0.48;
   const endInset = link.sideB === undefined ? 0 : 0.48;
   const rib = (i: number) =>
     i === 0 ? startInset : i === sections ? length - endInset : (i * length) / sections;
-  function rail(batch: Parts, color: string, x: number, y: number, w: number, h: number) {
-    const a = point(link, 0, x),
-      b = point(link, length, x);
-    a.y += y;
-    b.y += y;
-    batch.beam(color, a, b, w, h, yaw);
-  }
+  const rail = profile(link);
+  const angleAt = (d: number) =>
+    -Math.atan((point(link, d + 0.04).y - point(link, d - 0.04).y) / 0.08);
   rail(frame, steel, 0, -0.155, 2.65, 0.31);
   for (const s of [-1, 1]) {
     rail(frame, dark, s * 0.91, 0.003, 0.17, 0.009);
@@ -312,7 +363,7 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
         CreateBoxVertexData({ width: 1.66, height: 0.008, depth: 0.035 }),
         dark,
         seam,
-        Quaternion.RotationYawPitchRoll(yaw, -Math.atan(link.slope), 0)
+        Quaternion.RotationYawPitchRoll(yaw, angleAt(d), 0)
       );
     }
     for (const side of [-1, 1]) {
@@ -336,35 +387,6 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       0.16,
       yaw + Math.PI / 2
     );
-    if (i > 0 && i < sections && i % 2 === 1) {
-      const p = point(link, d, pierSide);
-      const y = window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? p.y - 5.4;
-      frame.beam(
-        steel,
-        new Vector3(p.x, y - 0.28, p.z),
-        p.add(new Vector3(0, -0.2, 0)),
-        0.52,
-        0.7,
-        yaw
-      );
-      frame.drum(white, p.x, y + 0.14, p.z, freight ? 1.24 : 1.44, 1.1, 0.45);
-      frame.drum(amber, p.x, y + 0.42, p.z, 0.97, 0.97, 0.11);
-      const collar = p.add(new Vector3(0, -1.55, 0));
-      if (freight || graft) {
-        // The cantilever bears under both deck rails, clear of the belt and its freight.
-        const tip = point(link, d, graft ? 1.12 : -1.12);
-        tip.y -= 0.48;
-        frame.beam(steel, tip, p.add(new Vector3(0, -0.48, 0)), 0.46, 0.36, yaw + Math.PI / 2);
-        frame.beam(white, collar, tip, 0.28, 0.25, yaw + Math.PI / 2);
-      }
-      for (const dir of [-1, 1]) {
-        const anchor = point(link, d + dir * 1.6);
-        anchor.y -= 0.32;
-        frame.beam(white, collar, anchor, 0.27, 0.22, Math.atan2(anchor.x - p.x, anchor.z - p.z));
-      }
-      frame.drum(dark, p.x, p.y - 1.62, p.z, 0.98, 0.98, 0.24);
-      frame.drum(amber, p.x, p.y - 1.51, p.z, 0.99, 0.99, 0.055);
-    }
   }
   if (link.kind === 'tube') {
     for (const side of [-1, 1]) {
@@ -379,25 +401,32 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       const outer = (r: number, h: number, d: number, width: number, mat: Parts, color: string) => {
         const center = point(link, d, Math.sin(angle) * r);
         center.y += 1.29 + Math.cos(angle) * r;
-        mat.add(
-          CreateBoxVertexData({
-            width: 2 * r * Math.tan(Math.PI / 14) + 0.02,
-            height: h,
-            depth: width,
-          }),
-          color,
-          center,
-          Quaternion.RotationYawPitchRoll(yaw, -Math.atan(link.slope), -angle)
-        );
+        const part = CreateBoxVertexData({
+          width: 2 * r * Math.tan(Math.PI / 14) + 0.02,
+          height: h,
+          depth: width,
+        });
+        mat.add(part, color, center, Quaternion.RotationYawPitchRoll(yaw, 0, -angle));
+        // Shear the whole ring together. Rotating each facet about its own
+        // centre would leave gaps between neighbours on uphill runs.
+        const v = part.positions;
+        if (!v || !part.indices || !part.normals) return;
+        const base = point(link, d).y;
+        for (let k = 0; k < v.length; k += 3) {
+          const along = (v[k] - center.x) * Math.sin(yaw) + (v[k + 2] - center.z) * Math.cos(yaw);
+          v[k + 1] += point(link, d + along).y - base;
+        }
+        VertexData.ComputeNormals(v, part.indices, part.normals);
       };
       const sill = Math.cos(angle) < -0.7;
-      outer(
-        1.68,
-        0.055,
-        length / 2,
-        length * Math.hypot(1, link.slope),
+      rail(
         sill ? frame : glass,
-        sill ? steel : '#5298a8'
+        sill ? steel : '#5298a8',
+        Math.sin(angle) * 1.68,
+        1.29 + Math.cos(angle) * 1.68,
+        3.36 * Math.tan(Math.PI / 14) + 0.02,
+        0.055,
+        -angle
       );
       for (let j = 0; j <= sections; j++)
         outer(
@@ -430,7 +459,12 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
           const x = v[i] - link.start.x,
             z = v[i + 2] - link.start.z;
           const d = x * sin + z * cos;
-          const tangent = d < 1.02 ? a : d > length - 1.02 ? b : 0;
+          const weight = (distance: number) =>
+            Math.max(
+              0,
+              Math.min(1, (Math.min(length / 2, 3) - distance) / (Math.min(length / 2, 3) - 1))
+            );
+          const tangent = a * weight(d) + b * weight(length - d);
           if (!tangent) continue;
           const shift = tangent * (x * cos - z * sin);
           v[i] += sin * shift;
@@ -440,20 +474,60 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
         if (adjusted) VertexData.ComputeNormals(v, part.indices, part.normals);
       }
   }
+  // Build the surveyed footings after mitring so a rotated wall cannot
+  // shift a column away from its tested bearing point.
+  for (const { d, side, ground: y, compact } of link.piers ?? []) {
+    const p = point(link, d, side);
+    const head = p.add(new Vector3(0, -0.32, 0));
+    if (side) {
+      const tip = point(link, d, -Math.sign(side) * 1.12);
+      tip.y -= 0.37;
+      frame.beam(steel, head, tip, 0.44, 0.28, yaw + Math.PI / 2);
+    }
+    frame.beam(
+      steel,
+      new Vector3(p.x, y - 0.28, p.z),
+      p.add(new Vector3(0, -0.2, 0)),
+      0.52,
+      0.7,
+      yaw
+    );
+    if (p.y - y < 0.87) continue;
+    frame.drum(white, p.x, y + 0.14, p.z, freight ? 1.16 : 1.44, 1.1, 0.45);
+    frame.drum(amber, p.x, y + 0.42, p.z, 0.97, 0.97, 0.11);
+    if (compact || p.y - y < 2.21) continue;
+    const collar = p.add(new Vector3(0, -1.55, 0));
+    if (side) {
+      // The cantilever bears under both deck rails, clear of the belt and its freight.
+      const tip = point(link, d, -Math.sign(side) * 1.12);
+      tip.y -= 0.38;
+      frame.beam(white, collar, tip, 0.28, 0.25, yaw + Math.PI / 2);
+    }
+    for (const dir of [-1, 1]) {
+      const anchor = point(link, d + dir * 1.45);
+      anchor.y -= 0.32;
+      frame.beam(white, collar, anchor, 0.27, 0.22, Math.atan2(anchor.x - p.x, anchor.z - p.z));
+    }
+    frame.drum(dark, p.x, p.y - 1.62, p.z, 0.98, 0.98, 0.24);
+    frame.drum(amber, p.x, p.y - 1.51, p.z, 0.99, 0.99, 0.055);
+  }
+  if (!road.length) return;
+  const start = link.roadStart ?? 0;
+  const run = roadLength(link);
   // Scuff plates and a recessed stop between the kerbs at each end.
   // Align every mark to its first or last road segment, including on a grade.
-  const segment = length / (road.length - 1);
+  const segment = run / (road.length - 1);
   for (const side of [-1, 1]) {
     const end = side < 0 ? 0 : road.length - 1;
     const slope = (road[end - side] - road[end]) / segment;
     const at = (x: number, along: number, rise: number) => {
-      const p = point(link, end * segment - side * along, 3.55 + x);
+      const p = roadPoint(link, start + end * segment - side * along, x);
       p.y = road[end] + along * slope + rise;
       return p;
     };
     const rotation = Quaternion.RotationYawPitchRoll(yaw, Math.atan(slope * side), 0);
     frame.add(
-      CreateBoxVertexData({ width: 2.76, height: 0.17, depth: 0.28 }),
+      CreateBoxVertexData({ width: 3.08, height: 0.17, depth: 0.28 }),
       dark,
       at(0, 0.31, 0.075),
       rotation
@@ -462,63 +536,132 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       frame.add(
         CreateBoxVertexData({ width: 0.136, height: 0.025, depth: 0.254 }),
         amber,
-        at(k * 0.292, 0.31, 0.167),
+        at(k * 0.33, 0.31, 0.167),
         rotation
       );
+    // Recessed charging plate, docking posts and clearance lamps at each
+    // shuttle stop. The entire assembly fits behind the buffer line.
+    frame.add(
+      CreateBoxVertexData({ width: 2.36, height: 0.7, depth: 0.15 }),
+      steel,
+      at(0, 0.14, 0.43),
+      rotation
+    );
+    frame.add(
+      CreateBoxVertexData({ width: 1.95, height: 0.43, depth: 0.095 }),
+      dark,
+      at(0, 0.24, 0.46),
+      rotation
+    );
     for (const x of [-1, 1]) {
+      frame.add(
+        CreateBoxVertexData({ width: 0.24, height: 1.33, depth: 0.22 }),
+        white,
+        at(1.41 * x, 0.22, 0.68),
+        rotation
+      );
+      frame.add(
+        CreateBoxVertexData({ width: 0.26, height: 0.33, depth: 0.23 }),
+        dark,
+        at(1.41 * x, 0.22, 1.16),
+        rotation
+      );
+      lights.add(
+        CreateBoxVertexData({ width: 0.19, height: 0.072, depth: 0.26 }),
+        cyan,
+        at(1.41 * x, 0.22, 1.2),
+        rotation
+      );
       frame.add(
         CreateBoxVertexData({ width: 0.23, height: 0.316, depth: 0.374 }),
         steel,
-        at(1.244 * x, 0.32, 0.15),
+        at(1.41 * x, 0.32, 0.15),
         rotation
       );
       lights.add(
         CreateBoxVertexData({ width: 0.16, height: 0.04, depth: 0.14 }),
         amber,
-        at(1.244 * x, 0.32, 0.312),
+        at(1.41 * x, 0.32, 0.312),
         rotation
       );
     }
   }
-  for (let i = 1; i < road.length; i++) {
-    const lane = (
-      batch: Parts,
-      color: string,
-      side: number,
-      w: number,
-      h: number,
-      offset: number,
-      surface?: 'asphalt' | 'paint'
-    ) => {
-      const p = point(link, ((i - 1) * length) / (road.length - 1), 3.55 + side);
-      const q = point(link, (i * length) / (road.length - 1), 3.55 + side);
-      p.y = road[i - 1] + offset;
-      q.y = road[i] + offset;
-      batch.beam(color, p, q, w, h, yaw);
-      if (surface && batch === frame) batch.road(link, surface === 'paint');
-    };
-    lane(frame, i % 2 ? '#535964' : '#545a66', 0, 3.1, 0.36, -0.18, 'asphalt');
-    const joint = point(link, ((i - 1) * length) / (road.length - 1), 3.55);
-    joint.y = road[i - 1] + 0.004;
+  const lane = profile(link, true);
+  lane(frame, '#535964', 0, -0.18, 2 * ROAD_RADIUS, 0.36);
+  frame.road(link, false);
+  const count = Math.ceil(run / 3.5);
+  const joints = Array.from({ length: count + 1 }, (_, i) => {
+    const d = start + (run * i) / count;
+    const p = roadPoint(link, d);
+    const ground = window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? p.y - 0.145;
+    return { d, p, ground };
+  });
+  const raised = joints.some(({ p, ground }) => p.y - ground > 0.6);
+  for (const side of [-1, 1]) {
+    lane(frame, '#474e59', side * 0.79, 0.005, 0.26, 0.009);
+    frame.road(link, false);
+    lane(frame, '#e7e5d9', side * 1.415, 0.012, 0.09, 0.012);
+    frame.road(link, true);
+    lane(frame, steel, side * 1.67, 0.03, 0.18, 0.24);
+    if (raised) {
+      lane(frame, dark, side * 1.24, -0.49, 0.24, 0.32);
+      lane(frame, steel, side * 1.24, -0.635, 0.37, 0.065);
+      lane(frame, white, side * 1.67, 0.77, 0.115, 0.122);
+      lane(frame, steel, side * 1.67, 0.44, 0.07, 0.08);
+    }
+  }
+  for (const { d, p } of joints) {
+    const rotation = Quaternion.RotationYawPitchRoll(yaw, 0, 0);
     frame.add(
-      CreateBoxVertexData({ width: 2.82, height: 0.012, depth: 0.027 }),
+      CreateBoxVertexData({ width: 3.12, height: 0.012, depth: 0.024 }),
       dark,
-      joint,
-      Quaternion.RotationYawPitchRoll(yaw, 0, 0)
+      p.add(new Vector3(0, 0.005, 0)),
+      rotation
     );
-    if (i % 2 === 0) lane(frame, '#d9b677', 0, 0.075, 0.016, 0.009, 'paint');
+    if (!raised) continue;
     for (const side of [-1, 1]) {
-      lane(frame, '#474e59', side * 0.79, 0.26, 0.009, 0.005, 'asphalt');
-      lane(frame, steel, side * 1.5, 0.22, 0.24, 0.03);
-      lane(
-        i % 3 === 0 ? lights : frame,
-        i % 3 === 0 ? amber : white,
-        side * 1.26,
-        0.08,
-        0.025,
-        0.02,
-        'paint'
+      const foot = roadPoint(link, d, side * 1.67);
+      frame.add(
+        CreateBoxVertexData({ width: 0.155, height: 0.7, depth: 0.16 }),
+        steel,
+        foot.add(new Vector3(0, 0.42, 0)),
+        rotation
       );
+      lights.add(
+        CreateBoxVertexData({ width: 0.17, height: 0.063, depth: 0.16 }),
+        amber,
+        foot.add(new Vector3(0, 0.65, 0)),
+        rotation
+      );
+    }
+  }
+  for (const { d, ground, side, compact } of link.roadPiers ?? []) {
+    const p = roadPoint(link, d, side);
+    const reach = Math.max(Math.abs(side) + 0.22, 1.5);
+    const mid = (Math.sign(side) * (reach - 1.5)) / 2;
+    const rotation = Quaternion.RotationYawPitchRoll(yaw, 0, 0);
+    frame.add(
+      CreateBoxVertexData({ width: 1.5 + reach, height: 0.24, depth: 0.55 }),
+      steel,
+      roadPoint(link, d, mid).add(new Vector3(0, -0.59, 0)),
+      rotation
+    );
+    frame.beam(
+      steel,
+      new Vector3(p.x, ground - 0.25, p.z),
+      p.add(new Vector3(0, -0.65, 0)),
+      0.64,
+      0.76,
+      yaw
+    );
+    if (p.y - ground < 1.32) continue;
+    frame.drum(white, p.x, ground + 0.12, p.z, 1.52, 1.22, 0.52);
+    frame.drum(amber, p.x, ground + 0.39, p.z, 1.17, 1.17, 0.09);
+    if (compact || p.y - ground < 2.2) continue;
+    for (const sign of [-1, 1]) {
+      const tip = roadPoint(link, d, sign * 1.18);
+      tip.y -= 0.65;
+      frame.beam(white, p.add(new Vector3(0, -1.78, 0)), tip, 0.32, 0.24, yaw + Math.PI / 2);
     }
   }
 }
@@ -653,23 +796,13 @@ function drone(scene: Scene) {
 }
 
 function moveShuttle(line: Link, time: number, matrices: Float32Array, index: number) {
-  const { length, yaw, road } = line;
-  const offset = shuttleOffset(time, length, line.a, line.b);
-  const p = point(line, offset, 3.55);
-  const f = (offset / length) * (road.length - 1),
-    i = Math.floor(f);
-  const rise = road[i + 1] - road[i];
-  p.y = road[i] + rise * (f - i);
-  // Average the slope across both axles. A wheel crossing a road joint
-  // shouldn't snap the whole cabin to the grade of the next segment.
-  const sample = (pos: number) => {
-    const u = (pos * (road.length - 1)) / length,
-      j = Math.floor(u);
-    return road[j] + (road[j + 1] - road[j]) * (u - j);
-  };
-  const front = sample(offset + 1.05),
-    back = sample(offset - 1.05);
-  p.y = Math.max(p.y, (front + back) / 2);
+  const { yaw } = line;
+  const offset = (line.roadStart ?? 0) + shuttleOffset(time, roadLength(line), line.a, line.b);
+  const p = roadPoint(line, offset);
+  // Average the slope across both axles to keep the cabin steady over joints.
+  const front = roadPoint(line, offset + 1.05).y,
+    back = roadPoint(line, offset - 1.05).y;
+  p.y = (front + back) / 2 + 0.01;
   line.shuttle = p;
   const matrix = Matrix.RotationYawPitchRoll(yaw, -Math.atan2(front - back, 2.1), 0);
   matrix.setTranslation(p);
@@ -720,6 +853,7 @@ export function startDistrictTransit(scene: Scene) {
   let lines: Link[] = [];
   lanes.set(key, lines);
   let signature = '',
+    survey: [number, number, number | undefined][] = [],
     elapsed = 0,
     refresh = 0,
     nextLaunch = 0,
@@ -740,35 +874,49 @@ export function startDistrictTransit(scene: Scene) {
     );
     const nodes = nearby.filter(district);
     if (!nodes.length && !network) return;
+    const plans = toRaw(production.data.transitPlans) ?? [];
+    const utilities = toRaw(production.data.lines) ?? [];
     const stamp =
-      'sites:' +
+      JSON.stringify(utilities.map((l) => [l.kind, l.from, l.to, l.bends])) +
+      JSON.stringify(plans) +
       nearby
         .map((b) =>
           [
             b.id,
+            b.blueprintId,
+            b.factoryLayout,
             b.position.x,
             b.position.y,
             b.position.z,
             b.rotation.y,
             b.rotation.w,
-            b.floorPlan?.floors[1],
+            b.floorPlan?.floors,
             b.floorPlan?.link,
           ].join(',')
         )
         .join('|');
     const height = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
-    // Detect cuts or fills under an existing road without rebuilding the graph each frame.
-    const edited = lines.some((line) =>
-      line.road.some((y, i) => {
-        const p = point(line, (i * line.length) / (line.road.length - 1), 3.55);
-        const sample = height(p.x, p.z);
-        return sample === undefined || Math.abs(sample + 0.145 - y) > 0.08;
-      })
-    );
+    // Compare ground to the previous survey, not to the height of a bridge.
+    // Include missing samples so new chunks can unlock previously invalid links.
+    const edited =
+      signature === stamp &&
+      survey.some(([x, z, last]) => {
+        const y = height(x, z);
+        return y === undefined || last === undefined ? last !== y : Math.abs(y - last) > 0.01;
+      });
     if (signature !== stamp || edited) {
-      const links = districtRoutes(nearby, height);
-      // Retry during terrain streaming without repeatedly rebuilding the same meshes.
-      signature = links.length === Math.max(0, nodes.length - 1) ? stamp : '';
+      survey = [];
+      const links = districtRoutes(
+        nearby,
+        (x, z) => {
+          const y = height(x, z);
+          survey.push([x, z, y]);
+          return y;
+        },
+        plans,
+        utilities
+      );
+      signature = stamp;
       if (
         edited ||
         links.length !== lines.length ||
@@ -782,7 +930,16 @@ export function startDistrictTransit(scene: Scene) {
             l.kind !== lines[i].kind ||
             l.sideA !== lines[i].sideA ||
             l.sideB !== lines[i].sideB ||
-            l.slope !== lines[i].slope
+            l.levelA !== lines[i].levelA ||
+            l.levelB !== lines[i].levelB ||
+            l.roadStart !== lines[i].roadStart ||
+            l.roadEnd !== lines[i].roadEnd ||
+            l.slope !== lines[i].slope ||
+            JSON.stringify(l.piers) !== JSON.stringify(lines[i].piers) ||
+            JSON.stringify(l.roadPiers) !== JSON.stringify(lines[i].roadPiers) ||
+            l.road.length !== lines[i].road.length ||
+            l.road.some((y, j) => y !== lines[i].road[j]) ||
+            l.deck?.some((y, j) => y !== lines[i].deck?.[j])
         )
       ) {
         if (network) {
@@ -794,6 +951,7 @@ export function startDistrictTransit(scene: Scene) {
           for (const material of own) material?.dispose(false, false);
         }
         network = undefined;
+        recoverBasementRider(key, usePlayerStore().selfPlayerId, sites, lines, links);
         lines = links;
         lanes.set(key, lines);
         bus?.setEnabled(false);
@@ -840,6 +998,9 @@ export function startDistrictTransit(scene: Scene) {
   }
   scene.onBeforeRenderObservable.add(() => {
     if (!scene.activeCamera || app.mapOpen || document.hidden) return;
+    // Loading the saved network must precede the first automatic route. Otherwise
+    // Page Down at a fresh lift can briefly wrap to the roof instead of B1.
+    if (!production.ready && production.busy) return;
     const dt = Math.min(0.25, scene.getEngine().getDeltaTime() / 1000);
     elapsed += dt;
     refresh -= dt;
@@ -860,7 +1021,10 @@ export function startDistrictTransit(scene: Scene) {
     let active = 0;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      if (!line.powered) continue;
+      if (!line.powered || !line.road.length) {
+        line.shuttle = undefined;
+        continue;
+      }
       moveShuttle(line, elapsed + i * 2.3, matrices, active);
       active++;
     }
@@ -878,7 +1042,7 @@ export function startDistrictTransit(scene: Scene) {
       transit.fuel < 1
     )
       return;
-    const available = lines.filter((l) => l.powered);
+    const available = lines.filter((l) => l.powered && l.road.length);
     const line = available[attempt++ % available.length];
     pending = true;
     const id = line.a.id + '-' + line.b.id + '-' + Date.now() + '-' + attempt;

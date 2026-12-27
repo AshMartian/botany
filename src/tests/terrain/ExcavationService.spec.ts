@@ -1,4 +1,4 @@
-import { newOreState } from '@/models/terrain/UndergroundOre';
+import { newOreState, validOreState } from '@/models/terrain/UndergroundOre';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { createPinia, setActivePinia } from 'pinia';
@@ -15,7 +15,13 @@ import { buildTerrainMeshBuffers } from '@/models/terrain/HeightmapParser';
 import { clearVolumeKernelCache, initVolumeKernel } from '@/models/terrain/VolumeKernel';
 import WorldManager from '@/models/terrain/WorldManager';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
-import { ExcavationService } from '@/services/ExcavationService';
+import { type ExcavationService, startExcavation } from '@/services/ExcavationService';
+import { presetPlan } from '@/models/building/FloorPlan';
+import { intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
+import { isVolumeBrush, REGOLITH_VOLUME } from '@/models/terrain/ExcavationState';
+import { planRoute, point, TOWER } from '@/services/DistrictRoutes';
+import { boreTransit } from '@/services/TransitBore';
+import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { newExcavation } from '@/models/terrain/ExcavationState';
@@ -107,7 +113,7 @@ describe('ExcavationService real NullEngine integration', () => {
       sampleHeightAtEngine: () => ({ y: 0 }),
     } as unknown as NonNullable<typeof window.terrainManager>;
     useProductionStore().ready = true;
-    service = new ExcavationService(scene);
+    service = startExcavation(scene);
     await Promise.resolve();
   });
   afterEach(() => {
@@ -117,6 +123,165 @@ describe('ExcavationService real NullEngine integration', () => {
     window.terrainManager = originalManager;
     WorldManager.setGlobalPlayerPosition(originalOrigin);
     clearVolumeKernelCache();
+  });
+
+  describe('B1 transit bore', () => {
+    beforeEach(() => {
+      vi.stubGlobal('scene', scene);
+      chunks.set('1:0', makeChunk(1, 0));
+      chunks.set('2:0', makeChunk(2, 0));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    function route(rise = 0) {
+      const towers = [4, 30].map((x, i) => ({
+        id: 'court-' + i,
+        blueprintId: TOWER,
+        floorPlan: presetPlan(),
+        position: { x, y: i * rise, z: 4 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        placedByPlayerId: 'surveyor',
+      }));
+      useBuildingStore().placedBuildings = towers;
+      const preview = planRoute(towers, () => 0, {
+        from: 'court-0',
+        to: 'court-1',
+        levelA: -1,
+        levelB: -1,
+        kind: 'tube',
+        rise: 0,
+        roadLift: 0,
+      });
+      if (!preview.link) throw new Error(preview.error);
+      return preview.link;
+    }
+
+    it('bores sloped rock across sectors and streams the sealed chambers back from a save', () => {
+      const line = route(1.4);
+      const state = newProduction();
+      state.excavation = service.cut(state, { x: 15, y: -4.5, z: 4 }, 1, true).state;
+      const manual = state.excavation.manualRemainder;
+      const ore = structuredClone(state.ore);
+      boreTransit(state, line);
+      expect(state.excavation.manualRemainder).toBe(manual);
+      expect(state.ore).toEqual(ore);
+      expect(Object.keys(state.excavation.patches).length).toBeGreaterThan(3);
+      expect(state.excavation.patches['0:0:8:0'].cuts[0].axis).toBeUndefined();
+      const snapshot = JSON.stringify(state);
+      boreTransit(state, line);
+      expect(JSON.stringify(state)).toBe(snapshot);
+      const restored = restoreProduction(JSON.parse(snapshot));
+      expect(restored.excavation).toEqual(state.excavation);
+      expect(
+        intersectsExcavationSupport(restored.excavation, [
+          { x: 10, z: 4, radius: 0.55, top: 3, bottom: -40 },
+        ])
+      ).toBe(true);
+
+      clearVolumeKernelCache();
+      useProductionStore().data = restored;
+      sync();
+      // A ray spanning the entire passage must not hit the former inter-sector walls.
+      const travel = point(line, 0).add(new Vector3(0, 1.3, 0));
+      const bearing = new Vector3(1, line.slope, 0).normalize();
+      expect(scene.pickWithRay(new Ray(travel, bearing, line.length + 0.1))?.hit).toBe(false);
+      for (const d of [2.3, 9.9, 17, 19]) {
+        const center = point(line, d).add(new Vector3(0, 1.3, 0));
+        for (const direction of [Vector3.Up(), Vector3.Down(), Vector3.Forward()]) {
+          const hit = scene.pickWithRay(new Ray(center, direction, 4));
+          expect(hit?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
+          expect(hit?.distance).toBeCloseTo(2.05, 1);
+        }
+        const surface = new Vector3(center.x, 2, center.z);
+        expect(scene.pickWithRay(new Ray(surface, Vector3.Down(), 10))?.distance).toBeCloseTo(2, 5);
+      }
+      for (const { position: p } of [line.a, line.b]) {
+        const corner = new Vector3(p.x + 2.29, p.y - 5, p.z + 2.29);
+        expect(scene.pickWithRay(new Ray(corner, Vector3.Up(), 4))?.distance).toBeCloseTo(2.7, 4);
+      }
+      const sample = point(line, 9).add(new Vector3(0, 1.3, 0));
+      const cut = service.cut(restored, { x: sample.x, y: sample.y, z: sample.z }, 1.8, true);
+      expect(cut.removedVolume).toBe(0);
+      expect(cut.regolith).toBe(0);
+    });
+
+    it('leaves native B1 lighting and picking intact until a surface excavation breaks through', () => {
+      const line = route(1.4);
+      const state = newProduction();
+      const native = [...chunks.values()].map((chunk) => chunk.getMesh());
+      const topCount = 16 * 16 * 6;
+      const topFaces = (mesh: Mesh) => Array.from(mesh.getIndices()?.slice(0, topCount) ?? []);
+      const tops = native.map(topFaces);
+      const normals = native.map((mesh) => mesh.getVerticesData('normal')?.slice());
+      boreTransit(state, line);
+      useProductionStore().data = state;
+      sync();
+      for (const [i, mesh] of native.entries()) {
+        expect(topFaces(mesh)).toEqual(tops[i]);
+        expect(mesh.getVerticesData('normal')).toEqual(normals[i]);
+      }
+      const ray = new Ray(new Vector3(14.25, 3, 4.15), Vector3.Down(), 10);
+      expect(pickWorldRay(scene, ray, () => true)?.pickedMesh).toBe(native[0]);
+      // No coplanar duplicate cap on the bore, but keep the cavity ceiling.
+      const roof = scene.pickWithRay(ray, (m) => !!m.metadata?.volumetricTerrain);
+      expect(roof?.distance).toBeGreaterThan(4);
+      state.excavation = service.cut(state, { x: 14.25, y: 0, z: 4.15 }, 1, true).state;
+      sync();
+      const pit = pickWorldRay(scene, ray, () => true);
+      expect(pit?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
+      expect(pit?.pickedPoint?.y).toBeCloseTo(-1, 3);
+      const intact = new Ray(new Vector3(18.25, 3, 4.15), Vector3.Down(), 10);
+      expect(pickWorldRay(scene, intact, () => true)?.pickedMesh).toBe(native[1]);
+    });
+
+    it('rejects an unsupported span, buried ore and missing terrain without partial cuts', () => {
+      const line = route();
+      const state = newProduction();
+      const original = structuredClone(state);
+      const buildings = useBuildingStore().placedBuildings;
+      buildings.push({ ...line.a, id: 'obstacle', position: { x: 15, y: 0, z: 4 } });
+      expect(() => boreTransit(state, line)).toThrow(/footings/);
+      buildings.pop();
+      expect(state).toEqual(original);
+      state.ore = newOreState();
+      state.ore.deposits['ore-v1:raster:0:0'] = {
+        id: 'ore-v1:raster:0:0',
+        center: { x: 15, y: -6, z: 6 },
+        surfaceY: 0,
+        radius: 3.5,
+        capacity: 48,
+        spent: 0,
+        itemId: 'iron_ore',
+      };
+      const before = structuredClone(state);
+      expect(() => boreTransit(state, line)).toThrow(/iron vein/);
+      expect(state).toEqual(before);
+      const positions = chunks.get('0:0')?.getMutablePositions();
+      if (!positions) throw new Error('Missing test terrain');
+      positions[(4 * 17 + 14) * 3 + 1] = -2.9;
+      expect(() => boreTransit(state, line)).toThrow(/rock/);
+      expect(state).toEqual(before);
+      positions[(4 * 17 + 14) * 3 + 1] = 19;
+      expect(() => boreTransit(state, line)).toThrow(/24 m/);
+      expect(state).toEqual(before);
+      chunks.delete('1:0');
+      expect(() => boreTransit(state, line)).toThrow(/terrain to load/);
+      expect(state).toEqual(before);
+      expect(volumes()).toHaveLength(0);
+    });
+
+    it('rejects missing doors or malformed cylinder axes before touching the terrain', () => {
+      const state = newProduction();
+      const line = route();
+      expect(() => boreTransit(state, { ...line, length: line.length - 1 })).toThrow(/doors/);
+      expect(() => boreTransit(state, { ...line, levelA: 1 })).toThrow(/B1/);
+      const center = { x: 0, y: 0, z: 0 };
+      for (const x of [0, NaN, Infinity, 65]) {
+        expect(isVolumeBrush({ id: 'bad', center, radius: 2, axis: { x, y: 0, z: 0 } })).toBe(
+          false
+        );
+      }
+    });
   });
 
   it('masks replaced top triangles and their boundary skirts and picks a retained cave ceiling', () => {
@@ -588,8 +753,16 @@ describe('ExcavationService real NullEngine integration', () => {
         })
       );
       expect(collected).toBe(360);
-      expect(state.excavation!.removedVolume).toBeCloseTo(
-        collected * 4 + (state.excavation!.autoRemainder?.['0:0'] ?? 0),
+      // This workface intersects a vein. An automated scoop banks loose
+      // ore separately and must never credit the same volume as regolith.
+      const { excavation, ore } = state;
+      if (!excavation || !ore) throw Error('Missing quarry or ore ledger');
+      expect(validOreState(ore)).toBe(true);
+      const oreRubble = Object.values(ore.loose).reduce((sum, volume) => sum + volume, 0);
+      expect(oreRubble).toBeGreaterThan(0);
+      expect(Object.values(ore.deposits).every((d) => d.spent === 0)).toBe(true);
+      expect(excavation.removedVolume).toBeCloseTo(
+        collected * REGOLITH_VOLUME + (excavation.autoRemainder?.['0:0'] ?? 0) + oreRubble,
         7
       );
       expect(state.units[site.id].produced?.regolith).toBe(360);

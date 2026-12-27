@@ -70,6 +70,11 @@ export function isVolumeBrush(value: unknown): value is VolumeBrush {
     !finite(value.radius, 0.001, 64)
   )
     return false;
+  if (value.axis !== undefined) {
+    const v = value.axis;
+    if (!record(v) || !finite(v.x) || !finite(v.y) || !finite(v.z)) return false;
+    if (!finite(Math.hypot(v.x, v.y, v.z), 0.001, 64)) return false;
+  }
   if (value.protectedColumns === undefined) return true;
   if (!Array.isArray(value.protectedColumns) || value.protectedColumns.length > 256) return false;
   return value.protectedColumns.every(

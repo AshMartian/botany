@@ -6,10 +6,25 @@
           v-for="(c, i) in room.floor.split('')"
           :key="i"
           :class="[c === '.' ? 'void' : c, { here: i === room.index }]"
-          >{{ c === 'C' ? '↕' : '' }}</i
         >
+          {{ c === 'C' ? '↕' : '' }}
+          <template v-for="(exit, side) in room.exits" :key="side">
+            <span
+              v-if="i === exit"
+              class="transit-exit"
+              :style="{ transform: 'rotate(' + -90 * side + 'deg)' }"
+              title="Transit exit"
+            ></span>
+          </template>
+        </i>
       </div>
-      <b>{{ room.level + 1 }} · {{ room.name }}</b>
+      <b>{{ room.level === -1 ? 'B1' : room.level + 1 }} · {{ room.name }}</b>
+    </div>
+    <div v-else-if="bore" class="deck-map bore" aria-label="Underground passage">
+      <b>B1 · Transit</b>
+      <span>{{ colony.data.names[bore.a] || 'Lift A' }} · {{ bore.left }} m</span>
+      <div class="track"><i :style="{ left: 100 * bore.progress + '%' }"></i></div>
+      <span>{{ colony.data.names[bore.b] || 'Lift B' }} · {{ bore.right }} m</span>
     </div>
     <div class="lift" v-if="lift">
       <strong>Lift</strong>
@@ -98,7 +113,7 @@ import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { Matrix, Vector3, Viewport } from '@babylonjs/core';
 import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
-import { liftAt, roomAt, type Lift } from '@/services/StationLift';
+import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
 import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
@@ -210,11 +225,13 @@ const line = computed(() => {
 });
 const lift = shallowRef<Lift>();
 const room = shallowRef<ReturnType<typeof roomAt>>();
+const bore = shallowRef<ReturnType<typeof basementAt>>();
 function ride(index: number) {
   if (!avatar || !scene || !lift.value || !visible.value) return;
   const current = liftAt(scene, buildings.placedBuildings, avatar.position);
   const stop = current?.stops[index];
-  if (!stop || current?.site !== lift.value.site) return;
+  if (!stop || current?.site !== lift.value.site || stop.name !== lift.value.stops[index]?.name)
+    return;
   avatar.position.copyFrom(stop.position);
   document.getElementById('canvas')?.focus({ preventScroll: true });
   avatar.computeWorldMatrix(true);
@@ -393,14 +410,19 @@ function updateReadout() {
   if (!avatar || avatar.isDisposed() || avatar.id !== 'playerFoot_' + player.selfPlayerId)
     avatar = scene.getMeshById('playerFoot_' + player.selfPlayerId);
   if (!avatar) return;
-  const inside = roomAt(buildings.placedBuildings, avatar.position);
+  const inside = roomAt(buildings.placedBuildings, avatar.position, scene);
   if (
     inside?.index !== room.value?.index ||
     inside?.level !== room.value?.level ||
-    inside?.floor !== room.value?.floor
+    inside?.floor !== room.value?.floor ||
+    inside?.exits.some((exit, side) => exit !== room.value?.exits[side])
   )
     room.value = inside;
-  lift.value = liftAt(scene, buildings.placedBuildings, avatar.position);
+  bore.value = inside ? undefined : basementAt(scene, avatar.position);
+  lift.value =
+    !production.ready && production.busy
+      ? undefined
+      : liftAt(scene, buildings.placedBuildings, avatar.position);
   const global = WorldManager.toGlobal(avatar.position);
   if (
     Math.abs(global.x - globalFoot.value.x) > 0.2 ||
@@ -457,6 +479,27 @@ onUnmounted(() => {
   text-transform: none;
   letter-spacing: 0.04em;
 }
+.bore span {
+  text-align: center;
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+}
+.track {
+  height: 3px;
+  width: 78%;
+  position: relative;
+  background: #43778b;
+  border-inline: 5px solid #ffbf62;
+}
+.track i {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #6af3ff;
+  top: -3px;
+  transform: translateX(-50%);
+}
 .map-grid {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -476,6 +519,21 @@ onUnmounted(() => {
 }
 .map-grid .void {
   background: #102534;
+}
+.transit-exit {
+  position: absolute;
+  inset: 0;
+}
+.transit-exit::after {
+  content: '';
+  position: absolute;
+  left: 20%;
+  width: 60%;
+  bottom: -1px;
+  height: 3px;
+  border-radius: 1px;
+  background: #ffbf62;
+  box-shadow: 0 0 0 1px #5c340a;
 }
 .map-grid .L {
   background: #936138;

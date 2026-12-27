@@ -51,7 +51,7 @@ import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import type { ProductionSite, ProductionState } from '@/models/machines/Production';
 
 const SECTOR_CELLS = 8;
-const MAX_DEPTH = 24;
+export const MAX_DEPTH = 24;
 const services = new WeakMap<Scene, ExcavationService>();
 
 /** Renderer is a projection of the committed production ledger; never an inventory authority. */
@@ -120,14 +120,16 @@ export class ExcavationService {
   }
 
   /** Snapshot native grid sectors, aligned exactly with their original triangle edges. */
-  private sectors(brush: VolumeBrush, state: ExcavationState): SavedVolumePatch[] {
+  sectors(brush: VolumeBrush, state: ExcavationState): SavedVolumePatch[] {
     const manager = window.terrainManager;
     if (!this.ready || !manager) throw new Error('Terrain and excavation are still preparing.');
     const size = manager.getChunkSize(),
       { center: p, radius: r } = brush;
+    const rx = r + Math.abs(brush.axis?.x ?? 0),
+      rz = r + Math.abs(brush.axis?.z ?? 0);
     const patches: SavedVolumePatch[] = [];
-    for (let cz = Math.floor((p.z - r) / size); cz <= Math.floor((p.z + r) / size); cz++) {
-      for (let cx = Math.floor((p.x - r) / size); cx <= Math.floor((p.x + r) / size); cx++) {
+    for (let cz = Math.floor((p.z - rz) / size); cz <= Math.floor((p.z + rz) / size); cz++) {
+      for (let cx = Math.floor((p.x - rx) / size); cx <= Math.floor((p.x + rx) / size); cx++) {
         const chunk = manager.loadedChunks.get(manager.getChunkKey(cx, cz));
         const mesh = chunk?.getMesh(),
           positions = chunk?.getMutablePositions();
@@ -137,20 +139,20 @@ export class ExcavationService {
           step = size / (resolution - 1);
         const firstX = Math.max(
           0,
-          Math.floor((p.x - r - cx * size) / step / SECTOR_CELLS) * SECTOR_CELLS
+          Math.floor((p.x - rx - cx * size) / step / SECTOR_CELLS) * SECTOR_CELLS
         );
         const firstZ = Math.max(
           0,
-          Math.floor((p.z - r - cz * size) / step / SECTOR_CELLS) * SECTOR_CELLS
+          Math.floor((p.z - rz - cz * size) / step / SECTOR_CELLS) * SECTOR_CELLS
         );
         for (
           let gz = firstZ;
-          gz < resolution - 1 && cz * size + gz * step <= p.z + r;
+          gz < resolution - 1 && cz * size + gz * step <= p.z + rz;
           gz += SECTOR_CELLS
         ) {
           for (
             let gx = firstX;
-            gx < resolution - 1 && cx * size + gx * step <= p.x + r;
+            gx < resolution - 1 && cx * size + gx * step <= p.x + rx;
             gx += SECTOR_CELLS
           ) {
             const frame = activeOreFrame();
@@ -190,17 +192,17 @@ export class ExcavationService {
       }
     }
     for (const patch of patches) {
-      if (p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
+      // A graded transit bore checks depth and cover cell by cell.
+      if (!brush.axis && p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
         throw new Error('24 m excavation depth reached. Open another workface.');
     }
     return patches;
   }
 
-  private supports(): VolumeProtectedColumn[] {
-    const origin = WorldManager.getGlobalPlayerPosition();
+  supports(exclude?: ReadonlySet<string>): VolumeProtectedColumn[] {
     return useBuildingStore().placedBuildings.flatMap((site) => {
       // Mounted equipment is supported by its foundation's load-bearing footings.
-      if (site.foundationId || site.blueprintId === 'hauler_01') return [];
+      if (exclude?.has(site.id) || site.foundationId || site.blueprintId === 'hauler_01') return [];
       const engine = site.globalPosition
         ? WorldManager.toEngine(
             new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
@@ -242,6 +244,21 @@ export class ExcavationService {
       ),
     };
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
+    const { bodies, regions, beforeOre } = this.oreRegions(production, center, radius);
+    const result = applyExcavation(state, this.sectors(brush, state), brush, manual, regions);
+    const touched = regions
+      .filter((d) => (result.removedRegions[d.id] ?? 0) > 1e-6)
+      .map((d) => bodies.get(d.id)!);
+    const ore = discoverOre(structuredClone(beforeOre), touched);
+    const oreItems: Partial<Record<OreItemId, number>> = {};
+    for (const d of touched) {
+      bankOre(ore, d.id, result.removedRegions[d.id]);
+      if (manual) oreItems[d.itemId] = (oreItems[d.itemId] ?? 0) + claimOre(ore, d.id, 48);
+    }
+    return { ...result, ore, oreItems };
+  }
+
+  oreRegions(production: ProductionState, center: VolumeBrush['center'], radius: number) {
     const beforeOre = production.ore ?? newOreState();
     const bodies = new Map<string, OreDeposit>(
       candidatesNear(
@@ -263,17 +280,7 @@ export class ExcavationService {
           Math.hypot(d.center.x - center.x, d.center.y - center.y, d.center.z - center.z) <
           d.radius + radius
       );
-    const result = applyExcavation(state, this.sectors(brush, state), brush, manual, regions);
-    const touched = regions
-      .filter((d) => (result.removedRegions[d.id] ?? 0) > 1e-6)
-      .map((d) => bodies.get(d.id)!);
-    const ore = discoverOre(structuredClone(beforeOre), touched);
-    const oreItems: Partial<Record<OreItemId, number>> = {};
-    for (const d of touched) {
-      bankOre(ore, d.id, result.removedRegions[d.id]);
-      if (manual) oreItems[d.itemId] = (oreItems[d.itemId] ?? 0) + claimOre(ore, d.id, 48);
-    }
-    return { ...result, ore, oreItems };
+    return { bodies, regions, beforeOre };
   }
 
   private sitePoint(site: ProductionSite) {
@@ -475,6 +482,7 @@ export class ExcavationService {
       return;
     }
     const live = new Set<string>();
+    const nativeTops = new Set<string>();
     const byMesh = new Map<Mesh, SavedVolumePatch[]>();
     for (const patch of Object.values(state?.patches ?? {})) {
       if ((patch.frame ?? 'raster') !== activeOreFrame()) continue;
@@ -482,9 +490,25 @@ export class ExcavationService {
       const base = chunk?.getMesh();
       if (!base || !base.isVisible || base.isDisposed()) continue;
       live.add(patch.key);
-      const group = byMesh.get(base) ?? [];
-      group.push(patch);
-      byMesh.set(base, group);
+      // Transit cylinders are checked for rock cover before committing. Keep the
+      // original sunlit grid, normals and material unless a scoop could expose it.
+      const sealed =
+        patch.cuts.some((cut) => cut.axis) &&
+        patch.cuts.every(
+          (cut) => cut.axis || cut.center.y + cut.radius < Math.min(...patch.heights)
+        );
+      if (sealed) nativeTops.add(patch.key);
+      if (
+        !sealed ||
+        !patch.gridX ||
+        !patch.gridZ ||
+        patch.gridX + patch.nx === patch.resolution ||
+        patch.gridZ + patch.nz === patch.resolution
+      ) {
+        const group = byMesh.get(base) ?? [];
+        group.push(patch);
+        byMesh.set(base, group);
+      }
       const sig = JSON.stringify(patch);
       let entry = this.meshes.get(patch.key);
       if (!entry || entry.signature !== sig) {
@@ -529,6 +553,18 @@ export class ExcavationService {
             normals[i + 2] = n.z;
           }
         }
+        if (sealed) {
+          // Keep the walls, underside and cavity. Drawing the duplicate top
+          // would fight the native grid and cast rectangular sector shadows.
+          const inside: number[] = [];
+          for (let i = 0; i < data.indices.length; i += 3) {
+            const a = data.indices[i],
+              b = data.indices[i + 1],
+              c = data.indices[i + 2];
+            if (Math.max(cutDepth[a], cutDepth[b], cutDepth[c]) >= 0.002) inside.push(a, b, c);
+          }
+          vd.indices = inside;
+        }
         vd.normals = normals;
         const uvs: number[] = [];
         for (let i = 0; i < data.positions.length; i += 3)
@@ -556,7 +592,7 @@ export class ExcavationService {
           },
         };
         entry?.mesh.dispose();
-        registerObjectShadow(mesh);
+        if (!sealed) registerObjectShadow(mesh);
         entry = { mesh, signature: sig };
         this.meshes.set(patch.key, entry);
       }
@@ -573,10 +609,17 @@ export class ExcavationService {
       if (!this.originals.has(base)) this.originals.set(base, Array.from(base.getIndices() ?? []));
       const original = this.originals.get(base)!;
       const blocked = new Set<number>();
-      for (const patch of patches)
+      const skirts = new Set<number>();
+      for (const patch of patches) {
+        const replaceTop = !nativeTops.has(patch.key);
         for (let z = patch.gridZ; z < patch.gridZ + patch.nz - 1; z++)
-          for (let x = patch.gridX; x < patch.gridX + patch.nx - 1; x++)
-            blocked.add(z * patch.resolution + x);
+          for (let x = patch.gridX; x < patch.gridX + patch.nx - 1; x++) {
+            const cell = z * patch.resolution + x;
+            if (replaceTop) blocked.add(cell);
+            // The native skirt would put a wall across a buried chunk crossing.
+            skirts.add(cell);
+          }
+      }
       const resolution = patches[0].resolution,
         indices: number[] = [];
       const faceMap = new Int32Array(original.length / 3).fill(-1);
@@ -598,7 +641,7 @@ export class ExcavationService {
                 : edge === 2
                   ? cell * resolution
                   : cell * resolution + cells - 1;
-          if (blocked.has(topCell)) continue;
+          if (skirts.has(topCell)) continue;
         }
         faceMap[i / 3] = indices.length / 3;
         indices.push(...tri);

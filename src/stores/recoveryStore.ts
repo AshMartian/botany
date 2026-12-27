@@ -99,6 +99,11 @@ export const useRecoveryStore = defineStore('recovery', {
           if (production.lines) production.lines = production.lines.filter(
             l => l.from !== claim.buildingId && l.to !== claim.buildingId
           );
+          if (production.transitPlans) {
+            production.transitPlans = production.transitPlans.filter(
+              (p) => p.from !== claim.buildingId && p.to !== claim.buildingId
+            );
+          }
           delete production.units[claim.buildingId];
           delete production.biology?.beds[claim.buildingId];
           delete production.trades?.[claim.buildingId];

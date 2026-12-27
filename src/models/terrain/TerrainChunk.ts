@@ -59,6 +59,13 @@ export default class TerrainChunk {
   private scene: BabylonScene;
   private resolution = 128;
 
+  // Keep the immutable source separately from the sculpted mesh. A save
+  // may outlive the network cache or have been started offline.
+  private baseGrid?: Float32Array;
+  getBaseGrid() {
+    return this.baseGrid;
+  }
+
   private heightScale = 512;
   private terrainStore = useTerrainStore();
   private static procGen: TerrainProcGen | null = null;
@@ -104,7 +111,14 @@ export default class TerrainChunk {
     this.mesh.isPickable = false;
 
     try {
-      const heightmapData = await this.fetchHeightmapData();
+      const saved = (await this.terrainStore.loadPersistedChunk(this.key))?.baseGrid;
+      const heightmapData =
+        saved instanceof Float32Array &&
+        saved.length === this.resolution ** 2 &&
+        saved.every(Number.isFinite)
+          ? saved
+          : await this.fetchHeightmapData();
+      this.baseGrid = heightmapData;
       // createMeshFromHeightmap now applies vertex data and sets basic mesh properties
       await this.createMeshFromHeightmap(heightmapData);
 

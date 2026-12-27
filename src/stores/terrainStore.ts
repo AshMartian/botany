@@ -49,6 +49,8 @@ export interface TerrainChunkData {
   chunkId: string; // Format: "x_y"
   width: number;
   height: number;
+  // Persist only with earthworks, never for every streamed chunk.
+  baseGrid?: Float32Array;
   defaultVertexData: VertexProperties;
   vertexData: Array<Partial<VertexProperties> & { x: number; y: number }>; // Override data for specific vertices
   resourceNodes: ResourceNode[];
@@ -93,6 +95,8 @@ async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
       resourceNodes: (rawChunk.resourceNodes || []).map((r) => ({ ...toRaw(r) })),
       updatedAt: rawChunk.updatedAt,
     };
+
+    if (rawChunk.baseGrid) cleanData.baseGrid = rawChunk.baseGrid;
 
     if (rawChunk.splatOverrides && rawChunk.splatOverrides.length > 0) {
       cleanData.splatOverrides = rawChunk.splatOverrides.map((s) => {
@@ -412,7 +416,8 @@ export const useTerrainStore = defineStore('terrain', {
      */
     async updateVerticesBatch(
       chunkId: string,
-      updates: Array<{ x: number; y: number; properties: Partial<VertexProperties> }>
+      updates: Array<{ x: number; y: number; properties: Partial<VertexProperties> }>,
+      baseGrid?: Float32Array
     ): Promise<void> {
       if (updates.length === 0) return;
 
@@ -429,6 +434,10 @@ export const useTerrainStore = defineStore('terrain', {
         };
         this.chunks[chunkId] = chunk;
       }
+
+      // Once a site is graded, preserve its exact base elevations across
+      // network outages and changes between procedural and raster terrain.
+      if (baseGrid && chunk.baseGrid !== baseGrid) chunk.baseGrid = baseGrid;
 
       // Build O(1) lookup index for existing vertex overrides
       const indexByCoord = new Map<string, number>();

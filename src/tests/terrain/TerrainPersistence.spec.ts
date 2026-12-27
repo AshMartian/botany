@@ -79,6 +79,21 @@ describe('TerrainPersistence', () => {
     expect(reloadedStore.hasChunk('99_99')).toBe(false);
   });
 
+  it('keeps the base grid for graded districts across paint, sculpting and reload', async () => {
+    const store = useTerrainStore();
+    const grid = new Float32Array(128 * 128).fill(0.456);
+    grid[257] = 0.58;
+    await store.updateVerticesBatch('4_6', [{ x: 1, y: 2, properties: { height: 292 } }], grid);
+    await store.updateVerticesBatch('4_6', [{ x: 3, y: 4, properties: { height: 250 } }]);
+    await store.updateSplatBatch('4_6', [{ idx: 3, r: 20, g: 4 }]);
+    setActivePinia(createPinia());
+    const loaded = await useTerrainStore().loadPersistedChunk('4_6');
+    expect(loaded?.baseGrid?.length).toBe(grid.length);
+    expect(loaded?.baseGrid?.[257]).toBe(grid[257]);
+    expect(loaded?.baseGrid?.[100]).toBe(grid[100]);
+    expect(loaded?.vertexData).toHaveLength(2);
+  });
+
   it('persists moss (r) and dug (g) splat overrides and restores them on a fresh store instance', async () => {
     const firstSessionStore = useTerrainStore();
 

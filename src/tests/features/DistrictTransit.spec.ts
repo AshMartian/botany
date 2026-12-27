@@ -153,7 +153,8 @@ test('two connected stations use one paid asynchronous launch, with no duplicate
     const roles = new Set<number>();
     for (let i = 0; i < road.length; i += 3) {
       roles.add(road[i + 2]);
-      if (road[i + 2]) expect(Math.abs(road[i])).toBeLessThan(1.56);
+      if (road[i + 2]) expect(Math.abs(road[i])).toBeLessThan(1.77);
+      if (road[i + 2] === 2) expect(Math.abs(road[i])).toBeGreaterThan(1.35);
     }
     expect(roles).toEqual(new Set([0, 1, 2]));
     const windows = scene.getMeshByName('Pressurised walkways');

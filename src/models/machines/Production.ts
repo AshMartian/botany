@@ -1,3 +1,4 @@
+import { validTransitPlans, type RoutePlan } from '@/models/building/TransitPlan';
 import type { FloorPlan } from '@/models/building/FloorPlan';
 import {
   advanceBiology,
@@ -107,6 +108,7 @@ export interface ProductionState {
   biology?: Biosphere;
   version: 1;
   lines?: SiteLine[];
+  transitPlans?: RoutePlan[];
   excavation?: ExcavationState;
   ore?: OreState;
   units: Record<string, ProductionUnit>;
@@ -746,6 +748,8 @@ export function restoreProduction(value: unknown): ProductionState {
       new Set(state.lines.map((l) => l.id)).size !== state.lines.length)
   )
     throw new Error('Invalid site plan.');
+  if (state.transitPlans !== undefined && !validTransitPlans(state.transitPlans))
+    throw new Error('Invalid district route settings.');
   if (state.excavation !== undefined && !isExcavation(state.excavation))
     throw new Error('Invalid excavation save. Terrain and stock retained for recovery.');
   const deck = state.flightDeck;

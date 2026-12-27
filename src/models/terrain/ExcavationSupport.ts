@@ -1,5 +1,24 @@
 import type { ExcavationState } from './ExcavationState';
-import type { VolumeProtectedColumn } from './VolumeTypes';
+import type { VolumeBrush, VolumeProtectedColumn } from './VolumeTypes';
+
+/** Conservative across grades: the cylinder fits inside its axis plus a radius. */
+export function brushHitsColumn(cut: VolumeBrush, column: VolumeProtectedColumn): boolean {
+  const x = column.x - cut.center.x,
+    z = column.z - cut.center.z;
+  const axis = cut.axis;
+  const along = axis
+    ? Math.max(-1, Math.min(1, (x * axis.x + z * axis.z) / (axis.x ** 2 + axis.z ** 2 || 1)))
+    : 0;
+  const distance = axis ? Math.hypot(x - along * axis.x, z - along * axis.z) : Math.hypot(x, z);
+  const horizontalGap = Math.max(0, distance - column.radius);
+  const halfRise = Math.abs(axis?.y ?? 0);
+  const verticalGap = Math.max(
+    column.bottom - cut.center.y - halfRise,
+    cut.center.y - column.top - halfRise,
+    0
+  );
+  return horizontalGap ** 2 + verticalGap ** 2 <= cut.radius ** 2;
+}
 
 /** Conservative support check, independent of the mesh/WASM renderer.
  * Saved protected columns are deliberately ignored: declining an uncertain new
@@ -13,14 +32,7 @@ export function intersectsExcavationSupport(
   for (const patch of Object.values(state.patches)) {
     if ((patch.frame ?? 'raster') !== frame) continue;
     for (const cut of patch.cuts) {
-      for (const column of columns) {
-        const horizontalGap = Math.max(
-          0,
-          Math.hypot(cut.center.x - column.x, cut.center.z - column.z) - column.radius
-        );
-        const verticalGap = Math.max(column.bottom - cut.center.y, cut.center.y - column.top, 0);
-        if (horizontalGap ** 2 + verticalGap ** 2 <= cut.radius ** 2) return true;
-      }
+      if (columns.some((column) => brushHitsColumn(cut, column))) return true;
     }
   }
   return false;

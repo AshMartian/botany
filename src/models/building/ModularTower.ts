@@ -4,10 +4,20 @@ import { petal } from '../biology/FungalGeometry';
 import { detailSurface } from '../scene/SurfaceMaterials';
 import { toRaw } from 'vue';
 import { lanes } from '@/services/DistrictRoutes';
+import { connectedPorts } from '@/services/StationLift';
 import { finishes, type Palette } from './Arcology';
 import { MachineParts } from './MachineParts';
 import { slidingGate } from './SlidingGate';
-import { BAY, cell, floorY, neighbour, portCell, type FloorPlan } from './FloorPlan';
+import {
+  BASEMENT_FLOOR,
+  BAY,
+  cell,
+  floorHeight,
+  floorY,
+  neighbour,
+  portCell,
+  type FloorPlan,
+} from './FloorPlan';
 
 function furnish(
   p: MachineParts,
@@ -17,7 +27,8 @@ function furnish(
   y: number,
   z: number,
   side: number,
-  foliage: Layer
+  foliage: Layer,
+  seed = 0
 ) {
   const yaw = (side * Math.PI) / 2,
     dx = Math.sin(yaw),
@@ -50,7 +61,7 @@ function furnish(
     // vary leaf pitch and colour deterministically across bays and storeys.
     for (let i = 0; i < 9; i++) {
       const u = (i - 4) * 0.292;
-      const phase = i * 2.4 + y * 0.82 + x * 1.6 + z;
+      const phase = i * 2.4 + y * 0.82 + x * 1.6 + z + seed;
       const offset = 1.36 + 0.086 * Math.sin(phase);
       const bud = new Vector3(x + dx * offset + dz * u, y + 0.67, z + dz * offset - dx * u);
       // Seat the roots in individual hydroponic cups beneath the grow light.
@@ -86,6 +97,16 @@ function furnish(
   }
 }
 
+function finishGarden(parent: TransformNode, foliage: Layer) {
+  if (!foliage.count) return;
+  const garden = foliage.finish(parent, parent.name + '_planters', 'tissue');
+  const pigment = garden.material;
+  // Growth lamps keep the shaded foliage readable behind the tinted glazing.
+  if (pigment instanceof PBRMaterial) pigment.emissiveColor = new Color3(0.014, 0.045, 0.003);
+  parent.onDisposeObservable.addOnce(() => pigment?.dispose(false, false));
+  garden.metadata = { decorative: true };
+}
+
 export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   scene = toRaw(scene);
   const ghost = prefix.startsWith('ghost_');
@@ -95,11 +116,23 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   const leaf = palette.shell.clone(prefix + '_leaf');
   leaf.albedoColor = Color3.FromHexString('#78a74a').toLinearSpace();
   const m = { ...palette, leaf };
-  const p = new MachineParts(root);
+  const surface = new MachineParts(root);
+  // Keep the sealed B1 shell separate from the batch for the surface floors.
+  // This gives the normal spawn path all the meshes it needs for collision and
+  // picking, while a route edit can enable the bay without replacing the tower.
+  const basement = new TransformNode(prefix + '_B1', scene);
+  basement.parent = root;
+  basement.setEnabled(false);
   const foliage = new Layer();
-  // Reserve four possible docking faces. An unused berth has an insulated
-  // shutter instead of a door. Resolve changes only when the route set changes.
-  const berths: { side: number; blank: TransformNode; gate: TransformNode }[] = [];
+  // Each storey reserves its own four docking faces. Keep an outdoor entrance
+  // with a canopy and seal all remaining unused berths.
+  let canopy: TransformNode | undefined;
+  const berths: {
+    level: number;
+    side: number;
+    blank?: TransformNode;
+    gate: TransformNode;
+  }[] = [];
   const trim = plan.link === 'tube' ? m.hazard : m.steel;
   const panes = m.windows.clone(prefix + '_architectural_glass');
   panes.albedoColor = Color3.FromHexString('#143745').toLinearSpace();
@@ -111,10 +144,13 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   root.onDisposeObservable.addOnce(() => {
     for (const mat of [...Object.values(m), panes]) mat.dispose(false, false);
   });
-  for (const [level, floor] of plan.floors.entries()) {
+  for (let level = ghost ? 0 : -1; level < plan.floors.length; level++) {
+    const floor = level === -1 ? BASEMENT_FLOOR : plan.floors[level];
+    const parent = level === -1 ? basement : root;
+    const p = level === -1 ? new MachineParts(basement) : surface;
     const base = floorY(level),
-      height = floorY(level + 1) - base,
-      above = plan.floors[level + 1];
+      height = floorHeight(level),
+      above = level === -1 ? undefined : plan.floors[level + 1];
     const ports = [0, 1, 2, 3].map((side) => portCell(floor, side));
     for (const [i, room] of [...floor].entries()) {
       if (room === '.') continue;
@@ -142,9 +178,11 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
         p.box(m.cyan, [0, base + height - 0.47, 0], [2.56, 0.036, 2.56]);
       }
       let furnished = false;
+      const neighbours = [0, 1, 2, 3].map((side) => neighbour(i, side));
+      const exposed = neighbours.map((next) => next < 0 || floor[next] === '.');
       for (let side = 0; side < 4; side++) {
-        const next = neighbour(i, side);
-        const outer = next < 0 || floor[next] === '.';
+        const next = neighbours[side];
+        const outer = exposed[side];
         if (!outer && (next < i || room === floor[next])) continue;
         const yaw = (side * Math.PI) / 2,
           dx = Math.sin(yaw),
@@ -166,9 +204,9 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
             [w, t, d],
             [0, yaw, 0]
           );
-        const street = outer && level === 0 && !side && ports[side] === i;
-        const dock = outer && level === 1 && ports[side] === i;
-        const gate = street || dock || !outer;
+        const dock = outer && ports[side] === i;
+        const street = dock && level === 0 && side === 0;
+        const gate = dock || !outer;
         if (gate) {
           for (const s of [-1, 1]) {
             wall(outer ? m.frame : m.shell, s * 1.46, 1.22, 0, 1.08, 2.44, 0.23);
@@ -178,10 +216,10 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
           }
           wall(m.frame, 0, (height + 2.2) / 2, 0, 4, height - 2.64, 0.24);
           wall(m.shell, 0, 2.56, 0, 2.7, 0.26, 0.34);
-          wall(dock ? m.amber : m.cyan, 0, 2.49, 0, 1.8, 0.064, 0.37);
+          wall(dock && !street ? m.amber : m.cyan, 0, 2.49, 0, 1.8, 0.064, 0.37);
           if (!ghost) {
             const door = slidingGate(
-              root,
+              parent,
               street ? 'street' : dock ? plan.link : 'internal',
               wx,
               base,
@@ -189,25 +227,42 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
               yaw
             );
             if (dock) {
-              const blank = new TransformNode(prefix + '_bulkhead_' + side, scene);
-              blank.parent = root;
-              blank.position.set(wx, base, wz);
-              blank.rotation.y = yaw;
-              const parts = new MachineParts(blank);
-              parts.box(m.frame, [0, 1.22, 0], [1.85, 2.44, 0.16]);
-              for (const sign of [-1, 1]) {
-                parts.casing(m.shell, [0, 1.22, sign * 0.089], [1.77, 2.28, 0.04], 0.12);
-                for (let slat = 0; slat < 7; slat++)
-                  parts.box(m.frame, [0, 0.66 + 0.185 * slat, sign * 0.118], [1.38, 0.108, 0.044]);
+              const cover = new TransformNode(prefix + '_bulkhead_' + level + '_' + side, scene);
+              cover.parent = parent;
+              cover.position.set(wx, base, wz);
+              cover.rotation.y = yaw;
+              const parts = new MachineParts(cover);
+              if (street) {
+                canopy = cover;
+                parts.box(m.steel, [0, -0.036, 0.55], [2.72, 0.097, 1.13]);
+                parts.box(m.shell, [0, 2.82, 0.6], [3.1, 0.21, 1.27]);
+                for (const s of [-1, 1])
+                  parts.box(m.hazard, [s * 1.42, 1.38, 0.95], [0.17, 2.76, 0.29]);
+              } else {
+                parts.box(m.frame, [0, 1.22, 0], [1.85, 2.44, 0.16]);
+                for (const sign of [-1, 1]) {
+                  parts.casing(m.shell, [0, 1.22, sign * 0.089], [1.77, 2.28, 0.04], 0.12);
+                  for (let slat = 0; slat < 7; slat++)
+                    parts.box(
+                      m.frame,
+                      [0, 0.66 + 0.185 * slat, sign * 0.118],
+                      [1.38, 0.108, 0.044]
+                    );
+                }
+                // A room with one outside wall would lose its furnishings
+                // merely by reserving a dock. Stow them with the blank only
+                // when that particular door is commissioned.
+                if (room !== 'C' && exposed.filter(Boolean).length === 1) {
+                  const plants = new Layer();
+                  furnish(parts, m, room, 0, 0, -BAY / 2, 0, plants, x + z * 2 + base);
+                  finishGarden(cover, plants);
+                  furnished = true;
+                }
               }
-              parts.finish('sealed');
-              berths.push({ side, blank, gate: door });
+              parts.finish(street ? 'canopy' : 'sealed');
+              door.setEnabled(street);
+              berths.push({ level, side, blank: street ? undefined : cover, gate: door });
             }
-          }
-          if (street) {
-            wall(m.steel, 0, -0.036, 0.55, 2.72, 0.097, 1.13);
-            wall(m.shell, 0, 2.82, 0.6, 3.1, 0.21, 1.27);
-            for (const s of [-1, 1]) wall(m.hazard, s * 1.42, 1.38, 0.95, 0.17, 2.76, 0.29);
           }
         } else {
           wall(m.shell, 0, 0.48, -0.025, 4, 0.96, 0.23);
@@ -246,8 +301,7 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
           wall(m.shell, s * 1.9, (height - 0.4) * 0.5, 0.176, 0.13, height - 0.42, 0.091);
         }
         // Wrap exposed junctions in a single rib over both panel ends.
-        const corner = neighbour(i, (side + 1) % 4);
-        if (!ghost && (corner < 0 || floor[corner] === '.')) {
+        if (!ghost && exposed[(side + 1) % 4]) {
           wall(m.steel, 2, height / 2, 0, 0.4, height - 0.02, 0.4);
           wall(m.frame, 2, height - 0.38, 0, 0.45, 0.26, 0.45);
           wall(trim, 2, height - 0.31, 0, 0.465, 0.046, 0.465);
@@ -279,43 +333,57 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
         }
       }
     }
+    if (level === -1) p.finish('deck');
   }
   if (!ghost) {
     const y = floorY(plan.floors.length);
-    p.casing(m.shell, [0, y + 0.23, 0], [3.36, 0.43, 2.14], 0.16);
-    p.casing(m.frame, [0, y + 0.52, 0], [3.1, 0.16, 1.96], 0.12);
+    surface.casing(m.shell, [0, y + 0.23, 0], [3.36, 0.43, 2.14], 0.16);
+    surface.casing(m.frame, [0, y + 0.52, 0], [3.1, 0.16, 1.96], 0.12);
     for (const side of [-1, 1]) {
-      p.drum(m.steel, [side * 1.17, y + 1.06, 0], 0.1, 0.96);
-      p.drum(m.cyan, [side * 1.17, y + 1.61, 0], 0.16, 0.16);
+      surface.drum(m.steel, [side * 1.17, y + 1.06, 0], 0.1, 0.96);
+      surface.drum(m.cyan, [side * 1.17, y + 1.61, 0], 0.16, 0.16);
     }
   }
-  p.finish('deck');
-  if (foliage.count) {
-    const garden = foliage.finish(root, prefix + '_planters', 'tissue');
-    const pigment = garden.material;
-    // Growth lamps keep the shaded foliage readable behind the tinted glazing.
-    if (pigment instanceof PBRMaterial) pigment.emissiveColor = new Color3(0.014, 0.045, 0.003);
-    root.onDisposeObservable.addOnce(() => pigment?.dispose(false, false));
-    garden.metadata = { decorative: true };
-  }
+  surface.finish('deck');
+  finishGarden(root, foliage);
   if (berths.length) {
     let previous: ReturnType<typeof lanes.get> | null = null;
-    const observer = scene.onBeforeRenderObservable.add(() => {
+    let previousSite: string | undefined;
+    const sync = () => {
       const current = lanes.get(scene);
-      if (previous === current) return;
+      const site = root.metadata.buildingId;
+      if (previous === current && previousSite === site) return;
       previous = current;
-      for (const { side, blank, gate } of berths) {
-        const line = current?.find(
-          (l) =>
-            (l.a.id === root.metadata.buildingId && l.sideA === side) ||
-            (l.b.id === root.metadata.buildingId && l.sideB === side)
-        );
-        blank.setEnabled(!line);
-        gate.setEnabled(!!line);
-        if (line) for (const panel of gate.getChildMeshes()) panel.metadata.slidingDoor = line.kind;
+      previousSite = site;
+      const ports = connectedPorts(current, site);
+      basement.setEnabled(ports.some((port) => port.level === -1));
+      // A tube docking to the front face consumes the ordinary street door.
+      // Move the canopy to the nearest free wall so the public can still enter.
+      const entry = [0, 1, 3, 2].find(
+        (side) => !ports.some((port) => port.level === 0 && port.side === side)
+      );
+      canopy?.setEnabled(entry !== undefined);
+      for (const { level, side, blank, gate } of berths) {
+        const port = ports.find((p) => p.level === level && p.side === side);
+        const street = level === 0 && side === entry;
+        if (street && canopy) {
+          canopy.position.copyFrom(gate.position);
+          canopy.rotation.y = gate.rotation.y;
+        }
+        blank?.setEnabled(!port && !street);
+        gate.setEnabled(street || !!port);
+        for (const panel of gate.getChildMeshes())
+          panel.metadata.slidingDoor = port?.kind ?? (street ? 'street' : plan.link);
       }
+    };
+    // Restored towers register before district transit. A later network update
+    // in the same frame must be reflected before Babylon picks visible meshes.
+    const early = scene.onBeforeRenderObservable.add(sync);
+    const late = scene.onBeforeActiveMeshesEvaluationObservable.add(sync);
+    root.onDisposeObservable.addOnce(() => {
+      scene.onBeforeRenderObservable.remove(early);
+      scene.onBeforeActiveMeshesEvaluationObservable.remove(late);
     });
-    root.onDisposeObservable.addOnce(() => scene.onBeforeRenderObservable.remove(observer));
   }
   return root;
 }

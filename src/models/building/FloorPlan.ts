@@ -5,7 +5,13 @@ export const CORE = 12;
 export const BAY = 4;
 export const MAX_DECKS = 6;
 export const TRANSIT_Y = 5.4;
-export const floorY = (i: number) => (i === 0 ? 0.08 : TRANSIT_Y + (i - 1) * 3.6);
+// B1 belongs to a bored connection. Keep it outside the editable floors so it
+// never changes a tower's footing, room count or the cost of surface construction.
+export const BASEMENT_FLOOR = '.'.repeat(CORE) + 'C' + '.'.repeat(GRID * GRID - CORE - 1);
+const DECK_HEIGHT = 3.6;
+export const floorY = (i: number) =>
+  i === -1 ? -6 : i === 0 ? 0.08 : TRANSIT_Y + (i - 1) * DECK_HEIGHT;
+export const floorHeight = (i: number) => (i === 0 ? TRANSIT_Y - floorY(0) : DECK_HEIGHT);
 export const roomNames = {
   L: 'Lounge',
   B: 'Bunks',

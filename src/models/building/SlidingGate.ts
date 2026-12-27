@@ -72,13 +72,21 @@ export function slidingGate(
     mesh.isVisible = mesh.isPickable = mesh.checkCollisions = true;
     return pivot;
   });
-  animateDoor({
+  const door = {
     root,
     panels,
     z: 0,
     offset: 0,
     stroke: 0.965,
     range: kind === 'internal' ? 1.75 : 2.5,
+  };
+  animateDoor(door);
+  // A route may be reassigned mid-slide. Start a reconnected lock closed
+  // even when its panels were hidden while an occupant was passing through.
+  root.onEnabledStateChangedObservable.add((enabled) => {
+    if (enabled || !door.offset) return;
+    door.offset = 0;
+    for (const panel of panels) panel.position.x = 0;
   });
   return root;
 }

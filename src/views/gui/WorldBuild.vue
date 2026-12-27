@@ -1203,6 +1203,9 @@ onBeforeUnmount(() => {
                 <WorldBuildIcon name="outline" />
                 Close outline
               </button>
+              <span v-if="corners.length >= 3 && outlineError" role="alert" class="outline-error">
+                {{ outlineError }}
+              </span>
             </template>
             <span v-if="measure" data-testid="pad-area">
               <template v-if="measure.shape !== 'polygon'"
@@ -1688,6 +1691,10 @@ footer :deep(.row + .row),
   scrollbar-color: #456779 #0c202c;
   overscroll-behavior: contain;
   scroll-padding-block: 76px;
+}
+.command-panel .outline-error {
+  color: #ffbc91;
+  flex-basis: 100%;
 }
 .command-panel > .prompt {
   margin: 0;

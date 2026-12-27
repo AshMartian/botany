@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import TransitDesigner from './TransitDesigner.vue';
+import { district } from '@/services/DistrictRoutes';
 import BiologyPanel from './BiologyPanel.vue';
 import StockView from './StockView.vue';
 import InfoTooltip from './InfoTooltip.vue';
@@ -204,6 +206,7 @@ const pauseLabel = computed(
       </div>
     </header>
     <div class="station-body">
+      <TransitDesigner v-if="district(site)" :key="site.id" :site="site" />
       <BiologyPanel v-if="!moving" :key="site.id" :id="site.id" />
       <div v-if="site.blueprintId === 'terrain_pad_01'" class="station-metrics">
         <span v-if="site.foundationFootprint?.shape === 'polygon'"
