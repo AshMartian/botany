@@ -21,7 +21,6 @@ export class ConstructionView {
   private pitch = 0.92;
   private yaw = 0;
   private radius = 30;
-  private haulView = false;
   private preview?: Mesh;
   private boundary?: Mesh;
   private material: StandardMaterial;
@@ -52,9 +51,7 @@ export class ConstructionView {
     // 200 m of dust. Keep the visible ground span while bringing the lens closer.
     // Limit the wider angle as the player orbits toward the horizon.
     const halfSpan = this.radius * Math.tan(0.94 / 2);
-    const halfFov = this.haulView
-      ? Math.max(0.94 / 2, Math.min(1.1, this.pitch - 0.2, Math.atan(halfSpan / 65)))
-      : 0.94 / 2;
+    const halfFov = Math.max(0.94 / 2, Math.min(1.1, this.pitch - 0.2, Math.atan(halfSpan / 54)));
     const distance = halfSpan / Math.tan(halfFov);
     this.camera.fov = 2 * halfFov;
     const horizontal = distance * Math.cos(this.pitch);
@@ -68,7 +65,6 @@ export class ConstructionView {
     this.camera.getProjectionMatrix(true);
   }
   frame(p: Point2 = this.home, radius = 30, top = false) {
-    this.haulView = false;
     this.target = { x: p.x, z: p.z };
     // Fit the same working area on portrait screens without clipping the room handles.
     const portrait = window.innerHeight / (window.innerWidth * this.camera.viewport.width);
@@ -82,7 +78,6 @@ export class ConstructionView {
     const w = window.innerWidth * this.camera.viewport.width,
       h = window.innerHeight;
     const portrait = stacked && h > w;
-    this.haulView = portrait;
     if (portrait && points.length >= 2) {
       // A long order fits across a phone when the stops share the same screen row.
       const [a, b] = points;
