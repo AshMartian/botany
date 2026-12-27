@@ -423,4 +423,23 @@ async function submit(study = false) {
 .receipt {
   color: #ffe2b2;
 }
+/* Fit the stage and controls together in the wide machine console. The
+   construction sidebar can stay narrow even on a large display. */
+.seed-bench {
+  container-type: inline-size;
+}
+@container (min-width: 600px) {
+  .work:has(> .specimen) {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    column-gap: 18px;
+    align-items: start;
+  }
+  .work > .specimen {
+    grid-column: 1;
+    grid-row: 1 / span 7;
+  }
+  .work:has(> .specimen) > :not(.specimen) {
+    grid-column: 2;
+  }
+}
 </style>

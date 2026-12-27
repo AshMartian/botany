@@ -92,7 +92,7 @@ This 27-second demo uses the game’s biology panel in the same test settlement,
 4. Splice with inherited traits using just the two parent seeds, or load soil and spend one unit on each permanent control in order. Size ranges from 0.65× to 1.45×, petal count from 4 to 14, and curl from 0% to 100%. **Splice seeds** exchanges the two selected packets for one new seed.
 5. Return to **Flower beds**, choose your packet and use **Replace** on a bed. This spends one packet and eight nutrients. Harvest the old plant first if you want to keep its seeds. When the offspring matures, you can harvest it and use either seed as a parent again.
 
-[Preview Amber lace at the terminal](seed-workbench.jpg) · [See the same offspring in the left flower bed](amber-lace.jpg)
+[Desktop console](desktop-workbench.jpg) · [Phone console](phone-workbench.jpg) · [Exterior terminal](seed-workbench.jpg) · [See the same offspring in the left flower bed](amber-lace.jpg)
 
 The [specimen generator](../../src/models/biology/Specimen.ts) draws the same plant for both views from a saved set of traits. Each packet carries its generation, drawing seed, color, form and dial values. The save contains a fixed number of traits regardless of ancestry. The harvest and splicing loop applies to flowering plants in the three dedicated beds. Wild forest plants, crops, moths and dome spores follow their own growth systems.
 
