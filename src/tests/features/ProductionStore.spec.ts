@@ -96,3 +96,52 @@ it('keeps transfers locked until every queued production transaction finishes', 
   await second;
   expect(production.busy).toBe(false);
 });
+
+it('protects active road stops, manual route and cargo until the vehicle exits the carriageway', async () => {
+  const p = useProductionStore(),
+    b = useBuildingStore();
+  await p.load();
+  for (const [id, blueprintId] of [
+    ['rig', 'hauler_01'],
+    ['depot', 'storage_depot_01'],
+  ])
+    b.placedBuildings.push({ ...b.placedBuildings[0], id, blueprintId });
+  expect(await p.configureRoute('rig', 'b', 'depot', 'iron')).toBe(true);
+  await p.transact(({ production }) => {
+    const point = { x: 0, y: 0, z: 0, lane: true as const };
+    production.units.rig.motion = {
+      version: 1,
+      phase: 'to-source',
+      position: point,
+      heading: 0,
+      odometer: 1,
+      dockSeconds: 2,
+      path: [point, { ...point, x: 4 }],
+      waypoint: 1,
+    };
+    return '';
+  });
+  expect(p.canDismantle('depot')).toBe(false);
+  expect(p.canDismantle('b')).toBe(false);
+  expect(await p.setAutopilot('rig', true)).toBe(false);
+  expect(p.message).toMatch(/road/);
+  expect(await p.configureRoute('rig', 'depot', 'b', 'iron')).toBe(false);
+  await p.transact(({ production }) => {
+    production.units.rig.cargo = { itemId: 'iron', quantity: 2, remaining: 0 };
+    return '';
+  });
+  expect(await p.transfer('rig', 'iron', 2, 'withdraw')).toBe(false);
+  expect(p.data.units.rig.cargo?.quantity).toBe(2);
+  await p.transact(({ production }) => {
+    const truck = production.units.rig;
+    if (truck.motion) truck.motion.waypoint = truck.motion.path.length;
+    return '';
+  });
+  expect(await p.transfer('rig', 'iron', 2, 'withdraw')).toBe(true);
+  expect(p.canDismantle('depot')).toBe(true);
+  expect(await p.setAutopilot('rig', true)).toBe(true);
+  expect(await p.load()).toBe(true);
+  expect(p.data.units.rig.manualRoute?.destinationId).toBe('depot');
+  expect(await p.setAutopilot('rig', false)).toBe(true);
+  expect(p.data.units.rig.destinationId).toBe('depot');
+});

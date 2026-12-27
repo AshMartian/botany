@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ResourceItemIcon from './ResourceItemIcon.vue';
 import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, type FloorPlan } from '@/models/building/FloorPlan';
@@ -38,8 +39,8 @@ import {
   type SiteLine,
 } from '@/models/building/SitePlan';
 import WorldManager from '@/models/terrain/WorldManager';
-import type { Point2 } from '@/models/machines/Spatial';
-import { productionItemIds } from '@/models/machines/Production';
+import type { Point2, WorldPoint } from '@/models/machines/Spatial';
+import { bufferCapacity, usedCapacity, productionItemIds } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { MAX_CORNERS, outlineIssue, outlinePlan } from '@/models/building/PadPolygon';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
@@ -58,6 +59,7 @@ const buildings = useBuildingStore(),
   plan = useSitePlanStore(),
   colony = useColonyStore();
 const dockExpanded = ref(false);
+const flowOpen = ref(false);
 const commandPanel = ref<HTMLElement>();
 const inspectorLayout = window.matchMedia?.('(pointer: fine) and (min-width: 821px)');
 const entry = buildings.worldBuild;
@@ -255,7 +257,7 @@ watch([mode, reach], ([next, radius]) =>
 );
 function project(p: Point2, h = 0, y?: number) {
   revision.value;
-  return view?.project(p, h, y) ?? { display: 'none' };
+  return view?.project(p, h, y) ?? { display: 'none', left: undefined, top: undefined };
 }
 function name(id: string) {
   const site = find(id);
@@ -286,9 +288,13 @@ const pins = computed(() =>
     .map((s) => ({
       id: s.id,
       label: name(s.id),
+      mobile: s.blueprintId === 'hauler_01',
+      stop: haulOrder.value?.from === s.id ? 'A' : haulOrder.value?.to === s.id ? 'B' : '',
       style: project(
         pinPosition(s),
-        Math.min(5, 0.55 + (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) * 0.65),
+        s.blueprintId === 'hauler_01'
+          ? 0.35
+          : Math.min(5, 0.55 + (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) * 0.65),
         pinPosition(s).y
       ),
     }))
@@ -410,15 +416,87 @@ const vehicle = computed(() => production.data.units[selected.value]);
 const stops = computed(() =>
   buildings.placedBuildings.filter((s) => port('belt', s.blueprintId, false))
 );
+const targetPickup = ref(true);
+const haulOrder = computed(() => {
+  if (mode.value === 'haul') return draft.value;
+  if (mode.value === 'inspect' && station.value?.blueprintId === 'hauler_01')
+    return { from: vehicle.value?.sourceId, to: vehicle.value?.destinationId };
+  return undefined;
+});
+const haulEnds = computed(() => {
+  const order = haulOrder.value;
+  if (!order) return [];
+  return [order.from, order.to].flatMap((id) => {
+    const stop = stops.value.find((s) => s.id === id);
+    return stop ? [stop.position] : [];
+  });
+});
+const drivePath = computed(() => {
+  const m = vehicle.value?.motion;
+  if (!haulOrder.value || mode.value === 'haul' || !m) return [];
+  // Motion is stored in global coordinates. The construction camera works in engine space.
+  return m.path.slice(m.waypoint).map((p) => ({ x: p.x - origin.x, y: p.y, z: p.z - origin.z }));
+});
+function trail(points: WorldPoint[]) {
+  revision.value;
+  let penDown = false,
+    drawing = '';
+  for (const point of points) {
+    const screen = view?.screenPoint(point, 0.6, point.y);
+    if (screen) drawing += (penDown ? 'L' : 'M') + screen.x.toFixed(1) + ' ' + screen.y.toFixed(1);
+    penDown = !!screen;
+  }
+  return drawing.includes('L') ? drawing : '';
+}
+const trailWidth = computed(() => {
+  revision.value;
+  return (view?.viewportWidth ?? innerWidth) + 'px';
+});
+const orderLine = computed(() => trail(haulEnds.value));
+const liveLine = computed(() =>
+  station.value && drivePath.value.length
+    ? trail([pinPosition(station.value), ...drivePath.value])
+    : ''
+);
+// A drivable path ends on the clear apron beside the building, away from its map pin.
+const driveDock = computed(() => {
+  revision.value;
+  const end = drivePath.value[drivePath.value.length - 1];
+  return end && view?.screenPoint(end, 0.6, end.y);
+});
+function fitRoute() {
+  if (!station.value) return;
+  const points =
+    haulEnds.value.length === 2
+      ? haulEnds.value
+      : sites.value.filter((s) => port('belt', s.blueprintId, false)).map((s) => s.position);
+  dockExpanded.value = false;
+  view?.frameHaul(
+    [...points, pinPosition(station.value), ...drivePath.value],
+    !inspectorLayout?.matches
+  );
+  refresh();
+}
+watch(
+  [mode, selected],
+  () => {
+    if (haulOrder.value) commandPanel.value?.scrollTo(0, 0);
+  },
+  { flush: 'post' }
+);
 const pickup = computed(() => stops.value.find((s) => s.id === draft.value.from));
 const delivery = computed(() => stops.value.find((s) => s.id === draft.value.to));
 const haulIssue = computed(() => {
   if (vehicle.value?.cargo) return 'Deliver the current cargo before editing.';
+  const m = vehicle.value?.motion;
+  if (m?.path[m.waypoint]?.lane && !vehicle.value?.service)
+    return 'Wait for the hauler to leave the road before editing.';
   if (!station.value || stops.value.length < 2)
     return 'Build two item buffers, such as a Replicator and Storage Zone.';
-  if (!pickup.value) return 'Select a pickup buffer or drag from pickup to delivery.';
+  if (!targetPickup.value && !delivery.value) return 'Tap a pin for B · delivery.';
+  if (!pickup.value) return 'Tap a pin for A · pickup or drag from pickup to delivery.';
   if (!delivery.value || pickup.value === delivery.value)
-    return 'Select another buffer for delivery.';
+    return 'Tap another pin to change A or choose B to set delivery.';
   return '';
 });
 const haulTip = computed(() => {
@@ -430,22 +508,35 @@ const haulTip = computed(() => {
     Math.max(distance(home, start), distance(home, end), distance(start, end)) > ROVER_DRIVE.range
   )
     return 'Outside the ' + ROVER_DRIVE.range + ' m operating range. This order will wait.';
-  return production.data.roads?.edges.length
-    ? 'Haulers use connected roads automatically. Keep approaches and docks clear.'
-    : 'Use Roads for a faster route between docks. The hauler repeats while enabled.';
+  if (deliverySpace.value <= 0) return 'Delivery is full. Make space for the next load.';
+  if (!pickupStock.value) return 'No stock at pickup. The hauler will wait for supplies.';
+  return 'Dashed line shows the order. The hauler chooses the driving path automatically.';
 });
+const pickupStock = computed(
+  () => production.data.units[draft.value.from]?.stock[draft.value.item] ?? 0
+);
+const deliverySpace = computed(() =>
+  delivery.value
+    ? bufferCapacity(delivery.value.blueprintId) -
+      usedCapacity(production.data.units[delivery.value.id])
+    : 0
+);
 function haul() {
   if (locked.value) return;
   change('haul', selected.value);
-  const unit = vehicle.value;
+  const unit = vehicle.value?.manualRoute ?? vehicle.value;
   draft.value = {
     ...fresh('belt'),
     from: unit?.sourceId || '',
     to: unit?.destinationId || '',
     item: unit?.itemId || 'regolith',
   };
+  targetPickup.value = !pickup.value || !!delivery.value;
+  if ((pickup.value && delivery.value) || !inspectorLayout?.matches) fitRoute();
 }
 function setStop(from: boolean, id: string) {
+  targetPickup.value = id ? !from : from;
+  message.value = '';
   const d = draft.value;
   if (from) {
     d.from = id;
@@ -453,7 +544,7 @@ function setStop(from: boolean, id: string) {
     const ore = source?.oreDepositId && production.data.ore?.deposits[source.oreDepositId];
     d.item =
       (ore && ore.itemId) ||
-      Object.entries(source?.stock ?? {}).find(([, q]) => q > 0)?.[0] ||
+      Object.entries(source?.stock ?? {}).find(([key, q]) => q > 0 && items.includes(key))?.[0] ||
       d.item;
   } else d.to = id;
   if (delivery.value?.blueprintId === 'rover_pad_01') d.item = 'maintenance_kit';
@@ -466,8 +557,11 @@ async function saveHaul() {
   try {
     const saved = await production.configureRoute(rover, from, to, item);
     if (mode.value !== 'haul' || selected.value !== rover) return;
-    if (saved) inspect(rover);
-    message.value = production.message;
+    if (saved) {
+      inspect(rover);
+      fitRoute();
+    }
+    message.value = saved ? 'Route saved.' : production.message;
   } finally {
     savingHaul.value = false;
   }
@@ -481,8 +575,9 @@ function chooseSite(id: string) {
   }
   if (mode.value === 'haul') {
     const d = draft.value;
-    if (port('belt', site.blueprintId, false) && id !== d.from && id !== d.to)
-      setStop(!pickup.value, id);
+    if (!port('belt', site.blueprintId, false)) return;
+    if (id === d.from || id === d.to) targetPickup.value = id === d.from;
+    else setStop(targetPickup.value, id);
     return;
   }
   if (!routing.value) return;
@@ -626,7 +721,9 @@ const guidance = computed(() => {
       replicator_01: 'Load one batch from your pack or use Feed to connect a conveyor.',
     };
     return (
-      tips[station.value.blueprintId] || BuildRegistry.getById(station.value.blueprintId)?.name
+      tips[station.value.blueprintId] ||
+      BuildRegistry.getById(station.value.blueprintId)?.name ||
+      'Select a station control.'
     );
   }
   if (mode.value === 'inspect') return 'Select a building or an existing line in the world.';
@@ -708,7 +805,9 @@ function down(e: PointerEvent) {
   const start = ground(e);
   const pin =
     hit?.pin ??
-    (camera === 'pick' && pickingPorts.value ? view.pick(e.clientX, e.clientY).site : undefined);
+    (camera === 'pick' && (pickingPorts.value || (mode.value === 'inspect' && !hit?.route))
+      ? view.pick(e.clientX, e.clientY).site
+      : undefined);
   gesture = {
     pointer: e.pointerId,
     x: e.clientX,
@@ -729,7 +828,7 @@ function down(e: PointerEvent) {
   };
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   message.value = '';
-  if (camera === 'pick' && pickingPorts.value && pin && !hit?.bend) chooseSite(pin);
+  if (camera === 'pick' && routing.value && pin && !hit?.bend) chooseSite(pin);
 }
 function relative(p: Point2, origin: Point2) {
   return { x: Math.round((p.x - origin.x) * 2) / 2, z: Math.round((p.z - origin.z) * 2) / 2 };
@@ -852,11 +951,25 @@ function up(e: PointerEvent, cancel = false) {
     if (!g.moved) draft.value.bends.splice(g.bend, 1);
     return;
   }
+  // Retain a moving rover even when the rendered truck or tag has left the tap point.
+  if (!g.moved && mode.value === 'inspect' && g.pin) {
+    inspect(g.pin);
+    return;
+  }
   const mesh = view.pick(e.clientX, e.clientY);
   const id = hit?.pin ?? mesh.site;
-  if (pickingPorts.value) {
+  if (mode.value === 'haul') {
+    const start = stops.value.find((s) => s.id === g.pin);
+    if (g.moved && start && id && id !== start.id && stops.value.some((s) => s.id === id)) {
+      draft.value.to = '';
+      setStop(true, start.id);
+      setStop(false, id);
+    } else if (!g.moved) chooseSite(start?.id ?? id ?? '');
+    return;
+  }
+  if (routing.value) {
     if (id) chooseSite(id);
-    else if (routing.value && p && (!g.pin || g.moved)) addBend(p);
+    else if (p && (!g.pin || g.moved)) addBend(p);
     return;
   }
   if (g.moved) return;
@@ -864,11 +977,17 @@ function up(e: PointerEvent, cancel = false) {
   if (line) edit(line);
   else inspect(id);
 }
-watch(() => mode.value === 'road', resize, { flush: 'post' });
+// Flow replaces the inspector. Give its cards the entire map while it is open.
+watch([() => mode.value === 'road', flowOpen], resize, { flush: 'post' });
+async function manageFromFlow(id: string) {
+  inspect(id);
+  await nextTick();
+  if (selected.value === id && haulEnds.value.length === 2) fitRoute();
+}
 function resize() {
   const split = mode.value === 'road' && innerHeight <= 540 && innerWidth >= 700;
   view?.setViewport(
-    (inspectorLayout?.matches || split) && commandPanel.value
+    !flowOpen.value && (inspectorLayout?.matches || split) && commandPanel.value
       ? (commandPanel.value.getBoundingClientRect().left - 12) / innerWidth
       : 1
   );
@@ -959,6 +1078,30 @@ onBeforeUnmount(() => {
       @pointercancel="up($event, true)"
       @lostpointercapture="up($event, true)"
     >
+      <svg
+        v-if="orderLine || liveLine"
+        class="haul-trail"
+        :style="{ width: trailWidth }"
+        aria-hidden="true"
+      >
+        <path
+          v-if="orderLine"
+          :d="orderLine"
+          data-testid="haul-order"
+          stroke="#ffbe75"
+          stroke-dasharray="7 7"
+        />
+        <path v-if="liveLine" :d="liveLine" data-testid="haul-path" stroke="#79e4fb" />
+        <circle
+          v-if="liveLine && driveDock"
+          :cx="driveDock.x"
+          :cy="driveDock.y"
+          r="5"
+          fill="#0c2631"
+          stroke="#79e4fb"
+          stroke-width="2.5"
+        />
+      </svg>
       <template v-if="mode === 'road'">
         <button
           v-for="(marker, i) in roads?.pins"
@@ -999,12 +1142,18 @@ onBeforeUnmount(() => {
         :style="pin.style"
         class="pin"
         :class="{
+          vehicle: pin.mobile,
+          compact: haulOrder && !pin.mobile,
+          hauling: haulOrder && pin.mobile,
+          pickup: pin.stop === 'A',
+          delivery: pin.stop === 'B',
           chosen:
             pin.id === selected || (pickingPorts && (pin.id === draft.from || pin.id === draft.to)),
         }"
         @click="!$event.detail && chooseSite(pin.id)"
       >
-        <WorldBuildIcon v-if="!pickingPorts" name="pin" />
+        <b v-if="pin.stop">{{ pin.stop }}</b>
+        <WorldBuildIcon v-else-if="!pickingPorts" :name="pin.mobile ? 'robot' : 'pin'" />
         <b v-else>{{ draft.from === pin.id ? 'A' : draft.to === pin.id ? 'B' : '+' }}</b
         ><span>{{ pin.label }}</span>
       </button>
@@ -1140,7 +1289,14 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div
-        v-if="mode !== 'inspect' || !station || message || cameraMode !== 'pick'"
+        v-if="mode === 'inspect' && haulOrder && message && cameraMode === 'pick'"
+        class="dispatch-note"
+        role="status"
+      >
+        {{ message }}
+      </div>
+      <div
+        v-else-if="mode !== 'inspect' || !station || message || cameraMode !== 'pick'"
         class="row prompt"
         role="status"
       >
@@ -1184,6 +1340,7 @@ onBeforeUnmount(() => {
           @console="consoleFor()"
           @rooms="roomsView"
           @haul="haul"
+          @fit="fitRoute"
         />
         <div v-else class="row">
           <InfoTooltip
@@ -1193,50 +1350,81 @@ onBeforeUnmount(() => {
           <FactoryPowerSummary />
         </div>
       </template>
-      <div class="row" v-if="mode === 'haul'">
-        <select
-          v-for="from in [true, false]"
-          :key="String(from)"
-          :value="from ? draft.from : draft.to"
-          :aria-label="from ? 'Pickup' : 'Delivery'"
-          @change="setStop(from, ($event.target as HTMLSelectElement).value)"
-        >
-          <option value="">{{ from ? 'A · Pickup' : 'B · Delivery' }}</option>
-          <option
-            v-for="stop in stops"
-            :key="stop.id"
-            :value="stop.id"
-            :disabled="stop.id === (from ? draft.to : draft.from)"
+      <div class="haul-editor" v-if="mode === 'haul'">
+        <div class="haul-row" v-for="from in [true, false]" :key="String(from)">
+          <button
+            :aria-label="from ? 'Choose source A on map' : 'Choose destination B on map'"
+            :aria-pressed="targetPickup === from"
+            :class="from ? 'pickup' : 'delivery'"
+            @click="targetPickup = from"
           >
-            {{ from ? 'A' : 'B' }} ·
-            {{ colony.data.names[stop.id] || BuildRegistry.getById(stop.blueprintId)?.name }} ·
-            {{ Math.round(stop.position.x) }}, {{ Math.round(stop.position.z) }}
-          </option>
-        </select>
-        <select
-          v-model="draft.item"
-          aria-label="Rover cargo"
-          :disabled="delivery?.blueprintId === 'rover_pad_01'"
-        >
-          <option v-for="item in items" :key="item" :value="item">
-            {{ getItemDisplayName(item) }}
-          </option>
-        </select>
-        <span v-if="pickup"
-          >{{ production.data.units[pickup.id]?.stock[draft.item] ?? 0 }} at pickup</span
-        >
-        <button @click="draft = fresh('belt')">
-          <WorldBuildIcon name="reset" />
-          Reset stops
-        </button>
-        <button
-          class="primary"
-          @click="saveHaul"
-          :disabled="locked || savingHaul || !production.ready || !!haulIssue"
-        >
-          <WorldBuildIcon name="save" />
-          {{ savingHaul ? 'Saving route…' : 'Save route' }}
-        </button>
+            {{ from ? 'A' : 'B' }}
+          </button>
+          <select
+            :value="from ? draft.from : draft.to"
+            :aria-label="from ? 'Pickup' : 'Delivery'"
+            @change="setStop(from, ($event.target as HTMLSelectElement).value)"
+          >
+            <option value="">{{ from ? 'Pickup' : 'Delivery' }}</option>
+            <option
+              v-for="stop in stops"
+              :key="stop.id"
+              :value="stop.id"
+              :disabled="stop.id === (from ? draft.to : draft.from)"
+            >
+              {{ colony.data.names[stop.id] || BuildRegistry.getById(stop.blueprintId)?.name }} ·
+              {{ Math.round(stop.position.x) }}, {{ Math.round(stop.position.z) }}
+            </option>
+          </select>
+        </div>
+        <div class="haul-row">
+          <ResourceItemIcon :item="draft.item" decorative />
+          <select
+            v-model="draft.item"
+            aria-label="Rover cargo"
+            :disabled="delivery?.blueprintId === 'rover_pad_01'"
+          >
+            <option v-for="item in items" :key="item" :value="item">
+              {{ getItemDisplayName(item) }}
+              {{
+                pickup
+                  ? ' · ' + (production.data.units[pickup.id]?.stock[item] ?? 0) + ' stocked'
+                  : ''
+              }}
+            </option>
+          </select>
+        </div>
+        <div class="haul-breakdown">
+          <span v-if="pickup">{{ pickupStock }} at pickup</span>
+          <span v-if="delivery">{{ deliverySpace }} spaces at delivery</span>
+        </div>
+        <div role="status" class="haul-note">
+          <strong v-if="pickup && delivery"
+            >Tap a pin to replace {{ targetPickup ? 'A · pickup' : 'B · delivery' }}.
+          </strong>
+          {{ haulIssue || haulTip }}
+          <span v-if="vehicle?.autopilot">Saving switches to a manual route.</span>
+        </div>
+        <div class="row">
+          <button
+            @click="
+              draft = fresh('belt');
+              targetPickup = true;
+            "
+          >
+            <WorldBuildIcon name="reset" />Reset stops
+          </button>
+          <button :aria-label="pickup && delivery ? 'Fit route' : 'Show stops'" @click="fitRoute">
+            <WorldBuildIcon name="center" />
+          </button>
+          <button
+            class="primary"
+            @click="saveHaul"
+            :disabled="locked || savingHaul || !production.ready || !!haulIssue"
+          >
+            <WorldBuildIcon name="save" />{{ savingHaul ? 'Saving route…' : 'Save route' }}
+          </button>
+        </div>
       </div>
       <template v-if="mode === 'structure'">
         <div class="row">
@@ -1452,7 +1640,8 @@ onBeforeUnmount(() => {
       :selected="selected"
       :project="project"
       @frame="frame"
-      @manage="inspect"
+      @visibility="flowOpen = $event"
+      @manage="manageFromFlow"
       @edit="edit"
     />
   </section>
@@ -1475,10 +1664,119 @@ onBeforeUnmount(() => {
 }
 .surface {
   position: absolute;
+  isolation: isolate;
   inset: 0;
   touch-action: none;
   user-select: none;
   cursor: crosshair;
+}
+:global(.world:has(.world-flow) .surface .haul-trail) {
+  display: none;
+}
+.haul-trail {
+  position: absolute;
+  overflow: hidden;
+  height: 100%;
+  pointer-events: none;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+  fill: none;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 1px 2px #000c);
+}
+.dispatch-note {
+  padding: 5px 16px;
+  color: var(--accent);
+  font-size: 12px;
+  background: #123546;
+}
+.haul-editor {
+  display: grid;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.haul-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.haul-row img {
+  width: 30px;
+  height: 30px;
+  justify-self: center;
+}
+.haul-note,
+.haul-breakdown {
+  color: #b7cfda;
+  font-size: 13px;
+}
+.haul-breakdown {
+  display: flex;
+  justify-content: space-between;
+}
+.haul-breakdown:empty {
+  display: none;
+}
+.haul-note strong {
+  color: #ffcf91;
+  font-weight: 500;
+}
+.world .pin.vehicle {
+  transform: translate(-50%, calc(-100% - 15px));
+  z-index: 1;
+  min-width: 44px;
+  justify-content: center;
+}
+.world .pin.vehicle.hauling {
+  transform: translate(-50%, calc(-100% - 48px));
+  overflow: visible;
+}
+.world .pin.vehicle.hauling::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  height: 40px;
+  width: 2px;
+  background: linear-gradient(var(--accent), #79e4fb66);
+  pointer-events: none;
+}
+@media (max-width: 580px) {
+  .world .pin.vehicle.hauling {
+    transform: translate(-50%, calc(-100% - 32px));
+  }
+  .world .pin.vehicle.hauling::after {
+    height: 29px;
+  }
+  .world .pin.vehicle.hauling span {
+    display: none;
+  }
+}
+.world .pin.compact {
+  border-radius: 50%;
+  width: 44px;
+  padding: 0;
+  justify-content: center;
+  font-size: 15px;
+}
+.world .pin.compact span {
+  display: none;
+}
+.world .pickup {
+  --accent: #ffbe75;
+}
+.world .pin.pickup,
+.world .pin.delivery,
+.world .haul-row button[aria-pressed='true'] {
+  color: #071824;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+.world .pin.pickup,
+.world .pin.delivery {
+  z-index: 1;
 }
 .glass {
   position: absolute;
@@ -1900,6 +2198,9 @@ footer :deep(.row + .row),
   }
 }
 @media (pointer: coarse), (max-width: 820px) {
+  .dispatch-note {
+    padding: 2px 12px;
+  }
   .dock-bar {
     position: sticky;
     top: 0;

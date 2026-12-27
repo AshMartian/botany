@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import HaulerDispatch from './HaulerDispatch.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
 import BiologyPanel from './BiologyPanel.vue';
@@ -13,7 +14,6 @@ import { foundationArea } from '@/models/building/FoundationFootprint';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { kinds, port, lineTools, type LineKind } from '@/models/building/SitePlan';
-import { ROVER_BATTERY_WH } from '@/models/machines/ServiceJobs';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import {
@@ -34,11 +34,13 @@ const emit = defineEmits<{
   (e: 'console'): void;
   (e: 'rooms'): void;
   (e: 'haul'): void;
+  (e: 'fit'): void;
 }>();
 const inventory = useInventoryStore();
 const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
+const hauler = computed(() => props.site.blueprintId === 'hauler_01');
 const enabled = computed(() => machines.isMachineEnabled(props.site.id));
 const unit = computed(() => production.data.units[props.site.id]);
 const circuit = computed(() => machines.irrigation.get(props.site.id));
@@ -184,7 +186,7 @@ const pauseLabel = computed(
 );
 </script>
 <template>
-  <div class="station" data-testid="station-inspector">
+  <div class="station" :class="{ hauler }" data-testid="station-inspector">
     <header class="station-heading">
       <div>
         <h2>{{ colony.data.names[site.id] || BuildRegistry.getById(site.blueprintId)?.name }}</h2>
@@ -216,22 +218,16 @@ const pauseLabel = computed(
           ><ResourceItemIcon :item="String(key)" decorative />{{ quantity }} {{ key }}</span
         >
       </div>
-      <div v-if="!processor || moving" class="station-links">
+      <HaulerDispatch
+        v-if="hauler"
+        :key="site.id"
+        :id="site.id"
+        @haul="emit('haul')"
+        @fit="emit('fit')"
+      />
+      <div v-if="!hauler && (!processor || moving)" class="station-links">
         <button v-if="site.blueprintId === 'habitat_dome_01'" @click="emit('rooms')">
           <WorldBuildIcon name="rooms" />Arrange rooms
-        </button>
-        <button
-          v-if="site.blueprintId === 'hauler_01'"
-          :disabled="!!unit?.cargo"
-          @click="emit('haul')"
-        >
-          <WorldBuildIcon name="route" />{{
-            unit?.cargo
-              ? 'Delivering ' + unit.cargo.quantity + ' ' + getItemDisplayName(unit.cargo.itemId)
-              : unit?.sourceId
-                ? 'Edit route'
-                : 'Set route'
-          }}
         </button>
         <button v-if="canMove" :aria-expanded="moving" @click="moveItems">
           <WorldBuildIcon :name="moving ? 'back' : 'transfer'" />{{
@@ -357,7 +353,7 @@ const pauseLabel = computed(
             </button>
           </div>
         </template>
-        <details class="station-ports" :open="!processor">
+        <details v-if="!hauler" class="station-ports" :open="!processor">
           <summary>Connections</summary>
           <div class="station-links">
             <template v-for="k in kinds" :key="k">
@@ -420,8 +416,12 @@ const pauseLabel = computed(
         @click="transfer(collectOrder.outputItemId, collectCount, 'withdraw')"
       >
         <WorldBuildIcon name="collect" />Collect {{ collectCount }}
-        {{ getItemDisplayName(collectOrder.outputItemId) }}</button
-      ><span v-else aria-hidden="true"></span>
+        {{ getItemDisplayName(collectOrder.outputItemId) }}
+      </button>
+      <button v-else-if="hauler" @click="emit('console')">
+        <WorldBuildIcon name="console" />Full console ↗
+      </button>
+      <span v-else aria-hidden="true"></span>
     </footer>
   </div>
 </template>
@@ -621,6 +621,13 @@ h2 {
 @media (prefers-reduced-motion: reduce) {
   * {
     scroll-behavior: auto;
+  }
+}
+@media (pointer: coarse), (max-width: 820px) {
+  .hauler .station-heading,
+  .hauler .station-body,
+  .hauler .station-controls {
+    padding: 4px 12px;
   }
 }
 @media (pointer: coarse) and (max-height: 460px) {

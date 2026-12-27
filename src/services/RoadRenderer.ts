@@ -1,13 +1,10 @@
 import { Color3, Constants, Mesh, PBRMaterial, Scene, Vector3, VertexData } from '@babylonjs/core';
 import { toRaw } from 'vue';
 import {
-  BEND_RADIUS,
-  CIRCLE_LANE,
-  ISLAND_RADIUS,
+  roadJunctions,
+  type RoadJunction as Junction,
   LANE_OFFSET,
   ROAD_HALF,
-  ROUND_RADIUS,
-  junctionRadius,
   roadLength,
   roadPose,
   type RoadEdge,
@@ -32,7 +29,6 @@ const ASPHALT = '#535860',
 const TAU = Math.PI * 2;
 type Section = (across: number, height: number) => Vector3;
 type Segment = { cut: Section; d: number };
-type Junction = { site: RoadNode; angles: number[] };
 const cutAt = (center: Vector3, yaw: number): Section => {
   const sin = Math.sin(yaw),
     cos = Math.cos(yaw);
@@ -283,10 +279,11 @@ class Pavement {
 
 // A swept corner keeps both margins tangent, even at a 90-degree dogleg.
 // The inner kerb has a much smaller radius than the outer kerb.
-function bend(surface: Pavement, { site, angles: [from, to] }: Junction) {
-  const first = cutAt(radial(site, from, BEND_RADIUS), from + Math.PI);
-  const last = cutAt(radial(site, to, BEND_RADIUS), to);
+function bend(surface: Pavement, { site, radius, angles: [from, to] }: Junction) {
+  const first = cutAt(radial(site, from, radius), from + Math.PI);
+  const last = cutAt(radial(site, to, radius), to);
   const turn = 1 / Math.tan((to - from) / 2);
+  const handle = (2 * Math.sin((to - from) / 2)) / (3 * Math.cos((Math.PI - to + from) / 4) ** 2);
   const rows: Segment[] = [];
   for (let i = 0; i <= 12; i++) {
     const t = i / 12,
@@ -294,7 +291,7 @@ function bend(surface: Pavement, { site, angles: [from, to] }: Junction) {
     const cut: Section = (x, h) => {
       const a = first(x, h),
         b = last(x, h);
-      const k = 0.5523 * (BEND_RADIUS + x * turn);
+      const k = handle * (radius + x * turn);
       const p = 1 - t * t * (3 - 2 * t),
         q = 1 - p;
       return new Vector3(
@@ -303,7 +300,7 @@ function bend(surface: Pavement, { site, angles: [from, to] }: Junction) {
         p * a.z + q * b.z - 3 * t * u * k * (u * Math.cos(from) + t * Math.cos(to))
       );
     };
-    rows.push({ cut, d: 2 * BEND_RADIUS * t });
+    rows.push({ cut, d: 2 * radius * t });
   }
   surface.carriageway(rows);
 }
@@ -312,14 +309,14 @@ function roundabout(
   surface: Pavement,
   frame: TransitParts,
   lights: TransitParts,
-  { site, angles }: Junction
+  { site, angles, radius: outer, lane, island }: Junction
 ) {
-  const opening = Math.asin(ROAD_HALF / ROUND_RADIUS);
-  const shoulder = Math.atan(ROAD_HALF / ROUND_RADIUS);
+  const opening = Math.asin(ROAD_HALF / outer);
+  const shoulder = Math.atan(ROAD_HALF / outer);
   const ring = (theta: number, radius: number, h = 0) => radial(site, theta, radius, h);
   // Mitre each edge stripe at its exact intersection with the circular
   // marking. Its inner and outer edges meet at different angles.
-  const margin = ROUND_RADIUS - (ROAD_HALF - EDGE);
+  const margin = outer - (ROAD_HALF - EDGE);
   const corner = (angle: number, side: number, delta: number) => {
     const r = margin + delta;
     return ring(angle + side * Math.asin((EDGE + delta) / r), r, INK);
@@ -330,10 +327,10 @@ function roundabout(
     const steps =
       arm === undefined ? Math.ceil((end - start) / 0.076) : 2 * Math.ceil((end - start) / 0.12);
     const radius = (angle: number) => {
-      if (arm === undefined) return ROUND_RADIUS;
+      if (arm === undefined) return outer;
       const angleToArm = Math.abs(angle - arm);
       return angleToArm <= shoulder
-        ? ROUND_RADIUS / Math.cos(angleToArm)
+        ? outer / Math.cos(angleToArm)
         : ROAD_HALF / Math.sin(angleToArm);
     };
     for (let i = 0; i < steps; i++) {
@@ -343,12 +340,10 @@ function roundabout(
         b = radius(u);
       // Blend the worn wheel paths into the circle across the mouth.
       // Using only the radius creates a square patch of dust at each join.
-      const left = ISLAND_RADIUS - 0.2,
-        mouth = CIRCLE_LANE + 1;
+      const left = island - 0.2,
+        mouth = lane + 1;
       const track = (angle: number, r: number) =>
-        arm === undefined
-          ? r - CIRCLE_LANE
-          : Math.abs(Math.abs(Math.sin(angle - arm)) * r - LANE_OFFSET);
+        arm === undefined ? r - lane : Math.abs(Math.abs(Math.sin(angle - arm)) * r - LANE_OFFSET);
       surface.panel(
         ASPHALT,
         ring(t, a),
@@ -357,9 +352,9 @@ function roundabout(
         ring(u, b),
         1,
         track(t, a),
-        mouth - CIRCLE_LANE,
-        (t * CIRCLE_LANE) / 4,
-        (u * CIRCLE_LANE) / 4,
+        mouth - lane,
+        (t * lane) / 4,
+        (u * lane) / 4,
         track(u, b)
       );
       surface.panel(
@@ -369,10 +364,10 @@ function roundabout(
         ring(u, left),
         ring(u, mouth),
         1,
-        mouth - CIRCLE_LANE,
-        left - CIRCLE_LANE,
-        (t * CIRCLE_LANE) / 4,
-        (u * CIRCLE_LANE) / 4
+        mouth - lane,
+        left - lane,
+        (t * lane) / 4,
+        (u * lane) / 4
       );
       if (!surface.preview) {
         surface.panel(
@@ -399,7 +394,7 @@ function roundabout(
           0.5,
           0.5
         );
-      stripe(4.04, 0.135, OCHRE);
+      stripe(island + 0.74, 0.135, OCHRE);
       if (arm === undefined) {
         const p = (offset: number) =>
           i === 0 ? corner(start - opening, 1, offset) : ring(t, margin + offset, INK);
@@ -422,13 +417,13 @@ function roundabout(
     for (const sign of [-1, 1])
       surface.line(
         (x) => corner(theta, sign, x * sign - EDGE),
-        entry(ROUND_RADIUS),
+        entry(outer),
         sign * EDGE,
         0.13,
         PAINT
       );
-    const row = entry(ROUND_RADIUS - 1.28),
-      tail = entry(ROUND_RADIUS - 0.72);
+    const row = entry(outer - 1.28),
+      tail = entry(outer - 0.72);
     for (let j = -2; j <= 2; j++) {
       const x = -LANE_OFFSET + j * 0.69;
       surface.panel(
@@ -441,11 +436,11 @@ function roundabout(
       );
     }
     if (surface.preview) return;
-    const centre = ring(theta, 2.66);
+    const centre = ring(theta, island - 0.64);
     const side = cutAt(centre, theta);
     frame.beam(STEEL, side(0, 0.1), side(0, 1.32), 0.105, 0.12, theta);
     frame.beam('#242d35', side(-0.88, 1.21), side(0.88, 1.21), 0.105, 0.76, theta + Math.PI / 2);
-    const face = cutAt(ring(theta, 2.721), theta);
+    const face = cutAt(ring(theta, island - 0.579), theta);
     for (const x of [-0.5, 0.03, 0.56])
       for (const h of [-1, 1])
         frame.beam(
@@ -460,18 +455,41 @@ function roundabout(
 
   if (surface.preview) return;
   const { x, y, z } = site;
-  frame.drum(
-    CONCRETE,
-    x,
-    y - 0.046,
-    z,
-    2 * ISLAND_RADIUS + 0.28,
-    2 * ISLAND_RADIUS,
-    0.61,
-    undefined,
-    48
-  );
-  frame.drum(STEEL, x, y + 0.25, z, 5.83, 5.74, 0.116, undefined, 48);
+  frame.drum(CONCRETE, x, y - 0.046, z, 2 * island + 0.28, 2 * island, 0.61, undefined, 48);
+  frame.drum(STEEL, x, y + 0.25, z, 2 * island - 0.77, 2 * island - 0.86, 0.116, undefined, 48);
+  // Break large island covers into service panels around the beacon.
+  if (island > 4) {
+    const cover = island - 1.42;
+    frame.drum(
+      '#303940',
+      x,
+      y + 0.302,
+      z,
+      2 * cover + 0.32,
+      2 * cover + 0.24,
+      0.054,
+      undefined,
+      48
+    );
+    frame.drum('#849198', x, y + 0.322, z, 2 * cover + 0.06, 2 * cover, 0.056, undefined, 48);
+    const panels = Math.ceil((TAU * cover) / 2.8);
+    for (let i = 0; i < panels; i++) {
+      const theta = (i * TAU) / panels;
+      frame.beam('#2d3740', ring(theta, 1.51, 0.35), ring(theta, cover, 0.35), 0.044, 0.025, theta);
+      const tab = cutAt(
+        ring(theta + Math.PI / panels, cover - 0.32, 0.35),
+        theta + Math.PI / panels
+      );
+      frame.beam(
+        STEEL,
+        tab(-0.18, 0),
+        tab(0.18, 0),
+        0.115,
+        0.045,
+        theta + Math.PI / panels + Math.PI / 2
+      );
+    }
+  }
   frame.drum('#343e47', x, y + 0.33, z, 3.24, 3.1, 0.1, undefined, 24);
   frame.drum(CONCRETE, x, y + 0.72, z, 1.61, 0.88, 0.73);
   frame.drum(STEEL, x, y + 1.47, z, 0.58, 0.45, 0.92);
@@ -529,8 +547,8 @@ function roadway(
   const a = source.site,
     b = dest.site;
   const length = roadLength(a, b, edge);
-  const start = junctionRadius(source.angles.length),
-    end = length - junctionRadius(dest.angles.length);
+  const start = source.radius,
+    end = length - dest.radius;
   if (end <= start) return;
   const heading = (d: number) => {
     const { dx, dz } = roadPose(a, b, edge, d / length);
@@ -690,17 +708,11 @@ export function renderRoads(
       ? new Set(typeof draft === 'string' ? [draft] : draft.map((e) => e.id))
       : undefined;
   const active = new Set<Junction>();
-  const junctions = new Map<string, Junction>(
-    network.nodes.map((site) => [site.id, { site, angles: [] }])
-  );
+  const junctions = roadJunctions(network);
   const links = network.edges.flatMap((edge) => {
     const a = junctions.get(edge.from),
       b = junctions.get(edge.to);
     if (!a || !b) return [];
-    const start = roadPose(a.site, b.site, edge, 0),
-      end = roadPose(a.site, b.site, edge, 1);
-    a.angles.push(Math.atan2(start.dx, start.dz));
-    b.angles.push(Math.atan2(-end.dx, -end.dz));
     if (changed && !changed.has(edge.id)) return [];
     if (!removing) {
       active.add(a);
@@ -712,13 +724,12 @@ export function renderRoads(
     frame = new TransitParts(),
     lights = new TransitParts();
   for (const node of active) {
-    node.angles = node.angles.map((t) => (t + TAU) % TAU).sort((a, b) => a - b);
     if (!preview && node.angles.length >= 2) {
       const { x, y, z } = node.site;
       pavement.clearances.push({
         x,
         z,
-        radius: junctionRadius(node.angles.length),
+        radius: node.radius,
         bottom: y - 0.8,
       });
     }

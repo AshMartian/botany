@@ -1,6 +1,6 @@
 # Freight roads and tower interiors
 
-[Watch the freight run](freight.mp4) · [Station passages and shuttles](../transit/README.md)
+[Dispatch trucks and build roundabouts](logistics/README.md) · [Watch the freight run](freight.mp4) · [Station passages and shuttles](../transit/README.md)
 
 ![Two automated haulers passing on a raised bend, carrying regolith and copper wire](bend.jpg)
 
@@ -18,9 +18,9 @@ You can place up to ten waypoints per stretch. The road must fit a 9 m cross-sec
 
 ## Run traffic
 
-- Cross two surface roads or add a third approach to make a roundabout. Haulers keep right and take turns entering the circle. To cross without connecting, raise the upper road and check the clearance across both lanes.
+- Cross two surface roads or add a third approach to make a roundabout. Connect up to six arms at least 40° apart. Haulers keep right and yield to traffic on the circle. To cross without connecting, raise the upper road and check the clearance across both lanes.
 - Leave about 7–18 m of clear ground from each end to the dock. The short tapered ends connect the pavement to the soil. The hauler needs enough space to turn and load.
-- Choose **Manage**, select a Terr-D and choose **Set route**. Pick a stocked source, a destination with space and a resource. Choose **Save route**. Assign a second truck in the opposite direction to use both lanes. The trucks use suitable connected roads automatically and can drive off-road when needed. The 80 m operating range still applies.
+- Choose **Manage** and select a Terr-D. Choose **Autopilot** for queued recipes, or **Set route** for a repeating run. Pick a stocked source, a destination with space and a resource. Choose **Save route**. Assign a second truck in the opposite direction to use both lanes. The trucks use suitable connected roads automatically and can drive off-road when needed. The 80 m operating range still applies.
 - Wait until a truck clears an occupied span before you lower or remove it. If you build underneath a raised road, the support survey looks for clear footings alongside the obstruction.
 
 ![Live freight traffic at a flyover and a surface roundabout](junction.jpg)

@@ -8,8 +8,7 @@ import {
   mapRoads,
   roadPoint,
   roadLength,
-  roadDegree,
-  ROUND_RADIUS,
+  roadJunctions,
   type RoadNetwork,
 } from '@/models/building/RoadNetwork';
 import type { ProductionState } from '@/models/machines/Production';
@@ -93,10 +92,12 @@ export function checkRoadTraffic(
   after: RoadNetwork,
   vehicles: WorldPoint[]
 ) {
-  const circles = [...after.nodes, ...(before?.nodes ?? [])].filter((n) => {
-    const wasCircle = before && roadDegree(before, n.id) >= 3;
-    return !!wasCircle !== roadDegree(after, n.id) >= 3;
-  });
+  const prior = before && roadJunctions(before),
+    nextJunctions = roadJunctions(after);
+  const circles = [...nextJunctions.values(), ...(prior?.values() ?? [])].filter(
+    ({ site, island }) =>
+      island && prior?.get(site.id)?.island !== nextJunctions.get(site.id)?.island
+  );
   for (const p of vehicles) {
     for (const [x, z] of [
       [0, 0],
@@ -111,7 +112,8 @@ export function checkRoadTraffic(
       if (
         (y !== undefined && (next === undefined || Math.abs(next - y) > 0.2)) ||
         circles.some(
-          (n) => Math.hypot(n.x - q.x, n.z - q.z) < ROUND_RADIUS + 1.55 && Math.abs(n.y - p.y) < 2
+          ({ site: n, radius }) =>
+            Math.hypot(n.x - q.x, n.z - q.z) < radius + 1.55 && Math.abs(n.y - p.y) < 2
         )
       ) {
         throw Error('A hauler is on the section being changed. Wait for it to clear.');

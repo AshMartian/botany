@@ -3,7 +3,7 @@ import { addRoad, edgeEnds, removeRoad, type RoadDraft } from '@/models/building
 import {
   MAX_ROAD_GRADE,
   ROAD_HALF,
-  junctionRadius,
+  roadJunctions,
   roadDegree,
   roadPoint,
   roadLength,
@@ -30,7 +30,7 @@ export type RoadQuote = {
   junctions: number;
   issue?: string;
 };
-const reserve = (net: RoadNetwork, n: RoadNode) => junctionRadius(roadDegree(net, n.id));
+const reserve = (net: RoadNetwork, n: RoadNode) => roadJunctions(net).get(n.id)?.radius ?? 0;
 
 function surveyEdge(net: RoadNetwork, edge: RoadEdge, sample: Soil) {
   const [a, b] = edgeEnds(net, edge),
@@ -342,6 +342,7 @@ export function quoteRoad(
         after = roadDegree(net, node.id);
       if (
         before === after &&
+        reserve(old, node) === reserve(net, node) &&
         !(after === 1 && added.some((e) => e.from === node.id || e.to === node.id))
       )
         continue;

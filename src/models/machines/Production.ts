@@ -12,7 +12,15 @@ import {
 } from '../biology/Biosphere';
 import type { Population } from '@/services/Residents';
 import { validMeter, type FactoryMeter, type FactoryAllocation } from './FactoryEnergy';
-import { advanceFactoryBelts, internalStock, loadInlets } from './FactoryFlow';
+import {
+  advanceFactoryBelts,
+  bufferCapacity,
+  internalStock,
+  loadInlets,
+  stockSize,
+  storeOutput,
+  usedCapacity,
+} from './FactoryFlow';
 import {
   emptyBays,
   ingredientId,
@@ -56,9 +64,27 @@ import {
   type CargoPort,
 } from './HaulJob';
 import { worldPosition, type Point2 } from './Spatial';
-import { ROVER_DRIVE, type GroundEnvironment } from './GroundNavigation';
+import {
+  activeFreight,
+  assignFreight,
+  finishAutoDelivery,
+  onFreightRoad,
+  validFreightOrder,
+  type FreightOrder,
+} from './FreightOrders';
+import { freightDispatch, freightKey } from './FreightDispatch';
+import { planDockRoute, ROVER_DRIVE, type GroundEnvironment } from './GroundNavigation';
 import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { REGOLITH_CELL_CAPACITY, LEGACY_REGOLITH_CELL_CAPACITY } from './ResourceBudgets';
+
+function deferPickup(unit: ProductionUnit, reason: string) {
+  const route = activeFreight(unit);
+  if (!route) return;
+  const message = 'Autopilot · ' + reason + ' · will retry';
+  (unit.blockedJobs ??= []).push({ key: freightKey(route), reason: message, ticks: 15 });
+  assignFreight(unit);
+  unit.dispatchReason = unit.status = message;
+}
 
 export interface ProductionSite {
   parentDomeId?: string;
@@ -83,7 +109,7 @@ export interface ProductionNavigation {
     state: ProductionState
   ) => { itemId?: OreItemId; status: string };
 }
-export interface ProductionUnit extends ServiceVehicle {
+export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   bays?: (FactoryBay | null)[];
   expanded?: boolean;
   meter?: FactoryMeter;
@@ -95,9 +121,6 @@ export interface ProductionUnit extends ServiceVehicle {
   batches: number;
   progress: number;
   status?: string;
-  sourceId?: string;
-  destinationId?: string;
-  itemId?: string;
   excavationPlan?: { mode: 'quarry' | 'tunnel'; yaw: number; pitch: number };
   excavationCursor?: number;
   oreDepositId?: string;
@@ -157,24 +180,7 @@ export function productionItem(id: string, quantity = 1): IInventoryItem {
   if (!productionItemIds().includes(id)) throw new Error('Unsupported production item.');
   return createCraftedItem(id as CraftableItemId, quantity);
 }
-export function stockSize(stock: Record<string, number>): number {
-  return Object.values(stock).reduce((n, q) => n + q, 0);
-}
-/** Includes belt cargo and inlet stock, so disconnecting never needs free room. */
-export function usedCapacity(unit?: ProductionUnit): number {
-  return unit ? stockSize(unit.stock) + internalStock(unit) : 0;
-}
-export function bufferCapacity(blueprintId: string): number {
-  if (blueprintId === 'industrial_factory_01') return 192;
-  if (blueprintId === 'rover_pad_01') return 16;
-  return blueprintId === 'storage_depot_01'
-    ? 240
-    : blueprintId === 'replicator_01'
-      ? 64
-      : blueprintId === 'hauler_01'
-        ? 0
-        : 32;
-}
+export { stockSize, usedCapacity, bufferCapacity } from './FactoryFlow';
 export function unitFor(state: ProductionState, id: string): ProductionUnit {
   return (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
 }
@@ -264,9 +270,7 @@ function advanceOrder(
     } else unit.stock[id] -= quantity;
   }
   if (output) output.cargo = { quantity: recipe.outputQuantity, progress: 0 };
-  else
-    unit.stock[recipe.outputItemId] =
-      (unit.stock[recipe.outputItemId] ?? 0) + recipe.outputQuantity;
+  else storeOutput(unit, recipe.outputItemId, recipe.outputQuantity);
   wear(unit, 100 / 180);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   order.batches--;
@@ -526,12 +530,7 @@ export function advanceProduction(
                 : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2),
           };
         });
-      const itemId = unit.itemId ?? unit.cargo?.itemId;
-      if (itemId && !productionItemIds().includes(itemId)) {
-        unit.status = 'Choose a supported cargo resource';
-        continue;
-      }
-      const context = {
+      const drive = {
         home,
         heading: site.rotation
           ? Math.atan2(
@@ -539,9 +538,6 @@ export function advanceProduction(
               1 - 2 * (site.rotation.x ** 2 + site.rotation.y ** 2)
             )
           : 0,
-        source: port(live.get(unit.sourceId ?? '')),
-        destination: port(live.get(unit.destinationId ?? '')),
-        itemId,
         environment: {
           ...navigation.ground,
           roads: state.roads ?? navigation.ground.roads,
@@ -550,14 +546,76 @@ export function advanceProduction(
           bounds: { center: home, radius: ROVER_DRIVE.range },
         },
       };
-      if (advanceRoverService(unit, context, pads, serviceBudgets)) continue;
+      if (advanceRoverService(unit, drive, pads, serviceBudgets)) {
+        // A truck at the charger cannot reserve a pickup indefinitely.
+        if (unit.autopilot && !unit.cargo && unit.sourceId && !onFreightRoad(unit))
+          assignFreight(unit);
+        continue;
+      }
+      const motion = unit.motion;
+      const dispatch = unit.autopilot && !unit.cargo;
+      if (dispatch && unit.blockedJobs) {
+        unit.blockedJobs = unit.blockedJobs.filter((job) => --job.ticks > 0);
+        if (!unit.blockedJobs.length) delete unit.blockedJobs;
+      }
+      // Finish any circle or bridge before changing stops. At the dock, check
+      // the load again against current orders, belts and other trucks.
+      const missingStop =
+        dispatch &&
+        !onFreightRoad(unit) &&
+        [unit.sourceId, unit.destinationId].some(
+          (id) => !id || !live.has(id) || state.recovery?.['building:' + id]?.phase === 'reserved'
+        );
+      if (dispatch && (missingStop || !motion?.path.length || motion.phase === 'loading')) {
+        const { job, status } = freightDispatch(state, sites, site, {
+          origin,
+          ground: navigation.ground,
+          power,
+          colonyLevel,
+          gridEfficiency,
+          energy,
+          skip: unit.blockedJobs?.map((job) => job.key),
+        });
+        assignFreight(unit, job);
+        if (job) {
+          unit.dispatchReason = job.reason;
+          unit.dispatchQuantity = job.quantity;
+        } else unit.dispatchReason = unit.blockedJobs?.[0]?.reason ?? status;
+      }
+      const itemId = unit.itemId ?? unit.cargo?.itemId;
+      if (itemId && !productionItemIds().includes(itemId)) {
+        unit.status = 'Choose a supported cargo resource';
+        continue;
+      }
+      const context = {
+        ...drive,
+        source: port(live.get(unit.sourceId ?? '')),
+        destination: port(live.get(unit.destinationId ?? '')),
+        itemId,
+        pickupLimit: unit.autopilot ? unit.dispatchQuantity : undefined,
+      };
+      // Check the second leg before taking physical custody. A truck can
+      // choose a different job while empty, never with a load on board.
+      const step = Math.min(efficiency, (unit.energyWh ?? 200) / (2000 / 3600));
+      if (
+        dispatch &&
+        motion?.phase === 'loading' &&
+        motion.dockSeconds <= step &&
+        context.destination
+      ) {
+        const next = planDockRoute(motion.position, context.destination.dock, drive.environment);
+        if (next.status !== 'ready') {
+          deferPickup(unit, next.reason);
+          continue;
+        }
+      }
       const before = unit.motion?.odometer ?? 0;
       const beforeTurn = unit.motion?.turnOdometer ?? 0;
-      const delivered = advanceHaulJob(
-        unit,
-        context,
-        Math.min(efficiency, (unit.energyWh ?? 200) / (2000 / 3600))
-      );
+      const delivered = advanceHaulJob(unit, context, step);
+      if (delivered) finishAutoDelivery(unit);
+      else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
+      else if (dispatch && !unit.cargo && motion?.phase === 'to-source' && !motion.path.length)
+        deferPickup(unit, unit.status ?? 'Pickup blocked');
       state.hauled += delivered;
       if (
         delivered > 0 &&
@@ -606,9 +664,7 @@ export function advanceProduction(
             state.ore?.deposits[unit.oreDepositId]?.spent !== beforeSpent + 1
           )
             throw new Error('Ore output requires one committed reserve debit.');
-          unit.stock[result.itemId] = (unit.stock[result.itemId] ?? 0) + 1;
-          const produced = (unit.produced ??= {});
-          produced[result.itemId] = (produced[result.itemId] ?? 0) + 1;
+          storeOutput(unit, result.itemId, 1);
           wear(unit, 100 / 720);
         }
         continue;
@@ -641,9 +697,7 @@ export function advanceProduction(
         kind === 'regolith' && splitGround(state.biology, worldPosition(site, origin), 1).soil
           ? 'soil'
           : kind!;
-      unit.stock[output] = (unit.stock[output] ?? 0) + 1;
-      const produced = (unit.produced ??= {});
-      produced[output] = (produced[output] ?? 0) + 1;
+      storeOutput(unit, output, 1);
       wear(unit, 100 / 720);
       const ledger = kind === 'regolith' ? state.groundSpent : polar;
       ledger[deposit.key] = (ledger[deposit.key] ?? 0) + 1;
@@ -852,6 +906,7 @@ export function restoreProduction(value: unknown): ProductionState {
         unit.excavationCursor > 64)
     )
       throw new Error('Invalid tunnel progress.');
+    if (!validFreightOrder(unit, productionItemIds())) throw new Error('Invalid freight order.');
     if (unit.energyWh !== undefined && (!amount(unit.energyWh) || unit.energyWh > 200))
       throw new Error('Invalid rover battery.');
     if (unit.chargedWh !== undefined && !amount(unit.chargedWh))

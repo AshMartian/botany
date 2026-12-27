@@ -6,6 +6,7 @@ import { useMachineStore } from './machineStore';
 import { useMaterialStore } from './materialStore';
 import { useInventoryStore, planInventoryAddition } from './inventoryStore';
 import { materialId } from '@/models/machines/MaterialAccess';
+import { stopInUse } from '@/models/machines/FreightOrders';
 import { salvageQuote } from '@/models/machines/Recovery';
 import { EXPANSION_COST } from '@/models/machines/FactoryBays';
 import { productionItem, usedCapacity } from '@/models/machines/Production';
@@ -27,7 +28,11 @@ export const useRecoveryStore = defineStore('recovery', {
         if (b.placedBuildings.some((s) => s.foundationId === id))
           throw new Error('Dismantle foundation modules first.');
         if (p.data.units[id]?.bays?.some(Boolean))
-          throw new Error('Stop orders and remove all bay machines for a full installation refund first.');
+          throw new Error(
+            'Stop orders and remove all bay machines for a full installation refund first.'
+          );
+        if (stopInUse(p.data, id))
+          throw new Error('Wait for the hauler to exit the road and finish its delivery first.');
         if (!p.canDismantle(id))
           throw new Error(
             'Recover buffered stock, vehicle cargo and active service trips before dismantling.'
@@ -53,6 +58,7 @@ export const useRecoveryStore = defineStore('recovery', {
         if (
           !(await p.transact(({ production }) => {
             if (!production.recovery?.[key]) {
+              if (stopInUse(production, id)) throw new Error('This stop is in use by a hauler.');
               const unit = production.units[id];
               if (unit?.bays?.some(Boolean) || unit?.belts?.length || usedCapacity(unit))
                 throw Error('Remove machines, belts and stock before dismantling.');
@@ -96,9 +102,10 @@ export const useRecoveryStore = defineStore('recovery', {
           throw new Error('Structure deletion is not complete.');
         if (claim.phase === 'reserved') {
           claim.phase = Object.keys(claim.stock).length ? 'ready' : 'claimed';
-          if (production.lines) production.lines = production.lines.filter(
-            l => l.from !== claim.buildingId && l.to !== claim.buildingId
-          );
+          if (production.lines)
+            production.lines = production.lines.filter(
+              (l) => l.from !== claim.buildingId && l.to !== claim.buildingId
+            );
           if (production.transitPlans) {
             production.transitPlans = production.transitPlans.filter(
               (p) => p.from !== claim.buildingId && p.to !== claim.buildingId

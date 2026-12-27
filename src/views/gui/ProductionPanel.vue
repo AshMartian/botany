@@ -16,10 +16,6 @@
       </h3>
       <span>{{ unit?.status || 'Ready to configure' }}</span>
     </header>
-    <p v-if="site.blueprintId === 'hauler_01'" class="rover-summary">
-      Battery {{ (unit?.energyWh ?? ROVER_BATTERY_WH).toFixed(0) }} / {{ ROVER_BATTERY_WH }} Wh ·
-      condition {{ (unit?.condition ?? 100).toFixed(0) }}%
-    </p>
     <p v-if="!production.ready" role="alert">
       {{ production.message || 'Loading saved machine stock…' }}
       <button @click="production.load()">
@@ -132,31 +128,82 @@
         v-else-if="site.blueprintId === 'hauler_01'"
         @submit.prevent="issueOrder(site.id, 'route')"
       >
-        <label
-          >Pickup buffer<select v-model="sourceId" :disabled="!!unit?.cargo">
-            <option value="">Choose source</option>
-            <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">
-              {{ endpointName(endpoint) }}
-            </option>
-          </select></label
-        >
-        <label
-          >Drop-off buffer<select v-model="destinationId" :disabled="!!unit?.cargo">
-            <option value="">Choose destination</option>
-            <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">
-              {{ endpointName(endpoint) }}
-            </option>
-          </select></label
-        >
-        <label
-          >Cargo resource<select v-model="resource" :disabled="!!unit?.cargo">
-            <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }}</option>
-          </select></label
-        >
-        <button :disabled="sendingOrder || !!unit?.cargo" type="submit">
-          <WorldBuildIcon name="save" />
-          Save transport route
-        </button>
+        <section class="dispatch" :class="{ active: unit?.autopilot }">
+          <div>
+            <strong>{{ unit?.autopilot ? 'Autopilot on' : 'Manual route' }}</strong>
+            <button
+              type="button"
+              data-testid="console-autopilot"
+              :disabled="sendingOrder || (routeLocked && !(unit?.autopilot && unit.cargo))"
+              @click="issueOrder(site.id, 'autopilot')"
+            >
+              {{
+                unit?.stopAfterDelivery
+                  ? 'Keep autopilot on'
+                  : unit?.autopilot
+                    ? unit.cargo
+                      ? 'Stop after delivery'
+                      : unit.manualRoute
+                        ? 'Resume manual route'
+                        : 'Turn off autopilot'
+                    : 'Enable autopilot'
+              }}
+            </button>
+          </div>
+          <p v-if="unit?.autopilot && unit.sourceId && unit.destinationId && unit.itemId">
+            {{ unit.cargo?.quantity ?? unit.dispatchQuantity }} {{ itemName(unit.itemId) }} ·
+            {{ stopName(unit.sourceId) }} → {{ stopName(unit.destinationId) }}
+          </p>
+          <small v-if="unit?.dispatchReason && unit.dispatchReason !== unit.status">{{
+            unit.dispatchReason
+          }}</small>
+          <small v-if="unit?.stopAfterDelivery"
+            >{{ unit.manualRoute ? 'Manual route resumes' : 'Truck parks' }} after delivery.</small
+          >
+          <small v-else-if="routeLocked && !unit?.cargo"
+            >Route controls unlock at the road exit.</small
+          >
+          <small v-else
+            >Autopilot supplies queued recipes from producers or their output storage. Connect
+            storage to a factory by conveyor to receive deliveries there.</small
+          >
+        </section>
+        <template v-if="!unit?.autopilot">
+          <label
+            >Pickup buffer<select v-model="sourceId" :disabled="routeLocked">
+              <option value="">Choose source</option>
+              <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">
+                {{ endpointName(endpoint) }}
+              </option>
+            </select></label
+          >
+          <label
+            >Drop-off buffer<select v-model="destinationId" :disabled="routeLocked">
+              <option value="">Choose destination</option>
+              <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">
+                {{ endpointName(endpoint) }}
+              </option>
+            </select></label
+          >
+          <label
+            >Cargo resource<select v-model="resource" :disabled="routeLocked">
+              <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }}</option>
+            </select></label
+          >
+          <button
+            :disabled="
+              sendingOrder ||
+              routeLocked ||
+              !sourceId ||
+              !destinationId ||
+              sourceId === destinationId
+            "
+            type="submit"
+          >
+            <WorldBuildIcon name="save" />
+            Save transport route
+          </button>
+        </template>
         <p v-if="unit?.cargo" data-testid="rover-cargo-status">
           On board: {{ unit.cargo.quantity }} {{ itemName(unit.cargo.itemId) }} ·
           {{ cargoNarration(unit) }}
@@ -164,23 +211,23 @@
         <button
           v-if="unit?.cargo"
           type="button"
-          :disabled="sendingOrder"
+          :disabled="sendingOrder || onFreightRoad(unit)"
           @click="issueOrder(site.id, 'recover')"
         >
           <WorldBuildIcon name="collect" />
-          Recover onboard cargo to inventory
+          {{
+            onFreightRoad(unit)
+              ? 'Recover cargo after road exit'
+              : 'Recover onboard cargo to inventory'
+          }}
         </button>
         <small
-          >Drives up to 2 m/s over loaded, traversable ground with two seconds at each dock. The 200
-          Wh battery powers traction at 2 kW; Terr-H supplies charging. Up to four items per load
-          within 80 m. Clear an approach around buildings and steep terrain; foundation-mounted
-          machines use the deck perimeter. An empty battery, standby, unloaded ground or a full
-          delivery buffer retains cargo. A nearby powered Service Depot enables slow reserve return
-          and recharging.</small
+          >4 items per trip · 80 m range · 2 seconds at each dock. Keep approaches clear. A powered
+          Terr-H recharges nearby trucks, even on reserve power.</small
         >
         <p v-if="unit?.motion">
-          Driven {{ unit.motion.odometer.toFixed(1) }} m · vehicle at
-          {{ unit.motion.position.x.toFixed(1) }}, {{ unit.motion.position.z.toFixed(1) }}
+          Driven {{ unit.motion.odometer.toFixed(1) }} m ·
+          {{ (unit.energyWh ?? 200).toFixed(1) }} Wh remaining
         </p>
       </form>
       <template v-else-if="site.blueprintId === 'rover_pad_01'"
@@ -399,7 +446,7 @@ import FactoryBays from './FactoryBays.vue';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { recipeInputs } from '@/models/machines/Production';
 import { computed, ref, watch } from 'vue';
-import { ROVER_BATTERY_WH } from '@/models/machines/ServiceJobs';
+import { onFreightRoad } from '@/models/machines/FreightOrders';
 import { oreItemName } from '@/models/machines/OreSurveyPresentation';
 import { ORE_VOLUME_PER_UNIT } from '@/models/terrain/UndergroundOre';
 import { cargoNarration } from '@/models/machines/CargoPresentation';
@@ -432,18 +479,24 @@ const transit = useTransitStore();
 // Background simulation saves use the same IDB queue. Don't disable controls
 // between pointer-down and click when the next simulation tick begins.
 const sendingOrder = ref(false);
-async function issueOrder(id: string, action: 'refuel' | 'toggle' | 'batch' | 'route' | 'recover') {
+async function issueOrder(
+  id: string,
+  action: 'refuel' | 'toggle' | 'batch' | 'route' | 'recover' | 'autopilot'
+) {
   if (sendingOrder.value) return;
   const cargo = production.data.units[id]?.cargo;
   if ((action === 'route' && cargo) || (action === 'recover' && !cargo)) return;
   sendingOrder.value = true;
   try {
     if (action === 'batch') await production.configureProcessor(id, recipeId.value, batches.value);
-    else if (action === 'route')
+    else if (action === 'autopilot') {
+      const current = production.data.units[id];
+      await production.setAutopilot(id, !current?.autopilot || !!current.stopAfterDelivery);
+    } else if (action === 'route')
       await production.configureRoute(id, sourceId.value, destinationId.value, resource.value);
-    else if (action === 'recover' && cargo)
-      await production.transfer(id, cargo.itemId, cargo.quantity, 'withdraw');
-    else await transit[action](id);
+    else if (action === 'recover') {
+      if (cargo) await production.transfer(id, cargo.itemId, cargo.quantity, 'withdraw');
+    } else await transit[action](id);
   } finally {
     sendingOrder.value = false;
   }
@@ -556,6 +609,13 @@ const endpoints = computed(() =>
 );
 const endpointName = (s: ProductionSite) =>
   `${colony.data.names[s.id] || BuildRegistry.getById(s.blueprintId)?.name} · ${Math.round(s.position.x)}, ${Math.round(s.position.z)}`;
+function stopName(id: string) {
+  const stop = endpoints.value.find((s) => s.id === id);
+  return stop ? endpointName(stop) : 'Missing stop';
+}
+const routeLocked = computed(() => {
+  return !!unit.value?.cargo || onFreightRoad(unit.value);
+});
 const ground = computed(() =>
   site.value
     ? groundDeposit(site.value, production.data.groundSpent, production.data.groundCapacity)
@@ -576,10 +636,11 @@ watch(
     const saved = production.data.units[id];
     recipeId.value = saved?.recipeId || 'refine_iron';
     batches.value = saved?.batches || 1;
-    sourceId.value = saved?.sourceId || '';
-    destinationId.value = saved?.destinationId || '';
+    const route = saved?.autopilot ? saved.manualRoute : saved;
+    sourceId.value = route?.sourceId || '';
+    destinationId.value = route?.destinationId || '';
     resource.value =
-      saved?.itemId ||
+      route?.itemId ||
       (saved?.oreDepositId
         ? production.data.ore?.deposits[saved.oreDepositId]?.itemId
         : undefined) ||
@@ -610,6 +671,30 @@ watch(
 }
 .belt-tools small {
   flex-basis: 100%;
+}
+.dispatch {
+  display: grid;
+  gap: 6px;
+  flex-basis: 100%;
+  padding: 10px 12px;
+  background: #0b1c28;
+  border-left: 3px solid #426579;
+  border-radius: 4px;
+}
+.dispatch.active {
+  border-left-color: #70dfc3;
+}
+.dispatch > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dispatch p,
+.dispatch small {
+  overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 .production {
   padding: 16px;

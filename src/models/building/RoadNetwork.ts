@@ -164,6 +164,62 @@ export function junctionRadius(degree: number) {
   return degree >= 3 ? ROUND_RADIUS : degree === 2 ? BEND_RADIUS : 0;
 }
 
+export const MIN_APPROACH_DEGREES = 40;
+export type RoadJunction = {
+  site: RoadNode;
+  angles: number[];
+  gap: number;
+  radius: number;
+  lane: number;
+  island: number;
+};
+const junctions = new WeakMap<RoadNetwork, Map<string, RoadJunction>>();
+const degree = Math.PI / 180;
+const tau = 2 * Math.PI;
+
+/** Derive kerbs, the single circulating lane and its island from the same
+ * immutable network snapshot. The first waypoint sets the approach heading
+ * even before a curved section has been refitted to its new level apron. */
+export function roadJunctions(net: RoadNetwork) {
+  const known = junctions.get(net);
+  if (known) return known;
+  const result = new Map<string, RoadJunction>();
+  for (const site of net.nodes)
+    result.set(site.id, { site, angles: [], gap: tau, radius: 0, lane: 0, island: 0 });
+  function arm({ site, angles }: RoadJunction, target: Point2) {
+    angles.push((Math.atan2(target.x - site.x, target.z - site.z) + tau) % tau);
+  }
+  for (const e of net.edges) {
+    const a = result.get(e.from),
+      b = result.get(e.to);
+    if (!a || !b) continue;
+    arm(a, e.waypoints?.[0] ?? e.path?.[1] ?? b.site);
+    arm(b, e.waypoints?.at(-1) ?? e.path?.at(-2) ?? a.site);
+  }
+  for (const j of result.values()) {
+    const { angles } = j;
+    if (angles.length < 2) continue;
+    angles.sort((a, b) => a - b);
+    angles.forEach((a, i) => {
+      j.gap = Math.min(j.gap, (angles[i + 1] ?? angles[0] + tau) - a);
+    });
+    const half = Math.max(j.gap, MIN_APPROACH_DEGREES * degree) / 2;
+    // Maintain the bend's turning radius when the first two arms are
+    // acute. On circles, leave at least four degrees of kerb between the
+    // full-width road mouths, rounding outwards to half-metre increments.
+    const required =
+      angles.length === 2 ? BEND_RADIUS / Math.tan(half) : ROAD_HALF / Math.sin(half - 2 * degree);
+    j.radius = Math.max(junctionRadius(angles.length), Math.ceil(required * 2 - 1e-6) / 2);
+    if (angles.length >= 3) {
+      const growth = j.radius - ROUND_RADIUS;
+      j.lane = CIRCLE_LANE + growth;
+      j.island = ISLAND_RADIUS + growth;
+    }
+  }
+  junctions.set(net, result);
+  return result;
+}
+
 export function nearestOnRoad(p: Point2, a: Point2, b: Point2) {
   const dx = b.x - a.x,
     dz = b.z - a.z;

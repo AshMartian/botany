@@ -12,6 +12,32 @@ export function internalStock(unit: ProductionUnit) {
   return total;
 }
 
+export function stockSize(stock: Record<string, number>): number {
+  return Object.values(stock).reduce((n, q) => n + q, 0);
+}
+/** Includes belt cargo and inlet stock, so disconnecting never needs free room. */
+export function usedCapacity(unit?: ProductionUnit): number {
+  return unit ? stockSize(unit.stock) + internalStock(unit) : 0;
+}
+export function bufferCapacity(blueprintId: string): number {
+  if (blueprintId === 'industrial_factory_01') return 192;
+  if (blueprintId === 'rover_pad_01') return 16;
+  return blueprintId === 'storage_depot_01'
+    ? 240
+    : blueprintId === 'replicator_01'
+      ? 64
+      : blueprintId === 'hauler_01'
+        ? 0
+        : 32;
+}
+
+/** Only finished goods released to shared stock are available for export. */
+export function storeOutput(unit: ProductionUnit, item: string, quantity: number) {
+  unit.stock[item] = (unit.stock[item] ?? 0) + quantity;
+  const produced = (unit.produced ??= {});
+  produced[item] = (produced[item] ?? 0) + quantity;
+}
+
 // A direct machine output enters its belt on completion, never the shared
 // stock. Buffer-fed lines collect just the deficit for the next active batch.
 export function loadInlets(
@@ -54,7 +80,8 @@ export function advanceFactoryBelts(
     const delivered = destination
       ? Math.max(0, Math.min(cargo.quantity, inletLimit(destination, belt.item) - current))
       : cargo.quantity;
-    if (delivered) stock[belt.item] = current + delivered;
+    if (delivered && destination) stock[belt.item] = current + delivered;
+    else if (delivered) storeOutput(unit, belt.item, delivered);
     cargo.quantity -= delivered;
     if (!cargo.quantity) delete belt.cargo;
     else cargo.progress = 1;

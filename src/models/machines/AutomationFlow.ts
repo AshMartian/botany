@@ -51,6 +51,32 @@ export interface FlowContext {
   level: number;
 }
 
+// Only physical freight counts here. A planned pickup can still change.
+function incomingFreight(
+  data: ProductionState,
+  disabled: Record<string, boolean>,
+  destination: string,
+  resource: string,
+  reserve = 0
+): Reading | undefined {
+  for (const [id, u] of Object.entries(data.units)) {
+    if (
+      u.destinationId !== destination ||
+      !u.cargo ||
+      u.cargo.itemId !== resource ||
+      u.cargo.quantity <= reserve ||
+      disabled[id] ||
+      u.service ||
+      (u.energyWh ?? 1) <= 0 ||
+      data.recovery?.['building:' + id]?.phase === 'reserved' ||
+      /held|missing|blocked|unavailable|unloaded|paused|exceeds|obstruct/i.test(u.status ?? '')
+    )
+      continue;
+    const load = u.cargo.quantity + ' ' + item(resource);
+    return reading('ready', 'Incoming ' + load, 'Terr-D is delivering ' + load + '.', id);
+  }
+}
+
 // Both the moving scene markers and the inspection labels use this verdict.
 // A committed transfer can leave the source at its reserve even while the last tick says Moving.
 export function readRoute(
@@ -128,6 +154,33 @@ export function readRoute(
       l.to
     );
   if (stock <= l.reserve) {
+    const inbound = incomingFreight(data, disabled, l.from, l.item, l.reserve - stock);
+    if (inbound) return inbound;
+    const source = data.units[l.from];
+    if (
+      stock === l.reserve &&
+      source?.status === 'Collecting ' + l.item &&
+      stock < bufferCapacity(all.get(l.from)?.blueprintId ?? '')
+    )
+      return reading(
+        'ready',
+        'Collecting ' + item(l.item),
+        'Waiting for the next extraction · ' + l.reserve + ' reserved',
+        l.from
+      );
+    const target = data.units[l.to];
+    if (
+      !l.reserve &&
+      (dest.blueprintId === 'industrial_factory_01' || dest.blueprintId === 'replicator_01') &&
+      !target?.batches &&
+      !target?.bays?.some((bay) => bay?.batches)
+    )
+      return reading(
+        'ready',
+        'Idle',
+        'No incoming stock or active recipe at this processor.',
+        l.from
+      );
     const why = l.reserve
       ? 'Keeping ' + l.reserve + ' at pickup. Lower the reserve or supply more.'
       : 'Supply ' + item(l.item) + ' at the pickup buffer.';
@@ -347,6 +400,7 @@ export function automationFlow({
               );
           }
           if (short <= 0) continue;
+          const delivery = incomingFreight(data, disabled, id, resource);
           const feed =
             lines.find(
               (l) =>
@@ -358,6 +412,20 @@ export function automationFlow({
           const route = feed && lineReadings.get(feed.id);
           if (used >= capacity)
             return blocked('Input buffer full', 'Clear space for ' + item(resource) + '.');
+          if (delivery) return delivery;
+          if (
+            route?.state === 'ready' &&
+            route.follow &&
+            all.get(route.follow)?.blueprintId === 'hauler_01'
+          )
+            return { ...route, detail: recipe.name + ' · ' + route.detail, follow: feed?.id };
+          if (route?.state === 'running')
+            return reading(
+              'ready',
+              'Incoming ' + item(resource),
+              recipe.name + ' · Feed conveyor · ' + route.label,
+              feed?.id
+            );
           return {
             ...blocked(
               'Need ' + short + ' ' + item(resource),
@@ -408,7 +476,9 @@ export function automationFlow({
             'No orders',
             space + ' items · Schedule batches on an installed machine.'
           );
-        const stopped = queue.find((row) => row.read.state !== 'running');
+        const stopped =
+          queue.find((row) => row.read.state === 'blocked') ??
+          queue.find((row) => row.read.state !== 'running');
         const summary = queue
           .map(({ slot, read }) => 'Bay ' + slot + ' · ' + read.label)
           .join(' / ');
@@ -439,6 +509,17 @@ export function automationFlow({
           ? item(unit.itemId)
           : '';
       const detail = [status, load, battery].filter(Boolean).join(' · ');
+      if (
+        unit?.autopilot &&
+        !unit.sourceId &&
+        !unit.service &&
+        !unit.cargo &&
+        status.startsWith('Autopilot')
+      ) {
+        return unit.blockedJobs?.length
+          ? blocked('Route blocked', detail)
+          : reading('ready', 'Autopilot', detail);
+      }
       if (
         /empty|blocked|unavailable|held|full|missing|unloaded|not loaded|exceeds|waiting|stopped|obstruct/i.test(
           status

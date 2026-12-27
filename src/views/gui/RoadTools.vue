@@ -518,9 +518,13 @@ defineExpose({
         <strong>9 m wide</strong><span>2 lanes</span><span>22% max grade</span>
       </div>
       <p class="help">
-        Haulers keep right. Leave 7–18 m of clear ground from a road end to a loading dock.
+        Join 3–6 roads at least 40° apart for a roundabout. Haulers keep right. Leave 7–18 m of
+        clear ground from a road end to a loading dock.
       </p>
-      <p v-if="roads.edges.length">{{ roads.edges.length }} sections · {{ circles }} roundabouts</p>
+      <p v-if="roads.edges.length">
+        {{ roads.edges.length }} {{ roads.edges.length === 1 ? 'section' : 'sections' }} ·
+        {{ circles }} {{ circles === 1 ? 'roundabout' : 'roundabouts' }}
+      </p>
     </template>
     <div class="actions">
       <button v-if="a" :disabled="locked" @click="undo"><WorldBuildIcon name="undo" />Undo</button>

@@ -42,6 +42,13 @@ import {
 import { consumeItems, stageMaterials, materialId } from '@/models/machines/MaterialAccess';
 import { useColonyStore } from './colonyStore';
 import { newTrade, tradeOffer } from '@/models/machines/Trade';
+import {
+  finishAutoDelivery,
+  onFreightRoad,
+  stopInUse,
+  setManualFreight,
+  switchAutopilot,
+} from '@/models/machines/FreightOrders';
 import { worldPosition } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
 import { defineStore } from 'pinia';
@@ -266,9 +273,7 @@ export const useProductionStore = defineStore('production', {
     },
     canDismantle(id: string): boolean {
       const unit = this.data.units[id];
-      const inTransit = Object.values(this.data.units).some(
-        (other) => other.cargo && (other.sourceId === id || other.destinationId === id)
-      );
+      const inTransit = stopInUse(this.data, id);
       return (
         this.ready &&
         !this.busy &&
@@ -605,17 +610,14 @@ export const useProductionStore = defineStore('production', {
         if (this.site(destinationId).blueprintId === 'rover_pad_01' && itemId !== 'maintenance_kit')
           throw new Error('Service Depot item buffers accept Maintenance Kits.');
         const unit = unitFor(production, id);
-        if (unit.cargo) throw new Error('Deliver the current cargo before changing this route.');
-        unit.sourceId = sourceId;
-        unit.destinationId = destinationId;
-        unit.itemId = itemId;
-        if (unit.motion) {
-          unit.motion.path = [];
-          unit.motion.waypoint = 0;
-          unit.motion.phase = 'to-source';
-          unit.motion.dockSeconds = 2;
-        }
+        setManualFreight(unit, { sourceId, destinationId, itemId });
         return 'Route saved. Cargo moves while this rover is enabled and its battery has charge.';
+      });
+    },
+    async setAutopilot(id: string, enabled: boolean): Promise<boolean> {
+      return this.transact(({ production }) => {
+        if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a Terr-D hauler.');
+        return switchAutopilot(unitFor(production, id), enabled);
       });
     },
     async containDome(id: string, contained: boolean) {
@@ -736,6 +738,8 @@ export const useProductionStore = defineStore('production', {
             site.blueprintId === 'hauler_01' && unit.cargo?.itemId === itemId
               ? unit.cargo
               : undefined;
+          if (cargo && onFreightRoad(unit))
+            throw new Error('Recover cargo after the truck exits the road.');
           if ((cargo?.quantity ?? unit.stock[itemId] ?? 0) < quantity)
             throw new Error('Not enough stock in this buffer.');
           const plan = planInventoryAddition(
@@ -748,7 +752,10 @@ export const useProductionStore = defineStore('production', {
           draft.items = plan.items;
           if (cargo) {
             cargo.quantity -= quantity;
-            if (!cargo.quantity) delete unit.cargo;
+            if (!cargo.quantity) {
+              delete unit.cargo;
+              finishAutoDelivery(unit);
+            }
           } else unit.stock[itemId] -= quantity;
         }
         return direction === 'deposit' ? 'Items loaded.' : 'Items collected.';

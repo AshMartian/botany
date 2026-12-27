@@ -1,11 +1,8 @@
 import {
-  BEND_RADIUS,
-  CIRCLE_LANE,
+  roadJunctions,
+  type RoadJunction,
   LANE_OFFSET,
-  ISLAND_RADIUS,
   ROAD_HALF,
-  ROUND_RADIUS,
-  junctionRadius,
   roadHeight,
   roadLength,
   roadPose,
@@ -34,19 +31,20 @@ interface Arm {
   b: RoadNode;
   edge: RoadEdge;
   forward: boolean;
+  source: RoadJunction;
+  dest: RoadJunction;
   length: number;
   bounds: { xmin: number; xmax: number; zmin: number; zmax: number };
   start: number;
   end: number;
 }
-interface Junction {
-  node: RoadNode;
+interface Junction extends RoadJunction {
   arms: Arm[];
 }
 interface Graph {
   junctions: Map<string, Junction>;
   lanes: Arm[];
-  circles: RoadNode[];
+  circles: RoadJunction[];
   obstacles: GroundObstacle[];
 }
 const distance = (a: Point2, b: Point2) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -60,13 +58,13 @@ function graph(network: RoadNetwork): Graph {
   if (known) return known;
   const junctions = new Map<string, Junction>();
   const lanes: Arm[] = [];
-  for (const node of network.nodes) junctions.set(node.id, { node, arms: [] });
+  for (const [id, plan] of roadJunctions(network)) junctions.set(id, { ...plan, arms: [] });
   for (const edge of network.edges) {
     const from = junctions.get(edge.from),
       to = junctions.get(edge.to);
     if (!from || !to) continue;
-    const shape = edge.path ?? [from.node, to.node];
-    const length = roadLength(from.node, to.node, edge);
+    const shape = edge.path ?? [from.site, to.site];
+    const length = roadLength(from.site, to.site, edge);
     const xs = shape.map((p) => p.x),
       zs = shape.map((p) => p.z);
     const bounds = {
@@ -79,8 +77,9 @@ function graph(network: RoadNetwork): Graph {
       [from, to],
       [to, from],
     ]) {
-      const a = origin.node,
-        b = destination.node;
+      const a = origin.site,
+        b = destination.site;
+      const extra = Math.min(1.75, (length - origin.radius - destination.radius - 0.4) / 2);
       const arm: Arm = {
         a,
         b,
@@ -88,26 +87,21 @@ function graph(network: RoadNetwork): Graph {
         forward: origin === from,
         length,
         bounds,
-        start: 0,
-        end: length,
+        source: origin,
+        dest: destination,
+        start: origin.radius + (origin.island ? extra : 0),
+        end: length - destination.radius - (destination.island ? extra : 0),
       };
       origin.arms.push(arm);
       lanes.push(arm);
     }
   }
-  for (const arm of lanes) {
-    const start = junctionRadius(junctions.get(arm.a.id)?.arms.length ?? 0);
-    const end = junctionRadius(junctions.get(arm.b.id)?.arms.length ?? 0);
-    const extra = Math.min(1.75, (arm.length - start - end - 0.4) / 2);
-    arm.start = start + (start === ROUND_RADIUS ? extra : 0);
-    arm.end = arm.length - end - (end === ROUND_RADIUS ? extra : 0);
-  }
-  const circles = [...junctions.values()].filter((j) => j.arms.length >= 3).map((j) => j.node);
-  const obstacles: GroundObstacle[] = circles.map((n) => ({
+  const circles = [...junctions.values()].filter((j) => j.island);
+  const obstacles: GroundObstacle[] = circles.map(({ site: n, radius }) => ({
     id: 'island:' + n.id,
     x: n.x,
     z: n.z,
-    radius: ISLAND_RADIUS,
+    radius,
   }));
   for (const arm of lanes)
     if (arm.forward)
@@ -124,7 +118,7 @@ function graph(network: RoadNetwork): Graph {
   graphs.set(network, result);
   return result;
 }
-/** Keep off-road paths clear of roundabout islands and bridge columns. */
+/** Keep off-road shortcuts out of circulating traffic and bridge columns. */
 export function roadObstacles(network: RoadNetwork): readonly GroundObstacle[] {
   return graph(network).obstacles;
 }
@@ -162,6 +156,22 @@ function lip(
   );
 }
 
+// The swept bend cuts inside its control point. With acute approaches
+// that point can sit several metres off the asphalt, unlike a roundabout.
+function onBend({ site, angles, gap, radius }: RoadJunction, p: Point2) {
+  const half = gap / 2;
+  const mid = angles[0] + (angles[1] - angles[0] > Math.PI ? -half : half);
+  const x = p.x - site.x,
+    z = p.z - site.z;
+  const along = x * Math.sin(mid) + z * Math.cos(mid);
+  const across = x * Math.cos(mid) - z * Math.sin(mid);
+  const cos = Math.cos(half);
+  if (along * cos + Math.abs(across) * Math.sin(half) > radius + 0.02) return false;
+  if (cos < 1e-6) return Math.abs(along) <= ROAD_HALF;
+  const offset = Math.hypot(along - radius / cos, across) - radius * Math.tan(half);
+  return Math.abs(offset) <= ROAD_HALF;
+}
+
 /** Select the carriageway near the vehicle's actual elevation. A truck below a
  * flyover must never snap to the deck overhead, even at a crossing of two roads. */
 export function roadSurface(
@@ -174,10 +184,15 @@ export function roadSurface(
   const { junctions, lanes } = graph(network);
   let best = 0.68,
     result: number | undefined;
-  for (const { node, arms } of junctions.values()) {
+  for (const junction of junctions.values()) {
+    const { site: node, arms, radius: outer, island } = junction;
     if (arms.length < 2 || Math.abs(node.y - nearY) > best) continue;
     const radius = distance(p, node);
-    if (radius > junctionRadius(arms.length) || (arms.length >= 3 && radius < ISLAND_RADIUS))
+    if (
+      island
+        ? radius > outer || radius < island
+        : radius > outer + ROAD_HALF || !onBend(junction, p)
+    )
       continue;
     result = node.y;
     best = Math.abs(node.y - nearY);
@@ -203,8 +218,8 @@ export function roadSurface(
       continue;
     }
     if (
-      (arm.start >= ROUND_RADIUS && distance(p, arm.a) < ISLAND_RADIUS) ||
-      (arm.length - arm.end >= ROUND_RADIUS && distance(p, arm.b) < ISLAND_RADIUS)
+      (arm.source.island ? distance(p, arm.a) < arm.source.island : d < arm.start - 1e-6) ||
+      (arm.dest.island ? distance(p, arm.b) < arm.dest.island : d > arm.end + 1e-6)
     )
       continue;
     const y = roadHeight(arm.edge, d / arm.length);
@@ -246,21 +261,26 @@ function connect(points: DrivePoint[], enter: Arm, leave: Arm) {
     v = pose(leave, leave.start, 0);
   const incoming = { x: u.dx, z: u.dz },
     outgoing = { x: v.dx, z: v.dz };
-  if (leave.start === BEND_RADIUS) {
+  if (!leave.source.island) {
     const turn = Math.acos(clamp(u.dx * v.dx + u.dz * v.dz, -1, 1));
     const handle = distance(a, b) / (3 * Math.cos(turn / 4) ** 2);
     curve(points, b, offset(a, incoming, handle), offset(b, outgoing, -handle));
     return;
   }
   const centre = leave.a;
-  const merge = 0.54;
+  const { lane: radius, gap } = leave.source;
+  // Reserve a positive arc between the two merges, including on the first
+  // adjacent exit. Measure the bearing at the node, not on a curved lead-in.
+  const merge = Math.min(0.54, gap / 2 - 0.025);
+  const inlet = pose(enter, enter.length, 0),
+    outlet = pose(leave, 0, 0);
   // Counter-clockwise in the X/Z plane, with traffic keeping right.
-  const start = Math.atan2(-u.dz, -u.dx) + merge;
-  const end = Math.atan2(v.dz, v.dx) - merge;
-  const span = (end - start + Math.PI * 2) % (Math.PI * 2);
+  const start = Math.atan2(-inlet.dz, -inlet.dx) + merge;
+  const end = Math.atan2(outlet.dz, outlet.dx) - merge;
+  const span = (end - start + Math.PI * 4) % (Math.PI * 2);
   const circle = (angle: number): DrivePoint => ({
-    x: centre.x + CIRCLE_LANE * Math.cos(angle),
-    z: centre.z + CIRCLE_LANE * Math.sin(angle),
+    x: centre.x + radius * Math.cos(angle),
+    z: centre.z + radius * Math.sin(angle),
     y: centre.y,
     lane: true,
   });
@@ -276,7 +296,7 @@ function connect(points: DrivePoint[], enter: Arm, leave: Arm) {
     offset(a, incoming, distance(a, join) * 0.46),
     offset(join, tangent(start), -1.55)
   );
-  const count = Math.ceil((CIRCLE_LANE * span) / 0.43);
+  const count = Math.ceil((radius * span) / 0.43);
   for (let i = 1; i <= count; i++) points.push(circle(start + (span * i) / count));
   curve(
     points,
@@ -426,10 +446,24 @@ export function roadTrip(
   const entry = accesses(lanes, from, env, true, onDeckAt);
   if (!entry.length) return;
   const exit = accesses(lanes, dock, env, false);
-  const options = itineraries(entry, exit, junctions, Math.max(35, direct * 2.4));
+  // Two nearby docks can require nearly a full lap in one direction.
+  // Prefer the pair of facing terminals over cutting across the spokes,
+  // but keep ordinary terrain access as a fallback for blocked driveways.
+  const inlet = alreadyOn ? entry[0] : entry.find((a) => a.apron && a.gap <= 18);
+  const outlet = exit.find((a) => a.apron && a.gap <= 18);
+  const circle = inlet?.arm.dest;
+  const paired =
+    !!circle?.island && circle === outlet?.arm.source && inlet?.arm.edge !== outlet.arm.edge;
+  const detour = alreadyOn || paired ? (circle?.lane ?? 0) * 2 * Math.PI : 0;
+  const options = itineraries(entry, exit, junctions, Math.max(35, direct * 2.4) + detour);
+  const preferred =
+    paired &&
+    options.find((trip) => trip.entry === inlet && trip.exit === outlet && trip.via.length === 2);
+  const ordered = preferred ? [preferred, ...options.filter((t) => t !== preferred)] : options;
   const attempts = new Map<Access, GroundRoute>();
-  for (const trip of options.slice(0, 10)) {
-    if (!alreadyOn && trip.cost > direct * 1.2 + 4) break;
+  for (const trip of ordered.slice(0, 10)) {
+    const checkDistance = !alreadyOn && trip !== preferred;
+    if (checkDistance && trip.cost > direct * 1.2 + 4) break;
     const drive = drivePoints(trip);
     if (
       env.bounds &&
@@ -446,7 +480,7 @@ export function roadTrip(
     const end = attempts.get(trip.exit) ?? depart(trip.exit.apron ?? trip.exit.point);
     attempts.set(trip.exit, end);
     if (end.status !== 'ready') continue;
-    if (!alreadyOn && start.length + end.length + trip.length * 0.62 > direct * 1.5) continue;
+    if (checkDistance && start.length + end.length + trip.length * 0.62 > direct * 1.5) continue;
     const points: DrivePoint[] = alreadyOn
       ? [{ ...from, lane: true }, ...drive, ...end.points.slice(1)]
       : [...start.points.slice(0, -1), ...drive, ...end.points.slice(1)];
@@ -462,21 +496,30 @@ export function roadTrip(
 
 // A vehicle approaching the give-way line must see contenders before they
 // actually enter. Break ties by stable id across save/load and update order.
-const stopRadius = CIRCLE_LANE + 4.05;
+const stopRadius = (circle: RoadJunction) => circle.radius + 1.55;
 function yielding(env: GroundEnvironment, p: WorldPoint) {
   if (!env.roads) return [];
-  return graph(env.roads).circles.filter((c) => {
-    const here = distance(c, p);
-    if (here < stopRadius - 1e-5 || here > stopRadius + 4 || Math.abs(c.y - p.y) > 1.2)
-      return false;
+  return graph(env.roads).circles.filter((circle) => {
+    const c = circle.site,
+      here = distance(c, p),
+      stop = stopRadius(circle);
+    if (here < stop - 1e-5 || here > stop + 4 || Math.abs(c.y - p.y) > 1.2) return false;
+    let occupied = 0;
     return env.obstacles.some((o) => {
       if (!o.mobile || Math.abs((o.y ?? c.y) - c.y) > 2.5) return false;
       const there = distance(c, o);
-      if (there < stopRadius - 1e-5) return true;
-      return (
+      const inside = there < stop - 1e-5;
+      const priority =
         o.onLane &&
-        (there < here - 1e-5 || (Math.abs(there - here) < 1e-5 && o.id < (env.vehicleId ?? '')))
-      );
+        (there < here - 1e-5 || (Math.abs(there - here) < 1e-5 && o.id < (env.vehicleId ?? '')));
+      if (!inside && !priority) return false;
+      if (inside && ++occupied >= 2) return true;
+      // Permit a second truck on busy rings if it has 12 m of circulating
+      // lane free for the merge (six seconds at 2 m/s). Project both
+      // bearings onto the lane so approaching vehicles count too.
+      if (!o.onLane || circle.angles.length < 5) return true;
+      const dot = (p.x - c.x) * (o.x - c.x) + (p.z - c.z) * (o.z - c.z);
+      return dot >= Math.cos(12 / circle.lane) * here * there;
     });
   });
 }
@@ -529,9 +572,13 @@ export function roadAhead(
     let limit = Infinity;
     for (const o of env.obstacles) {
       if (o.y !== undefined && Math.abs(o.y - prev.y) > 2.6) continue;
-      limit = Math.min(limit, contact(prev, target, length, o, radius + o.radius));
+      // During a queued restart, the truck ahead can already have advanced
+      // by one simulation tick. Leave slack for the interpolated motion.
+      const slack = o.mobile && o.onLane ? 0.2 : 0;
+      limit = Math.min(limit, contact(prev, target, length, o, radius + o.radius + slack));
     }
-    for (const c of circles) limit = Math.min(limit, contact(prev, target, length, c, stopRadius));
+    for (const c of circles)
+      limit = Math.min(limit, contact(prev, target, length, c.site, stopRadius(c)));
     const advance = Math.min(length, limit);
     if (clear < 0.41) {
       const t = Math.min(advance, 0.41 - clear) / length;

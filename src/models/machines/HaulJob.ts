@@ -65,6 +65,7 @@ export interface HaulContext {
   source?: CargoPort;
   destination?: CargoPort;
   itemId?: string;
+  pickupLimit?: number;
   environment: GroundEnvironment;
 }
 const distance = (a: WorldPoint, b: WorldPoint) => Math.hypot(a.x - b.x, a.z - b.z);
@@ -555,6 +556,14 @@ export function advanceHaulJob(
     source?.id === destination.id ||
     !context.itemId
   ) {
+    // Legacy saves can have a deleted stop on a committed road journey.
+    // Leave the pavement before parking or accepting another job.
+    if (motion.path[motion.waypoint]?.lane) {
+      const result = advanceGroundMotion(motion, seconds, context.environment);
+      if (result === 'blocked') approach(motion, vehicle.cargo ? 'to-destination' : 'to-source');
+      vehicle.status = 'Stop missing · leaving road';
+      return 0;
+    }
     brakeGroundMotion(motion, seconds, context.environment);
     vehicle.status = vehicle.cargo
       ? 'Cargo held · endpoint unavailable'
@@ -653,6 +662,7 @@ export function advanceHaulJob(
   if (!source) return 0;
   const quantity = Math.min(
     ROVER_DRIVE.loadSize,
+    context.pickupLimit ?? ROVER_DRIVE.loadSize,
     source.stock[context.itemId] ?? 0,
     destination.capacity - size(destination)
   );

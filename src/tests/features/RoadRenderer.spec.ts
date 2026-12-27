@@ -2,6 +2,7 @@ import { Constants, Mesh, NullEngine, Ray, Scene, Vector3, VertexBuffer } from '
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   type RoadNetwork,
+  roadJunctions,
   roadHeight,
   roadLength,
   roadPose,
@@ -88,6 +89,31 @@ test('the four-arm circle has continuous lane coverage, a raised central beacon 
   expect(tags).toEqual(new Set([0, 1, 2]));
   for (const attr of [VertexBuffer.PositionKind, VertexBuffer.NormalKind, 'ttLane'])
     expect(Array.from(mesh.getVerticesData(attr) ?? []).every(Number.isFinite)).toBe(true);
+});
+
+test('skewed road mouths and both tracks meet the six-way circle without gaps', () => {
+  const arms = [0, 40, 111, 176, 236, 297].map((angle) => (angle * Math.PI) / 180);
+  const { mesh, net } = pave(...arms.map((t) => [0, 0, 32 * Math.cos(t), 32 * Math.sin(t)]));
+  const j = roadJunctions(net).get(net.nodes[0].id);
+  if (!j?.island) throw Error('Missing central island');
+  expect(mesh.metadata.roundabouts).toBe(1);
+  for (let i = 0; i < 100; i++) {
+    const t = (2 * Math.PI * (i + 0.1)) / 100;
+    for (const r of [j.lane - 1.8, j.lane + 1.8])
+      expect(elevation(mesh, r * Math.cos(t), r * Math.sin(t))).toBeCloseTo(j.site.y, 1);
+  }
+  for (const t of arms)
+    for (const side of [-4.21, -LANE_OFFSET, LANE_OFFSET, 4.21]) {
+      for (const d of [j.radius - 0.94, j.radius - 0.04, j.radius + 0.04]) {
+        expect(
+          elevation(
+            mesh,
+            d * Math.cos(t) - side * Math.sin(t),
+            d * Math.sin(t) + side * Math.cos(t)
+          )
+        ).toBeCloseTo(j.site.y, 1);
+      }
+    }
 });
 
 test('turns join either approach with no holes in the inner or outer lane', () => {

@@ -2,6 +2,8 @@ import { roadCurve } from './RoadCurve';
 import type { Point2 } from '../machines/Spatial';
 import {
   junctionRadius,
+  roadJunctions,
+  MIN_APPROACH_DEGREES,
   roadLength,
   roadHeight,
   roadProjection,
@@ -55,8 +57,13 @@ export function closestRoad(net: RoadNetwork, p: Point2 & { y?: number }, limit 
 }
 /** Always snap to a junction before testing the street below the cursor. */
 export function snapRoad(net: RoadNetwork, p: Point2, anchor?: Point2): Point2 {
+  // The apron belongs to the junction. Clicking its kerb should add
+  // another arm, not try to split a road underneath the circle.
+  const junctions = roadJunctions(net);
+  const within = (n: RoadNode, q: Point2) =>
+    distance(n, q) < Math.max(5.5, (junctions.get(n.id)?.radius ?? 0) + 0.5);
   const close = net.nodes
-    .filter((n) => distance(n, p) < 5.5)
+    .filter((n) => within(n, p))
     .sort((u, v) => distance(u, p) - distance(v, p))[0];
   if (close) return planar(close);
   const q = { x: Math.round(p.x * 2) / 2, z: Math.round(p.z * 2) / 2 };
@@ -67,47 +74,37 @@ export function snapRoad(net: RoadNetwork, p: Point2, anchor?: Point2): Point2 {
   const match = closestRoad(net, q, 4.5);
   if (!match || match.edge.lift || match.edge.waypoints?.some((w) => w.rise > 0)) return q;
   const [a, b] = edgeEnds(net, match.edge);
-  return planar([a, b].find((n) => distance(n, match.point) < 5.5) ?? match.point);
+  return planar([a, b].find((n) => within(n, match.point)) ?? match.point);
 }
 function finishJunctions(net: RoadNetwork, old: RoadNetwork) {
   // A junction upgrade needs a straight approach even on an existing
   // curved stretch. Keep its old samples immutable until the quote is paid.
-  const radius = (n: RoadNode) => junctionRadius(roadDegree(net, n.id));
+  const next = roadJunctions(net),
+    previous = roadJunctions(old);
+  const radius = (n: RoadNode) => next.get(n.id)?.radius ?? 0;
   for (const e of net.edges) {
     if (!e.waypoints?.length) continue;
     const [a, b] = edgeEnds(net, e);
-    if (!e.path || [a, b].some((n) => radius(n) !== junctionRadius(roadDegree(old, n.id)))) {
+    if (
+      !e.path ||
+      !e.heights.length ||
+      [a, b].some((n) => radius(n) !== (previous.get(n.id)?.radius ?? 0))
+    ) {
       e.path = roadCurve(a, b, e.waypoints, radius(a), radius(b));
     }
   }
   validateJunctions(net);
 }
 export function validateJunctions(net: RoadNetwork) {
-  const radii = new Map<string, number>();
-  for (const n of net.nodes) {
-    const spokes = net.edges
-      .filter((e) => e.from === n.id || e.to === n.id)
-      .map((e) => {
-        const [a, b] = edgeEnds(net, e);
-        const path = e.path ?? [a, b];
-        const v = subtract(a.id === n.id ? path[1] : path[path.length - 2], n);
-        return Math.atan2(v.x, v.z);
-      })
-      .sort((a, b) => a - b);
-    const min = spokes.length === 2 ? 90 : 70;
-    if (
-      spokes.length > 1 &&
-      spokes.some(
-        (angle, i) =>
-          (((spokes[i + 1] ?? spokes[0] + Math.PI * 2) - angle) * 180) / Math.PI < min - 1e-5
-      )
-    )
-      throw Error('Leave at least ' + min + '° between roads. Try a wider turn.');
-    radii.set(n.id, junctionRadius(spokes.length));
+  const radii = roadJunctions(net);
+  for (const { angles, gap } of radii.values()) {
+    if (angles.length > 6) throw Error('Use up to six roads at one roundabout.');
+    if ((gap * 180) / Math.PI < MIN_APPROACH_DEGREES - 1e-5)
+      throw Error('Leave at least ' + MIN_APPROACH_DEGREES + '° between roads. Try a wider turn.');
   }
   for (const e of net.edges) {
     const length = roadLength(...edgeEnds(net, e), e);
-    const min = Math.max(10, (radii.get(e.from) ?? 0) + (radii.get(e.to) ?? 0) + 1);
+    const min = Math.max(10, (radii.get(e.from)?.radius ?? 0) + (radii.get(e.to)?.radius ?? 0) + 1);
     if (length < min - 1e-6) throw Error('Leave ' + min + ' m between junctions for the turns.');
     if (length > MAX_ROAD_LENGTH + 1e-6)
       throw Error('Keep each stretch within ' + MAX_ROAD_LENGTH + ' m.');

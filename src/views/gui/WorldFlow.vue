@@ -21,6 +21,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: 'frame', p: Point2, radius: number): void;
+  (e: 'visibility', visible: boolean): void;
   (e: 'manage', id: string): void;
   (e: 'edit', l: SiteLine): void;
 }>();
@@ -34,6 +35,7 @@ const open = ref(false),
   feedback = ref(''),
   tick = ref(0),
   dock = ref<HTMLElement>();
+watch(open, (visible) => emit('visibility', visible), { flush: 'sync' });
 const local = computed(() => new Map(props.sites.map((s) => [s.id, s])));
 const readings = computed(() =>
   automationFlow({
@@ -152,6 +154,7 @@ watch(moving, (on) => {
   if (on) timer = window.setInterval(() => tick.value++, 120);
 });
 onBeforeUnmount(() => {
+  if (open.value) emit('visibility', false);
   window.clearInterval(timer);
   observer?.disconnect();
 });

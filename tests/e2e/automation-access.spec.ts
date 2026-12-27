@@ -124,9 +124,14 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
   await expect(ui.getByLabel('Rover cargo').locator('option')).toHaveCount(ids.items);
   await expect(ui.getByLabel('Pickup')).toHaveValue(ids.a);
   await expect(ui.getByLabel('Delivery')).toHaveValue(ids.dest);
+  await expect(ui.getByTestId('haul-order')).toHaveAttribute('d', /^M.*L/);
+  await expect(ui.getByTestId('haul-path')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('dispatch.png') });
   await action('Save route').click();
   await expect(ui).toContainText('Route saved');
+  await expect(ui.getByLabel('Hauler dispatch')).toContainText('Iron Ore');
+  await expect(pin(ids.a)).toHaveClass(/pickup/);
+  await expect(pin(ids.dest)).toHaveClass(/delivery/);
   await expect
     .poll(
       () =>
@@ -229,4 +234,46 @@ test('place and inspect each catalog building on clear ground', async ({ page })
       await action('Center on player').click();
       expect(errors).toEqual([]);
     });
+});
+
+test.describe('touch dispatch', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test('pick and retarget excavator, storage and factory stops by tapping the map', async ({
+    page,
+  }) => {
+    const ids = await page.evaluate(async () => {
+      const bp = '/src/stores/buildingStore.ts',
+        pp = '/src/stores/productionStore.ts';
+      const b = (await import(bp)).useBuildingStore(),
+        p = (await import(pp)).useProductionStore();
+      const debug = (window as any).__GAME_DEBUG__;
+      const mine = debug.placeBuildingNearPlayer('excavator_01', -15, 4);
+      const depot = debug.placeBuildingNearPlayer('storage_depot_01', 0, 4);
+      const factory = debug.placeBuildingNearPlayer('industrial_factory_01', 15, 4);
+      const truck = debug.placeBuildingNearPlayer('hauler_01', -4, -2);
+      await b.saveIrrigation([mine, depot, factory, truck]);
+      await p.load();
+      debug.openMachineMenu(truck, 'hauler_01');
+      return { mine, depot, factory };
+    });
+    await page.getByTestId('world-from-machine').tap();
+    const ui = page.getByTestId('world-build-view');
+    const pin = (id: string) => ui.locator('[data-pin="' + id + '"]');
+    const action = (name: string) => ui.getByRole('button', { name, exact: true });
+    await action('Set route').tap();
+    await pin(ids.depot).tap();
+    await pin(ids.factory).tap();
+    await expect(ui.getByLabel('Delivery')).toHaveValue(ids.factory);
+    await action('Choose source A on map').tap();
+    await pin(ids.mine).tap();
+    await expect(ui.getByLabel('Pickup')).toHaveValue(ids.mine);
+    await expect(ui.getByLabel('Delivery')).toHaveValue(ids.factory);
+    await action('Choose destination B on map').tap();
+    await pin(ids.depot).tap();
+    await expect(ui.getByLabel('Delivery')).toHaveValue(ids.depot);
+    await action('Save route').tap();
+    await expect(pin(ids.mine)).toHaveClass(/pickup/);
+    await expect(pin(ids.depot)).toHaveClass(/delivery/);
+    await expect(ui.getByTestId('haul-order')).toHaveAttribute('d', /^M.*L/);
+  });
 });

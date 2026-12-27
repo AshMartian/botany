@@ -179,3 +179,37 @@ it('reuses the same 3D indicator across rebases and removes it on stop', () => {
     engine.dispose();
   }
 });
+
+it('traces an incoming truck through the input conveyor without masking a real outage', () => {
+  const { ctx, source, dest, belt, read, route } = setup();
+  source.stock.regolith = 0;
+  ctx.sites = [...ctx.sites, site('rig', 'hauler_01')];
+  const truck = unitFor(ctx.data, 'rig');
+  truck.autopilot = true;
+  truck.destinationId = 'src';
+  truck.cargo = { itemId: 'regolith', quantity: 4, remaining: 0 };
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'ready',
+    label: 'Incoming 4 Regolith',
+    follow: belt.id,
+  });
+  expect(route()).toMatchObject({ state: 'ready', follow: 'rig' });
+  ctx.disabled.rig = true;
+  expect(route()?.state).toBe('blocked');
+  ctx.disabled.rig = false;
+  truck.cargo.quantity = 1;
+  expect(route()?.state).toBe('blocked');
+  truck.destinationId = 'dst';
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'ready',
+    label: 'Incoming 1 Regolith',
+    follow: 'rig',
+  });
+  truck.status = 'Cargo held · delivery buffer full';
+  expect(read().machines.get('dst')?.state).toBe('blocked');
+  dest.batches = 0;
+  belt.reserve = 0;
+  expect(route()?.label).toBe('Idle');
+  ctx.disabled.src = true;
+  expect(route()?.label).toBe('Source off');
+});

@@ -21,6 +21,7 @@ export class ConstructionView {
   private pitch = 0.92;
   private yaw = 0;
   private radius = 30;
+  private haulView = false;
   private preview?: Mesh;
   private boundary?: Mesh;
   private material: StandardMaterial;
@@ -35,7 +36,6 @@ export class ConstructionView {
     this.camera = new FreeCamera('construction-view', Vector3.Zero(), scene);
     this.camera.minZ = 0.15;
     this.camera.maxZ = this.original?.maxZ ?? 2000;
-    this.camera.fov = 0.94;
     this.material = new StandardMaterial('route-preview', scene);
     this.material.disableLighting = true;
     this.material.alpha = 0.9;
@@ -48,10 +48,19 @@ export class ConstructionView {
     const { x, z } = this.target;
     this.groundY = window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? this.groundY;
     const focus = new Vector3(x, this.groundY + 1, z);
-    const horizontal = this.radius * Math.cos(this.pitch);
+    // Fitting a long route on a narrow screen can otherwise put the camera above
+    // 200 m of dust. Keep the visible ground span while bringing the lens closer.
+    // Limit the wider angle as the player orbits toward the horizon.
+    const halfSpan = this.radius * Math.tan(0.94 / 2);
+    const halfFov = this.haulView
+      ? Math.max(0.94 / 2, Math.min(1.1, this.pitch - 0.2, Math.atan(halfSpan / 65)))
+      : 0.94 / 2;
+    const distance = halfSpan / Math.tan(halfFov);
+    this.camera.fov = 2 * halfFov;
+    const horizontal = distance * Math.cos(this.pitch);
     this.camera.position.set(
       x - horizontal * Math.sin(this.yaw),
-      focus.y + this.radius * Math.sin(this.pitch),
+      focus.y + distance * Math.sin(this.pitch),
       z - horizontal * Math.cos(this.yaw)
     );
     this.camera.setTarget(focus);
@@ -59,11 +68,41 @@ export class ConstructionView {
     this.camera.getProjectionMatrix(true);
   }
   frame(p: Point2 = this.home, radius = 30, top = false) {
+    this.haulView = false;
     this.target = { x: p.x, z: p.z };
     // Fit the same working area on portrait screens without clipping the room handles.
     const portrait = window.innerHeight / (window.innerWidth * this.camera.viewport.width);
     this.radius = Math.min(100, radius * Math.max(1, portrait * (top ? 0.8 : 1)));
     this.pitch = top ? 1.4 : 0.92;
+    this.update();
+  }
+  /** Show the order and its live path in the area left between the toolbar and inspector. */
+  frameHaul(points: Point2[], stacked: boolean) {
+    if (!points.length) return;
+    const w = window.innerWidth * this.camera.viewport.width,
+      h = window.innerHeight;
+    const portrait = stacked && h > w;
+    this.haulView = portrait;
+    if (portrait && points.length >= 2) {
+      // A long order fits across a phone when the stops share the same screen row.
+      const [a, b] = points;
+      this.yaw = Math.atan2(a.z - b.z, b.x - a.x);
+    }
+    const c = Math.cos(this.yaw),
+      s = Math.sin(this.yaw);
+    const across = points.map((p) => p.x * c - p.z * s),
+      along = points.map((p) => p.x * s + p.z * c);
+    const span = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
+    const mid = (xs: number[]) => Math.min(...xs) + span(xs) / 2;
+    const width = Math.max(100, w - (stacked ? 110 : 172)),
+      height = Math.max(95, h * (stacked ? 0.25 : 0.84) - 90);
+    this.pitch = 1.5;
+    this.radius = Math.min(
+      340,
+      Math.max(23, (h * span(across)) / width, (h * span(along)) / height)
+    );
+    const z = mid(along) - this.radius * (stacked ? 0.12 : 0.04);
+    this.target = { x: mid(across) * c + z * s, z: z * c - mid(across) * s };
     this.update();
   }
   frameRoads() {
@@ -84,13 +123,16 @@ export class ConstructionView {
     this.camera.viewport = new Viewport(0, 0, Math.min(1, Math.max(0.35, width)), 1);
     this.camera.getProjectionMatrix(true);
   }
+  get viewportWidth() {
+    return this.camera.viewport.width * window.innerWidth;
+  }
   orbit(dx: number, dy: number) {
     this.yaw += dx * 0.007;
     this.pitch = Math.min(1.5, Math.max(0.36, this.pitch + dy * 0.006));
     this.update();
   }
   zoom(factor: number) {
-    this.radius = Math.max(7, Math.min(136, this.radius * factor));
+    this.radius = Math.max(7, Math.min(Math.max(136, this.radius), this.radius * factor));
     this.update();
   }
   pan(dx: number, dy: number) {
@@ -107,25 +149,34 @@ export class ConstructionView {
     }
   }
   project(point: Point2, height = 0, ground?: number) {
+    const viewport = this.camera.viewport.toGlobal(window.innerWidth, window.innerHeight);
+    const p = this.screenPoint(point, height, ground, viewport);
+    if (!p) return;
+    if (
+      p.x < viewport.x ||
+      p.x > viewport.x + viewport.width ||
+      p.y < 0 ||
+      p.y > window.innerHeight
+    )
+      return;
+    return { left: p.x + 'px', top: p.y + 'px' };
+  }
+  /** Keep offscreen vertices so a segment crossing the map still draws at either edge. */
+  screenPoint(
+    point: Point2,
+    height = 0,
+    ground?: number,
+    viewport = this.camera.viewport.toGlobal(window.innerWidth, window.innerHeight)
+  ) {
     const y = ground ?? window.terrainManager?.sampleHeightAtEngine(point.x, point.z)?.y;
     if (y === undefined) return;
-    const viewport = this.camera.viewport.toGlobal(window.innerWidth, window.innerHeight);
     const projected = Vector3.Project(
       new Vector3(point.x, y + height, point.z),
       Matrix.Identity(),
       this.camera.getTransformationMatrix(),
       viewport
     );
-    if (
-      projected.z < 0 ||
-      projected.z > 1 ||
-      projected.x < viewport.x ||
-      projected.x > viewport.x + viewport.width ||
-      projected.y < 0 ||
-      projected.y > window.innerHeight
-    )
-      return;
-    return { left: projected.x + 'px', top: projected.y + 'px' };
+    if (projected.z >= 0 && projected.z <= 1) return projected;
   }
   private ray(x: number, y: number) {
     return this.scene.createPickingRay(x, y, Matrix.Identity(), this.camera);
@@ -150,7 +201,10 @@ export class ConstructionView {
     if (distance(p, this.home) <= 80) return { x: p.x, z: p.z };
   }
   surface(x: number, y: number): Point2 | undefined {
-    const hit = window.terrainManager?.raycastTerrainFast(this.ray(x, y), 180);
+    const hit = window.terrainManager?.raycastTerrainFast(
+      this.ray(x, y),
+      Math.max(180, this.radius + 80)
+    );
     if (!hit || distance(hit.point, this.home) > 80) return;
     return { x: hit.point.x, z: hit.point.z };
   }
