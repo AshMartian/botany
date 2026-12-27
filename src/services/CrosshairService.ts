@@ -1,3 +1,4 @@
+import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -6,26 +7,63 @@ import { centerViewRay } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
-import { Scene, PickingInfo, Observer, Nullable, KeyboardEventTypes } from '@babylonjs/core'; // Added AbstractMesh, KeyboardEventTypes
-import { usePlayerStore } from '@/stores/playerStore';
+import { Scene, PickingInfo, Observer, Nullable } from '@babylonjs/core';
+import {
+  usePlayerStore,
+  type PlayerState,
+  type WorldAction,
+  type ActionIcon,
+} from '@/stores/playerStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler'; // <-- ADD THIS IMPORT
 
-// Define the structure for an interaction prompt (used by BuildingPlacementInteractionHandler)
-export interface Interaction {
-  key: string;
-  label: string;
-  action: () => void;
-  enabled: () => boolean;
+const defaultKeys = ['F', 'E', 'Q'] as const;
+type OfferedAction = Omit<WorldAction, 'key'> & { key?: string };
+
+export interface InteractionHandler {
+  canInteract: (hit: PickingInfo | null) => boolean;
+  getActions?: (hit: PickingInfo | null) => readonly OfferedAction[];
+  // Single-action providers can keep their existing label callback.
+  getInteractionText?: (hit: PickingInfo | null) => [string, string?, number?];
+  icon?: ActionIcon;
+  onInteract: (hit: PickingInfo | null, key?: string) => void;
+  endStroke?: () => void;
+  priority?: number;
 }
 
-// Interface for interaction handlers
-export interface InteractionHandler {
-  canInteract: (hit: PickingInfo | null) => boolean; // Allow null for placement handler
-  getInteractionText: (hit: PickingInfo | null) => [string, string?, number?]; // Allow null for placement handler
-  onInteract: (hit: PickingInfo | null, key?: string) => void; // <-- Allow null hit, ADD optional key parameter
-  endStroke?: () => void;
-  priority?: number; // Optional priority level for this handler
+type Prompts = PlayerState['interactions'];
+function addPrompt(prompts: Prompts, entry: Prompts[number]) {
+  const previous = prompts.findIndex((item) => item.key === entry.key);
+  if (previous < 0) prompts.push(entry);
+  else if (prompts[previous].priority <= entry.priority) prompts[previous] = entry;
+  else return;
+  if (prompts.length > 1) prompts.sort((a, b) => b.priority - a.priority);
+}
+
+export function collectPrompt(prompts: Prompts, text: string, key: string, priority: number) {
+  addPrompt(prompts, { text, key, priority });
+}
+
+function provide(prompts: Prompts, handler: InteractionHandler, hit: PickingInfo | null) {
+  if (handler.getActions) {
+    const actions = handler.getActions(hit);
+    for (let slot = 0; slot < actions.length; slot++) {
+      const action = actions[slot];
+      const key = action.key ?? defaultKeys[slot];
+      if (key && action.text)
+        addPrompt(prompts, { ...action, key, priority: handler.priority ?? 0 });
+    }
+    return;
+  }
+  const label = handler.getInteractionText?.(hit);
+  if (!label?.[0]) return;
+  const [text, key = 'F', priority = 0] = label;
+  addPrompt(prompts, {
+    text,
+    key,
+    priority: handler.priority ?? priority,
+    icon: handler.icon ?? 'info',
+  });
 }
 
 // Extended PickingInfo to include our normalized distance
@@ -42,7 +80,7 @@ class CrosshairService {
   private maxDistance = this.baseMaxDistance;
   private interactionHandlers: InteractionHandler[] = [];
   private held?: { handler: InteractionHandler; mode: string };
-  private releaseTool = () => {
+  public releaseTool = () => {
     this.held?.handler.endStroke?.();
     this.held = undefined;
   };
@@ -53,7 +91,6 @@ class CrosshairService {
   private isInteractionReady = true;
   private interactionCooldown = 500; // milliseconds
   private isInitialized = false;
-  private keyboardObserver: Nullable<Observer<any>> = null;
   private cooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
@@ -98,8 +135,6 @@ class CrosshairService {
       if (action) this.interact(action);
     });
 
-    window.addEventListener('blur', this.releaseTool);
-    this.setupInteractionInput();
     this.isInitialized = true;
     console.log('CrosshairService: Successfully initialized');
 
@@ -132,6 +167,9 @@ class CrosshairService {
     }
 
     const playerStore = usePlayerStore();
+    // Resolve every interaction on the current ray. Publish the completed list
+    // once, so stationary targets don't invalidate the HUD on every frame.
+    const prompts: PlayerState['interactions'] = [];
 
     // --- Evaluate Placement Handler First (High Priority) ---
     // Check before scene.pickWithRay so active building placement skips expensive terrain raycasts completely.
@@ -139,20 +177,8 @@ class CrosshairService {
       if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract(null)) {
         glance.aim();
         this.releaseTool();
-        playerStore.clearInteractions();
-        const [combinedText, , priority] = handler.getInteractionText(null);
-        // Parse all "/"-delimited actions (e.g., "[F] Build / [R] Rotate / [X] Cancel")
-        const parts = combinedText.split('/');
-        for (const rawPart of parts) {
-          const part = rawPart.trim();
-          if (!part) continue;
-          const keyMatch = part.match(/^\[(.*?)\]/);
-          const key = keyMatch ? keyMatch[1] : 'F';
-          const actionText = part.substring(keyMatch ? keyMatch[0].length : 0).trim();
-          if (actionText) {
-            playerStore.setInteraction(actionText, key, handler.priority || priority || 0);
-          }
-        }
+        provide(prompts, handler, null);
+        playerStore.publishInteractions(prompts);
         this.currentHit = null;
         return;
       }
@@ -187,8 +213,18 @@ class CrosshairService {
     let hit = pickWorldRay(this.scene, ray, (mesh) => {
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
-      if (mesh.metadata?.station || mesh.metadata?.spanTarget)
+      if (
+        mesh.metadata?.station ||
+        mesh.metadata?.spanTarget ||
+        mesh.metadata?.siteLineId ||
+        mesh.metadata?.routeSignal ||
+        mesh.metadata?.internalLoad ||
+        mesh.metadata?.inlet
+      )
         return mesh.isVisible && mesh.isEnabled();
+      // A registered survey is actionable. Uncommitted placement ghosts remain transparent.
+      if (mesh.metadata?.worksite)
+        return (mesh.isVisible || mesh.metadata.surveyAim === true) && mesh.isEnabled();
       // Only pick interactable or explicitly pickable meshes
       // Also exclude ghost meshes from being interactable targets
       if (!(mesh.isPickable || mesh.metadata?.isInteractable) || mesh.name.startsWith('ghost_'))
@@ -222,15 +258,14 @@ class CrosshairService {
     // Never replace a nearer surface or an in-range interaction.
     if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
     const meta = hit?.hit && hit.pickedMesh?.metadata;
-    if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true);
+    const link = hit?.hit ? connectionTarget(hit) : undefined;
+    if (link && hit) glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run);
+    else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true);
     else if (meta?.station && hit)
       glance.aim(meta.station.buildingId, hit.distance <= this.maxDistance, true);
     else if (meta?.type === 'placedBuilding' && hit)
       glance.aim(meta.buildingId, hit.distance <= this.maxDistance);
     else if (glance.target) glance.aim();
-
-    // Clear all previous interactions before evaluating new ones
-    playerStore.clearInteractions();
 
     // --- Evaluate Other Handlers (when placement is not active and we have a valid hit) ---
     if (
@@ -263,73 +298,57 @@ class CrosshairService {
         // Skip the placement handler as it was handled above
         if (handler instanceof BuildingPlacementInteractionHandler) continue;
 
-        if (handler.canInteract(normalizedHit)) {
-          const [text, key = 'F', priority = 0] = handler.getInteractionText(normalizedHit);
-          // Only add if we have text
-          if (text) {
-            // Add to store with priority
-            playerStore.setInteraction(text, key, handler.priority || priority);
-          }
-          // Potentially break here if only one interaction should be shown at a time
-          // break;
-        }
+        if (handler.canInteract(normalizedHit)) provide(prompts, handler, normalizedHit);
       }
+      // Primary action remains first even if the secondary provider has higher pick priority.
+      if (prompts.length > 1) {
+        const order = (key: string) => (key === 'F' ? 0 : key === 'E' ? 1 : 2);
+        prompts.sort((a, b) => order(a.key) - order(b.key));
+      }
+      playerStore.publishInteractions(prompts);
       if (this.held && this.isInteractionReady && this.held.handler.canInteract(normalizedHit))
         this.interact('F', this.held.handler);
     } else {
+      playerStore.clearInteractions();
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
     }
   }
 
-  /**
-   * Set up input handling for multiple interaction keys
-   */
-  private setupInteractionInput(): void {
-    if (!this.scene) return;
-    this.keyboardObserver = this.scene.onKeyboardObservable.add((info) => {
-      if (info.type === KeyboardEventTypes.KEYUP && info.event.code === 'KeyF') this.releaseTool();
-      if (info.type !== KeyboardEventTypes.KEYDOWN || info.event.repeat) return;
-      const target = info.event.target as HTMLElement | null;
-      if (
-        target?.closest?.('input, select,textarea, button, [contenteditable=true],.no_focus_game')
-      )
-        return;
-      const key = info.event.code.replace('Key', '');
-      if (useMachineGlanceStore().card) {
-        if (info.event.altKey || info.event.metaKey || info.event.ctrlKey) return;
-        const action = useMachineControlsStore().lookup('key', key);
-        if (action) this.interact(action, undefined, true);
-        return;
-      }
-      this.interact(key, undefined, true);
-    });
+  /** The controller owns hardware keys. Keep machine remapping and held tool logic here. */
+  public pressKey(key: string) {
+    if (!this.isInitialized || isGameplayInputBlocked()) return;
+    const action = useMachineGlanceStore().card
+      ? useMachineControlsStore().lookup('key', key)
+      : key;
+    if (action) this.interact(action, undefined, true);
   }
 
   /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */
   public interact(key = 'F', repeat?: InteractionHandler, keyboard = false): boolean {
     if (!this.isInitialized || !this.isInteractionReady || isGameplayInputBlocked()) return false;
-    const pressedKey = key.toUpperCase();
-    const displayed = usePlayerStore().interactions.find(
-      (action) => action.key.toUpperCase() === pressedKey
-    );
-    if (!displayed) return false;
+    const requested = key.toUpperCase();
+    const offered = usePlayerStore().interactions;
+    const displayed =
+      offered.find((action) => action.key.toUpperCase() === requested) ??
+      offered.find((action) => action.alias === requested);
+    if (!displayed || displayed.disabled) return false;
+    const pressedKey = displayed.key.toUpperCase();
     for (const handler of this.interactionHandlers) {
       if (repeat && handler !== repeat) continue;
       if (!handler.canInteract(this.currentHit)) continue;
-      const [text, defaultKey = 'F'] = handler.getInteractionText(this.currentHit);
-      const matches =
-        text.includes('/') && text.includes('[')
-          ? text.split('/').some((part) => {
-              const trimmed = part.trim();
-              const match = trimmed.match(/^\[(.*?)\]/);
-              return (
-                (match?.[1] ?? defaultKey).toUpperCase() === pressedKey &&
-                trimmed.slice(match?.[0].length ?? 0).trim() === displayed.text
-              );
-            })
-          : defaultKey.toUpperCase() === pressedKey && text === displayed.text;
-      if (!matches) continue;
+      const fresh: Prompts = [];
+      provide(fresh, handler, this.currentHit);
+      if (
+        !fresh.some(
+          (action) =>
+            !action.disabled &&
+            action.key.toUpperCase() === pressedKey &&
+            action.targetId === displayed.targetId &&
+            action.text === displayed.text
+        )
+      )
+        continue;
       const inv = useInventoryStore();
       const shovel = handler.endStroke && inv.loadout?.hand?.id === 'shovel';
       if (keyboard && shovel) this.held = { handler, mode: inv.shovelMode };
@@ -410,12 +429,8 @@ class CrosshairService {
       this.scene.onBeforeRenderObservable.remove(this.observer);
       this.observer = null;
     }
-    if (this.keyboardObserver && this.scene)
-      this.scene.onKeyboardObservable.remove(this.keyboardObserver);
-    window.removeEventListener('blur', this.releaseTool);
     this.releaseTool();
     hideBrush();
-    this.keyboardObserver = null;
     if (this.cooldownTimer) clearTimeout(this.cooldownTimer);
     this.cooldownTimer = null;
     this.isInteractionReady = true;
@@ -429,3 +444,9 @@ class CrosshairService {
 // Export singleton instance
 export const crosshairService = new CrosshairService();
 export default crosshairService;
+
+// Vite can replace this singleton while its scene survives. Release the old
+// render observer before the replacement module initializes.
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => crosshairService.dispose());
+}

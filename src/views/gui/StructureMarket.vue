@@ -3,12 +3,22 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { materialId } from '@/models/machines/MaterialAccess';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
-import BlueprintTurntable from './BlueprintTurntable.vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { categoryIcons } from './StructureIcons';
+import WorldSupply from './WorldSupply.vue';
+import CatalogCard from './CatalogCard.vue';
+import type { CatalogDrag } from './CatalogDrag';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const props = defineProps<{ current: string; open: boolean; locked: boolean }>();
-const emit = defineEmits<{ choose: [id: string] }>();
+const emit = defineEmits<{
+  carry: [id: string, event: CatalogDrag];
+  track: [id: string];
+  choose: [id: string];
+  make: [recipe: string, batches: number];
+  survey: [];
+}>();
 const buildings = useBuildingStore();
 const materials = useMaterialStore();
 const groups = [
@@ -21,7 +31,13 @@ const groups = [
 const group = ref('all');
 const search = ref('');
 const availableOnly = ref(false);
+// A shortfall blocks construction but leaves planning and supply actions available.
 const choice = ref(props.current);
+const supplying = ref(false);
+const pinned = ref(false);
+watch(choice, () => {
+  supplying.value = false;
+});
 const rack = ref<HTMLElement>();
 const available = computed(() => materials.accessSnapshot().available);
 const cards = computed(() =>
@@ -54,12 +70,53 @@ const filtered = computed(() => {
 const active = computed(
   () => filtered.value.find(({ bp }) => bp.id === choice.value) ?? filtered.value[0]
 );
+const production = useProductionStore();
+const auto = ref(true);
+const queueing = ref(false),
+  queueError = ref('');
+const supply = computed(() =>
+  props.open && active.value && !active.value.funded
+    ? production.supplyPlan(active.value.bp.resourceCost)
+    : undefined
+);
+watch(choice, () => {
+  queueError.value = '';
+});
+async function queue() {
+  const card = active.value;
+  if (!card || queueing.value || props.locked) return;
+  queueing.value = true;
+  try {
+    if (await production.queueSupply(card.bp.resourceCost, auto.value)) emit('track', card.bp.id);
+    else queueError.value = production.message;
+  } catch (e) {
+    queueError.value = String(e);
+  } finally {
+    queueing.value = false;
+  }
+}
 let lastScroll = 0;
 let touchDown = false;
+const dragging = ref(false);
+function carry(id: string, event: CatalogDrag) {
+  if (!dragging.value && (props.locked || queueing.value || event.phase !== 'move')) return;
+  if (!dragging.value) {
+    lastScroll = rack.value?.scrollTop ?? 0;
+    choice.value = id;
+  }
+  dragging.value = event.phase === 'move';
+  pinned.value = dragging.value;
+  emit('carry', id, event);
+}
+function plan(id: string) {
+  if (props.locked || queueing.value) return;
+  lastScroll = rack.value?.scrollTop ?? 0;
+  emit('choose', id);
+}
 const touch = ref(window.matchMedia?.('(hover: none)').matches ?? false);
 function hover(event: PointerEvent, id: string) {
   // Reopening under a stationary cursor should keep the previous selection.
-  if (event.pointerType !== 'mouse') return;
+  if (event.pointerType !== 'mouse' || pinned.value || supplying.value || queueing.value) return;
   touch.value = false;
   choice.value = id;
 }
@@ -69,12 +126,14 @@ function pointerDown(event: PointerEvent) {
 }
 watch([group, search, availableOnly], () => {
   if (rack.value) rack.value.scrollTop = 0;
+  pinned.value = false;
   choice.value = filtered.value[0]?.bp.id ?? '';
 });
 watch(
   () => props.open,
   async (open) => {
     if (!open) return;
+    pinned.value = false;
     choice.value = props.current;
     await nextTick();
     if (rack.value) {
@@ -88,6 +147,7 @@ onMounted(() => {
     rack.value?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
 });
 function select(event: MouseEvent, id: string) {
+  pinned.value = true;
   choice.value = id;
   // On touch the first tap inspects the cost. Mouse and keyboard already saw it on hover/focus.
   const inspect =
@@ -96,8 +156,10 @@ function select(event: MouseEvent, id: string) {
   if (!inspect) confirm(id);
 }
 function confirm(id: string) {
-  lastScroll = rack.value?.scrollTop ?? 0;
-  emit('choose', id);
+  const card = filtered.value.find((c) => c.bp.id === id);
+  if (props.locked || !card?.funded || (!card.usingKit && !materials.canFund(card.bp.resourceCost)))
+    return;
+  plan(id);
 }
 function clear() {
   group.value = 'all';
@@ -107,11 +169,16 @@ function clear() {
 </script>
 
 <template>
-  <section class="market" aria-label="Structure marketplace" data-testid="structure-market">
+  <section
+    class="market"
+    :class="{ dragging }"
+    aria-label="Structure marketplace"
+    data-testid="structure-market"
+  >
     <div class="browse">
       <div class="heading">
         <h2>
-          Structures <small>{{ filtered.length }}</small>
+          <WorldBuildIcon name="structures" /> Structures <small>{{ filtered.length }}</small>
         </h2>
         <label class="stock"><input type="checkbox" v-model="availableOnly" /> In budget</label>
       </div>
@@ -145,18 +212,22 @@ function clear() {
           :aria-pressed="group === id"
           @click="group = id"
         >
-          {{ label }}
+          <WorldBuildIcon :name="categoryIcons[id]" />{{ label }}
         </button>
       </nav>
     </div>
     <div class="rack" ref="rack">
-      <button
+      <CatalogCard
         v-for="{ bp, funded, cost } in filtered"
+        :blueprint="bp"
+        @carry="carry(bp.id, $event)"
         :key="bp.id"
         class="model"
         type="button"
         :aria-label="bp.name"
-        :aria-pressed="active?.bp.id === bp.id"
+        :aria-pressed="funded && active?.bp.id === bp.id"
+        :aria-disabled="locked || !funded"
+        :class="{ unfunded: !funded }"
         :aria-describedby="active?.bp.id === bp.id ? 'build-requirements' : undefined"
         :data-testid="'blueprint-' + bp.id"
         :disabled="locked"
@@ -165,7 +236,6 @@ function clear() {
         @focus="choice = bp.id"
         @click="select($event, bp.id)"
       >
-        <span class="stage"><BlueprintTurntable :blueprint="bp" /></span>
         <small class="tier">T{{ bp.tier }}</small>
         <WorldBuildIcon v-if="funded" class="funded" name="check" />
         <span class="title">
@@ -179,7 +249,7 @@ function clear() {
             </span>
           </span>
         </span>
-      </button>
+      </CatalogCard>
       <div v-if="!filtered.length" class="empty">
         <span>No matching structures</span>
         <button @click="clear">Clear filters</button>
@@ -194,7 +264,16 @@ function clear() {
     >
       <div class="heading">
         <h3>{{ active.bp.name }}</h3>
-        <span v-if="!touch" class="desktop-hint">Click a model to preview</span>
+        <button
+          v-if="!active.funded"
+          type="button"
+          class="supply-toggle"
+          :aria-expanded="supplying"
+          @click="supplying = !supplying"
+        >
+          <WorldBuildIcon name="cargo" />{{ supplying ? 'Hide steps' : 'How to supply' }}
+        </button>
+        <span v-else-if="!touch" class="desktop-hint">Click or drag into 3D</span>
         <button
           v-else
           class="preview"
@@ -206,7 +285,65 @@ function clear() {
           Preview
         </button>
       </div>
-      <p>{{ active.bp.description }}</p>
+      <div v-if="supply" class="supply-actions" @pointerenter="pinned = false">
+        <button
+          type="button"
+          data-testid="plan-blueprint"
+          :disabled="locked || queueing"
+          @click="plan(active.bp.id)"
+        >
+          <WorldBuildIcon name="pin" />Plan in 3D
+        </button>
+        <label
+          v-if="supply.canHaul && !supply.request && !supply.issues.length && supply.planned.length"
+          class="auto"
+          title="Stage pack inputs in storage. Use connected belts and available Terr-D rovers."
+        >
+          <input type="checkbox" v-model="auto" />
+          <WorldBuildIcon :name="supply.rover ? 'rover' : 'belt'" />Auto haul
+        </label>
+        <button
+          v-if="
+            !supply.issues.length &&
+            (supply.planned.length || (supply.canHaul && !supply.request && auto))
+          "
+          type="button"
+          class="preview"
+          :disabled="locked || queueing"
+          :title="
+            supply.canHaul && auto
+              ? 'Stage ingredients in storage and haul to and from machines'
+              : 'Queue batches for manual loading'
+          "
+          @click="queue"
+        >
+          <WorldBuildIcon name="supply" />{{
+            supply.planned.length ? 'Queue missing materials' : 'Start hauling'
+          }}
+        </button>
+        <button
+          v-if="
+            supply.request ||
+            supply.sources.length ||
+            supply.collect.length ||
+            supply.steps.some((s) => s.stage !== 'planned')
+          "
+          type="button"
+          @click="emit('track', active.bp.id)"
+        >
+          <WorldBuildIcon name="center" />Track in 3D
+        </button>
+        <small v-if="queueError" role="alert">{{ queueError }}</small>
+        <small v-else-if="supply.issues.length">{{ supply.issues[0] }}</small>
+      </div>
+      <WorldSupply
+        v-if="!active.funded && supplying"
+        :cost="active.bp.resourceCost"
+        :locked="locked"
+        @make="(id, count) => emit('make', id, count)"
+        @survey="emit('survey')"
+      />
+      <p v-else>{{ active.bp.description }}</p>
       <div v-if="active.usingKit" class="kit-quote">
         <b>1 kit from pack</b> Terrain fill depends on the site.
       </div>
@@ -228,6 +365,33 @@ function clear() {
   </section>
 </template>
 <style scoped>
+.supply-actions:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 5px 0;
+}
+.auto {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-height: 44px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.supply-actions small {
+  color: #ffd39b;
+  font-size: 12px;
+}
+.market .supply-actions .preview :deep(.build-icon) {
+  color: #052232;
+}
+.supply-actions button {
+  font-size: 13px;
+  min-height: 44px;
+}
+
 .market {
   height: 100%;
   min-height: 0;
@@ -310,7 +474,29 @@ function clear() {
   gap: 0;
   justify-content: space-between;
 }
+.market h2 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.market button.model.unfunded {
+  filter: saturate(0);
+  cursor: grab;
+  opacity: 0.76;
+}
+.market button.model.unfunded[aria-describedby] {
+  border-color: #b3c6d1;
+}
+.market button.supply-toggle {
+  font-size: 12px;
+  flex: none;
+}
 .market nav button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  --build-icon-color: currentColor;
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
@@ -319,6 +505,20 @@ function clear() {
   padding: 0 7px;
   font-size: 13px;
   color: #b8d2e2;
+}
+.market nav button :deep(.build-icon) {
+  width: 16px;
+  height: 16px;
+}
+@media (max-width: 1100px), (pointer: coarse) {
+  .market nav button {
+    flex-direction: column;
+    gap: 2px;
+    min-height: 46px;
+    flex: 1;
+    padding: 0 2px;
+    font-size: 12px;
+  }
 }
 .market nav button[aria-pressed='true'] {
   color: #83e9ff;
@@ -364,16 +564,6 @@ function clear() {
 .market input:focus-visible {
   outline: 2px solid #fbce95;
   outline-offset: 2px;
-}
-.model .stage {
-  flex: none;
-  width: 100%;
-  aspect-ratio: 1.53;
-  display: block;
-  background:
-    radial-gradient(ellipse at center bottom, #3e5e7050, #1c354650 70%),
-    repeating-linear-gradient(0deg, #93c3de0c 0 1px, transparent 1px 22px),
-    repeating-linear-gradient(90deg, #93c3de0c 0 1px, transparent 1px 22px);
 }
 .model .title {
   flex: auto;
@@ -625,7 +815,7 @@ function clear() {
     margin: 0;
     width: 100%;
   }
-  .market .model .stage {
+  .market .model :deep(.stage) {
     max-height: 31dvh;
   }
   .market .quote {
@@ -639,6 +829,26 @@ function clear() {
   }
   .market .rack {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.market.dragging {
+  opacity: 0.52;
+}
+.market button.model.carrying {
+  border-color: #83e9ff;
+  cursor: grabbing;
+}
+@media (pointer: coarse), (hover: none) {
+  .model .funded {
+    right: auto;
+    left: 9px;
+    top: 22px;
+  }
+}
+@media (max-width: 820px), (pointer: coarse), (max-height: 600px) and (min-width: 650px) {
+  :global(.market-frame:has(.market.dragging)) {
+    opacity: 0;
+    pointer-events: none;
   }
 }
 </style>

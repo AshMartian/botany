@@ -18,6 +18,9 @@ import {
   type Kit,
   type Wall,
 } from '@/models/building/InteriorLayout';
+import AssetControls from './AssetControls.vue';
+import { furnitureSpec } from '@/models/building/FurnitureSettings';
+import type { AssetSettings } from '@/models/building/AssetSettings';
 import PlanFurnishing from './PlanFurnishing.vue';
 const props = defineProps<{
   floor: string;
@@ -216,6 +219,14 @@ function remove(pick = selected.value) {
   const draft = cloneInterior(layout.value);
   removeAt(draft, pick);
   apply(propose(draft));
+}
+function restyle(settings?:AssetSettings){
+  if (selected.value?.type !== 'item')return;
+  const draft=cloneInterior(layout.value);
+  const item=draft.items[selected.value.index];
+  if(settings)item.settings=settings;
+  else delete item.settings;
+  apply(propose(draft,selected.value));
 }
 function rotate() {
   if (tool.value === 'item') turn.value = (turn.value + 3) % 4;
@@ -440,7 +451,7 @@ function clear(which: 'walls' | 'items') {
             :stroke="marker?.type === 'item' && marker.index === i ? highlight : 'transparent'"
             stroke-width=".085"
           />
-          <PlanFurnishing :kind="item.kind" />
+          <PlanFurnishing :kind="item.kind" :settings="item.settings" />
         </g>
         <circle
           v-if="tool === 'wall' && (hover || anchor)"
@@ -530,6 +541,13 @@ function clear(which: 'walls' | 'items') {
           <button @click="clear('items')" :disabled="!layout.items.length">Clear objects</button>
         </template>
       </div>
+      <AssetControls
+        v-if="selectedItem"
+        :spec="furnitureSpec[selectedItem.kind]"
+        :model-value="selectedItem.settings"
+        :disabled="busy"
+        @update:model-value="restyle"
+      />
       <p role="status" :class="{ warning: notice || preview?.failure || blocked.size }">
         {{ notice || preview?.failure || tip }}
       </p>

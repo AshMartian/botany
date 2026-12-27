@@ -86,6 +86,9 @@ export default class MiniMap {
 
     // Add click handler to open global map
     this.mapContainer.onPointerClickObservable.add(() => {
+      // Babylon GUI can retain the pointer's last free position while the
+      // browser routes locked clicks to the centre reticle.
+      if (document.pointerLockElement) return;
       if (window.globalMap) {
         // We'll add an open() method to GlobalMap
         if (typeof window.globalMap.open === 'function') {

@@ -20,6 +20,25 @@ const shared = new Set([
   'rover_pad',
   'polar_harvester',
 ]);
+// Sharing a Vector3 shares Babylon's dirty flag too. Computing the first
+// rotor used to clear the flag before the remaining hubs saw the new angle.
+const rotors = new WeakMap<TransformNode, Set<TransformNode>>();
+function followRotor(clock: TransformNode, hub: TransformNode) {
+  let followers = rotors.get(clock);
+  if (!followers) {
+    const hubs = new Set<TransformNode>();
+    rotors.set(clock, hubs);
+    followers = hubs;
+    const tick = clock.getScene().onBeforeRenderObservable;
+    const observer = tick.add(() => {
+      for (const placed of hubs) placed.rotation.z = clock.rotation.z;
+    });
+    clock.onDisposeObservable.addOnce(() => tick.remove(observer));
+  }
+  followers.add(hub);
+  hub.onDisposeObservable.addOnce(() => rotors.get(clock)?.delete(hub));
+}
+
 const templates = new WeakMap<Scene, Map<string, Promise<TransformNode>>>();
 export async function placedStructure(blueprint: IBuildObject, prefix: string, scene: Scene, lineage?: Lineage) {
   const type = blueprint.proceduralPreset;
@@ -70,8 +89,8 @@ export async function placedStructure(blueprint: IBuildObject, prefix: string, s
       node.scaling.copyFrom(child.scaling);
       node.rotationQuaternion = child.rotationQuaternion?.clone() ?? null;
       // The unloaded template owns the one scene clock driving all turbine hubs.
-      if (child.name.endsWith('_rotorHub')) node.rotation = child.rotation;
-      else node.rotation.copyFrom(child.rotation);
+      node.rotation.copyFrom(child.rotation);
+      if (child.name.endsWith('_rotorHub')) followRotor(child, node);
       if (child.metadata) node.metadata = { ...child.metadata };
       copy(child, node);
     }

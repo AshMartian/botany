@@ -15,22 +15,13 @@
       @pointerdown.once="looked = true"
       aria-label="Drag to look around"
     >
-      <span v-if="!looked">Drag to look</span>
+      <span v-if="app.touchControls && !looked && !player.interactions.length">Drag to look</span>
     </div>
-    <div class="touch-movement">
+    <div v-show="app.touchControls" class="touch-movement">
       <div id="controller_box_move" ref="moveArea" aria-label="Movement joystick"></div>
       <span v-if="!moved">Push farther to run</span>
     </div>
-    <div class="touch-actions">
-      <button
-        v-for="action in actions"
-        :key="action.key"
-        class="touch-interact"
-        :disabled="action.key === 'F' && buildings.isPlacing && !buildings.canPlace"
-        @click="crosshairService.interact(action.key)"
-      >
-        {{ action.text }}
-      </button>
+    <div v-show="app.touchControls" class="touch-actions">
       <button
         class="touch-jump"
         aria-label="Jump"
@@ -60,19 +51,14 @@
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
 import nipplejs, { type JoystickManager } from 'nipplejs';
 import ControllerJoystick, { isMovementBlocked } from '@/models/playerSelf/ControllerJoystick';
-import { useBuildingStore } from '@/stores/buildingStore';
-import { useMachineStore } from '@/stores/machineStore';
+import { useAppStore } from '@/stores/appStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import crosshairService from '@/services/CrosshairService';
+import { tapGameplayMouse } from '@/models/playerSelf/Controller';
+import { useMachineStore } from '@/stores/machineStore';
+const app = useAppStore();
+const player = usePlayerStore();
 const machine = useMachineStore();
-const buildings = useBuildingStore(),
-  player = usePlayerStore();
 const blocked = computed(isMovementBlocked);
-const actions = computed(() =>
-  player.interactions
-    .filter((action, index, all) => all.findIndex((other) => other.key === action.key) === index)
-    .slice(0, 3)
-);
 const moved = ref(false),
   looked = ref(false);
 const moveArea = ref<HTMLElement | null>(null),
@@ -107,7 +93,7 @@ watch(
   { flush: 'post' }
 );
 onMounted(() => {
-  controller = new ControllerJoystick(lookArea.value);
+  controller = new ControllerJoystick(lookArea.value, tapGameplayMouse);
   createStick();
   window.addEventListener('resize', resize);
 });
@@ -204,11 +190,6 @@ button:disabled {
   background: #091b29b8;
   width: 64px;
   height: 64px;
-}
-.touch-interact {
-  max-width: 100%;
-  font-size: 11px;
-  overflow-wrap: anywhere;
 }
 @media (orientation: landscape) and (max-height: 540px) {
   .touch-movement {

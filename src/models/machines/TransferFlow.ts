@@ -1,0 +1,222 @@
+import { buildInput, buildReserve, buildBelt } from './BuildFreight';
+import { DOME, MAT } from '../biology/Biosphere';
+import { BELT_TRAVEL, beltSpeed, port, type SiteLine } from '../building/SitePlan';
+import { gasPipe } from './PipeMedia';
+import { forkKey, routeShares, type Sink } from './BranchFlow';
+import { bufferCapacity, usedCapacity } from './FactoryFlow';
+import type { FactoryAllocation } from './FactoryEnergy';
+import type { ProductionState, ProductionSite } from './Production';
+import { PIPE } from './Irrigation';
+
+export function productionPower(
+  disabled: Readonly<Record<string, boolean>>,
+  grid: number,
+  energy?: FactoryAllocation
+) {
+  return (site: ProductionSite) => {
+    if (disabled[site.id]) return 0;
+    const delivered = energy?.siteEfficiency?.get(site.id);
+    if (delivered !== undefined) return delivered;
+    return [MAT, DOME, 'replicator_01', 'hauler_01'].includes(site.blueprintId) ||
+      site.factoryLayout === 1
+      ? 1
+      : grid;
+  };
+}
+
+interface Move {
+  from: string;
+  line: SiteLine;
+  drive: number;
+}
+interface Meter {
+  drive: number;
+  status: string;
+}
+// Recheck at settlement, since two runs can feed the same last slot.
+function beltLimits(state: ProductionState, line: SiteLine) {
+  const d = state.buildFreight?.find((request) => buildBelt(request, line));
+  if (!d) return { keep: line.reserve, supplied: false };
+  const { from, to, item } = line;
+  return {
+    keep: Math.max(line.reserve, buildReserve(state.units[from], item)),
+    supplied:
+      buildInput(d, to, item) &&
+      (state.units[to]?.stock[item] ?? 0) >= buildReserve(state.units[to], item),
+  };
+}
+// Plan one tick, without moving stock. Shares and eligibility are identical in
+// the live inspector and the production transaction.
+export function transferFlow(
+  state: ProductionState,
+  live: Map<string, ProductionSite>,
+  power: (site: ProductionSite) => number,
+  grid: number,
+  energy?: FactoryAllocation
+) {
+  const meters = new Map<string, Meter>(),
+    moves: Move[] = [];
+  const forks = new Map<string, SiteLine[]>(),
+    pipes = new Map<string, SiteLine[]>();
+  const room = (s: ProductionSite) =>
+    usedCapacity(state.units[s.id]) < bufferCapacity(s.blueprintId);
+  const unavailable = (s: ProductionSite) =>
+    state.recovery?.['building:' + s.id]?.phase === 'reserved';
+  for (const l of state.lines ?? []) {
+    if (l.paused || (l.kind !== 'belt' && !gasPipe(l))) continue;
+    const a = live.get(l.from),
+      b = live.get(l.to);
+    const m = { drive: 0, status: 'Port unavailable' };
+    meters.set(l.id, m);
+    if (
+      !a ||
+      !b ||
+      unavailable(a) ||
+      unavailable(b) ||
+      !port(l.kind, a.blueprintId, true, l.item) ||
+      !port(l.kind, b.blueprintId, false, l.item)
+    )
+      continue;
+    if (gasPipe(l)) {
+      if (!power(a) || !power(b)) {
+        m.status = 'Port offline';
+        continue;
+      }
+      const list = pipes.get(l.from) ?? [];
+      list.push(l);
+      pipes.set(l.from, list);
+      m.status = 'Check gas supply and outlet';
+      continue;
+    }
+    if (b.blueprintId === 'rover_pad_01' && l.item !== 'maintenance_kit') continue;
+    if (b.blueprintId === DOME && state.biology?.beds[b.id]?.health === 0) {
+      m.status = 'Dome lost';
+      continue;
+    }
+    const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);
+    if (dedicated ? !energy.line(l.id) : grid <= 0 || !power(a) || !power(b)) {
+      m.status = 'Off · check grid and ports';
+      continue;
+    }
+    const { keep, supplied } = beltLimits(state, l);
+    if (supplied) {
+      m.status = 'Input supplied';
+      continue;
+    }
+    if ((state.units[a.id]?.stock[l.item] ?? 0) <= keep) {
+      m.status = 'Waiting for stock';
+      continue;
+    }
+    if (!room(b)) {
+      m.status = 'Destination full';
+      continue;
+    }
+    const key = forkKey(l),
+      group = forks.get(key) ?? [];
+    group.push(l);
+    forks.set(key, group);
+    m.drive = beltSpeed(l, dedicated ? 1 : grid);
+  }
+  function send(path: SiteLine[], drive: number) {
+    for (const l of path) {
+      const m = meters.get(l.id);
+      if (m) {
+        m.drive += drive;
+        m.status = 'Moving';
+      }
+    }
+    moves.push({ line: path[path.length - 1], from: path[0].from, drive });
+  }
+  for (const group of forks.values()) {
+    const split = group.some((l) => l.split);
+    const sinks = group.map((l) => {
+      const m = meters.get(l.id) as Meter;
+      const capacity = m.drive;
+      m.drive = 0;
+      m.status = l.split?.weight === 0 ? 'Outlet closed' : 'Waiting for priority';
+      return { capacity, path: [l], receive: (n: number) => send([l], n) };
+    });
+    routeShares(
+      split ? Math.max(...sinks.map((s) => s.capacity)) : sinks.reduce((n, s) => n + s.capacity, 0),
+      sinks,
+      true
+    );
+  }
+  // A gas joint has no inventory. Each path ends at a real buffer. Meter
+  // every span, but settle exactly once, at the terminal, in whole batches.
+  for (const [id, starts] of pipes) {
+    if (live.get(id)?.blueprintId === PIPE) continue;
+    for (const item of new Set(starts.map((l) => l.item))) {
+      const stocked = (state.units[id]?.stock[item] ?? 0) > 0;
+      const paths = new Map<string, SiteLine[]>([[id, []]]);
+      const sinks: Sink[] = [];
+      for (const [at, path] of paths) {
+        for (const l of pipes.get(at) ?? []) {
+          if (l.item !== item || paths.has(l.to)) continue;
+          const b = live.get(l.to);
+          if (!b) continue;
+          const next = [...path, l];
+          paths.set(l.to, next);
+          if (b.blueprintId === PIPE) continue;
+          const capacity = Math.min(...next.map((edge) => 1 - (meters.get(edge.id)?.drive ?? 0)));
+          for (const edge of next) {
+            const m = meters.get(edge.id);
+            if (m && !m.drive)
+              m.status = !stocked
+                ? 'Waiting for ' + item
+                : !room(b)
+                  ? 'Destination full'
+                  : edge.split?.weight === 0
+                    ? 'Outlet closed'
+                    : 'Waiting for priority';
+          }
+          if (stocked && room(b))
+            sinks.push({ capacity, path: next, receive: (n) => send(next, n) });
+        }
+      }
+      routeShares(1, sinks, true, (l) => 1 - (meters.get(l.id)?.drive ?? 0));
+    }
+  }
+  return { meters, moves };
+}
+
+// A received unit cannot be sent on a second run during the same tick.
+export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
+  const [state, live] = args;
+  if (!state.lines?.length) return;
+  const { meters, moves } = transferFlow(...args);
+  const incoming = new Map<string, number>();
+  for (const l of state.lines) {
+    const m = meters.get(l.id);
+    if (m) Object.assign(l, m);
+  }
+  for (const { from, line, drive } of moves) {
+    const item = line.item,
+      src = state.units[from]?.stock,
+      b = live.get(line.to);
+    const key = (id: string) => JSON.stringify([id, item]);
+    const { keep, supplied } = beltLimits(state, line);
+    if (supplied) {
+      line.status = 'Input supplied';
+      line.drive = 0;
+      continue;
+    }
+    if (!src || !b || (src[item] ?? 0) - (incoming.get(key(from)) ?? 0) <= keep) {
+      line.status = 'Waiting for stock';
+      line.drive = 0;
+      continue;
+    }
+    const receiver = (state.units[b.id] ??= { stock: {}, batches: 0, progress: 0 });
+    if (usedCapacity(receiver) >= bufferCapacity(b.blueprintId)) {
+      line.status = 'Destination full';
+      line.drive = 0;
+      continue;
+    }
+    line.progress += drive;
+    if (line.progress + 1e-9 < BELT_TRAVEL) continue;
+    line.progress = Math.max(0, line.progress - BELT_TRAVEL);
+    src[item]--;
+    receiver.stock[item] = (receiver.stock[item] ?? 0) + 1;
+    incoming.set(key(b.id), (incoming.get(key(b.id)) ?? 0) + 1);
+  }
+}

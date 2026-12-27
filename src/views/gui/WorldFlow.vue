@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { distance, linePoints, lineTools, type SiteLine } from '@/models/building/SitePlan';
-import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
-import { automationFlow, type Reading } from '@/models/machines/AutomationFlow';
+import { lineHeading, stationName } from '@/models/machines/ConnectionReadout';
+import { distance, linePath, type SiteLine } from '@/models/building/SitePlan';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
+import { type Reading } from '@/models/machines/AutomationFlow';
 import type { Point2 } from '@/models/machines/Spatial';
 import type { ProductionSite } from '@/models/machines/Production';
 import { useProductionStore } from '@/stores/productionStore';
-import { useBuildingStore } from '@/stores/buildingStore';
+
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
@@ -27,7 +28,7 @@ const emit = defineEmits<{
 }>();
 const production = useProductionStore(),
   machines = useMachineStore(),
-  buildings = useBuildingStore(),
+  glance = useMachineGlanceStore(),
   colony = useColonyStore(),
   plan = useSitePlanStore();
 const open = ref(false),
@@ -37,19 +38,8 @@ const open = ref(false),
   dock = ref<HTMLElement>();
 watch(open, (visible) => emit('visibility', visible), { flush: 'sync' });
 const local = computed(() => new Map(props.sites.map((s) => [s.id, s])));
-const readings = computed(() =>
-  automationFlow({
-    sites: buildings.placedBuildings,
-    data: production.data,
-    circuits: machines.irrigation,
-    stored: colony.data.stored,
-    disabled: machines.disabledBuildingIds,
-    efficiency: machines.powerGridStats.efficiency,
-    level: colony.level,
-  })
-);
 function name(s: ProductionSite) {
-  return colony.data.names[s.id] || BuildRegistry.getById(s.blueprintId)?.name || s.blueprintId;
+  return stationName(s, colony.data.names);
 }
 function position(site: ProductionSite) {
   if (site.blueprintId === 'hauler_01') {
@@ -85,7 +75,7 @@ interface Entry {
 const entries = computed(() => {
   const result: Entry[] = [];
   if (!props.sites.length || !production.ready) return result;
-  const info = readings.value;
+  const info = glance.network;
   for (const site of props.sites) {
     const signal = info.machines.get(site.id);
     if (signal) result.push({ id: site.id, title: name(site), signal, site, point: site.position });
@@ -95,22 +85,28 @@ const entries = computed(() => {
       b = local.value.get(line.to),
       signal = info.lines.get(line.id);
     if (!a || !b || !signal) continue;
-    const reverse = line.kind === 'pipe' && info.water(line.from, line.to) < 0;
-    const endpoints = reverse ? name(b) + ' → ' + name(a) : name(a) + ' → ' + name(b);
-    const title =
-      line.kind === 'belt' ? getItemDisplayName(line.item) + ' belt' : lineTools[line.kind].name;
+    const { title, endpoints } = lineHeading(line, signal, name(a), name(b));
     result.push({
       id: line.id,
       title,
       signal,
       line,
       endpoints,
-      point: midpoint(linePoints(line, a.position, b.position)),
+      point: midpoint(linePath(line, a.position, b.position)),
     });
   }
   return result;
 });
 const active = computed(() => entries.value.find((e) => e.id === focus.value));
+const focusOptions = computed<IconSelectOption[]>(() => [
+  { value: '', label: 'Find in world', icon: 'center' },
+  ...entries.value.map((e) => ({
+    value: e.id,
+    label: e.title,
+    description: e.endpoints || e.signal.label,
+    icon: e.line?.kind ?? 'manage',
+  })),
+]);
 const follow = computed(() => entries.value.find((e) => e.id === active.value?.signal.follow));
 const problems = computed(() => entries.value.filter((e) => e.signal.state === 'blocked'));
 const paused = computed(() => entries.value.filter((e) => e.signal.state === 'paused'));
@@ -289,16 +285,12 @@ const cards = computed(() => {
           <WorldBuildIcon name="pause" />
           {{ paused.length }} paused ›
         </button>
-        <select
-          aria-label="Find machine or route"
-          :value="active?.id ?? ''"
-          @change="pick(($event.target as HTMLSelectElement).value, true)"
-        >
-          <option value="">Find in world</option>
-          <option v-for="e in entries" :key="e.id" :value="e.id">
-            {{ e.title }} · {{ e.endpoints || e.signal.label }}
-          </option>
-        </select>
+        <IconSelect
+          label="Find machine or route"
+          :model-value="active?.id ?? ''"
+          :options="focusOptions"
+          @change="pick(String($event), true)"
+        />
         <button @click="open = false">
           <WorldBuildIcon name="cancel" />
           Close flow
@@ -463,8 +455,8 @@ button.flow-toggle {
   padding: 10px;
   box-shadow: 0 6px 24px #0004;
 }
-.flow-dock select {
-  max-width: min(210px, 50vw);
+.flow-dock .icon-select {
+  max-width: min(260px, 50vw);
 }
 .flow-dock button.alert {
   color: #ffb076;

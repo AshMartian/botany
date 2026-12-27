@@ -1,4 +1,5 @@
 // src/stores/playerStore.ts
+import type { DeliveryRow } from '@/models/machines/WorksiteDelivery';
 import { defineStore } from 'pinia';
 import { Color3 } from '@babylonjs/core';
 import { isEqual } from 'lodash';
@@ -62,6 +63,34 @@ interface GameSettings {
 
 export type PlayerSubscriptionFunction = (type: string, data: unknown) => void;
 
+export type ActionIcon =
+  | 'build'
+  | 'load'
+  | 'power'
+  | 'rotate'
+  | 'cancel'
+  | 'console'
+  | 'collect'
+  | 'terrain'
+  | 'ice'
+  | 'auger'
+  | 'transfer'
+  | 'cargo'
+  | 'edit'
+  | 'manage'
+  | 'info';
+
+export interface WorldAction {
+  key: string;
+  text: string;
+  icon: ActionIcon;
+  targetId?: string;
+  alias?: string;
+  detail?: string;
+  delivery?: DeliveryRow[];
+  disabled?: boolean;
+}
+
 // Store state
 export interface PlayerState {
   selfPlayerId: string | undefined;
@@ -69,11 +98,7 @@ export interface PlayerState {
   players: Player[];
   globalPosition?: { x: number; z: number };
   settings: GameSettings;
-  interactions: {
-    text: string;
-    key: string;
-    priority: number;
-  }[];
+  interactions: (Omit<WorldAction, 'icon'> & { icon?: ActionIcon; priority: number })[];
   subscribers: { [key: string]: PlayerSubscriptionFunction[] };
 }
 
@@ -321,8 +346,31 @@ export const usePlayerStore = defineStore('player', {
       this.interactions.sort((a, b) => b.priority - a.priority);
     },
 
+    publishInteractions(prompts: PlayerState['interactions']) {
+      const current = this.interactions;
+      if (
+        current.length === prompts.length &&
+        prompts.every((action, i) => {
+          const before = current[i];
+          return (
+            action.text === before.text &&
+            action.key === before.key &&
+            action.priority === before.priority &&
+            action.icon === before.icon &&
+            action.targetId === before.targetId &&
+            action.alias === before.alias &&
+            action.detail === before.detail &&
+            isEqual(action.delivery, before.delivery) &&
+            action.disabled === before.disabled
+          );
+        })
+      )
+        return;
+      this.interactions = prompts;
+    },
+
     clearInteractions() {
-      this.interactions = [];
+      if (this.interactions.length) this.interactions = [];
     },
 
     removeInteraction(key: string) {

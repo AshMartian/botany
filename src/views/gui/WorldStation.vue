@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import RecipeRoutes from './RecipeRoutes.vue';
+import IconSelect from './IconSelect.vue';
+import QuantityControl from './QuantityControl.vue';
 import HaulerDispatch from './HaulerDispatch.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
@@ -28,7 +31,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
-const props = defineProps<{ site: PlacedBuildingData }>();
+const props = defineProps<{ site: PlacedBuildingData; initialBay?: number; feature?: 'recipe' | 'cargo' }>();
 const emit = defineEmits<{
   (e: 'connect', kind: LineKind, source: boolean, item?: string): void;
   (e: 'console'): void;
@@ -83,7 +86,8 @@ const recipe = ref(''),
 watch(
   () => props.site.id,
   () => {
-    moving.value = false;
+    if (props.feature === 'cargo') moveItems();
+    else moving.value = false;
     recipe.value = unit.value?.recipeId || 'refine_iron';
     batches.value = unit.value?.batches || 1;
     message.value = '';
@@ -187,7 +191,7 @@ const pauseLabel = computed(
 </script>
 <template>
   <div class="station" :class="{ hauler }" data-testid="station-inspector">
-    <header class="station-heading">
+    <header v-if="!feature" class="station-heading">
       <div>
         <h2>{{ colony.data.names[site.id] || BuildRegistry.getById(site.blueprintId)?.name }}</h2>
         <small>{{
@@ -208,8 +212,10 @@ const pauseLabel = computed(
       </div>
     </header>
     <div class="station-body">
-      <TransitDesigner v-if="district(site)" :key="site.id" :site="site" />
-      <BiologyPanel v-if="!moving" :key="site.id" :id="site.id" />
+      <slot name="ratios" />
+      <slot name="junction" />
+      <TransitDesigner v-if="!feature && district(site)" :key="site.id" :site="site" />
+      <BiologyPanel v-if="!feature && !moving" :key="site.id" :id="site.id" />
       <div v-if="site.blueprintId === 'terrain_pad_01'" class="station-metrics">
         <span v-if="site.foundationFootprint?.shape === 'polygon'"
           >{{ site.foundationFootprint.points.length }} corners</span
@@ -225,7 +231,7 @@ const pauseLabel = computed(
         @haul="emit('haul')"
         @fit="emit('fit')"
       />
-      <div v-if="!hauler && (!processor || moving)" class="station-links">
+      <div v-if="!feature && !hauler && (!processor || moving)" class="station-links">
         <button v-if="site.blueprintId === 'habitat_dome_01'" @click="emit('rooms')">
           <WorldBuildIcon name="rooms" />Arrange rooms
         </button>
@@ -241,6 +247,7 @@ const pauseLabel = computed(
         v-show="!moving"
         :key="site.id"
         :site-id="site.id"
+        :initial-bay="initialBay"
         @route="(item, inbound) => emit('connect', 'belt', !inbound, item)"
       />
       <template v-if="moving">
@@ -252,15 +259,25 @@ const pauseLabel = computed(
           @select="itemId = $event"
         />
         <div class="transfer-form">
-          <label
-            >Item<select v-model="itemId" aria-label="Transfer item">
-              <option v-for="id in options" :key="id" :value="id">
-                {{ getItemDisplayName(id) }} · {{ carried(id) }} pack /
-                {{ unit?.stock[id] ?? 0 }} here
-              </option>
-            </select></label
-          >
-          <label>Quantity<input type="number" min="1" max="240" v-model.number="amount" /></label>
+          <IconSelect
+            v-model="itemId"
+            label="Transfer item"
+            :options="
+              options.map((id) => ({
+                value: id,
+                label: getItemDisplayName(id),
+                item: id,
+                description: `${carried(id)} in pack · ${unit?.stock[id] ?? 0} here`,
+              }))
+            "
+          />
+          <QuantityControl
+            v-model="amount"
+            label="Quantity"
+            :min="1"
+            :max="bufferCapacity(site.blueprintId)"
+            :increments="[5, 10, 100]"
+          />
           <button
             :disabled="!validAmount || amount > carried(itemId) || amount > free"
             @click="transfer(itemId, amount, 'deposit')"
@@ -286,75 +303,83 @@ const pauseLabel = computed(
             :preview="!liveOrder"
           />
           <form class="order-form" @submit.prevent="schedule">
-            <label class="recipe-field"
-              >Order<select v-model="recipe" aria-label="Automatic recipe">
-                <option
-                  v-for="r in recipes"
-                  :key="r.id"
-                  :value="r.id"
-                  :disabled="(r.level ?? 1) > colony.level"
-                >
-                  {{ r.name }}{{ (r.level ?? 1) > colony.level ? ' · Level ' + r.level : '' }}
-                </option>
-              </select></label
-            >
-            <label
-              >Batches<input type="number" v-model.number="batches" min="0" max="100" required
-            /></label>
-            <button
-              :class="{ primary: orderChanged }"
-              :disabled="!production.ready || !!pending || !validOrder"
-            >
-              <WorldBuildIcon name="save" />{{
-                pending === 'order' ? 'Saving order…' : batches === 0 ? 'Stop order' : 'Save order'
-              }}
-            </button>
-          </form>
-          <div class="order-meta">
-            <span v-if="orderChanged" class="draft-label">Unsaved order</span
-            ><InfoTooltip
-              label="Order information"
-              :text="
-                'Save a recipe and batch count before routing its inputs. Each cycle needs ' +
-                PRODUCTION_CYCLE_SECONDS +
-                ' powered seconds. Zero batches stops the order. Paused or unpowered progress is retained.'
+            <IconSelect
+              class="recipe-field"
+              v-model="recipe"
+              label="Automatic recipe"
+              :options="
+                recipes.map((r) => ({
+                  value: r.id,
+                  label: r.name,
+                  item: r.outputItemId,
+                  description:
+                    (r.level ?? 1) > colony.level
+                      ? `Unlocks at level ${r.level}`
+                      : `${Object.entries(r.inputs)
+                          .map(([item, q]) => `${q} ${item}`)
+                          .join(
+                            ' + '
+                          )} → ${r.outputQuantity} ${getItemDisplayName(r.outputItemId)}`,
+                  disabled: (r.level ?? 1) > colony.level,
+                }))
               "
             />
-          </div>
+            <QuantityControl
+              v-model="batches"
+              label="Batches"
+              :min="0"
+              :max="100"
+              :increments="[5, 10, 100]"
+              hint="0 stops the order"
+              required
+            />
+            <div class="order-actions">
+              <button
+                :class="{ primary: orderChanged }"
+                :disabled="!production.ready || !!pending || !validOrder"
+              >
+                <WorldBuildIcon name="save" />{{
+                  pending === 'order'
+                    ? 'Saving order…'
+                    : batches === 0
+                      ? 'Stop order'
+                      : 'Save order'
+                }}
+              </button>
+              <div class="order-meta">
+                <span v-if="orderChanged" class="draft-label" title="Unsaved order"
+                  >Unsaved order</span
+                ><InfoTooltip
+                  label="Order information"
+                  :text="
+                    'Save a recipe and batch count before routing its inputs. Each cycle needs ' +
+                    PRODUCTION_CYCLE_SECONDS +
+                    ' powered seconds. Zero batches stops the order. Paused or unpowered progress is retained.'
+                  "
+                />
+              </div>
+            </div>
+          </form>
 
-          <div class="station-links">
+          <div v-if="!feature" class="station-links">
             <button :aria-expanded="moving" @click="moveItems">
               <WorldBuildIcon name="transfer" />Move items</button
             ><button @click="emit('console')">
               <WorldBuildIcon name="console" />Full console ↗
             </button>
           </div>
-          <div
-            class="ingredient-actions"
-            :aria-label="orderChanged ? 'Draft recipe connections' : 'Recipe connections'"
-          >
-            <div v-for="{ item, q, have, load } in inputs" :key="item" class="ingredient-row">
-              <ResourceItemIcon :item="item" decorative />
-              <button @click="emit('connect', 'belt', false, item)">
-                <WorldBuildIcon name="load" />Feed {{ have }} / {{ q }}
-                {{ getItemDisplayName(item) }}
-              </button>
-              <button
-                v-if="load > 0"
-                :disabled="!production.ready || !!pending"
-                @click="transfer(item, load, 'deposit')"
-              >
-                Load {{ load }} {{ getItemDisplayName(item) }}
-              </button>
-            </div>
-            <button @click="emit('connect', 'belt', true, order.outputItemId)">
-              <WorldBuildIcon name="belt" />Send {{ order.outputQuantity }}
-              {{ getItemDisplayName(order.outputItemId) }}
-            </button>
-          </div>
+          <RecipeRoutes
+            :recipe-id="order.id"
+            :stock="unit?.stock"
+            :loads="Object.fromEntries(inputs.map(({ item, load }) => [item, load]))"
+            :disabled="!production.ready || !!pending"
+            :draft="orderChanged"
+            @route="(item, inbound) => emit('connect', 'belt', !inbound, item)"
+            @load="(item, quantity) => transfer(item, quantity, 'deposit')"
+          />
         </template>
-        <details v-if="!hauler" class="station-ports" :open="!processor">
-          <summary>Connections</summary>
+        <details v-if="!feature && !hauler && !$slots.junction" class="station-ports" :open="!processor">
+          <summary><WorldBuildIcon name="connect" />Connections</summary>
           <div class="station-links">
             <template v-for="k in kinds" :key="k">
               <button v-if="port(k, site.blueprintId, true)" @click="emit('connect', k, true)">
@@ -366,8 +391,8 @@ const pauseLabel = computed(
             </template>
           </div>
         </details>
-        <details v-if="stock.length && port('belt', site.blueprintId, true)" class="station-ports">
-          <summary>Route stock · {{ stock.length }}</summary>
+        <details v-if="!feature && stock.length && port('belt', site.blueprintId, true)" class="station-ports">
+          <summary><WorldBuildIcon name="belt" />Route stock · {{ stock.length }}</summary>
           <div class="station-links">
             <button
               v-for="[item, count] in stock"
@@ -383,7 +408,7 @@ const pauseLabel = computed(
       <div v-if="message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer
-      v-if="site.blueprintId !== 'terrain_pad_01'"
+      v-if="!feature && site.blueprintId !== 'terrain_pad_01'"
       class="station-controls"
       data-testid="station-controls"
     >
@@ -430,10 +455,34 @@ const pauseLabel = computed(
   min-width: 0;
   color: #e1edf3;
 }
+.station :deep(button) {
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid #4b7284;
+  border-radius: 7px;
+  background: #193545;
+  color: inherit;
+  padding: 8px 10px;
+  cursor: pointer;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.station :deep(button:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.station :deep(button:focus-visible) {
+  outline: 2px solid #87dfef;
+  outline-offset: 2px;
+}
 .station-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   padding: 16px;
   border-bottom: 1px solid #345361;
@@ -443,6 +492,15 @@ h2 {
   font: 600 17px/1.3 system-ui;
   color: #e6f1f6;
   overflow-wrap: anywhere;
+}
+.station-heading > :first-child {
+  min-width: 0;
+  flex: 1 1 150px;
+}
+.heading-state {
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-left: auto;
 }
 .station-heading small {
   color: #abc6d0;
@@ -483,7 +541,7 @@ h2 {
 .order-form,
 .transfer-form {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 76px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   align-items: end;
 }
@@ -504,11 +562,50 @@ h2 {
 .transfer-form input {
   width: 100% !important;
 }
+.order-actions {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.order-actions > button {
+  flex: 1;
+}
 .order-form > button {
   grid-column: 1/-1;
 }
-.transfer-form > label:first-child {
+.transfer-form > .icon-select {
   grid-column: 1/-1;
+}
+.order-form {
+  grid-template-columns: minmax(0, 1fr) 152px;
+  align-items: start;
+}
+.order-form > .icon-select {
+  grid-column: auto;
+}
+.order-form :deep(.quantity-control > label),
+.order-form :deep(.select-label) {
+  min-height: 18px;
+  line-height: 18px;
+  display: block;
+}
+.order-form :deep(.quantity-jumps button) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  padding-inline: 4px;
+  font-size: 12px;
+}
+.recipe-field :deep(.select-copy > small) {
+  display: none;
+}
+.station {
+  container-type: inline-size;
+}
+@container (max-width: 300px) {
+  .order-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .transfer-form > button {
   font-size: 12px;
@@ -516,34 +613,17 @@ h2 {
 .order-meta {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 5px;
   min-height: 20px;
-  margin-top: -10px;
+  margin-top: 0;
 }
 .draft-label {
   font-size: 11px;
   color: #efbf82;
 }
 .order-meta :deep(.info-tooltip-trigger) {
-  min-height: 28px;
-}
-.ingredient-actions {
-  display: grid;
-  gap: 7px;
-}
-.ingredient-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.ingredient-row :deep(img) {
-  width: 28px;
-  height: 28px;
-}
-.ingredient-actions :deep(button) {
-  font-size: 12px;
+  min-height: 44px;
 }
 .station-ports {
   border-top: 1px solid #345361;
@@ -554,6 +634,11 @@ h2 {
   font-size: 12px;
   color: #abc6d0;
   padding-block: 5px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
 }
 .station-ports[open] summary {
   margin-bottom: 8px;
@@ -591,13 +676,20 @@ h2 {
 .station-controls :deep(.info-tooltip-trigger) {
   min-height: 44px;
 }
+.station-controls > :first-child :deep(button) {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  padding-inline: 4px;
+  gap: 4px;
+  font-size: 12px;
+}
 .station-controls :deep(.station-pause button) {
   min-width: 44px;
 }
 .station-controls .station-collect {
   font-size: 12px;
   padding-inline: 8px;
-  overflow-wrap: anywhere;
+  overflow-wrap: normal;
 }
 .station-feedback {
   font-size: 12px;
@@ -642,6 +734,14 @@ h2 {
   }
   .station-controls {
     padding: 7px 12px;
+  }
+}
+</style>
+
+<style scoped>
+@media (max-width: 480px) {
+  .transfer-form {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

@@ -124,7 +124,8 @@ export default class TerrainManager {
   // Scratch vector for allocation-free O(1) height sampling
   private sampleEnginePosScratch = Vector3.Zero();
 
-  private static procGen: TerrainProcGen | null = null;
+  private readonly procGen: TerrainProcGen;
+  private resetVersion = 0;
 
   constructor(scene: BabylonScene, chunkSize = 128, renderDistance = 3) {
     this.scene = scene;
@@ -133,9 +134,7 @@ export default class TerrainManager {
     this.chunkSize = chunkSize;
     this.renderDistance = renderDistance;
 
-    if (!TerrainManager.procGen) {
-      TerrainManager.procGen = new TerrainProcGen(scene);
-    }
+    this.procGen = TerrainProcGen.getInstance(scene);
 
     console.log(
       `TerrainManager initialized with chunk size ${chunkSize} and render distance ${renderDistance}`
@@ -302,6 +301,7 @@ export default class TerrainManager {
 
     // If not loaded/ready, proceed to load/generate
     if (this.debugVerbose) console.log(`Loading terrain chunk (${x}, ${y})...`);
+    const reset = this.resetVersion;
     this.loadingChunks.add(key);
 
     try {
@@ -316,6 +316,15 @@ export default class TerrainManager {
       // Create and generate the chunk - await ensures it's fully ready internally
       const chunk = new TerrainChunk(x, y, this.chunkSize, this.scene);
       await chunk.generate(); // This now waits for mesh/material readiness internally
+
+      if (this.scene.isDisposed || reset !== this.resetVersion) {
+        chunk.dispose();
+        return null;
+      }
+      // Bind cleanup to the exact mesh that owns the resources. This also
+      // covers direct disposal during a rebase or scene teardown.
+      const mesh = chunk.getMesh()!;
+      mesh.onDisposeObservable.addOnce(() => this.procGen.cleanupChunk(x, y));
 
       // --- Position the chunk AFTER it's fully generated and ready ---
       const globalChunkPos = new Vector3(x * this.chunkSize, 0, y * this.chunkSize);
@@ -332,9 +341,8 @@ export default class TerrainManager {
       this.markChunkLoaded(x, y); // Update tracking
 
       // Process procedural generation elements
-      if (TerrainManager.procGen) {
-        await TerrainManager.procGen.processChunk(x, y);
-      }
+      await this.procGen.processChunk(x, y, mesh);
+      if (this.scene.isDisposed || mesh.isDisposed() || reset !== this.resetVersion) return null;
 
       console.log(`Successfully loaded chunk ${key}`);
       return chunk; // Return the ready and positioned chunk
@@ -343,7 +351,7 @@ export default class TerrainManager {
       // Chunk dispose is handled within generate's catch block now
       return null; // Indicate failure
     } finally {
-      this.loadingChunks.delete(key); // Ensure loading flag is removed
+      if (reset === this.resetVersion) this.loadingChunks.delete(key);
     }
   }
 
@@ -480,6 +488,7 @@ export default class TerrainManager {
   public async clearAllChunks(): Promise<void> {
     console.log('Clearing all terrain chunks...');
 
+    this.resetVersion++;
     this.loadGeneration++;
     // Dispose all chunks
     for (const chunk of this.loadedChunks.values()) {
@@ -1044,7 +1053,7 @@ export default class TerrainManager {
     for (const dirty of dirtyChunks) {
       const updatedPositions = positionCache.get(dirty);
       if (updatedPositions) {
-        dirty.commitStitchedPositions(updatedPositions);
+        dirty.commitStitchedPositions(updatedPositions, true);
       }
     }
     this.syncChunkNormals(new Set([chunk, ...dirtyChunks]));

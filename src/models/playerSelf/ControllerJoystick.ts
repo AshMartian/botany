@@ -32,78 +32,93 @@ export class CameraDrag {
   private lastY = 0;
   private listeners = new AbortController();
 
-  constructor(private area: HTMLElement) {
+  constructor(
+    private area: HTMLElement,
+    mouse?: { start: (button: number) => void; tap: (button: number) => void }
+  ) {
     const options = { passive: false, signal: this.listeners.signal };
+    let button = 0,
+      dragging = false,
+      desktop = false;
+    const begin = (e: PointerEvent) => {
+      desktop = e.pointerType === 'mouse';
+      button = e.button;
+      dragging = false;
+      this.pointer = e.pointerId;
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+    };
     area.addEventListener(
       'pointerdown',
-      (event) => {
+      (e) => {
+        if (this.pointer !== null || document.pointerLockElement || isMovementBlocked()) return;
         if (
-          (event.pointerType === 'mouse' && event.button !== 0) ||
-          this.pointer !== null ||
-          document.pointerLockElement ||
-          isMovementBlocked()
+          e.pointerType === 'mouse' &&
+          (e.button < 0 || e.button > 2 || (!mouse && e.button !== 0))
         )
           return;
-        event.preventDefault();
+        e.preventDefault();
         if (useMachineStore().workshop)
           document.getElementById('canvas')?.focus({ preventScroll: true });
-        this.pointer = event.pointerId;
-        this.lastX = event.clientX;
-        this.lastY = event.clientY;
+        begin(e);
+        if (desktop) mouse?.start(button);
+        if (document.pointerLockElement) return this.reset();
         try {
-          area.setPointerCapture?.(event.pointerId);
-        } catch (error) {
-          // Desktop pointer lock can win the race with drag capture.
-          this.pointer = null;
-          if (!(error instanceof DOMException && error.name === 'InvalidStateError')) throw error;
+          area.setPointerCapture?.(e.pointerId);
+        } catch {
+          // The window listeners below also work when an embed refuses capture.
         }
       },
       options
     );
-    area.addEventListener(
-      'pointermove',
-      (event) => {
-        if (event.pointerId !== this.pointer) return;
-        // Desktop pointer lock uses relative movement in Controller instead.
-        if (
-          document.pointerLockElement ||
-          isMovementBlocked() ||
-          (event.pointerType === 'mouse' && !(event.buttons & 1))
-        ) {
-          this.reset();
-          return;
-        }
-        event.preventDefault();
-        const workshop = useMachineStore().workshop;
-        if (workshop) {
-          // Orbit independently of travel direction and the normal aim camera.
-          workshop.yaw += (event.clientX - this.lastX) * 0.008;
-          workshop.pitch = Math.max(
-            -0.65,
-            Math.min(1.35, workshop.pitch + (event.clientY - this.lastY) * 0.006)
-          );
-          this.lastX = event.clientX;
-          this.lastY = event.clientY;
-          return;
-        }
-        const player = usePlayerStore();
-        if (player.selfPlayerId)
-          player.setRotate(
-            player.selfPlayerId,
-            (event.clientY - this.lastY) * 0.004,
-            (event.clientX - this.lastX) * 0.004
-          );
-        this.lastX = event.clientX;
-        this.lastY = event.clientY;
-      },
-      options
-    );
-    const end = (event: PointerEvent) => {
-      if (event.pointerId === this.pointer) this.reset();
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== this.pointer) return;
+      if (
+        document.pointerLockElement ||
+        isMovementBlocked() ||
+        (desktop && !(e.buttons & (button === 1 ? 4 : button === 2 ? 2 : 1)))
+      )
+        return this.reset();
+      const dx = e.clientX - this.lastX,
+        dy = e.clientY - this.lastY;
+      // A tap tolerates small jitter. Once a drag begins, returning to its
+      // origin must never turn it back into a click.
+      if (desktop && !dragging && dx * dx + dy * dy < 16) return;
+      dragging = true;
+      e.preventDefault();
+      this.lastX = e.clientX;
+      this.lastY = e.clientY;
+      const workshop = useMachineStore().workshop;
+      if (workshop) {
+        workshop.yaw += dx * 0.008;
+        workshop.pitch = Math.max(-0.65, Math.min(1.35, workshop.pitch + dy * 0.006));
+        return;
+      }
+      const player = usePlayerStore();
+      if (player.selfPlayerId) player.setRotate(player.selfPlayerId, dy * 0.004, dx * 0.004);
     };
-    area.addEventListener('pointerup', end, options);
-    area.addEventListener('pointercancel', end, options);
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== this.pointer) return;
+      const click =
+        e.type === 'pointerup' &&
+        desktop &&
+        e.button === button &&
+        !dragging &&
+        (e.clientX - this.lastX) ** 2 + (e.clientY - this.lastY) ** 2 < 16 &&
+        e.target === area &&
+        !document.pointerLockElement &&
+        !isGameplayInputBlocked();
+      this.reset();
+      if (click) mouse?.tap(button);
+    };
+    // The mobile look area also accepts synthetic, non-bubbling touch events.
+    const surface = mouse ? window : area;
+    const gestureOptions = { ...options, capture: true };
+    surface.addEventListener('pointermove', move as EventListener, gestureOptions);
+    surface.addEventListener('pointerup', end as EventListener, gestureOptions);
+    surface.addEventListener('pointercancel', end as EventListener, gestureOptions);
     area.addEventListener('lostpointercapture', end, options);
+    if (mouse) area.addEventListener('auxclick', (e) => e.preventDefault(), options);
     window.addEventListener('blur', () => this.reset(), options);
     document.addEventListener(
       'visibilitychange',
@@ -117,7 +132,11 @@ export class CameraDrag {
   reset() {
     const id = this.pointer;
     this.pointer = null;
-    if (id !== null && this.area.hasPointerCapture?.(id)) this.area.releasePointerCapture(id);
+    try {
+      if (id !== null && this.area.hasPointerCapture?.(id)) this.area.releasePointerCapture(id);
+    } catch {
+      // The pointer may already have been cancelled by the browser.
+    }
   }
 
   dispose() {
@@ -130,8 +149,20 @@ export default class ControllerJoystick {
   private look?: CameraDrag;
   private listeners = new AbortController();
 
-  constructor(lookArea: HTMLElement | null = document.getElementById('controller_look')) {
-    if (lookArea) this.look = new CameraDrag(lookArea);
+  constructor(
+    lookArea: HTMLElement | null = document.getElementById('controller_look'),
+    tap?: (button: number) => void
+  ) {
+    if (lookArea)
+      this.look = new CameraDrag(
+        lookArea,
+        tap
+          ? {
+              start: () => document.getElementById('canvas')?.focus({ preventScroll: true }),
+              tap,
+            }
+          : undefined
+      );
     const options = { signal: this.listeners.signal };
     window.addEventListener('blur', () => this.reset(), options);
     document.addEventListener(

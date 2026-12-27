@@ -1,3 +1,4 @@
+import { crewCasters } from './CrewShadows';
 import { detailModel } from '@/models/scene/SurfaceMaterials';
 import type { CrewRecipe } from '@/models/common/character/wardrobe.mjs';
 import { fitHelmet, headJoint } from './CrewHelmet';
@@ -15,12 +16,15 @@ export function actor(
   });
   const root = new TransformNode(name, scene);
   for (const node of instance.rootNodes) node.parent = root;
-  for (const m of root.getChildMeshes()) {
+  const meshes = root.getChildMeshes();
+  for (const m of meshes) {
     detailModel(m);
     m.isPickable = false;
     m.checkCollisions = false;
     m.receiveShadows = true;
-    globalThis.shadowGenerator?.addShadowCaster(m, false);
+  }
+  if (globalThis.shadowGenerator) {
+    for (const m of crewCasters(meshes)) globalThis.shadowGenerator.addShadowCaster(m, false);
   }
   const head = human && headJoint(instance);
   const helmet = head

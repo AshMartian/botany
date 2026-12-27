@@ -36,7 +36,12 @@
     "qa:clips": "node scripts/qa/clips.mjs",
     "qa:test": "node --test scripts/qa/*.test.mjs",
     "qa:late-review": "node scripts/playtest-progression.mjs --until=late-review --video=true",
-    "qa:supplement": "node scripts/qa/quality-supplement.mjs"
+    "qa:supplement": "node scripts/qa/quality-supplement.mjs",
+    "dev:play": "vite --config vite.play.config.js",
+    "dev:app": "vite --config vite.app.config.ts",
+    "build:app": "vite build --config vite.app.config.ts",
+    "preview:app": "vite preview --config vite.app.config.ts --host 127.0.0.1 --port 4180 --strictPort",
+    "check:types": "tsc --noEmit --project tsconfig.json"
   },
   "dependencies": {
     "@babylonjs/core": "^9.38.1",

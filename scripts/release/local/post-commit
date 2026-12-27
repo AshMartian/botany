@@ -1,0 +1,14 @@
+#!/bin/sh
+# terraform-local-release
+# Only the shared main line and the dedicated iPad integration branch publish.
+branch=$(git symbolic-ref -q HEAD) || exit 0
+case "$branch" in
+  refs/heads/main|refs/heads/ipad-release) ;;
+  *) exit 0 ;;
+esac
+home=$HOME/.local/share/terraform-ipad
+if ! (printf '%s\n' "$branch" > "$home/request.$$" && mv -f "$home/request.$$" "$home/request"); then
+  echo 'Could not queue the iPad release' >&2
+  rm -f "$home/request.$$"
+fi
+exit 0

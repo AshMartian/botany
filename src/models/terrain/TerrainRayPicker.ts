@@ -1,4 +1,4 @@
-import { outsideBuilding } from '../building/BuildingBounds';
+import { buildingRayTest, districtRayScene } from '../building/BuildingBounds';
 import { AbstractMesh, Matrix, Mesh, PickingInfo, Ray, Scene, Vector3 } from '@babylonjs/core';
 
 interface Grid {
@@ -12,7 +12,7 @@ interface Grid {
   skirts: boolean;
   faceMap?: Int32Array;
 }
-function gridFor(mesh: AbstractMesh): Grid | null {
+export function gridFor(mesh: AbstractMesh): Grid | null {
   const chunk = mesh.metadata?.isTerrainChunk && mesh.metadata.terrainChunk;
   if (
     !(mesh instanceof Mesh) ||
@@ -147,19 +147,55 @@ export function pickWorldRay(
 ): PickingInfo | null {
   if (
     !Number.isFinite(ray.length) ||
-    ray.length > 64 ||
+    // Long vertical resource probes still cover only a single grid column.
+    (ray.length > 64 && (ray.direction.x !== 0 || ray.direction.z !== 0)) ||
     ray.length <= 0 ||
     ray.epsilon > 0.01 ||
     Math.abs(ray.direction.lengthSquared() - 1) > 1e-6
   )
     return scene.pickWithRay(ray, predicate, false);
   const grids: Array<{ mesh: Mesh; grid: Grid; order: number }> = [];
-  const ordinary = scene.pickWithRay(
+  const view = districtRayScene(scene, ray.origin, ray.direction, ray.length);
+  const inRange = view ? null : buildingRayTest(ray.origin, ray.direction, ray.length);
+  // Babylon tests the infinite ray against local bounds before visiting
+  // triangles. Cull rigid world boxes beyond the finite segment first.
+  const end = ray.origin.add(ray.direction.scale(ray.length));
+  const low = Vector3.Minimize(ray.origin, end);
+  const high = Vector3.Maximize(ray.origin, end);
+  const singleCamera = (scene.activeCameras?.length ?? 0) < 2;
+  const ordinary = (view ?? scene).pickWithRay(
     ray,
     (mesh) => {
       // Avoid per-mesh predicates, matrix inversions and triangle tests
       // when the entire building is beyond the finite reach of this ray.
-      if (outsideBuilding(mesh, ray.origin, ray.length) || !predicate(mesh)) return false;
+      if ((inRange && !inRange(mesh)) || !predicate(mesh)) return false;
+      if (
+        singleCamera &&
+        (mesh instanceof Mesh || mesh.isAnInstance) &&
+        !mesh.hasThinInstances &&
+        !mesh.skeleton &&
+        !mesh.morphTargetManager &&
+        !mesh.doNotSyncBoundingInfo &&
+        (mesh.getClassName() === 'Mesh' || mesh.getClassName() === 'InstancedMesh') &&
+        !mesh.isWorldMatrixCameraDependent() &&
+        (!(mesh instanceof Mesh) || !mesh.isUnIndexed) &&
+        (mesh.isAnInstance || mesh.getTotalVertices() > 128)
+      ) {
+        mesh.computeWorldMatrix();
+        const box = mesh.getBoundingInfo().boundingBox;
+        const a = box.minimumWorld,
+          b = box.maximumWorld;
+        const pad = 0.001 + 2 * ray.epsilon * Math.max(b.x - a.x, b.y - a.y, b.z - a.z);
+        if (
+          a.x > high.x + pad ||
+          a.y > high.y + pad ||
+          a.z > high.z + pad ||
+          b.x < low.x - pad ||
+          b.y < low.y - pad ||
+          b.z < low.z - pad
+        )
+          return false;
+      }
       const grid = gridFor(mesh);
       if (grid) {
         grids.push({ mesh: mesh as Mesh, grid, order: scene.meshes.indexOf(mesh) });

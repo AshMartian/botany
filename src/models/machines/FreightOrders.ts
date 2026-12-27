@@ -8,6 +8,7 @@ export interface FreightRoute {
 }
 export interface FreightOrder extends Partial<FreightRoute> {
   autopilot?: boolean;
+  buildHaul?: true;
   manualRoute?: FreightRoute;
   stopAfterDelivery?: boolean;
   dispatchQuantity?: number;
@@ -62,6 +63,7 @@ export function setManualFreight(unit: ProductionUnit, route?: FreightRoute) {
   assertEditable(unit);
   assignFreight(unit, route);
   delete unit.autopilot;
+  delete unit.buildHaul;
   delete unit.manualRoute;
   delete unit.stopAfterDelivery;
   delete unit.blockedJobs;
@@ -75,6 +77,7 @@ export function switchAutopilot(unit: ProductionUnit, enabled: boolean): string 
     return 'Autopilot will switch off after delivery.';
   }
   if (enabled && unit.autopilot) {
+    delete unit.buildHaul;
     delete unit.stopAfterDelivery;
     return 'Autopilot will continue after delivery.';
   }
@@ -107,6 +110,7 @@ export function validFreightOrder(unit: FreightOrder, items: string[]) {
   const manual = unit.manualRoute;
   const waits = unit.blockedJobs;
   return (
+    (unit.buildHaul === undefined || (unit.buildHaul === true && unit.autopilot === true)) &&
     (unit.autopilot === undefined || typeof unit.autopilot === 'boolean') &&
     (unit.stopAfterDelivery === undefined ||
       (unit.autopilot && typeof unit.stopAfterDelivery === 'boolean')) &&

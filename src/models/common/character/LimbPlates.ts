@@ -13,7 +13,7 @@ export function pauldron({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number,
     a = d.arms / 100;
   const y = 1.337 + 0.05 * a,
     z = -0.026;
-  const length = (heavy ? 0.082 : guard ? 0.079 : 0.074) * k,
+  const length = (heavy ? 0.082 : 0.079) * k,
     depth = (heavy ? 0.117 : 0.096) * a;
   const h = ((heavy ? 0.064 : guard ? 0.063 : 0.052) * a * d.plating) / 100;
   const profile: Ring[] = [
@@ -30,11 +30,11 @@ export function pauldron({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number,
       m,
       [s * 0.183, y + lift, z],
       section(
-        profile.map(([x, u, v]) => [x * (lift ? 1.04 : 1), u, v * (lift ? 0.966 : 1)]),
+        profile.map(([x, u, v]) => [x * (lift ? 0.985 : 1), u, v * (lift ? 0.945 : 1)]),
         s
       ),
       'x',
-      heavy ? 0.38 : guard ? 0.54 : 0.91,
+      heavy ? 0.38 : guard ? 0.46 : 0.84,
       16,
       0,
       'both',
@@ -57,6 +57,7 @@ export function pauldron({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number,
     for (const f of [-1, 1]) {
       pivot(b, 'frame', s * x, y + 0.009, z + f * depth * 0.946, 0.025, 0.021, 'z');
       pivot(b, 'titanium', s * x, y + 0.009, z + f * (depth * 0.946 + 0.012), 0.017, 0.009, 'z');
+      pivot(b, 'frame', s * x, y + 0.009, z + f * (depth * 0.946 + 0.017), 0.011, 0.005, 'z');
     }
     plate(b, 'trim', s * 0.202, y + h * 0.81, z, 0.045 * k, 0.017, 0.104 * a, -s * 0.15);
     if (heavy) {
@@ -127,7 +128,7 @@ export function upperArm({ loft, pipe, plate }: Kit, d: Frame, s: number, b: str
         'titanium',
         [
           [s * 0.253, y + 0.017, end],
-          [s * 0.378, y + 0.013, end],
+          [s * 0.365, y + 0.013, z + f * 0.034 * a],
         ],
         0.009
       );
@@ -171,7 +172,18 @@ export function vambrace({ loft, plate, pipe }: Kit, d: Frame, s: number, b: str
     [0.594, c, c],
     [0.601, 0.87 * c, 0.86 * c],
   ];
-  loft(b, 'paint', [0, y, z], section(rings, s), 'x', blade ? 0.93 : fluted ? 0.59 : 0.33);
+  const casing = loft(
+    b,
+    'paint',
+    [0, y, z],
+    section(rings, s),
+    'x',
+    blade ? 0.84 : fluted ? 0.42 : 0.27
+  );
+  for (const j of [-1, 1]) {
+    const line = [1, 2, 3, 4].map((i) => casing(s === 1 ? i : 5 - i, 8 + 3 * j));
+    pipe(b, 'frame', line, blade ? 0.0017 : 0.003, 6);
+  }
   if (blade) {
     pipe(
       b,
@@ -217,10 +229,81 @@ export function vambrace({ loft, plate, pipe }: Kit, d: Frame, s: number, b: str
 export function thigh({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number, b: string) {
   const x = s * 0.101,
     l = d.legs / 100;
-  const sleek = d.quad === 'Streamline',
+  const smooth = d.quad === 'Seamless';
+  const sleek = smooth || d.quad === 'Streamline',
     box = d.quad === 'Block';
-  const r = l * (box ? 0.092 : 0.082),
+  const r = l * (box ? 0.088 : sleek ? 0.079 : 0.076),
     t = (l * 0.06 * d.thighTaper) / 100;
+
+  if (smooth) {
+    // Stepped elastomer seat and brushed bearing under a diagonal cut.
+    // Move the seat with the femur to keep the drive closed in a deep fold.
+    const socket: Ring[] = [
+      [-0.076, 0.046, 0.046],
+      [-0.055, 0.071, 0.071],
+      [-0.03, 0.085, 0.085],
+      [-0.016, 0.088, 0.088],
+      [-0.011, 0.082, 0.082],
+      [0.004, 0.082, 0.082],
+      [0.015, 0.083, 0.083],
+      [0.048, 0.071, 0.071],
+      [0.069, 0.035, 0.035],
+    ];
+    loft(
+      b,
+      'frame',
+      [x, 0.842, -0.006],
+      section(socket, s).map(([u, v, w]) => [u * l, v * l, w * l]),
+      'x',
+      1,
+      20
+    );
+    pivot(b, 'titanium', x - s * 0.005 * l, 0.842, -0.006, 0.085 * l, 0.009 * l);
+    pivot(b, 'titanium', x + s * 0.064 * l, 0.837, -0.006, 0.04 * l, 0.012 * l);
+    pivot(b, 'trim', x + s * 0.071 * l, 0.837, -0.006, 0.032 * l, 0.006 * l);
+    const panel = loft(
+      b,
+      'paint',
+      [x, 0, -0.003],
+      [
+        [0.523, 0.79 * t, 0.94 * t],
+        [0.547, 0.97 * t, 1.09 * t],
+        [0.59, 0.78 * r, 0.953 * r, 0.006],
+        [0.651, 0.905 * r, 1.068 * r, 0.009],
+        [0.711, 0.997 * r, 1.116 * r, 0.005],
+        [0.766, r, 1.1 * r],
+        [0.816, 0.973 * r, 1.124 * r],
+        [0.842, 0.912 * r, 1.119 * r],
+        [0.853, 0.819 * r, 1.069 * r],
+      ],
+      'y',
+      0.88,
+      24,
+      0,
+      'both',
+      ([u, y, z]) => {
+        const travel = Math.max(0, (y - 0.653) / 0.2);
+        const lateral = (s * (u - x)) / r;
+        return [
+          u + s * 0.0035 * Math.sin((y - 0.523) * 11),
+          y + (0.081 * lateral - 0.017) * travel ** 2,
+          z + 0.008 * travel ** 2,
+        ];
+      }
+    );
+    const edge = s === 1 ? 0 : 12;
+    const stripe = [
+      panel(0, edge + s * 2),
+      panel(2, edge + s * 2),
+      panel(3, edge + s * 2),
+      panel(5, edge + s * 2),
+      panel(6, edge + s * 3),
+      panel(8, edge + s * 3),
+    ];
+    pipe(b, 'trim', stripe, 0.0024, 6);
+    pipe(b, 'light', stripe.slice(1, 5), 0.0029, 6);
+    return;
+  }
   pivot(b, 'frame', x, 0.829, -0.006, 0.069 * l, 0.148 * l);
   // Laminated hip bearing leaves a narrow rotating joint in the guard.
   pivot(b, 'titanium', x + s * 0.031 * l, 0.829, -0.006, 0.071 * l, 0.013 * l);
@@ -231,9 +314,9 @@ export function thigh({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number, b:
     [0.529, 0.81 * t, 0.98 * t],
     [0.551, t, 1.18 * t],
     [0.627, r * 0.87, r * 1.06, 0.005],
-    [0.727, r, 1.2 * r, 0.005],
-    [0.793, r * 0.977, 1.084 * r],
-    [0.844, r * 0.81, r * 0.87],
+    [0.727, r, 1.14 * r, 0.005],
+    [0.793, r * 0.91, 0.99 * r],
+    [0.844, r * 0.68, r * 0.78],
     [0.889, r * 0.44, r * 0.54],
   ];
   const skin = loft(
@@ -242,7 +325,7 @@ export function thigh({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number, b:
     [x, 0, -0.003],
     rings,
     'y',
-    box ? 0.37 : sleek ? 0.93 : 0.61,
+    box ? 0.26 : sleek ? 0.82 : 0.38,
     20,
     0,
     'both',
@@ -269,6 +352,25 @@ export function thigh({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number, b:
       );
   }
   if (sleek) {
+    // Split the ceramic leg guard along the crown of the thigh.
+    for (const side of [-1, 1]) {
+      const path = [
+        skin(1, 5 + side * 2),
+        skin(2, 5 + side * 2),
+        skin(3, 5 + side),
+        skin(4, 5 + side),
+        skin(5, 5 + side * 2),
+      ];
+      pipe(b, 'frame', path, 0.0017, 6);
+      if (side === -s)
+        pipe(
+          b,
+          'light',
+          path.slice(1, 4).map(([x, y, z]) => [x, y, z + 0.002]),
+          0.002,
+          6
+        );
+    }
     const stripe: XYZ[] = [
       [x + s * t * 0.942, 0.567, 0.012],
       [x + s * r * 0.859, 0.627, 0.012],
@@ -281,9 +383,41 @@ export function thigh({ loft, pipe, pivot, plate }: Kit, d: Frame, s: number, b:
     plate(b, 'frame', x + s * 0.907 * r, 0.67, -0.009, 0.018, 0.144, 0.097, s * -0.103);
     plate(b, 'trim', x + s * (0.907 * r + 0.01), 0.67, -0.009, 0.014, 0.126, 0.081, s * -0.103);
     for (const f of [-1, 1]) {
-      plate(b, box ? 'trim' : 'paint', x, 0.663, f * r * 1.024, 0.111 * l, 0.151, 0.042 * l);
-      for (const y of [0.602, 0.723])
-        pivot(b, 'titanium', x + s * 0.034 * l, y, f * r * 1.23, 0.008, 0.011, 'z');
+      // Recess the access cover into a dark, chamfered surround. Both
+      // fasteners share the lid's front plane regardless of leg diameter.
+      const z = -0.003 + f * r * 1.156;
+      const lid: Ring[] = [
+        [-0.076, 0.034 * l, 0.012 * l],
+        [-0.06, 0.052 * l, 0.016 * l],
+        [0.058, 0.059 * l, 0.016 * l],
+        [0.075, 0.044 * l, 0.012 * l],
+      ];
+      loft(b, 'frame', [x, 0.667, z - f * 0.01 * l], lid, 'y', 0.25, 12);
+      loft(
+        b,
+        box ? 'trim' : 'paint',
+        [x, 0.667, z],
+        lid.map(([y, u, v]) => [y * 0.92, u * 0.91, v * 0.78]),
+        'y',
+        0.24,
+        12
+      );
+      for (const y of [0.621, 0.713]) {
+        pivot(b, 'titanium', x + s * 0.034 * l, y, z + f * 0.012 * l, 0.008 * l, 0.008 * l, 'z');
+        pivot(b, 'frame', x + s * 0.034 * l, y, z + f * 0.016 * l, 0.004 * l, 0.003 * l, 'z');
+      }
+      for (let i = 0; i < 3; i++)
+        plate(
+          b,
+          'frame',
+          x - 0.009 * s * l,
+          0.632 + i * 0.012,
+          z + f * 0.012 * l,
+          0.049 * l,
+          0.005,
+          0.004 * l,
+          0.11 * s * f
+        );
     }
   }
 }
@@ -294,7 +428,7 @@ export function greave({ loft, plate, pivot, pipe }: Kit, d: Frame, s: number, b
     sleek = d.greave === 'Taper';
   const c = ((heavy ? 0.088 : sleek ? 0.062 : 0.074) * l * d.calf) / 100;
   const r = ((heavy ? 0.067 : 0.051) * l * d.ankle) / 100;
-  const power = heavy ? 0.34 : sleek ? 0.84 : 0.49;
+  const power = heavy ? 0.25 : sleek ? 0.74 : 0.36;
   const rings: Ring[] = [
     [0.168, r * 0.84, r],
     [0.184, r, r * 1.1],
@@ -305,7 +439,23 @@ export function greave({ loft, plate, pivot, pipe }: Kit, d: Frame, s: number, b
     [0.427, c * 0.76, c * 0.86],
     [0.434, c * 0.61, c * 0.73],
   ];
-  loft(b, 'paint', [x, 0, 0], rings, 'y', power);
+  const leg = loft(b, 'paint', [x, 0, 0], rings, 'y', power);
+  for (const j of [-1, 1]) {
+    pipe(
+      b,
+      'frame',
+      [
+        leg(1, 4 + j * 2),
+        leg(2, 4 + j * 2),
+        leg(3, 4 + j * 3),
+        leg(4, 4 + j * 3),
+        leg(5, 4 + j * 3),
+        leg(6, 4 + j * 2),
+      ],
+      sleek ? 0.0017 : 0.0027,
+      6
+    );
+  }
   // A separate shin plate follows the taper from the ankle to the knee.
   const inset: Ring[] = [
     [0.199, 0.67 * r, 0.011, r * 0.922],
@@ -345,20 +495,52 @@ export function greave({ loft, plate, pivot, pipe }: Kit, d: Frame, s: number, b
       0.01 * l
     );
   }
-  loft(
-    b,
-    sleek ? 'paint' : 'trim',
-    [x, 0.478, 0.05 * joint],
-    [
-      [-0.072, 0.032 * l, 0.023 * l],
-      [-0.043, 0.053 * l, 0.037 * l],
-      [0.014, 0.058 * l, 0.039 * l],
-      [0.033, 0.053 * l, 0.034 * l],
-      [0.049, 0.033 * l, 0.021 * l],
-    ],
-    'y',
-    power
-  );
+  const front = 0.05 * joint + 0.038 * l;
+  if (sleek) {
+    // A pointed patella with a recessed rim and swept sides over the fork.
+    const shield: Ring[] = [
+      [-0.061, 0.019 * l, 0.014 * l],
+      [-0.047, 0.032 * l, 0.023 * l],
+      [-0.013, 0.044 * l, 0.029 * l],
+      [0.025, 0.049 * l, 0.032 * l],
+      [0.04, 0.044 * l, 0.026 * l],
+      [0.045, 0.033 * l, 0.021 * l],
+    ];
+    const wrap = (p: XYZ): XYZ => [p[0], p[1], p[2] - 0.012 * ((p[0] - x) / (0.049 * l)) ** 2];
+    loft(
+      b,
+      'frame',
+      [x, 0.479, 0.044 * joint],
+      shield.map(([y, u, v]) => [y * 1.1, u * 1.1, v]),
+      'y',
+      0.47,
+      12,
+      0,
+      'both',
+      wrap
+    );
+    loft(b, 'paint', [x, 0.479, 0.044 * joint + 0.008 * l], shield, 'y', 0.47, 12, 0, 'both', wrap);
+  } else {
+    const knee = loft(
+      b,
+      'trim',
+      [x, 0.478, 0.05 * joint],
+      [
+        [-0.072, 0.032 * l, 0.023 * l],
+        [-0.043, 0.053 * l, 0.037 * l],
+        [0.014, 0.058 * l, 0.039 * l],
+        [0.033, 0.053 * l, 0.034 * l],
+        [0.049, 0.033 * l, 0.021 * l],
+      ],
+      'y',
+      power
+    );
+    // The knee plate, retaining lip and screw seats travel with the hub.
+    pipe(b, 'frame', [knee(1, 2), knee(1, 3), knee(1, 4), knee(1, 5), knee(1, 6)], 0.0027, 6);
+
+    plate(b, 'frame', x, 0.485, front - 0.002 * l, 0.061 * l, 0.037, 0.011 * l);
+    plate(b, 'paint', x, 0.485, front + 0.004 * l, 0.051 * l, 0.027, 0.007 * l);
+  }
   pivot(b, 'frame', x, 0.144, 0, 0.047 * l, 0.116 * l);
   pivot(b, 'titanium', x, 0.144, 0, 0.032 * l, 0.127 * l);
   if (!sleek) {
@@ -379,7 +561,7 @@ export function greave({ loft, plate, pivot, pipe }: Kit, d: Frame, s: number, b
         0.009
       );
     for (const y of [0.452, 0.495])
-      pivot(b, 'titanium', x + s * 0.029 * l, y, 0.091 * l, 0.006, 0.007, 'z');
+      pivot(b, 'titanium', x + s * 0.029 * l, y, front - 0.002 * l, 0.006 * l, 0.013 * l, 'z');
   } else {
     pipe(
       b,
@@ -422,8 +604,8 @@ export function boot({ loft, plate }: Kit, d: Frame, s: number, b: string) {
         [-0.109 * k, 0.043 * k, 0.033],
         [-0.074 * k, 0.064 * k, 0.073],
         [-0.026 * k, 0.061 * k, 0.076],
-        [0.028 * k, 0.059 * k, 0.53 * h, 0.015],
-        [0.093 * k, 0.049 * k, 0.42 * h, 0.021],
+        [0.028 * k, 0.059 * k, 0.53 * h, Math.min(0.015, 0.071 - 0.53 * h)],
+        [0.093 * k, 0.049 * k, 0.42 * h, Math.min(0.021, 0.071 - 0.42 * h)],
         [0.125 * k, 0.032 * k, 0.27 * h, 0.022],
       ],
       'z',
@@ -446,6 +628,12 @@ export function boot({ loft, plate }: Kit, d: Frame, s: number, b: string) {
     'y',
     split ? 0.64 : 0.34
   );
+  // Geometric tread blocks break up the outsole without changing the
+  // contact height. Leave daylight between the toe and heel lugs.
+  for (const side of [-1, 1]) {
+    for (const at of [-0.087, -0.042, 0.048, 0.093])
+      plate(b, 'trim', x + side * 0.063 * k, 0.019, z + at * k, 0.018 * k, 0.029, 0.025 * k);
+  }
   plate(b, 'trim', x, 0.082, z - 0.052 * k, 0.131 * k, 0.103, 0.141 * k);
   plate(b, 'frame', x, 0.112, z - 0.044 * k, 0.112 * k, 0.084, 0.118 * k);
   for (const i of split ? [-1, 1] : [0]) {
@@ -464,9 +652,87 @@ export function boot({ loft, plate }: Kit, d: Frame, s: number, b: string) {
       cleat ? 0.32 : 0.61
     );
   }
+  const strap = 0.108 + (h - 0.084) * 0.53;
+  plate(b, 'frame', x, strap - 0.008, z + 0.011 * k, 0.13 * k, 0.063, 0.087 * k);
+  plate(b, 'frame', x, strap + 0.029, z + 0.011 * k, 0.066 * k, 0.009, 0.045 * k);
+  plate(b, 'titanium', x, strap + 0.034, z + 0.011 * k, 0.045 * k, 0.006, 0.023 * k);
   plate(b, 'trim', x, 0.108 + (h - 0.084) * 0.53, z + 0.011 * k, 0.122 * k, 0.06, 0.079 * k);
   if (cleat)
     for (let j = -1; j <= 1; j++)
-      plate(b, 'titanium', x + j * 0.034 * k, 0.033, z + 0.119 * k, 0.019 * k, 0.047, 0.018 * k);
+      plate(b, 'titanium', x + j * 0.034 * k, 0.033, z + 0.119 * k, 0.024 * k, 0.052, 0.02 * k);
   plate(b, 'light', x, 0.076, z - 0.124 * k, 0.056 * k, 0.008, 0.007);
+}
+
+// The dark housing, two machined races and recessed end plugs share a
+// stepped profile. Keep the forks on the parent limb as the hub rotates.
+export function jointDrive(
+  { loft, pipe }: Kit,
+  parent: string,
+  child: string,
+  center: XYZ,
+  axis: 'x' | 'z',
+  scale: number,
+  side: number
+) {
+  const knee = axis === 'x';
+  const radius = knee ? 0.054 * scale : Math.min(0.048 * scale, 0.064);
+  const half = (knee ? 0.064 : 0.051) * scale;
+  const journal = (at: number, r: number): Ring => [at * half, r * radius, r * radius];
+  const profile = [journal(0.27, 0.89), journal(0.32, 1), journal(0.56, 1), journal(0.74, 0.79)];
+  loft(
+    child,
+    'frame',
+    center,
+    [
+      ...profile
+        .slice()
+        .reverse()
+        .map(([u, r]): Ring => [-u, r, r]),
+      ...profile,
+    ],
+    axis,
+    1,
+    12
+  );
+  loft(
+    child,
+    'titanium',
+    center,
+    [journal(-0.24, 0.91), journal(-0.19, 0.969), journal(0.19, 0.969), journal(0.24, 0.91)],
+    axis,
+    1,
+    10
+  );
+  for (const f of [-1, 1]) {
+    const cap = [
+      journal(0.66, 0.81),
+      journal(0.96, 0.83),
+      journal(1.04, 0.7),
+      journal(1.04, 0.5),
+      journal(1, 0.43),
+    ];
+    loft(child, 'titanium', center, section(cap, f), axis, 1, 10);
+    loft(
+      child,
+      'glass',
+      center,
+      section([journal(0.99, 0.44), journal(1.035, 0.35)], f),
+      axis,
+      1,
+      8
+    );
+    const [x, y, z] = center;
+    const offset = f * half * 0.72;
+    const path: XYZ[] = knee
+      ? [
+          [x + offset, y, -0.037 * scale],
+          [x + offset * 0.84, 0.523, -0.037 * scale],
+          [x + offset * 0.58, 0.555, -0.012],
+        ]
+      : [
+          [x, y + 0.021 * scale, z + offset],
+          [side * 0.34, y + 0.018 * scale, z + offset * 0.76],
+        ];
+    pipe(parent, 'titanium', path, 0.225 * radius, 6, 0.29 * radius);
+  }
 }

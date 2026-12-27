@@ -1,3 +1,7 @@
+import { type Worksite, dockInUse, progressOf } from '@/models/machines/Worksite';
+import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
+import { domeIssue, domeItems } from '@/models/building/DomeFurniture';
+import type { Item as DomeItem } from '@/models/building/InteriorLayout';
 import {
   type FloorPlan,
   copyPlan,
@@ -61,6 +65,7 @@ export interface PlacedBuildingData {
   /** One bit per fully funded daughter. Dismantling never regrows a spent bud. */
   expandedBuds?: number;
   floorPlan?: FloorPlan;
+  domeFurniture?: DomeItem[];
   id: string;
   blueprintId: string;
   /** Version 2 stores the supporting surface, independent of the rendered model. */
@@ -133,6 +138,8 @@ export interface BuildingState {
     blueprintId?: string;
     draft?: LineDraft;
     editId?: string;
+    floorBelt?: string;
+    junctionLine?: string;
     drawPad?: boolean;
     outline?: PolygonPad;
     floorPlan?: FloorPlan;
@@ -145,6 +152,7 @@ export interface BuildingState {
   selectedBlueprintId: string | null;
   placingFromInventoryStackId: string | null;
   isPlacing: boolean;
+  canPlan: boolean;
   canPlace: boolean;
   isPlacementPending: boolean;
   placementError: string | null;
@@ -189,6 +197,11 @@ async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
         (site.blueprintId !== 'residential_tower_01' || !copyPlan(site.floorPlan))
       )
         delete site.floorPlan;
+      if (site.domeFurniture !== undefined) {
+        const items = domeItems(site);
+        if (items.length) site.domeFurniture = items;
+        else delete site.domeFurniture;
+      }
     }
     return buildings || [];
   } catch (e) {
@@ -219,6 +232,7 @@ export const useBuildingStore = defineStore('building', {
     selectedBlueprintId: null,
     placingFromInventoryStackId: null,
     isPlacing: false,
+    canPlan: false,
     canPlace: false,
     isPlacementPending: false,
     placementError: null,
@@ -312,6 +326,43 @@ export const useBuildingStore = defineStore('building', {
         resourceCost: foundationCost(blueprint.resourceCost, shape),
       };
     },
+    async refurnish(id: string, draft: DomeItem[]): Promise<boolean> {
+      const site = this.placedBuildings.find((b) => b.id === id);
+      if (!site || this.isPlacementPending) return false;
+      const issue = domeIssue(site, draft);
+      if (issue) {
+        this.placementError = issue;
+        return false;
+      }
+      const next = domeItems({ blueprintId: site.blueprintId, domeFurniture: draft });
+      const baseline = JSON.stringify(domeItems(site));
+      this.isPlacementPending = true;
+      try {
+        const db = await getBuildingDb();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const saved = await tx.store.get(id);
+        if (
+          !saved ||
+          saved.blueprintId !== site.blueprintId ||
+          JSON.stringify(domeItems(saved)) !== baseline
+        ) {
+          await tx.done;
+          this.placementError = 'The saved room has changed. Reload before editing.';
+          return false;
+        }
+        // Merge into the latest record so an irrigation update survives the edit.
+        await tx.store.put({ ...saved, domeFurniture: next });
+        await tx.done;
+        site.domeFurniture = next;
+        this.placementError = null;
+        return true;
+      } catch {
+        this.placementError = 'Could not save furniture. Check local storage and retry.';
+        return false;
+      } finally {
+        this.isPlacementPending = false;
+      }
+    },
     async remodel(id: string, draft: FloorPlan): Promise<boolean> {
       const site = this.placedBuildings.find((b) => b.id === id);
       const next = copyPlan(draft);
@@ -352,10 +403,10 @@ export const useBuildingStore = defineStore('building', {
         const db = await getBuildingDb();
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const saved = await tx.store.get(id);
-        if (
-          !saved?.floorPlan ||
-          JSON.stringify(saved.floorPlan) !== JSON.stringify(site.floorPlan)
-        ) {
+        // Preset and persisted plans can differ only in property order.
+        // Compare valid canonical plans while retaining the stale-write guard.
+        const previous = copyPlan(saved?.floorPlan);
+        if (!previous || JSON.stringify(previous) !== JSON.stringify(copyPlan(site.floorPlan))) {
           await tx.done;
           this.placementError = 'The saved plan has changed. Reload before editing.';
           return false;
@@ -378,6 +429,10 @@ export const useBuildingStore = defineStore('building', {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       for (const site of this.placedBuildings) {
         if (selected.has(site.id)) {
+          // An irrigation save can queue while a furniture transaction commits.
+          // Read the owned furnishings inside this transaction to avoid rolling it back.
+          const dome =
+            site.blueprintId === 'habitat_dome_01' ? await tx.store.get(site.id) : undefined;
           void tx.store.put({
             ...site,
             position: { ...site.position },
@@ -386,6 +441,9 @@ export const useBuildingStore = defineStore('building', {
             ...(site.lineage ? { lineage: { ...site.lineage } } : {}),
             ...(site.paidMaterials ? { paidMaterials: { ...site.paidMaterials } } : {}),
             ...(site.floorPlan ? { floorPlan: copyPlan(site.floorPlan) } : {}),
+            ...(site.domeFurniture || dome?.domeFurniture
+              ? { domeFurniture: domeItems(dome ?? site) }
+              : {}),
             ...(site.foundationFootprint
               ? { foundationFootprint: normalizeFoundation(site.foundationFootprint) }
               : {}),
@@ -617,7 +675,7 @@ export const useBuildingStore = defineStore('building', {
         hasRequiredResources(useInventoryStore().items, blueprint.resourceCost) ||
         useMaterialStore().canFund(blueprint.resourceCost)
       ) {
-        console.log(`Sufficient resources for ${blueprint.name}. Initiating placement...`);
+        console.log(`Previewing ${blueprint.name}.`);
         this.selectedBlueprintId = blueprintId;
         this.placingFromInventoryStackId = null;
         this.isPlacing = true;
@@ -677,6 +735,7 @@ export const useBuildingStore = defineStore('building', {
     },
 
     cancelPlacement() {
+      this.canPlan = false;
       if (!this.isPlacing) return;
 
       console.log('Placement cancelled.');
@@ -696,6 +755,124 @@ export const useBuildingStore = defineStore('building', {
       );
       const genes = source?.lineage;
       return genes && validLineage(genes) ? { lineage: { ...genes } } : {};
+    },
+
+    async confirmWorksite(
+      position: Vector3,
+      rotation: Quaternion,
+      fill: number,
+      foundationId?: string
+    ): Promise<string | undefined> {
+      if (
+        !this.worldBuild ||
+        !this.isPlacing ||
+        this.isPlacementPending ||
+        this.placingFromInventoryStackId ||
+        this.pendingPlacementRefund
+      )
+        return;
+      const source = this.availableBlueprints.find((b) => b.id === this.selectedBlueprintId);
+      if (!source || source.id === DOME) return;
+      const bp = this.configuredBlueprint(source);
+      const global = WorldManager.toGlobal(position);
+      const id = 'site_' + bp.id + '_' + Date.now() + '_' + Math.random().toString(16).slice(2);
+      const b: PlacedBuildingData = {
+        id,
+        blueprintId: bp.id,
+        anchorVersion: 2,
+        placedByPlayerId: resolvePlayerId(),
+        position: { x: position.x, y: position.y, z: position.z },
+        globalPosition: { x: global.x, y: global.y, z: global.z },
+        rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
+        paidMaterials: { ...bp.resourceCost },
+        foundationId,
+        ...(bp.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
+        ...(bp.floorPlan ? { floorPlan: copyPlan(bp.floorPlan) } : {}),
+        ...(bp.foundationFootprint
+          ? { foundationFootprint: normalizeFoundation(bp.foundationFootprint) }
+          : {}),
+      };
+      const required = normalizedMaterialCost(bp.resourceCost);
+      if (fill) required.regolith = (required.regolith ?? 0) + fill;
+      const site: Worksite = {
+        building: b,
+        required,
+        fill,
+        delivered: {},
+        ...(bp.id === 'habitat_dome_01' ? { layout: this.habitatDraft } : {}),
+      };
+      const production = useProductionStore();
+      this.isPlacementPending = true;
+      try {
+        if (!(await production.supplyWorksite(id, site))) {
+          this.placementError = production.message;
+          return;
+        }
+        this.cancelPlacement();
+        this.placementError = null;
+        return id;
+      } finally {
+        this.isPlacementPending = false;
+      }
+    },
+
+    // The production ledger and building database have different lifetimes.
+    // Seal first, then insert by stable id. A reload can finish either half.
+    async saveFinishedSite(
+      building: PlacedBuildingData,
+      flatten: (() => void) | undefined,
+      yieldQty: number
+    ) {
+      if (this.isPlacementPending) return;
+      const production = useProductionStore(),
+        id = building.id;
+      const site = production.data.worksites?.[id];
+      if (!site || !progressOf(site).complete) return;
+      this.isPlacementPending = true;
+      try {
+        if (
+          !site.sealing &&
+          !(await production.transact(({ production: state }) => {
+            const job = state.worksites?.[id];
+            if (!job || !progressOf(job).complete || dockInUse(state, id))
+              throw Error('Finishing deliveries');
+            job.sealing = true;
+            return '';
+          }, true))
+        )
+          return;
+        const db = await getBuildingDb();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const saved = await tx.store.get(id);
+        if (!saved) await tx.store.add(JSON.parse(JSON.stringify(building)));
+        await tx.done;
+        if (!saved) {
+          if (site.layout && validLayout(site.layout)) {
+            const colony = useColonyStore();
+            colony.savePatch({ layouts: { ...colony.data.layouts, [id]: site.layout } });
+          }
+          flatten?.();
+        }
+        if (!this.placedBuildings.some((b) => b.id === id)) this.placedBuildings.push(building);
+        if (!saved && yieldQty)
+          await WorldDropService.grantOrDropRegolith({
+            scene: globalThis.scene ?? null,
+            playerId: building.placedByPlayerId,
+            quantity: yieldQty,
+            aroundPosition: new Vector3(
+              building.position.x,
+              building.position.y,
+              building.position.z
+            ),
+            footprintRadius: BuildRegistry.getById(building.blueprintId)?.footprintRadius,
+          });
+        await production.transact(({ production: state }) => {
+          delete state.worksites?.[id];
+          return 'Construction complete.';
+        }, true);
+      } finally {
+        this.isPlacementPending = false;
+      }
     },
 
     async confirmPlacement(

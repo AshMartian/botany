@@ -1,6 +1,12 @@
 <script setup lang="ts">
+import UpcomingOrders from './UpcomingOrders.vue';
+import { starterNames, starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { beltKey } from '@/models/machines/FactoryEnergy';
 import FactoryFloor from './FactoryFloor.vue';
 import FactoryBelts from './FactoryBelts.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
+import QuantityControl from './QuantityControl.vue';
 import {
   machinePose,
   defaultPose,
@@ -35,7 +41,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
 
-const props = defineProps<{ siteId: string }>();
+const props = defineProps<{ siteId: string; initialBay?: number }>();
 const emit = defineEmits<{ route: [item: string, inbound: boolean] }>();
 const production = useProductionStore(),
   materials = useMaterialStore(),
@@ -49,7 +55,35 @@ const expanded = computed(() => !!unit.value?.expanded);
 const count = computed(() => (expanded.value ? EXPANDED_COUNT : BAY_COUNT));
 const belts = computed(() => unit.value?.belts ?? []);
 const meter = computed(() => unit.value?.meter);
-const editing = ref(false);
+const entry = useBuildingStore().worldBuild;
+const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
+const editing = ref(!!focusBelt);
+const starter = ref<FactoryStarter>('wire');
+const line = computed(() => starterLine(starter.value, expanded.value));
+const quantities = (record: Record<string, number>, byId = false) =>
+  Object.entries(record)
+    .map(([id, q]) => q + ' ' + (byId ? name(id) : id))
+    .join(' + ');
+const starterOptions = computed<IconSelectOption[]>(() =>
+  (Object.keys(starterNames) as FactoryStarter[]).map((value) => {
+    const plan = starterLine(value, expanded.value);
+    return {
+      value,
+      label: starterNames[value],
+      item: Object.keys(plan.outputs)[0],
+      description: `${quantities(plan.inputs)} → ${quantities(plan.outputs, true)} · ${plan.power} kW · Level ${plan.level}`,
+    };
+  })
+);
+const missing = computed(() =>
+  Object.fromEntries(
+    Object.entries(line.value.cost)
+      .map(([id, q]) => [id, q - materials.count(id)] as const)
+      .filter(([, q]) => q > 0)
+  )
+);
+const focused = belts.value.find((b) => beltKey(b) === focusBelt);
+
 const bays = computed(() => unit.value?.bays ?? []);
 const plan = computed(() =>
   (expanded.value ? [2, 5, 1, 4, 0, 3, 6, 7] : [2, 5, 1, 4, 0, 3]).map((i) => ({
@@ -64,7 +98,10 @@ const custom = computed(() =>
     return bay.pose.x !== p.x || bay.pose.z !== p.z;
   })
 );
-const index = ref(0),
+const index = ref(
+    props.initialBay ??
+      (focused ? Math.max(0, focused.to, focused.to === -1 ? focused.from : 0) : 0)
+  ),
   choice = ref<BayKind>('mill'),
   recipeId = ref(''),
   batches = ref(1);
@@ -75,7 +112,10 @@ const error = computed(() => placementError(bays.value, index.value, pose.value,
 const attached = computed(() =>
   belts.value.some((b) => b.from === index.value || b.to === index.value)
 );
-const outlet = computed(() => belts.value.find((b) => b.from === index.value));
+const outlets = computed(() => belts.value.filter((b) => b.from === index.value));
+const bufferOutput = computed(
+  () => !outlets.value.length || outlets.value.some((b) => b.to === -1)
+);
 function location(i: number) {
   const { x, z } = editing.value && i === index.value ? pose.value : machinePose(i, bays.value[i]);
   return (x < 0 ? 'West' : 'East') + ' · ' + (z > 1.8 ? 'entry' : z < -1.8 ? 'rear' : 'middle');
@@ -106,6 +146,21 @@ const funded = computed(() => materials.canFund(kit.value.cost));
 const recipes = computed(() =>
   CraftingRegistry.getAllRecipes().filter((r) => bayForRecipe(r.id) === selected.value?.kind)
 );
+const recipeOptions = computed<IconSelectOption[]>(() =>
+  recipes.value.map((r) => ({
+    value: r.id,
+    label: r.name,
+    item: r.outputItemId,
+    description: `${quantities(recipeInputs(r.id), true)} → ${r.outputQuantity} ${name(r.outputItemId)}${
+      (r.level ?? 1) > colony.level
+        ? ' · Requires level ' + r.level
+        : !recipeFitsBelts(r, index.value, belts.value)
+          ? ' · Belts need changing'
+          : ''
+    }`,
+    disabled: (r.level ?? 1) > colony.level,
+  }))
+);
 const recipe = computed(() => recipes.value.find((r) => r.id === recipeId.value));
 const compatible = computed(
   () => !!recipe.value && recipeFitsBelts(recipe.value, index.value, belts.value)
@@ -122,7 +177,9 @@ const validOrder = computed(
 const inputs = computed(() => {
   if (!recipe.value) return [];
   return Object.entries(recipeInputs(recipe.value.id)).map(([item, required]) => {
-    const inlet = belts.value.find((b) => b.to === index.value && b.item === item);
+    const feeds = belts.value.filter((b) => b.to === index.value && b.item === item);
+    const inlet = feeds.find((b) => b.from === -1) ?? feeds[0];
+    const sources = feeds.map((b) => (b.from === -1 ? 'buffer' : 'bay ' + (b.from + 1))).join(', ');
     const received = selected.value?.received?.[item] ?? 0;
     const have = stock.value[item] ?? 0;
     const carried = inventory.items.reduce((n, i) => n + (i.id === item ? i.quantity : 0), 0);
@@ -137,12 +194,15 @@ const inputs = computed(() => {
         : Math.max(
             0,
             Math.min(
-              required * count - have - received - (inlet?.cargo?.quantity ?? 0),
+              required * count -
+                have -
+                received -
+                feeds.reduce((n, b) => n + (b.cargo?.quantity ?? 0), 0),
               carried,
               capacity - used.value
             )
           );
-    return { item, required, have, load, inlet, received };
+    return { item, required, have, load, inlet, sources, received };
   });
 });
 
@@ -214,6 +274,37 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
 </script>
 <template>
   <section class="bays" data-testid="factory-bays" aria-label="Factory machine bays">
+    <details v-if="!editing && !bays.some(Boolean)" class="starter" data-testid="factory-starter">
+      <summary>Build a production line</summary>
+      <IconSelect
+        v-model="starter"
+        label="Production line"
+        :options="starterOptions"
+        :disabled="pending"
+        data-testid="factory-starter-select"
+      />
+      <p>
+        <b>{{ quantities(line.inputs) }}</b> → Mill → Press →
+        <b>{{ quantities(line.outputs, true) }}</b>
+      </p>
+      <p>
+        Install {{ line.belts.length * 2 }} machines and {{ line.belts.length }}
+        {{ line.belts.length === 1 ? 'belt' : 'belts' }}. Queue one run. Needs {{ line.power }} kW
+        while working.
+      </p>
+      <p>Build cost · {{ quantities(line.cost) }}</p>
+      <p v-if="line.level > colony.level">Reach level {{ line.level }} first.</p>
+      <p v-else-if="Object.keys(missing).length" class="short">Missing {{ quantities(missing) }}</p>
+      <button
+        class="primary"
+        type="button"
+        :disabled="pending || line.level > colony.level || !materials.canFund(line.cost)"
+        data-testid="install-line"
+        @click="submit(() => production.buildStarterLine(props.siteId, starter))"
+      >
+        Install &amp; queue
+      </button>
+    </details>
     <div class="layout" :class="{ wide: editing }">
       <div class="bar">
         <strong>Machine bays</strong
@@ -404,32 +495,23 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
           >Disconnect belts in the floor editor before removal.</small
         >
         <form v-if="!active" class="actions" @submit.prevent="order()">
-          <label class="recipe"
-            >Recipe
-            <select v-model="recipeId" data-testid="factory-recipe" :disabled="pending">
-              <option
-                v-for="r in recipes"
-                :value="r.id"
-                :key="r.id"
-                :disabled="(r.level ?? 1) > colony.level"
-              >
-                {{ r.name }}{{ (r.level ?? 1) > colony.level ? ' · Level ' + r.level : '' }}
-              </option>
-            </select>
-          </label>
-          <label
-            >Batches
-            <input
-              v-model.number="batches"
-              data-testid="factory-batches"
-              type="number"
-              min="1"
-              max="100"
-              step="1"
-              required
-              :disabled="pending"
-            />
-          </label>
+          <IconSelect
+            v-model="recipeId"
+            label="Recipe"
+            :options="recipeOptions"
+            :disabled="pending"
+            data-testid="factory-recipe"
+          />
+          <QuantityControl
+            v-model="batches"
+            label="Batches"
+            :min="1"
+            :max="100"
+            :step="1"
+            :disabled="pending"
+            data-testid="factory-batches"
+            required
+          />
           <button
             type="submit"
             class="primary"
@@ -443,6 +525,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
         <div class="actions" v-else>
           <div class="recipe">
             <b>{{ recipe?.name }} · {{ selected.batches }} left</b>
+            <UpcomingOrders :jobs="selected.upcoming" />
             <progress
               aria-label="Batch progress"
               data-testid="factory-progress"
@@ -459,6 +542,17 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
             Stop order
           </button>
         </div>
+        <small v-if="!active && validOrder && recipe" data-testid="factory-order-summary">
+          Order total ·
+          {{
+            quantities(
+              Object.fromEntries(inputs.map((input) => [input.item, input.required * batches])),
+              true
+            )
+          }}
+          → {{ recipe.outputQuantity * batches }} {{ name(recipe.outputItemId) }}. Each batch needs
+          {{ PRODUCTION_CYCLE_SECONDS }} powered seconds; missing inputs wait safely.
+        </small>
         <small class="short" v-if="recipe && !compatible"
           >Choose a recipe matching your belts or disconnect them in the floor editor.</small
         >
@@ -475,9 +569,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               {{ name(input.item) }} ·
               {{
                 input.inlet
-                  ? input.received +
-                    ' received from ' +
-                    (input.inlet.from === -1 ? 'buffer' : 'bay ' + (input.inlet.from + 1))
+                  ? input.received + ' received from ' + input.sources
                   : input.have + ' here'
               }}</span
             >
@@ -511,15 +603,14 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               }}
               {{ name(recipe.outputItemId) }} ·
               {{
-                outlet
-                  ? outlet.to === -1
-                    ? '→ buffer'
-                    : '→ bay ' + (outlet.to + 1)
+                outlets.length
+                  ? '→ ' +
+                    outlets.map((b) => (b.to === -1 ? 'buffer' : 'bay ' + (b.to + 1))).join(', ')
                   : (stock[recipe.outputItemId] ?? 0) + ' here'
               }}</span
             >
             <button
-              v-if="stock[recipe.outputItemId] && (!outlet || outlet.to === -1)"
+              v-if="stock[recipe.outputItemId] && bufferOutput"
               type="button"
               :data-testid="'factory-collect-' + recipe.outputItemId"
               :aria-label="'Collect ' + name(recipe.outputItemId) + ' to pack'"
@@ -531,7 +622,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
             </button>
             <button
               type="button"
-              v-if="!outlet || outlet.to === -1"
+              v-if="bufferOutput"
               :data-testid="'factory-send-' + recipe.outputItemId"
               :aria-label="'Send ' + name(recipe.outputItemId) + ' by conveyor'"
               :disabled="pending"
@@ -595,6 +686,10 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
       :belts="belts"
       :pending="pending"
       :running="meter?.runningBelts ?? []"
+      :focus-belt="focusBelt"
+      @tune="
+        (key, side, value) => submit(() => production.tuneBelt(props.siteId, key, side, value))
+      "
       @power="
         (b) => submit(() => production.setBeltPower(props.siteId, b.from, b.to, b.item, !!b.off))
       "
@@ -604,11 +699,36 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
       @disconnect="(b) => submit(() => production.removeBelt(props.siteId, b.from, b.to, b.item))"
     />
     <small class="hint"
-      >F at the factory console · N for Site Plan · Feed and Send connect conveyors.</small
+      >Edit floor &amp; belts to move machines, connect ports or add two bays. Feed and Send link
+      buildings.</small
     >
   </section>
 </template>
 <style scoped>
+.starter {
+  flex: 1 1 100%;
+  background: #103541;
+  border-radius: 7px;
+  padding: 0 10px;
+  color: #d8eff6;
+}
+.starter summary {
+  min-height: 44px;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: #94f4db;
+  padding: 13px 0;
+  font-weight: 650;
+}
+.starter button {
+  width: 100%;
+  margin-bottom: 10px;
+  min-height: 44px;
+}
+.starter p {
+  margin: 7px 0;
+}
+
 .bays {
   display: flex;
   gap: 10px 18px;
@@ -699,7 +819,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
   padding: 6px 9px;
   max-width: 100%;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
 }
 .bays button:disabled {
   opacity: 0.58;
@@ -826,19 +946,6 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
 .recipe,
 .flow span {
   flex: 1 1 136px;
-}
-.bays .actions label.recipe {
-  flex-basis: 175px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  white-space: nowrap;
-}
-.bays label.recipe select {
-  flex: 1 1 0;
-  width: 0;
-  min-width: 0;
-  text-overflow: ellipsis;
 }
 progress {
   width: 100%;

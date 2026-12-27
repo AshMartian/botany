@@ -1,3 +1,4 @@
+import { validSplit, type Split } from './BranchFlow';
 import { CraftingRegistry, type ICraftingRecipe } from '@/models/building/CraftingRecipe';
 
 import {
@@ -18,10 +19,45 @@ export interface FactoryBelt {
   off?: boolean;
   to: number;
   item: string;
+  split?: Split;
+  merge?: Split;
+  // Carry fractional turns across integer loads and save/reload.
+  splitCredit?: number;
+  mergeCredit?: number;
+  delivered?: number;
   cargo?: { quantity: number; progress: number };
 }
 export type BayKind = 'mill' | 'press' | 'assembler';
+export interface SupplyOrder {
+  recipeId: string;
+  batches: number;
+}
+
+export function validUpcoming(
+  value: unknown,
+  kind?: BayKind,
+  index = -1,
+  belts: readonly FactoryBelt[] = []
+) {
+  return (
+    value === undefined ||
+    (Array.isArray(value) &&
+      value.length <= 32 &&
+      value.every((job) => {
+        const recipe = job && CraftingRegistry.getById(job.recipeId);
+        return (
+          !!recipe &&
+          Number.isInteger(job.batches) &&
+          job.batches >= 1 &&
+          job.batches <= 100 &&
+          (!kind || (bayForRecipe(job.recipeId) === kind && recipeFitsBelts(recipe, index, belts)))
+        );
+      }))
+  );
+}
+
 export interface FactoryBay {
+  upcoming?: SupplyOrder[];
   kind: BayKind;
   off?: boolean;
   pose?: MachinePose;
@@ -63,6 +99,9 @@ export function bayForRecipe(recipeId: string): BayKind {
   switch (recipe.outputItemId) {
     case 'iron':
     case 'silicon':
+    case 'oxygen':
+    case 'hydrogen':
+    case 'methane':
     case 'water':
     case 'concrete':
       return 'mill';
@@ -145,13 +184,13 @@ export function beltError(
 ): string {
   if (!beltItems(bays, from, to).includes(item))
     return 'Choose two different ports and a compatible item.';
-  if (from !== -1 && belts.some((b) => b.from === from))
-    return 'This machine already has an output belt.';
-  if (to !== -1 && belts.some((b) => b.to === to && b.item === item))
-    return 'This ingredient already has a dedicated inlet.';
+  if (belts.some((b) => b.from === from && b.to === to && b.item === item))
+    return 'These ports already carry this item.';
   const connected = [...belts, { from, to, item }];
   for (const index of [from, to]) {
     const bay = bays[index];
+    if (bay && !validUpcoming(bay.upcoming, bay.kind, index, connected))
+      return 'Finish or stop queued recipes before routing this belt.';
     if (bay && !recipesFor(bay).some((r) => recipeFitsBelts(r, index, connected)))
       return 'No recipe uses this combination of belts.';
   }
@@ -202,13 +241,15 @@ export function validBays(
     !Array.isArray(belts)
   )
     return false;
-  for (const bay of value) {
+  for (const [index, bay] of value.entries()) {
     if (bay === null) continue;
     if (
       !bay ||
       typeof bay !== 'object' ||
       Array.isArray(bay) ||
       !bayTypes.includes(bay.kind) ||
+      !validUpcoming(bay.upcoming, bay.kind, index, belts) ||
+      (bay.upcoming?.length && !bay.batches) ||
       (bay.off !== undefined && typeof bay.off !== 'boolean') ||
       !Number.isInteger(bay.batches) ||
       bay.batches < 0 ||
@@ -244,6 +285,13 @@ export function validBays(
       typeof belt !== 'object' ||
       Array.isArray(belt) ||
       (belt.off !== undefined && typeof belt.off !== 'boolean') ||
+      (belt.split !== undefined && !validSplit(belt.split)) ||
+      (belt.merge !== undefined && !validSplit(belt.merge)) ||
+      [belt.splitCredit, belt.mergeCredit].some(
+        (x) => x !== undefined && (!Number.isFinite(x) || Math.abs(x) > EXPANDED_COUNT + 1)
+      ) ||
+      (belt.delivered !== undefined &&
+        (!Number.isSafeInteger(belt.delivered) || belt.delivered < 0)) ||
       beltError(value, checked, belt.from, belt.to, belt.item) ||
       !validCargo(value, belt)
     )

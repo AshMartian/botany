@@ -213,3 +213,36 @@ it('traces an incoming truck through the input conveyor without masking a real o
   ctx.disabled.src = true;
   expect(route()?.label).toBe('Source off');
 });
+
+it('balances two pump feeds at a four-way fitting and reports automatic fallback on pause', () => {
+  const { ctx } = setup();
+  ctx.sites = [
+    site('p', EXTRACTOR),
+    site('q', EXTRACTOR, 24),
+    site('j', PIPE, 12),
+    site('f', FARM, 13),
+    site('t', TANK, 30),
+  ];
+  const lines = [
+    line('pipe', 'p', 'j'),
+    line('pipe', 'q', 'j'),
+    line('pipe', 'j', 'f'),
+    line('pipe', 'j', 't'),
+  ];
+  ctx.data.lines = lines;
+  const update = () => {
+    ctx.circuits = routeWater(ctx.sites, {}, 1, {}, {}, 1, true, {}, undefined, {}, 2, lines);
+    return automationFlow(ctx);
+  };
+  const { water } = update();
+  expect(water('p', 'j')).toBeCloseTo(6);
+  expect(water('q', 'j')).toBeCloseTo(6);
+  expect(water('j', 'f')).toBeCloseTo(1);
+  expect(water('j', 't')).toBeCloseTo(11);
+  lines[2].paused = true;
+  expect(update().lines.get('j-f')).toMatchObject({
+    state: 'paused',
+    speed: 0,
+    label: 'Paused · Hose 1 L/min',
+  });
+});

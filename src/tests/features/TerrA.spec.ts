@@ -1,3 +1,6 @@
+import { pigment } from '@/models/common/character/FoundryFinish';
+import { socketFace } from '@/models/common/character/Hardpoints';
+import { shellKit } from '@/models/common/character/ShellKit';
 import {
   contours,
   contourKeys,
@@ -8,6 +11,10 @@ import {
   fittings,
   scaleKey,
   partColor,
+  shiftKey,
+  slideKey,
+  tintKeys,
+  tintKey,
   shellDefaults,
 } from '@/models/common/character/BodyParts';
 import { test, expect } from 'vitest';
@@ -318,6 +325,10 @@ test('appearance data round-trips every independent control and rejects damaged 
   for (const key of contourKeys) frame[key] = contours[key][2];
   partKeys.forEach((p, i) => {
     frame[partColor(p)] = '#85c2aa';
+    for (const tint of tintKeys) frame[tintKey(p, tint)] = '#db90f1';
+    frame[shiftKey(p)] = i % 2 ? -100 : 100;
+    frame[slideKey(p)] = i * 8;
+
     frame[mount(p)] = fittings[(i % (fittings.length - 1)) + 1];
     frame[scaleKey(p)] = 65 + i * 6;
   });
@@ -332,6 +343,9 @@ test('appearance data round-trips every independent control and rejects damaged 
     { crown: NaN },
     { handColor: 'red' },
     { armScale: Infinity },
+    { head_glass: 'orange' },
+    { chestShift: NaN },
+    { forearmSlide: '2' },
   ]) {
     expect(() => readFrame({ ...frame, ...invalid }, allowed)).toThrow('Invalid Terr-A setting');
   }
@@ -343,7 +357,7 @@ test('appearance data round-trips every independent control and rejects damaged 
 test('mirrored regions have usable coating and attachment sockets across profile extremes', () => {
   const bones = rigJoints();
   const keys = Object.keys(equipment(6, true, true, true).shoulders);
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < fittings.length - 1; i++) {
     const d = factoryBody();
     d.shoulders = keys[i % keys.length];
     for (const key of shapeKeys) d[key] = shapeChoices[key][i % shapeChoices[key].length];
@@ -354,6 +368,8 @@ test('mirrored regions have usable coating and attachment sockets across profile
     for (const p of partKeys) {
       d[mount(p)] = fittings[1 + (i % (fittings.length - 1))];
       d[scaleKey(p)] = i % 2 ? 65 : 135;
+      d[shiftKey(p)] = i % 2 ? 100 : -100;
+      d[slideKey(p)] = i % 3 ? -100 : 100;
     }
     const fitted = fabricate(d, bones);
     expect(fitted.size).toBe(6);
@@ -401,3 +417,166 @@ test('mirrored regions have usable coating and attachment sockets across profile
     }
   }
 });
+
+test('both tube feet engage the tapered shin even when the ends sit at different heights', () => {
+  const bones = rigJoints();
+  for (const greave of ['Taper', 'Bulwark', 'Collar']) {
+    for (const calf of [65, 142]) {
+      const d = {
+        ...factoryBody(),
+        greave,
+        calf,
+        legs: calf === 65 ? 80 : 130,
+        ankle: calf === 65 ? 128 : 65,
+        shinScale: 135,
+      };
+      const base = fabricate(d, bones);
+      const fitted = fabricate({ ...d, shinMount: 'Tube' }, bones);
+      const metal = fitted.get('titanium');
+      const first = base.get('titanium')?.parts.length;
+      if (!metal || !first) throw Error('Missing rail metal');
+      // Both metal collars must span the surface of the undecorated hull.
+      for (const sign of [-1, 1]) {
+        const joint = bones.get(sign > 0 ? 'LeftLeg' : 'RightLeg');
+        if (joint === undefined) throw Error('Missing shin');
+        const x = 0.101 * sign;
+        const face = socketFace({ batches: base }, 'shin', joint, [x, 0.327, -0.014], 'x', sign);
+        const posts = [-1, 1].map(() => ({ bottom: Infinity, top: -Infinity, y: 0, count: 0 }));
+        for (let j = first; j < metal.parts.length; j++) {
+          if (metal.joints[j * 4] !== joint) continue;
+          const pos = metal.positions;
+          const y = pos[3 * j + 1];
+          const post = posts[y > 0.327 ? 1 : 0];
+          post.bottom = Math.min(post.bottom, pos[3 * j] * sign);
+          post.top = Math.max(post.top, pos[3 * j] * sign);
+          post.y += y;
+          post.count++;
+        }
+        for (const post of posts) {
+          const shell = face(0, post.y / post.count - 0.327);
+          expect(post.bottom).toBeLessThan(shell);
+          expect(post.top).toBeGreaterThan(shell);
+        }
+      }
+    }
+  }
+});
+
+test('equipped tools stow cosmetic hand fittings without editing the saved measurements', () => {
+  const d = { ...factoryBody(), handMount: 'Spike', handScale: 135, arms: 130, cuff: 142 };
+  const bones = rigJoints();
+  for (const hand of ['pickaxe', 'shovel'] as const) {
+    const withTool = fabricate(d, bones, { hand });
+    const withoutMount = fabricate({ ...d, handMount: 'None' }, bones, { hand });
+    expect(withTool.get('trim')?.positions).toEqual(withoutMount.get('trim')?.positions);
+  }
+  expect(d).toMatchObject({ handMount: 'Spike', handScale: 135, cuff: 142 });
+  expect(fabricate(d, bones).get('trim')?.parts.length).toBeGreaterThan(
+    fabricate({ ...d, handMount: 'None' }, bones).get('trim')?.parts.length ?? Infinity
+  );
+});
+
+test('opaque caps keep planar normals and every metal layer has independent UVs', () => {
+  const kit = shellKit(factoryBody(), new Map([['Head', 0]]));
+  for (const layer of ['paint', 'trim', 'frame', 'titanium'] as const)
+    kit.plate('Head', layer, 0, 0, 0, 0.13, 0.11, 0.04);
+  for (const batch of kit.finish().values()) {
+    expect(batch.uvs).toHaveLength(batch.parts.length * 2);
+    const top = batch.parts.flatMap((_, i) =>
+      batch.positions[3 * i + 1] === 0.055 ? [batch.normals[3 * i + 1]] : []
+    );
+    expect(top.filter((n) => n > 0.99999)).toHaveLength(12);
+    expect(top.some((n) => n < 0.95)).toBe(true);
+  }
+});
+
+test('legacy paint, individual finishes and accessory tint stay independent', () => {
+  const allowed = equipment(6, true, true, true);
+  const legacy: Partial<Frame> = { ...factoryBody(), headColor: '#ff0000' };
+  delete legacy.glass;
+  delete legacy.titanium;
+  const d = readFrame(legacy, allowed);
+  expect(d.glass).toBe('#0c1929');
+  d.headMount = 'Loop';
+  const shell = fabricate(d, rigJoints());
+  const paint = shell.get('paint'),
+    trim = shell.get('trim'),
+    signal = shell.get('light');
+  if (!paint || !trim || !signal || !paint.fittingStart) throw Error('Missing layers');
+  const at = (layer: Surface, key: 'paint' | 'trim' | 'light', i = layer.parts.indexOf('head')) =>
+    Array.from(pigment(layer, key, d).slice(4 * i, 4 * i + 3));
+  expect(at(trim, 'trim')).toEqual([1, 0, 0]);
+  Object.assign(d, { head_trim: '#0000ff', head_light: '#00ff00', head_fitting: '#ffff00' });
+  expect(at(trim, 'trim')).toEqual([0, 0, 1]);
+  expect(at(paint, 'paint')).toEqual([1, 0, 0]);
+  expect(at(signal, 'light')).toEqual([0, 1, 0]);
+  expect(at(paint, 'paint', paint.fittingStart)).toEqual([1, 1, 0]);
+});
+
+test('fittings slide over their local face without dragging the base plate or its rig', () => {
+  const d = { ...factoryBody(), backMount: 'Loop', dorsal: 'Fairing' };
+  const coords = (frame: Frame) => {
+    const layer = fabricate(frame, rigJoints()).get('paint');
+    if (!layer?.fittingStart) throw Error('Missing accessory');
+    const at = layer.fittingStart * 3;
+    // The footprint shrinks near a boundary. Measure the center, not the first edge.
+    const xs = layer.positions.slice(at).filter((_, i) => i % 3 === 0);
+    const ys = layer.positions.slice(at).filter((_, i) => i % 3 === 1);
+    return {
+      panel: layer.positions.slice(0, at),
+      x: (Math.max(...xs) + Math.min(...xs)) / 2,
+      y: (Math.max(...ys) + Math.min(...ys)) / 2,
+    };
+  };
+  const a = coords(d),
+    b = coords({ ...d, backShift: 60, backSlide: -55 });
+  expect(b.panel).toEqual(a.panel);
+  expect(b.x - a.x).toBeCloseTo(0.04485, 4);
+  expect(b.y).toBeLessThan(a.y);
+});
+
+test.each([80, 100, 130])(
+  'Smooth hips at %i%% retain a lifted socket arch and recessed rear seam',
+  (hips) => {
+    const bones = rigJoints();
+    const shell = fabricate(
+      { ...factoryBody(), basin: 'Smooth', quad: 'Seamless', hips, legs: hips },
+      bones
+    );
+    const paint = shell.get('paint');
+    if (!paint) throw Error('Missing fairing');
+    const vertices = paint.parts.flatMap((part, i) =>
+      part === 'pelvis' ? [paint.positions.slice(3 * i, 3 * i + 3)] : []
+    );
+    const width = hips / 100;
+    const low = (lo: number, hi: number) =>
+      Math.min(
+        ...vertices
+          .filter(([x, , z]) => z >= -0.01 && Math.abs(x) >= lo * width && Math.abs(x) < hi * width)
+          .map(([, y]) => y)
+      );
+    expect(Number.isFinite(low(0.13, 0.16))).toBe(true);
+    expect(low(0.13, 0.16)).toBeGreaterThan(low(0, 0.01) + 0.096);
+    const rear = (lo: number, hi: number) =>
+      Math.min(...vertices.filter(([x]) => x >= lo * width && x <= hi * width).map(([, , z]) => z));
+    const center = rear(-0.001, 0.001),
+      left = rear(0.04, 0.09),
+      right = rear(-0.09, -0.04);
+    expect(left).toBeCloseTo(right, 5);
+    expect(center - left).toBeGreaterThan(0.025);
+    const metal = shell.get('titanium');
+    if (!metal) throw Error('Missing journals');
+    for (const side of ['Left', 'Right']) {
+      for (const [part, proximal, distal] of [
+        ['shin', 'UpLeg', 'Leg'],
+        ['forearm', 'Arm', 'ForeArm'],
+      ] as const) {
+        const owners = new Set(
+          metal.parts.flatMap((key, i) => (key === part ? [metal.joints[4 * i]] : []))
+        );
+        expect(owners.has(bones.get(side + proximal) as number)).toBe(true);
+        expect(owners.has(bones.get(side + distal) as number)).toBe(true);
+      }
+    }
+  }
+);

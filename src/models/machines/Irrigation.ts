@@ -1,3 +1,5 @@
+import { gasPipe } from './PipeMedia';
+import { routeShares, type Sink } from './BranchFlow';
 import type { SiteLine } from '@/models/building/SitePlan';
 import { resourcePosition, type SpatialContext } from './Spatial';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -87,17 +89,21 @@ export function routeWater(
   context?: SpatialContext,
   tankReservations: Quantities = {},
   mossRate = 2,
-  lines: readonly SiteLine[] = []
+  lines: readonly SiteLine[] = [],
+  siteEfficiency?: ReadonlyMap<string, number>
 ) {
   // Paid runs take precedence over automatic hoses. Pausing returns to auto.
-  const pipes = lines.filter((l) => l.kind === 'pipe' && !l.paused);
+  const gasHubs = new Set(lines.filter((l) => gasPipe(l)).flatMap((l) => [l.from, l.to]));
+  const pipes = lines.filter((l) => l.kind === 'pipe' && !gasPipe(l) && !l.paused);
   const spansById = new Set(
     pipes.flatMap((l) => [JSON.stringify([l.from, l.to]), JSON.stringify([l.to, l.from])])
   );
   const dedicated = new Map(pipes.map((l) => [l.to, l.from]));
   const circuits = new Map<string, Circuit>();
   const eligible = sites
-    .filter((s) => [EXTRACTOR, PIPE, TANK, SEEDER, FARM].includes(s.blueprintId))
+    .filter(
+      (s) => [EXTRACTOR, PIPE, TANK, SEEDER, FARM].includes(s.blueprintId) && !gasHubs.has(s.id)
+    )
     .sort((a, b) => a.id.localeCompare(b.id));
   const hubs: Site[] = [],
     beds: Site[] = [];
@@ -166,6 +172,10 @@ export function routeWater(
       groups.get(root(source))!.push(bed);
     }
   }
+  const power = (s: Site) => siteEfficiency?.get(s.id) ?? efficiency;
+  const valves = new Map(
+    pipes.filter((l) => l.split).map((l) => [JSON.stringify([l.from, l.to]), l])
+  );
   // One-second material balance. Reserve shared ice across disconnected grids too.
   const reserved: Quantities = {};
   const sum = (arr: Site[], f: (s: Site) => number) => arr.reduce((n, s) => n + f(s), 0);
@@ -176,45 +186,111 @@ export function routeWater(
     const stock = sum(tanks, (t) => stored[t.id] ?? 0);
     const need = (s: Site) =>
       s.blueprintId === FARM
-        ? efficiency / 60
-        : Math.min(MATURE_LITRES - (s.irrigatedLitres ?? 0), (mossRate * efficiency) / 60);
+        ? power(s) / 60
+        : Math.min(MATURE_LITRES - (s.irrigatedLitres ?? 0), (mossRate * power(s)) / 60);
     const demand = sum(clients, need);
-    let room = Math.max(
-      0,
-      demand + CAPACITY * tanks.length - stock - sum(tanks, (t) => tankReservations[t.id] ?? 0)
-    );
-    for (const p of pumps) {
-      const ice = surveySite(p, spent, context);
-      const c = get(p);
-      c.depositKey = ice.key;
-      c.drawn = Math.max(
+    let output = 0,
+      served = 0;
+    if (valves.size && group.some((s) => pipes.some((l) => l.split && l.from === s.id))) {
+      // Walk the actual hose/paid forest from each source. A reversed span
+      // is an inlet at that junction, never a second outbound allocation.
+      const neighbours = new Map(group.map((s) => [s, [] as Site[]]));
+      for (const s of group)
+        for (const next of get(s).links) {
+          neighbours.get(s)?.push(next);
+          neighbours.get(next)?.push(s);
+        }
+      const supply = (source: Site, budget: number, pump: boolean) => {
+        const paths = new Map<Site, SiteLine[]>([[source, []]]);
+        for (const [s, path] of paths)
+          for (const next of neighbours.get(s) ?? []) {
+            if (paths.has(next)) continue;
+            const valve = valves.get(JSON.stringify([s.id, next.id]));
+            paths.set(next, valve ? [...path, valve] : path);
+          }
+        let used = 0;
+        const sinks: Sink[] = clients.map((s) => ({
+          path: paths.get(s) ?? [],
+          capacity: need(s) - get(s).litresPerMinute / 60,
+          receive(n) {
+            get(s).litresPerMinute += n * 60;
+            used += n;
+            served += n;
+          },
+        }));
+        if (pump)
+          for (const t of tanks) {
+            sinks.push({
+              path: paths.get(t) ?? [],
+              capacity:
+                CAPACITY - (stored[t.id] ?? 0) - (tankReservations[t.id] ?? 0) - get(t).storedDelta,
+              receive(n) {
+                get(t).storedDelta += n;
+                used += n;
+              },
+            });
+          }
+        routeShares(budget, sinks);
+        return used;
+      };
+      for (const p of pumps) {
+        const ice = surveySite(p, spent, context),
+          c = get(p);
+        c.depositKey = ice.key;
+        c.drawn = supply(
+          p,
+          Math.max(0, Math.min(ice.left - (reserved[ice.key] ?? 0), 0.1 * power(p) * boost)),
+          true
+        );
+        reserved[ice.key] = (reserved[ice.key] ?? 0) + c.drawn;
+        c.litresPerMinute = c.drawn * 60;
+        output += c.drawn;
+      }
+      for (const t of tanks) {
+        const c = get(t);
+        if (c.storedDelta <= 0) c.storedDelta -= supply(t, stored[t.id] ?? 0, false);
+        c.litresPerMinute = Math.abs(c.storedDelta) * 60;
+      }
+    } else {
+      let room = Math.max(
         0,
-        Math.min(room, ice.left - (reserved[ice.key] ?? 0), 0.1 * efficiency * boost)
+        demand + CAPACITY * tanks.length - stock - sum(tanks, (t) => tankReservations[t.id] ?? 0)
       );
-      reserved[ice.key] = (reserved[ice.key] ?? 0) + c.drawn;
-      room -= c.drawn;
-      c.litresPerMinute = c.drawn * 60;
-    }
-    const output = sum(pumps, (p) => get(p).drawn);
-    const ratio = demand ? Math.min(1, (output + stock) / demand) : 0;
-    let balance = output - demand * ratio;
-    for (const t of tanks) {
-      const fill = stored[t.id] ?? 0;
-      const delta = Math.max(
-        -fill,
-        Math.min(Math.max(0, CAPACITY - fill - (tankReservations[t.id] ?? 0)), balance)
-      );
-      get(t).storedDelta = delta;
-      get(t).litresPerMinute = Math.abs(delta) * 60;
-      balance -= delta;
+      for (const p of pumps) {
+        const ice = surveySite(p, spent, context);
+        const c = get(p);
+        c.depositKey = ice.key;
+        c.drawn = Math.max(
+          0,
+          Math.min(room, ice.left - (reserved[ice.key] ?? 0), 0.1 * power(p) * boost)
+        );
+        reserved[ice.key] = (reserved[ice.key] ?? 0) + c.drawn;
+        room -= c.drawn;
+        c.litresPerMinute = c.drawn * 60;
+      }
+      output = sum(pumps, (p) => get(p).drawn);
+      const ratio = demand ? Math.min(1, (output + stock) / demand) : 0;
+      served = demand * ratio;
+      for (const s of clients) get(s).litresPerMinute = need(s) * ratio * 60;
+      let balance = output - served;
+      for (const t of tanks) {
+        const fill = stored[t.id] ?? 0;
+        const delta = Math.max(
+          -fill,
+          Math.min(Math.max(0, CAPACITY - fill - (tankReservations[t.id] ?? 0)), balance)
+        );
+        get(t).storedDelta = delta;
+        get(t).litresPerMinute = Math.abs(delta) * 60;
+        balance -= delta;
+      }
     }
     for (const s of group) {
       const c = get(s);
       c.clients = clients.length;
-      if (c.source) c.litresPerMinute = need(s) * ratio * 60;
-      if (s.blueprintId === PIPE) c.litresPerMinute = Math.max(output, demand * ratio) * 60;
+      const ratio = c.source ? c.litresPerMinute / (need(s) * 60 || 1) : served / (demand || 1);
+      if (s.blueprintId === PIPE) c.litresPerMinute = Math.max(output, served) * 60;
       c.status =
-        efficiency <= 0
+        power(s) <= 0
           ? 'No power'
           : s.blueprintId === EXTRACTOR && surveySite(s, spent, context).left <= 0
             ? 'Dry lens'
@@ -223,12 +299,14 @@ export function routeWater(
               : c.storedDelta < -1e-9
                 ? 'Discharging'
                 : !demand
-                  ? 'Idle'
+                  ? c.litresPerMinute > 1e-8
+                    ? 'Supplying storage'
+                    : 'Idle'
                   : !ratio
                     ? 'No water'
-                    : ratio < 1
+                    : ratio < 1 - 1e-8
                       ? 'Supply limited'
-                      : efficiency < 1
+                      : power(s) < 1
                         ? 'Limited by power'
                         : 'Irrigating';
     }

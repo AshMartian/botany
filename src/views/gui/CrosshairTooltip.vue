@@ -1,22 +1,58 @@
-`
 <template>
   <MachineGlance v-if="!placement && glance.card" />
-  <div
-    class="crosshair-tooltip"
-    :class="{ working: working && !placement, placement }"
-    :role="placement ? 'status' : undefined"
-    :aria-label="placement ? 'Placement controls' : undefined"
-    v-else-if="interactions.length > 0"
-  >
-    <div class="tooltip-content" v-for="(interaction, index) in interactions" :key="index">
-      <span class="key">{{ interaction.key }}</span>
-      <span class="text">{{ interaction.text }}</span>
+  <Teleport to="body" :disabled="!app.isMobile">
+    <div
+      v-if="interactions.length && (app.isMobile ? !blocked : placement || !glance.card)"
+      class="crosshair-tooltip"
+      :class="{
+        side: app.isMobile,
+        supplies: interactions.some((a) => a.delivery?.length),
+        working: working && !placement,
+        placement,
+      }"
+      :role="placement ? 'status' : 'group'"
+      :aria-label="placement ? 'Placement controls' : 'Target actions'"
+    >
+      <template v-for="action in interactions" :key="(action.targetId || '') + ':' + action.key">
+        <WorksiteMaterials
+          v-if="action.delivery?.length"
+          :rows="action.delivery"
+          :site-id="action.targetId"
+          pack-only
+        />
+        <component
+          :is="app.isMobile ? 'button' : 'div'"
+          class="tooltip-content"
+          :class="{ 'touch-interact': app.isMobile, unavailable: action.disabled }"
+          :type="app.isMobile ? 'button' : undefined"
+          :disabled="action.disabled"
+          :aria-label="action.text"
+          :aria-description="action.detail"
+          :aria-keyshortcuts="shortcut(action.key) || undefined"
+          @mousedown.prevent
+          @click="useAction(action)"
+        >
+          <WorldBuildIcon :name="action.icon || 'info'" />
+          <span class="copy">
+            <span class="text">{{ action.text }}</span>
+            <small v-if="action.detail">{{ action.detail }}</small>
+          </span>
+          <kbd class="key" v-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+        </component>
+      </template>
     </div>
-  </div>
+  </Teleport>
 </template>
 
 <script lang="ts">
 import MachineGlance from './MachineGlance.vue';
+import WorksiteMaterials from './WorksiteMaterials.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+import { useAppStore } from '@/stores/appStore';
+import { commands, useMachineControlsStore } from '@/stores/machineControlsStore';
+import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { crosshairService } from '@/services/CrosshairService';
+import type { PlayerState } from '@/stores/playerStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { defineComponent, computed } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -26,16 +62,29 @@ import { useBuildingStore } from '@/stores/buildingStore';
 
 export default defineComponent({
   name: 'CrosshairTooltip',
-  components: { MachineGlance },
+  components: { MachineGlance, WorldBuildIcon, WorksiteMaterials },
   props: { placement: { type: Boolean, default: false } },
 
   setup() {
+    const app = useAppStore(),
+      glance = useMachineGlanceStore(),
+      controls = useMachineControlsStore();
     const store = usePlayerStore(),
       buildings = useBuildingStore(),
       materials = useMaterialStore();
 
     return {
-      glance: useMachineGlanceStore(),
+      app,
+      glance,
+      blocked: computed(isGameplayInputBlocked),
+      shortcut(key: string) {
+        if (app.isMobile && !app.keyboardDetected) return '';
+        const command = commands.find((id) => id === key);
+        return glance.card && command ? controls.bindings.key[command] : key;
+      },
+      useAction(action: PlayerState['interactions'][number]) {
+        if (app.isMobile && !action.disabled) crosshairService.interact(action.key);
+      },
       working: computed(() =>
         ['pickaxe', 'shovel'].includes(useInventoryStore().loadout.hand?.id ?? '')
       ),
@@ -73,10 +122,11 @@ export default defineComponent({
   max-width: min(calc(100vw - 32px), 360px);
   box-sizing: border-box;
   transform: translate(-50%, 30px);
-  background: rgba(0, 0, 0, 0.75);
-  padding: 8px 12px;
-  border-radius: 4px;
-  color: white;
+  background: rgba(7, 25, 39, 0.64);
+  border: 1px solid #c4efff47;
+  padding: 6px 11px 6px 7px;
+  border-radius: 11px;
+  color: #f5fbff;
   font:
     500 14px/1.35 system-ui,
     sans-serif;
@@ -84,11 +134,26 @@ export default defineComponent({
   text-transform: none;
   pointer-events: none;
   z-index: 1000;
-  box-shadow: 0 0 10px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(10px) saturate(180%);
+  box-shadow: 0 3px 12px #02131e29;
+  -webkit-backdrop-filter: blur(12px) saturate(125%);
+  backdrop-filter: blur(12px) saturate(125%);
   transition: opacity 0.3s ease;
 
-  &.placement {
+  // The player is slightly right of the reticle in the shoulder camera.
+  &:not(.working):not(.placement):not(.side) {
+    left: auto;
+    right: calc(50% + clamp(52px, 8vw, 122px));
+    max-width: min(340px, calc(42vw - 24px - env(safe-area-inset-left)));
+    transform: translateY(-50%);
+    @media (max-width: 640px) {
+      left: 50%;
+      right: auto;
+      max-width: calc(100vw - 36px);
+      transform: translate(-50%, calc(-100% - 10dvh));
+    }
+  }
+
+  &.placement:not(.side) {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
@@ -98,7 +163,7 @@ export default defineComponent({
       margin-bottom: 0;
     }
   }
-  &.working {
+  &.working:not(.side) {
     right: auto;
     left: 50%;
     width: max-content;
@@ -116,7 +181,7 @@ export default defineComponent({
   }
   .tooltip-content {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr) auto;
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
@@ -126,14 +191,36 @@ export default defineComponent({
     }
 
     .key {
-      background: rgba(255, 255, 255, 0.2);
-      padding: 2px 8px;
-      border-radius: 3px;
-      font-size: 18px;
+      background: #acede81f;
+      border: 1px solid #a7f8ed52;
+      color: #b8fff1;
+      min-width: 24px;
+      box-sizing: border-box;
+      padding: 3px 6px;
+      border-radius: 6px;
+      font: 650 13px/1.3 system-ui;
       text-align: center;
       letter-spacing: normal;
     }
 
+    .build-icon {
+      color: #91e7e4;
+      width: 17px;
+      height: 17px;
+    }
+    .copy {
+      min-width: 0;
+      display: grid;
+      gap: 2px;
+    }
+    small {
+      color: #b8d5e4;
+      font-size: 11px;
+      line-height: 1.25;
+    }
+    &.unavailable {
+      opacity: 0.72;
+    }
     .text {
       font-size: 14px;
       min-width: 0;
@@ -143,5 +230,91 @@ export default defineComponent({
     }
   }
 }
+.crosshair-tooltip.supplies {
+  width: 296px;
+  .delivery-preview {
+    margin: 2px 4px 5px;
+    border-radius: 7px;
+    background: #06121c66;
+    padding: 3px;
+  }
+}
+.crosshair-tooltip.side.supplies {
+  width: min(242px, 43vw);
+  .delivery-preview {
+    max-height: min(170px, 32dvh);
+    overflow-y: auto;
+    pointer-events: auto;
+    overscroll-behavior: contain;
+    touch-action: pan-y;
+  }
+  @media (max-width: 600px) {
+    width: 49vw;
+  }
+  @media (max-height: 420px) {
+    .delivery-preview {
+      max-height: 26dvh;
+    }
+  }
+}
+// Independent of the reticle transform and stable when a keyboard user taps a row.
+.crosshair-tooltip.side {
+  inset: auto max(12px, env(safe-area-inset-right)) calc(144px + env(safe-area-inset-bottom)) auto;
+  transform: none;
+  max-width: min(264px, 43vw);
+  z-index: 103;
+  padding: 3px;
+  background: #071a2bca;
+  box-shadow: 0 4px 16px #020d2040;
+  .tooltip-content {
+    pointer-events: auto;
+    touch-action: manipulation;
+    cursor: pointer;
+    text-align: left;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 9px;
+    margin: 0;
+    border-radius: 8px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    line-height: 1.25;
+    text-transform: none;
+    letter-spacing: normal;
+    font-family: system-ui, sans-serif;
+    .text {
+      font-size: 13px;
+      font-weight: 550;
+    }
+    &:disabled {
+      cursor: default;
+    }
+    &:enabled:hover,
+    &:enabled:focus-visible {
+      background: #abfff51a;
+    }
+    &:enabled:active {
+      background: #abfff533;
+    }
+    & + .tooltip-content {
+      box-shadow: 0 -1px #afdee12e;
+    }
+  }
+  @media (max-width: 600px) {
+    max-width: min(210px, 49vw);
+    .tooltip-content {
+      gap: 5px;
+      padding: 5px;
+    }
+    .text {
+      font-size: 12px;
+    }
+  }
+  @media (orientation: landscape) and (max-height: 420px) {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    right: calc(80px + env(safe-area-inset-right));
+    max-width: min(200px, 34vw);
+  }
+}
 </style>
-`

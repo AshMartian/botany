@@ -11,7 +11,7 @@ export function breastplate({ loft, plate, pipe, pivot }: Kit, d: Frame) {
     arc = d.torso === 'Arc',
     k = d.plating / 100;
   const rise = chestRise(d);
-  const power = hard ? 0.39 : arc ? 0.89 : 0.72;
+  const power = hard ? 0.29 : arc ? 0.86 : 0.61;
   const base: XYZ = [0, 0, -0.018];
   const lower = 0.124 * w * t;
   // A compound section rises towards the sternum, with an independently
@@ -73,6 +73,21 @@ export function breastplate({ loft, plate, pipe, pivot }: Kit, d: Frame) {
       6
     );
     if (hard) {
+      // A recessed shoulder latch above the chest seam.
+      const latch = skin(4, 6 - 2 * s);
+      plate(chest, 'frame', latch[0], latch[1], latch[2], 0.042 * w, 0.058, 0.018, -s * 0.32);
+      for (const j of [-1, 1])
+        plate(
+          chest,
+          'titanium',
+          latch[0] + 0.005 * j * s,
+          latch[1] + 0.015 * j,
+          latch[2] + 0.01,
+          0.038 * w,
+          0.008,
+          0.011,
+          -s * 0.32
+        );
       plate(chest, 'frame', x * 0.116, 1.349, 0.046 * f, 0.058 * w, 0.091, 0.072, -s * 0.35);
       plate(chest, 'paint', x * 0.121, 1.359, 0.048 * f, 0.052 * w, 0.082, 0.078, -s * 0.35);
       plate(
@@ -127,6 +142,10 @@ export function breastplate({ loft, plate, pipe, pivot }: Kit, d: Frame) {
       for (const s of sides)
         for (const j of [-1, 1])
           pivot(chest, 'frame', s * w * 0.057, 1.275 + j * 0.024, face + 0.01, 0.005, 0.007, 'z');
+    }
+    if (hard) {
+      plate(chest, 'frame', 0, 1.201, face - 0.017, 0.083 * w, 0.036, 0.023);
+      plate(chest, 'titanium', 0, 1.201, face - 0.004, 0.068 * w, 0.019, 0.008);
     }
     const width = hard ? 0.142 * w : 0.067 * w;
     plate(chest, 'frame', 0, 1.275, face - 0.006, width, hard ? 0.078 : 0.024, 0.021);
@@ -193,6 +212,24 @@ export function backpack({ loft, plate, pivot, pipe }: Kit, d: Frame) {
         0.014
       );
       pivot(chest, 'light', x, 1.319, end - 0.005, 0.008, 0.011, 'z');
+      // Cable glands and a return hose on the accessible rear face.
+      for (const y of [1.224, 1.288]) {
+        pivot(chest, 'frame', x, y, end - 0.011, 0.016, 0.021, 'z');
+        pivot(chest, 'titanium', x, y, end - 0.022, 0.012, 0.009, 'z');
+      }
+      pipe(
+        chest,
+        'frame',
+        [
+          [x, 1.224, end - 0.021],
+          [x * 1.08, 1.224, end - 0.043],
+          [x * 1.12, 1.237, end - 0.051],
+          [x * 1.12, 1.273, end - 0.051],
+          [x * 1.08, 1.288, end - 0.043],
+          [x, 1.288, end - 0.021],
+        ],
+        0.007
+      );
     }
     if (cooler) {
       pivot(chest, 'titanium', 0, 1.143, end + 0.034, 0.033, r * 1.82);
@@ -258,6 +295,35 @@ export function abdomen({ loft, pipe, pivot }: Kit, d: Frame) {
     lamella = d.spine === 'Lamella',
     soft = d.spine === 'Corset';
   pivot('Spine1', 'frame', 0, 1.132, -0.013, 0.062 * w, 0.109, 'y');
+  if (d.spine === 'Shell') {
+    // Slide the upper shell under the lower lip as the spine flexes.
+    for (const upper of [false, true]) {
+      const bone = upper ? 'Spine1' : 'Spine';
+      const rows: Ring[] = upper
+        ? [
+            [1.038, 0.074 * w, 0.075],
+            [1.064, 0.078 * w, 0.08],
+            [1.104, 0.092 * w, 0.089],
+            [1.145, 0.112 * w, 0.098],
+            [1.17, 0.105 * w, 0.088],
+          ]
+        : [
+            [0.957, 0.114 * w, 0.084],
+            [0.982, 0.117 * w, 0.098],
+            [1.011, 0.099 * w, 0.091],
+            [1.042, 0.088 * w, 0.086],
+            [1.064, 0.084 * w, 0.084],
+            [1.068, 0.082 * w, 0.082],
+          ];
+      const skin = loft(bone, 'paint', [0, 0, -0.01], rows, 'y', 1, 24);
+      for (const sign of sides) {
+        const line = rows.map((_, i) => skin(i, 18 + sign * 2));
+        pipe(bone, 'frame', line, 0.0016, 6);
+        if (upper) pipe(bone, 'light', line.slice(1, 4), 0.0022, 6);
+      }
+    }
+    return;
+  }
   for (let i = 0; i < (soft ? 2 : 4); i++) {
     const b = i < (soft ? 1 : 2) ? 'Spine' : 'Spine1';
     const y = 0.982 + i * (soft ? 0.082 : 0.041),
@@ -314,11 +380,98 @@ export function abdomen({ loft, pipe, pivot }: Kit, d: Frame) {
     }
 }
 
-export function pelvis({ loft, plate, pivot }: Kit, d: Frame) {
+export function pelvis({ loft, plate, pivot, pipe }: Kit, d: Frame) {
   const w = d.hips / 100,
     skirt = d.basin === 'Skirt',
     cradle = d.basin === 'Cradle';
   const b = 'Hips';
+  if (d.basin === 'Smooth') {
+    // Sweep a saddle from the low central keel up over the hip drives.
+    // Cross-sections are asymmetric in depth. The leading edge is narrow,
+    // the rear cups flare to either side of a recessed spinal channel.
+    const waist = Math.min(0.133 * w, (0.105 * d.waistWidth) / 100);
+    const rows: Ring[] = [
+      [0.79, 0.029 * w, 0.036],
+      [0.794, 0.064 * w, 0.07],
+      [0.802, 0.103 * w, 0.091],
+      [0.817, 0.135 * w, 0.105],
+      [0.837, 0.146 * w, 0.115],
+      [0.862, 0.153 * w, 0.122],
+      [0.89, 0.155 * w, 0.124],
+      [0.917, 0.149 * w, 0.12],
+      [0.944, 0.143 * w, 0.113],
+      [0.967, 0.126 * w, 0.105],
+      [0.986, 0.111 * w, 0.099],
+      [1.002, waist, 0.092],
+      [1.009, waist * 0.95, 0.085],
+    ];
+    const arch = [
+      0.015, 0.046, 0.088, 0.11, 0.098, 0.081, 0.061, 0.042, 0.028, 0.017, 0.009, 0.004, 0,
+    ];
+    const panel = loft(b, 'paint', [0, 0, -0.01], rows, 'y', 1, 48, 0, 'both', ([x, y, z], i) => {
+      const u = Math.abs(x) / rows[i][1],
+        v = (z + 0.01) / rows[i][2];
+      const rear = Math.max(0, -v);
+      const flare = Math.exp(-(((y - 0.876) / 0.082) ** 2));
+      const valley = Math.exp(-((x / (0.027 * w)) ** 2));
+      const lip = Math.max(0, 1 - (y - 0.79) / 0.18);
+      const crest = u ** 1.65 * (1 - 0.81 * rear);
+      return [
+        x * (1 - 0.56 * Math.max(0, v) * lip + 0.12 * rear * lip),
+        y +
+          arch[i] * crest +
+          rear * lip * (0.028 * valley - 0.011) -
+          0.033 * Math.max(0, v) ** 4 * (1 - lip),
+        z -
+          rear * flare * (0.042 * (1 - valley) + 0.036 * u ** 2) +
+          0.014 * rear * valley * lip -
+          0.009 * Math.max(0, v) * lip,
+      ];
+    });
+    const rim = (i: number) => Array.from({ length: 49 }, (_, j) => panel(i, j % 48));
+    pipe(b, 'trim', rim(10), 0.0024, 6);
+    pipe(b, 'frame', rim(3), 0.0032, 6);
+    pipe(
+      b,
+      'frame',
+      Array.from({ length: 9 }, (_, i) => panel(i, 36)),
+      0.00135,
+      6
+    );
+    for (const sign of sides) {
+      const line = [
+        panel(6, 12),
+        panel(6, 12 + sign * 2),
+        panel(7, 12 + sign * 3),
+        panel(8, 12 + sign * 4),
+        panel(9, 12 + sign * 5),
+        panel(10, 12 + sign * 6),
+      ];
+      pipe(b, 'frame', line, 0.0019, 6);
+      pipe(b, 'light', line.slice(1, 4), 0.0022, 6);
+      pipe(
+        b,
+        'frame',
+        [panel(8, 36), panel(9, 36 + sign * 2), panel(10, 36 + sign * 3)],
+        0.0017,
+        6
+      );
+      pipe(
+        b,
+        'trim',
+        [
+          panel(3, 36 + sign * 6),
+          panel(5, 36 + sign * 6),
+          panel(7, 36 + sign * 7),
+          panel(9, 36 + sign * 8),
+          panel(10, 36 + sign * 9),
+        ],
+        0.0016,
+        6
+      );
+    }
+    return;
+  }
   loft(
     b,
     'frame',
@@ -339,12 +492,30 @@ export function pelvis({ loft, plate, pivot }: Kit, d: Frame) {
     [0.965, 0.154 * w, 0.112],
     [0.99, 0.111 * w, 0.093],
   ];
-  loft(b, 'paint', [0, 0, -0.01], yoke, 'y', cradle ? 0.41 : 0.86, 20, 0, 'both', ([x, y, z]) => [
-    x,
-    y + Math.abs(x) * 0.249,
-    z,
-  ]);
+  const belt = loft(
+    b,
+    'paint',
+    [0, 0, -0.01],
+    yoke,
+    'y',
+    cradle ? 0.41 : 0.86,
+    20,
+    0,
+    'both',
+    ([x, y, z]) => [x, y + Math.abs(x) * 0.249, z]
+  );
   for (const s of sides) {
+    for (const j of [5, 15]) {
+      const rim = [
+        belt(0, j + s),
+        belt(1, j + s),
+        belt(2, j + s),
+        belt(3, j + 2 * s),
+        belt(4, j + 2 * s),
+      ];
+      pipe(b, 'frame', rim, 0.0025, 6);
+      if (!cradle) pipe(b, 'light', rim.slice(2, 4), 0.0029, 6);
+    }
     // Sweep the hip shell around the axle instead of ending over its centre.
     loft(
       b,

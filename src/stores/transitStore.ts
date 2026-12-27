@@ -8,7 +8,10 @@ const FACTORY = 'industrial_factory_01';
 const CHARGES = 8;
 function powered(id: string) {
   const machines = useMachineStore();
-  return machines.isMachineEnabled(id) && machines.powerGridStats.efficiency >= 1;
+  return (
+    machines.isMachineEnabled(id) &&
+    (machines.powerDispatch?.siteEfficiency?.get(id) ?? machines.powerGridStats.efficiency) >= 1
+  );
 }
 
 /** Fuel and cargo share one serialized IndexedDB ledger. Flight events are paid before takeoff. */
@@ -26,14 +29,23 @@ export const useTransitStore = defineStore('transit', {
       ),
   },
   actions: {
-    async refuel(id: string) {
+    async refuelGas(id: string) {
+      return this.refuel(id, true);
+    },
+    async refuel(id: string, gas = false) {
       const store = useProductionStore();
       return store.transact((draft) => {
         if (store.site(id).blueprintId !== FACTORY || !powered(id))
           throw Error('A fully powered factory is required.');
         const deck = (draft.production.flightDeck ??= { fuel: 0, dispatch: false, flights: 0 });
         if (deck.fuel + CHARGES > 96) throw Error('The 96-flight fuel reserve is full.');
-        draft.items = consumeItems(draft.items, { 'Frozen CO2': 1, Water: 2 });
+        if (gas) {
+          const stock = draft.production.units[id]?.stock;
+          if (!stock || !(stock.methane >= 1 && stock.oxygen >= 2))
+            throw Error('Pipe 1 methane and 2 oxygen into this factory first.');
+          stock.methane--;
+          stock.oxygen -= 2;
+        } else draft.items = consumeItems(draft.items, { 'Frozen CO2': 1, Water: 2 });
         deck.fuel += CHARGES;
         return 'Methalox ready for eight flights.';
       });

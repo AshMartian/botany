@@ -424,7 +424,7 @@ export default class PlayerSpawner {
   /**
    * Save player position to localStorage (stores normalized 0-1 coordinates)
    */
-  private savePlayerPosition(globalPos: Vector3): void {
+  public savePlayerPosition(globalPos: Vector3): void {
     const normalizedX = globalPos.x / WorldManager.WORLD_WIDTH; // Use WIDTH for X
     const normalizedZ = globalPos.z / WorldManager.WORLD_HEIGHT; // Use HEIGHT for Z
 

@@ -1,0 +1,166 @@
+<script lang="ts">
+let quantityId = 0;
+export default { inheritAttrs: false };
+</script>
+<script setup lang="ts">
+import { computed, useAttrs } from 'vue';
+const attrs = useAttrs();
+const controlAttrs = () =>
+  Object.fromEntries(Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style'));
+const props = withDefaults(
+  defineProps<{
+    modelValue: number;
+    label: string;
+    min?: number;
+    max?: number;
+    step?: number;
+    increments?: number[];
+    disabled?: boolean;
+    hint?: string;
+  }>(),
+  { min: 0, step: 1, increments: () => [5, 10, 100], disabled: false }
+);
+const emit = defineEmits<{ (e: 'update:modelValue', value: number): void }>();
+const id = `quantity-${++quantityId}`;
+const jumps = computed(() =>
+  [...new Set(props.increments)].filter(
+    (n) => n > 0 && Number.isFinite(n) && (props.max === undefined || n <= props.max)
+  )
+);
+const bounded = (value: number) =>
+  Math.min(props.max ?? Infinity, Math.max(props.min, Number(value.toFixed(8))));
+function adjust(delta: number) {
+  emit(
+    'update:modelValue',
+    bounded((Number.isFinite(props.modelValue) ? props.modelValue : props.min) + delta)
+  );
+}
+function input(event: Event) {
+  emit('update:modelValue', (event.target as HTMLInputElement).valueAsNumber);
+}
+function normalize() {
+  if (Number.isFinite(props.modelValue))
+    emit(
+      'update:modelValue',
+      bounded(props.min + Math.round((props.modelValue - props.min) / props.step) * props.step)
+    );
+}
+function isolate(event: KeyboardEvent) {
+  if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation();
+}
+</script>
+<template>
+  <div
+    class="quantity-control"
+    :class="$attrs.class"
+    :style="$attrs.style"
+    @keydown="isolate"
+    @keyup.stop
+  >
+    <label :for="id">{{ label }}</label>
+    <div class="quantity-entry">
+      <button
+        type="button"
+        :aria-label="`Decrease ${label} by ${step}`"
+        :disabled="disabled || modelValue <= min"
+        @click="adjust(-step)"
+      >
+        −{{ step }}
+      </button>
+      <input
+        v-bind="controlAttrs()"
+        :id="id"
+        :value="Number.isFinite(modelValue) ? modelValue : ''"
+        type="number"
+        :inputmode="step % 1 ? 'decimal' : 'numeric'"
+        :min="min"
+        :max="max"
+        :step="step"
+        :disabled="disabled"
+        :aria-describedby="hint ? id + '-hint' : undefined"
+        @input="input"
+        @change="normalize"
+      />
+      <button
+        type="button"
+        :aria-label="`Increase ${label} by ${step}`"
+        :disabled="disabled || (max !== undefined && modelValue >= max)"
+        @click="adjust(step)"
+      >
+        +{{ step }}
+      </button>
+    </div>
+    <div v-if="jumps.length" class="quantity-jumps" :aria-label="`${label} shortcuts`">
+      <button
+        v-for="jump in jumps"
+        :key="jump"
+        type="button"
+        :aria-label="`Increase ${label} by ${jump}`"
+        :disabled="disabled || (max !== undefined && modelValue >= max)"
+        @click="adjust(jump)"
+      >
+        +{{ jump }}
+      </button>
+    </div>
+    <small v-if="hint" :id="id + '-hint'">{{ hint }}</small>
+  </div>
+</template>
+<style scoped>
+.quantity-control {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 170px;
+  color: inherit;
+}
+.quantity-control label {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.quantity-entry {
+  display: grid;
+  grid-template-columns: 44px minmax(56px, 1fr) 44px;
+  gap: 4px;
+}
+.quantity-control .quantity-entry input {
+  width: 100%;
+  min-width: 0;
+  text-align: center;
+}
+.quantity-control :is(button, input) {
+  box-sizing: border-box;
+  min-height: 44px;
+  border: 1px solid #587889;
+  border-radius: 7px;
+  background: #142e3e;
+  color: #e4f4fa;
+  padding: 6px;
+  font: inherit;
+}
+.quantity-control .quantity-jumps {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.quantity-control .quantity-jumps button {
+  flex: 1;
+  min-width: 44px;
+  background: #1d4052;
+  font-size: 0.85rem;
+}
+.quantity-control button {
+  cursor: pointer;
+}
+.quantity-control button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.quantity-control :is(button, input):focus-visible {
+  outline: 2px solid #87dfef;
+  outline-offset: 2px;
+}
+.quantity-control small {
+  color: #afc9d7;
+  line-height: 1.45;
+}
+</style>

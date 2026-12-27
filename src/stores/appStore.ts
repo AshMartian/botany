@@ -12,6 +12,8 @@ export interface AppState {
   isPlayerSpawned: boolean;
   loadingStatus: string;
   isMobile: boolean;
+  touchControls: boolean;
+  keyboardDetected: boolean;
   menuOpen: boolean;
   mapOpen: boolean;
 }
@@ -24,6 +26,8 @@ export const useAppStore = defineStore('app', {
     isWorldLoading: false,
     isPlayerSpawned: false,
     loadingStatus: 'Loading terrain',
+    touchControls: true,
+    keyboardDetected: false,
     isMobile: (() => {
       const userAgent = navigator.userAgent || navigator.vendor;
       return (

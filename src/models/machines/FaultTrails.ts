@@ -1,4 +1,4 @@
-import { stockSize, bufferCapacity } from './Production';
+import { usedCapacity, bufferCapacity } from './Production';
 import type { SiteLine } from '@/models/building/SitePlan';
 import type { automationFlow, FlowContext } from './AutomationFlow';
 
@@ -86,7 +86,7 @@ export function faultTrails(ctx: FlowContext, flow: Network, inlets: Record<stri
           unit &&
           !resource &&
           ctx.efficiency > 0 &&
-          stockSize(unit.stock) >= bufferCapacity(sites.get(id)?.blueprintId ?? '')
+          usedCapacity(unit) >= bufferCapacity(sites.get(id)?.blueprintId ?? '')
         ) {
           const outlets = (outgoing.get(id) ?? []).filter(
             (l) => l.kind === 'belt' && unit.stock[l.item] > l.reserve

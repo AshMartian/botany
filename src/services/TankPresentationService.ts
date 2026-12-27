@@ -1,3 +1,5 @@
+import { toRaw } from 'vue';
+import { gaugeInstances } from './GaugeInstances';
 import { Color3, MeshBuilder, StandardMaterial, TransformNode, type Scene } from '@babylonjs/core';
 import { TANK } from '@/models/machines/Irrigation';
 import { tankPresentation, type TankPresentation } from '@/models/machines/TankPresentation';
@@ -5,11 +7,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 
-/** A read-only sight gauge covers the vessel's previous permanently-full blue strip. */
-export function createTankDisplay(parent: TransformNode) {
-  const scene = parent.getScene(),
-    root = new TransformNode(parent.name + '_tank_display', scene);
-  root.parent = parent;
+function buildDisplay(root: TransformNode) {
+  const scene = root.getScene();
   const dark = new StandardMaterial(root.name + '_track', scene);
   dark.diffuseColor = Color3.FromHexString('#122331');
   dark.specularColor = Color3.Black();
@@ -17,7 +16,6 @@ export function createTankDisplay(parent: TransformNode) {
   water.diffuseColor = Color3.FromHexString('#72d7f2');
   water.emissiveColor = water.diffuseColor.scale(0.3);
   water.specularColor = Color3.Black();
-  const bars: TransformNode[] = [];
   for (const side of [-1, 1]) {
     const backing = MeshBuilder.CreateBox(
       root.name + '_track_' + side,
@@ -38,12 +36,16 @@ export function createTankDisplay(parent: TransformNode) {
     fill.material = water;
     fill.isPickable = false;
     fill.metadata = { tankGauge: true, side };
-    bars.push(fill);
   }
   root.onDisposeObservable.addOnce(() => {
     dark.dispose();
     water.dispose();
   });
+}
+/** A read-only sight gauge covers the vessel's previous permanently-full blue strip. */
+export function createTankDisplay(parent: TransformNode) {
+  const root = gaugeInstances(parent, 'tank_display', buildDisplay);
+  const bars = root.getChildMeshes().filter((m) => m.metadata?.tankGauge);
   return {
     root,
     update(snapshot: TankPresentation) {
@@ -72,16 +74,24 @@ export function startTankPresentation(scene: Scene) {
       signature: string;
     }
   >();
-  let elapsed = 1;
+  // Refresh immediately, then offset gauge work within the 200 ms cycle.
+  let elapsed: number | undefined;
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden) return;
-    elapsed += scene.getEngine().getDeltaTime() / 1000;
-    if (elapsed < 0.2) return;
-    elapsed = 0;
+    if (elapsed === undefined) elapsed = 0.15;
+    else {
+      elapsed += scene.getEngine().getDeltaTime() / 1000;
+      if (elapsed < 0.2) return;
+      elapsed %= 0.2;
+    }
     const live = new Set<string>();
-    for (const site of buildings.placedBuildings) {
+    for (const site of toRaw(buildings.placedBuildings)) {
       if (site.blueprintId !== TANK) continue;
-      const parent = scene.getTransformNodeByName(`placed_${site.id}_root`);
+      const cached = displays.get(site.id)?.parent;
+      const parent =
+        cached && !cached.isDisposed()
+          ? cached
+          : scene.getTransformNodeByName(`placed_${site.id}_root`);
       if (!parent || parent.isDisposed()) continue;
       live.add(site.id);
       let entry = displays.get(site.id);

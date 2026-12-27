@@ -1,3 +1,4 @@
+import { installTerrainCollisions } from '@/models/terrain/TerrainCollisions';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import {
   AbstractMesh,
@@ -156,4 +157,80 @@ test('zero-distance surface ties keep the original terrain occluder', () => {
   box.computeWorldMatrix(true);
   const hit = sameHit(new Ray(new Vector3(2.3, 0, 2.1), Vector3.Down(), 5));
   expect(hit?.pickedMesh?.name).toBe(ground.name);
+});
+
+test('swept grid returns the native contacts and slide positions, including edges and cutouts', () => {
+  const mesh = terrain(129, 64, (x, z) => Math.sin(x * 0.3) * 0.4 + z * 0.015);
+  const coordinator = scene.collisionCoordinator;
+  const native = scene.getCollidingSubMeshCandidates;
+  installTerrainCollisions(scene);
+  installTerrainCollisions(scene);
+  const spatial = scene.getCollidingSubMeshCandidates;
+  function sweep(start: Vector3, delta: Vector3, accelerated: boolean) {
+    let triangles = 0;
+    scene.getCollidingSubMeshCandidates = (m, c) => {
+      const list = (accelerated ? spatial : native).call(scene, m, c);
+      for (let i = 0; i < list.length; i++) triangles += list.data[i].indexCount / 3;
+      return list;
+    };
+    const collider = coordinator.createCollider();
+    collider._radius.set(0.4, 1, 0.4);
+    let contact: string | undefined;
+    const position = coordinator.getNewPosition(
+      start.clone(),
+      delta.clone(),
+      collider,
+      3,
+      null,
+      (_, __, hit) => {
+        contact = hit?.name;
+      },
+      0
+    );
+    return { position: position.asArray(), contact, triangles };
+  }
+  function compare(start: Vector3, delta: Vector3) {
+    const nativeResult = sweep(start, delta, false),
+      filtered = sweep(start, delta, true);
+    expect(filtered.position).toEqual(nativeResult.position);
+    expect(filtered.contact).toBe(nativeResult.contact);
+    return filtered;
+  }
+  const step = compare(new Vector3(10, 1.6, 12), new Vector3(0.1, -0.4, 0.1));
+  expect(step.contact).toBe(mesh.name);
+  expect(step.triangles).toBeGreaterThan(0);
+  expect(step.triangles).toBeLessThan(mesh.getTotalIndices() / 300);
+  for (const [x, z, dx, dz] of [
+    [-1, 5, 2, 0],
+    [65, 5, -2, 0],
+    [10, 65, 0, -2],
+    [10, -1, 0, 2],
+    [0, 0, 1, 1],
+    [26, 10, 5, 7],
+    [2, 2, 55, 54],
+  ]) {
+    compare(new Vector3(x, -0.25, z), new Vector3(dx, -0.1, dz));
+    compare(new Vector3(x, 3, z), new Vector3(dx, -4, dz));
+  }
+  const original = mesh.getIndices()!;
+  const map = new Int32Array(original.length / 3).fill(-1);
+  const kept: number[] = [];
+  for (let i = 0; i < map.length; i++) {
+    const cell = Math.floor(i / 2);
+    if (cell % 128 >= 16 && cell % 128 < 24 && cell >= 16 * 128 && cell < 24 * 128) continue;
+    map[i] = kept.length / 3;
+    kept.push(original[i * 3], original[i * 3 + 1], original[i * 3 + 2]);
+  }
+  mesh.metadata.volumeSourceIndices = original;
+  mesh.metadata.volumeFaceMap = map;
+  mesh.setIndices(kept);
+  expect(compare(new Vector3(10, 4, 10), new Vector3(0, -6, 0)).contact).toBeUndefined();
+  mesh.position.set(-40, 3, 12);
+  mesh.rotation.y = 0.48;
+  mesh.scaling.set(1.2, 1, 0.6);
+  const world = mesh.computeWorldMatrix(true);
+  for (const x of [8, 12, 33, 62]) {
+    const start = Vector3.TransformCoordinates(new Vector3(x, 4, 10), world);
+    expect(compare(start, new Vector3(0.1, -5, 0.1)).contact).toBe(mesh.name);
+  }
 });

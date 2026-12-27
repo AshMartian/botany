@@ -1,15 +1,19 @@
 <script setup lang="ts">
+import PipeFluid from './PipeFluid.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
+import QuantityControl from './QuantityControl.vue';
+import { gasPipe } from '@/models/machines/PipeMedia';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import {
   distance,
   kinds,
-  linePoints,
+  linePath,
   lineTools,
   port,
   quoteLine,
-  wiredSites,
   type LineKind,
   type LineDraft,
   type SiteLine,
@@ -75,7 +79,12 @@ function fresh(kind: LineKind): LineDraft {
     from,
     to,
     bends: [],
-    item: to && focus?.blueprintId === 'rover_pad_01' ? 'maintenance_kit' : 'regolith',
+    item:
+      kind === 'pipe'
+        ? 'water'
+        : to && focus?.blueprintId === 'rover_pad_01'
+          ? 'maintenance_kit'
+          : 'regolith',
     reserve: 0,
     fast: false,
   };
@@ -90,24 +99,38 @@ const tool = computed(() => lineTools[draft.value.kind]);
 const source = computed(() => find(draft.value.from));
 const target = computed(() => find(draft.value.to));
 const sources = computed(() =>
-  local.value.filter((s) => port(draft.value.kind, s.blueprintId, true))
+  local.value.filter((s) => port(draft.value.kind, s.blueprintId, true, draft.value.item))
 );
 const targets = computed(() =>
   local.value.filter(
-    (s) => port(draft.value.kind, s.blueprintId, false) && s.id !== draft.value.from
+    (s) =>
+      port(draft.value.kind, s.blueprintId, false, draft.value.item) && s.id !== draft.value.from
   )
 );
+const sourceOptions = computed<IconSelectOption[]>(() => [
+  { value: '', label: 'Choose start', icon: 'load' },
+  ...sources.value.map((s) => ({ value: s.id, label: label(s.id), icon: 'manage' as const })),
+]);
+const targetOptions = computed<IconSelectOption[]>(() => [
+  { value: '', label: 'Choose end', icon: 'collect' },
+  ...targets.value.map((s) => ({ value: s.id, label: label(s.id), icon: 'manage' as const })),
+]);
+const cargoOptions: IconSelectOption[] = items.map((item) => ({
+  value: item,
+  label: getItemDisplayName(item),
+  item,
+}));
+const rateOptions: IconSelectOption[] = [
+  { value: false, label: '15/min · 1 kW', icon: 'belt' },
+  { value: true, label: '30/min · 2 kW', icon: 'belt' },
+];
 const quote = computed(() => quoteLine(draft.value, sites.value, plan.lines, editId.value));
 const lines = computed(() =>
   plan.lines.filter((l) => local.value.some((s) => l.from === s.id || l.to === s.id))
 );
-const live = computed(() => wiredSites(sites.value, machines.disabledBuildingIds, plan.lines));
+const glance = useMachineGlanceStore();
 function status(l: SiteLine) {
-  if (l.paused) return 'Paused';
-  if (machines.disabledBuildingIds[l.from] || machines.disabledBuildingIds[l.to]) return 'Standby';
-  if (l.kind === 'wire') return live.value.has(l.from) ? 'Live' : 'Supply needed';
-  if (l.kind === 'pipe') return machines.irrigation.get(l.to)?.status ?? 'Check ports';
-  return l.status || 'Starting';
+  return glance.network.lines.get(l.id)?.label ?? 'Checking ports';
 }
 const pending = ref<Point2>();
 const hint = ref('');
@@ -126,7 +149,7 @@ function aim() {
   const a = source.value?.position,
     b = target.value?.position;
   if (a && b) {
-    const points = linePoints(draft.value, a, b);
+    const points = linePath(draft.value, a, b);
     const xs = points.map((p) => p.x),
       zs = points.map((p) => p.z);
     const width = Math.max(...xs) - Math.min(...xs),
@@ -173,8 +196,7 @@ function polyline(l: LineDraft) {
     b = find(l.to);
   if (!a) return '';
   const end = pending.value ?? b?.position;
-  const points = linePoints(l, a.position, end ?? a.position);
-  if (!end) points.pop();
+  const points = linePath(l, a.position, end ?? undefined);
   return points.map(project).join(' ');
 }
 function relative(p: Point2) {
@@ -190,7 +212,9 @@ const nodes = computed(() =>
       position: s.position,
       number: local.value.indexOf(s) + 1,
       radius: (BuildRegistry.getById(s.blueprintId)?.footprintRadius ?? 2) * zoom.value,
-      eligible: s.id !== draft.value.from && port(draft.value.kind, s.blueprintId, !source.value),
+      eligible:
+        s.id !== draft.value.from &&
+        port(draft.value.kind, s.blueprintId, !source.value, draft.value.item),
     }))
 );
 function point(e: PointerEvent) {
@@ -211,10 +235,10 @@ function choose(p: Point2) {
   const n = nearest(p);
   const d = draft.value;
   if (n) {
-    if (!source.value && port(d.kind, n.type, true)) {
+    if (!source.value && port(d.kind, n.type, true, d.item)) {
       d.from = n.id;
       if (d.to === d.from) d.to = '';
-    } else if (d.from !== n.id && port(d.kind, n.type, false)) {
+    } else if (d.from !== n.id && port(d.kind, n.type, false, d.item)) {
       d.to = n.id;
       if (n.type === 'rover_pad_01') d.item = 'maintenance_kit';
     } else if (n.id !== d.from) hint.value = 'Incompatible port. Choose a highlighted station.';
@@ -374,7 +398,7 @@ const starter = computed(
             <polyline
               v-if="l.id !== editId && find(l.from) && find(l.to)"
               :points="
-                linePoints(l, find(l.from)!.position, find(l.to)!.position).map(project).join(' ')
+                linePath(l, find(l.from)!.position, find(l.to)!.position).map(project).join(' ')
               "
               fill="none"
               :stroke="lineTools[l.kind].color"
@@ -448,49 +472,32 @@ const starter = computed(
           max</strong
         >
         <p>{{ tool.guide }}</p>
-        <label
-          >A · From<select
-            v-model="draft.from"
-            @change="
-              draft.bends = [];
-              if (draft.to === draft.from) draft.to = '';
-              aim();
-            "
-          >
-            <option value="">Choose start</option>
-            <option v-for="s in sources" :key="s.id" :value="s.id">{{ label(s.id) }}</option>
-          </select></label
+        <IconSelect
+          label="A · From"
+          v-model="draft.from"
+          :options="sourceOptions"
+          @change="
+            draft.bends = [];
+            if (draft.to === draft.from) draft.to = '';
+            aim();
+          "
+        />
+        <IconSelect
+          label="B · To"
+          v-model="draft.to"
+          :options="targetOptions"
+          @change="
+            aim();
+            if (target?.blueprintId === 'rover_pad_01') draft.item = 'maintenance_kit';
+          "
+        />
+        <PipeFluid v-if="draft.kind === 'pipe'" :draft="draft" /><template
+          v-if="draft.kind === 'belt'"
         >
-        <label
-          >B · To<select
-            v-model="draft.to"
-            @change="
-              aim();
-              if (target?.blueprintId === 'rover_pad_01') draft.item = 'maintenance_kit';
-            "
-          >
-            <option value="">Choose end</option>
-            <option v-for="s in targets" :key="s.id" :value="s.id">{{ label(s.id) }}</option>
-          </select></label
-        >
-        <template v-if="draft.kind === 'belt'">
-          <label
-            >Cargo<select v-model="draft.item">
-              <option v-for="item in items" :key="item" :value="item">
-                {{ getItemDisplayName(item) }}
-              </option>
-            </select></label
-          >
+          <IconSelect label="Cargo" v-model="draft.item" :options="cargoOptions" />
           <div class="pair">
-            <label
-              >Keep at A<input v-model.number="draft.reserve" min="0" max="240" type="number"
-            /></label>
-            <label
-              >Rate<select v-model="draft.fast">
-                <option :value="false">15/min · 1 kW</option>
-                <option :value="true">30/min · 2 kW</option>
-              </select></label
-            >
+            <QuantityControl label="Keep at A" v-model="draft.reserve" :min="0" :max="240" />
+            <IconSelect label="Rate" v-model="draft.fast" :options="rateOptions" />
           </div>
         </template>
         <div v-if="!sources.length || !targets.length" class="starter">
@@ -551,7 +558,8 @@ const starter = computed(
       <div>
         <strong
           >{{ lineTools[l.kind].name }}
-          {{ l.kind === 'belt' ? '· ' + getItemDisplayName(l.item) : '' }} · {{ status(l) }}</strong
+          {{ l.kind === 'belt' || gasPipe(l) ? '· ' + getItemDisplayName(l.item) : '' }} ·
+          {{ status(l) }}</strong
         >
         <p>{{ label(l.from) }} → {{ label(l.to) }}</p>
       </div>
@@ -694,6 +702,9 @@ p {
   display: block;
   margin-bottom: 8px;
 }
+.settings > .icon-select {
+  margin-bottom: 8px;
+}
 .settings select,
 .settings input:not([type='checkbox']) {
   display: block;
@@ -702,7 +713,8 @@ p {
 }
 .pair {
   display: grid;
-  grid-template-columns: 1fr 1.6fr;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  align-items: start;
 }
 .pair label {
   min-width: 0;

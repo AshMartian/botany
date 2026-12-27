@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import FlowGlyph from './FlowGlyph.vue';
+import FactoryShares from './FactoryShares.vue';
+import type { JunctionSide } from '@/models/machines/FactoryJunctions';
+import type { Split } from '@/models/machines/BranchFlow';
+import { factoryPort } from '@/models/machines/ConnectionReadout';
+import { computed, ref, watch, onMounted } from 'vue';
 import {
-  bayCatalog,
   beltItems,
   beltError,
   BELT_COST,
@@ -9,17 +13,21 @@ import {
   type FactoryBay,
   type FactoryBelt,
 } from '@/models/machines/FactoryBays';
-import { getItemDisplayName as name, getItemIconById } from '@/models/inventory/ItemIconRegistry';
+import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
 import { useMaterialStore } from '@/stores/materialStore';
 import { BELT_KW, beltKey } from '@/models/machines/FactoryEnergy';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 const props = defineProps<{
   bays: (FactoryBay | null)[];
   belts: FactoryBelt[];
   pending: boolean;
   running: string[];
+  focusBelt?: string;
 }>();
 defineEmits<{
+  tune: [key: string, side: JunctionSide, value: Split | null];
   power: [belt: FactoryBelt];
   connect: [from: number, to: number, item: string];
   disconnect: [belt: FactoryBelt];
@@ -46,36 +54,71 @@ watch(
   { immediate: true }
 );
 const error = computed(() => beltError(props.bays, props.belts, from.value, to.value, item.value));
-function port(i: number) {
-  const bay = props.bays[i];
-  return bay ? i + 1 + ' · ' + bayCatalog[bay.kind].name : 'Shared buffer';
+const port = (i: number) => factoryPort(props.bays, i);
+const portOptions = computed<IconSelectOption[]>(() =>
+  ports.value.map((i) => ({
+    value: i,
+    label: port(i),
+    icon: i < 0 ? 'cargo' : (props.bays[i]?.kind ?? 'cargo'),
+  }))
+);
+const itemOptions = computed<IconSelectOption[]>(() =>
+  items.value.map((id) => ({ value: id, label: name(id), item: id }))
+);
+
+const selected = ref(props.focusBelt);
+const root = ref<HTMLElement>();
+onMounted(() => {
+  if (props.focusBelt)
+    (root.value?.querySelector('.focused') ?? root.value)?.scrollIntoView({ block: 'nearest' });
+});
+const suggestions = computed(() => {
+  const matches = [];
+  for (const a of ports.value)
+    for (const b of ports.value) {
+      if (a < 0 || b < 0) continue;
+      for (const id of beltItems(props.bays, a, b))
+        if (!beltError(props.bays, props.belts, a, b, id))
+          matches.push({ from: a, to: b, item: id });
+    }
+  return matches;
+});
+function suggest(a: number, b: number, id: string) {
+  from.value = a;
+  to.value = b;
+  item.value = id;
 }
 </script>
 <template>
-  <section class="lines" data-testid="factory-belts">
+  <section ref="root" class="lines" data-testid="factory-belts">
     <strong
       ><WorldBuildIcon name="belt" /> Internal belts · {{ BELT_SECONDS }} powered seconds per
       delivery · {{ BELT_KW }} kW each</strong
     >
     <div class="example">
-      <span><img :src="getItemIconById('regolith')" alt="" />6 Regolith</span> → Mill × 2 →
-      <span><img :src="getItemIconById('iron')" alt="" />2 Iron</span> → Press × 1 →
-      <span><img :src="getItemIconById('wire')" alt="" />3 Wire</span>
+      <span><ResourceItemIcon item="regolith" decorative />6 Regolith</span> → Mill × 2 →
+      <span><ResourceItemIcon item="iron" decorative />2 Iron</span> → Press × 1 →
+      <span><ResourceItemIcon item="wire" decorative />3 Wire</span>
     </div>
     <small
-      >Queue both machines. A connected input uses only its belt. Unconnected ports use shared
-      stock.</small
+      >Queue both machines. Connect another matching port to split or merge. Linked inputs use belts
+      only. Unconnected ports use shared stock.</small
     >
-    <div v-for="b in belts" :key="b.from + '-' + b.to + '-' + b.item" class="line">
+    <div
+      v-for="b in belts"
+      :key="b.from + '-' + b.to + '-' + b.item"
+      class="line"
+      :class="{ focused: focusBelt === beltKey(b) }"
+    >
       <div>
         <b>{{ port(b.from) }} → {{ port(b.to) }}</b>
         <span
-          ><img :src="getItemIconById(b.item)" alt="" />{{ name(b.item) }} ·
-          {{
-            b.cargo
-              ? b.cargo.quantity + (b.cargo.progress === 1 ? ' waiting at inlet' : ' in transit')
-              : 'Standby'
-          }}{{ b.off ? ' · Off' : '' }}
+          ><ResourceItemIcon :item="b.item" decorative />{{ name(b.item) }} ·
+          <template v-if="b.cargo"
+            >×{{ b.cargo.quantity }}
+            <FlowGlyph :kind="b.off ? 'idle' : b.cargo.progress === 1 ? 'blocked' : 'go'"
+          /></template>
+          <template v-else>Standby</template>{{ b.off ? ' · Off' : '' }}
           {{ b.to >= 0 ? ' · ' + (bays[b.to]?.received?.[b.item] ?? 0) + ' received' : '' }}</span
         >
         <progress v-if="b.cargo" :value="b.cargo.progress" max="1" aria-label="Belt delivery" />
@@ -96,30 +139,70 @@ function port(i: number) {
         :disabled="pending"
         @click="$emit('disconnect', b)"
       >
-        Disconnect
+        <WorldBuildIcon name="cancel" />Disconnect
       </button>
+      <button
+        type="button"
+        v-if="
+          belts.some(
+            (x) =>
+              x !== b && x.item === b.item && (x.from === b.from || (x.to === b.to && b.to !== -1))
+          )
+        "
+        :aria-expanded="selected === beltKey(b)"
+        @click="selected = selected === beltKey(b) ? undefined : beltKey(b)"
+      >
+        Shares
+      </button>
+      <FactoryShares
+        v-if="selected === beltKey(b)"
+        :key="beltKey(b)"
+        :belt="b"
+        :belts="belts"
+        :pending="pending"
+        @tune="(key, side, value) => $emit('tune', key, side, value)"
+      />
     </div>
     <small v-if="belts.length"
       >Disconnect to return cargo to shared stock and belt materials to your pack.</small
     >
     <template v-if="ports.length > 1">
+      <div v-if="suggestions.length" class="matches">
+        <small>Choose a matching pair, then press Connect.</small>
+        <button
+          type="button"
+          v-for="b in suggestions.slice(0, 4)"
+          :key="beltKey(b)"
+          @click="suggest(b.from, b.to, b.item)"
+          :aria-pressed="b.from === from && b.to === to && b.item === item"
+        >
+          <ResourceItemIcon :item="b.item" decorative />Bay {{ b.from + 1 }} → {{ b.to + 1 }} ·
+          {{ name(b.item) }}
+        </button>
+      </div>
       <div class="setup">
-        <label
-          >From<select v-model.number="from" data-testid="factory-belt-from">
-            <option v-for="i in ports" :key="i" :value="i">{{ port(i) }}</option>
-          </select></label
-        >
-        <label
-          >To<select v-model.number="to" data-testid="factory-belt-to">
-            <option v-for="i in ports" :key="i" :value="i">{{ port(i) }}</option>
-          </select></label
-        >
-        <label
-          >Cargo<select v-model="item" data-testid="factory-belt-item" :disabled="!items.length">
-            <option v-if="!items.length" value="">No match</option>
-            <option v-for="id in items" :key="id" :value="id">{{ name(id) }}</option>
-          </select></label
-        >
+        <IconSelect
+          v-model="from"
+          label="From"
+          :options="portOptions"
+          :disabled="pending"
+          data-testid="factory-belt-from"
+        />
+        <IconSelect
+          v-model="to"
+          label="To"
+          :options="portOptions"
+          :disabled="pending"
+          data-testid="factory-belt-to"
+        />
+        <IconSelect
+          v-model="item"
+          label="Cargo"
+          :options="itemOptions"
+          placeholder="No matching resource"
+          :disabled="pending || !items.length"
+          data-testid="factory-belt-item"
+        />
         <button
           type="button"
           :disabled="pending || !!error || !materials.canFund(BELT_COST)"
@@ -138,6 +221,22 @@ function port(i: number) {
   </section>
 </template>
 <style scoped>
+.focused {
+  outline: 2px solid #82efdc;
+}
+.matches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.matches small {
+  flex-basis: 100%;
+}
+.matches button[aria-pressed='true'] {
+  background: #225968;
+  border-color: #82efdc;
+}
+
 .lines {
   flex-basis: 100%;
   display: grid;
@@ -196,7 +295,7 @@ function port(i: number) {
   cursor: pointer;
   max-width: 100%;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   font: inherit;
   border-radius: 6px;
   border: 1px solid #486c80;

@@ -5,7 +5,8 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, computed } from 'vue'; // Removed onMounted, onUnmounted
+import { defineComponent, computed, onBeforeUnmount } from 'vue';
+import { trackTouchControls } from '@/models/playerSelf/TouchControls';
 import PlayWithFiendsPage from '@/views/PlayWithFiendsPage.vue';
 import LevelPage from '@/views/LevelPage.vue';
 import MainPage from '@/views/MainPage.vue';
@@ -21,7 +22,14 @@ export default defineComponent({
     // Use Pinia store instead of Vuex
     const appStore = useAppStore();
     const { currentPage } = storeToRefs(appStore);
-    // Removed: const buildingStore = useBuildingStore();
+    if (appStore.isMobile) {
+      onBeforeUnmount(
+        trackTouchControls(
+          (visible) => (appStore.touchControls = visible),
+          () => (appStore.keyboardDetected = true)
+        )
+      );
+    }
 
     // Map the string page name to the actual component
     const resolvedComponent = computed(() => {

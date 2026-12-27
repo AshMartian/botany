@@ -25,14 +25,15 @@ import {
 
 /** Adapter only: pathfinding and haul jobs consume this without depending on Babylon. */
 export function sceneGroundNavigation(scene: Scene, withObstacles = true): ProductionNavigation {
+  const production = useProductionStore();
   const origin = WorldManager.getGlobalPlayerPosition(),
     obstacles: GroundObstacle[] = [];
   if (withObstacles) {
     for (const mesh of scene.meshes) {
       if (
+        !mesh.metadata?.isResource ||
         !mesh.isEnabled() ||
         !mesh.isVisible ||
-        !mesh.metadata?.isResource ||
         mesh.metadata.isLoose ||
         mesh.getTotalVertices() === 0
       )
@@ -67,7 +68,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
     engineOrigin: { x: origin.x, z: origin.z },
     ground: {
       obstacles,
-      roads: toRaw(useProductionStore().data.roads),
+      roads: toRaw(production.data.roads),
       loaded: (point) =>
         window.terrainManager?.sampleHeightAtEngine(point.x - origin.x, point.z - origin.z)?.y !==
         undefined,
@@ -78,9 +79,12 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
           terrainPoint = engineToOre(engine);
         const top = window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
         if (top === undefined) return null;
-        const patches = Object.values(useProductionStore().data.excavation?.patches ?? {}).filter(
+        const current = toRaw(production.data).excavation?.patches;
+        if (!current) return top;
+        const frame = activeOreFrame();
+        const patches = Object.values(current).filter(
           (p) =>
-            (p.frame ?? 'raster') === activeOreFrame() &&
+            (p.frame ?? 'raster') === frame &&
             terrainPoint.x >= p.origin.x &&
             terrainPoint.x <= p.origin.x + p.width &&
             terrainPoint.z >= p.origin.z &&
@@ -119,15 +123,19 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
     displays = new Map<string, DisplayState>();
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
+    const sites = toRaw(buildings.placedBuildings);
+    const units = toRaw(production.data).units;
+    if (!displays.size && !sites.some((s) => s.blueprintId === 'hauler_01' && units[s.id]?.motion))
+      return;
     const world = navigation(),
       dt = Math.min(1, scene.getEngine().getDeltaTime() / 1000);
     const frame = world.ground.frame,
       ground = frame ? localGround(world.ground) : world.ground,
       planeOrigin = frame ? frame.project(world.engineOrigin) : world.engineOrigin;
     const live = new Set<string>();
-    for (const site of buildings.placedBuildings) {
+    for (const site of sites) {
       if (site.blueprintId !== 'hauler_01') continue;
-      const unit = production.data.units[site.id],
+      const unit = units[site.id],
         motion = unit?.motion;
       if (!motion) continue;
       const target = frame
@@ -148,7 +156,11 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
               : {}),
           }
         : motion;
-      const root = scene.getTransformNodeByName(`placed_${site.id}_root`);
+      const cached = displays.get(site.id)?.root;
+      const root =
+        cached && !cached.isDisposed()
+          ? cached
+          : scene.getTransformNodeByName(`placed_${site.id}_root`);
       if (!root || root.isDisposed()) continue;
       live.add(site.id);
       let display = displays.get(site.id);

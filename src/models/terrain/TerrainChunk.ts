@@ -20,7 +20,11 @@ import {
 import { bakeCavity, bakeAprons } from './Regolith';
 type Pad = RockClearance & { bay?: number };
 import TerrainMaterial, { type TerrainBiomePlugin } from './TerrainMaterial';
-import { computeTerrainSurfaceNormals, captureTerrainEdgeNormals } from './TerrainNormals';
+import {
+  computeTerrainSurfaceNormals,
+  captureTerrainEdgeNormals,
+  updateStitchedNormals,
+} from './TerrainNormals';
 import { TerrainChunkDTO } from './TerrainManager';
 import { createNoise2D } from 'simplex-noise';
 import alea from 'alea';
@@ -28,7 +32,6 @@ import { watch, toRaw, type WatchStopHandle } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { buildPolarMask, normalizePolarPoint, POLAR_CELL_SIZE } from './PolarBiome';
 import { useTerrainStore, SplatOverride } from '@/stores/terrainStore';
-import TerrainProcGen from './TerrainProcGen';
 import {
   buildTerrainMeshBuffers,
   generateProceduralHeightmap as buildProceduralHeightmap,
@@ -70,7 +73,6 @@ export default class TerrainChunk {
 
   private heightScale = 512;
   private terrainStore = useTerrainStore();
-  private static procGen: TerrainProcGen | null = null;
   // Shared global noise function so adjacent procedural fallback chunks evaluate
   // identical heights along every shared world-space border.
   private static globalNoise: ReturnType<typeof createNoise2D> | null = null;
@@ -80,11 +82,6 @@ export default class TerrainChunk {
     this.y = y;
     this.size = size;
     this.scene = scene;
-
-    // Initialize procedural generation system if needed
-    if (!TerrainChunk.procGen) {
-      TerrainChunk.procGen = new TerrainProcGen(scene);
-    }
 
     if (!TerrainChunk.globalNoise) {
       TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
@@ -278,16 +275,22 @@ export default class TerrainChunk {
    * Commits stitched edge positions back to the GPU buffer, keeps downward skirt vertices
    * aligned below the stitched perimeter, and recomputes crease-free terrain normals.
    */
-  public commitStitchedPositions(positions: Float32Array): void {
+  public commitStitchedPositions(positions: Float32Array, edgeOnly = false): void {
     if (!this.mesh) return;
-    const rawIndices = this.mesh.getIndices();
+    const rawIndices = this.mesh.metadata?.volumeSourceIndices ?? this.mesh.getIndices();
     if (!rawIndices) return;
 
     syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
     this.mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false, false);
 
     const indices = rawIndices instanceof Uint32Array ? rawIndices : new Uint32Array(rawIndices);
-    const normals = computeTerrainSurfaceNormals(positions, indices, this.resolution);
+    const previous = edgeOnly && this.mesh.getVerticesData(VertexBuffer.NormalKind);
+    const normals =
+      previous instanceof Float32Array &&
+      previous.length === positions.length &&
+      indices.length >= (this.resolution - 1) ** 2 * 6
+        ? updateStitchedNormals(positions, indices, this.resolution, previous)
+        : computeTerrainSurfaceNormals(positions, indices, this.resolution);
     this.surfaceEdgeNormals = captureTerrainEdgeNormals(normals, this.resolution);
 
     this.mesh.updateVerticesData(VertexBuffer.NormalKind, normals, false, false);
@@ -325,9 +328,22 @@ export default class TerrainChunk {
       this.splatBuffer = splatBuffer;
       this.mesh.material = material;
       this.polarMap = polarMap;
+      // A scene can shut down while the persistence read below is pending.
+      // A queued Vue callback must never upload into a retired GPU texture.
+      this.mesh.onDisposeObservable.addOnce(() => {
+        this.stopPolarWatch?.();
+        this.stopPolarWatch = null;
+      });
       this.stopPolarWatch = watch(
         () => inventory.polarRevision,
         () => {
+          if (
+            this.scene.isDisposed ||
+            !this.mesh ||
+            this.mesh.isDisposed() ||
+            !polarMap.getInternalTexture()
+          )
+            return;
           const p = inventory.lastPolarChange && normalizePolarPoint(inventory.lastPolarChange);
           const pole = p && (p.z < POLAR_CELL_SIZE || p.z > 9216 - POLAR_CELL_SIZE);
           if (
@@ -347,6 +363,13 @@ export default class TerrainChunk {
       if (positions) bakeCavity(splatBuffer, this.splatResolution, positions, this.resolution);
       // Restore any persisted splat overrides (moss R / dug regolith G)
       const persisted = await this.terrainStore.loadPersistedChunk(this.key);
+      if (
+        this.scene.isDisposed ||
+        !this.mesh ||
+        this.mesh.isDisposed() ||
+        this.splatMap !== splatMap
+      )
+        return;
       if (persisted?.splatOverrides?.length && this.splatBuffer && this.splatMap) {
         const totalTexels = this.splatResolution * this.splatResolution;
         for (const override of persisted.splatOverrides) {
@@ -364,6 +387,7 @@ export default class TerrainChunk {
 
       await material.forceCompilationAsync(this.mesh);
     } catch (error) {
+      if (this.scene.isDisposed || !this.mesh || this.mesh.isDisposed()) return;
       console.error(`Error applying material to chunk ${this.x},${this.y}:`, error);
       if (this.mesh) {
         const fallbackMaterial = new StandardMaterial(
@@ -555,7 +579,7 @@ export default class TerrainChunk {
           Math.abs(x - half) <= half + site.radius + 4 &&
           Math.abs(z - half) <= half + site.radius + 4
         )
-          clearances.push({ x, z, radius: site.radius });
+          clearances.push({ x, z, radius: site.radius, apron: true, bay: site.bay });
       }
       if (padsChanged && this.splatMap) {
         this.biome?.updateTracks(sites, origin);
@@ -635,11 +659,6 @@ export default class TerrainChunk {
       this.splatSaveTimer = null;
     }
     this.flushPendingSplatOverrides();
-
-    // Clean up any resources for this chunk
-    if (TerrainChunk.procGen) {
-      TerrainChunk.procGen.cleanupChunk(this.x, this.y);
-    }
 
     if (this.splatMap) {
       this.splatMap.dispose();

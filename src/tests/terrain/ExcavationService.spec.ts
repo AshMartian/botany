@@ -291,6 +291,20 @@ describe('ExcavationService real NullEngine integration', () => {
     });
   });
 
+  it('keeps the native mask across unrelated chunk loads and rebuilds it for a new cut', () => {
+    const base = chunks.get('0:0')?.getMesh();
+    if (!base) throw new Error('Missing terrain');
+    commit();
+    const count = base.getTotalIndices();
+    const upload = vi.spyOn(base, 'setIndices');
+    chunks.set('2:0', makeChunk(2, 0));
+    sync();
+    expect(upload).not.toHaveBeenCalled();
+    commit(12, -4, 4);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(base.getTotalIndices()).toBeLessThan(count);
+  });
+
   it('masks replaced top triangles and their boundary skirts and picks a retained cave ceiling', () => {
     const base = chunks.get('0:0')!.getMesh();
     const before = base.getTotalIndices();

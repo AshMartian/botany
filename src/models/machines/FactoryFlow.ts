@@ -1,3 +1,4 @@
+import { acceptsLoad, allocateLoads, beltKey } from './FactoryJunctions';
 import type { FactoryAllocation } from './FactoryEnergy';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { BELT_SECONDS, ingredientId, inletLimit, type FactoryBelt } from './FactoryBays';
@@ -46,8 +47,10 @@ export function loadInlets(
   id: string,
   energy?: FactoryAllocation
 ) {
+  const requests = new Map<string, FactoryBelt[]>();
+  const demand = new Map<FactoryBelt, number>();
   for (const belt of unit.belts ?? []) {
-    if (belt.off || (energy && !energy.belt(id, belt))) continue;
+    if (belt.off || !acceptsLoad(belt) || (energy && !energy.belt(id, belt))) continue;
     if (belt.from !== -1 || belt.cargo || !unit.stock[belt.item]) continue;
     const bay = unit.bays?.[belt.to];
     if (bay?.off || !bay?.batches || !bay.recipeId) continue;
@@ -55,11 +58,45 @@ export function loadInlets(
     if (!recipe || (recipe.level ?? 1) > colonyLevel) continue;
     const input = Object.entries(recipe.inputs).find(([name]) => ingredientId(name) === belt.item);
     if (!input) continue;
-    const quantity = Math.min(unit.stock[belt.item], input[1] - (bay.received?.[belt.item] ?? 0));
+    const quantity = input[1] - (bay.received?.[belt.item] ?? 0);
     if (quantity <= 0) continue;
-    unit.stock[belt.item] -= quantity;
-    belt.cargo = { quantity, progress: 0 };
+    demand.set(belt, quantity);
+    const group = requests.get(belt.item) ?? [];
+    group.push(belt);
+    requests.set(belt.item, group);
   }
+  for (const [item, group] of requests) {
+    for (const [belt, quantity] of allocateLoads(
+      group,
+      'split',
+      unit.stock[item],
+      (b) => demand.get(b) ?? 0
+    )) {
+      unit.stock[item] -= quantity;
+      belt.cargo = { quantity, progress: 0 };
+    }
+  }
+}
+
+// Keep the single-line staging slot even during a power cut. At a fork
+// prefer powered, hungry receivers over machines that already have a batch.
+export function outputPaths(unit: ProductionUnit, index: number) {
+  const all = unit.belts?.filter((b) => b.from === index) ?? [];
+  if (!all.length) return;
+  const empty = all.filter((b) => !b.cargo && acceptsLoad(b));
+  if (all.length === 1) return empty;
+  const powered = empty.filter(
+    (b) => !b.off && (!unit.meter || unit.meter.runningBelts.includes(beltKey(b)))
+  );
+  const hungry = powered.filter((b) => {
+    const bay = unit.bays?.[b.to];
+    return (
+      !bay ||
+      (!bay.off &&
+        (bay.status === 'Processing' || (bay.received?.[b.item] ?? 0) < inletLimit(bay, b.item)))
+    );
+  });
+  return hungry.length ? hungry : powered;
 }
 
 export function advanceFactoryBelts(
@@ -68,30 +105,41 @@ export function advanceFactoryBelts(
   id: string,
   energy?: FactoryAllocation
 ) {
+  const arrivals = new Map<string, FactoryBelt[]>();
   for (const belt of unit.belts ?? []) {
     const cargo = belt.cargo;
     if (!cargo || belt.off || (energy && !energy.belt(id, belt))) continue;
     cargo.progress += efficiency / BELT_SECONDS;
     if (cargo.progress + 1e-9 < 1) continue;
-    const destination = unit.bays?.[belt.to];
-    if (belt.to !== -1 && !destination) throw Error('Missing factory belt destination.');
+    cargo.progress = 1;
+    const key = belt.to + ':' + belt.item;
+    const group = arrivals.get(key) ?? [];
+    group.push(belt);
+    arrivals.set(key, group);
+  }
+  for (const group of arrivals.values()) {
+    const { to, item } = group[0];
+    const destination = unit.bays?.[to];
+    if (to !== -1 && !destination) throw Error('Missing factory belt destination.');
     const stock = destination ? (destination.received ??= {}) : unit.stock;
-    const current = stock[belt.item] ?? 0;
-    const delivered = destination
-      ? Math.max(0, Math.min(cargo.quantity, inletLimit(destination, belt.item) - current))
-      : cargo.quantity;
-    if (delivered && destination) stock[belt.item] = current + delivered;
-    else if (delivered) storeOutput(unit, belt.item, delivered);
-    cargo.quantity -= delivered;
-    if (!cargo.quantity) delete belt.cargo;
-    else cargo.progress = 1;
+    const space = destination ? inletLimit(destination, item) - (stock[item] ?? 0) : Infinity;
+    // A closed merge waits at the receiver until reopened or disconnected.
+    for (const [belt, n] of allocateLoads(group, 'merge', space, (b) => b.cargo?.quantity ?? 0)) {
+      const cargo = belt.cargo;
+      if (!cargo) continue;
+      if (destination) stock[item] = (stock[item] ?? 0) + n;
+      else storeOutput(unit, item, n);
+      belt.delivered = (belt.delivered ?? 0) + n;
+      cargo.quantity -= n;
+      if (!cargo.quantity) delete belt.cargo;
+    }
   }
 }
 
-/** Each item has only one dedicated inlet per machine. Disconnecting it
- * releases both the arriving load and the entire unspent inlet to stock. */
+/** Inlet stock belongs to the receiver until its last matching feed goes away. */
 export function releaseBelt(unit: ProductionUnit, belt: FactoryBelt) {
-  const target = unit.bays?.[belt.to];
+  const shared = unit.belts?.some((b) => b !== belt && b.to === belt.to && b.item === belt.item);
+  const target = shared ? undefined : unit.bays?.[belt.to];
   const quantity = (belt.cargo?.quantity ?? 0) + (target?.received?.[belt.item] ?? 0);
   if (quantity) unit.stock[belt.item] = (unit.stock[belt.item] ?? 0) + quantity;
   if (target?.received) delete target.received[belt.item];

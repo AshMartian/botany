@@ -179,3 +179,39 @@ it.each([true, false])(
     }
   }
 );
+
+it('favours broad low slabs on the plains and fractured rock fields on the ice cap', () => {
+  const field = (row: number) =>
+    Array.from({ length: 10 }, (_, i) => build(0, i + 10 + '_' + row)).flat();
+  const plains = field(36),
+    ice = field(0);
+  expect(ice.length).toBeGreaterThan(plains.length * 1.5);
+  expect(plains.filter((r) => r.form === 'slab').length).toBeGreaterThan(plains.length * 0.75);
+  const tall = (rocks: typeof ice) => rocks.filter((r) => r.matrix[5] > r.radius * 0.48).length;
+  expect(tall(ice)).toBeGreaterThan(tall(plains) + 20);
+  expect(ice.filter((r) => r.tint[2] > r.tint[0]).length).toBeGreaterThan(ice.length * 0.9);
+});
+
+it('grounds the apron scatter outside both the footprint and road, leaving the bay clear', async () => {
+  const { screeTransforms } = await import('@/models/terrain/Scree');
+  const pad = { x: 64, z: 64, radius: 10, apron: true, bay: 0 };
+  const road = { x: 76, z: 64, radius: 3 };
+  const gravel = (apron: boolean, splat = empty) =>
+    screeTransforms('0_36', ground(0), 128, splat, 64, [{ ...pad, apron }, road], [], true);
+  const all = gravel(true),
+    baseline = gravel(false);
+  expect(all.length).toBeGreaterThan(baseline.length);
+  expect(all).toEqual(gravel(true));
+  const start = 408 * 16;
+  const ordinary = screeTransforms('0_36', ground(0), 128, empty, 64, [pad, road]);
+  expect(ordinary.length).toBeLessThanOrEqual(start);
+  for (let i = ordinary.length; i < ordinary.length + all.length - baseline.length; i += 16) {
+    const x = all[i + 12],
+      z = all[i + 14];
+    expect(Math.abs(x - pad.x)).toBeGreaterThanOrEqual(2.4);
+    expect(Math.hypot(x - pad.x, z - pad.z)).toBeGreaterThan(10);
+    expect(Math.hypot(x - road.x, z - road.z)).toBeGreaterThan(3);
+    expect(all[i + 13]).toBe(64);
+  }
+  expect(gravel(true, empty.slice().fill(255))).toHaveLength(0);
+});

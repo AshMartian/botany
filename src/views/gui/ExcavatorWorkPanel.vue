@@ -19,31 +19,13 @@
     </p>
     <p v-if="!production.ready">Loading saved collection targets…</p>
     <form class="work-order" @submit.prevent="assign">
-      <label for="excavator-resource-target"
-        >Collection target
-        <select
-          id="excavator-resource-target"
-          v-model="targetId"
-          :disabled="!production.ready || busyHere"
-          data-testid="excavator-resource-target"
-        >
-          <option value="">Local regolith · quarry or tunnel</option>
-          <option v-if="targetId && !selectedOre" :value="targetId">
-            Saved vein unavailable · choose another target
-          </option>
-          <option v-for="row in rows" :key="row.deposit.id" :value="row.deposit.id">
-            {{ oreItemName(row.deposit.itemId) }} ·
-            {{
-              row.state === 'away'
-                ? ORE_AWAY_LOCATION
-                : row.distance === null
-                  ? 'Locating'
-                  : `${row.distance.toFixed(0)} m`
-            }}
-            · {{ row.remaining }} left
-          </option>
-        </select>
-      </label>
+      <IconSelect
+        v-model="targetId"
+        label="Collection target"
+        :options="targetOptions"
+        :disabled="!production.ready || busyHere"
+        data-testid="excavator-resource-target"
+      />
       <p v-if="selectedOre" data-testid="excavator-ore-summary">
         {{ oreItemName(selectedOre.deposit.itemId) }} · {{ selectedOre.remaining }} /
         {{ selectedOre.deposit.capacity }} raw units left ·
@@ -60,12 +42,16 @@
           :disabled="!production.ready || busyHere || !targetValid"
           data-testid="save-excavator-resource-target"
         >
-          {{ assigning ? 'Saving collection target…' : 'Save collection target' }}
+          <WorldBuildIcon name="save" />{{
+            assigning ? 'Saving collection target…' : 'Save collection target'
+          }}
         </button>
         <button v-if="selectedOre" type="button" @click="markOreSurface(selectedOre.deposit)">
-          Mark vein surface
+          <WorldBuildIcon name="pin" />Mark vein surface
         </button>
-        <button type="button" @click="openSurvey">Open Terr-A ore survey</button>
+        <button v-if="!props.siteId" type="button" @click="openSurvey">
+          <WorldBuildIcon name="survey" />Open Terr-A ore survey
+        </button>
       </div>
     </form>
     <p v-if="!rows.length">
@@ -81,29 +67,29 @@
       it through the item buffer or route Terr-D to a Storage Zone; drilling pauses safely.
     </p>
     <form v-if="!unit?.oreDepositId" class="work-order" @submit.prevent="save">
-      <label for="excavator-work-mode"
-        >Excavation pattern
-        <select id="excavator-work-mode" v-model="mode" :disabled="busyHere">
-          <option value="quarry">Quarry · Deepen the local cell</option>
-          <option value="tunnel">Tunnel · Follow a heading</option>
-        </select>
-      </label>
+      <IconSelect
+        v-model="mode"
+        label="Excavation pattern"
+        :options="patternOptions"
+        :disabled="!production.ready || busyHere"
+        data-testid="excavator-work-mode"
+      />
       <p v-if="mode === 'quarry'">
         Deepens the finite 12 m resource cell around the collector. A depleted cell requires a
         replacement outpost.
       </p>
       <template v-else>
-        <label for="excavator-work-heading"
-          >Heading (degrees)<input
-            id="excavator-work-heading"
-            v-model.number="yaw"
-            type="number"
-            min="0"
-            max="359"
-            step="1"
-            required
-            :disabled="busyHere"
-        /></label>
+        <QuantityControl
+          v-model="yaw"
+          label="Heading (degrees)"
+          :min="0"
+          :max="359"
+          :step="1"
+          :increments="[15, 45, 90]"
+          :disabled="!production.ready || busyHere"
+          required
+          data-testid="excavator-work-heading"
+        />
         <p>0° north · 90° east · 180° south · 270° west.</p>
         <label for="excavator-work-pitch"
           >Down angle · {{ pitch }}°<input
@@ -130,7 +116,9 @@
         :disabled="!production.ready || busyHere"
         data-testid="save-excavator-work-order"
       >
-        {{ saving ? 'Saving work order…' : 'Save excavation work order' }}
+        <WorldBuildIcon name="save" />{{
+          saving ? 'Saving work order…' : 'Save excavation work order'
+        }}
       </button>
       <p>
         Saving restarts the work cursor. Existing terrain cuts remain saved; already empty ground
@@ -143,6 +131,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import MachineJobPanel from './MachineJobPanel.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
+import QuantityControl from './QuantityControl.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -157,9 +148,10 @@ import { requestMachineSection } from './hubNavigation';
 const machines = useMachineStore(),
   buildings = useBuildingStore(),
   production = useProductionStore();
+const props = defineProps<{ siteId?: string }>();
 const site = computed(() =>
   buildings.placedBuildings.find(
-    (s) => s.id === machines.activeBuildingId && s.blueprintId === 'excavator_01'
+    (s) => s.id === (props.siteId ?? machines.activeBuildingId) && s.blueprintId === 'excavator_01'
   )
 );
 const unit = computed(() => (site.value ? production.data.units[site.value.id] : undefined));
@@ -177,6 +169,39 @@ const savedOre = computed(() =>
   rows.value.find((row) => row.deposit.id === unit.value?.oreDepositId)
 );
 const selectedOre = computed(() => rows.value.find((row) => row.deposit.id === targetId.value));
+const patternOptions: IconSelectOption[] = [
+  {
+    value: 'quarry',
+    label: 'Quarry',
+    description: 'Deepen the local resource cell',
+    icon: 'terrain',
+  },
+  {
+    value: 'tunnel',
+    label: 'Tunnel',
+    description: 'Follow a chosen heading underground',
+    icon: 'auger',
+  },
+];
+const targetOptions = computed<IconSelectOption[]>(() => [
+  { value: '', label: 'Local regolith', description: 'Quarry or tunnel', item: 'regolith' },
+  ...(targetId.value && !selectedOre.value
+    ? [
+        {
+          value: targetId.value,
+          label: 'Saved vein unavailable',
+          description: 'Keep the current order or choose another target',
+          icon: 'warning' as const,
+        },
+      ]
+    : []),
+  ...rows.value.map((row) => ({
+    value: row.deposit.id,
+    label: oreItemName(row.deposit.itemId),
+    item: row.deposit.itemId,
+    description: `${row.state === 'away' ? ORE_AWAY_LOCATION : row.distance === null ? 'Locating' : row.distance.toFixed(0) + ' m'} · ${row.remaining} left`,
+  })),
+]);
 const targetValid = computed(() => !targetId.value || selectedOre.value?.assignable === true);
 const bufferFull = computed(
   () => stockSize(unit.value?.stock ?? {}) >= bufferCapacity('excavator_01')

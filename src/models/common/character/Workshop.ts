@@ -10,8 +10,22 @@ export const dimensions = {
 };
 export const weathering = { dust: 'Mars dust', wear: 'Edge wear' };
 export const paints = { Ochre: '#f1a33b', Glacier: '#53ceec', Pearl: '#e4e2ce', Ember: '#ec6245' };
-export const channels = { paint: 'Hull', trim: 'Ceramic', frame: 'Frame', light: 'Signal' };
-export const colors = { paint: '#db612e', trim: '#e4ecef', frame: '#19273b', light: '#64eeff' };
+export const channels = {
+  paint: 'Hull',
+  trim: 'Ceramic',
+  frame: 'Frame',
+  light: 'Signal',
+  titanium: 'Metal',
+  glass: 'Glass',
+};
+export const colors = {
+  paint: '#db612e',
+  trim: '#e4ecef',
+  frame: '#19273b',
+  light: '#64eeff',
+  titanium: '#8094a9',
+  glass: '#0c1929',
+};
 export function factoryBody() {
   return {
     ...colors,
@@ -70,6 +84,8 @@ export function equipment(level: number, dug: boolean, green: boolean, landed: b
       Focus: '',
       Lenses: '',
       Twin: '',
+      Orbit: '',
+      Pixels: '',
       Beacon: level >= 3 ? '' : 'Level 3',
     },
     finish: {
@@ -125,6 +141,8 @@ export function readFrame(value: unknown, allowed: Equipment) {
   // v1 favorites predate the independent visor, pauldrons, chest and patina.
   const defaults = factoryBody();
   const source = {
+    titanium: defaults.titanium,
+    glass: defaults.glass,
     shoulders: defaults.shoulders,
     visor: defaults.visor,
     core: defaults.core,

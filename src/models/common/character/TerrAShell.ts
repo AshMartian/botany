@@ -6,8 +6,8 @@ import { shellKit, type Ring } from './ShellKit';
 export type { Surface } from './ShellKit';
 import { helmet } from './Helmet';
 import { abdomen, backpack, breastplate, chestRise, pelvis } from './Chassis';
-import { boot, greave, pauldron, thigh, upperArm, vambrace } from './LimbPlates';
-import { hardpoints } from './Hardpoints';
+import { boot, greave, jointDrive, pauldron, thigh, upperArm, vambrace } from './LimbPlates';
+import { hardpoints, socketFace } from './Hardpoints';
 // Lateral socket travel in bind-space metres. Keep a small overlap at
 // each bearing. A thick limb still needs clearance on a narrow chassis.
 export function socketOffsets(d: Frame) {
@@ -15,7 +15,7 @@ export function socketOffsets(d: Frame) {
     (0.124 * d.width * d.taper) / 10000 + (0.075 * d.arms) / 100 - 0.18,
     (0.192 * d.width) / 100 + (0.092 * d.arms) / 100 - 0.18,
     (0.153 * d.hips) / 100 + (0.074 * d.arms) / 100 - 0.19,
-    (0.156 * d.head) / 100 + (0.083 * d.arms) / 100 - 0.18
+    (0.16 * d.head) / 100 + ((d.shoulders === 'Bastion' ? 0.122 : 0.092) * d.arms) / 100 - 0.18
   );
   const shoulder = Math.max(spacing - 0.021, spacing + 0.00115 * (d.span - 100));
   const hip =
@@ -31,12 +31,12 @@ export function socketOffsets(d: Frame) {
 
 export function coatings(d: Frame) {
   return {
-    paint: [d.paint, d.metal / 100, (d.finish === 'Carbon' ? 0.52 : 0.29) * (2 - d.polish / 100)],
-    trim: [d.trim, 0.08, 0.34 * (2 - d.polish / 100)],
+    paint: [d.paint, d.metal / 100, (d.finish === 'Carbon' ? 0.52 : 0.365) * (2 - d.polish / 100)],
+    trim: [d.trim, 0.15, 0.4 * (2 - d.polish / 100)],
     frame: [d.frame, 0.31, 0.47],
     light: [d.light, 0.04, 0.23],
-    glass: ['#0c1929', 0.38, 0.14],
-    titanium: ['#8094a9', 0.58, 0.32],
+    glass: [d.glass, 0.38, 0.14],
+    titanium: [d.titanium, 0.58, 0.32],
   } as const;
 }
 
@@ -52,7 +52,13 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
   const chest = 'Spine2',
     w = d.width / 100,
     f = d.depth / 100;
+  const chestId = bones.get(chest);
+  if (chestId === undefined) throw Error('Missing Terr-A joint ' + chest);
   const sockets = socketOffsets(d);
+  const twoHanded = gear.hand === 'pickaxe' || gear.hand === 'shovel';
+  // Slide oversized wrist flares into the vambrace while both hands are
+  // occupied. Keep the recipe and the elbow diameter for the next rebuild.
+  const fitted = twoHanded && d.arms * d.cuff > 13000 ? { ...d, cuff: 13000 / d.arms } : d;
   helmet(kit, d);
   region('chest');
   pivot(chest, 'frame', 0, 1.378, -0.02, 0.085, 0.038, 'y');
@@ -202,6 +208,16 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
       'end'
     );
   } else pelvis(kit, d);
+  // Shape just the fairing. Keep the drive axle and joint origins fixed.
+  if (d.hipDepth !== 100 || d.hipRise !== 100) {
+    for (const { parts, positions } of kit.batches.values()) {
+      for (let i = parts.length - 1; i >= 0 && parts[i] === 'pelvis'; i--) {
+        const y = i * 3 + 1;
+        positions[y] += 0.00085 * (d.hipRise - 100);
+        positions[y + 1] = -0.01 + ((positions[y + 1] + 0.01) * d.hipDepth) / 100;
+      }
+    }
+  }
   for (const s of [-1, 1]) {
     const side = s === 1 ? 'Left' : 'Right';
     const arm = side + 'Arm',
@@ -305,17 +321,15 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
     } else upperArm(kit, d, s, arm);
     region('forearm');
     const e = (a * d.elbow) / 100;
-    pivot(fore, 'frame', s * 0.38, 1.333, -0.024, Math.min(0.051 * e, 0.064), 0.093 * e, 'z');
-    pivot(fore, 'trim', s * 0.38, 1.333, -0.024, 0.039 * e, 0.105 * e, 'z');
-    pivot(fore, 'glass', s * 0.38, 1.333, -0.024, 0.029 * e, 0.114 * e, 'z');
+    jointDrive(kit, arm, fore, [s * 0.38, 1.333, -0.024], 'z', e, s);
     pivot(fore, 'frame', s * 0.422, 1.335, -0.02, 0.041 * a, 0.071);
 
     if (d.gauntlet === 'Sleeve') {
       const sleeve: Ring[] = [
         [-0.075, 0.062 * a, 0.064 * a],
         [-0.065, 0.068 * a, 0.071 * a],
-        [0.06, (0.057 * a * d.cuff) / 100, (0.062 * a * d.cuff) / 100],
-        [0.073, (0.05 * a * d.cuff) / 100, (0.055 * a * d.cuff) / 100],
+        [0.06, (0.057 * a * fitted.cuff) / 100, (0.062 * a * fitted.cuff) / 100],
+        [0.073, (0.05 * a * fitted.cuff) / 100, (0.055 * a * fitted.cuff) / 100],
       ];
       if (s < 0) {
         sleeve.reverse();
@@ -335,12 +349,11 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
         ],
         'x'
       );
-    } else vambrace(kit, d, s, fore);
+    } else vambrace(kit, fitted, s, fore);
     pivot(fore, 'glass', s * 0.612, 1.335, -0.02, 0.047 * a, 0.052);
     pivot(fore, 'light', s * 0.607, 1.335, -0.02, 0.051 * a, 0.009);
     region('hand');
     const tool = s === 1 ? d.left : d.right;
-    const twoHanded = gear.hand === 'pickaxe' || gear.hand === 'shovel';
     if (twoHanded || (s < 0 && gear.hand)) {
       // Stow workshop attachments on the occupied wrists. The forward fist
       // mirrors the rear grip, with its own articulated wrist and no second shaft.
@@ -364,9 +377,9 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
           pivot(hand, 'trim', -0.753, 1.335, 0.329, 0.015, 0.046, 'z', 0.06);
           pivot(hand, 'light', -0.753, 1.335, 0.353, 0.049, 0.009, 'z');
         } else {
-          pivot(hand, 'frame', -0.712, 1.335, 0.116, 0.022, 0.56, 'z');
+          pivot(hand, 'frame', -0.712, 1.335, 0.16, 0.022, 0.472, 'z');
           pivot(hand, 'paint', -0.712, 1.335, 0.238, 0.026, 0.28, 'z');
-          for (const z of [-0.15, 0.084, 0.39])
+          for (const z of [-0.069, 0.084, 0.39])
             pivot(hand, 'light', -0.712, 1.335, z, 0.026, 0.014, 'z');
           // Two nested sleeves use the unused finger tracks of the closed fist.
           const slide = 'RightHandIndex1';
@@ -406,7 +419,7 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
               0.45
             );
             plate(slide, 'paint', -0.68, 1.335, 0.86, 0.04, 0.052, 0.155);
-            plate(hand, 'trim', -0.712, 1.335, -0.16, 0.039, 0.159, 0.036);
+            plate(hand, 'trim', -0.712, 1.335, -0.074, 0.039, 0.128, 0.036);
           }
         }
       }
@@ -477,34 +490,23 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
       }
     region('chest');
     if (gear.armor) {
-      plate(chest, 'titanium', s * 0.129 * w, 1.25, 0.083 * f, 0.073 * w, 0.173, 0.058, -s * 0.19);
-      plate(
-        chest,
-        'paint',
-        s * 0.133 * w,
-        1.255,
-        0.083 * f + 0.031,
-        0.054 * w,
-        0.116,
-        0.024,
-        -s * 0.19
-      );
-      plate(
-        chest,
-        'light',
-        s * 0.133 * w,
-        1.255,
-        0.083 * f + 0.045,
-        0.036 * w,
-        0.014,
-        0.009,
-        -s * 0.19
-      );
+      const face = socketFace(kit, 'chest', chestId, [s * 0.119 * w, 1.263, 0], 'z', 1);
+      const front = face();
+      const z = Number.isFinite(front) ? front - 0.024 : 0.083 * f;
+      plate(chest, 'titanium', s * 0.119 * w, 1.263, z, 0.059 * w, 0.113, 0.058, -s * 0.19);
+      plate(chest, 'paint', s * 0.119 * w, 1.263, z + 0.029, 0.048 * w, 0.086, 0.015, -s * 0.19);
+      plate(chest, 'light', s * 0.119 * w, 1.263, z + 0.039, 0.036 * w, 0.014, 0.009, -s * 0.19);
     }
     region('back');
+    const flight =
+      gear.back === 'glide_wings' || gear.back === 'jetpack' || gear.back === 'jetpack_mk2';
+    const hinge = s * 0.105 * w;
+    const rear = flight ? socketFace(kit, 'back', chestId, [hinge, 1.29, 0], 'z', -1)() : 0;
+    const seat = -Math.max(0.115 * f, Number.isFinite(rear) ? rear : 0);
     if (gear.back === 'glide_wings') {
-      const baseZ = -0.12 - 0.14 * f;
-      pivot(chest, 'frame', s * 0.123, 1.316, baseZ + 0.045, 0.048, 0.14, 'z');
+      const baseZ = Math.min(-0.12 - 0.14 * f, seat - 0.05);
+      plate(chest, 'frame', hinge, 1.316, (baseZ + seat) / 2, 0.095, 0.082, seat - baseZ + 0.042);
+      pivot(chest, 'frame', s * 0.123, 1.316, baseZ + 0.017, 0.048, 0.074, 'z');
       // Telescoping airfoils unfold behind the shoulders, clear of both arms.
       const span = gear.gliding ? 1.03 : 0.114;
       for (let j = 0; j < 3; j++) {
@@ -537,7 +539,8 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
     } else if (gear.back === 'jetpack' || gear.back === 'jetpack_mk2') {
       const advanced = gear.back === 'jetpack_mk2';
       const x = s * 0.143 * w,
-        z = -0.066 - 0.14 * f;
+        z = Math.min(-0.066 - 0.14 * f, seat - 0.046);
+      plate(chest, 'frame', hinge, 1.29, (z + seat) / 2, 0.086, 0.123, seat - z + 0.045);
       pivot(chest, 'frame', x, 1.236, z, 0.062, 0.338, 'y');
       pivot(chest, advanced ? 'titanium' : 'paint', x, 1.274, z, 0.068, 0.234, 'y', 0.063);
       pivot(chest, 'light', x, 1.137, z, 0.066, 0.018, 'y');
@@ -595,11 +598,7 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
     pivot(upper, 'frame', x, 0.56, -0.003, 0.042 * l, 0.127, 'y');
     region('shin');
     const joint = (l * d.knee) / 100;
-    pivot(leg, 'frame', x, 0.48, -0.003, 0.055 * joint, 0.128 * joint);
-    pivot(leg, 'titanium', x, 0.48, -0.003, 0.044 * joint, 0.137 * joint);
-    pivot(leg, 'glass', x, 0.48, -0.003, 0.033 * joint, 0.144 * joint);
-
-    pivot(leg, 'titanium', x + s * 0.072 * joint, 0.48, -0.003, 0.021 * joint, 0.009);
+    jointDrive(kit, upper, leg, [x, 0.48, -0.003], 'x', joint, s);
     if (d.greave === 'Collar') {
       plate(leg, 'trim', x, 0.482, 0.055 * l, 0.105 * l, 0.116, 0.058 * l);
       loft(
@@ -679,6 +678,8 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
     }
   }
 
-  hardpoints(kit, d, bones);
+  // Fittings are appended last, so their pigment can change without rebuilding geometry.
+  for (const surface of kit.batches.values()) surface.fittingStart = surface.parts.length;
+  hardpoints(kit, d, bones, gear.hand);
   return kit.finish();
 }

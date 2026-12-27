@@ -62,6 +62,8 @@ const services = new WeakMap<Scene, ExcavationService>();
 export class ExcavationService {
   private ready = false;
   private meshes = new Map<string, { mesh: Mesh; signature: string }>();
+  // Only a change to the covered native cells requires another GPU index buffer.
+  private cutFootprints = new WeakMap<Mesh, string>();
   private originals = new Map<Mesh, number[]>();
   private material: StandardMaterial;
   private lamp: PointLight;
@@ -637,6 +639,14 @@ export class ExcavationService {
     for (const [base, patches] of byMesh) {
       if (!this.originals.has(base)) this.originals.set(base, Array.from(base.getIndices() ?? []));
       const original = this.originals.get(base)!;
+      const footprint = patches
+        .map((p) => [p.resolution, p.gridX, p.gridZ, p.nx, p.nz, +nativeTops.has(p.key)].join(','))
+        .join('|');
+      if (
+        base.metadata?.volumeSourceIndices === original &&
+        this.cutFootprints.get(base) === footprint
+      )
+        continue;
       const blocked = new Set<number>();
       const skirts = new Set<number>();
       for (const patch of patches) {
@@ -655,10 +665,11 @@ export class ExcavationService {
       const cells = resolution - 1,
         skirtStart = cells * cells * 6;
       for (let i = 0; i < original.length; i += 3) {
-        const tri = original.slice(i, i + 3);
-        const min = Math.min(...tri);
+        const a = original[i],
+          b = original[i + 1],
+          c = original[i + 2];
         // Native top triangles share their upper-left cell's minimum vertex index.
-        if (tri.every((v) => v < resolution * resolution) && blocked.has(min)) continue;
+        if (Math.max(a, b, c) < resolution * resolution && blocked.has(Math.min(a, b, c))) continue;
         if (i >= skirtStart) {
           const edge = Math.floor((i - skirtStart) / (cells * 6));
           const cell = Math.floor(((i - skirtStart) % (cells * 6)) / 6);
@@ -673,10 +684,11 @@ export class ExcavationService {
           if (skirts.has(topCell)) continue;
         }
         faceMap[i / 3] = indices.length / 3;
-        indices.push(...tri);
+        indices.push(a, b, c);
       }
       base.metadata = { ...base.metadata, volumeSourceIndices: original, volumeFaceMap: faceMap };
       base.setIndices(indices);
+      this.cutFootprints.set(base, footprint);
     }
     for (const [mesh, indices] of this.originals)
       if (mesh.isDisposed()) this.originals.delete(mesh);
@@ -684,6 +696,7 @@ export class ExcavationService {
         mesh.setIndices(indices);
         delete mesh.metadata?.volumeSourceIndices;
         delete mesh.metadata?.volumeFaceMap;
+        this.cutFootprints.delete(mesh);
         this.originals.delete(mesh);
       }
     this.lastLedger = state;

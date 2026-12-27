@@ -1,3 +1,4 @@
+import {fabQuote} from './ResidentFabs';
 import type { BuildResourceCost } from './BuildObject';
 
 import { BAY, cell, CORE, GRID, neighbour } from './FloorGrid';
@@ -103,7 +104,7 @@ export const area = (plan: FloorPlan) =>
   plan.floors.join('').replaceAll('.', '').length * BAY * BAY;
 // A placed foundation buys the vertical envelope. Repartitioning or extending
 // within that envelope never generates material refunds or new resident slots.
-export function plotCost(base: BuildResourceCost, plan: FloorPlan) {
+export function legacyPlotCost(base: BuildResourceCost, plan: FloorPlan) {
   const extra = Math.max(0, plan.floors[0].replaceAll('.', '').length - 4);
   return {
     ...base,
@@ -111,4 +112,15 @@ export function plotCost(base: BuildResourceCost, plan: FloorPlan) {
     Regolith: base.Regolith + extra * 3,
     Wire: base.Wire + extra,
   };
+}
+
+// Starter furnishings are included with each shell. Additional pieces from
+// a custom interior belong to the same bill, including on ghost sites.
+export function plotCost(base:BuildResourceCost,plan:FloorPlan){
+  const shell:BuildResourceCost=legacyPlotCost(base,plan);
+  if(!plan.interiors)return shell;
+  const original={floorPlan:{...plan,interiors:undefined}};
+  const {cost}=fabQuote(original,{floorPlan:plan});
+  for(const [k,n] of Object.entries(cost))shell[k]=(shell[k]??0)+n;
+  return shell;
 }

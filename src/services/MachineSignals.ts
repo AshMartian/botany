@@ -1,3 +1,4 @@
+import { hasCutaway } from '@/models/building/FactoryVisibility';
 import {
   Color3,
   DynamicTexture,
@@ -10,8 +11,9 @@ import {
   type Scene,
   type TransformNode,
 } from '@babylonjs/core';
+import { registerBuildingBounds } from '@/models/building/BuildingBounds';
 import { signalMount } from './SignalMount';
-import { linePoints } from '@/models/building/SitePlan';
+import { linePath } from '@/models/building/SitePlan';
 import type { Signal } from '@/models/machines/AutomationFlow';
 import type { ProductionSite } from '@/models/machines/Production';
 import type { FaultLeg } from '@/models/machines/FaultTrails';
@@ -158,8 +160,8 @@ interface Direction {
 function trailPoints(leg: FaultLeg, a: Vector3, b: Vector3) {
   const path = leg.line
     ? leg.line.from === leg.from
-      ? linePoints(leg.line, a, b)
-      : linePoints(leg.line, b, a).reverse()
+      ? linePath(leg.line, a, b)
+      : linePath(leg.line, b, a).reverse()
     : [a, b];
   const lengths = path.slice(1).map((p, i) => Math.hypot(p.x - path[i].x, p.z - path[i].z));
   const total = lengths.reduce((n, l) => n + l, 0);
@@ -243,7 +245,10 @@ export function machineSignals(scene: Scene) {
     camera.getWorldMatrix().decompose(undefined, facing);
     const cam = camera.globalPosition;
     for (const l of lamps.values()) {
-      if (l.root.isDisposed() || !l.root.isEnabled()) {
+      const roof = !hasCutaway(l.root);
+      l.base.isVisible = l.pole.isVisible = l.cap.isVisible = l.lens.isVisible = roof;
+      if (!roof || l.root.isDisposed() || !l.root.isEnabled()) {
+        if (l.bracket) l.bracket.isVisible = false;
         l.glow.isVisible = false;
         if (l.warning) l.warning.isVisible = false;
         continue;
@@ -333,6 +338,10 @@ export function machineSignals(scene: Scene) {
         cap.position.copyFrom(anchor.seat);
         cap.position.y += anchor.rise + 0.18;
         lens.position.copyFrom(cap.position);
+        // Keep the camera-facing glow and warning on their dynamic paths.
+        const mounting = [base, pole, cap, lens];
+        for (const part of mounting) part.computeWorldMatrix(true);
+        registerBuildingBounds(root, mounting, 'status_mount');
         lamp = { root, state, base, pole, cap, lens, glow };
         lamps.set(id, lamp);
       }
@@ -344,6 +353,8 @@ export function machineSignals(scene: Scene) {
         lamp.glow = make('glow', id, state);
         lamp.lens.parent = lamp.root;
         lamp.lens.position.copyFrom(lamp.cap.position);
+        lamp.lens.computeWorldMatrix(true);
+        registerBuildingBounds(lamp.root, [lamp.lens], 'status_mount');
       }
       if (trails.sources.has(id)) {
         if (!lamp.warning) {
@@ -388,7 +399,8 @@ export function machineSignals(scene: Scene) {
         if (row[i] && !!row[i].delta !== !!delta) row[i].mesh.dispose();
         if (!row[i] || row[i].mesh.isDisposed())
           row[i] = { mesh: make(delta ? 'arrow' : 'warning', key) };
-        if (!delta) row[i].mesh.metadata.spanTarget = leg.from;
+        if (leg.line) row[i].mesh.metadata.siteLineId = leg.line.id;
+        else if (!delta) row[i].mesh.metadata.spanTarget = leg.from;
         row[i].mesh.position.copyFrom(point);
         row[i].delta = delta;
       });

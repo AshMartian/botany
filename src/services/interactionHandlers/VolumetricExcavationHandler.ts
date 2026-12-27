@@ -13,6 +13,7 @@ import { productionItem } from '@/models/machines/Production';
 import { useColonyStore } from '@/stores/colonyStore';
 
 export class VolumetricExcavationHandler implements InteractionHandler {
+  readonly icon = 'auger';
   priority = 25;
   private pending = false;
   canInteract(hit: PickingInfo | null): boolean {

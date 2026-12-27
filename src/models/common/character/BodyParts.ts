@@ -16,11 +16,37 @@ export const parts = {
 } as const;
 export type Part = keyof typeof parts;
 export const partKeys = Object.keys(parts) as Part[];
-export const fittings = ['None', 'Tube', 'Spike', 'Lamp', 'Pipe', 'Rail', 'Vent', 'Armor'] as const;
+export const fittings = [
+  'None',
+  'Tube',
+  'Spike',
+  'Lamp',
+  'Pipe',
+  'Rail',
+  'Vent',
+  'Armor',
+  'Loop',
+  'Manifold',
+] as const;
 export type Fitting = (typeof fittings)[number];
 export const partColor = (p: Part) => `${p}Color` as const;
 export const mount = (p: Part) => `${p}Mount` as const;
 export const scaleKey = (p: Part) => `${p}Scale` as const;
+
+export const shiftKey = (p: Part) => `${p}Shift` as const;
+export const slideKey = (p: Part) => `${p}Slide` as const;
+export const localColors = {
+  trim: 'Ceramic',
+  frame: 'Frame',
+  titanium: 'Metal',
+  glass: 'Glass',
+  light: 'Signal',
+  fitting: 'Fitting',
+};
+export type Tint = keyof typeof localColors;
+export const tintKeys = Object.keys(localColors) as Tint[];
+export const tintKey = (p: Part, tint: Tint) => `${p}_${tint}` as const;
+export const colorKeys = (p: Part) => [partColor(p), ...tintKeys.map((t) => tintKey(p, t))];
 
 function localFields<K extends string, V>(key: (p: Part) => K, fallback: V) {
   return Object.fromEntries(partKeys.map((p) => [key(p), fallback])) as Record<K, V>;
@@ -28,7 +54,12 @@ function localFields<K extends string, V>(key: (p: Part) => K, fallback: V) {
 
 export function localDefaults() {
   return {
-    ...localFields(partColor, ''),
+    ...(Object.fromEntries(partKeys.flatMap(colorKeys).map((key) => [key, ''])) as Record<
+      ReturnType<typeof colorKeys>[number],
+      string
+    >),
+    ...localFields(shiftKey, 0),
+    ...localFields(slideKey, 0),
     ...localFields(mount, 'None'),
     ...localFields(scaleKey, 100),
   };
@@ -41,6 +72,11 @@ export const contours = {
   metal: ['Metallic paint', 0, 100],
   brightness: ['Signal power', 40, 160],
   crown: ['Crown height', 76, 116],
+  sight: ['Visor height', 88, 112],
+  eyeGap: ['Eye spacing', 76, 118],
+  aerialHeight: ['Antenna height', 60, 140],
+  hipRise: ['Hip rise', 80, 120],
+  hipDepth: ['Hip depth', 85, 115],
   jaw: ['Jaw width', 60, 120],
   neck: ['Neck length', 70, 130],
   taper: ['Chest taper', 55, 140],
@@ -68,14 +104,15 @@ export const contourDefaults = Object.fromEntries(
 
 export const shapeChoices = {
   aerial: ['Flush', 'Single', 'Dual', 'Fin'],
-  helmet: ['Crown', 'Dome', 'Cowl', 'Cutaway'],
+  helmet: ['Crown', 'Dome', 'Cowl', 'Cutaway', 'Kestrel', 'Bunker', 'Survey'],
+  temples: ['Discs', 'Flush', 'Filters', 'Fins'],
   torso: ['Collar', 'Cuirass', 'Keel', 'Arc'],
-  spine: ['Bands', 'Bellows', 'Lamella', 'Corset'],
-  basin: ['Ring', 'Yoke', 'Cradle', 'Skirt'],
+  spine: ['Bands', 'Bellows', 'Lamella', 'Corset', 'Shell'],
+  basin: ['Ring', 'Yoke', 'Cradle', 'Skirt', 'Smooth'],
   dorsal: ['Cell', 'Cooler', 'Fairing', 'Vertebrae', 'Intake'],
   sleeve: ['Barrel', 'Struts', 'Shell', 'Box'],
   gauntlet: ['Sleeve', 'Gauntlet', 'Blade', 'Fluted'],
-  quad: ['Band', 'Guard', 'Streamline', 'Block'],
+  quad: ['Band', 'Guard', 'Streamline', 'Block', 'Seamless'],
   greave: ['Collar', 'Sabaton', 'Taper', 'Bulwark'],
   shoe: ['Pad', 'Tread', 'Split', 'Cleat', 'Saber'],
   fingers: ['Standard', 'Knuckle', 'Servo'],
@@ -92,7 +129,11 @@ export function fitShell(out: ShellSettings, source: Partial<ShellSettings>, str
   const invalid = (key: string) => {
     if (strict) throw Error('Invalid Terr-A setting ' + key);
   };
-  function size(key: Contour | ReturnType<typeof scaleKey>, min: number, max: number) {
+  function size(
+    key: Contour | ReturnType<typeof scaleKey | typeof shiftKey | typeof slideKey>,
+    min: number,
+    max: number
+  ) {
     const value = source[key];
     if (value === undefined) return;
     if (typeof value !== 'number' || !Number.isFinite(value)) return invalid(key);
@@ -107,14 +148,16 @@ export function fitShell(out: ShellSettings, source: Partial<ShellSettings>, str
     else invalid(key);
   }
   for (const p of partKeys) {
-    const k = partColor(p),
-      m = mount(p),
-      hex = source[k],
+    const m = mount(p),
       detail = source[m];
-    if (hex !== undefined) {
+    for (const k of colorKeys(p)) {
+      const hex = source[k];
+      if (hex === undefined) continue;
       if (typeof hex === 'string' && (!hex || /^#[0-9a-f]{6}$/i.test(hex))) out[k] = hex;
       else invalid(k);
     }
+    size(shiftKey(p), -100, 100);
+    size(slideKey(p), -100, 100);
     if (detail !== undefined) {
       if (fittings.some((v) => v === detail)) out[m] = detail;
       else invalid(m);

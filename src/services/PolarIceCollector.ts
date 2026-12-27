@@ -7,6 +7,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 
 /** Harvest the geographic surface layer; G leaves ordinary regolith excavation on F. */
 export class PolarIceCollector implements InteractionHandler {
+  readonly icon = 'ice';
   public priority = 4;
   private pending = false;
   private surface(hit: PickingInfo | null) {
@@ -35,6 +36,10 @@ export class PolarIceCollector implements InteractionHandler {
       `Harvest ${co2 ? 'Frozen CO₂' : 'Water Ice'} · ${(co2 ? surface.co2 : surface.water).left} kg`,
       'G',
     ];
+  }
+  getActions(hit: PickingInfo | null): import('@/stores/playerStore').WorldAction[] {
+    const [text, alias] = this.getInteractionText(hit);
+    return [{ text, key: 'E', alias, icon: this.icon }];
   }
   async onInteract(hit: PickingInfo | null) {
     if (!this.canInteract(hit)) return;

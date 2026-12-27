@@ -3,7 +3,7 @@ import { activeOreFrame, engineToOre } from '../terrain/OreCoordinates';
 import { BuildRegistry } from '../building/BuildRegistry';
 import { foundationRadius, rotationYaw } from '../building/FoundationFootprint';
 import { planRadius } from '../building/FloorPlan';
-import { intersectsRun, linePoints } from '../building/SitePlan';
+import { intersectsRun, linePath } from '../building/SitePlan';
 import type { PlacedBuildingData as Site } from '@/stores/buildingStore';
 import type { ProductionState } from '../machines/Production';
 import { budAngles } from './DomeProfile';
@@ -132,7 +132,7 @@ export function nextDaughter(
         return (
           from &&
           to &&
-          intersectsRun(linePoints(line, from.position, to.position), line.kind, position, 12)
+          intersectsRun(linePath(line, from.position, to.position), line.kind, position, 12)
         );
       })
     )

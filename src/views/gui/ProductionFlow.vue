@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UpcomingOrders from './UpcomingOrders.vue';
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import {
@@ -99,6 +100,7 @@ const progress = computed(() =>
         ><small>Output buffer</small>
       </div>
     </div>
+    <UpcomingOrders :jobs="unit?.upcoming" />
   </figure>
 </template>
 <style scoped>

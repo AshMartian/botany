@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import type { Scene } from '@babylonjs/core';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -16,14 +17,14 @@ export function startMachineActivity(scene: Scene) {
   const oreCursors = new Map<string, number | undefined>();
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
-    const powerFraction = machines.powerGridStats.efficiency;
+    const data = toRaw(production.data);
     const live = new Set<string>();
-    for (const site of buildings.placedBuildings) {
+    for (const site of toRaw(buildings.placedBuildings)) {
       if (site.blueprintId !== 'excavator_01') continue;
       live.add(site.id);
       const drive = scene.getTransformNodeByName(`placed_${site.id}_auger_drive`);
       if (!drive || drive.isDisposed()) continue;
-      const unit = production.data.units[site.id];
+      const unit = data.units[site.id];
       const previousCursor = oreCursors.get(site.id),
         cursor = unit?.oreCursor;
       const oreCursorAdvanced =
@@ -31,10 +32,9 @@ export function startMachineActivity(scene: Scene) {
       oreCursors.set(site.id, cursor);
       const activity = machineActivity({
         enabled: machines.isMachineEnabled(site.id),
-        powerFraction,
+        powerFraction: machines.powerGridStats.efficiency,
         condition: unit?.condition,
-        canWork:
-          production.ready && excavatorWorkEligible(site, production.data, oreCursorAdvanced),
+        canWork: production.ready && excavatorWorkEligible(site, data, oreCursorAdvanced),
       });
       drive.rotation.y = advanceMechanismPhase(
         drive.rotation.y,

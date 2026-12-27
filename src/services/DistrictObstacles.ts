@@ -1,3 +1,4 @@
+import { runs } from '@/models/building/RunPath';
 import { trimLivingPort } from '@/models/biology/Ports';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -5,7 +6,7 @@ import { extension } from '@/models/building/FactoryLayout';
 import { trimFactoryPort } from '@/models/building/FactoryPorts';
 import { BAY, CORE, cell, floorY, portDistance } from '@/models/building/FloorPlan';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
-import { linePoints, type SiteLine } from '@/models/building/SitePlan';
+import { linePath, type SiteLine } from '@/models/building/SitePlan';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 
 /** Upright boxes in the same engine frame as the placed sites. Yaw rotates
@@ -99,8 +100,8 @@ function building(result: Obstacle[], site: PlacedBuildingData) {
 // SiteLineMeshes places both wires and pipes directly on the terrain. Allow
 // a moving load on a conveyor, including its retaining straps.
 const utilities = {
-  wire: { width: 0.065, bottom: 0.025, top: 0.155 },
-  pipe: { width: 0.12, bottom: 0.03, top: 0.27 },
+  wire: { width: runs.wire.width, bottom: 0, top: runs.wire.rise + runs.wire.clamp },
+  pipe: { width: runs.pipe.width, bottom: 0, top: runs.pipe.rise + runs.pipe.clamp },
   belt: { width: 0.42, bottom: 0.18, top: 0.84 },
 };
 
@@ -111,7 +112,7 @@ function utility(
   b: PlacedBuildingData,
   ground?: Ground
 ) {
-  const points = linePoints(line, a.position, b.position);
+  const points = linePath(line, a.position, b.position);
   for (const site of [a, b]) {
     if (site === b) points.reverse();
     if (line.kind === 'belt' && site.blueprintId === 'living_dome_01') trimLivingPort(points);

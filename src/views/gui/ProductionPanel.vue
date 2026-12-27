@@ -44,85 +44,80 @@
                 : 'Departures paused'
           }}
         </p>
-        <p>
-          1 Frozen CO₂ and 2 Water from your pack provide methalox for 8 flights. Each launch spends
-          one charge.
-        </p>
+        <div class="console-metrics">
+          <span><ResourceItemIcon item="frozen_co2" decorative />1 CO₂</span
+          ><span><ResourceItemIcon item="water" decorative />2 Water</span><span>→ 8 flights</span
+          ><InfoTooltip
+            label="Flight fuel information"
+            text="One Frozen CO₂ and two Water from your pack provide methalox for eight flights. Each launch spends one charge. Stored methane and oxygen can also supply fuel."
+          />
+        </div>
         <button :disabled="sendingOrder" type="button" @click="issueOrder(site.id, 'refuel')">
           <WorldBuildIcon name="load" />
           Produce methalox
+        </button>
+        <button :disabled="sendingOrder" type="button" @click="issueOrder(site.id, 'refuelGas')">
+          <WorldBuildIcon name="load" />Use stored gases · 1 methane + 2 oxygen
         </button>
         <button :disabled="sendingOrder" type="button" @click="issueOrder(site.id, 'toggle')">
           <WorldBuildIcon name="power" />
           {{ production.data.flightDeck?.dispatch ? 'Pause flights' : 'Enable flights' }}
         </button>
       </section>
+      <ProductionFlow
+        v-if="processor && flowRecipe"
+        :recipe-id="flowRecipe.id"
+        :unit="unit"
+        :running="running"
+        :preview="!liveRecipe"
+      />
       <form
+        class="processor-order"
         v-if="
           site.blueprintId === 'replicator_01' ||
           (site.blueprintId === 'industrial_factory_01' && site.factoryLayout !== 1)
         "
         @submit.prevent="issueOrder(site.id, 'batch')"
       >
-        <label
-          >Automatic recipe<select v-model="recipeId">
-            <option
-              v-for="recipe in recipes"
-              :key="recipe.id"
-              :value="recipe.id"
-              :disabled="(recipe.level ?? 1) > colony.level"
-            >
-              {{ recipe.name
-              }}{{ (recipe.level ?? 1) > colony.level ? ' · Level ' + recipe.level : '' }}
-            </option>
-          </select></label
-        >
-        <p>
-          {{ selectedInputs }} → {{ selectedRecipe?.outputQuantity }}
-          {{ selectedRecipe ? itemName(selectedRecipe.outputItemId) : '' }} ·
-          {{ PRODUCTION_CYCLE_SECONDS }} powered seconds
-        </p>
-        <label
-          >Batches (0 stops order)<input
-            v-model.number="batches"
-            type="number"
-            min="0"
-            max="100"
-            step="1"
-        /></label>
-        <button :disabled="sendingOrder" type="submit">
-          <WorldBuildIcon name="save" />
-          Save batch order
-        </button>
-        <div v-if="selectedRecipe" class="belt-tools">
-          <strong>Route this recipe</strong>
-          <button
-            v-for="item in inputPorts"
-            :key="item"
-            type="button"
-            @click="routeItem(item, true)"
-          >
-            <WorldBuildIcon name="belt" />
-            Feed {{ itemName(item) }} →
+        <IconSelect
+          v-model="recipeId"
+          label="Automatic recipe"
+          :options="
+            recipes.map((r) => ({
+              value: r.id,
+              label: r.name,
+              item: r.outputItemId,
+              description:
+                (r.level ?? 1) > colony.level
+                  ? `Unlocks at level ${r.level}`
+                  : `${r.outputQuantity} ${itemName(r.outputItemId)} · ${PRODUCTION_CYCLE_SECONDS} powered seconds`,
+              disabled: (r.level ?? 1) > colony.level,
+            }))
+          "
+        />
+        <QuantityControl
+          v-model="batches"
+          label="Batches"
+          :min="0"
+          :max="100"
+          :increments="[5, 10, 100]"
+        />
+        <div class="order-actions">
+          <button :disabled="sendingOrder" type="submit">
+            <WorldBuildIcon name="save" />Save batch order
           </button>
-          <button type="button" @click="routeItem(selectedRecipe.outputItemId, false)">
-            <WorldBuildIcon name="belt" />
-            Send {{ itemName(selectedRecipe.outputItemId) }} →
-          </button>
-          <small
-            >Save your batch order first. Each shortcut opens drone view with the cargo and factory
-            port selected.</small
-          >
+          <InfoTooltip
+            label="Production order information"
+            :text="`Load ingredients into the buffer. Save a recipe and batch count before routing. Each batch needs ${PRODUCTION_CYCLE_SECONDS} powered seconds. Zero batches stops the order. Payment and output commit together. Standby or a full buffer pauses work. Changing the recipe resets partial progress and retains stock.`"
+          />
         </div>
-        <p>
-          {{ unit?.batches || 0 }} batches remaining · {{ (unit?.progress || 0).toFixed(1) }} /
-          {{ PRODUCTION_CYCLE_SECONDS }} powered seconds
-        </p>
-        <small
-          >Load ingredients below. Payment and output happen together when a batch finishes. Standby
-          or a full buffer pauses work. Changing the recipe resets partial work and retains
-          stock.</small
-        >
+        <RecipeRoutes
+          v-if="selectedRecipe"
+          :recipe-id="selectedRecipe.id"
+          :stock="unit?.stock"
+          :draft="selectedRecipe.id !== unit?.recipeId"
+          @route="routeItem"
+        />
       </form>
       <form
         v-else-if="site.blueprintId === 'hauler_01'"
@@ -163,33 +158,33 @@
           <small v-else-if="routeLocked && !unit?.cargo"
             >Route controls unlock at the road exit.</small
           >
-          <small v-else
-            >Autopilot supplies queued recipes from producers or their output storage. Connect
-            storage to a factory by conveyor to receive deliveries there.</small
-          >
+          <InfoTooltip
+            v-else
+            label="Autopilot information"
+            text="Autopilot supplies queued recipes from producers or their output storage. Connect storage to a factory by conveyor to receive deliveries there."
+          />
         </section>
         <template v-if="!unit?.autopilot">
-          <label
-            >Pickup buffer<select v-model="sourceId" :disabled="routeLocked">
-              <option value="">Choose source</option>
-              <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">
-                {{ endpointName(endpoint) }}
-              </option>
-            </select></label
-          >
-          <label
-            >Drop-off buffer<select v-model="destinationId" :disabled="routeLocked">
-              <option value="">Choose destination</option>
-              <option v-for="endpoint in endpoints" :key="endpoint.id" :value="endpoint.id">
-                {{ endpointName(endpoint) }}
-              </option>
-            </select></label
-          >
-          <label
-            >Cargo resource<select v-model="resource" :disabled="routeLocked">
-              <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }}</option>
-            </select></label
-          >
+          <IconSelect
+            v-model="sourceId"
+            label="Pickup buffer"
+            placeholder="Choose source"
+            :disabled="routeLocked"
+            :options="endpointOptions"
+          />
+          <IconSelect
+            v-model="destinationId"
+            label="Drop-off buffer"
+            placeholder="Choose destination"
+            :disabled="routeLocked"
+            :options="endpointOptions.map((o) => ({ ...o, disabled: o.value === sourceId }))"
+          />
+          <IconSelect
+            v-model="resource"
+            label="Cargo resource"
+            :disabled="routeLocked"
+            :options="resourceOptions"
+          />
           <button
             :disabled="
               sendingOrder ||
@@ -221,20 +216,26 @@
               : 'Recover onboard cargo to inventory'
           }}
         </button>
-        <small
-          >4 items per trip · 80 m range · 2 seconds at each dock. Keep approaches clear. A powered
-          Terr-H recharges nearby trucks, even on reserve power.</small
-        >
+        <div class="console-metrics">
+          <span>4 items / trip</span><span>80 m</span
+          ><InfoTooltip
+            label="Transport information"
+            text="Two seconds at each dock. Keep approaches clear. A powered Terr-H recharges nearby trucks, even on reserve power."
+          />
+        </div>
         <p v-if="unit?.motion">
           Driven {{ unit.motion.odometer.toFixed(1) }} m ·
           {{ (unit.energyWh ?? 200).toFixed(1) }} Wh remaining
         </p>
       </form>
       <template v-else-if="site.blueprintId === 'rover_pad_01'"
-        ><p>
-          Terr-H · 5 kW charging and automatic maintenance within 18 m. Load Maintenance Kits below;
-          one kit repairs 25 condition after 20 powered seconds. Charging takes priority.
-        </p>
+        ><div class="console-metrics">
+          <span>5 kW</span><span>18 m</span
+          ><InfoTooltip
+            label="Depot maintenance information"
+            text="Load Maintenance Kits below. One kit repairs 25 condition after 20 powered seconds. Charging takes priority."
+          />
+        </div>
         <p>
           {{ unit?.maintenanceTarget || 'No repair waiting' }} ·
           {{ (unit?.maintenanceProgress || 0).toFixed(1) }} / 20 seconds
@@ -263,11 +264,11 @@
               >Ore reserve exhausted. Haul buffered ore and assign a fresh vein; existing cuts or
               rubble do not renew this reserve.</small
             >
-            <small v-else
-              >Access boring can take several work cycles before raw ore reaches the buffer. Full
-              output, standby, blocked supports or unloaded terrain pause work. Local regolith uses
-              a separate finite ledger.</small
-            >
+            <InfoTooltip
+              v-else
+              label="Ore extraction information"
+              text="Access boring can take several work cycles before ore reaches the buffer. Full output, standby, blocked supports or unloaded terrain pause work. Local regolith uses a separate finite ledger."
+            />
           </template>
           <p v-else>
             Saved ore target unavailable. Load its survey records or select another collection
@@ -279,10 +280,10 @@
             {{ ground.left }} / {{ ground.capacity }} regolith remaining in this shared 12 m cell ·
             1 item / 5 powered seconds · 6 kW
           </p>
-          <small
-            >The collector stops at full storage or depleted ground. Move to a fresh cell to
-            continue; rebuilding does not renew its stock.</small
-          >
+          <InfoTooltip
+            label="Regolith extraction information"
+            text="The collector stops at full storage or depleted ground. Move to a fresh cell to continue; rebuilding does not renew its stock."
+          />
         </template>
       </template>
       <template v-else-if="site.blueprintId === 'polar_harvester_01'">
@@ -290,12 +291,16 @@
           Exposed stock: {{ polar.kind ? itemName(polar.kind) : 'None' }} · 1 kg / 10 powered
           seconds · 6 kW
         </p>
-        <p>{{ polar.co2.left }} kg frozen CO₂ · {{ polar.water.left }} kg water ice</p>
-        <small
-          >Shares the finite stock used by hand harvesting. CO₂ cover is removed before underlying
-          water ice. Place at polar surface deposits; ordinary buried water uses an
-          extractor.</small
-        >
+        <div class="console-metrics">
+          <span><ResourceItemIcon item="frozen_co2" decorative />{{ polar.co2.left }} kg CO₂</span
+          ><span
+            ><ResourceItemIcon item="water_ice" decorative />{{ polar.water.left }} kg Water
+            Ice</span
+          ><InfoTooltip
+            label="Polar reserve information"
+            text="Shares finite stock with hand harvesting. Frozen CO₂ cover is removed before underlying water ice. Place at polar surface deposits; ordinary buried water uses an extractor."
+          />
+        </div>
       </template>
       <template v-if="capacity">
         <template v-if="isStorage && storage">
@@ -336,19 +341,14 @@
           @select="resource = $event"
         />
         <div class="transfer">
-          <label
-            >Resource<select v-model="resource">
-              <option v-for="item in items" :key="item.id" :value="item.id">{{ item.name }}</option>
-            </select></label
-          >
-          <label
-            >Quantity<input
-              v-model.number="quantity"
-              type="number"
-              min="1"
-              :max="capacity"
-              step="1"
-          /></label>
+          <IconSelect v-model="resource" label="Resource" :options="resourceOptions" />
+          <QuantityControl
+            v-model="quantity"
+            label="Quantity"
+            :min="1"
+            :max="capacity"
+            :increments="[5, 10, 100]"
+          />
           <button
             :disabled="transferBlocked || (isStorage && (!validQuantity || quantity > loadLimit))"
             @click="transferItems('deposit')"
@@ -381,35 +381,24 @@
           >
             {{ transferInFlight ? 'Saving transfer…' : transferMessage }}
           </p>
-          <small
-            >Transfers move the full chosen quantity or leave both inventories unchanged.</small
-          >
-          <details class="storage-custody storage-help">
-            <summary>Using storage and reading world gauges</summary>
-            <p>
-              Local Build &amp; Craft can use this stock within {{ STORAGE_ACCESS_RADIUS }} m when
-              storage access is enabled.
-            </p>
-            <p>
-              World screens show whole-zone fill (one bar) and these material groups (three bars),
-              repeated on both faces.
-            </p>
-            <p>
-              Water items and ice occupy item capacity. Connected tanks track liquid litres
-              separately.
-            </p>
-          </details>
+
+          <InfoTooltip
+            label="Storage access and gauges"
+            :text="`Build from this stock within ${STORAGE_ACCESS_RADIUS} m with storage enabled. World gauges show whole-zone fill and material groups. Bottled water and ice occupy item capacity; connected tanks track liquid litres separately.`"
+          />
           <details
             v-if="storage?.movements.length"
             class="storage-custody"
             data-testid="storage-custody"
           >
-            <summary>Cargo outside this buffer · {{ storage.movements.length }} manifests</summary>
-            <p>
-              These items occupy their carrier or trade manifest. They are excluded from the
-              available stock and fill gauge above; incoming cargo still needs free space at
-              delivery.
-            </p>
+            <summary>
+              <WorldBuildIcon name="cargo" />Cargo in transit ·
+              {{ storage.movements.length }} manifests
+            </summary>
+            <InfoTooltip
+              label="Cargo custody information"
+              text="These items occupy their carrier or trade manifest. They are excluded from available stock and fill gauges. Incoming cargo still needs free space at delivery."
+            />
             <ul>
               <li v-for="movement in storage.movements" :key="movement.id">
                 <strong
@@ -441,9 +430,14 @@
   </section>
 </template>
 <script setup lang="ts">
+import ProductionFlow from './ProductionFlow.vue';
+import RecipeRoutes from './RecipeRoutes.vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
+import IconSelect from './IconSelect.vue';
+import QuantityControl from './QuantityControl.vue';
+import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import FactoryBays from './FactoryBays.vue';
-import { recipeInputs } from '@/models/machines/Production';
 import { computed, ref, watch } from 'vue';
 import { onFreightRoad } from '@/models/machines/FreightOrders';
 import { oreItemName } from '@/models/machines/OreSurveyPresentation';
@@ -480,7 +474,7 @@ const transit = useTransitStore();
 const sendingOrder = ref(false);
 async function issueOrder(
   id: string,
-  action: 'refuel' | 'toggle' | 'batch' | 'route' | 'recover' | 'autopilot'
+  action: 'refuelGas' | 'refuel' | 'toggle' | 'batch' | 'route' | 'recover' | 'autopilot'
 ) {
   if (sendingOrder.value) return;
   const cargo = production.data.units[id]?.cargo;
@@ -580,8 +574,21 @@ const collectLimit = computed(() =>
     : 0
 );
 const selectedRecipe = computed(() => CraftingRegistry.getById(recipeId.value));
-const inputPorts = computed(() =>
-  selectedRecipe.value ? Object.keys(recipeInputs(selectedRecipe.value.id)) : []
+const processor = computed(
+  () =>
+    site.value?.blueprintId === 'replicator_01' ||
+    (site.value?.blueprintId === 'industrial_factory_01' && site.value.factoryLayout !== 1)
+);
+const liveRecipe = computed(() =>
+  unit.value?.recipeId ? CraftingRegistry.getById(unit.value.recipeId) : undefined
+);
+const flowRecipe = computed(() => liveRecipe.value ?? selectedRecipe.value);
+const running = computed(
+  () =>
+    !!site.value &&
+    machines.isMachineEnabled(site.value.id) &&
+    unit.value?.status === 'Processing' &&
+    (unit.value?.batches ?? 0) > 0
 );
 function routeItem(item: string, inbound: boolean) {
   const id = site.value?.id;
@@ -596,11 +603,6 @@ function routeItem(item: string, inbound: boolean) {
     fast: false,
   });
 }
-const selectedInputs = computed(() =>
-  Object.entries(selectedRecipe.value?.inputs || {})
-    .map(([name, quantity]) => `${quantity} ${name}`)
-    .join(' + ')
-);
 const items = computed(() =>
   productionItemIds().map((id) => ({ id, name: productionItem(id).name }))
 );
@@ -615,6 +617,23 @@ const endpoints = computed(() =>
 );
 const endpointName = (s: ProductionSite) =>
   `${colony.data.names[s.id] || BuildRegistry.getById(s.blueprintId)?.name} · ${Math.round(s.position.x)}, ${Math.round(s.position.z)}`;
+const resourceOptions = computed(() =>
+  items.value.map((item) => ({
+    value: item.id,
+    label: item.name,
+    item: item.id,
+    description: `${unit.value?.stock[item.id] ?? 0} here · ${inventory.items.filter((i) => i.id === item.id).reduce((n, i) => n + i.quantity, 0)} in pack`,
+  }))
+);
+const endpointOptions = computed(() => [
+  { value: '', label: 'Choose a buffer', icon: 'pin' as const },
+  ...endpoints.value.map((s) => ({
+    value: s.id,
+    label: endpointName(s),
+    icon: 'structures' as const,
+    description: `${usedCapacity(production.data.units[s.id])} / ${bufferCapacity(s.blueprintId)} items · ${production.data.units[s.id]?.stock[resource.value] ?? 0} ${itemName(resource.value)}`,
+  })),
+]);
 function stopName(id: string) {
   const stop = endpoints.value.find((s) => s.id === id);
   return stop ? endpointName(stop) : 'Missing stop';
@@ -668,6 +687,49 @@ watch(
 );
 </script>
 <style scoped>
+.production {
+  container-type: inline-size;
+}
+.processor-order {
+  align-items: start;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(152px, 0.6fr);
+  gap: 12px;
+}
+.processor-order > .order-actions,
+.processor-order > .recipe-routes {
+  grid-column: 1/-1;
+}
+@container (max-width: 340px) {
+  .processor-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.order-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.order-actions > button {
+  flex: 1;
+}
+.console-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.console-metrics > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.console-metrics :deep(img) {
+  width: 28px;
+  height: 28px;
+}
+
 .belt-tools {
   display: flex;
   flex-wrap: wrap;

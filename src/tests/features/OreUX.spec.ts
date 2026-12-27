@@ -231,7 +231,8 @@ it('assigns ore with own-flight controls, reports a full/depleted buffer, then r
     return true;
   });
   const view = render(ExcavatorWorkPanel);
-  await fireEvent.update(view.getByLabelText('Collection target'), deposit().id);
+  await fireEvent.click(view.getByRole('combobox', { name: 'Collection target' }));
+  await fireEvent.click(view.getByRole('option', { name: /Iron Ore/ }));
   expect((view.getByTestId('save-excavator-resource-target') as HTMLButtonElement).disabled).toBe(
     false
   );
@@ -244,7 +245,8 @@ it('assigns ore with own-flight controls, reports a full/depleted buffer, then r
   p.data.ore.deposits[deposit().id].spent = 48;
   await nextTick();
   expect(view.getByTestId('excavator-target-hint').textContent).toContain('exhausted');
-  await fireEvent.update(view.getByLabelText('Collection target'), '');
+  await fireEvent.click(view.getByRole('combobox', { name: 'Collection target' }));
+  await fireEvent.click(view.getByRole('option', { name: /Local regolith/ }));
   await fireEvent.submit(
     view.getByTestId('save-excavator-resource-target').closest('form') as HTMLFormElement
   );
@@ -296,9 +298,7 @@ it('keeps assigned ore production separate from an exhausted local-regolith ledg
   expect(view.getByTestId('ore-production-reserve').textContent).toContain('48 / 48 raw units');
   expect(view.getByTestId('ore-access-progress').textContent).toContain('3 /');
   expect(view.container.textContent).toContain('6.00 m³ exposed');
-  expect((view.getByRole('combobox', { name: 'Resource' }) as HTMLSelectElement).value).toBe(
-    'iron_ore'
-  );
+  expect(view.getByRole('combobox', { name: 'Resource' }).getAttribute('data-value')).toBe('iron_ore');
   expect(view.container.textContent).not.toContain('regolith remaining');
 });
 it('queues rover route and cargo recovery through background commits while preserving the live cargo guard', async () => {

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { furniture, type Furnishing } from '@/models/building/InteriorLayout';
-defineProps<{ kind: Furnishing }>();
+import { computed } from 'vue';
+import type { AssetSettings } from '@/models/building/AssetSettings';
+import { furnitureSpec } from '@/models/building/FurnitureSettings';
+const props=defineProps<{kind:Furnishing;settings?:AssetSettings}>();
+const paint=computed(()=>furnitureSpec[props.kind].find(f=>f.id==='color')?.choices.find(c=>c.id===props.settings?.color)?.swatch??furniture[props.kind].color);
 </script>
 <template>
-  <g stroke="#09202a" stroke-width=".045" stroke-linejoin="round" :fill="furniture[kind].color">
+  <g stroke="#09202a" stroke-width=".045" stroke-linejoin="round" :fill="paint">
     <template v-if="kind === 'sofa'">
       <rect x="-1.5" y="-.5" width="3" height="1" rx=".16" />
       <rect
@@ -50,6 +54,20 @@ defineProps<{ kind: Furnishing }>();
     <template v-else-if="kind === 'seat'">
       <rect x="-.4" y="-.4" width=".8" height=".77" rx=".15" />
       <rect x="-.36" y=".16" width=".72" height=".21" rx=".06" />
+    </template>
+    <template v-else-if="kind==='lamp'||kind==='footstool'">
+      <circle :r="kind==='lamp'?.3:.37" />
+      <circle :r="kind==='lamp'?.17:.075" fill="#f3e3ad"/>
+    </template>
+    <template v-else-if="kind==='shelf'||kind==='screen'">
+      <rect :x="-furniture[kind].w/2" y="-.26" :width="furniture[kind].w" height=".52" rx=".04"/>
+      <path v-if="kind==='shelf'" d="M-.5-.25v.5M-.24-.25v.5M0-.25v.5M.25-.25v.5M.5-.25v.5"/>
+      <path v-else d="M-.98 0H.98" stroke-width=".13"/>
+    </template>
+    <template v-else-if="kind==='stove'||kind==='sink'">
+      <rect x="-.75" y="-.44" width="1.5" height=".88" rx=".05"/>
+      <rect v-if="kind==='sink'" x="-.44" y="-.255" width=".88" height=".51" rx=".1" fill="#227e98"/>
+      <circle v-for="u in kind==='stove'?[-.345,.345]:[]" :key="u" :cx="u" r=".26" fill="#263c55"/>
     </template>
     <template v-else>
       <rect x="-.75" y="-.5" width="1.5" height="1" rx=".08" />

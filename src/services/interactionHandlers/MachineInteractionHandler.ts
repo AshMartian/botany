@@ -6,7 +6,28 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 
-import { useMachineControlsStore } from '@/stores/machineControlsStore';
+function onConnection(hit: PickingInfo | null) {
+  const m = hit?.pickedMesh;
+  if (!m || m.isDisposed?.()) return;
+  const meta = m.metadata;
+  if (
+    !(
+      meta?.siteLineId ||
+      meta?.routeSignal ||
+      meta?.internalConveyor ||
+      meta?.internalLoad ||
+      meta?.inlet
+    )
+  )
+    return;
+  const glance = useMachineGlanceStore();
+  if (
+    glance.connection &&
+    glance.near &&
+    glance.target === (meta.siteLineId || meta.routeSignal || meta.buildingId)
+  )
+    return glance;
+}
 
 function station(hit: PickingInfo | null) {
   const mesh = hit?.pickedMesh;
@@ -15,6 +36,7 @@ function station(hit: PickingInfo | null) {
 }
 
 export class MachineInteractionHandler implements InteractionHandler {
+  readonly icon: import('@/stores/playerStore').ActionIcon = 'console';
   public priority = 8;
 
   private get buildingStore() {
@@ -26,7 +48,7 @@ export class MachineInteractionHandler implements InteractionHandler {
   }
 
   canInteract(hit: PickingInfo | null): boolean {
-    if (station(hit)?.type !== 'placedBuilding') {
+    if (!onConnection(hit) && station(hit)?.type !== 'placedBuilding') {
       return false;
     }
 
@@ -34,6 +56,8 @@ export class MachineInteractionHandler implements InteractionHandler {
   }
 
   getInteractionText(hit: PickingInfo | null): [string, string?, number?] {
+    const connection = onConnection(hit)?.connection;
+    if (connection) return [connection.edit, 'F', this.priority];
     const blueprintId = station(hit)?.blueprintId as string | undefined;
     const def = blueprintId ? MachineRegistry.get(blueprintId) : undefined;
     return [`Open ${def?.title || 'Structure'}`, 'F', this.priority];
@@ -48,6 +72,8 @@ export class MachineInteractionHandler implements InteractionHandler {
       return;
     }
 
+    const line = onConnection(hit);
+    if (line) return line.editConnection();
     const metadata = station(hit);
     const buildingId = metadata?.buildingId as string | undefined;
     const blueprintId = metadata?.blueprintId as string | undefined;
@@ -66,26 +92,31 @@ export class MachineInteractionHandler implements InteractionHandler {
 
 /** A second prompt uses the same hit, key revalidation and cooldown as the console. */
 export class MachineQuickActionHandler extends MachineInteractionHandler {
+  override readonly icon = 'transfer' as const;
   getInteractionText(hit: PickingInfo | null): [string, string, number] {
     const glance = useMachineGlanceStore();
+    if (onConnection(hit))
+      return [(!glance.pending && glance.connection?.quick?.label) || '', 'E', this.priority];
     const matches = glance.target === station(hit)?.buildingId;
     return [(matches && glance.action?.label) || '', 'E', this.priority];
   }
 
   onInteract(hit: PickingInfo | null, key?: string) {
-    if (key === 'E' && this.canInteract(hit))
-      void useMachineGlanceStore().perform(station(hit)?.buildingId);
+    if (key !== 'E' || !this.canInteract(hit)) return;
+    const line = onConnection(hit);
+    if (line) void line.fixConnection();
+    else void useMachineGlanceStore().perform(station(hit)?.buildingId);
   }
 }
 
 export class IndicatorPowerHandler extends MachineInteractionHandler {
+  override readonly icon = 'power' as const;
   getInteractionText(hit: PickingInfo | null): [string, string, number] {
-    const glance = useMachineGlanceStore(),
-      controls = useMachineControlsStore();
-    const bound = controls.bindings.key.Power || controls.bindings.pad.Power;
+    const glance = useMachineGlanceStore();
     const available =
-      bound && hit?.pickedMesh?.metadata?.station && station(hit)?.buildingId === glance.target;
-    return [(available && glance.powerAction) || '', 'Power', this.priority];
+      hit?.pickedMesh?.metadata?.station && station(hit)?.buildingId === glance.target;
+    const label = available && glance.powerAction;
+    return [(label && label !== glance.action?.label && label) || '', 'Power', this.priority];
   }
   onInteract(hit: PickingInfo | null, key?: string) {
     if (key === 'POWER' && this.canInteract(hit) && this.getInteractionText(hit)[0])

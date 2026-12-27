@@ -35,21 +35,25 @@
               <span class="machine-eyebrow">
                 COLONY MACHINE INTERFACE &bull; {{ activeDefinition.category.toUpperCase() }}
               </span>
-              <h2 id="machine-menu-title">{{ activeDefinition.title }}</h2>
-              <p class="machine-subtitle">{{ activeDefinition.subtitle }}</p>
+              <div class="console-heading">
+                <h2 id="machine-menu-title">{{ activeDefinition.title }}</h2>
+              </div>
             </div>
           </div>
-          <button
-            type="button"
-            class="close-button"
-            aria-label="Close machine console"
-            data-testid="machine-close-button"
-            @click="closeMenu"
-          >
-            <WorldBuildIcon name="cancel" />
-            <span>Close</span>
-            <kbd>[Esc]</kbd>
-          </button>
+          <div class="console-header-actions">
+            <button
+              type="button"
+              class="close-button"
+              aria-label="Close machine console"
+              data-testid="machine-close-button"
+              @click="closeMenu"
+            >
+              <WorldBuildIcon name="cancel" />
+              <span>Close</span>
+              <kbd>[Esc]</kbd>
+            </button>
+            <InfoTooltip label="Machine information" :text="activeDefinition.subtitle" />
+          </div>
         </div>
       </header>
 
@@ -151,25 +155,26 @@
             {{ circuit.clients }} consumers</span
           >
           <span v-else>{{ circuit.clients }} consumers on network</span>
-          <p v-if="dedicatedInlet">
-            Dedicated pipe · edit or pause in Site Plan to restore automatic routing.
-          </p>
-          <label
+          <div v-if="dedicatedInlet" class="console-heading">
+            <span>Dedicated pipe</span
+            ><InfoTooltip
+              label="Dedicated pipe information"
+              text="Edit or pause the dedicated pipe in Site Plan to restore automatic routing."
+            />
+          </div>
+          <IconSelect
             v-else-if="
               activeBuildingId && (activeBlueprintId === SEEDER || activeBlueprintId === FARM)
             "
-            >Water inlet
-            <select v-model="colony.data.inlets[activeBuildingId]" @change="colony.save()">
-              <option :value="undefined">Automatic · nearest enabled</option>
-              <option v-for="source in inlets" :key="source.id" :value="source.id">
-                {{ source.name }}
-              </option>
-            </select>
-          </label>
-          <small
-            >Each span reaches {{ HOSE_RANGE }} m. Place junctions to extend a line or switch them
-            off to isolate it.</small
-          >
+            v-model="selectedInlet"
+            label="Water inlet"
+            :options="inletOptions"
+            @change="colony.save()"
+          />
+          <InfoTooltip
+            label="Irrigation information"
+            :text="`Each span reaches ${HOSE_RANGE} m. Place junctions to extend a line or switch them off to isolate it.`"
+          />
         </section>
         <template
           v-for="(widget, index) in activeDefinition.widgets"
@@ -341,9 +346,9 @@
                 <div class="recipe-top">
                   <div class="recipe-header-with-icon">
                     <div class="recipe-icon-frame">
-                      <img
-                        :src="getItemIconById(recipe.outputItemId)"
-                        :alt="recipe.name"
+                      <ResourceItemIcon
+                        :item="recipe.outputItemId"
+                        decorative
                         class="recipe-icon-img"
                       />
                     </div>
@@ -354,7 +359,11 @@
                           +{{ recipe.outputQuantity }} {{ formatOutputLabel(recipe.outputItemId) }}
                         </span>
                       </div>
-                      <p class="recipe-desc">{{ recipe.description }}</p>
+                      <InfoTooltip
+                        v-if="recipe.description"
+                        :label="recipe.name + ' information'"
+                        :text="recipe.description"
+                      />
                     </div>
                   </div>
                 </div>
@@ -367,11 +376,7 @@
                       class="resource-pill"
                       :class="getResourceStatusClass(String(resource), required)"
                     >
-                      <img
-                        :src="getItemIconByName(String(resource))"
-                        :alt="String(resource)"
-                        class="pill-icon"
-                      />
+                      <ResourceItemIcon :item="String(resource)" decorative class="pill-icon" />
                       <span>
                         {{ resource }}: {{ materials.count(String(resource)) }}/{{ required }}
                       </span>
@@ -439,7 +444,11 @@
               <div v-for="action in widget.actions" :key="action.id" class="action-row">
                 <div class="action-copy">
                   <span class="action-name">{{ getActionLabel(action.id, action.label) }}</span>
-                  <p v-if="action.description" class="action-desc">{{ action.description }}</p>
+                  <InfoTooltip
+                    v-if="action.description"
+                    :label="getActionLabel(action.id, action.label) + ' information'"
+                    :text="action.description"
+                  />
                   <small
                     v-if="action.id === 'dismantle'"
                     class="salvage-quote"
@@ -511,10 +520,10 @@
               </div>
             </div>
 
-            <p class="automation-footnote">
-              Use Site Plan to draw wires, pipes and conveyors. Automatic water hoses still reach 18
-              m. Configure buffers and Terr-D routes in the production panel.
-            </p>
+            <InfoTooltip
+              label="Automation ports information"
+              text="Use Site Plan to draw wires, pipes and conveyors. Automatic water hoses reach 18 m. Configure buffers and Terr-D routes in the production panel."
+            />
           </section>
         </template>
       </main>
@@ -531,8 +540,11 @@
 </template>
 
 <script setup lang="ts">
+import InfoTooltip from './InfoTooltip.vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
 import { kinds, port } from '@/models/building/SitePlan';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import UtilityPanel from './UtilityPanel.vue';
@@ -565,11 +577,7 @@ import {
   ICraftingRecipe,
   createCraftedItem,
 } from '@/models/building/CraftingRecipe';
-import {
-  getBlueprintIcon,
-  getItemIconById,
-  getItemIconByName,
-} from '@/models/inventory/ItemIconRegistry';
+import { getBlueprintIcon } from '@/models/inventory/ItemIconRegistry';
 
 import ColonyPanel from './ColonyPanel.vue';
 import ProductionPanel from './ProductionPanel.vue';
@@ -651,6 +659,29 @@ const inlets = computed(() => {
         ' m',
     }));
 });
+const selectedInlet = computed<IconSelectValue>({
+  get: () => colony.data.inlets[activeBuildingId.value ?? ''] ?? '',
+  set: (value) => {
+    if (!activeBuildingId.value) return;
+    if (value) colony.data.inlets[activeBuildingId.value] = String(value);
+    else delete colony.data.inlets[activeBuildingId.value];
+  },
+});
+const inletOptions = computed<IconSelectOption[]>(() => [
+  { value: '', label: 'Automatic · nearest enabled', icon: 'pipe' },
+  ...(selectedInlet.value && !inlets.value.some((source) => source.id === selectedInlet.value)
+    ? [
+        {
+          value: String(selectedInlet.value),
+          label: 'Saved inlet unavailable',
+          description: 'Choose another source or Automatic routing',
+          icon: 'warning' as const,
+          disabled: true,
+        },
+      ]
+    : []),
+  ...inlets.value.map((source) => ({ value: source.id, label: source.name, item: 'water' })),
+]);
 const ice = computed(() => {
   const site = buildingStore.placedBuildings.find((b) => b.id === activeBuildingId.value);
   return site?.blueprintId === EXTRACTOR
@@ -798,8 +829,10 @@ const factoryMeter = computed(() => {
   return useProductionStore().data.units[id]?.meter ?? { demandKw: 0, drawKw: 0 };
 });
 
-const machineDemandKw = computed(() =>
-  factoryMeter.value?.demandKw ?? (activeDefinition.value ? getMachineDemandKw(activeDefinition.value) : 0)
+const machineDemandKw = computed(
+  () =>
+    factoryMeter.value?.demandKw ??
+    (activeDefinition.value ? getMachineDemandKw(activeDefinition.value) : 0)
 );
 
 const machineInternalPowerKw = computed(() =>
@@ -1016,6 +1049,38 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.console-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.console-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.console-heading h2 {
+  flex: 1;
+  min-width: 0;
+}
+.action-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recipe-header-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.recipe-header-copy .recipe-title-row {
+  flex: 1;
+  min-width: 0;
+}
+
 .machine-menu-overlay {
   position: fixed;
   inset: 0;

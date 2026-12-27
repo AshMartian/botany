@@ -125,13 +125,15 @@ onBeforeUnmount(() => {
   flex: none;
   align-items: center;
 }
-.info-tooltip-trigger {
+.info-tooltip > button.info-tooltip-trigger {
   display: inline-flex;
+  box-sizing: border-box;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-width: 36px;
-  min-height: 36px;
+  min-width: 44px;
+  min-height: 44px;
   border: 1px solid transparent;
   border-radius: 7px;
   background: transparent;

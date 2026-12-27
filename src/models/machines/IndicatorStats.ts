@@ -10,7 +10,7 @@ import {
 import { isModular, motorDemand, BATTERY_KWH } from './FactoryEnergy';
 import {
   bufferCapacity,
-  stockSize,
+  usedCapacity,
   PRODUCTION_BLUEPRINTS,
   type ProductionSite,
 } from './Production';
@@ -36,7 +36,7 @@ export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
       unit?.cargo ? unit.cargo.quantity + ' ' + getItemDisplayName(unit.cargo.itemId) : 'Empty'
     );
   } else if ((PRODUCTION_BLUEPRINTS as readonly string[]).includes(type)) {
-    add('Buffer', stockSize(unit?.stock ?? {}) + ' / ' + bufferCapacity(type));
+    add('Buffer', usedCapacity(unit) + ' / ' + bufferCapacity(type));
     if (isModular(site))
       add('Active orders', String(unit?.bays?.filter((b) => b?.batches).length ?? 0));
     else if (type === 'replicator_01' || type === 'industrial_factory_01')

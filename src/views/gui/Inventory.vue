@@ -141,8 +141,10 @@
 </template>
 
 <script lang="ts">
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue';
+import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { useAppStore } from '@/stores/appStore';
 import type { InventoryItemWithPosition } from '@/stores/inventoryStore';
 import { equipment, gearId, type EquipmentSlot } from '@/models/inventory/Equipment';
@@ -345,12 +347,12 @@ export default defineComponent({
 
     // Add keyboard event handling
     const handleKeyDown = (event: KeyboardEvent) => {
+      const code = gameplayCode(event);
       if (
         isOpen.value &&
-        (event.code === 'Escape' || event.code === 'KeyI' || event.code === 'Tab')
+        (code === 'Escape' || ((code === 'KeyI' || code === 'Tab') && acceptsShortcut(event)))
       ) {
-        console.log('Closing inventory via key press');
-        closeInventory();
+        if (!event.repeat) closeInventory();
         event.preventDefault();
         event.stopImmediatePropagation();
         return false;
@@ -375,17 +377,7 @@ export default defineComponent({
       onItemHoverEnd();
       gearError.value = '';
       selectedStackId.value = null;
-      // re-capture the cursor
-      try {
-        const canvas = document.getElementById('canvas');
-        if (canvas && canvas.requestPointerLock && !useAppStore().isMobile) {
-          void canvas
-            .requestPointerLock()
-            ?.catch((error) => console.warn('Pointer lock unavailable:', error));
-        }
-      } catch (error) {
-        console.warn('Pointer lock request failed:', error);
-      }
+      if (!useAppStore().isMobile) requestGamePointer();
 
       // Use Pinia action instead of Vuex mutation
       inventoryStore.toggleInventory();

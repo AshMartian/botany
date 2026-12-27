@@ -105,7 +105,8 @@ it('shows draft resources separately from the committed cycle and never animates
   expect(view.getByTestId('production-flow').classList.contains('is-running')).toBe(false);
   expect(view.getByTestId('station-status').textContent).toContain('Output');
   const before = JSON.stringify(p.data);
-  await fireEvent.update(view.getByLabelText('Automatic recipe'), 'melt_water_ice');
+  await fireEvent.click(view.getByRole('combobox', { name: 'Automatic recipe' }));
+  await fireEvent.click(view.getByRole('option', { name: /Melt Water Ice/i }));
   expect(view.getByText('Unsaved order')).toBeTruthy();
   const live = view.getByTestId('production-flow');
   expect(live.textContent).toContain('Regolith');

@@ -25,6 +25,8 @@ it('projects and picks the same world point inside the reserved inspector viewpo
   try {
     view = new ConstructionView(scene, { x: 0, z: 0, y: 0 });
     view.setViewport(0.65);
+    expect(scene.activeCamera?.viewport.width).toBe(1);
+    scene.activeCamera?.getProjectionMatrix(true);
     const focus = view.project({ x: 0, z: 0 }, 1, 0)!;
     expect(parseFloat(focus.left!)).toBeCloseTo((innerWidth * 0.65) / 2, 3);
     expect(parseFloat(focus.top!)).toBeCloseTo(innerHeight / 2, 3);

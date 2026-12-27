@@ -1,3 +1,4 @@
+import { gases } from '../machines/PipeMedia';
 // src/models/building/CraftingRecipe.ts
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import {
@@ -32,6 +33,9 @@ export type CraftableItemId =
   | 'iron_ore'
   | 'silica_ore'
   | 'silicon'
+  | 'oxygen'
+  | 'hydrogen'
+  | 'methane'
   | 'water'
   | 'regolith'
   | 'soil'
@@ -78,6 +82,18 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       return new Iron(safeQuantity).serialize();
     case 'silicon':
       return new Silicon(safeQuantity).serialize();
+    case 'oxygen':
+    case 'hydrogen':
+    case 'methane':
+      return {
+        id: outputItemId,
+        name: gases[outputItemId].name,
+        quantity: safeQuantity,
+        iconPath: '/resources/graphics/textures/items/' + outputItemId + '.svg',
+        maxStackSize: 30,
+        stackable: true,
+        consumable: false,
+      };
     case 'water':
       return new Water(safeQuantity).serialize();
     case 'soil':
@@ -360,6 +376,40 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputQuantity: 3,
     requiresBuildingId: 'replicator_01',
     tags: ['Polar', 'CO2', 'Cooling', 'Electronics'],
+  },
+
+  {
+    id: 'capture_oxygen',
+    name: 'Capture oxygen',
+    description: 'Split water and collect the oxygen fraction for drone fuel.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { Water: 1 },
+    outputItemId: 'oxygen',
+    outputQuantity: 2,
+    tags: ['Gas', 'Fuel'],
+  },
+  {
+    id: 'capture_hydrogen',
+    name: 'Capture hydrogen',
+    description: 'Split water and collect the hydrogen fraction for methane production.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { Water: 1 },
+    outputItemId: 'hydrogen',
+    outputQuantity: 2,
+    tags: ['Gas', 'Fuel'],
+  },
+  {
+    id: 'synthesize_methane',
+    name: 'Synthesize methane',
+    description: 'Process frozen CO₂ and hydrogen for the factory flight deck.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { 'Frozen CO2': 1, Hydrogen: 2 },
+    outputItemId: 'methane',
+    outputQuantity: 1,
+    tags: ['Gas', 'Fuel'],
   },
 ];
 

@@ -1,3 +1,4 @@
+import { installTerrainCollisions } from '@/models/terrain/TerrainCollisions';
 import {
   Engine,
   RollingAverage,
@@ -17,6 +18,7 @@ export default class GameScene {
 
   constructor(engine: Engine) {
     this.babylonScene = new BabylonScene(engine);
+    installTerrainCollisions(this.babylonScene);
     globalThis.scene = this.babylonScene;
     this.engine = engine;
     performanceService.attach(this.babylonScene, 'surface');

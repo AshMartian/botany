@@ -1,5 +1,5 @@
 <template>
-  <MachineJobPanel v-if="site" class="trade" data-testid="trade-panel">
+  <MachineJobPanel v-if="site" class="trade" data-testid="trade-panel" :aria-busy="busyHere">
     <h3>Funded orbital trade</h3>
     <p>
       Each {{ colony.flightTime }}-second powered flight reserves its exports before launch. Repeats
@@ -24,78 +24,100 @@
       <p class="trade-cargo" role="status">
         <template v-if="job.escrow">
           {{ job.escrow.kind === 'export' ? 'Reserved exports' : 'Held imports' }}:
-          {{
-            Object.entries(job.escrow.stock)
-              .map(([id, q]) => `${q} ${productionItem(id).name}`)
-              .join(' · ')
-          }}
+          <span class="manifest-resources"
+            ><span v-for="(quantity, id) in job.escrow.stock" :key="id"
+              ><ResourceItemIcon :item="String(id)" decorative />{{ quantity }}
+              {{ productionItem(String(id)).name }}</span
+            ></span
+          >
         </template>
         <template v-else>No cargo reserved · new flights require funded exports.</template>
       </p>
       <div class="trade-actions">
-        <button :disabled="production.busy" @click="production.pauseTrade(site.id)">
-          {{ job.enabled ? 'Pause' : 'Resume' }} trade
+        <button type="button" :disabled="busyHere || !production.ready" @click="pause">
+          <WorldBuildIcon :name="job.enabled ? 'pause' : 'play'" /><span>{{
+            pendingAction === 'pause' ? 'Saving…' : job.enabled ? 'Pause trade' : 'Resume trade'
+          }}</span>
         </button>
         <button
-          :disabled="production.busy || !job.escrow"
-          @click="production.recoverTrade(site.id)"
+          type="button"
+          :disabled="busyHere || !production.ready || !job.escrow"
+          @click="recover"
         >
-          {{
-            !job.escrow
-              ? 'No cargo to recover'
-              : job.escrow.kind === 'export'
-                ? 'Cancel and recover exports'
-                : 'Collect held imports'
-          }}
+          <WorldBuildIcon :name="job.escrow?.kind === 'export' ? 'undo' : 'collect'" /><span
+            >{{
+              pendingAction === 'recover'
+                ? 'Recovering cargo…'
+                : !job.escrow
+                  ? 'No cargo to recover'
+                  : job.escrow.kind === 'export'
+                    ? 'Cancel and recover exports'
+                    : 'Collect held imports'
+            }}
+          </span>
         </button>
       </div>
     </div>
-    <form @submit.prevent="production.configureTrade(site.id, offer, source, destination, repeat)">
+    <form @submit.prevent="saveTrade">
+      <IconSelect
+        v-model="offer"
+        label="Barter offer"
+        :options="offerOptions"
+        :disabled="busyHere || !production.ready"
+      />
+      <IconSelect
+        v-model="source"
+        label="Export Storage Zone"
+        :options="sourceOptions"
+        placeholder="Choose source"
+        :disabled="busyHere || !production.ready"
+      />
+      <IconSelect
+        v-model="destination"
+        label="Import Storage Zone"
+        :options="destinationOptions"
+        placeholder="Choose destination"
+        :disabled="busyHere || !production.ready"
+      />
       <label
-        >Barter offer<select v-model="offer">
-          <option v-for="o in TRADE_OFFERS" :key="o.id" :value="o.id">{{ o.name }}</option>
-        </select></label
+        ><input v-model="repeat" type="checkbox" :disabled="busyHere || !production.ready" />Repeat
+        while exports are available</label
       >
-      <label
-        >Export Storage Zone<select v-model="source">
-          <option value="">Choose source</option>
-          <option v-for="s in zones" :key="s.id" :value="s.id">
-            {{ zoneName(s.id) }}
-          </option>
-        </select></label
-      >
-      <label
-        >Import Storage Zone<select v-model="destination">
-          <option value="">Choose destination</option>
-          <option v-for="s in zones" :key="s.id" :value="s.id">
-            {{ zoneName(s.id) }}
-          </option>
-        </select></label
-      >
-      <label><input v-model="repeat" type="checkbox" />Repeat while exports are available</label>
+      <p class="trade-range">
+        Source and destination Storage Zones must be within 80 m of this pad.
+      </p>
       <p class="trade-summary" data-testid="trade-offer-summary" role="status">
         <strong>Per flight: {{ selectedOffer?.name }}</strong>
         <span>From {{ zoneName(source) }} → {{ zoneName(destination) }}</span>
       </p>
-      <button :disabled="production.busy || !!job?.escrow || !production.ready">
-        Save paid trade
+      <button
+        type="submit"
+        :disabled="busyHere || !!job?.escrow || !production.ready || !selectionValid"
+      >
+        <WorldBuildIcon name="save" />{{
+          pendingAction === 'save' ? 'Saving paid trade…' : 'Save paid trade'
+        }}
       </button>
     </form>
-    <p v-if="production.message" role="status">{{ production.message }}</p>
+    <p v-if="feedback || production.message" role="status" aria-live="polite">
+      {{ feedback || production.message }}
+    </p>
   </MachineJobPanel>
 </template>
 <script setup lang="ts">
 import MachineJobPanel from './MachineJobPanel.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref, watch } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
-import { localStorageSites } from '@/models/machines/MaterialAccess';
 import { worldPosition } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
 import { TRADE_OFFERS, TRADE_SECONDS } from '@/models/machines/Trade';
-import { productionItem } from '@/models/machines/Production';
+import { productionItem, bufferCapacity, stockSize } from '@/models/machines/Production';
 const production = useProductionStore(),
   machines = useMachineStore(),
   buildings = useBuildingStore(),
@@ -104,9 +126,16 @@ const production = useProductionStore(),
   source = ref(''),
   destination = ref(''),
   repeat = ref(false);
+const pendingAction = ref<'' | 'save' | 'pause' | 'recover'>(''),
+  feedback = ref('');
+const busyHere = computed(() => pendingAction.value !== '');
+const offerOptions = computed<IconSelectOption[]>(() =>
+  TRADE_OFFERS.map((o) => ({ value: o.id, label: o.name, item: o.id }))
+);
+const props = defineProps<{ siteId?: string }>();
 const site = computed(() =>
   buildings.placedBuildings.find(
-    (s) => s.id === machines.activeBuildingId && s.blueprintId === 'landing_pad_01'
+    (s) => s.id === (props.siteId ?? machines.activeBuildingId) && s.blueprintId === 'landing_pad_01'
   )
 );
 const selectedOffer = computed(() => TRADE_OFFERS.find((o) => o.id === offer.value));
@@ -119,18 +148,105 @@ function zoneName(id: string) {
     : 'unavailable Storage Zone';
 }
 const job = computed(() => (site.value ? production.data.trades?.[site.value.id] : undefined));
-const zones = computed(() =>
-  site.value
-    ? localStorageSites(
-        buildings.placedBuildings,
-        worldPosition(site.value, WorldManager.getGlobalPlayerPosition()),
-        WorldManager.getGlobalPlayerPosition()
-      )
-    : []
+const zones = computed(() => {
+  if (!site.value) return [];
+  // Match configureTrade's pad-local80m rule; construction supply remains300m.
+  const origin = WorldManager.getGlobalPlayerPosition(),
+    pad = worldPosition(site.value, origin);
+  return buildings.placedBuildings
+    .filter((zone) => {
+      if (zone.blueprintId !== 'storage_depot_01') return false;
+      const point = worldPosition(zone, origin);
+      return Math.hypot(point.x - pad.x, point.z - pad.z) <= 80;
+    })
+    .sort((a, b) => a.id.localeCompare(b.id));
+});
+const selectionValid = computed(
+  () =>
+    zones.value.some((zone) => zone.id === source.value) &&
+    zones.value.some((zone) => zone.id === destination.value)
 );
+function zoneOptions(selected: string, direction: 'export' | 'import'): IconSelectOption[] {
+  return [
+    {
+      value: '',
+      label: direction === 'export' ? 'Choose source' : 'Choose destination',
+      icon: 'cargo',
+    },
+    ...(selected && !zones.value.some((zone) => zone.id === selected)
+      ? [
+          {
+            value: selected,
+            label: zoneName(selected),
+            description: 'Saved zone unavailable or beyond 80 m of this pad',
+            icon: 'warning' as const,
+            disabled: true,
+          },
+        ]
+      : []),
+    ...zones.value.map((zone) => {
+      const stock = production.data.units[zone.id]?.stock ?? {};
+      const exports = Object.keys(selectedOffer.value?.inputs ?? {})
+        .map((id) => `${stock[id] ?? 0} ${productionItem(id).name}`)
+        .join(' · ');
+      return {
+        value: zone.id,
+        label: zoneName(zone.id),
+        icon: 'cargo' as const,
+        description:
+          direction === 'export'
+            ? exports
+            : `${Math.max(0, bufferCapacity('storage_depot_01') - stockSize(stock))} free slots`,
+      };
+    }),
+  ];
+}
+const sourceOptions = computed(() => zoneOptions(source.value, 'export'));
+const destinationOptions = computed(() => zoneOptions(destination.value, 'import'));
+async function act(
+  kind: 'save' | 'pause' | 'recover',
+  operation: (id: string) => Promise<boolean>
+) {
+  if (!site.value || busyHere.value || !production.ready) return;
+  const id = site.value.id;
+  pendingAction.value = kind;
+  feedback.value = '';
+  try {
+    const ok = await operation(id);
+    if (site.value?.id === id)
+      feedback.value =
+        production.message || (ok ? 'Trade action saved.' : 'Trade action could not be saved.');
+  } catch (error) {
+    if (site.value?.id === id)
+      feedback.value =
+        error instanceof Error
+          ? error.message
+          : 'Trade action could not be confirmed. Review cargo before retrying.';
+  } finally {
+    pendingAction.value = '';
+  }
+}
+function saveTrade() {
+  if (job.value?.escrow) return;
+  if (!selectionValid.value) {
+    feedback.value = 'Choose source and destination Storage Zones within 80 m of this pad.';
+    return;
+  }
+  return act('save', (id) =>
+    production.configureTrade(id, offer.value, source.value, destination.value, repeat.value)
+  );
+}
+function pause() {
+  return act('pause', (id) => production.pauseTrade(id));
+}
+function recover() {
+  if (!job.value?.escrow) return;
+  return act('recover', (id) => production.recoverTrade(id));
+}
 watch(
   () => site.value?.id,
   () => {
+    feedback.value = '';
     const o = job.value;
     offer.value = o?.offerId ?? 'silicon';
     source.value = o?.sourceId ?? '';
@@ -163,6 +279,10 @@ watch(
   gap: 8px;
 }
 .trade-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
   margin: 0;
 }
@@ -204,5 +324,24 @@ p {
   padding: 10px;
   border-left: 3px solid #6bc6ce;
   background: #152c39;
+}
+.trade-range {
+  flex: 1 1 100%;
+  font-size: 0.85rem;
+}
+.trade-actions button span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.manifest-resources,
+.manifest-resources > span {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.manifest-resources :deep(.resource-item-icon) {
+  width: 26px;
+  height: 26px;
 }
 </style>

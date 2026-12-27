@@ -1,3 +1,4 @@
+import {dependsOn} from '@/models/machines/Worksite';
 import { defineStore } from 'pinia';
 import { useProductionStore } from './productionStore';
 import { useBuildingStore } from './buildingStore';
@@ -58,6 +59,7 @@ export const useRecoveryStore = defineStore('recovery', {
         if (
           !(await p.transact(({ production }) => {
             if (!production.recovery?.[key]) {
+              if(dependsOn(production,id)) throw Error('Remove planned connections first.');
               if (stopInUse(production, id)) throw new Error('This stop is in use by a hauler.');
               const unit = production.units[id];
               if (unit?.bays?.some(Boolean) || unit?.belts?.length || usedCapacity(unit))

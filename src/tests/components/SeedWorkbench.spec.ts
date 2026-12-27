@@ -151,14 +151,19 @@ it('rejects a stale selection when changing sockets and accepts every size on th
   const cap = { ...seed(1), flower: wildPlant('iris', 1, 'mushroom') };
   useInventoryStore().setItems([tree, cap]);
   const view = render(SeedPicker, { props: { modelValue: tree.stackId, socket: 'Large' } });
+  const open = () =>
+    fireEvent.click(view.getByRole('combobox', { name: 'Seeds in your backpack' }));
   const choices = () =>
-    Array.from((view.getByLabelText('Choose a seed packet') as HTMLSelectElement).options)
-      .slice(1)
-      .map((o) => o.disabled);
+    view.getAllByRole('option').map((o) => o.getAttribute('aria-disabled') === 'true');
+  await open();
   expect(choices()).toEqual([false, false]);
+  await fireEvent.keyDown(view.getByRole('combobox'), { key: 'Escape' });
   await view.rerender({ socket: 'Small' });
+  await open();
   expect(choices()).toEqual([true, false]);
   expect(view.emitted('update:modelValue')).toContainEqual(['']);
+  await fireEvent.keyDown(view.getByRole('combobox'), { key: 'Escape' });
   await view.rerender({ socket: undefined, modelValue: '' });
+  await open();
   expect(choices()).toEqual([false, false]);
 });

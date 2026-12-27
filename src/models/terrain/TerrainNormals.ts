@@ -119,3 +119,63 @@ export function stitchTerrainNormalEdges<T extends TerrainNormalPatch>(
   for (const patch of dirty) copyEdgeNormalsToSkirt(patch.normals, patch.resolution);
   return dirty;
 }
+
+// Only the outer vertices move during tile stitching. Their neighbouring
+// vertices need both adjoining rows of triangles, in the original face order.
+const rims = new Map<number, { vertices: number[]; faces: Uint32Array; write: number[] }>();
+function surfaceRim(indices: Uint32Array | number[], n: number) {
+  const known = rims.get(n);
+  if (known) return known;
+  const vertices: number[] = [],
+    faces: number[] = [],
+    write: number[] = [];
+  const ids = new Map<number, number>();
+  for (let z = 0; z < n - 1; z++)
+    for (let x = 0; x < n - 1; x++) {
+      if (x >= 2 && x < n - 3 && z >= 2 && z < n - 3) continue;
+      const start = (z * (n - 1) + x) * 6;
+      for (let i = start; i < start + 6; i++) {
+        const v = indices[i];
+        let id = ids.get(v);
+        if (id === undefined) {
+          id = vertices.length;
+          ids.set(v, id);
+          vertices.push(v);
+          const col = v % n,
+            row = Math.floor(v / n);
+          if (col < 2 || col >= n - 2 || row < 2 || row >= n - 2) write.push(id);
+        }
+        faces.push(id);
+      }
+    }
+  const rim = { vertices, faces: new Uint32Array(faces), write };
+  rims.set(n, rim);
+  return rim;
+}
+
+/** For the uncut HeightmapParser grid only, including its original edges before excavation. */
+export function updateStitchedNormals(
+  positions: Float32Array,
+  indices: Uint32Array | number[],
+  n: number,
+  normals: Float32Array
+) {
+  const { vertices, faces, write } = surfaceRim(indices, n);
+  const points = new Float32Array(vertices.length * 3),
+    updated = new Float32Array(points.length);
+  for (let i = 0; i < vertices.length; i++) {
+    const v = vertices[i] * 3;
+    points[3 * i] = positions[v];
+    points[3 * i + 1] = positions[v + 1];
+    points[3 * i + 2] = positions[v + 2];
+  }
+  VertexData.ComputeNormals(points, faces, updated);
+  for (const i of write) {
+    const v = vertices[i] * 3;
+    normals[v] = updated[3 * i];
+    normals[v + 1] = updated[3 * i + 1];
+    normals[v + 2] = updated[3 * i + 2];
+  }
+  copyEdgeNormalsToSkirt(normals, n);
+  return normals;
+}

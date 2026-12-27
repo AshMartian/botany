@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import InfoTooltip from './InfoTooltip.vue';
+import BiologyIcon from './BiologyIcon.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 import { flowerBeds, validFlower } from '@/models/biology/FlowerGenes';
 import { sowCost } from '@/models/biology/Garden';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -47,43 +50,51 @@ async function act(index: number, replace = false) {
 
 <template>
   <section v-if="dome && dome.health !== 0" class="flowers" aria-label="Flower beds">
-    <h4>Flower beds</h4>
-    <small v-if="!dome.flowers"
-      >Wildflowers appear at 25% forest growth after Forest succession research.</small
-    >
+    <header>
+      <b>Seed beds</b
+      ><InfoTooltip
+        label="Flower bed help"
+        :text="
+          'Mature flowers yield two seeds and regrow. Take two seed packets to the Biological Research Center to create a new species. Replacing a flower spends one seed and ' +
+          sowCost +
+          ' nutrients. Harvest first to keep its seeds.'
+        "
+      />
+    </header>
+    <div v-if="!dome.flowers" class="locked">
+      <BiologyIcon name="flower" /><span>Wildflowers at 25% forest</span
+      ><InfoTooltip
+        label="Flower beds unlock help"
+        text="Complete Forest succession research and reach 25% forest growth to establish wildflower beds."
+      />
+    </div>
     <template v-else>
-      <small
-        >Harvest two seeds per bloom. Take a pair to the Biological Research Center to create a new
-        species.</small
-      >
-      <small v-if="dome.nutrients <= 0">Feed the dome to resume flower growth.</small>
+      <small v-if="dome.nutrients <= 0" class="bed-warning">Needs nutrients</small>
       <select v-if="seeds.length" v-model="packet" aria-label="Seed to plant">
-        <option value="">Choose a seed to plant…</option>
+        <option value="">Replace with seed…</option>
         <option v-for="(s, i) in seeds" :key="s.id" :value="s.id">
           {{ i + 1 }} · {{ s.genes.name }} · G{{ s.genes.generation }}
         </option>
       </select>
-      <small v-if="packet"
-        >Replacing a flower uses one seed and {{ sowCost }} nutrients. Harvest it first to keep its
-        seeds.</small
-      >
       <div v-for="(plot, i) in dome.flowers" :key="i" class="flower">
+        <BiologyIcon name="flower" :style="{ color: 'hsl(' + plot.genes.hue + ' 60% 72%)' }" />
         <div>
-          <strong
-            ><i :style="{ background: 'hsl(' + plot.genes.hue + ' 68% 68%)' }"></i
-            >{{ plot.genes.name }}</strong
-          >
           <small
             >{{ flowerBeds[i].label }} · G{{ plot.genes.generation }} ·
-            {{ plot.growth === 1 ? 'Seed ready' : Math.floor(plot.growth * 100) + '%' }}</small
-          >
+            {{ plot.growth === 1 ? 'Ready' : Math.floor(plot.growth * 100) + '%' }}</small
+          ><strong>{{ plot.genes.name }}</strong
+          ><progress
+            :value="plot.growth"
+            max="1"
+            :aria-label="flowerBeds[i].label + ' flower growth'"
+          />
         </div>
         <button
           :disabled="busy || plot.growth < 1"
           :aria-label="'Harvest ' + flowerBeds[i].label + ' seeds'"
           @click="act(i)"
         >
-          Harvest ×2
+          <WorldBuildIcon name="collect" />×2
         </button>
         <button
           v-if="packet"
@@ -91,10 +102,10 @@ async function act(index: number, replace = false) {
           :aria-label="'Replace ' + flowerBeds[i].label + ' flower'"
           @click="act(i, true)"
         >
-          Replace
+          <WorldBuildIcon name="reset" />{{ sowCost }}<BiologyIcon name="nutrients" />
         </button>
       </div>
-      <small role="status">{{ message }}</small>
+      <small v-if="message" role="status">{{ message }}</small>
     </template>
   </section>
 </template>
@@ -102,64 +113,94 @@ async function act(index: number, replace = false) {
 .flowers {
   display: grid;
   gap: 8px;
-  border-top: 1px solid #304d50;
-  margin-top: 8px;
-  padding-top: 12px;
-  color: #d6e9df;
-  font-size: 13px;
+  color: #d8e7d1;
+  font: 12px/1.4 system-ui;
   min-width: 0;
 }
-h4 {
-  margin: 0;
-  font-size: 14px;
+header,
+.locked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+header b,
+.locked > span {
+  flex: 1;
 }
 small {
-  font-size: 12px;
-  line-height: 1.4;
-  color: #adcac4;
+  font-size: 10px;
+  color: #a4bc9d;
 }
 select,
 button {
-  background: #17383a;
-  color: #c6f5dd;
+  background: #19362b;
+  color: #cce7c3;
   font: inherit;
-  border: 1px solid #41645c;
+  border: 1px solid #416043;
   border-radius: 6px;
-  padding: 7px;
+  min-height: 44px;
+  padding: 6px;
+  min-width: 0;
 }
 select {
   width: 100%;
-  min-width: 0;
 }
 button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   cursor: pointer;
-  min-height: 36px;
 }
 button:disabled {
+  opacity: 0.45;
   cursor: default;
-  opacity: 0.5;
 }
-button:hover:enabled {
-  border-color: #80d5bf;
+button:enabled:hover {
+  border-color: #a1c48c;
+}
+button:focus-visible,
+select:focus-visible {
+  outline: 2px solid #b4eac0;
+  outline-offset: 2px;
 }
 .flower {
   display: flex;
-  gap: 5px;
+  gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-  border-top: 1px solid #284246;
-  padding-top: 7px;
+  border: 1px solid #31513c;
+  border-radius: 8px;
+  padding: 8px;
+  background: #162f24;
 }
-.flower div {
-  flex: 1 0 135px;
+.flower > div {
+  flex: 1 1 130px;
   display: grid;
-  gap: 3px;
+  gap: 4px;
+  min-width: 0;
 }
-i {
-  display: inline-block;
-  border-radius: 50%;
-  width: 8px;
-  height: 8px;
-  margin-right: 6px;
+.flower strong {
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 500;
+}
+.flower button > .biology-icon {
+  width: 14px;
+  height: 14px;
+}
+.flower button .build-icon {
+  width: 17px;
+  height: 17px;
+}
+progress {
+  height: 3px;
+  width: 100%;
+  border: 0;
+  accent-color: #a8c98a;
+}
+.bed-warning {
+  color: #e1b988;
 }
 </style>

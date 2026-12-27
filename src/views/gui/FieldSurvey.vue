@@ -112,6 +112,7 @@
   </aside>
 </template>
 <script setup lang="ts">
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { Matrix, Vector3, Viewport } from '@babylonjs/core';
@@ -185,24 +186,21 @@ function ride(index: number) {
   updateReadout();
 }
 function key(e: KeyboardEvent) {
-  if (visible.value && lift.value && !e.repeat && (e.code === 'PageUp' || e.code === 'PageDown')) {
+  if (e.repeat || !acceptsShortcut(e) || isGameplayInputBlocked()) return;
+  const code = gameplayCode(e);
+  if (visible.value && lift.value && (code === 'PageUp' || code === 'PageDown')) {
     e.preventDefault();
     const { current, stops } = lift.value;
-    ride((current + (e.code === 'PageUp' ? 1 : -1) + stops.length) % stops.length);
+    ride((current + (code === 'PageUp' ? 1 : -1) + stops.length) % stops.length);
     return;
   }
-  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || isGameplayInputBlocked()) return;
-  if (
-    e.code === 'KeyN' &&
-    visible.value &&
-    !(e.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]')
-  ) {
+  if (code === 'KeyN' && visible.value) {
     e.preventDefault();
     if (buildings.isPlacing) buildings.openConstruction();
     else buildings.enterWorldBuild();
   }
-  if (e.code === 'KeyV') colony.scan = !colony.scan;
-  if (e.code === 'KeyT' && !buildings.isPlacing) {
+  if (code === 'KeyV') colony.scan = !colony.scan;
+  if (code === 'KeyT' && !buildings.isPlacing) {
     document.exitPointerLock?.();
     machine.openMachine('terr_a', 'terr_a');
   }

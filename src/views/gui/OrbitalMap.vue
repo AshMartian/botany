@@ -209,6 +209,7 @@
 </template>
 
 <script setup lang="ts">
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import performanceService from '@/services/PerformanceService';
 import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { Vector3 } from '@babylonjs/core';
@@ -623,10 +624,8 @@ function updateSites(): void {
   renderer?.setSites(structures.value ? sites.value : [], playerPoint, moss);
 }
 function key(event: KeyboardEvent): void {
-  if (
-    event.code === 'Escape' ||
-    (event.code === 'KeyM' && !(event.target as HTMLElement).closest('input, textarea, select'))
-  ) {
+  const code = gameplayCode(event);
+  if (code === 'Escape' || (code === 'KeyM' && !event.repeat && acceptsShortcut(event))) {
     event.preventDefault();
     event.stopPropagation();
     close();

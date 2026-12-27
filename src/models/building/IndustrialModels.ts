@@ -899,7 +899,8 @@ export function buildWheels(root: TransformNode, prefix: string) {
   tire.rotation.z = Math.PI / 2;
   for (const x of [-0.95, 0.95])
     for (const z of [-0.9, 0, 0.9]) {
-      const part = x === -0.95 && z === -0.9 ? tire : tire.clone(prefix + '_wheel', root);
+      const part = x === -0.95 && z === -0.9 ? tire : tire.createInstance(prefix + '_wheel');
+      part.parent = root;
       part.position.set(x, ROVER_WHEEL_RADIUS, z);
       part.metadata = { roverWheel: true };
     }

@@ -1,3 +1,5 @@
+import { toRaw } from 'vue';
+import { gaugeInstances } from './GaugeInstances';
 import {
   Color3,
   Mesh,
@@ -14,11 +16,8 @@ import {
   type StoragePresentation,
 } from '@/models/machines/StoragePresentation';
 
-/** External instrument panels on sealed crates. Both faces show the whole zone, not extra stock. */
-export function createStorageDisplay(parent: TransformNode) {
-  const scene = parent.getScene();
-  const root = new TransformNode(parent.name + '_storage_display', scene);
-  root.metadata = { presentationOnly: true, inventoryScope: 'whole-zone' };
+function buildDisplay(root: TransformNode) {
+  const scene = root.getScene();
   const materials = new Map<string, StandardMaterial>();
   const material = (hex: string) => {
     const existing = materials.get(hex);
@@ -51,8 +50,6 @@ export function createStorageDisplay(parent: TransformNode) {
     mesh.isPickable = false;
     return mesh;
   };
-  const fillBars: ReturnType<typeof box>[] = [];
-  const groupBars: { mesh: ReturnType<typeof box>; index: number; side: number }[] = [];
   for (const side of [-1, 1]) {
     const z = side * 1.11;
     // Single-bar display is occupancy, with 25/50/75% marks; three bars show composition.
@@ -60,7 +57,6 @@ export function createStorageDisplay(parent: TransformNode) {
     box('capacity_track_' + side, -0.85, 0.79, z + side * 0.014, 0.59, 0.12, '#3f5460');
     const fill = box('capacity_fill_' + side, -0.85, 0.79, z + side * 0.028, 0.59, 0.12, '#72d7f2');
     fill.metadata = { storageGauge: 'capacity', side };
-    fillBars.push(fill);
     for (const tick of [-0.25, 0, 0.25])
       box(
         'tick_' + side + '_' + tick,
@@ -85,7 +81,6 @@ export function createStorageDisplay(parent: TransformNode) {
         group.color
       );
       mesh.metadata = { storageGauge: group.id, side };
-      groupBars.push({ mesh, index, side });
     });
   }
   // Merge backgrounds/ticks locally before attaching to a placed/rebased building.
@@ -104,14 +99,27 @@ export function createStorageDisplay(parent: TransformNode) {
       batch.isPickable = false;
     }
   }
-  root.parent = parent;
-  const setBar = (mesh: ReturnType<typeof box>, center: number, fraction: number, side: number) => {
+  root.onDisposeObservable.addOnce(() => materials.forEach((m) => m.dispose()));
+}
+/** External instrument panels on sealed crates. Both faces show the whole zone, not extra stock. */
+export function createStorageDisplay(parent: TransformNode) {
+  const root = gaugeInstances(parent, 'storage_display', buildDisplay);
+  root.metadata = { presentationOnly: true, inventoryScope: 'whole-zone' };
+  const bars = root.getChildMeshes().filter((m) => m.metadata?.storageGauge);
+  const fillBars = bars.filter((m) => m.metadata.storageGauge === 'capacity');
+  const groupBars = bars
+    .filter((m) => m.metadata.storageGauge !== 'capacity')
+    .map((mesh) => ({
+      mesh,
+      index: STORAGE_GROUPS.findIndex((group) => group.id === mesh.metadata.storageGauge),
+      side: mesh.metadata.side,
+    }));
+  const setBar = (mesh: TransformNode, center: number, fraction: number, side: number) => {
     mesh.setEnabled(fraction > 0);
     mesh.scaling.x = Math.max(0.0001, fraction);
     // Read left-to-right when looking at either side of the structure.
     mesh.position.x = center + (side * (0.59 * (1 - fraction))) / 2;
   };
-  root.onDisposeObservable.addOnce(() => materials.forEach((m) => m.dispose()));
   return {
     root,
     update(snapshot: StoragePresentation) {
@@ -141,16 +149,24 @@ export function startStoragePresentation(scene: Scene) {
     string,
     { parent: TransformNode; display: ReturnType<typeof createStorageDisplay>; signature: string }
   >();
-  let elapsed = 1;
+  // Refresh immediately, then offset gauge work within the 200 ms cycle.
+  let elapsed: number | undefined;
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden) return;
-    elapsed += scene.getEngine().getDeltaTime() / 1000;
-    if (elapsed < 0.2) return;
-    elapsed = 0;
+    if (elapsed === undefined) elapsed = 0.05;
+    else {
+      elapsed += scene.getEngine().getDeltaTime() / 1000;
+      if (elapsed < 0.2) return;
+      elapsed %= 0.2;
+    }
     const live = new Set<string>();
-    for (const site of buildings.placedBuildings) {
+    for (const site of toRaw(buildings.placedBuildings)) {
       if (site.blueprintId !== 'storage_depot_01') continue;
-      const parent = scene.getTransformNodeByName(`placed_${site.id}_root`);
+      const cached = displays.get(site.id)?.parent;
+      const parent =
+        cached && !cached.isDisposed()
+          ? cached
+          : scene.getTransformNodeByName(`placed_${site.id}_root`);
       if (!parent || parent.isDisposed()) continue;
       live.add(site.id);
       let entry = displays.get(site.id);
@@ -160,9 +176,12 @@ export function startStoragePresentation(scene: Scene) {
         displays.set(site.id, entry);
       }
       // The external gauge shows buffered stock only; no path/flight work each frame.
-      const signature = JSON.stringify([production.ready, production.data.units[site.id]?.stock]);
+      const signature = JSON.stringify([
+        production.ready,
+        toRaw(production.data).units[site.id]?.stock,
+      ]);
       if (signature !== entry.signature) {
-        const snapshot = storagePresentation(site, production.data);
+        const snapshot = storagePresentation(site, toRaw(production.data));
         entry.display.root.setEnabled(production.ready);
         entry.display.update(snapshot);
         entry.signature = signature;

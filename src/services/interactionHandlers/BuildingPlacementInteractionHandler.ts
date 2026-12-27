@@ -17,7 +17,7 @@ export class BuildingPlacementInteractionHandler implements InteractionHandler {
     return this.buildingStore.isPlacing;
   }
 
-  getInteractionText(_hit: PickingInfo | null): [string, string?, number?] {
+  getActions(): import('@/stores/playerStore').WorldAction[] {
     const canPlace = this.buildingStore.canPlace;
     const { regolithNeeded, regolithYield } = this.buildingStore.earthworksPreview;
     let buildActionText = canPlace ? 'Build' : '(Cannot Place)';
@@ -33,10 +33,17 @@ export class BuildingPlacementInteractionHandler implements InteractionHandler {
     if (!canPlace && this.placementService.routeConflict)
       buildActionText = this.placementService.routeConflict;
     const click =
-      canPlace && typeof document !== 'undefined' && document.pointerLockElement ? ' or click' : '';
-    const primaryText = `[F] ${buildActionText}${click} / [R] Rotate / [X] Cancel`;
-
-    return [primaryText, 'F', this.priority];
+      canPlace &&
+      typeof document !== 'undefined' &&
+      (document.pointerLockElement ||
+        document.getElementById('canvas')?.dataset.lookMode === 'drag')
+        ? ' or click'
+        : '';
+    return [
+      { key: 'F', icon: 'build', text: buildActionText + click, disabled: !canPlace },
+      { key: 'E', alias: 'R', icon: 'rotate', text: 'Rotate' },
+      { key: 'Q', alias: 'X', icon: 'cancel', text: 'Cancel' },
+    ];
   }
 
   onInteract(_hit: PickingInfo | null, key?: string): void {
@@ -46,9 +53,9 @@ export class BuildingPlacementInteractionHandler implements InteractionHandler {
 
     if (upperKey === 'F') {
       this.placementService.confirmPlacementAttempt();
-    } else if (upperKey === 'R') {
+    } else if (upperKey === 'E' || upperKey === 'R') {
       this.placementService.rotateGhost();
-    } else if (upperKey === 'X') {
+    } else if (upperKey === 'Q' || upperKey === 'X') {
       this.placementService.cancelPlacementAttempt();
     }
   }

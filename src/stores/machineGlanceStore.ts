@@ -1,3 +1,10 @@
+import { useSitePlanStore } from './sitePlanStore';
+import {
+  connectionReadout,
+  floorReadout,
+  type Connection,
+} from '@/models/machines/ConnectionReadout';
+import { beltKey } from '@/models/machines/FactoryEnergy';
 import { LAB, DOME, COMPOSTER } from '@/models/biology/Biosphere';
 import { indicatorStats } from '@/models/machines/IndicatorStats';
 import { faultTrails } from '@/models/machines/FaultTrails';
@@ -12,7 +19,7 @@ import {
   productionItem,
   productionItemIds,
   recipeInputs,
-  stockSize,
+  usedCapacity,
   type ProductionSite,
   type ProductionUnit,
 } from '@/models/machines/Production';
@@ -74,7 +81,7 @@ export function machineGlance(
   if (reading.need) {
     const { itemId, quantity } = reading.need;
     const held = pack.reduce((sum, entry) => sum + (entry.id === itemId ? entry.quantity : 0), 0);
-    const room = bufferCapacity(site.blueprintId) - stockSize(unit.stock);
+    const room = bufferCapacity(site.blueprintId) - usedCapacity(unit);
     const hint =
       held < quantity
         ? 'Pack short by ' + (quantity - held) + ' ' + item(itemId)
@@ -107,6 +114,8 @@ export function machineGlance(
 }
 
 export const useMachineGlanceStore = defineStore('machineGlance', () => {
+  const link = ref(false),
+    internal = ref('');
   const target = ref(''),
     indicator = ref(false),
     span = ref(false),
@@ -125,12 +134,99 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     stored: colony.data.stored,
     disabled: machines.disabledBuildingIds,
     efficiency: machines.powerGridStats.efficiency,
+    wireKw: machines.powerDispatch?.wireKw,
+    siteEfficiency: machines.powerDispatch?.siteEfficiency,
     level: colony.level,
   }));
   // The crosshair and scene lamps share one snapshot per production change.
   const network = computed(() => automationFlow(context.value));
   const trails = computed(() => faultTrails(context.value, network.value, colony.data.inlets));
+  const line = computed(() =>
+    link.value && !internal.value
+      ? production.data.lines?.find((l) => l.id === target.value)
+      : undefined
+  );
+  const belt = computed(() =>
+    internal.value
+      ? production.data.units[target.value]?.belts?.find((b) => beltKey(b) === internal.value)
+      : undefined
+  );
+  const connection = computed<Connection | undefined>(() => {
+    if (!link.value || !production.ready) return;
+    const id = target.value;
+    if (internal.value) {
+      const unit = production.data.units[id];
+      if (!unit) return;
+      if (internal.value === 'junction')
+        return {
+          title: 'Shared rollers',
+          endpoints: 'Factory junction',
+          reading: {
+            state: 'ready',
+            label: 'Multiple belts',
+            detail: 'Aim at a load or a side branch to control one belt.',
+          },
+          edit: 'Edit floor',
+          stats: [],
+        };
+      if (!belt.value) return;
+      const result = floorReadout(unit, belt.value, !!context.value.disabled[id]);
+      if (context.value.disabled[id])
+        result.quick = { kind: 'enable', id, label: 'Enable factory' };
+      if (production.data.recovery?.['building:' + id]?.phase === 'reserved') delete result.quick;
+      return result;
+    }
+    const status = network.value.lines.get(id);
+    return status && line.value
+      ? connectionReadout(context.value, line.value, status, colony.data.names)
+      : undefined;
+  });
+  function editConnection() {
+    if (!near.value || !connection.value) return;
+    if (line.value) buildings.enterWorldBuild(line.value.from, line.value, line.value.id);
+    else {
+      buildings.enterWorldBuild(target.value);
+      if (buildings.worldBuild) buildings.worldBuild.floorBelt = internal.value;
+    }
+  }
+  async function fixConnection() {
+    const fix = connection.value?.quick,
+      id = target.value,
+      run = internal.value;
+    if (!near.value || !fix || pending.value) return;
+    if (fix.kind === 'enable') {
+      if (machines.disabledBuildingIds[fix.id]) machines.toggleMachineEnabled(fix.id);
+      return;
+    }
+    if (fix.kind === 'manage') {
+      buildings.enterWorldBuild(fix.id);
+      return;
+    }
+    pending.value = true;
+    feedback.value = '';
+    try {
+      const plan = useSitePlanStore();
+      const b = belt.value;
+      const ok =
+        fix.kind === 'bay'
+          ? await production.setBayPower(id, fix.index, true)
+          : fix.kind === 'belt'
+            ? b && (await production.setBeltPower(id, b.from, b.to, b.item, !!b.off))
+            : line.value &&
+              (await plan.changeLine(
+                id,
+                false,
+                { ...line.value },
+                fix.kind === 'reserve' ? fix.keep : undefined
+              ));
+      if (!ok && link.value && id === target.value && run === internal.value)
+        feedback.value = (run ? production.message : plan.message) || 'Please try again.';
+    } finally {
+      pending.value = false;
+    }
+  }
   const trace = computed(() => {
+    if (link.value) return;
     if (!target.value) return;
     const cause = trails.value.causes.get(target.value);
     if (!cause) {
@@ -151,12 +247,15 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
   );
   const name = computed(
     () =>
-      site.value &&
-      (colony.data.names[target.value] ||
-        BuildRegistry.getById(site.value.blueprintId)?.name ||
-        'Station')
+      connection.value?.title ||
+      (site.value &&
+        (colony.data.names[target.value] ||
+          BuildRegistry.getById(site.value.blueprintId)?.name ||
+          'Station'))
   );
   const card = computed(() => {
+    if (link.value)
+      return connection.value ? ({ reading: connection.value.reading } as Glance) : undefined;
     if (!site.value) return;
     const reading = network.value.machines.get(target.value);
     if (!reading) return;
@@ -170,12 +269,15 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     );
   });
   const action = computed(() => (!pending.value && near.value ? card.value?.offer : undefined));
-  const stats = computed(() =>
-    indicator.value && site.value ? indicatorStats(context.value, site.value) : []
+  const stats = computed(
+    () =>
+      connection.value?.stats ??
+      (indicator.value && site.value ? indicatorStats(context.value, site.value) : [])
   );
   const powerAction = computed(() => {
     if (
       !near.value ||
+      link.value ||
       !indicator.value ||
       !site.value ||
       pending.value ||
@@ -184,7 +286,10 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
       return;
     return machines.disabledBuildingIds[target.value] ? 'Enable' : 'Standby';
   });
-  function aim(id = '', reachable = false, signal = false, line = false) {
+  function aim(id = '', reachable = false, signal = false, line = false, run?: string) {
+    if (internal.value !== (run ?? '') || link.value !== (run !== undefined)) feedback.value = '';
+    link.value = run !== undefined;
+    internal.value = run ?? '';
     indicator.value = signal;
     span.value = line;
     if (id !== target.value || !reachable) feedback.value = '';
@@ -233,6 +338,10 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     }
   }
   return {
+    connection,
+    editConnection,
+    fixConnection,
+    pending,
     indicator,
     span,
     stats,

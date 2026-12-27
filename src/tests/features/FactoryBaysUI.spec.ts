@@ -68,7 +68,7 @@ it('selects the correct floor slot, prices machines and locks removal behind a c
   await fireEvent.click(button('install'));
   expect(install).toHaveBeenCalledWith(site.id, 5, 'press');
   await waitFor(() => expect(button('remove').disabled).toBe(false));
-  expect((view.getByTestId('factory-recipe') as HTMLSelectElement).value).toBe('craft_wire');
+  expect(view.getByTestId('factory-recipe').getAttribute('data-value')).toBe('craft_wire');
   await fireEvent.click(button('remove'));
   expect(remove).not.toHaveBeenCalled();
   await fireEvent.click(button('confirm-remove'));
@@ -194,9 +194,11 @@ it('connects compatible ports, shows deliveries and switches machines and belts 
   const button = (id: string) => view.getByTestId('factory-' + id) as HTMLButtonElement;
   await fireEvent.click(button('floor-toggle'));
   expect(button('energy').textContent).toContain('Off grid');
-  await fireEvent.update(button('belt-from'), '0');
-  await fireEvent.update(button('belt-to'), '4');
-  expect(button('belt-item').value).toBe('iron');
+  await fireEvent.click(button('belt-from'));
+  await fireEvent.click(view.getByRole('option', { name: /^1 ·/ }));
+  await fireEvent.click(button('belt-to'));
+  await fireEvent.click(view.getByRole('option', { name: /^5 ·/ }));
+  expect(button('belt-item').getAttribute('data-value')).toBe('iron');
   await fireEvent.click(button('connect'));
   expect(connect).toHaveBeenCalledWith(site.id, 0, 4, 'iron');
   await waitFor(() => expect(button('bay-4').disabled).toBe(false));
@@ -222,12 +224,12 @@ it('selects either side of a storage transfer from the illustrated stock display
   unitFor(useProductionStore().data, site.id).stock = { regolith: 6 };
   supplyFactory();
   const view = render(ProductionPanel);
-  const select = view.getByLabelText('Resource') as HTMLSelectElement;
+  const select = view.getByRole('combobox', { name: 'Resource' });
   expect(view.getByTestId('stock-here-regolith').textContent).toContain('6');
   await fireEvent.click(view.getByTestId('stock-pack-iron'));
-  expect(select.value).toBe('iron');
+  expect(select.getAttribute('data-value')).toBe('iron');
   await fireEvent.click(view.getByTestId('stock-here-regolith'));
-  expect(select.value).toBe('regolith');
+  expect(select.getAttribute('data-value')).toBe('regolith');
 });
 
 it('maps tapped and dragged floor points to metres without moving a running machine', async () => {

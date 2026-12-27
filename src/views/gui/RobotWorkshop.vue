@@ -49,7 +49,7 @@
         <i
           class="mark"
           :style="{ '--swatch': (group.part && d[partColor(group.part)]) || d.paint }"
-          :class="{ override: group.part && d[partColor(group.part)] }"
+          :class="{ override: group.part && hasColor(group.part) }"
         ></i>
         <strong>{{ group.title }}</strong>
         <small
@@ -108,7 +108,7 @@
         <template v-if="group.part">
           <div class="paint">
             <label
-              >Local paint
+              >Local hull
               <input
                 type="color"
                 :aria-label="group.title + ' paint'"
@@ -118,14 +118,30 @@
               />
             </label>
             <button
-              :disabled="!d[partColor(group.part)]"
+              :disabled="!hasColor(group.part)"
               @click="
-                d[partColor(group.part)] = '';
+                clearPaint(group.part);
                 commit();
               "
             >
               Use palette
             </button>
+          </div>
+          <div class="swatches">
+            <label
+              v-for="tint in tintKeys"
+              :key="tint"
+              :class="{ custom: d[tintKey(group.part, tint)] }"
+            >
+              {{ localColors[tint] }}
+              <input
+                type="color"
+                :id="'terr-a-' + tintKey(group.part, tint)"
+                :aria-label="group.title + ' ' + localColors[tint]"
+                :value="swatch(group.part, tint)"
+                @input="setTint(group.part, tint, $event)"
+              />
+            </label>
           </div>
           <div class="mounts">
             <p>Tap to fit here or drag onto another part</p>
@@ -145,16 +161,37 @@
                 >{{ item }}
               </button>
             </div>
-            <label v-if="d[mount(group.part)] !== 'None'" class="sizing">
-              {{ d[mount(group.part)] }} size · {{ d[scaleKey(group.part)] }}%
-              <input
-                type="range"
-                min="65"
-                max="135"
-                :id="'terr-a-' + scaleKey(group.part)"
-                v-model.number="d[scaleKey(group.part)]"
-              />
-            </label>
+            <template v-if="d[mount(group.part)] !== 'None'">
+              <label class="sizing">
+                {{ d[mount(group.part)] }} size · {{ d[scaleKey(group.part)] }}%
+                <input
+                  type="range"
+                  min="65"
+                  max="135"
+                  :id="'terr-a-' + scaleKey(group.part)"
+                  v-model.number="d[scaleKey(group.part)]"
+                />
+              </label>
+              <div class="grid">
+                <label v-for="axis in travel(group.part)" :key="axis.key" class="sizing"
+                  >{{ axis.label }} · {{ d[axis.key] }}%
+                  <input
+                    type="range"
+                    min="-100"
+                    max="100"
+                    :id="'terr-a-' + axis.key"
+                    v-model.number="d[axis.key]"
+                  />
+                </label>
+              </div>
+              <button
+                class="center-fit"
+                :disabled="!d[shiftKey(group.part)] && !d[slideKey(group.part)]"
+                @click="centerFit(group.part)"
+              >
+                Center fitting
+              </button>
+            </template>
           </div>
         </template>
       </div>
@@ -234,6 +271,13 @@ import {
   contours,
   parts,
   partColor,
+  colorKeys,
+  localColors,
+  tintKey,
+  tintKeys,
+  shiftKey,
+  slideKey,
+  type Tint,
   scaleKey,
   mount,
   fittings,
@@ -307,6 +351,7 @@ const labels = {
   right: 'Right arm',
   aerial: 'Antenna',
   helmet: 'Housing',
+  temples: 'Side panels',
   torso: 'Breastplate',
   spine: 'Abdomen',
   basin: 'Hip guard',
@@ -342,11 +387,15 @@ const groups: Group[] = [
     choices: ['finish'],
     sliders: ['dust', 'wear', 'metal', 'polish', 'plating', 'bevel', 'brightness'],
   },
-  area('head', ['helmet', 'visor', 'optics', 'aerial'], ['head', 'crown', 'jaw', 'neck']),
+  area(
+    'head',
+    ['helmet', 'visor', 'optics', 'temples', 'aerial'],
+    ['head', 'crown', 'jaw', 'neck', 'sight', 'eyeGap', 'aerialHeight']
+  ),
   area('chest', ['torso', 'core'], ['width', 'depth', 'taper', 'breast']),
   area('back', ['dorsal', 'pack'], ['backDepth']),
   area('waist', ['spine'], ['waistWidth']),
-  area('pelvis', ['basin'], ['hips']),
+  area('pelvis', ['basin'], ['hips', 'hipRise', 'hipDepth']),
   area('shoulder', ['shoulders'], ['shoulderWidth', 'span', 'capRoll']),
   area('arm', ['sleeve'], ['arms']),
   area('forearm', ['gauntlet'], ['cuff', 'elbow']),
@@ -394,10 +443,41 @@ function select(id: Section) {
   if (id === selected.value) selected.value = null;
   else reveal(id);
 }
+function hasColor(part: Part) {
+  return colorKeys(part).some((k) => d[k]);
+}
+function clearPaint(part: Part) {
+  for (const key of colorKeys(part)) d[key] = '';
+}
+function swatch(part: Part, tint: Tint) {
+  const fallback =
+    tint === 'fitting' ? d.titanium : (tint === 'trim' && d[partColor(part)]) || d[tint];
+  return d[tintKey(part, tint)] || fallback;
+}
+function setTint(part: Part, tint: Tint, event: Event) {
+  d[tintKey(part, tint)] = (event.target as HTMLInputElement).value;
+}
+function travel(part: Part) {
+  const arms = ['arm', 'forearm', 'shoulder', 'hand'].includes(part);
+  const front = ['back', 'chest', 'waist', 'pelvis'].includes(part);
+  return [
+    { label: front ? 'Left / right' : 'Back / front', key: shiftKey(part) },
+    {
+      label: arms ? 'In / out' : part === 'head' ? 'Left / right' : 'Down / up',
+      key: slideKey(part),
+    },
+  ];
+}
+function centerFit(part: Part) {
+  d[shiftKey(part)] = d[slideKey(part)] = 0;
+  commit();
+}
 function setPaint(part: Part, event: Event) {
   d[partColor(part)] = (event.target as HTMLInputElement).value;
 }
 const icons: Record<Fitting, string> = {
+  Loop: 'M5 19V9a7 7 0 1 1 14 0v10M2 19h6m8 0h6M5 12h14',
+  Manifold: 'M3 19V8a4 4 0 0 1 8 0v11M13 19V8a4 4 0 0 1 8 0v11M2 15h20',
   None: 'M5 5L19 19M19 5L5 19',
   Tube: 'M4 19V9a8 7 0 0 1 16 0v10h-4V9a4 3 0 1 0-8 0v10zM3 15h6m6 0h6',
   Spike: 'M4 20h16v-4H4zM7 16L12 3l5 13',
@@ -968,9 +1048,29 @@ summary {
 .tray {
   gap: 4px;
   display: grid;
-  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.swatches,
+.palette {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+.swatches {
+  margin: 8px 0 12px;
+}
+.swatches input {
+  height: 28px;
+}
+.swatches .custom {
+  color: #8fefdf;
+}
+.center-fit {
+  margin-top: 5px;
+  font-size: 12px;
 }
 .tray button {
+  overflow-wrap: anywhere;
   display: grid;
   place-items: center;
   gap: 4px;
@@ -1012,7 +1112,7 @@ summary {
 }
 @media (max-width: 950px) and (orientation: landscape), (max-width: 400px) {
   .tray {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .grid {
     grid-template-columns: 1fr;

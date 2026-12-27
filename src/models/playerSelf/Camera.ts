@@ -54,6 +54,7 @@ export default class Camera {
     const aspect = engine.getRenderWidth() / Math.max(1, engine.getRenderHeight());
     return offset * Math.min(1, aspect * 1.42);
   }
+  private wheelSurface?: HTMLElement;
   private _wheelListener: ((event: WheelEvent) => void) | null = null; // Store listener
   private _beforeRenderObserver: Observer<Scene> | null = null; // Store observer
 
@@ -105,6 +106,9 @@ export default class Camera {
 
     // Store the listener function
     this._wheelListener = (event: WheelEvent) => {
+      if (event.target !== canvas && event.target !== document.getElementById('controller_look'))
+        return;
+      if (event.ctrlKey) return;
       const inventoryStore = useInventoryStore();
       // Only handle zoom if inventory is not open
       const inventoryOpen = inventoryStore.isOpen || false;
@@ -125,7 +129,8 @@ export default class Camera {
       this.zoomFactor = Scalar.Clamp(this.zoomFactor + delta * ZOOM_SPEED, MIN_ZOOM, MAX_ZOOM);
     };
 
-    canvas.addEventListener('wheel', this._wheelListener);
+    this.wheelSurface = canvas.parentElement ?? canvas;
+    this.wheelSurface.addEventListener('wheel', this._wheelListener, { passive: false });
   }
 
   private attachCamera() {
@@ -239,10 +244,9 @@ export default class Camera {
     console.log('🧹 Cleaning up Camera instance...');
 
     // Remove wheel listener
-    // Use optional chaining for safety during cleanup phases
-    const canvas = this.scene?.getEngine()?.getRenderingCanvas();
-    if (canvas && this._wheelListener) {
-      canvas.removeEventListener('wheel', this._wheelListener);
+    if (this._wheelListener) {
+      this.wheelSurface?.removeEventListener('wheel', this._wheelListener);
+      this.wheelSurface = undefined;
       this._wheelListener = null;
       console.log('   - Removed camera wheel listener');
     } else {

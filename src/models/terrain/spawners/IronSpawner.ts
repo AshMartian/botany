@@ -1,3 +1,4 @@
+import { registerDistancePickup } from '@/models/building/BuildingBounds';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { useColonyStore } from '@/stores/colonyStore';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
@@ -37,6 +38,7 @@ export function attachIronDistanceModel(pickup: Mesh, source: Mesh) {
   distant.receiveShadows = true;
   distant.isPickable = false;
   pickup.addLODLevel(24, distant);
+  registerDistancePickup(pickup,distant,source);
   pickup.onDisposeObservable.addOnce(() => {
     pickup.removeLODLevel(distant);
     distant.dispose();
@@ -67,8 +69,14 @@ export class IronSpawner extends Spawner {
     DEPOSIT_MAX_QUANTITY: 120,
   };
 
-  constructor(scene: Scene) {
+  constructor(scene: Scene, mode: 'render' | 'data' = 'render') {
     super(scene);
+    // The store creates a temporary generator for each new chunk. Only the
+    // persistent scene spawner owns GLBs, ready observers and physics timers.
+    if (mode === 'data') {
+      this.distanceModel = Promise.resolve(null);
+      return;
+    }
     this.prefabPath = '/resources/graphics/prefabs/resources/iron.glb'; // Path to iron ore model
 
     // A small geometry-only asset loads independently. Slow or missing LODs

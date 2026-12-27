@@ -1,7 +1,34 @@
+import {v4 as makeRunId} from 'uuid';
+import {quoteLine,validLine,type LineDraft} from '@/models/building/SitePlan';
+import { outstanding, dockInUse,workAt,moveOrder,dependsOn,commissionLines,allLines,planningSites,orderId,type ConstructionOrder,type Worksite } from '@/models/machines/Worksite';
+import {
+  buildBelt,
+  planBuildStaging,
+  refreshBuildStock,
+  eligibleHauler,
+  deliveryView,
+  finishBuildFreight,
+  sameCost,
+  startBuildFreight,
+} from '@/models/machines/BuildFreight';
+import {
+  constructionSupply,
+  enqueueSupply,
+  type SupplyStep,
+} from '@/models/machines/ConstructionSupply';
+import {
+  resizeJunctions,
+  tuneJunction,
+  type JunctionSide,
+} from '@/models/machines/FactoryJunctions';
+import type { Split as FactoryShare } from '@/models/machines/BranchFlow';
+import { productionPower } from '@/models/machines/TransferFlow';
+import { starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
 import * as flowers from './flowerActions';
 import type { Dials } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
-import { DOME, LAB, MAT, pickSpore, researchers } from '@/models/biology/Biosphere';
+import { DOME, LAB, pickSpore, researchers } from '@/models/biology/Biosphere';
+import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import { useMaterialStore } from './materialStore';
 import { candidatesNear, discoverOre, newOreState } from '@/models/terrain/UndergroundOre';
 import {
@@ -15,7 +42,7 @@ import {
   ORE_DRILL_RANGE,
 } from '@/models/terrain/OreCoordinates';
 import { Vector3 } from '@babylonjs/core';
-import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
+import { dispatchFactoryEnergy, regulatedPower } from '@/models/machines/FactoryEnergy';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
 import {
   defaultPose,
@@ -39,7 +66,14 @@ import {
   emptyBays,
   type BayKind,
 } from '@/models/machines/FactoryBays';
-import { consumeItems, stageMaterials, materialId } from '@/models/machines/MaterialAccess';
+import {
+  consumeItems,
+  storageDistance,
+  debitConstructionMaterials,
+  materialCounts,
+  normalizedMaterialCost,
+  materialId,
+} from '@/models/machines/MaterialAccess';
 import { useColonyStore } from './colonyStore';
 import { newTrade, tradeOffer } from '@/models/machines/Trade';
 import {
@@ -133,20 +167,7 @@ function checkBeltClearance(
 }
 
 export function payConstruction(draft: ProductionDraft, cost: Record<string, number>) {
-  // Stage and spend on the same inventory draft so failed or concurrent
-  // installs cannot leave a partial Storage withdrawal behind.
-  const sources = useMaterialStore()
-    .sources()
-    .filter((s) => draft.production.recovery?.['building:' + s.id]?.phase !== 'reserved');
-  // Storage only supplies the exact deficit, which is consumed below.
-  // A full backpack doesn't need free slots for these transient stacks.
-  stageMaterials(
-    draft,
-    cost,
-    sources,
-    useInventoryStore().maxInventorySize + Object.keys(cost).length
-  );
-  draft.items = consumeItems(draft.items, cost);
+  debitConstructionMaterials(draft, cost, useMaterialStore().sources());
 }
 
 function refundFactory(draft: ProductionDraft, cost: Record<string, number>) {
@@ -164,7 +185,13 @@ function refundFactory(draft: ProductionDraft, cost: Record<string, number>) {
 }
 
 export const useProductionStore = defineStore('production', {
-  state: () => ({ data: newProduction(), ready: false, pending: 0, message: '' }),
+  state: () => ({
+    data: newProduction(),
+    siteMessages: {} as Record<string, string>,
+    ready: false,
+    pending: 0,
+    message: '',
+  }),
   getters: { busy: (state) => state.pending > 0 },
   actions: {
     async transact(operation: (draft: ProductionDraft) => string, quiet = false): Promise<boolean> {
@@ -422,6 +449,25 @@ export const useProductionStore = defineStore('production', {
         return 'Manifest recovered. No export refund is granted for completed imports.';
       });
     },
+    async buildStarterLine(id: string, choice: FactoryStarter) {
+      return this.transact((draft) => {
+        const site = this.site(id);
+        const bays = factorySlots(draft.production, site);
+        const unit = draft.production.units[id];
+        if (bays.some(Boolean) || unit.belts?.length) throw Error('Choose an empty factory floor.');
+        const plan = starterLine(choice, unit.expanded);
+        if (plan.level > useColonyStore().level)
+          throw Error('Requires colony level ' + plan.level + '.');
+        for (const [i, bay] of plan.bays.entries()) {
+          if (bay) checkPlacement(site, plan.bays, i, bay.pose ?? defaultPose(i), !!unit.expanded);
+        }
+        for (const belt of plan.belts) checkBeltClearance(site, plan.bays, belt.from, belt.to);
+        payConstruction(draft, plan.cost);
+        unit.bays = plan.bays;
+        unit.belts = plan.belts;
+        return 'Line installed and queued. Connect power and load the shared buffer.';
+      });
+    },
     async installBay(
       id: string,
       index: number,
@@ -480,7 +526,9 @@ export const useProductionStore = defineStore('production', {
         if (error) throw Error(error);
         checkBeltClearance(site, bays, from, to);
         payConstruction(draft, BELT_COST);
-        belts.push({ from, to, item });
+        const belt = { from, to, item };
+        belts.push(belt);
+        resizeJunctions(belts, belt);
         return 'Belt connected.';
       });
     },
@@ -493,8 +541,21 @@ export const useProductionStore = defineStore('production', {
         if (index === -1) throw Error('Choose an installed belt.');
         refundFactory(draft, BELT_COST);
         releaseBelt(unit, belts[index]);
-        belts.splice(index, 1);
+        const [removed] = belts.splice(index, 1);
+        resizeJunctions(belts, removed);
         return 'Belt refunded. Unused material returned to the factory buffer.';
+      });
+    },
+    async tuneBelt(
+      id: string,
+      key: string,
+      side: JunctionSide,
+      value: FactoryShare | null
+    ): Promise<boolean> {
+      return this.transact(({ production }) => {
+        factorySlots(production, this.site(id));
+        tuneJunction(production.units[id].belts ?? [], key, side, value);
+        return 'Factory routing saved.';
       });
     },
     async setBayPower(id: string, index: number, enabled: boolean): Promise<boolean> {
@@ -530,6 +591,7 @@ export const useProductionStore = defineStore('production', {
         if (!Number.isInteger(batches) || batches < 0 || batches > 100)
           throw Error('Choose 0–100 batches.');
         if (!batches) {
+          delete bay.upcoming;
           bay.batches = bay.progress = 0;
           bay.status = 'Stopped';
           return 'Order stopped. Buffered stock retained.';
@@ -564,6 +626,213 @@ export const useProductionStore = defineStore('production', {
         return `${name} removed. All installation materials returned to inventory.`;
       });
     },
+    supplyPlan(cost: Record<string, number>, draft?: ProductionDraft, siteId?: string) {
+      const stock = useMaterialStore(),
+        colony = useColonyStore();
+      const center = stock.center(),
+        origin = stock.spatialOrigin();
+      const sites = useBuildingStore().placedBuildings.filter(
+        (s) => storageDistance(worldPosition(s, origin), center, origin) <= 80
+      );
+      const state = draft?.production ?? this.data;
+      const sources = stock.sources();
+      const available = materialCounts(draft?.items ?? useInventoryStore().items, state, sources);
+      const plan = constructionSupply(
+        cost,
+        available,
+        state,
+        sites,
+        colony.level,
+        colony.data.disabled,
+        draft?.polarSpent ?? useInventoryStore().polarSpent,
+        siteId
+      );
+      const goal = normalizedMaterialCost(cost);
+      const area = sites.map((s) => s.id);
+      const stores = sources
+        .filter(
+          (s) => area.includes(s.id) && state.recovery?.['building:' + s.id]?.phase !== 'reserved'
+        )
+        .map((s) => s.id);
+      const transport = deliveryView(state, sites, goal);
+      const jobs = plan.steps.map(({ id, recipeId }) => ({ id, recipeId }));
+      const rover = sites.some((s) => eligibleHauler(state, s, colony.data.disabled));
+      const candidate = { area, stores, cost: goal, jobs, pack: {} };
+      const hasBelt = state.lines?.some((l) => buildBelt(transport.request ?? candidate, l));
+      const canHaul =
+        !!hasBelt ||
+        (rover && !!(stores.length || plan.sources.length || (plan.collect.length && jobs.length)));
+      const storageFull =
+        stores.length > 0 &&
+        stores.every((id) => usedCapacity(state.units[id]) >= bufferCapacity('storage_depot_01'));
+      return { ...plan, ...transport, area, stores, goal, jobs, rover, canHaul, storageFull };
+    },
+    worksitePlan(site: ConstructionOrder, draft?: ProductionDraft) {
+      const state = draft?.production ?? this.data;
+      const id = orderId(site);
+      const cost = Object.fromEntries(
+        Object.entries(outstanding(site, state)).map(([item, n]) => [productionItem(item).name, n])
+      );
+      const plan = this.supplyPlan(cost, draft, id);
+      const delivery = deliveryView(state, useBuildingStore().placedBuildings, site.required, id);
+      return { ...plan, ...delivery };
+    },
+    async prioritize(id:string,before?:string){
+      return this.transact(({production})=>{
+        moveOrder(production,id,before);
+        return 'Construction order saved.';
+      });
+    },
+    async planRun(input:LineDraft){
+      const id='site_link_'+makeRunId();
+      const {kind,from,to,item,fast,reserve}=input;
+      const line={kind,from,to,item,fast,reserve,bends:input.bends.map(({x,z})=>({x,z}))};
+      return await this.supplyWorksite(id,line)?id:undefined;
+    },
+    async supplyWorksite(id: string, initial?: Worksite|LineDraft) {
+      return this.transact((draft) => {
+        const state = draft.production;
+        if(initial){
+          if(workAt(state,id))throw Error('Site already planned.');
+          if('building' in initial){
+            if(initial.building.id!==id)throw Error('Site changed.');
+            (state.worksites??={})[id]=initial;
+          }else{
+            const sites=planningSites(state,useBuildingStore().placedBuildings,WorldManager.getGlobalPlayerPosition());
+            const q=quoteLine(initial,sites,allLines(state));
+            if(q.issue)throw Error(q.issue);
+            if([initial.from,initial.to].some(s=>state.recovery?.['building:'+s]?.phase==='reserved'))throw Error('Port being dismantled.');
+            const line={...initial,id,sections:q.sections,progress:0,paused:false};
+            if(!validLine(line,productionItemIds()))throw Error('Check the line settings.');
+            (state.lineSites??={})[id]={line,required:normalizedMaterialCost(q.cost),delivered:{}};
+          }
+          moveOrder(state,id);
+        }
+        const site=workAt(state,id);
+        if (!site || site.sealing) throw Error('Site changed.');
+        const plan = this.worksitePlan(site, draft);
+        if (!plan.issues.length && plan.planned.length) enqueueSupply(state, plan.planned);
+        const request = {
+          siteId: id,
+          area: [...plan.area, id],
+          stores: plan.stores,
+          cost: site.required,
+          jobs: plan.jobs,
+          pack: {},
+        };
+        const pack = materialCounts(draft.items, state, []);
+        const deposits = planBuildStaging(state, request, pack, plan.rover, outstanding(site, state));
+        for (const { depot, item, quantity } of deposits) {
+          debitConstructionMaterials(draft, { [item]: quantity }, []);
+          const storage = unitFor(state, depot);
+          storage.stock[item] = (storage.stock[item] ?? 0) + quantity;
+        }
+        startBuildFreight(
+          state,
+          useBuildingStore().placedBuildings,
+          request,
+          useColonyStore().data.disabled
+        );
+        return plan.issues[0] ?? 'Site queued.';
+      });
+    },
+    async deliverWorksite(id: string, inventoryOnly = false) {
+      return this.transact((draft) => {
+        const state = draft.production,
+          site = workAt(state,id);
+        if (!site || site.sealing) throw Error('Site changed.');
+        const sources = inventoryOnly ? [] : useMaterialStore().sources();
+        const delivery = worksiteDelivery(site, state, draft.items, sources);
+        let moved = 0;
+        for (const { item, send: q } of delivery) {
+          if (q <= 0) continue;
+          debitConstructionMaterials(draft, { [item]: q }, sources);
+          site.delivered[item] = (site.delivered[item] ?? 0) + q;
+          moved += q;
+        }
+        if (!moved) throw Error('No loose materials to deliver.');
+        commissionLines(state,useBuildingStore().placedBuildings,WorldManager.getGlobalPlayerPosition());
+        finishBuildFreight(state, useBuildingStore().placedBuildings);
+        return 'Delivered ' + moved;
+      });
+    },
+    async cancelWorksite(id: string) {
+      return this.transact((draft) => {
+        const state = draft.production,
+          site = workAt(state,id);
+        if (!site || site.sealing) throw Error('Construction already finishing.');
+        if (dockInUse(state, id)) throw Error('Let the truck unload first.');
+        if(dependsOn(state,id))throw Error('Remove planned connections first.');
+        refundFactory(draft, site.delivered);
+        delete state.lineSites?.[id];
+        delete state.worksites?.[id];
+        finishBuildFreight(state, useBuildingStore().placedBuildings);
+        return 'Site removed. Delivered stock returned to pack.';
+      });
+    },
+    async queueSupply(cost: Record<string, number>, auto = true) {
+      return this.transact((draft) => {
+        const plan = this.supplyPlan(cost, draft);
+        if (plan.issues.length) throw Error(plan.issues[0]);
+        const state = draft.production;
+        if (plan.planned.length) enqueueSupply(state, plan.planned);
+        else if (!auto || !plan.canHaul || plan.request) throw Error('No new batches needed.');
+        if (auto && plan.canHaul) {
+          const sites = useBuildingStore().placedBuildings;
+          const jobs = plan.jobs;
+          const pack = materialCounts(draft.items, state, []);
+          // Stage only personal inputs missing from the delivery network.
+          // Never create a virtual pickup at the player or bypass a belt.
+          const request = { area: plan.area, stores: plan.stores, cost: plan.goal, jobs, pack: {} };
+          for (const { depot, item, quantity } of planBuildStaging(
+            state,
+            request,
+            pack,
+            plan.rover
+          )) {
+            debitConstructionMaterials(draft, { [item]: quantity }, []);
+            const storage = unitFor(state, depot);
+            storage.stock[item] = (storage.stock[item] ?? 0) + quantity;
+            pack[item] -= quantity;
+          }
+          startBuildFreight(state, sites, request, useColonyStore().data.disabled);
+          refreshBuildStock(state, pack, useMaterialStore().sources());
+        }
+        return 'Production queued.';
+      });
+    },
+    async stopBuildHaul(cost: Record<string, number>) {
+      return this.transact(({ production }) => {
+        const goal = normalizedMaterialCost(cost);
+        production.buildFreight = production.buildFreight?.filter(
+          (d) => d.siteId || !sameCost(d.cost, goal)
+        );
+        finishBuildFreight(production, useBuildingStore().placedBuildings);
+        return 'Hauling stopped. Loaded trucks finish delivery.';
+      });
+    },
+    async loadSupply(cost: Record<string, number>, step: SupplyStep) {
+      return this.transact((draft) => {
+        const current = this.supplyPlan(cost, draft).steps.find(
+          (s) =>
+            s.stage === 'running' &&
+            s.id === step.id &&
+            s.index === step.index &&
+            s.recipeId === step.recipeId
+        );
+        if (
+          !current ||
+          !Object.keys(current.load).length ||
+          JSON.stringify(current.load) !== JSON.stringify(step.load)
+        )
+          throw Error('Inputs changed. Check the updated load.');
+        payConstruction(draft, current.load);
+        const unit = unitFor(draft.production, current.id);
+        for (const [id, q] of Object.entries(current.load))
+          unit.stock[id] = (unit.stock[id] ?? 0) + q;
+        return 'Ingredients loaded.';
+      });
+    },
     async configureProcessor(id: string, recipeId: string, batches: number): Promise<boolean> {
       return this.transact(({ production }) => {
         const site: ProductionSite = this.site(id);
@@ -581,6 +850,9 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a recipe and 0–100 batches.');
         const unit = unitFor(production, id);
+        if (batches && unit.upcoming?.length)
+          throw Error('Stop the queued orders before changing recipes.');
+        delete unit.upcoming;
         unit.recipeId = recipeId;
         unit.batches = batches;
         unit.progress = 0;
@@ -774,26 +1046,27 @@ export const useProductionStore = defineStore('production', {
           (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId)
         ) &&
         !Object.keys(this.data.biology?.planters ?? {}).length &&
+        !Object.keys(this.data.lineSites??{}).length &&
         !Object.keys(this.data.trades ?? {}).length
       )
         return;
       const machines = useMachineStore();
       const advanced = await this.transact((draft) => {
-        const energy = sites.some((s) => s.factoryLayout === 1)
-          ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
-          : undefined;
+        if (draft.production.buildFreight)
+          refreshBuildStock(
+            draft.production,
+            materialCounts(draft.items, draft.production, []),
+            useMaterialStore().sources()
+          );
+        const energy =
+          sites.some((s) => s.factoryLayout === 1) || regulatedPower(draft.production.lines)
+            ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
+            : undefined;
         const efficiency = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
         advanceProduction(
           draft.production,
           sites,
-          (site) => {
-            if (!machines.isMachineEnabled(site.id)) return 0;
-            return [MAT, DOME].includes(site.blueprintId) ||
-              site.factoryLayout === 1 ||
-              ['replicator_01', 'hauler_01'].includes(site.blueprintId)
-              ? 1
-              : efficiency;
-          },
+          productionPower(machines.disabledBuildingIds, efficiency, energy),
           draft.polarSpent,
           navigation?.(),
           useColonyStore().flightTime,

@@ -21,6 +21,9 @@ import TerrainModificationManager from '@/models/terrain/TerrainModificationMana
  * Implements the InteractionHandler interface to integrate with the CrosshairService
  */
 class RegolithCollector implements InteractionHandler {
+  get icon() {
+    return this.mode ? 'terrain' as const : 'collect' as const;
+  }
   private lastCollectionTime = 0;
   private grade?: number;
   public endStroke() {
@@ -119,8 +122,6 @@ class RegolithCollector implements InteractionHandler {
     const mode = this.mode;
     if (mode && hit) {
       const inv = useInventoryStore();
-      const reach = toolReach(hit);
-      if (reach) return [reach, 'F'];
       const plan = this.plan(hit);
       const cost = plan?.cost ?? 0;
       const scoop = this.scoop(hit);

@@ -61,3 +61,16 @@ if (entry.searchParams.get('play') === '1') {
   useAppStore(pinia).goToLevelPage('1');
 }
 app.mount('#app');
+
+// Keep registration relative to the deployed game, including project subpaths.
+if (
+  import.meta.env.PROD &&
+  window.isSecureContext &&
+  ['https:', 'http:'].includes(location.protocol) &&
+  location.hostname !== 'tauri.localhost' &&
+  'serviceWorker' in navigator
+) {
+  navigator.serviceWorker.register('./game-sw.js').catch((error) => {
+    console.warn('Home screen offline notice unavailable', error);
+  });
+}

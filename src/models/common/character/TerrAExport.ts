@@ -91,7 +91,7 @@ export function exportRobot(template: Uint8Array, d: Frame): Uint8Array<ArrayBuf
     const material =
       model.materials.push({
         name: channel,
-        ...(batch.uvs ? { normalTexture: { index: 0 } } : {}),
+        ...(channel === 'paint' ? { normalTexture: { index: 0 } } : {}),
         pbrMetallicRoughness: {
           baseColorFactor: [...color.asArray(), 1],
           metallicFactor,
