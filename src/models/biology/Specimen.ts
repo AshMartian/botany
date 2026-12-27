@@ -1,3 +1,4 @@
+import { lightGrowth } from './GroveLight';
 import { PlantPigments } from './PlantPigments';
 import { hostTrees, vineTip, type Arbor, type Runner } from './ClimbingVines';
 import { Color3, PBRMaterial, TransformNode, Vector3 } from '@babylonjs/core';
@@ -753,6 +754,7 @@ export function buildSpecimen(
   mesh.metadata = { decorative: true, speciesKey: genes.key, climbing: runner?.kind };
   mesh.isPickable = mesh.checkCollisions = false;
   mesh.receiveShadows = true;
+  lightGrowth(mesh, !lowDetail);
   const material = mesh.material;
   if (material instanceof PBRMaterial) {
     paint?.apply(mesh, material);

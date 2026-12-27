@@ -1,4 +1,5 @@
 import {
+  Constants,
   CubeTexture,
   GlowLayer,
   Matrix,
@@ -101,7 +102,14 @@ export default class Environment {
   }
 
   setupGlow() {
+    // Keep the colour of hot gills and luminous leaf markings through the
+    // blur instead of clipping their brightest channel before filtering.
+    const caps = this.scene.getEngine().getCaps();
     const gl = new GlowLayer('glow', this.scene, {
+      mainTextureType:
+        caps.textureHalfFloatRender && caps.textureHalfFloatLinearFiltering
+          ? Constants.TEXTURETYPE_HALF_FLOAT
+          : Constants.TEXTURETYPE_UNSIGNED_BYTE,
       mainTextureFixedSize: this.settings.glow.mainTextureFixedSize,
       blurKernelSize: this.settings.glow.blurKernelSize,
     });

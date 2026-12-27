@@ -1,4 +1,11 @@
-import { type PBRMaterial, RawTexture, type Scene, Texture } from '@babylonjs/core';
+import {
+  Color3,
+  MaterialPluginBase,
+  type PBRMaterial,
+  RawTexture,
+  type Scene,
+  Texture,
+} from '@babylonjs/core';
 import alea from 'alea';
 import { toRaw } from 'vue';
 
@@ -92,6 +99,45 @@ export function frondPixels() {
   return { color: new Uint8Array(color.buffer), relief: new Uint8Array(relief.buffer) };
 }
 
+// The direct transmitted term already includes the lights, their shadows
+// and the thickness map. Absorb blue in the leaf, then scatter some of
+// that light at grazing angles. Nothing glows when the canopy is unlit.
+class LeafScatter extends MaterialPluginBase {
+  constructor(material: PBRMaterial) {
+    super(material, 'LeafScatter', 167, {}, true, true);
+    this.doNotSerialize = true;
+  }
+  getClassName() {
+    return 'LeafScatter';
+  }
+  getCustomCode(stage: string) {
+    if (stage !== 'fragment') return null;
+    return {
+      CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+        #if defined(SS_TRANSLUCENCY) && !defined(UNLIT)
+          float edge = 1.0 - clamp(abs(dot(normalW, viewDirectionW)), 0.0, 1.0);
+          float rim = edge * edge * edge * edge;
+          vec3 transmitted = diffuseTransmissionBase * vLightingIntensity.x * ambientOcclusionForDirectDiffuse;
+          vec3 pigment = sqrt(clamp(surfaceAlbedo, vec3(0.0), vec3(1.0)));
+          finalDiffuse += transmitted * (pigment * (1.32 + 1.17 * rim) - vec3(0.84));
+          finalDiffuse += rim * finalDiffuse * vec3(0.62, 0.53, 0.31);
+        #endif
+      `,
+    };
+  }
+}
+
+export function leafOptics(material: PBRMaterial, relief: Texture) {
+  material.bumpTexture = relief;
+  material.roughness = 0.68;
+  material.specularIntensity = 0.42;
+  const sub = material.subSurface;
+  sub.useGltfStyleTextures = true;
+  sub.translucencyIntensityTexture = relief;
+  sub.translucencyColor = new Color3(0.69, 0.92, 0.32);
+  if (!material.getScene().getEngine().isWebGPU) new LeafScatter(material);
+}
+
 const cache = new WeakMap<Scene, { color: RawTexture; relief: RawTexture }>();
 export function domeLeaves(material: PBRMaterial) {
   const scene = toRaw(material.getScene());
@@ -121,9 +167,5 @@ export function domeLeaves(material: PBRMaterial) {
     cache.set(scene, atlas);
   }
   material.albedoTexture = atlas.color;
-  material.bumpTexture = atlas.relief;
-  material.specularIntensity = 0.52;
-  // detailSurface drives two-sided diffuse transmission on high settings.
-  material.subSurface.useGltfStyleTextures = true;
-  material.subSurface.translucencyIntensityTexture = atlas.relief;
+  leafOptics(material, atlas.relief);
 }

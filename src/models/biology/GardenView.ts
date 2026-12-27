@@ -1,3 +1,4 @@
+import { lightGrowth } from './GroveLight';
 import { type TransformNode, type Mesh, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { bulb, mushroom, petal } from './FungalGeometry';
@@ -13,6 +14,7 @@ function finish(root: TransformNode, l: Layer, suffix: string) {
   const mesh = l.finish(root, root.name + '_garden_' + suffix, 'tissue');
   mesh.isPickable = mesh.checkCollisions = false;
   mesh.receiveShadows = true;
+  lightGrowth(mesh);
   const material = mesh.material;
   mesh.onDisposeObservable.addOnce(() => material?.dispose(false, false));
   return mesh;

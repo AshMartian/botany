@@ -1,3 +1,4 @@
+import { lightGrove, lightGrowth, type Emitter } from './GroveLight';
 import { hostTrees, type Arbor } from './ClimbingVines';
 import { forestFloor } from './ForestFloor';
 import { airlock } from './Airlock';
@@ -52,23 +53,33 @@ export function petal(
   tip: string
 ) {
   const curl = Math.sin(3 * a + p.x * 5 + p.z * 4);
+  const fold = Math.cos(2 * a - p.y * 3.1 + p.z);
+  // Smooth the pigment transition across the curved blade. Its length
+  // and width are the UV axes even on vertical or dangling leaves.
+  const start = Color3.FromHexString(color).toLinearSpace();
+  const end = Color3.FromHexString(tip).toLinearSpace();
   for (let k = 0; k <= 5; k++) {
     const t = k / 5;
-    const w = width * Math.sin(Math.PI * t) ** 0.77 * (0.87 + 0.26 * t);
-    const mid = polar(
-      p,
-      a + 0.19 * curl * t,
-      t * r,
-      lift * t + r * (0.23 + 0.13 * curl) * Math.sin(Math.PI * t)
-    );
+    const arch = Math.sin(Math.PI * t);
+    const w = width * arch ** (0.76 + fold * 0.19) * (0.91 + 0.2 * t);
+    const mid = polar(p, a + 0.32 * curl * t, t * r, lift * t + r * (0.31 + 0.15 * curl) * arch);
+    const tint = Color3.Lerp(start, end, t * t);
     for (const side of [-1, 0, 1]) {
       const edge = side * w * (1 + side * 0.12 * curl);
-      const rise = side ? 0.21 * edge * (2 * t - 1) + 0.055 * w * Math.sin(a + 7 * t) : 0.31 * w;
-      l.point(
-        polar(mid, a + Math.PI / 2, edge, rise),
-        k > 2 ? tip : color,
-        (0.48 + t * 0.62) * (side ? 0.92 + 0.12 * side * curl : 1.16)
+      const rise = side
+        ? (0.61 * fold * (2 * t - 1) + 0.16 * Math.sin(a + 9 * t)) * edge
+        : 0.28 * w;
+      const value = (0.47 + t * 0.67) * (side ? 0.9 + 0.14 * side * curl : 1.2);
+      const i = l.point(
+        polar(mid, a + Math.PI / 2 + 0.32 * t * curl, edge, rise),
+        color,
+        1,
+        0.5 + side * 0.49,
+        t
       );
+      l.colors[i * 4] = tint.r * value;
+      l.colors[i * 4 + 1] = tint.g * value;
+      l.colors[i * 4 + 2] = tint.b * value;
     }
     if (k) l.stitch(l.count - 6, 3, false);
   }
@@ -210,11 +221,14 @@ export function floweringCohort(root: TransformNode, h: Habitat, walks: readonly
     }
     bulb(l, bud, r * 0.24, r * 0.31, '#c59448', 7);
   }
-  return l.finish(root, root.name + '_cohort', 'tissue');
+  const mesh = l.finish(root, root.name + '_cohort', 'tissue');
+  lightGrowth(mesh);
+  return mesh;
 }
 export function buildForest(root: TransformNode, genes: Lineage, glass = false) {
   const rand = alea(root.name + '/grove');
   const trunkBases: Vector3[] = [];
+  const lamps: Emitter[] = [];
   const arbors: Arbor[] = [];
   const shape = alea(root.name + '/branch habit');
   // Approximate overhead occlusion once per canopy. Accumulate above
@@ -236,8 +250,8 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
   function crown(p: Vector3, r: number, count: number) {
     const phase = rand() * tau;
     const variant = p.y < 0.4 ? (shape() < 0.6 ? 3 : 0) : Math.floor(shape() * 3);
-    const baseHue = [84, 110, 75, 94][variant] + 6 * Math.sin(pigment / 57);
-    const hang = 0.33 + 0.74 * shape();
+    const baseHue = [85, 119, 78, 105][variant] + 6 * Math.sin(pigment / 57);
+    const hang = 0.47 + 0.86 * shape();
     for (let k = 0; k < count; k++) {
       const a = phase + k * 2.39996,
         pitch = ((k + rand()) / count) * 2.04 - 0.57;
@@ -260,8 +274,8 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
           len * t * Math.cos(pitch),
           len * t * (Math.sin(pitch) + hang * (1 - t))
         );
-        mid.addInPlace(across.scale(0.075 * len * twist * t * t));
-        const angle = roll + twist * t;
+        mid.addInPlace(across.scale(0.119 * len * twist * t * t));
+        const angle = roll + twist * t * (0.5 + t);
         const axis = across.scale(Math.cos(angle)).addInPlace(normal.scale(Math.sin(angle)));
         for (const s of [-1, 1]) {
           const pt = mid.add(axis.scale(s * width * (0.89 + 0.14 * Math.sin(Math.PI * t))));
@@ -386,6 +400,7 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
     if (glass ? p.z > 0 && Math.abs(p.x) < 1.6 : inAisle(p)) continue;
     const size = 0.32 + rand() * 0.69;
     if (i % 3 === 0) {
+      lamps.push({ x: p.x, z: p.z, power: size * 0.42 });
       for (let k = 0; k < 3; k++)
         mushroom(
           caps,
@@ -491,9 +506,14 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
     trunks.finish(trees, root.name + '_trees', 'wood');
     leaves.finish(trees, root.name + '_fronds', 'frond').metadata = { decorative: true };
   }
-  blooms.finish(flowers, root.name + '_bloom', 'tissue').metadata = { decorative: true };
-  caps.finish(fungi, root.name + '_caps', 'tissue').metadata = { decorative: true };
-  return { trees, flowers, fungi, trunkBases, arbors };
+  for (const mesh of [
+    blooms.finish(flowers, root.name + '_bloom', 'tissue'),
+    caps.finish(fungi, root.name + '_caps', 'tissue'),
+  ]) {
+    mesh.metadata = { decorative: true };
+    if (glass) lightGrowth(mesh);
+  }
+  return { trees, flowers, fungi, trunkBases, arbors, lamps };
 }
 
 // Mycelial cords are anchored to the soil, independently of the expanding
@@ -753,6 +773,7 @@ export function buildLivingDome(root: TransformNode, genes = lineage(root.name))
   const grove = child(root, 'grove', v(0, 0.11, 0));
   const forest = buildForest(grove, genes);
   hostTrees.set(root, forest.arbors);
+  lightGrove(root, forest.arbors, forest.lamps, [floor, ...grove.getChildMeshes()]);
   function grow(
     progress: number,
     clock: number,

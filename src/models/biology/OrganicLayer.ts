@@ -1,3 +1,4 @@
+import { applyGlassOptics } from './GlassOptics';
 import { plantRelief, TissueUVs, inset, span } from './PlantRelief';
 import {
   Color3,
@@ -7,7 +8,8 @@ import {
   Vector3,
   VertexData,
 } from '@babylonjs/core';
-import { canopyTexture } from '../building/Canopy';
+import { greenhouseLeaves } from '../building/Canopy';
+import { domeBark } from './DomeBark';
 import { domeLeaves } from './DomeFoliage';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 
@@ -183,23 +185,24 @@ export class Layer {
       material.useSpecularOverAlpha = true;
       material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       detailSurface(material, 'glazing');
+      applyGlassOptics(material);
     } else if (kind === 'leaf' || kind === 'frond') {
       material.backFaceCulling = false;
       material.twoSidedLighting = true;
       // Compensate for the mean absorption of the mottled pigment.
       material.albedoColor.set(1.38, 1.36, 1.23);
       if (kind === 'frond') domeLeaves(material);
-      else material.albedoTexture = canopyTexture(scene);
+      else greenhouseLeaves(material);
       material.useAlphaFromAlbedoTexture = true;
       material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
       material.alphaCutOff = 0.36;
       detailSurface(material, 'foliage');
     } else if (kind === 'wood') {
       material.albedoColor.set(1.55, 1.63, 1.68);
-      detailSurface(material, 'bark');
+      domeBark(material);
     } else {
       material.emissiveColor =
-        kind === 'sap' ? new Color3(0.008, 0.117, 0.081) : new Color3(0.41, 0.142, 0.035);
+        kind === 'sap' ? new Color3(0.008, 0.09, 0.064) : new Color3(2.8, 0.83, 0.17);
       material.roughness = 0.5;
     }
     mesh.material = material;

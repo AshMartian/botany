@@ -1,5 +1,7 @@
 # Growing a forest on Mars
 
+[Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
+
 [Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4) · [Breed a glowing hybrid](encyclopedia.mp4)
 
 ![Two branches of living domes surround the residential tower](seven-generations.jpg)
@@ -194,6 +196,31 @@ Select **Indoor planters** in a habitat dome, residential tower or hydroponics s
 Detailed models appear near the player. The game draws up to eight nearby household plants per building, returning distant fixtures to their standard foliage. The saved plants continue growing. The [seed and save checks](../../src/tests/features/FlowerActions.spec.ts), [planter checks](../../src/tests/features/HomePlanters.spec.ts) and [network checks](../../src/tests/features/RootNetwork.spec.ts) cover the main interactions.
 
 ## Forest rendering and performance
+
+### Sun through the canopy
+
+[Drag the before and after divider](sunlight.html) · [Inspect the pool](pool.jpg) · [View the glasshouse exterior](glazing.jpg) · [Watch the 23-second walkthrough](sunlight.mp4)
+
+![Light from the glasshouse lamps spills onto the boardwalk and wet soil](sunlight.jpg)
+
+The comparison uses the same game camera, planted vines, seed and High preset on both sides. The walkway camera sits 1.9 m above ground, 4.65 m from the center of the glasshouse. The walkthrough follows a scripted camera through a mature glasshouse and a living dome. Both captures use the game's building spawner, forest geometry and surface renderer with a staged landscape.
+
+The [grove light map](../../src/models/biology/GroveLight.ts) bakes root contact, overlapping tree crowns and light from individual mushrooms and path lamps into a 256 × 256 texture per grove. Its fourth channel carries a repeating pattern of light focused through a rippled surface. The shader projects that pattern along the sun onto the floor and vegetation. This approximation keeps a fixed lighting cost as more lamps appear. A new plant receives the baked light and casts a live shadow at close range. The original canopy determines the bake.
+
+**High** adds contact-hardening sun shadows to the surface scene, screen-space ambient occlusion, thin-leaf subsurface scattering and Fresnel highlights. A living shell's shadow fades as it grows and darkens as its health declines. Luminous gills and night markings use the scene's bloom pass, with a half-float buffer on supported hardware. The scene keeps its existing ACES filmic tone mapping.
+
+On High with WebGL 2, [glass and living tissue](../../src/models/biology/GlassOptics.ts) share a depth-aware view of the multisampled camera buffer. Refraction can only show objects already visible to that camera. The [planar reflection](../../src/models/biology/IrrigationMirror.ts) covers wet patches in the nearest visible grove within 13 m. A single 320 × 192 mirror captures up to eight batches every fourth frame. It approximates the ground as level near dome joins.
+
+**Balanced** keeps filtered sun shadows and surface relief. **Low** skips the sun shadow pass. Both keep baked shading and damp soil, with screen refraction and the mirror disabled.
+
+The following results compare commit `120d59e` with this lighting pass in headless Chromium on an RTX 4090 at 1600 × 900, High. Each view used two runs of 144 frames after warm-up, with a synchronized pixel read per frame. The timings cover the isolated forest scene. A full settlement has additional costs.
+
+| View | Before median | After median | Before 90th percentile | After 90th percentile |
+| --- | ---: | ---: | ---: | ---: |
+| Walkway | 1.6 ms | 2.1 ms | 2.3 ms | 2.9 ms |
+| Pool | 1.4 ms | 1.9 ms | 1.9 ms | 2.8 ms |
+
+### Ground and vegetation
 
 [Inspect a mushroom cap](cap-detail.jpg) · [Inspect a tree’s roots](root-detail.jpg)
 

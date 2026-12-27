@@ -34,7 +34,9 @@ it.each(['site-3', 'north-023', 'south-460', 'greenbelt'])(
         }
         mesh.computeWorldMatrix(true);
       }
-      expect(meshes).toHaveLength(5);
+      // Separate soil shading and irrigation from the wind-animated leaf atlas.
+      expect(meshes).toHaveLength(6);
+      expect(meshes.filter((m) => m.name.endsWith('_floor_tissue'))).toHaveLength(1);
       expect(triangles).toBeLessThan(42000);
       expect(min).toBeCloseTo(0, 5);
       expect(max).toBeGreaterThan(12.9);
@@ -93,7 +95,7 @@ it('winds every internal edge consistently with outward glass and usable surface
         uv = mesh.getVerticesData('uv'),
         indices = mesh.getIndices();
       if (!p || !uv || !indices) throw Error('missing geometry');
-      const twoSided = mesh.name.endsWith('_leaf');
+      const twoSided = mesh.name.endsWith('_leaf') || mesh.name.endsWith('_glass');
       expect(mesh.material?.backFaceCulling).toBe(!twoSided);
       const edges = new Set<number>();
       const count = mesh.getTotalVertices();

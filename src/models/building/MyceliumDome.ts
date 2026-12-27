@@ -1,4 +1,6 @@
+import { lightGrove, type Emitter } from '../biology/GroveLight';
 import { hostTrees, type Arbor } from '../biology/ClimbingVines';
+import { glasshouseFloor, wetBank } from '../biology/ForestFloor';
 import { type TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { Layer } from '../biology/OrganicLayer';
@@ -9,12 +11,12 @@ const offset = (origin: Vector3, angle: number, r: number, rise: number) =>
   v(origin.x + r * Math.sin(angle), origin.y + rise, origin.z + r * Math.cos(angle));
 const ground = Vector3.Zero();
 const moss = 0.12;
-const barkShades = ['#80533b', '#76513f', '#9a7356', '#644537'];
+const barkShades = ['#69513f', '#635046', '#816e57', '#58443a'];
 const cortex = '#d4cfa3';
-const jade = '#65955a';
-const lime = '#c8c75e';
-const teal = '#45d7b4';
-const amber = '#ffc257';
+const jade = '#608958';
+const lime = '#9eb260';
+const teal = '#5a9476';
+const amber = '#f4ab4a';
 
 /** A mature, generated canopy on the legacy 11 m glasshouse footprint. +Z is the path. */
 export function buildMyceliumDome(root: TransformNode, prefix: string): void {
@@ -23,6 +25,7 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     glass = new Layer(),
     gold = new Layer(),
     sap = new Layer();
+  const lamps: Emitter[] = [];
   const random = alea('mycelium-v1-' + prefix);
   const tauStep = tau / 12;
   const skirt = 3.1;
@@ -127,6 +130,7 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
   // Fungal gills, luminous margins and a russet velvet pileus.
   function mushroom(base: Vector3, h: number, r: number, cap: string, roof = false) {
     const center = base.add(v(0, h, 0));
+    if (!roof) lamps.push({ x: center.x, z: center.z, power: Math.min(0.72, r * 1.55) });
     const n = roof ? 32 : 9;
     if (!roof)
       wood.vein(
@@ -156,59 +160,90 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     mushroom(v(side * 3.65, moss, 9.03), 0.81, 0.446, '#cf4738');
   }
 
-  // A folded blade has a raised spine, a bright tip and a shaded underside.
-  function blade(
-    base: Vector3,
+  // Three sections arch around a raised midrib. Staggered edges turn
+  // from a cupped base into a rolling tip, in the solid part of the atlas.
+  function blade(base: Vector3, a: number, len: number, lift: number, color: string) {
+    const twist = Math.cos(1.72 * a + base.x + base.z);
+    const start = leaf.point(base, color, 0.27, 0.88, 0.01);
+    for (const t of [0.21, 0.53, 0.78]) {
+      const arc = Math.sin(t * Math.PI);
+      const mid = offset(base, a + twist * 0.34 * t, len * t, lift * t + 0.3 * len * arc);
+      for (const side of [-1, 0, 1]) {
+        const width = len * 0.163 * arc * (1 + 0.15 * side * twist);
+        const point = offset(
+          mid,
+          a + Math.PI * 0.5,
+          side * width,
+          side ? width * (side * twist * (t - 0.44) - 0.24) : width * 0.22
+        );
+        leaf.point(point, color, (0.46 + 0.61 * t) * (side ? 0.91 : 1.17), 0.88 + side * 0.095, t);
+      }
+      if (t > 0.21) leaf.stitch(leaf.count - 6, 3, false);
+    }
+    const end = leaf.point(offset(base, a + twist * 0.34, len, lift), color, 1.25, 0.88, 0.99);
+    for (let i = 0; i < 2; i++)
+      leaf.indices.push(start, start + 1 + i, start + 2 + i, end, end - 2 + i, end - 3 + i);
+  }
+  // Each spray bends and rolls as it opens. The trunk and each branch
+  // remain in the same frame the vine solver uses for attachment.
+  const foliage = alea('sprays/' + prefix);
+  function spray(
+    center: Vector3,
     a: number,
     len: number,
-    lift: number,
-    width: number,
-    color: string
+    pitch: number,
+    color: string,
+    tile: number,
+    light: number,
+    low = false
   ) {
-    const mid = offset(base, a, len * 0.44, lift * 0.78 + len * 0.12);
-    const i = leaf.point(base, color, 0.39, 0.88, 0);
-    leaf.point(offset(mid, a + Math.PI / 2, width, -width * 0.39), color, 0.83, 0.96, 0.44);
-    leaf.point(mid, color, 1.07, 0.88, 0.44);
-    leaf.point(offset(mid, a - Math.PI / 2, width, -width * 0.39), color, 0.88, 0.8, 0.44);
-    leaf.point(offset(base, a, len, lift), color, 1.29, 0.88, 1);
-    leaf.indices.push(i, i + 1, i + 2, i, i + 2, i + 3, i + 2, i + 1, i + 4, i + 2, i + 4, i + 3);
-  }
-  // Sprays grow from the twig tip, with a shallow fold and arch. Their
-  // local frames follow the branch, independent of the camera or wind.
-  const foliage = alea('sprays/' + prefix);
-  function crown(center: Vector3, r: number, color: string) {
-    const phase = foliage() * tau;
-    for (let k = 0; k < 14; k++) {
-      const a = phase + k * 2.39996;
-      const pitch = -0.54 + (k + foliage()) * 0.14;
-      const len = r * (0.93 + 0.54 * foliage());
-      const width = len * (0.38 + 0.15 * foliage());
-      const roll = (foliage() - 0.5) * 1.64;
-      const across = v(Math.cos(a), 0, -Math.sin(a));
-      const lift = v(
-        -Math.sin(a) * Math.sin(pitch),
-        Math.cos(pitch),
-        -Math.cos(a) * Math.sin(pitch)
+    const across = v(Math.cos(a), 0, -Math.sin(a));
+    const normal = offset(ground, a, -Math.sin(pitch), Math.cos(pitch));
+    const width = len * (low ? 0.31 : 0.5);
+    const twist = (foliage() - 0.5) * 1.36;
+    const roll = (foliage() - 0.5) * (low ? 0.38 : 1.69);
+    const bend = (low ? 0.81 : 0.42) + 0.46 * foliage();
+    const flip = foliage() > 0.5 ? 1 : -1;
+    for (const t of [0, 0.46, 1]) {
+      const mid = offset(
+        center,
+        a + 0.18 * t * twist,
+        len * t * Math.cos(pitch),
+        len * t * (Math.sin(pitch) + bend * (1 - t))
       );
-      const axis = across.scale(Math.cos(roll)).add(lift.scale(Math.sin(roll)));
-      const first = leaf.count;
-      const light = (0.82 + k * 0.068) * (0.77 + 0.4 * foliage());
-      for (const t of [0, 0.52, 1]) {
-        const mid = offset(
-          center,
-          a,
-          len * t * Math.cos(pitch),
-          len * (t * Math.sin(pitch) + 0.46 * t * (1 - t))
-        );
-        for (const sign of [-1, 1]) {
-          const pt = mid.add(axis.scale(width * sign));
-          leaf.point(pt, color, light * (0.42 + t), sign < 0 ? 0 : 0.75, t);
+      const angle = roll + twist * (t - 0.3);
+      const axis = across.scale(Math.cos(angle)).addInPlace(normal.scale(Math.sin(angle)));
+      for (const sign of [-1, 1]) {
+        const pt = mid.add(axis.scale(width * sign * (t === 0 ? 0.64 : 1)));
+        // Reserve space for wind and the facets between glass panels.
+        pt.y = Math.max(moss, Math.min(skirt + 9.26, pt.y));
+        const tRoof = Math.max(0, pt.y + 0.12 - skirt) / 9.45;
+        const limit = 10.12 ** 2 * (1 - tRoof * tRoof);
+        const radial = pt.x * pt.x + pt.z * pt.z;
+        if (radial > limit) {
+          const scale = Math.sqrt(limit / radial);
+          pt.x *= scale;
+          pt.z *= scale;
         }
+        const u = 0.375 * ((tile % 2) + 0.5 + 0.487 * sign * flip);
+        const v = 0.5 * ((tile >> 1) + 0.002 + 0.986 * t);
+        leaf.point(pt, color, light * (0.36 + 0.92 * t), u, v);
       }
-      for (const i of [first, first + 2]) leaf.indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+      if (t) leaf.stitch(leaf.count - 4, 2, false);
     }
   }
-  const shades = ['#bbc056', '#8ba14c', '#719d5c', '#b5c34a', '#c79a38'];
+  function crown(center: Vector3, r: number, color: string) {
+    const phase = foliage() * tau;
+    const variant = Math.floor(3 * foliage());
+    for (let k = 0; k < 12; k++) {
+      const a = phase + k * 2.39996;
+      const pitch = -0.54 + (k + foliage()) * 0.16;
+      const len = r * (0.99 + 0.51 * foliage());
+      const light = (0.74 + k * 0.059) * (0.82 + 0.31 * foliage());
+      spray(center, a, len, pitch, color, k % 5 ? variant : (variant + 1) % 3, light);
+    }
+  }
+  const shades = ['#879d53', '#749352', '#548761', '#9fb35b', '#ad903c'];
   const arbors: Arbor[] = [];
   hostTrees.set(root, arbors);
   const aboveFloor = (p: Vector3) => v(p.x, p.y - 0.135, p.z);
@@ -220,20 +255,25 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       b = lean(0.54),
       tip = lean(0.96);
     const w = h * 0.026;
-    const trunk = [base.add(v(0, -0.067, 0)), a, b, tip];
+    const trunk = [base.add(v(0, -0.067, 0)), lean(0.037), lean(0.122), a, b, tip];
     const arbor: Arbor = {
       points: trunk.map(aboveFloor),
-      radii: [w * 1.55, w, w * 0.76, w * 0.28],
+      radii: [w * 1.69, w * 1.23, w * 1.08, w, w * 0.76, w * 0.28],
       branches: [],
     };
     arbors.push(arbor);
-    wood.vein(trunk, arbor.radii, bark, 8);
+    wood.vein(trunk, arbor.radii, bark, h > 5.5 ? 12 : 8);
     // Flared roots and forked field threads return to the soil.
     for (let k = 0; k < 5; k++) {
       const yaw = angle + (tau * k) / 5;
       const heel = offset(base, yaw, w * 2.5, w * 0.55);
       const end = offset(base, yaw, w * 4.75, -0.006);
-      wood.vein([base.add(v(0, w * 1.9, 0)), heel, end], [w * 0.53, w * 0.38, 0.021], bark);
+      const arch = offset(base, yaw + 0.1, 1.35 * w, 1.29 * w);
+      wood.vein(
+        [base.add(v(0, w * 2.8, 0)), arch, heel, end],
+        [w * 0.52, w * 0.59, w * 0.37, 0.021],
+        bark
+      );
       if (k % 2 === 0 && !(end.z > -0.6 && Math.abs(end.x) < 2.56)) {
         const fork = offset(end, yaw + 0.44, 0.56, 0.022);
         sap.vein([end, fork], [0.035, 0.026], teal, 4);
@@ -243,13 +283,18 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     }
     const hue = Math.floor(random() * shades.length);
     for (let k = 0; k < branches; k++) {
-      const yaw = angle + k * 2.4;
+      const yaw = angle + k * 2.4 + Math.sin(2.87 * k + angle) * 0.26;
       const start =
         k % 3 ? Vector3.Lerp(b, tip, (k % 4) * 0.048) : Vector3.Lerp(a, b, (k % 5) * 0.1);
-      const elbow = offset(start, yaw + 0.14, r * 0.6, h * (k % 3 ? 0.08 : 0.19));
+      const sway = 0.44 * Math.sin(yaw * 3 + k);
+      const elbow = offset(start, yaw + sway, r * 0.6, h * (k % 3 ? 0.08 : 0.19));
       const end = offset(elbow, yaw - 0.21, r * 0.43, h * (0.13 + 0.12 * random()));
       const limb = [start, elbow, end],
         radii = [w * 0.6, w * 0.31, w * 0.087];
+      if (h > 5.5) {
+        limb.splice(1, 0, offset(start, yaw - 0.4 * sway, r * 0.31, (elbow.y - start.y) * 0.36));
+        radii.splice(1, 0, w * 0.46);
+      }
       arbor.branches.push({ points: limb.map(aboveFloor), radii });
       wood.vein(limb, radii, bark);
       const split = offset(elbow, yaw + 1.24, r * 0.44, h * 0.098);
@@ -276,14 +321,20 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     if (p.z > 0 && Math.abs(p.x) < 1.92) continue;
     for (let k = 0; k < 9; k++) {
       const size = 0.42 + random() * 0.6;
-      blade(
-        p,
-        a + 2.4 * k,
-        size,
-        size * (0.24 + random() * 0.84),
-        size * 0.19,
-        k % 4 ? jade : lime
-      );
+      const rise = size * (0.24 + random() * 0.84);
+      const angle = a + 2.4 * k;
+      if (k === 2 || k === 7) blade(p, angle, size, rise, k === 2 ? jade : lime);
+      else
+        spray(
+          p,
+          angle,
+          Math.hypot(size, rise),
+          Math.atan2(rise, size),
+          k % 4 ? jade : lime,
+          i % 3 ? 3 : 0,
+          1.04,
+          true
+        );
     }
     if (i % 4 === 0) {
       mushroom(p, 0.39 + random() * 0.48, 0.23 + 0.102 * Math.cos(i), '#d17134');
@@ -305,17 +356,23 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       [-0.965, 0.22],
     ];
     const first = wood.count;
-    const shade = j % 3 ? '#ab9371' : '#ab8861';
+    const shade = ['#916044', '#86705a', '#92785f', '#886547'][j % 4];
     for (const [x, z] of corners)
       wood.point(
         p.add(v(x * 1.018, -0.044, z * 1.04)),
         shade,
         0.41,
-        x * 0.185,
-        z * 0.58 + j * 0.071
+        64 + z * 0.73 + j * 0.365,
+        x * 0.74 + 0.03 + j * 0.443
       );
     for (const [x, z] of corners) {
-      wood.point(p.add(v(x, 0, z)), shade, 0.9 + random() * 0.1, x * 0.178, z * 0.56 + j * 0.071);
+      wood.point(
+        p.add(v(x, 0, z)),
+        shade,
+        0.94 + random() * 0.14,
+        64 + z * 0.7 + j * 0.365,
+        x * 0.72 + j * 0.443
+      );
     }
     // Top with clipped corners and a dark edge set into the moss.
     for (let i = 1; i < corners.length - 1; i++)
@@ -331,48 +388,89 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     const sign = k % 2 ? 1 : -1;
     const p =
       k < 148
-        ? v(sign * (1.16 + random() * 0.74), moss, 1 + random() * 8.89)
+        ? v(sign * (1.16 + random() * 0.74), moss, 1 + random() * 8.61)
         : offset(ground, k * 2.39996, 1 + 8.68 * Math.sqrt(random()), moss);
     if (p.z > 0 && Math.abs(p.x) < 1.12) continue;
-    const hue = k % 3 ? '#95a545' : '#b0bc63';
-    for (let j = 0; j < 6; j++) {
+    const hue = k % 3 ? '#83984b' : '#9fb25a';
+    const dry = 1 - wetBank(p.x, p.z, true);
+    if (dry < 0.12) continue;
+    // Spend extra vertices on the curved ribbon at the path edge. A
+    // single triangle suffices for the shorter grass beneath the ferns.
+    const near = k < 148;
+    for (let j = 0; j < (near ? 4 : 3); j++) {
       const a = 2.4 * j + k * 0.56,
-        u = 0.023 + random() * 0.013;
-      const c = offset(p, a, random() * 0.146, -0.01);
-      const i = leaf.point(offset(c, a + Math.PI / 2, u, 0), hue, 0.47, 0.8, 0.03);
-      leaf.point(offset(c, a - Math.PI / 2, u, 0), hue, 0.49, 0.95, 0.03);
-      leaf.point(
-        offset(c, a, 0.046 + random() * 0.145, 0.08 + random() * 0.196),
-        hue,
-        1.32,
-        0.894,
-        0.97
-      );
-      leaf.indices.push(i, i + 1, i + 2);
+        u = 0.009 + random() * 0.008;
+      const c = offset(p, a, random() * 0.093, -0.01);
+      const reach = 0.032 + random() * 0.137;
+      const height = dry * (0.094 + random() * 0.18);
+      leaf.point(offset(c, a + Math.PI / 2, u, 0), hue, 0.29, 0.8, 0.03);
+      leaf.point(offset(c, a - Math.PI / 2, u, 0), hue, 0.34, 0.95, 0.03);
+      if (near) {
+        const mid = offset(c, a, reach * 0.29, height * 0.69);
+        leaf.point(offset(mid, a + 1.31, u * 0.73, 0), hue, 0.83, 0.82, 0.56);
+        leaf.point(offset(mid, a - 1.83, u * 0.73, 0), hue, 0.72, 0.936, 0.56);
+        leaf.stitch(leaf.count - 4, 2, false);
+      }
+      const tip = leaf.point(offset(c, a + 0.06, reach, height), hue, 1.23, 0.894, 0.97);
+      leaf.indices.push(tip - 2, tip, tip - 1);
     }
   }
   // Fan the path out to a small observation deck in front of the old tree.
   const pad = wood.count;
   wood.ring(v(0, moss - 0.02, 0.463), 1.212, '#4b3529', 20);
-  wood.ring(v(0, moss + 0.046, 0.463), 1.168, '#9b885f', 20);
+  wood.ring(v(0, moss + 0.032, 0.463), 1.168, '#594532', 20);
   wood.stitch(pad, 20);
-  wood.lid(v(0, moss + 0.048, 0.463), '#b99560', 20);
+  wood.lid(v(0, moss + 0.033, 0.463), '#493525', 20);
+  // Each chord sits above the recessed backing. Orient the timber grain
+  // down the length of the boards and stagger cuts in the shared bark tile.
+  for (let row = -4; row <= 4; row++) {
+    const i = wood.count;
+    for (const rise of [0, 0.018]) {
+      const w = rise ? 0.115 : 0.124;
+      const corners = [
+        [-1, w],
+        [1, w],
+        [1, -w],
+        [-1, -w],
+      ];
+      for (const [side, offset] of corners) {
+        const z = row * 0.25 + offset;
+        const x = side * (Math.sqrt(1.142 ** 2 - z * z) - rise * 0.55);
+        wood.point(
+          v(x, moss + 0.034 + rise, 0.463 + z),
+          row % 2 ? '#987655' : '#a58264',
+          rise ? 1.08 : 0.49,
+          64 + z + row * 0.37 + rise,
+          x * 0.75 + row * 0.13
+        );
+      }
+    }
+    wood.stitch(i, 4);
+    wood.indices.push(i + 4, i + 6, i + 5, i + 4, i + 7, i + 6);
+  }
   for (const side of [-1, 1]) {
     const q = v(side * 1.067, moss, 0.499);
-    wood.vein([q, q.add(v(0, 0.498, 0)), q.add(v(0, 0.604, 0))], [0.137, 0.083, 0.115], cortex, 8);
-    gold.vein([q.add(v(0, 0.569, 0)), q.add(v(0, 0.623, 0))], [0.113, 0.095], amber, 8);
+    lamps.push({ x: q.x, z: q.z, power: 1 });
+    const post = (y: number) => q.add(v(0, y, 0));
+    wood.vein(
+      [q, post(0.08), post(0.11), post(0.47), post(0.504)],
+      [0.139, 0.119, 0.085, 0.076, 0.114],
+      '#76573f',
+      12
+    );
+    wood.vein([post(0.612), post(0.641), post(0.678)], [0.128, 0.112, 0.024], '#745134', 12);
+    gold.vein([post(0.501), post(0.55), post(0.617)], [0.104, 0.107, 0.086], amber, 12);
   }
-  // Mottled moss shares foliage pigment. Its height is below the wind threshold.
-  const floor = leaf.count;
-  leaf.ring(v(0, moss, 0), 10.49, '#475126', 64);
-  leaf.lid(v(0, moss, 0), '#748338', 64);
-  for (let i = floor; i < leaf.count; i++) {
-    leaf.uvs[i * 2] = 0.89 + leaf.positions[i * 3] * 0.009;
-    leaf.uvs[i * 2 + 1] = 0.5 + leaf.positions[i * 3 + 2] * 0.045;
-  }
-  wood.finish(root, prefix, 'wood');
-  leaf.finish(root, prefix, 'leaf');
+  const floor = glasshouseFloor(
+    root,
+    prefix,
+    moss,
+    arbors.map((tree) => tree.points[0])
+  );
+  const timber = wood.finish(root, prefix, 'wood');
+  const leaves = leaf.finish(root, prefix, 'leaf');
   glass.finish(root, prefix, 'glass');
   gold.finish(root, prefix, 'gold');
   sap.finish(root, prefix, 'sap');
+  lightGrove(root, arbors, lamps, [floor, timber, leaves]);
 }

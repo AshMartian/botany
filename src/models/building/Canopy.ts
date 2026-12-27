@@ -1,88 +1,87 @@
-import { RawTexture, Scene, Texture } from '@babylonjs/core';
+import { type PBRMaterial, RawTexture, type Scene, Texture } from '@babylonjs/core';
 import alea from 'alea';
 import { toRaw } from 'vue';
+import { frondPixels, leafOptics } from '../biology/DomeFoliage';
 
-// Left three quarters are one compound spray. The remaining strip is opaque
-// pigment for folded understory leaves and the moss floor in the same batch.
 const size = 512;
-export function canopyPixels() {
-  const random = alea('canopy/silver-leaf');
-  const data = new Uint8Array(size * size * 4);
+
+// Four cutouts share one draw with the grass and broad leaves. The right
+// quarter stays opaque even at the narrow base of a blade of grass.
+export function canopyMaps() {
+  const source = frondPixels();
+  const color = new Uint8ClampedArray(source.color.length);
+  const relief = new Uint8ClampedArray(source.relief.length);
+  const rng = alea('silver leaf / lance');
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const i = 4 * (x + size * y);
-      const tone = 0.56 + 0.25 * random() + 0.12 * Math.sin(x * 0.21 + Math.sin(y * 0.14));
-      data[i] = 205 * tone;
-      data[i + 1] = 230 * tone;
-      data[i + 2] = 171 * tone;
-      data[i + 3] = x < size * 0.76 ? 0 : 255;
-    }
-
-  function stroke(x: number, y: number, dx: number, dy: number, width: number, stem = false) {
-    const length = Math.hypot(dx, dy);
-    const left = Math.max(0, Math.floor(Math.min(x, x + dx) - width));
-    const right = Math.min(382, Math.ceil(Math.max(x, x + dx) + width));
-    const top = Math.min(510, Math.ceil(Math.max(y, y + dy) + width));
-    const shade = 0.6 + random() * 0.33;
-    for (let j = Math.max(0, Math.floor(Math.min(y, y + dy) - width)); j <= top; j++)
-      for (let k = left; k <= right; k++) {
-        const t = ((k - x) * dx + (j - y) * dy) / (length * length);
-        if (t < 0 || t > 1) continue;
-        const u = ((k - x) * dy - (j - y) * dx) / (length * width);
-        const spread = stem ? 1 - 0.7 * t : Math.pow(4 * t * (1 - t), 0.75);
-        if (Math.abs(u) > spread) continue;
-        const i = 4 * (j * size + k);
-        const vein = Math.abs(u) < 0.055 ? 0.13 : 0;
-        const l = stem ? 0.22 : shade * (0.61 + t * 0.39 + 0.16 * u + vein);
-        data[i] = Math.min(255, 222 * l);
-        data[i + 1] = Math.min(255, 249 * l);
-        data[i + 2] = Math.min(255, 170 * l);
-        data[i + 3] = 255;
+      if (x < 384) {
+        const from = 4 * (Math.floor((x + 0.5) / 0.75) + size * y);
+        for (let c = 0; c < 4; c++) {
+          color[i + c] = source.color[from + c];
+          relief[i + c] = source.relief[from + c];
+        }
+        continue;
       }
-  }
-
-  function twig(x: number, y: number, angle: number, length: number, level: number) {
-    const dx = Math.sin(angle) * length,
-      dy = Math.cos(angle) * length;
-    stroke(x, y, dx, dy, 1.6 + level * 1.2, true);
-    const count = level === 2 ? 10 : level === 1 ? 5 : 7;
-    for (let j = 0; j < count; j++) {
-      const t = 0.13 + (0.86 * (j + random() * 0.45)) / count;
-      const a = angle + (j % 2 ? -1 : 1) * (0.55 + 0.66 * random()) * (1.1 - t * 0.4);
-      const px = x + t * dx,
-        py = y + t * dy;
-      if (level) {
-        const scale = (level === 2 ? 0.35 : 0.55) * (1.3 - t * 0.68);
-        twig(px, py, a, length * scale * (0.78 + random() * 0.34), level - 1);
-      } else {
-        const leaf = 17 + random() * 22;
-        stroke(px, py, Math.sin(a) * leaf, Math.cos(a) * leaf, leaf * (0.19 + random() * 0.14));
-      }
+      const t = y / size;
+      const u = (x - 450) / 50;
+      const grain = rng() - 0.5;
+      const rib = Math.max(0, 1 - 13 * Math.abs(u));
+      const wave = 2 * Math.PI * (11 * t - 1.33 * Math.abs(u) + 0.29 * Math.sin(7 * t));
+      const vein = Math.max(0, Math.cos(wave)) ** 5;
+      const tone = 0.61 + 0.31 * t + 0.19 * rib + 0.082 * vein + 0.092 * grain;
+      color[i] = 191 * tone;
+      color[i + 1] = 236 * tone;
+      color[i + 2] = 169 * tone;
+      color[i + 3] = 255;
+      const dx = Math.sign(u) * (0.24 * rib - 0.12 * vein) + 0.13 * u + 0.047 * grain;
+      const dy = 0.16 * Math.sin(wave) * vein + 0.049 * grain;
+      relief[i] = 128 + 126 * dx;
+      relief[i + 1] = 128 + 126 * dy;
+      relief[i + 2] = 128 + 126 * Math.sqrt(1 - dx * dx - dy * dy);
+      relief[i + 3] = 82 + 132 * t - 69 * rib - 15 * vein;
     }
-  }
-  twig(192, 0, 0, 369, 2);
-  return data;
+  return { color: new Uint8Array(color.buffer), relief: new Uint8Array(relief.buffer) };
 }
 
-const atlases = new WeakMap<Scene, RawTexture>();
-export function canopyTexture(scene: Scene) {
-  scene = toRaw(scene);
+export function canopyPixels() {
+  return canopyMaps().color;
+}
+
+const atlases = new WeakMap<Scene, { color: RawTexture; relief: RawTexture }>();
+let baked: ReturnType<typeof canopyMaps> | undefined;
+export function greenhouseLeaves(material: PBRMaterial) {
+  const scene = toRaw(material.getScene());
   let atlas = atlases.get(scene);
   if (!atlas) {
-    atlas = RawTexture.CreateRGBATexture(
-      canopyPixels(),
-      size,
-      size,
-      scene,
-      true,
-      false,
-      Texture.TRILINEAR_SAMPLINGMODE
-    );
-    atlas.name = 'Compound leaf and moss';
-    atlas.gammaSpace = false;
-    atlas.hasAlpha = true;
-    atlas.wrapU = atlas.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const pixels = (baked ??= canopyMaps());
+    const map = (channel: keyof typeof pixels) => {
+      const texture = RawTexture.CreateRGBATexture(
+        pixels[channel],
+        size,
+        size,
+        scene,
+        true,
+        false,
+        Texture.TRILINEAR_SAMPLINGMODE
+      );
+      texture.name = 'Glasshouse leaf ' + channel;
+      texture.gammaSpace = false;
+      texture.hasAlpha = channel === 'color';
+      texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE;
+      return texture;
+    };
+    atlas = { color: map('color'), relief: map('relief') };
     atlases.set(scene, atlas);
   }
-  return atlas.clone();
+  // The glasshouse is streamed independently. Each owner releases its
+  // texture handles while the scene retains one shared pair of GPU images.
+  const pigment = atlas.color.clone();
+  const relief = atlas.relief.clone();
+  material.albedoTexture = pigment;
+  leafOptics(material, relief);
+  material.onDisposeObservable.addOnce(() => {
+    pigment.dispose();
+    relief.dispose();
+  });
 }

@@ -8,6 +8,7 @@ import {
 } from '@babylonjs/core';
 import alea from 'alea';
 import { domeProfile } from './DomeProfile';
+import { applyGlassOptics } from './GlassOptics';
 import { toRaw } from 'vue';
 
 const side = 512;
@@ -176,12 +177,35 @@ export class Membrane extends MaterialPluginBase {
     // Draw the inner surface first. Interleaved latitude rings otherwise leave
     // stripes where opposite translucent faces overlap near the crown.
     material.separateCullingPass = true;
-    material.alpha = 0.99;
+    this.shell = material;
+    this.growth = 1;
     material.specularIntensity = 0.7;
     material.roughness = 0.35;
+    applyGlassOptics(material, true);
   }
-  growth = 1;
-  health = 1;
+  private readonly shell: PBRMaterial;
+  private age = 1;
+  private vitality = 1;
+  get growth() {
+    return this.age;
+  }
+  set growth(value: number) {
+    this.age = value;
+    this.transmit();
+  }
+  get health() {
+    return this.vitality;
+  }
+  set health(value: number) {
+    this.vitality = value;
+    this.transmit();
+  }
+  // Babylon uses the material alpha, not the fragment output, in its
+  // stochastic shadow pass. Young and dead shells intercept more sun.
+  private transmit() {
+    const clear = Math.min(1, Math.max(0, (this.age - 0.22) / 0.74));
+    this.shell.alpha = 0.99 - 0.84 * clear * clear * (3 - 2 * clear) * this.vitality;
+  }
   neck = 0;
   getClassName() {
     return 'Membrane';

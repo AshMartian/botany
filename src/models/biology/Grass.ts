@@ -1,3 +1,4 @@
+import { lightGrowth } from './GroveLight';
 import {
   MaterialPluginBase,
   Mesh,
@@ -80,8 +81,8 @@ export function grassBatch(floor: Mesh, field: ReturnType<typeof groundField>) {
       a = rand() * Math.PI * 2;
     const x = Math.sin(a) * r,
       z = Math.cos(a) * r;
-    const { clear, shade, patch } = field(x, z);
-    if (clear < 0.14 || rand() > 0.74 + 0.61 * patch) continue;
+    const { clear, shade, patch, wet } = field(x, z);
+    if (wet > 0.12 || clear < 0.14 || rand() > 0.74 + 0.61 * patch) continue;
     const soil = surface(x, z);
     if (soil === undefined) continue;
     const size =
@@ -142,6 +143,7 @@ export function grassBatch(floor: Mesh, field: ReturnType<typeof groundField>) {
   mesh.receiveShadows = true;
   const m = new PBRMaterial(mesh.name + '_leaves', floor.getScene());
   mesh.material = m;
+  lightGrowth(mesh, false);
   m.backFaceCulling = false;
   m.twoSidedLighting = true;
   m.roughness = 0.91;

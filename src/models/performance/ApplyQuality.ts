@@ -2,7 +2,7 @@ import { setContactLight } from '@/models/scene/ContactLight';
 import { setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 import { setWaterQuality } from '@/models/terrain/SurfaceWater';
 import { watch } from 'vue';
-import { GlowLayer, type Scene } from '@babylonjs/core';
+import { GlowLayer, ShadowGenerator, type Scene } from '@babylonjs/core';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { QUALITY_PRESETS } from './QualityProfiles';
 import performanceService from '@/services/PerformanceService';
@@ -45,6 +45,18 @@ export function bindQuality(scene: Scene, surface = false): void {
       if (surface) {
         // On Low the clear color already matches the dusty horizon.
         scene.getMeshByName('Mars sky')?.setEnabled(quality !== 'low');
+        // Contact-hardening penumbrae on High. Share the existing sun map
+        // with the terrain and use fixed-kernel PCF on smaller devices.
+        const sun = scene.getLightById('MainDirectionLight')?.getShadowGenerator();
+        if (sun instanceof ShadowGenerator) {
+          // Keep the wider penumbra search from picking up the receiver itself.
+          sun.bias = quality === 'high' ? 0.00046 : 0.00018;
+          sun.normalBias = quality === 'high' ? 0.029 : 0.013;
+          if (quality === 'high') {
+            sun.contactHardeningLightSizeUVRatio = 0.011;
+            sun.useContactHardeningShadow = true;
+          } else sun.usePercentageCloserFiltering = true;
+        }
         setSurfaceQuality(scene, quality);
         setWaterQuality(scene, quality);
         setContactLight(scene, quality === 'high');
