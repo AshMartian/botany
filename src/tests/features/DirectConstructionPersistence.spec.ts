@@ -11,6 +11,13 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import {
+  presetPlan,
+  type FloorPlan,
+  addedFurnitureCost,
+  plotCost,
+} from '@/models/building/FloorPlan';
+import { roomKit } from '@/models/building/InteriorLayout';
 import { unitFor, productionItem } from '@/models/machines/Production';
 import { payConstructionMaterials } from '@/models/machines/MaterialAccess';
 import { CONSTRUCTION_PAYMENTS_KEY } from '@/models/machines/ConstructionPayment';
@@ -39,7 +46,7 @@ async function journal() {
   d.close();
   return value ?? {};
 }
-async function seed(stock = { regolith: 10, iron: 4 }) {
+async function seed(stock: Record<string, number> = { regolith: 10, iron: 4 }) {
   await useProductionStore().transact(({ production }) => {
     unitFor(production, zone.id).stock = { ...stock };
     return '';
@@ -338,4 +345,79 @@ it('eligibility/counts exclude disabled storage and respect the personal-only su
   expect(materials.sources()).toEqual([]);
   expect(materials.accessSnapshot({ Regolith: 3 }).missing.regolith).toBe(3);
   expect(useProductionStore().data.units[zone.id].stock.regolith).toBe(10);
+});
+
+const residence = () => ({
+  ...resultSite('tower:demo'),
+  blueprintId: 'residential_tower_01',
+  floorPlan: { ...presetPlan(), interiors: { 0: { items: [], walls: [] } } },
+  paidMaterials: { Iron: 22, Regolith: 35, Wire: 11, 'Power Core': 2 },
+});
+function customLounge(level = 0) {
+  const plan: FloorPlan = presetPlan();
+  const layout = roomKit(plan.floors[level], { walls: [], items: [] }, 6, 'L');
+  if (!layout) throw Error('Unavailable bay.');
+  plan.interiors = { [level]: layout };
+  return plan;
+}
+it('charges once per new furnishing across floors, including a sofa frame and spun upholstery', async () => {
+  const site = residence();
+  const b = await openDB('game-buildings');
+  await b.put('placed-structures', site);
+  b.close();
+  const store = useBuildingStore();
+  store.placedBuildings.push(site);
+  const next = customLounge();
+  const price = {
+    Iron: 23,
+    Regolith: 36,
+    Wire: 11,
+    'Power Core': 2,
+    'Alloy Frame': 1,
+    'Fiber Roll': 2,
+  };
+  expect(plotCost({ Iron: 12, Regolith: 20, Wire: 6, 'Power Core': 2 }, next)).toEqual(price);
+  expect(addedFurnitureCost(next, customLounge(1))).toEqual({});
+  await seed({ regolith: 1, iron: 1, fiber_roll: 2 });
+  expect(await store.remodel(site.id, next)).toBe(false);
+  expect(store.placementError).toMatch(/Not enough/);
+  expect(store.placedBuildings.at(-1)?.floorPlan).toEqual(residence().floorPlan);
+  expect(useProductionStore().data.units[zone.id].stock.fiber_roll).toBe(2);
+  await useInventoryStore().addItem(player, productionItem('alloy_frame', 1));
+  expect(await store.remodel(site.id, next)).toBe(true);
+  expect(useInventoryStore().items).toHaveLength(0);
+  expect(useProductionStore().data.units[zone.id].stock.fiber_roll ?? 0).toBe(0);
+  expect(await store.remodel(site.id, customLounge(1))).toBe(true);
+  expect(await journal()).toEqual({});
+  await reload();
+  expect(useBuildingStore().placedBuildings.find((s) => s.id === site.id)).toMatchObject({
+    floorPlan: customLounge(1),
+    paidMaterials: price,
+  });
+});
+it('restores debited furnishings if a newer floor plan won the race', async () => {
+  const site = residence();
+  useBuildingStore().placedBuildings.push(site);
+  const b = await openDB('game-buildings');
+  await b.put('placed-structures', { ...site, floorPlan: presetPlan('Wing') });
+  b.close();
+  const stock = { regolith: 1, iron: 1, fiber_roll: 2, alloy_frame: 1 };
+  await seed(stock);
+  expect(await useBuildingStore().remodel(site.id, customLounge())).toBe(false);
+  expect(useBuildingStore().placementError).toMatch(/changed/);
+  expect(useProductionStore().data.units[zone.id].stock).toEqual(stock);
+  expect(await journal()).toEqual({});
+});
+it('settles only the exact renovation whose plan reached the existing tower before a crash', async () => {
+  await seed();
+  const site = residence();
+  const b = await openDB('game-buildings');
+  const lastRemodelPayment = 'remodel:finished:' + site.id;
+  await b.put('placed-structures', { ...site, lastRemodelPayment });
+  b.close();
+  await crashPaid(lastRemodelPayment);
+  await crashPaid('remodel:unfinished:' + site.id);
+  await reload();
+  expect(useProductionStore().data.units[zone.id].stock.regolith).toBe(7);
+  expect(await journal()).toEqual({});
 });

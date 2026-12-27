@@ -15,6 +15,10 @@ import { openDB, IDBPDatabase, type IDBPTransaction } from 'idb';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
 import {
+  IndustrialPart,
+  isIndustrialPart,
+} from '@/models/inventory/items/components/IndustrialPart';
+import {
   polarDepositAt,
   polarSurfaceAt,
   type PolarPoint,
@@ -1013,6 +1017,7 @@ export const useInventoryStore = defineStore('inventory', {
      * @returns The item class instance or null if not found
      */
     createItemClassFromId(id: string, quantity = 1) {
+      if (isIndustrialPart(id)) return new IndustrialPart(id, quantity);
       const key = gearId(id);
       if (key) return key === 'pickaxe' ? new items.Pickaxe(quantity) : new Tool(key, quantity);
       const itemClasses = items;

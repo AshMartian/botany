@@ -1,7 +1,13 @@
 import type { BuildResourceCost } from './BuildObject';
 
 import { BAY, cell, CORE, GRID, neighbour } from './FloorGrid';
-import { interiorIssue, cloneInterior, type Interior } from './InteriorLayout';
+import {
+  interiorIssue,
+  cloneInterior,
+  firstInterior,
+  furnishingCost,
+  type Interior,
+} from './InteriorLayout';
 export * from './FloorGrid';
 
 export const MAX_DECKS = 6;
@@ -101,14 +107,34 @@ export function planRadius(plan: FloorPlan) {
 }
 export const area = (plan: FloorPlan) =>
   plan.floors.join('').replaceAll('.', '').length * BAY * BAY;
+// Fixed fixtures are included with untouched floors. A custom interior
+// replaces them with individually moveable inventory-funded pieces.
+export function addedFurnitureCost(plan: FloorPlan, previous?: FloorPlan) {
+  const parts = (p?: FloorPlan) =>
+    Object.values(p?.interiors ?? {}).flatMap((layout) => layout.items.map((item) => item.kind));
+  const existing = parts(previous);
+  // On the first edit of a completed storey, reuse its installed fixtures.
+  // Unchanged procedural storeys cannot donate pieces to other floors.
+  for (const level of Object.keys(plan.interiors ?? {})) {
+    const floor = previous?.floors[+level];
+    if (floor && !previous?.interiors?.[+level]) {
+      existing.push(...firstInterior(floor).items.map((item) => item.kind));
+    }
+  }
+  return furnishingCost(parts(plan), existing);
+}
 // A placed foundation buys the vertical envelope. Repartitioning or extending
 // within that envelope never generates material refunds or new resident slots.
 export function plotCost(base: BuildResourceCost, plan: FloorPlan) {
   const extra = Math.max(0, plan.floors[0].replaceAll('.', '').length - 4);
-  return {
+  const cost: BuildResourceCost = {
     ...base,
     Iron: base.Iron + extra * 2,
     Regolith: base.Regolith + extra * 3,
     Wire: base.Wire + extra,
   };
+  for (const [name, count] of Object.entries(addedFurnitureCost(plan))) {
+    cost[name] = (cost[name] ?? 0) + count;
+  }
+  return cost;
 }

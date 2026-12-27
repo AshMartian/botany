@@ -63,6 +63,14 @@ it.each(CraftingRegistry.getAllRecipes())(
     const state = newProduction();
     const unit = install(state, 'a', line(recipe.id));
     unit.stock = recipeInputs(recipe.id);
+    if (recipe.automationOnly === 'replicator_01') {
+      run(state, PRODUCTION_CYCLE_SECONDS);
+      expect(state.completed[recipe.id]).toBeUndefined();
+      expect(unit.stock).toEqual(recipeInputs(recipe.id));
+      expect(unit.bays?.[0]?.status).toMatch(/different machinery/);
+      expect(() => reload(state)).toThrow(/factory bays/i);
+      return;
+    }
     if ((recipe.level ?? 1) > 1) {
       run(state, 20);
       expect(unit.stock).toEqual(recipeInputs(recipe.id));
@@ -190,6 +198,29 @@ async function setup() {
   expect(await p.load()).toBe(true);
   return { p, inv, player };
 }
+
+it('rechecks factory restrictions and competing remote orders inside the durable queue', async () => {
+  const { p } = await setup();
+  useBuildingStore().placedBuildings.push({
+    ...factory('spool'),
+    blueprintId: 'replicator_01',
+    factoryLayout: undefined,
+  });
+  expect(await p.configureProcessor('old', 'spin_fiber', 1)).toBe(false);
+  expect(await p.configureProcessor('old', 'laminate_membrane', 1)).toBe(false);
+  expect(await p.configureProcessor('spool', 'laminate_membrane', 1)).toBe(false);
+  expect(
+    await Promise.all([
+      p.configureProcessor('spool', 'spin_fiber', 2, true),
+      p.configureProcessor('spool', 'refine_iron', 1, true),
+    ])
+  ).toEqual([true, false]);
+  expect(p.message).toMatch(/Finish the current order/);
+  await p.load();
+  expect(p.data.units.spool).toMatchObject({ recipeId: 'spin_fiber', batches: 2 });
+  expect(await p.configureProcessor('spool', 'spin_fiber', 0)).toBe(true);
+  expect(await p.configureProcessor('spool', 'refine_iron', 1, true)).toBe(true);
+});
 
 it('blocks a remote install around a suit inside each rotated bay without charging materials', async () => {
   const { p, player } = await setup();

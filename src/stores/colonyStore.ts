@@ -1,3 +1,10 @@
+import {
+  advanceAtmosphere,
+  newAtmosphere,
+  releaseCoolant,
+  restoreAtmosphere,
+  type ClimateReport,
+} from '@/models/scene/Climate';
 import { assignVisits } from '@/services/DomeVisits';
 import {
   LAB,
@@ -22,6 +29,8 @@ import { factoryBody, equipment, fittedFrame } from '@/models/common/character/W
 import { defineStore } from 'pinia';
 import {
   MAX_PANTRY,
+  FOOD_PER_LITRE,
+  RATION_SECONDS,
   pantryCapacity,
   FARM,
   CAPACITY,
@@ -43,7 +52,7 @@ import { usePlayerStore } from './playerStore';
 import { terrRole } from '@/models/machines/Fleet';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import WorldManager from '@/models/terrain/WorldManager';
-import { finitePoint, type ResourceFrame, type SpatialContext } from '@/models/machines/Spatial';
+import { finitePoint, type Point2, type ResourceFrame, type SpatialContext } from '@/models/machines/Spatial';
 
 export const skills = {
   prospecting: { name: 'Deep scan', cost: 5, detail: 'Survey 5 × 5 cells', parent: '' },
@@ -69,6 +78,7 @@ interface Mine {
 const key = 'terraform-colony-v1';
 export function initial() {
   return {
+    atmosphere: newAtmosphere(),
     spent: {} as Quantities,
     waterProduced: {} as Quantities,
     gardenReceipts: {} as Quantities,
@@ -160,6 +170,7 @@ function load(): ReturnType<typeof initial> {
     } catch {
       restored.shortage = newShortage();
     }
+    restored.atmosphere = restoreAtmosphere(saved.atmosphere);
     restored.shortageReasons = Array.isArray(saved.shortageReasons)
       ? saved.shortageReasons.filter((v): v is string => typeof v === 'string')
       : [];
@@ -256,6 +267,41 @@ function load(): ReturnType<typeof initial> {
     return defaults;
   }
 }
+/**
+ * Both irrigation planning and the simulation reserve space for garden food
+ * before drawing finite ice. Always credit picked crops before passive yield.
+ */
+export function planPantry(
+  sites: readonly Site[],
+  d: Pick<ReturnType<typeof initial>, 'food' | 'disabled' | 'gardenReceipts'>,
+  efficiency: number,
+  bio?: Biosphere
+) {
+  const pantry = pantryCapacity(sites);
+  let food = d.food;
+  const receipts: Quantities = {};
+  if (bio && food < pantry) {
+    let passive = 0;
+    for (const s of sites) {
+      if (d.disabled[s.id]) continue;
+      const bed = bio.beds[s.id];
+      if (s.blueprintId === DOME) {
+        // Production and colony saves commit separately. Claim only the
+        // uncredited portion, leaving overflow available after a reload.
+        const paid = d.gardenReceipts[s.id] ?? 0;
+        const credit = Math.min((bed?.garden?.produce ?? 0) - paid, pantry - food);
+        if (credit > 0) {
+          receipts[s.id] = paid + credit;
+          food += credit;
+        }
+      } else if (s.blueprintId !== GLASSHOUSE || efficiency < 1) continue;
+      if (bed?.nutrients) passive += gardenFood(bed);
+    }
+    food = Math.min(pantry, food + passive);
+  }
+  return { pantry, food, receipts, remaining: Math.max(0, pantry - food) };
+}
+
 export function readiness(
   sites: readonly Site[],
   disabled: Record<string, boolean>,
@@ -301,6 +347,7 @@ export function readiness(
 export const useColonyStore = defineStore('colony', {
   state: () => ({
     data: load(),
+    climateReport: null as ClimateReport | null,
     scan: false,
     busy: false,
     message: '',
@@ -384,6 +431,13 @@ export const useColonyStore = defineStore('colony', {
       } catch {
         this.message = 'Local save failed. Check browser storage.';
       }
+    },
+    /** Called only after the inventory transaction has consumed the canisters. */
+    ventCoolant(quantity: number, position: Point2) {
+      const next = releaseCoolant(this.data.atmosphere, quantity, position);
+      if (next === this.data.atmosphere) return;
+      this.data.atmosphere = next;
+      this.save();
     },
     earn(points: number) {
       this.data.xp += points;
@@ -557,27 +611,10 @@ export const useColonyStore = defineStore('colony', {
         changed: string[] = [];
       d.charge = Math.min(120, d.charge + Math.max(0, surplus));
       d.clock++;
-      const pantry = pantryCapacity(sites);
       const bio = useProductionStore().data.biology;
-      // Reserve newly freed space for picked crops before passive food.
-      // Loading structures in a different order must not starve later gardens.
-      if (bio && d.food < pantry) {
-        for (const s of sites) {
-          if (s.blueprintId !== DOME || d.disabled[s.id]) continue;
-          const bed = bio.beds[s.id];
-          // Production and colony snapshots commit separately. Credit only
-          // the unclaimed portion of the lifetime harvest, including after
-          // a reload or a harvest made while the pantry was full.
-          const receipts = d.gardenReceipts[s.id] ?? 0;
-          const unclaimed = (bed?.garden?.produce ?? 0) - receipts;
-          if (unclaimed > 0 && d.food < pantry) {
-            const food = Math.min(unclaimed, pantry - d.food);
-            d.gardenReceipts[s.id] = receipts + food;
-            d.food += food;
-          }
-          if (d.food >= pantry) break;
-        }
-      }
+      const { pantry, food, receipts } = planPantry(sites, d, efficiency, bio);
+      d.food = food;
+      Object.assign(d.gardenReceipts, receipts);
       const homes = sites
         .filter(
           (s) =>
@@ -590,11 +627,6 @@ export const useColonyStore = defineStore('colony', {
       for (const s of sites) {
         this.identify(s.id, s.blueprintId);
         if (d.disabled[s.id]) continue;
-        if (bio && (s.blueprintId === DOME || (s.blueprintId === GLASSHOUSE && efficiency >= 1))) {
-          const bed = bio.beds[s.id];
-          if (bed?.nutrients && d.food < pantry)
-            d.food = Math.min(pantry, d.food + gardenFood(bed));
-        }
         const c = routes.get(s.id);
         if (c?.drawn) {
           const k = c.depositKey ?? this.surveyWater(s.position).key;
@@ -615,7 +647,7 @@ export const useColonyStore = defineStore('colony', {
           changed.push(s.id);
         }
         if (c?.litresPerMinute && s.blueprintId === FARM) {
-          const yieldPerTick = c.litresPerMinute / 30;
+          const yieldPerTick = (c.litresPerMinute * FOOD_PER_LITRE) / 60;
           if (d.food < pantry) d.food = Math.min(pantry, d.food + yieldPerTick);
           farms.push(yieldPerTick);
         }
@@ -645,16 +677,36 @@ export const useColonyStore = defineStore('colony', {
         }
       } else d.arrival = 0;
       allocateBeds(d, homes);
+      // Commit the air budget, district streaks and awards with the simulation second.
+      const climate = advanceAtmosphere(d.atmosphere, {
+        sites,
+        origin: WorldManager.getGlobalPlayerPosition(),
+        routes,
+        efficiency,
+        production: useProductionStore().data,
+        productionReady: useProductionStore().ready,
+        disabled: d.disabled,
+        stored: d.stored,
+        residents: d.residents,
+      });
       const essential: string[] = [];
       if (d.settlers && efficiency < 1) essential.push('Habitat power');
       if (d.settlers > homes.length * 4) essential.push('Enabled housing');
       if (d.settlers) {
-        const demand = d.settlers / 300;
+        const demand = d.settlers / RATION_SECONDS;
         const fed = Math.min(1, d.food / demand);
         d.food = Math.max(0, d.food - demand);
-        let thirsty = demand;
-        for (const s of sites) {
-          if (s.blueprintId !== TANK || d.disabled[s.id] || !d.stored[s.id]) continue;
+        // Recycling reduces the draw of housed residents. No water enters stock.
+        let thirsty = climate.report.residentsCondensing === d.settlers
+          ? 0
+          : Math.max(0, demand - climate.report.waterSavedPerMinute / 60);
+        // Drinking reserves are shared. Use the fullest first so one district
+        // cannot lose its last litre while neighbouring tanks are still full.
+        const tanks = sites
+          .filter((s) => s.blueprintId === TANK && !d.disabled[s.id] && d.stored[s.id] > 0)
+          .sort((a, b) => d.stored[b.id] - d.stored[a.id] || a.id.localeCompare(b.id));
+        for (const s of tanks) {
+          if (!thirsty) break;
           const drink = Math.min(thirsty, d.stored[s.id]);
           d.stored[s.id] -= drink;
           thirsty -= drink;
@@ -739,6 +791,8 @@ export const useColonyStore = defineStore('colony', {
         : d.evacuationNotice;
       const candidate = {
         ...d,
+        atmosphere: climate.next,
+        xp: d.xp + climate.xp,
         shortage,
         shortageReasons: essential,
         residents,
@@ -756,7 +810,10 @@ export const useColonyStore = defineStore('colony', {
               return previous ? Object.assign(previous, next) : next;
             })
           : residents;
+        this.climateReport = climate.report;
         Object.assign(d, {
+          atmosphere: climate.next,
+          xp: candidate.xp,
           shortage,
           shortageReasons: essential,
           residents: applied,

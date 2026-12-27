@@ -1,3 +1,4 @@
+import { bill } from '@/models/building/BuildObject';
 import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
 import { validTransitPlans, type RoutePlan } from '@/models/building/TransitPlan';
 import type { FloorPlan } from '@/models/building/FloorPlan';
@@ -23,6 +24,7 @@ import {
 } from './FactoryFlow';
 import {
   emptyBays,
+  recipeFitsBay,
   ingredientId,
   validBays,
   type FactoryBay,
@@ -51,6 +53,7 @@ import { validWaterCredit, type WaterCredit } from './UtilityTransfers';
 import {
   CraftingRegistry,
   createCraftedItem,
+  recipeFitsProcessor,
   type CraftableItemId,
 } from '@/models/building/CraftingRecipe';
 import { WaterIce, FrozenCO2 } from '@/models/inventory/items';
@@ -140,6 +143,8 @@ export interface ProductionState {
   groundSpent: Record<string, number>;
   groundCapacity?: Record<string, number>;
   completed: Record<string, number>;
+  /** Lifetime spent dry-ice canisters by machine. Kept when a buffer is emptied. */
+  ventedCoolant?: Record<string, number>;
   hauled: number;
   flightDeck?: { fuel: number; dispatch: boolean; flights: number; lastFlight?: string };
   supplyClaims?: Record<string, boolean>;
@@ -185,11 +190,11 @@ export function unitFor(state: ProductionState, id: string): ProductionUnit {
   return (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
 }
 export const PRODUCTION_CYCLE_SECONDS = 20;
-export function recipeInputs(recipeId: string): Record<string, number> {
+export function recipeInputs(recipeId: string, batches = 1): Record<string, number> {
   const recipe = CraftingRegistry.getById(recipeId);
   if (!recipe) throw new Error('Unknown production recipe.');
   return Object.fromEntries(
-    Object.entries(recipe.inputs).map(([name, quantity]) => {
+    Object.entries(bill(recipe, batches)).map(([name, quantity]) => {
       const id = ingredientId(name);
       if (!productionItemIds().includes(id)) throw new Error(`No production source for ${name}.`);
       return [id, quantity];
@@ -218,6 +223,7 @@ function advanceOrder(
   capacity: number,
   colonyLevel: number,
   efficiency: number,
+  site: ProductionSite,
   index?: number
 ) {
   if (!order.recipeId || !order.batches) {
@@ -227,6 +233,15 @@ function advanceOrder(
   const recipe = CraftingRegistry.getById(order.recipeId);
   if (!recipe) {
     order.status = 'Recipe unavailable';
+    return;
+  }
+  if (
+    index === undefined
+      ? !recipeFitsProcessor(recipe, site.blueprintId)
+      : !recipeFitsBay(recipe, unit.bays?.[index]?.kind)
+  ) {
+    order.status = 'Recipe requires different machinery';
+    order.progress = 0;
     return;
   }
   if (recipe.level && colonyLevel < recipe.level) {
@@ -268,6 +283,10 @@ function advanceOrder(
       order.received[id] -= quantity;
       if (!order.received[id]) delete order.received[id];
     } else unit.stock[id] -= quantity;
+    if (id === 'frozen_co2') {
+      const spent = (state.ventedCoolant ??= {});
+      spent[site.id] = (spent[site.id] ?? 0) + quantity;
+    }
   }
   if (output) output.cargo = { quantity: recipe.outputQuantity, progress: 0 };
   else storeOutput(unit, recipe.outputItemId, recipe.outputQuantity);
@@ -461,6 +480,7 @@ export function advanceProduction(
             bufferCapacity(site.blueprintId),
             colonyLevel,
             efficiency,
+            site,
             index
           );
           if (bay.batches) queued++;
@@ -479,7 +499,8 @@ export function advanceProduction(
           undefined,
           bufferCapacity(site.blueprintId),
           colonyLevel,
-          efficiency
+          efficiency,
+          site
         );
     } else if (site.blueprintId === 'hauler_01') {
       if (!navigation) {
@@ -816,6 +837,12 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid district route settings.');
   if (state.excavation !== undefined && !isExcavation(state.excavation))
     throw new Error('Invalid excavation save. Terrain and stock retained for recovery.');
+  if (
+    state.ventedCoolant !== undefined &&
+    (!record(state.ventedCoolant) ||
+      Object.values(state.ventedCoolant).some((q) => !Number.isSafeInteger(q) || q < 0))
+  )
+    throw new Error('Invalid coolant consumption ledger.');
   const deck = state.flightDeck;
   if (
     deck !== undefined &&

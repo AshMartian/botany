@@ -224,15 +224,19 @@ const machinePurpose: Record<string, string> = {
   rover_pad_01:
     'Recharges rovers and uses manufactured Maintenance Kits to repair nearby machines.',
   landing_pad_01: 'Supports resident arrivals and exchanges paid exports for imported resources.',
+  atmosphere_exchange_01:
+    'Boost CO₂ capture near active gardens, forests, living domes and moss beds. Requires 6 kW.',
   hydroponics_01:
     'Grows food using piped water and power. Keep a drinking-water reserve for residents.',
-  industrial_factory_01: 'Fit empty bays, queue production and connect conveyors or methalox drones.',
+  industrial_factory_01:
+    'Fit empty bays, queue production and connect conveyors or methalox drones.',
   residential_tower_01:
     'Four berths and a transit station. Place other district buildings within 48 m.',
   biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
   soil_reclaimer_01: 'Each cycle converts one regolith and one unit of habitat waste into soil.',
   mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
-  living_dome_01: 'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
+  living_dome_01:
+    'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
   mycelium_dome_01: 'Forest recreation and 48 extra pantry spaces. Supply soil to grow food.',
   commons_01: 'Provides recreation that helps the colony welcome more residents.',
   terrain_pad_01: 'Levels a building deck and provides access to the mine shaft below.',
@@ -250,6 +254,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     ['rover_pad_01', 'Terr-H Service Depot', 5, 'vehicles'],
     ['landing_pad_01', 'Earth Landing Pad', 6, 'vehicles'],
     ['hydroponics_01', 'Hydroponic Garden', 4, 'terraforming'],
+    ['atmosphere_exchange_01', 'Atmospheric Exchange', 6, 'terraforming'],
     ['industrial_factory_01', 'Industrial Factory', 18, 'colony'],
     ['residential_tower_01', 'Residential Tower', 12, 'colony'],
     ['biology_lab_01', 'Biological Research Center', 5, 'terraforming'],

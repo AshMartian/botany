@@ -459,7 +459,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import {
   bufferCapacity,
   groundDeposit,
@@ -533,7 +533,11 @@ const isStorage = computed(() => site.value?.blueprintId === 'storage_depot_01')
 const storage = computed(() =>
   site.value ? storagePresentation(site.value, production.data) : undefined
 );
-const recipes = computed(() => CraftingRegistry.getAllRecipes());
+const recipes = computed(() =>
+  CraftingRegistry.getAllRecipes().filter((recipe) =>
+    recipeFitsProcessor(recipe, site.value?.blueprintId ?? '')
+  )
+);
 const recipeId = ref('refine_iron'),
   batches = ref(1),
   resource = ref('regolith'),

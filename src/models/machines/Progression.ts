@@ -1,79 +1,20 @@
-import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
-import { productionItem } from './Production';
+import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 
-/** Expand missing construction materials through live recipes, retaining batch leftovers.
- * This is a shopping/crafting guide, not a second economy or a payment path.
- */
+/** Quest and automation callers use the same bills and batch math as the marketplace. */
 export function planConstruction(
   blueprintId: string,
   inventory: Record<string, number>,
   buffered: Record<string, number> = {}
 ) {
-  const blueprint = BuildRegistry.getById(blueprintId);
+  const catalog = new FabricationCatalog();
+  const blueprint = catalog.structure(blueprintId);
   if (!blueprint) throw new Error('Blueprint unavailable.');
-  return planMaterials(blueprint.resourceCost, inventory, buffered);
+  return catalog.plan(blueprint.resourceCost, inventory, buffered);
 }
-
 export function planMaterials(
   cost: Record<string, number>,
   inventory: Record<string, number>,
   buffered: Record<string, number> = {}
 ) {
-  const available = new Map(
-    Object.entries(inventory).map(([name, quantity]) => [name.toLowerCase(), quantity])
-  );
-  const bank = new Map(
-    Object.entries(buffered).map(([name, quantity]) => [name.toLowerCase(), quantity])
-  );
-  const collect: Record<string, number> = {};
-  const gather: Record<string, number> = {};
-  const steps: Array<{ recipeId: string; batches: number }> = [];
-  const visiting = new Set<string>();
-  const require = (name: string, quantity: number) => {
-    const key = name.toLowerCase(),
-      have = available.get(key) ?? 0;
-    const used = Math.min(have, quantity);
-    available.set(key, have - used);
-    let needed = quantity - used;
-    const banked = Math.min(needed, bank.get(key) ?? 0);
-    if (banked > 0) {
-      bank.set(key, (bank.get(key) ?? 0) - banked);
-      collect[name] = (collect[name] ?? 0) + banked;
-      needed -= banked;
-    }
-    if (needed <= 0) return;
-    const recipes = CraftingRegistry.getAllRecipes().filter(
-      (recipe) => productionItem(recipe.outputItemId).name.toLowerCase() === key
-    );
-    // Use stock on hand first. A new colony can still make reinforcement from
-    // surface regolith without opening a mine for the optional vein recipes.
-    const recipe =
-      recipes.find((r) =>
-        Object.entries(r.inputs).every(([input, amount]) => {
-          const id = input.toLowerCase();
-          return (
-            (available.get(id) ?? 0) + (bank.get(id) ?? 0) >=
-            amount * Math.ceil(needed / r.outputQuantity)
-          );
-        })
-      ) ??
-      recipes.find((r) => r.inputs.Regolith !== undefined) ??
-      recipes[0];
-    if (!recipe) {
-      gather[name] = (gather[name] ?? 0) + needed;
-      return;
-    }
-    if (visiting.has(recipe.id)) throw new Error(`Circular recipe dependency: ${recipe.id}`);
-    visiting.add(recipe.id);
-    const batches = Math.ceil(needed / recipe.outputQuantity);
-    for (const [input, amount] of Object.entries(recipe.inputs)) require(input, amount * batches);
-    visiting.delete(recipe.id);
-    available.set(key, (available.get(key) ?? 0) + batches * recipe.outputQuantity - needed);
-    const step = steps.find((step) => step.recipeId === recipe.id);
-    if (step) step.batches += batches;
-    else steps.push({ recipeId: recipe.id, batches });
-  };
-  for (const [resource, quantity] of Object.entries(cost)) require(resource, quantity);
-  return { gather, collect, steps };
+  return new FabricationCatalog().plan(cost, inventory, buffered);
 }

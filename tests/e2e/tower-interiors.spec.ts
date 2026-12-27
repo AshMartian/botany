@@ -53,7 +53,14 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
       mp = '/src/models/machines/Production.ts';
     const inventory = (await import(ip)).useInventoryStore();
     const { productionItem } = await import(mp);
-    for (const [id, n] of Object.entries({ iron: 24, wire: 20, regolith: 65, power_core: 4 })) {
+    for (const [id, n] of Object.entries({
+      iron: 24,
+      wire: 20,
+      regolith: 65,
+      power_core: 4,
+      alloy_frame: 1,
+      fiber_roll: 2,
+    })) {
       if ((await inventory.addItem(inventory.currentPlayerId, productionItem(id, n))) !== n)
         throw Error(id);
     }
@@ -106,6 +113,12 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
   await world.getByTestId('world-place').click();
   await expect(world.locator('[data-pin]')).toHaveCount(1);
   const before = await read();
+  expect(before.materials).toMatchObject({
+    'Alloy Frame': 1,
+    'Fiber Roll': 2,
+    Iron: 23,
+    Regolith: 36,
+  });
   expect(before.plan.interiors[0].walls).toEqual([{ x: 2, z: 3, axis: 'x', length: 4, door: 2 }]);
   await world.getByRole('button', { name: 'Edit floor plan' }).click();
   await press('Interiors');
@@ -126,7 +139,7 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
   await press('Save rooms →');
   await expect(dialog).toBeHidden();
   const saved = await read();
-  expect(saved.materials).toEqual(before.materials);
+  expect(saved.materials).toEqual({ ...before.materials, Iron: before.materials.Iron + 1 });
   expect(saved.plan.interiors[0].items[3]).toEqual({ kind: 'seat', x: -3, z: 4.25, turn: 3 });
   await world.getByRole('button', { name: 'Done' }).click();
   await page.reload();
@@ -196,6 +209,7 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
     if (width === 390) {
       await press('Chair');
       await tap(-4, -4);
+      await expect(dialog.locator('.completion .info')).toHaveText('1 Iron');
       const rotate = dialog.getByRole('button', { name: 'Rotate' });
       // Leave a full tap target even when the selection label shares a row.
       expect(await rotate.evaluate((el) => el.clientWidth)).toBeGreaterThan(44);

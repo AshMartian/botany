@@ -10,6 +10,7 @@ import {
 } from '@/models/building/InteriorLayout';
 import {
   area,
+  addedFurnitureCost,
   CORE,
   copyPlan,
   GRID,
@@ -37,6 +38,7 @@ const history = ref<FloorPlan[]>([]),
   future = ref<FloorPlan[]>([]);
 const floor = computed(() => plan.value.floors[level.value]);
 const price = computed(() => {
+  if (props.placed) return addedFurnitureCost(plan.value, props.initial);
   const tower = BuildRegistry.getById('residential_tower_01');
   return tower ? plotCost(tower.resourceCost, plan.value) : {};
 });
@@ -403,7 +405,7 @@ function label(s: string) {
             {{
               issue ||
               error ||
-              (placed
+              (!Object.keys(price).length
                 ? 'Four berths · No additional materials'
                 : Object.entries(price)
                     .map(([k, v]) => v + ' ' + k)

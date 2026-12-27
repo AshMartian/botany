@@ -7,6 +7,7 @@ import {
   cloneInterior,
   firstInterior,
   furniture,
+  furnishingCost,
   kits,
   layoutIssue,
   partitions,
@@ -166,14 +167,23 @@ const focusTitle = computed(() => {
     return (preview.value?.draft.walls.at(-1)?.length ?? 0) + ' m';
   return '';
 });
+function price(parts: Furnishing[]) {
+  return Object.entries(furnishingCost(parts))
+    .map(([name, quantity]) => quantity + ' ' + name)
+    .join(' · ');
+}
 const tip = computed(() => {
   if (blocked.value.size) return 'Open a door or move furniture to reach the striped area.';
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
   if (tool.value === 'item')
-    return touch
-      ? 'Tap a clear spot. Use Rotate before or after placement.'
-      : 'Tap a clear spot. R rotates before or after placement.';
-  if (tool.value === 'kit') return 'Tap a bay to replace its furnishings. Each piece can be moved.';
+    return (
+      price([kind.value]) +
+      (touch ? ' · Tap to place. Use Rotate to turn.' : ' · Tap to place. R rotates.')
+    );
+  if (tool.value === 'kit')
+    return kit.value === 'empty'
+      ? 'Tap a bay to clear its furnishings.'
+      : price(kits[kit.value]) + ' · Tap to replace a bay.';
   if (tool.value === 'wall')
     return anchor.value
       ? 'Tap the end point or release to finish.'
@@ -476,6 +486,7 @@ function clear(which: 'walls' | 'items') {
       <div class="catalog" v-if="tab === 'objects'">
         <button
           v-for="(part, k) in furniture"
+          :title="price([k])"
           :key="k"
           :aria-pressed="tool === 'item' && kind === k"
           @click="
@@ -493,6 +504,7 @@ function clear(which: 'walls' | 'items') {
       <div class="catalog kits" v-else>
         <button
           v-for="(parts, k) in kits"
+          :title="price(parts)"
           :key="k"
           :aria-pressed="tool === 'kit' && kit === k"
           @click="

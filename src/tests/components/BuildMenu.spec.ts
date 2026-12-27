@@ -175,6 +175,29 @@ describe('BuildMenu.vue', () => {
     expect(inventoryStore.items.some((item) => item.id === 'regolith')).toBe(false);
   });
 
+  test('opens furniture and its real processor dependency without leaving the crafting drawer', async () => {
+    const { getByTestId, getByRole, queryByTestId, buildingStore } = renderBuildMenu({
+      items: [makeRegolithStack(5)],
+    });
+    await fireEvent.click(getByTestId('tab-craft'));
+    await fireEvent.click(getByTestId('catalog-recipes'));
+    await fireEvent.update(getByRole('searchbox', { name: 'Search recipe book' }), 'couch');
+    await fireEvent.click(getByTestId('decor-sofa'));
+    expect(getByTestId('book-item')).toHaveTextContent('Sofa');
+    expect(getByTestId('ingredient-alloy_frame')).toHaveTextContent('0 / 1');
+    await fireEvent.click(getByTestId('ingredient-fiber_roll'));
+    expect(getByTestId('machine-bill-replicator_01')).toHaveTextContent('Replicator');
+    expect(queryByTestId('book-craft')).toBeNull();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(getByTestId('book-item')).toHaveTextContent('Sofa');
+    await fireEvent.click(getByTestId('recipe-back'));
+    expect(getByRole('searchbox', { name: 'Search recipe book' })).toHaveValue('couch');
+    await fireEvent.click(getByTestId('recipe-back'));
+    expect(buildingStore.activeTab).toBe('craft');
+    expect(queryByTestId('recipe-book')).toBeNull();
+    expect(buildingStore.isBuildModeActive).toBe(true);
+  });
+
   test('closes menu on Escape key and backdrop click', async () => {
     const { getByTestId, buildingStore } = renderBuildMenu({ isBuildModeActive: true });
 

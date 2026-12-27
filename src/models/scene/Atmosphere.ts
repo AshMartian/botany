@@ -1,3 +1,5 @@
+import { useColonyStore } from '@/stores/colonyStore';
+import { airAt } from './Climate';
 import { useProductionStore } from '@/stores/productionStore';
 import { DOME, MAT } from '@/models/biology/Biosphere';
 import { marsSky } from './MarsSky';
@@ -30,14 +32,22 @@ const front = createNoise2D(alea('mars-weather-1'));
 const saturate = (v: number) => Math.min(1, Math.max(0, v));
 
 /** Shared moving pressure fronts. Absolute Mars coordinates survive rebasing and reloading. */
-export function localClimate(x: number, z: number, seconds: number, basin: number, green: number) {
+export function localClimate(
+  x: number,
+  z: number,
+  seconds: number,
+  basin: number,
+  green: number,
+  dustFactor = 1
+) {
   const phase = (seconds % 86400) * ((Math.PI * 2) / 86400);
   // Integral periods per day prevent a discontinuity at midnight UTC.
-  const dust = saturate(
+  const frontDust = saturate(
     0.45 +
       0.56 * front(x / 520 + Math.sin(phase * 23) * 3, z / 520 + Math.cos(phase * 23) * 3) +
       0.19 * front(x / 130 + Math.cos(phase * 87), z / 130 + Math.sin(phase * 87))
   );
+  const dust = saturate(frontDust * dustFactor);
   const shelter = saturate(basin / 9);
   const moss = saturate(green);
   return {
@@ -211,6 +221,7 @@ export function installAtmosphere(
   const observer = Material.OnEventObservable.add(attach, 1 /* MaterialPluginEvent.Created */);
   const buildings = useBuildingStore();
   const production = useProductionStore();
+  const colony = useColonyStore();
   let next = 0;
   const stop = watch(
     () => performanceStore.quality === 'high',
@@ -274,13 +285,15 @@ export function installAtmosphere(
       }
       return saturate(green);
     };
+    const air = airAt(toRaw(colony.data.atmosphere), global);
+    scene.metadata.atmosphere = air;
     const {
       dust,
       moss,
       density,
       layer: strength,
       basin: shelter,
-    } = localClimate(global.x, global.z, seconds, basin, vegetation(x, z));
+    } = localClimate(global.x, global.z, seconds, basin, vegetation(x, z), air.dustFactor);
     climate.dust = dust;
     climate.moss = moss;
     climate.basin = shelter;

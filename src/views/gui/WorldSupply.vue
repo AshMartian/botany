@@ -2,12 +2,8 @@
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
-import { useInventoryStore } from '@/stores/inventoryStore';
-import { useMaterialStore } from '@/stores/materialStore';
-import { useProductionStore } from '@/stores/productionStore';
-import { materialCounts } from '@/models/machines/MaterialAccess';
-import { planMaterials } from '@/models/machines/Progression';
-import { productionItem, productionItemIds } from '@/models/machines/Production';
+import { useFabrication } from './useFabrication';
+import { productionItem } from '@/models/machines/Production';
 import { gatheringAdvice } from '@/models/machines/AutomationGuidance';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 
@@ -16,18 +12,9 @@ const emit = defineEmits<{
   (e: 'make', recipe: string, batches: number): void;
   (e: 'survey'): void;
 }>();
-const materials = useMaterialStore(),
-  inventory = useInventoryStore(),
-  production = useProductionStore(),
-  buildings = useBuildingStore();
-const names = productionItemIds().map((id) => ({ id, name: productionItem(id).name }));
-const plan = computed(() => {
-  const stock = materialCounts(inventory.items, production.data, materials.sources());
-  return planMaterials(
-    props.cost,
-    Object.fromEntries(names.map(({ id, name }) => [name, stock[id] ?? 0]))
-  );
-});
+const { plan: schedule } = useFabrication();
+const buildings = useBuildingStore();
+const plan = computed(() => schedule(props.cost));
 const steps = computed(() =>
   plan.value.steps.map(({ recipeId, batches }) => {
     const recipe = CraftingRegistry.getById(recipeId);

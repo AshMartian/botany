@@ -35,7 +35,7 @@ import {
   type FactoryBay,
   bayCatalog,
   bayTypes,
-  bayForRecipe,
+  recipeFitsBay,
   emptyBays,
   type BayKind,
 } from '@/models/machines/FactoryBays';
@@ -56,7 +56,7 @@ import { useInventoryStore, planInventoryAddition, type ProductionDraft } from '
 import { useBuildingStore } from './buildingStore';
 import { usePlayerStore } from './playerStore';
 import { useMachineStore } from './machineStore';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import {
   advanceProduction,
   bufferCapacity,
@@ -536,7 +536,7 @@ export const useProductionStore = defineStore('production', {
         }
         if (bay.batches) throw Error('Stop the current order first.');
         const recipe = CraftingRegistry.getById(recipeId);
-        if (!recipe || bayForRecipe(recipeId) !== bay.kind)
+        if (!recipeFitsBay(recipe, bay.kind))
           throw Error('Choose a recipe supported by this machine.');
         if (recipe.level && recipe.level > useColonyStore().level)
           throw Error('Requires colony level ' + recipe.level + '.');
@@ -564,23 +564,33 @@ export const useProductionStore = defineStore('production', {
         return `${name} removed. All installation materials returned to inventory.`;
       });
     },
-    async configureProcessor(id: string, recipeId: string, batches: number): Promise<boolean> {
+    async configureProcessor(
+      id: string,
+      recipeId: string,
+      batches: number,
+      onlyIfIdle = false
+    ): Promise<boolean> {
       return this.transact(({ production }) => {
         const site: ProductionSite = this.site(id);
         if (site.factoryLayout === 1 || production.units[id]?.bays)
           throw Error('Choose a factory bay to place this order.');
-        const level = CraftingRegistry.getById(recipeId)?.level;
+        const recipe = CraftingRegistry.getById(recipeId);
+        const level = recipe?.level;
         if (batches && level && level > useColonyStore().level)
           throw new Error('Requires colony level ' + level + '.');
         if (
           !['industrial_factory_01', 'replicator_01'].includes(site.blueprintId) ||
-          !CraftingRegistry.getById(recipeId) ||
+          !recipe ||
           !Number.isInteger(batches) ||
           batches < 0 ||
           batches > 100
         )
           throw new Error('Choose a recipe and 0–100 batches.');
+        if (batches && !recipeFitsProcessor(recipe, site.blueprintId))
+          throw Error('Choose a recipe supported by this machine.');
         const unit = unitFor(production, id);
+        if (onlyIfIdle && (unit.batches || unit.progress))
+          throw new Error('Finish the current order first.');
         unit.recipeId = recipeId;
         unit.batches = batches;
         unit.progress = 0;

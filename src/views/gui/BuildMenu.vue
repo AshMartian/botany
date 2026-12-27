@@ -9,11 +9,23 @@
     <div
       ref="dialogRef"
       class="build-menu-container"
+      :class="{ reading: !!bookPage }"
       @keydown="trapDialogFocus"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="build-menu-title"
+      :aria-labelledby="bookPage ? undefined : 'build-menu-title'"
+      :aria-label="bookPage ? 'Recipe book' : undefined"
     >
+      <RecipeBook
+        v-if="bookPage"
+        ref="book"
+        class="reader"
+        :start="bookPage"
+        return-label="Catalog"
+        :locked="!!craftingRecipeId"
+        @close="closeBook"
+        @busy="bookBusy = $event"
+      />
       <!-- Header -->
       <header class="hub-header">
         <div class="hub-title-row">
@@ -132,6 +144,14 @@
         </div>
 
         <div class="toolbar-controls">
+          <button
+            type="button"
+            class="recipe-link"
+            data-testid="catalog-recipes"
+            @click="openBook({})"
+          >
+            Recipe book
+          </button>
           <div class="search-wrapper">
             <input
               v-model="searchQuery"
@@ -303,7 +323,9 @@
                 <template
                   v-if="blueprint.resourceCost && Object.keys(blueprint.resourceCost).length > 0"
                 >
-                  <span
+                  <button
+                    type="button"
+                    @click="openBook({ item: String(resource), need: required })"
                     v-for="(required, resource) in blueprint.resourceCost"
                     :key="resource"
                     class="resource-pill"
@@ -317,7 +339,7 @@
                     <span>
                       {{ resource }}: {{ materials.count(String(resource)) }}/{{ required }}
                     </span>
-                  </span>
+                  </button>
                 </template>
                 <span v-else class="resource-pill no-cost">No cost</span>
               </div>
@@ -411,7 +433,14 @@
 
             <div class="card-bottom">
               <div class="resource-pills">
-                <span
+                <button
+                  type="button"
+                  @click="
+                    openBook({
+                      item: String(resource),
+                      need: required * buildingStore.craftBatches,
+                    })
+                  "
                   v-for="(required, resource) in recipe.inputs"
                   :key="resource"
                   class="resource-pill"
@@ -429,10 +458,25 @@
                       required * buildingStore.craftBatches
                     }}
                   </span>
-                </span>
+                </button>
               </div>
 
               <button
+                type="button"
+                class="recipe-link"
+                :data-testid="'inspect-recipe-' + recipe.id"
+                @click="
+                  openBook({
+                    item: recipe.outputItemId,
+                    recipe: recipe.id,
+                    batches: buildingStore.craftBatches,
+                  })
+                "
+              >
+                {{ recipe.automationOnly ? 'View required machine' : 'Recipe & machines' }}
+              </button>
+              <button
+                v-if="!recipe.automationOnly"
                 type="button"
                 class="action-button craft-button"
                 :disabled="
@@ -481,6 +525,8 @@
 <script setup lang="ts">
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import { useFabrication, type BookPage } from './useFabrication';
+import RecipeBook from './RecipeBook.vue';
 import SitePlanner from './SitePlanner.vue';
 import FoundationPlan from './FoundationPlan.vue';
 import HabitatPlan from './HabitatPlan.vue';
@@ -511,10 +557,30 @@ import {
 } from '@/models/inventory/ItemIconRegistry';
 
 const buildingStore = useBuildingStore();
+const { catalog } = useFabrication();
+const book = ref<InstanceType<typeof RecipeBook>>(),
+  bookPage = ref<BookPage>(),
+  bookBusy = ref(false);
+let previous: HTMLElement | null = null,
+  drawerPosition = 0;
+function openBook(page: BookPage) {
+  if (craftingRecipeId.value) return;
+  previous = document.activeElement as HTMLElement;
+  drawerPosition = dialogRef.value?.scrollTop ?? 0;
+  bookPage.value = page;
+}
+async function closeBook() {
+  bookPage.value = undefined;
+  await nextTick();
+  if (dialogRef.value) dialogRef.value.scrollTop = drawerPosition;
+  previous?.focus({ preventScroll: true });
+}
+
 const plan = useSitePlanStore();
 watch(
   () => buildingStore.isBuildModeActive,
   (open) => {
+    if (!open) bookPage.value = undefined;
     if (!open && buildingStore.activeTab === 'plan') buildingStore.activeTab = 'build';
   }
 );
@@ -601,41 +667,26 @@ const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
 
 const filteredBlueprints = computed<IBuildObject[]>(() => {
   const query = normalizedQuery.value;
-  return availableBlueprints.value
-    .map((bp) => buildingStore.configuredBlueprint(bp))
-    .filter((bp) => {
-      if (activeCategory.value !== 'all' && bp.category !== activeCategory.value) {
-        return false;
-      }
+  return catalog.value.designs.filter((bp) => {
+    if (activeCategory.value !== 'all' && bp.category !== activeCategory.value) {
+      return false;
+    }
 
-      if (showAffordableOnly.value && !materials.canFund(bp.resourceCost)) {
-        return false;
-      }
+    if (showAffordableOnly.value && !materials.canFund(bp.resourceCost)) {
+      return false;
+    }
 
-      if (query) {
-        const searchable = [
-          bp.name,
-          bp.description,
-          bp.category,
-          getCategoryLabel(bp.category),
-          ...getBlueprintTags(bp),
-          ...Object.keys(bp.resourceCost ?? {}),
-        ]
-          .join(' ')
-          .toLowerCase();
-
-        if (!searchable.includes(query)) {
-          return false;
-        }
-      }
-
-      return true;
-    });
+    return (
+      !query ||
+      getCategoryLabel(bp.category).toLowerCase().includes(query) ||
+      catalog.value.matches(bp, query)
+    );
+  });
 });
 
 const filteredRecipes = computed<ICraftingRecipe[]>(() => {
   const query = normalizedQuery.value;
-  return availableRecipes.value.filter((recipe) => {
+  return catalog.value.recipes.filter((recipe) => {
     if (activeCategory.value !== 'all' && recipe.category !== activeCategory.value) {
       return false;
     }
@@ -647,25 +698,11 @@ const filteredRecipes = computed<ICraftingRecipe[]>(() => {
       return false;
     }
 
-    if (query) {
-      const searchable = [
-        recipe.name,
-        recipe.description,
-        recipe.category,
-        getCategoryLabel(recipe.category),
-        recipe.outputItemId,
-        ...(recipe.tags ?? []),
-        ...Object.keys(recipe.inputs ?? {}),
-      ]
-        .join(' ')
-        .toLowerCase();
-
-      if (!searchable.includes(query)) {
-        return false;
-      }
-    }
-
-    return true;
+    return (
+      !query ||
+      getCategoryLabel(recipe.category).toLowerCase().includes(query) ||
+      catalog.value.matches(recipe, query)
+    );
   });
 });
 
@@ -721,6 +758,11 @@ function returnToWorld() {
   else buildingStore.openConstruction();
 }
 const closeMenu = () => {
+  if (bookBusy.value) return;
+  if (bookPage.value) {
+    book.value?.back();
+    return;
+  }
   if (buildingStore.worldBuild) {
     buildingStore.isBuildModeActive = false;
     void nextTick(() =>
@@ -734,6 +776,7 @@ const closeMenu = () => {
 
 const handleKeyPress = (event: KeyboardEvent) => {
   if (!isBuildModeActive.value || event.defaultPrevented || event.repeat) return;
+  if (bookPage.value && event.key !== 'Escape') return;
   if (event.key === 'Escape') {
     event.preventDefault();
     closeMenu();
@@ -1730,6 +1773,44 @@ const categoryIcons = {
   }
   .in-drone .world-launch {
     margin: 0;
+  }
+}
+
+.build-menu-container.reading {
+  height: min(88dvh, 830px);
+  width: min(620px, 95vw);
+  overflow: hidden;
+}
+.build-menu-container.reading > :not(.reader) {
+  display: none;
+}
+.build-menu-container .reader {
+  width: 100%;
+  flex: 1;
+}
+button.resource-pill,
+.recipe-link {
+  cursor: pointer;
+}
+.recipe-link {
+  padding: 7px 12px;
+  min-height: 38px;
+  border-radius: 7px;
+  background: #17384a;
+  color: #a8e5ff;
+  border: 1px solid #42738a;
+  font: 600 13px system-ui;
+  white-space: nowrap;
+}
+button.resource-pill:hover,
+.recipe-link:hover {
+  border-color: #8ae1ff;
+  background: #20495e;
+}
+@media (pointer: coarse) {
+  button.resource-pill,
+  .recipe-link {
+    min-height: 44px;
   }
 }
 </style>

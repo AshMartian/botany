@@ -47,6 +47,7 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   water_extractor: [1.4, 1.4, 3.4],
   biology_lab: [4.05, 4.3, 5.65, 0.25],
   soil_reclaimer: [1.9, 1.55, 3.2, 0.13],
+  atmosphere_exchange: [1.9, 1.4, 3.6],
   mycelium_bed: [1.7, 1.7, 1.6],
   living_dome: [11.2, 11.2, 12],
   moss_seeder: [1.2, 1.2, 2.5],

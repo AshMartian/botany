@@ -25,7 +25,10 @@ test('quote every design, build the first processor and collect a timed batch in
         name: d.name,
         materials: Object.keys(b.configuredBlueprint(d).resourceCost),
       })),
-      recipes: b.availableRecipes.length,
+      recipes: b.availableRecipes.filter(
+        (r: { automationOnly?: string }) =>
+          !r.automationOnly || r.automationOnly === 'replicator_01'
+      ).length,
       items: (await import(pp)).productionItemIds().length,
     };
   });
@@ -64,6 +67,8 @@ test('quote every design, build the first processor and collect a timed batch in
   const recipe = ui.getByLabel('Automatic recipe');
   await expect(recipe).toHaveValue('refine_iron');
   await expect(recipe.locator('option')).toHaveCount(catalog.recipes);
+  await expect(recipe.locator('option[value="spin_fiber"]')).toHaveCount(1);
+  await expect(recipe.locator('option[value="laminate_membrane"]')).toHaveCount(0);
   await action('Load 3 Regolith').click();
   await expect(action('Feed 3 / 3 Regolith')).toBeVisible();
   await action('Save order').click();

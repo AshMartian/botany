@@ -1,13 +1,13 @@
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
-import { pantryCapacity, SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
+import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
 import { useRecoveryStore } from './recoveryStore';
 import { useUtilityStore } from './utilityStore';
 // src/stores/machineStore.ts
 import { useProductionStore } from './productionStore';
 import { isModular, motorDemand } from '@/models/machines/FactoryEnergy';
 import type { ProductionState } from '@/models/machines/Production';
-import { useColonyStore } from './colonyStore';
+import { planPantry, useColonyStore } from './colonyStore';
 import { routeWater, EXTRACTOR } from '@/models/machines/Irrigation';
 import { defineStore } from 'pinia';
 import {
@@ -175,7 +175,12 @@ export const useMachineStore = defineStore('machine', {
         d.spent,
         d.stored,
         d.upgrades.includes('pumping') ? 1.25 : 1,
-        d.food < pantryCapacity(useBuildingStore().placedBuildings),
+        planPantry(
+          useBuildingStore().placedBuildings,
+          d,
+          this.powerGridStats.efficiency,
+          useProductionStore().data.biology
+        ).remaining,
         d.inlets,
         useColonyStore().waterContext(),
         Object.values(useProductionStore().data.waterCredits ?? {})

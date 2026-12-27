@@ -12,7 +12,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref, watch } from 'vue';
 import { foundationArea } from '@/models/building/FoundationFootprint';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import { kinds, port, lineTools, type LineKind } from '@/models/building/SitePlan';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -75,7 +75,11 @@ function moveItems() {
   itemId.value =
     stock.value[0]?.[0] ?? options.value.find((id) => carried(id) > 0) ?? options.value[0];
 }
-const recipes = CraftingRegistry.getAllRecipes();
+const recipes = computed(() =>
+  CraftingRegistry.getAllRecipes().filter((recipe) =>
+    recipeFitsProcessor(recipe, props.site.blueprintId)
+  )
+);
 const draftBaseline = ref({ recipe: '', batches: 0 });
 const recipe = ref(''),
   batches = ref(1),

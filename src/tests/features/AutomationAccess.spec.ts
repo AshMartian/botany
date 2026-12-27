@@ -56,6 +56,13 @@ it.each(blueprints)(
     expect(pack.items).toHaveLength(0);
   }
 );
+it.each(['fiber_roll', 'alloy_frame', 'exchange_membrane'])(
+  'restores %s via the inventory item factory',
+  (id) => {
+    const restored = useInventoryStore().createItemClassFromId(id, 3);
+    expect(restored?.serialize()).toEqual(productionItem(id, 3));
+  }
+);
 it('restricts kit placement to the matching kit, including on final payment', async () => {
   const b = useBuildingStore(),
     pack = useInventoryStore();
@@ -91,7 +98,7 @@ const site = (id: string, blueprintId: string, x = 0) => ({
   blueprintId,
   position: { x, y: 0, z: 0 },
 });
-it.each(recipes)('runs one automatic $name batch on both processors', (r) => {
+it.each(recipes)('runs automatic $name batches only on compatible processors', (r) => {
   for (const type of ['replicator_01', 'industrial_factory_01']) {
     const state = newProduction(),
       unit = unitFor(state, 'processor');
@@ -101,6 +108,13 @@ it.each(recipes)('runs one automatic $name batch on both processors', (r) => {
     const sites = [site('processor', type)];
     for (let i = 0; i < PRODUCTION_CYCLE_SECONDS; i++)
       advanceProduction(state, sites, () => 1, {}, undefined, undefined, r.level ?? 1);
+    if (r.automationOnly && (type !== r.automationOnly || type === 'industrial_factory_01')) {
+      expect(state.completed[r.id]).toBeUndefined();
+      expect(unit.stock).toEqual(recipeInputs(r.id));
+      expect(unit.batches).toBe(1);
+      expect(unit.status).toMatch(/different machinery/);
+      continue;
+    }
     expect(state.completed[r.id], type + ' ' + unit.status).toBe(1);
     expect(unit.batches).toBe(0);
     expect(

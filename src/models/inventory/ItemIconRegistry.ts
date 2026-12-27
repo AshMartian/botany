@@ -50,6 +50,10 @@ export interface ItemIconSpec {
 
 export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
   ...[
+    ['alloy_frame', 'Alloy Frame', ''],
+    ['fiber_roll', 'Fiber Roll', ''],
+    ['exchange_membrane', 'Exchange Membrane', ''],
+    ['atmosphere_exchange', 'Atmospheric Exchange', 'atmosphere_exchange_01'],
     ['soil', 'Soil', ''],
     ['mycelium_culture', 'Mycelium Culture', 'mycelium_bed_01'],
     ['dome_spore', 'Dome Spore', 'living_dome_01'],

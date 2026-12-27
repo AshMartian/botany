@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+ <defs><linearGradient id="mesh" x2=".8" y2=".5"><stop stop-color="#31acc1"/><stop offset="1" stop-color="#145883"/></linearGradient></defs>
+ <g id="sheet">
+ <path fill="#51738c" d="M6 31 48 9 90 31V37L48 59 6 37Z"/>
+ <path fill="#d5ebf1" d="M6 31 48 9 90 31 48 53Z"/>
+ <path fill="url(#mesh)" d="M16 31 48 14 80 31 48 48Z"/>
+ <path fill="none" stroke="#a5f4f0" stroke-width="2.4" d="M25 27 57 43M33 22 65 39M41 18 73 35M25 35 57 18M33 39 65 22M41 43 73 26"/>
+ <path fill="#f19339" d="M6 31 15 36V42L6 37ZM90 31 81 36V42L90 37ZM40 49 48 53 56 49V55L48 59 40 55Z"/>
+ </g><use href="#sheet" y="16"/><use href="#sheet" y="32"/>
+</svg>

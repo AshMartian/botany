@@ -1,4 +1,9 @@
 <template>
+  <AtmospherePanel
+    v-if="id === 'terr_a' || (type && climateTypes.includes(type))"
+    :site-id="id"
+    :key="id"
+  />
   <section
     v-if="
       id === 'terr_a' ||
@@ -246,6 +251,9 @@
   </section>
 </template>
 <script setup lang="ts">
+import AtmospherePanel from './AtmospherePanel.vue';
+import { EXCHANGE } from '@/models/scene/Climate';
+import { DOME, GLASSHOUSE } from '@/models/biology/Biosphere';
 import { paints } from '@/models/common/character/Workshop';
 import QuestGuide from './QuestGuide.vue';
 import HabitatPlan from './HabitatPlan.vue';
@@ -259,7 +267,10 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { LANDER, PAD, FARM } from '@/models/machines/Irrigation';
+import { LANDER, PAD, FARM, SEEDER } from '@/models/machines/Irrigation';
+const climateTypes = [
+  EXCHANGE, SEEDER, FARM, LANDER, GLASSHOUSE, DOME, 'habitat_dome_01', 'residential_tower_01',
+];
 const colony = useColonyStore(),
   d = colony.data,
   machine = useMachineStore(),

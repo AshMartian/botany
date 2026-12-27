@@ -1,5 +1,7 @@
+import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import {
   type FloorPlan,
+  addedFurnitureCost,
   copyPlan,
   planRadius,
   plotCost,
@@ -76,6 +78,7 @@ export interface PlacedBuildingData {
   irrigatedLitres?: number;
   foundationId?: string;
   paidMaterials?: Record<string, number>;
+  lastRemodelPayment?: string;
   foundationFootprint?: FoundationFootprint;
 }
 
@@ -171,6 +174,16 @@ async function getBuildingDb(): Promise<IDBPDatabase> {
     },
   });
   return buildingDbInstance;
+}
+
+// A tower already exists before an interior payment. Its presence alone
+// cannot settle that receipt. Each paid edit stores the receipt alongside
+// its floor plan. The construction lock recovers old receipts before reuse.
+async function hasSavedConstruction(receipt: string) {
+  const db = await getBuildingDb();
+  if (!receipt.startsWith('remodel:')) return !!(await db.get(STORE_NAME, receipt));
+  const id = receipt.split(':').slice(2).join(':');
+  return (await db.get(STORE_NAME, id))?.lastRemodelPayment === receipt;
 }
 
 async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise<void> {
@@ -347,28 +360,59 @@ export const useBuildingStore = defineStore('building', {
           return false;
         }
       }
-      this.isPlacementPending = true;
-      try {
+      const original = JSON.stringify(site.floorPlan);
+      const cost = addedFurnitureCost(next, site.floorPlan);
+      const paymentId = Object.keys(cost).length
+        ? `remodel:${Date.now()}_${Math.random().toString(16).slice(2)}:${id}`
+        : undefined;
+      const paidMaterials = { ...site.paidMaterials };
+      for (const [name, count] of Object.entries(cost)) {
+        paidMaterials[name] = (paidMaterials[name] ?? 0) + count;
+      }
+      const changes = {
+        floorPlan: next,
+        ...(paymentId ? { lastRemodelPayment: paymentId, paidMaterials } : {}),
+      };
+      let stale = false;
+      const persist = async () => {
         const db = await getBuildingDb();
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const saved = await tx.store.get(id);
         if (
           !saved?.floorPlan ||
-          JSON.stringify(saved.floorPlan) !== JSON.stringify(site.floorPlan)
+          JSON.stringify(saved.floorPlan) !== original ||
+          saved.lastRemodelPayment !== site.lastRemodelPayment
         ) {
           await tx.done;
-          this.placementError = 'The saved plan has changed. Reload before editing.';
-          return false;
+          stale = true;
+          throw new Error('Stale floor plan');
         }
-        await tx.store.put({ ...saved, floorPlan: next });
+        await tx.store.put({ ...saved, ...changes });
         await tx.done;
-        site.floorPlan = next;
+      };
+      this.isPlacementPending = true;
+      try {
+        if (paymentId) {
+          const materials = useMaterialStore();
+          if (
+            !(await materials.withConstructionPayment(
+              { id: paymentId, playerId: resolvePlayerId(), cost },
+              persist,
+              hasSavedConstruction
+            ))
+          ) {
+            this.placementError = materials.message;
+            return false;
+          }
+        } else await persist();
+        Object.assign(site, changes);
         this.placementError = null;
         return true;
       } catch {
         this.placementError = 'Could not save rooms. Check local storage and retry.';
         return false;
       } finally {
+        if (stale) this.placementError = 'The saved plan has changed. Reload before editing.';
         this.isPlacementPending = false;
       }
     },
@@ -447,7 +491,7 @@ export const useBuildingStore = defineStore('building', {
       if (inventory.isInitialized && inventory.currentPlayerId) {
         const recovered = await useMaterialStore().recoverConstructionPayments(
           inventory.currentPlayerId,
-          async (id) => !!(await (await getBuildingDb()).get(STORE_NAME, id))
+          hasSavedConstruction
         );
         if (!recovered) this.placementError = useMaterialStore().message;
       }
@@ -495,22 +539,14 @@ export const useBuildingStore = defineStore('building', {
         return { ok: false, reason: `Recipe "${recipeId}" not found.` };
       }
 
-      if (recipe.level && recipe.level > useColonyStore().level)
-        return { ok: false, reason: 'Requires colony level ' + recipe.level + '.' };
-      if (recipe.requiresBuildingId && !this.hasPlacedBuilding(recipe.requiresBuildingId)) {
-        const requiredBlueprint = this.availableBlueprints.find(
-          (bp) => bp.id === recipe.requiresBuildingId
-        );
-        const requiredName = requiredBlueprint?.name ?? recipe.requiresBuildingId;
-        return {
-          ok: false,
-          reason: `Requires a placed ${requiredName}.`,
-        };
-      }
-
-      const cost = Object.fromEntries(
-        Object.entries(recipe.inputs).map(([name, quantity]) => [name, quantity * batches])
+      const requirement = FabricationCatalog.handRequirement(
+        recipe,
+        useColonyStore().level,
+        (id) => this.hasPlacedBuilding(id),
+        (id) => this.availableBlueprints.find((bp) => bp.id === id)?.name ?? id
       );
+      if (requirement) return { ok: false, reason: requirement };
+      const cost = FabricationCatalog.bill(recipe, batches);
       if (!useMaterialStore().canFund(cost)) {
         return {
           ok: false,
@@ -545,10 +581,9 @@ export const useBuildingStore = defineStore('building', {
       const preliminary = this.canCraftRecipe(recipeId, batches);
       if (!preliminary.ok)
         return { success: false, message: preliminary.reason ?? 'Cannot craft this order.' };
-      const selected = this.availableRecipes.find((r) => r.id === recipeId)!;
-      const totalCost = Object.fromEntries(
-        Object.entries(selected.inputs).map(([name, q]) => [name, q * batches])
-      );
+      const selected = this.availableRecipes.find((r) => r.id === recipeId);
+      if (!selected) return { success: false, message: 'Recipe unavailable.' };
+      const totalCost = FabricationCatalog.bill(selected, batches);
       if (
         !hasRequiredResources(inventory.items, totalCost) &&
         !(await useMaterialStore().stage(totalCost))
@@ -559,9 +594,7 @@ export const useBuildingStore = defineStore('building', {
         if (!check.ok) return { success: false, message: check.reason ?? 'Cannot craft recipe.' };
         const recipe = this.availableRecipes.find((entry) => entry.id === recipeId);
         if (!recipe) return { success: false, message: 'Recipe unavailable.' };
-        const cost = Object.fromEntries(
-          Object.entries(recipe.inputs).map(([name, quantity]) => [name, quantity * batches])
-        );
+        const cost = FabricationCatalog.bill(recipe, batches);
         const paid = planResourceConsumption(inventory.items, cost);
         if (!paid) return { success: false, message: 'Insufficient resources.' };
         const output = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * batches);
@@ -574,6 +607,8 @@ export const useBuildingStore = defineStore('building', {
             message:
               'Could not save crafting. Materials were not charged. Check browser storage and retry.',
           };
+        if (cost['Frozen CO2'])
+          useColonyStore().ventCoolant(cost['Frozen CO2'], useMaterialStore().center());
         return { success: true, message: `Crafted ${output.quantity}x ${output.name}.` };
       });
     },
@@ -718,7 +753,7 @@ export const useBuildingStore = defineStore('building', {
       this.isPlacementPending = true;
       const stagedCost: BuildResourceCost = this.placingFromInventoryStackId
         ? {}
-        : { ...blueprint.resourceCost };
+        : FabricationCatalog.bill(blueprint);
       if (earthworks?.regolithNeeded)
         stagedCost.Regolith = (stagedCost.Regolith ?? 0) + earthworks.regolithNeeded;
       if (!hasRequiredResources(inventory.items, stagedCost)) {
@@ -752,7 +787,7 @@ export const useBuildingStore = defineStore('building', {
             placedByPlayerId: playerId,
             paidMaterials: kitId
               ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
-              : { ...blueprint.resourceCost },
+              : FabricationCatalog.bill(blueprint),
             foundationId: earthworks?.foundationId,
             ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
             ...(blueprint.foundationFootprint
@@ -767,7 +802,7 @@ export const useBuildingStore = defineStore('building', {
               ...(kitId ? { kit: { stackId: kitId, blueprintId: blueprint.id } } : {}),
             },
             () => savePlacedBuildingToDB(building),
-            async (id) => !!(await (await getBuildingDb()).get(STORE_NAME, id))
+            hasSavedConstruction
           );
           if (!placed) {
             this.placementError = useMaterialStore().message;
@@ -838,7 +873,7 @@ export const useBuildingStore = defineStore('building', {
             position: { ...item.position },
           }));
           const kitId = this.placingFromInventoryStackId;
-          const cost: BuildResourceCost = kitId ? {} : { ...blueprint.resourceCost };
+          const cost: BuildResourceCost = kitId ? {} : FabricationCatalog.bill(blueprint);
           if (earthworks && earthworks.regolithNeeded > 0)
             cost.Regolith = (cost.Regolith ?? 0) + earthworks.regolithNeeded;
           let next = planResourceConsumption(inventoryBefore, cost);
@@ -887,7 +922,7 @@ export const useBuildingStore = defineStore('building', {
             placedByPlayerId: playerId,
             paidMaterials: kitId
               ? { [inventoryBefore.find((i) => i.stackId === kitId)!.name]: 1 }
-              : { ...blueprint.resourceCost },
+              : FabricationCatalog.bill(blueprint),
             foundationId: earthworks?.foundationId,
             ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
             ...(blueprint.foundationFootprint

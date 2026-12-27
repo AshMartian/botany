@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { materialId } from '@/models/machines/MaterialAccess';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useFabrication, type BookPage } from './useFabrication';
+import RecipeBook from './RecipeBook.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
-import { useMaterialStore } from '@/stores/materialStore';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const props = defineProps<{ current: string; open: boolean; locked: boolean }>();
-const emit = defineEmits<{ choose: [id: string] }>();
+const emit = defineEmits<{ choose: [id: string]; busy: [boolean] }>();
 const buildings = useBuildingStore();
-const materials = useMaterialStore();
+const { catalog, stock } = useFabrication();
 const groups = [
   ['all', 'All'],
   ['colony', 'Colony'],
@@ -23,32 +23,46 @@ const search = ref('');
 const availableOnly = ref(false);
 const choice = ref(props.current);
 const rack = ref<HTMLElement>();
-const available = computed(() => materials.accessSnapshot().available);
 const cards = computed(() =>
-  buildings.availableBlueprints.map((source) => {
-    const bp = buildings.configuredBlueprint(source);
-    const cost = Object.entries(bp.resourceCost).map(([name, amount]) => ({
-      name,
-      amount,
-      stock: available.value[materialId(name)] ?? 0,
-    }));
-    // Returning to the kit being carried resumes that exact stack. Fill is quoted on site.
+  catalog.value.designs.map((bp) => {
+    const { cost, funded } = catalog.value.quote(bp, stock.value.available);
     const usingKit =
       !!buildings.placingFromInventoryStackId && buildings.selectedBlueprintId === bp.id;
-    return { bp, cost, usingKit, funded: usingKit || cost.every((row) => row.stock >= row.amount) };
+    return { bp, cost, usingKit, funded: usingKit || funded };
   })
 );
+const book = ref<InstanceType<typeof RecipeBook>>(),
+  bookPage = ref<BookPage>();
+const bookId = ref<string>();
+const bookTarget = computed(() => cards.value.find((c) => c.bp.id === bookId.value)?.bp);
+let restoreFocus: HTMLElement | null = null;
+let savedScroll = 0;
+function openBook(page: BookPage, id?: string) {
+  if (props.locked) return;
+  savedScroll = rack.value?.scrollTop ?? 0;
+  restoreFocus = document.activeElement as HTMLElement;
+  bookId.value = id;
+  bookPage.value = page;
+}
+async function closeBook() {
+  bookPage.value = undefined;
+  await nextTick();
+  if (rack.value) rack.value.scrollTop = savedScroll;
+  if (props.open) restoreFocus?.focus({ preventScroll: true });
+}
+function backFromBook() {
+  if (!bookPage.value) return false;
+  book.value?.back();
+  return true;
+}
+defineExpose({ backFromBook });
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase();
   return cards.value.filter(
     ({ bp, funded }) =>
       (group.value === 'all' || group.value === bp.category) &&
       (!availableOnly.value || funded) &&
-      (!term ||
-        [bp.name, bp.description, ...(bp.tags ?? []), ...Object.keys(bp.resourceCost)]
-          .join(' ')
-          .toLowerCase()
-          .includes(term))
+      catalog.value.matches(bp, term)
   );
 });
 const active = computed(
@@ -57,13 +71,24 @@ const active = computed(
 let lastScroll = 0;
 let touchDown = false;
 const touch = ref(window.matchMedia?.('(hover: none)').matches ?? false);
+// Crossing another row en route to the quote must not replace the target.
+let hoverTimeout: ReturnType<typeof setTimeout> | undefined;
+function cancelHover() {
+  clearTimeout(hoverTimeout);
+}
+onUnmounted(cancelHover);
 function hover(event: PointerEvent, id: string) {
   // Reopening under a stationary cursor should keep the previous selection.
   if (event.pointerType !== 'mouse') return;
   touch.value = false;
-  choice.value = id;
+  cancelHover();
+  if (choice.value !== id)
+    hoverTimeout = setTimeout(() => {
+      choice.value = id;
+    }, 130);
 }
 function pointerDown(event: PointerEvent) {
+  cancelHover();
   touchDown = event.pointerType === 'touch';
   touch.value = touchDown;
 }
@@ -74,7 +99,10 @@ watch([group, search, availableOnly], () => {
 watch(
   () => props.open,
   async (open) => {
-    if (!open) return;
+    if (!open) {
+      bookPage.value = undefined;
+      return;
+    }
     choice.value = props.current;
     await nextTick();
     if (rack.value) {
@@ -96,7 +124,7 @@ function select(event: MouseEvent, id: string) {
   if (!inspect) confirm(id);
 }
 function confirm(id: string) {
-  lastScroll = rack.value?.scrollTop ?? 0;
+  lastScroll = bookPage.value ? savedScroll : (rack.value?.scrollTop ?? 0);
   emit('choose', id);
 }
 function clear() {
@@ -107,7 +135,24 @@ function clear() {
 </script>
 
 <template>
-  <section class="market" aria-label="Structure marketplace" data-testid="structure-market">
+  <section
+    class="market"
+    :class="{ reading: !!bookPage }"
+    aria-label="Structure marketplace"
+    data-testid="structure-market"
+  >
+    <RecipeBook
+      v-if="bookPage"
+      ref="book"
+      class="reader"
+      :start="bookPage"
+      :target="bookTarget"
+      :locked="locked"
+      return-label="Structures"
+      @close="closeBook"
+      @busy="emit('busy', $event)"
+      @preview="confirm"
+    />
     <div class="browse">
       <div class="heading">
         <h2>
@@ -115,24 +160,45 @@ function clear() {
         </h2>
         <label class="stock"><input type="checkbox" v-model="availableOnly" /> In budget</label>
       </div>
-      <label class="search">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          aria-hidden="true"
+      <div class="search-row">
+        <label class="search">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            aria-hidden="true"
+          >
+            <circle cx="10" cy="10" r="6.6" />
+            <path d="m15 15 6 6" />
+          </svg>
+          <input
+            type="search"
+            aria-label="Search structures"
+            placeholder="Search structures"
+            v-model="search"
+          />
+        </label>
+        <button
+          type="button"
+          class="open-book"
+          data-testid="open-recipe-book"
+          :disabled="locked"
+          @click="openBook({})"
         >
-          <circle cx="10" cy="10" r="6.6" />
-          <path d="m15 15 6 6" />
-        </svg>
-        <input
-          type="search"
-          aria-label="Search structures"
-          placeholder="Find a structure or material"
-          v-model="search"
-        />
-      </label>
+          <svg
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            aria-hidden="true"
+          >
+            <path d="M12 6C9 4 6 4 2 4v14c4 0 7 0 10 2 3-2 6-2 10-2V4c-4 0-7 0-10 2v14" /></svg
+          >Recipe book
+        </button>
+      </div>
       <button v-if="group !== 'all' || availableOnly" class="reset" type="button" @click="clear">
         Show all
       </button>
@@ -161,6 +227,7 @@ function clear() {
         :data-testid="'blueprint-' + bp.id"
         :disabled="locked"
         @pointermove="hover($event, bp.id)"
+        @pointerleave="cancelHover"
         @pointerdown="pointerDown"
         @focus="choice = bp.id"
         @click="select($event, bp.id)"
@@ -174,7 +241,13 @@ function clear() {
             >1 kit from pack</span
           >
           <span v-else-if="active?.bp.id === bp.id" class="card-cost" aria-hidden="true">
-            <span v-for="row in cost" :key="row.name" :class="{ short: row.stock < row.amount }">
+            <span
+              v-for="row in cost"
+              :key="row.name"
+              :title="'How to obtain ' + row.name"
+              @click.stop="openBook({ item: row.id, need: row.amount }, bp.id)"
+              :class="{ short: row.stock < row.amount }"
+            >
               <ResourceItemIcon :item="row.name" decorative />{{ row.amount }}
             </span>
           </span>
@@ -194,7 +267,7 @@ function clear() {
     >
       <div class="heading">
         <h3>{{ active.bp.name }}</h3>
-        <span v-if="!touch" class="desktop-hint">Click a model to preview</span>
+        <span v-if="!touch" class="desktop-hint">Select a material for recipes</span>
         <button
           v-else
           class="preview"
@@ -211,16 +284,24 @@ function clear() {
         <b>1 kit from pack</b> Terrain fill depends on the site.
       </div>
       <template v-else>
-        <div class="cost-header"><b>Materials</b><span>Available / required</span></div>
+        <div class="cost-header">
+          <b>{{ touch ? 'Tap for recipes' : 'Materials' }}</b
+          ><span>Available / required</span>
+        </div>
         <div class="bill">
-          <span
+          <button
+            type="button"
+            :data-testid="'supply-' + row.id"
+            :title="'How to obtain ' + row.name"
+            @click="openBook({ item: row.id, need: row.amount }, active.bp.id)"
+            :disabled="locked"
             v-for="row in active.cost"
             :key="row.name"
             :class="{ short: row.stock < row.amount }"
           >
             <ResourceItemIcon :item="row.name" decorative />
             <span>{{ row.name }}</span> <b>{{ row.stock }} / {{ row.amount }}</b>
-          </span>
+          </button>
           <span v-if="!active.cost.length">No materials required</span>
         </div>
       </template>
@@ -228,6 +309,72 @@ function clear() {
   </section>
 </template>
 <style scoped>
+.market {
+  position: relative;
+}
+.market.reading > :not(.reader) {
+  display: none;
+}
+.market .reader {
+  position: absolute;
+  inset: 0;
+}
+.search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  margin-top: 8px;
+}
+.market .search-row .search {
+  margin: 0;
+}
+.market .open-book {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 40px;
+  font-size: 13px;
+  padding-inline: 9px;
+  white-space: nowrap;
+  color: #9be7ff;
+  border-color: #396577;
+}
+.market .bill button {
+  padding: 3px 5px;
+  min-height: 36px;
+  color: #dcedf7;
+  text-align: left;
+  background: #102837;
+  border: 1px solid #295065;
+  border-radius: 7px;
+}
+.market .bill button.short {
+  border-color: #745540;
+}
+.market .open-book:hover,
+.market .bill button:is(:hover, :focus-visible),
+.card-cost > span:hover {
+  border-color: #80dcff;
+  background: #1d4457;
+}
+.card-cost > span:hover {
+  box-shadow: 0 0 0 2px #70dfff;
+  border-radius: 3px;
+}
+@media (pointer: coarse) {
+  .market .bill button,
+  .market .open-book {
+    min-height: 44px;
+  }
+}
+@media (max-height: 600px) {
+  .search-row {
+    margin-top: 0;
+  }
+}
+
 .market {
   height: 100%;
   min-height: 0;
@@ -286,7 +433,8 @@ function clear() {
 }
 .market .search {
   position: relative;
-  margin-top: 8px;
+  flex: 1;
+  min-width: 0;
 }
 .market .search svg {
   position: absolute;
@@ -492,12 +640,12 @@ function clear() {
 .bill {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 16px;
+  gap: 4px 6px;
   margin-top: 5px;
   min-height: 62px;
   align-content: start;
 }
-.bill > span {
+.market .bill > * {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -580,7 +728,7 @@ function clear() {
   .market .rack {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .bill > span {
+  .market .bill > * {
     font-size: 11px;
     gap: 4px;
   }

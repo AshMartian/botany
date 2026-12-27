@@ -1,3 +1,4 @@
+import { bill, type BuildResourceCost } from './BuildObject';
 import { BAY, CORE, GRID, cell, neighbour, portCell } from './FloorGrid';
 
 export const furniture = {
@@ -11,6 +12,33 @@ export const furniture = {
   pot: { label: 'Planter', w: 0.8, d: 0.8, color: '#85c892' },
 } as const;
 export type Furnishing = keyof typeof furniture;
+export const furnishingCosts: Record<Furnishing, BuildResourceCost> = {
+  sofa: { 'Alloy Frame': 1, 'Fiber Roll': 2 },
+  bunk: { 'Alloy Frame': 1, 'Fiber Roll': 1 },
+  bench: { 'Alloy Frame': 1, Wire: 1 },
+  grow: { 'Alloy Frame': 1, Water: 1 },
+  locker: { Iron: 1 },
+  table: { 'Alloy Frame': 1 },
+  seat: { Iron: 1 },
+  pot: { Regolith: 1 },
+};
+
+// Reuse complete pieces anywhere within a tower. Removing a chair cannot
+// pay for a locker, even though both need one iron. Nothing refunds scrap.
+export function furnishingCost(parts: Furnishing[], existing: Furnishing[] = []) {
+  const needed = new Map<Furnishing, number>();
+  for (const part of parts) needed.set(part, (needed.get(part) ?? 0) + 1);
+  for (const part of existing) needed.set(part, (needed.get(part) ?? 0) - 1);
+  const cost: BuildResourceCost = {};
+  for (const [part, count] of needed) {
+    if (count <= 0) continue;
+    const inputs = bill({ inputs: furnishingCosts[part] }, count);
+    for (const [resource, amount] of Object.entries(inputs)) {
+      cost[resource] = (cost[resource] ?? 0) + amount;
+    }
+  }
+  return cost;
+}
 export type Position = { x: number; z: number };
 export type Item = Position & { kind: Furnishing; turn: number };
 // All dimensions are local metres from the lift. The door value measures from

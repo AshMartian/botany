@@ -410,6 +410,22 @@ function createStarterBlueprints(): IBuildObject[] {
         footprintRadius: 3.2,
       }
     ),
+    new BuildObject(
+      'atmosphere_exchange_01',
+      'Atmospheric Exchange',
+      'Draws 6 kW to boost CO₂ capture and O₂ release near an active garden, forest, living dome or moss bed. Install within 120 m.',
+      { 'Exchange Membrane': 4, 'Alloy Frame': 3, Wire: 4, 'Power Core': 2 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'terraforming',
+        tier: 3,
+        tags: ['Atmosphere', 'Oxygen', 'Climate', 'Factory', 'Filtration'],
+        proceduralPreset: 'atmosphere_exchange',
+        powerDrawKw: 6,
+        footprintRadius: 2.4,
+      }
+    ),
   ];
 }
 

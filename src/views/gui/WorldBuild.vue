@@ -89,6 +89,7 @@ const message = ref(''),
   cameraMode = ref<'pan' | 'orbit' | 'pick'>('pick');
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
 let widePreview = false;
+const market = ref<InstanceType<typeof StructureMarket>>();
 const marketOpen = ref(!!entry.marketplace);
 const mode = ref<Mode>(
   entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
@@ -779,6 +780,7 @@ function chooseBlueprint(id: string) {
     id === blueprint.value &&
     (buildings.isPlacing || drawing.value);
   marketOpen.value = false;
+  void nextTick(() => commandPanel.value?.scrollTo(0, 0));
   surfaceElement.value?.focus({ preventScroll: true });
   if (resuming) return;
   const previous = mode.value === 'structure' ? buildings.worldAim : null;
@@ -1196,6 +1198,10 @@ function key(e: KeyboardEvent) {
     roads.value?.undo();
     return;
   }
+  if (marketOpen.value && e.key === 'Escape' && market.value?.backFromBook()) {
+    e.preventDefault();
+    return;
+  }
   if (marketOpen.value && e.code === 'Escape' && (buildings.isPlacing || drawing.value)) {
     e.preventDefault();
     chooseBlueprint(blueprint.value);
@@ -1528,6 +1534,8 @@ onBeforeUnmount(() => {
       class="market-frame"
     >
       <StructureMarket
+        ref="market"
+        @busy="mixing = $event"
         :current="blueprint"
         :open="marketOpen"
         :locked="locked"
@@ -1733,7 +1741,7 @@ onBeforeUnmount(() => {
               :disabled="locked"
               @click="openMarket"
             >
-              <WorldBuildIcon name="back" /> Marketplace
+              <WorldBuildIcon name="back" /> Designs
             </button>
             <span class="chosen-model"><BlueprintTurntable :blueprint="design" /></span>
             <b>{{ design.name }}</b>
@@ -2865,6 +2873,8 @@ footer :deep(.row + .row),
   line-height: 1.15;
 }
 .world .selected-design .market-back {
+  white-space: nowrap;
+  flex-shrink: 0;
   padding-inline: 7px;
   border: 0;
   background: #18384c;
@@ -2902,6 +2912,8 @@ footer :deep(.row + .row),
     display: none;
   }
   .world .selected-design .market-back {
+    white-space: nowrap;
+    flex-shrink: 0;
     font-size: 12px;
   }
   .world .chosen-model {

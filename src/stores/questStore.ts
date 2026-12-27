@@ -123,8 +123,7 @@ export const useQuestStore = defineStore('quests', {
           title: first('storage_depot_01')
             ? 'Load four items into base storage'
             : 'Establish a base storage zone',
-          detail:
-            `Build a Storage Zone on clear ground outside Terr-C’s work area, then load at least 4 items. Construction uses enabled Storage Zones within ${STORAGE_ACCESS_RADIUS} m directly; crafting still stages inputs. Item storage is separate from water tanks. Collect other buffers through their console or route them with Terr-D.`,
+          detail: `Build a Storage Zone on clear ground outside Terr-C’s work area, then load at least 4 items. Construction uses enabled Storage Zones within ${STORAGE_ACCESS_RADIUS} m directly; crafting still stages inputs. Item storage is separate from water tanks. Collect other buffers through their console or route them with Terr-D.`,
           blueprintId: 'storage_depot_01',
           inspectId: first('storage_depot_01'),
           complete: sites.some(
@@ -160,7 +159,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'food',
           title: 'Grow the first ration',
           detail:
-            'Add power and an irrigated Hydroponic Garden. Observe at least one food ration in the colony pantry. It uses 1 L/min and 4 kW. The tank console can bottle utility water for construction; keep a drinking reserve for arrivals.',
+            'Add power and an irrigated Hydroponic Garden. Observe at least one food ration in the colony pantry. At full output it uses 1 L/min and 4 kW. The tank console can bottle utility water for construction; keep a drinking reserve for arrivals.',
           blueprintId: 'hydroponics_01',
           inspectId: first('hydroponics_01'),
           complete: data.food >= 1,
@@ -184,6 +183,48 @@ export const useQuestStore = defineStore('quests', {
             'Keep arrival readiness above your resident count for 30 simulation seconds. Monitor food, water and power; finite deposits eventually need a new collection site.',
           inspectId: first('landing_pad_01'),
           complete: data.settlers > 0,
+        },
+        {
+          id: 'exchange-line',
+          title: 'Automate an exchange membrane',
+          detail:
+            'In the recipe book, queue mineral fiber at a Replicator. Send two Fiber Rolls and a Silicon Wafer to an Assembly cell inside a powered Industrial Factory. A conveyor can keep the factory supplied.',
+          optional: true,
+          blueprintId: !has('industrial_factory_01')
+            ? 'industrial_factory_01'
+            : 'atmosphere_exchange_01',
+          inspectId: first('industrial_factory_01'),
+          complete: (production.data.completed.laminate_membrane ?? 0) > 0,
+        },
+        {
+          id: 'exchange-network',
+          title: 'Connect two living districts',
+          detail:
+            'Build an Atmospheric Exchange in each of two settlements at least 600 m apart. The Exchange console shows power, water, greenery and housing requirements. Maintain them for 60 seconds to earn 10 XP.',
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= 1,
+        },
+        {
+          id: 'oxygen-network',
+          title: 'Reach 1% oxygen on Mars',
+          detail:
+            'Sustain a third district. Feed Glasshouse Forests from Soil Reclaimers and keep the grid powered. Open an Exchange to compare local air with the planet.',
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= 2,
+        },
+        {
+          id: 'oxygen-goal',
+          title: 'Reach 20% planetary oxygen',
+          detail:
+            'Keep three occupied districts supplied. Expand living domes, forests and moss to sustain global oxygen production. The outside air still needs a helmet.',
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= 3,
         },
         {
           id: 'service',
@@ -405,7 +446,10 @@ export const useQuestStore = defineStore('quests', {
       if (urgent && roverNeedsDepot()) return urgent;
       return (
         rows.find((row) => !row.optional && !row.complete) ??
-        rows.find((row) => row.id.startsWith('replace:') && !row.complete)
+        rows.find((row) => row.id.startsWith('replace:') && !row.complete) ??
+        rows.find(
+          (row) => (row.id.startsWith('exchange-') || row.id.startsWith('oxygen-')) && !row.complete
+        )
       );
     },
     warnings(): string[] {
