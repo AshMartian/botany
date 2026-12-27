@@ -11,6 +11,7 @@ import {
   type TransformNode,
 } from '@babylonjs/core';
 import { signalMount } from './SignalMount';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { linePoints } from '@/models/building/SitePlan';
 import type { Signal } from '@/models/machines/AutomationFlow';
 import type { ProductionSite } from '@/models/machines/Production';
@@ -250,7 +251,9 @@ export function machineSignals(scene: Scene) {
       }
       const distance = Vector3.Distance(cam, l.root.getAbsolutePosition());
       l.glow.isVisible = distance < 130;
-      if (l.warning && l.bracket) l.warning.isVisible = l.bracket.isVisible = l.glow.isVisible;
+      if (l.warning && l.bracket)
+        l.warning.isVisible = l.bracket.isVisible =
+          l.glow.isVisible && l.warning.metadata.signalId !== pilotedExcavator.value;
       if (!l.glow.isVisible) continue;
       const scale = Math.max(1, Math.min(3, distance / 20));
       l.glow.position.copyFrom(l.lens.getAbsolutePosition());

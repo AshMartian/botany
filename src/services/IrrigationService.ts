@@ -15,7 +15,8 @@ import { useRecoveryStore } from '@/stores/recoveryStore';
 import { startRecovery } from './RecoveryService';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { Color3, Mesh, MeshBuilder, Scene, Vector3 } from '@babylonjs/core';
-import { sceneGroundNavigation, startRovers } from './RoverService';
+import { colonyNavigation } from './ColonyNavigation';
+import { startRovers } from './RoverService';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useColonyStore } from '@/stores/colonyStore';
 import { SEEDER } from '@/models/machines/Irrigation';
@@ -89,11 +90,7 @@ export function startIrrigation(scene: Scene) {
     BuildingSpawnService.reconcileLegacyAnchors();
     void useUtilityStore().reconcile();
     void useRecoveryStore().reconcile();
-    void production.tick(() => ({
-      ...sceneGroundNavigation(scene),
-      excavate: (site, state) => excavation.automate(site, state),
-      mineOre: (site, state) => excavation.mineOre(site, state),
-    }));
+    void production.tick((state) => colonyNavigation(scene, state, excavation));
     useQuestStore().remember();
     const lines = production.data.lines ?? [];
     const disabled = machines.disabledBuildingIds;

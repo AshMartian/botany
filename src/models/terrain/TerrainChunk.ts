@@ -1,4 +1,9 @@
-import { marsPatch } from './MarsPatch';
+import {
+  applyTerrainHeights,
+  terrainBase,
+  TERRAIN_HEIGHT_SCALE,
+  TERRAIN_RESOLUTION,
+} from './TerrainSource';
 import {
   Mesh,
   Vector3,
@@ -22,8 +27,6 @@ type Pad = RockClearance & { bay?: number };
 import TerrainMaterial, { type TerrainBiomePlugin } from './TerrainMaterial';
 import { computeTerrainSurfaceNormals, captureTerrainEdgeNormals } from './TerrainNormals';
 import { TerrainChunkDTO } from './TerrainManager';
-import { createNoise2D } from 'simplex-noise';
-import alea from 'alea';
 import { watch, toRaw, type WatchStopHandle } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { buildPolarMask, normalizePolarPoint, POLAR_CELL_SIZE } from './PolarBiome';
@@ -31,7 +34,6 @@ import { useTerrainStore, SplatOverride } from '@/stores/terrainStore';
 import TerrainProcGen from './TerrainProcGen';
 import {
   buildTerrainMeshBuffers,
-  generateProceduralHeightmap as buildProceduralHeightmap,
   syncSkirtVertexHeights,
   DEFAULT_TERRAIN_SKIRT_DEPTH,
 } from './HeightmapParser';
@@ -59,7 +61,7 @@ export default class TerrainChunk {
   private y: number;
   private size: number;
   private scene: BabylonScene;
-  private resolution = 128;
+  private resolution = TERRAIN_RESOLUTION;
 
   // Keep the immutable source separately from the sculpted mesh. A save
   // may outlive the network cache or have been started offline.
@@ -68,12 +70,9 @@ export default class TerrainChunk {
     return this.baseGrid;
   }
 
-  private heightScale = 512;
+  private heightScale = TERRAIN_HEIGHT_SCALE;
   private terrainStore = useTerrainStore();
   private static procGen: TerrainProcGen | null = null;
-  // Shared global noise function so adjacent procedural fallback chunks evaluate
-  // identical heights along every shared world-space border.
-  private static globalNoise: ReturnType<typeof createNoise2D> | null = null;
 
   constructor(x: number, y: number, size: number, scene: BabylonScene) {
     this.x = x;
@@ -84,10 +83,6 @@ export default class TerrainChunk {
     // Initialize procedural generation system if needed
     if (!TerrainChunk.procGen) {
       TerrainChunk.procGen = new TerrainProcGen(scene);
-    }
-
-    if (!TerrainChunk.globalNoise) {
-      TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
     }
   }
 
@@ -114,12 +109,7 @@ export default class TerrainChunk {
 
     try {
       const saved = (await this.terrainStore.loadPersistedChunk(this.key))?.baseGrid;
-      const heightmapData =
-        saved instanceof Float32Array &&
-        saved.length === this.resolution ** 2 &&
-        saved.every(Number.isFinite)
-          ? saved
-          : await this.fetchHeightmapData();
+      const heightmapData = await terrainBase(this.x, this.y, this.size, saved);
       this.baseGrid = heightmapData;
       // createMeshFromHeightmap now applies vertex data and sets basic mesh properties
       await this.createMeshFromHeightmap(heightmapData);
@@ -160,41 +150,6 @@ export default class TerrainChunk {
     }
   }
 
-  private async fetchHeightmapData(): Promise<Float32Array> {
-    // Validate chunk coordinates before fetching
-    if (this.x < 0 || this.x >= 144 || this.y < 0 || this.y >= 72) {
-      console.error(`Invalid chunk coordinates: ${this.x},${this.y}`);
-      throw new Error(`Invalid chunk coordinates: ${this.x},${this.y}`); // Throw error
-    }
-
-    try {
-      return await marsPatch(this.x, this.y);
-    } catch (error) {
-      console.warn(
-        `Heightmap fetch unavailable for chunk ${this.x},${this.y}; using procedural fallback:`,
-        error
-      );
-      return this.generateProceduralHeightmap();
-    }
-  }
-
-  /**
-   * Generates deterministic world-space procedural Mars terrain when remote patches are unavailable.
-   */
-  private generateProceduralHeightmap(): Float32Array {
-    if (!TerrainChunk.globalNoise) {
-      TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
-    }
-
-    return buildProceduralHeightmap({
-      chunkX: this.x,
-      chunkY: this.y,
-      chunkSize: this.size,
-      resolution: this.resolution,
-      noise2D: TerrainChunk.globalNoise,
-    });
-  }
-
   private async createMeshFromHeightmap(heightmapData: Float32Array): Promise<void> {
     if (!this.mesh) {
       console.error(`Missing mesh for chunk ${this.x},${this.y}`);
@@ -214,24 +169,11 @@ export default class TerrainChunk {
 
       // Apply any persisted height overrides from IndexedDB before syncing skirts & normals
       const persisted = await this.terrainStore.loadPersistedChunk(this.key);
-      if (persisted?.vertexData?.length) {
-        let appliedOverrides = false;
-        for (const v of persisted.vertexData) {
-          if (
-            typeof v.height === 'number' &&
-            Number.isFinite(v.height) &&
-            v.x >= 0 &&
-            v.x < this.resolution &&
-            v.y >= 0 &&
-            v.y < this.resolution
-          ) {
-            positions[(v.y * this.resolution + v.x) * 3 + 1] = v.height;
-            appliedOverrides = true;
-          }
-        }
-        if (appliedOverrides) {
-          syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
-        }
+      if (
+        persisted?.vertexData?.length &&
+        applyTerrainHeights(positions, persisted.vertexData, 3)
+      ) {
+        syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
       }
 
       // Compute normals using only main terrain triangles so vertical skirt faces

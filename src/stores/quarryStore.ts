@@ -63,6 +63,12 @@ export const useQuarryStore = defineStore('quarries', {
       this.lastSite = id;
       this.message = '';
       try {
+        try {
+          await navigation.pinQuarry?.(expected.candidate.position);
+        } catch {
+          this.message = 'Could not save surveyed terrain. Check storage and retry.';
+          return false;
+        }
         const result = await deployQuarry(
           id,
           expected.candidate.position,

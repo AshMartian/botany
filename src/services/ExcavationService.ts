@@ -1,3 +1,5 @@
+import { toolTarget, type Aim, type ToolResult } from '@/models/machines/ToolControl';
+import { remoteHeight, remoteGrid } from './RemoteTerrain';
 import { applyExcavation } from '@/models/terrain/ExcavationOperations';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
@@ -54,6 +56,18 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import type { ProductionSite, ProductionState } from '@/models/machines/Production';
 
+class TerrainPending extends Error {
+  constructor() {
+    super('Reading terrain for this workface');
+  }
+}
+function workHeight(x: number, z: number, remote: boolean) {
+  const p = orePointToEngine({ x, y: 0, z });
+  return (
+    window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ??
+    (remote && activeOreFrame() === 'raster' ? remoteHeight(x, z) : null)
+  );
+}
 const SECTOR_CELLS = 8;
 export const MAX_DEPTH = 24;
 const services = new WeakMap<Scene, ExcavationService>();
@@ -124,22 +138,27 @@ export class ExcavationService {
   }
 
   /** Snapshot native grid sectors, aligned exactly with their original triangle edges. */
-  sectors(brush: VolumeBrush, state: ExcavationState): SavedVolumePatch[] {
+  sectors(brush: VolumeBrush, state: ExcavationState, remote = false): SavedVolumePatch[] {
     const manager = window.terrainManager;
-    if (!this.ready || !manager) throw new Error('Terrain and excavation are still preparing.');
-    const size = manager.getChunkSize(),
+    if (!this.ready || (!manager && !remote))
+      throw new Error('Terrain and excavation are still preparing.');
+    const size = manager?.getChunkSize() ?? WorldManager.chunkSize,
       { center: p, radius: r } = brush;
     const rx = r + Math.abs(brush.axis?.x ?? 0),
       rz = r + Math.abs(brush.axis?.z ?? 0);
     const patches: SavedVolumePatch[] = [];
     for (let cz = Math.floor((p.z - rz) / size); cz <= Math.floor((p.z + rz) / size); cz++) {
       for (let cx = Math.floor((p.x - rx) / size); cx <= Math.floor((p.x + rx) / size); cx++) {
-        const chunk = manager.loadedChunks.get(manager.getChunkKey(cx, cz));
-        const mesh = chunk?.getMesh(),
-          positions = chunk?.getMutablePositions();
-        if (!chunk || !mesh || !positions || !mesh.isVisible)
+        const chunk = manager?.loadedChunks.get(manager.getChunkKey(cx, cz));
+        const mesh = chunk?.getMesh();
+        const positions = mesh?.isVisible ? chunk?.getMutablePositions() : undefined;
+        const grid =
+          !positions && remote && activeOreFrame() === 'raster' ? remoteGrid(cx, cz) : null;
+        if (!grid && !positions) {
+          if (remote) throw new TerrainPending();
           throw new Error('Move closer and wait for terrain to load.');
-        const resolution = chunk.getResolution(),
+        }
+        const resolution = grid?.resolution ?? chunk!.getResolution(),
           step = size / (resolution - 1);
         const firstX = Math.max(
           0,
@@ -169,8 +188,12 @@ export class ExcavationService {
               nz = Math.min(SECTOR_CELLS + 1, resolution - gz);
             const heights: number[] = [];
             for (let z = 0; z < nz; z++)
-              for (let x = 0; x < nx; x++)
-                heights.push(positions[((gz + z) * resolution + gx + x) * 3 + 1] + mesh.position.y);
+              for (let x = 0; x < nx; x++) {
+                const index = (gz + z) * resolution + gx + x;
+                heights.push(
+                  grid ? grid.heights[index] : positions![index * 3 + 1] + mesh!.position.y
+                );
+              }
             patches.push({
               key,
               ...(frame === 'raster' ? {} : { frame }),
@@ -239,7 +262,8 @@ export class ExcavationService {
     center: { x: number; y: number; z: number },
     radius: number,
     manual: boolean,
-    id: string = crypto.randomUUID()
+    id: string = crypto.randomUUID(),
+    remote = false
   ) {
     const state = production.excavation ?? newExcavation();
     const brush: VolumeBrush = {
@@ -250,9 +274,27 @@ export class ExcavationService {
         (c) => Math.hypot(c.x - center.x, c.z - center.z) < radius + c.radius
       ),
     };
+    // A truck can arrive between two powered strokes. Preserve ground under
+    // its wheels and enough runway to brake or depart with the last load.
+    for (const vehicle of Object.values(production.units)) {
+      const pos = vehicle.motion?.position;
+      if (
+        !pos ||
+        Math.hypot(pos.x - center.x, pos.z - center.z) > radius + 3.5 ||
+        Math.abs(center.y - pos.y) > radius + 2
+      )
+        continue;
+      brush.protectedColumns!.push({
+        x: pos.x,
+        z: pos.z,
+        top: pos.y + 2,
+        bottom: pos.y - 2,
+        radius: 3.5,
+      });
+    }
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
-    const { bodies, regions, beforeOre } = this.oreRegions(production, center, radius);
-    const patches = this.sectors(brush, state);
+    const { bodies, regions, beforeOre } = this.oreRegions(production, center, radius, remote);
+    const patches = this.sectors(brush, state, remote);
     const result = applyExcavation(state, patches, brush, manual, regions);
     const rootVolumes = new Map<string, number>();
     if (result.removedVolume > 1e-6) {
@@ -278,15 +320,21 @@ export class ExcavationService {
     return { ...result, ore, oreItems, ...(rootVolumes.size ? { rootVolumes } : {}) };
   }
 
-  oreRegions(production: ProductionState, center: VolumeBrush['center'], radius: number) {
+  oreRegions(
+    production: ProductionState,
+    center: VolumeBrush['center'],
+    radius: number,
+    remote = false
+  ) {
     const beforeOre = production.ore ?? newOreState();
     const bodies = new Map<string, OreDeposit>(
       candidatesNear(
         center,
         radius,
         (x, z) => {
-          const engine = orePointToEngine({ x, y: 0, z });
-          return window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y ?? null;
+          const y = workHeight(x, z, remote);
+          if (y === null && remote) throw new TerrainPending();
+          return y;
         },
         activeOreFrame()
       ).map((d) => [d.id, { ...d, geographicCenter: oreGeographicAddress(d.center) }])
@@ -338,8 +386,33 @@ export class ExcavationService {
     return credited;
   }
 
+  /** One operator input cuts exactly one local solid, even if the buffer of
+   * loose spoil already holds enough for another production cycle. */
+  operate(site: ProductionSite, production: ProductionState, shot: Aim): ToolResult {
+    if (!this.ready || shot.tool === 'vein' || production.units[site.id]?.oreDepositId)
+      return { status: 'Check the active work order' };
+    const origin = excavationSitePoint(site);
+    const target = toolTarget(origin, production, site.id, shot);
+    if (!target || !('strokeId' in target))
+      return { status: 'End of feed · choose another heading' };
+    try {
+      const result = this.cut(production, target.center, target.radius, false, target.strokeId);
+      if (result.removedVolume <= 1e-6) return { status: 'No cut · empty or protected ground' };
+      const credited = this.bankCut(production, this.workfaceKey(origin), result);
+      return {
+        credited,
+        status:
+          result.removedVolume.toFixed(1) +
+          ' m³ removed · ' +
+          (credited ? '1 unit buffered' : 'loose spoil saved'),
+      };
+    } catch (e) {
+      return { status: e instanceof Error ? e.message : 'Cut blocked' };
+    }
+  }
+
   /** Powered Terr-C opens a finite quarry rather than silently dispensing stock. */
-  automate(site: ProductionSite, production: ProductionState): boolean {
+  automate(site: ProductionSite, production: ProductionState, remote = false): boolean {
     if (!this.ready) return false;
     const p = excavationSitePoint(site);
     const key = this.workfaceKey(p);
@@ -352,9 +425,8 @@ export class ExcavationService {
       const start = unit.excavationCursor ?? 0;
       for (let n = start; n < Math.min(40, start + 12); n++) {
         const distance = 4 + n * 0.5;
-        const engine = orePointToEngine({ x: p.x, y: 0, z: p.z });
-        const surface = window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
-        if (surface === undefined) return false;
+        const surface = workHeight(p.x, p.z, remote);
+        if (surface === null) return false;
         const center = {
           x: p.x + Math.sin(yaw) * distance * Math.cos(pitch),
           y: surface - 0.6 - (distance - 4) * Math.sin(pitch),
@@ -366,14 +438,15 @@ export class ExcavationService {
             center,
             1.5,
             false,
-            `terr-c-tunnel:${site.id}:${yaw}:${pitch}:${n}`
+            `terr-c-tunnel:${site.id}:${yaw}:${pitch}:${n}`,
+            remote
           );
           if (result.removedVolume <= 1e-6) continue;
           const credited = this.bankCut(production, key, result);
           unit.excavationCursor = n + 1;
           if (credited) return true;
         } catch (error) {
-          console.warn('Tunnel workface paused', error);
+          if (!(error instanceof TerrainPending)) console.warn('Tunnel workface paused', error);
           return false;
         }
       }
@@ -387,22 +460,22 @@ export class ExcavationService {
         layer = Math.floor(ordinal / 36);
       const x = Math.floor(p.x / 12) * 12 + (cell % 6) * 2 + 1;
       const z = Math.floor(p.z / 12) * 12 + Math.floor(cell / 6) * 2 + 1;
-      const engine = orePointToEngine({ x, y: 0, z });
-      const top = window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
-      if (top === undefined) return false;
+      const top = workHeight(x, z, remote);
+      if (top === null) return false;
       try {
         const result = this.cut(
           production,
           { x, y: top - 0.45 - layer * 1.75, z },
           1.4,
           false,
-          `terr-c:${key}:${ordinal}`
+          `terr-c:${key}:${ordinal}`,
+          remote
         );
         if (result.removedVolume <= 1e-6) continue;
         result.state.autoOrdinal = { ...result.state.autoOrdinal, [key]: ordinal + 1 };
         if (this.bankCut(production, key, result)) return true;
       } catch (error) {
-        console.warn('Excavator workface paused', error);
+        if (!(error instanceof TerrainPending)) console.warn('Excavator workface paused', error);
         return false;
       }
     }
@@ -413,7 +486,8 @@ export class ExcavationService {
   /** One powered ore work stroke, called only within the production transaction. */
   mineOre(
     site: ProductionSite,
-    production: ProductionState
+    production: ProductionState,
+    remote = false
   ): { itemId?: OreItemId; status: string } {
     if (!this.ready) return { status: 'Ore drilling is preparing · wait for terrain' };
     const unit = production.units[site.id],
@@ -450,7 +524,8 @@ export class ExcavationService {
           stroke.center,
           stroke.radius,
           false,
-          `ore:${deposit.id}:${site.id}:${index}`
+          `ore:${deposit.id}:${site.id}:${index}`,
+          remote
         );
         if (cut.removedVolume <= 1e-6) {
           unit.oreCursor = index + 1;

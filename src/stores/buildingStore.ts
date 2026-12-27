@@ -31,6 +31,7 @@ import { useMaterialStore } from './materialStore';
 import { useMachineStore } from './machineStore';
 import { useProductionStore } from './productionStore';
 import { useRecoveryStore } from './recoveryStore';
+import { packedClaimId } from '@/models/machines/Recovery';
 import { defineStore } from 'pinia';
 import { BuildCategory, BuildResourceCost, IBuildObject } from '@/models/building/BuildObject';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -193,6 +194,35 @@ async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise
   await db.put(STORE_NAME, buildingData);
 }
 
+/** A drive changes one existing anchor. Never recreate a packed rig or undo
+ * another driver's deployment while waiting for the world save. */
+export async function saveMovedExcavator(
+  original: PlacedBuildingData,
+  target: Required<Pick<PlacedBuildingData, 'position' | 'globalPosition' | 'rotation'>>,
+  validate: (sites: readonly PlacedBuildingData[]) => string | null
+) {
+  const db = await getBuildingDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
+  const sites: PlacedBuildingData[] = await tx.store.getAll();
+  const saved = sites.find((site) => site.id === original.id);
+  const anchor = (site: PlacedBuildingData) => {
+    const p = site.globalPosition ?? site.position,
+      q = site.rotation;
+    return [!!site.globalPosition, p.x, p.y, p.z, q.x, q.y, q.z, q.w, site.foundationId];
+  };
+  if (
+    !saved ||
+    saved.blueprintId !== 'excavator_01' ||
+    JSON.stringify(anchor(saved)) !== JSON.stringify(anchor(original))
+  )
+    throw new Error('Terr-C moved or was removed in another session. Reload the site.');
+  const blocked = validate(sites);
+  if (blocked) throw new Error(blocked);
+  await tx.store.put({ ...saved, ...target, anchorVersion: 2 });
+  await tx.done;
+}
+
 /** Recheck the saved fleet in the same transaction as the insert. Another tab may
  * already have replaced or dismantled the source since the last local survey. */
 export async function saveQuarryReplacement(
@@ -238,15 +268,32 @@ async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
   }
 }
 
-async function removePlacedBuildingFromDB(buildingInstanceId: string): Promise<void> {
-  try {
-    const db = await getBuildingDb();
-    await db.delete(STORE_NAME, buildingInstanceId);
-    console.log(`Removed building ${buildingInstanceId} from DB`);
-  } catch (e) {
-    console.error(`Failed to remove building ${buildingInstanceId} from IndexedDB:`, e);
-    throw e;
-  }
+async function removePlacedBuildingFromDB(site: PlacedBuildingData): Promise<string | undefined> {
+  const db = await getBuildingDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
+  // Another tab can move a rig, remodel a tower, or add a supported module
+  // between opening the inspector and confirming removal.
+  const saved: PlacedBuildingData[] = await tx.store.getAll();
+  if (saved.some((s) => s.foundationId === site.id))
+    return 'A module still relies on this foundation. Reload and remove it first.';
+  const previous = saved.find((s) => s.id === site.id);
+  const signature = (s: PlacedBuildingData) => {
+    const p = s.globalPosition ?? s.position;
+    return JSON.stringify([
+      s.blueprintId,
+      p.x,
+      p.y,
+      p.z,
+      s.foundationId,
+      Object.entries(s.paidMaterials ?? {}).sort(),
+      s.lastRemodelPayment,
+    ]);
+  };
+  if (previous && signature(previous) !== signature(site))
+    return 'Structure changed in another session. Cancel recovery and reload before retrying.';
+  await tx.store.delete(site.id);
+  await tx.done;
 }
 
 export const useBuildingStore = defineStore('building', {
@@ -784,7 +831,12 @@ export const useBuildingStore = defineStore('building', {
         : FabricationCatalog.bill(blueprint);
       if (earthworks?.regolithNeeded)
         stagedCost.Regolith = (stagedCost.Regolith ?? 0) + earthworks.regolithNeeded;
-      if (!hasRequiredResources(inventory.items, stagedCost)) {
+      const recoveredFrom = packedClaimId(
+        inventory.items.find((i) => i.stackId === this.placingFromInventoryStackId)?.id
+      );
+      // A packed structure uses the durable payment journal even on flat ground.
+      // A crash after removing the kit must leave either a deployment or a refund.
+      if (recoveredFrom || !hasRequiredResources(inventory.items, stagedCost)) {
         try {
           if (this.pendingPlacementRefund) {
             const restored = await inventory.withExclusiveAccess(playerId, (commit) =>
@@ -827,9 +879,19 @@ export const useBuildingStore = defineStore('building', {
               id: building.id,
               playerId,
               cost: stagedCost,
-              ...(kitId ? { kit: { stackId: kitId, blueprintId: blueprint.id } } : {}),
+              ...(kitId
+                ? { kit: { stackId: kitId, blueprintId: blueprint.id, recoveredFrom } }
+                : {}),
             },
-            () => savePlacedBuildingToDB(building),
+            () => {
+              if (recoveredFrom) {
+                const kit = useProductionStore().data.recovery?.[recoveredFrom]?.kit;
+                if (kit?.deployedAs !== building.id)
+                  throw new Error('Could not verify the original packed structure.');
+                building.paidMaterials = { ...kit.paidMaterials };
+              }
+              return savePlacedBuildingToDB(building);
+            },
             hasSavedConstruction
           );
           if (!placed) {
@@ -911,7 +973,12 @@ export const useBuildingStore = defineStore('building', {
           }
           if (kitId) {
             const kit = next.find((item) => item.stackId === kitId);
-            if (!kit || kit.quantity < 1 || kit.placeableBlueprintId !== blueprint.id) {
+            if (
+              !kit ||
+              kit.quantity < 1 ||
+              kit.placeableBlueprintId !== blueprint.id ||
+              packedClaimId(kit.id)
+            ) {
               this.placementError = 'The selected building kit is unavailable.';
               return false;
             }
@@ -1024,29 +1091,31 @@ export const useBuildingStore = defineStore('building', {
       }
     },
 
-    async removeBuilding(buildingInstanceId: string): Promise<boolean> {
+    async removeBuilding(buildingInstanceId: string, reservation?: string): Promise<boolean> {
       const site = this.placedBuildings.find((s) => s.id === buildingInstanceId);
       if (!site) return true;
-      if (site.factoryLayout === 1) {
-        // A reservation closes all bay and stock transactions before the
-        // building is removed from its separate database.
-        const production = useProductionStore();
-        if (production.data.recovery?.['building:' + site.id]?.phase !== 'reserved') {
-          const recovery = useRecoveryStore();
-          const removed = await recovery.dismantle(site.id);
-          if (!removed) this.placementError = recovery.message;
-          return removed;
-        }
-        if (!production.canDismantle(site.id)) {
-          this.placementError =
-            'Remove installed machines and empty the factory before dismantling.';
-          return false;
-        }
+      // All removal paths must reserve the structure before deleting its anchor.
+      const recovery = useRecoveryStore();
+      const p = useProductionStore();
+      const claim = p.data.recovery?.['building:' + buildingInstanceId];
+      if (!recovery.busy || claim?.phase !== 'reserved' || reservation !== claim.id) {
+        const removed = await recovery.dismantle(site.id);
+        if (!removed) this.placementError = recovery.message;
+        return removed;
+      }
+      const issue = recovery.blocked(site.id, claim.kit ? 'pack' : 'salvage');
+      if (issue) {
+        this.placementError = issue;
+        return false;
       }
       try {
-        await removePlacedBuildingFromDB(buildingInstanceId);
+        const blocked = await removePlacedBuildingFromDB(site);
+        if (blocked) {
+          this.placementError = blocked;
+          return false;
+        }
       } catch {
-        this.placementError = 'Dismantling was not saved. Structure and recovery claim retained.';
+        this.placementError = 'Removal was not saved. Structure and recovery claim retained.';
         return false;
       }
       const index = this.placedBuildings.findIndex((s) => s.id === buildingInstanceId);

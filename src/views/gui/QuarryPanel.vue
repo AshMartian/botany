@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, toRaw } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import {
   quarryAwaitingPickup,
@@ -16,7 +16,7 @@ import { quarryReserve, QUARRY_SURVEY_RANGE } from '@/models/machines/QuarrySurv
 import { worldPosition } from '@/models/machines/Spatial';
 import { duration, lowReserve } from '@/models/machines/SupplyRunway';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
-import { sceneGroundNavigation } from '@/services/RoverService';
+import { colonyNavigation } from '@/services/ColonyNavigation';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -170,7 +170,7 @@ async function configure(ids: string[], budget = 0) {
 }
 async function approve() {
   if (!ready.value || !window.scene) return;
-  await quarries.dispatch(props.id, false, sceneGroundNavigation(window.scene));
+  await quarries.dispatch(props.id, false, colonyNavigation(window.scene, toRaw(production.data)));
 }
 function pin() {
   if (candidate.value) navigation.setWaypoint(candidate.value.position);

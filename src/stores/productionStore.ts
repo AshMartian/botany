@@ -1,3 +1,5 @@
+import { operator } from '@/models/machines/ToolControl';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { toRaw } from 'vue';
 import {
   advanceQuarryOrders,
@@ -641,6 +643,20 @@ export const useProductionStore = defineStore('production', {
         return 'Route saved. Cargo moves while this rover is enabled and its battery has charge.';
       });
     },
+    async clearRoute(id: string): Promise<boolean> {
+      return this.transact(({ production }) => {
+        if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a Terr-D hauler.');
+        if (
+          production.quarries?.orders.some((order) => order.routes.some((r) => r.truckId === id)) ||
+          production.quarryFreight?.some((job) => job.truckId === id && job.phase !== 'delivered')
+        )
+          throw new Error('Cancel the quarry order or finish the freight handoff first.');
+        const unit = unitFor(production, id);
+        if (unit.service) throw new Error('Finish the service trip first.');
+        setManualFreight(unit);
+        return 'Route cleared. Truck parking.';
+      });
+    },
     async setAutopilot(id: string, enabled: boolean): Promise<boolean> {
       return this.transact(({ production }) => {
         if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a Terr-D hauler.');
@@ -807,7 +823,7 @@ export const useProductionStore = defineStore('production', {
         return direction === 'deposit' ? 'Items loaded.' : 'Items collected.';
       });
     },
-    async tick(navigation?: () => ProductionNavigation): Promise<void> {
+    async tick(navigation?: (state: ProductionState) => ProductionNavigation): Promise<void> {
       if (!this.ready || this.busy) return;
       const sites = useBuildingStore().placedBuildings;
       if (
@@ -825,10 +841,16 @@ export const useProductionStore = defineStore('production', {
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       let retired: string[] = [];
+      const session = operator.value;
       const advanced = await this.transact((draft) => {
         const state = draft.production;
         retired = commissionQuarries(state, sites);
-        ground = navigation?.();
+        ground = navigation?.(state);
+        const driving = pilotedExcavator.value;
+        if (ground && driving) ground = { ...ground, drivingId: driving };
+        if (ground && session && session === operator.value)
+          ground = { ...ground, control: { id: session.id, shot: session.shot } };
+        const held = driving ?? operator.value?.id;
         const energy = sites.some((s) => s.factoryLayout === 1)
           ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
           : undefined;
@@ -837,7 +859,7 @@ export const useProductionStore = defineStore('production', {
           draft.production,
           sites,
           (site) => {
-            if (!machines.isMachineEnabled(site.id)) return 0;
+            if (driving === site.id || !machines.isMachineEnabled(site.id)) return 0;
             return [MAT, DOME].includes(site.blueprintId) ||
               site.factoryLayout === 1 ||
               ['replicator_01', 'hauler_01'].includes(site.blueprintId)
@@ -856,12 +878,32 @@ export const useProductionStore = defineStore('production', {
         if (ground && state.quarries)
           dispatchId = advanceQuarryOrders(state, {
             sites: toRaw(sites),
-            disabled: machines.disabledBuildingIds,
+            disabled: held
+              ? { ...machines.disabledBuildingIds, [held]: true }
+              : machines.disabledBuildingIds,
             powered: efficiency > 0,
             navigation: ground,
           });
         return '';
       }, true);
+      if (session?.shot && session === operator.value && ground?.control) {
+        const unit = this.data.units[session.id];
+        const result = ground.control.result;
+        if (
+          !advanced ||
+          result ||
+          (unit?.status &&
+            /^(Paused|Output buffer full|Deposit exhausted|Ore reserve exhausted)/.test(
+              unit.status
+            ))
+        )
+          operator.value = {
+            id: session.id,
+            result: advanced
+              ? (result ?? { status: unit?.status ?? 'Tool stopped' })
+              : { status: 'Stroke not saved · try again' },
+          };
+      }
       if (advanced && retired.length) retireQuarries(retired);
       if (advanced && dispatchId && ground)
         await useQuarryStore().dispatch(dispatchId, true, ground);

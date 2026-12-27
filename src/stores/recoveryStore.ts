@@ -1,91 +1,269 @@
 import { defineStore } from 'pinia';
 import { useProductionStore } from './productionStore';
-import { useBuildingStore } from './buildingStore';
+import { hasSavedConstruction, useBuildingStore, type PlacedBuildingData } from './buildingStore';
 import { useColonyStore } from './colonyStore';
 import { useMachineStore } from './machineStore';
 import { useMaterialStore } from './materialStore';
 import { useInventoryStore, planInventoryAddition } from './inventoryStore';
+import { usePlayerStore } from './playerStore';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { crewVisitors } from '@/models/building/PressureDoors';
+import { planRadius } from '@/models/building/FloorPlan';
+import { foundationDistance, rotationYaw } from '@/models/building/FoundationFootprint';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { getBlueprintIcon } from '@/models/inventory/ItemIconRegistry';
 import { materialId } from '@/models/machines/MaterialAccess';
-import { stopInUse } from '@/models/machines/FreightOrders';
-import { salvageQuote } from '@/models/machines/Recovery';
+import { onFreightRoad } from '@/models/machines/FreightOrders';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
+import { salvageQuote, type RecoveryMode } from '@/models/machines/Recovery';
 import { EXPANSION_COST } from '@/models/machines/FactoryBays';
-import { productionItem, usedCapacity } from '@/models/machines/Production';
-import { worldPosition } from '@/models/machines/Spatial';
+import { productionItem, usedCapacity, type ProductionState } from '@/models/machines/Production';
+import { localPosition, worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
+
+function salvageParts(site: PlacedBuildingData, production: ProductionState) {
+  let paid = { ...site.paidMaterials };
+  // A crafted kit is itself the recorded payment. Use only its own one-kit
+  // recipe, never the retail building price or an inferred legacy bill.
+  const recipe = CraftingRegistry.getById('craft_' + site.blueprintId.replace(/_01$/, '_kit'));
+  if (recipe?.outputQuantity === 1 && recipe.outputItemId.endsWith('_kit')) {
+    const item = productionItem(recipe.outputItemId);
+    if (item.placeableBlueprintId === site.blueprintId && paid[item.name] === 1)
+      paid = { ...recipe.inputs };
+  }
+  if (production.units[site.id]?.expanded)
+    for (const [item, q] of Object.entries(EXPANSION_COST)) paid[item] = (paid[item] ?? 0) + q;
+  return salvageQuote(paid, materialId);
+}
+
+function occupied(site: PlacedBuildingData): boolean {
+  const scene = globalThis.scene;
+  if (
+    !scene ||
+    ![
+      'terrain_pad_01',
+      'industrial_factory_01',
+      'residential_tower_01',
+      'habitat_dome_01',
+      'commons_01',
+      'living_dome_01',
+      'mycelium_dome_01',
+    ].includes(site.blueprintId)
+  )
+    return false;
+  const center = site.globalPosition
+    ? localPosition(site.globalPosition, WorldManager.getGlobalPlayerPosition())
+    : site.position;
+  const radius = site.floorPlan
+    ? planRadius(site.floorPlan)
+    : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 0);
+  const inside = (point: WorldPoint) => {
+    const dx = point.x - center.x,
+      dz = point.z - center.z;
+    if (point.y < center.y - 1.8) return false;
+    return site.blueprintId === 'terrain_pad_01'
+      ? foundationDistance(site.foundationFootprint, dx, dz, rotationYaw(site.rotation)) <= 0
+      : Math.hypot(dx, dz) <= radius;
+  };
+  const foot = scene.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
+  return (!!foot && inside(foot.position)) || crewVisitors(scene).some(inside);
+}
+
+function connectionIssue(id: string, state: ProductionState): string {
+  const touches = (line: { from: string; to: string }) => line.from === id || line.to === id;
+  if (state.lines?.some(touches)) return 'Remove connected lines in Site Plan first.';
+  if (state.transitPlans?.some(touches)) return 'Remove this link in Passages & roads first.';
+  if (
+    state.quarries?.orders.some(
+      (order) =>
+        order.sourceId === id ||
+        order.routes.some((r) => r.truckId === id || r.destinationId === id)
+    ) ||
+    state.quarryFreight?.some(
+      (h) =>
+        h.phase !== 'delivered' &&
+        [h.truckId, h.sourceId, h.destinationId, h.replacementId].includes(id)
+    )
+  )
+    return 'Cancel the quarry order or finish the freight handoff first.';
+  const unit = state.units[id];
+  if (unit?.cargo || unit?.motion?.speed || unit?.motion?.angularVelocity || onFreightRoad(unit))
+    return 'Finish delivery and park the truck off the road first.';
+  if (
+    unit?.autopilot ||
+    unit?.sourceId ||
+    unit?.destinationId ||
+    Object.values(state.units).some((u) =>
+      [u, u.manualRoute].some((route) => route?.sourceId === id || route?.destinationId === id)
+    )
+  )
+    return 'Park the assigned Terr-D or change its route to release this stop.';
+  if (unit?.service || Object.values(state.units).some((u) => u.service?.padId === id))
+    return 'Finish the service trip first.';
+  if (
+    Object.entries(state.trades ?? {}).some(
+      ([pad, order]) =>
+        [pad, order.sourceId, order.destinationId].includes(id) &&
+        (order.escrow || (order.enabled && order.phase !== 'complete'))
+    )
+  )
+    return 'Pause trade and recover or deliver the funded manifest first.';
+  return '';
+}
+
 export const useRecoveryStore = defineStore('recovery', {
   state: () => ({ busy: false, message: '' }),
   actions: {
-    async dismantle(id: string): Promise<boolean> {
+    quote(id: string): string {
+      const source = useBuildingStore().placedBuildings.find((s) => s.id === id);
+      if (!source) return '';
+      try {
+        const parts = salvageParts(source, useProductionStore().data);
+        return (
+          Object.entries(parts)
+            .map(([item, q]) => q + ' ' + productionItem(item).name)
+            .join(' · ') ||
+          (source.paidMaterials ? 'No whole parts after rounding' : 'No payment record · no parts')
+        );
+      } catch {
+        return 'Payment record unavailable';
+      }
+    },
+    // The UI previews the same checks that run again against the saved draft.
+    blocked(
+      id: string,
+      mode: RecoveryMode,
+      state: ProductionState = useProductionStore().data
+    ): string {
+      const b = useBuildingStore(),
+        c = useColonyStore().data;
+      const source = b.placedBuildings.find((s) => s.id === id);
+      if (!source) return 'Structure unavailable.';
+      const existing = state.recovery?.['building:' + id];
+      if (existing && (existing.phase !== 'reserved' || !!existing.kit !== (mode === 'pack')))
+        return 'Complete or cancel the original recovery first.';
+      if (pilotedExcavator.value === id) return 'Park the excavator first.';
+      if (b.isPlacementPending) return 'Finish the current construction first.';
+      if (b.placedBuildings.some((s) => s.foundationId === id))
+        return 'Remove all modules from this foundation first.';
+      if (c.residents.some((r) => r.home === id || r.dome === id || r.resumeDome === id))
+        return 'Occupied · rehouse residents or wait for their visit to end.';
+      if (occupied(source)) return 'Move clear of the structure and wait for visitors to leave.';
+      const stand = state.biology?.stands?.[id];
+      if (stand?.water || stand?.plants.length)
+        return 'Use the remaining seeder water on plants, then clear the field first.';
+      if (c.inlets[id] || Object.values(c.inlets).includes(id))
+        return 'Set assigned water inlets to Automatic first.';
+      if ((c.stored[id] ?? 0) > 1e-8) return 'Bottle stored tank water first.';
+      if (c.flights[id]?.waiting || (c.aidState === 'reserved' && c.aidPadId === id) || c.mines[id])
+        return 'Finish the aid shipment or excavation first.';
+      if (
+        Object.values(state.waterCredits ?? {}).some(
+          (x) => x.tankId === id && x.status === 'pending' && !c.waterReceipts[x.id]
+        )
+      )
+        return 'Complete or refund pending tank refills first.';
+      const unit = state.units[id];
+      if (unit?.bays?.some(Boolean))
+        return 'Stop orders and remove bay machines for a full installation refund first.';
+      if (unit?.belts?.length) return 'Remove the factory conveyors first.';
+      if (unit?.batches || unit?.continuous) return 'Stop the current production order first.';
+      if (usedCapacity(unit)) return 'Empty the stock buffer first.';
+      if ((unit?.planetSeconds ?? 0) > 1e-8) return 'Finish the paid atmosphere cycle first.';
+      if (unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel')
+        return 'Switch the excavator to a local quarry first.';
+      const link = connectionIssue(id, state);
+      if (link) return link;
+      if (mode === 'pack') {
+        if (!BuildRegistry.getById(source.blueprintId))
+          return 'Blueprint unavailable for redeployment.';
+        if (source.blueprintId === 'terrain_pad_01') return 'Foundations are cast on site.';
+        if (['living_dome_01', 'mycelium_bed_01', 'mycelium_dome_01'].includes(source.blueprintId))
+          return 'Rooted habitats cannot be packed.';
+        if (source.blueprintId === 'residential_tower_01' || c.layouts[id])
+          return 'Custom rooms stay on site.';
+        if (source.blueprintId === 'industrial_factory_01' && !source.factoryLayout)
+          return 'Legacy factories cannot be packed.';
+      }
+      return '';
+    },
+    pack(id: string): Promise<boolean> {
+      return this.recover(id, 'pack');
+    },
+    dismantle(id: string): Promise<boolean> {
+      return this.recover(id, 'salvage');
+    },
+    async recover(id: string, mode: RecoveryMode): Promise<boolean> {
       if (this.busy) return false;
       this.busy = true;
       try {
         const p = useProductionStore(),
-          b = useBuildingStore(),
-          c = useColonyStore();
+          b = useBuildingStore();
         if (!p.ready && !(await p.load())) throw new Error(p.message);
-        const source = b.placedBuildings.find((s) => s.id === id);
-        if (!source) return this.finish('building:' + id);
-        if (b.placedBuildings.some((s) => s.foundationId === id))
-          throw new Error('Dismantle foundation modules first.');
-        if (p.data.units[id]?.bays?.some(Boolean))
-          throw new Error(
-            'Stop orders and remove all bay machines for a full installation refund first.'
-          );
-        if (stopInUse(p.data, id))
-          throw new Error('Wait for the hauler to exit the road and finish its delivery first.');
-        if (!p.canDismantle(id))
-          throw new Error(
-            'Recover buffered stock, vehicle cargo and active service trips before dismantling.'
-          );
-        if ((c.data.stored[id] ?? 0) > 1e-8)
-          throw new Error('Bottle stored tank water before dismantling.');
-        if (
-          c.busy ||
-          c.data.flights[id]?.waiting ||
-          (c.data.aidState === 'reserved' && c.data.aidPadId === id) ||
-          c.data.mines[id]
-        )
-          throw new Error('Finish the current utility, aid or excavation operation first.');
-        if (p.data.trades?.[id]?.escrow)
-          throw new Error('Recover the funded trade manifest first.');
-        if (
-          Object.values(p.data.waterCredits ?? {}).some(
-            (x) => x.tankId === id && x.status === 'pending' && !c.data.waterReceipts[x.id]
-          )
-        )
-          throw new Error('Complete or refund pending tank refills first.');
         const key = 'building:' + id;
-        if (
-          !(await p.transact(({ production }) => {
-            if (!production.recovery?.[key]) {
-              if (stopInUse(production, id)) throw new Error('This stop is in use by a hauler.');
+        const player = usePlayerStore().selfPlayerId || 'local_player';
+        return await useMaterialStore().constructionLock(player, async () => {
+          const source = b.placedBuildings.find((s) => s.id === id);
+          if (!source) return this.finish(key);
+          // Closing a payment after its anchor disappears would falsely refund
+          // the original kit. Keep that structure intact until recovery settles.
+          const receipts = Object.values(await useInventoryStore().readConstructionPayments());
+          if (
+            receipts.some(
+              (r) =>
+                r.id === id ||
+                r.id === source.lastRemodelPayment ||
+                r.storage.some((debit) => debit.source === id)
+            )
+          )
+            throw new Error('Reload to settle outstanding construction payments first.');
+          if (
+            !(await p.transact(({ production }) => {
+              if (useColonyStore().busy)
+                throw new Error('Finish the current utility transfer first.');
+              const issue = this.blocked(id, mode, production);
+              if (issue) throw new Error(issue);
               const unit = production.units[id];
-              if (unit?.bays?.some(Boolean) || unit?.belts?.length || usedCapacity(unit))
-                throw Error('Remove machines, belts and stock before dismantling.');
-              const paid = { ...source.paidMaterials };
-              if (unit?.expanded)
-                for (const [item, quantity] of Object.entries(EXPANSION_COST))
-                  paid[item] = (paid[item] ?? 0) + quantity;
-              (production.recovery ??= {})[key] = {
-                id: key,
-                buildingId: id,
-                blueprintId: source.blueprintId,
-                position: worldPosition(source, WorldManager.getGlobalPlayerPosition()),
-                stock: salvageQuote(paid, materialId),
-                phase: 'reserved',
-              };
-            }
-            const order = production.trades?.[id];
-            if (order) order.enabled = false;
-            return 'Dismantling reserved. Paid materials remain recoverable.';
-          }))
-        )
-          throw new Error(p.message);
-        if (!(await b.removeBuilding(id)))
-          throw new Error(b.placementError ?? 'Building deletion was not saved.');
-        c.remove(id);
-        delete useMachineStore().disabledBuildingIds[id];
-        return this.finish(key);
+              const position =
+                unit?.motion?.position ??
+                worldPosition(source, WorldManager.getGlobalPlayerPosition());
+              const reserved = production.recovery?.[key];
+              if (
+                reserved &&
+                (reserved.blueprintId !== source.blueprintId ||
+                  reserved.position.x !== position.x ||
+                  reserved.position.z !== position.z)
+              )
+                throw new Error('Structure moved. Cancel the original recovery and retry.');
+              if (!reserved) {
+                const kit =
+                  mode === 'pack'
+                    ? {
+                        paidMaterials: { ...source.paidMaterials },
+                        condition: unit?.condition,
+                        energyWh: unit?.energyWh,
+                        chargeKwh: unit?.meter?.chargeKwh,
+                        ...(unit?.expanded ? { expanded: true as const } : {}),
+                      }
+                    : undefined;
+                (production.recovery ??= {})[key] = {
+                  id: key,
+                  buildingId: id,
+                  blueprintId: source.blueprintId,
+                  position,
+                  stock: kit ? {} : salvageParts(source, production),
+                  kit,
+                  phase: 'reserved',
+                };
+              }
+              return 'Structure reserved for recovery.';
+            }))
+          )
+            throw new Error(p.message);
+          if (!(await b.removeBuilding(id, key)))
+            throw new Error(b.placementError ?? 'Structure removal was not saved.');
+          return this.finish(key);
+        });
       } catch (error) {
         this.message = error instanceof Error ? error.message : String(error);
         return false;
@@ -95,28 +273,44 @@ export const useRecoveryStore = defineStore('recovery', {
     },
     async finish(key: string): Promise<boolean> {
       const p = useProductionStore();
+      const pending = p.data.recovery?.[key];
+      if (
+        !pending ||
+        pending.phase !== 'reserved' ||
+        (await hasSavedConstruction(pending.buildingId))
+      ) {
+        this.message = 'No deleted structure awaiting recovery.';
+        return false;
+      }
       const success = await p.transact(({ production }) => {
         const claim = production.recovery?.[key];
-        if (!claim) throw new Error('No recovery reservation.');
+        if (!claim || claim.phase !== 'reserved') throw new Error('No recovery reservation.');
         if (useBuildingStore().placedBuildings.some((s) => s.id === claim.buildingId))
           throw new Error('Structure deletion is not complete.');
-        if (claim.phase === 'reserved') {
-          claim.phase = Object.keys(claim.stock).length ? 'ready' : 'claimed';
-          if (production.lines)
-            production.lines = production.lines.filter(
-              (l) => l.from !== claim.buildingId && l.to !== claim.buildingId
-            );
-          if (production.transitPlans) {
-            production.transitPlans = production.transitPlans.filter(
-              (p) => p.from !== claim.buildingId && p.to !== claim.buildingId
-            );
-          }
-          delete production.units[claim.buildingId];
-          delete production.biology?.beds[claim.buildingId];
-          delete production.trades?.[claim.buildingId];
-        }
-        return 'Dismantled. Reclaimed materials are held at the former site.';
+        claim.phase = claim.kit || Object.keys(claim.stock).length ? 'ready' : 'claimed';
+        // Reservations from older saves may already have deleted linked sites.
+        if (production.lines)
+          production.lines = production.lines.filter(
+            (l) => l.from !== claim.buildingId && l.to !== claim.buildingId
+          );
+        if (production.transitPlans)
+          production.transitPlans = production.transitPlans.filter(
+            (l) => l.from !== claim.buildingId && l.to !== claim.buildingId
+          );
+        delete production.units[claim.buildingId];
+        delete production.biology?.beds[claim.buildingId];
+        delete production.trades?.[claim.buildingId];
+        if (claim.kit) return 'Packed. Collect the kit at the former site within 8 m.';
+        return claim.phase === 'ready'
+          ? 'Dismantled. Collect the parts at the former site within 8 m.'
+          : 'Dismantled. No whole parts recovered.';
       });
+      if (success) {
+        useColonyStore().remove(pending.buildingId);
+        const machine = useMachineStore();
+        delete machine.disabledBuildingIds[pending.buildingId];
+        if (machine.activeBuildingId === pending.buildingId) machine.closeMachine();
+      }
       this.message = p.message;
       return success;
     },
@@ -130,18 +324,29 @@ export const useRecoveryStore = defineStore('recovery', {
           await this.finish(claim.id);
     },
     async cancel(key: string): Promise<boolean> {
+      if (this.busy) return false;
       const p = useProductionStore();
-      const success = await p.transact(({ production }) => {
-        const claim = production.recovery?.[key];
-        if (
-          !claim ||
-          claim.phase !== 'reserved' ||
-          !useBuildingStore().placedBuildings.some((s) => s.id === claim.buildingId)
-        )
-          throw new Error('This dismantling can no longer be canceled.');
-        delete production.recovery![key];
-        return 'Dismantling canceled. Structure retained.';
-      });
+      const success = await useMaterialStore().constructionLock(
+        usePlayerStore().selfPlayerId || 'local_player',
+        async () => {
+          const pending = p.data.recovery?.[key];
+          if (!pending || !(await hasSavedConstruction(pending.buildingId))) {
+            p.message = 'The structure has already been removed. Reload to recover its cache.';
+            return false;
+          }
+          return p.transact(({ production }) => {
+            const claim = production.recovery?.[key];
+            if (
+              !claim ||
+              claim.phase !== 'reserved' ||
+              !useBuildingStore().placedBuildings.some((s) => s.id === claim.buildingId)
+            )
+              throw new Error('This recovery can no longer be canceled.');
+            delete production.recovery?.[key];
+            return 'Recovery canceled. Structure retained.';
+          });
+        }
+      );
       this.message = p.message;
       return success;
     },
@@ -154,21 +359,35 @@ export const useRecoveryStore = defineStore('recovery', {
         const center = useMaterialStore().center();
         if (Math.hypot(center.x - claim.position.x, center.z - claim.position.z) > 8)
           throw new Error('Move within 8 m of the recovery cache.');
-        let items = draft.items;
-        for (const [id, q] of Object.entries(claim.stock)) {
+        const cargo = claim.kit
+          ? [
+              {
+                id: 'packed:' + claim.id,
+                name:
+                  'Packed ' + (BuildRegistry.getById(claim.blueprintId)?.name ?? claim.blueprintId),
+                iconPath: getBlueprintIcon(claim.blueprintId),
+                placeableBlueprintId: claim.blueprintId,
+                quantity: 1,
+                stackable: false,
+                maxStackSize: 1,
+              },
+            ]
+          : Object.entries(claim.stock).map(([id, q]) => productionItem(id, q));
+        for (const item of cargo) {
           const plan = planInventoryAddition(
-            items,
-            productionItem(id, q),
+            draft.items,
+            item,
             useInventoryStore().maxInventorySize
           );
-          if (plan.added !== q)
+          if (plan.added !== item.quantity)
             throw new Error('Clear inventory space. The complete recovery cache remains held.');
-          items = plan.items;
+          draft.items = plan.items;
         }
-        draft.items = items;
         claim.stock = {};
         claim.phase = 'claimed';
-        return 'Reclaimed materials collected once.';
+        return claim.kit
+          ? 'Kit collected. Select it in Inventory and choose Build / Place.'
+          : 'Reclaimed materials collected.';
       });
       this.message = p.message;
       return success;

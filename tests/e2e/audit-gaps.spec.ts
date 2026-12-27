@@ -112,6 +112,7 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   await expect(service).toContainText('Condition 75.0%');
   await expect(service).toContainText('200.0 / 200 Wh');
   await page.getByTestId('machine-action-dismantle').click();
+  await page.getByTestId('confirm-salvage').click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
   // Reopen another console to collect the durable world cache near Terr-A.
   await open(ids.tank, 'water_tank_01');

@@ -298,7 +298,7 @@ export function commissionQuarries(state: ProductionState, sites: readonly Site[
 }
 
 /** At most one terrain search and one automatic dispatch per production second.
- * No elapsed real-world time, synthetic resources or offline terrain simulation. */
+ * No elapsed real-world time, synthetic resources or catch-up while the game is closed. */
 export function advanceQuarryOrders(
   state: ProductionState,
   ctx: QuarryContext
@@ -360,7 +360,7 @@ export function advanceQuarryOrders(
         order.candidate.key === order.skip
       ) {
         delete order.candidate;
-        order.hold = 'No clear route to a fresh deposit. Load nearby terrain and clear both docks.';
+        order.hold = 'Checking terrain and routes again shortly. Keep both docks clear.';
         order.wait = RETRY_SECONDS;
         delete order.skip;
         continue;

@@ -1195,6 +1195,7 @@ function resize() {
   else refresh();
 }
 function key(e: KeyboardEvent) {
+  if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (buildings.isBuildModeActive) return;
   // The inspector's information layer consumes Escape before the world-level close action.
   if (
@@ -1653,6 +1654,7 @@ onBeforeUnmount(() => {
       <RoadTools v-if="mode === 'road'" ref="roads" :locked="locked" @mix="craft('mix_concrete')" />
       <template v-if="mode === 'inspect'">
         <WorldStation
+          @deployed="frame(station?.position)"
           v-if="station"
           :site="station"
           @connect="connect"

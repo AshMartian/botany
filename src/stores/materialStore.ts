@@ -173,7 +173,7 @@ export const useMaterialStore = defineStore('materials', {
         id: string;
         playerId: string;
         cost: Record<string, number>;
-        kit?: { stackId: string; blueprintId: string };
+        kit?: { stackId: string; blueprintId: string; recoveredFrom?: string };
         center?: WorldPoint;
         storageOnly?: boolean;
         validate?: (production: ProductionDraft['production']) => string | null;

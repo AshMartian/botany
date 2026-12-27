@@ -9,6 +9,9 @@ import BiologyPanel from './BiologyPanel.vue';
 import StockView from './StockView.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
+import RecoveryActions from './RecoveryActions.vue';
+import WorkArm from './WorkArm.vue';
+import ExcavatorDrive from './ExcavatorDrive.vue';
 import QuarryPanel from './QuarryPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
 import FactoryBays from './FactoryBays.vue';
@@ -39,6 +42,7 @@ const emit = defineEmits<{
   (e: 'rooms'): void;
   (e: 'haul'): void;
   (e: 'fit'): void;
+  (e: 'deployed'): void;
 }>();
 const inventory = useInventoryStore();
 const machines = useMachineStore(),
@@ -237,6 +241,13 @@ const pauseLabel = computed(
       </div>
     </header>
     <div class="station-body">
+      <ExcavatorDrive
+        v-if="site.blueprintId === 'excavator_01'"
+        :key="'drive-' + site.id"
+        :id="site.id"
+        @deployed="emit('deployed')"
+      />
+      <WorkArm v-if="site.blueprintId === 'excavator_01'" :key="'arm-' + site.id" :id="site.id" />
       <QuarryPanel
         v-if="site.blueprintId === 'excavator_01'"
         :id="site.id"
@@ -445,6 +456,7 @@ const pauseLabel = computed(
           </div>
         </details>
       </template>
+      <RecoveryActions v-if="!moving" :building-id="site.id" />
       <div v-if="message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer

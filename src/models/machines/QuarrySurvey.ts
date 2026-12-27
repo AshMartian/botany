@@ -130,7 +130,7 @@ export function discoverQuarryOre(
 
 type Site = ProductionSite & { foundationFootprint?: FoundationFootprint };
 
-function terrainChecks(
+export function quarryTerrainChecks(
   sites: readonly Site[],
   state: ProductionState,
   navigation: ProductionNavigation
@@ -177,13 +177,16 @@ function terrainChecks(
       for (let i = 1; i < path.length; i++) lanes.push([path[i - 1], path[i]]);
     }
   }
-  const clear = (p: Point2, radius: number) =>
-    !obstacles.some((o) => distance(p, o) < radius + o.radius + SPACING) &&
+  const clearInfrastructure = (p: Point2, radius: number) =>
     !protectedAreas.some((o) => distance(p, o) < radius + o.radius) &&
     !lanes.some(([a, b]) => nearestOnRoad(p, a, b).distance < radius + ROAD_HALF) &&
     !runs.some((run) => intersectsRun(run.points, run.kind, p, radius));
+  const clear = (p: Point2, radius: number) =>
+    !obstacles.some((o) => distance(p, o) < radius + o.radius + SPACING) &&
+    clearInfrastructure(p, radius);
   return {
     clear,
+    clearInfrastructure,
     drive: { ...ground, roads, obstacles, sample: (p: Point2) => height(ground, p) },
   };
 }
@@ -258,7 +261,7 @@ function leads(
 function inspect(
   lead: Lead,
   state: ProductionState,
-  { clear, drive }: ReturnType<typeof terrainChecks>
+  { clear, drive }: ReturnType<typeof quarryTerrainChecks>
 ): QuarryCandidate | undefined {
   const { point, center, distance: range, ...stock } = lead;
   if (
@@ -339,7 +342,7 @@ function search(
     return;
   const origin = worldPosition(source, navigation.engineOrigin);
   if (!Number.isFinite(origin.y) || height(navigation.ground, origin) === null) return;
-  const checks = terrainChecks(sites, state, navigation);
+  const checks = quarryTerrainChecks(sites, state, navigation);
   let budget = MAX_ROUTE_CHECKS;
   const candidates = leads(source, origin, reserve, sites, state, options.excludedKeys);
   const start = target ? 0 : (options.cursor ?? 0);

@@ -1,38 +1,43 @@
 <template>
   <MachineJobPanel v-if="claims.length" class="recovery" data-testid="recovery-panel">
-    <h3>Reclaimed materials and pending dismantling</h3>
+    <h3>Recovery caches</h3>
     <p>
-      Recycling returns half of recorded paid materials, rounded down. Older structures without
-      payment records return no parts. Caches remain at the former site until collected.
+      Collect at the former site within 8 m. To redeploy a kit, select it in Inventory and choose
+      Build / Place.
     </p>
     <div v-for="claim in claims" :key="claim.id">
       <p>
         {{ BuildRegistry.getById(claim.blueprintId)?.name || 'Former structure' }} ·
-        {{ claim.phase === 'reserved' ? 'Dismantling pending' : 'Reclaimed parts ready' }} ·
+        {{ claim.phase === 'reserved' ? 'Pending' : 'Ready' }} ·
         {{
-          Object.entries(claim.stock)
-            .map(([id, q]) => `${q} ${productionItem(id).name}`)
-            .join(' · ') || 'No whole parts recoverable'
+          claim.kit
+            ? '1 packed kit'
+            : Object.entries(claim.stock)
+                .map(([id, q]) => `${q} ${productionItem(id).name}`)
+                .join(' · ') || 'No whole parts recoverable'
         }}
       </p>
       <template v-if="claim.phase === 'reserved'"
-        ><button :disabled="recovery.busy" @click="recovery.dismantle(claim.buildingId)">
-          Complete dismantling</button
+        ><button
+          :disabled="recovery.busy"
+          @click="recovery.recover(claim.buildingId, claim.kit ? 'pack' : 'salvage')"
+        >
+          {{ claim.kit ? 'Complete packing' : 'Complete dismantling' }}</button
         ><button :disabled="recovery.busy" @click="recovery.cancel(claim.id)">
           Keep structure
         </button></template
       >
       <small v-if="claim.phase === 'ready'"
-        >{{ Math.round(cacheDistance(claim.position)) }} m away · collection requires 8 m
-        proximity.</small
+        >{{ Math.ceil(cacheDistance(claim.position)) }} m away</small
       >
       <template v-if="claim.phase === 'ready'"
         ><button @click="navigation.setWaypoint(claim.position)">Mark recovery cache</button
         ><button
+          :data-testid="claim.kit ? 'collect-packed' : 'collect-parts'"
           :disabled="recovery.busy || cacheDistance(claim.position) > 8"
           @click="recovery.collect(claim.id)"
         >
-          Collect within 8 m
+          {{ claim.kit ? 'Collect kit' : 'Collect within 8 m' }}
         </button></template
       >
     </div>

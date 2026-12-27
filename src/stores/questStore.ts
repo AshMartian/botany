@@ -311,7 +311,7 @@ export const useQuestStore = defineStore('quests', {
           detail:
             'Optional: empty a spare structure, then dismantle it from its console. Collect its recovery cache within 8 m. Half of recorded paid materials is returned, rounded down; older unrecorded structures grant no parts. Pending reservations must be completed or cancelled.',
           complete: Object.values(production.data.recovery ?? {}).some(
-            (claim) => claim.phase === 'claimed'
+            (claim) => !claim.kit && claim.phase === 'claimed'
           ),
         },
         {

@@ -1,3 +1,4 @@
+import type { Operate, ToolSession } from './ToolControl';
 import {
   advanceIndustry,
   PLANET_INDUSTRY,
@@ -121,6 +122,10 @@ export interface ProductionSite {
 export interface ProductionNavigation {
   engineOrigin: Point2;
   ground: GroundEnvironment;
+  drivingId?: string;
+  control?: ToolSession;
+  operate?: Operate;
+  pinQuarry?: (point: Point2) => Promise<void>;
   /** Runtime terrain work is committed with the output; pure simulations can omit it. */
   excavate?: (site: ProductionSite, state: ProductionState) => boolean;
   mineOre?: (
@@ -431,6 +436,7 @@ export function advanceProduction(
       const targets = sites
         .filter(
           (s) =>
+            s.id !== navigation?.drivingId &&
             state.recovery?.['building:' + s.id]?.phase !== 'reserved' &&
             [
               'industrial_factory_01',
@@ -667,7 +673,20 @@ export function advanceProduction(
         unit.status = 'Output buffer full';
         continue;
       }
+      const control =
+        site.blueprintId === 'excavator_01' && navigation?.control?.id === site.id
+          ? navigation.control
+          : undefined;
+      if (control && !control.shot) {
+        unit.progress = Math.min(5, unit.progress + efficiency);
+        unit.status = unit.progress === 5 ? 'Tool ready' : 'Charging tool';
+        continue;
+      }
       if (site.blueprintId === 'excavator_01' && unit.oreDepositId) {
+        if (control && control.shot?.tool !== 'vein') {
+          control.result = { status: 'Vein assignment changed' };
+          continue;
+        }
         const deposit = state.ore?.deposits[unit.oreDepositId];
         if (!deposit || deposit.spent >= deposit.capacity) {
           unit.status = deposit
@@ -685,7 +704,8 @@ export function advanceProduction(
         if (unit.progress + 1e-9 < 5) continue;
         const beforeSpent = deposit.spent;
         const result = navigation?.mineOre?.(site, state);
-        unit.status = result?.status ?? 'Ore workface unavailable · load the local terrain';
+        unit.status = result?.status ?? 'Ore workface unavailable · waiting for terrain';
+        if (control) control.result = { status: unit.status, credited: !!result?.itemId };
         unit.progress = 0;
         if (result?.itemId) {
           if (
@@ -717,7 +737,14 @@ export function advanceProduction(
       unit.progress += efficiency;
       unit.status = `Collecting ${kind}`;
       if (unit.progress + 1e-9 < (kind === 'regolith' ? 5 : 10)) continue;
-      if (kind === 'regolith' && navigation?.excavate && !navigation.excavate(site, state)) {
+      if (control?.shot) {
+        control.result = navigation?.operate?.(site, state, control.shot) ?? {
+          status: 'Tool unavailable',
+        };
+        unit.status = control.result.status;
+        unit.progress = 0;
+        if (!control.result.credited) continue;
+      } else if (kind === 'regolith' && navigation?.excavate && !navigation.excavate(site, state)) {
         unit.status = 'Workface unavailable · clear supports or relocate';
         unit.progress = 5;
         continue;

@@ -10,6 +10,7 @@ import { Tool } from '@/models/inventory/Tool';
 import { defineStore } from 'pinia';
 import { toRaw } from 'vue';
 import { restoreProduction, type ProductionState } from '@/models/machines/Production';
+import { packedClaimId } from '@/models/machines/Recovery';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import { openDB, IDBPDatabase, type IDBPTransaction } from 'idb';
 import { v4 as generateUUID } from 'uuid';
@@ -1052,6 +1053,15 @@ export const useInventoryStore = defineStore('inventory', {
      * @returns The corresponding item class instance
      */
     getItemClass(item: IInventoryItem) {
+      if (item.placeableBlueprintId && packedClaimId(item.id)) {
+        const kit = new items.PlaceableKit({
+          ...item,
+          placeableBlueprintId: item.placeableBlueprintId,
+          description: 'Ready to redeploy. Only new earthworks cost materials.',
+        });
+        kit.stackable = false;
+        return kit;
+      }
       if (item.id === 'flower_seed') return new items.FlowerSeed(item.quantity, item.flower);
       return this.createItemClassFromId(item.id, item.quantity);
     },
