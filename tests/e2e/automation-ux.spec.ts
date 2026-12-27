@@ -1,3 +1,4 @@
+import { chooseStructure } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -134,8 +135,7 @@ test('construction supply and machine orders stay readable and reachable in four
       return '';
     });
   }, ids.storage);
-  await action('Structures').click();
-  await ui.getByLabel('Structure', { exact: true }).selectOption('replicator_01');
+  await chooseStructure(page, 'replicator_01');
   await expect(ui.getByRole('button', { name: /^Supply 300 m/ })).toHaveAttribute(
     'aria-expanded',
     'false'
@@ -172,7 +172,7 @@ test('construction supply and machine orders stay readable and reachable in four
   await page.screenshot({
     path: path.join(evidence, `${info.project.name}-closed-supply-ground.png`),
   });
-  await ui.getByLabel('Structure', { exact: true }).selectOption('industrial_factory_01');
+  await chooseStructure(page, 'industrial_factory_01');
   await expect(page.getByTestId('material-supply-summary')).toContainText('300 m');
   await ui.getByRole('button', { name: /^Supply 300 m/ }).click();
   await ui.getByText(/Eligible Storage Zones/).click();

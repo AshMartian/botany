@@ -5,22 +5,102 @@ import {
   MeshBuilder,
   StandardMaterial,
   Vector3,
-  Viewport,
   type Camera,
+  type Observer,
   type Scene,
   type Mesh,
 } from '@babylonjs/core';
 import { distance } from '@/models/building/SitePlan';
 import type { Point2 } from '@/models/machines/Spatial';
 
+// Interpolate the viewing distance and the point we're looking at together.
+// Turning a drone back toward the pilot then follows an arc, even at +/-π.
+interface Shot {
+  focus: Vector3;
+  back: number;
+  up: number;
+  yaw: number;
+  fov: number;
+  near: number;
+  width: number;
+}
+
+function shoulder(camera: Camera): Shot {
+  const { origin, direction } = camera.getForwardRay();
+  const aim = direction.scale(4);
+  return {
+    focus: origin.add(aim),
+    back: Math.hypot(aim.x, aim.z),
+    up: -aim.y,
+    yaw: Math.atan2(aim.x, aim.z),
+    fov: camera.fov,
+    near: camera.minZ,
+    width: camera.viewport.width,
+  };
+}
+
+function blend(a: Shot, b: Shot, t: number): Shot {
+  const f = t * t * (3 - 2 * t);
+  const mix = (x: number, y: number) => x + f * (y - x);
+  return {
+    focus: Vector3.Lerp(a.focus, b.focus, f),
+    back: mix(a.back, b.back),
+    up: mix(a.up, b.up),
+    yaw: mix(a.yaw, b.yaw),
+    fov: mix(a.fov, b.fov),
+    near: mix(a.near, b.near),
+    width: mix(a.width, b.width),
+  };
+}
+
+const landing = new WeakMap<Scene, ConstructionView>();
+const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+export const ORBIT_RADIANS_PER_PIXEL = 0.007;
+
+/** Keep drawing terrain beneath the inspector while centering the optical axis
+ * on the usable ground strip. The same frustum drives culling and native picks.
+ * Reapply the shift whenever Babylon rebuilds the lens (including render resizes). */
+class DroneCamera extends FreeCamera {
+  workingWidth = 1;
+
+  override getProjectionMatrix(force?: boolean) {
+    const projection = super.getProjectionMatrix(force);
+    const m = projection.m;
+    // clip.x += (workingWidth - 1) * clip.w. Preserve Babylon's depth terms.
+    const shift = (this.workingWidth - 1) * m[11];
+    if (Math.abs(m[8] - shift) > 1e-7) {
+      projection.setRowFromFloats(2, shift, m[9], m[10], m[11]);
+    }
+    return projection;
+  }
+}
+
 /** A temporary camera on the live scene. Player camera and controls stay intact. */
 export class ConstructionView {
   private original: Camera | null;
-  private camera: FreeCamera;
+  private camera: DroneCamera;
+  private onRelease?: () => void;
+  private start?: Shot;
+  private displayed!: Shot;
+  private width = 1;
+  private flight?: {
+    from: Shot;
+    yaw: number;
+    elapsed: number;
+    duration: number;
+    returning: boolean;
+    takeoff: boolean;
+    redraw?: () => void;
+    observer: Observer<Scene>;
+  };
   private target: Point2;
   private pitch = 0.92;
   private yaw = 0;
   private radius = 30;
+  private manual = false;
+  get userAdjusted() {
+    return this.manual;
+  }
   private preview?: Mesh;
   private boundary?: Mesh;
   private material: StandardMaterial;
@@ -29,10 +109,17 @@ export class ConstructionView {
     private scene: Scene,
     private home: Point2 & { y: number }
   ) {
+    // Reopening during descent continues exactly where the last frame ended.
+    const previous = landing.get(scene);
+    if (previous) {
+      if (scene.activeCamera === previous.camera) this.start = previous.displayed;
+      previous.onRelease = undefined;
+      previous.finishFlight();
+    }
     this.original = scene.activeCamera;
     const forward = this.original?.getForwardRay().direction;
     if (forward) this.yaw = Math.atan2(forward.x, forward.z);
-    this.camera = new FreeCamera('construction-view', Vector3.Zero(), scene);
+    this.camera = new DroneCamera('construction-view', Vector3.Zero(), scene);
     this.camera.minZ = 0.15;
     this.camera.maxZ = this.original?.maxZ ?? 2000;
     this.material = new StandardMaterial('route-preview', scene);
@@ -43,7 +130,106 @@ export class ConstructionView {
     scene.activeCamera = this.camera;
     this.update();
   }
-  private update() {
+  get flying() {
+    return !!this.flight;
+  }
+  /** Start only after the HUD has framed its destination and reserved its viewport. */
+  flyIn(redraw: () => void) {
+    if (this.original && !this.flight && !reducedMotion()) {
+      this.fly(this.start ?? shoulder(this.original), 560, redraw, true);
+    }
+    this.start = undefined;
+  }
+  /** Fit a different size design from the currently displayed pose, including a fast second pick. */
+  frameDesign(p: Point2, radius: number, redraw: () => void) {
+    const from = this.displayed;
+    this.stopFlight();
+    this.frame(p, radius);
+    if (!reducedMotion()) this.fly(from, 360, redraw);
+    else redraw();
+  }
+  private fly(from: Shot, duration: number, redraw?: () => void, takeoff = false) {
+    const observer = this.scene.onBeforeRenderObservable.add(() => {
+      const flight = this.flight;
+      if (!flight) return;
+      // Cap long shader compilation frames so takeoff never skips straight to the end.
+      flight.elapsed += Math.min(70, this.scene.getEngine().getDeltaTime());
+      if (
+        flight.elapsed >= flight.duration ||
+        this.scene.activeCamera !== this.camera ||
+        this.original?.isDisposed()
+      ) {
+        this.finishFlight();
+        return;
+      }
+      this.update(true);
+      redraw?.();
+    });
+    this.flight = {
+      from,
+      yaw: from.yaw,
+      elapsed: 0,
+      duration,
+      returning: !redraw,
+      takeoff,
+      redraw,
+      observer,
+    };
+    this.update();
+    redraw?.();
+  }
+  private stopFlight() {
+    this.flight?.observer.remove();
+    this.flight = undefined;
+    landing.delete(this.scene);
+  }
+  finishFlight() {
+    const flight = this.flight;
+    if (!flight) return;
+    this.stopFlight();
+    if (flight.returning) this.release();
+    else {
+      this.update();
+      flight.redraw?.();
+    }
+  }
+  private update(tick = false) {
+    const flight = this.flight;
+    const dest = flight?.returning && this.original ? shoulder(this.original) : this.drone();
+    if (flight) {
+      // Reframing (for example, selecting Roads during takeoff) must not pop
+      // the view to the new destination halfway through a move.
+      if (!tick && flight.elapsed > 0) {
+        flight.from = this.displayed;
+        flight.yaw = this.displayed.yaw;
+        flight.duration = Math.max(200, flight.duration - flight.elapsed);
+        flight.elapsed = 0;
+      }
+      // A moving pilot can turn through the opposite heading while landing.
+      // Unwrap against the previous destination to avoid reversing the orbit.
+      const turn = dest.yaw - flight.yaw;
+      flight.yaw += Math.atan2(Math.sin(turn), Math.cos(turn));
+      dest.yaw = flight.yaw;
+    }
+    const shot = flight ? blend(flight.from, dest, flight.elapsed / flight.duration) : dest;
+    const { focus, back, yaw } = shot;
+    const x = focus.x - back * Math.sin(yaw);
+    const z = focus.z - back * Math.cos(yaw);
+    // Keep the boom out of high ground on a hillside, preserving the aim point.
+    const soil = window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
+    if (soil !== undefined && (!flight || flight.elapsed > 0)) {
+      shot.up = Math.max(shot.up, soil + 0.18 - focus.y);
+    }
+    this.displayed = shot;
+    this.camera.fov = shot.fov;
+    this.camera.minZ = shot.near;
+    this.camera.workingWidth = shot.width;
+    this.camera.position.set(x, focus.y + shot.up, z);
+    this.camera.rotation.set(Math.atan2(shot.up, back), yaw, 0);
+    this.camera.getViewMatrix(true);
+    this.camera.getProjectionMatrix(true);
+  }
+  private drone(): Shot {
     const { x, z } = this.target;
     this.groundY = window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? this.groundY;
     const focus = new Vector3(x, this.groundY + 1, z);
@@ -53,21 +239,21 @@ export class ConstructionView {
     const halfSpan = this.radius * Math.tan(0.94 / 2);
     const halfFov = Math.max(0.94 / 2, Math.min(1.1, this.pitch - 0.2, Math.atan(halfSpan / 54)));
     const distance = halfSpan / Math.tan(halfFov);
-    this.camera.fov = 2 * halfFov;
-    const horizontal = distance * Math.cos(this.pitch);
-    this.camera.position.set(
-      x - horizontal * Math.sin(this.yaw),
-      focus.y + distance * Math.sin(this.pitch),
-      z - horizontal * Math.cos(this.yaw)
-    );
-    this.camera.setTarget(focus);
-    this.camera.getViewMatrix(true);
-    this.camera.getProjectionMatrix(true);
+    return {
+      focus,
+      back: distance * Math.cos(this.pitch),
+      up: distance * Math.sin(this.pitch),
+      yaw: this.yaw,
+      fov: 2 * halfFov,
+      near: 0.15,
+      width: this.width,
+    };
   }
   frame(p: Point2 = this.home, radius = 30, top = false) {
+    this.manual = false;
     this.target = { x: p.x, z: p.z };
     // Fit the same working area on portrait screens without clipping the room handles.
-    const portrait = window.innerHeight / (window.innerWidth * this.camera.viewport.width);
+    const portrait = window.innerHeight / (window.innerWidth * this.width);
     this.radius = Math.min(100, radius * Math.max(1, portrait * (top ? 0.8 : 1)));
     this.pitch = top ? 1.4 : 0.92;
     this.update();
@@ -75,7 +261,7 @@ export class ConstructionView {
   /** Show the order and its live path in the area left between the toolbar and inspector. */
   frameHaul(points: Point2[], stacked: boolean) {
     if (!points.length) return;
-    const w = window.innerWidth * this.camera.viewport.width,
+    const w = window.innerWidth * this.width,
       h = window.innerHeight;
     const portrait = stacked && h > w;
     if (portrait && points.length >= 2) {
@@ -115,33 +301,64 @@ export class ConstructionView {
   }
   /** Reserve the desktop inspector's CSS width; keep world positions and native picking intact. */
   setViewport(width: number) {
-    this.camera.viewport = new Viewport(0, 0, Math.min(1, Math.max(0.35, width)), 1);
-    this.camera.getProjectionMatrix(true);
+    this.width = Math.min(1, Math.max(0.35, width));
+    this.update();
   }
   get viewportWidth() {
-    return this.camera.viewport.width * window.innerWidth;
+    return this.camera.workingWidth * window.innerWidth;
   }
-  orbit(dx: number, dy: number) {
-    this.yaw += dx * 0.007;
+  get height() {
+    return this.camera.position.y - this.groundY;
+  }
+  private anchor(x?: number, y?: number) {
+    this.manual = true;
+    this.finishFlight();
+    if (x === undefined || y === undefined) return;
+    return window.terrainManager?.raycastTerrainFast(this.ray(x, y), 180)?.point;
+  }
+  private shift(dx: number, dz: number) {
+    const x = this.target.x + dx - this.home.x;
+    const z = this.target.z + dz - this.home.z;
+    const scale = 80 / Math.max(80, Math.hypot(x, z));
+    this.target = { x: this.home.x + x * scale, z: this.home.z + z * scale };
+    this.update();
+  }
+  // Match a picked world point to a screen coordinate. A second pass corrects
+  // for the change in camera elevation as the focus crosses sloping terrain.
+  private hold(point?: Vector3, x?: number, y?: number) {
+    if (!point || x === undefined || y === undefined) return false;
+    for (let i = 0; i < 2; i++) {
+      const p = this.planeHit(x, y, point.y);
+      if (!p) return i > 0;
+      if (distance(point, p) < 0.0001) break;
+      const old = this.groundY;
+      this.shift(point.x - p.x, point.z - p.z);
+      if (old === this.groundY) break;
+    }
+    return true;
+  }
+  orbit(dx: number, dy: number, x?: number, y?: number) {
+    const anchor = this.anchor(x, y);
+    this.yaw += dx * ORBIT_RADIANS_PER_PIXEL;
     this.pitch = Math.min(1.5, Math.max(0.36, this.pitch + dy * 0.006));
     this.update();
+    this.hold(anchor, x, y);
   }
-  zoom(factor: number) {
+  zoom(factor: number, x?: number, y?: number) {
+    const anchor = this.anchor(x, y);
     this.radius = Math.max(7, Math.min(Math.max(136, this.radius), this.radius * factor));
     this.update();
+    this.hold(anchor, x, y);
   }
-  pan(dx: number, dy: number) {
-    const s = this.radius / window.innerHeight,
+  /** CSS drag delta. With a pointer, anchor the ground under its previous position. */
+  pan(dx: number, dy: number, x?: number, y?: number) {
+    const anchor = this.anchor(x, y);
+    if (x !== undefined && y !== undefined && this.hold(anchor, x + dx, y + dy)) return;
+    const s = (2 * this.radius * Math.tan(0.94 / 2)) / window.innerHeight,
+      along = dy / Math.sin(this.pitch),
       c = Math.cos(this.yaw),
       t = Math.sin(this.yaw);
-    const next = {
-      x: this.target.x + s * (-dx * c + dy * t),
-      z: this.target.z + s * (dx * t + dy * c),
-    };
-    if (distance(next, this.home) <= 80) {
-      this.target = next;
-      this.update();
-    }
+    this.shift(s * (-dx * c + along * t), s * (dx * t + along * c));
   }
   project(point: Point2, height = 0, ground?: number) {
     const viewport = this.camera.viewport.toGlobal(window.innerWidth, window.innerHeight);
@@ -149,7 +366,7 @@ export class ConstructionView {
     if (!p) return;
     if (
       p.x < viewport.x ||
-      p.x > viewport.x + viewport.width ||
+      p.x > viewport.x + this.viewportWidth ||
       p.y < 0 ||
       p.y > window.innerHeight
     )
@@ -188,12 +405,15 @@ export class ConstructionView {
   /** Drag the handle at its own height. Projecting it down onto soil
    * can jump several metres when the player orbits an elevated road. */
   plane(x: number, y: number, height: number) {
+    const p = this.planeHit(x, y, height);
+    if (p && distance(p, this.home) <= 80) return { x: p.x, z: p.z };
+  }
+  private planeHit(x: number, y: number, height: number) {
     const r = this.ray(x, y);
     if (Math.abs(r.direction.y) < 1e-5) return;
     const t = (height - r.origin.y) / r.direction.y;
     if (t <= 0 || t > 180) return;
-    const p = r.origin.add(r.direction.scale(t));
-    if (distance(p, this.home) <= 80) return { x: p.x, z: p.z };
+    return r.origin.add(r.direction.scale(t));
   }
   surface(x: number, y: number): Point2 | undefined {
     const hit = window.terrainManager?.raycastTerrainFast(
@@ -265,12 +485,31 @@ export class ConstructionView {
     preview.material = this.material;
     this.preview = preview;
   }
-  dispose() {
+  private release() {
+    if (this.scene.activeCamera === this.camera)
+      this.scene.activeCamera = this.original?.isDisposed() ? null : this.original;
+    this.camera.dispose();
+    this.onRelease?.();
+    this.onRelease = undefined;
+  }
+  dispose(animate = false, onRelease?: () => void) {
     if (this.scene.isDisposed) return;
-    if (this.scene.activeCamera === this.camera) this.scene.activeCamera = this.original;
+    this.onRelease = onRelease;
+    const extent = this.flight?.takeoff ? this.flight.elapsed / this.flight.duration : 1;
+    this.stopFlight();
     this.preview?.dispose();
     this.boundary?.dispose();
     this.material.dispose();
-    this.camera.dispose();
+    if (
+      animate &&
+      extent > 0 &&
+      this.scene.activeCamera === this.camera &&
+      this.original &&
+      !this.original.isDisposed() &&
+      !reducedMotion()
+    ) {
+      landing.set(this.scene, this);
+      this.fly(this.displayed, 420 * extent);
+    } else this.release();
   }
 }

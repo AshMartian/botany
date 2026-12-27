@@ -988,12 +988,13 @@ export function buildIndustrial(
       // Thin leaves receive indirect skylight even under the canopy.
       mat.emissiveColor = new Color3(0.016, 0.06, 0.007);
       detailSurface(mat, 'leaf');
+    } else if (type === 'hauler') {
+      detailSurface(mat, 'rover');
     } else {
       // Small castings already have machined seams. Reserve the panel grid
       // for broad sheet metal, preserving the original vessel treatment.
       const cast =
         type === 'polar_harvester' ||
-        type === 'hauler' ||
         type === 'excavator' ||
         type === 'pipe_joint' ||
         type === 'rover_pad' ||

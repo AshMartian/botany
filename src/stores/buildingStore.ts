@@ -26,6 +26,7 @@ import {
   planResourceConsumption,
 } from '@/models/inventory/ResourceCost';
 import { useMaterialStore } from './materialStore';
+import { useMachineStore } from './machineStore';
 import { useProductionStore } from './productionStore';
 import { useRecoveryStore } from './recoveryStore';
 import { defineStore } from 'pinia';
@@ -94,9 +95,42 @@ export interface EarthworksPreviewState {
   regolithYield: number;
 }
 
+/** Compact starter kits fit the shoulder camera and can be carried out by hand. */
+export function canPlaceOnFoot(id: string): boolean {
+  return id === 'replicator_01' || id === 'power_pylon_01' || id === 'mycelium_bed_01';
+}
+
+function releasePlayerControls() {
+  if (typeof document !== 'undefined') {
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    // A select from the outgoing console must not consume the first pan key.
+    document.getElementById('canvas')?.focus({ preventScroll: true });
+  }
+  useInventoryStore().isInventoryOpen = false;
+  const machine = useMachineStore();
+  if (machine.isOpen) machine.closeMachine();
+  // The drone owns keyup as well as keydown, including keys held during launch.
+  const player = usePlayerStore();
+  const id = player.selfPlayer?.id;
+  if (id) {
+    player.setForward(id, {
+      front: false,
+      back: false,
+      left: false,
+      right: false,
+      sprint: false,
+      walk: false,
+      isMoving: false,
+    });
+    player.setJump(id, false);
+  }
+}
+
 export interface BuildingState {
   worldBuild: {
+    marketplace?: boolean;
     focusId: string;
+    blueprintId?: string;
     draft?: LineDraft;
     editId?: string;
     drawPad?: boolean;
@@ -202,10 +236,44 @@ export const useBuildingStore = defineStore('building', {
   actions: {
     enterWorldBuild(focusId = '', draft?: LineDraft, editId?: string) {
       if (this.isPlacing || this.isPlacementPending || this.worldBuild) return;
-      if (document.pointerLockElement) document.exitPointerLock?.();
+      releasePlayerControls();
       this.isBuildModeActive = false;
       this.worldBuild = { focusId, draft, editId };
       this.worldAim = null;
+    },
+    openConstruction(blueprintId?: string) {
+      if (this.isPlacementPending || this.worldBuild) return;
+      if (!blueprintId && !this.isPlacing) {
+        releasePlayerControls();
+        this.isBuildModeActive = false;
+        this.worldBuild = { focusId: '', marketplace: true };
+        this.worldAim = null;
+        return;
+      }
+      // Transfer an existing ghost intact, including its yaw and exact inventory stack.
+      const id = this.isPlacing ? this.selectedBlueprintId : blueprintId;
+      if (!id || !this.availableBlueprints.some((bp) => bp.id === id)) return;
+      const aim = this.isPlacing && useColonyStore().aim;
+      releasePlayerControls();
+      this.isBuildModeActive = false;
+      this.worldBuild = { focusId: '', blueprintId: id };
+      this.worldAim = aim ? { ...aim } : null;
+      this.canPlace = false;
+    },
+    placeOnFoot(id: string): boolean {
+      if (this.isPlacementPending || !canPlaceOnFoot(id)) return false;
+      if (this.isPlacing && this.selectedBlueprintId !== id) return false;
+      const bp = this.availableBlueprints.find((candidate) => candidate.id === id);
+      if (
+        !bp ||
+        (!this.placingFromInventoryStackId && !useMaterialStore().canFund(bp.resourceCost))
+      )
+        return false;
+      this.worldBuild = null;
+      this.worldAim = null;
+      this.canPlace = false;
+      if (!this.isPlacing) this.selectBlueprintToBuild(id);
+      return this.isPlacing;
     },
     drawPadInWorld() {
       this.enterWorldBuild();
@@ -511,16 +579,13 @@ export const useBuildingStore = defineStore('building', {
     },
 
     toggleBuildMode() {
-      if (this.isPlacing) {
-        this.cancelPlacement();
-      } else {
-        this.isBuildModeActive = !this.isBuildModeActive;
-        console.log(`Build menu ${this.isBuildModeActive ? 'opened' : 'closed'}`);
-      }
+      if (this.isBuildModeActive) this.exitBuildMode();
+      else this.enterBuildMode();
     },
 
     enterBuildMode() {
-      if (!this.isBuildModeActive && !this.isPlacing) {
+      if (!this.isBuildModeActive && !this.isPlacing && !this.worldBuild) {
+        releasePlayerControls();
         this.isBuildModeActive = true;
         console.log('Build menu opened');
       }
@@ -565,7 +630,8 @@ export const useBuildingStore = defineStore('building', {
 
     startPlacementFromInventory(stackId: string, blueprintId: string): boolean {
       // A slab is cast on site and always pays for its measured area.
-      if (this.isPlacementPending || blueprintId === 'terrain_pad_01') return false;
+      if (this.isPlacementPending || this.isPlacing || blueprintId === 'terrain_pad_01')
+        return false;
       if (!this.pendingPlacementRefund) this.placementError = null;
       const blueprint = this.availableBlueprints.find((bp) => bp.id === blueprintId);
       if (!blueprint) {
@@ -587,6 +653,7 @@ export const useBuildingStore = defineStore('building', {
         return false;
       }
 
+      if (!this.worldBuild && !canPlaceOnFoot(blueprintId)) this.openConstruction(blueprintId);
       this.selectedBlueprintId = blueprintId;
       this.placingFromInventoryStackId = stackId;
       this.isPlacing = true;

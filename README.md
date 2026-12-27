@@ -20,6 +20,8 @@ We're building an immersive Mars exploration and terraforming simulation that bl
 
 ## 🌱 Gameplay Mechanics & Features
 
+[Browse the structure marketplace and build from the drone](docs/construction/README.md) · [Watch the in-game demo](docs/construction/marketplace.mp4)
+
 ### Exploration & Travel
 
 - Dynamic terrain interaction using vertex-based terraforming mechanics, where each player's action directly alters the Martian landscape.

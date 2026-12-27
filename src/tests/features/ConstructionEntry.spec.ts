@@ -1,0 +1,127 @@
+import 'fake-indexeddb/auto';
+import '@/stores/terrainStore';
+import { Color3, FreeCamera, NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { createPinia, setActivePinia } from 'pinia';
+import { nextTick } from 'vue';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { ReplicatorKit, WindTurbineKit } from '@/models/inventory/items';
+import BuildingPlacementService from '@/services/BuildingPlacementService';
+import { useAppStore } from '@/stores/appStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { usePlayerStore } from '@/stores/playerStore';
+
+const user = 'drone-pilot';
+beforeEach(() => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId(user);
+});
+
+it('separates Build, Manage and the optional catalog, clearing held movement before launch', () => {
+  const b = useBuildingStore(),
+    player = usePlayerStore();
+  player.addPlayer(user, Color3.White());
+  player.setForward(user, {
+    front: true,
+    back: false,
+    left: true,
+    right: false,
+    sprint: true,
+    isMoving: true,
+  });
+  player.setJump(user, true);
+  useMachineStore().openMachine('terr_a', 'terr_a');
+  b.openConstruction();
+  expect(b.worldBuild?.marketplace).toBe(true);
+  expect(useMachineStore().isOpen).toBe(false);
+  expect(Object.values(player.selfPlayer?.move.forward ?? {}).every((value) => !value)).toBe(true);
+  expect(player.selfPlayer?.move.jump).toBe(false);
+  b.enterBuildMode();
+  expect(b.isBuildModeActive).toBe(false);
+  expect(b.placeOnFoot('replicator_01')).toBe(false);
+  expect(b.worldBuild?.marketplace).toBe(true);
+  b.exitWorldBuild();
+  b.enterBuildMode();
+  expect(b.isBuildModeActive).toBe(true);
+  b.enterWorldBuild('bench');
+  expect(b.worldBuild?.focusId).toBe('bench');
+  expect(b.worldBuild?.blueprintId).toBeUndefined();
+  expect(b.isBuildModeActive).toBe(false);
+});
+
+it('starts large kits in the drone, and keeps the whole stack on cancel', async () => {
+  const b = useBuildingStore(),
+    pack = useInventoryStore();
+  await pack.addItem(user, new WindTurbineKit(2));
+  pack.isInventoryOpen = true;
+  const kit = pack.items[0].stackId;
+  expect(b.startPlacementFromInventory(kit, 'wind_turbine_01')).toBe(true);
+  expect(pack.isOpen).toBe(false);
+  expect(b.worldBuild?.blueprintId).toBe('wind_turbine_01');
+  expect(b.placingFromInventoryStackId).toBe(kit);
+  expect(b.placeOnFoot('replicator_01')).toBe(false);
+  b.exitWorldBuild();
+  expect(b.placingFromInventoryStackId).toBeNull();
+  expect(pack.items[0]).toMatchObject({ stackId: kit, quantity: 2 });
+});
+
+it('keeps a kit and rotated ghost through both camera changes and pays only at the new aim', async () => {
+  const b = useBuildingStore(),
+    pack = useInventoryStore(),
+    engine = new NullEngine(),
+    scene = new Scene(engine),
+    shoulder = new FreeCamera('player', new Vector3(0, 2, 0), scene),
+    drone = new FreeCamera('construction-view', new Vector3(0, 15, 0), scene),
+    service = new BuildingPlacementService(scene);
+  const terrain = window.terrainManager;
+  const frame = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+  let footX = 4;
+  try {
+    useAppStore().isMobile = true;
+    window.terrainManager = {
+      raycastTerrainFast: () => ({ point: new Vector3(footX, 0, 3), chunkId: '' }),
+      sampleHeightAtEngine: () => ({ y: 0, chunkId: '' }),
+    } as unknown as typeof terrain;
+    await pack.addItem(user, new ReplicatorKit(2));
+    const kit = pack.items[0].stackId;
+    expect(b.startPlacementFromInventory(kit, 'replicator_01')).toBe(true);
+    expect(b.worldBuild).toBeNull();
+    await vi.waitFor(() => expect(service.getGhostMesh()).not.toBeNull());
+    frame();
+    service.rotateGhost();
+    expect(b.canPlace).toBe(true);
+    const model = service.getGhostMesh();
+    b.openConstruction();
+    scene.activeCamera = drone;
+    await nextTick();
+    expect(b.worldAim).toEqual({ x: 4, z: 3 });
+    b.worldAim = { x: 8, z: 1 };
+    frame();
+    expect(model?.position.x).toBe(8);
+    expect(b.canPlace).toBe(true);
+    expect(b.placeOnFoot('replicator_01')).toBe(true);
+    await nextTick();
+    frame();
+    service.confirmPlacementAttempt();
+    expect(b.canPlace).toBe(false);
+    expect(b.isPlacementPending).toBe(false);
+    expect(pack.items[0]).toMatchObject({ stackId: kit, quantity: 2 });
+    footX = 6;
+    scene.activeCamera = shoulder;
+    frame();
+    expect(service.getGhostMesh()).toBe(model);
+    expect(model?.position.x).toBe(6);
+    expect(service.placementYaw).toBeCloseTo(Math.PI / 4);
+    expect(b.placingFromInventoryStackId).toBe(kit);
+    service.confirmPlacementAttempt();
+    await vi.waitFor(() => expect(b.placedBuildings).toHaveLength(1));
+    expect(b.placedBuildings[0].position).toEqual({ x: 6, y: 0, z: 3 });
+    expect(pack.items[0]).toMatchObject({ stackId: kit, quantity: 1 });
+  } finally {
+    window.terrainManager = terrain;
+    service.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
+});

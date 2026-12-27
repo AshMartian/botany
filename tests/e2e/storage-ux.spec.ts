@@ -360,8 +360,12 @@ test('storage inventory and world gauges share stock, capacity and custody witho
   await page.getByTestId('machine-close-button').click();
   if (testInfo.project.name === 'desktop') {
     await page.locator('#canvas').focus();
-    await page.keyboard.press('KeyB');
-  } else await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.keyboard.press('Shift+KeyB');
+  } else {
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByTestId('craft-guide').click();
+  }
+  await page.getByTestId('tab-build').click();
   const foundation = page.getByTestId('foundation-controls');
   await page.getByLabel('Foundation shape', { exact: true }).selectOption('rectangle');
   await page.getByLabel('Foundation width', { exact: true }).fill('12');

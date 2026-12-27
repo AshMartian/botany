@@ -30,7 +30,7 @@ test('essential shortage takes over normal HUD guidance and stays readable', asy
     await expect(alert).toContainText(reasons.join(' · ') + ' unavailable');
     await expect(alert).toContainText('Evacuation in 00:21');
     await expect(alert).toContainText(
-      info.project.name === 'compact' ? 'Build for guide' : 'B for guide'
+      info.project.name === 'compact' ? 'Build → Craft for guide' : 'Shift+B for guide'
     );
     await expect(page.locator('.next-objective')).toHaveCount(0);
     const layout = await alert.evaluate((el) => {

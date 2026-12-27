@@ -54,11 +54,14 @@ test('first Replicator uses the real model, stays grounded after reload and runs
       { usePlayerStore } = await import(playerPath);
     await useInventoryStore().addItem(usePlayerStore().selfPlayerId, new Regolith(80));
   });
-  if (isMobile) await page.getByRole('button', { name: 'Build', exact: true }).click();
-  else {
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByTestId('craft-guide').click();
+  } else {
     await page.locator('#canvas').focus();
-    await page.keyboard.press('KeyB');
+    await page.keyboard.press('Shift+KeyB');
   }
+  await page.getByTestId('tab-build').click();
   if (isMobile) await page.getByTestId('quest-guide-toggle').click();
   await expect(page.getByTestId('quest-guide')).toContainText('Deploy Terr-B');
   await page.screenshot({ path: testInfo.outputPath('progression-guide.png') });

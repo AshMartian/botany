@@ -22,6 +22,7 @@ type Finish = Grain | CoatingFinish | 'skin' | 'leaf' | 'ice' | 'glass';
 const coatings: Record<CoatingFinish, Grain | 'glass'> = {
   cladding: 'alloy',
   casting: 'alloy',
+  rover: 'alloy',
   route: 'alloy',
   utility: 'alloy',
   fitting: 'alloy',

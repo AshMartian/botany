@@ -6,14 +6,15 @@
       need fresh goods; starter aid is separate.
     </p>
     <div v-if="job" class="trade-job-state" data-testid="trade-job-state">
-      <p class="trade-job-status" data-testid="trade-job-status" role="status">
-        {{ job.status }} · {{ job.completed }} manifests delivered
-      </p>
-      <p v-if="job.phase === 'flying'">
-        {{
-          Math.ceil(((TRADE_SECONDS - job.elapsed) * colony.flightTime) / TRADE_SECONDS - 1e-8)
-        }}
-        s of powered flight left
+      <p class="trade-job-status" data-testid="trade-job-status">
+        <span role="status">{{ job.status }} · {{ job.completed }} manifests delivered</span>
+        <span v-if="job.phase === 'flying'" role="timer">
+          ·
+          {{
+            Math.ceil(((TRADE_SECONDS - job.elapsed) * colony.flightTime) / TRADE_SECONDS - 1e-8)
+          }}
+          s of powered flight left
+        </span>
       </p>
       <progress
         aria-label="Orbital trade flight progress"

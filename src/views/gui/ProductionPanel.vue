@@ -110,7 +110,7 @@
             Send {{ itemName(selectedRecipe.outputItemId) }} →
           </button>
           <small
-            >Save your batch order first. Each shortcut opens Site Plan with the cargo and factory
+            >Save your batch order first. Each shortcut opens drone view with the cargo and factory
             port selected.</small
           >
         </div>
@@ -443,7 +443,6 @@
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import FactoryBays from './FactoryBays.vue';
-import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { recipeInputs } from '@/models/machines/Production';
 import { computed, ref, watch } from 'vue';
 import { onFreightRoad } from '@/models/machines/FreightOrders';
@@ -587,8 +586,15 @@ const inputPorts = computed(() =>
 function routeItem(item: string, inbound: boolean) {
   const id = site.value?.id;
   if (!id) return;
-  machines.closeMachine();
-  useSitePlanStore().open(id, { item, inbound });
+  buildings.enterWorldBuild(id, {
+    kind: 'belt',
+    from: inbound ? '' : id,
+    to: inbound ? id : '',
+    item,
+    bends: [],
+    reserve: 0,
+    fast: false,
+  });
 }
 const selectedInputs = computed(() =>
   Object.entries(selectedRecipe.value?.inputs || {})

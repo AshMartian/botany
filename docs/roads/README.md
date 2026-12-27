@@ -14,7 +14,7 @@
 
 ![The road editor and side profile with the second point selected](profile.jpg)
 
-You can place up to ten waypoints per stretch. The road must fit a 9 m cross-section and stay within a 22% grade. Stretches run from 10 to 120 m, with extra space needed at junctions. Rise ranges from 0 to 10 m where the slope allows. Hold **Shift** to pan or use the camera tools to inspect the fit from the side.
+You can place up to ten waypoints per stretch. The road must fit a 9 m cross-section and stay within a 22% grade. Stretches run from 10 to 120 m, with extra space needed at junctions. Rise ranges from 0 to 10 m where the slope allows. Pan with **WASD**, the arrow keys or a right drag. Middle-drag to orbit and scroll to zoom. See the [drone controls](../construction/README.md) for touch gestures.
 
 ## Run traffic
 

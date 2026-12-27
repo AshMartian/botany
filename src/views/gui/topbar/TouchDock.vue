@@ -20,9 +20,9 @@
       <WorldBuildIcon name="pack" />
       Pack
     </button>
-    <button @click="buildings.enterBuildMode()">
+    <button @click="buildings.openConstruction()">
       <WorldBuildIcon name="structures" />
-      Build
+      {{ buildings.isPlacing ? 'Drone' : 'Build' }}
     </button>
     <button @click="machine.openMachine('terr_a', 'terr_a')">
       <WorldBuildIcon name="robot" />

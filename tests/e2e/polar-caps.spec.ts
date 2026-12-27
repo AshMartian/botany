@@ -49,33 +49,6 @@ test('polar materials, keyboard harvest, funded crafting, finite depletion and r
   await page.goto('/?quality=high');
   await page.locator('.play .button').first().click();
   await ready(page);
-  await page.locator('#canvas').click();
-  await page.evaluate(() => {
-    const head = window.scene.meshes.find((mesh) => mesh.name.startsWith('playerHead_'));
-    if (head) head.rotation.x = 0.95;
-  });
-  await expect(page.locator('.crosshair-tooltip')).toContainText('Harvest Water Ice');
-  await page.keyboard.press('KeyG');
-  await expect
-    .poll(
-      async () =>
-        (await inventory(page)).items.find((item: { id: string }) => item.id === 'water_ice')
-          ?.quantity ?? 0
-    )
-    .toBe(1);
-  const northHarvest = await inventory(page);
-  await page.keyboard.press('KeyB');
-  await page.getByTestId('tab-craft').click();
-  await page.getByTestId('craft-button-melt_water_ice').click();
-  await expect
-    .poll(
-      async () =>
-        (await inventory(page)).items.find((item: { id: string }) => item.id === 'water')
-          ?.quantity ?? 0
-    )
-    .toBe(1);
-  await page.keyboard.press('Escape');
-
   const travel = async (x: number, z: number) => {
     const ok = await page.evaluate(
       async ({ x, z }) => {
@@ -94,6 +67,35 @@ test('polar materials, keyboard harvest, funded crafting, finite depletion and r
     await ready(page);
     await page.waitForFunction(() => window.scene.isReady());
   };
+  // The normal landing is on regolith. Aim at an actual northern ice cell.
+  await travel(1096, 200);
+  await page.locator('#canvas').click();
+  await page.evaluate(() => {
+    const head = window.scene.meshes.find((mesh) => mesh.name.startsWith('playerHead_'));
+    if (head) head.rotation.x = 0.95;
+  });
+  await expect(page.locator('.crosshair-tooltip')).toContainText('Harvest Water Ice');
+  await page.keyboard.press('KeyG');
+  await expect
+    .poll(
+      async () =>
+        (await inventory(page)).items.find((item: { id: string }) => item.id === 'water_ice')
+          ?.quantity ?? 0
+    )
+    .toBe(1);
+  const northHarvest = await inventory(page);
+  await page.keyboard.press('Shift+KeyB');
+  await page.getByTestId('tab-craft').click();
+  await page.getByTestId('craft-button-melt_water_ice').click();
+  await expect
+    .poll(
+      async () =>
+        (await inventory(page)).items.find((item: { id: string }) => item.id === 'water')
+          ?.quantity ?? 0
+    )
+    .toBe(1);
+  await page.keyboard.press('Escape');
+
   const capture = async (label: string) => {
     const material = await page.evaluate(() => {
       const scene = window.scene;
@@ -154,7 +156,6 @@ test('polar materials, keyboard harvest, funded crafting, finite depletion and r
     return { ...material, colour: colour.broad, depositColour: colour.deposit };
   };
 
-  await travel(1096, 200);
   await page.evaluate(() =>
     (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('water_tank_01', -3, 7)
   );
@@ -225,7 +226,7 @@ test('polar materials, keyboard harvest, funded crafting, finite depletion and r
     (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 3, 6);
   });
   await page.locator('#canvas').click();
-  await page.keyboard.press('KeyB');
+  await page.keyboard.press('Shift+KeyB');
   await expect(page.getByTestId('tab-craft')).toBeVisible();
   await page.getByTestId('tab-craft').click();
   const coolingRecipe = page.getByTestId('recipe-card-cryogenic_wafers');

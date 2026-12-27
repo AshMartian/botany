@@ -117,9 +117,11 @@ test.describe('Terraform Together E2E Gameplay & Render Audit', () => {
     await page.keyboard.press('KeyI');
     await page.waitForTimeout(200);
 
-    // Open Build & Craft Hub via keyboard ('KeyB') and capture both Build & Craft tabs
-    await page.keyboard.press('KeyB');
+    // Open the catalog shortcut and capture both Build & Craft tabs.
+    await page.locator('#canvas').focus();
+    await page.keyboard.press('Shift+KeyB');
     await expect(page.locator('.build-menu-overlay')).toBeVisible();
+    await page.getByTestId('tab-build').click();
     await expect(
       page.getByTestId('build-grid').getByRole('heading', { name: 'Replicator', exact: true })
     ).toBeVisible();
@@ -153,13 +155,18 @@ test.describe('Terraform Together E2E Gameplay & Render Audit', () => {
     await expect(page.getByTestId('inventory-build-place-btn')).toBeVisible();
     await page.screenshot({ path: path.join(RENDERS_DIR, '07-inventory-kit-build-bar.png') });
 
-    // Trigger placement from Inventory and verify placement mode starts cleanly
+    // A turbine kit transfers from the inventory directly to the drone.
     await page.getByTestId('inventory-build-place-btn').click();
-    await page.waitForTimeout(300);
+    const drone = page.getByTestId('world-build-view');
+    await expect(drone.getByTestId('selected-structure')).toHaveAttribute(
+      'data-blueprint-id',
+      'wind_turbine_01'
+    );
+    await expect(drone).toContainText('Using 1 kit from your pack');
     const placingState = await page.evaluate(() => (window as any).__GAME_DEBUG__.getState());
     expect(placingState.isPlacing).toBe(true);
-    await page.evaluate(() => (window as any).__GAME_DEBUG__.cancelPlacement());
-    await page.waitForTimeout(150);
+    await drone.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(drone).toBeHidden();
 
     // Spawn a lone Replicator first and verify Auxiliary RTG bootstrap mode (no power deadlock)
     const replicatorId = await page.evaluate(() =>

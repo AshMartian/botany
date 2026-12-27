@@ -2,6 +2,7 @@
   <div
     v-if="isBuildModeActive"
     class="build-menu-overlay"
+    :class="{ 'in-drone': buildingStore.worldBuild }"
     data-testid="build-menu-overlay"
     @click.self="closeMenu"
   >
@@ -17,17 +18,21 @@
       <header class="hub-header">
         <div class="hub-title-row">
           <div class="hub-title-group">
-            <span class="hub-eyebrow">ARES COLONY FABRICATION NETWORK</span>
-            <h2 id="build-menu-title">Colony Build &amp; Craft Hub</h2>
+            <span v-if="!buildingStore.worldBuild" class="hub-eyebrow"
+              >ARES COLONY FABRICATION NETWORK</span
+            >
+            <h2 id="build-menu-title">
+              {{ buildingStore.worldBuild ? 'Craft & refine' : 'Colony Build & Craft Hub' }}
+            </h2>
           </div>
           <button
             type="button"
             class="world-launch"
             data-testid="world-build"
-            @click="buildingStore.enterWorldBuild()"
+            @click="returnToWorld"
           >
             <WorldBuildIcon name="manage" />
-            Build in 3D
+            {{ buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D' }}
           </button>
           <button
             type="button"
@@ -49,10 +54,10 @@
             :class="{ active: activeTab === 'build' }"
             :aria-selected="activeTab === 'build'"
             data-testid="tab-build"
-            @click="activeTab = 'build'"
+            @click="openCatalog"
           >
             <WorldBuildIcon name="structures" />
-            Build Structures
+            {{ buildingStore.worldBuild ? 'Catalog & guide' : 'Build Structures' }}
             <span class="tab-count">{{ availableBlueprints.length }}</span>
           </button>
           <button
@@ -74,6 +79,7 @@
             class="mode-tab"
             :class="{ active: activeTab === 'plan' }"
             :aria-selected="activeTab === 'plan'"
+            v-if="!buildingStore.worldBuild"
             data-testid="tab-plan"
             @click="plan.open()"
           >
@@ -81,10 +87,14 @@
             Site Plan
           </button>
         </div>
-        <FactoryPowerSummary />
+        <FactoryPowerSummary v-if="!buildingStore.worldBuild" />
       </header>
 
-      <details v-if="activeTab !== 'plan'" class="quest-in-hub" :open="!app.isMobile">
+      <details
+        v-if="activeTab !== 'plan' && !buildingStore.worldBuild"
+        class="quest-in-hub"
+        :open="!app.isMobile"
+      >
         <summary data-testid="quest-guide-toggle">
           Mission guide · {{ quests.next?.title || 'First colony established' }}
         </summary>
@@ -192,11 +202,7 @@
             <div class="card-top">
               <div class="card-header-with-icon">
                 <div class="card-icon-frame">
-                  <img
-                    :src="getBlueprintIcon(blueprint.id)"
-                    :alt="blueprint.name"
-                    class="card-icon-img"
-                  />
+                  <BlueprintTurntable :blueprint="blueprint" />
                 </div>
                 <div class="card-header-copy">
                   <div class="card-title-row">
@@ -285,12 +291,12 @@
               />
             </details>
             <p v-if="blueprint.id === 'industrial_factory_01'" class="card-desc">
-              Connect a generator with Wire to charge the 0.25 kWh battery.
-              Mills draw 5 kW, presses 6 kW, assemblers 8 kW and internal belts 0.5 kW each.
+              Connect a generator with Wire to charge the 0.25 kWh battery. Mills draw 5 kW, presses
+              6 kW, assemblers 8 kW and internal belts 0.5 kW each.
             </p>
             <p v-if="blueprint.id === 'replicator_01'" class="card-desc">
-              After placement, open the console to schedule batches. Connect input and output
-              conveyors in Site Plan.
+              After placement, open the console to schedule batches. Use Conveyor in the drone view
+              to connect supply and delivery.
             </p>
             <div class="card-bottom">
               <div class="resource-pills">
@@ -316,16 +322,31 @@
                 <span v-else class="resource-pill no-cost">No cost</span>
               </div>
 
-              <button
-                type="button"
-                class="action-button place-button"
-                :disabled="!materials.canFund(blueprint.resourceCost) || materials.pending"
-                :data-testid="`place-button-${blueprint.id}`"
-                @click="selectBlueprint(blueprint.id)"
-              >
-                <WorldBuildIcon name="place" />
-                Place Structure
-              </button>
+              <div class="place-actions">
+                <button
+                  type="button"
+                  class="action-button place-button"
+                  :disabled="
+                    materials.pending ||
+                    (canPlaceOnFoot(blueprint.id) && !materials.canFund(blueprint.resourceCost))
+                  "
+                  :data-testid="`place-button-${blueprint.id}`"
+                  @click="selectBlueprint(blueprint.id)"
+                >
+                  <WorldBuildIcon name="place" />
+                  {{ canPlaceOnFoot(blueprint.id) ? 'Place on foot' : 'Preview in 3D' }}
+                </button>
+                <button
+                  v-if="!canPlaceOnFoot(blueprint.id)"
+                  type="button"
+                  class="action-button foot-button"
+                  :disabled="!materials.canFund(blueprint.resourceCost) || materials.pending"
+                  :data-testid="`foot-button-${blueprint.id}`"
+                  @click="buildingStore.selectBlueprintToBuild(blueprint.id)"
+                >
+                  On foot
+                </button>
+              </div>
             </div>
           </article>
 
@@ -443,7 +464,9 @@
 
       <!-- Footer -->
       <footer v-if="activeTab !== 'plan'" class="hub-footer">
-        <span>[B] Build Menu</span>
+        <span>[B] Drone</span>
+        <span class="sep">&bull;</span>
+        <span>[Shift+B] Catalog</span>
         <span class="sep">&bull;</span>
         <span>[F] Place</span>
         <span class="sep">&bull;</span>
@@ -469,6 +492,7 @@ import {
 } from '@/models/building/FoundationFootprint';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { hubCardTarget, finishHubCard } from './hubNavigation';
+import BlueprintTurntable from './BlueprintTurntable.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
 import QuestGuide from './QuestGuide.vue';
@@ -476,12 +500,11 @@ import { useAppStore } from '@/stores/appStore';
 import { useQuestStore } from '@/stores/questStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
-import { useBuildingStore } from '@/stores/buildingStore';
+import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 import { BUILD_CATEGORIES } from '@/models/building/BuildRegistry';
 import { BuildCategory, IBuildObject } from '@/models/building/BuildObject';
 import { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import {
-  getBlueprintIcon,
   getItemDisplayName,
   getItemIconById,
   getItemIconByName,
@@ -665,18 +688,15 @@ const dismissFeedback = () => {
   }
 };
 
-const selectBlueprint = async (blueprintId: string) => {
-  const source = buildingStore.availableBlueprints.find((b) => b.id === blueprintId);
-  const cost = source ? buildingStore.configuredBlueprint(source).resourceCost : undefined;
-  if (!cost) return;
-  if (!materials.canFund(cost)) {
+const selectBlueprint = (blueprintId: string) => {
+  if (!canPlaceOnFoot(blueprintId)) {
+    buildingStore.openConstruction(blueprintId);
+  } else if (!buildingStore.placeOnFoot(blueprintId)) {
     showFeedback(
       'error',
       'Missing construction materials in your pack and eligible Storage Zones.'
     );
-    return;
   }
-  buildingStore.selectBlueprintToBuild(blueprintId);
 };
 
 const handleCraft = async (recipeId: string) => {
@@ -690,15 +710,43 @@ const handleCraft = async (recipeId: string) => {
   }
 };
 
+// Crafting is a temporary drawer while flying. Returning keeps the draft,
+// held kit and camera, whereas opening the full catalog ends the drone session.
+function openCatalog() {
+  if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
+  buildingStore.activeTab = 'build';
+}
+function returnToWorld() {
+  if (buildingStore.worldBuild) closeMenu();
+  else buildingStore.openConstruction();
+}
 const closeMenu = () => {
+  if (buildingStore.worldBuild) {
+    buildingStore.isBuildModeActive = false;
+    void nextTick(() =>
+      document.querySelector<HTMLElement>('.world .surface')?.focus({ preventScroll: true })
+    );
+    return;
+  }
   buildingStore.exitBuildMode();
   document.getElementById('canvas')?.focus();
 };
 
 const handleKeyPress = (event: KeyboardEvent) => {
-  if (event.key === 'Escape' && isBuildModeActive.value) {
+  if (!isBuildModeActive.value || event.defaultPrevented || event.repeat) return;
+  if (event.key === 'Escape') {
     event.preventDefault();
     closeMenu();
+  } else if (
+    event.code === 'KeyB' &&
+    !event.ctrlKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    !(event.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]')
+  ) {
+    event.preventDefault();
+    if (event.shiftKey) closeMenu();
+    else returnToWorld();
   }
 };
 
@@ -1354,6 +1402,19 @@ const categoryIcons = {
   transition: all 0.15s ease;
 }
 
+.place-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.foot-button {
+  color: #c9eafe;
+  border-color: #5b8296;
+  background: #122c3c;
+}
+.foot-button:hover:not(:disabled) {
+  background: #1e475e;
+}
 .place-button {
   background: linear-gradient(135deg, #ea580c, #f97316);
   color: #ffffff;
@@ -1494,7 +1555,7 @@ const categoryIcons = {
   width: 18px;
   height: 18px;
 }
-@media (max-width: 600px), (max-height: 600px) {
+@media (max-width: 600px), (max-height: 850px) {
   .build-menu-overlay {
     padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
       max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
@@ -1590,5 +1651,85 @@ const categoryIcons = {
 .hub-card:focus {
   outline: 2px solid #72c9eb;
   outline-offset: 3px;
+}
+.build-menu-overlay.in-drone {
+  z-index: 151;
+  padding: 10px;
+  justify-content: flex-end;
+  backdrop-filter: none;
+  background: linear-gradient(90deg, transparent 35%, #06111b66);
+}
+.in-drone .build-menu-container {
+  display: block;
+  width: min(480px, 100%);
+  height: 100%;
+  max-height: calc(100dvh - 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #0c202c;
+  border-color: #46687c;
+  scrollbar-width: thin;
+}
+.in-drone .hub-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: 12px 12px 0;
+  background: #0a1b27;
+}
+.in-drone .hub-title-row {
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.in-drone .hub-title-group h2 {
+  font: 600 15px system-ui;
+  margin: 0;
+}
+.in-drone .mode-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.in-drone .mode-tab {
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.in-drone .card-grid {
+  grid-template-columns: 1fr;
+}
+.in-drone .hub-toolbar,
+.in-drone .toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.in-drone .category-pills {
+  flex-wrap: wrap;
+}
+.in-drone .hub-toolbar,
+.in-drone .hub-content {
+  padding: 14px;
+}
+.in-drone .hub-content {
+  overflow: visible;
+}
+.in-drone .world-launch {
+  margin: 0 0 0 auto;
+  min-height: 44px;
+}
+.in-drone .tab-count,
+.in-drone .hub-footer,
+.in-drone .close-button kbd {
+  display: none;
+}
+@media (max-width: 440px) {
+  .in-drone .hub-title-group {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .in-drone .world-launch {
+    margin: 0;
+  }
 }
 </style>

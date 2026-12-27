@@ -92,6 +92,7 @@ export default class BuildingPlacementService {
   private buildingStore = useBuildingStore();
   private interactionHandler: BuildingPlacementInteractionHandler;
   private ghostMeshRoot: Nullable<TransformNode> = null;
+  private finishes = new Map<AbstractMesh, Nullable<Material>>();
   private ghostMaterialValid: StandardMaterial;
   private ghostMaterialInvalid: StandardMaterial;
   private currentBlueprint: Nullable<IBuildObject> = null;
@@ -145,8 +146,9 @@ export default class BuildingPlacementService {
     // Watch store changes to start/stop placement
     const { isPlacing, selectedBlueprintId } = storeToRefs(this.buildingStore);
 
-    this.stopStoreWatch = watch(isPlacing, (newValue, oldValue) => {
-      if (newValue && !oldValue) {
+    const drone = () => !!this.buildingStore.worldBuild;
+    this.stopStoreWatch = watch([isPlacing, drone], ([active, aerial], [wasActive, wasAerial]) => {
+      if (active && !wasActive) {
         const blueprint = this.buildingStore.availableBlueprints.find(
           (bp) => bp.id === selectedBlueprintId.value
         );
@@ -156,8 +158,19 @@ export default class BuildingPlacementService {
           console.error('Selected blueprint not found when starting placement.');
           this.buildingStore.cancelPlacement();
         }
-      } else if (!newValue && oldValue) {
+      } else if (!active && wasActive) {
         this.stopPlacement();
+      } else if (active && aerial !== wasAerial) {
+        // Retain the loaded model and rotation. The old ray and earthworks quote belong
+        // to the previous camera, even if the new one is aimed at the same ground.
+        this.clearEarthworksDebounce();
+        this.hasValidRayHit = this.hasSnappedGhostPosition = this.isEarthworksSettled = false;
+        this.lastCameraPos.set(Infinity, Infinity, Infinity);
+        this.lastWorldAim = null;
+        this.lastRaycastTime = -Infinity;
+        if (this.isGhostVisible) this.setGhostVisibility(false);
+        this.previousPlacementValid = null;
+        if (!aerial) this.requestPointerLock();
       }
     });
 
@@ -193,12 +206,14 @@ export default class BuildingPlacementService {
   }
 
   private applyMaterialToHierarchy(root: TransformNode, material: Nullable<Material>): void {
-    if (root instanceof AbstractMesh) {
-      root.material = material;
+    // Keep authored finishes visible from the drone. A projected footprint shows
+    // placement status there. On foot the translucent model keeps the reticle clear.
+    if (!this.finishes.size) {
+      if (root instanceof AbstractMesh) this.finishes.set(root, root.material);
+      for (const mesh of root.getChildMeshes(false)) this.finishes.set(mesh, mesh.material);
     }
-    const childMeshes = root.getChildMeshes(false);
-    for (const mesh of childMeshes) {
-      mesh.material = material;
+    for (const [mesh, finish] of this.finishes) {
+      mesh.material = this.buildingStore.worldBuild ? finish : material;
     }
   }
 
@@ -311,6 +326,8 @@ export default class BuildingPlacementService {
 
     const now = performance.now();
     const camera = this.scene.activeCamera;
+    // Don't aim or charge a shoulder placement from the drone's return flight.
+    if (!this.buildingStore.worldBuild && camera.name === 'construction-view') return;
     camera.getDirectionToRef(Vector3.Forward(), this.currentCameraDir);
 
     const cameraChanged =
@@ -769,11 +786,8 @@ export default class BuildingPlacementService {
       this.placementObserver = null;
     }
 
-    // Detach shared ghost materials before disposing ghost nodes/containers
-    if (this.ghostMeshRoot) {
-      this.applyMaterialToHierarchy(this.ghostMeshRoot, null);
-    }
-
+    // The model owns its finishes. The shared shoulder materials stay on the service.
+    this.finishes.clear();
     this.ghostMeshRoot?.dispose(false, false);
 
     this.ghostMeshRoot = null;
@@ -873,7 +887,10 @@ export default class BuildingPlacementService {
       const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
       if (canvas && canvas.requestPointerLock) {
         canvas.focus();
-        canvas.requestPointerLock();
+        void Promise.resolve(canvas.requestPointerLock()).catch(() => {
+          // The player can still aim by dragging and place with F if lock is unavailable.
+          canvas.focus();
+        });
       } else {
         console.warn('Canvas element not found or requestPointerLock not supported.');
       }

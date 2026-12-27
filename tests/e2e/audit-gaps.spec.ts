@@ -129,12 +129,18 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   expect(balances.maintenance_kit).toBeUndefined();
   expect(balances.power_core).toBeUndefined();
   await page.getByTestId('machine-close-button').click();
-  if (isMobile) await page.getByRole('button', { name: 'Build', exact: true }).click();
-  else {
-    await page.locator('#canvas').focus();
-    await page.keyboard.press('KeyB');
-  }
-  const storageAccess = page.getByRole('checkbox', { name: 'Use Storage Zones within 80 m' });
+  const openHub = async () => {
+    if (isMobile) {
+      await page.getByRole('button', { name: 'Build', exact: true }).click();
+      await page.getByTestId('craft-guide').click();
+    } else {
+      await page.locator('#canvas').focus();
+      await page.keyboard.press('Shift+KeyB');
+    }
+  };
+  await openHub();
+  await page.getByTestId('tab-build').click();
+  const storageAccess = page.getByRole('checkbox', { name: 'Use Storage Zones within 300 m' });
   const repCard = page.getByTestId('blueprint-card-replicator_01');
   await expect(repCard).toContainText('Regolith: 3/3');
   await storageAccess.uncheck();
@@ -145,8 +151,7 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   if (isMobile) await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   else await page.keyboard.press('KeyX');
-  if (isMobile) await page.getByRole('button', { name: 'Build', exact: true }).click();
-  else await page.keyboard.press('KeyB');
+  await openHub();
   if (isMobile) await page.getByTestId('quest-guide-toggle').click();
   const metrics = page.getByTestId('local-playtest');
   await metrics.getByText('Local playtest record', { exact: true }).click();

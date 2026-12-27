@@ -1,3 +1,4 @@
+import { chooseStructure } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -55,7 +56,7 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     let sampled = (window as any).terrainManager.sampleHeightAtEngine(position.x, position.z);
     const loadedForFixture = !sampled;
     if (!sampled) {
-      const terrain = world.toTerrain(new V(position.x, position.y, position.z));
+      const terrain = world.toGlobal(new V(position.x, position.y, position.z));
       await (window as any).terrainManager.loadChunk(
         Math.floor(terrain.x / world.chunkSize),
         Math.floor(terrain.z / world.chunkSize)
@@ -98,7 +99,7 @@ test('build from storage250m away with empty and full unrelated packs, then relo
       loadedForFixture,
       position: site.position,
       globalPosition: site.globalPosition,
-      origin: world.getSpatialOrigin(),
+      origin: m.spatialOrigin(),
       diagnostic: {
         center: m.center(),
         spatialOrigin: m.spatialOrigin(),
@@ -181,9 +182,10 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     report.cases.push(row);
     save();
     await page.locator('#canvas').focus();
-    await page.keyboard.press('KeyB');
+    await page.keyboard.press('Shift+KeyB');
     const hub = page.getByTestId('build-menu-overlay');
     await expect(hub).toBeVisible();
+    await hub.getByTestId('tab-build').click();
     await hub.getByLabel(/Use Storage Zones within/).check();
     await hub.getByTestId('place-button-replicator_01').click();
     await expect(hub).toBeHidden();
@@ -218,13 +220,14 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     await page.keyboard.press('KeyN');
     const ui = page.getByTestId('world-build-view');
     await expect(ui).toBeVisible();
-    await ui.getByRole('button', { name: 'Structures', exact: true }).click();
-    await ui.getByLabel('Structure', { exact: true }).selectOption('replicator_01');
-    await ui.getByRole('button', { name: /^Supply 300 m/ }).click();
-    await ui.getByText(/Eligible Storage Zones/).click();
-    await expect(ui.getByTestId('material-supply-summary')).toContainText('250 m');
+    await chooseStructure(page, 'replicator_01');
+    const summary = ui.getByTestId('material-supply-summary');
+    await expect(summary).toContainText('Construction supply · 300 m');
+    await summary.getByRole('button', { name: /^Supply details/ }).click();
+    await summary.getByText(/Eligible Storage Zones/).click();
+    await expect(summary).toContainText('250 m');
     await page.screenshot({ path: path.join(out, mode + '-quote.png') });
-    await ui.getByRole('button', { name: /^Supply 300 m/ }).click();
+    await summary.getByRole('button', { name: /^Hide supply details/ }).click();
     const candidates = await page.evaluate(() => {
       const scene = (window as any).scene,
         foot = scene.meshes.find((m: any) => m.name.startsWith('playerFoot_')),
@@ -292,9 +295,12 @@ test('build from storage250m away with empty and full unrelated packs, then relo
       Regolith: (baseCost.Regolith || 0) + row.quotedEarthworks.regolithNeeded,
     };
     row.quoteText = await ui.locator('footer').innerText();
-    expect(row.quoteText).toMatch(
-      new RegExp('Regolith\\s+' + before.stock + '\\s*/\\s*' + row.quote.Regolith)
-    );
+    const material = summary.locator('[data-resource="Regolith"]');
+    const needed = row.quote.Regolith;
+    await expect(material).toContainText(needed + ' / ' + needed + ' required');
+    await expect(material).toContainText(before.stock + ' available');
+    await expect(material).toContainText('Storage · ' + needed + ' allocated');
+    await expect(material).toContainText('Pack · 0 allocated');
     save();
     await page.screenshot({ path: path.join(out, mode + '-ready.png') });
     await page.getByTestId('world-place').click();

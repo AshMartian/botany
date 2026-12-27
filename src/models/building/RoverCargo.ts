@@ -185,7 +185,7 @@ export function updateCargo(
   material.albedoColor = Color3.White();
   material.roughness = kind === 'regolith' ? 0.94 : 0.49;
   material.metallic = kind === 'regolith' ? 0 : 0.39;
-  detailSurface(material, kind === 'regolith' ? 'stone' : 'casting');
+  detailSurface(material, kind === 'regolith' ? 'stone' : 'rover');
   mesh.material = material;
   mesh.onDisposeObservable.addOnce(() => material.dispose());
   return mesh;

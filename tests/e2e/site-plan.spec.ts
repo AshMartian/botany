@@ -83,7 +83,7 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   await page.reload();
   await start();
   await page.locator('#canvas').focus();
-  await page.keyboard.press('b');
+  await page.keyboard.press('Shift+KeyB');
   await page.getByTestId('tab-plan').click();
   await expect(plan).toContainText('Nearby lines · 3');
   await page.getByRole('button', { name: 'Close build menu' }).click();
@@ -92,6 +92,20 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
     ids.dest
   );
   await page.getByRole('button', { name: 'Feed Regolith →' }).click();
+  const drone = page.getByTestId('world-build-view');
+  const structure = drone.getByTestId('selected-structure');
+  const overview = drone.getByRole('button', { name: 'Site Plan', exact: true });
+  await expect(drone.getByRole('button', { name: 'A · Supply' })).toBeVisible();
+  await expect(drone.locator(`[data-pin="${ids.dest}"] b`)).toHaveText('B');
+  const ports = drone.getByText('Choose by name', { exact: true });
+  if (await ports.count()) {
+    await ports.click();
+    await expect(drone.getByLabel('Line source')).toHaveValue('');
+    await expect(drone.getByLabel('Line destination')).toHaveValue(ids.dest);
+    await ports.click();
+  }
+  await expect(drone.getByLabel('Cargo', { exact: true })).toHaveValue('regolith');
+  await overview.click();
   await expect(plan.getByLabel('B · To')).toHaveValue(ids.dest);
   await expect(plan.getByLabel('Cargo')).toHaveValue('regolith');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -99,6 +113,9 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   await page.screenshot({ path: info.outputPath('mobile.png') });
   expect(await plan.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await plan.getByText('Shape terrain', { exact: false }).click();
+  await expect(structure).toHaveAttribute('data-blueprint-id', 'terrain_pad_01');
+  await drone.getByTestId('craft-guide').click();
+  await page.getByTestId('tab-build').click();
   const pad = page.getByTestId('foundation-controls');
   await pad.getByText('12 × 8 yard').click();
   await expect(pad.getByLabel('Foundation width')).toHaveValue('12');
@@ -113,11 +130,12 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   await expect(pad.getByLabel('Foundation depth')).toHaveValue('12');
   await page.getByTestId('tab-plan').click();
   await plan.getByText('Plan rooms', { exact: false }).click();
-  await page.getByText('Arrange living quarters').click();
-  const bay = (i: number) => page.locator('[data-bay="' + i + '"]');
+  await expect(structure).toHaveAttribute('data-blueprint-id', 'habitat_dome_01');
+  await drone.getByText('Plan rooms', { exact: true }).click();
+  const bay = (i: number) => drone.locator('[data-bay="' + i + '"]');
   await bay(0).dragTo(bay(1));
   await expect(bay(1)).toContainText('Hydroponics');
-  await page.getByTestId('tab-plan').click();
+  await overview.click();
   await plan.getByRole('button', { name: 'Dig tunnels ↗' }).click();
   await expect(page.getByTestId('excavation-panel')).toBeVisible();
   expect(errors).toEqual([]);
@@ -137,14 +155,24 @@ test('a new colony can plan rooms and place the paid dome with a mouse click', a
       await inventory.addItem(inventory.currentPlayerId, productionItem(id, 40));
   });
   await page.locator('#canvas').focus();
-  await page.keyboard.press('KeyB');
+  await page.keyboard.press('Shift+KeyB');
   await page.getByTestId('tab-plan').click();
   await expect(page.getByTestId('site-planner')).toContainText('Start with two stations');
   await page.getByText('Plan rooms ↗').click();
-  await page.getByText('Arrange living quarters').click();
+  const drone = page.getByTestId('world-build-view');
+  await expect(drone.getByTestId('selected-structure')).toHaveAttribute(
+    'data-blueprint-id',
+    'habitat_dome_01'
+  );
+  await drone.getByText('Plan rooms', { exact: true }).click();
   await page.locator('[data-bay="0"]').click();
   await page.locator('[data-bay="3"]').click();
-  await page.getByTestId('place-button-habitat_dome_01').click();
+  // The same draft must survive the explicit switch to shoulder placement.
+  await drone.getByTestId('craft-guide').click();
+  await page.getByTestId('tab-build').click();
+  await page.getByText('Arrange living quarters').click();
+  await expect(page.locator('[data-bay="3"]')).toContainText('Hydroponics');
+  await page.getByTestId('foot-button-habitat_dome_01').click();
   await page.waitForFunction(() => !!document.pointerLockElement);
   await page.evaluate(() => {
     const head = (window as any).scene.meshes.find((m: { name: string }) =>

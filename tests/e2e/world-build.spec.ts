@@ -1,4 +1,9 @@
-import { constructionPoint, surfaceClick, surfaceMove } from './helpers/construction';
+import {
+  chooseStructure,
+  constructionPoint,
+  surfaceClick,
+  surfaceMove,
+} from './helpers/construction';
 import { test, expect } from '@playwright/test';
 test('route and manage buildings on the live scene', async ({ page }, info) => {
   const errors: string[] = [];
@@ -144,8 +149,7 @@ test('shape, pay for and place structures with the 3D camera', async ({ page }, 
   await page.screenshot({ path: info.outputPath('pad.png') });
   await build.click();
   await expect(ui.locator('[data-pin]')).toHaveCount(1);
-  await action('Structures').click();
-  await ui.getByLabel('Structure', { exact: true }).selectOption('habitat_dome_01');
+  await chooseStructure(page, 'habitat_dome_01');
   await surfaceClick(page, 418, 410);
   await expect(build).toBeEnabled();
   await build.click();
@@ -181,7 +185,8 @@ test('cast a concave concrete foundation and restore its outline after reload', 
       await inventory.addItem(inventory.currentPlayerId, productionItem(id, 40));
   });
   await page.locator('#canvas').focus();
-  await page.keyboard.press('KeyB');
+  await page.keyboard.press('Shift+KeyB');
+  await page.getByTestId('tab-build').click();
   await page.getByRole('button', { name: 'Draw polygon in 3D' }).click();
   const ui = page.getByTestId('world-build-view');
   const action = (name: string) => ui.getByRole('button', { name, exact: true });

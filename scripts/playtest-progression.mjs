@@ -618,7 +618,7 @@ async function gather(amount) {
 }
 async function openHub() {
   await page.locator('#canvas').focus();
-  await page.keyboard.press('KeyB');
+  await page.keyboard.press('Shift+KeyB');
   await page.getByTestId('build-menu-overlay').waitFor({ state: 'visible' });
 }
 async function closeHub() {
@@ -746,7 +746,9 @@ async function build(id, point, beforeConfirm) {
     await openHub();
     await page.getByTestId('tab-build').click();
     await page.getByRole('searchbox').fill('');
-    await page.getByTestId(`place-button-${id}`).click();
+    // This walk-up playthrough aims the shoulder ghost with the player's crosshair.
+    const card = page.getByTestId(`blueprint-card-${id}`);
+    await card.getByRole('button', { name: /^(Place )?on foot$/i }).click();
     await aimPoint(point);
     await page.waitForTimeout(700);
     const s = await state();

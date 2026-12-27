@@ -393,10 +393,12 @@ export async function runCheckpoint(
       'Craft checkpoint requires seeded or earned Iron >=2'
     );
     const touchBuild = page.getByRole('button', { name: 'Build', exact: true });
-    if (await touchBuild.isVisible()) await touchBuild.click();
-    else {
+    if (await touchBuild.isVisible()) {
+      await touchBuild.click();
+      await page.getByTestId('craft-guide').click();
+    } else {
       await page.locator('#canvas').focus();
-      await page.keyboard.press('KeyB');
+      await page.keyboard.press('Shift+KeyB');
     }
     await page.getByTestId('tab-craft').click();
     const craft = page.getByTestId('craft-button-craft_wire');

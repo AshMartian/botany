@@ -30,7 +30,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
           const cssScale = engine.getRenderingCanvas().clientWidth / engine.getRenderWidth();
           return Math.abs(measure?.width * cssScale - expected) <= cssScale + 0.01;
         },
-        isMobile ? 72 : 200
+        isMobile ? 72 : 152
       )
     )
     .toBe(true);
@@ -155,11 +155,14 @@ test('expanded guidance, catalog and machine controls remain reachable without c
       expect(result.reachable, JSON.stringify(result)).toBe(true);
     }).toPass({ timeout: 3000 });
   };
-  if (isMobile) await page.getByRole('button', { name: 'Build', exact: true }).click();
-  else {
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByTestId('craft-guide').click();
+  } else {
     await page.locator('#canvas').focus();
-    await page.keyboard.press('KeyB');
+    await page.keyboard.press('Shift+KeyB');
   }
+  await page.getByTestId('tab-build').click();
   const guideToggle = page.getByTestId('quest-guide-toggle');
   if (!(await guideToggle.evaluate((e) => (e.parentElement as HTMLDetailsElement).open)))
     await guideToggle.click();
@@ -209,6 +212,8 @@ test('expanded guidance, catalog and machine controls remain reachable without c
     ].filter((e) => e.getClientRects().length);
     items[items.length - 1].focus();
   });
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('world-build')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Close build menu' })).toBeFocused();
   await fit(page.getByRole('button', { name: 'Close build menu' }));
@@ -379,8 +384,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
     });
   }, ids.replicator);
 
-  // Real guide transitions: keep one modal and reveal the actual task, including
-  // shortcuts from the Terr-A guide rather than a store-only navigation fixture.
+  // Guide shortcuts close the previous task before revealing the next one.
   await page.evaluate(async (id) => {
     const pp = '/src/stores/productionStore.ts';
     await (await import(pp)).useProductionStore().transact(({ production }: any) => {
@@ -427,15 +431,15 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await expect(page.getByRole('combobox', { name: 'Automatic recipe', exact: true })).toBeFocused();
 
   await openTerrA();
-  await terrGuide.getByRole('button', { name: 'Show blueprint', exact: true }).first().click();
+  await terrGuide.getByRole('button', { name: 'Preview in 3D', exact: true }).first().click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
-  await expect(page.getByRole('dialog')).toHaveCount(1);
-  const blueprintCard = page.getByTestId('blueprint-card-excavator_01');
-  await expect(blueprintCard).toBeFocused();
-  await fit(blueprintCard.locator('h3'));
-  await expect(page.getByRole('searchbox')).toHaveValue('Terr-C Excavator');
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('button', { name: 'Close build menu' })).toBeFocused();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const drone = page.getByTestId('world-build-view');
+  const structure = drone.getByTestId('selected-structure');
+  await expect(structure).toHaveAttribute('data-blueprint-id', 'excavator_01');
+  await expect(structure).toContainText('Terr-C Excavator');
+  await expect(drone.getByTestId('world-ground')).toBeFocused();
+  await fit(structure);
   await page.screenshot({
     path: path.join(evidence, `${testInfo.project.name}-guide-blueprint.png`),
   });

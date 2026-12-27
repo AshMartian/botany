@@ -7,6 +7,7 @@ import {
   Texture,
   UniformBuffer,
 } from '@babylonjs/core';
+import alea from 'alea';
 import WorldManager from '@/models/terrain/WorldManager';
 import { depositedDust, exposureTile, EXPOSURE_SIZE } from './ExposureTile';
 
@@ -14,6 +15,7 @@ export type CoatingFinish =
   | 'biomass'
   | 'cladding'
   | 'casting'
+  | 'rover'
   | 'glazing'
   | 'fixedGlass'
   | 'route'
@@ -162,6 +164,7 @@ function coating(scene: Scene) {
  * The broad dust phase varies with the geographic location of a placed site. */
 export class Cladding extends MaterialPluginBase {
   private state?: Coating;
+  private readonly roverPhase?: number;
   constructor(
     material: PBRMaterial,
     private finish: CoatingFinish = 'cladding'
@@ -173,6 +176,7 @@ export class Cladding extends MaterialPluginBase {
       {
         TT_CLADDING: false,
         TT_CASTING: false,
+        TT_ROVER: false,
         TT_ROUTE: false,
         TT_GLAZING: false,
         TT_FIXED: false,
@@ -183,6 +187,9 @@ export class Cladding extends MaterialPluginBase {
       true,
       true
     );
+    // Terr-D's material names include its saved ID. Keep a different wear
+    // pattern on each truck without coupling it to the moving world matrix.
+    if (finish === 'rover') this.roverPhase = alea(material.name)();
     this.doNotSerialize = true;
   }
   getClassName() {
@@ -197,6 +204,7 @@ export class Cladding extends MaterialPluginBase {
     defines.TT_CLADDING = !!this.state;
     defines.TT_CASTING = !!this.state && this.finish !== 'cladding';
     Object.assign(defines, {
+      TT_ROVER: !!this.state && this.finish === 'rover',
       TT_ROUTE: !!this.state && this.finish === 'route',
       TT_GLAZING: !!this.state && (this.finish === 'glazing' || this.finish === 'fixedGlass'),
       TT_PAVING: !!this.state && this.finish === 'paving',
@@ -232,7 +240,7 @@ export class Cladding extends MaterialPluginBase {
         scene.getEngine().getDeltaTime() || 16.67
       );
     }
-    buffer.updateFloat3('ttSite', s.x, s.z, s.weather ?? 0.4);
+    buffer.updateFloat3('ttSite', this.roverPhase ?? s.x, s.z, s.weather ?? 0.4);
     buffer.setTexture('ttExposure', s.exposure);
     buffer.setTexture('ttCladding', s.texture);
   }
@@ -256,8 +264,12 @@ export class Cladding extends MaterialPluginBase {
         #endif`,
         CUSTOM_VERTEX_UPDATE_WORLDPOS: `
       #if defined(TT_CLADDING) && defined(NORMAL)
-        vec2 site=finalWorld[3].xz+ttSite.xy;
-        ttPart=vec4(positionUpdated,fract(dot(site,vec2(.0143,.0213))));
+        #ifdef TT_ROVER
+          ttPart=vec4(positionUpdated,ttSite.x);
+        #else
+          vec2 site=finalWorld[3].xz+ttSite.xy;
+          ttPart=vec4(positionUpdated,fract(dot(site,vec2(.0143,.0213))));
+        #endif
         ttFace=vec4(normalUpdated,ttSite.z);
         #ifdef TT_FIXED
           // Utility tubes and the transit draw contain merged world vertices.
@@ -333,8 +345,14 @@ export class Cladding extends MaterialPluginBase {
           float grain=texture2D(ttCladding,faceUV*1.15).g;
           float deposit=texture2D(ttCladding,faceUV*vec2(.42,.25)+ttPart.w).g;
           float base=1.-smoothstep(.06,.34,ttPart.y+.16*(deposit-.5));
-          float shelf=smoothstep(.35,.95,geometricNormalW.y);
-          float exposure=smoothstep(-.72,.1,geometricNormalW.y);
+          // Existing deposits stay on the same ledges as suspension tilts.
+          #ifdef TT_ROVER
+            float upward=normalize(ttFace.xyz).y;
+          #else
+            float upward=geometricNormalW.y;
+          #endif
+          float shelf=smoothstep(.35,.95,upward);
+          float exposure=smoothstep(-.72,.1,upward);
           #ifdef TT_FIXED
             base=0.;
           #endif

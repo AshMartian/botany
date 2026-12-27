@@ -101,7 +101,9 @@
             <div class="place-bar-info">
               <div class="place-bar-title">
                 <span class="place-bar-name">{{ selectedItem.name }}</span>
-                <span class="place-bar-badge">Placeable Structure Kit</span>
+                <span class="place-bar-badge">{{
+                  canPlaceOnFoot(selectedItem.placeableBlueprintId) ? 'On foot' : 'Drone view'
+                }}</span>
               </div>
               <p class="place-bar-desc">{{ selectedItemDescription }}</p>
             </div>
@@ -150,7 +152,7 @@ import InventoryItem from './InventoryItem.vue';
 import ItemTooltip from './ItemTooltip.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useBuildingStore } from '@/stores/buildingStore';
+import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 
 export default defineComponent({
   name: 'InventoryPanel',
@@ -337,16 +339,7 @@ export default defineComponent({
         selectedStackId.value = null;
         hoveredItem.value = null;
         tooltipTarget.value = null;
-        try {
-          const canvas = document.getElementById('canvas');
-          if (canvas && canvas.requestPointerLock && !useAppStore().isMobile) {
-            void canvas
-              .requestPointerLock()
-              ?.catch((error) => console.warn('Pointer lock unavailable:', error));
-          }
-        } catch (error) {
-          console.warn('Pointer lock request failed:', error);
-        }
+        // BuildingPlacementService handles pointer lock only for shoulder previews.
       }
     };
 
@@ -423,6 +416,7 @@ export default defineComponent({
       onInventorySlotClick,
       selectedItem,
       selectedItemDescription,
+      canPlaceOnFoot,
       placeSelectedItem,
       hoveredItem,
       tooltipTarget,

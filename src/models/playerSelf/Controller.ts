@@ -91,6 +91,7 @@ export default class Controller {
   private keyEvent(e: any) {
     if (useAppStore().mapOpen || useAppStore().menuOpen || usePerformanceStore().panelOpen) return;
     const buildingStore = useBuildingStore(); // Get store instance
+    if (buildingStore.worldBuild) return;
     const { isPlacing } = storeToRefs(buildingStore); // Get reactive ref
 
     // --- ADD: Explicitly ignore F/X during placement ---
@@ -127,8 +128,7 @@ export default class Controller {
     ) {
       e.event.preventDefault();
     }
-    // Prevent default for B/I unless placing (toggles handled below)
-    if ((code === 'KeyB' || code === 'KeyI') && !isPlacing.value) {
+    if (code === 'KeyI' && !isPlacing.value) {
       e.event.preventDefault();
     }
     // Prevent default for Escape if menus are open (closing handled below)
@@ -144,18 +144,11 @@ export default class Controller {
     // --- Handle Toggles (B, I, Tab, Escape) ---
     if (eventType === KeyboardEventTypes.KEYDOWN) {
       if (code === 'KeyB') {
-        if (machineStore.isOpen) {
-          machineStore.closeMachine();
-        }
-        // Toggle build menu. Store action handles cancelling placement if needed.
-        if (!buildingStore.isBuildModeActive && document.pointerLockElement) {
-          // --- MODIFICATION: Only exit lock if NOT placing ---
-          if (!isPlacing.value) {
-            document.exitPointerLock(); // Release lock when opening menu
-          }
-        }
-        buildingStore.toggleBuildMode();
-        return; // Stop processing 'B' further if it toggled the menu
+        if (e.event.repeat || e.event.metaKey || e.event.ctrlKey || e.event.altKey) return;
+        e.event.preventDefault();
+        if (e.event.shiftKey && !isPlacing.value) buildingStore.toggleBuildMode();
+        else buildingStore.openConstruction();
+        return;
       }
       if (code === 'KeyI' || code === 'Tab') {
         if (machineStore.isOpen) {
@@ -205,7 +198,8 @@ export default class Controller {
       inventoryStore.loadout.hand?.id === 'shovel'
     )
       inventoryStore.cycleShovel();
-    this.moveKey(code, eventType);
+    // A held pan key must not begin walking when the drone closes.
+    if (!e.event.repeat && !buildingStore.isBuildModeActive) this.moveKey(code, eventType);
   }
 
   private moveKey(code: string, eventType: KeyboardEventTypes) {

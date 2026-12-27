@@ -61,6 +61,21 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   expect(inventory!.x + inventory!.width).toBeLessThanOrEqual(390);
   await page.getByRole('button', { name: 'Close inventory' }).tap();
   await page.getByRole('button', { name: 'Build', exact: true }).tap();
+  const market = page.getByTestId('structure-market');
+  const selection = page.getByTestId('selected-structure');
+  await expect(market).toBeVisible();
+  await expect(selection).toBeHidden();
+  await market.getByTestId('blueprint-replicator_01').tap();
+  // A real tap reveals the price. The confirmation starts the placement preview.
+  await expect(selection).toBeHidden();
+  const quote = market.getByTestId('blueprint-cost');
+  await expect(quote).toHaveAttribute('data-blueprint-id', 'replicator_01');
+  await expect(quote).toContainText('Regolith');
+  await market.getByTestId('preview-blueprint').tap();
+  await expect(market).toBeHidden();
+  await expect(selection).toHaveAttribute('data-blueprint-id', 'replicator_01');
+  await page.getByTestId('craft-guide').tap();
+  await page.getByTestId('tab-build').tap();
   await expect(page.getByRole('button', { name: 'Close build menu' })).toBeInViewport();
   expect(
     await page

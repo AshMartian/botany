@@ -6,7 +6,6 @@ import { useBuildingStore } from './buildingStore';
 import { useColonyStore, readiness } from './colonyStore';
 import { useMachineStore } from './machineStore';
 import { useProductionStore } from './productionStore';
-import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { stockSize } from '@/models/machines/Production';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 
@@ -467,6 +466,8 @@ export const useQuestStore = defineStore('quests', {
     },
     openTarget(objective: QuestObjective) {
       const buildings = useBuildingStore();
+      if (buildings.isPlacementPending) return;
+      if (buildings.worldBuild) buildings.exitWorldBuild();
       if (objective.inspectId === 'terr_a') {
         buildings.exitBuildMode();
         useMachineStore().openMachine('terr_a', 'terr_a');
@@ -478,13 +479,8 @@ export const useQuestStore = defineStore('quests', {
         buildings.exitBuildMode();
         useMachineStore().openMachine(site.id, site.blueprintId);
       } else if (objective.blueprintId) {
-        useMachineStore().closeMachine();
         buildings.cancelPlacement();
-        buildings.enterBuildMode();
-        buildings.activeTab = 'build';
-        buildings.activeCategory = 'all';
-        buildings.showAffordableOnly = false;
-        buildings.searchQuery = BuildRegistry.getById(objective.blueprintId)?.name ?? '';
+        buildings.openConstruction(objective.blueprintId);
       }
       document.exitPointerLock?.();
     },

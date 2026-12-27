@@ -1,3 +1,4 @@
+import { chooseStructure } from './helpers/construction';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -132,12 +133,7 @@ test('desktop inspector uses real item icons and standby, collection and supply 
   await station.getByRole('button', { name: 'Collect 2 Iron', exact: true }).click();
   await expect(station.getByRole('button', { name: 'Collect 0 Iron', exact: true })).toBeDisabled();
   expect((await state()).stock.iron ?? 0).toBe(0);
-  await panel.getByRole('button', { name: 'Structures', exact: true }).count();
-  await page
-    .getByTestId('world-build-view')
-    .getByRole('button', { name: 'Structures', exact: true })
-    .click();
-  await page.getByLabel('Structure', { exact: true }).selectOption('replicator_01');
+  await chooseStructure(page, 'replicator_01');
   const material = page.locator('.supply-material[data-resource="Regolith"]');
   await expect(material).toContainText('80 available');
   await expect(material).toContainText('Storage · 3 allocated');

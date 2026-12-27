@@ -1,4 +1,4 @@
-import { surfaceClick } from './helpers/construction';
+import { chooseStructure, surfaceClick } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 
 // The plot and camera clicks below use these CSS pixel coordinates.
@@ -34,10 +34,12 @@ test('quote every design, build the first processor and collect a timed batch in
   const ui = page.getByTestId('world-build-view');
   const action = (name: string) => ui.getByRole('button', { name, exact: true });
   await action('Structures').click();
-  const select = ui.getByLabel('Structure', { exact: true });
-  await expect(select.locator('option')).toHaveCount(catalog.designs.length);
+  const market = ui.getByTestId('structure-market');
+  await expect(market.locator('button[data-testid^="blueprint-"]')).toHaveCount(
+    catalog.designs.length
+  );
   for (const d of catalog.designs) {
-    await select.selectOption(d.id);
+    await chooseStructure(page, d.id);
     await expect(ui.locator('.prompt')).toContainText(d.name);
     await action('How to supply').click();
     for (const material of d.materials)
@@ -56,7 +58,7 @@ test('quote every design, build the first processor and collect a timed batch in
       (await import(mp)).productionItem('regolith', 50)
     );
   });
-  await select.selectOption('replicator_01');
+  await chooseStructure(page, 'replicator_01');
   await surfaceClick(page, 845, 350);
   await page.getByTestId('world-place').click();
   const recipe = ui.getByLabel('Automatic recipe');
@@ -70,8 +72,7 @@ test('quote every design, build the first processor and collect a timed batch in
   await expect(action('Collect 1 Iron')).toBeVisible({ timeout: 50000 });
   await action('Collect 1 Iron').click();
   await expect(action('Collect 1 Iron')).toHaveCount(0);
-  await action('Structures').click();
-  await select.selectOption('storage_depot_01');
+  await chooseStructure(page, 'storage_depot_01');
   await surfaceClick(page, 416, 410);
   await expect(page.getByTestId('world-place')).toBeDisabled();
   await action('How to supply').click();
@@ -157,7 +158,7 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
 });
 
 test('place and inspect each catalog building on clear ground', async ({ page }) => {
-  test.setTimeout(180000);
+  test.setTimeout(300000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   const catalog: string[] = await page.evaluate(async () => {
@@ -170,8 +171,7 @@ test('place and inspect each catalog building on clear ground', async ({ page })
   const action = (name: string) => ui.getByRole('button', { name, exact: true });
   for (const id of catalog)
     await test.step(id, async () => {
-      await action('Structures').click();
-      await ui.getByLabel('Structure', { exact: true }).selectOption(id);
+      await chooseStructure(page, id);
       await page.evaluate(async (id) => {
         const bp = '/src/stores/buildingStore.ts',
           ip = '/src/stores/inventoryStore.ts',

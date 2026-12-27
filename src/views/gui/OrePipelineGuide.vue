@@ -16,7 +16,7 @@
               ? 'Open ore survey'
               : lesson.inspectId
                 ? 'Open machine console'
-                : 'Show blueprint'
+                : 'Preview in 3D'
           }}
         </button>
       </li>
@@ -41,13 +41,8 @@ const lessons = computed(() =>
 );
 const completed = computed(() => lessons.value.filter((lesson) => lesson.complete).length);
 function openLesson(lesson: QuestObjective) {
-  const existing =
-    lesson.inspectId &&
-    (lesson.inspectId === 'terr_a' ||
-      buildings.placedBuildings.some((site) => site.id === lesson.inspectId));
   quests.openTarget(lesson);
   if (lesson.inspectId === 'terr_a') requestMachineSection('terr_a', 'ore-survey-panel');
-  else if (!existing && lesson.blueprintId) requestHubCard('build', lesson.blueprintId);
 }
 function showRecipe(id: string) {
   useMachineStore().closeMachine();

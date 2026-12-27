@@ -52,16 +52,19 @@
         >
         <span
           >Evacuation in {{ shortageCountdown }} ·
-          {{ app.isMobile ? 'Build for guide' : 'B for guide' }}</span
+          {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
         >
       </span>
       <span v-else-if="quests.next" class="next-objective"
         >Next: {{ quests.next.title }} ·
-        {{ app.isMobile ? 'Build for guide' : 'B for guide' }}</span
+        {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
       >
-      <span class="keys"
-        ><kbd>T</kbd> Operations <kbd>V</kbd> Ice survey · <kbd>N</kbd> Build in 3D</span
-      >
+      <span class="keys">
+        <span><kbd>T</kbd> Operations</span>
+        <span><kbd>V</kbd> Ice</span>
+        <span><kbd>B</kbd> Build</span>
+        <span><kbd>N</kbd> {{ buildings.isPlacing ? 'Drone' : 'Manage' }}</span>
+      </span>
       <span
         v-if="polar.water.capacity || polar.co2.capacity"
         class="polar-biome"
@@ -94,7 +97,7 @@
       <div v-if="inventory.polarMessage" class="details" role="status" data-testid="polar-message">
         {{ inventory.polarMessage }}
       </div>
-      <div v-if="line" class="details">{{ line }}</div>
+      <PlacementSurvey v-if="buildings.isPlacing" />
     </div>
     <div
       v-for="mark in markers"
@@ -117,12 +120,10 @@ import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
 import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
+import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
-import { activePlacement } from '@/services/BuildingPlacementService';
-import { DOME, soilAt } from '@/models/biology/Biosphere';
-import { maxDomeSpacing } from '@/models/biology/DomeSpacing';
-import { graftRoute, graftReach } from '@/models/biology/Grafts';
+import PlacementSurvey from './PlacementSurvey.vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -130,7 +131,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
-import { EXTRACTOR, TANK, PIPE, FARM, SEEDER, HOSE_RANGE } from '@/models/machines/Irrigation';
+import { EXTRACTOR } from '@/models/machines/Irrigation';
 const production = useProductionStore();
 const quests = useQuestStore();
 const colony = useColonyStore(),
@@ -169,60 +170,6 @@ const ice = computed(() => {
   return colony.surveyWater(buildings.isPlacing && colony.aim ? colony.aim : foot.value);
 });
 const markers = shallowRef<{ key: string; left: number }[]>([]);
-const line = computed(() => {
-  const aim = colony.aim,
-    type = buildings.selectedBlueprintId;
-  if (buildings.isPlacing && aim && type === DOME) {
-    const bio = production.data.biology;
-    const { quality } = soilAt(bio, WorldManager.toGlobal(new Vector3(aim.x, 0, aim.z)));
-    const label = 'Soil ' + Math.round(quality * 100) + '%';
-    const ghost = activePlacement()?.getGhostMesh();
-    if (!ghost?.rotationQuaternion || !buildings.canPlace) return label;
-    const preview = {
-      id: 'dome-preview',
-      blueprintId: DOME,
-      placedByPlayerId: '',
-      position: { ...aim, y: ghost.position.y },
-      rotation: ghost.rotationQuaternion,
-    };
-    let nearby = false;
-    for (const other of buildings.placedBuildings) {
-      if (other.blueprintId !== DOME || bio?.beds[other.id]?.health === 0) continue;
-      const d = Math.hypot(aim.x - other.position.x, aim.z - other.position.z);
-      if (d > graftReach) continue;
-      if (d <= maxDomeSpacing)
-        return label + ' · Shared roof as domes grow (' + d.toFixed(1) + ' m)';
-      nearby = true;
-      if (graftRoute(preview, other, buildings.placedBuildings, production.data.lines ?? []))
-        return label + ' · Can join neighbour at maturity (' + d.toFixed(1) + ' m)';
-    }
-    return (
-      label +
-      (nearby
-        ? ' · Align side walls and clear the route'
-        : ' · Overlap at 12–16.6 m or link at 26–34 m')
-    );
-  }
-  if (
-    !buildings.isPlacing ||
-    !aim ||
-    !type ||
-    ![PIPE, EXTRACTOR, SEEDER, TANK, FARM].includes(type)
-  )
-    return '';
-  const dist = Math.min(
-    ...buildings.placedBuildings
-      .filter(
-        (b) =>
-          !colony.data.disabled[b.id] &&
-          [PIPE, TANK, ...(type === EXTRACTOR ? [] : [EXTRACTOR])].includes(b.blueprintId)
-      )
-      .map((b) => Math.hypot(aim.x - b.position.x, aim.z - b.position.z))
-  );
-  return isFinite(dist)
-    ? 'Nearest connection · ' + dist.toFixed(1) + ' m horizontal / ' + HOSE_RANGE + ' m reach'
-    : 'Build a pump or junction to start a line';
-});
 const lift = shallowRef<Lift>();
 const room = shallowRef<ReturnType<typeof roomAt>>();
 const bore = shallowRef<ReturnType<typeof basementAt>>();
@@ -244,24 +191,16 @@ function key(e: KeyboardEvent) {
     ride((current + (e.code === 'PageUp' ? 1 : -1) + stops.length) % stops.length);
     return;
   }
-  if (
-    e.repeat ||
-    e.ctrlKey ||
-    e.altKey ||
-    e.metaKey ||
-    inventory.isOpen ||
-    buildings.isBuildModeActive ||
-    machine.isOpen
-  )
-    return;
+  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || isGameplayInputBlocked()) return;
   if (
     e.code === 'KeyN' &&
     visible.value &&
-    !app.menuOpen &&
-    !buildings.isPlacing &&
     !(e.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]')
-  )
-    buildings.enterWorldBuild();
+  ) {
+    e.preventDefault();
+    if (buildings.isPlacing) buildings.openConstruction();
+    else buildings.enterWorldBuild();
+  }
   if (e.code === 'KeyV') colony.scan = !colony.scan;
   if (e.code === 'KeyT' && !buildings.isPlacing) {
     document.exitPointerLock?.();
@@ -611,7 +550,25 @@ onUnmounted(() => {
   font-size: 11px;
   color: #c9dacf;
   margin-top: 5px;
-  max-width: 260px;
+  line-height: 1.4;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+.keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  margin-top: 7px;
+  font-size: 12px;
+  line-height: 1.5;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.keys > span {
+  white-space: nowrap;
+}
+.keys kbd {
+  margin-left: 0;
 }
 .shortage-alert {
   display: grid;

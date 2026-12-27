@@ -8,10 +8,10 @@
       <p>{{ quests.next.detail }}</p>
       <button
         v-if="quests.next.blueprintId || quests.next.inspectId"
-        @click="openObjective(quests.next)"
+        @click="quests.openTarget(quests.next)"
       >
         <WorldBuildIcon :name="quests.next.inspectId ? 'console' : 'structures'" />
-        {{ quests.next.inspectId ? 'Open machine console' : 'Show blueprint' }}
+        {{ quests.next.inspectId ? 'Open machine console' : 'Preview in 3D' }}
       </button>
       <button
         v-if="quests.next.waypoint"
@@ -136,10 +136,10 @@
           ><small>{{ objective.detail }}</small
           ><button
             v-if="objective.blueprintId || objective.inspectId"
-            @click="openObjective(objective)"
+            @click="quests.openTarget(objective)"
           >
             <WorldBuildIcon :name="objective.inspectId ? 'console' : 'structures'" />
-            {{ objective.inspectId ? 'Inspect' : 'Show blueprint' }}
+            {{ objective.inspectId ? 'Inspect' : 'Preview in 3D' }}
           </button>
           <button
             v-if="objective.waypoint"
@@ -163,7 +163,7 @@ import { usePlaytestStore } from '@/stores/playtestStore';
 import { useSupplyStore } from '@/stores/supplyStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { duration } from '@/models/machines/SupplyRunway';
-import { useQuestStore, type QuestObjective } from '@/stores/questStore';
+import { useQuestStore } from '@/stores/questStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { requestHubCard } from './hubNavigation';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -197,13 +197,6 @@ watch(
   () => quests.remember(),
   { immediate: true }
 );
-function openObjective(objective: QuestObjective) {
-  const existing =
-    objective.inspectId &&
-    buildings.placedBuildings.some((site) => site.id === objective.inspectId);
-  quests.openTarget(objective);
-  if (!existing && objective.blueprintId) requestHubCard('build', objective.blueprintId);
-}
 function showRecipe(id: string, batches = 1) {
   playtest.note('recipe-hint', id);
   useMachineStore().closeMachine();

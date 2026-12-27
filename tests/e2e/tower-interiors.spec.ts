@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { surfaceClick } from './helpers/construction';
+import { chooseStructure, surfaceClick } from './helpers/construction';
 test.use({ viewport: { width: 1280, height: 820 } });
 
 test('furnish a paid tower, redraw its partition, save and restore the interior', async ({
@@ -60,8 +60,7 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
   });
   await page.locator('#canvas').focus();
   await page.keyboard.press('KeyN');
-  await world.getByRole('button', { name: 'Structures', exact: true }).click();
-  await world.getByLabel('Structure', { exact: true }).selectOption('residential_tower_01');
+  await chooseStructure(page, 'residential_tower_01');
   await world.getByRole('button', { name: 'Design floors' }).click();
   await press('Interiors');
   await expect(grid).toBeVisible();

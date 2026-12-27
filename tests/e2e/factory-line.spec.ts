@@ -1,4 +1,4 @@
-import { surfaceClick } from './helpers/construction';
+import { chooseStructure, surfaceClick } from './helpers/construction';
 import { test, expect, type Page } from '@playwright/test';
 
 // Structure placements use CSS coordinates within the 14 m construction radius.
@@ -44,8 +44,7 @@ async function setup(page: Page) {
   await openWorld();
   let count = 0;
   const place = async (blueprint: string, x: number, y: number) => {
-    await action('Structures').click();
-    await world.getByLabel('Structure', { exact: true }).selectOption(blueprint);
+    await chooseStructure(page, blueprint);
     await surfaceClick(page, x, y);
     const build = world.getByTestId('world-place');
     await expect(build, blueprint + ' at ' + x + ', ' + y).toBeEnabled({ timeout: 7000 });
@@ -307,7 +306,8 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await expect(control('buffer')).toContainText('3 / 192');
   await expect(control('energy')).toContainText('Grid connected');
   await page.keyboard.press('Escape');
-  await page.keyboard.press('KeyB');
+  await page.locator('#canvas').focus();
+  await page.keyboard.press('Shift+KeyB');
   const grid = page.getByTestId('build-menu-overlay').getByTestId('factory-grid');
   await expect(grid).toBeVisible();
   await expect(grid).toContainText('0.25 kWh');

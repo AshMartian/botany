@@ -24,7 +24,6 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import type { Point2 } from '@/models/machines/Spatial';
-import { requestHubCard } from './hubNavigation';
 
 const colony = useColonyStore(),
   plan = useSitePlanStore(),
@@ -159,13 +158,6 @@ function openAuger() {
   buildings.exitBuildMode();
   machines.openMachine('terr_a', 'terr_a');
 }
-function openCard(id: string) {
-  buildings.activeTab = 'build';
-  buildings.searchQuery = '';
-  buildings.showAffordableOnly = false;
-  buildings.activeCategory = 'all';
-  requestHubCard('build', id);
-}
 function screen(p: Point2) {
   return {
     x: 300 + (p.x - center.value.x) * zoom.value,
@@ -293,7 +285,7 @@ const starter = computed(
         <WorldBuildIcon name="manage" />
         Continue in 3D&nbsp;↗
       </button>
-      <button @click="openCard('terrain_pad_01')">
+      <button @click="buildings.openConstruction('terrain_pad_01')">
         <WorldBuildIcon name="terrain" />
         Shape terrain&nbsp;↗
       </button>
@@ -301,7 +293,7 @@ const starter = computed(
         <WorldBuildIcon name="auger" />
         Dig tunnels&nbsp;↗
       </button>
-      <button @click="openCard('habitat_dome_01')">
+      <button @click="buildings.openConstruction('habitat_dome_01')">
         <WorldBuildIcon name="rooms" />
         Plan rooms&nbsp;↗
       </button>
@@ -309,7 +301,7 @@ const starter = computed(
     <div v-if="!local.length" class="first-run">
       <strong>Start with two stations</strong>
       <p>{{ tool.guide }}</p>
-      <button v-for="id in starter" :key="id" @click="openCard(id)">
+      <button v-for="id in starter" :key="id" @click="buildings.openConstruction(id)">
         <WorldBuildIcon name="place" />
         {{ BuildRegistry.getById(id)?.name }} ↗
       </button>
@@ -503,7 +495,7 @@ const starter = computed(
         </template>
         <div v-if="!sources.length || !targets.length" class="starter">
           <p>Build compatible stations within 80 m. Try this pair.</p>
-          <button v-for="id in starter" :key="id" @click="openCard(id)">
+          <button v-for="id in starter" :key="id" @click="buildings.openConstruction(id)">
             <WorldBuildIcon name="place" />
             {{ BuildRegistry.getById(id)?.name }} ↗
           </button>

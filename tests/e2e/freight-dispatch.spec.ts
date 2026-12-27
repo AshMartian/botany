@@ -159,7 +159,9 @@ test('set up both ends of a freight pipeline, dispatch a truck and follow it thr
   await check('restored');
   await world.getByTestId('world-flow').click();
   const flow = world.getByTestId('flow-layer');
-  const viewport = () => page.evaluate(() => window.scene.activeCamera?.viewport.width);
+  const viewport = () => world.evaluate((root) =>
+    parseFloat(root.getAttribute('data-ground-width') || '') / innerWidth
+  );
   await expect.poll(viewport).toBe(1);
   await expect(world.getByTestId('haul-path')).toBeHidden();
   await flow.getByLabel('Find machine or route').selectOption(ids.factory);

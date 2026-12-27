@@ -185,7 +185,7 @@ it('promotes a depleted-source replacement after the core goals and leaves healt
   expect(quests.warnings.some((w) => w.includes('Rover battery low'))).toBe(true);
 });
 
-it('switches guide targets between Terr-A, blueprint catalog and an existing machine without stacking dialogs', async () => {
+it('switches guide targets between Terr-A, drone placement and an existing machine without stacking dialogs', async () => {
   const b = useBuildingStore(),
     q = useQuestStore(),
     m = (await import('@/stores/machineStore')).useMachineStore();
@@ -205,8 +205,8 @@ it('switches guide targets between Terr-A, blueprint catalog and an existing mac
     blueprintId: 'excavator_01',
   });
   expect(m.isOpen).toBe(false);
-  expect(b.isBuildModeActive).toBe(true);
-  expect(b.searchQuery).toBe('Terr-C Excavator');
+  expect(b.isBuildModeActive).toBe(false);
+  expect(b.worldBuild?.blueprintId).toBe('excavator_01');
   q.openTarget({
     id: 'process',
     title: 'Inspect processor',
@@ -215,6 +215,7 @@ it('switches guide targets between Terr-A, blueprint catalog and an existing mac
     inspectId: 'bench',
   });
   expect(b.isBuildModeActive).toBe(false);
+  expect(b.worldBuild).toBeNull();
   expect(m.isOpen).toBe(true);
   expect(m.activeBuildingId).toBe('bench');
 });

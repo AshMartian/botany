@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { surfaceClick } from './helpers/construction';
+import { chooseStructure, surfaceClick } from './helpers/construction';
 
 test.use({ viewport: { width: 1280, height: 820 } });
 
@@ -47,8 +47,7 @@ for (const crossing of ['tube', 'bridge', 'basement'] as const) {
     await page.locator('#canvas').focus();
     await page.keyboard.press('KeyN');
     for (const right of [false, true]) {
-      await press('Structures');
-      await world.getByLabel('Structure', { exact: true }).selectOption('residential_tower_01');
+      await chooseStructure(page, 'residential_tower_01');
       await world.getByRole('button', { name: /Design floors|floors · Edit plan/ }).click();
       await press(right ? 'Court' : 'Spire');
       if (!right) {
@@ -67,7 +66,8 @@ for (const crossing of ['tube', 'bridge', 'basement'] as const) {
         await page.screenshot({ path: info.outputPath('plan.png') });
       }
       await press('Use floor plan →');
-      await surfaceClick(page, right ? 982 : 298, 410);
+      // Offset the basement alignment to skirt the live silica vein below the spawn corridor.
+      await surfaceClick(page, right ? 982 : 298, basement ? 518 : 410);
       const build = world.getByTestId('world-place');
       await expect(build).toBeEnabled();
       await build.click();
