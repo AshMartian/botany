@@ -1,4 +1,6 @@
 import alea from 'alea';
+import { BuildRegistry } from '../building/BuildRegistry';
+import type { Obstacle } from './PlantSpace';
 import { rotationYaw } from '../building/FoundationFootprint';
 import type { Point2 } from '../machines/Spatial';
 import type { ProductionSite } from '../machines/Production';
@@ -65,14 +67,38 @@ export function groundPlan(
   const radius = glass ? 9.85 : wallRadius(0.11) * domeShape(h.growth, !!site.parentDomeId).width;
   const trunks = glass ? glassTrunks : canopySites(h.genes);
   const passages: { angle: number; depth: number }[] = [];
-  if (!glass)
-    for (const other of sites) {
-      if (site.id === other.id || site.blueprintId !== other.blueprintId) continue;
-      const p = localPoint(site, other.position);
-      const d = Math.hypot(p.x, p.z);
+  const fixtures: Obstacle[] = glass
+    ? [
+        { x: 0, z: 0.463, radius: 1.21, top: 0.08 },
+        { x: 1.067, z: 0.499, radius: 0.14, top: 0.67 },
+        { x: -1.067, z: 0.499, radius: 0.14, top: 0.67 },
+      ]
+    : [];
+  for (const other of sites) {
+    if (site.id === other.id || Math.abs(other.position.y - site.position.y) > 5) continue;
+    if (
+      Math.abs(other.position.x - site.position.x) > 40 ||
+      Math.abs(other.position.z - site.position.z) > 40
+    )
+      continue;
+    const p = localPoint(site, other.position);
+    const d = Math.hypot(p.x, p.z);
+    if (!glass && site.blueprintId === other.blueprintId) {
       if (d >= 12 && d <= 16.6) passages.push({ angle: Math.atan2(p.x, p.z), depth: d / 2 });
+      continue;
     }
-  return { radius, trunks, passages, glass };
+    // Rooted equipment participates even while its mesh is unloaded.
+    // Ignore the supporting terrain, mobile haulers and surface mats.
+    if (['hauler_01', 'terrain_pad_01', 'mycelium_bed_01'].includes(other.blueprintId)) continue;
+    const footprint = BuildRegistry.getById(other.blueprintId)?.footprintRadius;
+    if (footprint && d < radius + footprint)
+      fixtures.push({
+        ...p,
+        radius: footprint,
+        bottom: Math.max(0, other.position.y - site.position.y),
+      });
+  }
+  return { radius, trunks, passages, glass, fixtures };
 }
 export type GroundPlan = ReturnType<typeof groundPlan>;
 export function groundIssue(plan: GroundPlan, p: Point2, h: Habitat, spread = false) {
@@ -98,6 +124,12 @@ export function groundIssue(plan: GroundPlan, p: Point2, h: Habitat, spread = fa
       return 'Keep the shared arch clear.';
     if (spread && budAngles.some((a) => onPath(p, a, 1.21))) return 'Leave room for side buds.';
   }
+  if (
+    plan.fixtures.some(
+      (f) => (f.bottom ?? 0) < 0.2 && Math.hypot(f.x - p.x, f.z - p.z) < f.radius + 0.16
+    )
+  )
+    return 'Leave room for the fixture.';
   if (plan.trunks.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < (plan.glass ? 0.77 : 0.66)))
     return 'A canopy tree grows here.';
   if (h.plants?.some((t) => Math.hypot(t.x - p.x, t.z - p.z) < 1.15))

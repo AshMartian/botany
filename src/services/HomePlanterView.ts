@@ -6,12 +6,55 @@ import {
   Vector3,
   VertexData,
 } from '@babylonjs/core';
-import { kindOf, type FlowerPlot } from '@/models/biology/FlowerGenes';
-import type { PlanterSpan } from '@/models/biology/HomePlanters';
+import type { FlowerPlot } from '@/models/biology/FlowerGenes';
+import { crown, growingRoom, type Obstacle } from '@/models/biology/PlantSpace';
+import { indoorHeight, type PlanterSpan } from '@/models/biology/HomePlanters';
 import { buildSpecimen, specimenHeight } from '@/models/biology/Specimen';
 
 type Plots = Record<string, FlowerPlot>;
-type Slot = { span: PlanterSpan; source: AbstractMesh; distance: number };
+type Slot = {
+  span: PlanterSpan;
+  source: AbstractMesh;
+  distance: number;
+  samples: Array<() => Obstacle[]>;
+  shade?: Obstacle[];
+};
+
+// Stock plants can share one mesh with furniture or span two colours. Use
+// the original index ranges to sample nearby leaves just once per fixture.
+// Distances are in the pot's local frame, so a rotating room needs no rescan.
+function sampleFixture(source: AbstractMesh) {
+  const original = source.getIndices();
+  const points = source.getVerticesData('position');
+  return (span: PlanterSpan) => {
+    if (!original || !points) return [];
+    const bins = new Map<number, Obstacle>();
+    const c = Math.cos(span.yaw),
+      s = Math.sin(span.yaw);
+    const r = span.radius + 0.028;
+    for (let i = 0; i < original.length; i++) {
+      if (i >= span.first && i < span.end) continue;
+      const j = original[i] * 3;
+      const dy = points[j + 1] - span.y;
+      if (dy < 0.018 || dy > span.height) continue;
+      const dx = points[j] - span.x,
+        dz = points[j + 2] - span.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > r * r || d2 < 0.0001) continue;
+      const bin = Math.round((Math.atan2(dx, dz) * 8) / Math.PI);
+      const prev = bins.get(bin);
+      if (!prev || prev.x ** 2 + prev.z ** 2 > d2)
+        bins.set(bin, {
+          x: c * dx - s * dz,
+          z: s * dx + c * dz,
+          radius: 0.008,
+          top: Math.max(dy, prev?.top ?? 0),
+        });
+      else prev.top = Math.max(dy, prev.top ?? 0);
+    }
+    return [...bins.values()];
+  };
+}
 
 // Never change the template shared by every glazed home or hydroponics unit.
 // A private index mask removes only the transplanted cups, retaining the
@@ -69,7 +112,12 @@ function fixtures(root: TransformNode) {
     const spans: PlanterSpan[] | undefined = source.metadata?.planters;
     if (!spans?.length) continue;
     groups.push(foliage(source, spans));
-    for (const span of spans) slots.set(span.id, { span, source, distance: 0 });
+    const sample = sampleFixture(source);
+    for (const span of spans) {
+      const slot: Slot = slots.get(span.id) ?? { span, source, distance: 0, samples: [] };
+      slot.samples.push(() => sample(span));
+      slots.set(span.id, slot);
+    }
   }
   const plants = new Map<string, { node: TransformNode; key: string }>();
   const spot = new Vector3();
@@ -98,7 +146,8 @@ function fixtures(root: TransformNode) {
         plant.node.dispose();
         plants.delete(id);
       }
-    for (const { source, span, distance } of shown) {
+    for (const slot of shown) {
+      const { source, span, distance } = slot;
       const { genes, growth } = plots[span.id];
       const stage = Math.round(growth * 32);
       const low = distance > 6 ** 2;
@@ -106,15 +155,25 @@ function fixtures(root: TransformNode) {
       const old = plants.get(span.id);
       if (old?.key === key) continue;
       old?.node.dispose();
-      const node = buildSpecimen(source, genes, stage / 32, low);
+      const plant = crown({ x: 0, z: 0 }, genes);
+      const rise = Math.min(span.height, indoorHeight(genes)) / specimenHeight(genes);
+      const width = Math.min(rise, span.radius / plant.radius);
+      slot.shade ??= slot.samples.flatMap((sample) => sample());
+      const barriers = slot.shade.map((p) => ({
+        x: p.x / width,
+        z: p.z / width,
+        radius: p.radius / width,
+        top: (p.top ?? 0) / rise,
+      }));
+      const room = growingRoom(plant, [], barriers);
+      const node = buildSpecimen(source, genes, stage / 32, low, room);
       node.metadata = { planterId: span.id };
       node.position.set(span.x, span.y, span.z);
       node.rotation.y = span.yaw;
-      // Grow into a mature envelope, including trees under low tray lights.
-      // Scaling from current bounds would make a seedling as tall as a tree.
-      const rise = Math.min(1, span.height / specimenHeight(genes));
-      const width = Math.min(rise, span.radius / (kindOf(genes) === 'tree' ? 1.25 : 0.85));
-      node.scaling.set(width, rise, width);
+      // The tallest graft may overshoot its estimated height. Use the actual
+      // top as a final hard stop under lamps, including on older saved plants.
+      const top = node.getChildMeshes()[0].getBoundingInfo().boundingBox.maximum.y;
+      node.scaling.set(width, Math.min(rise, span.height / Math.max(0.001, top)), width);
       plants.set(span.id, { node, key });
     }
   };

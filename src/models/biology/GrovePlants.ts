@@ -12,6 +12,7 @@ import {
   wildPlant,
 } from './FlowerGenes';
 import { groundIssue, groundPlan, type GroundPlan } from './GroundPlan';
+import { crown, growingRoom, groveObstacles, groveCrowns } from './PlantSpace';
 import { homePlanters } from './HomePlanters';
 
 export interface GroundPlant extends FlowerPlot, Point2 {
@@ -115,16 +116,30 @@ function establish(site: ProductionSite, h: Habitat, plan: GroundPlan) {
 function scatter(site: ProductionSite, h: Habitat, plan: GroundPlan, parent: GroundPlant) {
   const salt = [site.id, parent.id, parent.offspring, h.plantSerial].join('/');
   const rand = alea('dispersal', salt);
+  // Competing seedlings favour the clearest viable patch within reach.
+  // Compare mature crowns without loading a scene or changing the parent.
+  const genes = varyPlant(parent.genes, salt);
+  const neighbours = [...groveCrowns(h).values()];
+  const fixed = groveObstacles(plan);
+  const paths = [0, ...plan.passages.map((p) => p.angle)];
+  let best: Point2 | undefined,
+    pressure = Infinity;
   for (let k = 0; k < 32; k++) {
     const a = rand() * Math.PI * 2,
       r = 1.35 + rand() * 2.85;
     const point = { x: parent.x + Math.sin(a) * r, z: parent.z + Math.cos(a) * r };
     if (groundIssue(plan, point, h, true)) continue;
-    addPlant(h, varyPlant(parent.genes, salt), point, 'offspring', parent.id);
-    parent.offspring++;
-    h.nutrients -= 2;
-    return;
+    const room = growingRoom(crown(point, genes), neighbours, fixed, plan.radius, paths);
+    if (room.pressure < pressure) {
+      best = point;
+      pressure = room.pressure;
+      if (pressure < 0.001) break;
+    }
   }
+  if (!best) return;
+  addPlant(h, genes, best, 'offspring', parent.id);
+  parent.offspring++;
+  h.nutrients -= 2;
 }
 export function advanceGrove(
   site: ProductionSite,

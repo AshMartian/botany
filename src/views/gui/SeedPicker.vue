@@ -2,7 +2,8 @@
 import { computed, watch } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { validFlower, originKinds } from '@/models/biology/FlowerGenes';
-const props = defineProps<{ modelValue: string }>();
+import { fitsSocket, seedSize, type SocketSize } from '@/models/biology/HomePlanters';
+const props = defineProps<{ modelValue: string; socket?: SocketSize }>();
 const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 const packet = computed({
   get: () => props.modelValue,
@@ -20,20 +21,31 @@ const seeds = computed(() =>
       : []
   )
 );
-watch(seeds, (list) => {
+const compatible = (g: (typeof seeds.value)[number]['genes']) =>
+  !props.socket || fitsSocket(g, props.socket);
+const available = computed(() => seeds.value.filter((s) => compatible(s.genes)));
+watch(available, (list) => {
   if (packet.value && !list.some((s) => s.id === packet.value)) packet.value = '';
 });
 </script>
 <template>
   <select v-if="seeds.length" v-model="packet" aria-label="Choose a seed packet">
-    <option value="">Choose a seed packet…</option>
-    <option v-for="(s, i) in seeds" :key="s.id" :value="s.id">
+    <option value="">
+      {{ available.length ? 'Choose a seed packet…' : 'No seeds fit this socket' }}
+    </option>
+    <option v-for="(s, i) in seeds" :key="s.id" :value="s.id" :disabled="!compatible(s.genes)">
+      <template v-if="socket"
+        >{{ compatible(s.genes) ? seedSize(s.genes) : 'Needs ' + seedSize(s.genes) }} ·
+      </template>
       {{ i + 1 }} · {{ s.genes.name }} · {{ originKinds(s.genes).join(' × ') }} · G{{
         s.genes.generation
       }}
     </option>
   </select>
-  <small v-else
+  <small v-if="seeds.length && !available.length"
+    >Try a larger planter or use the grove floor, which accepts every size.</small
+  >
+  <small v-else-if="!seeds.length"
     >Harvest mature plants in a living dome or Glasshouse Forest to collect seeds.</small
   >
 </template>

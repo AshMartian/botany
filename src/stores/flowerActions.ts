@@ -1,7 +1,7 @@
 import type { Point2 } from '@/models/machines/Spatial';
 import { groundIssue, groundPlan } from '@/models/biology/GroundPlan';
 import { addPlant } from '@/models/biology/GrovePlants';
-import { homePlanters } from '@/models/biology/HomePlanters';
+import { homePlanters, fitsSocket, seedSize } from '@/models/biology/HomePlanters';
 import { DOME, GLASSHOUSE, LAB, researchers } from '@/models/biology/Biosphere';
 import {
   crossFlower,
@@ -167,16 +167,23 @@ export function managePlants(draft: ProductionDraft, id: string, action: PlantAc
   if (!site) throw Error('Choose an available planting site.');
   const bio = station(draft, id, site.blueprintId);
   if (action.kind === 'pot' || action.kind === 'pickPot') {
-    if (!homePlanters(site).some((slot) => slot.id === action.slot))
-      throw Error('Choose an available planter.');
+    const fixture = homePlanters(site).find((slot) => slot.id === action.slot);
+    if (!fixture) throw Error('Choose an available planter.');
     const planters = (bio.planters ??= {});
     const pots = (planters[id] ??= {});
     if (action.kind === 'pickPot') {
       if (!pots[action.slot]) throw Error('Plant a seed here first.');
       return collectPlant(draft, pots[action.slot]);
     }
-    const genes = takeSeed(draft, action.stackId);
-    pots[action.slot] = { genes, growth: 0 };
+    const genes = seed(draft, action.stackId);
+    if (!fitsSocket(genes, fixture.socket))
+      throw Error(
+        genes.name +
+          ' needs a ' +
+          seedSize(genes).toLowerCase() +
+          ' socket or larger. Try a grove floor.'
+      );
+    pots[action.slot] = { genes: takeSeed(draft, action.stackId), growth: 0 };
     return genes.name + ' planted.';
   }
   const glass = site.blueprintId === GLASSHOUSE;

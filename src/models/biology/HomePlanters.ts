@@ -1,11 +1,26 @@
+import { kindOf, type FlowerGenes } from './FlowerGenes';
 import type { ProductionSite } from '../machines/Production';
 import type { Item } from '../building/InteriorLayout';
 import { neighbour, portCell } from '../building/FloorGrid';
 
 type Home = Pick<ProductionSite, 'blueprintId' | 'floorPlan'>;
+// A socket describes the space available for a mature, indoor-trained
+// specimen. A small sapling still needs the socket of its adult form.
+export const socketSizes = ['Small', 'Medium', 'Large'] as const;
+export type SocketSize = (typeof socketSizes)[number];
+const stature = { mushroom: 0.45, flower: 0.56, vine: 0.82, tree: 1.5 };
+export const indoorHeight = (genes: FlowerGenes) => stature[kindOf(genes)] * genes.size;
+export function seedSize(genes: FlowerGenes): SocketSize {
+  const height = indoorHeight(genes);
+  return height <= 0.67 ? 'Small' : height <= 1.27 ? 'Medium' : 'Large';
+}
+export function fitsSocket(genes: FlowerGenes, socket: SocketSize) {
+  return socketSizes.indexOf(seedSize(genes)) <= socketSizes.indexOf(socket);
+}
 export interface PlanterSlot {
   id: string;
   label: string;
+  socket: SocketSize;
 }
 // Index ranges identify the stock leaves in a shared batch. The planter body,
 // light and working surface always stay in the original building mesh.
@@ -21,18 +36,18 @@ export interface PlanterSpan {
   radius: number;
 }
 
-export const hydroSlots = [
-  { id: 'hydro-1', label: 'Hydro tray · left' },
-  { id: 'hydro-2', label: 'Hydro tray · right' },
+export const hydroSlots: PlanterSlot[] = [
+  { id: 'hydro-1', socket: 'Small', label: 'Hydro tray · left' },
+  { id: 'hydro-2', socket: 'Small', label: 'Hydro tray · right' },
 ];
-export const lobbySlots = [
-  { id: 'lobby-1', label: 'Lobby · left' },
-  { id: 'lobby-2', label: 'Lobby · right' },
+export const lobbySlots: PlanterSlot[] = [
+  { id: 'lobby-1', socket: 'Large', label: 'Lobby · left' },
+  { id: 'lobby-2', socket: 'Large', label: 'Lobby · right' },
 ];
-export const ringSlots = [
-  { id: 'ring-1', label: 'Front cup' },
-  { id: 'ring-2', label: 'Rear left cup' },
-  { id: 'ring-3', label: 'Rear right cup' },
+export const ringSlots: PlanterSlot[] = [
+  { id: 'ring-1', socket: 'Small', label: 'Front cup' },
+  { id: 'ring-2', socket: 'Small', label: 'Rear left cup' },
+  { id: 'ring-3', socket: 'Small', label: 'Rear right cup' },
 ];
 
 // The planter belongs to the floor and location. Moving chairs, changing
@@ -58,7 +73,11 @@ export function homePlanters(site: Home): PlanterSlot[] {
       for (const item of layout.items) {
         if (item.kind !== 'pot' && item.kind !== 'grow') continue;
         const name = item.kind === 'pot' ? 'planter ' + ++pots : 'grow bed ' + ++beds;
-        slots.push({ id: furnitureSlot(level, item), label: prefix + name });
+        slots.push({
+          id: furnitureSlot(level, item),
+          socket: item.kind === 'pot' ? 'Large' : 'Medium',
+          label: prefix + name,
+        });
       }
       continue;
     }
@@ -69,7 +88,11 @@ export function homePlanters(site: Home): PlanterSlot[] {
       for (let side = 0; side < 4; side++) {
         const next = neighbour(i, side);
         if ((next < 0 || floor[next] === '.') && portCell(floor, side) !== i) {
-          slots.push({ id: baySlot(level, i), label: prefix + 'grow bed ' + ++beds });
+          slots.push({
+            id: baySlot(level, i),
+            socket: 'Medium',
+            label: prefix + 'grow bed ' + ++beds,
+          });
           break;
         }
       }

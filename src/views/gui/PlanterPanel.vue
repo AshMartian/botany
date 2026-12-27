@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { homePlanters } from '@/models/biology/HomePlanters';
+import { homePlanters, fitsSocket } from '@/models/biology/HomePlanters';
 import { originKinds } from '@/models/biology/FlowerGenes';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -18,6 +18,7 @@ const key = ref(''),
   packet = ref(''),
   pending = ref(false),
   message = ref('');
+const fixture = computed(() => slots.value.find((s) => s.id === key.value));
 const plot = computed(() => pots.value?.[key.value]);
 const paused = computed(() => !machines.isMachineEnabled(props.id));
 watch(
@@ -57,15 +58,24 @@ async function act(plant: boolean) {
   <section v-if="slots.length" class="pots" aria-label="Indoor planters">
     <strong>Indoor planters</strong>
     <small
-      >Each planter keeps one compact plant. It grows under power and stays in its pot. Harvest
-      before replacing to save seeds.</small
+      >Plants grow under power and stay in their pots. Harvest before replacing to save
+      seeds.</small
     >
     <select v-model="key" aria-label="Choose planter" :disabled="pending">
       <option v-for="s in slots" :key="s.id" :value="s.id">
-        {{ s.label }} · {{ pots?.[s.id]?.genes.name ?? 'Original foliage' }}
+        {{ s.socket }} · {{ s.label }} · {{ pots?.[s.id]?.genes.name ?? 'Original foliage' }}
       </option>
     </select>
+    <div v-if="fixture" class="capacity">
+      <b>{{ fixture.socket }} socket</b>
+      <span v-if="fixture.socket === 'Small'">Small seeds only</span>
+      <span v-else-if="fixture.socket === 'Medium'">Small or medium seeds</span>
+      <span v-else>All seed sizes</span>
+    </div>
     <template v-if="plot">
+      <small v-if="fixture && !fitsSocket(plot.genes, fixture.socket)"
+        >Established plant · keeps growing here</small
+      >
       <span
         >{{ originKinds(plot.genes).join(' × ') }} · Gen {{ plot.genes.generation }} ·
         {{ Math.floor(plot.growth * 100) }}%</span
@@ -74,7 +84,7 @@ async function act(plant: boolean) {
         Harvest 2 seeds
       </button>
     </template>
-    <SeedPicker v-model="packet" />
+    <SeedPicker v-model="packet" :socket="fixture?.socket" />
     <button :disabled="!packet || pending || paused" @click="act(true)">
       Replace plant · 1 seed
     </button>
@@ -95,6 +105,20 @@ async function act(plant: boolean) {
   border-radius: 10px;
   border: 1px solid #395959;
   font: 14px/1.45 system-ui;
+}
+.capacity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: #c2d7d9;
+}
+.capacity b {
+  border-left: 3px solid #7cdebb;
+  padding-left: 7px;
+  color: #9ce6c7;
 }
 select,
 button {

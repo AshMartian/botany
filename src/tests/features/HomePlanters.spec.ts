@@ -180,3 +180,23 @@ it('agrees with actual unshelved bays, and keys custom fixtures by position acro
   expect(expected()).toEqual(ids);
   expect(homePlanters({ blueprintId: 'industrial_factory_01' })).toEqual([]);
 });
+
+it('gives each kind of fixture the right mature socket, including room edits', () => {
+  const fixtures = (blueprintId: string) => homePlanters({ blueprintId }).map((s) => s.socket);
+  expect(fixtures('habitat_dome_01')).toEqual(['Small', 'Small']);
+  expect(fixtures('hydroponics_01')).toEqual(['Small', 'Small', 'Small']);
+  expect(fixtures('residential_tower_01')).toEqual(['Large', 'Large']);
+  const floorPlan = presetPlan();
+  floorPlan.interiors = {
+    0: {
+      walls: [],
+      items: [
+        { kind: 'pot', x: 4, z: 4, turn: 0 },
+        { kind: 'grow', x: -4, z: 5.25, turn: 0 },
+      ],
+    },
+  };
+  const sockets = homePlanters({ blueprintId: 'residential_tower_01', floorPlan });
+  expect(sockets.slice(0, 2).map((s) => s.socket)).toEqual(['Large', 'Medium']);
+  expect(sockets.slice(2).every((s) => s.socket === 'Medium')).toBe(true);
+});

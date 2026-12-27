@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { GLASSHOUSE } from '@/models/biology/Biosphere';
-import { kindOf, originKinds, type PlantKind } from '@/models/biology/FlowerGenes';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import {
+  crown,
+  groveCrowns,
+  groveObstacles,
+  growingRoom,
+  trainCrown,
+} from '@/models/biology/PlantSpace';
+import { kindOf, originKinds, validFlower, type PlantKind } from '@/models/biology/FlowerGenes';
 import { groundIssue, groundPlan, plantingBeds } from '@/models/biology/GroundPlan';
 import { driftLimit, floorLimit, seedTime } from '@/models/biology/GrovePlants';
 import { sowCost } from '@/models/biology/Garden';
@@ -13,7 +21,8 @@ import type { Point2 } from '@/models/machines/Spatial';
 import SeedPicker from './SeedPicker.vue';
 
 const props = defineProps<{ id: string }>();
-const buildings = useBuildingStore(),
+const pack = useInventoryStore(),
+  buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore();
 const site = computed(() => buildings.placedBuildings.find((s) => s.id === props.id));
@@ -49,6 +58,33 @@ const issue = computed(() => {
         ? 'Feed the grove before planting.'
         : '')
   );
+});
+// Show the projected canopy at shoulder height before spending a seed.
+const canopy = computed(() => {
+  const p = plan.value,
+    bed = h.value,
+    plant = selected.value;
+  const at = plant ?? mark.value;
+  if (!p || !bed || !at || (!plant && issue.value)) return;
+  const genes = plant?.genes ?? pack.items.find((item) => item.stackId === packet.value)?.flower;
+  if (!validFlower(genes)) return;
+  const neighbours = groveCrowns(bed);
+  if (plant) neighbours.delete(plant.id);
+  const self = crown(at, genes);
+  const room = growingRoom(self, [...neighbours.values()], groveObstacles(p), p.radius, [
+    0,
+    ...p.passages.map((a) => a.angle),
+  ]);
+  const edge: number[] = [];
+  for (let i = 0; i < 40; i++) {
+    const a = (i * Math.PI) / 20;
+    edge.push(Math.sin(a) * self.radius, self.height * 0.63, Math.cos(a) * self.radius);
+  }
+  trainCrown(edge, room);
+  const pairs = [];
+  for (let i = 0; i < edge.length; i += 3)
+    pairs.push([-(at.x + edge[i]), at.z + edge[i + 2]].join(','));
+  return { points: pairs.join(' '), crowded: room.pressure > 0.005 };
 });
 const colors: Record<PlantKind, string> = {
   tree: '#97d580',
@@ -172,6 +208,16 @@ watch(
                 :transform="'rotate(' + (-p.angle * 180) / Math.PI + ')'"
               />
             </g>
+            <circle
+              v-for="(f, i) in plan.fixtures"
+              :key="'fixture' + i"
+              :cx="-f.x"
+              :cy="f.z"
+              :r="f.radius"
+              fill="#66594a"
+              stroke="#b29f80"
+              stroke-width=".06"
+            />
             <g v-if="!plan.glass" fill="#5d593e" stroke="#bf9b61" stroke-width=".06">
               <circle
                 v-for="b in plantingBeds"
@@ -201,6 +247,16 @@ watch(
                 stroke-width=".05"
               />
             </g>
+            <polygon
+              v-if="canopy"
+              :points="canopy.points"
+              fill="#99e1b4"
+              fill-opacity=".22"
+              stroke="#bafcd6"
+              stroke-width=".065"
+              stroke-dasharray=".16 .08"
+              pointer-events="none"
+            />
             <g
               v-for="p in plants"
               :key="p.id"
@@ -233,7 +289,11 @@ watch(
               <path d="M-.4 0 H.4 M0 -.4 V.4" />
             </g>
           </svg>
-          <small>↑ From the entrance</small>
+          <small v-if="canopy"
+            >Canopy estimate ·
+            {{ canopy.crowded ? 'Bends toward open space' : 'Room to spread' }}</small
+          >
+          <small v-else>↑ From the entrance</small>
         </div>
         <div class="controls">
           <select

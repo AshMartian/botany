@@ -276,7 +276,13 @@ it('plants in glass, replaces a habitat tray, and only grows a persistent pot wi
   ]);
   for (const id of [1, 3])
     expect(await p.managePlants('glass', { kind: 'collect', plantId: id })).toBe(true);
-  const [tree, other, cap] = pack.items;
+  const [tree, other, cap, secondCap] = pack.items;
+  sites.push({
+    ...sites[0],
+    id: 'tower',
+    blueprintId: 'residential_tower_01',
+    position: { x: 128, y: 0, z: 0 },
+  });
   const slot = 'hydro-1';
   const pot = () => required(p.data.biology?.planters?.home[slot]);
   expect(
@@ -284,15 +290,24 @@ it('plants in glass, replaces a habitat tray, and only grows a persistent pot wi
   ).toBe(false);
   expect(await p.managePlants('home', { kind: 'pot', slot, stackId: cap.stackId })).toBe(true);
   expect(pot().genes).toEqual(cap.flower);
-  expect(await p.managePlants('home', { kind: 'pot', slot, stackId: tree.stackId })).toBe(true);
-  expect(pot().genes).toEqual(tree.flower);
+  expect(await p.managePlants('home', { kind: 'pot', slot, stackId: tree.stackId })).toBe(false);
+  expect(p.message).toMatch(/socket/);
+  expect(pack.items.some((s) => s.stackId === tree.stackId)).toBe(true);
+  expect(pot().genes).toEqual(cap.flower);
+  expect(await p.managePlants('home', { kind: 'pot', slot, stackId: secondCap.stackId })).toBe(
+    true
+  );
+  expect(
+    await p.managePlants('tower', { kind: 'pot', slot: 'lobby-1', stackId: tree.stackId })
+  ).toBe(true);
   expect(
     await p.managePlants('glass', { kind: 'plant', stackId: other.stackId, point: { x: -2, z: 2 } })
   ).toBe(true);
   expect(plants()[4].genes).toEqual(other.flower);
   p.$reset();
   expect(await p.load()).toBe(true);
-  expect(pot().genes).toEqual(tree.flower);
+  expect(pot().genes).toEqual(secondCap.flower);
+  expect(p.data.biology?.planters?.tower['lobby-1'].genes).toEqual(tree.flower);
   expect(
     await p.transact(({ production }) => {
       const bio = required(production.biology);
@@ -303,12 +318,14 @@ it('plants in glass, replaces a habitat tray, and only grows a persistent pot wi
     })
   ).toBe(true);
   expect(await p.managePlants('home', { kind: 'pickPot', slot })).toBe(true);
+  expect(pack.items.slice(-2).map((s) => s.flower)).toEqual([secondCap.flower, secondCap.flower]);
+  expect(await p.managePlants('tower', { kind: 'pickPot', slot: 'lobby-1' })).toBe(true);
   expect(pack.items.slice(-2).map((s) => s.flower)).toEqual([tree.flower, tree.flower]);
   expect(pot().growth).toBe(0.55);
   const bio = required(p.data.biology);
   advancePlanters(
     bio,
-    sites.filter((s) => s.id !== 'home'),
+    sites.filter((s) => s.id !== 'home' && s.id !== 'tower'),
     () => 1,
     p.data
   );

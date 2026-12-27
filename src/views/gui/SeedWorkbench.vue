@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { seedSize } from '@/models/biology/HomePlanters';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -189,7 +190,8 @@ async function submit(study = false) {
         <SeedPreview :genes="hybrid" />
         <div class="traits">
           <small class="ancestry"
-            >{{ originKinds(hybrid).join(' × ') }} · Gen {{ hybrid.generation }}</small
+            >{{ originKinds(hybrid).join(' × ') }} · Gen {{ hybrid.generation }} ·
+            {{ seedSize(hybrid) }} socket</small
           >
           <small class="hint"
             >A sets the shape. B adds features. Swap the parents to change the result.</small

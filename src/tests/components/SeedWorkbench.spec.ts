@@ -4,11 +4,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import SeedWorkbench from '@/views/gui/SeedWorkbench.vue';
+import SeedPicker from '@/views/gui/SeedPicker.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { newBiosphere } from '@/models/biology/Biosphere';
-import { crossFlower, wildFlower } from '@/models/biology/FlowerGenes';
+import { crossFlower, wildFlower, wildPlant } from '@/models/biology/FlowerGenes';
 
 beforeEach(() => {
   setActivePinia(createPinia());
@@ -132,4 +133,32 @@ it('protects game movement keys, allows Escape and blocks duplicate orders durin
   finish?.(false);
   expect(await view.findByText(lab.message)).toBeTruthy();
   expect(order.hasAttribute('disabled')).toBe(false);
+});
+
+it('shows the required socket as the player changes the size dial', async () => {
+  const tree = { ...seed(0), flower: { ...wildPlant('iris', 0, 'tree'), size: 1 } };
+  const vine = { ...seed(1), flower: { ...wildPlant('iris', 1, 'vine'), size: 1 } };
+  const { view, slider, bio } = setup(96, [tree, vine]);
+  bio.flowerStudy = 1;
+  await nextTick();
+  expect(view.getByText(/Large socket/)).toBeTruthy();
+  await fireEvent.update(slider('Size'), '0.65');
+  expect(view.getByText(/Medium socket/)).toBeTruthy();
+});
+
+it('rejects a stale selection when changing sockets and accepts every size on the grove floor', async () => {
+  const tree = { ...seed(0), flower: { ...wildPlant('iris', 0, 'tree'), size: 1 } };
+  const cap = { ...seed(1), flower: wildPlant('iris', 1, 'mushroom') };
+  useInventoryStore().setItems([tree, cap]);
+  const view = render(SeedPicker, { props: { modelValue: tree.stackId, socket: 'Large' } });
+  const choices = () =>
+    Array.from((view.getByLabelText('Choose a seed packet') as HTMLSelectElement).options)
+      .slice(1)
+      .map((o) => o.disabled);
+  expect(choices()).toEqual([false, false]);
+  await view.rerender({ socket: 'Small' });
+  expect(choices()).toEqual([true, false]);
+  expect(view.emitted('update:modelValue')).toContainEqual(['']);
+  await view.rerender({ socket: undefined, modelValue: '' });
+  expect(choices()).toEqual([false, false]);
 });

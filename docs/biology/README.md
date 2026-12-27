@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove)
+[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4)
 
 ![Two branches of living domes surround the residential tower](seven-generations.jpg)
 
@@ -108,7 +108,7 @@ The [specimen generator](../../src/models/biology/Specimen.ts) draws the same pl
 
 [Watch a tree cross spread to generation five](hybrids.mp4) · [Tree × vine](tree-vine.jpg) · [Tree × mushroom](tree-cap.jpg)
 
-The 30-second clip uses scripted inputs, accelerated simulation time and the game’s own biology panels in a test settlement. The lab crosses Iris crown with Mauve coil and Glacier cap. Mauve crown coil grows in the living dome, and Iris crown cap grows in a Glasshouse Forest. Both lines reach generation five. The final two shots show plants raised from the same harvest in a hydroponic cup and a habitat tray.
+The 30-second clip uses scripted inputs, accelerated simulation time and the game’s own biology panels in a test settlement. The lab crosses Iris crown with Mauve coil and Glacier cap. Mauve crown coil grows in the living dome, and Iris crown cap grows in a Glasshouse Forest. Both lines reach generation five. The final two shots predate planter size limits. Trees already growing in those small sockets stay there. New tree seeds need a larger planter.
 
 1. **Find wild seeds.** Feed the Glasshouse Forest with soil, or grow a living dome to 72% and complete Forest succession. At 25% forest cover the **Grove floor** map reveals wild trees, vines and mushrooms. Look for flowers in the three beds or on the glasshouse floor. Select a mature plant and harvest two packets. Wild sources regrow and stay available.
 2. **Choose the shape.** At the seed workbench, Parent A sets the main shape. Parent B adds inherited features. A tree can trail vines or carry mushroom caps on its branches. Reverse the parents to get a climbing or cap-shaped plant with woody features. Later crosses can combine all four groups. The middle control adjusts foliage, leaf count, lobes or petals according to the main shape.
@@ -118,9 +118,32 @@ The 30-second clip uses scripted inputs, accelerated simulation time and the gam
 
 [Living grove and ancestry map](grove-floor.jpg) · [Cap-bearing tree in the glasshouse](glasshouse-tree.jpg) · [Tree in a habitat tray](habitat-planter.jpg)
 
+### Give branches room
+
+[Compare 135 seconds of growth in 11 seconds](growing-space.mp4) · [Preview the canopy on the map](canopy-preview.jpg)
+
+![The same hybrid in open soil, next to a post and beside another tree](growing-space.jpg)
+
+This controlled scene uses the grove growth clock and renderer. The same tree × vine seed grows in each bay. The middle one bends away from a fixed post. The last one shares light with a tree × mushroom rooted 1.19 m away.
+
+Every size can grow on open soil in living domes and glasshouses. Select a seed and mark a spot to preview its likely canopy. A crowded spot can still work. Stems lean into clear space and branches on a crowded side stay shorter. A taller crown can reach over a low obstacle. New seedlings favour clear patches. Thinning a neighbour opens up room again.
+
+The [growth model](../../src/models/biology/PlantSpace.ts) estimates clearance from the mature size of each planted specimen, canopy trunks, beds, paths, nearby equipment and the shell. It trains the mesh before generating normals. The spatial checks use simplified boundaries, so individual leaves can still touch background foliage. [Geometry tests](../../src/tests/features/PlantSpace.spec.ts) measure the space between adjacent trees through six stages at both levels of detail.
+
 ### Bring a variety home
 
-Select **Indoor planters** in a habitat dome, residential tower or hydroponics station. Choose the fixture and a packet, then **Replace plant**. This spends one packet and replaces the original foliage or the previous plant. Harvest before replacing, moving or removing a fixture to keep its variety. Each compact plant grows with power, yields two seeds per harvest and stays in its container. Custom rooms support pots and grow beds. Permanent tower beds stay available while fixtures that fold away at transit doors stay clear.
+| Socket | Locations | Accepted seeds |
+| --- | --- | --- |
+| Small | Habitat hydro trays, hydroponic cups | Small |
+| Medium | Residential grow beds | Small and medium |
+| Large | Tower lobby planters and custom floor pots | All sizes |
+
+The seed workbench shows the smallest socket each cross can use. Parent A sets the growth habit. Try the **Size** dial at 0.8× to fit a tree into a medium grow bed or a vine into a small tray. Sockets check the mature plant even when it is still a seed. Existing plants in older saves keep growing and can be harvested.
+
+[Glacier cap in a small tray](small-socket.jpg) · [Iris crown cap in a large lobby planter](large-socket.jpg)
+
+
+Select **Indoor planters** in a habitat dome, residential tower or hydroponics station. Choose the fixture and a packet, then **Replace plant**. This spends one packet and replaces the original foliage or the previous plant. Harvest before replacing, moving or removing a fixture to keep its variety. Each indoor plant grows with power, yields two seeds per harvest and stays in its container. Custom rooms support pots and grow beds. Permanent tower beds stay available while fixtures that fold away at transit doors stay clear.
 
 Detailed models appear near the player. The game draws up to eight nearby household plants per building, returning distant fixtures to their standard foliage. The saved plants continue growing. The [seed and save checks](../../src/tests/features/FlowerActions.spec.ts), [planter checks](../../src/tests/features/HomePlanters.spec.ts) and [network checks](../../src/tests/features/RootNetwork.spec.ts) cover the main interactions.
 

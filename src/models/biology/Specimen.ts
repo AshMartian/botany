@@ -2,6 +2,8 @@ import { Color3, PBRMaterial, TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { ramp } from './DomeProfile';
 import { kindOf, originKinds, type FlowerGenes } from './FlowerGenes';
+import { specimenHeight, trainCrown, type GrowingRoom } from './PlantSpace';
+export { specimenHeight } from './PlantSpace';
 import { Layer } from './OrganicLayer';
 
 const tau = Math.PI * 2;
@@ -11,29 +13,14 @@ const hue = (h: number, s: number, v: number) =>
 const radial = (p: Vector3, a: number, r: number, y: number) =>
   new Vector3(p.x + r * Math.sin(a), p.y + y, p.z + r * Math.cos(a));
 
-/** Mature height in metres, including the crown. Used for framing and clearance. */
-export function specimenHeight(genes: FlowerGenes) {
-  switch (kindOf(genes)) {
-    case 'tree':
-      return 3.5 + 1.25 * (genes.size - 0.65);
-    case 'mushroom':
-      return (
-        (1.205 + 0.18 * genes.curl + (genes.kinds?.includes('flower') ? 0.248 : 0)) * genes.size
-      );
-    case 'vine':
-      return 1.58 * genes.size;
-    case 'flower':
-      return (genes.form === 'fan' ? 1.43 : 1.55) * genes.size;
-  }
-}
-
 // One mesh per specimen. Close and distant meshes use the same axes and
 // growth curves, so changing detail never rerolls a limb or a flower.
 export function buildSpecimen(
   root: TransformNode,
   genes: FlowerGenes,
   age: number,
-  distant = false
+  distant = false,
+  room?: GrowingRoom
 ): TransformNode {
   const lowDetail = distant || age < 0.22;
   const node = new TransformNode(root.name + '_specimen_' + genes.key, root.getScene());
@@ -639,6 +626,7 @@ export function buildSpecimen(
     p[i + 1] = Math.max(0, p[i + 1] * size);
     p[i + 2] *= scale;
   }
+  if (room) trainCrown(layer.positions, room);
   const mesh = layer.finish(node, node.name + '_flower', 'tissue');
   mesh.metadata = { decorative: true, speciesKey: genes.key };
   mesh.isPickable = mesh.checkCollisions = false;

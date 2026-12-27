@@ -8,6 +8,7 @@ import { Layer } from '@/models/biology/OrganicLayer';
 import { gardenBeds, gardenThreshold } from '@/models/biology/Garden';
 import { airlock } from '@/models/biology/Airlock';
 import { flowerBeds } from '@/models/biology/FlowerGenes';
+import { groundPlan } from '@/models/biology/GroundPlan';
 import { flowerView } from '@/models/biology/FlowerView';
 import { gardenView } from '@/models/biology/GardenView';
 import { grafts } from '@/models/biology/Grafts';
@@ -164,7 +165,12 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
   const player = usePlayerStore();
   const model = models.get(root);
   const garden = model && gardenView(root);
-  const flowers = model || type === GLASSHOUSE ? flowerView(root, type === GLASSHOUSE) : undefined;
+  const flowers =
+    model || type === GLASSHOUSE
+      ? flowerView(root, type === GLASSHOUSE, (bed) =>
+          groundPlan(site, bed, type === GLASSHOUSE, toRaw(buildings.placedBuildings))
+        )
+      : undefined;
   const drift = model && sporeDrift(root, site);
   let forest = model?.forest;
   let threads: Mesh | undefined,
@@ -427,7 +433,7 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
         node.scaling.y = Math.max(0.001, clamp(scale));
       }
     }
-    flowers?.(bed, distance);
+    flowers?.(bed, distance, walks, clock);
     if (!bed || !near) return;
     garden?.(bed, clock);
     if (data && drift) drift(data, dt, clock, toRaw(buildings.placedBuildings));
