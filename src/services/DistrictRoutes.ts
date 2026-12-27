@@ -6,7 +6,7 @@ import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { Resident } from './Residents';
 
 export const TOWER = 'residential_tower_01';
-const FACTORY = 'industrial_factory_01';
+export const FACTORY = 'industrial_factory_01';
 const DOME = 'mycelium_dome_01';
 const LIVING = 'living_dome_01';
 export const district = (b: PlacedBuildingData) =>

@@ -21,7 +21,15 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useTransitStore } from '@/stores/transitStore';
 import { useAppStore } from '@/stores/appStore';
-import { districtRoutes, district, point, shuttleOffset, lanes, type Link } from './DistrictRoutes';
+import {
+  districtRoutes,
+  district,
+  FACTORY,
+  point,
+  shuttleOffset,
+  lanes,
+  type Link,
+} from './DistrictRoutes';
 const white = '#cadce6',
   steel = '#46596e',
   dark = '#202e40',
@@ -252,6 +260,10 @@ class Parts {
 
 function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
   const { length, yaw, road } = link;
+  // Reserve the axial belt run even before a factory orders its first shipment.
+  // The conveyor ends at 0.415 m and the near kerb starts at 1.94 m.
+  const freight = link.a.blueprintId === FACTORY || link.b.blueprintId === FACTORY;
+  const pierSide = freight ? 1.2 : 0;
   const firstPane = glass.shapes.length;
   const batches = [frame, glass, lights].map((batch) => ({ batch, first: batch.shapes.length }));
   const startInset = link.sideA === undefined ? 0 : 0.48;
@@ -317,7 +329,7 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       yaw + Math.PI / 2
     );
     if (i > 0 && i < sections && i % 2 === 1) {
-      const p = point(link, d);
+      const p = point(link, d, pierSide);
       const y = window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? p.y - 5.4;
       frame.beam(
         steel,
@@ -327,12 +339,20 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
         0.7,
         yaw
       );
-      frame.drum(white, p.x, y + 0.14, p.z, 1.44, 1.1, 0.45);
+      frame.drum(white, p.x, y + 0.14, p.z, freight ? 1.24 : 1.44, 1.1, 0.45);
       frame.drum(amber, p.x, y + 0.42, p.z, 0.97, 0.97, 0.11);
+      const collar = p.add(new Vector3(0, -1.55, 0));
+      if (freight) {
+        // The cantilever bears under both deck rails, clear of the belt and its freight.
+        const tip = point(link, d, -1.12);
+        tip.y -= 0.48;
+        frame.beam(steel, tip, p.add(new Vector3(0, -0.48, 0)), 0.46, 0.36, yaw + Math.PI / 2);
+        frame.beam(white, collar, tip, 0.28, 0.25, yaw + Math.PI / 2);
+      }
       for (const dir of [-1, 1]) {
         const anchor = point(link, d + dir * 1.6);
         anchor.y -= 0.32;
-        frame.beam(white, p.add(new Vector3(0, -1.55, 0)), anchor, 0.27, 0.22, yaw);
+        frame.beam(white, collar, anchor, 0.27, 0.22, Math.atan2(anchor.x - p.x, anchor.z - p.z));
       }
       frame.drum(dark, p.x, p.y - 1.62, p.z, 0.98, 0.98, 0.24);
       frame.drum(amber, p.x, p.y - 1.51, p.z, 0.99, 0.99, 0.055);

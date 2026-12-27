@@ -4,6 +4,7 @@ import {
   area,
   CORE,
   copyPlan,
+  GRID,
   MAX_DECKS,
   planIssue,
   plotCost,
@@ -78,6 +79,7 @@ function locked(i: number) {
 }
 let pointer = -1;
 let painting = false;
+let previousBay = -1;
 function paint(i: number) {
   if (locked(i) || floor.value[i] === brush.value) return;
   // Undo a whole stroke, including any upper bays removed with their support.
@@ -94,6 +96,7 @@ function paint(i: number) {
 function endStroke() {
   pointer = -1;
   painting = false;
+  previousBay = -1;
 }
 function start(e: PointerEvent) {
   if (e.button !== 0 || !e.isPrimary) return;
@@ -101,10 +104,53 @@ function start(e: PointerEvent) {
   (e.currentTarget as HTMLElement).setPointerCapture(pointer);
   stroke(e);
 }
+function stepTo(i: number) {
+  // Corner contacts have no doorway. For diagonal paint, use an existing
+  // shared wall or fill one supported corner, consistently in either direction.
+  // Erasing must never clear an extra column of rooms.
+  const step = Math.abs(i - previousBay);
+  if (
+    previousBay >= 0 &&
+    (step === GRID - 1 || step === GRID + 1) &&
+    brush.value !== '.' &&
+    floor.value[previousBay] !== '.' &&
+    (floor.value[i] !== '.' || !locked(i))
+  ) {
+    const a = Math.floor(previousBay / GRID) * GRID + (i % GRID);
+    const b = Math.floor(i / GRID) * GRID + (previousBay % GRID);
+    if (floor.value[a] === '.' && floor.value[b] === '.') {
+      const first = Math.min(a, b);
+      paint(locked(first) ? Math.max(a, b) : first);
+    }
+  }
+  paint(i);
+  previousBay = i;
+}
 function stroke(e: PointerEvent) {
   if (pointer !== e.pointerId) return;
-  const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-bay]');
-  if (hit) paint(Number(hit.dataset.bay));
+  const hit = document.elementFromPoint(e.clientX, e.clientY);
+  if (!(e.currentTarget as HTMLElement).contains(hit)) {
+    previousBay = -1;
+    return;
+  }
+  const bay = hit?.closest<HTMLElement>('[data-bay]');
+  if (!bay) return;
+  const next = Number(bay.dataset.bay);
+  if (next === previousBay) return;
+  // Fast swipes can cross several bays between events. Route each sample
+  // through paint so the lift, locked bays and whole-stroke undo still apply.
+  if (previousBay >= 0) {
+    const x = previousBay % GRID,
+      y = Math.floor(previousBay / GRID);
+    const dx = (next % GRID) - x,
+      dy = Math.floor(next / GRID) - y;
+    const steps = Math.max(Math.abs(dx), Math.abs(dy));
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      stepTo(Math.round(y + t * dy) * GRID + Math.round(x + t * dx));
+    }
+  }
+  stepTo(next);
 }
 const mass = computed(() =>
   plan.value.floors.flatMap((row, h) =>

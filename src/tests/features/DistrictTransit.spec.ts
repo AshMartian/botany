@@ -53,6 +53,41 @@ test('district routes are sparse, independent of input order, and bounded by ter
   expect(trip(5, 4, 1)).toMatchObject({ forward: false, d: 3.75 });
 });
 
+test('an angled factory span leaves the loaded belt and shuttle kerb clear of its footings', () => {
+  setActivePinia(createPinia());
+  const scene = new Scene(new NullEngine());
+  scene.activeCamera = new FreeCamera('cam', Vector3.Zero(), scene);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
+  useBuildingStore().placedBuildings = [
+    site('mill', -11.21, 6.86, 'industrial_factory_01'),
+    site('press', 11.71, -5.36, 'industrial_factory_01'),
+  ];
+  try {
+    startDistrictTransit(scene);
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    const [line] = lanes.get(scene) ?? [];
+    const network = scene.getMeshByName('District transit');
+    if (!line || !network) throw Error('Expected a factory connection');
+    network.computeWorldMatrix(true);
+    const direction = point(line, 1).subtract(line.start);
+    const hits = (side: number, height: number) => {
+      const start = point(line, 0, side);
+      start.y = height;
+      return new Ray(start, direction, line.length).intersectsMesh(network).hit;
+    };
+    // Probe the actual triangles along the full route, including the flared bases.
+    for (const height of [0.1, 0.29, 0.46, 0.8, 1.2]) {
+      for (const side of [-0.44, 0, 0.44, 1.89]) expect(hits(side, height)).toBe(false);
+      expect(hits(1.2, height)).toBe(true);
+    }
+  } finally {
+    scene.getEngine().dispose();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
 test('two connected stations use one paid asynchronous launch, with no duplicate or free flight', async () => {
   setActivePinia(createPinia());
   const scene = new Scene(new NullEngine());
