@@ -77,6 +77,7 @@ import { advanceTrade, validTrade, type TradeOrder } from './Trade';
 import { validWaterCredit, type WaterCredit } from './UtilityTransfers';
 import {
   CraftingRegistry,
+  recipeOutputs,
   createCraftedItem,
   type CraftableItemId,
 } from '@/models/building/CraftingRecipe';
@@ -209,7 +210,7 @@ export function productionItemIds(): string[] {
     'dome_spore',
     'iron_ore',
     'silica_ore',
-    ...new Set(CraftingRegistry.getAllRecipes().map((r) => r.outputItemId)),
+    ...new Set(CraftingRegistry.getAllRecipes().flatMap((r) => Object.keys(recipeOutputs(r)))),
     'water_ice',
     'frozen_co2',
   ];
@@ -259,7 +260,8 @@ function advanceOrder(
   capacity: number,
   colonyLevel: number,
   efficiency: number,
-  index?: number
+  index?: number,
+  factoryPowered = false
 ) {
   if (!order.recipeId || !order.batches) {
     order.status = 'Select recipe and batches';
@@ -276,6 +278,10 @@ function advanceOrder(
   }
   if (recipe.retired) {
     order.status = recipe.retired;
+    return;
+  }
+  if ((recipe.poweredOnly || recipe.requiresFactory) && !factoryPowered) {
+    order.status = 'Requires a powered industrial factory bay';
     return;
   }
   if (recipe.level && colonyLevel < recipe.level) {
@@ -297,13 +303,17 @@ function advanceOrder(
       return;
     }
   }
-  const output = index === undefined ? undefined : outputPaths(unit, index);
-  if (output && !output.length) {
+  const outputs = Object.entries(recipeOutputs(recipe)).map(([id, quantity]) => ({
+    id,
+    quantity,
+    paths: index === undefined ? undefined : outputPaths(unit, index, id),
+  }));
+  if (outputs.some((o) => o.paths && !o.paths.length)) {
     order.status = 'Waiting for output belt';
     return;
   }
   const removed = inputs.reduce((sum, q) => sum + q.quantity, 0);
-  if (usedCapacity(unit) - removed + recipe.outputQuantity > capacity) {
+  if (usedCapacity(unit) - removed + outputs.reduce((n, o) => n + o.quantity, 0) > capacity) {
     order.status = 'Output buffer full';
     return;
   }
@@ -318,15 +328,12 @@ function advanceOrder(
       if (!order.received[id]) delete order.received[id];
     } else unit.stock[id] -= quantity;
   }
-  if (output) {
-    for (const [belt, quantity] of allocateLoads(
-      output,
-      'split',
-      recipe.outputQuantity,
-      () => recipe.outputQuantity
-    ))
-      belt.cargo = { quantity, progress: 0 };
-  } else storeOutput(unit, recipe.outputItemId, recipe.outputQuantity);
+  for (const { id, quantity, paths } of outputs) {
+    if (paths) {
+      for (const [belt, count] of allocateLoads(paths, 'split', quantity, () => quantity))
+        belt.cargo = { quantity: count, progress: 0 };
+    } else storeOutput(unit, id, quantity);
+  }
   wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   order.batches--;
@@ -538,7 +545,10 @@ export function advanceProduction(
             bufferCapacity(site.blueprintId),
             colonyLevel,
             efficiency,
-            index
+            index,
+            site.blueprintId === 'industrial_factory_01' &&
+              site.factoryLayout === 1 &&
+              !!energy?.bay(site.id, index)
           );
           if (bay.batches) queued++;
           if (bay.status === 'Processing') running++;
