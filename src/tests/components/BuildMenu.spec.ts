@@ -198,6 +198,25 @@ describe('BuildMenu.vue', () => {
     expect(buildingStore.isBuildModeActive).toBe(true);
   });
 
+  test('can spend a partial batch on a suggested order while preserving explicit batch sizes', async () => {
+    const { getByTestId, getByLabelText, buildingStore } = renderBuildMenu({
+      items: [makeRegolithStack(5)],
+    });
+    await fireEvent.click(getByTestId('tab-craft'));
+    await fireEvent.click(getByTestId('inspect-recipe-craft_wire'));
+    await fireEvent.click(getByTestId('ingredient-iron'));
+    expect(getByTestId('book-craft')).toHaveTextContent('Craft 1 Iron now');
+    await fireEvent.click(getByLabelText('More batches'));
+    expect(getByTestId('book-craft')).toBeDisabled();
+    await fireEvent.click(getByLabelText('Fewer batches'));
+    expect(getByTestId('book-craft')).toBeDisabled();
+    await fireEvent.click(getByLabelText('Fewer batches'));
+    await fireEvent.click(getByTestId('book-craft'));
+    await waitFor(() => expect(buildingStore.getResourceCount('Iron')).toBe(1));
+    expect(buildingStore.getResourceCount('Regolith')).toBe(2);
+    expect(getByTestId('book-craft')).toBeDisabled();
+  });
+
   test('closes menu on Escape key and backdrop click', async () => {
     const { getByTestId, buildingStore } = renderBuildMenu({ isBuildModeActive: true });
 

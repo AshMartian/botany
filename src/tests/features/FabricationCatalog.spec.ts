@@ -29,6 +29,8 @@ it('reads configured structure, furniture and station entries without spending a
   if (!pylon || !sofa) throw Error('Fixture missing');
   const stock = Object.freeze({ iron: 1, wire: 3, alloy_frame: 1, fiber_roll: 2 });
   const quote = catalog.quote({ ...pylon, resourceCost: { Iron: 5, Wire: 3 } }, stock);
+  expect(catalog.quote(recipe('refine_iron'), { regolith: 5 }, 2).readyBatches).toBe(1);
+  expect(catalog.quote(recipe('spin_fiber'), { regolith: 20, water: 2 }, 4).readyBatches).toBe(2);
   expect(quote.cost[0]).toMatchObject({ id: 'iron', missing: 4 });
   expect(catalog.quote(sofa, stock).funded).toBe(true);
   expect(catalog.quote(recipe('craft_wire'), stock, 3).bill).toEqual({ Iron: 6 });

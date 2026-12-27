@@ -23,7 +23,7 @@ Choose a material in the structure quote to see how much you need. Use **Recipe 
 
 ![The player has 55 regolith. Refining 15 iron would leave just 10 of the 18 needed for the factory.](../progression/iron.jpg)
 
-- **Craft** spends materials from your pack and, when enabled, eligible Storage Zones within 300 m. Check the orange warning if a recipe draws on stock the structure needs too. The book updates after each order and offers the next missing part or a placement preview.
+- **Craft** spends materials from your pack and, when enabled, eligible Storage Zones within 300 m. Check the orange warning if a recipe draws on stock the structure needs too. If you have enough for part of a suggested order, the button shows exactly how much you can make now. Batch sizes you set yourself stay exact. The book updates after each order and offers the next missing part or a placement preview.
 - **Queue** schedules work on a compatible processor within 80 m. **Load** supplies the machine buffer from available inventory. Feed any connected bay inlets by belt. A machine needs power and buffer space to finish. Use **Collect** or route the output to storage.
 - Select a machine image to see its construction bill. The [membrane recipe](../progression/membrane.jpg) needs an Assembly cell in an Industrial Factory. Its setup cost appears beneath the factory construction bill. Install the cell in the factory before ordering.
 - Search for *sofa* or *couch* to find its parts. Place the sofa in a tower floor plan. Saving the remodel spends materials for newly added pieces. You can move existing furniture for free.

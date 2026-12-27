@@ -143,7 +143,12 @@ export class FabricationCatalog {
       const have = stock[id] ?? stock[name] ?? 0;
       return { id, name, amount, stock: have, missing: Math.max(0, amount - have) };
     });
-    return { bill, cost, funded: cost.every((row) => !row.missing) };
+    const readyBatches = cost.reduce(
+      (ready, row) =>
+        row.amount ? Math.min(ready, Math.floor(row.stock / (row.amount / batches))) : ready,
+      batches
+    );
+    return { bill, cost, readyBatches, funded: readyBatches === batches };
   }
   stations(recipe: ICraftingRecipe) {
     const stations = [];

@@ -47,6 +47,9 @@ test('fund a pylon from raw regolith, navigate ingredient history, preview, plac
   await id('book-next').click();
   await expect(id('book-item')).toHaveText('Iron');
   await id('book-craft').click();
+  await expect(id('book-ready')).toContainText('Power Pylon materials ready');
+  await expect(id('book-ready')).toContainText('3 Wire');
+  await expect(id('recipe-book').getByText(/Gather [0-9]+ Regolith/)).toHaveCount(0);
   await expect(id('book-preview')).toHaveText('Preview Power Pylon');
   await id('book-preview').click();
   await expect(page.getByTestId('selected-structure')).toHaveAttribute(

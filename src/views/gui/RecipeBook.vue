@@ -90,10 +90,21 @@ function followPart() {
   const part = nextPart.value;
   if (!disabled.value && part) pages.value = [{ item: part.id, need: part.amount }];
 }
+// Offer a smaller immediate craft only for an automatically suggested quantity.
+// An explicit order from the stepper or the catalog stays exact.
+const craftCount = computed(() => {
+  if (!page.value.need || page.value.batches || recipe.value?.automationOnly) return batches.value;
+  return bill.value?.readyBatches || batches.value;
+});
 // Warn before turning material already counted in the structure quote into parts.
 const competing = computed(() => {
-  if (!props.target || !recipe.value || !bill.value?.funded || filled.value) return [];
-  return bill.value.cost.flatMap((input) => {
+  if (!props.target || !recipe.value || filled.value) return [];
+  const paid =
+    craftCount.value === batches.value
+      ? bill.value
+      : catalog.value.quote(recipe.value, stock.value.available, craftCount.value);
+  if (!paid?.funded) return [];
+  return paid.cost.flatMap((input) => {
     const needed = targetQuote.value?.cost.find((c) => c.id === input.id)?.amount;
     const left = input.stock - input.amount;
     return needed && left < needed ? [{ ...input, needed, left }] : [];
@@ -118,13 +129,13 @@ const required = computed(() =>
     : undefined
 );
 const check = computed(() =>
-  recipe.value ? buildings.canCraftRecipe(recipe.value.id, batches.value) : undefined
+  recipe.value ? buildings.canCraftRecipe(recipe.value.id, craftCount.value) : undefined
 );
 const filled = computed(
   () => page.value.need !== undefined && short.value === 0 && !page.value.batches
 );
 const steps = computed(() => {
-  if (!bill.value || bill.value.funded) return;
+  if (filled.value || !bill.value || bill.value.funded) return;
   const schedule = plan(bill.value.bill);
   return {
     ...schedule,
@@ -189,7 +200,7 @@ watch(page, async () => {
 async function make() {
   const r = recipe.value;
   if (disabled.value || !r || !check.value?.ok || filled.value) return;
-  const amount = batches.value;
+  const amount = craftCount.value;
   busy(true);
   try {
     const result = await buildings.craftRecipe(r.id, amount);
@@ -333,6 +344,23 @@ function stationLabel(r: ICraftingRecipe) {
             }}</span>
           </div>
         </div>
+        <section
+          v-if="filled && target && targetQuote?.funded"
+          class="ready"
+          data-testid="book-ready"
+        >
+          <span class="finish-model"><BlueprintTurntable :blueprint="target" /></span>
+          <div>
+            <strong>{{ target.name }} materials ready</strong>
+            <div class="receipt">
+              <span v-for="row in targetQuote.cost" :key="row.id"
+                ><ResourceItemIcon :item="row.id" decorative /> {{ row.amount }}
+                {{ row.name }}</span
+              >
+            </div>
+            <small>Preview the site to check for extra terrain costs.</small>
+          </div>
+        </section>
         <p v-if="site">{{ site.description }}</p>
         <p v-if="furnishing">
           Place this piece in the tower floor editor. Saving the design uses parts for new pieces.
@@ -392,7 +420,7 @@ function stationLabel(r: ICraftingRecipe) {
         </template>
         <template v-if="bill">
           <h4>
-            {{ site ? 'Construction materials' : 'Ingredients' }}
+            {{ site ? 'Construction materials' : filled ? 'For another batch' : 'Ingredients' }}
             <small>Available / required</small>
           </h4>
           <div class="inputs">
@@ -494,10 +522,13 @@ function stationLabel(r: ICraftingRecipe) {
             :disabled="disabled || !check?.ok"
             @click="make"
           >
-            <WorldBuildIcon name="build" />Craft {{ recipe.outputQuantity * batches }}
-            {{ catalog.name(item) }}
+            <WorldBuildIcon name="build" />Craft {{ recipe.outputQuantity * craftCount }}
+            {{ catalog.name(item) }}{{ craftCount < batches ? ' now' : '' }}
           </button>
           <small v-if="!filled && !check?.ok">{{ check?.reason }}</small>
+          <small v-else-if="!filled && craftCount < batches"
+            >{{ craftCount }} of {{ batches }} batches ready</small
+          >
         </template>
         <button
           class="cta"
@@ -865,8 +896,12 @@ footer {
   background: #b3f2ff;
   color: #0a2534;
 }
-.actions .cta:disabled {
-  opacity: 0.66;
+.book .actions button.cta:disabled {
+  background: #213d4b;
+  border: 1px solid #38586b;
+  color: #aac1cf;
+  opacity: 1;
+  cursor: not-allowed;
 }
 .actions .storage[aria-pressed='false'] {
   color: #ffcfad;
@@ -1002,6 +1037,48 @@ footer {
   .inputs button.input {
     min-height: 44px;
     padding-block: 3px;
+  }
+}
+.ready {
+  background: #103238;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid #397265;
+  border-radius: 9px;
+}
+.ready strong {
+  color: #a1efcf;
+  display: block;
+  font-size: 15px;
+}
+.ready .finish-model {
+  display: block;
+  width: 95px;
+  flex: none;
+  height: 88px;
+}
+.receipt,
+.receipt span {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.receipt {
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 7px 0;
+  font-size: 13px;
+}
+.receipt .resource-item-icon {
+  width: 23px;
+  height: 23px;
+}
+@container (max-width:400px) {
+  .ready .finish-model {
+    width: 66px;
+    height: 72px;
   }
 }
 </style>
