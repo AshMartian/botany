@@ -6,6 +6,14 @@ import {
 } from '@/models/performance/QualityProfiles';
 import { useAppStore } from './appStore';
 const KEY = 'terraform-performance-v1';
+const detailKey = 'terraform-supersample-v1';
+function detailPreference() {
+  try {
+    return localStorage.getItem(detailKey) === '1';
+  } catch {
+    return false;
+  }
+}
 function preference(): QualityMode {
   try {
     const query =
@@ -18,9 +26,22 @@ function preference(): QualityMode {
   }
 }
 export const usePerformanceStore = defineStore('performance', {
-  state: () => ({ mode: preference(), panelOpen: false, recording: false }),
+  state: () => ({
+    mode: preference(),
+    supersample: detailPreference(),
+    panelOpen: false,
+    recording: false,
+  }),
   getters: { quality: (state) => resolveQuality(state.mode, useAppStore().isMobile) },
   actions: {
+    setSupersample(enabled: boolean) {
+      this.supersample = enabled;
+      try {
+        localStorage.setItem(detailKey, enabled ? '1' : '0');
+      } catch {
+        /* Session only. */
+      }
+    },
     setMode(mode: QualityMode) {
       if (!isQualityMode(mode)) return;
       this.mode = mode;

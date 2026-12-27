@@ -1,13 +1,5 @@
-import {
-  AbstractMesh,
-  Color3,
-  Matrix,
-  Mesh,
-  PBRMaterial,
-  Scene,
-  TransformNode,
-  Vector3,
-} from '@babylonjs/core';
+import { animateDoor } from './PressureDoors';
+import { AbstractMesh, Color3, Mesh, PBRMaterial, Scene, TransformNode } from '@babylonjs/core';
 import { toRaw } from 'vue';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { trackEquipment, trackFactoryRoom } from './FactoryVisibility';
@@ -27,7 +19,7 @@ import { bayZ, setMillSlots, equipFactory, millLane, millStation, rollerTop } fr
 
 type Type = 'residential_tower' | 'industrial_factory';
 
-function finishes(root: TransformNode, prefix: string) {
+export function finishes(root: TransformNode, prefix: string) {
   function paint(name: string, hex: string, metal: number, rough: number, glow = 0) {
     const mat = new PBRMaterial(prefix + '_' + name, root.getScene());
     mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
@@ -48,62 +40,6 @@ function finishes(root: TransformNode, prefix: string) {
   };
 }
 export type Palette = ReturnType<typeof finishes>;
-
-interface Airlock {
-  root: TransformNode;
-  panels: TransformNode[];
-  z: number;
-  offset: number;
-}
-const airlocks = new WeakMap<Scene, Set<Airlock>>();
-
-// One proximity check per entrance, in the building's own frame. Moving a base
-// across the world origin or rotating a placement does not change its sensor.
-function animateDoor(door: Airlock) {
-  const scene = toRaw(door.root.getScene());
-  let doors = airlocks.get(scene);
-  if (!doors) {
-    const registry = new Set<Airlock>();
-    doors = registry;
-    airlocks.set(scene, registry);
-    const inverse = Matrix.Identity(),
-      local = Vector3.Zero();
-    scene.onBeforeRenderObservable.add(() => {
-      if (!registry.size) return;
-      const head = toRaw(globalThis.camera?.meshHead);
-      const visitor =
-        head && !head.isDisposed() && toRaw(head.getScene()) === scene
-          ? head.getAbsolutePosition()
-          : scene.activeCamera?.globalPosition;
-      if (!visitor) return;
-      const dt = Math.min(100, scene.getEngine().getDeltaTime() || 16.67) / 1000;
-      for (const lock of registry) {
-        if (!lock.root.isEnabled()) continue;
-        if (!lock.offset && Vector3.DistanceSquared(lock.root.position, visitor) > 14 * 14)
-          continue;
-        lock.root.computeWorldMatrix().invertToRef(inverse);
-        Vector3.TransformCoordinatesToRef(visitor, inverse, local);
-        const hold = lock.offset > 0 ? 0.7 : 0;
-        const near =
-          Math.abs(local.z - lock.z) < 3.8 + hold &&
-          Math.abs(local.x) < 2.12 + hold &&
-          local.y > -1 &&
-          local.y < 4.65;
-        const next = near
-          ? Math.min(1, lock.offset + dt * 3.5)
-          : Math.max(0, lock.offset - dt * 1.7);
-        if (next === lock.offset) continue;
-        lock.offset = next;
-        const travel = 1.54 * next * next * (3 - 2 * next);
-        lock.panels[0].position.x = -travel;
-        lock.panels[1].position.x = travel;
-      }
-    });
-    scene.onDisposeObservable.addOnce(() => airlocks.delete(scene));
-  }
-  doors.add(door);
-  door.root.onDisposeObservable.addOnce(() => airlocks.get(scene)?.delete(door));
-}
 
 function entrance(p: MachineParts, m: Palette, front: number, entry: number) {
   const span = entry - front;
@@ -661,6 +597,9 @@ interface Kit {
   sources: Map<string, Mesh[]>;
 }
 const kits = new WeakMap<Scene, Kit>();
+// A factory can also own live signals and workcells. Only the shell belongs
+// to the resize operation, even if other systems attach meshes to this root.
+const factoryShells = new WeakSet<AbstractMesh>();
 
 function assemble(
   parent: TransformNode,
@@ -683,6 +622,8 @@ function assemble(
   }
   for (const source of sources) {
     const instance = source.createInstance(parent.name + source.name.slice(name.length));
+    if (key === 'factory' || key === 'empty_factory' || key === 'expanded_factory')
+      factoryShells.add(instance);
     instance.parent = parent;
     instance.isPickable = instance.isVisible = true;
   }
@@ -770,7 +711,7 @@ export function mountFactoryParts(parent: TransformNode, meshes: AbstractMesh[])
 // and their interaction identities all survive the floor upgrade.
 function resizeFloor(root: TransformNode, kit: Kit, expanded: boolean) {
   if (!!root.metadata?.expanded === expanded) return;
-  const retired = new Set(root.getChildMeshes(true).filter((m) => !m.metadata?.oreMill));
+  const retired = new Set(root.getChildMeshes(true).filter((m) => factoryShells.has(m)));
   unregister(retired);
   for (const mesh of retired) mesh.dispose(false, false);
   root.metadata.expanded = expanded;
@@ -779,7 +720,7 @@ function resizeFloor(root: TransformNode, kit: Kit, expanded: boolean) {
   );
   mountFactoryParts(
     root,
-    root.getChildMeshes(true).filter((m) => !m.metadata?.oreMill)
+    root.getChildMeshes(true).filter((m) => factoryShells.has(m))
   );
 }
 

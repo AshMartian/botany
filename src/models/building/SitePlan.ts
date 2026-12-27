@@ -1,3 +1,4 @@
+import { planRadius } from '@/models/building/FloorPlan';
 import { bioStations } from '../biology/Biosphere';
 import { BuildRegistry } from './BuildRegistry';
 import {
@@ -168,7 +169,14 @@ export function quoteLine(
     for (const s of sites) {
       if (s === a || s === b || [PAD, 'hauler_01'].includes(s.blueprintId)) continue;
       const bp = BuildRegistry.getById(s.blueprintId);
-      if (intersectsRun(points, line.kind, s.position, bp?.footprintRadius ?? 2))
+      if (
+        intersectsRun(
+          points,
+          line.kind,
+          s.position,
+          s.floorPlan ? planRadius(s.floorPlan) : (bp?.footprintRadius ?? 2)
+        )
+      )
         return 'Add a bend around ' + (bp?.name ?? 'the structure') + '.';
     }
     return '';

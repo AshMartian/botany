@@ -1,3 +1,4 @@
+import { doorwayInfluence } from '@/models/building/PressureDoors';
 import { shuttleObstruction } from '@/services/DistrictRoutes';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
@@ -40,6 +41,7 @@ export default class Camera {
   private readonly touch = useAppStore().isMobile;
   public zoomFactor = this.touch ? 1.34 : 1.0;
 
+  private doorway = 0;
   private toolSide = 0;
   private get shoulderX(): number {
     const held = useInventoryStore().loadout?.hand?.id;
@@ -158,10 +160,16 @@ export default class Camera {
     const pivot = head.position.clone();
     const portrait = window.innerWidth <= 640 && window.innerHeight >= window.innerWidth;
     const moving = this.player?.move.forward.isMoving;
+    const threshold = workshop ? 0 : doorwayInfluence(this.scene);
+    this.doorway = Scalar.Lerp(this.doorway, threshold, 1 - Math.pow(0.78, frames));
     const desired = workshop
       ? (portrait ? 3.85 : 2.65) * workshop.zoom
-      : MAX_DIST_CAMERA_Z * this.zoomFactor - SHOULDER_OFFSET_Z + (moving ? 1.2 : 0);
-    const ease = 1 - Math.pow(workshop ? 0.78 : 0.98, frames);
+      : Scalar.Lerp(
+          MAX_DIST_CAMERA_Z * this.zoomFactor - SHOULDER_OFFSET_Z + (moving ? 1.2 : 0),
+          2.48 * this.zoomFactor,
+          this.doorway
+        );
+    const ease = 1 - Math.pow(workshop ? 0.78 : 0.98 - 0.13 * this.doorway, frames);
     const distance = switching ? desired : Scalar.Lerp(-this.actualDistance, desired, ease);
     // Orbit the torso for inspection and low angles. The gameplay aim point
     // stays at its usual shoulder height for level and downward views.
@@ -177,7 +185,7 @@ export default class Camera {
       ? portrait
         ? 0
         : -halfHeight * aspect * (panelWidth / window.innerWidth)
-      : this.shoulderX;
+      : this.shoulderX * (1 - 0.94 * this.doorway);
     const up = workshop
       ? portrait
         ? halfHeight * 0.32

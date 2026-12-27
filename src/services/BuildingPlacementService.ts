@@ -1,3 +1,4 @@
+import { planRadius } from '@/models/building/FloorPlan';
 import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
 import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -48,6 +49,7 @@ export function activePlacement() {
 const MAX_CAMERA_RAY_DISTANCE = 35;
 const MIN_PLAYER_PLACEMENT_DIST = 2.0;
 export const MAX_PLAYER_PLACEMENT_DIST = 14.0;
+export const placementReach = (b: IBuildObject) => b.floorPlan ? 18 : MAX_PLAYER_PLACEMENT_DIST;
 const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
 const CAMERA_POS_EPSILON_SQ = 1e-5;
 const CAMERA_DIR_EPSILON_SQ = 1e-6;
@@ -358,6 +360,7 @@ export default class BuildingPlacementService {
         }
       }
 
+      const reach = placementReach(this.currentBlueprint);
       if (targetGroundPoint) {
         let withinPlayerRange = true;
 
@@ -374,14 +377,14 @@ export default class BuildingPlacementService {
             ? distSq < MIN_PLAYER_PLACEMENT_DIST ** 2
             : distSq < safeDistance * safeDistance) {
             withinPlayerRange = false;
-          } else if (world && distSq > MAX_PLAYER_PLACEMENT_DIST ** 2) {
+          } else if (world && distSq > reach ** 2) {
             // A world-space click must stay at its actual location, even outside reach.
             withinPlayerRange = false;
-          } else if (distSq > MAX_PLAYER_PLACEMENT_DIST * MAX_PLAYER_PLACEMENT_DIST) {
+          } else if (distSq > reach * reach) {
             // Clamp ghost smoothly to the outer placement ring around the player
             const dist = Math.sqrt(distSq);
-            const clampedX = playerFoot.position.x + (dx / dist) * MAX_PLAYER_PLACEMENT_DIST;
-            const clampedZ = playerFoot.position.z + (dz / dist) * MAX_PLAYER_PLACEMENT_DIST;
+            const clampedX = playerFoot.position.x + (dx / dist) * reach;
+            const clampedZ = playerFoot.position.z + (dz / dist) * reach;
 
             if (terrainManager) {
               const sampled = terrainManager.sampleHeightAtEngine(clampedX, clampedZ);
@@ -432,7 +435,7 @@ export default class BuildingPlacementService {
                 Math.max(
                   MIN_PLAYER_PLACEMENT_DIST,
                   (this.currentBlueprint.footprintRadius ?? 0) + 0.3
-                ) && d <= MAX_PLAYER_PLACEMENT_DIST;
+                ) && d <= reach;
           }
         }
         this.targetGhostPosition.copyFrom(targetGroundPoint);
@@ -683,6 +686,7 @@ export default class BuildingPlacementService {
         : placed.position;
       const placedRadius = vehicle
         ? ROVER_DRIVE.radius
+        : placed.floorPlan ? planRadius(placed.floorPlan)
         : placed.foundationFootprint ? foundationRadius(placed.foundationFootprint)
         : (BuildRegistry.getById(placed.blueprintId)?.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS);
       // Ground-level modules need one terrain vertex-spacing between their

@@ -1,0 +1,573 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import {
+  area,
+  CORE,
+  copyPlan,
+  MAX_DECKS,
+  planIssue,
+  plotCost,
+  presetPlan,
+  roomNames,
+  type FloorPlan,
+  type Room,
+} from '@/models/building/FloorPlan';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+const props = defineProps<{ initial?: FloorPlan; placed: boolean; busy: boolean; error: string }>();
+const emit = defineEmits<{ apply: [plan: FloorPlan]; cancel: []; classic: [] }>();
+const plan = ref(copyPlan(props.initial) ?? presetPlan());
+const lastBay = ref(-1);
+const level = ref(0),
+  brush = ref<Room>('L');
+const history = ref<FloorPlan[]>([]);
+const floor = computed(() => plan.value.floors[level.value]);
+const price = computed(() => {
+  const tower = BuildRegistry.getById('residential_tower_01');
+  return tower ? plotCost(tower.resourceCost, plan.value) : {};
+});
+const issue = computed(() => planIssue(plan.value));
+const colors: Record<string, string> = {
+  L: '#efb366',
+  W: '#77c6e6',
+  B: '#b5a7f9',
+  G: '#92d49c',
+  C: '#eeebe0',
+  '.': '#577078',
+};
+const symbols: Record<string, string> = {
+  L: 'M3 16V9h3v4h12V9h3v7H3Zm3 0v3m12-3v3M6 9V6h12v3',
+  B: 'M4 5v15m16 0V6M4 10h16M4 18h16M7 7h3m-3 8h3',
+  G: 'M12 21v-8Q12 5 21 4q0 9-9 9Zm0 3Q3 16 3 8q9 0 9 8Z',
+  W: 'M3 10h18v3H3zm3 3v7m12-7v7M8 10V5h8v5',
+  C: 'M6 11l6-6 6 6m-12 2 6 6 6-6',
+  '.': 'M4 13 14 3l7 7-10 10H8l-5-5Zm5-5 7 7m-5 5h10',
+};
+function remember() {
+  history.value.push({ link: plan.value.link, floors: [...plan.value.floors] });
+  if (history.value.length > 60) history.value.shift();
+}
+function undo() {
+  const old = history.value.pop();
+  if (old) {
+    plan.value = old;
+    lastBay.value = -1;
+    level.value = Math.min(level.value, old.floors.length - 1);
+  }
+}
+function choose(style: string) {
+  remember();
+  lastBay.value = -1;
+  plan.value = { ...presetPlan(style), link: plan.value.link };
+  level.value = 0;
+}
+function extend() {
+  remember();
+  plan.value.floors.push(plan.value.floors[plan.value.floors.length - 1]);
+  level.value = plan.value.floors.length - 1;
+}
+function trim() {
+  remember();
+  plan.value.floors.pop();
+  level.value = Math.min(level.value, plan.value.floors.length - 1);
+}
+function locked(i: number) {
+  if (i === CORE || props.busy) return true;
+  if (level.value === 0 && props.placed && (floor.value[i] === '.' || brush.value === '.'))
+    return true;
+  return level.value > 0 && plan.value.floors[level.value - 1][i] === '.';
+}
+let pointer = -1;
+let painting = false;
+function paint(i: number) {
+  if (locked(i) || floor.value[i] === brush.value) return;
+  // Undo a whole stroke, including any upper bays removed with their support.
+  if (!painting) remember();
+  painting = pointer !== -1;
+  lastBay.value = level.value * 25 + i;
+  const floors = plan.value.floors;
+  const end = brush.value === '.' ? floors.length : level.value + 1;
+  for (let h = level.value; h < end; h++) {
+    const row = floors[h];
+    floors[h] = row.slice(0, i) + brush.value + row.slice(i + 1);
+  }
+}
+function endStroke() {
+  pointer = -1;
+  painting = false;
+}
+function start(e: PointerEvent) {
+  if (e.button !== 0 || !e.isPrimary) return;
+  pointer = e.pointerId;
+  (e.currentTarget as HTMLElement).setPointerCapture(pointer);
+  stroke(e);
+}
+function stroke(e: PointerEvent) {
+  if (pointer !== e.pointerId) return;
+  const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-bay]');
+  if (hit) paint(Number(hit.dataset.bay));
+}
+const mass = computed(() =>
+  plan.value.floors.flatMap((row, h) =>
+    [...row].flatMap((c, i) => {
+      const a = i % 5,
+        b = Math.floor(i / 5);
+      return c === '.'
+        ? []
+        : [{ key: 25 * h + i, c, h, x: 100 + (a - b) * 16, y: 82 + (a + b) * 8 - h * 12 }];
+    })
+  )
+);
+const bounds = computed(() => {
+  const xs = mass.value.map((b) => b.x),
+    ys = mass.value.map((b) => b.y);
+  return [
+    Math.min(...xs) - 22,
+    Math.min(...ys) - 13,
+    Math.max(...xs) - Math.min(...xs) + 44,
+    Math.max(...ys) - Math.min(...ys) + 38,
+  ].join(' ');
+});
+function selectLink(link: FloorPlan['link']) {
+  if (plan.value.link === link) return;
+  remember();
+  plan.value.link = link;
+}
+function label(s: string) {
+  return roomNames[s as Room];
+}
+</script>
+<template>
+  <Teleport to="body">
+    <div class="veil" @pointerdown.stop @click.stop @wheel.stop>
+      <section class="studio" role="dialog" aria-modal="true" aria-label="Tower floor plan">
+        <header>
+          <div>
+            <small>RESIDENTIAL TOWER &nbsp; / &nbsp; {{ area(plan) }} m²</small>
+            <h2>Floor plan</h2>
+          </div>
+          <button
+            :disabled="busy"
+            class="close"
+            @click="emit('cancel')"
+            aria-label="Close floor plan"
+          >
+            ×
+          </button>
+        </header>
+        <div class="workspace">
+          <div class="canvas">
+            <div class="toolbar">
+              <button
+                v-for="(_, i) in plan.floors"
+                :key="i"
+                :aria-label="'Floor ' + (i + 1)"
+                :aria-pressed="level === i"
+                @click="level = i"
+              >
+                {{ i + 1 }}
+              </button>
+              <button
+                :disabled="plan.floors.length >= MAX_DECKS"
+                aria-label="Add floor"
+                title="Copy top floor"
+                @click="extend"
+              >
+                +
+              </button>
+              <button
+                :disabled="plan.floors.length <= 2"
+                aria-label="Remove top floor"
+                title="Remove top floor"
+                @click="trim"
+              >
+                −
+              </button>
+            </div>
+            <div
+              class="grid"
+              @pointerdown.prevent="start"
+              @pointermove="stroke"
+              @lostpointercapture="endStroke"
+            >
+              <button
+                v-for="(c, i) in floor.split('')"
+                :key="i"
+                :data-bay="i"
+                :aria-label="'Bay ' + (i + 1) + ' · ' + (c === '.' ? 'Empty' : label(c))"
+                :disabled="locked(i)"
+                :style="{ '--color': colors[c] }"
+                :class="{ empty: c === '.', core: i === CORE, painted: lastBay === level * 25 + i }"
+                @click="paint(i)"
+              >
+                <svg v-if="c !== '.'" viewBox="0 0 24 24"><path :d="symbols[c]" /></svg
+                ><span v-else>+</span><b v-if="i === CORE">LIFT</b>
+              </button>
+            </div>
+            <small class="axis"
+              >{{
+                level === 0
+                  ? '▼ STREET ENTRANCE'
+                  : level === 1
+                    ? '◆ TRANSIT FLOOR'
+                    : 'FLOOR ' + (level + 1)
+              }}
+              &nbsp; · &nbsp; 4 m BAYS</small
+            >
+          </div>
+          <div class="options">
+            <small v-if="!placed">PRESETS</small>
+            <div class="row" v-if="!placed">
+              <button
+                v-for="style in ['Court', 'Wing', 'Spire']"
+                :key="style"
+                @click="choose(style)"
+              >
+                {{ style }}
+              </button>
+            </div>
+            <div class="tools">
+              <button
+                v-for="r in ['L', 'B', 'W', 'G', '.'] as const"
+                :key="r"
+                :aria-pressed="brush === r"
+                @click="brush = r"
+              >
+                <svg :style="{ color: colors[r] }" viewBox="0 0 24 24"><path :d="symbols[r]" /></svg
+                >{{ label(r) }}
+              </button>
+              <button :disabled="!history.length" @click="undo">↶ &nbsp; Undo</button>
+            </div>
+            <small>CONNECTION</small>
+            <div class="row">
+              <button :aria-pressed="plan.link === 'bridge'" @click="selectLink('bridge')">
+                Skybridge</button
+              ><button :aria-pressed="plan.link === 'tube'" @click="selectLink('tube')">
+                Transport tube
+              </button>
+            </div>
+            <svg class="model" :viewBox="bounds" role="img" aria-label="Tower shape">
+              <g
+                v-for="part in mass"
+                :key="part.key"
+                :transform="'translate(' + part.x + ',' + part.y + ')'"
+                :fill="colors[part.c]"
+                stroke="#152935"
+                stroke-width=".75"
+                :opacity="part.h > level ? 0.32 : 1"
+              >
+                <path d="M-16 0 0 8V20L-16 12Z" fill="#3b6171" />
+                <path d="M16 0 0 8V20L16 12Z" fill="#66818b" />
+                <path
+                  d="M-16 0 0-8 16 0 0 8Z"
+                  :fill="part.h === level ? colors[part.c] : '#c5d5d6'"
+                />
+              </g>
+            </svg>
+            <p v-if="brush === '.'">
+              Erasing a bay also removes the rooms directly above it. Undo restores the entire
+              stroke. Keep a path from every room to the lift.
+            </p>
+            <p v-else>
+              Paint adjoining bays to make larger rooms. Different uses get sliding doors. The
+              centre lift connects every floor.
+              {{
+                placed
+                  ? 'The foundation is fixed.'
+                  : 'The foundation price includes up to six floors.'
+              }}
+            </p>
+          </div>
+        </div>
+        <div class="info" :class="{ alert: issue || error }" role="status">
+          {{
+            issue ||
+            error ||
+            (placed
+              ? 'Four berths · No additional materials'
+              : Object.entries(price)
+                  .map(([k, v]) => v + ' ' + k)
+                  .join('  ·  '))
+          }}
+        </div>
+        <footer>
+          <button v-if="!placed" :disabled="busy" @click="emit('classic')">Use classic tower</button
+          ><button :disabled="busy || !!issue" class="save" @click="emit('apply', plan)">
+            {{ placed ? 'Save rooms' : 'Use floor plan' }} →
+          </button>
+        </footer>
+      </section>
+    </div>
+  </Teleport>
+</template>
+<style scoped>
+.veil {
+  position: fixed;
+  inset: 0;
+  z-index: 6000;
+  display: grid;
+  place-items: center;
+  background: #030c14b8;
+  backdrop-filter: blur(5px);
+  color: #edf4f6;
+  font: 14px/1.4 system-ui;
+  pointer-events: auto;
+}
+.studio {
+  background: linear-gradient(148deg, #142c3b, #0b1a26 70%);
+  width: min(660px, 96vw);
+  max-height: 95dvh;
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #526774;
+  border-radius: 17px;
+  padding: 20px 24px;
+  box-shadow: 0 20px 100px #0007;
+}
+h2,
+p {
+  margin: 0;
+}
+h2 {
+  font: 550 24px/1.35 system-ui;
+  letter-spacing: -0.65px;
+}
+small {
+  font:
+    11px/1.5 ui-monospace,
+    monospace;
+  letter-spacing: 0.09em;
+  color: #83d6df;
+}
+header,
+footer,
+.row,
+.toolbar {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+header {
+  justify-content: space-between;
+  padding-bottom: 14px;
+}
+button {
+  font: 500 13px system-ui;
+  color: #deeaec;
+  background: #1d3544;
+  border: 1px solid #365462;
+  border-radius: 7px;
+  padding: 8px;
+  cursor: pointer;
+  min-height: 36px;
+}
+button:hover:enabled,
+button[aria-pressed='true'] {
+  border-color: #87e1ed;
+  background: #234e5a;
+  color: white;
+}
+button:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.close {
+  font-size: 21px;
+  padding: 0 11px;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  touch-action: none;
+  background: #091723;
+  padding: 6px;
+  border-radius: 9px;
+  border: 1px solid #38515d;
+  margin: 10px 0;
+}
+.grid button {
+  aspect-ratio: 1;
+  min-height: 0;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--color);
+  border-color: color-mix(in srgb, var(--color) 52%, transparent);
+  background: color-mix(in srgb, var(--color) 21%, #091622);
+}
+.grid button:disabled:not(.empty) {
+  opacity: 1;
+}
+.grid button:enabled:hover {
+  border-color: #fff;
+  background: #3c5e69;
+}
+.core {
+  box-shadow: inset 0 0 0 3px #28373d;
+}
+.grid span {
+  font-size: 18px;
+}
+.axis {
+  display: block;
+  text-align: center;
+}
+svg:not(.model) {
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  fill: none;
+  pointer-events: none;
+}
+.row button,
+.toolbar button {
+  flex: 1;
+}
+.tools {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+.tools button {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+.options {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.model {
+  display: block;
+  width: 100%;
+  height: 149px;
+  background: radial-gradient(ellipse, #203846, transparent 73%);
+}
+p,
+.info {
+  font-size: 13px;
+  color: #b2c7d3;
+}
+.info {
+  padding: 11px 0;
+  border-top: 1px solid #39505b;
+  margin-top: 14px;
+}
+.alert {
+  color: #ffb879;
+}
+.save {
+  background: #83dee3;
+  color: #0a1d28;
+  font-weight: 700;
+  margin-left: auto;
+  padding-inline: 19px;
+}
+@media (max-width: 580px) {
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .studio {
+    padding: 12px;
+  }
+  .model {
+    display: none;
+  }
+  .grid {
+    max-width: 260px;
+    margin: 6px auto;
+  }
+  .tools {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .tools button {
+    font-size: 12px;
+    padding: 5px;
+  }
+  .toolbar {
+    justify-content: center;
+  }
+  .toolbar button {
+    max-width: 45px;
+  }
+  .info {
+    margin-top: 6px;
+  }
+  .row button {
+    min-height: 32px;
+  }
+  .options {
+    gap: 6px;
+  }
+}
+@media (max-height: 600px) and (min-width: 581px) {
+  .model {
+    display: none;
+  }
+  .studio {
+    max-height: 100dvh;
+    padding: 8px 15px;
+  }
+  .grid {
+    max-width: 200px;
+    margin: 4px auto;
+  }
+  .workspace {
+    grid-template-columns: 1fr 1.4fr;
+  }
+  .options {
+    gap: 5px;
+  }
+  .tools {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  header {
+    padding-bottom: 5px;
+  }
+  .info {
+    margin-top: 4px;
+    padding: 5px 0;
+  }
+}
+.grid button.painted {
+  box-shadow: inset 0 0 0 2px #f8ffff;
+}
+.grid .core {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+}
+.core b {
+  font:
+    9px/1.1 ui-monospace,
+    monospace;
+  color: white;
+}
+.options small {
+  margin-bottom: -5px;
+}
+@media (max-width: 580px), (max-height: 600px) {
+  .options small {
+    font-size: 10px;
+    margin-bottom: -4px;
+  }
+  .options {
+    gap: 5px;
+  }
+}
+</style>

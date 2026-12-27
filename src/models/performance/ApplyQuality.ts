@@ -7,16 +7,38 @@ import { usePerformanceStore } from '@/stores/performanceStore';
 import { QUALITY_PRESETS } from './QualityProfiles';
 import performanceService from '@/services/PerformanceService';
 
+// Keep the optional extra pass below the pixel count of a UHD frame. Never
+// reduce native resolution when the window is already larger than that.
+export function detailScale(width: number, height: number, limit: number) {
+  if (width <= 0 || height <= 0) return 1;
+  return (
+    1 /
+    Math.max(
+      1,
+      Math.min(1.5, Math.sqrt((3840 * 2160) / (width * height)), limit / Math.max(width, height))
+    )
+  );
+}
+
 /** Scene-owned watcher, shared by the surface and atlas engines. */
 export function bindQuality(scene: Scene, surface = false): void {
   const store = usePerformanceStore();
+  const engine = scene.getEngine();
+  function scale() {
+    const canvas = engine.getRenderingCanvas();
+    const extra = surface && store.quality === 'high' && store.supersample && canvas;
+    const value = extra
+      ? detailScale(canvas.clientWidth, canvas.clientHeight, engine.getCaps().maxTextureSize)
+      : QUALITY_PRESETS[store.quality].renderScale;
+    engine.setHardwareScalingLevel(value);
+  }
   const stop = watch(
-    () => store.quality,
-    (quality, previous) => {
+    [() => store.quality, () => surface && store.supersample],
+    ([quality], [previous]) => {
       const restart = surface && previous !== undefined && store.recording;
       if (restart) performanceService.stop();
       const preset = QUALITY_PRESETS[quality];
-      scene.getEngine().setHardwareScalingLevel(preset.renderScale);
+      scale();
       scene.shadowsEnabled = preset.shadows;
       for (const layer of scene.effectLayers ?? [])
         if (layer instanceof GlowLayer) layer.isEnabled = preset.glow;
@@ -34,5 +56,9 @@ export function bindQuality(scene: Scene, surface = false): void {
     },
     { immediate: true, flush: 'sync' }
   );
-  scene.onDisposeObservable.addOnce(stop);
+  if (surface) window.addEventListener('resize', scale);
+  scene.onDisposeObservable.addOnce(() => {
+    stop();
+    if (surface) window.removeEventListener('resize', scale);
+  });
 }

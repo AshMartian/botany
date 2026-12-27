@@ -38,7 +38,19 @@ void main() {
     }
     shade *= 1. - smoothstep(20.,42.,z);
   }
-  vec3 color = image.rgb * (1. - min(.46, .081*shade));
+  // A bounded unsharp mask restores microcontrast lost in the MSAA resolve.
+  // Skip hard silhouette edges and keep the atmospheric horizon soft.
+  vec3 color = image.rgb;
+  if (z < 65.) {
+    vec3 ns = texture2D(textureSampler, vUV + vec2(0.,pixel.y)).rgb
+            + texture2D(textureSampler, vUV - vec2(0.,pixel.y)).rgb;
+    vec3 ew = texture2D(textureSampler, vUV + vec2(pixel.x,0.)).rgb
+            + texture2D(textureSampler, vUV - vec2(pixel.x,0.)).rgb;
+    vec3 relief = color - .25*(ns+ew);
+    float fade = (1.-smoothstep(.085,.30,length(relief)))*(1.-smoothstep(32.,65.,z));
+    color += clamp(relief*.33,vec3(-.027),vec3(.027))*fade;
+  }
+  color *= (1. - min(.46, .081*shade));
   vec2 d = vUV-.5;
   color *= 1. - 0.24*dot(d,d);
   gl_FragColor = vec4(color,image.a);

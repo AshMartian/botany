@@ -1,5 +1,29 @@
 <template>
   <aside v-if="visible" ref="field" class="field" data-testid="field-survey">
+    <div class="deck-map" v-if="room" aria-label="Indoor map">
+      <div class="map-grid">
+        <i
+          v-for="(c, i) in room.floor.split('')"
+          :key="i"
+          :class="[c === '.' ? 'void' : c, { here: i === room.index }]"
+          >{{ c === 'C' ? '↕' : '' }}</i
+        >
+      </div>
+      <b>{{ room.level + 1 }} · {{ room.name }}</b>
+    </div>
+    <div class="lift" v-if="lift">
+      <strong>Lift</strong>
+      <button
+        v-for="(stop, i) in lift.stops"
+        :key="i"
+        :disabled="i === lift.current"
+        @pointerdown.stop
+        @click.stop="ride(i)"
+      >
+        {{ stop.name }}
+      </button>
+      <small v-if="!app.isMobile">PgUp / PgDn</small>
+    </div>
     <div class="readout">
       <span class="status"><b>Terr-A</b> · {{ colony.data.xp }} XP</span>
       <span
@@ -74,6 +98,7 @@ import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { Matrix, Vector3, Viewport } from '@babylonjs/core';
 import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
+import { liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
 import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
@@ -146,7 +171,25 @@ const line = computed(() => {
     ? 'Nearest connection · ' + dist.toFixed(1) + ' m horizontal / ' + HOSE_RANGE + ' m reach'
     : 'Build a pump or junction to start a line';
 });
+const lift = shallowRef<Lift>();
+const room = shallowRef<ReturnType<typeof roomAt>>();
+function ride(index: number) {
+  if (!avatar || !scene || !lift.value || !visible.value) return;
+  const current = liftAt(scene, buildings.placedBuildings, avatar.position);
+  const stop = current?.stops[index];
+  if (!stop || current?.site !== lift.value.site) return;
+  avatar.position.copyFrom(stop.position);
+  document.getElementById('canvas')?.focus({ preventScroll: true });
+  avatar.computeWorldMatrix(true);
+  updateReadout();
+}
 function key(e: KeyboardEvent) {
+  if (visible.value && lift.value && !e.repeat && (e.code === 'PageUp' || e.code === 'PageDown')) {
+    e.preventDefault();
+    const { current, stops } = lift.value;
+    ride((current + (e.code === 'PageUp' ? 1 : -1) + stops.length) % stops.length);
+    return;
+  }
   if (
     e.repeat ||
     e.ctrlKey ||
@@ -313,6 +356,14 @@ function updateReadout() {
   if (!avatar || avatar.isDisposed() || avatar.id !== 'playerFoot_' + player.selfPlayerId)
     avatar = scene.getMeshById('playerFoot_' + player.selfPlayerId);
   if (!avatar) return;
+  const inside = roomAt(buildings.placedBuildings, avatar.position);
+  if (
+    inside?.index !== room.value?.index ||
+    inside?.level !== room.value?.level ||
+    inside?.floor !== room.value?.floor
+  )
+    room.value = inside;
+  lift.value = liftAt(scene, buildings.placedBuildings, avatar.position);
   const global = WorldManager.toGlobal(avatar.position);
   if (
     Math.abs(global.x - globalFoot.value.x) > 0.2 ||
@@ -351,6 +402,115 @@ onUnmounted(() => {
 });
 </script>
 <style scoped>
+.deck-map {
+  position: fixed;
+  top: 9px;
+  right: 9px;
+  width: 155px;
+  height: 155px;
+  padding: 7px;
+  box-sizing: border-box;
+  border: 1px solid #7b9da6;
+  border-radius: 14px;
+  background: #081b2a;
+  display: grid;
+  place-items: center;
+  color: #e9f0eb;
+  font: 12px system-ui;
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+.map-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  grid-template-rows: repeat(5, 1fr);
+  width: 108px;
+  aspect-ratio: 1;
+  gap: 2px;
+}
+.map-grid i {
+  display: grid;
+  place-items: center;
+  background: #537582;
+  border-radius: 3px;
+  position: relative;
+  color: white;
+  font: 14px/1 system-ui;
+}
+.map-grid .void {
+  background: #102534;
+}
+.map-grid .L {
+  background: #936138;
+}
+.map-grid .G {
+  background: #377653;
+}
+.map-grid .B {
+  background: #675a95;
+}
+.map-grid .C {
+  background: #96a7ab;
+}
+.map-grid .here::after {
+  content: '';
+  position: absolute;
+  inset: 23%;
+  border-radius: 50%;
+  background: cyan;
+  box-shadow: 0 0 0 2px #143245;
+}
+@media (max-width: 820px), (max-height: 520px) {
+  .deck-map {
+    transform-origin: top right;
+    transform: scale(0.69);
+  }
+}
+
+@media (min-width: 541px) and (max-width: 1260px) and (pointer: fine) {
+  .lift ~ .readout {
+    bottom: auto;
+    top: 70px;
+  }
+}
+.lift {
+  font: 12px system-ui;
+  letter-spacing: 0.025em;
+  text-transform: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+  position: fixed;
+  bottom: 19%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92vw;
+  width: max-content;
+  border: 1px solid #5e8995;
+  background: #0c2034ef;
+  border-radius: 12px;
+  padding: 7px 12px;
+  pointer-events: auto;
+  color: white;
+}
+.lift button {
+  padding: 9px 12px;
+  color: white;
+  border: 1px solid #84dceb;
+  background: #173d4f;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.lift button:disabled {
+  color: #08202c;
+  background: #84dceb;
+}
+.lift small {
+  color: #b2c9d8;
+}
+
 .next-objective {
   display: block;
   font-size: 11px;

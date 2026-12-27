@@ -1,3 +1,4 @@
+import { reportOccupants } from '@/models/building/PressureDoors';
 import { makeOutfit, savedOutfit } from './Outfit';
 import { resident, type CrewRecipe } from '@/models/common/character/wardrobe.mjs';
 import { headJoint } from './CrewHelmet';
@@ -286,6 +287,7 @@ function createCrew(scene: Scene) {
       const sample = locate(person, index, home);
       if (sample) samples.push(sample);
     });
+    reportOccupants(scene, samples);
     const selected = rigSlots(samples, residents, berths.length);
     for (const [index, r] of residents) {
       if (!selected.some((s) => s.index === index)) {

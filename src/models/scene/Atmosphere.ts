@@ -106,8 +106,12 @@ class HeightFog extends MaterialPluginBase {
         CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
       #if defined(FOG) && defined(TT_FOG_BANKS)
         ${bankIntegral}
+        // Keep the thin layer of suspended dust between the camera and a
+        // nearby facade translucent. Preserve the full bank beyond town.
+        float ttRange = length(vFogDistance);
+        float ttStage = smoothstep(15.0, 118.0, ttRange);
         float ttTransmission = vFogInfos.x == FOGMODE_EXP
-          ? exp(-vFogInfos.w * (length(vFogDistance) + ttBankPath))
+          ? exp(-vFogInfos.w * (ttRange * mix(.41, 1., ttStage) + ttBankPath * mix(.27, 1., ttStage)))
           : CalcFogFactor();
         #define CalcFogFactor() ttTransmission
       #endif

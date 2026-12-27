@@ -124,7 +124,12 @@ export default class Game {
       sceneModel.setEnvironment();
 
       const savedPosition = this.playerSpawner.getSavedPosition();
-      const spawnPosition = savedPosition || new Vector3(30, 0, 30);
+      // A new landing starts within the survey district, clear of the raster
+      // edges. Preserve both saved locations and the legacy unsaved home of
+      // players whose local colony predates position persistence.
+      const legacyHome = localStorage.getItem('terraform-colony-v1');
+      const spawnPosition =
+        savedPosition || (legacyHome ? new Vector3(30, 0, 30) : new Vector3(3744, 0, 3744));
 
       await this.initializeGameComponents(spawnPosition, async () => {
         const buildingStore = useBuildingStore();

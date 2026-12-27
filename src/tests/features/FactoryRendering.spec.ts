@@ -28,6 +28,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('retains mounted signals outside the collision list when replacing a factory shell', () => {
+  const list: AbstractMesh[] = [];
+  vi.stubGlobal('collisions', {
+    listCollisions: list,
+    appendCollisionByMeshes: (parts: AbstractMesh[]) => list.push(...parts),
+  });
+  const site = createPlacedArcology(scene, 'upgrade', 'industrial_factory', true);
+  const shell = site.getChildMeshes(true);
+  const post = MeshBuilder.CreateBox('signal-post', {}, scene);
+  post.parent = site;
+  post.metadata = { machineSignal: 'pole', station: { buildingId: 'upgrade' } };
+  post.isPickable = false;
+  arrangeFactory(site, [], true);
+  expect(shell.some((m) => m.isDisposed())).toBe(true);
+  expect(list.length).toBeGreaterThan(0);
+  expect(list).not.toContain(post);
+  expect(post.isDisposed()).toBe(false);
+  expect(post.metadata.station.buildingId).toBe('upgrade');
+  arrangeFactory(site, [], false);
+  expect(post.isDisposed()).toBe(false);
+  expect(post.isPickable).toBe(false);
+  expect(list.some((m) => m.isDisposed())).toBe(false);
+  site.dispose();
+  expect(list).toHaveLength(0);
+});
+
 it('leaves six empty footprints, shares fitted geometry and removes only retired colliders', () => {
   const list: AbstractMesh[] = [];
   vi.stubGlobal('collisions', {

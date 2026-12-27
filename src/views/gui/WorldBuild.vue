@@ -1,10 +1,13 @@
 <script setup lang="ts">
+import FloorDesigner from './FloorDesigner.vue';
+import { copyPlan, type FloorPlan } from '@/models/building/FloorPlan';
+import BuildingSpawnService from '@/services/BuildingSpawnService';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ConstructionView } from '@/services/ConstructionView';
-import { activePlacement, MAX_PLAYER_PLACEMENT_DIST } from '@/services/BuildingPlacementService';
+import { activePlacement, placementReach } from '@/services/BuildingPlacementService';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
@@ -237,7 +240,8 @@ function draw() {
   );
 }
 watch([preview, invalid, tool], draw);
-watch(mode, (next) => view?.showReach(next === 'structure' ? MAX_PLAYER_PLACEMENT_DIST : 0));
+const reach = computed(() => placementReach(design.value));
+watch([mode, reach], ([next, radius]) => view?.showReach(next === 'structure' ? radius : 0));
 function project(p: Point2, h = 0, y?: number) {
   revision.value;
   return view?.project(p, h, y) ?? { display: 'none' };
@@ -515,6 +519,36 @@ async function position(p: Point2, shape?: FoundationFootprint) {
   buildings.worldAim = p;
   buildings.canPlace = false;
 }
+const planning = ref(false);
+const remodeling = computed(() => mode.value === 'inspect');
+const planError = ref('');
+function openPlan() {
+  if (locked.value) return;
+  planError.value = '';
+  planning.value = true;
+}
+async function usePlan(plan?: FloorPlan) {
+  if (locked.value || !buildings.worldBuild) return;
+  const site = station.value;
+  if (remodeling.value) {
+    if (!site || !plan) return;
+    if (!(await buildings.remodel(site.id, plan))) {
+      planError.value = buildings.placementError || 'Keep the original foundation.';
+      return;
+    }
+    planning.value = false;
+    BuildingSpawnService.despawnSingleBuilding(window.scene, site.id);
+    await BuildingSpawnService.spawnSingleBuilding(window.scene, buildings, site);
+    message.value = 'Rooms saved.';
+    return;
+  }
+  const aim = buildings.worldAim;
+  cancelPlacement();
+  buildings.worldBuild.floorPlan = copyPlan(plan);
+  planning.value = false;
+  await nextTick();
+  if (aim) await position(aim);
+}
 function chooseBlueprint(id: string) {
   if (locked.value) return;
   change('structure');
@@ -590,16 +624,17 @@ const guidance = computed(() => {
     if (!buildings.worldAim)
       return blueprint.value === padId
         ? 'Drag opposite corners on the terrain to level a pad.'
-        : 'Click the ground to position your structure within 14 m.';
+        : 'Click the ground to position your structure within ' + reach.value + ' m.';
     if (buildings.placementError) return buildings.placementError;
-    if (distance(home, buildings.worldAim) > MAX_PLAYER_PLACEMENT_DIST)
-      return 'Move the preview inside the dashed 14 m ring.';
+    if (distance(home, buildings.worldAim) > reach.value)
+      return 'Move the preview inside the dashed ' + reach.value + ' m ring.';
     if (isPad.value && materials.count('Concrete') < (cost.value.Concrete ?? 0))
       return 'Mix concrete here or supply it from storage.';
     if (!materials.canFund(cost.value)) return 'Gather the missing materials.';
     if (!buildings.canPlace)
       return (
-        activePlacement()?.routeConflict || 'Find clear ground within 14 m and away from your suit.'
+        activePlacement()?.routeConflict ||
+        'Find clear ground within ' + reach.value + ' m and away from your suit.'
       );
     return 'Ready to build. Tap another spot to move the preview.';
   }
@@ -802,6 +837,11 @@ function key(e: KeyboardEvent) {
     document.querySelector('.command-tooltip[role="tooltip"]')
   )
     return;
+  if (planning.value) {
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape' && !locked.value) planning.value = false;
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const input = (e.target as HTMLElement)?.closest?.('input,select,textarea');
   e.stopImmediatePropagation();
@@ -1129,6 +1169,13 @@ onBeforeUnmount(() => {
               {{ bp.name }}
             </option>
           </select>
+          <button v-if="blueprint === 'residential_tower_01'" :disabled="locked" @click="openPlan">
+            <WorldBuildIcon name="rooms" />{{
+              design.floorPlan
+                ? design.floorPlan.floors.length + ' floors · Edit plan'
+                : 'Design floors'
+            }}
+          </button>
           <template v-if="blueprint === padId">
             <button @click="toggleShape" :disabled="locked">
               <WorldBuildIcon name="shapes" />
@@ -1300,7 +1347,20 @@ onBeforeUnmount(() => {
           Build
         </button>
       </div>
+      <button v-if="mode === 'inspect' && station?.floorPlan" @click="openPlan" :disabled="locked">
+        Edit floor plan
+      </button>
     </footer>
+    <FloorDesigner
+      v-if="planning"
+      :initial="remodeling ? station?.floorPlan : buildings.worldBuild?.floorPlan"
+      :placed="remodeling"
+      :busy="locked"
+      :error="planError"
+      @cancel="planning = false"
+      @classic="usePlan()"
+      @apply="usePlan"
+    />
     <WorldFlow
       v-if="mode === 'inspect'"
       :revision="revision"

@@ -1,3 +1,4 @@
+import { type FloorPlan, copyPlan, planRadius, plotCost } from '@/models/building/FloorPlan';
 import { DOME, validLineage, type Lineage } from '@/models/biology/Biosphere';
 import type { PolygonPad } from '@/models/building/PadPolygon';
 import type { LineDraft } from '@/models/building/SitePlan';
@@ -46,6 +47,7 @@ const STORE_NAME = 'placed-structures';
 let buildingDbInstance: IDBPDatabase | null = null;
 
 export interface PlacedBuildingData {
+  floorPlan?: FloorPlan;
   id: string;
   blueprintId: string;
   /** Version 2 stores the supporting surface, independent of the rendered model. */
@@ -87,6 +89,7 @@ export interface BuildingState {
     editId?: string;
     drawPad?: boolean;
     outline?: PolygonPad;
+    floorPlan?: FloorPlan;
   } | null;
   worldAim: Point2 | null;
   isBuildModeActive: boolean;
@@ -134,6 +137,13 @@ async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
     const db = await getBuildingDb();
     const buildings = await db.getAll(STORE_NAME);
     console.log(`Loaded ${buildings.length} buildings from DB`);
+    for (const site of buildings ?? []) {
+      if (
+        site.floorPlan &&
+        (site.blueprintId !== 'residential_tower_01' || !copyPlan(site.floorPlan))
+      )
+        delete site.floorPlan;
+    }
     return buildings || [];
   } catch (e) {
     console.error('Failed to load buildings from IndexedDB:', e);
@@ -200,6 +210,16 @@ export const useBuildingStore = defineStore('building', {
       this.foundationDraft = normalizeFoundation(value);
     },
     configuredBlueprint(blueprint: IBuildObject): IBuildObject {
+      if (blueprint.id === 'residential_tower_01') {
+        const floorPlan = copyPlan(this.worldBuild?.floorPlan);
+        if (floorPlan)
+          return {
+            ...blueprint,
+            floorPlan,
+            footprintRadius: planRadius(floorPlan),
+            resourceCost: plotCost(blueprint.resourceCost, floorPlan),
+          };
+      }
       if (blueprint.id !== 'terrain_pad_01') return blueprint;
       const shape = normalizeFoundation(
         this.worldBuild?.outline ?? this.foundationDraft ?? undefined
@@ -211,6 +231,42 @@ export const useBuildingStore = defineStore('building', {
         footprintRadius: foundationRadius(shape),
         resourceCost: foundationCost(blueprint.resourceCost, shape),
       };
+    },
+    async remodel(id: string, draft: FloorPlan): Promise<boolean> {
+      const site = this.placedBuildings.find((b) => b.id === id);
+      const next = copyPlan(draft);
+      const outline = (plan: FloorPlan) => plan.floors[0].replace(/[^.]/g, '#');
+      if (
+        this.isPlacementPending ||
+        !site?.floorPlan ||
+        !next ||
+        outline(next) !== outline(site.floorPlan)
+      )
+        return false;
+      this.isPlacementPending = true;
+      try {
+        const db = await getBuildingDb();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const saved = await tx.store.get(id);
+        if (
+          !saved?.floorPlan ||
+          JSON.stringify(saved.floorPlan) !== JSON.stringify(site.floorPlan)
+        ) {
+          await tx.done;
+          this.placementError = 'The saved plan has changed. Reload before editing.';
+          return false;
+        }
+        await tx.store.put({ ...saved, floorPlan: next });
+        await tx.done;
+        site.floorPlan = next;
+        this.placementError = null;
+        return true;
+      } catch {
+        this.placementError = 'Could not save rooms. Check local storage and retry.';
+        return false;
+      } finally {
+        this.isPlacementPending = false;
+      }
     },
     async saveIrrigation(ids: string[]) {
       const db = await getBuildingDb();
@@ -225,6 +281,7 @@ export const useBuildingStore = defineStore('building', {
             rotation: { ...site.rotation },
             ...(site.lineage ? { lineage: { ...site.lineage } } : {}),
             ...(site.paidMaterials ? { paidMaterials: { ...site.paidMaterials } } : {}),
+            ...(site.floorPlan ? { floorPlan: copyPlan(site.floorPlan) } : {}),
             ...(site.foundationFootprint
               ? { foundationFootprint: normalizeFoundation(site.foundationFootprint) }
               : {}),
@@ -552,6 +609,7 @@ export const useBuildingStore = defineStore('building', {
               ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
               : { ...blueprint.resourceCost },
             foundationId: earthworks?.foundationId,
+            ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
             ...(blueprint.foundationFootprint
               ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
               : {}),
@@ -686,6 +744,7 @@ export const useBuildingStore = defineStore('building', {
               ? { [inventoryBefore.find((i) => i.stackId === kitId)!.name]: 1 }
               : { ...blueprint.resourceCost },
             foundationId: earthworks?.foundationId,
+            ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
             ...(blueprint.foundationFootprint
               ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
               : {}),

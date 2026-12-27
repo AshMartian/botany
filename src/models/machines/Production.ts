@@ -1,4 +1,12 @@
-import { advanceBiology, bioStations, splitGround, validBiosphere, type Biosphere, type Lineage } from '../biology/Biosphere';
+import type { FloorPlan } from '@/models/building/FloorPlan';
+import {
+  advanceBiology,
+  bioStations,
+  splitGround,
+  validBiosphere,
+  type Biosphere,
+  type Lineage,
+} from '../biology/Biosphere';
 import type { Population } from '@/services/Residents';
 import { validMeter, type FactoryMeter, type FactoryAllocation } from './FactoryEnergy';
 import { advanceFactoryBelts, internalStock, loadInlets } from './FactoryFlow';
@@ -50,6 +58,7 @@ import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { REGOLITH_CELL_CAPACITY, LEGACY_REGOLITH_CELL_CAPACITY } from './ResourceBudgets';
 
 export interface ProductionSite {
+  floorPlan?: FloorPlan;
   lineage?: Lineage;
   /** Absent on existing single-processor factories. */
   factoryLayout?: 1;
@@ -312,7 +321,11 @@ export function advanceProduction(
       Number(a.blueprintId === 'rover_pad_01') - Number(b.blueprintId === 'rover_pad_01') ||
       a.id.localeCompare(b.id)
   )) {
-    if (!(PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) || bioStations.includes(site.blueprintId)) continue;
+    if (
+      !(PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) ||
+      bioStations.includes(site.blueprintId)
+    )
+      continue;
     if (state.recovery?.['building:' + site.id]?.phase === 'reserved') continue;
     const unit = unitFor(state, site.id);
     if (site.blueprintId === 'storage_depot_01') {
@@ -612,8 +625,10 @@ export function advanceProduction(
         unit.progress = 5;
         continue;
       }
-      const output = kind === 'regolith' && splitGround(state.biology, worldPosition(site, origin), 1).soil
-        ? 'soil' : kind!;
+      const output =
+        kind === 'regolith' && splitGround(state.biology, worldPosition(site, origin), 1).soil
+          ? 'soil'
+          : kind!;
       unit.stock[output] = (unit.stock[output] ?? 0) + 1;
       const produced = (unit.produced ??= {});
       produced[output] = (produced[output] ?? 0) + 1;

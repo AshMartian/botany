@@ -31,6 +31,18 @@
           <option value="high">High</option>
         </select></label
       >
+      <label v-if="store.quality === 'high'" class="quality">
+        <input
+          type="checkbox"
+          :checked="store.supersample"
+          @change="store.setSupersample(($event.target as HTMLInputElement).checked)"
+        />
+        Supersampling · up to 1.5× per axis
+      </label>
+      <p v-if="store.quality === 'high'">
+        Sharper surface details and smoother railings. Uses more GPU memory and can lower frame
+        rate.
+      </p>
       <p>
         Low reduces pixels, terrain range and effects. Quality changes start a fresh capture.
         Terrain detail and saved edits are preserved.

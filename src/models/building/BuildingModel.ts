@@ -1,3 +1,4 @@
+import { modularTower } from './ModularTower';
 import type { Lineage } from '../biology/Biosphere';
 import { createPlacedArcology } from './Arcology';
 import { createConfiguredFoundation } from './ConfiguredFoundation';
@@ -18,6 +19,8 @@ export async function createBuildingModel(
   lineage?: Lineage
 ): Promise<TransformNode> {
   const type = blueprint.proceduralPreset;
+  if (type === 'residential_tower' && blueprint.floorPlan)
+    return modularTower(scene, prefix, blueprint.floorPlan);
   if (
     !blueprint.prefabPath &&
     prefix.startsWith('placed_') &&
@@ -66,9 +69,10 @@ export async function createBuildingModel(
     }
   }
   if (!root) {
-    root = blueprint.id === 'terrain_pad_01' && blueprint.foundationFootprint
-      ? createConfiguredFoundation(blueprint.foundationFootprint, prefix, scene)
-      : createProceduralBuilding(blueprint.proceduralPreset ?? 'generic', prefix, scene, lineage);
+    root =
+      blueprint.id === 'terrain_pad_01' && blueprint.foundationFootprint
+        ? createConfiguredFoundation(blueprint.foundationFootprint, prefix, scene)
+        : createProceduralBuilding(blueprint.proceduralPreset ?? 'generic', prefix, scene, lineage);
     root.metadata = { modelSource: 'procedural' };
   }
 

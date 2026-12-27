@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { commands, useMachineControlsStore } from '@/stores/machineControlsStore';
+import { useBuildingStore } from '@/stores/buildingStore';
 import { computed } from 'vue';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { useAppStore } from '@/stores/appStore';
@@ -10,6 +11,13 @@ const glance = useMachineGlanceStore(),
   player = usePlayerStore();
 const reading = computed(() => glance.card?.reading);
 const controls = useMachineControlsStore();
+const sites = useBuildingStore();
+const residence = computed(
+  () =>
+    !glance.indicator &&
+    glance.target &&
+    sites.placedBuildings.find((s) => s.id === glance.target)?.floorPlan
+);
 const keys = computed(() =>
   commands.flatMap((id) => {
     const action = player.interactions.find((a) => a.key === id);
@@ -22,8 +30,13 @@ const keys = computed(() =>
 );
 </script>
 <template>
+  <aside v-if="reading && residence" class="destination" data-testid="tower-destination">
+    <span>{{ glance.name }}</span>
+    <span v-if="glance.near && keys.length">{{ keys[0].key }} · {{ keys[0].label }}</span>
+    <span v-else>{{ residence.floors.length }} floors</span>
+  </aside>
   <aside
-    v-if="reading"
+    v-else-if="reading"
     class="glance"
     :class="{ instrument: glance.indicator }"
     data-testid="machine-glance"
@@ -66,6 +79,25 @@ const keys = computed(() =>
   </aside>
 </template>
 <style scoped>
+.destination {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% + 100px);
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+  white-space: nowrap;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: #081d2dda;
+  color: #dcebf0;
+  font: 12px/1.4 system-ui;
+  pointer-events: none;
+}
+.destination span + span {
+  color: #91e8ec;
+}
+
 .glance {
   --accent: #a0d9ff;
   position: absolute;

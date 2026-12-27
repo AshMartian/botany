@@ -1,3 +1,4 @@
+import type { FloorPlan } from '@/models/building/FloorPlan';
 // src/models/building/BuildObject.ts
 import { Vector3 } from '@babylonjs/core';
 import type { FoundationFootprint } from './FoundationFootprint';
@@ -56,6 +57,7 @@ export interface BuildObjectOptions {
 }
 
 export interface IBuildObject {
+  floorPlan?: FloorPlan;
   id: string;
   name: string;
   description: string;

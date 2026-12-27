@@ -1,3 +1,4 @@
+import { planRadius } from '@/models/building/FloorPlan';
 import { activeOreFrame, engineToOre } from './OreCoordinates';
 import { isExcavatedSector } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
@@ -82,7 +83,7 @@ export default class TerrainModificationManager {
       .map((site) => ({
         ...site.position,
         footprint: site.foundationFootprint, yaw: rotationYaw(site.rotation),
-        radius: (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) + margin,
+        radius: (site.floorPlan ? planRadius(site.floorPlan) : BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) + margin,
       }));
     return (x, z) =>
       isExcavatedSector(excavation, x+origin.x, z+origin.z, margin, activeOreFrame()) ||

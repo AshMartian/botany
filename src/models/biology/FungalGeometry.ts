@@ -24,7 +24,7 @@ function bulb(layer: Layer, p: Vector3, w: number, h: number, color: string, n =
   }
 }
 // Folded, pointed blades rather than flat crossed quads.
-function petal(
+export function petal(
   l: Layer,
   p: Vector3,
   a: number,

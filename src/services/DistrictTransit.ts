@@ -1,3 +1,5 @@
+import { rotationYaw } from '@/models/building/FoundationFootprint';
+import { slidingGate } from '@/models/building/SlidingGate';
 import { useProductionStore } from '@/stores/productionStore';
 import { DOME } from '@/models/biology/Biosphere';
 import {
@@ -203,6 +205,11 @@ class Parts {
 
 function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
   const { length, yaw, road } = link;
+  const batches = [frame, glass, lights].map((batch) => ({ batch, first: batch.shapes.length }));
+  const startInset = link.sideA === undefined ? 0 : 0.48;
+  const endInset = link.sideB === undefined ? 0 : 0.48;
+  const rib = (i: number) =>
+    i === 0 ? startInset : i === sections ? length - endInset : (i * length) / sections;
   function rail(batch: Parts, color: string, x: number, y: number, w: number, h: number) {
     const a = point(link, 0, x),
       b = point(link, length, x);
@@ -211,9 +218,13 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
     batch.beam(color, a, b, w, h, yaw);
   }
   rail(frame, steel, 0, -0.155, 2.65, 0.31);
-  rail(glass, '#75cbe7', 0, 2.54, 2.55, 0.065);
+  for (const s of [-1, 1]) {
+    rail(frame, dark, s * 0.91, 0.003, 0.17, 0.009);
+    rail(frame, amber, s * 0.91, 0.009, 0.032, 0.006);
+  }
+  if (link.kind !== 'tube') rail(glass, '#75cbe7', 0, 2.54, 2.55, 0.065);
   for (const side of [-1, 1]) {
-    rail(glass, '#8bdefa', side * 1.22, 1.24, 0.06, 2.5);
+    if (link.kind !== 'tube') rail(glass, '#8bdefa', side * 1.22, 1.24, 0.06, 2.5);
     rail(frame, white, side * 1.22, 2.53, 0.18, 0.15);
     rail(frame, white, side * 1.22, 0.85, 0.09, 0.09);
     rail(frame, white, side * 1.25, 0.09, 0.14, 0.18);
@@ -224,8 +235,18 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
   }
   const sections = Math.ceil(length / 3.5);
   for (let i = 0; i <= sections; i++) {
-    const d = (i * length) / sections;
+    const d = rib(i);
     const cuff = i === 0 || i === sections;
+    if (!cuff) {
+      const seam = point(link, d);
+      seam.y += 0.003;
+      frame.add(
+        CreateBoxVertexData({ width: 1.66, height: 0.008, depth: 0.035 }),
+        dark,
+        seam,
+        Quaternion.RotationYawPitchRoll(yaw, -Math.atan(link.slope), 0)
+      );
+    }
     for (const side of [-1, 1]) {
       const p = point(link, d, side * 1.23);
       frame.beam(
@@ -250,7 +271,14 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
     if (i > 0 && i < sections && i % 2 === 1) {
       const p = point(link, d);
       const y = window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? p.y - 5.4;
-      frame.beam(steel, new Vector3(p.x, y - 0.28, p.z), p, 0.52, 0.7, yaw);
+      frame.beam(
+        steel,
+        new Vector3(p.x, y - 0.28, p.z),
+        p.add(new Vector3(0, -0.2, 0)),
+        0.52,
+        0.7,
+        yaw
+      );
       frame.drum(white, p.x, y + 0.14, p.z, 1.44, 1.1, 0.45);
       frame.drum(amber, p.x, y + 0.42, p.z, 0.97, 0.97, 0.11);
       for (const dir of [-1, 1]) {
@@ -261,6 +289,79 @@ function buildSpan(link: Link, frame: Parts, glass: Parts, lights: Parts) {
       frame.drum(dark, p.x, p.y - 1.62, p.z, 0.98, 0.98, 0.24);
       frame.drum(amber, p.x, p.y - 1.51, p.z, 0.99, 0.99, 0.055);
     }
+  }
+  if (link.kind === 'tube') {
+    for (const side of [-1, 1]) {
+      rail(frame, dark, side * 1.42, 0.48, 0.1, 0.19);
+      rail(lights, cyan, side * 1.475, 0.5, 0.038, 0.054);
+      rail(lights, '#c8f6ff', side * 1.46, 2.01, 0.04, 0.041);
+    }
+    // Segment the pressure sleeve into curved glazing, opaque lower sill and
+    // load-bearing hoops. The floor and rail share the bridge's grade.
+    for (let i = 0; i < 14; i++) {
+      const angle = (Math.PI * 2 * i) / 14;
+      const outer = (r: number, h: number, d: number, width: number, mat: Parts, color: string) => {
+        const center = point(link, d, Math.sin(angle) * r);
+        center.y += 1.29 + Math.cos(angle) * r;
+        mat.add(
+          CreateBoxVertexData({
+            width: 2 * r * Math.tan(Math.PI / 14) + 0.02,
+            height: h,
+            depth: width,
+          }),
+          color,
+          center,
+          Quaternion.RotationYawPitchRoll(yaw, -Math.atan(link.slope), -angle)
+        );
+      };
+      const sill = Math.cos(angle) < -0.7;
+      outer(
+        1.68,
+        0.055,
+        length / 2,
+        length * Math.hypot(1, link.slope),
+        sill ? frame : glass,
+        sill ? steel : '#5298a8'
+      );
+      for (let j = 0; j <= sections; j++)
+        outer(
+          1.72,
+          0.15,
+          rib(j),
+          j === 0 || j === sections ? 0.39 : 0.14,
+          frame,
+          j % 3 === 0 ? amber : white
+        );
+    }
+  }
+  // Mitre the end of the sleeve against a rotated wall. Only the end
+  // fittings and terminal vertices of the long rails need to move. Keep the
+  // walkway centre, grade, piers and shuttle path fixed.
+  if (startInset || endInset) {
+    const sin = Math.sin(yaw),
+      cos = Math.cos(yaw);
+    const skew = (site: Link['a'], side?: number) =>
+      side === undefined ? 0 : Math.tan(yaw - rotationYaw(site.rotation) - (side * Math.PI) / 2);
+    const a = skew(link.a, link.sideA),
+      b = skew(link.b, link.sideB);
+    for (const { batch, first } of batches)
+      for (const part of batch.shapes.slice(first)) {
+        const v = part.positions;
+        if (!v || !part.indices || !part.normals) continue;
+        let adjusted = false;
+        for (let i = 0; i < v.length; i += 3) {
+          const x = v[i] - link.start.x,
+            z = v[i + 2] - link.start.z;
+          const d = x * sin + z * cos;
+          const tangent = d < 1.02 ? a : d > length - 1.02 ? b : 0;
+          if (!tangent) continue;
+          const shift = tangent * (x * cos - z * sin);
+          v[i] += sin * shift;
+          v[i + 2] += cos * shift;
+          adjusted = true;
+        }
+        if (adjusted) VertexData.ComputeNormals(v, part.indices, part.normals);
+      }
   }
   // Scuff plates and a recessed stop between the kerbs at each end.
   // Align every mark to its first or last road segment, including on a grade.
@@ -495,6 +596,38 @@ function moveShuttle(line: Link, time: number, matrices: Float32Array, index: nu
   matrix.copyToArray(matrices, index * 16);
 }
 
+function registerWalkways(scene: Scene, network: Mesh, glass: Mesh, lines: Link[]) {
+  // Old stations have equipment in the volume behind their walls. The lift
+  // landing takes up the first bay of the walkway, inside its pressure seal.
+  const built = new Set(
+    scene.transformNodes.map((node) => node.metadata?.buildingId).filter(Boolean)
+  );
+  for (const line of lines) {
+    for (const atEnd of [false, true]) {
+      const site = atEnd ? line.b : line.a;
+      if (site.floorPlan || !built.has(site.id)) continue;
+      const pos = point(line, atEnd ? line.length - 1.95 : 1.95);
+      slidingGate(network, line.kind ?? 'bridge', pos.x, pos.y, pos.z, line.yaw);
+    }
+  }
+  const parts = [
+    network,
+    glass,
+    ...network.getChildMeshes().filter((m) => m.metadata?.slidingDoor),
+  ];
+  for (const part of parts) part.checkCollisions = part.isPickable = true;
+  const collisions = globalThis.collisions;
+  if (collisions) {
+    collisions.appendCollisionByMeshes(parts, true);
+    const removed = new Set(parts);
+    network.onDisposeObservable.addOnce(() => {
+      collisions.listCollisions = collisions.listCollisions.filter(
+        (mesh) => !removed.has(toRaw(mesh))
+      );
+    });
+  }
+}
+
 export function startDistrictTransit(scene: Scene) {
   const key = toRaw(scene);
   if (lanes.has(key)) return;
@@ -521,7 +654,9 @@ export function startDistrictTransit(scene: Scene) {
     const sites = toRaw(buildings.placedBuildings);
 
     const nearby = sites.filter(
-      (b) => (b.blueprintId !== DOME || production.data.biology?.beds[b.id]?.growth === 1) && (eye.x - b.position.x) ** 2 + (eye.z - b.position.z) ** 2 < 180 ** 2
+      (b) =>
+        (b.blueprintId !== DOME || production.data.biology?.beds[b.id]?.growth === 1) &&
+        (eye.x - b.position.x) ** 2 + (eye.z - b.position.z) ** 2 < 180 ** 2
     );
     const nodes = nearby.filter(district);
     if (!nodes.length && !network) return;
@@ -529,7 +664,16 @@ export function startDistrictTransit(scene: Scene) {
       'sites:' +
       nearby
         .map((b) =>
-          [b.id, b.position.x, b.position.y, b.position.z, b.rotation.y, b.rotation.w].join(',')
+          [
+            b.id,
+            b.position.x,
+            b.position.y,
+            b.position.z,
+            b.rotation.y,
+            b.rotation.w,
+            b.floorPlan?.floors[1],
+            b.floorPlan?.link,
+          ].join(',')
         )
         .join('|');
     const height = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
@@ -555,10 +699,20 @@ export function startDistrictTransit(scene: Scene) {
             l.length !== lines[i].length ||
             !l.start.equals(lines[i].start) ||
             l.yaw !== lines[i].yaw ||
+            l.kind !== lines[i].kind ||
+            l.sideA !== lines[i].sideA ||
+            l.sideB !== lines[i].sideB ||
             l.slope !== lines[i].slope
         )
       ) {
-        network?.dispose(false, true);
+        if (network) {
+          const own = [
+            network,
+            ...network.getChildMeshes().filter((m) => !m.metadata?.slidingDoor),
+          ].map((m) => m.material);
+          network.dispose(false, false);
+          for (const material of own) material?.dispose(false, false);
+        }
         network = undefined;
         lines = links;
         lanes.set(key, lines);
@@ -572,7 +726,12 @@ export function startDistrictTransit(scene: Scene) {
           network.receiveShadows = true;
           const windows = glass.mesh(scene, 'Pressurised walkways', 'glass');
           windows.parent = network;
+          if (lines.some((l) => l.kind === 'tube') && windows.material instanceof PBRMaterial) {
+            windows.material.alpha = 0.28;
+            windows.material.roughness = 0.1;
+          }
           lights.mesh(scene, 'Transit lighting', 'light').parent = network;
+          registerWalkways(scene, network, windows, lines);
           bus ??= shuttle(scene);
           matrices = new Float32Array(16 * lines.length);
           bus.thinInstanceSetBuffer('matrix', matrices, 16, false);

@@ -169,7 +169,11 @@ export default class BuildingSpawnService {
       const instanceRoot = modular
         ? createPlacedArcology(scene, `placed_${buildingData.id}`, 'industrial_factory', true)
         : await placedStructure(
-            { ...blueprint, foundationFootprint: buildingData.foundationFootprint },
+            {
+              ...blueprint,
+              floorPlan: buildingData.floorPlan,
+              foundationFootprint: buildingData.foundationFootprint,
+            },
             `placed_${buildingData.id}`,
             scene,
             buildingData.blueprintId === DOME
@@ -256,7 +260,9 @@ export default class BuildingSpawnService {
         registerObjectShadow(mesh);
         mesh.checkCollisions = true;
         mesh.metadata = { ...(mesh.metadata || {}), ...buildingMetadata };
-        if (mesh.getTotalVertices() > 0) meshesForCollision.push(mesh);
+        if (mesh.metadata.decorative) {
+          mesh.isPickable = mesh.checkCollisions = false;
+        } else if (mesh.getTotalVertices() > 0) meshesForCollision.push(mesh);
       }
 
       // Compute world matrices on root and all children before registering collisions

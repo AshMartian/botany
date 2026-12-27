@@ -1,3 +1,5 @@
+import { portDistance, planRadius, sideFor, TRANSIT_Y } from '@/models/building/FloorPlan';
+import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { type Ray, Scene, Vector3 } from '@babylonjs/core';
 import { toRaw } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -7,7 +9,8 @@ export const TOWER = 'residential_tower_01';
 const FACTORY = 'industrial_factory_01';
 const DOME = 'mycelium_dome_01';
 const LIVING = 'living_dome_01';
-export const district = (b: PlacedBuildingData) => [TOWER, FACTORY, DOME, LIVING].includes(b.blueprintId);
+export const district = (b: PlacedBuildingData) =>
+  [TOWER, FACTORY, DOME, LIVING].includes(b.blueprintId);
 type Site = PlacedBuildingData;
 export type Link = {
   a: Site;
@@ -18,6 +21,9 @@ export type Link = {
   slope: number;
   road: number[];
   powered: boolean;
+  kind?: 'bridge' | 'tube';
+  sideA?: number;
+  sideB?: number;
   shuttle?: Vector3;
 };
 export const lanes = new WeakMap<Scene, Link[]>();
@@ -44,6 +50,24 @@ export function point(line: Link, d: number, side = 0) {
   );
 }
 
+// Snap modular endpoints to the centre of a real panel. Legacy shells keep
+// their radial intersections and receive a short transfer lock at the end.
+function connection(site: Site, heading: number) {
+  const yaw = rotationYaw(site.rotation);
+  const side = site.floorPlan ? sideFor(heading - yaw) : undefined;
+  const angle = side === undefined ? heading : yaw + (side * Math.PI) / 2;
+  const r =
+    site.floorPlan && side !== undefined
+      ? portDistance(site.floorPlan.floors[1], side)
+      : wall(site, heading);
+  return {
+    side,
+    angle,
+    x: site.position.x + Math.sin(angle) * r,
+    z: site.position.z + Math.cos(angle) * r,
+  };
+}
+
 // Kruskal forest, with a stable tie-break for saves restored in a different order.
 export function districtRoutes(
   sites: Site[],
@@ -61,21 +85,28 @@ export function districtRoutes(
         dz = q.z - p.z;
       const distance = Math.hypot(dx, dz);
       if (distance > 48) continue;
-      const yaw = Math.atan2(dx, dz);
-      const inset = wall(a, yaw),
-        length = distance - inset - wall(b, yaw);
-      if (length < 5 || Math.abs(p.y - q.y) > length * 0.24) continue;
-      const start = new Vector3(
-        p.x + (dx * inset) / distance,
-        p.y + 5.4,
-        p.z + (dz * inset) / distance
-      );
-      const link = {
+      const heading = Math.atan2(dx, dz);
+      const from = connection(a, heading),
+        to = connection(b, heading + Math.PI);
+      const length = Math.hypot(to.x - from.x, to.z - from.z);
+      const yaw = Math.atan2(to.x - from.x, to.z - from.z);
+      if (
+        length < 5 ||
+        Math.abs(p.y - q.y) > length * 0.24 ||
+        Math.cos(yaw - from.angle) < (a.floorPlan ? 0.7 : 0.45) ||
+        Math.cos(yaw - to.angle) > (b.floorPlan ? -0.7 : -0.45)
+      )
+        continue;
+      const start = new Vector3(from.x, p.y + TRANSIT_Y, from.z);
+      const link: Link = {
         a,
         b,
         start,
         length,
         yaw,
+        kind: a.floorPlan?.link === 'tube' || b.floorPlan?.link === 'tube' ? 'tube' : 'bridge',
+        sideA: from.side,
+        sideB: to.side,
         slope: (q.y - p.y) / length,
         road: [] as number[],
         powered: false,
@@ -86,9 +117,13 @@ export function districtRoutes(
           if (other.id === a.id || other.id === b.id) return false;
           const x = other.position.x - start.x,
             z = other.position.z - start.z;
-          const along = (x * dx + z * dz) / distance,
-            across = (x * dz - z * dx) / distance;
-          const radius = district(other) ? wall(other, yaw) : 2.4;
+          const along = x * Math.sin(yaw) + z * Math.cos(yaw),
+            across = x * Math.cos(yaw) - z * Math.sin(yaw);
+          const radius = other.floorPlan
+            ? planRadius(other.floorPlan)
+            : district(other)
+              ? wall(other, yaw)
+              : 2.4;
           return along > 0 && along < length && across > -1.4 - radius && across < 5.2 + radius;
         })
       )
@@ -97,10 +132,16 @@ export function districtRoutes(
     }
   const component = new Map(nodes.map((n) => [n.id, n.id]));
   const result: Link[] = [];
+  const inUse = new Set<string>();
   for (const link of candidates.sort((a, b) => a.length - b.length)) {
     const left = component.get(link.a.id),
       right = component.get(link.b.id);
     if (left === undefined || left === right) continue;
+    const ports = [
+      link.sideA === undefined ? '' : link.a.id + ':' + link.sideA,
+      link.sideB === undefined ? '' : link.b.id + ':' + link.sideB,
+    ].filter(Boolean);
+    if (ports.some((port) => inUse.has(port))) continue;
     const count = Math.ceil(link.length / 1.5);
     for (let i = 0; i <= count; i++) {
       const p = point(link, (i * link.length) / count, 3.55);
@@ -110,6 +151,7 @@ export function districtRoutes(
     }
     if (link.road.length !== count + 1) continue;
     for (const [id, c] of component) if (c === right) component.set(id, left);
+    ports.forEach((port) => inUse.add(port));
     result.push(link);
   }
   return result;
@@ -121,7 +163,10 @@ export function shuttleOffset(time: number, length: number, a?: Site, b?: Site) 
   // Half the car is 1.67 m. Leave room for the bumper and the bowed ribs
   // at the foot of a dome. Even the shortest link retains a positive run.
   const clearance = (station?: Site) =>
-    Math.min(station?.blueprintId === DOME || station?.blueprintId === LIVING ? 2.85 : 2.28, length * 0.47);
+    Math.min(
+      station?.blueprintId === DOME || station?.blueprintId === LIVING ? 2.85 : 2.28,
+      length * 0.47
+    );
   const start = clearance(a),
     distance = length - start - clearance(b);
   const acceleration = 3.2;
@@ -196,13 +241,15 @@ export function commute(scene: Scene, person: Resident, time: number) {
   const line = routes[person.bed % routes.length];
   // Stagger eight possible berths on a shared pair of towers.
   // Walk through the fungal portal to the observation lip.
-  const start = line.a.blueprintId === LIVING ? -1.35 : .8;
-  const end = line.length + (line.b.blueprintId === LIVING ? 1.35 : -.8);
+  const start = line.a.floorPlan || line.a.blueprintId === LIVING ? -1.35 : 0.8;
+  const end = line.length + (line.b.floorPlan || line.b.blueprintId === LIVING ? 1.35 : -0.8);
   const span = end - start;
   const phase = (person.bed * 2 + Number(person.home === line.b.id)) / 8;
   const period = 2 * (span / 1.22 + 0.75);
   const { d, forward, speed } = trip(time + phase * period, span, 1.22);
   const side = (forward ? 1 : -1) * 0.42 * Math.min(1, d, span - d);
   const p = point(line, start + d, side);
+  if (start + d < 0) p.y = line.a.position.y + TRANSIT_Y;
+  else if (start + d > line.length) p.y = line.b.position.y + TRANSIT_Y;
   return { x: p.x, y: p.y, z: p.z, facing: line.yaw + (forward ? 0 : Math.PI), speed };
 }
