@@ -1,7 +1,6 @@
 <template>
   <div class="crosshair-container">
     <div class="crosshair">+</div>
-    <CrosshairTooltip :placement="!!placementError" />
     <div v-if="placementError" class="placement-error" role="alert" data-testid="placement-reason">
       <p>{{ placementError }}</p>
       <small v-if="storagePlacement"
@@ -15,7 +14,6 @@
 <script lang="ts">
 import { useBuildingStore } from '@/stores/buildingStore';
 import { defineComponent, computed } from 'vue';
-import CrosshairTooltip from './CrosshairTooltip.vue';
 
 export default defineComponent({
   name: 'GameCrosshair',
@@ -28,9 +26,6 @@ export default defineComponent({
           useBuildingStore().selectedBlueprintId === 'storage_depot_01'
       ),
     };
-  },
-  components: {
-    CrosshairTooltip,
   },
 });
 </script>

@@ -7,6 +7,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import {
   bankOre,
@@ -38,8 +39,29 @@ function place(deposit: OreDeposit, distance = 12, y = 0): void {
     },
   ];
 }
+async function scanHere(): Promise<boolean> {
+  const tool = useSurveyToolStore();
+  tool.mode = 'Nearby';
+  tool.preview = null;
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  try {
+    const scan = tool.scan();
+    await vi.advanceTimersByTimeAsync(1550);
+    return await scan;
+  } finally {
+    vi.useRealTimers();
+  }
+}
+function resources() {
+  return useInventoryStore().items.filter((item) => item.id !== 'scanner');
+}
+function ledger(data: ReturnType<typeof useProductionStore>['data']) {
+  const { surveyEquipment, ...production } = plain(data);
+  void surveyEquipment;
+  return production;
+}
 async function surveyed(): Promise<OreDeposit> {
-  expect(await useProductionStore().surveyOre()).toBe(true);
+  expect(await scanHere()).toBe(true);
   return plain(useProductionStore().data.ore!.deposits['ore-v1:raster:0:0']);
 }
 async function persisted() {
@@ -53,6 +75,8 @@ async function reload(): Promise<void> {
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
   expect(await useProductionStore().load()).toBe(true);
+  const inv = useInventoryStore();
+  expect(await inv.equipItem(player, inv.getItemById('scanner')!.stackId)).toBe(true);
 }
 function log(event: string, details: Record<string, unknown> = {}): void {
   console.info(
@@ -90,8 +114,14 @@ beforeEach(async () => {
   window.terrainManager = { sampleHeightAtEngine: sample } as unknown as NonNullable<
     typeof window.terrainManager
   >;
+  const inv = useInventoryStore(),
+    scanner = inv.createItemFromId('scanner');
+  if (!scanner) throw Error('Scanner item missing');
+  expect(await inv.addItem(player, scanner)).toBe(1);
+  expect(await inv.equipItem(player, inv.getItemById('scanner')!.stackId)).toBe(true);
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   globalThis.scene = oldScene;
   window.terrainManager = oldManager;
@@ -111,7 +141,7 @@ describe('ore survey and assignment store transactions', () => {
         Object.values(useProductionStore().data.ore!.deposits).map((deposit) => deposit.itemId)
       )
     ).toEqual(new Set(['iron_ore', 'silica_ore']));
-    expect(useInventoryStore().items).toEqual([]);
+    expect(resources()).toEqual([]);
     expect(useProductionStore().data.units).toEqual({});
     expect(useProductionStore().data.ore!.loose).toEqual({});
     expect(useProductionStore().data.ore!.delivered).toEqual({ iron_ore: 0, silica_ore: 0 });
@@ -137,14 +167,17 @@ describe('ore survey and assignment store transactions', () => {
       })
     ).toBe(true);
     const before = plain(store.data);
-    expect(await store.surveyOre()).toBe(true);
-    expect(store.data).toEqual(before);
+    expect(await scanHere()).toBe(true);
+    expect(ledger(store.data)).toEqual(ledger(before));
+    const scanner = useInventoryStore().getItemById('scanner')!;
+    expect(store.data.surveyEquipment!.devices[scanner.stackId].charge).toBe(6);
     await reload();
-    expect(await useProductionStore().surveyOre()).toBe(true);
-    expect(useProductionStore().data).toEqual(before);
+    expect(await scanHere()).toBe(true);
+    expect(ledger(useProductionStore().data)).toEqual(ledger(before));
+    expect(useProductionStore().data.surveyEquipment!.devices[scanner.stackId].charge).toBe(5);
     expect(useProductionStore().data.ore!.deposits[deposit.id].spent).toBe(2);
     expect(useProductionStore().data.ore!.loose[deposit.id]).toBe(3);
-    expect(useInventoryStore().items).toEqual([]);
+    expect(resources()).toEqual([]);
     expect(useColonyStore().data.xp).toBe(0);
     log('repeat-and-reload-preserved-reserve', { spent: 2, loose: 3 });
   });
@@ -153,12 +186,12 @@ describe('ore survey and assignment store transactions', () => {
     const store = useProductionStore(),
       before = await persisted();
     store.ready = false;
-    expect(await store.surveyOre()).toBe(false);
-    expect(store.message).toMatch(/loading/);
+    expect(await scanHere()).toBe(false);
+    expect(useSurveyToolStore().status).toMatch(/Equip.*Scanner/);
     store.ready = true;
     sample.mockReturnValue(null);
-    expect(await store.surveyOre()).toBe(false);
-    expect(store.message).toMatch(/Terrain is still loading/);
+    expect(await scanHere()).toBe(false);
+    expect(useSurveyToolStore().status).toMatch(/area is still loading/);
     expect(await persisted()).toEqual(before);
     expect(store.data.ore).toBeUndefined();
     log('unloaded-terrain-retained-ledger');
@@ -246,7 +279,7 @@ describe('ore survey and assignment store transactions', () => {
       expect(restored.data.units.C.oreDepositId).toBeUndefined();
       expect(restored.data.ore).toEqual(ore);
       expect((await persisted()).ore).toEqual(ore);
-      expect(useInventoryStore().items).toEqual([]);
+      expect(resources()).toEqual([]);
       expect(useColonyStore().data.xp).toBe(0);
       log('valid-assignment-and-clear', { distance, retainedCursor: 17 });
     }

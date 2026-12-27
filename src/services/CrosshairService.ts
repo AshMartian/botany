@@ -1,4 +1,4 @@
-import {useSurveyToolStore} from '@/stores/surveyToolStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
@@ -76,11 +76,24 @@ interface ExtendedPickingInfo extends PickingInfo {
  * CrosshairService - Handles player crosshair raycast and interactions
  */
 class CrosshairService {
-  private surveyHandler:InteractionHandler = {
-    priority:20,icon:'info',
-    canInteract:(hit)=>['scanner','survey_controller'].includes(useInventoryStore().loadout.hand?.id??'')&&(!hit?.pickedMesh||!!hit.pickedMesh.metadata?.isTerrainChunk||!!hit.pickedMesh.metadata?.volumetricTerrain),
-    getInteractionText:()=>[useInventoryStore().loadout.hand?.id==='survey_controller'?'Launch survey scout':useSurveyToolStore().mode+' scan','F'],
-    onInteract:()=>{const survey=useSurveyToolStore();void(useInventoryStore().loadout.hand?.id==='scanner'?survey.scan():survey.launch())},
+  private surveyHandler: InteractionHandler = {
+    priority: 20,
+    icon: 'info',
+    canInteract: (hit) =>
+      ['scanner', 'survey_controller'].includes(useInventoryStore().loadout.hand?.id ?? '') &&
+      (!hit?.pickedMesh ||
+        !!hit.pickedMesh.metadata?.isTerrainChunk ||
+        !!hit.pickedMesh.metadata?.volumetricTerrain),
+    getInteractionText: () => [
+      useInventoryStore().loadout.hand?.id === 'survey_controller'
+        ? 'Launch survey scout'
+        : useSurveyToolStore().mode + ' scan',
+      'F',
+    ],
+    onInteract: () => {
+      const survey = useSurveyToolStore();
+      void (useInventoryStore().loadout.hand?.id === 'scanner' ? survey.scan() : survey.launch());
+    },
   };
   private scene: Scene | null = null;
   private baseMaxDistance = 5; // Base interaction distance when camera is at default zoom
@@ -317,8 +330,8 @@ class CrosshairService {
       if (this.held && this.isInteractionReady && this.held.handler.canInteract(normalizedHit))
         this.interact('F', this.held.handler);
     } else {
-      const offered:Prompts=[];
-      if(this.surveyHandler.canInteract(null))provide(offered,this.surveyHandler,null);
+      const offered: Prompts = [];
+      if (this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
       playerStore.publishInteractions(offered);
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
@@ -332,6 +345,28 @@ class CrosshairService {
       ? useMachineControlsStore().lookup('key', key)
       : key;
     if (action) this.interact(action, undefined, true);
+  }
+
+  /** A navigation arrival may collect the exact loose item originally tapped. */
+  public pickupTapped(hit: PickingInfo): boolean {
+    const mesh = hit.pickedMesh;
+    if (
+      !mesh ||
+      mesh.isDisposed() ||
+      !mesh.metadata?.isResource ||
+      !mesh.metadata?.isLoose ||
+      isGameplayInputBlocked()
+    )
+      return false;
+    const foot = this.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
+    if (!foot || !hit.pickedPoint || foot.position.subtract(hit.pickedPoint).length() > 3.5)
+      return false;
+    for (const handler of this.interactionHandlers) {
+      if (handler === this.surveyHandler || !handler.canInteract(hit)) continue;
+      handler.onInteract(hit, 'F');
+      return true;
+    }
+    return false;
   }
 
   /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */

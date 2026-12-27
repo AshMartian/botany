@@ -28,6 +28,7 @@
       <!-- Add our new components -->
       <Hotbar v-show="!inspecting && !inventoryOpen" :inInventory="false" />
       <Inventory />
+      <GameplayActionDock v-if="!isLoading && !inspecting" />
       <Crosshair v-show="!inspecting" />
       <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
     </div>
@@ -64,8 +65,14 @@
   animation: fade-hint 6s both;
 }
 @keyframes fade-hint {
-  0%, 80% { opacity: 1; }
-  100% { opacity: 0; visibility: hidden; }
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 #level {
@@ -105,6 +112,7 @@
 import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
+import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
 import TravelWaypoint from '@/views/gui/TravelWaypoint.vue';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
@@ -204,6 +212,7 @@ export default defineComponent({
     TopBar,
     TravelWaypoint,
     FieldSurvey,
+    GameplayActionDock,
     MenuLevel,
     PerformancePanel,
     OrbitalMap,

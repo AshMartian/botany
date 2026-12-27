@@ -133,7 +133,6 @@ import { usePlayerStore } from '@/stores/playerStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
-import { EXTRACTOR } from '@/models/machines/Irrigation';
 const production = useProductionStore();
 const quests = useQuestStore();
 const colony = useColonyStore(),
@@ -163,9 +162,9 @@ const polar = computed(() => {
   const point = aim ? WorldManager.toGlobal(new Vector3(aim.x, 0, aim.z)) : globalFoot.value;
   return polarSurfaceAt(point, inventory.polarSpent);
 });
-const scanning = computed(
-  () => visible.value && (buildings.isPlacing && buildings.selectedBlueprintId === EXTRACTOR)
-);
+// Paid scans and saved signals are presented by SurveyField and SurveyJournal.
+// Placement support previews do not reveal an unpaid water grid.
+const scanning = computed(() => false);
 const ice = computed(() => {
   // A transfer can change the global origin while the local avatar remains at zero.
   globalFoot.value;

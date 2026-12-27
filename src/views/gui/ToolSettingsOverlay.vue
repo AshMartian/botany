@@ -47,9 +47,27 @@
           </button>
         </div>
       </template>
-      <progress v-if="panel.progress !== undefined" :value="panel.progress" max="1" aria-label="Scan progress" />
-      <button v-for="action in panel.actions" :key="action.label" :disabled="action.disabled" @mousedown.prevent @click="action.run()">{{action.label}}</button>
-      <button v-if="id === 'scanner' || id === 'survey_controller'" @click="terra.openDiscoveries()">Discoveries</button>
+      <progress
+        v-if="panel.progress !== undefined"
+        :value="panel.progress"
+        max="1"
+        aria-label="Scan progress"
+      />
+      <button
+        v-for="action in panel.actions"
+        :key="action.label"
+        :disabled="action.disabled"
+        @mousedown.prevent
+        @click="action.run()"
+      >
+        {{ action.label }}
+      </button>
+      <button
+        v-if="id === 'scanner' || id === 'survey_controller'"
+        @click="terra.openDiscoveries()"
+      >
+        Discoveries
+      </button>
       <small>{{ panel.hint }}</small>
       <div v-if="panel.status" role="status">{{ panel.status }}</div>
     </div>
@@ -64,10 +82,10 @@ import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
-import {useTerraUiStore} from '@/stores/terraUiStore';
+import { useTerraUiStore } from '@/stores/terraUiStore';
 import { toolSettings } from './toolSettings';
 
-const terra=useTerraUiStore();
+const terra = useTerraUiStore();
 const inventory = useInventoryStore();
 const buildings = useBuildingStore();
 const id = computed(() => gearId(inventory.loadout.hand?.id));
@@ -113,14 +131,8 @@ onUnmounted(() => {
 </script>
 <style scoped>
 .tool-overlay {
-  position: fixed;
-  z-index: 105;
-  --dock-top: calc(var(--minimap-bottom, 210px) + 8px);
-  right: max(var(--minimap-right, 10px), env(safe-area-inset-right));
-  top: var(--dock-top);
-  width: min(200px, 36vw);
+  width: 100%;
   box-sizing: border-box;
-  max-height: max(44px, calc(100dvh - var(--dock-top) - 120px));
   overscroll-behavior: contain;
   color: #e2f1f8;
   background: #0b1929fa;
@@ -132,7 +144,8 @@ onUnmounted(() => {
   font: 14px/1.35 system-ui;
   pointer-events: auto;
   user-select: none;
-  overflow: auto;
+  flex: none;
+  overflow: hidden;
 }
 button {
   display: flex;
@@ -221,7 +234,6 @@ small {
 }
 @media (max-width: 620px), (max-height: 520px) {
   .tool-overlay {
-    width: min(178px, 43vw);
     font-size: 12px;
   }
   .settings {
@@ -241,10 +253,6 @@ small {
 }
 /* Keep the survey column, reticle and thumb controls free on phones. */
 @media (orientation: portrait) and (max-width: 620px) {
-  .tool-overlay {
-    width: clamp(98px, calc(38vw - 32px), 174px);
-    max-height: max(44px, calc(100dvh - var(--dock-top) - 258px - env(safe-area-inset-bottom)));
-  }
   .tool-title img {
     display: none;
   }
@@ -261,15 +269,8 @@ small {
   input {
     min-width: 0;
   }
-  :global(body:has(.tool-overlay) .guidance-hud) {
-    max-width: calc(100vw - clamp(98px, calc(38vw - 32px), 174px) - 32px);
-  }
 }
 @media (max-height: 540px) and (orientation: landscape) {
-  .tool-overlay {
-    width: min(310px, calc(50vw - 24px));
-    max-height: max(42px, calc(100dvh - var(--dock-top) - 140px - env(safe-area-inset-bottom)));
-  }
   .tool-title {
     min-height: 32px;
     padding: 0 6px;
@@ -299,9 +300,6 @@ small {
   }
   input {
     min-width: 0;
-  }
-  :global(body:has(.tool-overlay) .guidance-hud) {
-    max-width: calc(100vw - min(310px, 50vw - 24px) - 32px);
   }
 }
 @media (max-height: 365px) and (orientation: landscape) {
