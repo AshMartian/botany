@@ -16,6 +16,7 @@ test('crew imports and legacy player saves leave Terr-A in the workshop chassis'
   };
   await enter();
   await page.keyboard.press('KeyT');
+  await page.getByRole('button', { name: 'Colony', exact: true }).click();
   await page.locator('summary').filter({ hasText: 'Character rigs' }).click();
   const file = 'public/resources/graphics/characters/Haven-Crew.glb';
   await expect(page.getByRole('button', { name: 'Player wardrobe' })).toHaveCount(0);
@@ -151,6 +152,7 @@ test('crew imports and legacy player saves leave Terr-A in the workshop chassis'
     await style.evaluate((el) => el.parentNode?.removeChild(el));
   }
   await page.keyboard.press('KeyT');
+  await page.getByRole('button', { name: 'Colony', exact: true }).click();
   await page.locator('summary').filter({ hasText: 'Character rigs' }).click();
   await page.getByRole('button', { name: 'Restore default' }).first().click();
   await expect

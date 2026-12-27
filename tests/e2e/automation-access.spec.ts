@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { chooseStructure, surfaceClick } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 
@@ -39,14 +40,20 @@ test('quote every design, build the first processor and collect a timed batch in
     catalog.designs.length
   );
   for (const d of catalog.designs) {
-    await chooseStructure(page, d.id);
-    await expect(ui.locator('.prompt')).toContainText(d.name);
-    await action('How to supply').click();
-    for (const material of d.materials)
-      await expect(ui.getByLabel('Supply steps')).toContainText(material);
-    if (d.id === 'industrial_factory_01')
-      await page.screenshot({ path: info.outputPath('supply.png') });
-    await action('Hide steps').click();
+    const card = market.getByTestId('blueprint-' + d.id);
+    await card.focus();
+    const quote = market.getByTestId('blueprint-cost');
+    await expect(quote).toHaveAttribute('data-blueprint-id', d.id);
+    for (const material of d.materials) await expect(quote).toContainText(material);
+    if (await card.isDisabled()) {
+      await card.press('Enter');
+      await expect(market).toBeVisible();
+      await quote.getByRole('button', { name: 'How to supply' }).press('Enter');
+      await expect(quote.getByLabel('Supply steps')).toBeVisible();
+      if (d.id === 'industrial_factory_01')
+        await page.screenshot({ path: info.outputPath('supply.png') });
+      await quote.getByRole('button', { name: 'Hide steps' }).press('Enter');
+    }
   }
   console.log('3D catalog', catalog.designs.length, catalog.recipes, catalog.items);
   await page.evaluate(async () => {
@@ -62,8 +69,12 @@ test('quote every design, build the first processor and collect a timed batch in
   await surfaceClick(page, 845, 350);
   await page.getByTestId('world-place').click();
   const recipe = ui.getByLabel('Automatic recipe');
-  await expect(recipe).toHaveValue('refine_iron');
-  await expect(recipe.locator('option')).toHaveCount(catalog.recipes);
+  await expect(recipe).toHaveAttribute('data-value', 'refine_iron');
+  await recipe.click();
+  await expect(page.getByRole('listbox', {name:'Automatic recipe'}).getByRole('option')).toHaveCount(catalog.recipes);
+  await page.keyboard.press('Escape');
+  await expect(ui).toBeVisible();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
   await action('Load 3 Regolith').click();
   await expect(action('Feed 3 / 3 Regolith')).toBeVisible();
   await action('Save order').click();
@@ -72,18 +83,24 @@ test('quote every design, build the first processor and collect a timed batch in
   await expect(action('Collect 1 Iron')).toBeVisible({ timeout: 50000 });
   await action('Collect 1 Iron').click();
   await expect(action('Collect 1 Iron')).toHaveCount(0);
+  await action('Structures').click();
+  const storeCard = market.getByTestId('blueprint-storage_depot_01');
+  await storeCard.focus();
+  await expect(storeCard).toBeDisabled();
+  await market.getByRole('button', { name: 'How to supply' }).press('Enter');
+  await market.getByRole('button', { name: 'Craft × 1' }).click();
+  await expect(storeCard).toBeEnabled();
   await chooseStructure(page, 'storage_depot_01');
   await surfaceClick(page, 416, 410);
-  await expect(page.getByTestId('world-place')).toBeDisabled();
-  await action('How to supply').click();
-  await action('Craft × 1').click();
   await expect(page.getByTestId('world-place')).toBeEnabled();
   await page.getByTestId('world-place').click();
   await expect(ui.locator('[data-pin]')).toHaveCount(2);
   await action('Move items').click();
-  await expect(ui.getByLabel('Transfer item').locator('option')).toHaveCount(catalog.items);
-  await ui.getByLabel('Transfer item').selectOption('regolith');
-  await ui.getByLabel('Quantity').fill('2');
+  await ui.getByRole('combobox',{name:'Transfer item',exact:true}).click();
+  await expect(page.getByRole('listbox',{name:'Transfer item'}).getByRole('option')).toHaveCount(catalog.items);
+  await page.keyboard.press('Escape');
+  await chooseOption(ui.getByLabel('Transfer item'), 'regolith');
+  await ui.getByRole('spinbutton', {name:'Quantity',exact:true}).fill('2');
   await action('Load from pack').click();
   await expect(ui).toContainText('Items loaded.');
   await action('Take to pack').click();
@@ -121,10 +138,12 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
   await action('Set route').click();
   await expect(action('Save route')).toBeDisabled();
   await pin(ids.a).dragTo(pin(ids.dest));
-  await expect(ui.getByLabel('Rover cargo')).toHaveValue('iron_ore');
-  await expect(ui.getByLabel('Rover cargo').locator('option')).toHaveCount(ids.items);
-  await expect(ui.getByLabel('Pickup')).toHaveValue(ids.a);
-  await expect(ui.getByLabel('Delivery')).toHaveValue(ids.dest);
+  await expect(ui.getByLabel('Rover cargo')).toHaveAttribute('data-value', 'iron_ore');
+  await ui.getByRole('combobox',{name:'Rover cargo',exact:true}).click();
+  await expect(page.getByRole('listbox',{name:'Rover cargo'}).getByRole('option')).toHaveCount(ids.items);
+  await page.keyboard.press('Escape');
+  await expect(ui.getByLabel('Pickup')).toHaveAttribute('data-value', ids.a);
+  await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.dest);
   await expect(ui.getByTestId('haul-order')).toHaveAttribute('d', /^M.*L/);
   await expect(ui.getByTestId('haul-path')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('dispatch.png') });
@@ -152,9 +171,9 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
   await page.keyboard.press('KeyN');
   await pin(ids.rover).click();
   await action('Edit route').click();
-  await expect(ui.getByLabel('Pickup')).toHaveValue(ids.a);
-  await expect(ui.getByLabel('Delivery')).toHaveValue(ids.dest);
-  await expect(ui.getByLabel('Rover cargo')).toHaveValue('iron_ore');
+  await expect(ui.getByLabel('Pickup')).toHaveAttribute('data-value', ids.a);
+  await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.dest);
+  await expect(ui.getByLabel('Rover cargo')).toHaveAttribute('data-value', 'iron_ore');
 });
 
 test('place and inspect each catalog building on clear ground', async ({ page }) => {
@@ -171,7 +190,6 @@ test('place and inspect each catalog building on clear ground', async ({ page })
   const action = (name: string) => ui.getByRole('button', { name, exact: true });
   for (const id of catalog)
     await test.step(id, async () => {
-      await chooseStructure(page, id);
       await page.evaluate(async (id) => {
         const bp = '/src/stores/buildingStore.ts',
           ip = '/src/stores/inventoryStore.ts',
@@ -200,6 +218,7 @@ test('place and inspect each catalog building on clear ground', async ({ page })
         )
           await inventory.addItem(inventory.currentPlayerId, productionItem('regolith', 80));
       }, id);
+      await chooseStructure(page,id);
       await surfaceClick(page, 965, 410);
       await expect(page.getByTestId('world-place'), id).toBeEnabled({ timeout: 5000 });
       await page.getByTestId('world-place').click();
@@ -263,17 +282,78 @@ test.describe('touch dispatch', () => {
     await action('Set route').tap();
     await pin(ids.depot).tap();
     await pin(ids.factory).tap();
-    await expect(ui.getByLabel('Delivery')).toHaveValue(ids.factory);
+    await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.factory);
     await action('Choose source A on map').tap();
     await pin(ids.mine).tap();
-    await expect(ui.getByLabel('Pickup')).toHaveValue(ids.mine);
-    await expect(ui.getByLabel('Delivery')).toHaveValue(ids.factory);
+    await expect(ui.getByLabel('Pickup')).toHaveAttribute('data-value', ids.mine);
+    await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.factory);
     await action('Choose destination B on map').tap();
     await pin(ids.depot).tap();
-    await expect(ui.getByLabel('Delivery')).toHaveValue(ids.depot);
+    await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.depot);
     await action('Save route').tap();
     await expect(pin(ids.mine)).toHaveClass(/pickup/);
     await expect(pin(ids.depot)).toHaveClass(/delivery/);
     await expect(ui.getByTestId('haul-order')).toHaveAttribute('d', /^M.*L/);
   });
+});
+
+test('queue shortages from Structures, locate the producer and use the finished material', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.evaluate(async () => {
+    const ip = '/src/stores/inventoryStore.ts',
+      mp = '/src/models/machines/Production.ts';
+    const inventory = (await import(ip)).useInventoryStore();
+    await inventory.addItem(
+      inventory.currentPlayerId,
+      (await import(mp)).productionItem('regolith', 20)
+    );
+  });
+  await page.locator('#canvas').focus();
+  await page.keyboard.press('KeyN');
+  const ui = page.getByTestId('world-build-view');
+  await chooseStructure(page, 'replicator_01');
+  await surfaceClick(page, 845, 350);
+  await ui.getByTestId('world-place').click();
+  await expect(ui.getByLabel('Automatic recipe')).toBeVisible();
+  const market = ui.getByTestId('structure-market');
+  const structure = market.getByTestId('blueprint-storage_depot_01');
+  await ui.getByRole('button', { name: 'Structures', exact: true }).click();
+  await structure.hover();
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(structure).toBeDisabled();
+  await page.screenshot({ path: info.outputPath('queue.png') });
+  const submit = market.getByRole('button', { name: 'Queue missing materials' });
+  const box = await submit.boundingBox();
+  if (!box) throw Error('No queue action');
+  await page.mouse.move(box.x + 20, box.y + 20, { steps: 20 });
+  await expect(market.getByTestId('blueprint-cost')).toHaveAttribute(
+    'data-blueprint-id',
+    'storage_depot_01'
+  );
+  await submit.click();
+  const report = ui.getByTestId('supply-tracker');
+  await expect(report).toContainText('Needs 6 Regolith');
+  await expect(report).toContainText('Replicator');
+  const row = report.locator('[data-supply-site]').first();
+  const pin = ui.locator('[data-pin]').first();
+  await row.hover();
+  await expect(pin).toHaveClass(/lit/);
+  await pin.hover();
+  await expect(row).toHaveClass(/lit/);
+  await page.screenshot({ path: info.outputPath('shortage.png') });
+  await report.getByRole('button', { name: 'Load 6 Regolith' }).click();
+  await expect(report.getByRole('progressbar')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('processing.png') });
+  await report.getByRole('button', { name: 'Back to Structures' }).click();
+  await expect(structure).toBeDisabled();
+  await expect(market.getByRole('button', { name: 'Queue missing materials' })).toHaveCount(0);
+  await market.getByRole('button', { name: 'Track in 3D' }).click();
+  await report.getByRole('button', { name: 'Collect 2 Iron' }).click({ timeout: 80000 });
+  await report.getByRole('button', { name: 'Ready to place' }).click();
+  await expect(ui.getByTestId('world-place')).toBeVisible();
+  expect(errors).toEqual([]);
 });

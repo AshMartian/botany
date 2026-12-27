@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useDialogFocus } from './useDialogFocus';
+import AssetControls from './AssetControls.vue';
+import BlueprintTurntable from './BlueprintTurntable.vue';
+import { towerSpec } from '@/models/building/FurnitureSettings';
+import type { AssetSettings } from '@/models/building/AssetSettings';
 import InteriorDesigner from './InteriorDesigner.vue';
 import {
   adaptInterior,
@@ -22,12 +26,28 @@ import {
   type FloorPlan,
   type Room,
 } from '@/models/building/FloorPlan';
+import { fabQuote } from '@/models/building/ResidentFabs';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useMaterialStore } from '@/stores/materialStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-const props = defineProps<{ initial?: FloorPlan; placed: boolean; busy: boolean; error: string }>();
+const props = defineProps<{ remodelId?: string; initial?: FloorPlan; placed: boolean; busy: boolean; error: string }>();
 const emit = defineEmits<{ apply: [plan: FloorPlan]; cancel: []; classic: [] }>();
 const plan = ref(copyPlan(props.initial) ?? presetPlan());
 const lastBay = ref(-1);
 const interior = ref(false);
+const styling = ref(false);
+const towerPreview = computed(() => {
+  if (!styling.value) return undefined;
+  const blueprint = BuildRegistry.getById('residential_tower_01');
+  const floorPlan = copyPlan(plan.value);
+  return blueprint && floorPlan ? { ...blueprint, floorPlan } : undefined;
+});
+function restyle(settings?: AssetSettings) {
+  if (props.busy || JSON.stringify(settings) === JSON.stringify(plan.value.settings)) return;
+  remember();
+  if (settings) plan.value.settings = settings;
+  else delete plan.value.settings;
+}
 const editor = ref<InstanceType<typeof InteriorDesigner>>();
 const dialog = ref<HTMLElement | null>(null);
 const trap = useDialogFocus(ref(true), dialog);
@@ -36,7 +56,13 @@ const level = ref(0),
 const history = ref<FloorPlan[]>([]),
   future = ref<FloorPlan[]>([]);
 const floor = computed(() => plan.value.floors[level.value]);
+const stock = useMaterialStore();
+const buildings = useBuildingStore();
 const price = computed(() => {
+  if (props.placed) {
+    const site = buildings.placedBuildings.find((b) => b.id === props.remodelId);
+    return fabQuote(site ?? { floorPlan: props.initial }, { floorPlan: plan.value }).cost;
+  }
   const tower = BuildRegistry.getById('residential_tower_01');
   return tower ? plotCost(tower.resourceCost, plan.value) : {};
 });
@@ -68,6 +94,7 @@ function undo(redo = false) {
   if (previous) {
     (redo ? history.value : future.value).push(snapshotPlan(plan.value));
     plan.value = previous;
+    if (issue.value) styling.value = false;
     lastBay.value = -1;
     // Keep the canvas focused across repeated keyboard undo/redo shortcuts.
     editor.value?.reset();
@@ -93,7 +120,8 @@ function edit(layout: Interior, bay?: number, room?: Kit) {
 function choose(style: string) {
   remember();
   lastBay.value = -1;
-  plan.value = { ...presetPlan(style), link: plan.value.link };
+  const { link, settings } = plan.value;
+  plan.value = { ...presetPlan(style), link, ...(settings ? { settings } : {}) };
   level.value = 0;
 }
 function extend() {
@@ -240,8 +268,8 @@ function label(s: string) {
             <h2>Floor plan</h2>
           </div>
           <div class="tabs">
-            <button :aria-pressed="!interior" @click="interior = false">Rooms</button>
-            <button :aria-pressed="interior" @click="interior = true">Interiors</button>
+            <button :aria-pressed="!interior" @click="interior = false; styling = false">Rooms</button>
+            <button :aria-pressed="interior" @click="interior = true; styling = false">Interiors</button>
           </div>
           <button
             :disabled="busy"
@@ -258,7 +286,7 @@ function label(s: string) {
             :key="i"
             :aria-label="'Floor ' + (i + 1)"
             :aria-pressed="level === i"
-            @click="level = i"
+            @click="level = i; styling = false"
           >
             {{ i + 1 }}
           </button>
@@ -308,8 +336,11 @@ function label(s: string) {
           :colors="colors"
           @edit="edit"
         />
-        <div v-else class="workspace">
-          <div class="canvas">
+        <div v-else class="workspace" :class="{ styling }">
+          <div v-if="towerPreview" class="model turntable">
+            <BlueprintTurntable :blueprint="towerPreview" />
+          </div>
+          <div v-else class="canvas">
             <div
               class="grid"
               @pointerdown.prevent="start"
@@ -336,8 +367,8 @@ function label(s: string) {
             >
           </div>
           <div class="options">
-            <small v-if="!placed">PRESETS</small>
-            <div class="row" v-if="!placed">
+            <small v-if="!placed && !styling">PRESETS</small>
+            <div class="row" v-if="!placed && !styling">
               <button
                 v-for="style in ['Court', 'Wing', 'Spire']"
                 :key="style"
@@ -346,7 +377,7 @@ function label(s: string) {
                 {{ style }}
               </button>
             </div>
-            <div class="tools">
+            <div class="tools" v-if="!styling">
               <button
                 v-for="r in ['L', 'B', 'W', 'G', '.'] as const"
                 :key="r"
@@ -358,15 +389,22 @@ function label(s: string) {
               </button>
               <button class="rooms-link" @click="interior = true">Furnish →</button>
             </div>
-            <small>CONNECTION</small>
-            <div class="row">
+            <small v-if="!styling">CONNECTION</small>
+            <div class="row" v-if="!styling">
               <button :aria-pressed="plan.link === 'bridge'" @click="selectLink('bridge')">
                 Skybridge</button
               ><button :aria-pressed="plan.link === 'tube'" @click="selectLink('tube')">
                 Transport tube
               </button>
             </div>
-            <svg class="model" :viewBox="bounds" role="img" aria-label="Tower shape">
+            <button class="tower-style" :aria-expanded="styling" :disabled="!styling && !!issue" @click="styling = !styling">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M10 3a9 9 0 1 0 3 18c4-1-2-6 4-6 7 0 5-12-7-12Z"/>
+                <circle v-for="x in [7,12,17]" :key="x" :cx="x" :cy="x===12?7:10" r="1"/>
+              </svg>
+              Tower colors <span aria-hidden="true">{{ styling ? '−' : '+' }}</span>
+            </button>
+            <svg v-if="!styling" class="model" :viewBox="bounds" role="img" aria-label="Tower shape">
               <g
                 v-for="part in mass"
                 :key="part.key"
@@ -384,7 +422,14 @@ function label(s: string) {
                 />
               </g>
             </svg>
-            <p v-if="brush === '.'">
+            <AssetControls
+              v-if="styling"
+              :spec="towerSpec"
+              :model-value="plan.settings"
+              :disabled="busy"
+              @update:model-value="restyle"
+            />
+            <p v-else-if="brush === '.'">
               Erasing a bay also removes the rooms directly above it. Undo restores the entire
               stroke. Keep a path from every room to the lift.
             </p>
@@ -403,17 +448,17 @@ function label(s: string) {
             {{
               issue ||
               error ||
-              (placed
+              (placed && !Object.keys(price).length
                 ? 'Four berths · No additional materials'
                 : Object.entries(price)
-                    .map(([k, v]) => v + ' ' + k)
+                    .map(([k, v]) => (placed ? stock.count(k) + ' / ' : '') + v + ' ' + k)
                     .join('  ·  '))
             }}
           </div>
           <footer>
             <button v-if="!placed" :disabled="busy" @click="emit('classic')">
               Use classic tower</button
-            ><button :disabled="busy || !!issue" class="save" @click="emit('apply', plan)">
+            ><button :disabled="busy || !!issue || (placed && !stock.canFund(price))" class="save" @click="emit('apply', plan)">
               {{ placed ? 'Save rooms' : 'Use floor plan' }} →
             </button>
           </footer>
@@ -724,6 +769,32 @@ p,
 }
 .grid {
   margin-top: 0;
+}
+.tower-style {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.tower-style span {
+  margin-left: auto;
+  font-size: 18px;
+}
+.styling {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+}
+.styling .turntable {
+  display: block;
+  height: clamp(180px, 41dvh, 334px);
+}
+.styling .options {
+  width: 100%;
+}
+@media (max-width: 580px) {
+  .styling .turntable {
+    height: 24dvh;
+  }
 }
 .tools .rooms-link {
   color: #84e6ee;

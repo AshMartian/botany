@@ -2,11 +2,23 @@
   <div
     v-if="isBuildModeActive"
     class="build-menu-overlay"
-    :class="{ 'in-drone': buildingStore.worldBuild }"
+    :class="{ 'in-drone': buildingStore.worldBuild, 'site-recipe': worksiteTarget }"
     data-testid="build-menu-overlay"
     @click.self="closeMenu"
   >
     <div
+      v-if="worksiteTarget"
+      ref="dialogRef"
+      class="build-menu-container"
+      @keydown="trapDialogFocus"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="site-recipe-title"
+    >
+      <WorksiteRecipe :target="worksiteTarget" @close="closeMenu" />
+    </div>
+    <div
+      v-else
       ref="dialogRef"
       class="build-menu-container"
       @keydown="trapDialogFocus"
@@ -18,12 +30,8 @@
       <header class="hub-header">
         <div class="hub-title-row">
           <div class="hub-title-group">
-            <span v-if="!buildingStore.worldBuild" class="hub-eyebrow"
-              >ARES COLONY FABRICATION NETWORK</span
-            >
-            <h2 id="build-menu-title">
-              {{ buildingStore.worldBuild ? 'Craft & refine' : 'Colony Build & Craft Hub' }}
-            </h2>
+            <span v-if="!buildingStore.worldBuild" class="hub-eyebrow">ARES COLONY FABRICATION NETWORK</span>
+            <h2 id="build-menu-title">{{ buildingStore.worldBuild ? 'Craft & refine' : 'Colony Build & Craft Hub' }}</h2>
           </div>
           <button
             type="button"
@@ -90,11 +98,7 @@
         <FactoryPowerSummary v-if="!buildingStore.worldBuild" />
       </header>
 
-      <details
-        v-if="activeTab !== 'plan' && !buildingStore.worldBuild"
-        class="quest-in-hub"
-        :open="!app.isMobile"
-      >
+      <details v-if="activeTab !== 'plan' && !buildingStore.worldBuild" class="quest-in-hub" :open="!app.isMobile">
         <summary data-testid="quest-guide-toggle">
           Mission guide · {{ quests.next?.title || 'First colony established' }}
         </summary>
@@ -142,18 +146,15 @@
             />
           </div>
 
-          <label v-if="activeTab === 'craft'" class="batch-picker">
-            Batches
-            <input
-              v-model.number="buildingStore.craftBatches"
-              type="number"
-              min="1"
-              max="100"
-              step="1"
-              aria-label="Craft batches"
-              style="width: 4.5rem"
-            />
-          </label>
+          <QuantityControl
+            v-if="activeTab === 'craft'"
+            class="batch-picker"
+            v-model="buildingStore.craftBatches"
+            label="Craft batches"
+            :min="1"
+            :max="100"
+            :increments="[5, 10, 100]"
+          />
           <label class="affordable-toggle"
             ><input v-model="materials.useStorage" type="checkbox" />Use Storage Zones within
             {{ STORAGE_ACCESS_RADIUS }} m</label
@@ -328,7 +329,7 @@
                   class="action-button place-button"
                   :disabled="
                     materials.pending ||
-                    (canPlaceOnFoot(blueprint.id) && !materials.canFund(blueprint.resourceCost))
+                    !materials.canFund(blueprint.resourceCost)
                   "
                   :data-testid="`place-button-${blueprint.id}`"
                   @click="selectBlueprint(blueprint.id)"
@@ -479,6 +480,7 @@
 </template>
 
 <script setup lang="ts">
+import QuantityControl from './QuantityControl.vue';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import SitePlanner from './SitePlanner.vue';
@@ -491,7 +493,8 @@ import {
   type FoundationFootprint,
 } from '@/models/building/FoundationFootprint';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { hubCardTarget, finishHubCard } from './hubNavigation';
+import WorksiteRecipe from './WorksiteRecipe.vue';
+import { hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
@@ -501,6 +504,7 @@ import { useQuestStore } from '@/stores/questStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
+import { categoryIcons } from './StructureIcons';
 import { BUILD_CATEGORIES } from '@/models/building/BuildRegistry';
 import { BuildCategory, IBuildObject } from '@/models/building/BuildObject';
 import { ICraftingRecipe } from '@/models/building/CraftingRecipe';
@@ -515,6 +519,7 @@ const plan = useSitePlanStore();
 watch(
   () => buildingStore.isBuildModeActive,
   (open) => {
+    if (!open) worksiteTarget.value = null;
     if (!open && buildingStore.activeTab === 'plan') buildingStore.activeTab = 'build';
   }
 );
@@ -723,9 +728,7 @@ function returnToWorld() {
 const closeMenu = () => {
   if (buildingStore.worldBuild) {
     buildingStore.isBuildModeActive = false;
-    void nextTick(() =>
-      document.querySelector<HTMLElement>('.world .surface')?.focus({ preventScroll: true })
-    );
+    void nextTick(() => document.querySelector<HTMLElement>('.world .surface')?.focus({preventScroll: true}));
     return;
   }
   buildingStore.exitBuildMode();
@@ -761,12 +764,6 @@ onUnmounted(() => {
     toastTimer = null;
   }
 });
-const categoryIcons = {
-  colony: 'structures',
-  terrain: 'terrain',
-  terraforming: 'leaf',
-  vehicles: 'route',
-} as const;
 </script>
 
 <style scoped>
@@ -1184,6 +1181,10 @@ const categoryIcons = {
 .hub-card:hover {
   border-color: rgba(56, 189, 248, 0.45);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+}
+
+[data-testid="build-grid"] .hub-card.unaffordable {
+  filter: saturate(0);
 }
 
 .hub-card.unaffordable {
@@ -1657,11 +1658,11 @@ const categoryIcons = {
   padding: 10px;
   justify-content: flex-end;
   backdrop-filter: none;
-  background: linear-gradient(90deg, transparent 35%, #06111b66);
+  background: linear-gradient(90deg,transparent 35%, #06111b66);
 }
 .in-drone .build-menu-container {
   display: block;
-  width: min(480px, 100%);
+  width: min(480px,100%);
   height: 100%;
   max-height: calc(100dvh - 20px);
   overflow-y: auto;
@@ -1677,59 +1678,39 @@ const categoryIcons = {
   padding: 12px 12px 0;
   background: #0a1b27;
 }
-.in-drone .hub-title-row {
-  gap: 6px;
-  align-items: center;
-  margin-bottom: 10px;
+.in-drone .hub-title-row { gap: 6px; align-items: center; margin-bottom: 10px; }
+.in-drone .hub-title-group h2 { font: 600 15px system-ui; margin: 0; }
+.in-drone .mode-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+.in-drone .mode-tab { padding: 6px 9px; font-size: 13px; }
+.in-drone .card-grid { grid-template-columns: 1fr; }
+.in-drone .hub-toolbar, .in-drone .toolbar-controls {
+  display: flex; flex-wrap: wrap; gap: 10px;
 }
-.in-drone .hub-title-group h2 {
-  font: 600 15px system-ui;
-  margin: 0;
-}
-.in-drone .mode-tabs {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-.in-drone .mode-tab {
-  padding: 6px 9px;
-  font-size: 13px;
-}
-.in-drone .card-grid {
-  grid-template-columns: 1fr;
-}
-.in-drone .hub-toolbar,
-.in-drone .toolbar-controls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.in-drone .category-pills {
-  flex-wrap: wrap;
-}
-.in-drone .hub-toolbar,
-.in-drone .hub-content {
-  padding: 14px;
-}
-.in-drone .hub-content {
-  overflow: visible;
-}
-.in-drone .world-launch {
-  margin: 0 0 0 auto;
-  min-height: 44px;
-}
-.in-drone .tab-count,
-.in-drone .hub-footer,
-.in-drone .close-button kbd {
-  display: none;
-}
+.in-drone .category-pills { flex-wrap: wrap; }
+.in-drone .hub-toolbar, .in-drone .hub-content { padding: 14px; }
+.in-drone .hub-content { overflow: visible; }
+.in-drone .world-launch { margin: 0 0 0 auto; min-height: 44px; }
+.in-drone .tab-count, .in-drone .hub-footer, .in-drone .close-button kbd { display:none; }
 @media (max-width: 440px) {
-  .in-drone .hub-title-group {
-    position: absolute;
-    clip-path: inset(50%);
-  }
-  .in-drone .world-launch {
-    margin: 0;
-  }
+  .in-drone .hub-title-group { position:absolute; clip-path:inset(50%); }
+  .in-drone .world-launch { margin: 0; }
+}
+.build-menu-overlay.site-recipe {
+  z-index: 155;
+  justify-content: center;
+  align-items: center;
+  background: #03131e72;
+  backdrop-filter: none;
+  padding: 12px;
+}
+.site-recipe .build-menu-container {
+  width: min(440px, 100%);
+  height: auto;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: #e5f6ff;
+  border-color: #456677;
+  background: #0b1e2a;
 }
 </style>

@@ -140,6 +140,62 @@ const checks: Record<string, Record<string, string | number>> = {
     backMount: 'Pipe',
   },
 };
+// Reach both exterior styles and a color-separated service head using only
+// ordinary workshop inputs. These recipes live exclusively in this test.
+checks.smooth = {
+  ...checks.tapered,
+  helmet: 'Kestrel',
+  temples: 'Flush',
+  aerial: 'Flush',
+  sight: 104,
+  eyeGap: 108,
+  spine: 'Shell',
+  basin: 'Smooth',
+  hipDepth: 106,
+  hipRise: 94,
+  hips: 109,
+  quad: 'Seamless',
+  waistWidth: 86,
+  legs: 94,
+  head_light: '#51e3ff',
+  glass: '#081123',
+  titanium: '#748795',
+  pelvis_trim: '#85bbcd',
+};
+checks.armored = {
+  ...checks.reinforced,
+  helmet: 'Bunker',
+  temples: 'Filters',
+  optics: 'Pixels',
+  aerial: 'Dual',
+  aerialHeight: 116,
+  backMount: 'Manifold',
+  backShift: 68,
+  backSlide: 42,
+  backScale: 117,
+  back_fitting: '#be7741',
+  head_glass: '#100f12',
+  head_light: '#ffa541',
+};
+checks.survey = {
+  ...checks.ceramic,
+  paint: '#4c7a86',
+  trim: '#e5dabb',
+  helmet: 'Survey',
+  temples: 'Fins',
+  optics: 'Orbit',
+  head_trim: '#d99049',
+  head_frame: '#141e27',
+  head_titanium: '#cfa369',
+  head_light: '#99ffff',
+  shoulderMount: 'Loop',
+  shoulderSlide: 36,
+  shoulderShift: -42,
+  shoulder_fitting: '#ea9448',
+  backMount: 'Pipe',
+  backShift: -50,
+  backSlide: 18,
+};
 for (const [name, settings] of Object.entries(checks)) {
   test('fabricate ' + name + ' from individual parts', async ({ page }, info) => {
     test.setTimeout(110000);
@@ -155,7 +211,6 @@ for (const [name, settings] of Object.entries(checks)) {
     await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
     await expect(page.locator('#loading_overlay')).toBeHidden();
     await page.keyboard.press('KeyT');
-    await page.getByText('Robot workshop', { exact: false }).click();
     const ui = page.locator('.workshop');
     await expect(ui.getByRole('group', { name: /presets/i })).toHaveCount(0);
     const rendered = () =>
@@ -166,8 +221,11 @@ for (const [name, settings] of Object.entries(checks)) {
         ? ui.locator('[data-part="' + key.slice(0, -5) + '"] [data-fit="' + value + '"]')
         : ui.locator('#terr-a-' + key);
       const section = field.locator('xpath=ancestor::details[1]');
-      if (!(await section.evaluate((el) => (el as HTMLDetailsElement).open)))
-        await section.locator('summary').click();
+      if (
+        (await section.count()) &&
+        !(await section.evaluate((el) => (el as HTMLDetailsElement).open))
+      )
+        await ui.locator('[data-edit="' + (await section.getAttribute('data-part')) + '"]').click();
       if (mount) await field.click();
       else if (typeof value === 'number' || value.startsWith('#')) await field.fill(String(value));
       else await field.selectOption(value);
@@ -177,10 +235,95 @@ for (const [name, settings] of Object.entries(checks)) {
     const clip = { x: 673, y: 8, width: 660, height: 982 };
     await ui.getByRole('button', { name: 'Zoom in' }).click();
     await page.waitForTimeout(650);
+    // A ready material can still belong to a culled layer. Track actual
+    // submissions across the camera turn, including the dark joint frame.
+    await page.evaluate(() => {
+      const scene = (window as any).scene;
+      const parts = scene.meshes.filter((m: any) => m.parent?.name === 'Terr-A' && m.skeleton);
+      const drawn = new Set<string>();
+      const audit = { frames: 0, missing: [] as string[] };
+      (window as any).turnAudit = audit;
+      for (const m of parts) m.onAfterRenderObservable.add(() => drawn.add(m.name));
+      scene.onAfterRenderObservable.add(() => {
+        audit.frames++;
+        for (const m of parts)
+          if (!drawn.has(m.name) && !audit.missing.includes(m.name)) audit.missing.push(m.name);
+        drawn.clear();
+      });
+    });
+    // Draw callbacks cannot detect lost GPU work. Capture the composited
+    // player before decoding anything. Per-draw WebGL queries can hide the
+    // intermittent failure by forcing separate submissions.
+    async function checkShell(view: string) {
+      if (name !== 'armored' && name !== 'smooth') return;
+      const frames: Buffer[] = [];
+      for (let i = 0; i < 19; i++) {
+        frames.push(
+          await page.screenshot({
+            type: 'jpeg',
+            quality: 83,
+            clip: { x: 815, y: 175, width: 380, height: 672 },
+          })
+        );
+      }
+      const changes = await page.evaluate(
+        async (images) => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 95;
+          canvas.height = 168;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) throw Error('Missing image decoder');
+          const samples: Uint8ClampedArray[] = [];
+          for (const image of images) {
+            const bytes = Uint8Array.from(atob(image), (char) => char.charCodeAt(0));
+            const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+            ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            bitmap.close();
+            samples.push(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+          }
+          // The temporal median ignores a single bad baseline shot. Allow
+          // idle breathing and moving highlights near the contour.
+          const pixels = canvas.width * canvas.height;
+          const outliers = samples.map(() => 0);
+          for (let i = 0; i < pixels; i++) {
+            const median = [0, 1, 2].map(
+              (c) =>
+                samples.map((frame) => frame[4 * i + c]).sort((a, b) => a - b)[
+                  Math.floor(samples.length / 2)
+                ]
+            );
+            for (let j = 0; j < samples.length; j++) {
+              if (median.some((value, c) => Math.abs(value - samples[j][4 * i + c]) > 48))
+                outliers[j]++;
+            }
+          }
+          return outliers.map((n) => n / pixels);
+        },
+        frames.map((frame) => frame.toString('base64'))
+      );
+      const worst = Math.max(...changes);
+      if (worst > 0.075)
+        await info.attach(view + ' shell outlier', {
+          body: frames[changes.indexOf(worst)],
+          contentType: 'image/jpeg',
+        });
+      expect(worst, name + ' ' + view + ' changed area').toBeLessThanOrEqual(0.075);
+    }
     await page.screenshot({ path: info.outputPath(name + '-front.png'), clip });
+    await checkShell('front');
     await ui.getByRole('button', { name: 'Back', exact: true }).click();
     await page.waitForTimeout(900);
     await page.screenshot({ path: info.outputPath(name + '-back.png'), clip });
+    await checkShell('back');
+    if (['smooth', 'armored', 'survey'].includes(name)) {
+      await ui.getByRole('button', { name: 'Side', exact: true }).click();
+      await page.waitForTimeout(850);
+      await page.screenshot({ path: info.outputPath(name + '-side.png'), clip });
+      await checkShell('side');
+    }
+    const turn = await page.evaluate(() => (window as any).turnAudit);
+    expect(turn.frames).toBeGreaterThan(1);
+    expect(turn.missing).toEqual([]);
     const layers = await page.evaluate(() =>
       (window as any).scene.meshes
         .filter((m: any) => m.parent?.name === 'Terr-A' && m.skeleton)

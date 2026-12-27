@@ -9,7 +9,10 @@
     aria-labelledby="mission-menu-title"
     @keydown.esc="app.setMenuOpen(false)"
   >
-    <div class="mission-card" v-if="controls">
+    <div class="mission-card" v-if="settings">
+      <SettingsPage in-mission @back="closeSettings" />
+    </div>
+    <div class="mission-card" v-else-if="controls">
       <MachineControls @back="controls = false" />
     </div>
     <div class="mission-card" v-else>
@@ -32,6 +35,9 @@
         <WorldBuildIcon name="performance" />
         Performance &amp; quality
       </button>
+      <button ref="settingsButton" @click="settings = true">
+        <WorldBuildIcon name="settings" /> Settings
+      </button>
       <button @click="controls = true"><WorldBuildIcon name="manage" /> Machine controls</button>
       <button @click="app.setMenuOpen(false)">
         <WorldBuildIcon name="play" />
@@ -48,19 +54,28 @@
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import MachineControls from './MachineControls.vue';
-import { ref, watch, onMounted } from 'vue';
+import { ref, watch, nextTick } from 'vue';
+import SettingsPage from '../SettingsPage.vue';
 import { useAppStore } from '@/stores/appStore';
 const app = useAppStore();
 const controls = ref(false);
+const settings = ref(false);
+const settingsButton = ref<HTMLButtonElement>();
+const menu = ref<HTMLDivElement | null>(null);
 watch(
   () => app.menuOpen,
-  () => {
+  (open) => {
     controls.value = false;
-  }
+    settings.value = false;
+    if (open) nextTick(() => menu.value?.focus());
+  },
+  { immediate: true }
 );
 const performance = usePerformanceStore();
-const menu = ref<HTMLDivElement | null>(null);
-onMounted(() => menu.value?.focus());
+function closeSettings() {
+  settings.value = false;
+  nextTick(() => settingsButton.value?.focus());
+}
 function openAtlas(): void {
   app.setMenuOpen(false);
   app.setMapOpen(true);

@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { chooseStructure, surfaceClick } from './helpers/construction';
 import { test, expect, type Page } from '@playwright/test';
 
@@ -79,7 +80,7 @@ test('two paid factories turn regolith into wire over a saved conveyor', async (
   await control('bays').scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('world-layout.png') });
   await control('install').click();
-  await expect(control('recipe')).toHaveValue('refine_iron');
+  await expect(control('recipe')).toHaveAttribute('data-value', 'refine_iron');
   await control('batches').fill('2');
   await control('load-regolith').click();
   await expect(control('buffer')).toContainText('6 / 192');
@@ -95,11 +96,11 @@ test('two paid factories turn regolith into wire over a saved conveyor', async (
   await control('bay-4').click();
   await control('kind-press').click();
   await control('install').click();
-  await expect(control('recipe')).toHaveValue('craft_wire');
+  await expect(control('recipe')).toHaveAttribute('data-value', 'craft_wire');
   await control('order').click();
   await expect(control('progress')).toBeVisible();
   await control('feed-iron').click();
-  await expect(world.getByLabel('Cargo', { exact: true })).toHaveValue('iron');
+  await expect(world.getByLabel('Cargo', { exact: true })).toHaveAttribute('data-value', 'iron');
   await pin(source).click();
   await world.getByTestId('world-connect').click();
   await expect(world.locator('[data-route]')).toHaveCount(3);
@@ -242,7 +243,7 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await drag(-4.6, 1.6);
   await control('rotate').click();
   await control('install').click();
-  await expect(control('recipe')).toHaveValue('refine_iron');
+  await expect(control('recipe')).toHaveAttribute('data-value', 'refine_iron');
   const first = (await ledger()).pose;
   expect(first.x).toBeCloseTo(-4.6, 0);
   expect(first.z).toBeCloseTo(1.6, 0);
@@ -255,12 +256,12 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await control('bay-7').click();
   await control('kind-press').click();
   await control('install').click();
-  await expect(control('recipe')).toHaveValue('craft_wire');
+  await expect(control('recipe')).toHaveAttribute('data-value', 'craft_wire');
   await control('power').click();
   await expect(control('power')).toContainText('Turn on');
-  await control('belt-from').selectOption('0');
-  await control('belt-to').selectOption('7');
-  await control('belt-item').selectOption('iron');
+  await chooseOption(control('belt-from'), '0');
+  await chooseOption(control('belt-to'), '7');
+  await chooseOption(control('belt-item'), 'iron');
   await control('connect').click();
   const beltPower = control('belt-power-0-7-iron');
   await beltPower.click();
@@ -315,5 +316,152 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   await expect(grid).toContainText('0.7 kW demand');
   await expect(grid).toContainText('Factory draw last second · 0.7 kW');
   await page.screenshot({ path: info.outputPath('grid.png') });
+  expect(errors).toEqual([]);
+});
+
+test('install parallel lines in the world and load a mill without opening a console', async ({
+  page,
+}, info) => {
+  const { world, place, cable, pin, control, errors } = await setup(page);
+  const id = await place('industrial_factory_01', 305, 410);
+  const power = await place('wind_turbine_01', 570, 247);
+  await cable(power, id, 1);
+  await pin(id).click();
+  await control('starter').locator('summary').click();
+  await chooseOption(world.getByLabel('Production line', { exact: true }), 'both');
+  await expect(control('starter')).toContainText('12 Regolith');
+  await expect(control('starter')).toContainText('3 Wire + 2 Silicon Wafer');
+  await page.screenshot({ path: info.outputPath('starter.png') });
+  await world.getByTestId('install-line').click();
+  await expect(control('bays')).toContainText('4 / 6 fitted');
+  const floor = () =>
+    page.evaluate(async (id) => {
+      const path = '/src/stores/productionStore.ts';
+      const unit = (await import(path)).useProductionStore().data.units[id];
+      return {
+        items: unit.belts.map((b: any) => b.item),
+        orders: unit.bays.filter(Boolean).map((b: any) => b.batches),
+        stock: unit.stock.regolith,
+      };
+    }, id);
+  await expect.poll(floor).toMatchObject({ items: ['iron', 'silicon'], orders: [2, 2, 1, 1] });
+  await control('load-regolith').click();
+  await expect.poll(floor).toMatchObject({ stock: 6 });
+  await control('floor-toggle').click();
+  await expect(control('belts')).toContainText('4 · Component press');
+  await expect(control('belts')).toContainText('5 · Component press');
+  await control('belt-power-1-4-silicon').click();
+  await expect(control('belt-power-1-4-silicon')).toContainText('Turn on');
+  expect(errors).toEqual([]);
+});
+
+test('drone labels and live factory split and merge controls', async ({ page }, info) => {
+  const { world, place, cable, pin, control, errors, launch, openWorld } = await setup(page);
+  page.on('console', (msg) => {
+    if (msg.type() === 'error' && /shader|compile effect/i.test(msg.text()))
+      errors.push(msg.text());
+  });
+  const id = await place('industrial_factory_01', 305, 410);
+  const power = await place('wind_turbine_01', 570, 247);
+  await cable(power, id, 1);
+  await pin(id).hover();
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.scene.meshes.filter((m) => m.name === 'drone-glow').length)
+    )
+    .toBeGreaterThan(0);
+  await page.screenshot({ path: info.outputPath('callouts.png') });
+  await pin(id).click();
+  await control('starter').locator('summary').click();
+  await world.getByTestId('install-line').click();
+  await expect(control('bays')).toContainText('2 / 6 fitted');
+  await control('load-regolith').click();
+  await control('bay-4').click();
+  await world.getByRole('group', { name: 'Choose a machine' }).getByText('Component press').click();
+  await control('install').click();
+  await expect(control('bays')).toContainText('3 / 6 fitted');
+  await world.getByTestId('open-factory-routing').click();
+  const port = (n: number) => world.locator('[data-floor-port="' + n + '"]');
+  const belt = world.locator('[data-floor-belt="0>3:iron"]');
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.scene.meshes.some(
+          (m) => m.metadata?.factoryBay === 0 && m.isVisible && m.isEnabled()
+        )
+      )
+    )
+    .toBe(true);
+  await expect(port(4)).toContainText('Press 5');
+  const pressRow = world.locator('[data-counterpart="4"]');
+  await world.locator('[data-machine-hit="4"]').hover();
+  await expect(pressRow).toHaveClass(/lit/);
+  await pressRow.hover();
+  await expect(port(4)).toHaveClass(/lit/);
+  await port(4).hover();
+  await page.screenshot({ path: info.outputPath('floor.png') });
+  await port(0).click();
+  await port(4).click();
+  await world.getByTestId('floor-connect').click();
+  const split = world.getByTestId('floor-split');
+  await expect(split).toContainText('50%');
+  await split.getByRole('slider').first().press('Home');
+  await expect(split).toContainText('100%');
+  await split.getByRole('slider').first().press('PageUp');
+  await expect(split).toContainText('90%');
+  await belt.click();
+  await world.getByRole('button', { name: 'Merge', exact: true }).click();
+  await port(-1).click();
+  await world.getByTestId('floor-connect').click();
+  const merge = world.getByTestId('floor-merge');
+  await merge.getByLabel('merge priority Bay 1').selectOption('2');
+  await expect(merge.getByLabel('merge priority Bay 1')).toBeEnabled();
+  await belt.click();
+  await expect(split).toContainText('90%');
+  await expect(merge.getByLabel('merge priority Bay 1')).toHaveValue('2');
+  await expect(world.locator('[data-floor-belt="0>4:iron"]')).toContainText('×1', {
+    timeout: 35000,
+  });
+  await port(4).hover();
+  await expect(belt).toContainText('Mill 1 → Press 4');
+  await belt.hover();
+  const routeRow = world.locator('[data-counterpart="0>3:iron"]');
+  await expect(routeRow).toHaveClass(/lit/);
+  await expect(routeRow).toBeInViewport();
+  await routeRow.hover();
+  await expect(belt).toHaveClass(/lit/);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        window.scene.meshes.some(
+          (m) => m.name === 'drone-glow' && m.parent?.metadata?.internalConveyor && m.isReady(true)
+        )
+      )
+    )
+    .toBe(true);
+  await page.screenshot({ path: info.outputPath('junction.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(port(0)).toBeInViewport();
+  await port(-1).click({ trial: true, timeout: 5000 });
+  await page.screenshot({ path: info.outputPath('portrait.png') });
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await port(4).click();
+  await world.getByText('Press 5 settings', { exact: true }).click();
+  await expect(control('bay-4')).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() =>
+      page.evaluate(() => window.scene.meshes.filter((m) => m.name === 'drone-cutaway').length)
+    )
+    .toBe(0);
+  await page.reload();
+  await launch();
+  await openWorld();
+  await expect(world).toHaveAttribute('data-camera', 'drone');
+  await pin(id).click();
+  await world.getByTestId('open-factory-routing').click();
+  await belt.click();
+  await expect(split).toContainText('90%');
+  await expect(merge.getByLabel('merge priority Bay 1')).toHaveValue('2');
+  await expect(split).toContainText(/[12] delivered/);
   expect(errors).toEqual([]);
 });

@@ -350,13 +350,13 @@ it('rejects crossings, duplicate corners, undersized and overlong sketches witho
   ).toBe(4);
 });
 
-it('guides a first concrete pour via water extraction and uses ore for rebar when stocked', () => {
+it('guides a first concrete pour via real ice and ore, retaining stocked rebar inputs', () => {
   const plan = planConstruction('terrain_pad_01', {});
-  expect(plan.gather).toEqual({ Regolith: 10 });
+  expect(plan.gather).toEqual({ Regolith: 3, 'Water Ice': 1, 'Iron Ore': 2 });
   expect(plan.steps.map((s) => s.recipeId)).toEqual([
-    'extract_water',
+    'melt_water_ice',
     'mix_concrete',
-    'refine_iron',
+    'refine_iron_ore',
   ]);
   const stocked = planConstruction('terrain_pad_01', { Concrete: 4 }, { 'Iron Ore': 2 });
   expect(stocked.collect).toEqual({ 'Iron Ore': 2 });

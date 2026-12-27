@@ -5,7 +5,13 @@ import { useRecoveryStore } from './recoveryStore';
 import { useUtilityStore } from './utilityStore';
 // src/stores/machineStore.ts
 import { useProductionStore } from './productionStore';
-import { isModular, motorDemand } from '@/models/machines/FactoryEnergy';
+import {
+  isModular,
+  motorDemand,
+  regulatedPower,
+  previewEnergy,
+  type FactoryAllocation,
+} from '@/models/machines/FactoryEnergy';
 import type { ProductionState } from '@/models/machines/Production';
 import { useColonyStore } from './colonyStore';
 import { routeWater, EXTRACTOR } from '@/models/machines/Irrigation';
@@ -167,40 +173,29 @@ export const useMachineStore = defineStore('machine', {
     },
 
     irrigation(): ReturnType<typeof routeWater> {
-      const d = useColonyStore().data;
-      return routeWater(
-        useBuildingStore().placedBuildings,
-        this.disabledBuildingIds,
+      return routeIrrigation(
+        useProductionStore().data.lines ?? [],
         this.powerGridStats.efficiency,
-        d.spent,
-        d.stored,
-        d.upgrades.includes('pumping') ? 1.25 : 1,
-        d.food < pantryCapacity(useBuildingStore().placedBuildings),
-        d.inlets,
-        useColonyStore().waterContext(),
-        Object.values(useProductionStore().data.waterCredits ?? {})
-          .filter((x) => x.status === 'pending' && !d.waterReceipts[x.id])
-          .reduce(
-            (held, x) => {
-              held[x.tankId] = (held[x.tankId] ?? 0) + x.litres;
-              return held;
-            },
-            {} as Record<string, number>
-          ),
-        useColonyStore().mossRate,
-        useProductionStore().data.lines
+        this.powerDispatch?.siteEfficiency
       );
     },
-
+    powerDispatch(): FactoryAllocation | undefined {
+      const data = useProductionStore().data;
+      return regulatedPower(data.lines)
+        ? previewEnergy(data, useBuildingStore().placedBuildings, this.disabledBuildingIds)
+        : undefined;
+    },
     powerGridStats(state): PowerGridStats {
       const buildingStore = useBuildingStore();
-      return computePowerGridStats(
+      const stats = computePowerGridStats(
         buildingStore.placedBuildings,
         state.disabledBuildingIds,
         MachineRegistry,
         useProductionStore().data.lines,
         useProductionStore().data
       );
+      if (this.powerDispatch) stats.efficiency = this.powerDispatch.gridEfficiency;
+      return stats;
     },
 
     isMachineEnabled(state): (buildingId: string) => boolean {
@@ -247,6 +242,7 @@ export const useMachineStore = defineStore('machine', {
           useProductionStore().data
         );
 
+        if (this.powerDispatch?.siteEfficiency?.get(buildingId) === 0) return 'unpowered';
         if (stats.totalGenerationKw > 0) {
           return 'grid';
         }
@@ -342,6 +338,11 @@ export const useMachineStore = defineStore('machine', {
         useProductionStore().data.lines,
         useProductionStore().data
       );
+    },
+
+    openWorkshop() {
+      this.openMachine('terr_a', 'terr_a');
+      this.workshop = { yaw: Math.PI - 0.31, pitch: 0.065, zoom: 0.91 };
     },
 
     openMachine(buildingId: string, blueprintId: string) {
@@ -454,3 +455,34 @@ export const useMachineStore = defineStore('machine', {
     },
   },
 });
+
+export function routeIrrigation(
+  lines: readonly SiteLine[],
+  grid: number,
+  siteEfficiency?: ReadonlyMap<string, number>
+) {
+  const d = useColonyStore().data;
+  return routeWater(
+    useBuildingStore().placedBuildings,
+    useMachineStore().disabledBuildingIds,
+    grid,
+    d.spent,
+    d.stored,
+    d.upgrades.includes('pumping') ? 1.25 : 1,
+    d.food < pantryCapacity(useBuildingStore().placedBuildings),
+    d.inlets,
+    useColonyStore().waterContext(),
+    Object.values(useProductionStore().data.waterCredits ?? {})
+      .filter((x) => x.status === 'pending' && !d.waterReceipts[x.id])
+      .reduce(
+        (held, x) => {
+          held[x.tankId] = (held[x.tankId] ?? 0) + x.litres;
+          return held;
+        },
+        {} as Record<string, number>
+      ),
+    useColonyStore().mossRate,
+    lines,
+    siteEfficiency
+  );
+}

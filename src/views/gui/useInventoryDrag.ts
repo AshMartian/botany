@@ -1,0 +1,141 @@
+import { onBeforeUnmount } from 'vue';
+import { useInventoryStore, type InventoryItemWithPosition } from '@/stores/inventoryStore';
+
+// Only the owner of the source may resolve a drop or change game state. Never
+// deserialize an item or a quantity from the DOM or an external drag payload.
+export function useItemGesture() {
+  let cancel: (() => void) | undefined;
+  let ignoreUntil = 0;
+  function suppressDragClick(event: MouseEvent) {
+    if (event.detail && performance.now() < ignoreUntil) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+  function drag(
+    event: PointerEvent,
+    options: {
+      target: (element: Element) => HTMLElement | null;
+      drop: (target: HTMLElement) => void;
+      started?: () => void;
+      ended?: () => void;
+      hold?: boolean;
+    }
+  ) {
+    if (event.button !== 0 || event.isPrimary === false) return;
+    cancel?.();
+    ignoreUntil = 0;
+    const source = event.currentTarget as HTMLElement;
+    const abort = new AbortController();
+    const { signal } = abort;
+    let ghost: HTMLElement | undefined,
+      target: HTMLElement | null = null;
+    const at = (e: PointerEvent) => {
+      const hit = document.elementFromPoint(e.clientX, e.clientY);
+      return source.isConnected && hit ? options.target(hit) : null;
+    };
+    const finish = () => {
+      abort.abort();
+      cancel = undefined;
+      target?.removeAttribute('data-drop-hover');
+      if (ghost) {
+        ghost.remove();
+        ignoreUntil = performance.now() + 400;
+        options.ended?.();
+      }
+    };
+    cancel = finish;
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (e.pointerId !== event.pointerId) return;
+        if (!ghost) {
+          if (Math.hypot(e.clientX - event.clientX, e.clientY - event.clientY) < 7) return;
+          if (options.hold && event.pointerType === 'touch' && e.timeStamp - event.timeStamp < 180)
+            return finish();
+          ghost = source.cloneNode(true) as HTMLElement;
+          ghost.removeAttribute('data-testid');
+          ghost.inert = true;
+          Object.assign(ghost.style, {
+            position: 'fixed',
+            width: '52px',
+            height: '52px',
+            pointerEvents: 'none',
+            zIndex: '10000',
+            opacity: '.9',
+            transform: 'none',
+          });
+          ghost.setAttribute('aria-hidden', 'true');
+          document.body.append(ghost);
+          options.started?.();
+        }
+        e.preventDefault();
+        ghost.style.left = e.clientX - 26 + 'px';
+        ghost.style.top = e.clientY - 26 + 'px';
+        const next = at(e);
+        if (next !== target) {
+          target?.removeAttribute('data-drop-hover');
+          target = next;
+          target?.setAttribute('data-drop-hover', '');
+        }
+      },
+      { signal, passive: false }
+    );
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        if (e.pointerId !== event.pointerId) return;
+        const result = ghost && at(e);
+        finish();
+        if (result) options.drop(result);
+      },
+      { signal }
+    );
+    window.addEventListener('pointercancel', finish, { signal });
+    window.addEventListener('blur', finish, { signal });
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (e.key === 'Escape' && ghost) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          finish();
+        }
+      },
+      { signal, capture: true }
+    );
+    source.addEventListener('dragstart', (e) => e.preventDefault(), { signal });
+  }
+  onBeforeUnmount(() => cancel?.());
+  return { drag, suppressDragClick };
+}
+
+export function useInventoryDrag(
+  item: () => InventoryItemWithPosition,
+  started: () => void,
+  ended: () => void
+) {
+  const inventory = useInventoryStore();
+  const { drag, suppressDragClick } = useItemGesture();
+  function startPointer(event: PointerEvent) {
+    if (!inventory.isOpen || (event.target as Element).closest('button')) return;
+    const stack = item().stackId;
+    drag(event, {
+      started,
+      ended,
+      hold: true,
+      target: (el) => el.closest<HTMLElement>('[data-inventory-type]'),
+      drop: (el) => {
+        const type = el.dataset.inventoryType,
+          index = Number(el.dataset.inventoryIndex);
+        if (
+          inventory.currentPlayerId &&
+          (type === 'inventory' || type === 'hotbar') &&
+          Number.isInteger(index)
+        )
+          void inventory.moveItem(inventory.currentPlayerId, stack, { type, index });
+      },
+    });
+  }
+  return { startPointer, suppressDragClick };
+}

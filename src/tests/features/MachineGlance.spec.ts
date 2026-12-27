@@ -26,7 +26,7 @@ function fixture(blueprintId = 'replicator_01') {
     machineGlance(
       ctx,
       site,
-      quantity ? planInventoryAddition([], productionItem('regolith', quantity), slots).items : [],
+      quantity ? planInventoryAddition([], productionItem('iron_ore', quantity), slots).items : [],
       slots
     );
   return { unit, ctx, read, site };
@@ -34,21 +34,21 @@ function fixture(blueprintId = 'replicator_01') {
 
 it('offers only the missing input for one batch and explains short packs or buffers', () => {
   const { unit, read } = fixture();
-  Object.assign(unit, { recipeId: 'refine_iron', batches: 10, stock: { regolith: 1 } });
-  expect(read(1)).toMatchObject({ hint: 'Pack short by 1 Regolith' });
+  Object.assign(unit, { recipeId: 'refine_iron_ore', batches: 10, stock: { iron_ore: 0 } });
+  expect(read(1)).toMatchObject({ hint: 'Pack short by 1 Iron Ore' });
   expect(read(1)?.offer).toBeUndefined();
-  expect(read(10)?.offer).toMatchObject({ kind: 'deposit', quantity: 2, itemId: 'regolith' });
-  unit.stock.iron = 62;
+  expect(read(10)?.offer).toMatchObject({ kind: 'deposit', quantity: 2, itemId: 'iron_ore' });
+  unit.stock.iron = 63;
   expect(read(10)?.hint).toContain('Free 1');
   expect(read(10)?.offer).toBeUndefined();
 });
 
 it('allocates shared inputs in factory slot order and names the stopped bay', () => {
   const { unit, read } = fixture('industrial_factory_01');
-  const order = { kind: 'mill', recipeId: 'refine_iron', batches: 2, progress: 0 };
-  Object.assign(unit, { bays: [order, null, order], stock: { regolith: 4 } });
-  expect(read(5)?.reading.label).toBe('Bay 3 · Need 2 Regolith');
-  expect(read(5)?.offer).toMatchObject({ quantity: 2, itemId: 'regolith' });
+  const order = { kind: 'mill', recipeId: 'refine_iron_ore', batches: 2, progress: 0 };
+  Object.assign(unit, { bays: [order, null, order], stock: { iron_ore: 2 } });
+  expect(read(5)?.reading.label).toBe('Bay 3 · Need 2 Iron Ore');
+  expect(read(5)?.offer).toMatchObject({ quantity: 2, itemId: 'iron_ore' });
 });
 
 it('leaves belt and rover pickups in place and respects backpack capacity', () => {
@@ -93,23 +93,23 @@ it('rejects a stale prompt if a shipment arrived before the pack transaction', a
     rotation: { x: 0, y: 0, z: 0, w: 1 },
   });
   await production.load();
-  await inventory.addItem(player, productionItem('regolith', 4));
-  await production.configureProcessor('bench', 'refine_iron', 1);
+  await inventory.addItem(player, productionItem('iron_ore', 4));
+  await production.configureProcessor('bench', 'refine_iron_ore', 1);
   glance.aim('bench');
   expect(glance.action).toBeUndefined();
   glance.aim('bench', true);
-  expect(glance.action?.label).toBe('Load 3 Regolith');
+  expect(glance.action?.label).toBe('Load 2 Iron Ore');
   const shipment = production.transact(({ production: data }) => {
-    data.units.bench.stock.regolith = 1;
+    data.units.bench.stock.iron_ore = 1;
     return '';
   });
   await Promise.all([shipment, glance.perform('bench')]);
   expect(glance.feedback).toContain('changed');
-  expect(inventory.getItemById('regolith')?.quantity).toBe(4);
-  expect(glance.action?.label).toBe('Load 2 Regolith');
+  expect(inventory.getItemById('iron_ore')?.quantity).toBe(4);
+  expect(glance.action?.label).toBe('Load 1 Iron Ore');
   await Promise.all([glance.perform('bench'), glance.perform('bench')]);
-  expect(inventory.getItemById('regolith')?.quantity).toBe(2);
-  expect(production.data.units.bench.stock.regolith).toBe(3);
+  expect(inventory.getItemById('iron_ore')?.quantity).toBe(3);
+  expect(production.data.units.bench.stock.iron_ore).toBe(2);
   glance.aim();
   expect(glance.card).toBeUndefined();
 });

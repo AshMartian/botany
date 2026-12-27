@@ -18,6 +18,7 @@ import {
 } from '@babylonjs/core';
 import { buildPolarMask, POLAR_MASK_SIZE, type PolarPoint } from './PolarBiome';
 import { generateRegolith, REGOLITH_SIZE } from './Regolith';
+import { weatheredRock, ROCK_SIZE } from './WeatheredRock';
 import { generatePolarDetail } from './PolarTextures';
 
 interface TerrainTextureSet {
@@ -25,6 +26,7 @@ interface TerrainTextureSet {
   bumpyTex: Texture;
   flatTex: Texture;
   steepTex: Texture;
+  jointMap: Texture;
   rockyTex: Texture;
   snowTex: Texture;
   regolith: Texture;
@@ -153,7 +155,6 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
       'tbFlatTex',
       'tbSteepTex',
       'tbRockyTex',
-      'tbSnowTex',
       'tbSplatMap',
       'tbPolarMap',
       'tbWaterIceDetail',
@@ -212,9 +213,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     uniformBuffer.setTexture('tbMossTex', this.textures.mossTex);
     uniformBuffer.setTexture('tbBumpyTex', this.textures.bumpyTex);
     uniformBuffer.setTexture('tbFlatTex', this.textures.flatTex);
-    uniformBuffer.setTexture('tbSteepTex', this.textures.steepTex);
+    uniformBuffer.setTexture('tbSteepTex', this.textures.jointMap);
     uniformBuffer.setTexture('tbRockyTex', this.textures.rockyTex);
-    uniformBuffer.setTexture('tbSnowTex', this.textures.snowTex);
     uniformBuffer.setTexture('tbSplatMap', this.splatMap);
     uniformBuffer.setTexture('tbPolarMap', this.polarMap);
     uniformBuffer.setTexture('tbWaterIceDetail', this.textures.waterIceDetail);
@@ -287,7 +287,6 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           uniform sampler2D tbFlatTex;
           uniform sampler2D tbSteepTex;
           uniform sampler2D tbRockyTex;
-          uniform sampler2D tbSnowTex;
           uniform sampler2D tbSplatMap;
           uniform sampler2D tbPolarMap;
           uniform sampler2D tbWaterIceDetail;
@@ -351,7 +350,18 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           vec2 tb_uvDetail = vTerrainUV * tbUvTileScale;
           vec4 tb_mask = texture2D(tbPolarMap, (vTerrainUV * ${POLAR_MASK_SIZE - 1}.0 + 0.5) / ${POLAR_MASK_SIZE}.0);
           float tb_drift = tb_mask.a - 0.5;
-          vec4 tb_grain = texture2D(tbRegolith, tb_uvDetail + vec2(-0.23, 0.36) * tb_drift);
+          vec2 tb_grainWarp = vec2(-0.23, 0.36) * tb_drift;
+          vec4 tb_grain = texture2D(tbRegolith, tb_uvDetail + tb_grainWarp);
+          // Blend into side projections only on cliffs. A single tilted
+          // projection collapses to lines where it becomes edge-on.
+          if (tb_slope > .27 && tb_cut < 1.) {
+            float tb_high = vTerrainHeight * .125;
+            vec2 tb_side = vNormalW.xz * vNormalW.xz;
+            vec4 tb_sideX = texture2D(tbRegolith, vec2(tb_high, tb_uvDetail.y) + tb_grainWarp);
+            vec4 tb_sideZ = texture2D(tbRegolith, vec2(tb_uvDetail.x, tb_high) + tb_grainWarp);
+            vec4 tb_flank = mix(tb_sideZ, tb_sideX, tb_side.x / max(.0001,tb_side.x + tb_side.y));
+            tb_grain = mix(tb_grain, tb_flank, smoothstep(.27, .76, tb_slope));
+          }
           // Break up texture repetition without a second fetch per biome.
           vec2 tb_weathered = tb_uvDetail + vec2(0.50, -0.33) * tb_drift;
           vec3 tb_mossCol = texture2D(tbMossTex, tb_weathered).rgb;
@@ -368,9 +378,22 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           tb_sand = mix(tb_sand, tb_fan, .36 * tb_wash);
           vec3 tb_bumpyCol = tb_gravel * vec3(1.37, 1.18, 1.04);
           vec3 tb_flatCol = tb_sand * vec3(1.18, 1.04, 0.96);
-          vec3 tb_steepCol = texture2D(tbSteepTex, tb_uvDetail).rgb;
-          vec3 tb_rockyCol = texture2D(tbRockyTex, tb_uvDetail).rgb;
-          vec3 tb_snowCol = texture2D(tbSnowTex, tb_uvDetail).rgb;
+          // Two oblique, nonparallel rock projections. Integer XZ periods
+          // meet exactly on the shared edge of each 128 m tile. Height offsets
+          // keep the joints legible on near-vertical faces without contour bands.
+          vec2 tb_jointUV = mat2(7.,4.,-4.,7.) * vTerrainUV
+            + vec2(.038,-.061)*vTerrainHeight + vec2(.27,.19)*tb_drift;
+          vec4 tb_joint = texture2D(tbSteepTex,tb_jointUV);
+          vec2 tb_breachUV = mat2(-3.,2.,2.,3.)*vTerrainUV
+            + vec2(-.026,-.014)*vTerrainHeight - vec2(.19,.35)*tb_drift;
+          vec4 tb_breach = texture2D(tbSteepTex,tb_breachUV);
+          float tb_block = mix(tb_joint.b, tb_breach.b, .42) - .5;
+          vec3 tb_steepCol = vec3(.58,.37,.24) * (1. + tb_block * 1.32 + .22*tb_drift);
+          vec3 tb_rockyCol = texture2D(tbRockyTex, tb_uvDetail + tb_drift*.32 + vec2(-.043,.036)*vTerrainHeight).rgb;
+          // Drift and surface wear vary the exposed powder and compacted crust.
+          float tb_pack = smoothstep(.19,.83,tb_breach.b - tb_drift*.54 + tb_slope);
+          vec3 tb_snowCol = mix(vec3(.95,.958,.965),vec3(.70,.788,.84),tb_pack)
+            * (.94+.12*tb_grain.b);
 
           #ifdef TERRAIN_VOLUME
             if (tb_cut > 0.001) {
@@ -421,24 +444,12 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           // Dynamic painting layers from splatMap:
           // G = dug / exposed regolith crater, R = terraformed moss
           float tb_dugPaint = max(clamp(tb_splat.g, 0.0, 1.0), tb_cut);
-          // Elevation-continuous bedding on cut faces and exposed hillsides.
-          // Damp subpixel bands before they can shimmer at grazing angles.
-          // Larger eroded benches remain readable beyond the fine bedding's mip range.
-          float tb_face = smoothstep(.012,.21,tb_slope);
-          float tb_shelf = vTerrainHeight*.49 + tb_drift * 1.74 + tb_fan.r * .64;
-          float tb_cap = smoothstep(.54,.94,sin(tb_shelf+sin(tb_shelf*.47)));
-          float tb_crust = tb_face * (1.-tb_dugPaint) * (1.-smoothstep(.6,2.,fwidth(tb_shelf)));
-          tb_blendedBase *= 1. + tb_crust * (.24 - .41*tb_cap + .36*(tb_fan.g-.39));
-          float tb_bed = vTerrainHeight * 4.2 + 3.5 * tb_drift + (tb_caveNoise - 0.5) * 6.0 * tb_cut;
-          float tb_strata = sin(tb_bed + 0.7 * sin(tb_bed * 0.37));
-          tb_strata *= 1.0 - smoothstep(0.65, 2.9, fwidth(tb_bed));
-          float tb_exposed = smoothstep(0.025, 0.32, tb_slope);
-          vec3 tb_layer = mix(vec3(0.80,0.74,0.72), vec3(1.13,1.10,1.03), 0.5 + 0.5 * tb_strata);
-          // Erosion interrupts exposed beds. Reuse the sampled weathering mask
-          // to avoid uniform contour stripes, keeping fresh cut faces intact.
-          float tb_preserved = smoothstep(-0.25, 0.38, tb_drift + (tb_grain.b - 0.5) * 0.48);
-          float tb_bedding = mix(0.12 + 0.54 * tb_preserved, 1.0, tb_dugPaint);
-          tb_blendedBase *= mix(vec3(1.0), tb_layer, tb_exposed * tb_bedding);
+          float tb_exposed = smoothstep(.025,.32,tb_slope);
+          float tb_face = smoothstep(.012,.21,tb_slope)*(1.-tb_dugPaint);
+          float tb_weather = tb_block + .24*(tb_fan.g-.39);
+          tb_blendedBase *= 1. + tb_face * tb_weather*.66;
+          // On fresh cuts the 3D field continues into cave walls and ceilings.
+          float tb_strata = clamp(tb_block*2. + tb_cut*(tb_caveNoise-.5), -1.,1.);
           // Saltating fines form shallow asymmetric ribs on the sheltered sand.
           // Limit the frequency in screen space to avoid crawling at grazing angles.
           float tb_shelter = tb_flatW * (1.-tb_pad) * tb_wash * (1. - tb_dugPaint) * (1. - tb_splat.r);
@@ -466,6 +477,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           tb_finalSrgb *= (1.0 + tb_drift * 0.26 + (tb_grain.b - 0.5) * 0.34);
           tb_roughness = clamp(tb_grain.a - 0.09 * tb_rockyW - 0.05 * tb_dugPaint + 0.06 * tb_mossPaint, 0.46, 1.0);
           tb_roughness = mix(tb_roughness, max(0.88, tb_roughness), tb_cut);
+          tb_roughness = mix(tb_roughness, tb_joint.a, tb_face * .68);
+          tb_roughness = mix(tb_roughness, .94-.22*tb_pack, tb_snowW*(1.-tb_dugPaint)*(1.-tb_mossPaint));
           vec2 tb_gradient = (tb_grain.rg * 2.0 - 1.0) * (0.52 + 0.35 * tb_dugPaint);
           tb_gradient += vec2(0.114, 0.055) * tb_wind * (cos(tb_phase) + 0.46 * cos(tb_phase * 2.0));
           vec2 tb_ice = vec2(tb_mask.r * (1.0 - tb_mask.g), tb_mask.g) * (1.0 - max(tb_dugPaint, tb_mossPaint));
@@ -478,6 +491,11 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             vec3 tb_waterColor = mix(vec3(0.38, 0.59, 0.65), vec3(0.84, 0.92, 0.94), tb_waterDetail.b);
             vec3 tb_co2Color = mix(vec3(0.71, 0.74, 0.66), vec3(0.97, 0.975, 0.94), tb_co2Detail.b);
             vec3 tb_iceColor = (tb_waterColor * tb_ice.x + tb_co2Color * tb_ice.y) / tb_iceCoverage;
+            // Wind-packed ice retains its blue, exposed veins. Fresh powder
+            // gathers on sheltered facets above the darker, denser ice.
+            float tb_frost = (1.0-tb_pack) * (1.0-tb_dust) * .58;
+            tb_iceColor = mix(tb_iceColor, tb_snowCol, tb_frost);
+            tb_roughness = mix(tb_roughness, .93, tb_frost*tb_iceCoverage);
             tb_iceColor = mix(tb_iceColor, vec3(0.60, 0.43, 0.30), tb_dust * 0.55);
             tb_finalSrgb = mix(tb_finalSrgb, tb_iceColor, tb_iceCoverage);
             tb_gradient = tb_gradient * (1.0 - tb_iceCoverage)
@@ -493,6 +511,12 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           }
           // Project the world XZ height gradient onto the local tangent plane.
           vec3 tb_relief = mix(vec3(tb_gradient.x, 0.0, tb_gradient.y), tb_caveRelief, tb_cut);
+          // Pull both baked height gradients back into the rock projections.
+          vec2 tb_j = tb_joint.rg*2.-1., tb_k = tb_breach.rg*2.-1.;
+          tb_relief += tb_face * (1.-tb_iceCoverage) * (1.-tb_mossPaint) *
+            (vec3(.37,.0,-.21)*tb_j.x + vec3(.21,.0,.37)*tb_j.y
+             + vec3(-.12,-.13,.08)*tb_k.x + vec3(.08,-.07,.12)*tb_k.y
+             + vec3(.0,.26*tb_j.x-.41*tb_j.y,.0));
           normalW = normalize(normalW + tb_relief - normalW * dot(normalW, tb_relief));
           // Convert sRGB JPEG samples to linear space for PBR lighting (prevents washed-out pale pink double-gamma)
           surfaceAlbedo = pow(max(tb_finalSrgb, vec3(0.0)), vec3(2.2));
@@ -508,6 +532,12 @@ export default class TerrainMaterial {
   // Rocks share the already resident cliff texture, including its mip chain.
   static cliffAlbedo(scene: Scene) {
     return sceneTextureCache.get(scene)?.steepTex;
+  }
+
+  // Share the resident snow and fissure maps with the cap outcrops.
+  static polarStone(scene: Scene, co2: boolean) {
+    const tiles = sceneTextureCache.get(scene);
+    if (tiles) return { color: tiles.snowTex, detail: co2 ? tiles.co2IceDetail : tiles.waterIceDetail };
   }
 
   private static getOrCreateTextures(scene: Scene): TerrainTextureSet {
@@ -530,6 +560,9 @@ export default class TerrainMaterial {
       bumpyTex: loadTex(BIOME_TEXTURE_PATHS.bumpyTex),
       flatTex: loadTex(BIOME_TEXTURE_PATHS.flatTex),
       steepTex: loadTex(BIOME_TEXTURE_PATHS.steepTex),
+      jointMap: RawTexture.CreateRGBATexture(
+        weatheredRock(), ROCK_SIZE, ROCK_SIZE, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE
+      ),
       rockyTex: loadTex(BIOME_TEXTURE_PATHS.rockyTex),
       snowTex: loadTex(BIOME_TEXTURE_PATHS.snowTex),
       regolith: RawTexture.CreateRGBATexture(
@@ -560,7 +593,7 @@ export default class TerrainMaterial {
         Texture.TRILINEAR_SAMPLINGMODE
       ),
     };
-    for (const texture of [set.regolith, set.waterIceDetail, set.co2IceDetail]) {
+    for (const texture of [set.regolith, set.jointMap, set.waterIceDetail, set.co2IceDetail]) {
       texture.wrapU = texture.wrapV = Texture.WRAP_ADDRESSMODE;
       texture.gammaSpace = false;
     }

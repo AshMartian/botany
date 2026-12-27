@@ -2,7 +2,7 @@ import '@/stores/terrainStore';
 import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { it, expect } from 'vitest';
 import { automationFlow, type FlowContext } from '@/models/machines/AutomationFlow';
-import { newProduction, unitFor, advanceProduction } from '@/models/machines/Production';
+import { newProduction, unitFor, advanceProduction, recipeInputs } from '@/models/machines/Production';
 import { routeWater, EXTRACTOR, TANK, PIPE, FARM } from '@/models/machines/Irrigation';
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { routeSignals } from '@/services/RouteSignals';
@@ -32,6 +32,9 @@ const setup = () => {
   const source = unitFor(data, 'src'),
     dest = unitFor(data, 'dst');
   dest.recipeId = 'refine_iron';
+  // Exercise exactly three inbound belt deliveries independently of recipe tuning.
+  dest.stock = recipeInputs(dest.recipeId);
+  dest.stock.regolith -= 3;
   dest.batches = 1;
   source.stock.regolith = 7;
   data.lines = [belt];
@@ -75,7 +78,7 @@ it('distinguishes disabled, reserved, unpowered, paused and full routes from sta
   source.stock.regolith = 1;
   expect(route()).toMatchObject({ follow: 'src', label: 'Reserve 1' });
   source.stock.regolith = 6;
-  dest.stock.iron = 64;
+  dest.stock = { iron: 64 };
   expect(route()).toMatchObject({ follow: 'dst', label: 'Destination full' });
   ctx.efficiency = 0;
   expect(route()?.label).toBe('No grid power');
@@ -88,7 +91,8 @@ it('distinguishes disabled, reserved, unpowered, paused and full routes from sta
 it('shows the bay short of materials when two orders compete for the last batch', () => {
   const { ctx, dest, read } = setup();
   ctx.sites = [site('dst', 'industrial_factory_01')];
-  dest.stock.regolith = 3;
+  const batch = recipeInputs('refine_iron');
+  dest.stock = { ...batch };
   Object.assign(dest, {
     bays: [
       null,
@@ -99,10 +103,10 @@ it('shows the bay short of materials when two orders compete for the last batch'
   });
   expect(read().machines.get('dst')).toMatchObject({
     state: 'blocked',
-    label: 'Bay 3 · Need 3 Regolith',
+    label: 'Bay 3 · Need ' + batch.regolith + ' Regolith',
   });
-  expect(dest.stock.regolith).toBe(3);
-  dest.stock.regolith = 6;
+  expect(dest.stock).toEqual(batch);
+  for (const id of Object.keys(batch)) dest.stock[id] *= 2;
   expect(read().machines.get('dst')?.label).toBe('2 running');
   ctx.efficiency = 0;
   expect(read().machines.get('dst')?.label).toBe('No grid power');
@@ -212,4 +216,44 @@ it('traces an incoming truck through the input conveyor without masking a real o
   expect(route()?.label).toBe('Idle');
   ctx.disabled.src = true;
   expect(route()?.label).toBe('Source off');
+});
+
+it('balances two pump feeds at a four-way fitting and reports automatic fallback on pause', () => {
+  const { ctx } = setup();
+  ctx.sites = [
+    site('p', EXTRACTOR),
+    site('q', EXTRACTOR, 24),
+    site('j', PIPE, 12),
+    site('f', FARM, 13),
+    site('t', TANK, 30),
+  ];
+  const lines = [
+    line('pipe', 'p', 'j'),
+    line('pipe', 'q', 'j'),
+    line('pipe', 'j', 'f'),
+    line('pipe', 'j', 't'),
+  ];
+  ctx.data.lines = lines;
+  const update = () => {
+    ctx.circuits = routeWater(ctx.sites, {}, 1, {}, {}, 1, true, {}, undefined, {}, 2, lines);
+    return automationFlow(ctx);
+  };
+  const { water } = update();
+  expect(water('p', 'j')).toBeCloseTo(6);
+  expect(water('q', 'j')).toBeCloseTo(6);
+  expect(water('j', 'f')).toBeCloseTo(1);
+  expect(water('j', 't')).toBeCloseTo(11);
+  lines[2].paused = true;
+  expect(update().lines.get('j-f')).toMatchObject({
+    state: 'paused',
+    speed: 0,
+    label: 'Paused · Hose 1 L/min',
+  });
+});
+
+it('shows held Replicator work as paused even when fully supplied', () => {
+  const { dest, read } = setup();
+  dest.stock = recipeInputs('refine_iron');
+  dest.queueSlot = -1;
+  expect(read().machines.get('dst')).toMatchObject({ state: 'paused', label: 'Orders paused' });
 });

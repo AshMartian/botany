@@ -17,7 +17,7 @@ import { growPassage, contacts } from '@/models/biology/Fusion';
 import { budStart, domeProfile, archWidth } from '@/models/biology/DomeProfile';
 import { trimLivingPort } from '@/models/biology/Ports';
 import { crewVisitors } from '@/models/building/PressureDoors';
-import { linePoints } from '@/models/building/SitePlan';
+import { linePath } from '@/models/building/SitePlan';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -254,8 +254,8 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
       if (!other) continue;
       const points =
         line.from === id
-          ? linePoints(line, site.position, other.position)
-          : linePoints(line, other.position, site.position).reverse();
+          ? linePath(line, site.position, other.position)
+          : linePath(line, other.position, site.position).reverse();
       const angle = trimLivingPort(points);
       if (angle !== undefined) angles.push([angle - yaw, 0]);
     }

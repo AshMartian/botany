@@ -19,6 +19,9 @@ import { useProductionStore, suitPosition } from '@/stores/productionStore';
 import type { PlantAction } from '@/stores/flowerActions';
 import type { Point2 } from '@/models/machines/Spatial';
 import SeedPicker from './SeedPicker.vue';
+import InfoTooltip from './InfoTooltip.vue';
+import BiologyIcon from './BiologyIcon.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const props = defineProps<{ id: string }>();
 const pack = useInventoryStore(),
@@ -40,13 +43,40 @@ const plan = computed(() =>
 const r = computed(() => (plan.value?.radius ?? 8) + 0.38);
 const plants = computed(() => h.value?.plants ?? []);
 const gen = computed(() => Math.max(1, ...plants.value.map((p) => p.genes.generation)));
+const mode = ref<'inspect' | 'plant'>('inspect');
 const active = ref(0),
   packet = ref(''),
   mark = ref<Point2>(),
   pending = ref(false),
   message = ref(''),
   confirmClear = ref(false);
+const hasSeeds = computed(() =>
+  pack.items.some(
+    (i) =>
+      i.id === 'flower_seed' &&
+      i.quantity === 1 &&
+      !i.stackable &&
+      validFlower(i.flower) &&
+      !!i.stackId
+  )
+);
 const selected = computed(() => plants.value.find((p) => p.id === active.value));
+const targetState = computed(() => {
+  const text = issue.value;
+  if (!text) return 'Open soil';
+  if (
+    text.includes('entrance') ||
+    text.includes('path') ||
+    text.includes('arch') ||
+    text.includes('beds')
+  )
+    return 'Path reserved';
+  if (text.includes('nutrients') || text.includes('Feed')) return 'Needs nutrients';
+  if (text.includes('Clear')) return 'Grove full';
+  if (text.includes('tree') || text.includes('space') || text.includes('fixture'))
+    return 'Too close';
+  return 'Outside planting area';
+});
 const paused = computed(() => pending.value || !machines.isMachineEnabled(props.id));
 const issue = computed(() => {
   if (!plan.value || !h.value || !mark.value) return '';
@@ -101,6 +131,7 @@ const symbols: Record<PlantKind, string> = {
 };
 const pct = (n: number) => Math.floor(n * 100) + '%';
 function inspect(id: number) {
+  mode.value = 'inspect';
   active.value = id;
   mark.value = undefined;
   confirmClear.value = false;
@@ -108,6 +139,7 @@ function inspect(id: number) {
 }
 function target(x: number, z: number) {
   inspect(0);
+  mode.value = 'plant';
   mark.value = { x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100 };
 }
 function selectPoint(e: MouseEvent) {
@@ -170,11 +202,21 @@ watch(
 <template>
   <section v-if="h && h.health !== 0 && plan" class="ground" aria-label="Grove floor">
     <header>
-      <b>Grove floor</b><span v-if="h.plants">{{ plants.length }} plants · Gen {{ gen }}</span>
+      <b
+        >Grove floor <span v-if="h.plants">{{ plants.length }} / {{ floorLimit }}</span></b
+      >
+      <InfoTooltip
+        label="Planting map help"
+        text="Tap open soil to plant or tap a plant to inspect it. Arrow keys move the planting cursor 25 cm, or 5 cm with Shift. The dashed outline estimates the mature canopy and adapts to crowding. Dark circles are trees. Gold beds, entrances and paths stay clear. Vines climb trees, posts and mature living walls within about 2 m."
+      />
     </header>
-    <small v-if="!h.plants"
-      >Grow the forest to 25% to establish wild seed sources. Feed soil to accelerate growth.</small
-    >
+    <div v-if="!h.plants" class="grove-locked">
+      <BiologyIcon name="seed" /><b>Wild plants at 25% forest</b
+      ><InfoTooltip
+        label="Wild plant unlock help"
+        text="Complete Forest succession research and reach 25% forest cover to establish wild seeds. Feeding soil accelerates growth."
+      />
+    </div>
     <template v-else>
       <div class="layout">
         <div class="plot">
@@ -289,105 +331,178 @@ watch(
               <path d="M-.4 0 H.4 M0 -.4 V.4" />
             </g>
           </svg>
-          <small v-if="canopy"
-            >Canopy estimate ·
-            {{ canopy.crowded ? 'Bends toward open space' : 'Room to spread' }}</small
-          >
-          <small v-else>↑ From the entrance</small>
+          <div class="map-caption">
+            <span>↑ Entrance</span
+            ><span v-if="canopy">{{ canopy.crowded ? 'Adaptive canopy' : 'Canopy preview' }}</span>
+          </div>
         </div>
         <div class="controls">
-          <select
-            :value="active"
-            aria-label="Inspect grove plant"
-            @change="inspect(Number(($event.target as HTMLSelectElement).value))"
-          >
-            <option value="0">Select a plant to harvest…</option>
-            <option v-for="p in plants" :key="p.id" :value="p.id">
-              #{{ p.id }} · {{ kindOf(p.genes) }} · G{{ p.genes.generation }} · {{ pct(p.growth) }}
-            </option>
-          </select>
-          <template v-if="selected">
-            <strong :style="{ color: colors[kindOf(selected.genes)] }">{{
-              selected.genes.name
-            }}</strong>
-            <small
-              >{{ originKinds(selected.genes).join(' × ') }} · Gen {{ selected.genes.generation }} ·
-              {{
-                selected.source === 'wild'
-                  ? 'Wild source'
-                  : selected.parent
-                    ? 'From #' + selected.parent
-                    : 'Hand planted'
-              }}
-              · {{ pct(selected.growth) }}</small
-            >
-            <small v-if="selected.source !== 'wild'"
-              >Offspring {{ selected.offspring }} / 2
-              <span v-if="selected.offspring < 2 && selected.growth === 1"
-                >· Seed cycle {{ selected.age }} / {{ seedTime }} s</span
-              ></small
-            >
-            <button
-              :disabled="paused || selected.growth !== 1"
-              @click="act({ kind: 'collect', plantId: selected.id })"
-            >
-              Harvest 2 seeds
+          <div class="grove-mode" aria-label="Grove action">
+            <button :aria-pressed="mode === 'inspect'" @click="mode = 'inspect'">
+              <WorldBuildIcon name="center" />Inspect
             </button>
             <button
-              v-if="selected.source !== 'wild'"
-              class="thin"
-              :disabled="paused"
+              :aria-pressed="mode === 'plant'"
               @click="
-                confirmClear ? act({ kind: 'thin', plantId: selected.id }) : (confirmClear = true)
+                mode = 'plant';
+                active = 0;
               "
             >
-              {{ confirmClear ? 'Confirm removal · no seeds' : 'Remove plant' }}
-            </button>
-          </template>
-          <small v-else
-            >Tap open soil or use the arrow keys. Dark circles mark trunks. Plant vines within 2 m
-            of a tree, post or mature living wall to climb.</small
-          >
-          <SeedPicker
-            v-model="packet"
-            @update:model-value="
-              (value) => {
-                if (value) active = 0;
-              }
-            "
-          />
-          <div class="buttons">
-            <button @click="here">My position</button>
-            <button
-              :disabled="paused || !packet || !mark || !!issue"
-              @click="mark && act({ kind: 'plant', point: mark, stackId: packet })"
-            >
-              Plant · {{ sowCost }} nutrients
+              <BiologyIcon name="seed" />Plant
             </button>
           </div>
-          <small v-if="mark"
-            >{{ mark.x.toFixed(2) }} / {{ mark.z.toFixed(2) }} m · {{ issue || 'Open soil' }}</small
-          >
+          <template v-if="mode === 'inspect'">
+            <select
+              :value="active"
+              aria-label="Inspect grove plant"
+              @change="inspect(Number(($event.target as HTMLSelectElement).value))"
+            >
+              <option value="0">Choose a plant…</option>
+              <option v-for="p in plants" :key="p.id" :value="p.id">
+                #{{ p.id }} · {{ p.genes.name }} · {{ pct(p.growth) }}
+              </option>
+            </select>
+            <div v-if="selected" class="specimen-card">
+              <div class="plant-heading">
+                <BiologyIcon
+                  :name="
+                    kindOf(selected.genes) === 'tree'
+                      ? 'tree'
+                      : kindOf(selected.genes) === 'vine'
+                        ? 'vine'
+                        : kindOf(selected.genes) === 'mushroom'
+                          ? 'mushroom'
+                          : 'flower'
+                  "
+                /><strong>{{ selected.genes.name }}</strong
+                ><InfoTooltip
+                  label="Plant ancestry"
+                  :text="
+                    originKinds(selected.genes).join(' × ') +
+                    '. Generation ' +
+                    selected.genes.generation +
+                    '. ' +
+                    (selected.source === 'wild'
+                      ? 'Wild source.'
+                      : selected.parent
+                        ? 'Descended from plant #' + selected.parent + '.'
+                        : 'Hand planted.')
+                  "
+                />
+              </div>
+              <div class="specimen-stats">
+                <span
+                  >G{{ selected.genes.generation }} ·
+                  {{
+                    selected.source === 'wild'
+                      ? 'Wild'
+                      : selected.parent
+                        ? 'Parent #' + selected.parent
+                        : 'Sown'
+                  }}</span
+                ><span>{{ pct(selected.growth) }}</span>
+              </div>
+              <progress :value="selected.growth" max="1" aria-label="Selected plant growth" />
+              <div v-if="selected.source !== 'wild'" class="seed-cycle">
+                <BiologyIcon name="seed" /><span>{{ selected.offspring }} / 2 offspring</span
+                ><progress
+                  v-if="selected.offspring < 2 && selected.growth === 1"
+                  :value="selected.age"
+                  :max="seedTime"
+                  aria-label="Offspring seed cycle"
+                />
+              </div>
+              <div class="buttons">
+                <button
+                  :disabled="paused || selected.growth !== 1"
+                  @click="act({ kind: 'collect', plantId: selected.id })"
+                >
+                  <WorldBuildIcon name="collect" />Harvest ×2</button
+                ><button
+                  v-if="selected.source !== 'wild'"
+                  class="thin"
+                  :disabled="paused"
+                  :aria-label="confirmClear ? 'Confirm removal, no seeds' : 'Remove plant'"
+                  @click="
+                    confirmClear
+                      ? act({ kind: 'thin', plantId: selected.id })
+                      : (confirmClear = true)
+                  "
+                >
+                  <WorldBuildIcon name="remove" />{{ confirmClear ? 'Confirm' : 'Remove' }}</button
+                ><InfoTooltip
+                  label="Harvest and removal help"
+                  text="A mature plant yields two seeds and regrows. Removing a planted specimen frees its space and destroys it without giving seeds. Wild seed sources cannot be removed."
+                />
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <div class="seed-choice">
+              <SeedPicker v-if="hasSeeds" v-model="packet" :disabled="paused" /><span
+                v-else
+                class="no-seeds"
+                ><BiologyIcon name="seed" />No seeds held</span
+              ><InfoTooltip
+                label="Seed packet help"
+                text="Harvest a mature plant or flower bed to collect seeds. Choose a packet from your backpack, then a patch of open soil. The seed stays in your backpack until you confirm planting."
+              />
+            </div>
+            <div class="buttons">
+              <button aria-label="Use my position" @click="here">
+                <WorldBuildIcon name="pin" />My position</button
+              ><button
+                :disabled="paused || !packet || !mark || !!issue"
+                @click="mark && act({ kind: 'plant', point: mark, stackId: packet })"
+              >
+                <BiologyIcon name="seed" />Plant<span class="cost"
+                  ><BiologyIcon name="nutrients" />{{ sowCost }}</span
+                >
+              </button>
+            </div>
+            <div v-if="mark" class="target-state" :class="{ blocked: !!issue }">
+              <WorldBuildIcon :name="issue ? 'warning' : 'check'" /><span>{{ targetState }}</span
+              ><small>{{ mark.x.toFixed(1) }}, {{ mark.z.toFixed(1) }} m</small
+              ><InfoTooltip v-if="issue" label="Planting blocked help" :text="issue" />
+            </div>
+            <div v-else class="target-state">
+              <WorldBuildIcon name="center" /><span>Choose a spot</span>
+            </div>
+          </template>
           <small v-if="message" role="status">{{ message }}</small>
         </div>
       </div>
-      <label
-        ><input
-          type="checkbox"
-          :disabled="paused"
-          :checked="!h.pauseSeeding"
-          @change="act({ kind: 'spread', enabled: !!h.pauseSeeding })"
+      <div class="spread-row">
+        <label
+          ><input
+            type="checkbox"
+            :disabled="paused"
+            :checked="!h.pauseSeeding"
+            @change="act({ kind: 'spread', enabled: !!h.pauseSeeding })"
+          />Natural spread</label
+        >
+        <svg class="spread-diagram" viewBox="0 0 56 28" aria-hidden="true">
+          <path d="M8 14h17m0 0 14-8m-14 8 14 8" />
+          <circle cx="8" cy="14" r="4" />
+          <circle cx="44" cy="6" r="3" />
+          <circle cx="44" cy="22" r="3" />
+        </svg>
+        <span class="spread-status">{{
+          h.pauseSeeding ? 'Paused' : plants.length >= driftLimit ? 'Crowded' : 'On'
+        }}</span>
+        <InfoTooltip
+          label="Natural spread help"
+          :text="
+            'Each sown plant can raise two descendants. Each seedling costs 2 nutrients and requires 75% health with 14 nutrients in reserve. Dotted map lines show parentage. Natural spread stops at ' +
+            driftLimit +
+            ' plants, leaving ' +
+            (floorLimit - driftLimit) +
+            ' spaces for hand planting. Generation ' +
+            gen +
+            '.'
+          "
         />
-        Allow natural spread</label
-      >
-      <small v-if="plants.length >= driftLimit"
-        >Crowded · clear a plant for natural dispersal. {{ floorLimit - plants.length }} hand
-        planting spaces remain.</small
-      >
-      <small v-else
-        >Plants you sow can raise two descendants each. Each spends 2 nutrients and needs 75% health
-        with 14 nutrients in reserve. Dotted lines trace parentage.</small
-      >
+      </div>
     </template>
   </section>
 </template>
@@ -395,10 +510,9 @@ watch(
 .ground {
   display: grid;
   container-type: inline-size;
-  gap: 9px;
+  gap: 8px;
   min-width: 0;
-  border-top: 1px solid #3c5e59;
-  padding: 12px 0 4px;
+  padding: 0;
   font: 13px/1.45 system-ui;
   color: #daf4e9;
 }
@@ -410,7 +524,10 @@ header,
   gap: 6px;
 }
 header b {
-  font-size: 15px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
 }
 .layout,
 .controls {
@@ -423,9 +540,9 @@ header b {
   text-align: center;
   min-width: 0;
 }
-svg {
+.plot > svg {
   display: block;
-  width: min(100%, 320px);
+  width: min(100%, 252px);
   margin: auto;
   cursor: crosshair;
   touch-action: manipulation;
@@ -453,7 +570,11 @@ select {
   border: 1px solid #41655e;
 }
 button {
-  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
   flex-grow: 1;
 }
 button:enabled:hover {
@@ -477,5 +598,193 @@ label input {
     grid-template-columns: 1fr 1fr;
     gap: 18px;
   }
+}
+.grove-locked,
+.spread-row,
+.seed-cycle,
+.map-caption,
+.target-state,
+.plant-heading,
+.specimen-stats,
+.cost,
+.grove-mode {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+}
+.grove-locked {
+  color: #c2d5b5;
+}
+.grove-locked b {
+  flex: 1;
+  font-size: 12px;
+}
+.grove-mode {
+  background: #102a25;
+  padding: 3px;
+  border: 1px solid #335347;
+  border-radius: 7px;
+  gap: 3px;
+}
+.grove-mode button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 44px;
+  border: 1px solid transparent;
+  background: none;
+  color: #a9c6b5;
+}
+.grove-mode button[aria-pressed='true'] {
+  background: #2a4a39;
+  color: #dcf6d6;
+  border-color: #567354;
+}
+.grove-mode .build-icon,
+.grove-mode .biology-icon {
+  width: 16px;
+  height: 16px;
+}
+.map-caption {
+  font-size: 10px;
+  color: #a6bcaa;
+  justify-content: space-between;
+  height: 30px;
+}
+
+.specimen-card {
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border: 1px solid #3d5f48;
+  border-radius: 8px;
+  background: #1d372a;
+}
+.plant-heading > strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.plant-heading > .biology-icon {
+  color: #afd499;
+}
+.specimen-stats {
+  justify-content: space-between;
+  font-size: 11px;
+  color: #afc5b1;
+}
+progress {
+  width: 100%;
+  min-width: 20px;
+  accent-color: #9aca8e;
+  height: 4px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.seed-cycle {
+  font-size: 11px;
+  color: #b3c9b0;
+}
+.seed-cycle > progress {
+  flex: 1;
+}
+.seed-cycle .biology-icon {
+  width: 16px;
+  height: 16px;
+}
+.spread-row {
+  border-top: 1px solid #34503f;
+  padding-top: 3px;
+}
+.spread-row > label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 44px;
+  font-size: 12px;
+  cursor: pointer;
+  flex: 1;
+}
+.spread-diagram {
+  width: 49px;
+  height: 28px;
+  stroke: #8eb97c;
+  fill: #345b38;
+  stroke-width: 1.4;
+}
+.spread-status {
+  font-size: 11px;
+  color: #b4c9b1;
+}
+.spread-row > label:has(input:not(:checked)) ~ .spread-diagram {
+  opacity: 0.35;
+}
+.target-state {
+  font-size: 12px;
+  color: #b4d0ad;
+  min-height: 30px;
+}
+.target-state > small {
+  margin-left: auto;
+  font:
+    10px ui-monospace,
+    monospace;
+}
+.target-state .build-icon {
+  width: 16px;
+  height: 16px;
+}
+.blocked {
+  color: #efbd89;
+}
+.cost {
+  font-size: 11px;
+  color: #b2cfaa;
+}
+.cost > .biology-icon {
+  width: 15px;
+  height: 15px;
+}
+button:focus-visible,
+select:focus-visible,
+svg:focus-visible {
+  outline: 2px solid #b4eac0;
+  outline-offset: 2px;
+}
+@container (min-width:540px) {
+  .map-caption {
+    justify-content: center;
+    gap: 12px;
+  }
+  .plot > svg {
+    width: min(100%, 320px);
+  }
+}
+.seed-choice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.seed-choice > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.seed-choice :deep(.inventory-picker > small) {
+  display: none;
+}
+.no-seeds {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 8px;
+  border: 1px dashed #44603f;
+  border-radius: 7px;
+  color: #b6c9ad;
+  font-size: 12px;
 }
 </style>

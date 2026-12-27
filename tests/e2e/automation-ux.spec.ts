@@ -1,4 +1,5 @@
 import { chooseStructure } from './helpers/construction';
+import { chooseOption } from './helpers/selection';
 import { test, expect } from '@playwright/test';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -136,7 +137,7 @@ test('construction supply and machine orders stay readable and reachable in four
     });
   }, ids.storage);
   await chooseStructure(page, 'replicator_01');
-  await expect(ui.getByRole('button', { name: /^Supply 300 m/ })).toHaveAttribute(
+  await expect(ui.getByRole('button', { name: /^(Hide s|S)upply details/ })).toHaveAttribute(
     'aria-expanded',
     'false'
   );
@@ -146,7 +147,7 @@ test('construction supply and machine orders stay readable and reachable in four
     const footer = el.querySelector('footer')?.getBoundingClientRect();
     if (!toolbar || !footer) return null;
     const minY = toolbar.bottom + 12,
-      maxY = footer.top - 12,
+      maxY = (footer.left > window.innerWidth / 2 ? window.innerHeight : footer.top) - 12,
       w = window.innerWidth;
     for (const x of [w * 0.5, w * 0.4, w * 0.6])
       for (const y of [(minY + maxY) / 2, minY, maxY]) {
@@ -174,7 +175,7 @@ test('construction supply and machine orders stay readable and reachable in four
   });
   await chooseStructure(page, 'industrial_factory_01');
   await expect(page.getByTestId('material-supply-summary')).toContainText('300 m');
-  await ui.getByRole('button', { name: /^Supply 300 m/ }).click();
+  await ui.getByRole('button', { name: /^(Hide s|S)upply details/ }).click();
   await ui.getByText(/Eligible Storage Zones/).click();
   await expect(page.getByTestId('material-supply-summary')).toContainText(
     'North Materials Storage'
@@ -186,9 +187,9 @@ test('construction supply and machine orders stay readable and reachable in four
   const supply = page.getByTestId('material-supply-summary');
   await supply.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-source-split.png`) });
-  await ui.getByLabel(/Use storage within/).uncheck();
-  await expect(supply).toContainText('pack only');
-  await ui.getByLabel(/Use storage within/).check();
+  await ui.getByLabel(/Nearby storage ·/).uncheck();
+  await expect(supply).toContainText('Pack only');
+  await ui.getByLabel(/Nearby storage ·/).check();
   await action('Done').click();
   await page.evaluate(async (id) => {
     const p = '/src/stores/buildingStore.ts';
@@ -196,8 +197,8 @@ test('construction supply and machine orders stay readable and reachable in four
   }, ids.storage);
   await action('Move items').click();
   await measure('storage-transfer');
-  await ui.getByLabel('Transfer item').selectOption('iron');
-  await ui.getByLabel('Quantity').fill('1');
+  await chooseOption(ui.getByLabel('Transfer item'), 'iron');
+  await ui.getByRole('spinbutton', {name:'Quantity',exact:true}).fill('1');
   await action('Take to pack').click();
   await expect(ui.getByRole('status').last()).toContainText('Items collected');
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-storage.png`) });
@@ -207,9 +208,9 @@ test('construction supply and machine orders stay readable and reachable in four
     (await import(p)).useBuildingStore().enterWorldBuild(id);
   }, ids.rover);
   await action('Set route').click();
-  await ui.getByLabel('Pickup', { exact: true }).selectOption(ids.storage);
-  await ui.getByLabel('Delivery', { exact: true }).selectOption(ids.processor);
-  await ui.getByLabel('Rover cargo').selectOption('iron');
+  await chooseOption(ui.getByLabel('Pickup', { exact: true }), ids.storage);
+  await chooseOption(ui.getByLabel('Delivery', { exact: true }), ids.processor);
+  await chooseOption(ui.getByLabel('Rover cargo'), 'iron');
   await expect(action('Save route')).toBeEnabled();
   await measure('rover-route');
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-route.png`) });

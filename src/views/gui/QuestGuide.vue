@@ -13,6 +13,9 @@
         <WorldBuildIcon :name="quests.next.inspectId ? 'console' : 'structures'" />
         {{ quests.next.inspectId ? 'Open machine console' : 'Preview in 3D' }}
       </button>
+      <button v-if="quests.next.recipeId" @click="showRecipe(quests.next.recipeId)">
+        <WorldBuildIcon name="supply" /> Show craft recipe
+      </button>
       <button
         v-if="quests.next.waypoint"
         @click="useNavigationStore().setWaypoint(quests.next.waypoint)"
@@ -170,7 +173,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { productionItem, productionItemIds } from '@/models/machines/Production';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
-import { planConstruction } from '@/models/machines/Progression';
+import { planConstruction, planCrafting } from '@/models/machines/Progression';
 const materials = useMaterialStore();
 const supply = useSupplyStore(),
   playtest = usePlaytestStore();
@@ -181,16 +184,30 @@ const otherObjectives = computed(() =>
   quests.objectives.filter((row) => row.chapter !== 'deep-resources')
 );
 const done = computed(() => main.value.filter((row) => row.complete).length);
-const target = computed(() =>
-  quests.next?.blueprintId ? BuildRegistry.getById(quests.next.blueprintId) : undefined
-);
+const target = computed(() => {
+  const goal = quests.next;
+  const recipe = goal?.recipeId ? CraftingRegistry.getById(goal.recipeId) : undefined;
+  if (recipe)
+    return { id: recipe.id, name: recipe.name, resourceCost: recipe.inputs, recipe: true };
+  const blueprint = goal?.blueprintId ? BuildRegistry.getById(goal.blueprintId) : undefined;
+  return blueprint
+    ? {
+        id: blueprint.id,
+        name: blueprint.name,
+        resourceCost: blueprint.resourceCost,
+        recipe: false,
+      }
+    : undefined;
+});
 const plan = computed(() => {
   if (!target.value) return;
   const stock = materials.accessSnapshot(target.value.resourceCost).available;
   const counts = Object.fromEntries(
     productionItemIds().map((id) => [productionItem(id).name, stock[id] ?? 0])
   );
-  return planConstruction(target.value.id, counts);
+  return target.value.recipe
+    ? planCrafting(target.value.id, counts, {}, quests.next?.fundingMode)
+    : planConstruction(target.value.id, counts, {}, quests.next?.fundingMode);
 });
 watch(
   () => quests.objectives.map((row) => row.complete).join(','),
@@ -248,7 +265,7 @@ textarea {
   border: 1px solid #467683;
 }
 button {
-  min-height: 40px;
+  min-height: 44px;
   padding: 6px 10px;
   border: 1px solid #467683;
   border-radius: 5px;
@@ -264,7 +281,7 @@ details button {
 summary {
   cursor: pointer;
   color: #9fd3d7;
-  min-height: 28px;
+  min-height: 44px;
 }
 .ingredients {
   display: flex;

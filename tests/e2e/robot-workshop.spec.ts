@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 async function expand(page: Page, id: string) {
   const area = page.locator('[data-part="' + id + '"]');
   if (!(await area.evaluate((e) => (e as HTMLDetailsElement).open)))
-    await area.locator('summary').click();
+    await page.locator('[data-edit="' + id + '"]').click();
 }
 
 async function openWorkshop(page: Page) {
@@ -12,7 +12,8 @@ async function openWorkshop(page: Page) {
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
   await page.keyboard.press('KeyT');
-  await page.getByText('Robot workshop', { exact: false }).click();
+  await expect(page.getByRole('slider', { name: 'Edge rounding' })).toBeVisible();
+  await expect(page.getByTestId('excavation-panel')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveAttribute('aria-modal', 'false');
 }
 
@@ -172,7 +173,10 @@ test.describe('touch workshop', () => {
     await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
     await expect(page.locator('#loading_overlay')).toBeHidden();
     await page.getByRole('button', { name: 'Terr-A', exact: true }).tap();
-    await page.getByText('Robot workshop', { exact: false }).tap();
+    await expect(page.getByRole('button', { name: 'Robot workshop' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
     const panel = page.getByRole('dialog');
     await expect(panel).toHaveAttribute('aria-modal', 'false');
     await page.waitForFunction(() => (window as any).scene.activeCamera.rotation.y > 2.5);
@@ -391,6 +395,7 @@ test('loading a favorite switches the active bonus without stacking modules', as
   await expect(effect).toContainText('48 s');
   await page.getByRole('button', { name: 'Load Terr-A Ochre red', exact: true }).click();
   await expect(effect).toContainText('12 kJ');
+  await page.getByRole('button', { name: 'Colony', exact: true }).click();
   await expect(page.getByText(/Equipped · Seismic/)).toContainText(
     '2 L/min per bed · 40 s per flight'
   );

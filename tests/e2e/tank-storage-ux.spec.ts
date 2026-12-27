@@ -126,7 +126,7 @@ test('available liquid agrees between tank console and both world sight gauges a
     await expect(gauge).toHaveAttribute('value', String(litres));
     await expect(gauge).toHaveAttribute('max', '24');
     await expect(page.getByTestId('utility-panel')).toContainText(
-      `Stored ${litres.toFixed(2)} / 24 L`
+      `Available · ${litres.toFixed(2)} / 24 L`
     );
     await expect(page.getByTestId('utility-panel')).toContainText(
       `${(24 - litres).toFixed(2)} L free for refill`

@@ -1,3 +1,4 @@
+import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { DOME, newBiosphere, newHabitat } from '@/models/biology/Biosphere';
@@ -69,8 +70,7 @@ function makeChunk(cx = 0, cz = 0): Chunk {
   data.positions = buffers.positions;
   data.indices = buffers.indices;
   data.uvs = buffers.uvs;
-  const normals: number[] = [];
-  VertexData.ComputeNormals(buffers.positions, buffers.indices, normals);
+  const normals = computeTerrainSurfaceNormals(buffers.positions, buffers.indices, 17);
   data.normals = normals;
   data.applyToMesh(mesh);
   mesh.material = new StandardMaterial(`native-material:${cx}:${cz}`, scene);
@@ -291,6 +291,63 @@ describe('ExcavationService real NullEngine integration', () => {
     });
   });
 
+  it('keeps the native mask across unrelated chunk loads and rebuilds it for a new cut', () => {
+    const base = chunks.get('0:0')?.getMesh();
+    if (!base) throw new Error('Missing terrain');
+    commit();
+    const count = base.getTotalIndices();
+    const upload = vi.spyOn(base, 'setIndices');
+    chunks.set('2:0', makeChunk(2, 0));
+    sync();
+    expect(upload).not.toHaveBeenCalled();
+    commit(12, -4, 4);
+    expect(upload).toHaveBeenCalledTimes(1);
+    expect(base.getTotalIndices()).toBeLessThan(count);
+  });
+
+  it.each([
+    { name: 'single scoop', cuts: [8] },
+    { name: 'overlapping scoops', cuts: [5.8, 10.2] },
+  ])('stitches cut-face normals for $name across sector boundaries', ({ cuts }) => {
+    for (const x of cuts) commit(x, -1, 8, 3);
+    const shared = new Map<string, { mesh: Mesh; normal: number[]; ao: number }[]>();
+    for (const mesh of volumes()) {
+      const p = mesh.getVerticesData('position')!,
+        n = mesh.getVerticesData('normal')!,
+        d = mesh.getVerticesData('tbCutDepth')!;
+      for (let v = 0; v < d.length; v++) {
+        const x = p[v * 3] + mesh.position.x,
+          y = p[v * 3 + 1] + mesh.position.y,
+          z = p[v * 3 + 2] + mesh.position.z;
+        if (d[v] < 0.03 || y < -5 || (Math.abs(x - 8) > 1e-4 && Math.abs(z - 8) > 1e-4)) continue;
+        const key = [x, y, z].map((q) => Math.round(q * 10000)).join(':');
+        const list = shared.get(key) ?? [];
+        list.push({
+          mesh,
+          normal: Array.from(n.slice(v * 3, v * 3 + 3)),
+          ao: 1,
+        });
+        shared.set(key, list);
+      }
+    }
+    let count = 0,
+      maxError = 0,
+      maxAOError = 0;
+    for (const entries of shared.values())
+      for (let i = 0; i < entries.length; i++)
+        for (let j = i + 1; j < entries.length; j++) {
+          if (entries[i].mesh === entries[j].mesh) continue;
+          count++;
+          maxAOError = Math.max(maxAOError, Math.abs(entries[i].ao - entries[j].ao));
+          for (let k = 0; k < 3; k++)
+            maxError = Math.max(maxError, Math.abs(entries[i].normal[k] - entries[j].normal[k]));
+        }
+    console.log('cave cut normal continuity', { count, maxError, maxAOError });
+    expect(count).toBeGreaterThan(10);
+    expect(maxError).toBeLessThan(0.0001);
+    expect(maxAOError).toBeLessThan(0.0001);
+  });
+
   it('masks replaced top triangles and their boundary skirts and picks a retained cave ceiling', () => {
     const base = chunks.get('0:0')!.getMesh();
     const before = base.getTotalIndices();
@@ -504,7 +561,9 @@ describe('ExcavationService real NullEngine integration', () => {
       hit.pickedPoint = new Vector3(-92, 0, 8);
       hit.pickedMesh = chunks.get('0:0')?.getMesh() ?? null;
       const handler = new VolumetricExcavationHandler();
-      tool.enabled = tool.ready = true;
+      tool.ready = true;
+      await pack.addItem(player, pack.createItemFromId('auger')!);
+      await pack.equipItem(player, pack.getItemById('auger')!.stackId);
       tool.radius = 1.5;
       expect(handler.getInteractionText(hit)[0]).toContain('roots of 2 domes');
       const integrity = () => sites.map((s) => store.data.biology?.beds[s.id].rootIntegrity ?? 1);

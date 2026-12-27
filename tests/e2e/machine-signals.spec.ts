@@ -25,7 +25,8 @@ test('roof lights and upstream warning change back to live cargo without opening
       debug = w.__GAME_DEBUG__,
       place = (key: string, x: number, z: number) => debug.placeBuildingNearPlayer(key, x, z);
     const head = w.scene.meshes.find((m: any) => m.name.startsWith('playerHead_'));
-    head.rotation.x = 0.083;
+    // Look above the conveyor, which now has its own reticle interaction.
+    head.rotation.x = 0.013;
     const src = place('storage_depot_01', -8, 15),
       dst = place('replicator_01', 7, 12),
       solar = place('solar_array_01', 5, 27),

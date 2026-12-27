@@ -1,3 +1,6 @@
+import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
+import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
+import { runPath, runClearance } from './RunPath';
 import { planRadius } from '@/models/building/FloorPlan';
 import { bioStations } from '../biology/Biosphere';
 import { BuildRegistry } from './BuildRegistry';
@@ -54,6 +57,10 @@ export interface SiteLine extends LineDraft {
   progress: number;
   paused: boolean;
   status?: string;
+  /** Outgoing port policy. Omitted on legacy, independent runs. */
+  split?: Split;
+  /** Effective powered seconds during the previous conveyor step. */
+  drive?: number;
 }
 const pylon = 'power_pylon_01';
 const buffers = [
@@ -63,9 +70,12 @@ const buffers = [
   'replicator_01',
   'excavator_01',
   'polar_harvester_01',
+  'moxie_01',
+  'sabatier_01',
 ];
-export function port(kind: LineKind, id: string, source: boolean) {
+export function port(kind: LineKind, id: string, source: boolean, item = 'water') {
   if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
+  if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
     return [EXTRACTOR, TANK, PIPE].includes(id) || (!source && [FARM, SEEDER].includes(id));
   const def = MachineRegistry.get(id);
@@ -73,10 +83,21 @@ export function port(kind: LineKind, id: string, source: boolean) {
     id === pylon || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
   );
 }
+// Progress is stored in powered seconds at standard speed, even on fast belts.
+export const BELT_TRAVEL = 4;
+export function beltSpeed(line: Pick<SiteLine, 'fast'>, efficiency: number) {
+  return Math.min(1, Math.max(0, efficiency)) * (line.fast ? 2 : 1);
+}
 export function validLine(l: SiteLine, items: string[]) {
   return (
     !!l &&
     kinds.includes(l.kind) &&
+    (l.split === undefined || validSplit(l.split)) &&
+    (l.drive === undefined ||
+      ((l.kind === 'belt' || gasPipe(l)) &&
+        Number.isFinite(l.drive) &&
+        l.drive >= 0 &&
+        l.drive <= 2)) &&
     [l.from, l.to, l.id].every((id) => typeof id === 'string' && id.length > 0) &&
     l.from !== l.to &&
     Array.isArray(l.bends) &&
@@ -98,7 +119,7 @@ export function validLine(l: SiteLine, items: string[]) {
     l.reserve <= 240 &&
     Number.isFinite(l.progress) &&
     l.progress >= 0 &&
-    l.progress < 4 &&
+    l.progress < BELT_TRAVEL &&
     items.includes(l.item) &&
     (l.status === undefined || typeof l.status === 'string')
   );
@@ -106,19 +127,51 @@ export function validLine(l: SiteLine, items: string[]) {
 export function linePoints(line: LineDraft, start: Point2, end: Point2) {
   return [start, ...line.bends.map((p) => ({ x: start.x + p.x, z: start.z + p.z })), end];
 }
+// Survey anchors remain editable and billable. Rendering, picking, clearance
+// and navigation follow the actual run between those anchors.
+export function linePath(line: LineDraft, start: Point2, end?: Point2) {
+  const points = linePoints(line, start, end ?? start);
+  if (!end) points.pop();
+  return runPath(line.kind, points);
+}
 export const distance = (a: Point2, b: Point2) => Math.hypot(a.x - b.x, a.z - b.z);
-function clearance(a: Point2, b: Point2, p: Point2) {
+export function projectLeg(a: Point2, b: Point2, p: Point2) {
   const x = b.x - a.x,
     z = b.z - a.z;
+  if (!x && !z) return a;
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z)));
-  return distance(p, { x: a.x + x * t, z: a.z + z * t });
+  return { x: a.x + x * t, z: a.z + z * t };
+}
+export function clearance(a: Point2, b: Point2, p: Point2) {
+  return distance(p, projectLeg(a, b, p));
 }
 export function intersectsRun(points: Point2[], kind: LineKind, center: Point2, radius: number) {
-  const limit = radius + (kind === 'belt' ? 0.45 : 0.13);
+  const limit = radius + runClearance[kind];
   for (let i = 1; i < points.length; i++) {
     if (clearance(points[i - 1], points[i], center) < limit) return true;
   }
   return false;
+}
+// Keep the displayed percentages and the dispatch weights in sync when the
+// player adds, reroutes or removes an outlet from a manual group.
+export function rebalance(lines: SiteLine[], anchor: SiteLine) {
+  const group = lines.filter((l) => sameFork(l, anchor));
+  if (!group.some((l) => l.split)) return;
+  if (group.length === 1) {
+    delete group[0].split;
+    return;
+  }
+  const policy = percentages(group);
+  group.forEach((l, i) => (l.split = policy[i]));
+}
+
+export function lineCost(kind: LineKind, sections: number) {
+  const cost: Record<string, number> = {};
+  if (sections > 0) {
+    if (kind !== 'wire') cost.Iron = sections;
+    if (kind !== 'pipe') cost.Wire = sections;
+  }
+  return cost;
 }
 export function quoteLine(
   line: LineDraft,
@@ -132,19 +185,16 @@ export function quoteLine(
     previous = existing.find((l) => l.id === editId);
   const points = a && b ? linePoints(line, a.position, b.position) : [];
   const legs = points.slice(1).map((p, i) => distance(p, points[i]));
+  const path = runPath(line.kind, points);
   const length = legs.reduce((n, d) => n + d, 0);
   const sections = Math.ceil(length / tool.step);
   const add = Math.max(0, sections - (previous?.sections ?? 0));
-  const cost: Record<string, number> = {};
-  if (add) {
-    if (line.kind !== 'wire') cost.Iron = add;
-    if (line.kind !== 'pipe') cost.Wire = add;
-  }
+  const cost = lineCost(line.kind, add);
   function issue() {
     if (editId && (!previous || previous.kind !== line.kind))
       return 'Reopen this line before editing.';
-    if (!a || !port(line.kind, a.blueprintId, true)) return 'Choose a starting port.';
-    if (!b || !port(line.kind, b.blueprintId, false) || a === b)
+    if (!a || !port(line.kind, a.blueprintId, true, line.item)) return 'Choose a starting port.';
+    if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
     if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
       return 'Pumps need a junction or tank between them.';
@@ -158,6 +208,12 @@ export function quoteLine(
       return 'Use up to 8 bends, at least 0.5 m apart.';
     for (const l of existing) {
       if (l.id === editId || l.kind !== line.kind) continue;
+      if (
+        line.kind === 'pipe' &&
+        [a, b].some((s) => s.blueprintId === PIPE && [l.from, l.to].includes(s.id)) &&
+        (gasPipe(l) ? l.item : 'water') !== (gasPipe(line) ? line.item : 'water')
+      )
+        return 'Use a separate junction for each fluid.';
       if (line.kind === 'pipe' && l.to === b.id && [SEEDER, FARM].includes(b.blueprintId))
         return 'Edit the existing inlet for this building.';
       if (
@@ -171,7 +227,7 @@ export function quoteLine(
       const bp = BuildRegistry.getById(s.blueprintId);
       if (
         intersectsRun(
-          points,
+          path,
           line.kind,
           s.position,
           s.floorPlan ? planRadius(s.floorPlan) : (bp?.footprintRadius ?? 2)

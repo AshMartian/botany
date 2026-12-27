@@ -128,7 +128,7 @@ test('pickup rejection preserves its pile and permits a later retry', async () =
   expect(drop.mesh.isDisposed()).toBe(true);
 });
 
-test('deferred harvest reshapes and earns once only after the grant succeeds', async () => {
+test('loose collection earns once after a successful grant without reshaping terrain', async () => {
   state.capacity = 2;
   let release!: () => void;
   state.gate = new Promise<void>((resolve) => {
@@ -143,6 +143,6 @@ test('deferred harvest reshapes and earns once only after the grant succeeds', a
   release();
   await Promise.all([first, second]);
   expect(state.accepted).toBe(1);
-  expect(state.modify).toHaveBeenCalledOnce();
+  expect(state.modify).not.toHaveBeenCalled();
   expect(state.earn).toHaveBeenCalledExactlyOnceWith(1);
 });

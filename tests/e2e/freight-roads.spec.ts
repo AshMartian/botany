@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { expect, test, type Page } from '@playwright/test';
 
 test.use({ viewport: { width: 1440, height: 900 } });
@@ -175,9 +176,9 @@ test('reshape a paid bridge, restore the waypoints and deliver in both direction
   for (const i of [0, 1]) {
     await world.locator('[data-pin="' + ids.trucks[i] + '"]').press('Enter');
     await press('Set route');
-    await world.getByLabel('Pickup', { exact: true }).selectOption(ids.docks[i]);
-    await world.getByLabel('Delivery', { exact: true }).selectOption(ids.docks[1 - i]);
-    await world.getByLabel('Rover cargo').selectOption(i ? 'wire' : 'regolith');
+    await chooseOption(world.getByLabel('Pickup', { exact: true }), ids.docks[i]);
+    await chooseOption(world.getByLabel('Delivery', { exact: true }), ids.docks[1 - i]);
+    await chooseOption(world.getByLabel('Rover cargo'), i ? 'wire' : 'regolith');
     await press('Save route');
     await expect(world.getByRole('button', { name: 'Save route' })).toBeHidden();
     await expect(world.getByTestId('haul-order')).toHaveAttribute('d', /^M.*L/);

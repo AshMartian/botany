@@ -1,22 +1,23 @@
 <template>
   <Teleport to="body">
     <div
-      class="item-tooltip"
+      class="item-tooltip" role="tooltip" ref="panel"
       :class="[rarity?.toLowerCase(), show ? 'visible' : 'hidden']"
       :style="position"
     >
-      <div v-if="item" class="tooltip-container">
+      <div v-if="item || entry" class="tooltip-container">
         <div class="tooltip-header">
-          <span class="tooltip-title">{{ item.name }}</span>
+          <span class="tooltip-title">{{ entry?.name ?? item?.name }}</span>
         </div>
 
-        <div class="tooltip-description">{{ description }}</div>
+        <div v-if="description" class="tooltip-description">{{ description }}</div>
 
-        <div v-if="item.stackable" class="tooltip-stack-info">
+        <div v-if="!entry && item?.stackable" class="tooltip-stack-info">
           Stack: {{ item.quantity }}/{{ item.maxStackSize }}
         </div>
 
-        <div class="tooltip-actions">
+        <div v-if="entry" class="context">{{ entry.description }}</div>
+        <div v-else-if="item" class="tooltip-actions">
           <div v-if="item.stackable && item.quantity > 1" class="item-action">
             <kbd>Shift+Click</kbd> to split
           </div>
@@ -28,7 +29,7 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, computed } from 'vue';
+import { defineComponent, computed, ref, watchPostEffect, type PropType } from 'vue';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import { useInventoryStore } from '@/stores/inventoryStore';
 
@@ -36,6 +37,7 @@ export default defineComponent({
   name: 'ItemTooltip',
 
   props: {
+    entry: Object as PropType<{ name: string; id: string; quantity: number; description?: string }>,
     item: {
       type: Object as () => IInventoryItem | null,
       default: null,
@@ -56,30 +58,24 @@ export default defineComponent({
 
   setup(props) {
     const inventoryStore = useInventoryStore();
-    const position = computed(() => {
-      // Return previous position top/left if item is not hovered
-      if (!props.targetRect) return {};
-
-      if (props.isHotbarItem) {
-        return {
-          position: 'fixed' as const,
-          left: `${props.targetRect.left + props.targetRect.width / 2}px`,
-          bottom: `${window.innerHeight - props.targetRect.top + 10}px`,
-          transform: 'translateX(-50%)' as const,
-        };
-      }
-
-      return {
-        position: 'fixed' as const,
-        left: `${props.targetRect.right + 10}px`,
-        top: `${props.targetRect.top + props.targetRect.height / 2}px`,
-        transform: 'translateY(-50%)' as const,
+    const panel = ref<HTMLElement>();
+    const position = ref({});
+    watchPostEffect(() => {
+      const rect = props.targetRect;
+      if (!rect || !props.show || !panel.value) return;
+      const { offsetWidth: width, offsetHeight: height } = panel.value;
+      const left = props.isHotbarItem ? rect.left + (rect.width-width)/2 :
+        rect.right + width + 18 <= window.innerWidth ? rect.right + 10 : rect.left - width - 10;
+      const top = props.isHotbarItem || left < 8
+        ? (rect.top >= height + 18 ? rect.top - height - 10 : rect.bottom + 10)
+        : rect.top + (rect.height-height)/2;
+      position.value = {
+        left: Math.max(8, Math.min(left, window.innerWidth - width - 8)) + 'px',
+        top: Math.max(8, Math.min(top, window.innerHeight - height - 8)) + 'px',
       };
     });
-
-    // Get item details from the store
-    const itemClass = computed(() => (props.item ? inventoryStore.getItemClass(props.item) : null));
-
+    const itemClass = computed(() => props.item ? inventoryStore.getItemClass(props.item)
+      : props.entry ? inventoryStore.createItemClassFromId(props.entry.id, props.entry.quantity) : null);
     const rarity = computed(() => {
       const item = itemClass.value;
       return item && 'getRarity' in item && typeof item.getRarity === 'function'
@@ -93,7 +89,7 @@ export default defineComponent({
     });
 
     return {
-      position,
+      panel, position,
       rarity,
       description,
     };
@@ -104,8 +100,14 @@ export default defineComponent({
 <style scoped>
 .item-tooltip {
   position: fixed;
-  width: 200px;
-  background-color: rgba(20, 20, 20, 0.7);
+  width: min(220px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  text-transform: none;
+  letter-spacing: normal;
+  font: 13px system-ui;
+  background-color: #0a1d2df7;
   color: white;
   border-radius: 6px;
   padding: 10px;
@@ -114,10 +116,7 @@ export default defineComponent({
   pointer-events: none;
   backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  transition:
-    opacity,
-    top,
-    left 0.2s ease-out;
+  transition: opacity .1s ease-out;
   opacity: 0;
 }
 
@@ -126,6 +125,7 @@ export default defineComponent({
   visibility: visible;
 }
 
+.context {color:#9fe9f5;font-weight:600}
 .tooltip-header {
   display: flex;
   justify-content: space-between;
@@ -141,9 +141,9 @@ export default defineComponent({
 }
 
 .item-tooltip.common {
-  border-color: #929292;
+  border-color: #edf9ff;
   .tooltip-title {
-    color: #929292;
+    color: #edf9ff;
   }
 }
 

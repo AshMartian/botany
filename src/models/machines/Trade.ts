@@ -26,7 +26,14 @@ export const TRADE_OFFERS = [
     outputs: { regolith: 4 },
   },
 ] as const;
+export interface Shipment {
+  padId: string;
+  item: string;
+  quantity: number;
+}
+export const SHIPMENT_LIMIT = 24;
 export interface TradeOrder {
+  shipment?: Shipment;
   offerId: string;
   sourceId: string;
   destinationId: string;
@@ -39,18 +46,36 @@ export interface TradeOrder {
   status: string;
 }
 export type TradePort = Pick<CargoPort, 'id' | 'stock' | 'capacity'>;
-export function tradeOffer(id: string) {
+export function tradeOffer(id: string, shipment?: Shipment) {
+  if (shipment !== undefined) {
+    if (
+      id !== 'shipment' ||
+      !shipment ||
+      typeof shipment.padId !== 'string' ||
+      !shipment.padId ||
+      typeof shipment.item !== 'string' ||
+      !shipment.item ||
+      !Number.isInteger(shipment.quantity) ||
+      shipment.quantity < 1 ||
+      shipment.quantity > SHIPMENT_LIMIT
+    )
+      return;
+    const stock = { [shipment.item]: shipment.quantity };
+    return { id, name: 'Inter-base shipment', inputs: stock, outputs: stock };
+  }
   return TRADE_OFFERS.find((o) => o.id === id);
 }
 export function newTrade(
   offerId: string,
   sourceId: string,
   destinationId: string,
-  repeat: boolean
+  repeat: boolean,
+  shipment?: Shipment
 ): TradeOrder {
-  if (!tradeOffer(offerId)) throw new Error('Unknown trade offer.');
+  if (!tradeOffer(offerId, shipment)) throw new Error('Unknown trade offer.');
   return {
     offerId,
+    ...(shipment ? { shipment: { ...shipment } } : {}),
     sourceId,
     destinationId,
     repeat,
@@ -68,20 +93,22 @@ export function advanceTrade(
   power: number,
   flightSeconds = TRADE_SECONDS
 ): void {
-  const offer = tradeOffer(order.offerId);
+  const offer = tradeOffer(order.offerId, order.shipment);
   if (!offer) {
     order.status = 'Offer unavailable · cargo retained';
     return;
   }
+  if (order.phase === 'complete') return;
   if (!order.enabled || power <= 0) {
     order.status = 'Paused · exports and imports retained';
     return;
   }
-  if (order.phase === 'complete') return;
   if (order.phase === 'flying') {
     // Use a fixed progress scale across equipment changes and save versions.
     order.elapsed += (Math.max(0, Math.min(1, power)) * TRADE_SECONDS) / flightSeconds;
-    order.status = 'Powered flight · exports paid';
+    order.status = order.shipment
+      ? 'In flight · bound for receiving pad'
+      : 'Powered flight · exports paid';
     if (order.elapsed + 1e-8 < TRADE_SECONDS) return;
     order.escrow = { kind: 'import', stock: { ...offer.outputs } };
     order.phase = 'landed';
@@ -98,7 +125,9 @@ export function advanceTrade(
       !destination ||
       Object.values(destination.stock).reduce((n, q) => n + q, 0) + quantity > destination.capacity
     ) {
-      order.status = 'Imports held · destination unavailable or full';
+      order.status = order.shipment
+        ? 'Cargo held · make space in receiving depot'
+        : 'Imports held · destination unavailable or full';
       return;
     }
     for (const [id, q] of Object.entries(stock))
@@ -108,7 +137,9 @@ export function advanceTrade(
     order.elapsed = 0;
     order.phase = order.repeat ? 'waiting' : 'complete';
     if (!order.repeat) order.enabled = false;
-    order.status = 'Imports delivered · next flight needs fresh exports';
+    order.status = order.shipment
+      ? 'Shipment delivered'
+      : 'Imports delivered · next flight needs fresh exports';
     return;
   }
   if (!source || Object.entries(offer.inputs).some(([id, q]) => (source.stock[id] ?? 0) < q)) {
@@ -123,9 +154,9 @@ export function advanceTrade(
 }
 export function validTrade(value: unknown): value is TradeOrder {
   const o = value as TradeOrder;
+  const offer = o && tradeOffer(o.offerId, o.shipment);
   if (
-    !o ||
-    !tradeOffer(o.offerId) ||
+    !offer ||
     typeof o.sourceId !== 'string' ||
     typeof o.destinationId !== 'string' ||
     typeof o.enabled !== 'boolean' ||
@@ -147,11 +178,11 @@ export function validTrade(value: unknown): value is TradeOrder {
   )
     return false;
   if (o.escrow) {
-    const expected =
-      o.escrow.kind === 'export' ? tradeOffer(o.offerId)!.inputs : tradeOffer(o.offerId)!.outputs;
+    const { stock, kind } = o.escrow;
+    const expected = kind === 'export' ? offer.inputs : offer.outputs;
     if (
       Object.keys(o.escrow.stock).length !== Object.keys(expected).length ||
-      Object.entries(expected).some(([id, q]) => o.escrow!.stock[id] !== q) ||
+      Object.entries(expected).some(([id, q]) => stock[id] !== q) ||
       o.escrow.kind !== (o.phase === 'flying' ? 'export' : 'import')
     )
       return false;

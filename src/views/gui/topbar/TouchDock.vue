@@ -24,13 +24,13 @@
       <WorldBuildIcon name="structures" />
       {{ buildings.isPlacing ? 'Drone' : 'Build' }}
     </button>
-    <button @click="machine.openMachine('terr_a', 'terr_a')">
+    <button @click="machine.openWorkshop()">
       <WorldBuildIcon name="robot" />
       Terr-A
     </button>
-    <button aria-label="Ice survey" :aria-pressed="colony.scan" @click="colony.scan = !colony.scan">
+    <button aria-label="Equip scanner" :aria-pressed="inventory.loadout.hand?.id === 'scanner'" @click="survey.equipScanner()">
       <WorldBuildIcon name="ice" />
-      Ice
+      Scan
     </button>
   </nav>
 </template>
@@ -41,6 +41,7 @@ import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import {useSurveyToolStore} from '@/stores/surveyToolStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useAppStore } from '@/stores/appStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
@@ -50,7 +51,7 @@ const app = useAppStore(),
   inventory = useInventoryStore(),
   buildings = useBuildingStore(),
   machine = useMachineStore(),
-  colony = useColonyStore();
+  colony = useColonyStore(), survey=useSurveyToolStore();
 const blocked = computed(isGameplayInputBlocked);
 </script>
 <style scoped>

@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { chooseOption } from './helpers/selection';
 test('route, pay, reshape and restore a conveyor through the machine console', async ({
   page,
 }, info) => {
@@ -38,8 +39,8 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   const plan = page.getByTestId('site-planner');
   const port = (id: string) => plan.locator('[data-port="' + id + '"] circle');
   await port(ids.a).dragTo(port(ids.dest));
-  await expect(plan.getByLabel('B · To')).toHaveValue(ids.dest);
-  await plan.getByLabel('Keep at A').fill('2');
+  await expect(plan.getByLabel('B · To')).toHaveAttribute('data-value', ids.dest);
+  await plan.getByRole('spinbutton', {name:'Keep at A',exact:true}).fill('2');
   await page.screenshot({ path: info.outputPath('planner.png') });
   const connect = plan.getByRole('button', { name: 'Connect ports' });
   await connect.click();
@@ -58,8 +59,8 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
   await connect.click();
   await expect(plan).toContainText('Wire · Live');
   await plan.getByRole('button', { name: 'Pipe', exact: true }).click();
-  await plan.getByLabel('A · From').selectOption(ids.pump);
-  await plan.getByLabel('B · To').selectOption(ids.tank);
+  await chooseOption(plan.getByLabel('A · From'), ids.pump);
+  await chooseOption(plan.getByLabel('B · To'), ids.tank);
   await connect.click();
   await expect(plan).toContainText('Nearby lines · 3');
   await expect
@@ -91,23 +92,17 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
     (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'replicator_01'),
     ids.dest
   );
-  await page.getByRole('button', { name: 'Feed Regolith →' }).click();
+  await page.getByRole('button', { name: /Feed \d+ \/ 2 Iron Ore/ }).click();
   const drone = page.getByTestId('world-build-view');
   const structure = drone.getByTestId('selected-structure');
   const overview = drone.getByRole('button', { name: 'Site Plan', exact: true });
-  await expect(drone.getByRole('button', { name: 'A · Supply' })).toBeVisible();
+  await expect(drone.getByLabel('Line source')).toHaveAttribute('data-value','');
+  await expect(drone.getByLabel('Line destination')).toHaveAttribute('data-value',ids.dest);
   await expect(drone.locator(`[data-pin="${ids.dest}"] b`)).toHaveText('B');
-  const ports = drone.getByText('Choose by name', { exact: true });
-  if (await ports.count()) {
-    await ports.click();
-    await expect(drone.getByLabel('Line source')).toHaveValue('');
-    await expect(drone.getByLabel('Line destination')).toHaveValue(ids.dest);
-    await ports.click();
-  }
-  await expect(drone.getByLabel('Cargo', { exact: true })).toHaveValue('regolith');
+  await expect(drone.getByLabel('Cargo', { exact: true })).toHaveAttribute('data-value','iron_ore');
   await overview.click();
-  await expect(plan.getByLabel('B · To')).toHaveValue(ids.dest);
-  await expect(plan.getByLabel('Cargo')).toHaveValue('regolith');
+  await expect(plan.getByLabel('B · To')).toHaveAttribute('data-value', ids.dest);
+  await expect(plan.getByLabel('Cargo')).toHaveAttribute('data-value', 'iron_ore');
   await page.setViewportSize({ width: 390, height: 844 });
   await plan.getByRole('button', { name: 'Conveyor', exact: true }).click();
   await page.screenshot({ path: info.outputPath('mobile.png') });
@@ -174,6 +169,9 @@ test('a new colony can plan rooms and place the paid dome with a mouse click', a
   await expect(page.locator('[data-bay="3"]')).toContainText('Hydroponics');
   await page.getByTestId('foot-button-habitat_dome_01').click();
   await page.waitForFunction(() => !!document.pointerLockElement);
+  // Reset Playwright's last pointer coordinate after the off-centre menu click.
+  // Chromium otherwise emits a large mouse-look delta on the next button press.
+  await page.mouse.move(0, 0);
   await page.evaluate(() => {
     const head = (window as any).scene.meshes.find((m: { name: string }) =>
       m.name.startsWith('playerHead_')
@@ -191,8 +189,7 @@ test('a new colony can plan rooms and place the paid dome with a mouse click', a
     await new Promise((resolve) => setTimeout(resolve, 250));
     return buildings.canPlace && preview === JSON.stringify(buildings.earthworksPreview);
   });
-  await page.mouse.down();
-  await page.mouse.up();
+  await page.mouse.click(0, 0);
   await expect
     .poll(() =>
       page.evaluate(async () => {

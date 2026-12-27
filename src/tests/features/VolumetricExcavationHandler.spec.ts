@@ -1,3 +1,4 @@
+import { Tool } from '@/models/inventory/Tool';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { PickingInfo, Vector3, type AbstractMesh } from '@babylonjs/core';
@@ -28,7 +29,13 @@ beforeEach(() => {
   setActivePinia(createPinia());
   useProductionStore().ready = true;
   useExcavationToolStore().ready = true;
-  useExcavationToolStore().enabled = true;
+  useInventoryStore().items = [
+    {
+      ...new Tool('auger').serialize(),
+      position: { type: 'hotbar', index: 0 },
+      stackId: 'test-auger',
+    },
+  ];
   vi.spyOn(Date, 'now').mockReturnValue(10000000);
 });
 
@@ -37,12 +44,33 @@ describe('manual excavation interaction safeguards', () => {
     const handler = new VolumetricExcavationHandler();
     expect(handler.canInteract(hit())).toBe(true);
     expect(handler.canInteract(hit(false))).toBe(true);
-    useExcavationToolStore().enabled = false;
+    useInventoryStore().setActiveHotbarSlot(1);
     expect(handler.canInteract(hit())).toBe(false);
     expect(handler.canInteract(hit(false))).toBe(false);
     await handler.onInteract(hit());
     expect(fake.cut).not.toHaveBeenCalled();
   });
+
+  it.each(['switch', 'transfer'])(
+    'rechecks the auger inside the transaction after a queued %s',
+    async (action) => {
+      const production = useProductionStore(),
+        inv = useInventoryStore();
+      vi.spyOn(production, 'transact').mockImplementation(async (operation) => {
+        if (action === 'switch') inv.setActiveHotbarSlot(2);
+        expect(() =>
+          operation({
+            production: production.data,
+            items: action === 'transfer' ? [] : [...inv.items],
+            polarSpent: {},
+          })
+        ).toThrow(/Field Auger/);
+        return false;
+      });
+      await new VolumetricExcavationHandler().onInteract(hit());
+      expect(fake.cut).not.toHaveBeenCalled();
+    }
+  );
 
   it('persists cooldown proportional to exact output volume and enforces it after reload', async () => {
     const production = useProductionStore();
@@ -70,7 +98,9 @@ describe('manual excavation interaction safeguards', () => {
     });
     await new VolumetricExcavationHandler().onInteract(hit());
     expect(production.data.excavation?.manualReadyAt).toBe(10003000);
-    expect(inventory.items.reduce((n, item) => n + item.quantity, 0)).toBe(3);
+    expect(
+      inventory.items.filter((i) => i.id !== 'auger').reduce((n, item) => n + item.quantity, 0)
+    ).toBe(3);
     production.data = JSON.parse(JSON.stringify(production.data));
     const reloaded = new VolumetricExcavationHandler();
     expect(reloaded.getInteractionText()[0]).toMatch(/3s/);
@@ -88,7 +118,7 @@ describe('manual excavation interaction safeguards', () => {
           ...production.data,
           excavation: { ...newExcavation(), manualReadyAt: 10001000 },
         },
-        items: [],
+        items: [...useInventoryStore().items],
         polarSpent: {},
       };
       expect(() => operation(draft)).toThrow(/cooling/);
@@ -96,7 +126,7 @@ describe('manual excavation interaction safeguards', () => {
     });
     await new VolumetricExcavationHandler().onInteract(hit());
     expect(fake.cut).not.toHaveBeenCalled();
-    expect(useInventoryStore().items).toEqual([]);
+    expect(useInventoryStore().items.map((i) => i.id)).toEqual(['auger']);
   });
 
   it('awards no progression XP when a previewed grant fails to commit', async () => {
@@ -114,7 +144,7 @@ describe('manual excavation interaction safeguards', () => {
     vi.spyOn(production, 'transact').mockImplementation(async (operation) => {
       operation({
         production: JSON.parse(JSON.stringify(production.data)),
-        items: [],
+        items: [...useInventoryStore().items],
         polarSpent: {},
       });
       return false;

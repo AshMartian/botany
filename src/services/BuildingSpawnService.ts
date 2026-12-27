@@ -8,6 +8,7 @@ import { FactoryFloor } from '@/models/building/FactoryFloor';
 import { arrangeStorage } from '@/models/building/StorageCargo';
 import { createPlacedArcology } from '@/models/building/Arcology';
 import { useProductionStore } from '@/stores/productionStore';
+import { mountDomeFurniture } from './DomeFurnishingView';
 import { arrangeHabitat } from '@/models/building/HabitatInterior';
 import { useColonyStore } from '@/stores/colonyStore';
 import { defaultLayout } from './CrewRoute';
@@ -233,6 +234,7 @@ export default class BuildingSpawnService {
           { immediate: true }
         );
         home.onDisposeObservable.addOnce(() => stop());
+        mountDomeFurniture(home, buildingData);
       }
       instanceRoot.setEnabled(true);
 

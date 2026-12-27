@@ -1,3 +1,7 @@
+import {
+  copyExcavationTopNormals,
+  stitchExcavationNormals,
+} from '@/models/terrain/ExcavationNormals';
 import { applyExcavation } from '@/models/terrain/ExcavationOperations';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
@@ -62,6 +66,8 @@ const services = new WeakMap<Scene, ExcavationService>();
 export class ExcavationService {
   private ready = false;
   private meshes = new Map<string, { mesh: Mesh; signature: string }>();
+  // Only a change to the covered native cells requires another GPU index buffer.
+  private cutFootprints = new WeakMap<Mesh, string>();
   private originals = new Map<Mesh, number[]>();
   private material: StandardMaterial;
   private lamp: PointLight;
@@ -497,7 +503,10 @@ export class ExcavationService {
     const originKey = `${activeOreFrame()}:${origin.x}:${origin.z}`;
     const chunks = [...manager.loadedChunks.values()]
       .filter((c) => c.getMesh()?.isVisible)
-      .map((c) => `${c.key}:${c.getMesh()?.uniqueId}`)
+      .map(
+        (c) =>
+          `${c.key}:${c.getMesh()?.uniqueId}:${c.getMesh()?.metadata?.terrainNormalRevision ?? 0}`
+      )
       .join('|');
     if (state === this.lastLedger && originKey === this.lastOrigin && chunks === this.lastChunks)
       return;
@@ -540,6 +549,7 @@ export class ExcavationService {
       }
       const sig = JSON.stringify(patch);
       let entry = this.meshes.get(patch.key);
+      const refreshNativeNormals = !entry || entry.signature !== sig || chunks !== this.lastChunks;
       if (!entry || entry.signature !== sig) {
         // Build first; failure never removes the existing solid surface.
         const data = buildVolumePatch(patch);
@@ -613,6 +623,8 @@ export class ExcavationService {
         mesh.receiveShadows = base.receiveShadows;
         mesh.metadata = {
           volumetricTerrain: true,
+          volumeWidth: patch.width,
+          volumeDepth: patch.depth,
           patchKey: patch.key,
           nativeTerrainOffset: {
             x: patch.origin.x - patch.chunkX * manager.getChunkSize(),
@@ -621,22 +633,66 @@ export class ExcavationService {
           },
         };
         entry?.mesh.dispose();
-        if (!sealed) registerObjectShadow(mesh);
+        if (!sealed) registerObjectShadow(mesh, true);
         entry = { mesh, signature: sig };
         this.meshes.set(patch.key, entry);
       }
       entry.mesh.position.copyFrom(orePointToEngine(patch.origin));
       entry.mesh.material = base.material ?? this.material;
       entry.mesh.computeWorldMatrix(true);
+      const positions = entry.mesh.getVerticesData('position'),
+        depths = entry.mesh.getVerticesData('tbCutDepth'),
+        normals = entry.mesh.getVerticesData('normal'),
+        native = base.getVerticesData('normal');
+      if (refreshNativeNormals && positions && depths && normals && native) {
+        copyExcavationTopNormals(
+          {
+            positions,
+            indices: [],
+            normals,
+            depths,
+            origin: entry.mesh.position,
+            width: patch.width,
+            depth: patch.depth,
+          },
+          {
+            normals: native,
+            resolution: chunk!.getResolution(),
+            size: manager.getChunkSize(),
+            origin: base.position,
+          }
+        );
+        entry.mesh.setVerticesData('normal', normals, true);
+      }
     }
     for (const [key, entry] of this.meshes)
       if (!live.has(key)) {
         entry.mesh.dispose();
         this.meshes.delete(key);
       }
+    const cavityMeshes = [...this.meshes.values()].map((entry) => entry.mesh);
+    const cavitySurfaces = cavityMeshes.map((mesh) => ({
+      positions: mesh.getVerticesData('position')!,
+      indices: mesh.getIndices()!,
+      normals: mesh.getVerticesData('normal')!,
+      depths: mesh.getVerticesData('tbCutDepth')!,
+      origin: mesh.position,
+      width: mesh.metadata.volumeWidth,
+      depth: mesh.metadata.volumeDepth,
+    }));
+    for (const i of stitchExcavationNormals(cavitySurfaces))
+      cavityMeshes[i].setVerticesData('normal', cavitySurfaces[i].normals, true);
     for (const [base, patches] of byMesh) {
       if (!this.originals.has(base)) this.originals.set(base, Array.from(base.getIndices() ?? []));
       const original = this.originals.get(base)!;
+      const footprint = patches
+        .map((p) => [p.resolution, p.gridX, p.gridZ, p.nx, p.nz, +nativeTops.has(p.key)].join(','))
+        .join('|');
+      if (
+        base.metadata?.volumeSourceIndices === original &&
+        this.cutFootprints.get(base) === footprint
+      )
+        continue;
       const blocked = new Set<number>();
       const skirts = new Set<number>();
       for (const patch of patches) {
@@ -655,10 +711,11 @@ export class ExcavationService {
       const cells = resolution - 1,
         skirtStart = cells * cells * 6;
       for (let i = 0; i < original.length; i += 3) {
-        const tri = original.slice(i, i + 3);
-        const min = Math.min(...tri);
+        const a = original[i],
+          b = original[i + 1],
+          c = original[i + 2];
         // Native top triangles share their upper-left cell's minimum vertex index.
-        if (tri.every((v) => v < resolution * resolution) && blocked.has(min)) continue;
+        if (Math.max(a, b, c) < resolution * resolution && blocked.has(Math.min(a, b, c))) continue;
         if (i >= skirtStart) {
           const edge = Math.floor((i - skirtStart) / (cells * 6));
           const cell = Math.floor(((i - skirtStart) % (cells * 6)) / 6);
@@ -673,10 +730,11 @@ export class ExcavationService {
           if (skirts.has(topCell)) continue;
         }
         faceMap[i / 3] = indices.length / 3;
-        indices.push(...tri);
+        indices.push(a, b, c);
       }
       base.metadata = { ...base.metadata, volumeSourceIndices: original, volumeFaceMap: faceMap };
       base.setIndices(indices);
+      this.cutFootprints.set(base, footprint);
     }
     for (const [mesh, indices] of this.originals)
       if (mesh.isDisposed()) this.originals.delete(mesh);
@@ -684,6 +742,7 @@ export class ExcavationService {
         mesh.setIndices(indices);
         delete mesh.metadata?.volumeSourceIndices;
         delete mesh.metadata?.volumeFaceMap;
+        this.cutFootprints.delete(mesh);
         this.originals.delete(mesh);
       }
     this.lastLedger = state;

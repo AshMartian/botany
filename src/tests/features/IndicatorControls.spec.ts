@@ -16,7 +16,7 @@ it('persists swaps and disabled shortcuts and ignores movement keys', () => {
   const controls = useMachineControlsStore();
   expect(controls.lookup('key', 'F')).toBe('F');
   expect(controls.lookup('pad', 'X')).toBe('E');
-  expect(controls.bindings.key.Power).toBe('');
+  expect(controls.lookup('key', 'Q')).toBe('Power');
   controls.assign('key', 'E', 'F');
   expect(controls.lookup('key', 'E')).toBe('F');
   controls.assign('key', 'E', 'W');

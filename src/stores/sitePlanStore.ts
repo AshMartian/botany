@@ -1,12 +1,19 @@
+import { allLines, planningSites } from '@/models/machines/Worksite';
+import WorldManager from '@/models/terrain/WorldManager';
+import { sameFork, validSplit, type Split } from '@/models/machines/BranchFlow';
+import { junctionQuote } from '@/models/building/UtilityJunction';
 import { v4 as generateUUID } from 'uuid';
 import { defineStore } from 'pinia';
 import { useBuildingStore } from './buildingStore';
-import { useProductionStore } from './productionStore';
-import { useInventoryStore } from './inventoryStore';
-import { useMaterialStore } from './materialStore';
-import { consumeItems, stageMaterials } from '@/models/machines/MaterialAccess';
+import { useProductionStore, payConstruction } from './productionStore';
 import { productionItemIds } from '@/models/machines/Production';
-import { quoteLine, validLine, type LineDraft, type SiteLine } from '@/models/building/SitePlan';
+import {
+  rebalance,
+  quoteLine,
+  validLine,
+  type LineDraft,
+  type SiteLine,
+} from '@/models/building/SitePlan';
 
 export const useSitePlanStore = defineStore('sitePlan', {
   state: () => ({
@@ -42,15 +49,21 @@ export const useSitePlanStore = defineStore('sitePlan', {
         reserve: input.reserve,
         fast: input.fast,
       };
-      const production = useProductionStore(),
-        materials = useMaterialStore();
+      const production = useProductionStore();
       if (this.pending || !production.ready) return false;
       this.pending = true;
       try {
         const ok = await production.transact((state) => {
           const sites = useBuildingStore().placedBuildings;
           const lines = (state.production.lines ??= []);
-          const quote = quoteLine(draft, sites, lines, editId);
+          const quote = quoteLine(
+            draft,
+            planningSites(state.production, sites, WorldManager.getGlobalPlayerPosition()),
+            allLines(state.production),
+            editId
+          );
+          if (!sites.some((b) => b.id === draft.from) || !sites.some((b) => b.id === draft.to))
+            throw Error('Plan the run until both ports are built.');
           if (quote.issue) throw new Error(quote.issue);
           if (
             [draft.from, draft.to].some(
@@ -66,18 +79,14 @@ export const useSitePlanStore = defineStore('sitePlan', {
             paused: lines[index]?.paused ?? false,
             progress: 0,
           };
+          const old = lines[index];
+          if (old && sameFork(line, old) && old.split) line.split = old.split;
           if (!validLine(line, productionItemIds())) throw new Error('Check the line settings.');
-          if (Object.keys(quote.cost).length) {
-            stageMaterials(
-              state,
-              quote.cost,
-              materials.sources(),
-              useInventoryStore().maxInventorySize
-            );
-            state.items = consumeItems(state.items, quote.cost);
-          }
+          if (Object.keys(quote.cost).length) payConstruction(state, quote.cost);
           if (index < 0) lines.push(line);
           else lines[index] = line;
+          if (old && !sameFork(old, line)) rebalance(lines, old);
+          rebalance(lines, line);
           return editId ? 'Line updated.' : 'Line connected.';
         });
         this.message = production.message;
@@ -86,7 +95,92 @@ export const useSitePlanStore = defineStore('sitePlan', {
         this.pending = false;
       }
     },
-    async changeLine(id: string, remove = false) {
+    async insertJunction(expected: SiteLine, hubId: string) {
+      const production = useProductionStore();
+      if (this.pending || !production.ready) return false;
+      this.pending = true;
+      try {
+        const ok = await production.transact((state) => {
+          const sites = useBuildingStore().placedBuildings;
+          const lines = state.production.lines ?? [];
+          const line = lines.find((l) => l.id === expected.id),
+            hub = sites.find((s) => s.id === hubId);
+          if (
+            !line ||
+            !hub ||
+            line.from !== expected.from ||
+            line.to !== expected.to ||
+            line.kind !== expected.kind ||
+            line.sections !== expected.sections ||
+            JSON.stringify(line.bends) !== JSON.stringify(expected.bends)
+          )
+            throw Error('Line changed. Select it again.');
+          if (
+            [line.from, line.to, hubId].some(
+              (id) => state.production.recovery?.['building:' + id]?.phase === 'reserved'
+            )
+          )
+            throw Error('A port is being dismantled.');
+          const quote = junctionQuote(line, hub, sites, lines);
+          if (!quote || quote.issue) throw Error(quote?.issue || 'Move the fitting onto the line.');
+          const { first, second, cost } = quote;
+          second.id = generateUUID();
+          for (const half of [first, second]) {
+            delete half.status;
+            if (!validLine(half, productionItemIds())) throw Error('Invalid branch location.');
+          }
+          if (Object.keys(cost).length) payConstruction(state, cost);
+          lines.splice(lines.indexOf(line), 1, first, second);
+          rebalance(lines, second);
+          return 'Junction connected.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
+    async setSplit(expected: SiteLine[], settings?: Split[]) {
+      const production = useProductionStore();
+      if (this.pending || !production.ready || !expected.length) return false;
+      this.pending = true;
+      try {
+        const ok = await production.transact(({ production }) => {
+          const lines = (production.lines ?? []).filter((l) => sameFork(l, expected[0]));
+          if (
+            lines.length !== expected.length ||
+            lines.some(
+              (l, i) =>
+                l.id !== expected[i].id ||
+                l.to !== expected[i].to ||
+                l.split?.weight !== expected[i].split?.weight ||
+                l.split?.priority !== expected[i].split?.priority ||
+                [l.from, l.to].some(
+                  (id) => production.recovery?.['building:' + id]?.phase === 'reserved'
+                )
+            )
+          )
+            throw Error('Branches changed. Check the new outlets.');
+          if (
+            settings &&
+            (settings.length !== lines.length ||
+              settings.some((s) => !validSplit(s)) ||
+              settings.reduce((n, s) => n + s.weight, 0) !== 100)
+          )
+            throw Error('Shares must add up to 100%.');
+          lines.forEach((l, i) => {
+            if (settings) l.split = { weight: settings[i].weight, priority: settings[i].priority };
+            else delete l.split;
+          });
+          return settings ? 'Split updated.' : 'Automatic flow restored.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
+    async changeLine(id: string, remove = false, expected?: SiteLine, keep?: number) {
       const production = useProductionStore();
       if (this.pending || !production.ready) return false;
       this.pending = true;
@@ -96,10 +190,36 @@ export const useSitePlanStore = defineStore('sitePlan', {
           const index = lines.findIndex((l) => l.id === id);
           if (index < 0) throw new Error('This line no longer exists.');
           if (remove) {
-            lines.splice(index, 1);
+            const [removed] = lines.splice(index, 1);
+            rebalance(lines, removed);
             return 'Line removed.';
           }
           const line = lines[index];
+          if (
+            expected &&
+            (expected.paused !== line.paused ||
+              expected.item !== line.item ||
+              expected.from !== line.from ||
+              expected.to !== line.to ||
+              expected.reserve !== line.reserve ||
+              expected.kind !== line.kind)
+          )
+            throw Error('Line changed. Check the current settings.');
+          if (keep !== undefined) {
+            if (
+              !expected ||
+              line.paused ||
+              line.kind !== 'belt' ||
+              !Number.isInteger(keep) ||
+              keep < 0 ||
+              keep >= line.reserve ||
+              production.units[line.from]?.stock[line.item] !== keep + 1
+            )
+              throw Error('Pickup changed. Check the reserve.');
+            line.reserve = keep;
+            delete line.status;
+            return 'Pickup reserve changed.';
+          }
           line.paused = !line.paused;
           delete line.status;
           return line.paused ? 'Line paused.' : 'Line resumed.';

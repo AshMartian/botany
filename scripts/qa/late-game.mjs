@@ -1,3 +1,4 @@
+import { chooseOption } from './ui-select.mjs';
 import { gameplayActions } from './ui-actions.mjs';
 import { chargingEvidence } from './charging-evidence.mjs';
 /** Paid continuation: only normal UI/input actions change gameplay state. */
@@ -146,9 +147,9 @@ export async function runLateGame(api) {
     await transfer(storage, 'iron', 6, 'deposit');
     await inspect(pad);
     const trade = page.getByTestId('trade-panel');
-    await trade.getByRole('combobox', { name: 'Barter offer' }).selectOption('silicon');
-    await trade.getByRole('combobox', { name: 'Export Storage Zone' }).selectOption(storage);
-    await trade.getByRole('combobox', { name: 'Import Storage Zone' }).selectOption(storage);
+    await chooseOption(trade.getByRole('combobox', { name: 'Barter offer' }), 'silicon');
+    await chooseOption(trade.getByRole('combobox', { name: 'Export Storage Zone' }), storage);
+    await chooseOption(trade.getByRole('combobox', { name: 'Import Storage Zone' }), storage);
     await trade.getByRole('checkbox', { name: 'Repeat while exports are available' }).check();
     await trade.getByRole('button', { name: 'Save paid trade' }).click();
     await waitState((s) => s.production.trades?.[pad]?.phase === 'flying', 10000);
@@ -202,9 +203,8 @@ export async function runLateGame(api) {
     await transfer(processor, 'wire', 1, 'deposit');
     await inspect(processor);
     const panel = page.getByTestId('production-panel');
-    await panel
-      .getByRole('combobox', { name: 'Automatic recipe' })
-      .selectOption('craft_maintenance_kit');
+    await chooseOption(panel
+      .getByRole('combobox', { name: 'Automatic recipe' }), 'craft_maintenance_kit');
     await panel.getByRole('spinbutton', { name: 'Batches (0 stops order)' }).fill('1');
     await panel.getByRole('button', { name: 'Save batch order' }).click();
     await closeMachine();
@@ -265,15 +265,12 @@ export async function runLateGame(api) {
     await waitState((s) => !s.production.units[rover]?.cargo, 60000);
     await inspect(rover);
     const panel = page.getByTestId('production-panel');
-    await panel
-      .getByRole('combobox', { name: 'Pickup buffer', exact: true })
-      .selectOption(newQuarry);
-    await panel
-      .getByRole('combobox', { name: 'Drop-off buffer', exact: true })
-      .selectOption(storage);
-    await panel
-      .getByRole('combobox', { name: 'Cargo resource', exact: true })
-      .selectOption('regolith');
+    await chooseOption(panel
+      .getByRole('combobox', { name: 'Pickup buffer', exact: true }), newQuarry);
+    await chooseOption(panel
+      .getByRole('combobox', { name: 'Drop-off buffer', exact: true }), storage);
+    await chooseOption(panel
+      .getByRole('combobox', { name: 'Cargo resource', exact: true }), 'regolith');
     await panel.getByRole('button', { name: 'Save transport route' }).click();
     await closeMachine();
     await capture('replacement-quarry-route');

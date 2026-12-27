@@ -11,7 +11,7 @@ const choices = { key: keys, pad: padButtons };
 type Device = keyof typeof choices;
 type Bindings = Record<Device, Record<Command, string>>;
 const defaults = (): Bindings => ({
-  key: { F: 'F', E: 'E', Power: '' },
+  key: { F: 'F', E: 'E', Power: 'Q' },
   pad: { F: 'A', E: 'X', Power: '' },
 });
 const storageKey = 'terraform.machine-controls.v1';

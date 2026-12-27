@@ -259,12 +259,12 @@ export class ConstructionView {
     this.update();
   }
   /** Show the order and its live path in the area left between the toolbar and inspector. */
-  frameHaul(points: Point2[], stacked: boolean) {
+  frameHaul(points: Point2[], stacked: boolean, branch = false) {
     if (!points.length) return;
     const w = window.innerWidth * this.width,
       h = window.innerHeight;
     const portrait = stacked && h > w;
-    if (portrait && points.length >= 2) {
+    if ((portrait || branch) && points.length >= 2) {
       // A long order fits across a phone when the stops share the same screen row.
       const [a, b] = points;
       this.yaw = Math.atan2(a.z - b.z, b.x - a.x);
@@ -275,15 +275,44 @@ export class ConstructionView {
       along = points.map((p) => p.x * s + p.z * c);
     const span = (xs: number[]) => Math.max(...xs) - Math.min(...xs);
     const mid = (xs: number[]) => Math.min(...xs) + span(xs) / 2;
-    const width = Math.max(100, w - (stacked ? 110 : 172)),
-      height = Math.max(95, h * (stacked ? 0.25 : 0.84) - 90);
+    // Landscape touch controls occupy the right of the ground strip.
+    const inset = branch && !portrait ? Math.min(405, w * 0.48) : 0;
+    const width = Math.max(100, w - inset - (stacked ? 110 : 172)),
+      height = branch
+        ? Math.max(60, h * 0.47 - (portrait ? 240 : 130))
+        : Math.max(95, h * (stacked ? 0.25 : 0.84) - 90);
     this.pitch = 1.5;
     this.radius = Math.min(
       340,
       Math.max(23, (h * span(across)) / width, (h * span(along)) / height)
     );
-    const z = mid(along) - this.radius * (stacked ? 0.12 : 0.04);
-    this.target = { x: mid(across) * c + z * s, z: z * c - mid(across) * s };
+    const z = mid(along) - this.radius * (inset ? 0.16 : stacked ? 0.12 : 0.04);
+    const x = mid(across) + (this.radius * inset) / (2 * h);
+    this.target = { x: x * c + z * s, z: z * c - x * s };
+    this.update();
+  }
+  // On narrow displays leave the fitting between the toolbar and the dock.
+  frameJunction(point: Point2) {
+    this.radius = window.innerHeight > window.innerWidth ? 11 : 14;
+    this.pitch = 0.83;
+    const offset = this.radius * (window.innerHeight > window.innerWidth ? 0.19 : 0.095);
+    this.target = {
+      x: point.x - offset * Math.sin(this.yaw),
+      z: point.z - offset * Math.cos(this.yaw),
+    };
+    this.update();
+  }
+  frameFactory(point: Point2, yaw: number) {
+    this.frameStructure(point,yaw,16);
+  }
+  frameStructure(point: Point2, yaw: number, size: number) {
+    const h = window.innerHeight;
+    const stacked = this.width > 0.99;
+    this.pitch = 1.34;
+    this.yaw = yaw;
+    this.radius = size * Math.max(stacked ? 29/16 : 1, (1.125 * h) / this.viewportWidth);
+    const offset = this.radius * (stacked ? 0.17 : 0);
+    this.target = { x: point.x - offset * Math.sin(yaw), z: point.z - offset * Math.cos(yaw) };
     this.update();
   }
   frameRoads() {

@@ -1,5 +1,10 @@
 <template>
-  <div class="inventory-panel no_focus_game" v-if="isOpen">
+  <div
+    ref="inventoryPanel"
+    class="inventory-panel no_focus_game"
+    v-if="isOpen"
+    @scroll.passive="terra.inventoryScroll = $event.target.scrollTop"
+  >
     <div class="inventory-header">
       <span class="identity">Terr-A / Equipment</span>
       <h2>Inventory</h2>
@@ -11,6 +16,11 @@
       </button>
     </div>
 
+    <nav class="terra-navigation" aria-label="Terr-A sections">
+      <button aria-pressed="true" @click="terra.openEquipment()">Equipment</button>
+      <button @click="terra.openWorkshop()">Workshop</button>
+      <button @click="terra.openDiscoveries()">Discoveries</button>
+    </nav>
     <div class="layout">
       <aside class="fittings">
         <EquipmentPreview />
@@ -22,6 +32,15 @@
               >{{ inventory.loadout[slot]?.name || 'Empty' }}</span
             >
             <button
+              class="customize-part"
+              :aria-label="'Customize ' + slot + ' appearance'"
+              @click="
+                terra.openWorkshop(slot === 'hand' ? 'hand' : slot === 'back' ? 'back' : 'chest')
+              "
+            >
+              Customize
+            </button>
+            <button
               v-if="inventory.loadout[slot]"
               :aria-label="'Unequip ' + inventory.loadout[slot]?.name"
               @click="unequip(slot)"
@@ -32,7 +51,11 @@
         </div>
       </aside>
       <div class="pack">
-        <div class="inventory-content">
+        <div
+          ref="packContent"
+          class="inventory-content"
+          @scroll.passive="terra.packScroll = $event.target.scrollTop"
+        >
           <nav v-if="pages > 1" class="pages" aria-label="Inventory pages">
             <button v-for="p in pages" :key="p" :aria-pressed="p === page" @click="page = p">
               <WorldBuildIcon name="cargo" />
@@ -53,6 +76,8 @@
                   getItemAtPosition('inventory', index - 1)?.placeableBlueprintId
                 ),
               }"
+              data-inventory-type="inventory"
+              :data-inventory-index="index - 1"
               @dragover.prevent
               @drop.stop="(e: any) => onDrop(e, index - 1)"
               @click.stop="
@@ -66,8 +91,8 @@
                   :removable="false"
                   @hover="onItemHover"
                   @hover-end="onItemHoverEnd"
-                  @dragstart="onDragStart"
-                  @dragend="onDragEnd"
+                  @drag-start="onDragStart"
+                  @drag-end="onDragEnd"
                 />
               </template>
             </div>
@@ -79,10 +104,8 @@
               >{{ selectedGear.description }}</span
             >
             <button @click="toggleGear">
-              <WorldBuildIcon :name="selectedItem.equipped ? 'collect' : 'check'" />
-              {{
-                selectedItem.equipped ? 'Unequip' : selectedGear.slot === 'hand' ? 'Wield' : 'Equip'
-              }}
+              <WorldBuildIcon :name="selectedEquipped ? 'collect' : 'check'" />
+              {{ selectedEquipped ? 'Unequip' : selectedGear.slot === 'hand' ? 'Wield' : 'Equip' }}
             </button>
           </div>
           <p class="hint" v-else-if="!selectedItem?.placeableBlueprintId">
@@ -125,8 +148,8 @@
         </div>
 
         <div class="inventory-instructions">
-          <p>Drag items between inventory slots and hotbar</p>
-          <p>Press 1-9 keys to select hotbar slots</p>
+          <p>Drag to move, stack or swap · Touch and hold to drag</p>
+          <p>1–9 select slots · 0 puts tools away</p>
           <p>Press I or ESC to close inventory</p>
         </div>
       </div>
@@ -141,8 +164,11 @@
 </template>
 
 <script lang="ts">
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-import { defineComponent, computed, ref, onMounted, onBeforeUnmount } from 'vue';
+import { defineComponent, computed, ref, onMounted, onBeforeUnmount, nextTick, watch } from 'vue';
+import { useTerraUiStore } from '@/stores/terraUiStore';
+import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { useAppStore } from '@/stores/appStore';
 import type { InventoryItemWithPosition } from '@/stores/inventoryStore';
 import { equipment, gearId, type EquipmentSlot } from '@/models/inventory/Equipment';
@@ -167,19 +193,43 @@ export default defineComponent({
 
   setup() {
     const inventoryStore = useInventoryStore();
+    const terra = useTerraUiStore();
+    const inventoryPanel = ref<HTMLElement | null>(null);
+    const packContent = ref<HTMLElement | null>(null);
     const playerStore = usePlayerStore();
     const buildingStore = useBuildingStore();
     const playerId = computed(() => playerStore.currentPlayerId || 'default');
     const isOpen = computed(() => inventoryStore.isOpen);
     const isDragging = ref(false);
-    const selectedStackId = ref<string | null>(null);
+    const selectedStackId = computed({
+      get: () => terra.selectedStackId,
+      set: (id: string | null) => {
+        terra.selectedStackId = id;
+      },
+    });
 
     const selectedItem = computed<InventoryItemWithPosition | null>(() => {
       if (!selectedStackId.value) return null;
       return inventoryStore.getItemByStackId(selectedStackId.value) ?? null;
     });
 
-    const page = ref(1);
+    const page = computed({
+      get: () => terra.inventoryPage,
+      set: (value: number) => {
+        terra.inventoryPage = value;
+      },
+    });
+    watch(
+      isOpen,
+      async (active) => {
+        if (!active) return;
+        terra.tab = 'equipment';
+        await nextTick();
+        if (inventoryPanel.value) inventoryPanel.value.scrollTop = terra.inventoryScroll;
+        if (packContent.value) packContent.value.scrollTop = terra.packScroll;
+      },
+      { immediate: true }
+    );
     const pages = computed(() =>
       Math.min(
         Math.ceil(inventoryStore.maxInventorySize / 27),
@@ -204,8 +254,15 @@ export default defineComponent({
         gearError.value = 'Could not change gear. Check free inventory space and browser storage.';
       } else if (inventoryStore.loadout.hand?.stackId === stackId) selectedStackId.value = null;
     };
+    const selectedEquipped = computed(
+      () =>
+        !!selectedItem.value &&
+        Object.values(inventoryStore.loadout).some(
+          (item) => item.stackId === selectedItem.value?.stackId
+        )
+    );
     const toggleGear = () =>
-      selectedItem.value && changeGear(selectedItem.value.stackId, !!selectedItem.value.equipped);
+      selectedItem.value && changeGear(selectedItem.value.stackId, selectedEquipped.value);
     const unequip = (slot: EquipmentSlot) => {
       const item = inventoryStore.loadout[slot];
       if (item) void changeGear(item.stackId, true);
@@ -284,6 +341,7 @@ export default defineComponent({
       item: InventoryItemWithPosition | undefined,
       event: MouseEvent & Record<string, never>
     ) => {
+      if (isDragging.value) return;
       if (!item || !playerId.value) {
         selectedStackId.value = null;
         return;
@@ -345,12 +403,18 @@ export default defineComponent({
 
     // Add keyboard event handling
     const handleKeyDown = (event: KeyboardEvent) => {
+      const code = gameplayCode(event);
+      if (isOpen.value && code === 'KeyT' && acceptsShortcut(event)) {
+        if (!event.repeat) terra.openWorkshop();
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return false;
+      }
       if (
         isOpen.value &&
-        (event.code === 'Escape' || event.code === 'KeyI' || event.code === 'Tab')
+        (code === 'Escape' || ((code === 'KeyI' || code === 'Tab') && acceptsShortcut(event)))
       ) {
-        console.log('Closing inventory via key press');
-        closeInventory();
+        if (!event.repeat) closeInventory();
         event.preventDefault();
         event.stopImmediatePropagation();
         return false;
@@ -374,18 +438,8 @@ export default defineComponent({
     const closeInventory = () => {
       onItemHoverEnd();
       gearError.value = '';
-      selectedStackId.value = null;
-      // re-capture the cursor
-      try {
-        const canvas = document.getElementById('canvas');
-        if (canvas && canvas.requestPointerLock && !useAppStore().isMobile) {
-          void canvas
-            .requestPointerLock()
-            ?.catch((error) => console.warn('Pointer lock unavailable:', error));
-        }
-      } catch (error) {
-        console.warn('Pointer lock request failed:', error);
-      }
+      terra.captureVisibleState();
+      if (!useAppStore().isMobile) requestGamePointer();
 
       // Use Pinia action instead of Vuex mutation
       inventoryStore.toggleInventory();
@@ -400,6 +454,9 @@ export default defineComponent({
 
     return {
       inventory: inventoryStore,
+      terra,
+      inventoryPanel,
+      packContent,
       page,
       pages,
       indices,
@@ -408,6 +465,7 @@ export default defineComponent({
       gearError,
       toggleGear,
       selectedGear,
+      selectedEquipped,
       isOpen,
       getItemAtPosition,
       closeInventory,
@@ -795,6 +853,52 @@ export default defineComponent({
   }
   .inventory-grid {
     grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
+}
+:global([data-drop-hover]) {
+  outline: 2px solid #82e2d4 !important;
+  outline-offset: -3px;
+  background: #24545d !important;
+}
+.terra-navigation {
+  display: flex;
+  flex: none;
+  gap: 7px;
+  padding: 0 0 14px;
+  border-bottom: 1px solid #3b5768;
+  margin-bottom: 14px;
+}
+.terra-navigation button {
+  flex: 1;
+  color: #bdd8e2;
+  background: #142f40;
+  border: 1px solid #456679;
+  border-radius: 7px;
+  min-height: 38px;
+  cursor: pointer;
+  font: 600 13px system-ui;
+}
+.terra-navigation button[aria-pressed='true'] {
+  color: #99f6e7;
+  background: #1d4853;
+  border-color: #6ca99e;
+}
+.fitting .customize-part {
+  font: 11px system-ui;
+  padding: 7px 4px;
+  border: 1px solid #3b6370;
+  border-radius: 5px;
+}
+@media (max-width: 640px) {
+  .terra-navigation {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .terra-navigation button {
+    font-size: 12px;
+  }
+  .fitting .customize-part {
+    font-size: 10px;
   }
 }
 </style>

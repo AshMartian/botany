@@ -82,25 +82,41 @@ const ticks = (
       ground: { sample: () => 0, obstacles: [] },
     });
 };
-it('uses exactly thirty regolith for ten automatic iron batches over 200 powered seconds', () => {
+it('charges fifteen regolith and one litre for each of ten timed fallback batches', () => {
   const state = newProduction();
-  state.units.b = { stock: { regolith: 30 }, recipeId: 'refine_iron', batches: 10, progress: 0 };
-  ticks(state, 199);
-  expect(state.units.b.stock.iron).toBe(9);
-  ticks(state, 1);
-  expect(state.units.b.stock).toEqual({ regolith: 0, iron: 10 });
+  state.units.b = {
+    stock: { regolith: 15, water: 1 },
+    recipeId: 'refine_iron',
+    batches: 10,
+    progress: 0,
+  };
+  for (let batch = 0; batch < 10; batch++) {
+    ticks(state, 19);
+    expect(state.units.b.stock.iron ?? 0).toBe(batch);
+    expect(state.units.b.stock.regolith).toBe(15);
+    expect(state.units.b.stock.water).toBe(1);
+    ticks(state, 1);
+    expect(state.units.b.stock.iron).toBe(batch + 1);
+    if (batch < 9) Object.assign(state.units.b.stock, { regolith: 15, water: 1 });
+  }
+  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 10 });
   expect(state.completed.refine_iron).toBe(10);
   ticks(state, 100);
   expect(state.units.b.stock.iron).toBe(10);
 });
 it('pauses without power and preserves partial work over a save round trip', () => {
   let state = newProduction();
-  state.units.b = { stock: { regolith: 3 }, recipeId: 'refine_iron', batches: 1, progress: 0 };
+  state.units.b = {
+    stock: { regolith: 15, water: 1 },
+    recipeId: 'refine_iron',
+    batches: 1,
+    progress: 0,
+  };
   ticks(state, 10);
   state = JSON.parse(JSON.stringify(state));
   ticks(state, 40, sites, () => 0);
   expect(state.units.b.progress).toBe(10);
-  expect(state.units.b.stock.regolith).toBe(3);
+  expect(state.units.b.stock.regolith).toBe(15);
   ticks(state, 20, sites, () => 0.5);
   expect(state.units.b.stock.iron).toBe(1);
 });

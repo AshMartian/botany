@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { test, expect, type Locator } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -308,12 +309,10 @@ test('expanded guidance, catalog and machine controls remain reachable without c
         stateHeight,
         1
       );
-      await page
-        .getByRole('combobox', { name: 'Export Storage Zone', exact: true })
-        .selectOption(ids.source);
-      await page
-        .getByRole('combobox', { name: 'Import Storage Zone', exact: true })
-        .selectOption(ids.dest);
+      await chooseOption(page
+        .getByRole('combobox', { name: 'Export Storage Zone', exact: true }), ids.source);
+      await chooseOption(page
+        .getByRole('combobox', { name: 'Import Storage Zone', exact: true }), ids.dest);
       const offerSummary = page.getByTestId('trade-offer-summary');
       await expect(offerSummary).toContainText('Export 3 Iron');
       await expect(offerSummary).toContainText('Silicon');

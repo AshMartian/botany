@@ -1,3 +1,4 @@
+import { chooseOption } from './ui-select.mjs';
 import { gameplayActions } from './ui-actions.mjs';
 
 /** Paid continuation. All writes are ordinary UI actions; module access is read-only. */
@@ -321,7 +322,7 @@ export async function runOreLoop(api) {
     }
     if (!has(kind + '-target-saved')) {
       await inspect(miner);
-      await page.getByTestId('excavator-resource-target').selectOption(loop.veins[kind]);
+      await chooseOption(page.getByTestId('excavator-resource-target'), loop.veins[kind]);
       await page.getByTestId('save-excavator-resource-target').click();
       const saved = await waitState(
         (s) => !s.productionBusy && s.production.units[miner]?.oreDepositId === loop.veins[kind],
@@ -351,11 +352,10 @@ export async function runOreLoop(api) {
       event('recovered-onboard-cargo', { cargo: current.production.units[ids.rover].cargo });
     }
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }).selectOption(miner);
-    await panel
-      .getByRole('combobox', { name: 'Drop-off buffer', exact: true })
-      .selectOption(ids.storage);
-    await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption(itemId);
+    await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), miner);
+    await chooseOption(panel
+      .getByRole('combobox', { name: 'Drop-off buffer', exact: true }), ids.storage);
+    await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), itemId);
     if (loop.deliveryBaselines[itemId] === undefined)
       loop.deliveryBaselines[itemId] = (await state()).production.ore?.delivered[itemId] ?? 0;
     await panel.getByRole('button', { name: 'Save transport route', exact: true }).click();
@@ -436,9 +436,8 @@ export async function runOreLoop(api) {
           throw Error('Processor input transfer was not accepted for ' + kind);
         await inspect(ids.processor);
         const panel = page.getByTestId('production-panel');
-        await panel
-          .getByRole('combobox', { name: 'Automatic recipe', exact: true })
-          .selectOption(recipeId);
+        await chooseOption(panel
+          .getByRole('combobox', { name: 'Automatic recipe', exact: true }), recipeId);
         await panel
           .getByRole('spinbutton', { name: 'Batches (0 stops order)', exact: true })
           .fill('1');

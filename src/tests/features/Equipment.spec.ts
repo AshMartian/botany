@@ -115,3 +115,18 @@ it('only feeds a powered bed with the can in hand, refunds failed saves and matu
   expect(buildings.placedBuildings[0].irrigatedLitres).toBe(2);
   expect(useColonyStore().data).toMatchObject({ green: true, xp: 10 });
 });
+
+it('puts a held tool away with a full inventory and keeps its quick slot', async () => {
+  const inv=useInventoryStore();
+  const stack=await give('pickaxe');
+  expect(await inv.equipItem(player,stack)).toBe(true);
+  inv.maxInventorySize=0;
+  expect(await inv.equipItem(player,stack,true)).toBe(true);
+  expect(inv.loadout.hand).toBeUndefined();
+  expect(inv.activeHotbarSlot).toBe(-1);
+  expect(inv.getItemByStackId(stack)?.position.type).toBe('hotbar');
+  inv.setActiveHotbarSlot(0);
+  expect(inv.loadout.hand?.stackId).toBe(stack);
+  inv.setActiveHotbarSlot(-1);
+  expect(inv.activeHotbarItem).toBeUndefined();
+});

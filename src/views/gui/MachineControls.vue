@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import {
   commands,
   keys,
@@ -8,6 +9,16 @@ import {
 } from '@/stores/machineControlsStore';
 const controls = useMachineControlsStore();
 const devices = ['key', 'pad'] as const;
+function options(device: (typeof devices)[number]): IconSelectOption[] {
+  return [
+    { value: '', label: 'Off', icon: 'cancel' },
+    ...(device === 'key' ? keys : padButtons).map((button) => ({
+      value: button,
+      label: button,
+      icon: 'settings' as const,
+    })),
+  ];
+}
 defineEmits<{ (event: 'back'): void }>();
 </script>
 <template>
@@ -15,27 +26,20 @@ defineEmits<{ (event: 'back'): void }>();
     <h2 id="mission-menu-title">Machine controls</h2>
     <p>
       Aim at a machine to open its console or use the action shown. Aim at the status light for live
-      stats and the optional standby switch.
+      stats and the optional standby switch. Aim at a line to edit it or use the quick fix shown.
     </p>
     <div class="row captions"><span>Action</span><span>Keyboard</span><span>Gamepad</span></div>
     <div class="row" v-for="id in commands" :key="id">
       <strong>{{ titles[id] }}</strong>
-      <select
+      <IconSelect
         v-for="device in devices"
         :key="device"
+        :label="device === 'key' ? 'Keyboard' : 'Gamepad'"
         :aria-label="titles[id] + ' ' + (device === 'key' ? 'key' : 'gamepad')"
-        :value="controls.bindings[device][id]"
-        @change="controls.assign(device, id, ($event.target as HTMLSelectElement).value)"
-      >
-        <option value="">Off</option>
-        <option
-          v-for="button in device === 'key' ? keys : padButtons"
-          :key="button"
-          :value="button"
-        >
-          {{ button }}
-        </option>
-      </select>
+        :model-value="controls.bindings[device][id]"
+        :options="options(device)"
+        @change="controls.assign(device, id, String($event))"
+      />
     </div>
     <p>
       Choosing an occupied shortcut swaps the two. Quick action can load one batch, collect output
@@ -81,7 +85,6 @@ p {
   gap: 10px;
   margin-top: 16px;
 }
-select,
 button {
   background: #1a3345;
   color: #f0fbff;
@@ -92,6 +95,9 @@ button {
   font: inherit;
   cursor: pointer;
   min-width: 0;
+}
+.bindings :deep(.select-label) {
+  display: none;
 }
 button {
   flex: 1;

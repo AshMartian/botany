@@ -95,10 +95,11 @@ test('pickup queued during placement payment survives in memory and storage', as
 test('overlapping crafts pay for every output or reject the stale purchase', async () => {
   const inventory = useInventoryStore();
   const build = useBuildingStore();
+  await inventory.addItem(playerId, createCraftedItem('iron_ore', 4));
   const gate = holdNextInventoryWrite();
-  const first = build.craftRecipe('refine_iron');
+  const first = build.craftRecipe('refine_iron_ore');
   await gate.started;
-  const second = build.craftRecipe('refine_iron');
+  const second = build.craftRecipe('refine_iron_ore');
   // Let the second request reach any unguarded asynchronous write before releasing the first.
   await Promise.resolve();
   await Promise.resolve();
@@ -107,9 +108,9 @@ test('overlapping crafts pay for every output or reject the stale purchase', asy
   const outputs = results.filter((result) => result.success).length;
   expect(outputs).toBeGreaterThanOrEqual(1);
   expect(quantity(inventory.items, 'iron')).toBe(outputs);
-  expect(quantity(inventory.items, 'regolith')).toBe(8 - outputs * 3);
+  expect(quantity(inventory.items, 'iron_ore')).toBe(4 - outputs * 2);
   expect(quantity(saved(), 'iron')).toBe(outputs);
-  expect(quantity(saved(), 'regolith')).toBe(8 - outputs * 3);
+  expect(quantity(saved(), 'iron_ore')).toBe(4 - outputs * 2);
 });
 
 test('refund recovery preserves a later pickup and moved stack before retrying placement', async () => {
@@ -140,24 +141,26 @@ test('refund recovery preserves a later pickup and moved stack before retrying p
 test('batch crafting pays and commits the complete order atomically', async () => {
   const inv = useInventoryStore(),
     build = useBuildingStore();
-  await inv.addItem(playerId, createCraftedItem('regolith', 7));
-  expect((await build.craftRecipe('refine_iron', 5)).success).toBe(true);
+  await inv.addItem(playerId, createCraftedItem('iron_ore', 10));
+  expect((await build.craftRecipe('refine_iron_ore', 5)).success).toBe(true);
   expect(quantity(inv.items, 'iron')).toBe(5);
-  expect(quantity(inv.items, 'regolith')).toBe(0);
+  expect(quantity(inv.items, 'iron_ore')).toBe(0);
   expect(quantity(saved(), 'iron')).toBe(5);
 });
 test('rejects insufficient or invalid batch orders without partial payment', async () => {
   const inv = useInventoryStore(),
     build = useBuildingStore();
+  await inv.addItem(playerId, createCraftedItem('iron_ore', 4));
   for (const batches of [3, 0, -1, 1.5, 101, NaN])
-    expect((await build.craftRecipe('refine_iron', batches)).success).toBe(false);
+    expect((await build.craftRecipe('refine_iron_ore', batches)).success).toBe(false);
   expect(quantity(inv.items, 'regolith')).toBe(8);
   expect(quantity(inv.items, 'iron')).toBe(0);
 });
 test('a failed batch save retains every ingredient and produces no output', async () => {
   const inv = useInventoryStore();
+  await inv.addItem(playerId, createCraftedItem('iron_ore', 4));
   state.failInventory = true;
-  expect((await useBuildingStore().craftRecipe('refine_iron', 2)).success).toBe(false);
+  expect((await useBuildingStore().craftRecipe('refine_iron_ore', 2)).success).toBe(false);
   expect(quantity(inv.items, 'regolith')).toBe(8);
   expect(quantity(inv.items, 'iron')).toBe(0);
 });

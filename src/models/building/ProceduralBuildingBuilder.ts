@@ -1,6 +1,7 @@
 import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
 import type { Lineage } from '../biology/Biosphere';
 import { buildArcology } from './Arcology';
+import { buildAtmospheric } from './AtmosphericModels';
 import { buildMyceliumDome } from './MyceliumDome';
 import { MachineParts, batchStaticParts, type Point } from './MachineParts';
 import { buildIndustrial, buildWheels } from './IndustrialModels';
@@ -858,6 +859,10 @@ export function createProceduralBuilding(
   const palette = createPalette(namePrefix, scene);
 
   switch (preset) {
+    case 'moxie':
+    case 'sabatier':
+      buildAtmospheric(root, preset, palette);
+      break;
     case 'biology_lab':
     case 'soil_reclaimer':
       biologyStation(root, preset === 'biology_lab', palette);

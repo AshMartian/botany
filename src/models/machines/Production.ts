@@ -1,9 +1,32 @@
+import {
+  advanceAtmosphere,
+  validAtmosphericLedger,
+  type AtmosphericLedger,
+} from './AtmosphericProcessing';
+import {
+  BATCH_WEAR,
+  PRODUCTION_CYCLE_SECONDS,
+  validQueueSlot,
+  scheduleOrders,
+} from './ProcessorQueue';
+import {
+  workAt,
+  commissionLines,
+  validLineSites,
+  type LineSite,
+  constructionPorts,
+  workRadius,
+  validWorksites,
+  type Worksite,
+} from './Worksite';
+import { finishBuildFreight, validBuildFreight, type BuildFreight } from './BuildFreight';
+import { validUpcoming, type SupplyOrder } from './FactoryBays';
+import { allocateLoads } from './FactoryJunctions';
 import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
 import { validTransitPlans, type RoutePlan } from '@/models/building/TransitPlan';
 import type { FloorPlan } from '@/models/building/FloorPlan';
 import {
   advanceBiology,
-  DOME,
   bioStations,
   splitGround,
   validBiosphere,
@@ -14,6 +37,7 @@ import type { Population } from '@/services/Residents';
 import { validMeter, type FactoryMeter, type FactoryAllocation } from './FactoryEnergy';
 import {
   advanceFactoryBelts,
+  outputPaths,
   bufferCapacity,
   internalStock,
   loadInlets,
@@ -35,7 +59,8 @@ import {
   type OreState,
   type OreItemId,
 } from '@/models/terrain/UndergroundOre';
-import { port, validLine, type SiteLine } from '@/models/building/SitePlan';
+import { advanceTransfers } from './TransferFlow';
+import { validLine, type SiteLine } from '@/models/building/SitePlan';
 import { validRecovery, type RecoveryClaim } from './Recovery';
 import {
   advanceRoverService,
@@ -46,6 +71,7 @@ import {
   type ServiceVehicle,
   type ServicePad,
 } from './ServiceJobs';
+import { distantPad, servesDepot } from './TradeRoutes';
 import { advanceTrade, validTrade, type TradeOrder } from './Trade';
 import { validWaterCredit, type WaterCredit } from './UtilityTransfers';
 import {
@@ -110,6 +136,9 @@ export interface ProductionNavigation {
   ) => { itemId?: OreItemId; status: string };
 }
 export interface ProductionUnit extends ServiceVehicle, FreightOrder {
+  atmosphere?: AtmosphericLedger;
+  upcoming?: SupplyOrder[];
+  queueSlot?: number;
   bays?: (FactoryBay | null)[];
   expanded?: boolean;
   meter?: FactoryMeter;
@@ -128,7 +157,13 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   maintenanceTarget?: string;
   maintenanceProgress?: number;
 }
+import { validSurveyEquipment, type SurveyEquipmentState } from '../terrain/SurveyEquipment';
+
 export interface ProductionState {
+  surveyEquipment?: SurveyEquipmentState;
+  buildFreight?: BuildFreight[];
+  lineSites?: Record<string, LineSite>;
+  worksites?: Record<string, Worksite>;
   biology?: Biosphere;
   version: 1;
   lines?: SiteLine[];
@@ -160,9 +195,12 @@ export const PRODUCTION_BLUEPRINTS = [
   'storage_depot_01',
   'polar_harvester_01',
   'rover_pad_01',
+  'moxie_01',
+  'sabatier_01',
 ] as const;
 export function productionItemIds(): string[] {
   return [
+    'survey_scout',
     'regolith',
     'soil',
     'mycelium_culture',
@@ -184,10 +222,11 @@ export { stockSize, usedCapacity, bufferCapacity } from './FactoryFlow';
 export function unitFor(state: ProductionState, id: string): ProductionUnit {
   return (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
 }
-export const PRODUCTION_CYCLE_SECONDS = 20;
+export { PRODUCTION_CYCLE_SECONDS } from './ProcessorQueue';
 export function recipeInputs(recipeId: string): Record<string, number> {
   const recipe = CraftingRegistry.getById(recipeId);
   if (!recipe) throw new Error('Unknown production recipe.');
+  if (recipe.retired) return {};
   return Object.fromEntries(
     Object.entries(recipe.inputs).map(([name, quantity]) => {
       const id = ingredientId(name);
@@ -213,7 +252,7 @@ export function groundDeposit(
 function advanceOrder(
   state: ProductionState,
   unit: ProductionUnit,
-  order: Pick<FactoryBay, 'recipeId' | 'batches' | 'progress' | 'status' | 'received'>,
+  order: Pick<FactoryBay, 'recipeId' | 'batches' | 'progress' | 'status' | 'received' | 'upcoming'>,
   available: Record<string, number> | undefined,
   capacity: number,
   colonyLevel: number,
@@ -224,9 +263,17 @@ function advanceOrder(
     order.status = 'Select recipe and batches';
     return;
   }
+  if (order === unit && unit.queueSlot === -1) {
+    order.status = 'Orders paused';
+    return;
+  }
   const recipe = CraftingRegistry.getById(order.recipeId);
   if (!recipe) {
     order.status = 'Recipe unavailable';
+    return;
+  }
+  if (recipe.retired) {
+    order.status = recipe.retired;
     return;
   }
   if (recipe.level && colonyLevel < recipe.level) {
@@ -244,12 +291,12 @@ function advanceOrder(
     const stock = linked ? order.received : (available ?? unit.stock);
     if ((stock?.[id] ?? 0) < quantity) {
       order.status = linked ? 'Waiting for belt delivery' : 'Waiting for ingredients';
-      order.progress = 0;
+      if (order !== unit) order.progress = 0;
       return;
     }
   }
-  const output = unit.belts?.find((b) => b.from === index);
-  if (output?.cargo) {
+  const output = index === undefined ? undefined : outputPaths(unit, index);
+  if (output && !output.length) {
     order.status = 'Waiting for output belt';
     return;
   }
@@ -269,13 +316,33 @@ function advanceOrder(
       if (!order.received[id]) delete order.received[id];
     } else unit.stock[id] -= quantity;
   }
-  if (output) output.cargo = { quantity: recipe.outputQuantity, progress: 0 };
-  else storeOutput(unit, recipe.outputItemId, recipe.outputQuantity);
-  wear(unit, 100 / 180);
+  if (output) {
+    for (const [belt, quantity] of allocateLoads(
+      output,
+      'split',
+      recipe.outputQuantity,
+      () => recipe.outputQuantity
+    ))
+      belt.cargo = { quantity, progress: 0 };
+  } else storeOutput(unit, recipe.outputItemId, recipe.outputQuantity);
+  wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   order.batches--;
   order.progress = 0;
   order.status = order.batches ? 'Processing' : 'Batch order complete';
+  if (!order.batches && order.upcoming?.length) {
+    if (order === unit) {
+      scheduleOrders(unit, order.upcoming);
+      return;
+    }
+    const next = order.upcoming.shift();
+    if (next) {
+      order.recipeId = next.recipeId;
+      order.batches = next.batches;
+      order.status = 'Queued';
+    }
+    if (!order.upcoming.length) delete order.upcoming;
+  }
 }
 
 /** One active simulation second. Every change is committed together by the inventory transaction. */
@@ -291,7 +358,9 @@ export function advanceProduction(
   energy?: FactoryAllocation,
   population?: Population
 ): void {
-  const live = new Map(sites.map((s) => [s.id, s]));
+  finishBuildFreight(state, sites);
+  const docks = constructionPorts(state, sites);
+  const live = new Map([...sites, ...docks].map((s) => [s.id, s]));
   // Claim local inlet stock before an external belt or an earlier-sorted
   // rover can pick it up. Paused machines retain existing loads only.
   for (const site of sites) {
@@ -304,7 +373,7 @@ export function advanceProduction(
     )
       loadInlets(u, colonyLevel, site.id, energy);
   }
-  advanceBelts(state, live, power, gridEfficiency, energy);
+  advanceTransfers(state, live, power, gridEfficiency, energy);
   const origin = navigation?.engineOrigin ?? { x: 0, z: 0 };
   advanceBiology(state, sites, power, origin, population);
   const pads: ServicePad[] = sites
@@ -374,6 +443,7 @@ export function advanceProduction(
       for (const bay of unit.bays ?? []) if (bay?.batches) bay.status = unit.status;
       continue;
     }
+    if (advanceAtmosphere(unit, site.blueprintId, efficiency)) continue;
     if (site.blueprintId === 'rover_pad_01') {
       const center = worldPosition(site, origin);
       const targets = sites
@@ -491,13 +561,34 @@ export function advanceProduction(
         if (
           !endpoint ||
           state.recovery?.['building:' + endpoint.id]?.phase === 'reserved' ||
-          !(PRODUCTION_BLUEPRINTS as readonly string[]).includes(endpoint.blueprintId) ||
+          (!workAt(state, endpoint.id) &&
+            !(PRODUCTION_BLUEPRINTS as readonly string[]).includes(endpoint.blueprintId)) ||
           endpoint.blueprintId === 'hauler_01'
         )
           return;
         const foundation = live.get(endpoint.foundationId ?? '');
         const dockSite = foundation?.blueprintId === 'terrain_pad_01' ? foundation : endpoint;
         const dockPosition = worldPosition(dockSite, navigation.engineOrigin);
+        const work = workAt(state, endpoint.id);
+        if (work) {
+          const item = unit.cargo?.itemId ?? unit.itemId ?? '';
+          const remaining = (work.required[item] ?? 0) - (work.delivered[item] ?? 0);
+          return {
+            id: endpoint.id,
+            position: worldPosition(endpoint, navigation.engineOrigin),
+            dock: {
+              ...dockPosition,
+              radius: foundation
+                ? (BuildRegistry.getById(dockSite.blueprintId)?.footprintRadius ?? 2)
+                : 'building' in work
+                  ? workRadius(work.building)
+                  : (BuildRegistry.getById(live.get(work.line.to)?.blueprintId ?? '')
+                      ?.footprintRadius ?? 2),
+            },
+            stock: work.delivered,
+            capacity: stockSize(work.delivered) + Math.max(0, remaining),
+          };
+        }
         return {
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
@@ -511,8 +602,8 @@ export function advanceProduction(
             bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
       };
-      const obstacles = sites
-        .filter((other) => other.id !== site.id)
+      const obstacles = [...sites, ...docks]
+        .filter((other) => other.id !== site.id && !state.lineSites?.[other.id])
         .map((other) => {
           const driving =
             other.blueprintId === 'hauler_01' ? state.units[other.id]?.motion : undefined;
@@ -524,8 +615,9 @@ export function advanceProduction(
             y: point.y,
             x: point.x,
             z: point.z,
-            radius:
-              other.blueprintId === 'hauler_01'
+            radius: state.worksites?.[other.id]
+              ? workRadius(state.worksites[other.id].building)
+              : other.blueprintId === 'hauler_01'
                 ? ROVER_DRIVE.radius
                 : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2),
           };
@@ -719,66 +811,36 @@ export function advanceProduction(
         ? { id: key, stock: unitFor(state, key).stock, capacity: 240 }
         : undefined;
     };
-    advanceTrade(order, port(order.sourceId), port(order.destinationId), power(pad), flightSeconds);
+    let watts = power(pad);
+    if (order.shipment && order.enabled && order.phase !== 'complete') {
+      const receiver = live.get(order.shipment.padId),
+        source = live.get(order.sourceId),
+        destination = live.get(order.destinationId);
+      if (
+        !receiver ||
+        !distantPad(pad, receiver, origin) ||
+        !source ||
+        !servesDepot(pad, source, origin) ||
+        !destination ||
+        !servesDepot(receiver, destination, origin) ||
+        [receiver.id, source.id, destination.id].some(
+          (key) => state.recovery?.['building:' + key]?.phase === 'reserved'
+        )
+      ) {
+        order.status = 'Check both pads and their storage links';
+        continue;
+      }
+      watts = Math.min(watts, power(receiver));
+      if (watts <= 0) {
+        order.status = 'Power both landing pads';
+        continue;
+      }
+    }
+    advanceTrade(order, port(order.sourceId), port(order.destinationId), watts, flightSeconds);
   }
-}
-
-// A transfer and the stock mutations share the production transaction. Newly
-// arrived cargo cannot traverse a second belt during the same second.
-function advanceBelts(
-  state: ProductionState,
-  live: Map<string, ProductionSite>,
-  power: (site: ProductionSite) => number,
-  grid: number,
-  energy?: FactoryAllocation
-) {
-  if (!state.lines?.length) return;
-  const incoming = new Map<string, number>();
-  for (const line of state.lines ?? []) {
-    if (line.kind !== 'belt' || line.paused) continue;
-    const a = live.get(line.from),
-      b = live.get(line.to);
-    if (
-      !a ||
-      !b ||
-      !port('belt', a.blueprintId, true) ||
-      !port('belt', b.blueprintId, false) ||
-      (b.blueprintId === 'rover_pad_01' && line.item !== 'maintenance_kit') ||
-      [a, b].some((s) => state.recovery?.['building:' + s.id]?.phase === 'reserved')
-    ) {
-      line.status = 'Port unavailable';
-      continue;
-    }
-    // Keep supplies at the source if the receiving dome has died.
-    // Outgoing belts may still recover the contents of its buffer.
-    if (b.blueprintId === DOME && state.biology?.beds[b.id]?.health === 0) {
-      line.status = 'Dome lost';
-      continue;
-    }
-    const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);
-    if (dedicated ? !energy.line(line.id) : grid <= 0 || !power(a) || !power(b)) {
-      line.status = 'Off · check grid and ports';
-      continue;
-    }
-    const src = unitFor(state, a.id).stock,
-      dst = unitFor(state, b.id).stock;
-    const key = (site: ProductionSite) => JSON.stringify([site.id, line.item]);
-    if ((src[line.item] ?? 0) - (incoming.get(key(a)) ?? 0) <= line.reserve) {
-      line.status = 'Waiting for stock';
-      continue;
-    }
-    if (usedCapacity(state.units[b.id]) >= bufferCapacity(b.blueprintId)) {
-      line.status = 'Destination full';
-      continue;
-    }
-    line.status = 'Moving';
-    line.progress += (dedicated ? 1 : Math.min(grid, 1)) * (line.fast ? 2 : 1);
-    if (line.progress < 4) continue;
-    line.progress -= 4;
-    src[line.item]--;
-    dst[line.item] = (dst[line.item] ?? 0) + 1;
-    incoming.set(key(b), (incoming.get(key(b)) ?? 0) + 1);
-  }
+  commissionLines(state, sites, origin);
+  // Close a funded request before its materials can be spent on placement.
+  finishBuildFreight(state, sites);
 }
 
 /** Fail closed for damaged/future saves; never replace a stocked machine with an empty one. */
@@ -788,6 +850,8 @@ export function restoreProduction(value: unknown): ProductionState {
   const record = (v: unknown): v is Record<string, unknown> =>
     !!v && typeof v === 'object' && !Array.isArray(v);
   const amount = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (state?.surveyEquipment !== undefined && !validSurveyEquipment(state.surveyEquipment))
+    throw new Error('Survey equipment save needs recovery. Items and discoveries retained.');
   if (state?.biology !== undefined && !validBiosphere(state.biology))
     throw new Error('Invalid biosphere save. Soil, spores and research retained for recovery.');
   if (state?.ore !== undefined && !validOreState(state.ore))
@@ -810,6 +874,11 @@ export function restoreProduction(value: unknown): ProductionState {
       new Set(state.lines.map((l) => l.id)).size !== state.lines.length)
   )
     throw new Error('Invalid site plan.');
+  if (!validLineSites(state, productionItemIds())) throw Error('Invalid planned connection.');
+  if (!validWorksites(state.worksites, productionItemIds()))
+    throw Error('Invalid construction site.');
+  if (!validBuildFreight(state.buildFreight, productionItemIds()))
+    throw Error('Invalid construction deliveries.');
   if (state.roads !== undefined && !validRoads(state.roads))
     throw new Error('Invalid road network.');
   if (state.transitPlans !== undefined && !validTransitPlans(state.transitPlans))
@@ -849,7 +918,10 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid utility transfer save.');
   if (
     state.trades !== undefined &&
-    (!record(state.trades) || Object.values(state.trades).some((o) => !validTrade(o)))
+    (!record(state.trades) ||
+      Object.values(state.trades).some(
+        (o) => !validTrade(o) || (o.shipment && !productionItemIds().includes(o.shipment.item))
+      ))
   )
     throw new Error('Invalid trade manifest save.');
   if (
@@ -929,12 +1001,20 @@ export function restoreProduction(value: unknown): ProductionState {
       !record(unit) ||
       !record(unit.stock) ||
       !amount(unit.progress) ||
+      !validUpcoming(unit.upcoming) ||
+      !validQueueSlot(unit) ||
+      (!!unit.upcoming?.length && (!unit.batches || !unit.recipeId || !!unit.bays)) ||
       !Number.isInteger(unit.batches) ||
       unit.batches < 0 ||
       unit.batches > 100 ||
       stockSize(unit.stock) > 240
     )
       throw new Error('Invalid machine buffer.');
+    if (
+      unit.atmosphere !== undefined &&
+      (!validAtmosphericLedger(unit.atmosphere) || unit.progress >= 60)
+    )
+      throw new Error('Atmospheric process save needs recovery. Water, gas and progress retained.');
     for (const [id, quantity] of Object.entries(unit.stock))
       if (!productionItemIds().includes(id) || !amount(quantity) || !Number.isInteger(quantity))
         throw new Error('Invalid machine stock.');

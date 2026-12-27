@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html{color-scheme:dark}body{margin:0;background:#071722;color:#e4f4fa;font:14px system-ui}*{box-sizing:border-box}main{max-width:1000px;margin:0 auto;padding:12px;min-width:0}nav{display:flex;gap:6px;flex-wrap:wrap;padding-bottom:12px}nav button{min-height:44px;padding:8px;background:#163f52;color:inherit;border:1px solid #6895a8;border-radius:6px}h1{font-size:1rem}#component-scope{min-width:0;border:1px solid #365869;border-radius:10px;padding:8px}</style>
+</head><body><div id="app"></div><script type="module">
+import '/src/stores/terrainStore.ts';
+import {createApp,ref,computed,h} from 'vue';import{createPinia,setActivePinia}from'pinia';
+import FactoryBays from '/src/views/gui/FactoryBays.vue';import UtilityPanel from '/src/views/gui/UtilityPanel.vue';import WorldStation from '/src/views/gui/WorldStation.vue';
+import{useProductionStore}from'/src/stores/productionStore.ts';import{useBuildingStore}from'/src/stores/buildingStore.ts';import{useMachineStore}from'/src/stores/machineStore.ts';import{useColonyStore}from'/src/stores/colonyStore.ts';import{useInventoryStore,planInventoryAddition}from'/src/stores/inventoryStore.ts';import{productionItem,unitFor}from'/src/models/machines/Production.ts';import{emptyBays}from'/src/models/machines/FactoryBays.ts';
+const pinia=createPinia();setActivePinia(pinia);const p=useProductionStore(),b=useBuildingStore(),m=useMachineStore(),c=useColonyStore(),inv=useInventoryStore();
+const site=(id,blueprintId)=>({id,blueprintId,position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0,w:1},placedByPlayerId:'ux-component-fixture'});
+const factory={...site('factory','industrial_factory_01'),factoryLayout:1},tank=site('tank','water_tank_01'),processor=site('processor','replicator_01'),storage=site('storage','storage_depot_01');b.placedBuildings=[factory,tank,processor,storage];p.ready=true;
+for(const id of ['regolith','iron','wire','power_core','water'])inv.items=planInventoryAddition(inv.items,productionItem(id,30),inv.maxInventorySize).items;
+unitFor(p.data,'storage').stock={iron:8,regolith:16,iron_ore:4};Object.assign(unitFor(p.data,'processor'),{stock:{regolith:12},recipeId:'refine_iron',batches:0,progress:0,status:'Waiting for input'});
+c.data.names.storage='Receiving and construction storage with a deliberately long descriptive district name';
+const mode=ref('Factory'),state=ref('Idle');function configure(next='Idle'){state.value=next;const u=unitFor(p.data,'factory');u.stock={regolith:40,iron:8};u.bays=emptyBays();if(next!=='Empty')u.bays[0]={kind:'mill',recipeId:'refine_iron',batches:next==='Running'?5:0,progress:next==='Running'?7:0,status:next==='Running'?'Waiting for grid power':'Idle'};u.belts=[];}
+configure();c.data.stored.tank=7.5;p.data.waterCredits={held:{id:'held',tankId:'tank',litres:3,status:'pending'}};c.data.waterOutbox.delivery={tankId:'tank',litres:2};
+function choose(value){mode.value=value;m.activeBuildingId=value==='Water'?'tank':value.toLowerCase();}
+choose('Factory');window.automationControlsFixture={p,b,m,c,inv,configure,choose};
+createApp({setup(){return()=>h('main',[h('h1','Automation controls · component audit'),h('nav',{'aria-label':'Fixture context'},['Factory','Water','Processor','Storage'].map(v=>h('button',{onClick:()=>choose(v),'data-context':v},v))),mode.value==='Factory'?h('nav',{'aria-label':'Fixture factory state'},['Empty','Idle','Running'].map(v=>h('button',{onClick:()=>configure(v),'data-state':v},v))):null,h('div',{id:'component-scope'},mode.value==='Factory'?h(FactoryBays,{key:state.value,siteId:'factory'}):mode.value==='Water'?h(UtilityPanel):h(WorldStation,{key:mode.value,site:mode.value==='Processor'?processor:storage}))]);}}).use(pinia).mount('#app');
+</script></body></html>

@@ -1,3 +1,4 @@
+import {fundDesign} from './helpers/construction';
 import { test, expect } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -65,6 +66,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   const selection = page.getByTestId('selected-structure');
   await expect(market).toBeVisible();
   await expect(selection).toBeHidden();
+  await fundDesign(page,'replicator_01');
   await market.getByTestId('blueprint-replicator_01').tap();
   // A real tap reveals the price. The confirmation starts the placement preview.
   await expect(selection).toBeHidden();

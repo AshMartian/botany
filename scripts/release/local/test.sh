@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Exercise real Git hooks and failure/rollback behavior without touching live releases.
+set -euo pipefail
+tools=$(cd "$(dirname "$0")" && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp" HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+home="$HOME/.local/share/terraform-ipad"
+mkdir -p "$home" "$tmp/repo"
+mkdir -p "$tmp/cache/node_modules/.bin"
+for bin in vite tsc vitest; do ln -s /bin/true "$tmp/cache/node_modules/.bin/$bin"; done
+printf '%s\n' '{"scripts":{"build":"old"},"dependencies":{"a":"1"}}' > "$tmp/cache/package.json"
+printf '%s\n' '{"scripts":{"build":"new"},"dependencies":{"a":"1"}}' > "$tmp/repo/package.json"
+for dir in cache repo; do echo '{}' > "$tmp/$dir/package-lock.json"; done
+cache_matches() { node "$tools/dependency-cache.cjs" "$tmp/repo" "$tmp/cache"; }
+cache_matches
+echo '{"changed":true}' > "$tmp/repo/package-lock.json"
+if cache_matches; then exit 1; fi
+echo '{}' > "$tmp/repo/package-lock.json"
+echo '{"dependencies":{"a":"2"}}' > "$tmp/repo/package.json"
+if cache_matches; then exit 1; fi
+cp "$tmp/cache/package.json" "$tmp/repo/package.json"
+rm "$tmp/cache/node_modules/.bin/vitest"
+if cache_matches; then exit 1; fi
+echo 'Dependency cache checks passed.'
+cd "$tmp/repo"
+git init -q -b main
+git config user.name Fixture
+git config user.email fixture@example.invalid
+cp "$tools/post-commit" .git/hooks/
+git add package.json package-lock.json
+git commit --allow-empty -qm first
+grep -qx refs/heads/main "$home/request"
+rm "$home/request"
+git switch -qc ipad-release
+git commit --allow-empty -qm tablet
+test ! -e "$home/request"
+git switch -qc feature
+git commit --allow-empty -qm preview
+test ! -e "$home/request"
+git switch -q main
+printf '%s\n' "$PWD" >"$home/repo"
+mkdir -p "$tmp"/{older,live,broken}
+touch "$tmp/older/index.html" "$tmp/live/index.html" "$tmp/broken/index.html"
+ln -s "$tmp/live" "$home/current"
+ln -s "$tmp/older" "$home/current.previous"
+printf '%s\n' refs/heads/feature > "$home/request"
+if "$tools/publish.sh" --queued; then exit 1; fi
+test ! -e "$home/request"
+if "$tools/publish.sh" --artifact "$tmp/broken"; then exit 1; fi
+test "$(readlink "$home/current")" = "$tmp/live"
+"$tools/publish.sh" --rollback
+test "$(readlink "$home/current")" = "$tmp/older"
+test "$(readlink "$home/current.previous")" = "$tmp/live"
+echo 'Main hook, retired iPad and feature exclusion, failed candidate preservation and rollback passed.'
+
+# The first request after an interruption reaps only publisher-owned candidates.
+store="$home/releases"
+active="$store/20261201T000000Z-0123456789ab-ABC123"
+prior="$store/20261101T000000Z-bootstrap-aBc123"
+stale="$store/20261001T000000Z-bootstrap-def456"
+scratch="$TMPDIR/terraform-release.$UID.$(stat -c %i "$home")"
+mkdir -p "$active" "$prior" "$stale" "$store/manual" "$home/build.ABCDEFGH" \
+  "$home/build.personal-data" "$scratch/build.87654321" "$home/deps.previous"
+ln -s "$tmp/live" "$store/20260901T000000Z-bootstrap-abc123"
+touch "$active/index.html" "$prior/index.html" "$home/deps.previous/preserved"
+ln -sfnT "$active" "$home/current"
+ln -sfnT "$prior" "$home/current.previous"
+printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse HEAD)" > "$active/build-info.json"
+echo docs > README.md
+git add README.md
+git commit -qm docs
+"$tools/publish.sh" --queued | grep -F 'Release inputs unchanged'
+test -f "$home/current/index.html"
+test -f "$home/current.previous/index.html"
+test -f "$home/deps/preserved"
+test ! -e "$stale"
+test -d "$home/build.personal-data"
+test -d "$store/manual"
+test -L "$store/20260901T000000Z-bootstrap-abc123"
+test -f "$tmp/live/index.html"
+test -z "$(find "$home" "$scratch" -maxdepth 1 -name 'build.????????' -print -quit)"
+echo 'Unchanged inputs, interrupted cleanup, dependency recovery and retention passed.'
+
+# Test actual linked worktrees and the service's merge functions with no user hooks.
+cp "$tools/post-commit" .git/hooks/post-merge
+repo=$PWD
+source "$tools/integration.sh"
+git worktree add -qb codex/fixture "$tmp/agent"
+git worktree add -qb agent/second "$tmp/second"
+git -C "$tmp/agent" commit -qm 'draft' --allow-empty
+test ! -d "$home/pending"
+submit() {
+  git -C "$1" add .
+  git -C "$1" commit -qm milestone -m 'Local-Release: ready'
+}
+echo one > "$tmp/agent/feature"
+submit "$tmp/agent"
+echo two > "$tmp/second/other"
+submit "$tmp/second"
+test "$(find "$home/pending" -type f | wc -l)" = 2
+claim() {
+  base=$(main_head)
+  rev=$base
+  tip=''
+  claim_release
+  test -n "$tip"
+  test "$(main_head)" = "$base"
+  git merge-base --is-ancestor "$tip" "$rev"
+  git merge-base --is-ancestor "$base" "$rev"
+}
+check_current() { test "$(main_head)" = "$base"; }
+claim
+advance_main
+test ! -e "$home/request"
+claim
+test "$(git show -s --format=%P "$rev" | wc -w)" = 2
+advance_main
+test -f feature
+test -f other
+test ! -e "$home/request"
+test -z "$(git status --porcelain)"
+# A real edit cannot collide silently with an automatic fast-forward.
+echo local > feature
+echo agent > "$tmp/agent/feature"
+submit "$tmp/agent"
+claim
+if (set -e; advance_main); then exit 1; fi
+test "$(cat feature)" = local
+test "$(main_head)" = "$base"
+git add feature
+git commit -qm conflicting
+rm "$home/request"
+git -C "$tmp/agent" hook run post-commit
+base=$(main_head)
+if (set -e; claim_release); then exit 1; fi
+test "$(main_head)" = "$base"
+test -z "$(git ls-files --unmerged)"
+test -z "$(find "$home/pending" -type f -print -quit)"
+echo 'Independent submissions, fast-forward, merge, overlap and conflict protection passed.'

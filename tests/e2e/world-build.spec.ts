@@ -47,7 +47,7 @@ test('route and manage buildings on the live scene', async ({ page }, info) => {
   await action('Center on player').click();
   await ui.locator('summary').filter({ hasText: 'Route stock' }).click();
   await ui.getByRole('button', { name: /Wire →/ }).click();
-  await expect(ui.getByLabel('Cargo')).toHaveValue('wire');
+  await expect(ui.getByLabel('Cargo')).toHaveAttribute('data-value', 'wire');
   await action('Conveyor').click();
   await pin(ids.a).dragTo(pin(ids.dest));
   const connect = page.getByTestId('world-connect');
@@ -58,12 +58,13 @@ test('route and manage buildings on the live scene', async ({ page }, info) => {
   await bend.dragTo(page.getByTestId('world-ground'), {
     targetPosition: await constructionPoint(page, 654, 337),
   });
-  await ui.getByLabel('Keep at A').fill('2');
+  await ui.getByRole('button',{name:'Belt settings'}).click();
+  await ui.getByRole('spinbutton',{name:'Keep at A',exact:true}).fill('2');
   await action('Site Plan').click();
-  await expect(page.getByTestId('site-planner').getByLabel('Keep at A')).toHaveValue('2');
+  await expect(page.getByTestId('site-planner').getByRole('spinbutton',{name:'Keep at A',exact:true})).toHaveValue('2');
   await page.getByText('Continue in 3D').click();
   await expect(bend).toBeVisible();
-  await expect(ui.getByLabel('Keep at A')).toHaveValue('2');
+  await expect(ui.getByRole('spinbutton',{name:'Keep at A',exact:true})).toHaveValue('2');
   await action('Center on player').click();
   await page.screenshot({ path: info.outputPath('live.png') });
   await connect.click();
@@ -81,12 +82,14 @@ test('route and manage buildings on the live scene', async ({ page }, info) => {
   await expect(ui.locator('[data-route]')).toHaveCount(3);
   await page.screenshot({ path: info.outputPath('overview.png') });
   await pin(ids.dest).click();
-  await ui.getByLabel('Batches').fill('3');
+  await ui.getByRole('spinbutton',{name:'Batches',exact:true}).fill('3');
   await action('Save order').click();
   await expect(ui).toContainText('3 left');
   await action('Pause production').click();
   await action('Resume production').click();
   await page.screenshot({ path: info.outputPath('station.png') });
+  // Inspection centers the selected processor; zoom out normally to uncover the northern pin below the toolbar.
+  await action('Zoom out').click();
   await pin(ids.dome).click();
   await action('Arrange rooms').click();
   const room = (i: number) => ui.locator('[data-room="' + i + '"]');
@@ -101,6 +104,8 @@ test('route and manage buildings on the live scene', async ({ page }, info) => {
   await page.mouse.down({ button: 'right' });
   await surfaceMove(page, 205, 400, { steps: 4 });
   await page.mouse.up({ button: 'right' });
+  // Return from the deliberate pan before tapping projected room labels.
+  await action('Center on player').click();
   await room(2).click();
   await room(1).click();
   await expect(room(1)).toContainText('Hydroponics');

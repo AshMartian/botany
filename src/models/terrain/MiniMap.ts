@@ -40,8 +40,6 @@ export default class MiniMap {
     }
     this.mapContainer.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     this.mapContainer.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
-    this.mapContainer.top = '10px';
-    this.mapContainer.left = '-10px';
     this.advancedTexture.addControl(this.mapContainer);
 
     // Keep both desktop and touch map sizes in CSS pixels at every quality scale.
@@ -49,18 +47,24 @@ export default class MiniMap {
     const align = () => {
       const canvas = engine.getRenderingCanvas();
       if (canvas?.clientWidth) this.advancedTexture.idealWidth = canvas.clientWidth;
-      if (mobile) {
-        const bar = document.getElementById('top_bar');
-        const style = bar && getComputedStyle(bar);
-        const top = style ? parseFloat(style.paddingTop) : 8;
-        const right = style ? parseFloat(style.paddingRight) : 12;
-        this.mapContainer.top = top + 58 + 'px';
-        this.mapContainer.left = -right + 'px';
-      }
+      const bar = mobile && document.getElementById('top_bar');
+      const style = bar && getComputedStyle(bar);
+      const top = mobile ? (style ? parseFloat(style.paddingTop) : 8) + 58 : 10;
+      const right = mobile ? (style ? parseFloat(style.paddingRight) : 12) : 10;
+      this.mapContainer.top = top + 'px';
+      this.mapContainer.left = -right + 'px';
+      // Babylon's position getters include render scaling. Share the original
+      // CSS pixels with the tool panel, which is teleported to body.
+      document.body.style.setProperty('--minimap-bottom', top + this.mapSize + 'px');
+      document.body.style.setProperty('--minimap-right', right + 'px');
     };
     align();
     const resize = engine.onResizeObservable.add(align);
-    scene.onDisposeObservable.addOnce(() => engine.onResizeObservable.remove(resize));
+    scene.onDisposeObservable.addOnce(() => {
+      engine.onResizeObservable.remove(resize);
+      document.body.style.removeProperty('--minimap-bottom');
+      document.body.style.removeProperty('--minimap-right');
+    });
 
     // Create a 3x3 grid for map tiles
     this.mapGrid = new Grid();
@@ -86,6 +90,9 @@ export default class MiniMap {
 
     // Add click handler to open global map
     this.mapContainer.onPointerClickObservable.add(() => {
+      // Babylon GUI can retain the pointer's last free position while the
+      // browser routes locked clicks to the centre reticle.
+      if (document.pointerLockElement) return;
       if (window.globalMap) {
         // We'll add an open() method to GlobalMap
         if (typeof window.globalMap.open === 'function') {

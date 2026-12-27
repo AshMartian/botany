@@ -42,15 +42,22 @@ function rocket(scene: Scene) {
 export function startLandings(scene: Scene) {
   const colony = useColonyStore(),
     buildings = useBuildingStore();
+  const tradeStore = useProductionStore();
   const ships = new Map<string, TransformNode>();
   let last = performance.now();
   scene.onBeforeRenderObservable.add(() => {
     const now = performance.now(),
       dt = Math.min(0.1, (now - last) / 1000);
     last = now;
+    const flights = new Map<string, NonNullable<typeof tradeStore.data.trades>[string]>();
+    for (const [id, order] of Object.entries(tradeStore.data.trades ?? {})) {
+      if (!order.escrow) continue;
+      const arrival = order.shipment?.padId ?? id;
+      if ((flights.get(arrival)?.elapsed ?? -1) < order.elapsed) flights.set(arrival, order);
+    }
     for (const b of buildings.placedBuildings) {
       if (b.blueprintId !== LANDER) continue;
-      const trade = useProductionStore().data.trades?.[b.id];
+      const trade = flights.get(b.id);
       const paid = trade?.escrow;
       const f = paid
         ? { elapsed: trade.elapsed, waiting: trade.phase === 'landed' ? 1 : 0 }
@@ -79,7 +86,7 @@ export function startLandings(scene: Scene) {
       }
     }
     for (const [id, ship] of ships)
-      if (!colony.data.flights[id] && !useProductionStore().data.trades?.[id]?.escrow) {
+      if (!colony.data.flights[id] && !flights.has(id)) {
         ship.dispose(false, true);
         ships.delete(id);
       }

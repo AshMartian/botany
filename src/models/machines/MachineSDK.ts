@@ -214,6 +214,10 @@ export class MachineRegistryStore {
 }
 
 const machinePurpose: Record<string, string> = {
+  moxie_01:
+    'Draws 8 kW to filter atmospheric CO₂ and run solid-oxide electrolysis. Produces 1 Oxygen per 60 powered seconds, vents CO, and requires no water. Process quantities and timing are game-scaled.',
+  sabatier_01:
+    'Draws 18 kW for water electrolysis and atmospheric CO₂ methanation. Each 60 powered seconds consumes net 2 Water and produces 1 Methane + 2 Oxygen, with 2 Water recycled internally. Process quantities and timing are game-scaled.',
   excavator_01:
     'Excavates finite regolith or assigned underground ore. Haul its output to keep collecting.',
   hauler_01:
@@ -226,13 +230,15 @@ const machinePurpose: Record<string, string> = {
   landing_pad_01: 'Supports resident arrivals and exchanges paid exports for imported resources.',
   hydroponics_01:
     'Grows food using piped water and power. Keep a drinking-water reserve for residents.',
-  industrial_factory_01: 'Fit empty bays, queue production and connect conveyors or methalox drones.',
+  industrial_factory_01:
+    'Fit empty bays, queue production and connect conveyors or methalox drones.',
   residential_tower_01:
     'Four berths and a transit station. Place other district buildings within 48 m.',
   biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
   soil_reclaimer_01: 'Each cycle converts one regolith and one unit of habitat waste into soil.',
   mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
-  living_dome_01: 'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
+  living_dome_01:
+    'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
   mycelium_dome_01: 'Forest recreation and 48 extra pantry spaces. Supply soil to grow food.',
   commons_01: 'Provides recreation that helps the colony welcome more residents.',
   terrain_pad_01: 'Levels a building deck and provides access to the mine shaft below.',
@@ -243,6 +249,8 @@ const machinePurpose: Record<string, string> = {
 };
 function createStarterMachineDefinitions(): MachineDefinition[] {
   const services: MachineDefinition[] = [
+    ['moxie_01', 'MOXIE Oxygen Plant', 8, 'colony'],
+    ['sabatier_01', 'Sabatier Methane Plant', 18, 'colony'],
     ['excavator_01', 'Terr-C Excavator', 6, 'terrain'],
     ['hauler_01', 'Terr-D Dumptruck Rover', 0, 'vehicles'],
     ['polar_harvester_01', 'Terr-E Polar Harvester', 6, 'terrain'],
@@ -269,6 +277,8 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     }),
     ports: [
       ...bioStations,
+      'moxie_01',
+      'sabatier_01',
       'industrial_factory_01',
       'excavator_01',
       'hauler_01',
@@ -279,6 +289,41 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       ? [
           { id: 'itemIn', label: 'Local Item Buffer In', type: 'item', direction: 'in' },
           { id: 'itemOut', label: 'Local Item Buffer Out', type: 'item', direction: 'out' },
+          ...(id === 'sabatier_01'
+            ? [
+                {
+                  id: 'waterIn',
+                  label: 'Net Water Canister Feed',
+                  type: 'item' as const,
+                  direction: 'in' as const,
+                  maxRate: '2 Water / 60 powered seconds',
+                },
+                {
+                  id: 'methaneOut',
+                  label: 'Methane Output',
+                  type: 'fluid' as const,
+                  direction: 'out' as const,
+                  maxRate: '1 process unit / 60 powered seconds',
+                },
+              ]
+            : []),
+          ...(['moxie_01', 'sabatier_01'].includes(String(id))
+            ? [
+                {
+                  id: 'oxygenOut',
+                  label: 'Oxygen Output',
+                  type: 'fluid' as const,
+                  direction: 'out' as const,
+                  maxRate: `${id === 'moxie_01' ? 1 : 2} process units / 60 powered seconds`,
+                },
+                {
+                  id: 'dataBus',
+                  label: 'Process Telemetry',
+                  type: 'data' as const,
+                  direction: 'bidirectional' as const,
+                },
+              ]
+            : []),
           ...(Number(kw)
             ? [
                 {

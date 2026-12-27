@@ -112,12 +112,14 @@
   </aside>
 </template>
 <script setup lang="ts">
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { computed, ref, shallowRef, watch, onMounted, onUnmounted } from 'vue';
 import type { ComponentPublicInstance } from 'vue';
 import { Matrix, Vector3, Viewport } from '@babylonjs/core';
 import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
 import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
+import {useSurveyToolStore} from '@/stores/surveyToolStore';
 import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -162,7 +164,7 @@ const polar = computed(() => {
   return polarSurfaceAt(point, inventory.polarSpent);
 });
 const scanning = computed(
-  () => visible.value && (colony.scan || buildings.selectedBlueprintId === EXTRACTOR)
+  () => visible.value && (buildings.isPlacing && buildings.selectedBlueprintId === EXTRACTOR)
 );
 const ice = computed(() => {
   // A transfer can change the global origin while the local avatar remains at zero.
@@ -185,26 +187,23 @@ function ride(index: number) {
   updateReadout();
 }
 function key(e: KeyboardEvent) {
-  if (visible.value && lift.value && !e.repeat && (e.code === 'PageUp' || e.code === 'PageDown')) {
+  if (e.repeat || !acceptsShortcut(e) || isGameplayInputBlocked()) return;
+  const code = gameplayCode(e);
+  if (visible.value && lift.value && (code === 'PageUp' || code === 'PageDown')) {
     e.preventDefault();
     const { current, stops } = lift.value;
-    ride((current + (e.code === 'PageUp' ? 1 : -1) + stops.length) % stops.length);
+    ride((current + (code === 'PageUp' ? 1 : -1) + stops.length) % stops.length);
     return;
   }
-  if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || isGameplayInputBlocked()) return;
-  if (
-    e.code === 'KeyN' &&
-    visible.value &&
-    !(e.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]')
-  ) {
+  if (code === 'KeyN' && visible.value) {
     e.preventDefault();
     if (buildings.isPlacing) buildings.openConstruction();
     else buildings.enterWorldBuild();
   }
-  if (e.code === 'KeyV') colony.scan = !colony.scan;
-  if (e.code === 'KeyT' && !buildings.isPlacing) {
+  if (code === 'KeyV') void useSurveyToolStore().equipScanner();
+  if (code === 'KeyT' && !buildings.isPlacing) {
     document.exitPointerLock?.();
-    machine.openMachine('terr_a', 'terr_a');
+    machine.openWorkshop();
   }
 }
 // Stock labels/readouts need only a low-rate refresh. Screen positions follow the rendered

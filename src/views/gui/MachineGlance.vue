@@ -2,6 +2,7 @@
 import { commands, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { computed } from 'vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -22,10 +23,19 @@ const keys = computed(() =>
   commands.flatMap((id) => {
     const action = player.interactions.find((a) => a.key === id);
     if (!action) return [];
-    const key = app.isMobile ? '' : controls.bindings.key[id];
+    if (app.isMobile) return [];
+    const key = controls.bindings.key[id];
     const pad = controls.connected ? controls.bindings.pad[id] : '';
     if (!key && !pad) return [];
-    return [{ key, pad, id, label: id === 'F' ? 'Console' : action.text }];
+    return [
+      {
+        key,
+        pad,
+        id,
+        icon: action.icon,
+        label: id === 'F' && !glance.connection ? 'Console' : action.text,
+      },
+    ];
   })
 );
 </script>
@@ -46,6 +56,9 @@ const keys = computed(() =>
       <span>{{ glance.name }}</span
       ><strong>{{ reading.state }}</strong>
     </header>
+    <div class="endpoints" v-if="glance.connection" data-testid="line-endpoints">
+      {{ glance.connection.endpoints }}
+    </div>
     <div class="signal">{{ reading.label }}</div>
     <progress
       v-if="reading.progress != null"
@@ -68,6 +81,7 @@ const keys = computed(() =>
     <footer v-else-if="!glance.near">Move closer to interact</footer>
     <footer v-else-if="keys.length">
       <span v-for="command in keys" :key="command.id">
+        <WorldBuildIcon v-if="command.icon" :name="command.icon" />
         <kbd v-if="command.key">{{ command.key }}</kbd>
         <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
           command.pad
@@ -79,6 +93,13 @@ const keys = computed(() =>
   </aside>
 </template>
 <style scoped>
+.endpoints {
+  color: #d4f5ff;
+  margin: 4px 0;
+  line-height: 1.25;
+  font-weight: 650;
+}
+
 .destination {
   position: absolute;
   left: 50%;
@@ -144,6 +165,10 @@ footer span {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+footer:has(kbd) {
+  flex-direction: column;
+  align-items: flex-start;
 }
 header span {
   text-overflow: ellipsis;

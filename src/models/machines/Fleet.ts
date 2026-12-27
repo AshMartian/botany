@@ -52,3 +52,6 @@ export const TERR_ROLES = [
 export function terrRole(blueprintId: string) {
   return TERR_ROLES.find((role) => (role.blueprints as readonly string[]).includes(blueprintId));
 }
+
+/** Fixed process infrastructure; these plants do not introduce a Terr robot role. */
+export const PROCESS_PLANT_IDS = ['moxie_01', 'sabatier_01'] as const;

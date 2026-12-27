@@ -5,8 +5,6 @@ import { openDB, IDBPDatabase } from 'idb';
 import { createNoise2D, createNoise3D } from 'simplex-noise';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
-// Import all spawners dynamically
-import * as spawners from '@/models/terrain/spawners';
 
 // Database configuration
 const DB_NAME = 'game-terrain';
@@ -202,7 +200,9 @@ export const useTerrainStore = defineStore('terrain', {
         updatedAt: new Date().toISOString(),
       };
 
-      // Get all spawner classes (excluding the base Spawner class)
+      // Spawner itself imports this store. Resolve the registry after module
+      // initialization so an HMR update can enter through either module.
+      const spawners = await import('@/models/terrain/spawners');
       const spawnerClasses = Object.values(spawners).filter(
         (spawner) => typeof spawner === 'function' && spawner.name !== 'Spawner'
       );
@@ -218,7 +218,7 @@ export const useTerrainStore = defineStore('terrain', {
       // Instantiate each spawner and use it to generate resources
       for (const SpawnerClass of spawnerClasses) {
         try {
-          const spawner = new SpawnerClass(scene);
+          const spawner = new SpawnerClass(scene, 'data');
 
           // Let the spawner generate resource nodes for this chunk
           const nodes = spawner.generateResourceNodes(x, y, width, height, seed, noise2D, noise3D);

@@ -161,6 +161,12 @@ it('shares wind turbine geometry and rotor time while keeping each site independ
   frame(0);
   expect(hubs[0].rotation.z).toBeGreaterThan(0);
   expect(hubs[0].rotation.z).toBe(hubs[1].rotation.z);
+  const angles = hubs.map((h) => h.computeWorldMatrix(true).m[1]);
+  scene.incrementRenderId();
+  frame(0);
+  for (const [i, hub] of hubs.entries()) {
+    expect(hub.computeWorldMatrix().m[1]).not.toBe(angles[i]);
+  }
   BuildingSpawnService.despawnSingleBuilding(scene, 'west');
   expect(globalThis.collisions?.listCollisions.some((m) => m.metadata?.buildingId === 'west')).toBe(
     false

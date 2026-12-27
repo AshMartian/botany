@@ -525,6 +525,13 @@ export default class Game {
     }, 5000);
   }
 
+  saveForUpdate(): void {
+    const id = usePlayerStore().selfPlayerId;
+    const avatar = this.scene?.getMeshByName('playerFoot_' + id);
+    if (!avatar) throw new Error('Player is not ready');
+    this.playerSpawner.savePlayerPosition(WorldManager.toGlobal(avatar.position));
+  }
+
   public cleanup(): void {
     console.log('🧹 Cleaning up game instance for HMR...');
 

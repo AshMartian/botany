@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "types": ["vite/client", "vitest/globals", "node"] },
+  "include": [
+    "src/prototypes/raisedLake/**/*.ts",
+    "src/tests/hydrology/**/*.ts",
+    "vite.raised-lake.config.ts"
+  ],
+  "exclude": ["node_modules"]
+}

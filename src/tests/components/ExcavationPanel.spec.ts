@@ -3,6 +3,9 @@ import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render } from '@testing-library/vue';
 import { nextTick } from 'vue';
+import { Tool } from '@/models/inventory/Tool';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import ToolSettingsOverlay from '@/views/gui/ToolSettingsOverlay.vue';
 import ExcavationPanel from '@/views/gui/ExcavationPanel.vue';
 import ColonyPanel from '@/views/gui/ColonyPanel.vue';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -10,34 +13,56 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 
 beforeEach(() => setActivePinia(createPinia()));
-it('keeps the auger unavailable until the scene service is ready, then explains the normal input path', async () => {
-  const view = render(ExcavationPanel);
-  const tool = useExcavationToolStore();
-  const control = view.getByRole('switch', { name: '3D auger mode' }) as HTMLButtonElement;
-  expect(control.disabled).toBe(true);
-  expect(control.getAttribute('aria-checked')).toBe('false');
-  expect(view.getByTestId('excavation-status').textContent).toContain('Preparing');
-  tool.setEnabled(true);
+it('shows a crafting hint before ownership and only enables a selected, ready auger', async () => {
+  const view = render(ExcavationPanel),
+    tool = useExcavationToolStore();
+  expect(view.getByText(/Craft at a Replicator/)).toBeTruthy();
+  expect(view.queryByRole('switch')).toBeNull();
+  useInventoryStore().items = [
+    {
+      ...new Tool('auger').serialize(),
+      position: { type: 'hotbar', index: 0 },
+      stackId: 'test-auger',
+    },
+  ];
   expect(tool.enabled).toBe(false);
   tool.ready = true;
-  await nextTick();
-  await fireEvent.click(control);
   expect(tool.enabled).toBe(true);
-  expect(control.getAttribute('aria-checked')).toBe('true');
-  expect(view.getByTestId('excavation-status').textContent).toContain('Close this console');
-  expect(view.getByTestId('excavation-panel').textContent).toContain('press F');
-  expect(view.getByTestId('excavation-panel').textContent).toContain('walls or ceiling');
-  tool.status = 'Foundation support protected. Aim farther from the pier.';
+  useInventoryStore().setActiveHotbarSlot(1);
+  expect(tool.enabled).toBe(false);
+});
+it('switches settings with the selected slot and hides controls behind a dialog', async () => {
+  const inv = useInventoryStore();
+  inv.items = ['shovel', 'pickaxe'].map((id, index) => ({
+    ...new Tool(id as 'shovel' | 'pickaxe').serialize(),
+    position: { type: 'hotbar' as const, index },
+    stackId: id,
+  }));
+  const view = render(ToolSettingsOverlay);
+  await fireEvent.click(view.getByRole('button', { name: 'Smooth' }));
+  expect(inv.shovelMode).toBe('Smooth');
+  inv.setActiveHotbarSlot(1);
   await nextTick();
-  expect(view.getByTestId('excavation-status').textContent).toBe(tool.status);
+  await fireEvent.click(view.getByRole('button', { name: 'Ore only' }));
+  expect(useExcavationToolStore().oreOnly).toBe(true);
+  inv.toggleInventory();
+  await nextTick();
+  expect(view.queryByRole('complementary')).toBeNull();
 });
 it('updates the shared radius through a labelled slider and bounds direct values', async () => {
-  const view = render(ExcavationPanel),
+  useInventoryStore().items = [
+    {
+      ...new Tool('auger').serialize(),
+      position: { type: 'hotbar', index: 0 },
+      stackId: 'test-auger',
+    },
+  ];
+  const view = render(ToolSettingsOverlay),
     tool = useExcavationToolStore();
   expect(tool.radius).toBe(1.5);
   await fireEvent.update(view.getByRole('slider'), '2.25');
   expect(tool.radius).toBe(2.25);
-  expect(view.getByRole('slider').getAttribute('aria-valuetext')).toBe('2.25 metres radius');
+  expect(view.getByRole('slider').getAttribute('aria-valuetext')).toBe('2.25 m');
   tool.setRadius(100);
   expect(tool.radius).toBe(2.5);
   tool.setRadius(-2);
@@ -58,7 +83,7 @@ it.each([false, true])(
     expect(view.queryByText(/Depth 5 m/)).toBeNull();
     expect(view.queryByText(/kJ/)).toBeNull();
     expect(view.queryAllByRole('button')).toHaveLength(0);
-    expect(view.getByTestId('colony-ops').textContent).toContain('3D excavation controls above');
+    expect(view.getByTestId('colony-ops').textContent).toContain('craft a Field Auger');
     if (hasRecord) {
       expect(view.getByTestId('legacy-survey-record').textContent).toContain(
         'do not represent physical tunnels'

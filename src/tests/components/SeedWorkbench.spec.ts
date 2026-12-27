@@ -1,7 +1,7 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, within } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import SeedWorkbench from '@/views/gui/SeedWorkbench.vue';
 import SeedPicker from '@/views/gui/SeedPicker.vue';
@@ -151,13 +151,13 @@ it('rejects a stale selection when changing sockets and accepts every size on th
   const cap = { ...seed(1), flower: wildPlant('iris', 1, 'mushroom') };
   useInventoryStore().setItems([tree, cap]);
   const view = render(SeedPicker, { props: { modelValue: tree.stackId, socket: 'Large' } });
+  const grid = within(view.getByRole('list', { name: 'Seeds in your backpack' }));
   const choices = () =>
-    Array.from((view.getByLabelText('Choose a seed packet') as HTMLSelectElement).options)
-      .slice(1)
-      .map((o) => o.disabled);
+    grid.getAllByRole('button').map((button) => button.hasAttribute('disabled'));
   expect(choices()).toEqual([false, false]);
   await view.rerender({ socket: 'Small' });
   expect(choices()).toEqual([true, false]);
+  expect(view.getByText(/Needs a large planter/)).toBeTruthy();
   expect(view.emitted('update:modelValue')).toContainEqual(['']);
   await view.rerender({ socket: undefined, modelValue: '' });
   expect(choices()).toEqual([false, false]);

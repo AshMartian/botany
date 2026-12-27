@@ -123,7 +123,7 @@ it('uses the identical available/reserved ledger in the utility console', async 
     pending: { id: 'pending', tankId: 'tank', litres: 3, status: 'pending' },
   };
   const view = render(UtilityPanel);
-  expect(view.getByTestId('utility-panel').textContent).toContain('Stored 7.50 / 24 L');
+  expect(view.getByTestId('utility-panel').textContent).toContain('Available · 7.50 / 24 L');
   expect(view.getByTestId('utility-panel').textContent).toContain('13.50 L free for refill');
   expect(view.getByTestId('utility-panel').textContent).toContain('3.00 L reserved');
   const gauge = view.getByRole('progressbar', { name: 'Available tank water' });

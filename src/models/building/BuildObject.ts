@@ -11,6 +11,8 @@ export type ProceduralBuildingPreset =
   | 'wind_turbine'
   | 'power_pylon'
   | 'habitat_dome'
+  | 'moxie'
+  | 'sabatier'
   | 'water_extractor'
   | 'moss_seeder'
   | 'terrain_pad'

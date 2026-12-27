@@ -273,7 +273,7 @@ it.each(rushHour)(
   }
 );
 
-it('carries a three-unit autopilot order through a six-way circle, reloads on the ring and idles', () => {
+it('carries a two-unit autopilot order through a six-way circle, reloads on the ring and idles', () => {
   const angles = cases[3];
   let state = newProduction();
   state.roads = build(angles, 28);
@@ -287,8 +287,8 @@ it('carries a three-unit autopilot order through a six-way circle, reloads on th
       position: { ...polar(angles[0], 34, LANE_OFFSET), y: 0 },
     },
   ];
-  state.units.pit = { stock: { regolith: 6 }, progress: 0, batches: 0 };
-  state.units.mill = { stock: {}, progress: 0, batches: 1, recipeId: 'refine_iron' };
+  state.units.pit = { stock: { iron_ore: 6 }, progress: 0, batches: 0 };
+  state.units.mill = { stock: {}, progress: 0, batches: 1, recipeId: 'refine_iron_ore' };
   state.units.rig = { stock: {}, progress: 0, batches: 0, autopilot: true };
   let resumed = false;
   for (let i = 0; i < 135; i++) {
@@ -302,15 +302,15 @@ it('carries a three-unit autopilot order through a six-way circle, reloads on th
     const truck = state.units.rig,
       p = truck.motion?.position;
     if (!resumed && p && Math.hypot(p.x, p.z) < circle.radius) {
-      expect(truck.cargo).toMatchObject({ itemId: 'regolith', quantity: 3 });
+      expect(truck.cargo).toMatchObject({ itemId: 'iron_ore', quantity: 2 });
       expect(truck.motion?.path[truck.motion.waypoint]?.lane).toBe(true);
       state = restoreProduction(JSON.parse(JSON.stringify(state)));
       resumed = true;
     }
   }
   expect(resumed).toBe(true);
-  expect(state.hauled).toBe(3);
-  expect(state.completed.refine_iron).toBe(1);
+  expect(state.hauled).toBe(2);
+  expect(state.completed.refine_iron_ore).toBe(1);
   expect(state.units.rig.cargo).toBeUndefined();
   expect(state.units.rig.sourceId).toBeUndefined();
 });

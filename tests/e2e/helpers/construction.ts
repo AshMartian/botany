@@ -36,3 +36,29 @@ export async function surfaceMove(page: Page, x: number, y: number, options?: { 
   const point = await constructionPoint(page, x, y);
   await page.mouse.move(point.x, point.y, options);
 }
+
+// Explicitly fund only the requested catalog card, without placing it.
+export async function fundDesign(page: Page, id: string) {
+  await page.evaluate(async (id) => {
+    const bp = '/src/stores/buildingStore.ts',
+      ip = '/src/stores/inventoryStore.ts',
+      mp = '/src/models/machines/Production.ts',
+      ap = '/src/models/machines/MaterialAccess.ts';
+    const b = (await import(bp)).useBuildingStore(),
+      inventory = (await import(ip)).useInventoryStore();
+    const { materialId } = await import(ap),
+      { productionItem } = await import(mp);
+    const cost = b.configuredBlueprint(
+      b.availableBlueprints.find((d: { id: string }) => d.id === id)
+    ).resourceCost;
+    for (const [name, q] of Object.entries(cost)) {
+      if (
+        (await inventory.addItem(
+          inventory.currentPlayerId,
+          productionItem(materialId(name), q)
+        )) !== q
+      )
+        throw Error('Missing materials for ' + id);
+    }
+  }, id);
+}

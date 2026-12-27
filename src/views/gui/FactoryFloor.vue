@@ -260,8 +260,9 @@ function keys(e: KeyboardEvent) {
   color: inherit;
   cursor: pointer;
 }
-.designer button[aria-pressed='true'],
-.designer button.move {
+.designer .numbers button[aria-pressed='true'],
+.designer .pad button[aria-pressed='true'],
+.designer > button.move {
   color: #052432;
   background: #82e5f5;
   border-color: #97f5ff;
@@ -284,7 +285,8 @@ function keys(e: KeyboardEvent) {
   flex-wrap: wrap;
 }
 .numbers button {
-  flex: 1 1 24px;
+  flex: 1 1 44px;
+  min-height: 44px;
 }
 .tools button {
   flex: 1 1 auto;

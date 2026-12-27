@@ -24,3 +24,11 @@ export function requestMachineSection(buildingId: string, section: string) {
 export function finishMachineSection(target: MachineSectionTarget) {
   if (machineSectionTarget.value === target) machineSectionTarget.value = null;
 }
+
+/** The build dialog can open directly on a live worksite shortage. */
+export interface WorksiteTarget {
+  siteId: string;
+  item: string;
+  packOnly: boolean;
+}
+export const worksiteTarget = shallowRef<WorksiteTarget | null>(null);

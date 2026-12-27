@@ -13,13 +13,13 @@ import { productionItem } from '@/models/machines/Production';
 import { useColonyStore } from '@/stores/colonyStore';
 
 export class VolumetricExcavationHandler implements InteractionHandler {
+  readonly icon = 'auger';
   priority = 25;
   private pending = false;
   canInteract(hit: PickingInfo | null): boolean {
     const tool = useExcavationToolStore();
     return (
       !this.pending &&
-      tool.ready &&
       !!hit?.pickedPoint &&
       !!hit.pickedMesh &&
       tool.enabled &&
@@ -56,6 +56,8 @@ export class VolumetricExcavationHandler implements InteractionHandler {
     const point = engineToOre(hit.pickedPoint);
     // Cut around the actual contact, allowing horizontal tunnels and retained ceilings.
     const center = { x: point.x, y: point.y, z: point.z };
+    const inventory = useInventoryStore();
+    const stack = inventory.loadout.hand?.stackId;
     const radius = tool.radius;
     if ((production.data.excavation?.manualReadyAt ?? 0) > Date.now()) return;
     this.pending = true;
@@ -64,6 +66,11 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       const success = await production.transact((draft) => {
         if ((draft.production.excavation?.manualReadyAt ?? 0) > Date.now())
           throw new Error('The auger is cooling.');
+        // A queued save may outlive a hotbar switch or an inventory transfer.
+        if (!stack || !tool.enabled || inventory.loadout.hand?.stackId !== stack ||
+          !draft.items.some(i => i.stackId === stack && i.id === 'auger' && i.quantity === 1 &&
+            i.position.type === 'hotbar' && i.position.index === inventory.activeHotbarSlot))
+          throw new Error('Select the Field Auger to excavate.');
         const result = service.cut(draft.production, center, radius, true);
         if (result.removedVolume <= 1e-6)
           throw new Error('No removable rock here. Supports and empty space yield nothing.');
@@ -101,7 +108,6 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       });
       tool.status = production.message;
       if (success) {
-        tool.enabled = true;
         if (earned > 0) useColonyStore().earn(earned);
       }
     } finally {

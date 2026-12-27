@@ -32,7 +32,8 @@ it('preserves an unsaved heading across simulation snapshots and submits degree-
   const production = useProductionStore();
   const save = vi.spyOn(production, 'configureExcavation').mockResolvedValue(true);
   const view = render(ExcavatorWorkPanel);
-  await fireEvent.update(view.getByLabelText('Excavation pattern'), 'tunnel');
+  await fireEvent.click(view.getByRole('combobox', { name: 'Excavation pattern' }));
+  await fireEvent.click(view.getByRole('option', { name: /Tunnel/ }));
   await fireEvent.update(view.getByLabelText('Heading (degrees)'), '91');
   await fireEvent.update(view.getByRole('slider'), '37');
   production.data = JSON.parse(JSON.stringify(production.data));
@@ -64,4 +65,25 @@ it('restores saved orders and blocks writes while machine stock is loading', asy
     view.getByTestId('save-excavator-work-order').closest('form') as HTMLFormElement
   );
   expect(view.getByRole('status').textContent).toContain('could not be saved');
+});
+
+it('offers explicit bounded angle jumps without applying an unsaved work order', async () => {
+  const production = useProductionStore(),
+    save = vi.spyOn(production, 'configureExcavation').mockResolvedValue(true);
+  const view = render(ExcavatorWorkPanel);
+  await fireEvent.click(view.getByRole('combobox', { name: 'Excavation pattern' }));
+  await fireEvent.click(view.getByRole('option', { name: /Tunnel/ }));
+  await fireEvent.click(view.getByRole('button', { name: 'Increase Heading (degrees) by 90' }));
+  expect((view.getByLabelText('Heading (degrees)') as HTMLInputElement).value).toBe('90');
+  await fireEvent.update(view.getByLabelText('Heading (degrees)'), '350');
+  await fireEvent.click(view.getByRole('button', { name: 'Increase Heading (degrees) by 45' }));
+  expect((view.getByLabelText('Heading (degrees)') as HTMLInputElement).value).toBe('359');
+  expect(save).not.toHaveBeenCalled();
+  expect(production.data.units['work-c'].excavationPlan).toBeUndefined();
+  expect(
+    view
+      .getByRole('combobox', { name: 'Collection target' })
+      .querySelector('img')
+      ?.getAttribute('data-item-id')
+  ).toBe('regolith');
 });

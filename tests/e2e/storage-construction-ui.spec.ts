@@ -7,7 +7,7 @@ import path from 'node:path';
 test('build from storage250m away with empty and full unrelated packs, then reload', async ({
   page,
 }) => {
-  const out = path.resolve('playtest-results/automation-ux-clean/storage-funded-ui');
+  const out = path.resolve(process.env.STORAGE_UI_EVIDENCE_DIR || 'playtest-results/automation-ux-clean/storage-funded-ui');
   mkdirSync(out, { recursive: true });
   const report: any = {
     scope: 'Seeded actual-UI payment proof; not paid progression/pacing',
@@ -56,7 +56,7 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     let sampled = (window as any).terrainManager.sampleHeightAtEngine(position.x, position.z);
     const loadedForFixture = !sampled;
     if (!sampled) {
-      const terrain = world.toGlobal(new V(position.x, position.y, position.z));
+      const terrain = (world.toTerrain ?? world.toGlobal).call(world, new V(position.x, position.y, position.z));
       await (window as any).terrainManager.loadChunk(
         Math.floor(terrain.x / world.chunkSize),
         Math.floor(terrain.z / world.chunkSize)

@@ -12,12 +12,30 @@ interface EquipmentSpec {
 // Stable IDs are shared by saves, recipes, hotbar actions and shell fittings.
 // Only the equipped flag is stored on a wearable. Stats always come from here.
 export const equipment = {
+  scanner: {
+    name: 'Portable Scanner', slot: 'hand', level: 1,
+    inputs: {Iron: 2, Wire: 1, Regolith: 2},
+    description: 'Equip to survey nearby ground or aim a directional scan. R changes mode. Eight charges. Recharge at a powered Replicator or Service Depot.',
+  },
+  survey_controller: {
+    name: 'Survey Controller', slot: 'hand', level: 2,
+    inputs: {Iron: 3, Wire: 2, Silicon: 1},
+    description: 'Aim at terrain and press F to launch one owned Survey Scout. Recall and recharge scouts from its field panel.',
+  },
   pickaxe: {
     name: 'Pickaxe',
     slot: 'hand',
     level: 1,
     inputs: { Iron: 2, Regolith: 2 },
     description: 'A sturdy pickaxe. Mine up to 2 iron per strike at fixed deposits with F.',
+  },
+  auger: {
+    name: 'Field Auger',
+    slot: 'hand',
+    level: 1,
+    inputs: { Iron: 3, Silicon: 1, Wire: 1 },
+    description:
+      'Select on the hotbar and press F to bore into ground, walls or ceilings. Adjust the radius below the minimap. Protect roots and foundations.',
   },
   shovel: {
     name: 'Survey Shovel',

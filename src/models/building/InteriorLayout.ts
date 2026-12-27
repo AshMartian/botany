@@ -1,3 +1,5 @@
+import type { AssetSettings } from './AssetSettings';
+import { cloneFurnishing, validFurnishingSettings } from './FurnitureSettings';
 import { BAY, CORE, GRID, cell, neighbour, portCell } from './FloorGrid';
 
 export const furniture = {
@@ -8,11 +10,17 @@ export const furniture = {
   locker: { label: 'Locker', w: 0.8, d: 0.7, color: '#aac5db' },
   table: { label: 'Table', w: 1.5, d: 1, color: '#e5c6a0' },
   seat: { label: 'Chair', w: 0.8, d: 0.8, color: '#f3bb8e' },
+  lamp: { label: 'Reading lamp', w: 0.65, d: 0.65, color: '#fbe197' },
+  footstool: { label: 'Ottoman', w: 0.75, d: 0.75, color: '#d695b3' },
+  shelf: { label: 'Bookcase', w: 1.6, d: 0.55, color: '#d89569' },
+  screen: { label: 'Media wall', w: 2, d: 0.6, color: '#68c6d5' },
+  sink: { label: 'Wash station', w: 1.5, d: 0.9, color: '#95c8ed' },
+  stove: { label: 'Galley range', w: 1.5, d: 0.9, color: '#eb957b' },
   pot: { label: 'Planter', w: 0.8, d: 0.8, color: '#85c892' },
 } as const;
 export type Furnishing = keyof typeof furniture;
 export type Position = { x: number; z: number };
-export type Item = Position & { kind: Furnishing; turn: number };
+export type Item = Position & { kind: Furnishing; turn: number; settings?: AssetSettings };
 // All dimensions are local metres from the lift. The door value measures from
 // the lesser endpoint to the middle of a pair of sliding pressure panels.
 export type Wall = Position & { axis: 'x' | 'z'; length: number; door?: number };
@@ -35,7 +43,7 @@ export function cloneInterior({ walls, items }: Interior): Interior {
       length,
       ...(door === undefined ? {} : { door }),
     })),
-    items: items.map(({ x, z, kind, turn }) => ({ x, z, kind, turn })),
+    items: items.map(cloneFurnishing),
   };
 }
 export function bayAt({ x, z }: Position) {
@@ -170,6 +178,7 @@ export function layoutIssue(floor: string, layout: Interior) {
       !item ||
       typeof item.kind !== 'string' ||
       !Object.hasOwn(furniture, item.kind) ||
+      !validFurnishingSettings(item) ||
       ![item.x, item.z].every((v) => Number.isFinite(v) && Number.isInteger(v * 4)) ||
       !Number.isInteger(item.turn) ||
       item.turn < 0 ||
@@ -287,11 +296,17 @@ export function firstInterior(floor: string): Interior {
   }
   return { walls, items };
 }
-export function roomKit(floor: string, interior: Interior, index: number, kit: Kit | 'empty') {
+export function roomKit(
+  floor: string,
+  interior: Interior,
+  index: number,
+  kit: Kit | 'empty',
+  parts?: readonly Furnishing[]
+) {
   if (index < 0 || index === CORE || floor[index] === '.') return;
   const items = interior.items.filter((item) => bayAt(item) !== index);
   if (kit === 'empty') return { items, walls: interior.walls };
-  const [main, left, right] = kits[kit];
+  const [main, left, right] = parts ?? kits[kit];
   for (const side of priority(floor, index)) {
     const candidate = {
       walls: interior.walls,

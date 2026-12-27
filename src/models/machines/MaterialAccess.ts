@@ -138,11 +138,27 @@ export function payConstructionMaterials(
   if (!identity.id || !identity.playerId)
     throw new Error('Construction payment identity unavailable.');
   if (journal[identity.id]) throw new Error('This construction payment is already pending.');
-  let items = draft.items.map((item) => ({ ...item, position: { ...item.position } }));
-  const receipt: ConstructionPaymentReceipt = {
+  const debits = debitConstructionMaterials(draft, cost, sources, identity.kit);
+  const receipt = {
     id: identity.id,
     buildingId: identity.id,
     playerId: identity.playerId,
+    ...debits,
+  };
+  draft.constructionPayments = { ...journal, [receipt.id]: receipt };
+  return receipt;
+}
+
+// For lines and equipment the purchase and the addition are one save.
+// Only separate building placement needs a durable recovery receipt.
+export function debitConstructionMaterials(
+  draft: ProductionDraft,
+  cost: Record<string, number>,
+  sources: readonly ProductionSite[],
+  kit?: { stackId: string; blueprintId: string }
+) {
+  let items = draft.items.map((item) => ({ ...item, position: { ...item.position } }));
+  const receipt: Pick<ConstructionPaymentReceipt, 'personal' | 'storage'> = {
     personal: [],
     storage: [],
   };
@@ -151,12 +167,12 @@ export function payConstructionMaterials(
     receipt.personal.push({ ...item, position: { ...item.position }, quantity });
     item.quantity -= quantity;
   };
-  if (identity.kit) {
-    const index = items.findIndex((item) => item.stackId === identity.kit!.stackId);
+  if (kit) {
+    const index = items.findIndex((item) => item.stackId === kit.stackId);
     if (
       index < 0 ||
       items[index].quantity < 1 ||
-      items[index].placeableBlueprintId !== identity.kit.blueprintId
+      items[index].placeableBlueprintId !== kit.blueprintId
     )
       throw new Error('The selected building kit is unavailable.');
     debitItem(index, 1);
@@ -164,7 +180,13 @@ export function payConstructionMaterials(
   const withdrawals = new Map<string, number>();
   const eligible = [
     ...new Map(
-      sources.filter((s) => s.blueprintId === 'storage_depot_01').map((s) => [s.id, s])
+      sources
+        .filter(
+          (s) =>
+            s.blueprintId === 'storage_depot_01' &&
+            draft.production.recovery?.['building:' + s.id]?.phase !== 'reserved'
+        )
+        .map((s) => [s.id, s])
     ).values(),
   ].sort((a, b) => a.id.localeCompare(b.id));
   for (const [id, quantity] of Object.entries(normalizedMaterialCost(cost))) {
@@ -198,7 +220,6 @@ export function payConstructionMaterials(
   draft.items = items;
   for (const debit of receipt.storage)
     draft.production.units[debit.source].stock[debit.itemId] -= debit.quantity;
-  draft.constructionPayments = { ...journal, [receipt.id]: receipt };
   return receipt;
 }
 

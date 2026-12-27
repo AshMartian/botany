@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /** Fresh, isolated browser playtest. Only UI/input actions can acquire or spend goods. */
+import { chooseOption } from './qa/ui-select.mjs';
 import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { temporaryViteCache } from './qa/temporary-cache.mjs';
 import { runLateGame } from './qa/late-game.mjs';
 import { runLateReview } from './qa/late-review.mjs';
 import { runOreLoop } from './qa/ore-loop.mjs';
@@ -48,7 +50,7 @@ const server = await createServer({
     ),
   },
   optimizeDeps: { entries: [path.join(root, 'index.html')] },
-  cacheDir: path.resolve('playtest-results/.vite-cache', path.basename(root)),
+  cacheDir: temporaryViteCache(),
   server: { host: '127.0.0.1', port: Number(args.port || 4182), strictPort: true, watch: null },
 });
 await server.listen();
@@ -677,7 +679,7 @@ async function collectBuffered(amount) {
       continue;
     }
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Resource', exact: true }).selectOption('regolith');
+    await chooseOption(panel.getByRole('combobox', { name: 'Resource', exact: true }), 'regolith');
     await panel.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill(String(quantity));
     await panel.getByRole('button', { name: 'Collect to inventory', exact: true }).click();
     await page.waitForTimeout(200);
@@ -1096,6 +1098,7 @@ try {
         if (!(await state()).colony.disabled[excavator]) {
           await waitState((s) => (s.production.units[excavator]?.stock.regolith ?? 0) >= 6, 60000);
           await inspect(excavator);
+          await page.locator('#machine-manage').click();
           await page.getByTestId('status-power-toggle').click();
           await waitState((s) => s.colony.disabled[excavator] === true, 5000);
           await closeMachine();
@@ -1110,7 +1113,7 @@ try {
         await gather(3);
         await inspect(rep);
         const panel = page.getByTestId('production-panel');
-        await panel.getByRole('combobox', { name: 'Resource', exact: true }).selectOption('regolith');
+        await chooseOption(panel.getByRole('combobox', { name: 'Resource', exact: true }), 'regolith');
         await panel.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('3');
         await panel.getByRole('button', { name: 'Load from inventory' }).click();
         await panel.getByRole('button', { name: 'Save batch order' }).click();
@@ -1123,15 +1126,9 @@ try {
         (await build('hauler_01', args.until === 'fresh-automation' ? { x: 20, z: -12 } : { x: 12, z: -2 }));
       if (args.until !== 'fresh-automation' && !(await state()).production.units[truck]?.sourceId) {
         await inspect(truck);
-        await panel
-          .getByRole('combobox', { name: 'Pickup buffer', exact: true })
-          .selectOption(excavator);
-        await panel
-          .getByRole('combobox', { name: 'Drop-off buffer', exact: true })
-          .selectOption(storage);
-        await panel
-          .getByRole('combobox', { name: 'Cargo resource', exact: true })
-          .selectOption('regolith');
+        await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), excavator);
+        await chooseOption(panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }), storage);
+        await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), 'regolith');
         await panel.getByRole('button', { name: 'Save transport route' }).click();
         await closeMachine();
       }

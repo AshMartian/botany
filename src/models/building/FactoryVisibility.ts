@@ -8,7 +8,24 @@ interface Room {
   visible: boolean;
 }
 
+// A drone inspecting an open roof must see its workcells even at portrait zoom.
+const cutaways = new WeakSet<TransformNode>();
+export function setCutaway(root: TransformNode, open: boolean) {
+  if (open) cutaways.add(root);
+  else cutaways.delete(root);
+}
+export function hasCutaway(root: TransformNode) {
+  return cutaways.has(root);
+}
 const interiors = new WeakMap<Scene, Map<TransformNode, Room>>();
+
+// Both utility representations draw the same surfaces. Use the completed
+// selection to choose the cheaper bounds for the next frame, without changing
+// masks partway through Babylon's active mesh selection.
+const utilityViews = new WeakMap<Scene, (sealed: boolean) => void>();
+export function observeUtilityView(scene: Scene, select: (sealed: boolean) => void) {
+  utilityViews.set(scene, select);
+}
 
 export function trackEquipment(root: TransformNode, cell: TransformNode, meshes: AbstractMesh[]) {
   const room = interiors.get(root.getScene())?.get(root);
@@ -56,6 +73,7 @@ function install(scene: Scene, rooms: Map<TransformNode, Room>) {
     for (const room of rooms.values()) {
       if (!room.equipment.size) continue;
       const visible =
+        hasCutaway(room.root) ||
         cam.mode !== Camera.PERSPECTIVE_CAMERA ||
         !!scene.clipPlane ||
         Vector3.DistanceSquared(position, room.root.position) <= 18 * 18 ||
@@ -85,6 +103,7 @@ function install(scene: Scene, rooms: Map<TransformNode, Room>) {
     const pad = 0.06 + cam.minZ * Math.hypot(1, tangent, tangent * Math.max(aspect, 1 / aspect));
     for (const { root, doors } of rooms.values()) {
       if (
+        hasCutaway(root) ||
         Vector3.DistanceSquared(cam.globalPosition, root.position) > 121 ||
         doors.some((d) => d.position.x !== 0 || !d.isEnabled()) ||
         !root.isEnabled()
@@ -117,6 +136,7 @@ function install(scene: Scene, rooms: Map<TransformNode, Room>) {
     }
   });
   scene.onAfterActiveMeshesEvaluationObservable.add(() => {
+    utilityViews.get(scene)?.(saved !== undefined);
     if (saved === undefined) return;
     scene.frustumPlanes[1].d = saved;
     saved = undefined;

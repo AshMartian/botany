@@ -1,3 +1,4 @@
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { watch, type WatchStopHandle } from 'vue';
 import { useAppStore } from '@/stores/appStore';
@@ -15,19 +16,13 @@ export default class GlobalMap {
     candidates: Scene['getActiveMeshCandidates'];
   } | null = null;
   private key = (event: KeyboardEvent) => {
-    if (
-      event.repeat ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.altKey ||
-      (event.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable="true"]')
-    )
-      return;
+    if (event.repeat || !acceptsShortcut(event)) return;
+    const code = gameplayCode(event);
     const app = useAppStore();
-    if (event.code === 'KeyM') {
+    if (code === 'KeyM') {
       event.preventDefault();
       app.setMapOpen(!app.mapOpen);
-    } else if (event.code === 'Escape' && app.mapOpen) {
+    } else if (code === 'Escape' && app.mapOpen) {
       event.preventDefault();
       app.setMapOpen(false);
     }

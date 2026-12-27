@@ -75,12 +75,12 @@ it('pays once per launch, rejects unpaid or unpowered launches and reloads durab
 it('processes only paid, powered batches with the extended buffer', () => {
   const state = newProduction();
   const unit = unitFor(state, '0');
-  Object.assign(unit, { recipeId: 'refine_iron', batches: 2, stock: { regolith: 3 } });
+  Object.assign(unit, { recipeId: 'refine_iron', batches: 2, stock: { regolith: 15, water: 1 } });
   expect(bufferCapacity('industrial_factory_01')).toBe(192);
   for (let i = 0; i < 21; i++) advanceProduction(state, sites, () => 0, {});
   expect(unit.progress).toBe(0);
   for (let i = 0; i < 41; i++) advanceProduction(state, sites, () => 1, {});
-  expect(unit.stock).toMatchObject({ iron: 1, regolith: 0 });
+  expect(unit.stock).toMatchObject({ iron: 1, regolith: 0, water: 0 });
   expect(unit.batches).toBe(1);
 });
 it('only counts enabled services and keeps the starter food limit', () => {
@@ -92,4 +92,64 @@ it('only counts enabled services and keeps the starter food limit', () => {
     jobs: 0,
     recreation: 0,
   });
+});
+
+it('pays for gas production, pipes batches to the flight deck and spends stored gases once', async () => {
+  const production = useProductionStore(),
+    transit = useTransitStore();
+  expect(await production.load()).toBe(true);
+  const gasSites = [
+    ...sites,
+    ...['o', 'h', 'm'].map((id) => ({ ...sites[0], id, blueprintId: 'replicator_01' })),
+  ];
+  useBuildingStore().placedBuildings = gasSites;
+  expect(
+    await production.transact(({ production: state }) => {
+      Object.assign(unitFor(state, 'h'), {
+        stock: { water: 1 },
+        recipeId: 'capture_hydrogen',
+        batches: 1,
+      });
+      Object.assign(unitFor(state, 'o'), {
+        stock: { water: 1 },
+        recipeId: 'capture_oxygen',
+        batches: 1,
+      });
+      Object.assign(unitFor(state, 'm'), {
+        stock: { frozen_co2: 1 },
+        recipeId: 'synthesize_methane',
+        batches: 1,
+      });
+      state.lines = [
+        ['o', '0', 'oxygen'],
+        ['h', 'm', 'hydrogen'],
+        ['m', '0', 'methane'],
+      ].map(([from, to, item]) => ({
+        id: from + to,
+        from,
+        to,
+        item,
+        kind: 'pipe',
+        reserve: 0,
+        progress: 0,
+        bends: [],
+        sections: 1,
+        fast: false,
+        paused: false,
+      }));
+      for (let n = 0; n < 60; n++) advanceProduction(state, gasSites, () => 1, {});
+      return '';
+    })
+  ).toBe(true);
+  expect(production.data.units['0'].stock).toMatchObject({ oxygen: 2, methane: 1 });
+  expect(production.data.units.m.stock).toMatchObject({ hydrogen: 0, frozen_co2: 0 });
+  expect(await transit.refuelGas('0')).toBe(false);
+  expect(production.message).toMatch(/fully powered/);
+  expect(production.data.units['0'].stock).toMatchObject({ oxygen: 2, methane: 1 });
+  useBuildingStore().placedBuildings.push({ ...sites[3], id: 'extra-wind' });
+  expect(await transit.refuelGas('0'), production.message).toBe(true);
+  expect(await transit.refuelGas('0')).toBe(false);
+  await production.load();
+  expect(transit.fuel).toBe(8);
+  expect(production.data.units['0'].stock).toMatchObject({ oxygen: 0, methane: 0 });
 });

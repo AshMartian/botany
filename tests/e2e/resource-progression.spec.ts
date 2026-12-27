@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { test, expect, type Page } from '@playwright/test';
 
 async function enter(page: Page) {
@@ -135,7 +136,9 @@ test('first Replicator uses the real model, stays grounded after reload and runs
       }, data.id)
     )
     .toBeGreaterThan(1);
+  await page.locator('#machine-manage').click();
   await page.getByTestId('status-power-toggle').click();
+  await page.locator('#machine-automation').click();
   const progress = await page.evaluate(async (id) => {
     const path = '/src/stores/productionStore.ts';
     return (await import(path)).useProductionStore().data.units[id].progress;
@@ -164,7 +167,9 @@ test('first Replicator uses the real model, stays grounded after reload and runs
       return (await import(path)).useProductionStore().data.units[id].progress;
     }, data.id)
   ).toBe(progress);
+  await page.locator('#machine-manage').click();
   await page.getByTestId('status-power-toggle').click();
+  await page.locator('#machine-automation').click();
   await expect
     .poll(
       () =>
@@ -175,7 +180,7 @@ test('first Replicator uses the real model, stays grounded after reload and runs
       { timeout: 35_000 }
     )
     .toBe(1);
-  await panel.getByRole('combobox', { name: 'Resource', exact: true }).selectOption('iron');
+  await chooseOption(panel.getByRole('combobox', { name: 'Resource', exact: true }), 'iron');
   await panel.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('1');
   await panel.getByRole('button', { name: 'Collect to inventory' }).click();
   await expect(panel).toContainText('Items collected.');

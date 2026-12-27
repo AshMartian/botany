@@ -25,10 +25,10 @@ beforeEach(() => {
   p.ready = true;
   p.pending = 1;
   p.data.units[site.id] = {
-    stock: { regolith: 3 },
+    stock: { iron_ore: 3 },
     batches: 1,
     progress: 2,
-    recipeId: 'refine_iron',
+    recipeId: 'refine_iron_ore',
     status: 'Waiting for input',
   };
 });
@@ -50,7 +50,7 @@ it('accepts an order during a background tick but blocks duplicate local submiss
   ).not.toBeNull();
   await fireEvent.submit(formOf(button));
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron', 1);
+  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron_ore', 1);
   complete(true);
   await nextTick();
   await nextTick();
@@ -62,7 +62,7 @@ it('accepts an order during a background tick but blocks duplicate local submiss
 it('accepts a buffer transfer during background work and retains its result without duplicate dispatch', async () => {
   const p = useProductionStore(),
     pack = useInventoryStore();
-  pack.items = [{ ...productionItem('regolith', 2), stackId: 'carried', position: { type: 'inventory', index: 0 } }];
+  pack.items = [{ ...productionItem('iron_ore', 2), stackId: 'carried', position: { type: 'inventory', index: 0 } }];
   let complete!: (value: boolean) => void;
   const transfer = vi.spyOn(p, 'transfer').mockImplementation(
     () =>
@@ -72,12 +72,13 @@ it('accepts a buffer transfer during background work and retains its result with
   );
   const view = render(WorldStation, { props: { site } });
   await fireEvent.click(view.getByRole('button', { name: 'Move items' }));
+  await fireEvent.update(view.getByRole('spinbutton', { name: 'Quantity' }), '1');
   const load = view.getByRole('button', { name: 'Load from pack' }) as HTMLButtonElement;
   expect(load.disabled).toBe(false);
   await fireEvent.click(load);
   await fireEvent.click(load);
   expect(transfer).toHaveBeenCalledTimes(1);
-  expect(transfer).toHaveBeenCalledWith(site.id, 'regolith', 1, 'deposit');
+  expect(transfer).toHaveBeenCalledWith(site.id, 'iron_ore', 1, 'deposit');
   p.message = 'Items loaded.';
   complete(true);
   await nextTick();

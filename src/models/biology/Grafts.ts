@@ -4,7 +4,7 @@ import type { PlacedBuildingData as Site } from '@/stores/buildingStore';
 import { BuildRegistry } from '../building/BuildRegistry';
 import { foundationRadius, rotationYaw } from '../building/FoundationFootprint';
 import { planRadius } from '../building/FloorPlan';
-import { intersectsRun, linePoints, type LineDraft } from '../building/SitePlan';
+import { intersectsRun, linePath, type LineDraft } from '../building/SitePlan';
 import { DOME, type Biosphere } from './Biosphere';
 import { ramp } from './DomeProfile';
 import { Membrane } from './Membrane';
@@ -52,7 +52,7 @@ export function graftRoute(a: Site, b: Site, sites: readonly Site[], lines: read
     if (line.kind !== 'belt') return [];
     const from = sites.find((s) => s.id === line.from),
       to = sites.find((s) => s.id === line.to);
-    return from && to ? [linePoints(line, from.position, to.position)] : [];
+    return from && to ? [linePath(line, from.position, to.position)] : [];
   });
   const samples = Math.ceil(d - 2 * start);
   for (let i = 0; i <= samples; i++) {

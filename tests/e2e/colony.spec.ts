@@ -36,10 +36,9 @@ test('Terr-A surveys, operates machinery, excavates and orders cargo', async ({
   });
   await page.keyboard.press('KeyT');
   const panel = page.getByTestId('colony-ops');
-  await expect(panel).toContainText('Field upgrades');
-  await panel.getByText('Robot workshop', { exact: false }).click();
+  await expect(page.getByTestId('excavation-panel')).toHaveCount(0);
   await panel.locator('#terr-a-width').fill('120');
-  await panel.locator('[data-part=hand] summary').click();
+  await panel.locator('[data-edit=hand]').click();
   await panel.getByLabel('Left arm').selectOption('Clamp');
   await expect
     .poll(() =>
@@ -49,15 +48,28 @@ test('Terr-A surveys, operates machinery, excavates and orders cargo', async ({
     )
     .toBe(120);
   await page.screenshot({ path: testInfo.outputPath('workshop.png') });
-  await panel.getByText('Robot workshop', { exact: false }).click();
+  await page.getByRole('button', { name: 'Colony', exact: true }).click();
+  await expect(panel).toContainText('Field upgrades');
   await panel.getByText('Glacier').click();
   await page.screenshot({ path: testInfo.outputPath('console.png') });
   await panel.getByRole('button', { name: /Terrain Leveler/ }).click();
-  // The physical auger now cuts at the reticle in the world.
-  const auger = page.getByTestId('excavation-enable');
-  await auger.click();
-  await expect(auger).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('excavation-panel')).toContainText('Craft at a Replicator');
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('slider', { name: 'Dig radius' })).toHaveCount(0);
+  await page.evaluate(async () => {
+    const inv = (
+      document.querySelector('#app') as any
+    ).__vue_app__.config.globalProperties.$pinia._s.get('inventory');
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('auger'));
+    await inv.equipItem(inv.currentPlayerId, inv.getItemById('auger').stackId);
+  });
+  const radius = page.getByRole('slider', { name: 'Dig radius' });
+  await expect(radius).toBeVisible();
+  await radius.click({ position: { x: 32, y: 10 } });
+  await expect(radius).not.toHaveValue('1.5');
+  await radius.fill('1.5');
+  await page.locator('#canvas').focus();
+  await page.screenshot({ path: testInfo.outputPath('auger.png') });
   const excavation = () =>
     page.evaluate(() => {
       const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
@@ -75,6 +87,11 @@ test('Terr-A surveys, operates machinery, excavates and orders cargo', async ({
     s.meshes.find((m: any) => m.name.startsWith('playerHead_')).rotation.x = 0.84;
   });
   await expect(page.getByText(/Excavate ·/).first()).toBeVisible();
+  // The prompt can appear mid-turn. A grazing cut at that angle can earn
+  // only fractional material. Wait for the requested aim before testing stock.
+  await page.waitForFunction(
+    () => Math.abs((window as any).scene.activeCamera.rotation.x - 0.84) < 0.01
+  );
   await page.keyboard.press('KeyF');
   await expect.poll(async () => (await excavation()).volume).toBeGreaterThan(before.volume);
   await expect.poll(async () => (await excavation()).stock).toBeGreaterThan(before.stock);

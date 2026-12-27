@@ -16,9 +16,14 @@ import { createBuildingModel } from '@/models/building/BuildingModel';
 import type { IBuildObject, ProceduralBuildingPreset } from '@/models/building/BuildObject';
 import { detailModel, setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 
+// The same lighting, camera fit and render budget apply to catalog pieces and buildings.
+export type PreviewModel = (scene: Scene) => TransformNode | Promise<TransformNode>;
+type ExhibitSource = IBuildObject | PreviewModel;
+
 // The world prefab cache instantiates meshes in the player's scene. Import the
 // same authored GLB into this virtual scene so no live placement hooks can run.
-async function model(bp: IBuildObject, scene: Scene) {
+async function model(bp: ExhibitSource, scene: Scene) {
+  if (typeof bp === 'function') return bp(scene);
   const name = 'ghost_catalog_' + bp.id;
   if (bp.prefabPath) {
     try {
@@ -114,9 +119,11 @@ class Exhibit {
   constructor(
     engine: Engine,
     private card: HTMLCanvasElement,
-    blueprint: IBuildObject
+    blueprint: ExhibitSource
   ) {
-    this.angle = portraits[blueprint.proceduralPreset ?? 'generic'] ?? 0.72;
+    const preset = typeof blueprint === 'function' ? undefined : blueprint.proceduralPreset;
+    this.angle =
+      typeof blueprint === 'function' ? 0.72 + Math.PI : (portraits[preset ?? 'generic'] ?? 0.72);
     const scene = new Scene(engine, { virtual: true });
     this.scene = scene;
     scene.clearColor = new Color4(0, 0, 0, 0);
@@ -214,11 +221,13 @@ class Exhibit {
 // creation and copies across frames to leave room for the colony underneath.
 class Gallery {
   private buffer = document.createElement('canvas');
-  private engine = new Engine(this.buffer, true, { alpha: true, stencil: false });
+  // The card already downsamples a 2× image. MSAA on the shared buffer can drop
+  // parts of a model when ANGLE resolves several canvas copies in one frame.
+  private engine = new Engine(this.buffer, false, { alpha: true, stencil: false });
   private still = window.matchMedia('(prefers-reduced-motion: reduce)');
   private cards = new Map<
     HTMLCanvasElement,
-    { blueprint: IBuildObject; item?: Exhibit; width: number; height: number }
+    { blueprint: ExhibitSource; item?: Exhibit; width: number; height: number }
   >();
   private timer = 0;
   private frame = 0;
@@ -289,7 +298,7 @@ class Gallery {
     }
     if (pending) this.request();
   };
-  add(card: HTMLCanvasElement, blueprint: IBuildObject) {
+  add(card: HTMLCanvasElement, blueprint: ExhibitSource) {
     clearTimeout(this.timer);
     if (card.dataset.preview !== 'ready') card.dataset.preview = 'loading';
     const entry = { blueprint, width: card.width, height: card.height };
@@ -316,7 +325,7 @@ class Gallery {
 }
 
 let gallery: Gallery | undefined;
-export function showBlueprint(card: HTMLCanvasElement, blueprint: IBuildObject) {
+export function showBlueprint(card: HTMLCanvasElement, blueprint: ExhibitSource) {
   try {
     if (typeof WebGLRenderingContext !== 'undefined')
       return (gallery ??= new Gallery()).add(card, blueprint);

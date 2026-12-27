@@ -104,3 +104,37 @@ it('trims bends at the rotated expanded shell and preserves paid path coordinate
   trimFactoryPort(other, factory);
   expect(other[0].x).toBeCloseTo(45.32);
 });
+
+it('keeps ray order and live anchors across a same-length replacement and a nested pick', () => {
+  const target = building(0, 5);
+  registerBuildingBounds(target.root, target.meshes, 'industrial_factory');
+  for (let i = 0; i < 150; i++) {
+    const remote = building(50 + i, 4);
+    registerBuildingBounds(remote.root, remote.meshes, 'solar_array');
+  }
+  const ray = new Ray(new Vector3(0.4, 2, 0), Vector3.Forward(), 12);
+  const compare = () =>
+    expect(pickWorldRay(scene, ray, () => true)?.pickedMesh?.uniqueId).toBe(
+      scene.pickWithRay(ray)?.pickedMesh?.uniqueId
+    );
+  compare();
+  const previous = scene.meshes;
+  const count = previous.length;
+  const allowed = vi.fn(() => true);
+  expect(pickWorldRay(scene, ray, allowed)?.pickedMesh?.uniqueId).toBe(target.meshes[1].uniqueId);
+  expect(allowed).toHaveBeenCalledTimes(2);
+  target.root.position.x = 60;
+  for (const m of target.meshes) m.computeWorldMatrix(true);
+  compare();
+  target.meshes[1].dispose();
+  const fresh = MeshBuilder.CreateBox('loose', { size: 1 }, scene);
+  fresh.position.set(0, 2, 3);
+  expect(scene.meshes.length).toBe(count);
+  fresh.computeWorldMatrix(true);
+  const hit = pickWorldRay(scene, ray, (m) => {
+    expect(scene.meshes).toBe(previous);
+    if (m === fresh) compare();
+    return true;
+  });
+  expect(hit?.pickedMesh?.uniqueId).toBe(fresh.uniqueId);
+});

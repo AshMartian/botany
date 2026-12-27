@@ -49,6 +49,24 @@ export interface ItemIconSpec {
 }
 
 export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
+  {
+    fileStem: 'moxie',
+    fileExtension: 'svg',
+    displayName: 'MOXIE Oxygen Plant',
+    itemIds: [],
+    aliases: ['MOXIE', 'MOXIE Oxygen Plant'],
+    blueprintIds: ['moxie_01'],
+    source: { kind: 'handcrafted' },
+  },
+  {
+    fileStem: 'sabatier',
+    fileExtension: 'svg',
+    displayName: 'Sabatier Methane Plant',
+    itemIds: [],
+    aliases: ['Sabatier', 'Sabatier Methane Plant'],
+    blueprintIds: ['sabatier_01'],
+    source: { kind: 'handcrafted' },
+  },
   ...[
     ['soil', 'Soil', ''],
     ['mycelium_culture', 'Mycelium Culture', 'mycelium_bed_01'],
@@ -99,6 +117,30 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
     displayName: 'Water Ice',
     itemIds: ['water_ice'],
     aliases: ['Water Ice', 'H2O Ice'],
+    source: { kind: 'handcrafted' },
+  },
+  {
+    fileStem: 'oxygen',
+    fileExtension: 'svg',
+    displayName: 'Oxygen',
+    itemIds: ['oxygen'],
+    aliases: ['Oxygen', 'O₂'],
+    source: { kind: 'handcrafted' },
+  },
+  {
+    fileStem: 'hydrogen',
+    fileExtension: 'svg',
+    displayName: 'Hydrogen',
+    itemIds: ['hydrogen'],
+    aliases: ['Hydrogen', 'H₂'],
+    source: { kind: 'handcrafted' },
+  },
+  {
+    fileStem: 'methane',
+    fileExtension: 'svg',
+    displayName: 'Methane',
+    itemIds: ['methane'],
+    aliases: ['Methane', 'CH₄'],
     source: { kind: 'handcrafted' },
   },
   {
@@ -472,6 +514,7 @@ for (const spec of ITEM_ICON_SPECS) {
 }
 
 export function getItemIconById(itemId: string): string {
+  if (itemId === 'survey_scout') return ITEM_ICON_BASE_PATH + '/survey_scout.svg';
   if (!itemId) return FALLBACK_ITEM_ICON;
   return iconByItemId.get(itemId.trim().toLowerCase()) ?? FALLBACK_ITEM_ICON;
 }

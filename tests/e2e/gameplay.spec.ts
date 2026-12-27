@@ -180,7 +180,9 @@ test.describe('Terraform Together E2E Gameplay & Render Audit', () => {
       { id: replicatorId }
     );
     await expect(page.getByTestId('machine-menu-overlay')).toBeVisible();
+    await page.locator('#machine-manage').click();
     await expect(page.getByTestId('machine-status-badge')).toContainText('AUX POWER');
+    await page.locator('#machine-craft').click();
     await expect(page.getByTestId('station-aux-banner')).toBeVisible();
     await page.screenshot({ path: path.join(RENDERS_DIR, '09a-machine-menu-aux.png') });
     await page.keyboard.press('Escape');
@@ -201,7 +203,9 @@ test.describe('Terraform Together E2E Gameplay & Render Audit', () => {
       { id: replicatorId }
     );
     await expect(page.getByTestId('machine-menu-overlay')).toBeVisible();
+    await page.locator('#machine-manage').click();
     await expect(page.getByTestId('machine-status-badge')).toContainText('ONLINE');
+    await page.getByTestId('widget-power-grid-panel').locator('summary').click();
     await expect(page.getByTestId('grid-total-generation')).toContainText('18 kW');
     await expect(page.getByTestId('widget-automation-ports')).toBeVisible();
     await page.screenshot({ path: path.join(RENDERS_DIR, '09-machine-menu-sdk.png') });

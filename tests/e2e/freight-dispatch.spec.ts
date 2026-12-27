@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseOption } from './helpers/selection';
 
 test.use({ viewport: { width: 1600, height: 940 } });
 test('set up both ends of a freight pipeline, dispatch a truck and follow it through reload', async ({
@@ -68,8 +69,9 @@ test('set up both ends of a freight pipeline, dispatch a truck and follow it thr
     await pin(from).click({ timeout: 8000 });
     await pin(to).click({ timeout: 8000 });
     if (keep !== undefined) {
-      await world.getByLabel('Cargo', { exact: true }).selectOption('regolith');
-      await world.getByLabel('Keep at A').fill(String(keep));
+      await chooseOption(world.getByLabel('Cargo', { exact: true }), 'regolith');
+      await world.getByRole('button',{name:'Belt settings'}).click();
+      await world.getByRole('spinbutton', {name:'Keep at A',exact:true}).fill(String(keep));
     }
     await world.getByTestId('world-connect').click({ timeout: 7000 });
     await expect(world.locator('[data-route]')).toHaveCount(n, { timeout: 7000 });
@@ -164,15 +166,21 @@ test('set up both ends of a freight pipeline, dispatch a truck and follow it thr
   );
   await expect.poll(viewport).toBe(1);
   await expect(world.getByTestId('haul-path')).toBeHidden();
-  await flow.getByLabel('Find machine or route').selectOption(ids.factory);
+  await chooseOption(flow.getByLabel('Find machine or route'), ids.factory);
   await expect(flow.locator('.report')).toContainText('Incoming 4 Regolith');
   await flow.getByRole('button', { name: /Trace → Regolith belt/ }).click();
   await expect(flow.locator('.report')).toContainText('Terr-D is delivering');
   await flow.getByRole('button', { name: /Trace → Terr-D/ }).click();
-  await expect(flow.getByLabel('Find machine or route')).toHaveValue(ids.truck);
+  await expect(flow.getByLabel('Find machine or route')).toHaveAttribute('data-value', ids.truck);
   await check('traced');
   await press('Manage station');
   await expect.poll(viewport).toBeLessThan(1);
+  await expect.poll(()=>page.evaluate(()=>window.scene.activeCamera?.viewport.width)).toBe(1);
+  await expect
+    .poll(() =>
+      page.evaluate(() => Math.abs(window.scene.activeCamera?.getProjectionMatrix().m[8] ?? 0))
+    )
+    .toBeGreaterThan(0);
   await expect(world.getByTestId('haul-order')).toBeVisible();
   const result = await tick('done');
   expect(result, JSON.stringify(result)).toMatchObject({

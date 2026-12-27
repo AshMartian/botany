@@ -76,7 +76,7 @@ it('prioritizes essential replacement over an earlier ore replacement and an unc
   expect(q.next?.id).toBe('replace:water');
   c.data.shortage.active = false;
   expect(q.next?.id).toBe('service');
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(11);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(15);
 });
 it('offers existing water and food goals as transient recovery guidance after their lessons were remembered', () => {
   const c = useColonyStore(),
@@ -90,7 +90,7 @@ it('offers existing water and food goals as transient recovery guidance after th
   q.remember();
   expect(q.completed).toEqual(['water', 'food']);
   expect(q.objectives.find((row) => row.id === 'food')?.complete).toBe(true);
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(11);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(15);
   c.data.shortage.active = false;
   expect(q.next?.id).toBe('gather');
 });

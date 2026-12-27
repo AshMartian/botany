@@ -18,10 +18,11 @@ const site = {
   placedByPlayerId: 'ui',
 };
 beforeEach(() => {
+  localStorage.clear();
   setActivePinia(createPinia());
 });
 
-it.each(['regolith', 'iron', 'silicon', 'water_ice', 'frozen_co2', 'wire'])(
+it.each(['iron_ore', 'iron', 'silicon', 'water_ice', 'frozen_co2', 'wire'])(
   'uses the %s item class icon, including SVG resources',
   (id) => {
     const view = render(ResourceItemIcon, { props: { item: id } });
@@ -68,10 +69,10 @@ it('uses the centered pause icon for existing standby, preserving progress, orde
     machines = useMachineStore();
   p.ready = true;
   p.data.units[site.id] = {
-    stock: { regolith: 3, iron: 2 },
+    stock: { iron_ore: 3, iron: 2 },
     batches: 2,
     progress: 8,
-    recipeId: 'refine_iron',
+    recipeId: 'refine_iron_ore',
     status: 'Processing',
   };
   const before = JSON.stringify(p.data);
@@ -95,20 +96,21 @@ it('shows draft resources separately from the committed cycle and never animates
   const p = useProductionStore();
   p.ready = true;
   p.data.units[site.id] = {
-    stock: { regolith: 3 },
+    stock: { iron_ore: 3 },
     batches: 1,
     progress: 8,
-    recipeId: 'refine_iron',
+    recipeId: 'refine_iron_ore',
     status: 'Output buffer full',
   };
   const view = render(WorldStation, { props: { site } });
   expect(view.getByTestId('production-flow').classList.contains('is-running')).toBe(false);
   expect(view.getByTestId('station-status').textContent).toContain('Output');
   const before = JSON.stringify(p.data);
-  await fireEvent.update(view.getByLabelText('Automatic recipe'), 'melt_water_ice');
+  await fireEvent.click(view.getByRole('combobox', { name: 'Automatic recipe' }));
+  await fireEvent.click(view.getByRole('option', { name: /Melt Water Ice/i }));
   expect(view.getByText('Unsaved order')).toBeTruthy();
   const live = view.getByTestId('production-flow');
-  expect(live.textContent).toContain('Regolith');
+  expect(live.textContent).toContain('Iron Ore');
   expect(live.textContent).not.toContain('Water Ice');
   expect(JSON.stringify(p.data)).toBe(before);
 });
@@ -117,10 +119,10 @@ it('does not mark completed batches as user edits or overwrite an edited batch c
   const p = useProductionStore();
   p.ready = true;
   p.data.units[site.id] = {
-    stock: { regolith: 9 },
+    stock: { iron_ore: 9 },
     batches: 2,
     progress: 8,
-    recipeId: 'refine_iron',
+    recipeId: 'refine_iron_ore',
     status: 'Processing',
   };
   const view = render(WorldStation, { props: { site } });
@@ -140,22 +142,39 @@ it('keeps ingredient and output routing directional and zero batches delegates t
   const p = useProductionStore();
   p.ready = true;
   p.data.units[site.id] = {
-    stock: { regolith: 3 },
+    stock: { iron_ore: 3 },
     batches: 2,
     progress: 8,
-    recipeId: 'refine_iron',
+    recipeId: 'refine_iron_ore',
     status: 'Processing',
   };
   const save = vi.spyOn(p, 'configureProcessor').mockResolvedValue(true);
   const view = render(WorldStation, { props: { site } });
-  await fireEvent.click(view.getByRole('button', { name: 'Feed 3 / 3 Regolith' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Feed 3 / 2 Iron Ore' }));
   await fireEvent.click(view.getByRole('button', { name: 'Send 1 Iron' }));
   expect(view.emitted().connect).toEqual([
-    ['belt', false, 'regolith'],
+    ['belt', false, 'iron_ore'],
     ['belt', true, 'iron'],
   ]);
   await fireEvent.update(view.getByLabelText('Batches'), '0');
   const stop = view.getByRole('button', { name: 'Stop order' });
-  await fireEvent.submit(stop.closest('form')!);
-  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron', 0);
+  const form = stop.closest('form');
+  if (!form) throw Error('Missing stop order form');
+  await fireEvent.submit(form);
+  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron_ore', 0);
+});
+
+it.each([
+  'replicator_01',
+  'industrial_factory_01',
+  'storage_depot_01',
+  'hauler_01',
+  'power_pylon_01',
+  'pipe_joint_01',
+])('offers one Full console action in the %s inspector header', async (blueprintId) => {
+  const view = render(WorldStation, { props: { site: { ...site, blueprintId } } });
+  const open = view.getByRole('button', { name: 'Full console ↗' });
+  expect(open.closest('.station-heading')).toBeTruthy();
+  await fireEvent.click(open);
+  expect(view.emitted().console).toHaveLength(1);
 });

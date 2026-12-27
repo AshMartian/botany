@@ -146,7 +146,7 @@ describe('Inventory Component', () => {
     const inventoryStore = useInventoryStore();
     const toggleSpy = vi.spyOn(inventoryStore, 'toggleInventory');
 
-    const closeButton = getByRole('button');
+    const closeButton = getByRole('button', { name: 'Close inventory' });
     await fireEvent.click(closeButton);
 
     // Verify the toggleInventory method was called
@@ -162,8 +162,8 @@ describe('Inventory Component', () => {
   test('should have descriptive instructions', () => {
     const { getByText } = renderInventory({ isInventoryOpen: true });
 
-    expect(getByText('Drag items between inventory slots and hotbar')).toBeInTheDocument();
-    expect(getByText('Press 1-9 keys to select hotbar slots')).toBeInTheDocument();
+    expect(getByText('Drag to move, stack or swap · Touch and hold to drag')).toBeInTheDocument();
+    expect(getByText('1–9 select slots · 0 puts tools away')).toBeInTheDocument();
     expect(getByText('Press I or ESC to close inventory')).toBeInTheDocument();
   });
 

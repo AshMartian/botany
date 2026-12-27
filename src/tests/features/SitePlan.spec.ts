@@ -154,3 +154,143 @@ it('commits storage payment with the line, rolls back failed edits and restores 
   expect(await plan.changeLine(id, true)).toBe(true);
   expect(plan.lines).toHaveLength(0);
 });
+it('holds the displayed reserve and pause state stable across competing edits', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('full-pack-plan');
+  const inv = useInventoryStore();
+  await inv.initializeInventory('full-pack-plan');
+  inv.maxInventorySize = 0;
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const p = useProductionStore(),
+    plan = useSitePlanStore();
+  useBuildingStore().placedBuildings = [storage, factory];
+  await p.load();
+  await p.transact(({ production }) => {
+    unitFor(production, 'a').stock = { iron: 2, wire: 2, regolith: 5 };
+    return '';
+  });
+  expect(await plan.commitLine({ ...line('belt'), reserve: 5 }), plan.message).toBe(true);
+  const shown = { ...plan.lines[0] };
+  expect(await plan.changeLine(shown.id, false, shown, 4)).toBe(true);
+  expect(await plan.changeLine(shown.id, false, shown, 4)).toBe(false);
+  const fresh = { ...plan.lines[0] };
+  expect(await plan.changeLine(fresh.id, false, fresh)).toBe(true);
+  expect(await plan.changeLine(fresh.id, false, fresh)).toBe(false);
+  await p.load();
+  expect(plan.lines[0]).toMatchObject({ paused: true, reserve: 4 });
+  expect(p.data.units.a.stock).toEqual({ iron: 0, wire: 0, regolith: 5 });
+});
+
+it('funds wire and pipe from Storage without staging and rolls back an unaffordable edit', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('utility-plan');
+  const inv = useInventoryStore();
+  await inv.initializeInventory('utility-plan');
+  inv.maxInventorySize = 0;
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const p = useProductionStore(),
+    plan = useSitePlanStore();
+  useBuildingStore().placedBuildings = [
+    storage,
+    site('solar', 'solar_array_01', 0, 12),
+    site('pump', 'water_extractor_01', 14, 12),
+    site('tank', 'water_tank_01', 28, 12),
+  ];
+  await p.load();
+  await p.transact(({ production }) => {
+    unitFor(production, 'a').stock = { wire: 2, iron: 2 };
+    return '';
+  });
+  const wire = line('wire', 'solar', 'pump'),
+    pipe = line('pipe', 'pump', 'tank');
+  expect(await plan.commitLine(wire), plan.message).toBe(true);
+  expect(p.data.units.a.stock).toEqual({ wire: 0, iron: 2 });
+  expect(await plan.commitLine(pipe), plan.message).toBe(true);
+  expect(p.data.units.a.stock).toEqual({ wire: 0, iron: 0 });
+  expect(await plan.commitLine({ ...pipe, bends: [{ x: 7, z: 9 }] }, plan.lines[1].id)).toBe(false);
+  await p.load();
+  expect(plan.lines.map((l) => [l.kind, l.sections, l.bends])).toEqual([
+    ['wire', 2, []],
+    ['pipe', 2, []],
+  ]);
+  expect(p.data.units.a.stock).toEqual({ wire: 0, iron: 0 });
+  expect(inv.items).toHaveLength(0);
+});
+
+it('snaps a splice to a bend, rebases the remaining bends and keeps surplus paid sections', async () => {
+  const { junctionQuote, tapPoint } = await import('@/models/building/UtilityJunction');
+  const a = site('a', 'pipe_joint_01', 10, 10),
+    b = site('b', 'water_tank_01', 22, 16),
+    hub = site('j', 'pipe_joint_01', 16, 10);
+  const run = {
+    ...line('pipe'),
+    bends: [
+      { x: 6, z: 0 },
+      { x: 6, z: 6 },
+    ],
+    sections: 4,
+    paused: true,
+  };
+  expect(tapPoint(run, [a, b], { x: 16, z: 10.22 })?.point).toEqual({ x: 16, z: 10 });
+  const q = junctionQuote(run, hub, [a, b, hub], [run]);
+  expect(q?.issue).toBe('');
+  expect(q?.cost).toEqual({});
+  expect(q?.first).toMatchObject({ from: 'a', to: 'j', bends: [], paused: true, sections: 2 });
+  expect(q?.second).toMatchObject({
+    from: 'j',
+    to: 'b',
+    bends: [{ x: 0, z: 6 }],
+    paused: true,
+    sections: 2,
+  });
+  expect(junctionQuote(run, site('x', 'pipe_joint_01', 12, 14), [a, b], [run])).toBeUndefined();
+  expect(junctionQuote(run, site('x', 'power_pylon_01', 16, 10), [a, b], [run])).toBeUndefined();
+});
+it('keeps the paid run intact on failed insertion and debits just the extra wire once', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('splice');
+  const inv = useInventoryStore();
+  await inv.initializeInventory('splice');
+  inv.maxInventorySize = 0;
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const p = useProductionStore(),
+    plan = useSitePlanStore(),
+    b = useBuildingStore();
+  b.placedBuildings = [
+    storage,
+    site('solar', 'solar_array_01', 0, 12),
+    site('pump', 'water_extractor_01', 16, 12),
+  ];
+  await p.load();
+  await p.transact(({ production }) => {
+    unitFor(production, 'a').stock = { wire: 2 };
+    return '';
+  });
+  expect(await plan.commitLine(line('wire', 'solar', 'pump')), plan.message).toBe(true);
+  const original = { ...plan.lines[0] };
+  b.placedBuildings.push(site('j', 'power_pylon_01', 6, 12));
+  expect(await plan.insertJunction(original, 'j')).toBe(false);
+  expect(plan.lines).toEqual([original]);
+  await p.transact(({ production }) => {
+    unitFor(production, 'a').stock = { wire: 1 };
+    return '';
+  });
+  expect(await plan.insertJunction({ ...original, bends: [{ x: 6, z: 1 }] }, 'j')).toBe(false);
+  expect(await plan.insertJunction(original, 'j'), plan.message).toBe(true);
+  expect(await plan.insertJunction(original, 'j')).toBe(false);
+  await p.load();
+  expect(plan.lines.map((l) => [l.from, l.to, l.sections])).toEqual([
+    ['solar', 'j', 1],
+    ['j', 'pump', 2],
+  ]);
+  expect(plan.lines[0].id).toBe(original.id);
+  expect(plan.lines[1].id).not.toBe(original.id);
+  expect(p.data.units.a.stock.wire).toBe(0);
+  expect(inv.items).toHaveLength(0);
+});

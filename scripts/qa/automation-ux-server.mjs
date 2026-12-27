@@ -1,10 +1,11 @@
 import { createServer } from 'vite';
 import path from 'node:path';
+import { temporaryViteCache } from './temporary-cache.mjs';
 const root = process.env.AUTOMATION_UX_ROOT || process.cwd();
 const server = await createServer({
   root,
   configFile: path.join(root, 'vite.config.js'),
-  cacheDir: path.join(root, '.vite-automation-ux'),
+  cacheDir: temporaryViteCache(),
   plugins: [
     {
       name: 'qa-disable-source-watch',

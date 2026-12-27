@@ -9,7 +9,7 @@ test('placement safety reason and F/R/X controls do not overlap or leave the vie
   mkdirSync(out, { recursive: true });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/qa-placement-feedback.html');
+  await page.goto('/scripts/qa/placement-feedback-fixture.html');
   const reason = page.getByTestId('placement-reason'),
     prompt = page.getByRole('status', { name: 'Placement controls' });
   await expect(reason).toContainText('existing foundation modules remain supported');

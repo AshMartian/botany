@@ -1,7 +1,8 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { render } from '@testing-library/vue';
+import { fireEvent, render } from '@testing-library/vue';
+import '@testing-library/jest-dom';
 import MachineMenu from '@/views/gui/MachineMenu.vue';
 import { nextTick } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -48,8 +49,15 @@ it.each([false, true])(
     if (!initiallyOpen) machines.openMachine('charging-truck', 'hauler_01');
     await nextTick();
     await nextTick();
-    const firstPanel = () =>
-      view.container.querySelector('.machine-content > [data-testid]')?.getAttribute('data-testid');
+    const firstPanel = () => {
+      const service = view.getByTestId('service-panel');
+      const productionPanel = view.getByTestId('production-panel');
+      expect(service).toBeVisible();
+      expect(productionPanel).toBeVisible();
+      return service.compareDocumentPosition(productionPanel) & Node.DOCUMENT_POSITION_FOLLOWING
+        ? 'service-panel' : 'production-panel';
+    };
+    expect(view.getByRole('tab', { name: 'Dispatch' })).toHaveAttribute('aria-selected', 'true');
     expect(firstPanel()).toBe('service-panel');
     expect(view.getByTestId('service-panel').textContent).toContain('Docked for charging');
     const unit = production.data.units['charging-truck'];
@@ -57,11 +65,17 @@ it.each([false, true])(
     unit.energyWh = 200;
     await nextTick();
     expect(firstPanel()).toBe('service-panel');
+    expect(view.getByRole('tab', { name: 'Dispatch' })).toHaveAttribute('aria-selected', 'true');
+    await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
+    production.data = JSON.parse(JSON.stringify(production.data));
+    await nextTick();
+    expect(view.getByRole('tab', { name: 'Manage' })).toHaveAttribute('aria-selected', 'true');
     machines.closeMachine();
     await nextTick();
     machines.openMachine('charging-truck', 'hauler_01');
     await nextTick();
     await nextTick();
     expect(firstPanel()).toBe('production-panel');
+    expect(view.getByRole('tab', { name: 'Dispatch' })).toHaveAttribute('aria-selected', 'true');
   }
 );

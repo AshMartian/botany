@@ -1,3 +1,4 @@
+import { gases } from '../machines/PipeMedia';
 // src/models/building/CraftingRecipe.ts
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import {
@@ -25,13 +26,18 @@ import {
 import { BuildCategory, BuildResourceCost } from './BuildObject';
 
 import { gearIds, equipment, type EquipmentId } from '../inventory/Equipment';
+import { SurveyScout } from '../inventory/SurveyScout';
 import { Tool } from '../inventory/Tool';
 export type CraftableItemId =
+  | 'survey_scout'
   | 'concrete'
   | 'iron'
   | 'iron_ore'
   | 'silica_ore'
   | 'silicon'
+  | 'oxygen'
+  | 'hydrogen'
+  | 'methane'
   | 'water'
   | 'regolith'
   | 'soil'
@@ -63,6 +69,8 @@ export interface ICraftingRecipe {
   outputQuantity: number;
   requiresBuildingId?: string;
   tags: string[];
+  /** Retained for save/layout validation only; cannot be crafted or processed. */
+  retired?: string;
 }
 
 export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): IInventoryItem {
@@ -74,10 +82,23 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       return new IronOre(safeQuantity).serialize();
     case 'silica_ore':
       return new SilicaOre(safeQuantity).serialize();
+    case 'survey_scout': return new SurveyScout(safeQuantity).serialize();
     case 'iron':
       return new Iron(safeQuantity).serialize();
     case 'silicon':
       return new Silicon(safeQuantity).serialize();
+    case 'oxygen':
+    case 'hydrogen':
+    case 'methane':
+      return {
+        id: outputItemId,
+        name: gases[outputItemId].name,
+        quantity: safeQuantity,
+        iconPath: '/resources/graphics/textures/items/' + outputItemId + '.svg',
+        maxStackSize: 30,
+        stackable: true,
+        consumable: false,
+      };
     case 'water':
       return new Water(safeQuantity).serialize();
     case 'soil':
@@ -124,8 +145,8 @@ export class CraftingRegistryStore {
     this.recipes.set(recipe.id, recipe);
   }
 
-  public getAllRecipes(): ICraftingRecipe[] {
-    return Array.from(this.recipes.values());
+  public getAllRecipes(includeRetired = false): ICraftingRecipe[] {
+    return Array.from(this.recipes.values()).filter((recipe) => includeRetired || !recipe.retired);
   }
 
   public getByCategory(cat: BuildCategory): ICraftingRecipe[] {
@@ -162,36 +183,40 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
   },
   {
     id: 'refine_iron',
-    name: 'Refine Iron',
-    description: 'Extract a small amount of refined iron from ordinary Martian regolith.',
+    name: 'Wet Regolith Iron Recovery',
+    description:
+      'Low-yield fallback: consume 15 regolith and 1 L of water per iron. Smelt surveyed Iron Ore for a cheaper, water-free source.',
     category: 'colony',
     tier: 1,
-    inputs: { Regolith: 3 },
+    inputs: { Regolith: 15, Water: 1 },
     outputItemId: 'iron',
     outputQuantity: 1,
     tags: ['Refining', 'Metal'],
   },
   {
     id: 'refine_silicon',
-    name: 'Refine Silicon',
-    description: 'Purify silica-rich regolith into electronics-grade silicon.',
+    name: 'Wet Regolith Silicon Recovery',
+    description:
+      'Low-yield fallback: consume 15 regolith and 1 L of water per silicon. Refine surveyed Silica Ore to save water.',
     category: 'colony',
     tier: 1,
-    inputs: { Regolith: 3 },
+    inputs: { Regolith: 15, Water: 1 },
     outputItemId: 'silicon',
     outputQuantity: 1,
     tags: ['Refining', 'Electronics'],
   },
   {
     id: 'extract_water',
-    name: 'Extract Water',
-    description: 'Bake hydrated Martian regolith to capture potable water.',
+    name: 'Retired: Dry Regolith Water',
+    description: 'Historical order only. Ordinary regolith no longer produces water.',
+    retired:
+      'Dry-regolith water extraction is retired. Stop this order, supply real Water Ice and select Melt Water Ice. Existing stock and connections are retained.',
     category: 'terraforming',
     tier: 1,
     inputs: { Regolith: 4 },
     outputItemId: 'water',
     outputQuantity: 1,
-    tags: ['Extraction', 'Water', 'Terraforming'],
+    tags: ['Retired'],
   },
   {
     id: 'mix_concrete',
@@ -203,6 +228,26 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputItemId: 'concrete',
     outputQuantity: 4,
     tags: ['Foundation', 'Construction'],
+  },
+  {
+    id: 'assemble_field_auger',
+    name: 'Assemble Field Auger',
+    description:
+      'Build a mechanical auger head and wired mount using Terr-A’s existing controller. This first prospecting tool needs no silicon or water. The electronic build remains compatible with existing production lines.',
+    category: 'terrain',
+    tier: 1,
+    level: 1,
+    inputs: { Iron: 3, Wire: 1, Regolith: 2 },
+    outputItemId: 'auger',
+    outputQuantity: 1,
+    requiresBuildingId: 'replicator_01',
+    tags: ['Tool', 'hand', 'Excavation', 'Field Bootstrap'],
+  },
+  {
+    id: 'craft_survey_scout', name: 'Craft Survey Scout', category: 'terrain', tier: 2, level: 2,
+    description: 'Reusable survey quadrotor with a charged battery. Needs a Survey Controller. The same scout returns after each mission.',
+    inputs: {Iron: 6, Wire: 2, 'Rotor Blade': 2, 'Power Core': 1},
+    outputItemId: 'survey_scout', outputQuantity: 1, requiresBuildingId: 'replicator_01', tags: ['Survey', 'Drone', 'Equipment'],
   },
   ...gearIds.map((id): ICraftingRecipe => {
     const gear = equipment[id];
@@ -217,7 +262,11 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
       outputItemId: id,
       outputQuantity: 1,
       requiresBuildingId: 'replicator_01',
-      tags: ['Tool', gear.slot, id === 'pickaxe' || id === 'shovel' ? 'Excavation' : 'Equipment'],
+      tags: [
+        'Tool',
+        gear.slot,
+        id === 'pickaxe' || id === 'shovel' || id === 'auger' ? 'Excavation' : 'Equipment',
+      ],
     };
   }),
   {
@@ -360,6 +409,40 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputQuantity: 3,
     requiresBuildingId: 'replicator_01',
     tags: ['Polar', 'CO2', 'Cooling', 'Electronics'],
+  },
+
+  {
+    id: 'capture_oxygen',
+    name: 'Capture oxygen',
+    description: 'Split water and collect the oxygen fraction for drone fuel.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { Water: 1 },
+    outputItemId: 'oxygen',
+    outputQuantity: 2,
+    tags: ['Gas', 'Fuel'],
+  },
+  {
+    id: 'capture_hydrogen',
+    name: 'Capture hydrogen',
+    description: 'Split water and collect the hydrogen fraction for methane production.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { Water: 1 },
+    outputItemId: 'hydrogen',
+    outputQuantity: 2,
+    tags: ['Gas', 'Fuel'],
+  },
+  {
+    id: 'synthesize_methane',
+    name: 'Synthesize methane',
+    description: 'Process frozen CO₂ and hydrogen for the factory flight deck.',
+    category: 'terraforming',
+    tier: 1,
+    inputs: { 'Frozen CO2': 1, Hydrogen: 2 },
+    outputItemId: 'methane',
+    outputQuantity: 1,
+    tags: ['Gas', 'Fuel'],
   },
 ];
 

@@ -2,8 +2,8 @@
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import { computed, ref, getCurrentInstance } from 'vue';
-import { materialId } from '@/models/machines/MaterialAccess';
+import { ref, getCurrentInstance } from 'vue';
+import { useMaterialQuote } from './useMaterialQuote';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -14,25 +14,7 @@ const materials = useMaterialStore(),
   colony = useColonyStore();
 const expanded = ref(false);
 const contentId = `supply-breakdown-${getCurrentInstance()?.uid ?? 'world'}`;
-const snapshot = computed(() => materials.accessSnapshot(props.cost));
-const rows = computed(() =>
-  Object.entries(props.cost).map(([name, needed]) => {
-    const id = materialId(name);
-    return {
-      name,
-      needed,
-      personal: snapshot.value.personal[id] ?? 0,
-      storage: snapshot.value.storage[id] ?? 0,
-      missing: snapshot.value.missing[id] ?? 0,
-      available: snapshot.value.available[id] ?? 0,
-      packAllocated: Math.min(snapshot.value.personal[id] ?? 0, needed),
-      storageAllocated: Math.min(
-        snapshot.value.storage[id] ?? 0,
-        Math.max(0, needed - (snapshot.value.personal[id] ?? 0))
-      ),
-    };
-  })
-);
+const { snapshot, rows } = useMaterialQuote(() => props.cost);
 function sourceName(id: string) {
   const site = buildings.placedBuildings.find((s) => s.id === id);
   return (

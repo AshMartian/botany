@@ -1,3 +1,4 @@
+import { expectRightInspector, inspectorBounds } from './helpers/inspector';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,22 +41,14 @@ test('built desktop inspector renders item assets and restores the player camera
   page.on('pageerror', (error) => errors.push(error.message));
   await inspect(page);
   const panel = page.getByTestId('command-panel'),
-    box = await panel.boundingBox();
-  expect(box!.x).toBeGreaterThan(800);
-  expect(box!.width).toBeLessThanOrEqual(400);
-  const orbitLines = await page
+    box = await inspectorBounds(panel);
+  expect(box.x).toBeGreaterThan(800);
+  expect(box.width).toBeLessThanOrEqual(400);
+  const orbit = page
     .getByTestId('world-build-view')
-    .getByRole('button', { name: 'Orbit', exact: true })
-    .evaluate((button) => {
-      const text = [...button.childNodes].find(
-        (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim() === 'Orbit'
-      );
-      if (!text) return 0;
-      const range = document.createRange();
-      range.selectNode(text);
-      return range.getClientRects().length;
-    });
-  expect(orbitLines).toBe(1);
+    .getByRole('button', { name: 'Orbit', exact: true });
+  await expect(orbit.locator('svg')).toBeVisible();
+  await expect(orbit).toHaveAttribute('title', 'Orbit');
   await panel.getByRole('button', { name: 'Station information', exact: true }).focus();
   await expect(page.getByRole('tooltip')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -84,7 +77,7 @@ test.describe('built touch inspector', () => {
     page.on('pageerror', (error) => errors.push(error.message));
     await inspect(page);
     const panel = page.getByTestId('command-panel');
-    expect((await panel.boundingBox())!.y).toBeGreaterThan(300);
+    expect((await inspectorBounds(panel)).y).toBeGreaterThan(300);
     await panel.getByRole('button', { name: 'Expand command dock', exact: true }).tap();
     await expect(page.getByTestId('production-flow')).toBeInViewport();
     await panel.getByRole('button', { name: 'Station information', exact: true }).tap();
@@ -101,6 +94,14 @@ test.describe('built touch inspector', () => {
     await panel.locator('.station-heading').tap({ position: { x: 10, y: 10 } });
     await page.screenshot({ path: path.join(output, 'production-touch.png') });
     await panel.getByRole('button', { name: 'Collapse command dock', exact: true }).tap();
+    await page.setViewportSize({ width: 906, height: 568 });
+    await expectRightInspector(panel, 906, 568);
+    await panel.getByRole('button', { name: 'Resume production', exact: true }).tap();
+    await expect(pause).toBeVisible();
+    await panel.getByRole('button', { name: 'Full console ↗' }).tap();
+    await expect(page.getByTestId('world-from-machine')).toBeVisible();
+    await page.getByTestId('world-from-machine').tap();
+    await expectRightInspector(panel, 906, 568);
     await expect(
       page.getByTestId('world-build-view').getByRole('button', { name: 'Done', exact: true })
     ).toBeVisible();

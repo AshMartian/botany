@@ -1,3 +1,4 @@
+import { chooseOption } from './ui-select.mjs';
 export function gameplayActions(api) {
   const { page, state, waitState, inspect, closeMachine, openHub, closeHub } = api;
   const event = api.event ?? api.log;
@@ -5,14 +6,15 @@ export function gameplayActions(api) {
     const now = await state();
     if (!now.colony.disabled[id] === enabled) return;
     await inspect(id);
-    if (!now.colony.disabled[id] !== enabled) await page.getByTestId('status-power-toggle').click();
+    await page.locator('#machine-manage').click();
+    await page.getByTestId('status-power-toggle').click();
     await waitState((s) => !s.colony.disabled[id] === enabled, 5000);
     await closeMachine();
   }
   async function transfer(id, item, q, direction) {
     await inspect(id);
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Resource', exact: true }).selectOption(item);
+    await chooseOption(panel.getByRole('combobox', { name: 'Resource', exact: true }), item);
     await panel.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill(String(q));
     await panel
       .getByRole('button', {

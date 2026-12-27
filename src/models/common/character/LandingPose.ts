@@ -9,6 +9,16 @@ function smooth(t: number) {
   return u * u * (3 - 2 * u);
 }
 
+/** Align contact interpolation to the actual collision grid, including projected caps. */
+export function terrainContactOrigin(position: Vector3, pitch = WorldManager.chunkSize / 127) {
+  const chart = WorldManager as typeof WorldManager & { toTerrain?: (v: Vector3) => Vector3 };
+  const world = chart.toTerrain?.(position) ?? chart.toGlobal(position);
+  return {
+    x: position.x + (Math.floor(world.x / pitch) - 2) * pitch - world.x,
+    z: position.z + (Math.floor(world.z / pitch) - 2) * pitch - world.z,
+  };
+}
+
 // Angles are relative to the original T-pose in chassis coordinates. Convert
 // each axis to the local bind frame once. Keep the fitted socket translations.
 export function landingPose(root: AbstractMesh, skeleton: Skeleton) {
@@ -55,9 +65,7 @@ export function landingPose(root: AbstractMesh, skeleton: Skeleton) {
     const terrain = window.terrainManager;
     const central = terrain?.sampleHeightAtEngine(x, z)?.y;
     const onTerrain = central !== undefined && Math.abs(central - floor) < 0.45;
-    const world = WorldManager.toGlobal(root.position);
-    const x0 = x + (Math.floor(world.x / pitch) - 2) * pitch - world.x;
-    const z0 = z + (Math.floor(world.z / pitch) - 2) * pitch - world.z;
+    const { x: x0, z: z0 } = terrainContactOrigin(root.position, pitch);
     if (onTerrain)
       for (let j = 0; j < 5; j++)
         for (let i = 0; i < 5; i++)
@@ -114,7 +122,7 @@ export function landingPose(root: AbstractMesh, skeleton: Skeleton) {
     if (held) {
       const t = stroke ? (performance.now() - stroke) / 440 : 1;
       const swing = t > 0 && t < 1 ? Math.sin(t * Math.PI * 2) * Math.sin(t * Math.PI) : 0;
-      pose('RightArm', 1, -18 - 38 * swing, 68);
+      pose('RightArm', 1, -18 - 38 * swing, phase ? 50 : 68);
       pose('RightForeArm', 1, -27 - 18 * swing);
       pose('RightHand', 1, 21 + 15 * swing);
     }
@@ -165,17 +173,20 @@ export function landingPose(root: AbstractMesh, skeleton: Skeleton) {
     );
     pose('Spine', tuck, 17);
     pose('Spine1', tuck, 22);
-    pose('Spine2', tuck, 14);
-    pose('Neck', tuck, 31, 23 * brace);
-    pose('Head', tuck, 31, 19 * brace);
+    pose('Spine2', tuck, 10);
+    pose('Neck', tuck, 24, 4 * brace);
+    pose('Head', tuck, 22, 3 * brace);
+    // Spread the elbows before the knees fold, then draw the hands back
+    // only after the protected head and shin guards have passed each other.
+    const guard = smooth(phase / 0.093) * smooth((1 - phase) / 0.2);
     for (const side of ['Left', 'Right']) {
       const sign = side === 'Left' ? 1 : -1;
       pose(side + 'Shoulder', tuck, 0);
-      pose(side + 'Arm', tuck, -69 - 65 * brace - sign * 9, -sign * 72);
-      pose(side + 'ForeArm', tuck, -97 + 38 * brace, sign * 18);
-      pose(side + 'Hand', tuck, -12);
-      pose(side + 'UpLeg', tuck, -116 + sign * 6 + 24 * plant, sign * 7);
-      pose(side + 'Leg', tuck, 137 - 14 * plant);
+      pose(side + 'Arm', guard, -69 - 58 * brace - sign * 9, -sign * 58);
+      pose(side + 'ForeArm', guard, -92 + 35 * brace, sign * 10);
+      pose(side + 'Hand', guard, held && sign < 0 ? -42 : -12);
+      pose(side + 'UpLeg', tuck, -87 + sign * 3 + 18 * plant, sign * 12);
+      pose(side + 'Leg', tuck, 114 - 9 * plant);
       pose(side + 'Foot', tuck, -28);
     }
     support(layers, smooth(phase / 0.1) * smooth((1 - phase) / 0.14));

@@ -4,13 +4,13 @@
     :class="{ 'hotbar-item': isHotbarItem }"
     draggable="true"
     @dragstart="onDragStart"
+    @pointerdown="startPointer"
+    @click.capture="suppressDragClick"
     @dragend="onDragEnd"
     @mouseenter="$emit('hover', $event.target.getBoundingClientRect(), item)"
     @mouseleave="$emit('hover-end')"
   >
-    <div class="item-image-container">
-      <img :src="itemImageSrc" :alt="item.name" class="item-image" />
-      <div v-if="item.quantity > 1" class="item-quantity">{{ item.quantity }}</div>
+    <InventoryTile :id="item.id" :icon="itemImageSrc" :quantity="item.quantity" :name="item.name">
       <div v-if="showSlotNumber && slotNumber" class="slot-number">{{ slotNumber }}</div>
       <button
         v-if="removable"
@@ -20,17 +20,20 @@
       >
         ×
       </button>
-    </div>
+    </InventoryTile>
   </div>
 </template>
 
 <script lang="ts">
 import { defineComponent, computed, ref } from 'vue';
+import InventoryTile from './InventoryTile.vue';
+import { useInventoryDrag } from './useInventoryDrag';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import type { InventoryItemWithPosition } from '@/stores/inventoryStore';
 
 export default defineComponent({
   name: 'InventoryItem',
+  components: { InventoryTile },
 
   props: {
     item: {
@@ -66,6 +69,17 @@ export default defineComponent({
     const isDragging = ref(false);
     const tooltipRef = ref<HTMLElement | null>(null);
 
+    const { startPointer, suppressDragClick } = useInventoryDrag(
+      () => props.item,
+      () => {
+        isDragging.value = true;
+        emit('drag-start');
+      },
+      () => {
+        isDragging.value = false;
+        emit('drag-end');
+      }
+    );
     // Get the item class to access its properties
     const itemClass = inventoryStore.getItemClass(props.item);
 
@@ -95,6 +109,8 @@ export default defineComponent({
 
     return {
       itemImageSrc,
+      startPointer,
+      suppressDragClick,
       onDragStart,
       onDragEnd,
       isDragging,
@@ -114,49 +130,15 @@ export default defineComponent({
   width: 100%;
   height: 100%;
   position: relative;
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-drag: element;
   transition: transform 0.2s ease;
   transform-style: preserve-3d;
 }
 
 .inventory-item:hover {
   transform: scale(1.05);
-}
-
-.item-image-container {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  position: relative;
-  z-index: 2;
-  transform: translateZ(0);
-  &:hover {
-    filter: saturate(1.2);
-  }
-}
-
-.item-image {
-  max-width: 80%;
-  max-height: 80%;
-  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.5));
-}
-
-.item-quantity {
-  position: absolute;
-  top: 5px;
-  left: 5px;
-  background-color: rgba(0, 0, 0, 0.7);
-  color: white;
-  font-size: 10px;
-  min-width: 16px;
-  min-height: 16px;
-  border-radius: 8px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: 2px;
 }
 
 .slot-number {
@@ -169,6 +151,7 @@ export default defineComponent({
 }
 
 .remove-item-btn {
+  pointer-events: auto;
   position: absolute;
   top: 0;
   right: 0;

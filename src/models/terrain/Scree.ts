@@ -52,7 +52,7 @@ export function screeTransforms(
         size * (0.74 + Math.min(0.62, slope * 0.7)) * (part ? 0.21 + 0.37 * random() : 1);
       const yaw = random() * Math.PI * 2;
       const width = radius * (0.61 + random() * 0.61);
-      const height = radius * (0.29 + Math.min(0.35, slope * 0.35) + random() * 0.51);
+      const relief = 0.29 + Math.min(0.35, slope * 0.35) + random() * 0.51;
       const u = Math.floor((x / (resolution - 1)) * splatSize);
       const v = Math.floor((z / (resolution - 1)) * splatSize);
       // Wind exposure varies with local relief. Keep cleared pads and freshly
@@ -60,14 +60,14 @@ export function screeTransforms(
       const chance = random();
       if (slope > 1.2 || chance > 0.64 + slope || splat[4 * (v * splatSize + u) + 1] > 50) continue;
       if (blocked(clearances, positions[i], y, positions[i + 2], radius * 1.5)) continue;
+      const ice = frostAt(
+        (col || 0) * span + positions[i],
+        (row || 0) * span + positions[i + 2],
+        y,
+        Math.min(1, slope)
+      );
+      const height = radius * relief * (0.45 + 0.55 * Math.min(1, slope * 4) + ice * 0.52);
       if (colors) {
-        // Reuse the random orientation so removing a chip cannot shift any later tints.
-        const ice = frostAt(
-          (col || 0) * span + positions[i],
-          (row || 0) * span + positions[i + 2],
-          y,
-          Math.min(1, slope)
-        );
         const dark = Math.min(1, slope * 0.77);
         const tone = 0.78 + (0.52 * yaw) / (2 * Math.PI);
         colors.push(...mineralTint(ice, dark, 0.92 + 0.14 * Math.sin(y * 0.36), tone));
@@ -98,6 +98,76 @@ export function screeTransforms(
   // solid obstacles) identical across detail levels. Sample true grid
   // vertices to keep every exposed flake grounded on modified terrain.
   if (chips) {
+    // Small fans of excavated fines collect just beyond pad edges. Sample
+    // actual vertices, skip access lanes, and reuse the gravel draw. Each site
+    // owns its stream, independent of placement order and streaming history.
+    const spacing = positions[3] - positions[0];
+    for (const site of clearances) {
+      if (!site.apron) continue;
+      const rng = alea(
+        'berm/' + key + '/' + Math.round(site.x * 100) + '/' + Math.round(site.z * 100)
+      );
+      for (let n = 0; n < Math.ceil(site.radius * 2); n++) {
+        const angle = rng() * 2 * Math.PI;
+        for (let k = 0; k < 3; k++) {
+          const a = angle + ((k - 1) * 1.1) / site.radius;
+          const d = site.radius + 0.35 + rng() ** 2 * 2.3;
+          const x = Math.round((site.x + Math.cos(a) * d) / spacing);
+          const z = Math.round((site.z + Math.sin(a) * d) / spacing);
+          const r = (0.09 + 0.32 * rng()) * (k === 1 ? 1 : 0.59);
+          const yaw = a + 1.2 + rng() * 0.75;
+          if (x < 1 || z < 1 || x >= resolution - 1 || z >= resolution - 1) continue;
+          const i = 3 * (z * resolution + x),
+            px = positions[i],
+            py = positions[i + 1],
+            pz = positions[i + 2];
+          if (
+            site.bay !== undefined &&
+            Math.abs((px - site.x) * Math.cos(site.bay) - (pz - site.z) * Math.sin(site.bay)) < 2.4
+          )
+            continue;
+          const u = Math.round((x * (splatSize - 1)) / (resolution - 1)),
+            v = Math.round((z * (splatSize - 1)) / (resolution - 1));
+          if (
+            splat[4 * (u + v * splatSize) + 1] > 20 ||
+            Math.abs(positions[i + 4] - positions[i - 2]) +
+              Math.abs(positions[i + 1 + stride] - positions[i + 1 - stride]) >
+              1.1 ||
+            blocked(clearances, px, py, pz, r * 1.5)
+          )
+            continue;
+          const sin = Math.sin(yaw),
+            cos = Math.cos(yaw);
+          transforms.push(
+            r * cos,
+            0,
+            -r * sin,
+            0,
+            0,
+            r * 0.28,
+            0,
+            0,
+            r * 0.64 * sin,
+            0,
+            r * 0.64 * cos,
+            0,
+            px,
+            py,
+            pz,
+            1
+          );
+          if (colors)
+            colors.push(
+              ...mineralTint(
+                frostAt(col * span + px, row * span + pz, py, 0),
+                0.24,
+                1.04,
+                0.65 + r * 0.85
+              )
+            );
+        }
+      }
+    }
     const shard = alea('windrow/' + key);
     for (let j = 0; j < 315; j++) {
       const x0 = Math.floor(shard() * resolution);
@@ -157,23 +227,42 @@ export function screeTransforms(
   return new Float32Array(transforms);
 }
 
-const materials = new WeakMap<Scene, PBRMaterial>();
+const basalt = new WeakMap<Scene, PBRMaterial>();
+const waterFrost = new WeakMap<Scene, PBRMaterial>();
+const dryFrost = new WeakMap<Scene, PBRMaterial>();
 
 /** One instanced draw per rock profile in each nearby chunk, only the large outcrops cast shadows. */
 const forms = ['bed', 'slab', 'crag'] as const;
 type Form = (typeof forms)[number];
 export function createScree(parent: Mesh, key: string, large = false, form: Form = 'bed'): Mesh {
   const scene = parent.getScene();
+  // A single finish per geographic tile keeps the existing draw budget.
+  // Per-fragment frost, dust and oxide still come from the instance colors.
+  const [column, row] = key.split('_').map(Number);
+  const cap = samplePolarBiome({ x: (column + 0.5) * 128, z: (row + 0.5) * 128 });
+  const co2 = cap.co2Ice > 0.55;
+  const materials = co2 ? dryFrost : cap.waterIce > 0.55 ? waterFrost : basalt;
   let material = materials.get(scene);
   if (!material) {
-    material = new PBRMaterial('Basalt scree', scene);
+    const frost = materials !== basalt && TerrainMaterial.polarStone(scene, co2);
+    material = new PBRMaterial(
+      frost ? (co2 ? 'Dry ice scree' : 'Water ice scree') : 'Basalt scree',
+      scene
+    );
     const stone = TerrainMaterial.cliffAlbedo(scene);
-    if (stone) {
+    if (frost) {
+      material.albedoTexture = frost.color;
+      // Compensate for the blue gain used on dark iron-rich cliff albedo.
+      material.albedoColor.set(0.31, 0.208, 0.166);
+      material.metallicTexture = frost.detail;
+      material.useRoughnessFromMetallicTextureAlpha = true;
+      material.useRoughnessFromMetallicTextureGreen = false;
+    } else if (stone) {
       material.albedoTexture = stone;
       material.albedoColor.set(0.55, 0.68, 0.85);
     } else material.albedoColor = Color3.FromHexString('#815343').toLinearSpace();
     material.metallic = 0;
-    material.roughness = 0.85;
+    material.roughness = frost ? 1 : 0.85;
     detailSurface(material, 'stone');
     materials.set(scene, material);
   }
@@ -311,6 +400,9 @@ export interface RockClearance {
   radius: number;
   /** Rocks can remain below a bridge if they clear the underside. */
   bottom?: number;
+  /** Built footprints alone accumulate a rim of disturbed regolith. */
+  apron?: boolean;
+  bay?: number;
 }
 
 // Keyed by scene so the streaming tick sees one stable snapshot between
@@ -394,14 +486,8 @@ export function outcropTransforms(
     const gx = gradient(center, 3),
       gz = gradient(center, stride);
     const slope = Math.hypot(gx, gz);
-    // Sparse low slabs on plains, frequent broken ledges along scarps.
+    // Frost wedges break the surface into more clusters even on level ground.
     const exposure = Math.min(1, slope * 1.85);
-    if (random() > 0.2 + 0.66 * exposure) continue;
-    const yaw = Math.atan2(gx, gz) + (random() - 0.5) * (1.9 - exposure);
-    const radius = 0.58 + 0.92 * random() + 1.28 * exposure;
-    // A separate stream keeps the candidate positions independent of material
-    // choice. Fragments inherit the parent deposit with small tonal differences.
-    const mineral = alea('mineral-v1-' + key + '-' + cell);
     const heightAtSite = positions[center + 1];
     const ice = frostAt(
       (col || 0) * span + positions[center],
@@ -409,6 +495,12 @@ export function outcropTransforms(
       heightAtSite,
       exposure
     );
+    if (random() > 0.2 + 0.66 * exposure + 0.12 * (1 - exposure) + ice * 0.32) continue;
+    const yaw = Math.atan2(gx, gz) + (random() - 0.5) * (1.9 - exposure);
+    const radius = 0.58 + 0.92 * random() + 1.28 * exposure;
+    // A separate stream keeps the candidate positions independent of material
+    // choice. Fragments inherit the parent deposit with small tonal differences.
+    const mineral = alea('mineral-v1-' + key + '-' + cell);
     const dark = Math.min(1, exposure * 0.58 + mineral() * 0.37);
     const oxide = 0.65 + 0.44 * mineral() + 0.13 * Math.sin(heightAtSite * 0.36);
     const fragments = 1 + Math.floor(random() * (1.6 + 1.35 * exposure));
@@ -419,14 +511,21 @@ export function outcropTransforms(
       const i = 3 * (z * resolution + x);
       const r = radius * (j === 0 ? 1 : 0.34 + random() * 0.38);
       const shape = mineral() + exposure * 0.42;
-      const form: Form = shape < 0.49 ? 'slab' : shape > 0.98 ? 'crag' : 'bed';
+      const plain = Math.max(0, 1 - 2.8 * exposure) * (1 - ice);
+      const form: Form =
+        shape < 0.49 + 0.39 * plain - ice * 0.21
+          ? 'slab'
+          : shape > 0.98 - ice * 0.32
+            ? 'crag'
+            : 'bed';
       const value = (0.71 + mineral() * 0.59) * (1 - 0.47 * dark);
       const tint = mineralTint(ice, dark, oxide, value);
       const height =
         r *
         ((form === 'slab' ? 0.21 : form === 'crag' ? 0.78 : 0.41) +
           exposure * 0.21 +
-          random() * 0.23);
+          random() * 0.23) *
+        (1 - 0.38 * plain + 0.22 * ice);
       const width = r * ((form === 'crag' ? 0.36 : 0.49) + random() * 0.4);
       const angle = yaw + (random() - 0.5) * 0.48;
       const roll = (random() - 0.5) * 0.29;

@@ -1,4 +1,4 @@
-import { strike, toolReach } from '@/models/common/character/ToolMotion';
+import { strike } from '@/models/common/character/ToolMotion';
 import { Vector3, Scene, Mesh, AbstractMesh, Ray } from '@babylonjs/core';
 import { ResourceNode, useTerrainStore } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -7,7 +7,8 @@ import WorldManager from './WorldManager';
 import { samplePolarBiome } from './PolarBiome';
 import * as spawners from './spawners';
 import { Spawner } from './Spawner';
-import { crosshairService } from '@/services/CrosshairService';
+import { pickWorldRay } from './TerrainRayPicker';
+import { crosshairService, type InteractionHandler } from '@/services/CrosshairService';
 
 /**
  * TerrainProcGen handles procedural generation of terrain features
@@ -19,7 +20,8 @@ export default class TerrainProcGen {
   private terrainStore = useTerrainStore();
   private inventoryStore = useInventoryStore();
   private spawnerInstances: Map<string, Spawner> = new Map();
-  private static instance: TerrainProcGen | null = null;
+  private static readonly instances = new WeakMap<Scene, TerrainProcGen>();
+  private handler?: InteractionHandler;
 
   constructor(scene: Scene) {
     this.scene = scene;
@@ -27,14 +29,14 @@ export default class TerrainProcGen {
     this.registerInteractionHandler();
   }
 
-  /**
-   * Get singleton instance
-   */
-  public static getInstance(scene?: Scene): TerrainProcGen {
-    if (!TerrainProcGen.instance && scene) {
-      TerrainProcGen.instance = new TerrainProcGen(scene);
-    }
-    return TerrainProcGen.instance!;
+  /** Share spawners only inside their owning Babylon scene. */
+  public static getInstance(scene: Scene = globalThis.scene): TerrainProcGen {
+    const current = this.instances.get(scene);
+    if (current) return current;
+    const generator = new TerrainProcGen(scene);
+    this.instances.set(scene, generator);
+    scene.onDisposeObservable.addOnce(() => generator.dispose());
+    return generator;
   }
 
   /**
@@ -61,7 +63,8 @@ export default class TerrainProcGen {
    * Register interaction handler with CrosshairService
    */
   private registerInteractionHandler(): void {
-    crosshairService.registerInteractionHandler({
+    this.handler = {
+      icon: 'collect',
       canInteract: (hit) => {
         return hit?.pickedMesh?.metadata?.isResource === true;
       },
@@ -75,7 +78,7 @@ export default class TerrainProcGen {
           resourceType === 'iron' &&
           this.inventoryStore.loadout.hand?.id === 'pickaxe'
         )
-          return [toolReach(hit!, true) || 'Mine iron · up to 2', 'F'];
+          return ['Mine iron · up to 2', 'F'];
         const verb = isLoose ? 'Collect' : 'Mine';
         return [`${verb} ${resourceType}`, 'F'];
       },
@@ -104,20 +107,21 @@ export default class TerrainProcGen {
           spawner.interactWithResource(resourceId, playerId, mesh, hit?.pickedPoint ?? undefined);
         }
       },
-    });
+    };
+    crosshairService.registerInteractionHandler(this.handler);
   }
 
   /**
    * Process a terrain chunk - check if it exists in the store,
    * if not, generate new data and save it.
    */
-  public async processChunk(x: number, y: number): Promise<void> {
+  public async processChunk(x: number, y: number, owner?: Mesh): Promise<void> {
     try {
       // Get or create chunk data using the terrainStore
       const chunkData = await this.terrainStore.getOrCreateChunk(x, y);
 
       // After ensuring chunk data exists, spawn any unmined resources for this chunk
-      await this.spawnResourceNodes(chunkData.resourceNodes, x, y);
+      await this.spawnResourceNodes(chunkData.resourceNodes, x, y, owner);
     } catch (error) {
       console.error(`Failed to process chunk ${x},${y}:`, error);
     }
@@ -129,12 +133,14 @@ export default class TerrainProcGen {
   private async spawnResourceNodes(
     nodes: ResourceNode[],
     chunkX: number,
-    chunkY: number
+    chunkY: number,
+    owner?: Mesh
   ): Promise<void> {
     // Filter for unmined nodes only
     const unminedNodes = nodes.filter((node) => !node.mined);
 
     for (const node of unminedNodes) {
+      if (this.scene.isDisposed || owner?.isDisposed()) return;
       // Skip if already spawned
       if (this.resourceMeshes.has(node.nodeId)) continue;
 
@@ -152,7 +158,7 @@ export default class TerrainProcGen {
       const enginePos = WorldManager.toEngine(globalPos);
 
       try {
-        await this.spawnResourceNode(node, enginePos);
+        await this.spawnResourceNode(node, enginePos, owner);
       } catch (error) {
         console.error(`Failed to spawn resource node ${node.nodeId}:`, error);
       }
@@ -162,7 +168,11 @@ export default class TerrainProcGen {
   /**
    * Spawn a single resource node in the world
    */
-  private async spawnResourceNode(node: ResourceNode, position: Vector3): Promise<void> {
+  private async spawnResourceNode(
+    node: ResourceNode,
+    position: Vector3,
+    owner?: Mesh
+  ): Promise<void> {
     // Get the appropriate spawner for this resource type
     const spawner = this.spawnerInstances.get(node.type);
 
@@ -177,7 +187,7 @@ export default class TerrainProcGen {
       rayStart.y = 1000; // Start from high up
       const ray = new Ray(rayStart, Vector3.Down(), 2000); // Ray length of 2000 units
 
-      const hit = this.scene.pickWithRay(ray, (mesh) => {
+      const hit = pickWorldRay(this.scene, ray, (mesh) => {
         return mesh.metadata?.isTerrainChunk === true && mesh.isEnabled();
       });
 
@@ -193,6 +203,14 @@ export default class TerrainProcGen {
       const mesh = await spawner.spawn(node, finalPosition);
 
       if (mesh) {
+        if (this.scene.isDisposed || owner?.isDisposed()) {
+          this.releaseMesh(mesh);
+          return;
+        }
+        mesh.onDisposeObservable.addOnce(() => {
+          if (this.resourceMeshes.get(node.nodeId) === mesh)
+            this.resourceMeshes.delete(node.nodeId);
+        });
         // Store reference to the mesh
         this.resourceMeshes.set(node.nodeId, mesh);
       }
@@ -230,76 +248,28 @@ export default class TerrainProcGen {
     return this.spawnerInstances.get(resourceType);
   }
 
-  /**
-   * Dispose of a resource mesh
-   */
-  private disposeMesh(nodeId: string): void {
-    const mesh = this.resourceMeshes.get(nodeId);
-    if (mesh) {
-      // Check for particle systems to dispose
-      if (mesh.metadata?.particleSystem) {
-        mesh.metadata.particleSystem.dispose();
-      }
-
-      // Find and dispose parent container if it exists
-      if (mesh.parent && mesh.parent.name.includes('container')) {
-        mesh.parent.dispose();
-      }
-
-      mesh.dispose();
-      this.resourceMeshes.delete(nodeId);
-    }
+  private releaseMesh(mesh: Mesh) {
+    if (mesh.isDisposed()) return;
+    mesh.metadata?.particleSystem?.dispose();
+    if (mesh.parent?.name.includes('container')) mesh.parent.dispose();
+    if (!mesh.isDisposed()) mesh.dispose();
   }
 
-  /**
-   * Clean up resources for a chunk when it's unloaded
-   */
   public cleanupChunk(chunkX: number, chunkY: number): void {
     const chunkId = `${chunkX}_${chunkY}`;
-
-    // Find all resource meshes for this chunk
-    for (const [nodeId, mesh] of this.resourceMeshes.entries()) {
-      if (mesh.metadata?.chunkId === chunkId) {
-        // Check for particle systems to dispose
-        if (mesh.metadata?.particleSystem) {
-          mesh.metadata.particleSystem.dispose();
-        }
-
-        // Find and dispose parent container if it exists
-        if (mesh.parent && mesh.parent.name.includes('container')) {
-          mesh.parent.dispose();
-        }
-
-        mesh.dispose();
-        this.resourceMeshes.delete(nodeId);
-      }
+    for (const mesh of this.resourceMeshes.values()) {
+      if (mesh.metadata?.chunkId === chunkId) this.releaseMesh(mesh);
     }
   }
 
-  /**
-   * Dispose all resources when shutting down
-   */
   public dispose(): void {
-    // Dispose all spawners
-    for (const spawner of this.spawnerInstances.values()) {
-      spawner.dispose();
-    }
-    this.spawnerInstances.clear();
-
-    // Dispose all spawned resources
-    for (const mesh of this.resourceMeshes.values()) {
-      // Check for particle systems to dispose
-      if (mesh.metadata?.particleSystem) {
-        mesh.metadata.particleSystem.dispose();
-      }
-
-      // Find and dispose parent container if it exists
-      if (mesh.parent && mesh.parent.name.includes('container')) {
-        mesh.parent.dispose();
-      }
-
-      mesh.dispose();
-    }
+    if (TerrainProcGen.instances.get(this.scene) === this)
+      TerrainProcGen.instances.delete(this.scene);
+    if (this.handler) crosshairService.unregisterInteractionHandler(this.handler);
+    this.handler = undefined;
+    for (const mesh of this.resourceMeshes.values()) this.releaseMesh(mesh);
     this.resourceMeshes.clear();
+    for (const spawner of this.spawnerInstances.values()) spawner.dispose();
+    this.spawnerInstances.clear();
   }
 }

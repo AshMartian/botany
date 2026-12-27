@@ -83,17 +83,23 @@ beforeEach(async () => {
   db.close();
   expect(await useProductionStore().load()).toBe(true);
   useExcavationToolStore().ready = true;
-  useExcavationToolStore().enabled = true;
   vi.spyOn(Date, 'now').mockReturnValue(10000000);
 });
 afterEach(() => vi.restoreAllMocks());
+async function equipAuger() {
+  const inv = useInventoryStore();
+  await inv.addItem(player, inv.createItemFromId('auger')!);
+  expect(await inv.equipItem(player, inv.getItemById('auger')!.stackId)).toBe(true);
+}
 
 describe('ore persistence and atomic mixed-material grants', () => {
   it('commits one regolith plus two iron ore together with a three-second cooldown and three XP', async () => {
+    await equipAuger();
     fake.cut.mockImplementation(mixedResult);
     const earn = vi.spyOn(useColonyStore(), 'earn');
     await new VolumetricExcavationHandler().onInteract(hit());
     expect(useInventoryStore().items.map((item) => [item.id, item.quantity])).toEqual([
+      ['auger', 1],
       ['regolith', 1],
       ['iron_ore', 2],
     ]);
@@ -106,6 +112,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
     await reload();
     expect(useProductionStore().data).toEqual(committed);
     expect(useInventoryStore().items.map((item) => [item.id, item.quantity])).toEqual([
+      ['auger', 1],
       ['regolith', 1],
       ['iron_ore', 2],
     ]);
@@ -136,16 +143,17 @@ describe('ore persistence and atomic mixed-material grants', () => {
     const before = JSON.parse(JSON.stringify(production.data));
     useInventoryStore().maxInventorySize = 1;
     const earn = vi.spyOn(useColonyStore(), 'earn');
+    await equipAuger();
     fake.cut.mockImplementation(mixedResult);
     await new VolumetricExcavationHandler().onInteract(hit());
     expect(production.message).toMatch(/Inventory full/);
     expect(production.data).toEqual(before);
-    expect(useInventoryStore().items).toEqual([]);
+    expect(useInventoryStore().items.map((i) => i.id)).toEqual(['auger']);
     expect(earn).not.toHaveBeenCalled();
     expect(await saved()).toEqual(before);
     await reload();
     expect(useProductionStore().data).toEqual(before);
-    expect(useInventoryStore().items).toEqual([]);
+    expect(useInventoryStore().items.map((i) => i.id)).toEqual(['auger']);
     console.info(
       'ORE_PERSISTENCE',
       JSON.stringify({

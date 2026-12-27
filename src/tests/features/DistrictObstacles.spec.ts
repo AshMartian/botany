@@ -68,11 +68,17 @@ it('uses actual ground-level cable and pipe dimensions, plus headroom for a load
   ];
   const boxes = obstacles([a, b], [wire, utility('pipe'), utility('belt')], () => 11);
   const legs = boxes.filter((b) => b.id === 'utility:wire');
-  expect(legs).toHaveLength(2);
-  expect(legs[0]).toMatchObject({ x: 12, z: 12, yaw: Math.PI / 2, halfX: 0.065 });
-  expect(legs[1]).toMatchObject({ x: 14, z: 16, yaw: 0 });
-  expect(legs[1].top).toBeCloseTo(11.155);
-  expect(boxes.find((b) => b.id === 'utility:pipe')?.top).toBeCloseTo(11.27);
+  // Repeated anchors collapse. The two tangent legs meet a quarter circle.
+  expect(legs.length).toBeGreaterThan(8);
+  expect(legs[0]).toMatchObject({ z: 12, yaw: Math.PI / 2, halfX: 0.162, bottom: 11 });
+  expect(legs[0].x).toBeCloseTo(12 - 0.58 / 2);
+  expect(legs.at(-1)).toMatchObject({ x: 14, yaw: 0 });
+  expect(legs.at(-1)?.z).toBeCloseTo(16 + 0.58 / 2);
+  for (const box of legs.slice(1, -1)) {
+    expect(Math.hypot(box.x - 13.42, box.z - 12.58)).toBeCloseTo(0.58);
+    expect(box.top).toBeCloseTo(11.276);
+  }
+  expect(boxes.find((b) => b.id === 'utility:pipe')?.top).toBeCloseTo(11.408);
   expect(boxes.find((b) => b.id === 'utility:belt')?.top).toBeGreaterThan(11.815);
   expect(obstacles([a], [wire])).toEqual(obstacles([a]));
 });

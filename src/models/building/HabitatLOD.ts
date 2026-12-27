@@ -198,7 +198,7 @@ class Habitats {
       if (!root.isEnabled()) continue;
       const distance = Vector3.DistanceSquared(root.position, eye);
       const limit = detail ? enter + 5 : enter;
-      let visible = distance <= 12 * 12;
+      let visible = root.metadata?.editingHabitat === true || distance <= 12 * 12;
       if (!visible && distance <= limit * limit) {
         shell.computeWorldMatrix();
         visible = camera.isInFrustum(shell);

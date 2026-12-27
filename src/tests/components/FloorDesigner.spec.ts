@@ -1,12 +1,16 @@
 import { cleanup, fireEvent, render } from '@testing-library/vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { nextTick } from 'vue';
+import { createPinia } from 'pinia';
 import FloorDesigner from '@/views/gui/FloorDesigner.vue';
 
 afterEach(cleanup);
 
 function designer() {
-  const view = render(FloorDesigner, { props: { busy: false, error: '', placed: false } });
+  const view = render(FloorDesigner, {
+    global: { plugins: [createPinia()] },
+    props: { busy: false, error: '', placed: false },
+  });
   const bays = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-bay]'));
   const names = (i: number, n: number) =>
     bays.slice(i, i + n).map((b) => b.getAttribute('aria-label')?.split(' · ')[1]);

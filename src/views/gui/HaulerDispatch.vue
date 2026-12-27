@@ -139,6 +139,8 @@ async function toggle() {
 <style scoped>
 .dispatch {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: 9px;
   font-size: 13px;
   color: #e0f0fa;
@@ -197,6 +199,9 @@ async function toggle() {
 .stop span,
 .legend {
   font-size: 12px;
+}
+.legend {
+  flex-wrap: wrap;
 }
 .legend span::before {
   content: '';

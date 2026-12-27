@@ -1,5 +1,5 @@
 /** Combine completed factory stress runs without repeating the GPU benchmark. */
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -18,10 +18,17 @@ for (const directory of runs) {
   assert(!report[tag], 'Use distinct directory names for each run');
   const { delivered } = await load('line');
   const views = (report[tag] = { delivered });
-  for (const name of ['street', 'floor', 'yard', 'skyline']) {
-    const captures = [await load(name)];
-    if (name !== 'street' && process.env.DISTRICT_REPEAT === '1')
+  const names = ['street', 'floor', 'yard', 'skyline'];
+  // Keep the standard arrival result comparable even when the street hold is present.
+  if ((await readdir(directory)).includes('street-1.json')) names.push('streetHold');
+  for (const name of names) {
+    const hold = name === 'streetHold';
+    const captures = [await load(hold ? 'street' : name)];
+    if (hold) {
+      for (let i = 1; i <= 5; i++) captures.push(await load('street-' + i));
+    } else if (name !== 'street' && process.env.DISTRICT_REPEAT === '1') {
       captures.push(await load(name + '-repeat'));
+    }
     const times = captures.flatMap((c) => c.frameTimes).sort((a, b) => a - b);
     const windows = captures.map(
       ({
@@ -31,6 +38,8 @@ for (const directory of runs) {
         roots,
         roster,
         transit,
+        batches,
+        renderedShuttles,
         zones,
         frame,
         frameTimes,
@@ -53,6 +62,8 @@ for (const directory of runs) {
           roots,
           roster,
           transit,
+          batches,
+          renderedShuttles,
           zones,
           frame,
           frameTimes: frameTimes.map((t) => +t.toFixed(3)),
@@ -64,7 +75,7 @@ for (const directory of runs) {
     );
     const mean = (fn) => average(windows.map(fn));
     const summary = {
-      fps: mean((w) => w.frame.fps),
+      fps: hold ? 1000 / average(times) : mean((w) => w.frame.fps),
       p95_ms: times[Math.ceil(times.length * 0.95) - 1],
       gpu_ms: mean((w) => w.metrics[0]),
       cpu_ms: mean((w) => w.metrics[3]),

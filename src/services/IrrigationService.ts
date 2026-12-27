@@ -1,18 +1,17 @@
+import { startWorksites } from './WorksiteView';
+import { toRaw } from 'vue';
 import { startExcavation } from './ExcavationService';
 import { startOrePresentation } from './OrePresentationService';
 import { startTankPresentation } from './TankPresentationService';
-import { wiredSites } from '@/models/building/SitePlan';
 import { siteLineMeshes } from './SiteLineMeshes';
-import { coatedMetal } from '@/models/scene/SurfaceMaterials';
 import { startOnboarding } from './OnboardingService';
 import { startMachineActivity } from './MachineActivityService';
 import { startStoragePresentation } from './StoragePresentationService';
 import { useRecoveryStore } from '@/stores/recoveryStore';
 import { startRecovery } from './RecoveryService';
 import { useUtilityStore } from '@/stores/utilityStore';
-import { Color3, Mesh, MeshBuilder, Scene, Vector3 } from '@babylonjs/core';
+import { Scene } from '@babylonjs/core';
 import { sceneGroundNavigation, startRovers } from './RoverService';
-import WorldManager from '@/models/terrain/WorldManager';
 import { useColonyStore } from '@/stores/colonyStore';
 import { MATURE_LITRES, SEEDER } from '@/models/machines/Irrigation';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -21,25 +20,6 @@ import BuildingSpawnService from './BuildingSpawnService';
 import { useQuestStore } from '@/stores/questStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
-
-function makeHose(scene: Scene, from: Vector3, to: Vector3) {
-  const path: Vector3[] = [];
-  const segments = Math.max(2, Math.ceil(Vector3.Distance(from, to) * 2));
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
-    const p = Vector3.Lerp(from, to, t);
-    const ground = window.terrainManager?.sampleHeightAtEngine(p.x, p.z);
-    p.y = (ground?.y ?? p.y) + 0.09 + 0.55 * Math.pow(2 * t - 1, 6);
-    path.push(p);
-  }
-  const mesh = MeshBuilder.CreateTube(
-    'irrigation-hose',
-    { path, radius: 0.075, tessellation: 8 },
-    scene
-  );
-  mesh.isPickable = false;
-  return mesh;
-}
 
 export function startIrrigation(scene: Scene) {
   const buildings = useBuildingStore();
@@ -51,31 +31,31 @@ export function startIrrigation(scene: Scene) {
   const excavation = startExcavation(scene);
   startOrePresentation(scene);
   startRovers(scene);
+  startWorksites(scene);
   startMachineActivity(scene);
   startStoragePresentation(scene);
   startTankPresentation(scene);
   startRecovery(scene);
   startOnboarding(scene);
   const renderLines = siteLineMeshes(scene);
-  const hoses = new Map<string, Mesh>();
-  const flowing = coatedMetal(scene, 'irrigation-flow', '#198FAA', 'utility');
-  flowing.emissiveColor = Color3.FromHexString('#074D61');
-  const idle = coatedMetal(scene, 'irrigation-idle', '#805437', 'utility');
   const effect = BuildRegistry.getById(SEEDER)?.onPlacedEffect;
   let elapsed = 0;
-  let lastOrigin = '';
+  let linesPending = false;
   scene.onBeforeRenderObservable.add(() => {
+    // Keep the simulation transaction intact. Route geometry and machine
+    // indicators can consume its committed state on the next frame.
+    if (linesPending) {
+      linesPending = false;
+      renderLines(
+        toRaw(buildings.placedBuildings),
+        toRaw(production.data.lines ?? []),
+        machines.irrigation
+      );
+    }
     elapsed += Math.min(1000, scene.getEngine().getDeltaTime());
     if (elapsed < 1000) return;
     elapsed -= 1000;
     if (!colony.initializeWaterFrame()) return;
-    const origin = WorldManager.getGlobalPlayerPosition(),
-      originKey = `${origin.x}:${origin.z}`;
-    if (lastOrigin !== originKey) {
-      for (const mesh of hoses.values()) mesh.dispose();
-      hoses.clear();
-      lastOrigin = originKey;
-    }
     BuildingSpawnService.reconcileLegacyAnchors();
     void useUtilityStore().reconcile();
     void useRecoveryStore().reconcile();
@@ -85,47 +65,9 @@ export function startIrrigation(scene: Scene) {
       mineOre: (site, state) => excavation.mineOre(site, state),
     }));
     useQuestStore().remember();
-    const lines = production.data.lines ?? [];
-    const disabled = machines.disabledBuildingIds;
-    renderLines(
-      buildings.placedBuildings,
-      lines,
-      wiredSites(buildings.placedBuildings, disabled, lines),
-      disabled
-    );
-    const pipes = lines.filter((l) => l.kind === 'pipe' && !l.paused);
+    linesPending = true;
     const routes = machines.irrigation;
     const grid = machines.powerGridStats;
-    const live = new Set<string>();
-    for (const site of buildings.placedBuildings) {
-      const route = routes.get(site.id);
-      if (!route) continue;
-      for (const target of route.links) {
-        if (
-          pipes.some(
-            (l) =>
-              (l.from === site.id && l.to === target.id) ||
-              (l.to === site.id && l.from === target.id)
-          )
-        )
-          continue;
-        const key = JSON.stringify([site.id, target.id]);
-        live.add(key);
-        let mesh = hoses.get(key);
-        if (!mesh) {
-          const a = site.position,
-            b = target.position;
-          mesh = makeHose(scene, new Vector3(a.x, a.y, a.z), new Vector3(b.x, b.y, b.z));
-          hoses.set(key, mesh);
-        }
-        mesh.material = route.litresPerMinute > 0 ? flowing : idle;
-      }
-    }
-    for (const [key, mesh] of hoses)
-      if (!live.has(key)) {
-        mesh.dispose();
-        hoses.delete(key);
-      }
     const changed = colony.tick(
       buildings.placedBuildings,
       routes,

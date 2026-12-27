@@ -35,10 +35,10 @@ const build = () => {
   const state = newProduction();
   const unit = unitFor(state, 'a');
   unit.bays = emptyBays();
-  unit.bays[0] = { kind: 'mill', recipeId: 'refine_iron', batches: 5, progress: 0 };
+  unit.bays[0] = { kind: 'mill', recipeId: 'refine_iron_ore', batches: 5, progress: 0 };
   unit.bays[1] = { kind: 'press', recipeId: 'craft_wire', batches: 2, progress: 0 };
   unit.belts = [{ from: 0, to: 1, item: 'iron' }];
-  unit.stock = { regolith: 15 };
+  unit.stock = { iron_ore: 10 };
   state.lines = [line('sun', 'a')];
   return { state, unit };
 };
@@ -90,7 +90,7 @@ it('retains a pileup at a stopped press, then drains it without changing materia
   step(state, 100);
   expect(unit.meter?.drawKw).toBe(5.5);
   expect(unit.bays?.[0]?.status).toBe('Waiting for output belt');
-  expect(unit.stock.regolith).toBe(6);
+  expect(unit.stock.iron_ore).toBe(4);
   expect(press.received?.iron).toBe(2);
   expect(unit.belts?.[0].cargo).toEqual({ quantity: 1, progress: 1 });
   const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
@@ -99,9 +99,9 @@ it('retains a pileup at a stopped press, then drains it without changing materia
   second.off = false;
   step(restored, 130);
   expect(restored.units.a.stock.wire).toBe(6);
-  expect(restored.units.a.stock.regolith).toBe(0);
+  expect(restored.units.a.stock.iron_ore).toBe(0);
   expect(second.received?.iron).toBe(1);
-  expect(restored.completed.refine_iron).toBe(5);
+  expect(restored.completed.refine_iron_ore).toBe(5);
 });
 it('shares a generator on branching or cyclic cables, caps packs and isolates a cut relay', () => {
   const { state, unit } = build();

@@ -302,7 +302,7 @@ test('storage inventory and world gauges share stock, capacity and custody witho
       { id: ids.zone, name }
     );
     measurements.push({ ...data, loadDisabled, collectDisabled });
-    if (testInfo.project.name === 'desktop') {
+    if (!testInfo.project.use.hasTouch) {
       await page.evaluate(async (id) => {
         const source = await (await fetch('/src/services/StoragePresentationService.ts')).text(),
           cp = source.match(/from ["']([^"']+@babylonjs_core\.js[^"']*)["']/)?.[1];
@@ -358,7 +358,7 @@ test('storage inventory and world gauges share stock, capacity and custody witho
   await expect(page.getByTestId('storage-custody')).toContainText('4 manifests');
   await page.screenshot({ path: path.join(evidence, `${testInfo.project.name}-reload-menu.png`) });
   await page.getByTestId('machine-close-button').click();
-  if (testInfo.project.name === 'desktop') {
+  if (!testInfo.project.use.hasTouch) {
     await page.locator('#canvas').focus();
     await page.keyboard.press('Shift+KeyB');
   } else {

@@ -62,7 +62,6 @@
         Equipped · {{ colony.activeCore }} ·
         {{ colony.mossRate }} L/min per bed · {{ colony.flightTime }} s per flight
       </p>
-      <RobotWorkshop />
       <CrewRigs />
       <div class="tree">
         <button
@@ -101,8 +100,7 @@
       <header>Foundation · {{ d.names[id] }}</header>
       <p>
         Aim at the surface deck to snap a supported module onto it. For physical quarries,
-        caverns and tunnels, use the Terr-A · 3D excavation controls above, then return to
-        the world and dig at your reticle.
+        caverns and tunnels, craft a Field Auger at the Replicator and select it on your hotbar.
       </p>
       <details v-if="mine" data-testid="legacy-survey-record">
         <summary>Legacy survey record · {{ mine.cells.length }} recorded cells</summary>
@@ -126,7 +124,7 @@
             <p>
               These cells are records from an older save and do not represent physical tunnels.
               Gold marks the old survey origin; white marks its last recorded position.
-              Use the 3D auger above to excavate the actual terrain.
+              Equip the Field Auger to excavate the actual terrain.
             </p>
           </div>
         </div>
@@ -251,7 +249,6 @@ import QuestGuide from './QuestGuide.vue';
 import HabitatPlan from './HabitatPlan.vue';
 import { defaultLayout, swapBay } from '@/services/CrewRoute';
 import ResidentRoster from './ResidentRoster.vue';
-import RobotWorkshop from './RobotWorkshop.vue';
 import CrewRigs from './CrewRigs.vue';
 import { computed } from 'vue';
 import { useColonyStore, skills, Skill, cargo, readiness } from '@/stores/colonyStore';

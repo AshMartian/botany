@@ -1,3 +1,4 @@
+import { chooseOption } from './ui-select.mjs';
 import { gameplayActions } from './ui-actions.mjs';
 
 /** Paid starter continuation: all mutations are normal UI; module reads inspect state. */
@@ -130,7 +131,7 @@ export async function runFreshAutomation(api, ids) {
         if (active.recipeId !== 'refine_iron_ore' || active.batches !== batches) {
           await inspect(ids.processor);
           const panel = page.getByTestId('production-panel');
-          await panel.getByRole('combobox', { name: 'Automatic recipe', exact: true }).selectOption('refine_iron_ore');
+          await chooseOption(panel.getByRole('combobox', { name: 'Automatic recipe', exact: true }), 'refine_iron_ore');
           await panel.getByRole('spinbutton', { name: 'Batches (0 stops order)', exact: true }).fill(String(batches));
           await panel.getByRole('button', { name: 'Save batch order', exact: true }).click();
           await closeMachine();
@@ -147,9 +148,9 @@ export async function runFreshAutomation(api, ids) {
     const before = await state(), beforeRover = before.production.units[ids.rover];
     await inspect(ids.rover);
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }).selectOption(ids.miner);
-    await panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }).selectOption(ids.storage);
-    await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption('iron_ore');
+    await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), ids.miner);
+    await chooseOption(panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }), ids.storage);
+    await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), 'iron_ore');
     await panel.getByRole('button', { name: 'Save transport route', exact: true }).click();
     await waitState((s) => !s.productionBusy && s.production.units[ids.rover]?.sourceId === ids.miner, 15000);
     await closeMachine(); await toggle(ids.rover, true);
@@ -183,7 +184,7 @@ export async function runFreshAutomation(api, ids) {
     }, ids.miner);
     if (!audit.veinId) throw Error('Starter Terr-C has no surveyed Iron Ore within 6–24 m; relocation is needed.');
     await inspect(ids.miner);
-    await page.getByTestId('excavator-resource-target').selectOption(audit.veinId);
+    await chooseOption(page.getByTestId('excavator-resource-target'), audit.veinId);
     await page.getByTestId('save-excavator-resource-target').click();
     await waitState((s) => !s.productionBusy && s.production.units[ids.miner]?.oreDepositId === audit.veinId, 15000);
     await closeMachine();
@@ -212,9 +213,9 @@ export async function runFreshAutomation(api, ids) {
   if (!has('physical-ore-delivery')) {
     await inspect(ids.rover);
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }).selectOption(ids.miner);
-    await panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }).selectOption(ids.storage);
-    await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption('iron_ore');
+    await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), ids.miner);
+    await chooseOption(panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }), ids.storage);
+    await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), 'iron_ore');
     audit.deliveryBaseline ??= (await state()).production.ore.delivered.iron_ore ?? 0;
     await panel.getByRole('button', { name: 'Save transport route', exact: true }).click();
     await waitState((s) => !s.productionBusy && s.production.units[ids.rover]?.itemId === 'iron_ore', 15000);
@@ -232,9 +233,9 @@ export async function runFreshAutomation(api, ids) {
     audit.refinerStockBaseline ??= (await state()).production.units[ids.processor]?.stock.iron_ore ?? 0;
     await inspect(ids.rover);
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }).selectOption(ids.storage);
-    await panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }).selectOption(ids.processor);
-    await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption('iron_ore');
+    await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), ids.storage);
+    await chooseOption(panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }), ids.processor);
+    await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), 'iron_ore');
     await panel.getByRole('button', { name: 'Save transport route', exact: true }).click();
     await waitState((s) => !s.productionBusy && s.production.units[ids.rover]?.destinationId === ids.processor, 15000);
     await closeMachine(); await toggle(ids.rover, true);
@@ -250,7 +251,7 @@ export async function runFreshAutomation(api, ids) {
   if (!has('powered-ore-refining')) {
     await inspect(ids.processor);
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Automatic recipe', exact: true }).selectOption('refine_iron_ore');
+    await chooseOption(panel.getByRole('combobox', { name: 'Automatic recipe', exact: true }), 'refine_iron_ore');
     await panel.getByRole('spinbutton', { name: 'Batches (0 stops order)', exact: true }).fill('1');
     audit.refineBaseline ??= (await state()).production.completed.refine_iron_ore ?? 0;
     audit.refinedStockBaseline ??= (await state()).production.units[ids.processor]?.stock.iron ?? 0;
@@ -271,7 +272,7 @@ export async function runFreshAutomation(api, ids) {
       const completed = materials.production.completed.refine_iron_ore ?? 0;
       await inspect(ids.processor);
       const panel = page.getByTestId('production-panel');
-      await panel.getByRole('combobox', { name: 'Automatic recipe', exact: true }).selectOption('refine_iron_ore');
+      await chooseOption(panel.getByRole('combobox', { name: 'Automatic recipe', exact: true }), 'refine_iron_ore');
       await panel.getByRole('spinbutton', { name: 'Batches (0 stops order)', exact: true }).fill(String(shortfall));
       await panel.getByRole('button', { name: 'Save batch order', exact: true }).click();
       await closeMachine();
@@ -279,9 +280,9 @@ export async function runFreshAutomation(api, ids) {
     }
     await inspect(ids.rover);
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }).selectOption(ids.processor);
-    await panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }).selectOption(ids.storage);
-    await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption('iron');
+    await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), ids.processor);
+    await chooseOption(panel.getByRole('combobox', { name: 'Drop-off buffer', exact: true }), ids.storage);
+    await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), 'iron');
     await panel.getByRole('button', { name: 'Save transport route', exact: true }).click();
     await waitState((s) => !s.productionBusy && s.production.units[ids.rover]?.itemId === 'iron', 15000);
     await closeMachine(); await toggle(ids.rover, true);

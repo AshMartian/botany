@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { test, expect } from '@playwright/test';
 
 test('Terr-D drives around a building, retains cargo through travel/reload, and water depletion keeps its address', async ({
@@ -75,13 +76,11 @@ test('Terr-D drives around a building, retains cargo through travel/reload, and 
   );
   const panel = page.getByTestId('production-panel');
   await expect(panel).toBeVisible();
-  await panel
-    .getByRole('combobox', { name: 'Pickup buffer', exact: true })
-    .selectOption(fixture.source);
-  await panel
-    .getByRole('combobox', { name: 'Drop-off buffer', exact: true })
-    .selectOption(fixture.destination);
-  await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption('iron');
+  await chooseOption(panel
+    .getByRole('combobox', { name: 'Pickup buffer', exact: true }), fixture.source);
+  await chooseOption(panel
+    .getByRole('combobox', { name: 'Drop-off buffer', exact: true }), fixture.destination);
+  await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), 'iron');
   await panel.getByRole('button', { name: 'Save transport route' }).click();
   await expect
     .poll(
@@ -93,7 +92,9 @@ test('Terr-D drives around a building, retains cargo through travel/reload, and 
       { timeout: 40_000 }
     )
     .toBe(4);
+  await page.locator('#machine-manage').click();
   await page.getByTestId('status-power-toggle').click();
+  await page.locator('#machine-automation').click();
   const paused = await page.evaluate(async (id) => {
     const path = '/src/stores/productionStore.ts';
     return JSON.parse(JSON.stringify((await import(path)).useProductionStore().data.units[id]));
@@ -157,7 +158,9 @@ test('Terr-D drives around a building, retains cargo through travel/reload, and 
     ({ truck }) => (window as any).__GAME_DEBUG__.openMachineMenu(truck, 'hauler_01'),
     fixture
   );
+  await page.locator('#machine-manage').click();
   await page.getByTestId('status-power-toggle').click();
+  await page.locator('#machine-automation').click();
   await expect
     .poll(
       () =>

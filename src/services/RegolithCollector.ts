@@ -21,6 +21,9 @@ import TerrainModificationManager from '@/models/terrain/TerrainModificationMana
  * Implements the InteractionHandler interface to integrate with the CrosshairService
  */
 class RegolithCollector implements InteractionHandler {
+  get icon() {
+    return this.mode ? 'terrain' as const : 'collect' as const;
+  }
   private lastCollectionTime = 0;
   private grade?: number;
   public endStroke() {
@@ -58,7 +61,7 @@ class RegolithCollector implements InteractionHandler {
   private get mode() {
     const store = useInventoryStore();
     const tool = store.loadout?.hand?.id;
-    return tool === 'shovel' ? store.shovelMode : tool === 'pickaxe' ? 'Dig' : null;
+    return tool === 'shovel' ? store.shovelMode : tool === 'pickaxe' && !useExcavationToolStore().oreOnly ? 'Dig' : null;
   }
   private get cooldownTime() {
     return 1000;
@@ -81,9 +84,11 @@ class RegolithCollector implements InteractionHandler {
    * Check if the player can interact with the terrain to collect regolith
    */
   public canInteract(hit: PickingInfo | null): boolean {
+    const held = useInventoryStore().loadout?.hand?.id;
     if (
       this.pending ||
-      useExcavationToolStore().enabled ||
+      held === 'auger' || held === 'scanner' || held === 'survey_controller' ||
+      (held === 'pickaxe' && useExcavationToolStore().oreOnly) ||
       hit?.pickedMesh?.metadata?.volumetricTerrain
     )
       return false;
@@ -119,8 +124,6 @@ class RegolithCollector implements InteractionHandler {
     const mode = this.mode;
     if (mode && hit) {
       const inv = useInventoryStore();
-      const reach = toolReach(hit);
-      if (reach) return [reach, 'F'];
       const plan = this.plan(hit);
       const cost = plan?.cost ?? 0;
       const scoop = this.scoop(hit);
@@ -239,7 +242,6 @@ class RegolithCollector implements InteractionHandler {
         kickSoil(hit);
       } else {
         if ((await inventoryStore.addItem(playerId, scoop)) !== 1) return;
-        if (mesh.name.toLowerCase().includes('terrain')) this.modifyTerrainAtPoint(hit, -0.8, 2.5);
         useColonyStore().earn(1);
       }
       this.lastCollectionTime = Date.now();
@@ -250,58 +252,6 @@ class RegolithCollector implements InteractionHandler {
     }
   }
 
-  /**
-   * Modify the terrain at a specific point - this is the core terrain modification function
-   * that gets called when the user interacts with the terrain
-   */
-  private modifyTerrainAtPoint(hitInfo: PickingInfo, delta: number, brushRadius: number) {
-    // If we don't have a hit position, just skip
-    if (!hitInfo || !hitInfo.pickedMesh || !hitInfo.pickedPoint) {
-      return;
-    }
-
-    try {
-      // Ensure modificationManager has the active scene (RegolithCollector is instantiated at import time)
-      const activeScene = globalThis.scene || this.scene;
-      if (activeScene) {
-        this.scene = activeScene;
-        this.modificationManager.setScene(activeScene);
-      }
-
-      const pickedMesh = hitInfo.pickedMesh;
-
-      // Make sure we hit a terrain chunk
-      if (!pickedMesh.metadata || !pickedMesh.metadata.isTerrainChunk) {
-        return;
-      }
-
-      // Get mesh name which contains the chunk coordinates: terrain_chunk_X_Y
-      const meshName = pickedMesh.name;
-
-      // Extract chunk coordinates (the last two parts of the mesh name)
-      const parts = meshName.split('_');
-      const chunkX = parseInt(parts[parts.length - 2], 10);
-      const chunkY = parseInt(parts[parts.length - 1], 10);
-
-      // Engine-space coordinates of hit point
-      const hitX = hitInfo.pickedPoint.x;
-      const hitZ = hitInfo.pickedPoint.z;
-
-      const chunkId = `${chunkX}_${chunkY}`;
-
-      // Deform terrain and paint exposed regolith at the collection point
-      return this.modificationManager.modifyTerrainAtPoint(
-        chunkId,
-        hitX,
-        hitZ,
-        brushRadius,
-        delta,
-        'dug'
-      );
-    } catch (error) {
-      console.error('Error modifying terrain:', error);
-    }
-  }
 }
 
 export default new RegolithCollector();

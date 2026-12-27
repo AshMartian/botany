@@ -1,16 +1,12 @@
+import { PointerLook } from './PointerLook';
+import { crosshairService } from '@/services/CrosshairService';
 import { CameraDrag, isMovementBlocked } from './ControllerJoystick';
 import { usePerformanceStore } from '@/stores/performanceStore';
-import {
-  Scene,
-  KeyboardEventTypes,
-  Observer,
-  Nullable,
-  PointerEventTypes,
-  PointerInfo,
-} from '@babylonjs/core'; // <-- Import PointerEventTypes, PointerInfo
+import type { Scene } from '@babylonjs/core';
+import {useSurveyToolStore} from '@/stores/surveyToolStore';
+import { acceptsShortcut, gameplayCode } from './GameplayKeyboard';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
-import { storeToRefs } from 'pinia'; // <-- Import storeToRefs
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useAppStore } from '@/stores/appStore';
@@ -18,67 +14,59 @@ import { useAppStore } from '@/stores/appStore';
 // Keep track of controller instances for HMR cleanup
 let currentControllerInstance: Controller | null = null;
 
+export function tapGameplayMouse(button: number): void {
+  const building = useBuildingStore();
+  if (building.isPlacing) {
+    if (building.isPlacementPending || (button === 0 && !building.canPlace)) return;
+    crosshairService.interact(['F', 'R', 'X'][button]);
+  } else if (button === 1) {
+    if (globalThis.camera) globalThis.camera.zoomFactor = 1;
+  } else crosshairService.interact(button === 0 ? 'F' : 'E');
+}
+
 export default class Controller {
   sensitiveMouse: number;
-  mouseIsCaptured: boolean | Element;
+  private look?: PointerLook;
   scene: Scene;
 
   // --- Properties to hold listeners/observers for cleanup ---
   private canvasDrag?: CameraDrag;
-  // Babylon receives keyboard events on the canvas. Keep movement working
-  // when a workshop slider or button has focus, including key releases.
-  private workshopKey = (event: KeyboardEvent) => {
-    if (
-      !useMachineStore().isOpen ||
-      !/^(Key[WASDC]|ShiftLeft|ShiftRight)$/.test(event.code) ||
-      event.target === this.scene.getEngine().getRenderingCanvas()
-    )
-      return;
-    if (event.type === 'keydown') {
-      if (
-        isMovementBlocked() ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        (event.target as HTMLElement)?.closest?.('textarea, input[type=text], [contenteditable]')
-      )
-        return;
-      event.preventDefault();
-    }
-    this.moveKey(
-      event.code,
-      event.type === 'keydown' ? KeyboardEventTypes.KEYDOWN : KeyboardEventTypes.KEYUP
-    );
-  };
-  // Change mouse click listener type to handle PointerInfo
-  private _pointerObserver: Nullable<Observer<PointerInfo>> = null; // <-- CHANGE THIS, specify PointerInfo type
-  private _pointerLockChangeListener: (() => void) | null = null;
-  private _pointerLockErrorListener: ((e: Event) => void) | null = null; // Added for error listener
+  private held = new Set<string>();
   private _pointerMoveListener: ((e: MouseEvent) => void) | null = null;
-  private _keyboardObserver: Nullable<Observer<any>> = null; // Use Babylon's Nullable type
 
   constructor() {
     this.sensitiveMouse = 0.004;
-    this.mouseIsCaptured = false;
     this.scene = globalThis.scene;
 
-    // --- CHANGE: Use onPointerObservable for clicks ---
-    this._pointerObserver = this.scene.onPointerObservable.add((pointerInfo) => {
-      this.handlePointerEvent(pointerInfo);
-    });
-    // --- END CHANGE ---
-
-    this._keyboardObserver = this.scene.onKeyboardObservable.add((event) => {
-      this.keyEvent(event);
-    });
-
-    // --- Setup other listeners (pointer lock, move) ---
-    window.addEventListener('keydown', this.workshopKey);
-    window.addEventListener('keyup', this.workshopKey);
-    this.setupPointerLockListeners();
-    this.setupPointerMoveListener();
+    // The touch surface covers the canvas. Use one native path for keys from
+    // the canvas, page and HUD, including releases that arrive in a menu.
+    window.addEventListener('keydown', this.keyDown);
+    window.addEventListener('keyup', this.keyUp, true);
+    window.addEventListener('blur', this.resetKeys);
+    document.addEventListener('visibilitychange', this.visibilityChanged);
     const canvas = document.getElementById('canvas');
-    if (canvas && !useAppStore().isMobile) this.canvasDrag = new CameraDrag(canvas);
+    if (canvas && !useAppStore().isMobile) {
+      this.look = new PointerLook(canvas, () => this.canvasDrag?.reset());
+      this.canvasDrag = new CameraDrag(canvas, {
+        start: (button) => {
+          canvas.focus({ preventScroll: true });
+          if (button === 0 && !useBuildingStore().isPlacing && !useMachineStore().isOpen)
+            this.look?.request();
+        },
+        tap: tapGameplayMouse,
+      });
+      this._pointerMoveListener = (e) => {
+        if (document.pointerLockElement !== canvas || isMovementBlocked()) return;
+        const player = usePlayerStore();
+        if (player.selfPlayerId)
+          player.setRotate(
+            player.selfPlayerId,
+            e.movementY * this.sensitiveMouse,
+            e.movementX * this.sensitiveMouse
+          );
+      };
+      window.addEventListener('pointermove', this._pointerMoveListener);
+    }
     // --- End setup ---
 
     // Track this instance for HMR
@@ -87,372 +75,127 @@ export default class Controller {
     console.log('🎮 Controller instance created.');
   }
 
-  // --- START REPLACEMENT ---
-  private keyEvent(e: any) {
-    if (useAppStore().mapOpen || useAppStore().menuOpen || usePerformanceStore().panelOpen) return;
-    const buildingStore = useBuildingStore(); // Get store instance
-    if (buildingStore.worldBuild) return;
-    const { isPlacing } = storeToRefs(buildingStore); // Get reactive ref
-
-    // --- ADD: Explicitly ignore F/X during placement ---
-    if (isPlacing.value && (e.event.code === 'KeyF' || e.event.code === 'KeyX')) {
-      // console.log('Controller: Ignoring F/X during placement.');
-      return;
-    }
-    // --- END ADD ---
-
-    // Prevent processing if input is focused on specific UI elements
-    const target = e.event.target as HTMLElement;
+  private keyDown = (event: KeyboardEvent) => {
+    const code = gameplayCode(event);
+    const machine = useMachineStore();
+    const walking = /^(Key[WASDC]|ShiftLeft|ShiftRight)$/.test(code);
+    if (!acceptsShortcut(event, !!machine.workshop && walking)) return;
+    const app = useAppStore();
+    const buildings = useBuildingStore();
     if (
-      target.closest(
-        '.inventory-panel, .settings-panel, .build-menu-container, .machine-menu-container, input, textarea, button'
-      )
-    ) {
-      // console.log('Controller: Key event ignored due to focused UI element.');
-      return;
-    }
-
-    const inventoryStore = useInventoryStore();
-    const machineStore = useMachineStore();
-    // const buildingStore = useBuildingStore(); // Already defined above
-    // const { isPlacing } = storeToRefs(buildingStore); // Already defined above
-    const code = e.event.code;
-    const eventType = e.type;
-    if (machineStore.workshop && code === 'Tab') return;
-
-    // --- Prevent Default Browser Actions (Keep relevant ones) ---
-    // Prevent default for Tab if menus are open
-    if (
-      code === 'Tab' &&
-      (inventoryStore.isOpen || buildingStore.isBuildModeActive || machineStore.isOpen)
-    ) {
-      e.event.preventDefault();
-    }
-    if (code === 'KeyI' && !isPlacing.value) {
-      e.event.preventDefault();
-    }
-    // Prevent default for Escape if menus are open (closing handled below)
-    if (
-      code === 'Escape' &&
-      (inventoryStore.isOpen || buildingStore.isBuildModeActive || machineStore.isOpen) &&
-      !isPlacing.value // Keep !isPlacing check
-    ) {
-      e.event.preventDefault();
-    }
-    // --- End Prevent Default ---
-
-    // --- Handle Toggles (B, I, Tab, Escape) ---
-    if (eventType === KeyboardEventTypes.KEYDOWN) {
-      if (code === 'KeyB') {
-        if (e.event.repeat || e.event.metaKey || e.event.ctrlKey || e.event.altKey) return;
-        e.event.preventDefault();
-        if (e.event.shiftKey && !isPlacing.value) buildingStore.toggleBuildMode();
-        else buildingStore.openConstruction();
-        return;
-      }
-      if (code === 'KeyI' || code === 'Tab') {
-        if (machineStore.isOpen) {
-          machineStore.closeMachine();
-        }
-        // Toggle inventory.
-        const openingInventory = !inventoryStore.isInventoryOpen;
-        inventoryStore.toggleInventory();
-        if (openingInventory && document.pointerLockElement) {
-          // --- MODIFICATION: Only exit lock if NOT placing ---
-          if (!isPlacing.value) {
-            document.exitPointerLock(); // Release lock when opening menu
-          }
-        }
-        // Optionally close build menu if inventory opens
-        // if (openingInventory && buildingStore.isBuildModeActive) {
-        //     buildingStore.exitBuildMode();
-        // }
-        return; // Stop processing 'I'/'Tab' further if it toggled inventory
-      }
-      // Handle Escape key for closing menus (only if NOT placing)
-      if (code === 'Escape' && !isPlacing.value) {
-        // Keep !isPlacing check
-        if (machineStore.isOpen) {
-          machineStore.closeMachine();
-          return;
-        }
-        if (inventoryStore.isOpen) {
-          inventoryStore.toggleInventory();
-          return; // Stop processing Escape further
-        }
-        if (buildingStore.isBuildModeActive) {
-          buildingStore.exitBuildMode();
-          return; // Stop processing Escape further
-        }
-        // If no menus open, Escape might release pointer lock (handled by browser/listeners)
-      }
-      // NOTE: Escape during placement is handled by CrosshairService/InteractionHandler (via 'X' key)
-    }
-    // --- End Toggles ---
-
-    if (
-      code === 'KeyR' &&
-      eventType === KeyboardEventTypes.KEYDOWN &&
-      !e.event.repeat &&
-      !isPlacing.value &&
-      inventoryStore.loadout.hand?.id === 'shovel'
+      app.isWorldLoading ||
+      app.mapOpen ||
+      app.menuOpen ||
+      usePerformanceStore().panelOpen ||
+      buildings.worldBuild ||
+      buildings.isBuildModeActive
     )
-      inventoryStore.cycleShovel();
-    // A held pan key must not begin walking when the drone closes.
-    if (!e.event.repeat && !buildingStore.isBuildModeActive) this.moveKey(code, eventType);
-  }
-
-  private moveKey(code: string, eventType: KeyboardEventTypes) {
-    const playerStore = usePlayerStore();
-    const inventoryStore = useInventoryStore();
-    // --- Handle Movement, Jump, Sprint, Hotbar ---
-    // This section now runs regardless of placement mode.
-    const selfPlayer = playerStore.selfPlayer;
-    if (!selfPlayer?.move) {
-      return; // Player not ready for movement commands
+      return;
+    const inventory = useInventoryStore();
+    const target = event.target;
+    if (target instanceof Element && target.closest('button, a[href], [role=button]')) {
+      // A touch action can leave its button focused. Keep native activation
+      // and Tab navigation, while accepting WASD and letter shortcuts.
+      if (code === 'Tab' || code === 'Enter' || code === 'Space') return;
     }
-
-    const forward = { ...selfPlayer.move.forward };
-    let movementChanged = false;
-
-    if (eventType === KeyboardEventTypes.KEYDOWN) {
-      // Movement & Jump
-      if (code === 'KeyW') forward.front = true;
-      else if (code === 'KeyS') forward.back = true;
-      else if (code === 'KeyA') forward.left = true;
-      else if (code === 'KeyD') forward.right = true;
-      else if (code === 'ShiftLeft' || code === 'ShiftRight') forward.sprint = true;
-      else if (code === 'KeyC') forward.walk = true;
-      else if (code === 'Space') playerStore.setJump(selfPlayer.id, true);
-      // Hotbar selection (1-9)
-      else if (code.match(/^Digit[1-9]$/)) {
-        const slotIndex = parseInt(code.replace('Digit', '')) - 1;
-        inventoryStore.setActiveHotbarSlot(slotIndex);
-        // No return here, allow other keys if needed
-      }
-      movementChanged = true; // Assume change on keydown for simplicity here
-    } // End KEYDOWN block
-
-    if (eventType === KeyboardEventTypes.KEYUP) {
-      // Movement & Jump
-      if (code === 'KeyW') forward.front = false;
-      else if (code === 'KeyS') forward.back = false;
-      else if (code === 'KeyA') forward.left = false;
-      else if (code === 'KeyD') forward.right = false;
-      else if (code === 'ShiftLeft' || code === 'ShiftRight') forward.sprint = false;
-      else if (code === 'KeyC') forward.walk = false;
-      else if (code === 'Space') playerStore.setJump(selfPlayer.id, false);
-      movementChanged = true; // Assume change on keyup
-    } // End KEYUP Block
-
-    // Update player state only if movement actually changed
-    if (movementChanged && JSON.stringify(forward) !== JSON.stringify(selfPlayer.move.forward)) {
-      playerStore.setForward(selfPlayer.id, forward);
-    }
-
-    // --- IMPORTANT: Do NOT return early for F/X/Escape here ---
-    // Let these keys fall through so CrosshairService can potentially handle them
-    // based on its own logic and the interaction store.
-    // --- REMOVED explicit handling for F/X ---
-  }
-  // --- END REPLACEMENT ---
-
-  // --- NEW: Handle Pointer Events (Clicks) ---
-  private handlePointerEvent(pointerInfo: PointerInfo) {
-    if (['touch', 'pen'].includes((pointerInfo.event as PointerEvent).pointerType)) return;
-    if (useAppStore().mapOpen || useAppStore().menuOpen || usePerformanceStore().panelOpen) return;
-    const buildingStore = useBuildingStore();
-    const { isPlacing } = storeToRefs(buildingStore); // Get reactive ref
-
-    // --- ADD: Explicitly ignore clicks during placement ---
-    if (isPlacing.value) {
-      // console.log('Controller: Ignoring click during placement.');
+    if (code === 'Escape' && !buildings.isPlacing) {
+      if (machine.isOpen) machine.closeMachine();
+      else if (inventory.isOpen) inventory.toggleInventory();
       return;
     }
-    // --- END ADD ---
-
-    // Specify PointerInfo type
-    // NOTE: Click handling during placement is now primarily in BuildingPlacementService's Interaction Handler
-    // const buildingStore = useBuildingStore(); // Already defined above
-    const inventoryStore = useInventoryStore();
-    const machineStore = useMachineStore();
-
-    // Handle Left Click (Button Index 0)
-    if (pointerInfo.type === PointerEventTypes.POINTERDOWN && pointerInfo.event.button === 0) {
-      // If inventory, build menu, or machine menu is open, don't capture pointer lock
-      if (inventoryStore.isOpen || buildingStore.isBuildModeActive || machineStore.isOpen) {
-        return;
-      }
-
-      // Check if click target should prevent focus capture (keep existing logic)
-      // Cast pointerInfo.event to native MouseEvent to access composedPath
-      const nativeEvent = pointerInfo.event as MouseEvent; // <-- ADDED THIS CAST
-      const checkFocusAvailable = (nativeEvent.composedPath() as HTMLElement[]).find(
-        // <-- USE nativeEvent HERE
-        (item) => {
-          // Check if item is an HTMLElement and has classList
-          // Added build-menu-container / machine-menu-container check
-          if (item?.classList?.contains) {
-            // Added safety check for item and classList
-            return (
-              item.classList.contains('no_focus_game') ||
-              item.classList.contains('build-menu-container') ||
-              item.classList.contains('machine-menu-container') ||
-              item.classList.contains('machine-menu-overlay')
-            );
-          }
-          return false;
-        }
-      );
-
-      // --- MODIFIED: Request pointer lock ONLY if not placing and UI allows ---
-      if (!checkFocusAvailable && !document.pointerLockElement && !isPlacing.value) {
-        // Added !isPlacing.value check
-        void this.requestPointerLock();
-      }
-      // --- END MODIFICATION ---
+    if (machine.isOpen && !(machine.workshop && walking)) return;
+    if (code === 'KeyI' || code === 'Tab') {
+      event.preventDefault();
+      if (event.repeat) return;
+      inventory.toggleInventory();
+      if (inventory.isOpen && document.pointerLockElement && !buildings.isPlacing)
+        document.exitPointerLock?.();
+      return;
     }
-
-    // Handle Right Click (Button Index 2) - Example: Cancel Placement
-    if (pointerInfo.type === PointerEventTypes.POINTERDOWN && pointerInfo.event.button === 2) {
-      // --- REMOVED: Placement-specific right click logic ---
-      // if (buildingStore.isPlacing) {
-      //   // BuildingPlacementService now handles this click via its own pointer observer/interaction handler
-      //   // pointerInfo.event.preventDefault(); // Prevent context menu (handled by service)
-      //   return; // Don't process other click logic
-      // }
-      // --- END REMOVAL ---
-      // Prevent context menu during general gameplay if needed
-      // pointerInfo.event.preventDefault();
+    if (!buildings.isPlacing && /^Digit[0-9]$/.test(code) && !event.repeat) {
+      inventory.setActiveHotbarSlot(code === 'Digit0' ? -1 : Number(code.slice(-1)) - 1);
+      return;
     }
-  }
-  // --- END NEW Pointer Handler ---
-
-  // --- Separate setup functions for listeners ---
-  private setupPointerLockListeners() {
-    this._pointerLockChangeListener = () => {
-      this.mouseIsCaptured = !!document.pointerLockElement; // Use boolean conversion
-
-      // Handle pointer lock release (e.g., user pressed Esc)
-      if (!this.mouseIsCaptured) {
-        console.log('Pointer lock released');
-        // If lock is released unexpectedly while placing, the service should handle cancellation
-        const buildingStore = useBuildingStore();
-        if (buildingStore.isPlacing) {
-          console.log('Pointer lock released during placement, service should cancel.');
-          // The service's watcher on isPlacing should handle cleanup if the store state changes
-          // Or the service could listen for pointerlockchange itself if needed
-          // buildingStore.cancelPlacement(); // Let service handle state change reaction
-        }
-        // Optionally, ensure UI state matches if Esc was used to exit pointer lock
-        // Example: If inventory or build menu should open when Esc releases lock
-        // const inventoryStore = useInventoryStore();
-        // const buildingStore = useBuildingStore();
-        // if (!inventoryStore.isOpen && !buildingStore.isBuildModeActive) {
-        //    // Maybe open a pause menu? Or just log.
-        // }
-      } else {
-        console.log('Pointer lock acquired');
-      }
-    };
-    document.addEventListener('pointerlockchange', this._pointerLockChangeListener, false);
-
-    // Store pointer lock error listener
-    this._pointerLockErrorListener = (event) => {
-      console.warn('Pointer lock error:', event);
-      this.mouseIsCaptured = false;
-    };
-    document.addEventListener('pointerlockerror', this._pointerLockErrorListener);
-  }
-
-  private setupPointerMoveListener() {
-    // Store pointer move listener
-    this._pointerMoveListener = (e) => {
-      if (this.mouseIsCaptured) {
-        // --- Handle Camera Rotation (Existing Logic) ---
-        const rotateX = e.movementY * this.sensitiveMouse;
-        const rotateY = e.movementX * this.sensitiveMouse;
-        const playerStore = usePlayerStore();
-        if (playerStore.selfPlayer) {
-          playerStore.setRotate(playerStore.selfPlayer.id, rotateX, rotateY);
-        }
-        // --- End Camera Rotation ---
-
-        // --- Handle Ghost Rotation (Future) ---
-        // const buildingStore = useBuildingStore();
-        // if (buildingStore.isPlacing) {
-        //    // Potentially update ghost rotation based on mouse movement if needed
-        //    // buildingPlacementService.updateGhostRotation(e.movementX, e.movementY);
-        // }
-        // --- End Ghost Rotation ---
-      }
-    };
-    window.addEventListener('pointermove', this._pointerMoveListener);
-  }
-  // --- End setup functions ---
-
-  private async requestPointerLock() {
-    try {
-      const canvas = document.getElementById('canvas');
-      if (canvas && canvas.requestPointerLock) {
-        // A denied lock still leaves ordinary drag-to-look available.
-        await canvas.requestPointerLock();
-      } else {
-        console.warn('Canvas element not found or requestPointerLock not supported.');
-      }
-    } catch (error) {
-      console.warn('Pointer lock request failed:', error);
-      // Don't set mouseIsCaptured here, let the listener handle it
+    if (isMovementBlocked()) return;
+    if (walking || code === 'Space') {
+      event.preventDefault();
+      if (event.repeat || this.held.has(code)) return;
+      this.held.add(code);
+      this.moveKey(code, true);
+      return;
     }
+    if (event.repeat) return;
+    if (code === 'KeyB') {
+      event.preventDefault();
+      if (event.shiftKey && !buildings.isPlacing) buildings.toggleBuildMode();
+      else buildings.openConstruction();
+    } else if (/^Digit[1-9]$/.test(code)) {
+      inventory.setActiveHotbarSlot(Number(code.slice(-1)) - 1);
+    } else if(code==='KeyR'&&!buildings.isPlacing&&inventory.loadout.hand?.id==='scanner'){useSurveyToolStore().cycle();
+    } else if (code === 'KeyR' && !buildings.isPlacing && inventory.loadout.hand?.id === 'shovel') {
+      inventory.cycleShovel();
+    } else if (/^Key[A-Z]$/.test(code)) {
+      crosshairService.pressKey(code.slice(3));
+    }
+  };
+
+  private keyUp = (event: KeyboardEvent) => {
+    const code = gameplayCode(event);
+    if (code === 'KeyF') crosshairService.releaseTool();
+    if (this.held.delete(code)) this.moveKey(code, false);
+  };
+
+  private resetKeys = () => {
+    this.held.clear();
+    crosshairService.releaseTool();
+    const player = usePlayerStore(),
+      self = player.selfPlayer;
+    if (!self) return;
+    player.setForward(self.id, {
+      front: false,
+      back: false,
+      left: false,
+      right: false,
+      walk: false,
+      sprint: false,
+      isMoving: false,
+    });
+    player.setJump(self.id, false);
+  };
+
+  private visibilityChanged = () => {
+    if (document.hidden) this.resetKeys();
+  };
+
+  private moveKey(code: string, down: boolean) {
+    const player = usePlayerStore(),
+      self = player.selfPlayer;
+    if (!self) return;
+    if (code === 'Space') return player.setJump(self.id, down);
+    const forward = { ...self.move.forward };
+    if (code === 'KeyW') forward.front = down;
+    else if (code === 'KeyS') forward.back = down;
+    else if (code === 'KeyA') forward.left = down;
+    else if (code === 'KeyD') forward.right = down;
+    else if (code === 'KeyC') forward.walk = down;
+    else forward.sprint = this.held.has('ShiftLeft') || this.held.has('ShiftRight');
+    player.setForward(self.id, forward);
   }
 
-  // --- Add cleanup method ---
   public cleanup(): void {
-    console.log('🧹 Cleaning up Controller instance...');
-
-    window.removeEventListener('keydown', this.workshopKey);
-    window.removeEventListener('keyup', this.workshopKey);
+    window.removeEventListener('keydown', this.keyDown);
+    window.removeEventListener('keyup', this.keyUp, true);
+    window.removeEventListener('blur', this.resetKeys);
+    document.removeEventListener('visibilitychange', this.visibilityChanged);
+    this.resetKeys();
     this.canvasDrag?.dispose();
-    // Remove keyboard observer
-    if (this._keyboardObserver) {
-      this.scene.onKeyboardObservable.remove(this._keyboardObserver);
-      this._keyboardObserver = null;
-      console.log('   - Removed keyboard observer');
-    }
-
-    // --- CHANGE: Remove pointer observer ---
-    if (this._pointerObserver) {
-      this.scene.onPointerObservable.remove(this._pointerObserver);
-      this._pointerObserver = null;
-      console.log('   - Removed pointer observer');
-    }
-    // --- END CHANGE ---
-
-    // Remove pointer lock change listener
-    if (this._pointerLockChangeListener) {
-      document.removeEventListener('pointerlockchange', this._pointerLockChangeListener, false);
-      this._pointerLockChangeListener = null;
-      console.log('   - Removed pointer lock change listener');
-    }
-
-    // Remove pointer lock error listener
-    if (this._pointerLockErrorListener) {
-      document.removeEventListener('pointerlockerror', this._pointerLockErrorListener);
-      this._pointerLockErrorListener = null;
-      console.log('   - Removed pointer lock error listener');
-    }
-
+    this.look?.dispose();
+    this.look = undefined;
     // Remove pointer move listener
     if (this._pointerMoveListener) {
       window.removeEventListener('pointermove', this._pointerMoveListener);
       this._pointerMoveListener = null;
       console.log('   - Removed pointer move listener');
-    }
-
-    // Exit pointer lock if still active
-    if (document.pointerLockElement) {
-      document.exitPointerLock();
-      console.log('   - Exited pointer lock');
     }
 
     // Nullify references

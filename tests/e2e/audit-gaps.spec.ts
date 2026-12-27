@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { test, expect } from '@playwright/test';
 
 test('water, funded trade, service, salvage and local playtest controls survive reload', async ({
@@ -76,10 +77,10 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   const utility = page.getByTestId('utility-panel');
   await utility.getByRole('spinbutton', { name: 'Litres' }).fill('2');
   await utility.getByRole('button', { name: 'Refill from bottles' }).click();
-  await expect(utility).toContainText('Stored 2.00');
+  await expect(utility).toContainText('Available · 2.00');
   await utility.getByRole('spinbutton', { name: 'Litres' }).fill('1');
   await utility.getByRole('button', { name: 'Bottle tank water' }).click();
-  await expect(utility).toContainText('Stored 1.00');
+  await expect(utility).toContainText('Available · 1.00');
   await open(ids.truck, 'hauler_01');
   const service = page.getByTestId('service-panel');
   await service.getByRole('button', { name: 'Repair +25' }).click();
@@ -88,8 +89,8 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   await expect(service).toContainText('200.0 / 200 Wh');
   await open(ids.pad, 'landing_pad_01');
   const trade = page.getByTestId('trade-panel');
-  await trade.getByRole('combobox', { name: 'Export Storage Zone' }).selectOption(ids.source);
-  await trade.getByRole('combobox', { name: 'Import Storage Zone' }).selectOption(ids.dest);
+  await chooseOption(trade.getByRole('combobox', { name: 'Export Storage Zone' }), ids.source);
+  await chooseOption(trade.getByRole('combobox', { name: 'Import Storage Zone' }), ids.dest);
   await trade.getByRole('button', { name: 'Save paid trade' }).click();
   await expect(trade).toContainText('Reserved exports: 3 Iron');
   await trade.getByRole('button', { name: 'Pause trade', exact: true }).click();
@@ -107,14 +108,17 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   await trade.getByRole('button', { name: 'Cancel and recover exports' }).click();
   await expect(trade).not.toContainText('Reserved exports');
   await open(ids.tank, 'water_tank_01');
-  await expect(utility).toContainText('Stored 1.00');
+  await expect(utility).toContainText('Available · 1.00');
   await open(ids.truck, 'hauler_01');
   await expect(service).toContainText('Condition 75.0%');
   await expect(service).toContainText('200.0 / 200 Wh');
+  await page.locator('#machine-manage').click();
   await page.getByTestId('machine-action-dismantle').click();
+  await page.getByRole('button', { name: 'Confirm dismantle' }).click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
   // Reopen another console to collect the durable world cache near Terr-A.
   await open(ids.tank, 'water_tank_01');
+  await page.locator('#machine-manage').click();
   const recovery = page.getByTestId('recovery-panel');
   await expect(recovery).toBeVisible();
   await recovery.getByRole('button', { name: 'Collect within 8 m' }).click();

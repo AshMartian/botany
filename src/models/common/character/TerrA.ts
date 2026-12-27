@@ -1,5 +1,4 @@
 import { mountToolMotion } from './ToolMotion';
-import { projectDetailUVs } from '@/models/scene/SurfaceMaterials';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { gearId } from '@/models/inventory/Equipment';
 import { watch } from 'vue';
@@ -32,11 +31,11 @@ import {
   type Surface,
 } from './TerrAShell';
 
-import { FoundryFinish, pigment } from './FoundryFinish';
-import { partColor, partKeys } from './BodyParts';
+import { FoundryFinish, LensTint, pigment } from './FoundryFinish';
+import { colorKeys, partKeys } from './BodyParts';
 import { channels, weathering } from './Workshop';
 
-const pigmentFields = new Set([...Object.keys(channels), ...partKeys.map(partColor)]);
+const pigmentFields = new Set([...Object.keys(channels), ...partKeys.flatMap(colorKeys)]);
 const finishFields = new Set([
   ...pigmentFields,
   ...Object.keys(weathering),
@@ -55,6 +54,7 @@ function equal(a: number[], b: number[]) {
 // Only the rigid sole needs a correction after the human gait is evaluated.
 export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: AnimationGroup[]) {
   const scene = root.getScene(),
+    engine = scene.getEngine(),
     colony = useColonyStore();
   const joints = new Map(
     skeleton.bones.map((b) => [b.name.slice(b.name.lastIndexOf(':') + 1), b.getIndex()])
@@ -146,6 +146,15 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
           mesh = new Mesh('Terr-A ' + (channel === 'paint' ? 'chassis' : channel), scene);
           mesh.parent = body;
           mesh.skeleton = skeleton;
+          // On multisampled WebGL, ANGLE can lose entire skinned layers in a
+          // batch even though every draw callback runs. Submit the preceding
+          // commands at each layer boundary. This does not wait for the GPU.
+          if (!engine.isWebGPU && engine.getCreationOptions().antialias) {
+            mesh.onBeforeDrawObservable.add(() => {
+              if (engine.currentRenderPassId === scene.activeCamera?.renderPassId)
+                engine.flushFramebuffer();
+            });
+          }
           mesh.isPickable = false;
           mesh.sideOrientation = scene.useRightHandedSystem
             ? Material.CounterClockWiseSideOrientation
@@ -154,6 +163,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
           mesh.material = coating;
           if (channel !== 'light' && channel !== 'glass')
             finishes.set(channel, new FoundryFinish(coating));
+          else new LensTint(coating);
           // Small display features need crisp emission. Blurring them in
           // the world glow pass bleeds the hidden face through the helmet.
           glow?.addExcludedMesh(mesh);
@@ -166,29 +176,35 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
         if (coating) {
           coating.dust = d.dust / 100;
           coating.wear = d.wear / 100;
+          mat.detailMap.bumpLevel =
+            channel === 'paint' ? 0.27 + 0.51 * coating.wear : channel === 'trim' ? 0.38 : 0.5;
+          mat.detailMap.diffuseBlendLevel = 0.07 + 0.16 * coating.wear;
         }
-        const [hex, metal, rough] = layers[channel];
+        const [, metal, rough] = layers[channel];
         mat.metallic = metal;
         mat.roughness = rough;
         if (!repaint && !(channel === 'light' && changed('brightness'))) continue;
-        mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
-        mat.emissiveColor = mat.albedoColor.scale(
+        mat.albedoColor = Color3.White();
+        mat.emissiveColor = Color3.White().scale(
           channel === 'light' ? (1.05 * d.brightness) / 100 : channel === 'glass' ? 0.08 : 0
         );
         const data = new VertexData();
-        const exposed = channel !== 'light' && channel !== 'glass';
-        mesh.useVertexColors = exposed;
-        if (exposed) {
-          data.colors = pigment(batch, mat.albedoColor, d);
-          mat.albedoColor = Color3.White();
-        }
+        mesh.useVertexColors = true;
+        data.colors = pigment(batch, channel, d);
         if (!rebuild) {
           if (data.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, data.colors);
           continue;
         }
         if (batch.uvs) {
           data.uvs = new Float32Array(batch.uvs);
-          if (d.finish !== previous?.finish) {
+          if (channel !== 'paint' && !mat.bumpTexture) {
+            mat.bumpTexture = new Texture(hullNormal('Satin'), scene, false, false);
+            mat.bumpTexture.gammaSpace = false;
+            mat.bumpTexture.name = 'Terr-A machined normal';
+            mat.invertNormalMapX = !scene.useRightHandedSystem;
+            mat.invertNormalMapY = scene.useRightHandedSystem;
+          }
+          if (channel === 'paint' && d.finish !== previous?.finish) {
             pending?.dispose();
             const texture = new Texture(hullNormal(d.finish), scene, false, false);
             texture.name = 'Terr-A ' + d.finish + ' normal';
@@ -207,7 +223,6 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
             else texture.onLoadObservable.addOnce(bind);
           }
         }
-        if (exposed && !batch.uvs) data.uvs = projectDetailUVs(batch.positions);
         const positions = new Float32Array(batch.positions);
         const normals = new Float32Array(batch.normals);
         // A continuous edit usually changes only the surface geometry.
@@ -256,7 +271,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
     // Excavation can drop the feet into a landing animation. Keep the
     // recovering grip through the brace, before checking ground clearance.
     const carry =
-      !roll && (fall || landing) && (item === 'pickaxe' || item === 'shovel')
+      !roll && (fall || landing) && (item === 'pickaxe' || item === 'shovel' || item === 'auger')
         ? () => toolMotion(item, false, true)
         : undefined;
     if (roll || (!carry && (fall || landing))) toolMotion(item, true);

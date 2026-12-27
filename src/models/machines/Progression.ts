@@ -5,20 +5,37 @@ import { productionItem } from './Production';
 /** Expand missing construction materials through live recipes, retaining batch leftovers.
  * This is a shopping/crafting guide, not a second economy or a payment path.
  */
+export type PlanningMode = 'deposits' | 'field-bootstrap';
+
+export function planCrafting(
+  recipeId: string,
+  inventory: Record<string, number>,
+  buffered: Record<string, number> = {},
+  mode: PlanningMode = 'deposits'
+) {
+  const recipe = CraftingRegistry.getById(recipeId);
+  if (!recipe) throw new Error('Recipe unavailable.');
+  const plan = planMaterials(recipe.inputs, inventory, buffered, mode);
+  plan.steps.push({ recipeId: recipe.id, batches: 1 });
+  return plan;
+}
+
 export function planConstruction(
   blueprintId: string,
   inventory: Record<string, number>,
-  buffered: Record<string, number> = {}
+  buffered: Record<string, number> = {},
+  mode: PlanningMode = 'deposits'
 ) {
   const blueprint = BuildRegistry.getById(blueprintId);
   if (!blueprint) throw new Error('Blueprint unavailable.');
-  return planMaterials(blueprint.resourceCost, inventory, buffered);
+  return planMaterials(blueprint.resourceCost, inventory, buffered, mode);
 }
 
 export function planMaterials(
   cost: Record<string, number>,
   inventory: Record<string, number>,
-  buffered: Record<string, number> = {}
+  buffered: Record<string, number> = {},
+  mode: PlanningMode = 'deposits'
 ) {
   const available = new Map(
     Object.entries(inventory).map(([name, quantity]) => [name.toLowerCase(), quantity])
@@ -46,20 +63,28 @@ export function planMaterials(
     const recipes = CraftingRegistry.getAllRecipes().filter(
       (recipe) => productionItem(recipe.outputItemId).name.toLowerCase() === key
     );
-    // Use stock on hand first. A new colony can still make reinforcement from
-    // surface regolith without opening a mine for the optional vein recipes.
-    const recipe =
-      recipes.find((r) =>
-        Object.entries(r.inputs).every(([input, amount]) => {
-          const id = input.toLowerCase();
-          return (
-            (available.get(id) ?? 0) + (bank.get(id) ?? 0) >=
-            amount * Math.ceil(needed / r.outputQuantity)
-          );
-        })
-      ) ??
-      recipes.find((r) => r.inputs.Regolith !== undefined) ??
-      recipes[0];
+    const funded = (r: (typeof recipes)[number]) =>
+      Object.entries(r.inputs).every(([input, amount]) => {
+        const id = input.toLowerCase();
+        return (
+          (available.get(id) ?? 0) + (bank.get(id) ?? 0) >=
+          amount * Math.ceil(needed / r.outputQuantity)
+        );
+      });
+    // First tools use finite loose iron. Real ice-derived water is planned only
+    // when available; dry soil must not become a bootstrap water source.
+    const fieldMaterial = mode === 'field-bootstrap' && (key === 'iron' || key === 'water');
+    const ready = recipes.find(
+      (r) => (!fieldMaterial || r.inputs.Regolith === undefined) && funded(r)
+    );
+    const recipe = fieldMaterial
+      ? ready
+      : (ready ??
+        (mode === 'field-bootstrap' && key === 'silicon'
+          ? recipes.find((r) => r.id === 'refine_silicon')
+          : undefined) ??
+        recipes.find((r) => r.tags.includes('Ore')) ??
+        recipes[0]);
     if (!recipe) {
       gather[name] = (gather[name] ?? 0) + needed;
       return;

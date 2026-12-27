@@ -184,4 +184,117 @@ export async function measureDistrict({ page, pose, capture, out }) {
     if (key !== 'assembler-store1')
       assert(Object.values(value)[0] < Object.values(start.depots[key])[0]);
   console.log('Deliveries', finish.depots['assembler-store1'], finish.completed);
+  if (process.env.DISTRICT_VERIFY_GPU === '1')
+    await verifyDistrictGpu(page, pose, [floor, yard, city], out);
+}
+
+// WebGL readback deliberately runs after all performance windows. In particular,
+// turn from one interior to many buildings, growing a partial instance buffer.
+async function verifyDistrictGpu(page, pose, views, out) {
+  const checks = [];
+  for (const [name, ...camera] of views) {
+    await pose(...camera);
+    const result = await page.evaluate(async () => {
+      const s = window.scene;
+      const gl = s.getEngine()._gl;
+      const mismatched = [];
+      const read = () => {
+        const active = s.getActiveMeshes();
+        const draws = active.data.slice(0, active.length).filter((m) => m.metadata?.districtBatch);
+        let count = 0;
+        const rotors = [];
+        const previous = gl.getParameter(gl.COPY_READ_BUFFER_BINDING);
+        try {
+          for (const draw of draws) {
+            const n = draw.thinInstanceCount;
+            const gpu = new Float32Array(n * 16);
+            gl.bindBuffer(
+              gl.COPY_READ_BUFFER,
+              draw.getVertexBuffer('world0').getBuffer().underlyingResource
+            );
+            gl.getBufferSubData(gl.COPY_READ_BUFFER, 0, gpu);
+            const cpu = draw._thinInstanceDataStorage.matrixData;
+            if (
+              !gpu.every((v, i) => Number.isFinite(v) && v === cpu[i]) ||
+              draw.isPickable ||
+              draw.checkCollisions
+            )
+              mismatched.push(draw.name);
+            if (draw.name.endsWith('_airfoil_hull'))
+              for (let i = 0; i < n; i++) rotors.push(gpu.slice(i * 16, i * 16 + 16));
+            count += n;
+          }
+        } finally {
+          gl.bindBuffer(gl.COPY_READ_BUFFER, previous);
+        }
+        return { draws: draws.length, count, rotors };
+      };
+      // Thin instance slots are compacted on each selection. A rotating
+      // blade can enter the frustum between samples. Use the stationary
+      // hub as identity, with the source pose for initially culled blades.
+      const hub = (m) => m.slice(12, 15).join(',');
+      const poses = () => {
+        const matrices = new Map();
+        for (const mesh of s.meshes) {
+          if (!mesh.isAnInstance || !mesh.sourceMesh?.name.endsWith('_airfoil_hull')) continue;
+          const matrix = mesh.computeWorldMatrix().m.slice();
+          const key = hub(matrix);
+          if (matrices.has(key)) throw new Error('Duplicate rotor hub ' + key);
+          matrices.set(key, matrix);
+        }
+        return matrices;
+      };
+      const initial = poses();
+      const first = read();
+      const visible = new Map(first.rotors.map((m) => [hub(m), m]));
+      // Wall time alone can elapse while the browser is blocked on readback.
+      const until = performance.now() + 350;
+      for (let frames = 0; frames < 3 || performance.now() < until; frames++)
+        await new Promise((resolve) => s.onAfterRenderObservable.addOnce(() => resolve()));
+      const last = read();
+      const current = poses();
+      const seen = new Set();
+      let entered = 0;
+      const spinning = last.rotors.filter((v) => {
+        const key = hub(v);
+        if (seen.has(key)) throw new Error('Duplicate GPU rotor ' + key);
+        seen.add(key);
+        const actual = current.get(key);
+        if (!actual || !v.every((n, i) => Math.abs(n - actual[i]) < 0.0001))
+          mismatched.push('rotor pose ' + key);
+        if (!visible.has(key)) entered++;
+        const previous = visible.get(key) ?? initial.get(key);
+        return previous && v.slice(0, 12).some((n, j) => Math.abs(n - previous[j]) > 0.001);
+      }).length;
+      const solids = s.meshes.filter(
+        (m) =>
+          m.metadata?.type === 'placedBuilding' &&
+          m.isAnInstance &&
+          m.isPickable &&
+          m.checkCollisions
+      );
+      const shadows = s.lights.flatMap(
+        (l) => l.getShadowGenerator()?.getShadowMap()?.renderList ?? []
+      );
+      return {
+        draws: last.draws,
+        instances: last.count,
+        rotors: last.rotors.length,
+        spinning,
+        entered,
+        solids: solids.length,
+        casters: solids.filter((m) => shadows.includes(m)).length,
+        mismatched,
+      };
+    });
+    checks.push({ name, ...result });
+    await page.screenshot({ path: path.join(out, name + '-check.png') });
+  }
+  await writeFile(path.join(out, 'gpu.json'), JSON.stringify(checks, null, 2));
+  for (const check of checks) {
+    assert.deepEqual(check.mismatched, []);
+    assert(check.instances > 0 && check.casters > 0);
+    assert.equal(check.spinning, check.rotors);
+    if (check.name === 'skyline') assert(check.rotors >= 50);
+  }
 }

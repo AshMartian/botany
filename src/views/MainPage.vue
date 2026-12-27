@@ -22,7 +22,7 @@
             {{ $t('message.play') }} <span>↗</span>
           </button>
         </div>
-        <a class="habitat-link" href="/habitat-tour.html?shift">
+        <a v-if="showDemos" class="habitat-link" href="/habitat-tour.html?shift">
           Explore the habitat <span aria-hidden="true">↗</span>
         </a>
         <div class="play">
@@ -46,6 +46,7 @@
 import WorldBuildIcon from './gui/WorldBuildIcon.vue';
 import { useAppStore } from '@/stores/appStore';
 const app = useAppStore();
+const showDemos = import.meta.env.VUE_APP_DEMOS !== false;
 </script>
 <style scoped>
 .mission-home {

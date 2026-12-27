@@ -25,10 +25,53 @@ npm-debug.log*
 /coverage
 /dist
 /node_modules
-/platforms
-/plugins
-/www
-/src/config.ts
-
+# Local environment overrides; checked-in examples remain available to contributors.
 .env
+.env.*
+!.env.example
+!.env.*.example
 .aider*
+
+# Python asset-tool caches and environments.
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Native signing credentials belong in local secure storage or CI secrets.
+*.p12
+*.pfx
+*.p8
+gha-creds-*.json
+*.jks
+*.keystore
+*.mobileprovision
+*.provisionprofile
+/private_keys/
+/src-tauri/gen/android/keystore.properties
+
+# Local immutable game candidates and performance staging
+/.releases
+/dist-performance
+/dist-raised-lake
+/dist-app
+/.vite-*/
+
+# Commit native project sources and lockfiles; ignore only generated build state.
+/src-tauri/target/
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/.kotlin/
+/src-tauri/gen/android/build/
+/src-tauri/gen/android/app/build/
+/src-tauri/gen/android/local.properties
+/src-tauri/gen/apple/build/
+/src-tauri/gen/apple/DerivedData/
+/scripts/terr-a-material/target/
+
+/benchmark-results
+/dist-benchmark
+/.benchmark-work
+/test-results
+/playwright-report
+
+/playtest-results

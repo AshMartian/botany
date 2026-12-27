@@ -1,0 +1,152 @@
+import type { FloorPoint } from '@/models/building/FactoryLayout';
+import { setCutaway } from '@/models/building/FactoryVisibility';
+import {
+  Mesh,
+  ShaderMaterial,
+  Constants,
+  VertexData,
+  type AbstractMesh,
+  type Scene,
+} from '@babylonjs/core';
+import { toRaw } from 'vue';
+
+function overlay(source: AbstractMesh, name: string) {
+  const mesh = new Mesh(name, source.getScene());
+  mesh.parent = source;
+  mesh.isPickable = false;
+  mesh.checkCollisions = false;
+  return mesh;
+}
+
+// An instance and its siblings share a material. Render a depth-tested
+// additive pass on just the inspected geometry instead of tinting the master.
+export function droneGlow(
+  scene: Scene,
+  id: string,
+  bay?: number,
+  path?: FloorPoint[],
+  targets?: readonly AbstractMesh[]
+) {
+  scene = toRaw(scene);
+  const meshes = (targets ?? scene.meshes).filter(
+    (m) =>
+      m.isVisible &&
+      m.isEnabled() &&
+      m.geometry &&
+      (targets || m.metadata?.buildingId === id || m.metadata?.siteLineId === id) &&
+      (!path || m.metadata?.internalConveyor) &&
+      (bay === undefined || m.metadata?.factoryBay === bay)
+  );
+  if (!meshes.length) return;
+  const material = new ShaderMaterial(
+    'drone-rim',
+    scene,
+    {
+      vertexSource: `precision highp float;
+    attribute vec3 position,normal;
+    uniform mat4 worldViewProjection,worldView;
+    varying float glow;
+    #ifdef BELT
+    varying vec2 floorPosition;
+    #endif
+    void main(){
+      #ifdef BELT
+      floorPosition=position.xz;
+      #endif
+      vec3 n=normalize(mat3(worldView)*normal);
+      vec3 v=normalize((worldView*vec4(position,1.)).xyz);
+      glow=.11+.59*pow(max(0.,1.-abs(dot(v,n))),2.);
+      gl_Position=worldViewProjection*vec4(position,1.);
+    }`,
+      fragmentSource: `precision highp float;
+    varying float glow;
+    #ifdef BELT
+    varying vec2 floorPosition;
+    uniform vec4 spans[5];
+    #endif
+    void main(){
+      #ifdef BELT
+      float d=1000.;
+      for(int i=0;i<5;i++){
+        vec4 span=spans[i];
+        d=min(d,length(floorPosition-clamp(floorPosition,span.xy,span.zw)));
+      }
+      if(d>.39) discard;
+      gl_FragColor=vec4(.12,1.,.84,.4+glow);
+      #else
+      gl_FragColor=vec4(.12,.89,1.,glow);
+      #endif
+    }`,
+    },
+    {
+      attributes: ['position', 'normal'],
+      uniforms: ['worldViewProjection', 'worldView', ...(path ? ['spans'] : [])],
+      defines: path ? ['#define BELT'] : [],
+      needAlphaBlending: true,
+    }
+  );
+  if (path) {
+    // The joined conveyor frame is one mesh. Mask the glow to the two
+    // spurs, two trunks and one rear crossing of the selected route.
+    const spans = path.slice(1).flatMap((p, i) => {
+      const q = path[i];
+      return [Math.min(p.x, q.x), Math.min(p.z, q.z), Math.max(p.x, q.x), Math.max(p.z, q.z)];
+    });
+    while (spans.length < 20) spans.push(100, 100, 100, 100);
+    material.setArray4('spans', spans);
+  }
+  material.alphaMode = Constants.ALPHA_ADD;
+  material.disableDepthWrite = true;
+  material.zOffset = -2;
+  const pass = meshes.map((m) => {
+    const mesh = overlay(m, 'drone-glow');
+    m.geometry?.applyToMesh(mesh);
+    mesh.material = material;
+    return mesh;
+  });
+  return () => {
+    for (const mesh of pass) mesh.dispose();
+    material.dispose();
+  };
+}
+
+// Shells batch the slab, walls and roof by finish. Keep low triangles on
+// temporary visual meshes. Original colliders, lights and other sites stay live.
+export function openFactoryRoof(scene: Scene, id: string) {
+  const root = toRaw(scene).getTransformNodeByName('placed_' + id + '_root');
+  if (root) setCutaway(root, true);
+  const shell = toRaw(scene).meshes.filter(
+    (m) =>
+      m.metadata?.buildingId === id &&
+      m.name.includes('_industrial_factory_') &&
+      m.isVisible &&
+      m.geometry
+  );
+  const floor = shell.map((m) => {
+    if (!m.geometry) return;
+    const data = VertexData.ExtractFromGeometry(m.geometry, true, true);
+    const indices = data.indices,
+      xyz = data.positions;
+    if (!indices || !xyz) return;
+    const kept: number[] = [];
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = indices[i],
+        b = indices[i + 1],
+        c = indices[i + 2];
+      if (Math.max(xyz[3 * a + 1], xyz[3 * b + 1], xyz[3 * c + 1]) < 2.75) kept.push(a, b, c);
+    }
+    m.isVisible = false;
+    if (!kept.length) return;
+    data.indices = kept;
+    const mesh = overlay(m, 'drone-cutaway');
+    data.applyToMesh(mesh);
+    mesh.material = m.material;
+    mesh.receiveShadows = true;
+    return mesh;
+  });
+  return () => {
+    if (root) setCutaway(root, false);
+    for (const mesh of floor) mesh?.dispose();
+    for (const m of shell) if (!m.isDisposed()) m.isVisible = true;
+  };
+}

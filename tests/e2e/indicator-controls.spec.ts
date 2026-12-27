@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { chooseOption } from './helpers/selection';
 
 async function spawn(page: Page, distance = 5) {
   await page.goto('/?quality=low');
@@ -97,9 +98,9 @@ test('inspect a pole, remap keys and use a held gamepad button once', async ({ p
   await page.screenshot({ path: info.outputPath('lamp-inspect.png') });
   await page.getByRole('button', { name: 'Open mission menu' }).click();
   await page.getByRole('button', { name: 'Machine controls' }).click();
-  await page.getByLabel('Quick action key').selectOption('J');
-  await page.getByLabel('Toggle standby gamepad').selectOption('RB');
-  await page.getByLabel('Open console gamepad').selectOption('Y');
+  await chooseOption(page.getByLabel('Quick action key'), 'J');
+  await chooseOption(page.getByLabel('Toggle standby gamepad'), 'RB');
+  await chooseOption(page.getByLabel('Open console gamepad'), 'Y');
   await page.screenshot({ path: info.outputPath('controls.png') });
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await page.getByRole('button', { name: 'Resume mission' }).click();
@@ -168,7 +169,8 @@ test('a distant indicator is read only and an obstruction hides it', async ({ pa
 test.describe('phone', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
   test('inspect the warning and tap to supply', async ({ page }, info) => {
-    await spawn(page);
+    // Keep the top of the sign within the phone camera boom's pitch range.
+    await spawn(page, 7.2);
     await aim(page, 'warning');
     const card = page.getByTestId('machine-glance');
     await expect(card).toContainText('Batches left');

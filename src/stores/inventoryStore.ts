@@ -6,6 +6,7 @@ import {
 } from '@/models/machines/ConstructionPayment';
 // src/stores/inventoryStore.ts
 import { equipment, gearId, type EquipmentSlot } from '@/models/inventory/Equipment';
+import { SurveyScout } from '@/models/inventory/SurveyScout';
 import { Tool } from '@/models/inventory/Tool';
 import { defineStore } from 'pinia';
 import { toRaw } from 'vue';
@@ -886,13 +887,17 @@ export const useInventoryStore = defineStore('inventory', {
           this.setActiveHotbarSlot(item.position.index);
           return true;
         }
+        if (remove) {
+          if (this.loadout.hand?.stackId === stackId) this.setActiveHotbarSlot(-1);
+          return true;
+        }
         const type = remove ? 'inventory' : 'hotbar';
         const count = remove ? this.maxInventorySize : 9;
         let index = 0;
         while (index < count && this.getItemAtPosition(type, index)) index++;
         if (index === count) {
           if (remove) return false;
-          index = this.activeHotbarSlot;
+          index = Math.max(0, this.activeHotbarSlot);
         }
         const target = this.getItemAtPosition(type, index);
         const next = this.items.map((other) =>
@@ -968,7 +973,7 @@ export const useInventoryStore = defineStore('inventory', {
 
     // set active hotbar slot
     setActiveHotbarSlot(slotIndex: number) {
-      if (Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < 9) {
+      if (Number.isInteger(slotIndex) && slotIndex >= -1 && slotIndex < 9) {
         this.activeHotbarSlot = slotIndex;
       }
     },
@@ -1013,6 +1018,7 @@ export const useInventoryStore = defineStore('inventory', {
      * @returns The item class instance or null if not found
      */
     createItemClassFromId(id: string, quantity = 1) {
+      if (id === 'survey_scout') return new SurveyScout(quantity);
       const key = gearId(id);
       if (key) return key === 'pickaxe' ? new items.Pickaxe(quantity) : new Tool(key, quantity);
       const itemClasses = items;

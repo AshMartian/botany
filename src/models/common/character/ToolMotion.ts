@@ -33,7 +33,10 @@ export function toolReach(hit: PickingInfo, pick = false) {
   const v = hit.pickedPoint.subtract(root.position);
   const distance = Math.hypot(v.x, v.z);
   if (distance < 0.42) return 'Aim farther ahead';
-  if (distance > (pick ? 1.55 : 1.42) || Math.hypot(distance - 0.36, v.y - 1.06) > 1.61)
+  // The shovel can lower its grip through the downhill crouch. Leave
+  // horizontal reach and the measured 25 mm contact gate unchanged.
+  const reach = !pick && v.y < 0 ? 1.61 + Math.min(0.04, -v.y * 0.1) : 1.61;
+  if (distance > (pick ? 1.55 : 1.42) || Math.hypot(distance - 0.36, v.y - 1.06) > reach)
     return 'Move closer';
   return '';
 }
@@ -122,9 +125,9 @@ function fittedArm(skeleton: Skeleton, name: 'Left' | 'Right') {
       arm.normalize();
       const mid = (upper * upper + r * r - lower * lower) / (2 * r);
       const pole = side
-        .scale(sign * 0.83)
-        .subtract(up.scale(0.72))
-        .subtract(forward.scale(0.52));
+        .scale(sign * 1.75)
+        .subtract(up.scale(0.52))
+        .add(forward.scale(1.5));
       const joint = a
         .add(arm.scale(mid))
         .add(planar(pole, arm).scale(Math.sqrt(Math.max(0, upper * upper - mid * mid))));
@@ -173,6 +176,9 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
   const rig: { root: AbstractMesh; stroke?: Stroke } = { root };
   rigs.set(scene, rig);
   const bone = (name: string) => skeleton.bones.find((b) => b.name.endsWith(':' + name))!;
+  const sternum = bone('Spine2');
+  const chestNode = sternum.getTransformNode();
+  if (!chestNode) throw Error('Missing Terr-A chest transform');
   const spine = bone('Spine').getTransformNode()!;
   const right = fittedArm(skeleton, 'Right');
   const left = fittedArm(skeleton, 'Left');
@@ -201,7 +207,7 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     if (rigs.get(scene) === rig) rigs.delete(scene);
   });
   return (item?: string, interrupted = false, settling = false) => {
-    const wielded = item === 'pickaxe' || item === 'shovel';
+    const wielded = item === 'pickaxe' || item === 'shovel' || item === 'auger';
     if (interrupted || !wielded) {
       if (wielded) setLength(-0.41);
       return cancel();
@@ -276,28 +282,42 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
       );
       aim(head, normal, Vector3.Lerp(normal, up, 0.58 * work));
     }
+    const chestAxis = Vector3.TransformNormal(
+      Vector3.Forward(),
+      sternum.getAbsoluteInverseBindMatrix().multiply(chestNode.computeWorldMatrix(true))
+    ).normalize();
+    // Swing the clavicles around the chest before measuring arm reach.
+    for (const arm of [right, left]) {
+      const collar = arm.shoulder.parent as TransformNode;
+      const axis = pos(arm.shoulder).subtract(pos(collar));
+      aim(collar, axis, axis.add(chestAxis.scale(0.104 + 0.06 * work)));
+    }
     const rear = right.measure(),
       lead = left.measure();
     const center = Vector3.Center(rear.a, lead.a);
     const span = Vector3.Distance(rear.a, lead.a);
-    const gap = 0.235 + (span - 0.5) * 0.12 - load * (pick ? 0.075 : 0.044);
+    const gap = clamp(0.22 + (span - 0.5) * 0.24, 0.208, 0.285) - load * (pick ? 0.064 : 0.059);
     const place = (x: number, y: number, z: number) =>
       center.add(side.scale(x)).add(up.scale(y)).add(forward.scale(z));
-    const ready = place(gap * 0.62, -0.29, 0.265);
-    const raised = pick ? place(0.11, 0.105, 0.33) : place(0.087, level ? -0.24 : -0.115, 0.265);
-    const contact = place(0.018, -0.195, 0.275);
+    const ready = place(gap * 0.49, -0.235, settling ? 0.223 : 0.29);
+    const raised = pick ? place(0.11, 0.087, 0.36) : place(0.114, level ? -0.19 : -0.125, 0.304);
+    const contact = place(0.035, -0.15, 0.31);
     if (point) {
       const reach = point.subtract(contact);
       // The head must have enough room to retract on high, close targets.
       if (reach.length() < 0.68) contact.copyFrom(point.subtract(reach.normalize().scale(0.68)));
     }
     const rearGrip = Vector3.Lerp(ready, Vector3.Lerp(raised, contact, drive), work);
-    if (!pick) rearGrip.subtractInPlace(forward.scale(0.07 * Math.sin(Math.PI * release)));
+    if (!pick) rearGrip.subtractInPlace(forward.scale(0.022 * Math.sin(Math.PI * release)));
     // Carry across the chest so the blade clears a wall even during the landing brace.
-    const carry = side.scale(-0.92).add(forward.scale(0.22)).add(up.scale(0.32)).normalize();
+    const carry = side
+      .scale(-0.92)
+      .add(forward.scale(settling ? 0.07 : 0.22))
+      .add(up.scale(0.32))
+      .normalize();
     const windup = forward
-      .scale(pick ? 0.035 : 0.93)
-      .subtract(side.scale(pick ? 0.22 : 0.39))
+      .scale(pick ? 0.035 : 0.55)
+      .subtract(side.scale(pick ? 0.33 : 0.84))
       .add(up.scale(pick ? 1 : level ? -0.39 : 0.22))
       .normalize();
     const axial = pick ? 0.903 : 1.021;

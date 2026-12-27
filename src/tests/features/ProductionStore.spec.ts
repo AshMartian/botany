@@ -7,7 +7,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { Regolith } from '@/models/inventory/items';
+import { Regolith, Water } from '@/models/inventory/items';
 
 beforeEach(async () => {
   localStorage.clear();
@@ -33,8 +33,10 @@ it('funds and runs a job through normal inventory transfers, then restores and c
   const production = useProductionStore(),
     inventory = useInventoryStore();
   expect(await production.load()).toBe(true);
-  await inventory.addItem('production-console', new Regolith(3));
-  expect(await production.transfer('b', 'regolith', 3, 'deposit')).toBe(true);
+  await inventory.addItem('production-console', new Regolith(15));
+  expect(await production.transfer('b', 'regolith', 15, 'deposit')).toBe(true);
+  await inventory.addItem('production-console', new Water(1));
+  expect(await production.transfer('b', 'water', 1, 'deposit')).toBe(true);
   expect(inventory.items).toEqual([]);
   expect(await production.configureProcessor('b', 'refine_iron', 1)).toBe(true);
   for (let i = 0; i < 20; i++) await production.tick();

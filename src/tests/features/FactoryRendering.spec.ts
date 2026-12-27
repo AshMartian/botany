@@ -164,3 +164,38 @@ it('displays a blocked load behind its inlet and clears both without replacing t
   floor.sync(unit);
   expect([frame, inlet, load].every((m) => m.isDisposed())).toBe(true);
 });
+
+it('opens only the selected factory at long range and shares one visual inlet across a merge', async () => {
+  const { openFactoryRoof, droneGlow } = await import('@/services/DroneHighlight');
+  const root = createPlacedArcology(scene, 'placed_cut', 'industrial_factory', true);
+  root.metadata = { ...root.metadata, buildingId: 'cut' };
+  for (const m of root.getChildMeshes()) m.metadata = { ...m.metadata, buildingId: 'cut' };
+  const floor = new FactoryFloor(root);
+  const unit = unitFor(newProduction(), 'cut');
+  unit.bays = emptyBays();
+  unit.bays[0] = { kind: 'mill', progress: 0, batches: 1 };
+  unit.bays[1] = { kind: 'press', progress: 0, batches: 1, received: { iron: 1 } };
+  unit.belts = [
+    { from: 0, to: 1, item: 'iron' },
+    { from: -1, to: 1, item: 'iron' },
+  ];
+  floor.sync(unit);
+  camera.position.set(0, 44, -5);
+  camera.setTarget(Vector3.Zero());
+  scene.render();
+  const inlet = root.getChildMeshes().filter((m) => m.metadata?.inlet);
+  expect(inlet).toHaveLength(1);
+  expect(inlet[0].isVisible).toBe(false);
+  const close = openFactoryRoof(scene, 'cut');
+  scene.render();
+  expect(inlet[0].isVisible).toBe(true);
+  expect(scene.getMeshByName('drone-cutaway')?.isPickable).toBe(false);
+  const end = droneGlow(scene, 'cut', 0);
+  expect(scene.getMeshByName('drone-glow')?.parent?.metadata?.factoryBay).toBe(0);
+  end?.();
+  close();
+  scene.render();
+  expect(inlet[0].isVisible).toBe(false);
+  expect(scene.getMeshByName('drone-cutaway')).toBeNull();
+  expect(scene.getMeshByName('drone-glow')).toBeNull();
+});

@@ -11,6 +11,7 @@ export function startRecovery(scene: Scene) {
   const material = coatedMetal(scene, 'reclaimed-materials', '#e8ad44');
   const boxes = new Map<string, ReturnType<typeof MeshBuilder.CreateBox>>();
   const handler: InteractionHandler = {
+    icon: 'collect',
     priority: 9,
     canInteract: (hit) => !!hit?.pickedMesh?.metadata?.recoveryId,
     getInteractionText: () => ['Collect reclaimed materials', 'F', 9],

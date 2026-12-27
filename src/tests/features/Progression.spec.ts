@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useQuestStore } from '@/stores/questStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { planConstruction } from '@/models/machines/Progression';
+import { planConstruction, planCrafting } from '@/models/machines/Progression';
 
 beforeEach(() => {
   localStorage.clear();
@@ -12,7 +12,8 @@ beforeEach(() => {
 });
 it('expands a solar array into real recipe batches without a circular power dependency', () => {
   const plan = planConstruction('solar_array_01', {});
-  expect(plan.gather).toEqual({ Regolith: 27 });
+  expect(plan.gather).toEqual({ 'Silica Ore': 8, 'Iron Ore': 10 });
+  expect(plan.steps.some((s) => ['refine_iron', 'refine_silicon', 'extract_water'].includes(s.recipeId))).toBe(false);
   expect(plan.steps.find((step) => step.recipeId === 'craft_wire')?.batches).toBe(2);
   expect(plan.steps.find((step) => step.recipeId === 'craft_solar_cell')?.batches).toBe(2);
   expect(planConstruction('replicator_01', { Regolith: 2 }).gather).toEqual({ Regolith: 1 });
@@ -30,7 +31,7 @@ it('recognizes reordered construction, remembers completed lessons, and does not
   });
   quests.remember();
   expect(quests.objectives.find((q) => q.id === 'gather')?.complete).toBe(true);
-  expect(quests.next?.id).toBe('power');
+  expect(quests.next?.id).toBe('field-tools');
   buildings.placedBuildings = [];
   expect(quests.objectives.find((q) => q.id === 'replicator')?.complete).toBe(true);
   setActivePinia(createPinia());
@@ -54,8 +55,8 @@ it('completes fabrication and logistics from production evidence rather than pla
 it('plans buffer collection before new gathering without treating it as carried stock', () => {
   const bank = { Regolith: 5, Iron: 1 };
   const plan = planConstruction('solar_array_01', {}, bank);
-  expect(plan.collect).toEqual({ Regolith: 5, Iron: 1 });
-  expect(plan.gather).toEqual({ Regolith: 19 });
+  expect(plan.collect).toEqual({ Iron: 1 });
+  expect(plan.gather).toEqual({ 'Silica Ore': 8, 'Iron Ore': 8 });
   expect(bank).toEqual({ Regolith: 5, Iron: 1 });
   expect(useBuildingStore().canAffordCost({ Iron: 1 })).toBe(false);
   expect(planConstruction('replicator_01', { Regolith: 1 }, { Regolith: 2 })).toMatchObject({
@@ -65,7 +66,7 @@ it('plans buffer collection before new gathering without treating it as carried 
   });
 });
 
-it('gives a new quarry enough feedstock for the first-colony expansion budget', async () => {
+it('uses quarry aggregate alongside finite ore and ice for the first-colony expansion budget', async () => {
   const { REGOLITH_CELL_CAPACITY } = await import('@/models/machines/ResourceBudgets');
   const expansion = [
     'storage_depot_01',
@@ -83,7 +84,8 @@ it('gives a new quarry enough feedstock for the first-colony expansion budget', 
     (sum, id) => sum + (planConstruction(id, {}).gather.Regolith || 0),
     0
   );
-  expect(raw).toBeGreaterThan(120);
+  expect(raw).toBe(13);
+  for (const id of expansion) expect(planConstruction(id, {}).steps.some((s) => s.recipeId === 'extract_water')).toBe(false);
   expect(raw + 40).toBeLessThanOrEqual(REGOLITH_CELL_CAPACITY);
 });
 
@@ -117,7 +119,7 @@ it('powers the first colony and depot with four arrays without billing rover tra
   expect(grid.efficiency).toBe(1);
 });
 
-it('requires completed transfers and work for the new optional lessons, preserving eleven main goals', async () => {
+it('requires completed transfers and work for the new optional lessons, preserving fifteen main goals', async () => {
   const quests = useQuestStore(),
     p = useProductionStore(),
     c = (await import('@/stores/colonyStore')).useColonyStore();
@@ -135,7 +137,7 @@ it('requires completed transfers and work for the new optional lessons, preservi
       phase: 'reserved',
     },
   };
-  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(11);
+  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(15);
   expect(quests.objectives.filter((q) => ids.includes(q.id)).every((q) => !q.complete)).toBe(true);
   p.data.waterCredits.credit.status = 'refunded';
   expect(quests.objectives.find((q) => q.id === 'utility-refill')?.complete).toBe(false);
@@ -218,4 +220,17 @@ it('switches guide targets between Terr-A, drone placement and an existing machi
   expect(b.worldBuild).toBeNull();
   expect(m.isOpen).toBe(true);
   expect(m.activeBuildingId).toBe('bench');
+});
+
+it('orders the fifteen core lessons around a water-free mechanical auger and real ore before power and ice', () => {
+  const q = useQuestStore();
+  expect(q.objectives.filter((row) => !row.optional).map((row) => row.id)).toEqual([
+    'gather', 'replicator', 'field-tools', 'ore-survey', 'ore-extraction', 'power', 'ice-access',
+    'excavation', 'storage', 'processing', 'logistics', 'water', 'food', 'services', 'arrival',
+  ]);
+  const tool = planCrafting('assemble_field_auger', {}, {}, 'field-bootstrap');
+  expect(tool.gather).toEqual({ Iron: 5, Regolith: 2 });
+  expect(tool.steps).toEqual([{ recipeId: 'craft_wire', batches: 1 }, { recipeId: 'assemble_field_auger', batches: 1 }]);
+  expect(planConstruction('replicator_01', {}, {}, 'field-bootstrap').gather).toEqual({ Regolith: 3 });
+  expect(tool.steps.some((s) => ['extract_water', 'refine_iron', 'refine_silicon'].includes(s.recipeId))).toBe(false);
 });

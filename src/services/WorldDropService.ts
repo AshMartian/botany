@@ -24,6 +24,7 @@ interface GroundDropMetadata {
 }
 
 class WorldDropInteractionHandler implements InteractionHandler {
+  readonly icon = 'cargo';
   public priority = 6;
   private pending = new WeakSet<GroundDropMetadata>();
 

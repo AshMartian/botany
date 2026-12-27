@@ -1,7 +1,7 @@
 <template>
   <details class="ore-pipeline" data-testid="ore-pipeline-guide">
     <summary>
-      Optional · underground ore pipeline <strong>{{ completed }} / {{ lessons.length }}</strong>
+      Underground ore pipeline <strong>{{ completed }} / {{ lessons.length }}</strong>
     </summary>
     <p>Survey → recover raw ore → Terr-D → Storage Zone → Terr-B → refined materials.</p>
     <ol>

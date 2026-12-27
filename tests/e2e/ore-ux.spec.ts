@@ -1,3 +1,4 @@
+import { chooseOption } from './helpers/selection';
 import { test, expect, type Locator } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -110,7 +111,7 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     fixture.id
   );
   const work = page.getByTestId('excavator-work-panel');
-  await work.getByLabel('Collection target').selectOption(fixture.depositId);
+  await chooseOption(work.getByLabel('Collection target'), fixture.depositId);
   await work.getByTestId('save-excavator-resource-target').click();
   await expect(page.getByTestId('ore-production-reserve')).toContainText('48 / 48 raw units');
   await expect(work.getByTestId('excavator-ore-full')).toContainText('32 / 32');
@@ -129,7 +130,7 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
     fixture.id
   );
-  await expect(work.getByLabel('Collection target')).toHaveValue(fixture.depositId);
+  await expect(work.getByLabel('Collection target')).toHaveAttribute('data-value', fixture.depositId);
   await expect(page.getByTestId('ore-production-reserve')).toContainText('48 / 48 raw units');
   await expect(work.getByTestId('excavator-ore-full')).toContainText('32 / 32');
   const targets: any[] = [];
@@ -198,11 +199,11 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
   await expect(work.getByTestId('excavator-target-hint')).toContainText('exhausted');
   await expect(page.getByTestId('ore-production-reserve')).toContainText('0 / 48 raw units');
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-exhausted.png`) });
-  await work.getByLabel('Collection target').selectOption('');
+  await chooseOption(work.getByLabel('Collection target'), '');
   await work.getByTestId('save-excavator-resource-target').click();
   await expect(work.getByLabel('Excavation pattern')).toBeVisible();
-  await work.getByLabel('Excavation pattern').selectOption('tunnel');
-  await work.getByLabel('Heading (degrees)').fill('91');
+  await chooseOption(work.getByLabel('Excavation pattern'), 'tunnel');
+  await work.getByRole('spinbutton', {name:'Heading (degrees)',exact:true}).fill('91');
   await work.getByRole('slider').focus();
   await work.getByRole('slider').press('Home');
   await work.getByRole('slider').press('ArrowRight');

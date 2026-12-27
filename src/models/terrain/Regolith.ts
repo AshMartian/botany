@@ -1,4 +1,5 @@
 import alea from 'alea';
+import { periodicNoise } from './WeatheredRock';
 
 export const REGOLITH_SIZE = 256;
 
@@ -12,16 +13,16 @@ export function generateRegolith(seed = 'mars-regolith-v1'): Uint8Array {
   const heights = new Float32Array(n * n);
   const data = new Uint8Array(n * n * 4);
   const wrap = (x: number, y: number) => (y & (n - 1)) * n + (x & (n - 1));
-  const tau = Math.PI * 2;
-  // Wind ripples curve across the tile. Integer frequencies and wrapped writes
-  // preserve the height derivative where adjacent tiles meet.
-  for (let y = 0; y < n; y++) {
-    const bend = 2 * Math.sin((y * tau) / n) + Math.sin((3 * y * tau) / n);
+  // Isotropic grit also covers vertical surfaces. Only the shelter mask
+  // in the terrain shader adds directional ripples on level dry sand.
+  const drift = periodicNoise(alea(seed + '/drift'), 9);
+  const grain = periodicNoise(alea(seed + '/grain'), 35);
+  for (let y = 0; y < n; y++)
     for (let x = 0; x < n; x++) {
-      const phase = ((x * 19 + y * 5) * tau) / n + bend;
-      heights[y * n + x] = (rng() - 0.5) * 0.23 + Math.sin(phase) * 0.13;
+      const u = x / n,
+        v = y / n;
+      heights[y * n + x] = (rng() - 0.5) * 0.23 + 0.19 * drift(u, v) + 0.18 * grain(u, v);
     }
-  }
   // Wind-scoured gravel and darker contact rings, in pixel units.
   for (let i = 0; i < 1400; i++) {
     const cx = Math.floor(rng() * n),
@@ -94,9 +95,18 @@ export function bakeAprons(
     const x0 = Math.max(0, Math.ceil((x - reach) / step));
     for (let row = Math.max(0, Math.ceil((z - reach) / step)); row <= z1; row++) {
       for (let col = x0; col <= x1; col++) {
-        const edge = Math.hypot(col * step - x, row * step - z) - radius;
+        // Footprint-relative drift, continuous across tile boundaries. The
+        // lee side of each foundation collects more dust than the windward edge.
+        const dx = col * step - x,
+          dz = row * step - z;
+        const edge = Math.hypot(dx, dz) - radius;
+        const drift =
+          (0.55 * Math.sin(dx * 1.6 + dz * 0.47) +
+            0.39 * Math.sin(dz * 2.2 - dx * 0.51) +
+            0.66 * Math.tanh(0.53 * dx + 0.22 * dz)) *
+          Math.max(0, 1 - Math.abs(edge) / 3);
         const i = 4 * (row * size + col) + 3;
-        splat[i] = Math.min(splat[i], Math.round((Math.max(0, edge + 3) * 255) / 6.5));
+        splat[i] = Math.min(splat[i], Math.round((Math.max(0, edge + 3 - drift) * 255) / 6.5));
       }
     }
   }

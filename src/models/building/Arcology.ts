@@ -1,3 +1,4 @@
+import { planterLamp, planterSoil } from './PlanterSoil';
 import { animateDoor } from './PressureDoors';
 import { lobbySlots, type PlanterSpan } from '../biology/HomePlanters';
 import {
@@ -31,7 +32,7 @@ import { bayZ, setMillSlots, equipFactory, millLane, millStation, rollerTop } fr
 
 type Type = 'residential_tower' | 'industrial_factory';
 
-export function finishes(root: TransformNode, prefix: string) {
+export function finishes(root: TransformNode, prefix: string, sceneOwned = false) {
   function paint(name: string, hex: string, metal: number, rough: number, glow = 0) {
     const mat = new PBRMaterial(prefix + '_' + name, root.getScene());
     mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
@@ -42,6 +43,8 @@ export function finishes(root: TransformNode, prefix: string) {
     return mat;
   }
   return {
+    soil: planterSoil(root),
+    growLight: planterLamp(root, sceneOwned),
     shell: paint('porcelain', '#ebe4d4', 0.12, 0.57),
     frame: paint('graphite', '#3c4143', 0.45, 0.56),
     steel: paint('steel', '#999e9c', 0.66, 0.39),
@@ -105,7 +108,7 @@ function hatch(panel: TransformNode, m: Palette, side: number) {
   parts.box(m.steel, [side * 0.789, 0.379, z], [1.137, 0.244, 0.177]);
   for (const offset of [-1, 1])
     parts.box(m.frame, [side * 0.825, 2.687 + offset * 0.071, z], [0.966, 0.046, 0.16]);
-  parts.finish('hatch');
+  parts.finish('hatch', undefined, [[m.frame, m.steel]]);
 }
 
 function groundFloor(p: MachineParts, m: Palette, tower: boolean, extra: number) {
@@ -275,7 +278,12 @@ function residences(p: MachineParts, m: Palette, prefix: string) {
     for (let i = 0; i < 4; i++)
       p.box(m.shell, [s * 2.486, 0.654, -1.96 + i * 1.08], [0.753, 0.134, 1.004]);
     p.drum(m.frame, [s * 2.584, 0.434, 2.615], 1.04, 0.761, 0.941);
-    p.drum(m.cyan, [s * 2.584, 0.837, 2.615], 0.927, 0.051);
+    p.drum(m.soil, [s * 2.584, 0.837, 2.615], 0.927, 0.051);
+    // Suspend the light above the large socket, clear of its mature crown.
+    for (const dz of [-0.28, 0.28])
+      p.box(m.steel, [s * 2.584, 3.54, 2.615 + dz], [0.016, 0.67, 0.016]);
+    p.drum(m.frame, [s * 2.584, 3.19, 2.615], 0.82, 0.064);
+    p.drum(m.growLight, [s * 2.584, 3.15, 2.615], 0.69, 0.018);
   }
   p.casing(m.shell, [0, 29.275, 0], [crown * 2 + 0.3, crown * 2 + 0.3, 0.782], 0.56, 0, true);
   p.box(m.frame, [0, 30.033, 0], [4.789, 0.883, 4.779]);
@@ -644,7 +652,15 @@ function shell(
           colors[j] *= 1 - soot * 0.58;
           colors[j + 1] *= 1 - soot * 0.69;
           colors[j + 2] *= 1 - soot * 0.74;
-        }
+        },
+    // Graphite rails and safety bands use the same surface maps as their
+    // substrates. Save the separate draws for real loam and emissive lamps.
+    tower
+      ? [
+          [m.frame, m.steel],
+          [m.hazard, m.shell],
+        ]
+      : []
   );
   if (tower) lobbyPlants(root, m);
 }
@@ -729,7 +745,7 @@ export function createPlacedArcology(scene: Scene, prefix: string, type: Type, b
   root.metadata = { modelSource: 'procedural' };
   let kit = kits.get(scene);
   if (!kit) {
-    kit = { palette: finishes(root, 'master_arcology'), sources: new Map() };
+    kit = { palette: finishes(root, 'master_arcology', true), sources: new Map() };
     kits.set(scene, kit);
     scene.onDisposeObservable.addOnce(() => kits.delete(scene));
   }

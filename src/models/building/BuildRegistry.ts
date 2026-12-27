@@ -107,6 +107,38 @@ function createStarterBlueprints(): IBuildObject[] {
       }
     ),
     new BuildObject(
+      'moxie_01',
+      'MOXIE Oxygen Plant',
+      'An atmospheric CO₂ filter, compressor and solid-oxide electrolysis stack. At 8 kW, each 60 powered seconds makes 1 Oxygen process unit and vents CO. No water feed. Holds 32 items; yields and timing are game-scaled.',
+      { Iron: 6, Silicon: 3, Wire: 4, 'Power Core': 1 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 2,
+        proceduralPreset: 'moxie',
+        footprintRadius: 2.4,
+        powerDrawKw: 8,
+        tags: ['Industry', 'Atmosphere', 'Oxygen', 'Automation'],
+      }
+    ),
+    new BuildObject(
+      'sabatier_01',
+      'Sabatier Methane Plant',
+      'Integrated water electrolysis and atmospheric CO₂ methanation with internal water recycling. At 18 kW, each 60 powered seconds consumes net 2 Water and makes 1 Methane + 2 Oxygen process units. Holds 32 items; yields and timing are game-scaled.',
+      { Iron: 8, Silicon: 4, Wire: 4, 'Power Core': 2 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 2,
+        proceduralPreset: 'sabatier',
+        footprintRadius: 2.4,
+        powerDrawKw: 18,
+        tags: ['Industry', 'Atmosphere', 'Methane', 'Automation'],
+      }
+    ),
+    new BuildObject(
       'storage_depot_01',
       'Storage Zone',
       'Stores 240 items. Load or collect stock here; Terr-D moves cargo between buffers and zones.',

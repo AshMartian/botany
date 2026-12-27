@@ -22,8 +22,8 @@ const surface = { engineOrigin: { x: 0, z: 0 }, ground: { obstacles: [], sample:
 const copy = (value: unknown) => restoreProduction(JSON.parse(JSON.stringify(value)));
 function setup() {
   const state = newProduction();
-  unitFor(state, pit.id).stock.regolith = 9;
-  Object.assign(unitFor(state, mill.id), { recipeId: 'refine_iron', batches: 1 });
+  unitFor(state, pit.id).stock.iron_ore = 9;
+  Object.assign(unitFor(state, mill.id), { recipeId: 'refine_iron_ore', batches: 1 });
   const truck = unitFor(state, rig.id);
   switchAutopilot(truck, true);
   const step = () => advanceProduction(state, [pit, rig, mill], () => 1, {}, surface);
@@ -62,12 +62,16 @@ it('extracts finite ground, honors reserves, runs two mill orders through two de
   const machine = unitFor(state, 'factory');
   machine.bays = emptyBays();
   machine.bays[0] = { kind: 'mill', recipeId: 'refine_iron', batches: 2, progress: 0 };
-  machine.belts = [{ from: -1, to: 0, item: 'regolith' }];
+  machine.stock.water = 2;
+  machine.belts = [
+    { from: -1, to: 0, item: 'regolith' },
+    { from: -1, to: 0, item: 'water' },
+  ];
   switchAutopilot(unitFor(state, rig.id), true);
   let debits = 0;
   const trips: number[] = [];
   let last = 0;
-  for (let i = 0; i < 235; i++) {
+  for (let i = 0; i < 600; i++) {
     const power = dispatchFactoryEnergy(state, sites, {});
     advanceProduction(
       state,
@@ -102,10 +106,17 @@ it('extracts finite ground, honors reserves, runs two mill orders through two de
     const staged =
       (units.factory.belts?.[0]?.cargo?.quantity ?? 0) +
       (units.factory.bays?.[0]?.received?.regolith ?? 0);
-    expect(buffers + staged + last + 3 * (state.completed.refine_iron ?? 0)).toBe(debits);
+    expect(
+      (units.factory.stock.water ?? 0) +
+        (units.factory.belts?.[1]?.cargo?.quantity ?? 0) +
+        (units.factory.bays?.[0]?.received?.water ?? 0) +
+        (state.completed.refine_iron ?? 0)
+    ).toBe(2);
+    expect(buffers + staged + last + 15 * (state.completed.refine_iron ?? 0)).toBe(debits);
   }
-  expect(state.hauled).toBe(6);
-  expect(trips.length).toBeGreaterThanOrEqual(2);
+  expect(state.hauled).toBe(30);
+  expect(trips.length).toBeGreaterThanOrEqual(8);
+  expect(trips.reduce((sum, quantity) => sum + quantity, 0)).toBe(30);
   expect(state.units.factory.stock.iron).toBe(2);
   expect(state.units.pit.stock.regolith).toBeGreaterThanOrEqual(2);
   expect(state.units.rig.sourceId).toBeUndefined();
@@ -116,13 +127,13 @@ it('extracts finite ground, honors reserves, runs two mill orders through two de
 it('takes only outstanding demand after a manual top-up during approach', () => {
   const { state, truck, step } = setup();
   step();
-  expect(truck.dispatchQuantity).toBe(3);
-  state.units.mill.stock.regolith = 2;
+  expect(truck.dispatchQuantity).toBe(2);
+  state.units.mill.stock.iron_ore = 1;
   for (let i = 0; i < 80 && !truck.cargo; i++) step();
   expect(truck.cargo?.quantity).toBe(1);
   for (let i = 0; i < 100; i++) step();
   expect(state.hauled).toBe(1);
-  expect(state.completed.refine_iron).toBe(1);
+  expect(state.completed.refine_iron_ore).toBe(1);
 });
 
 it('drops an empty assignment after cancellation, but delivers loaded freight and resumes the saved route', () => {
@@ -137,7 +148,7 @@ it('drops an empty assignment after cancellation, but delivers loaded freight an
   expect(truck.cargo).toBeUndefined();
   state.units.mill.batches = 1;
   for (let i = 0; i < 60 && !truck.cargo; i++) step();
-  expect(truck.cargo?.quantity).toBe(3);
+  expect(truck.cargo?.quantity).toBe(2);
   expect(() => setManualFreight(truck, manual)).toThrow(/cargo/);
   switchAutopilot(truck, false);
   expect(copy(state).units.rig.stopAfterDelivery).toBe(true);
@@ -145,7 +156,7 @@ it('drops an empty assignment after cancellation, but delivers loaded freight an
   expect(truck.stopAfterDelivery).toBeUndefined();
   switchAutopilot(truck, false);
   for (let i = 0; i < 80 && truck.cargo; i++) step();
-  expect(state.hauled).toBe(3);
+  expect(state.hauled).toBe(2);
   expect(activeFreight(truck)).toEqual(manual);
   expect(truck.autopilot).toBeFalsy();
 });
@@ -153,9 +164,9 @@ it('drops an empty assignment after cancellation, but delivers loaded freight an
 it('tries a different source if a nearer one has no approach, and never takes custody for a blocked destination', () => {
   const { state, truck } = setup();
   const near = site('near', 'excavator_01', 10);
-  unitFor(state, 'near').stock.regolith = 7;
+  unitFor(state, 'near').stock.iron_ore = 7;
   const other = site('other', 'excavator_01', -10, -6);
-  unitFor(state, 'other').stock.regolith = 7;
+  unitFor(state, 'other').stock.iron_ore = 7;
   const step = () =>
     advanceProduction(
       state,
@@ -180,19 +191,19 @@ it('tries a different source if a nearer one has no approach, and never takes cu
   for (let i = 0; i < 75; i++) step();
   expect(truck.cargo).toBeUndefined();
   expect(state.hauled).toBe(0);
-  expect(state.units.pit.stock.regolith).toBeGreaterThanOrEqual(9);
+  expect(state.units.pit.stock.iron_ore).toBeGreaterThanOrEqual(9);
 });
 
 it('rejects malformed saved orders and leaves older route records intact', () => {
   const { state, truck, step } = setup();
   step();
-  expect(copy(state).units.rig.dispatchQuantity).toBe(3);
+  expect(copy(state).units.rig.dispatchQuantity).toBe(2);
   for (const dispatchQuantity of [-1, 0, 2.2, 5]) {
     truck.dispatchQuantity = dispatchQuantity;
     expect(() => copy(state)).toThrow(/freight/);
   }
   delete truck.dispatchQuantity;
-  truck.manualRoute = { sourceId: 'x', destinationId: 'x', itemId: 'regolith' };
+  truck.manualRoute = { sourceId: 'x', destinationId: 'x', itemId: 'iron_ore' };
   expect(() => copy(state)).toThrow(/freight/);
   delete truck.manualRoute;
   delete truck.autopilot;
@@ -205,7 +216,7 @@ it('drops a vanished destination while approaching off road and chooses a new co
   step();
   expect(truck.destinationId).toBe('mill');
   const next = site('next', 'replicator_01', 18);
-  Object.assign(unitFor(state, next.id), { recipeId: 'refine_iron', batches: 1 });
+  Object.assign(unitFor(state, next.id), { recipeId: 'refine_iron_ore', batches: 1 });
   advanceProduction(state, [pit, rig, next], () => 1, {}, surface);
   expect(truck.destinationId).toBe('next');
   expect(truck.cargo).toBeUndefined();

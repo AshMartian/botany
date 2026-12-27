@@ -325,6 +325,7 @@ class VentWater {
           !mesh.isVisible ||
           mesh.visibility <= 0 ||
           !mesh.isEnabled() ||
+          mesh.metadata?.districtBatch ||
           mesh.metadata?.isTerrainChunk ||
           mesh.name.startsWith('terrain_chunk_') ||
           mesh.material === this.film ||

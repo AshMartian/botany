@@ -32,7 +32,9 @@ test('powered irrigation grows, pauses and persists', async ({ page }) => {
       )
     )
     .toBe(true);
+  await page.locator('#machine-manage').click();
   await page.getByTestId('status-power-toggle').click();
+  await page.locator('#machine-automation').click();
   await expect(panel).toContainText('Standby');
   const value = await panel.locator('progress').evaluate((el: any) => el.value);
   await page.reload();
@@ -44,7 +46,9 @@ test('powered irrigation grows, pauses and persists', async ({ page }) => {
     id
   );
   await expect(panel).toContainText('Standby');
+  await page.locator('#machine-manage').click();
   await page.getByTestId('status-power-toggle').click();
+  await page.locator('#machine-automation').click();
   await expect(panel).toContainText('No pump in range');
   expect(await panel.locator('progress').evaluate((el: any) => el.value)).toBe(value);
 });

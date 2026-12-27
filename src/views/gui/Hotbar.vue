@@ -4,14 +4,25 @@
     data-testid="hotbar-component"
     :class="{ 'inventory-mode': inInventory }"
   >
+    <button
+      class="hotbar-slot hands-slot"
+      :class="{ active: activeSlot === -1 }"
+      aria-label="Empty hands (0)"
+      :aria-pressed="activeSlot === -1"
+      @click="inventory.setActiveHotbarSlot(-1)"
+    >
+      <span aria-hidden="true">✋</span><small>0</small>
+    </button>
     <div
       v-for="slotIndex in 9"
       :key="'hotbar-' + (slotIndex - 1)"
       class="hotbar-slot"
       :class="{ active: slotIndex - 1 === activeSlot }"
       @click="(e: any) => selectSlot(slotIndex - 1, e)"
+      data-inventory-type="hotbar"
+      :data-inventory-index="slotIndex - 1"
       @dragover.prevent
-      @drop="(e: any) => onDropToHotbar(e, slotIndex - 1)"
+      @drop.prevent.stop="(e: any) => onDropToHotbar(e, slotIndex - 1)"
     >
       <template v-if="getItemAtPosition('hotbar', slotIndex - 1)">
         <InventoryItem
@@ -24,40 +35,20 @@
           @remove="removeItemFromSlot(slotIndex - 1)"
           @hover="onItemHover"
           @hover-end="onItemHoverEnd"
-          @dragstart="onDragStart"
-          @dragend="onDragEnd"
+          @drag-start="onDragStart"
+          @drag-end="onDragEnd"
         />
       </template>
       <div v-else class="slot-number">{{ slotIndex }}</div>
     </div>
 
     <Teleport to="body">
+      <SurveyField v-if="!inInventory" />
+      <ToolSettingsOverlay v-if="!inInventory" />
       <div
-        v-if="
-          !inInventory &&
-          !inventory.isOpen &&
-          !machine.workshop &&
-          (pack || inventory.gliding || inventory.loadout.hand)
-        "
+        v-if="!inInventory && !inventory.isOpen && !machine.workshop && (pack || inventory.gliding)"
         class="gear-status no_focus_game"
       >
-        <div class="shovel" v-if="inventory.loadout.hand?.id === 'shovel'">
-          <div class="shovel-modes" role="group" aria-label="Shovel mode">
-            <button
-              v-for="mode in shovelModes"
-              :key="mode"
-              :aria-pressed="mode === inventory.shovelMode"
-              @mousedown.prevent
-              @click="inventory.shovelMode = mode"
-            >
-              {{ mode }}
-            </button>
-          </div>
-          <div class="shovel-hint">
-            <span>{{ regolith }} regolith</span><span class="keys">R cycle · Hold F to work</span>
-          </div>
-        </div>
-        <span v-else-if="inventory.loadout.hand">{{ inventory.loadout.hand.name }}</span>
         <span v-if="pack"
           >{{ inventory.hovering ? 'Hover' : 'Fuel' }} {{ Math.round(inventory.fuel * 100) }}%</span
         >
@@ -74,7 +65,8 @@
 </template>
 
 <script lang="ts">
-import { shovelModes } from '@/models/terrain/ShovelBrush';
+import SurveyField from './SurveyField.vue';
+import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import { jets, gearId, equipment } from '@/models/inventory/Equipment';
 import { defineComponent, computed, ref } from 'vue';
 import InventoryItem from './InventoryItem.vue';
@@ -88,6 +80,8 @@ export default defineComponent({
   name: 'GameHotbar',
 
   components: {
+    SurveyField,
+    ToolSettingsOverlay,
     InventoryItem,
     ItemTooltip,
   },
@@ -235,10 +229,6 @@ export default defineComponent({
     };
 
     return {
-      shovelModes,
-      regolith: computed(() =>
-        inventoryStore.items.reduce((n, i) => n + (i.id === 'regolith' ? i.quantity : 0), 0)
-      ),
       machine: useMachineStore(),
       inventory: inventoryStore,
       pack: computed(() => jets(inventoryStore.loadout.back?.id)),
@@ -279,58 +269,9 @@ export default defineComponent({
   color: #effcff;
   font-size: 13px;
 }
-.gear-status button {
-  padding: 5px 8px;
-  background: #26546a;
-  color: #a5f7ff;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.shovel-modes {
-  display: flex;
-  gap: 3px;
-}
-.shovel-modes button {
-  min-height: 34px;
-  font: 600 13px system-ui;
-  touch-action: manipulation;
-}
-.shovel-modes button[aria-pressed='true'] {
-  color: #061d2c;
-  background: #99f3eb;
-}
-.shovel-hint {
-  display: flex;
-  gap: 10px;
-  justify-content: space-between;
-  margin-top: 5px;
-  font-size: 12px;
-  color: #c8e6ef;
-}
-@media (max-width: 600px), (pointer: coarse) {
-  .gear-status:has(.shovel) {
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 3px 9px;
-    bottom: calc(60px + env(safe-area-inset-bottom));
-    padding: 4px 6px;
-  }
-  .shovel-modes button {
-    padding: 4px 7px;
-    min-height: 38px;
-  }
-  .shovel-hint {
-    margin-top: 2px;
-    justify-content: center;
-  }
-  .shovel-hint .keys {
-    display: none;
-  }
-}
 .hotbar-container.inventory-mode {
   display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   gap: 6px;
   width: 100%;
 }
@@ -450,7 +391,7 @@ export default defineComponent({
     box-sizing: border-box;
     bottom: calc(10px + env(safe-area-inset-bottom));
     display: grid;
-    grid-template-columns: repeat(9, minmax(0, 1fr));
+    grid-template-columns: repeat(10, minmax(0, 1fr));
     gap: 3px;
     padding: 5px;
   }
@@ -506,6 +447,24 @@ export default defineComponent({
     border-color: #95edff;
     background: #95edff40;
     box-shadow: inset 0 0 0 1px #95edff;
+  }
+}
+.hands-slot {
+  flex: none;
+  position: relative;
+  color: #bfe7ec;
+  font: 20px system-ui;
+  cursor: pointer;
+}
+.hands-slot small {
+  position: absolute;
+  bottom: 2px;
+  left: 5px;
+  font-size: 11px;
+}
+@media (pointer: coarse) {
+  .hotbar-container:not(.inventory-mode):not(:has(.inventory-item)) {
+    display: flex;
   }
 }
 </style>

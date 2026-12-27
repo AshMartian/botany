@@ -120,15 +120,16 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
     );
   });
 
-  test('executes full multi-step Solar Array Kit chain: Raw Regolith/Iron/Silicon -> Wire + Silicon Wafer -> Photovoltaic Cell -> Solar Array Kit', async () => {
-    // Provide raw Regolith (to refine some Iron/Silicon) plus base Iron & Silicon
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('regolith', 6));
+  test('executes full multi-step Solar Array Kit chain: Raw Ore/Iron/Silicon -> Wire + Silicon Wafer -> Photovoltaic Cell -> Solar Array Kit', async () => {
+    // Provide actual vein ore plus existing refined material.
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron_ore', 2));
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('silica_ore', 2));
     await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 4));
     await inventoryStore.addItem('player-craft-1', createCraftedItem('silicon', 3));
 
-    // Refine 1 Iron & 1 Silicon from Regolith -> total 5 Iron, 4 Silicon
-    expect((await buildingStore.craftRecipe('refine_iron')).success).toBe(true);
-    expect((await buildingStore.craftRecipe('refine_silicon')).success).toBe(true);
+    // Refine 2 ore per material -> total 5 Iron, 4 Silicon.
+    expect((await buildingStore.craftRecipe('refine_iron_ore')).success).toBe(true);
+    expect((await buildingStore.craftRecipe('refine_silica_ore')).success).toBe(true);
     expect(buildingStore.getResourceCount('Regolith')).toBe(0);
     expect(buildingStore.getResourceCount('Iron')).toBe(5);
     expect(buildingStore.getResourceCount('Silicon')).toBe(4);

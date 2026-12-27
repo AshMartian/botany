@@ -6,7 +6,7 @@ import { arrangeFactory, mountFactoryParts } from './Arcology';
 import { updateFactoryMotion } from './FactoryMotion';
 import { buildFreight, createFreight } from './FactoryFreight';
 import { beltPath, type FloorPoint } from './FactoryLayout';
-import { trackEquipment } from './FactoryVisibility';
+import { hasCutaway, trackEquipment } from './FactoryVisibility';
 
 interface Travel {
   mesh: AbstractMesh;
@@ -34,7 +34,7 @@ function register(scene: Scene) {
     for (const floor of list) {
       if (
         !floor.active ||
-        Vector3.DistanceSquared(eye, floor.root.position) > 18 * 18 ||
+        (Vector3.DistanceSquared(eye, floor.root.position) > 18 * 18 && !hasCutaway(floor.root)) ||
         !floor.root.isEnabled()
       )
         continue;
@@ -101,6 +101,7 @@ export class FactoryFloor {
     const paths = belts.map((b) => beltPath(b.from, b.to, bays));
     const parts = buildFreight(frame, paths);
     mountFactoryParts(frame, parts);
+    const inlets = new Map<string, AbstractMesh>();
     this.runs = paths.map((points, i) => {
       const mesh = createFreight(frame, belts[i].item);
       mesh.metadata = {
@@ -113,7 +114,14 @@ export class FactoryFloor {
         length += Math.abs(points[n].x - points[n - 1].x) + Math.abs(points[n].z - points[n - 1].z);
       const run: Travel = { mesh, points, length, position: -1, speed: 0 };
       if (belts[i].to !== -1) {
+        const key = belts[i].to + ':' + belts[i].item;
+        const existing = inlets.get(key);
+        if (existing) {
+          run.inlet = existing;
+          return run;
+        }
         const inlet = createFreight(frame, belts[i].item);
+        inlets.set(key, inlet);
         inlet.metadata = { ...this.root.metadata, inlet: beltKey(belts[i]), item: belts[i].item };
         positionFreight({ ...run, mesh: inlet }, 1);
         run.inlet = inlet;

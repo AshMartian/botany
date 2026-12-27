@@ -7,6 +7,9 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
+      <div v-if="!isMobile && !isLoading && !worldBuilding" class="drag-hint">
+        Drag any mouse button to look · Left click to use the crosshair
+      </div>
       <WorldBuild v-if="worldBuilding && !isLoading" />
       <TopBar v-show="!inspecting" />
       <TravelWaypoint v-if="!isLoading && !worldBuilding" />
@@ -26,6 +29,7 @@
       <Hotbar v-show="!inspecting && !inventoryOpen" :inInventory="false" />
       <Inventory />
       <Crosshair v-show="!inspecting" />
+      <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
     </div>
   </div>
 </template>
@@ -37,6 +41,31 @@
   height: 100%;
   border: 0;
   outline: none;
+}
+
+.drag-hint {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  inset: auto 12px 22% 12px;
+  z-index: 4;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - 48px);
+  background: #14202bea;
+  color: #f9fbff;
+  padding: 8px 12px;
+  border-radius: 6px;
+  text-align: center;
+  font: 500 13px/1.45 system-ui;
+}
+#canvas[data-look-mode='drag'] + .drag-hint {
+  display: block;
+  animation: fade-hint 6s both;
+}
+@keyframes fade-hint {
+  0%, 80% { opacity: 1; }
+  100% { opacity: 0; visibility: hidden; }
 }
 
 #level {
@@ -88,12 +117,18 @@ import MobileJoystick from '@/views/gui/MobileJoystick.vue';
 import Hotbar from '@/views/gui/Hotbar.vue';
 import Inventory from '@/views/gui/Inventory.vue';
 import Crosshair from '@/views/gui/Crosshair.vue';
+import ReleaseNotice from '@/views/gui/ReleaseNotice.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useAppStore } from '@/stores/appStore';
 
 export default defineComponent({
   name: 'game-level',
+  methods: {
+    savePosition() {
+      this.gameInstance?.saveForUpdate();
+    },
+  },
   // --- Add data property to store the game instance ---
   data() {
     return {
@@ -163,6 +198,7 @@ export default defineComponent({
     // Removed 'finish' watcher as 'finish' computed property was removed
   },
   components: {
+    ReleaseNotice,
     WorldBuild,
     MobileJoystick,
     TopBar,

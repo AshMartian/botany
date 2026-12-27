@@ -207,7 +207,32 @@ export class MachineParts {
     this.add(material, data, [0, 0, 0], Quaternion.RotationAxis(Vector3.Forward(), angle));
   }
 
-  finish(label: string, weather?: Weathering) {
+  finish(label: string, weather?: Weathering, paints: readonly [PBRMaterial, PBRMaterial][] = []) {
+    // Append matching non-emissive paint to its substrate before the merge.
+    // Preserve the pigment in linear vertex colors alongside baked dust.
+    for (const [paint, base] of paints) {
+      const batch = this.batches.get(base),
+        panels = this.batches.get(paint);
+      if (!batch || !panels || base === paint) continue;
+      const first = batch.reduce((n, d) => n + (d.positions?.length ?? 0), 0);
+      batch.push(...panels);
+      this.batches.delete(paint);
+      const source = paint.albedoColor,
+        target = base.albedoColor;
+      const tint = {
+        r: source.r / Math.max(1e-5, target.r),
+        g: source.g / Math.max(1e-5, target.g),
+        b: source.b / Math.max(1e-5, target.b),
+      };
+      const previous = weather;
+      weather = (material, positions, i, colors, j) => {
+        previous?.(material, positions, i, colors, j);
+        if (material !== base || i < first) return;
+        colors[j] *= tint.r;
+        colors[j + 1] *= tint.g;
+        colors[j + 2] *= tint.b;
+      };
+    }
     for (const [material, [first, ...rest]] of this.batches) {
       const data = rest.length ? first.merge(rest) : first;
       const mesh = new Mesh(

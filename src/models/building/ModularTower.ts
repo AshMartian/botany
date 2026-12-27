@@ -1,3 +1,5 @@
+import { assetPalette } from './AssetPalette';
+import { furnitureSpec, towerSpec } from './FurnitureSettings';
 import { Color3, PBRMaterial, type Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { Layer } from '../biology/OrganicLayer';
 import { baySlot, furnitureSlot, type PlanterSpan } from '../biology/HomePlanters';
@@ -9,7 +11,7 @@ import { connectedPorts } from '@/services/StationLift';
 import { finishes, type Palette } from './Arcology';
 import { MachineParts } from './MachineParts';
 import { slidingGate } from './SlidingGate';
-import { end, type Item, type Wall } from './InteriorLayout';
+import { end, type Furnishing, type Item, type Wall } from './InteriorLayout';
 import {
   BASEMENT_FLOOR,
   BAY,
@@ -115,7 +117,7 @@ function furnish(
       const bud = new Vector3(x + dx * offset + dz * u, y + 0.67, z + dz * offset - dx * u);
       // Seat the roots in individual hydroponic cups beneath the grow light.
       p.drum(m.steel, [bud.x, y + 0.696, bud.z], 0.234, 0.038, 0.248);
-      p.drum(m.frame, [bud.x, y + 0.717, bud.z], 0.188, 0.012);
+      p.drum(m.soil, [bud.x, y + 0.717, bud.z], 0.188, 0.012);
       const h = 0.67 + 0.22 * Math.cos(phase * 0.58);
       const first = foliage.indices.length;
       for (let k = 0; k < 9; k++) {
@@ -148,7 +150,7 @@ function furnish(
     }
     for (const u of [-1.28, 1.28]) place(m.steel, u, 1.42, 1.65, 0.045, 1.59, 0.054);
     place(m.frame, 0, 2.2, 1.45, 2.74, 0.086, 0.46);
-    place(m.amber, 0, 2.14, 1.45, 2.65, 0.052, 0.41);
+    place(m.growLight, 0, 2.14, 1.45, 2.65, 0.052, 0.41);
   } else {
     place(m.shell, 0, 0.84, 1.38, 2.95, 0.15, 0.84);
     for (const u of [-1.28, 1.28]) place(m.steel, u, 0.48, 1.36, 0.14, 0.66, 0.77);
@@ -170,9 +172,10 @@ function placeItem(
   m: InteriorPalette,
   item: Item,
   level: number,
-  foliage: Plantings
+  foliage: Plantings,
+  standalone = false
 ) {
-  const base = floorY(level);
+  const base = standalone ? 0 : floorY(level);
   const { x, z, turn, kind } = item;
   const yaw = (turn * Math.PI) / 2,
     dx = Math.sin(yaw),
@@ -203,7 +206,76 @@ function placeItem(
     t: number,
     d: number
   ) => p.box(mat, [x + dz * u + dx * v, base + h, z + dz * v - dx * u], [w, t, d], [0, yaw, 0]);
-  if (kind === 'locker') {
+  if (kind === 'lamp') {
+    p.drum(m.frame, [x, base + 0.06, z], 0.56, 0.12, 0.42);
+    p.drum(m.steel, [x, base + 0.76, z], 0.06, 1.34);
+    p.drum(m.growLight, [x, base + 1.39, z], 0.51, 0.22, 0.36);
+    p.drum(m.shell, [x, base + 1.57, z], 0.6, 0.28, 0.35);
+    p.drum(m.frame, [x, base + 1.73, z], 0.36, 0.045);
+    part(m.shell, 0.13, 1.21, 0, 0.04, 0.39, 0.04);
+  } else if (kind === 'footstool') {
+    p.drum(m.frame, [x, base + 0.08, z], 0.59, 0.16);
+    p.drum(m.fabric, [x, base + 0.24, z], 0.71, 0.28, 0.73);
+    p.drum(m.linen, [x, base + 0.39, z], 0.74, 0.04);
+    p.drum(m.fabric, [x, base + 0.46, z], 0.74, 0.12, 0.65);
+    p.drum(m.shell, [x, base + 0.524, z], 0.076, 0.012);
+  } else if (kind === 'shelf') {
+    part(m.frame, 0, 0.93, 0.232, 1.55, 1.86, 0.055);
+    for (const u of [-0.758, 0.758]) part(m.shell, u, 0.93, 0, 0.073, 1.86, 0.52);
+    for (let i = 0; i <= 4; i++) {
+      const h = 0.04 + i * 0.45;
+      part(m.shell, 0, h, 0, 1.48, 0.08, 0.52);
+      if (i === 4) continue;
+      for (let j = 0; j < 7; j++) {
+        const height = 0.22 + 0.055 * ((i + j) % 3);
+        part(
+          [m.linen, m.shell, m.fabric, m.frame][(i + j) % 4],
+          -0.6 + 0.147 * j,
+          h + 0.04 + height / 2,
+          -0.04,
+          0.137,
+          height,
+          0.36
+        );
+        part(m.steel, -0.6 + 0.147 * j, h + 0.115, -0.224, 0.09, 0.026, 0.012);
+      }
+      part(m.frame, 0.55, h + 0.157, 0, 0.28, 0.23, 0.43);
+      part(m.steel, 0.55, h + 0.157, -0.218, 0.125, 0.033, 0.017);
+    }
+  } else if (kind === 'screen') {
+    part(m.frame, 0, 0.05, 0, 1.83, 0.1, 0.53);
+    part(m.shell, 0, 0.28, 0, 1.96, 0.38, 0.56);
+    part(m.steel, 0, 0.92, 0.09, 0.34, 1.23, 0.12);
+    part(m.frame, 0, 1.25, 0, 1.99, 1.19, 0.13);
+    part(m.cyan, 0, 1.25, -0.07, 1.84, 1.04, 0.012);
+    for (let i = 0; i < 6; i++)
+      part(m.frame, -0.67 + 0.27 * i, 1.05 + 0.044 * i, -0.087, 0.2, 0.3 + 0.088 * i, 0.015);
+    part(m.shell, 0, 1.65, -0.087, 1.46, 0.042, 0.015);
+    for (const side of [-1, 1]) part(m.frame, side * 0.54, 0.28, -0.28, 0.72, 0.22, 0.027);
+  } else if (kind === 'stove' || kind === 'sink') {
+    part(m.frame, 0, 0.09, 0, 1.36, 0.18, 0.72);
+    part(m.shell, 0, 0.5, 0, 1.44, 0.72, 0.81);
+    part(m.steel, 0, 0.88, 0, 1.49, 0.084, 0.88);
+    part(m.frame, 0, 1.04, 0.385, 1.47, 0.26, 0.09);
+    for (const side of [-1, 1]) {
+      part(m.frame, side * 0.35, 0.48, -0.41, 0.67, 0.5, 0.03);
+      part(m.steel, side * 0.35, 0.68, -0.434, 0.49, 0.03, 0.025);
+      part(m.amber, side * 0.56, 0.795, -0.41, 0.12, 0.034, 0.02);
+    }
+    if (kind === 'sink') {
+      part(m.frame, 0, 0.928, 0, 0.89, 0.024, 0.54);
+      part(m.linen, 0, 0.942, 0, 0.76, 0.013, 0.43);
+      part(m.steel, 0, 1.17, 0.3, 0.07, 0.51, 0.07);
+      part(m.steel, 0, 1.4, 0.157, 0.07, 0.075, 0.35);
+      part(m.steel, 0, 1.365, 0, 0.07, 0.12, 0.07);
+    } else
+      for (const u of [-0.345, 0.345]) {
+        const center: [number, number, number] = [x + dz * u, base + 0.94, z - dx * u];
+        p.drum(m.frame, center, 0.54, 0.042);
+        p.drum(m.amber, [center[0], base + 0.964, center[2]], 0.428, 0.012);
+        p.drum(m.frame, [center[0], base + 0.972, center[2]], 0.33, 0.01);
+      }
+  } else if (kind === 'locker') {
     part(m.frame, 0, 0.9, 0, 0.78, 1.8, 0.65);
     for (const u of [-0.19, 0.19]) {
       part(m.shell, u, 0.93, -0.326, 0.36, 1.69, 0.04);
@@ -243,7 +315,12 @@ function placeItem(
     p.drum(m.frame, [x, base + 0.13, z], 0.63, 0.24);
     p.drum(m.shell, [x, base + 0.35, z], 0.62, 0.34, 0.79);
     p.drum(m.linen, [x, base + 0.542, z], 0.795, 0.08);
-    p.drum(m.frame, [x, base + 0.583, z], 0.705, 0.018);
+    p.drum(m.soil, [x, base + 0.583, z], 0.705, 0.018);
+    if (!standalone) {
+      for (const offset of [-0.22, 0.22]) part(m.steel, offset, 2.89, 0, 0.014, 0.54, 0.014);
+      p.drum(m.frame, [x, base + 2.605, z], 0.63, 0.059);
+      p.drum(m.growLight, [x, base + 2.566, z], 0.54, 0.018);
+    }
     const stalk = new Vector3(x, base + 0.57, z);
     const first = foliage.indices.length;
     for (let k = 0; k < 17; k++) {
@@ -355,7 +432,34 @@ function finishGarden(parent: TransformNode, foliage: Plantings) {
   garden.metadata = { decorative: true, planters: foliage.slots };
 }
 
-export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
+// The catalog, placement ghost and dome furniture use the same meshes as
+// installed tower furniture, anchored at floor height without ceiling fixtures.
+export function createFurnishing(
+  scene: Scene,
+  kind: Furnishing,
+  name = 'furnishing-' + kind,
+  settings?: Item['settings']
+) {
+  const root = new TransformNode(name, toRaw(scene));
+  const parts = new MachineParts(root);
+  const palette = finishes(root, name);
+  const foliage = new Plantings();
+  const material = assetPalette(root, cabinFinishes(root, palette));
+  placeItem(parts, material(furnitureSpec[kind], settings), { kind, x: 0, z: 0, turn: 0 }, 0, foliage, true);
+  parts.finish('furniture');
+  finishGarden(root, foliage);
+  root.onDisposeObservable.addOnce(() => {
+    for (const mat of Object.values(palette)) if (mat !== palette.soil && mat !== palette.growLight) mat.dispose(false, false);
+  });
+  return root;
+}
+
+export function modularTower(
+  scene: Scene,
+  prefix: string,
+  plan: FloorPlan,
+  previewFurniture = false
+) {
   scene = toRaw(scene);
   const ghost = prefix.startsWith('ghost_');
   const root = new TransformNode(prefix + '_root', scene);
@@ -363,9 +467,10 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   const palette = finishes(root, prefix);
   const leaf = palette.shell.clone(prefix + '_leaf');
   leaf.albedoColor = Color3.FromHexString('#78a74a').toLinearSpace();
-  const m = { ...palette, leaf };
+  const m = { ...assetPalette(root, palette)(towerSpec, plan.settings), leaf };
   let cabin: InteriorPalette | undefined;
   const decor = () => (cabin ??= cabinFinishes(root, palette));
+  let custom: ReturnType<typeof assetPalette<InteriorPalette>> | undefined;
   const surface = new MachineParts(root);
   // Keep the sealed B1 shell separate from the batch for the surface floors.
   // This gives the normal spawn path all the meshes it needs for collision and
@@ -392,7 +497,8 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   panes.roughness = 0.16;
   detailSurface(panes, 'glazing');
   root.onDisposeObservable.addOnce(() => {
-    for (const mat of [...Object.values(m), panes]) mat.dispose(false, false);
+    for (const mat of [...Object.values(palette), leaf, panes])
+      if (mat !== palette.soil && mat !== palette.growLight) mat.dispose(false, false);
   });
   for (let level = ghost ? 0 : -1; level < plan.floors.length; level++) {
     const layout = plan.interiors?.[level];
@@ -582,7 +688,11 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
     if (layout) {
       for (const wall of layout.walls)
         buildPartition(parent, p, m, trim, wall, base, height, ghost);
-      if (!ghost) for (const item of layout.items) placeItem(p, decor(), item, level, foliage);
+      if (!ghost || previewFurniture)
+        for (const item of layout.items) {
+          custom ??= assetPalette(root, decor());
+          placeItem(p, custom(furnitureSpec[item.kind], item.settings), item, level, foliage);
+        }
     }
     if (level === -1) p.finish('deck');
   }

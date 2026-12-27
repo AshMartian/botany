@@ -1,7 +1,7 @@
 /** Local WebGL stress test. Uses a fresh browser profile, streamed heightfields and the game's own save loader. */
 import { factoryDistrict, measureDistrict } from './factory-district.mjs';
 import { chromium } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 
@@ -12,7 +12,7 @@ await mkdir(out, { recursive: true });
 const quality = process.env.QUALITY || 'high';
 url.searchParams.set('quality', quality);
 const mode = process.argv[4] || 'colony';
-assert(['city', 'colony', 'ridge', 'canyon', 'procedural', 'contact', 'polar'].includes(mode));
+assert(['city', 'colony', 'ridge', 'canyon', 'procedural', 'contact', 'polar', 'plains'].includes(mode));
 const fallback = mode === 'procedural' || mode === 'contact';
 const settled = mode === 'colony' || mode === 'city';
 const field = mode === 'city' && process.env.FIELD_REVIEW === '1';
@@ -27,7 +27,9 @@ const origin = settled
       ? [45 * 128 + 64, 40 * 128 + 64]
       : mode === 'polar'
         ? [60 * 128 + 64, 3 * 128 + 64]
-        : [9074, 4929];
+        : mode === 'plains'
+          ? [3712, 3712]
+          : [9074, 4929];
 const playerId = 'survey-256';
 const stress = mode === 'city' && process.env.FACTORY_DISTRICT === '1';
 const fieldTimings = field && process.env.FIELD_TIMINGS === '1';
@@ -49,7 +51,7 @@ let recovery;
 
 const audit = field || (mode === 'city' && process.env.SURFACE_AUDIT === '1');
 // A fresh browser profile with a fixed weather phase. Time for gameplay keeps advancing.
-if (audit)
+if (audit || process.env.FIXED_SUN === '1')
   await page.addInitScript(() => {
     const start = Date.now;
     const epoch = start();
@@ -822,7 +824,7 @@ async function pose(eye, target, fov = 0.8) {
   await page.waitForTimeout(fieldTimings ? 4500 : field ? 900 : 2000);
 }
 async function capture(name, sample = true) {
-  const data = await page.evaluate(async ({ measure, detailed, sampleMs }) => {
+  const data = await page.evaluate(async ({ measure, detailed, sampleMs, traceFrames }) => {
     const s = window.scene,
       perf = window.__GAME_PERF__,
       samples = [];
@@ -843,25 +845,32 @@ async function capture(name, sample = true) {
         .sort((a, b) => a - b);
       return v[Math.floor(v.length / 2)];
     });
+    const batches = {};
     const counts = {};
     const active = s.getActiveMeshes();
     for (let i = 0; i < active.length; i++) {
       const m = active.data[i];
+      if (m.metadata?.districtBatch) batches[m.name] = (batches[m.name] || 0) + m.thinInstanceCount;
       const k = m.metadata?.blueprintId || m.name.split(/[_ ]/)[0];
       counts[k] = (counts[k] || 0) + 1;
     }
     const colony = JSON.parse(localStorage.getItem('terraform-colony-v1') || '{}');
     const crew = s.getMeshByName('Crew silhouettes');
     const gl = s.getEngine()._gl;
+    // Copy the rolling trace only after the timed window has stopped.
+    const frames = measure && detailed ? perf.report().frames : [];
     return {
       transit: s.getMeshByName('District transit')?.metadata,
       crowd: crew?.metadata,
       metrics,
       ...(measure && detailed ? {
+        batches,
+        renderedShuttles: s.getMeshByName('Autonomous shuttle')?.thinInstanceCount,
         zones: perf.snapshot(true).zones,
         render: perf.snapshot().scene,
         graphics: { shadows: s.shadowsEnabled, fog:s.fogEnabled, glow:s.effectLayers.some(l=>l.name==='glow' && l.isEnabled) },
-        frameTimes:perf.report().frames.map(f=>f.frameMs)
+        frameTimes: frames.map(f => f.frameMs),
+        ...(traceFrames ? { frameData: frames, longTasks: perf.snapshot().longTasks } : {})
       }:{}),
       frame: measure ? perf.snapshot().summary : null,
       renderer: gl.getParameter(
@@ -881,7 +890,12 @@ async function capture(name, sample = true) {
       materials: s.materials.length,
       samples,
     };
-  }, { measure: sample, detailed: stress, sampleMs: fieldTimings ? 8500 : 5000 });
+  }, {
+    measure: sample,
+    detailed: stress,
+    sampleMs: fieldTimings ? 8500 : 5000,
+    traceFrames: process.env.DISTRICT_FRAME_TRACE === '1',
+  });
   console.log(
     name,
     data.metrics,
@@ -900,6 +914,11 @@ async function capture(name, sample = true) {
     JSON.stringify({ ...data, quality, origin, errors, misses }, null, 2)
   );
   await page.screenshot({ path: path.join(out, name + '.png') });
+  if (stress && process.env.DISTRICT_DRAWS === '1') {
+    const { drawCensus } = await import('./district-draws.mjs');
+    const census = await drawCensus(page);
+    await writeFile(path.join(out, name + '-draws.json'), JSON.stringify(census));
+  }
   if (mode === 'colony') {
     assert.equal(data.roots, 256);
     assert.equal(data.roster, 208);
@@ -907,7 +926,10 @@ async function capture(name, sample = true) {
     assert.equal(data.roots, stress ? 292 : 268);
     assert.equal(data.roster, 232);
     if (stress) {
-      assert(data.transit?.links > 0 && data.transit.shuttles === data.transit.links);
+      // One tube in this fixture is pedestrian-only after the road survey.
+      assert.equal(data.transit?.links, name.startsWith('skyline') ? 8 : 13);
+      assert.equal(data.transit.shuttles, data.transit.links - 1);
+      if (sample) assert.equal(data.renderedShuttles, data.transit.shuttles);
       if (sample && quality === 'high') {
         assert.equal(data.render.renderScale, 1);
         assert.deepEqual(data.graphics, { shadows:true, fog:true, glow:true });
@@ -926,6 +948,26 @@ try {
   }
   if (fallback) await page.route('**/mars/patch_*.raw', (r) => r.abort());
   await page.goto(url.href, { waitUntil: 'domcontentloaded' });
+  // Give each fresh benchmark profile the same immutable native heightfields.
+  // Keep the normal cache lookup, decoder, streaming and mesh generation live.
+  if (stress && process.env.DISTRICT_TILES) {
+    const tiles = [];
+    for (let z = 25; z <= 32; z++) {
+      for (let x = 25; x <= 32; x++) {
+        const name = `patch_${z}_${x}.raw`;
+        const bytes = await readFile(path.join(process.env.DISTRICT_TILES, name));
+        assert.equal(bytes.length, 128 * 128 * 2, name);
+        tiles.push([name, bytes.toString('base64')]);
+      }
+    }
+    await page.evaluate(async (tiles) => {
+      const cache = await caches.open('terraform-mars-128-v1');
+      for (const [name, data] of tiles) {
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        await cache.put('https://ashmartian.com/mars/' + name, new Response(bytes));
+      }
+    }, tiles);
+  }
   await page.evaluate(
     ({ origin, playerId }) => {
       localStorage.setItem('terraform_together_player_id', playerId);
@@ -958,6 +1000,10 @@ try {
   const fastAudit = audit && process.env.SURFACE_ONLY === '1';
   if (field) await capture('street', false);
   else if (stress || (settled && !fastAudit)) await capture('street');
+  // Optional extended gameplay sample with the actual HUD and player camera.
+  if (stress && process.env.DISTRICT_STREET_HOLD === '1') {
+    for (let i = 1; i <= 5; i++) await capture('street-' + i);
+  }
   const hideHUD = await page.addStyleTag({
     content: '#level > :not(canvas),body > :not(#app){ visibility:hidden !important }',
   });
@@ -1102,7 +1148,7 @@ try {
       let close;
       for (const rock of rocks) {
         const { x, y, z, r } = rock;
-        if (Math.hypot(x, z) < 14 || r < 1.5) continue;
+        if (Math.hypot(x, z) < 14 || r < 0.95) continue;
         for (const [u, h, v] of around(x, z, 3.6 * r + 2)) {
           // Prefer an offset angle so the player is out of the foreground.
           const t = Math.min(1, Math.max(0, (x * u + z * v) / (u * u + v * v)));

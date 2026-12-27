@@ -66,7 +66,7 @@ it('serializes distinct raw resources and restores them through the existing inv
   expect(getItemIconByName('Iron Ore')).not.toBe(getItemIconById('iron'));
   expect(getItemIconByName('Silica Ore')).not.toBe(getItemIconById('silicon'));
 });
-it('refines two raw ore units into one construction material while retaining regolith bootstrap recipes', () => {
+it('refines two raw ore units into one construction material while retaining costly wet-regolith fallback recipes', () => {
   expect(CraftingRegistry.getById('refine_iron_ore')).toMatchObject({
     inputs: { 'Iron Ore': 2 },
     outputItemId: 'iron',
@@ -77,8 +77,8 @@ it('refines two raw ore units into one construction material while retaining reg
     outputItemId: 'silicon',
     outputQuantity: 1,
   });
-  expect(CraftingRegistry.getById('refine_iron')?.inputs).toEqual({ Regolith: 3 });
-  expect(CraftingRegistry.getById('refine_silicon')?.inputs).toEqual({ Regolith: 3 });
+  expect(CraftingRegistry.getById('refine_iron')?.inputs).toEqual({ Regolith: 15, Water: 1 });
+  expect(CraftingRegistry.getById('refine_silicon')?.inputs).toEqual({ Regolith: 15, Water: 1 });
 });
 it('uses bounded grounded rock and quartz geometry rather than refined ingots', () => {
   const totals = [];

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs><linearGradient id="c"><stop stop-color="#223749"/><stop offset=".32" stop-color="#99ebff"/><stop offset="1" stop-color="#425c72"/></linearGradient></defs>
+<path d="M25 12V5h14v7m-7-4v8" stroke="#abc5d1" stroke-width="4" fill="none"/>
+<rect x="15" y="13" rx="11" width="34" height="46" fill="url(#c)" stroke="#112733" stroke-width="2"/>
+<path d="M15 27h34v20H15zM18 54h28v5H18z" fill="#142536"/>
+<text x="32" y="42" font-family="sans-serif" text-anchor="middle" font-weight="bold" font-size="13" fill="#99ebff">O₂</text></svg>

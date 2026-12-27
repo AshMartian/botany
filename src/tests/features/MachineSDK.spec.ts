@@ -20,6 +20,15 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { createCraftedItem } from '@/models/building/CraftingRecipe';
 import { MachineInteractionHandler } from '@/services/interactionHandlers/MachineInteractionHandler';
 import MachineMenu from '@/views/gui/MachineMenu.vue';
+import { nextTick } from 'vue';
+
+async function consoleTab(mode: 'manage' | 'craft') {
+  await nextTick();
+  const tab = document.getElementById('machine-' + mode);
+  if (!tab) throw Error('Missing console tab ' + mode);
+  await fireEvent.click(tab);
+}
+
 
 
 
@@ -276,7 +285,8 @@ describe('MachineMenu.vue', () => {
     playerStore.setPlayerId('player-alpha');
 
     const inventoryStore = useInventoryStore();
-    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 6));
+    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 18));
+    await inventoryStore.addItem('player-alpha', createCraftedItem('water', 1));
 
     const buildingStore = useBuildingStore();
     buildingStore.placedBuildings.push(
@@ -303,6 +313,8 @@ describe('MachineMenu.vue', () => {
       expect(getByTestId('machine-menu-overlay')).toBeInTheDocument();
     });
 
+    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
+    await consoleTab('manage');
     // Header & status banner
     expect(getByText('Replicator Fabrication Console')).toBeInTheDocument();
     expect(getByTestId('machine-status-badge')).toHaveTextContent('ONLINE');
@@ -314,6 +326,7 @@ describe('MachineMenu.vue', () => {
     expect(getByTestId('grid-net-power')).toHaveTextContent('+25 kW');
     expect(getByTestId('grid-efficiency')).toHaveTextContent('100%');
 
+    await consoleTab('craft');
     // Embedded crafting station renders Replicator + basic refining recipes
     expect(getByTestId('widget-crafting-station')).toBeInTheDocument();
     expect(getByTestId('machine-recipe-craft_pickaxe')).toBeInTheDocument();
@@ -326,10 +339,12 @@ describe('MachineMenu.vue', () => {
 
     await waitFor(() => {
       expect(buildingStore.getResourceCount('Regolith')).toBe(3);
+      expect(buildingStore.getResourceCount('Water')).toBe(0);
       expect(buildingStore.getResourceCount('Iron')).toBe(1);
       expect(getByTestId('machine-feedback-banner')).toHaveTextContent(/Crafted 1x Iron/i);
     });
 
+    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
     // Automation ports panel renders all declared Replicator I/O ports
     expect(getByTestId('widget-automation-ports')).toBeInTheDocument();
     expect(getByTestId('machine-port-powerIn')).toHaveTextContent('Power Input');
@@ -358,7 +373,8 @@ describe('MachineMenu.vue', () => {
     playerStore.setPlayerId('player-alpha');
 
     const inventoryStore = useInventoryStore();
-    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 6));
+    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 18));
+    await inventoryStore.addItem('player-alpha', createCraftedItem('water', 1));
     await inventoryStore.addItem('player-alpha', createCraftedItem('iron', 4));
 
     const buildingStore = useBuildingStore();
@@ -391,9 +407,12 @@ describe('MachineMenu.vue', () => {
       expect(getByTestId('machine-menu-overlay')).toBeInTheDocument();
     });
 
+    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
+    await consoleTab('manage');
     expect(getByTestId('machine-status-badge')).toHaveTextContent('AUX POWER');
     expect(getByTestId('widget-power-grid-panel')).toHaveTextContent('Draws 5 kW');
     expect(getByTestId('machine-aux-rtg-pill')).toHaveTextContent('Built-in 5 kW Aux RTG');
+    await consoleTab('craft');
     expect(getByTestId('widget-crafting-station')).toHaveTextContent('Aux RTG (5 kW)');
     expect(getByTestId('station-aux-banner')).toBeInTheDocument();
     expect(getByTestId('machine-recipe-craft_solar_cell')).toHaveTextContent('Photovoltaic Cell');
@@ -404,7 +423,7 @@ describe('MachineMenu.vue', () => {
     // Batch controls are also available on internal power.
     const batchIronBtn = getByTestId('machine-craft-batch-refine_iron');
     expect(batchIronBtn).not.toBeDisabled();
-    expect(batchIronBtn).toHaveAttribute('title', 'Batch fabricate up to 5 cycles of Refine Iron');
+    expect(batchIronBtn).toHaveAttribute('title', 'Batch fabricate up to 5 cycles of Wet Regolith Iron Recovery');
 
     // Single crafting still works on Aux RTG so players can bootstrap Solar Arrays / Wind Turbines
     const craftIronBtn = getByTestId('machine-craft-button-refine_iron');
@@ -413,6 +432,7 @@ describe('MachineMenu.vue', () => {
 
     await waitFor(() => {
       expect(buildingStore.getResourceCount('Regolith')).toBe(3);
+      expect(buildingStore.getResourceCount('Water')).toBe(0);
       expect(buildingStore.getResourceCount('Iron')).toBe(5);
       expect(getByTestId('machine-feedback-banner')).toHaveTextContent(/Crafted 1x Iron/i);
       expect(getByTestId('machine-craft-button-craft_wire')).not.toBeDisabled();
@@ -429,6 +449,8 @@ describe('MachineMenu.vue', () => {
 
     // Switching to Water Extractor shows NO POWER badge
     machineStore.openMachine('water_1', 'water_extractor_01');
+    await Promise.resolve();
+    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
     await waitFor(() => {
       expect(getByTestId('machine-status-badge')).toHaveTextContent('NO POWER');
     });
@@ -458,11 +480,15 @@ describe('MachineMenu.vue', () => {
       },
     });
 
+    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
+    await consoleTab('manage');
     await waitFor(() => {
       expect(getByTestId('machine-status-badge')).toHaveTextContent('AUX POWER');
     });
+    await consoleTab('craft');
     expect(getByTestId('machine-craft-batch-craft_wire')).not.toBeDisabled();
 
+    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
     // Deploy a Solar Array (12 kW) -> transitions Replicator to healthy external grid
     buildingStore.placedBuildings.push(makePlacedBuilding('solar_1', 'solar_array_01'));
 
@@ -472,6 +498,9 @@ describe('MachineMenu.vue', () => {
 
     await waitFor(() => {
       expect(getByTestId('machine-status-badge')).toHaveTextContent('ONLINE');
+    });
+    await consoleTab('craft');
+    await waitFor(() => {
       expect(queryByTestId('station-aux-banner')).not.toBeInTheDocument();
       expect(getByTestId('widget-crafting-station')).toHaveTextContent('Power Nominal');
     });

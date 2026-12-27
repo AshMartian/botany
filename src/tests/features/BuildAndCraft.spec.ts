@@ -103,7 +103,7 @@ describe('BuildRegistry & CraftingRegistry', () => {
   test('pre-registers starter crafting recipes and creates real inventory items', () => {
     const recipes = CraftingRegistry.getAllRecipes();
     expect(recipes.map((r) => r.id)).toEqual(
-      expect.arrayContaining(['refine_iron', 'refine_silicon', 'extract_water', 'craft_pickaxe'])
+      expect.arrayContaining(['refine_iron', 'refine_silicon', 'melt_water_ice', 'craft_pickaxe'])
     );
 
     const pickaxeRecipe = CraftingRegistry.getById('craft_pickaxe');
@@ -181,7 +181,8 @@ describe('buildingStore resource checks, crafting, and placement', () => {
   });
 
   test('craftRecipe consumes inputs and adds crafted output to inventory', async () => {
-    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 5));
+    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 17));
+    await inventoryStore.addItem('player-alpha', createCraftedItem('water', 1));
 
     const check = buildingStore.canCraftRecipe('refine_iron');
     expect(check.ok).toBe(true);
@@ -190,6 +191,7 @@ describe('buildingStore resource checks, crafting, and placement', () => {
     expect(result.success).toBe(true);
     expect(buildingStore.getResourceCount('Regolith')).toBe(2);
     expect(buildingStore.getResourceCount('Iron')).toBe(1);
+    expect(buildingStore.getResourceCount('Water')).toBe(0);
   });
 
   test('craft_pickaxe enforces requiresBuildingId for replicator_01', async () => {

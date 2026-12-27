@@ -1,5 +1,5 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, Vector3, type Scene } from '@babylonjs/core';
-import { lineTools, type SiteLine } from '@/models/building/SitePlan';
+import { BELT_TRAVEL, lineTools, type SiteLine } from '@/models/building/SitePlan';
 
 // A travelling indicator per active span. It cannot transfer an item or advance simulation time.
 interface Marker {
@@ -7,6 +7,7 @@ interface Marker {
   path: Vector3[];
   cumulative: number[];
   segment: number;
+  headings: number[];
   phase: number;
   speed: number;
 }
@@ -45,6 +46,7 @@ function geometry(scene: Scene, line: SiteLine) {
   const mesh = Mesh.MergeMeshes(parts, true);
   if (!mesh) throw Error('Cannot create route signal');
   mesh.name = 'route-signal-' + line.id;
+  if (!belt) mesh.scaling.setAll(line.kind === 'wire' ? 0.69 : 0.8);
   mesh.isPickable = false;
   mesh.receiveShadows = false;
   mesh.metadata = { routeSignal: line.id, kind: line.kind };
@@ -61,11 +63,16 @@ function locate(m: Marker) {
     b = path[i];
   const fraction = (t - cumulative[i - 1]) / Math.max(0.0001, cumulative[i] - cumulative[i - 1]);
   Vector3.LerpToRef(a, b, fraction, mesh.position);
-  mesh.position.y += mesh.metadata.kind === 'belt' ? 0.33 : 0.19;
+  mesh.position.y +=
+    mesh.metadata.kind === 'belt' ? 0.33 : mesh.metadata.kind === 'wire' ? 0.175 : 0.215;
   const direction = Math.sign(m.speed);
+  const heading =
+    mesh.metadata.kind === 'belt'
+      ? m.headings[i - 1] + (m.headings[i] - m.headings[i - 1]) * fraction
+      : Math.atan2((b.x - a.x) * direction, (b.z - a.z) * direction);
   mesh.rotation.set(
     -Math.atan2((b.y - a.y) * direction, Math.hypot(b.x - a.x, b.z - a.z)),
-    Math.atan2((b.x - a.x) * direction, (b.z - a.z) * direction),
+    heading,
     0
   );
 }
@@ -98,7 +105,8 @@ export function routeSignals(scene: Scene) {
           path,
           cumulative: [],
           segment: 1,
-          phase: line.kind === 'belt' ? line.progress / 4 : 0.5,
+          headings: [],
+          phase: line.kind === 'belt' ? line.progress / BELT_TRAVEL : 0.5,
           speed,
         };
         markers.set(line.id, marker);
@@ -124,6 +132,16 @@ export function routeSignals(scene: Scene) {
       mesh.metadata.direction = Math.sign(speed);
       marker.speed = speed;
       marker.path = path;
+      if (line.kind === 'belt') {
+        let last = 0;
+        const yaw = path.slice(1).map((p, i) => {
+          let angle = Math.atan2(p.x - path[i].x, p.z - path[i].z);
+          while (angle - last > Math.PI) angle -= 2 * Math.PI;
+          while (angle - last < -Math.PI) angle += 2 * Math.PI;
+          return (last = angle);
+        });
+        marker.headings = path.map((_, i) => ((yaw[i - 1] ?? yaw[0]) + (yaw[i] ?? last)) / 2);
+      }
       marker.cumulative = [0];
       marker.segment = 1;
       for (let i = 1; i < path.length; i++)

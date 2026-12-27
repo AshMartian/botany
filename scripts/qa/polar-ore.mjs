@@ -1,3 +1,4 @@
+import { chooseOption } from './ui-select.mjs';
 import { gameplayActions } from './ui-actions.mjs';
 import {
   stablePolarJSON,
@@ -433,7 +434,7 @@ export async function runPolarOre(api) {
     await toggle(r.miner, false);
     await toggle(r.rover, false);
     await inspect(r.miner);
-    await page.getByTestId('excavator-resource-target').selectOption(r.vein);
+    await chooseOption(page.getByTestId('excavator-resource-target'), r.vein);
     await page.getByTestId('save-excavator-resource-target').click();
     await waitState((s) => !s.productionBusy && unit(s, r.miner)?.oreDepositId === r.vein, 10000);
     await close();
@@ -445,11 +446,10 @@ export async function runPolarOre(api) {
       await waitState((s) => !s.productionBusy && !unit(s, r.rover)?.cargo, 10000);
     }
     const panel = page.getByTestId('production-panel');
-    await panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }).selectOption(r.miner);
-    await panel
-      .getByRole('combobox', { name: 'Drop-off buffer', exact: true })
-      .selectOption(r.storage);
-    await panel.getByRole('combobox', { name: 'Cargo resource', exact: true }).selectOption(r.item);
+    await chooseOption(panel.getByRole('combobox', { name: 'Pickup buffer', exact: true }), r.miner);
+    await chooseOption(panel
+      .getByRole('combobox', { name: 'Drop-off buffer', exact: true }), r.storage);
+    await chooseOption(panel.getByRole('combobox', { name: 'Cargo resource', exact: true }), r.item);
     await panel.getByRole('button', { name: 'Save transport route', exact: true }).click();
     await waitState(
       (s) =>

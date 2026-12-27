@@ -4,6 +4,7 @@ import { chromium } from '@playwright/test';
 import { createServer, loadEnv } from 'vite';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { temporaryViteCache } from './qa/temporary-cache.mjs';
 import crypto from 'node:crypto';
 const args = Object.fromEntries(process.argv.slice(2).map((s) => s.replace(/^--/, '').split('=')));
 const root = path.resolve(args.root || '.'),
@@ -19,7 +20,7 @@ const server = await createServer({
     ),
   },
   configFile: path.join(root, 'vite.config.js'),
-  cacheDir: path.join(root, '.vite-excavation'),
+  cacheDir: temporaryViteCache(),
   server: { host: '127.0.0.1', port: 4184, strictPort: true },
   logLevel: 'warn',
 });
@@ -204,15 +205,14 @@ try {
   await page.locator('#loading_overlay').waitFor({ state: 'hidden' });
   await page.waitForTimeout(1200);
   await snap('01-fresh-save');
-  await page.keyboard.press('KeyT');
-  await page.getByRole('switch', { name: '3D auger mode' }).waitFor();
-  await page.getByRole('switch', { name: '3D auger mode' }).scrollIntoViewIfNeeded();
-  await page.waitForFunction(
-    () => !document.querySelector('[data-testid="excavation-enable"]').disabled
-  );
-  await page.getByRole('switch', { name: '3D auger mode' }).click();
+  await page.evaluate(async () => {
+    const inv = (document.querySelector('#app')).__vue_app__.config.globalProperties.$pinia._s.get('inventory');
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('auger'));
+    await inv.equipItem(inv.currentPlayerId, inv.getItemById('auger').stackId);
+  });
+  const radius = page.getByRole('slider', { name: 'Dig radius' });
+  await expect(radius).toBeVisible();
   await page.screenshot({ path: path.join(out, '02-auger-controls.png') });
-  await page.keyboard.press('Escape');
   await aim(0, 0.65);
   await dig();
   const first = await snap('03-physical-entrance');

@@ -53,7 +53,14 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
       mp = '/src/models/machines/Production.ts';
     const inventory = (await import(ip)).useInventoryStore();
     const { productionItem } = await import(mp);
-    for (const [id, n] of Object.entries({ iron: 24, wire: 20, regolith: 65, power_core: 4 })) {
+    for (const [id, n] of Object.entries({
+      iron: 38,
+      wire: 26,
+      regolith: 65,
+      power_core: 4,
+      water: 5,
+      silicon_wafer: 4,
+    })) {
       if ((await inventory.addItem(inventory.currentPlayerId, productionItem(id, n))) !== n)
         throw Error(id);
     }
@@ -106,6 +113,18 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
   await world.getByTestId('world-place').click();
   await expect(world.locator('[data-pin]')).toHaveCount(1);
   const before = await read();
+  await world.getByTestId('open-resident-plan').click();
+  const rooms = page.getByTestId('spatial-editor');
+  await rooms.getByRole('button', { name: 'Floor 2' }).click();
+  await world.locator('[data-spatial-hit="7"]').click();
+  await rooms.getByRole('button', { name: 'Garden', exact: true }).click();
+  await expect(rooms).toContainText('Room saved');
+  expect((await read()).plan.floors[1][7]).toBe('G');
+  await page.screenshot({ path: info.outputPath('tower-refit.png') });
+  await rooms.getByRole('button', { name: 'Undo' }).click();
+  await expect(rooms).toContainText('Refit undone');
+  expect((await read()).plan).toEqual(before.plan);
+  await rooms.getByRole('button', { name: 'Back to machine' }).click();
   expect(before.plan.interiors[0].walls).toEqual([{ x: 2, z: 3, axis: 'x', length: 4, door: 2 }]);
   await world.getByRole('button', { name: 'Edit floor plan' }).click();
   await press('Interiors');

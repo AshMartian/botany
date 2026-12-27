@@ -2,6 +2,7 @@ import { useSupplyStore } from './supplyStore';
 import { worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import { duration } from '@/models/machines/SupplyRunway';
 import { defineStore } from 'pinia';
+import type { PlanningMode } from '@/models/machines/Progression';
 import { useBuildingStore } from './buildingStore';
 import { useColonyStore, readiness } from './colonyStore';
 import { useMachineStore } from './machineStore';
@@ -17,6 +18,8 @@ export interface QuestObjective {
   complete: boolean;
   optional?: boolean;
   chapter?: 'deep-resources';
+  recipeId?: string;
+  fundingMode?: PlanningMode;
   blueprintId?: string;
   inspectId?: string;
   waypoint?: WorldPoint;
@@ -87,7 +90,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'gather',
           title: 'Gather your first feedstock',
           detail:
-            'Aim a few metres ahead at ordinary ground and collect 3 regolith with F (or the touch interaction). Move between patches as scoops deepen the ground. Keep the future base clear.',
+            'Aim a few metres ahead at ordinary ground and collect 3 regolith with F (or the touch interaction). Gather loose material by hand. Craft a Survey Shovel to shape the ground.',
           complete: buildings.getResourceCount('Regolith') >= 3 || has('replicator_01'),
         },
         {
@@ -99,23 +102,61 @@ export const useQuestStore = defineStore('quests', {
           complete: has('replicator_01'),
         },
         {
+          id: 'ice-access',
+          title: 'Secure water from real ice',
+          detail:
+            'Refine 6 Iron Ore into 3 Iron and collect 2 Regolith for a Water Extractor. Survey with V and place it over an undepleted ice lens. Connect power for pumping or its 1 L canister. The 8 kW extractor is a real finite water source; pause Terr-C and unused machines if generation is tight. Alternatively melt harvested Water Ice in Terr-B. Ordinary dry regolith cannot supply water.',
+          blueprintId: 'water_extractor_01',
+          inspectId: first('water_extractor_01'),
+          complete:
+            buildings.getResourceCount('Water') > 0 ||
+            tankLitres > 0 ||
+            Object.values(data.spent).some((q) => q > 0),
+        },
+        {
+          id: 'field-tools',
+          title: 'Prepare for ore prospecting',
+          detail:
+            'Use Terr-B’s Assemble Field Auger recipe: 3 Iron, 1 Wire and 2 Regolith. Collect loose Iron and make Wire; the mechanical attachment uses Terr-A’s existing controller and needs no Silicon or Water. Survey and recover ore for the first solar array. An already powered Terr-C or recovered ore also supplies this route.',
+          recipeId: 'assemble_field_auger',
+          fundingMode: 'field-bootstrap',
+          inspectId: first('replicator_01'),
+          complete:
+            buildings.getResourceCount('Field Auger') > 0 ||
+            sites.some(
+              (site) =>
+                site.blueprintId === 'excavator_01' &&
+                machines.isMachinePowered(site.id, site.blueprintId)
+            ) ||
+            Object.values(units).some(
+              (u) => (u.stock.iron_ore ?? 0) + (u.stock.silica_ore ?? 0) > 0
+            ) ||
+            Object.values(production.data.ore?.deposits ?? {}).some((d) => d.spent > 0),
+        },
+        {
           id: 'power',
           title: 'Fund the power grid',
           detail:
-            'Use the guide recipe quantities and the Craft batches control to refine metals and make components for a Solar Array. The first array covers the Replicator and one Terr-C.',
+            'Recover Iron Ore and Silica Ore with the Field Auger, refine them in Terr-B, then make components for a Solar Array. Two ore make one refined material without water. Wet regolith recovery is an expensive fallback. The first array covers Terr-B and one Terr-C.',
           blueprintId: 'solar_array_01',
           complete: generation > 0,
         },
         {
           id: 'excavation',
-          title: 'Automate regolith collection',
+          title: 'Automate resource collection',
           detail:
-            'Build Terr-C with power available. Collect its buffered regolith through the machine console to fund expansion while it keeps working. Its buffer must receive regolith to complete this goal.',
+            'Build and power Terr-C. Assign a surveyed ore vein for raw metals, or quarry finite regolith for construction aggregate and backup recovery. Collect or haul its output; a placed model alone does not complete this goal.',
           blueprintId: 'excavator_01',
           inspectId: first('excavator_01'),
           complete:
             sites.some(
-              (s) => s.blueprintId === 'excavator_01' && (units[s.id]?.stock.regolith ?? 0) > 0
+              (s) =>
+                s.blueprintId === 'excavator_01' &&
+                ((units[s.id]?.stock.regolith ?? 0) +
+                  (units[s.id]?.stock.iron_ore ?? 0) +
+                  (units[s.id]?.stock.silica_ore ?? 0) >
+                  0 ||
+                  Object.values(units[s.id]?.produced ?? {}).some((q) => q > 0))
             ) || Object.values(production.data.groundSpent).some((q) => q > 0),
         },
         {
@@ -123,8 +164,7 @@ export const useQuestStore = defineStore('quests', {
           title: first('storage_depot_01')
             ? 'Load four items into base storage'
             : 'Establish a base storage zone',
-          detail:
-            `Build a Storage Zone on clear ground outside Terr-C’s work area, then load at least 4 items. Construction uses enabled Storage Zones within ${STORAGE_ACCESS_RADIUS} m directly; crafting still stages inputs. Item storage is separate from water tanks. Collect other buffers through their console or route them with Terr-D.`,
+          detail: `Build a Storage Zone on clear ground outside Terr-C’s work area, then load at least 4 items. Construction uses enabled Storage Zones within ${STORAGE_ACCESS_RADIUS} m directly; crafting still stages inputs. Item storage is separate from water tanks. Collect other buffers through their console or route them with Terr-D.`,
           blueprintId: 'storage_depot_01',
           inspectId: first('storage_depot_01'),
           complete: sites.some(
@@ -135,9 +175,11 @@ export const useQuestStore = defineStore('quests', {
           id: 'processing',
           title: 'Run your first automatic batch',
           detail:
-            'Inspect Terr-B, load 3 regolith, select Refine Iron and save a one-batch order. Observe 1 iron after 20 powered seconds. Collect it or route it to storage.',
+            'Inspect Terr-B, load 2 Iron Ore or 2 Silica Ore and save a one-batch refining order. Observe 1 Iron or Silicon after 20 powered seconds. Wet regolith recovery instead consumes 15 Regolith and 1 L Water per output. Collect the result or route it to storage.',
           inspectId: first('replicator_01'),
-          complete: (production.data.completed.refine_iron ?? 0) > 0,
+          complete: ['refine_iron_ore', 'refine_silica_ore', 'refine_iron', 'refine_silicon'].some(
+            (id) => (production.data.completed[id] ?? 0) > 0
+          ),
         },
         {
           id: 'logistics',
@@ -207,7 +249,7 @@ export const useQuestStore = defineStore('quests', {
           title: 'Refill utilities from item water',
           optional: true,
           detail:
-            'Optional: manufacture or melt Water items in Terr-B, then refill a tank through its console at one item per litre. A paid, applied refill completes this lesson; pending or refunded transfers do not.',
+            'Optional: melt real Water Ice in Terr-B or bottle extracted subsurface water, then refill a tank through its console at one item per litre. A paid, applied refill completes this lesson; pending or refunded transfers do not.',
           blueprintId: 'water_tank_01',
           inspectId: first('water_tank_01'),
           complete: Object.values(production.data.waterCredits ?? {}).some(
@@ -268,9 +310,8 @@ export const useQuestStore = defineStore('quests', {
           id: 'ore-survey',
           title: 'Survey underground ore',
           detail:
-            'Optional: open Terr-A’s ore survey and scan the loaded ground within 48 m. Mark a known vein at its surface. Surveying records finite deposits; recovery is the next step.',
+            'Open Terr-A’s ore survey and scan loaded ground within 48 m. Mark a known vein. Iron Ore and Silica Ore are the preferred metal sources; discoveries and depletion persist.',
           chapter: 'deep-resources',
-          optional: true,
           inspectId: 'terr_a',
           complete: Object.keys(production.data.ore?.deposits ?? {}).length > 0,
         },
@@ -278,11 +319,9 @@ export const useQuestStore = defineStore('quests', {
           id: 'ore-extraction',
           title: 'Recover raw underground ore',
           detail:
-            'Optional: recover a raw ore unit with Terr-A’s auger, or power Terr-C and assign a known vein. Place Terr-C 6–24 m beside the surface marker, with the vein within 24 m vertically. A cut without a recovered raw unit does not complete this step.',
+            'Recover a raw ore unit with a crafted Field Auger, or power Terr-C and assign a known vein. Place Terr-C 6–24 m beside the surface marker, with the vein within 24 m vertically. A cut without a recovered raw unit does not complete this step.',
           chapter: 'deep-resources',
-          optional: true,
-          blueprintId: 'excavator_01',
-          inspectId: first('excavator_01'),
+          inspectId: first('excavator_01') ?? 'terr_a',
           complete:
             Object.values(units).some(
               (unit) => (unit.produced?.iron_ore ?? 0) + (unit.produced?.silica_ore ?? 0) > 0
@@ -307,7 +346,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'ore-refining',
           title: 'Refine both ore types',
           detail:
-            'Optional: move raw ore from storage into Terr-B and complete both automatic recipes. Two Iron Ore make one Iron; two Silica Ore make one Silicon. Each batch takes 20 powered seconds. The regolith recipes remain available for the first colony.',
+            'Optional: move raw ore from storage into Terr-B and complete both automatic recipes. Two Iron Ore make one Iron; two Silica Ore make one Silicon. Each batch takes 20 powered seconds. Wet regolith recipes are low-yield backups and consume scarce water; prefer surveyed ore for expansion.',
           chapter: 'deep-resources',
           optional: true,
           blueprintId: 'replicator_01',
@@ -368,6 +407,28 @@ export const useQuestStore = defineStore('quests', {
           optional: true,
         });
       }
+      const coreOrder = [
+        'gather',
+        'replicator',
+        'field-tools',
+        'ore-survey',
+        'ore-extraction',
+        'power',
+        'ice-access',
+        'excavation',
+        'storage',
+        'processing',
+        'logistics',
+        'water',
+        'food',
+        'services',
+        'arrival',
+      ];
+      const rank = (id: string) => {
+        const index = coreOrder.indexOf(id);
+        return index < 0 ? Infinity : index;
+      };
+      rows.sort((a, b) => rank(a.id) - rank(b.id));
       return rows.map((row) => ({
         ...row,
         complete: row.complete || this.completed.includes(row.id),

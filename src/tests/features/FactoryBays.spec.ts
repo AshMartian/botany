@@ -6,7 +6,12 @@ import { openDB } from 'idb';
 import { NullEngine, Scene, Mesh, Vector3, Quaternion } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
-import { bayForRecipe, emptyBays, type FactoryBay } from '@/models/machines/FactoryBays';
+import {
+  bayForRecipe,
+  emptyBays,
+  ingredientId,
+  type FactoryBay,
+} from '@/models/machines/FactoryBays';
 import {
   advanceProduction,
   newProduction,
@@ -77,13 +82,13 @@ it.each(CraftingRegistry.getAllRecipes())(
 it('powers six concurrent orders, holds progress on standby and prevents double-spending', () => {
   let state = newProduction();
   const unit = install(state, 'a', ...Array.from({ length: 6 }, () => line('refine_iron')));
-  unit.stock = { regolith: 18 };
+  unit.stock = { regolith: 90, water: 6 };
   run(state, 20, undefined, 0.5);
   run(state, 40, undefined, 0);
   state = reload(state);
   expect(state.units.a.bays?.map((b) => b?.progress)).toEqual(Array(6).fill(10));
   run(state, 10);
-  expect(state.units.a.stock).toEqual({ regolith: 0, iron: 6 });
+  expect(state.units.a.stock).toEqual({ regolith: 0, water: 0, iron: 6 });
   expect(state.completed.refine_iron).toBe(6);
   const next = install(state, 'a', line('craft_wire'), line('craft_wire'));
   next.stock = { iron: 2 };
@@ -100,7 +105,7 @@ it('powers six concurrent orders, holds progress on standby and prevents double-
 it('moves refined metal to a second factory by belt, then shares finished wire with its assembly cell', () => {
   let state = newProduction();
   const sites = [factory('a'), factory('b', 24)];
-  install(state, 'a', line('refine_iron', 4)).stock = { regolith: 12 };
+  install(state, 'a', line('refine_iron_ore', 4)).stock = { iron_ore: 8 };
   install(state, 'b', line('craft_wire'), line('craft_maintenance_kit'));
   state.lines = [
     {
@@ -125,17 +130,17 @@ it('moves refined metal to a second factory by belt, then shares finished wire w
   expect(state.units.b.stock.maintenance_kit).toBeUndefined();
   run(state, 1, sites);
   expect(state.units.b.stock).toEqual({ iron: 0, wire: 2, maintenance_kit: 1 });
-  expect(state.units.a.stock).toEqual({ regolith: 0, iron: 0 });
+  expect(state.units.a.stock).toEqual({ iron_ore: 0, iron: 0 });
 });
 
 it('preserves unmarked factory orders and refuses malformed or mixed saves without dropping stock', () => {
   const state = newProduction();
   const a = unitFor(state, 'a');
-  Object.assign(a, { recipeId: 'refine_iron', batches: 1, stock: { regolith: 3 } });
+  Object.assign(a, { recipeId: 'refine_iron', batches: 1, stock: { regolith: 15, water: 1 } });
   run(state, 20);
-  expect(a.stock.regolith).toBe(3);
+  expect(a.stock).toEqual({ regolith: 15, water: 1 });
   run(state, 20, [{ ...factory('a'), factoryLayout: undefined }]);
-  expect(a.stock.iron).toBe(1);
+  expect(a.stock).toEqual({ regolith: 0, water: 0, iron: 1 });
   const b = install(state, 'b', line('craft_wire'));
   b.stock = { iron: 2 };
   for (const bad of [
@@ -324,29 +329,29 @@ it('reserves directed feeds and conserves cargo across outages and reload', () =
   const unit = install(
     state,
     'a',
-    line('refine_iron', 2),
+    line('refine_iron_ore', 2),
     line('craft_wire'),
-    line('refine_iron'),
+    line('refine_iron_ore'),
     line('craft_wire')
   );
-  unit.stock = { regolith: 3 };
+  unit.stock = { iron_ore: 2 };
   unit.belts = [
-    { from: -1, to: 0, item: 'regolith' },
+    { from: -1, to: 0, item: 'iron_ore' },
     { from: 0, to: 1, item: 'iron' },
     { from: 1, to: -1, item: 'wire' },
   ];
   run(state, 1);
-  expect(unit.belts[0].cargo).toEqual({ progress: 0.25, quantity: 3 });
-  expect(usedCapacity(unit)).toBe(3);
+  expect(unit.belts[0].cargo).toEqual({ progress: 0.25, quantity: 2 });
+  expect(usedCapacity(unit)).toBe(2);
   run(state, 10, undefined, 0);
   expect(unit.belts[0].cargo?.progress).toBe(0.25);
   run(state, 22);
   expect(unit.belts[1].cargo).toEqual({ progress: 0, quantity: 1 });
-  unit.stock.regolith = 3;
+  unit.stock.iron_ore = 2;
   state = reload(state);
   run(state, 100);
   const done = reload(state).units.a;
-  expect(done.stock).toEqual({ regolith: 0, wire: 3 });
+  expect(done.stock).toEqual({ iron_ore: 0, wire: 3 });
   expect(usedCapacity(done)).toBe(3);
   expect(done.bays?.map((b) => b?.batches)).toEqual([0, 0, 1, 1, undefined, undefined]);
 });
@@ -472,9 +477,9 @@ it('charges once for expansion and routing, checks clearance, and refunds cargo 
 
 it('obeys dedicated power allocation without scaling motor speed by the legacy grid', () => {
   const state = newProduction();
-  const unit = install(state, 'a', line('refine_iron'));
-  unit.stock = { regolith: 3 };
-  unit.belts = [{ from: -1, to: 0, item: 'regolith' }];
+  const unit = install(state, 'a', line('refine_iron_ore'));
+  unit.stock = { iron_ore: 2 };
+  unit.belts = [{ from: -1, to: 0, item: 'iron_ore' }];
   const tick = (machine: boolean, feed: boolean) =>
     advanceProduction(state, [factory('a')], () => 1, {}, undefined, undefined, 1, 0, {
       gridEfficiency: 0,
@@ -483,7 +488,7 @@ it('obeys dedicated power allocation without scaling motor speed by the legacy g
       line: () => false,
     });
   tick(true, false);
-  expect(unit.stock.regolith).toBe(3);
+  expect(unit.stock.iron_ore).toBe(2);
   tick(false, true);
   expect(unit.belts[0].cargo?.progress).toBe(0.25);
   tick(false, false);
@@ -509,4 +514,147 @@ it('includes paid floor expansion in the single dismantling claim', async () => 
     stock: { iron: 3, wire: 1 },
   });
   expect(p.data.units.a).toBeUndefined();
+});
+
+it.each(['wire', 'ore', 'wafer', 'both'] as const)(
+  'installs a paid %s line with a full pack, reloads and runs the queued batches',
+  async (choice) => {
+    const { p, inv } = await setup();
+    inv.maxInventorySize = 0;
+    const { starterLine } = await import('@/models/machines/FactoryStarters');
+    const plan = starterLine(choice);
+    expect(await p.buildStarterLine('a', choice)).toBe(false);
+    expect(p.data.units.a?.bays).toBeUndefined();
+    await p.transact(({ production }) => {
+      unitFor(production, 'storage').stock = { iron: plan.cost.Iron, wire: plan.cost.Wire };
+      return '';
+    });
+    expect(await p.buildStarterLine('a', choice), p.message).toBe(true);
+    expect(await p.buildStarterLine('a', choice)).toBe(false);
+    await p.load();
+    expect(p.data.units.storage.stock).toEqual({ iron: 0, wire: 0 });
+    expect(inv.items).toHaveLength(0);
+    const state = reload(p.data);
+    const unit = state.units.a;
+    expect(unit.belts).toEqual(plan.belts);
+    unit.stock = Object.fromEntries(
+      Object.entries(plan.inputs).map(([name, quantity]) => [ingredientId(name), quantity])
+    );
+    run(state, 80);
+    for (const [item, q] of Object.entries(plan.outputs)) expect(unit.stock[item]).toBe(q);
+    expect(usedCapacity(unit)).toBe(Object.values(plan.outputs).reduce((sum, q) => sum + q, 0));
+  }
+);
+
+it('splits one-item batches across saves, spills around a paused branch and closes at zero', async () => {
+  const { tuneJunction } = await import('@/models/machines/FactoryJunctions');
+  let state = newProduction();
+  const unit = install(
+    state,
+    'a',
+    line('refine_iron_ore', 10),
+    line('craft_wire', 10),
+    line('craft_wire', 10)
+  );
+  unit.stock = { iron_ore: 20 };
+  unit.belts = [
+    { from: 0, to: 1, item: 'iron' },
+    { from: 0, to: 2, item: 'iron' },
+  ];
+  tuneJunction(unit.belts, '0>1:iron', 'split', { weight: 75, priority: 1 });
+  for (let i = 0; i < 8; i++) {
+    run(state, 20);
+    state = reload(state);
+  }
+  run(state, 4);
+  const belts = state.units.a.belts ?? [];
+  expect(belts.map((b) => b.delivered)).toEqual([6, 2]);
+  belts[0].off = true;
+  run(state, 20);
+  expect(belts[1].delivered).toBe(3);
+  belts[0].off = false;
+  tuneJunction(belts, '0>1:iron', 'split', { weight: 0, priority: 2 });
+  run(state, 24);
+  expect(belts.map((b) => b.delivered)).toEqual([6, 4]);
+  expect(reload(state).completed.refine_iron_ore).toBe(10);
+});
+
+it('arbitrates a scarce inlet and returns its stock only with the final feed', async () => {
+  const { advanceFactoryBelts, releaseBelt } = await import('@/models/machines/FactoryFlow');
+  const { tuneJunction, resizeJunctions } = await import('@/models/machines/FactoryJunctions');
+  const state = newProduction();
+  const unit = install(state, 'a', line('refine_iron'), line('refine_iron'), line('craft_wire'));
+  const belts = (unit.belts = [0, 1].map((from) => ({
+    from,
+    to: 2,
+    item: 'iron',
+    cargo: { quantity: 1, progress: 0.75 },
+  })));
+  const target = unit.bays?.[2];
+  if (!target) throw Error('Missing receiver');
+  target.received = { iron: 1 };
+  tuneJunction(belts, '1>2:iron', 'merge', { weight: 10, priority: 2 });
+  advanceFactoryBelts(unit, 1, 'a');
+  expect(belts[0].cargo.progress).toBe(1);
+  expect(belts[1].cargo).toBeUndefined();
+  expect(usedCapacity(reload(state).units.a)).toBe(3);
+  releaseBelt(unit, belts[0]);
+  const removed = belts.shift();
+  if (!removed) throw Error('Missing branch');
+  resizeJunctions(belts, removed);
+  expect(unit.stock.iron).toBe(1);
+  expect(target.received?.iron).toBe(2);
+  releaseBelt(unit, belts[0]);
+  belts.pop();
+  expect(unit.stock.iron).toBe(3);
+  expect(usedCapacity(reload(state).units.a)).toBe(3);
+});
+
+it('apportions scarce buffer loads and saves fractional turns for contested merges', async () => {
+  const { loadInlets, advanceFactoryBelts } = await import('@/models/machines/FactoryFlow');
+  const { tuneJunction } = await import('@/models/machines/FactoryJunctions');
+  let state = newProduction();
+  const unit = install(state, 'a', line('refine_iron'), line('refine_iron'), line('craft_wire'));
+  unit.belts = [
+    { from: -1, to: 0, item: 'regolith' },
+    { from: -1, to: 1, item: 'regolith' },
+    { from: 0, to: 2, item: 'iron' },
+    { from: 1, to: 2, item: 'iron' },
+  ];
+  unit.stock.regolith = 4;
+  tuneJunction(unit.belts, '-1>0:regolith', 'split', { weight: 75, priority: 1 });
+  loadInlets(unit, 1, 'a');
+  expect(unit.belts.slice(0, 2).map((b) => b.cargo?.quantity)).toEqual([3, 1]);
+  expect(unit.stock.regolith).toBe(0);
+  tuneJunction(unit.belts, '0>2:iron', 'merge', { weight: 75, priority: 1 });
+  for (let i = 0; i < 8; i++) {
+    const u = state.units.a;
+    for (const b of u.belts?.slice(2) ?? []) b.cargo ??= { quantity: 1, progress: 1 };
+    const target = u.bays?.[2];
+    if (!target) throw Error('Missing receiver');
+    target.received = { iron: 1 };
+    const before = usedCapacity(u);
+    advanceFactoryBelts(u, 1, 'a');
+    expect(usedCapacity(u)).toBe(before);
+    state = reload(state);
+  }
+  expect(state.units.a.belts?.slice(2).map((b) => b.delivered)).toEqual([6, 2]);
+});
+
+it('rejects duplicate legs and corrupted routing or delivered counts', () => {
+  const state = newProduction();
+  const u = install(state, 'a', line('refine_iron'), line('craft_wire'));
+  const b = { from: 0, to: 1, item: 'iron' };
+  u.belts = [b, b];
+  expect(() => reload(state)).toThrow(/factory bays/);
+  for (const patch of [
+    { merge: { weight: 101, priority: 1 } },
+    { split: { weight: 30, priority: 3 } },
+    { splitCredit: 1000 },
+    { mergeCredit: 'x' },
+    { delivered: -1 },
+  ]) {
+    u.belts = [{ ...b, ...patch } as typeof b];
+    expect(() => reload(state)).toThrow(/factory bays/);
+  }
 });

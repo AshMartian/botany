@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { distance, linePoints, lineTools, type SiteLine } from '@/models/building/SitePlan';
-import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
-import { automationFlow, type Reading } from '@/models/machines/AutomationFlow';
+import { lineHeading, stationName } from '@/models/machines/ConnectionReadout';
+import { distance, linePath, type SiteLine } from '@/models/building/SitePlan';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
+import { type Reading } from '@/models/machines/AutomationFlow';
 import type { Point2 } from '@/models/machines/Spatial';
 import type { ProductionSite } from '@/models/machines/Production';
 import { useProductionStore } from '@/stores/productionStore';
-import { useBuildingStore } from '@/stores/buildingStore';
+
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
@@ -27,7 +28,7 @@ const emit = defineEmits<{
 }>();
 const production = useProductionStore(),
   machines = useMachineStore(),
-  buildings = useBuildingStore(),
+  glance = useMachineGlanceStore(),
   colony = useColonyStore(),
   plan = useSitePlanStore();
 const open = ref(false),
@@ -37,19 +38,8 @@ const open = ref(false),
   dock = ref<HTMLElement>();
 watch(open, (visible) => emit('visibility', visible), { flush: 'sync' });
 const local = computed(() => new Map(props.sites.map((s) => [s.id, s])));
-const readings = computed(() =>
-  automationFlow({
-    sites: buildings.placedBuildings,
-    data: production.data,
-    circuits: machines.irrigation,
-    stored: colony.data.stored,
-    disabled: machines.disabledBuildingIds,
-    efficiency: machines.powerGridStats.efficiency,
-    level: colony.level,
-  })
-);
 function name(s: ProductionSite) {
-  return colony.data.names[s.id] || BuildRegistry.getById(s.blueprintId)?.name || s.blueprintId;
+  return stationName(s, colony.data.names);
 }
 function position(site: ProductionSite) {
   if (site.blueprintId === 'hauler_01') {
@@ -85,7 +75,7 @@ interface Entry {
 const entries = computed(() => {
   const result: Entry[] = [];
   if (!props.sites.length || !production.ready) return result;
-  const info = readings.value;
+  const info = glance.network;
   for (const site of props.sites) {
     const signal = info.machines.get(site.id);
     if (signal) result.push({ id: site.id, title: name(site), signal, site, point: site.position });
@@ -95,22 +85,28 @@ const entries = computed(() => {
       b = local.value.get(line.to),
       signal = info.lines.get(line.id);
     if (!a || !b || !signal) continue;
-    const reverse = line.kind === 'pipe' && info.water(line.from, line.to) < 0;
-    const endpoints = reverse ? name(b) + ' → ' + name(a) : name(a) + ' → ' + name(b);
-    const title =
-      line.kind === 'belt' ? getItemDisplayName(line.item) + ' belt' : lineTools[line.kind].name;
+    const { title, endpoints } = lineHeading(line, signal, name(a), name(b));
     result.push({
       id: line.id,
       title,
       signal,
       line,
       endpoints,
-      point: midpoint(linePoints(line, a.position, b.position)),
+      point: midpoint(linePath(line, a.position, b.position)),
     });
   }
   return result;
 });
 const active = computed(() => entries.value.find((e) => e.id === focus.value));
+const focusOptions = computed<IconSelectOption[]>(() => [
+  { value: '', label: 'Find in world', icon: 'center' },
+  ...entries.value.map((e) => ({
+    value: e.id,
+    label: e.title,
+    description: e.endpoints || e.signal.label,
+    icon: e.line?.kind ?? 'manage',
+  })),
+]);
 const follow = computed(() => entries.value.find((e) => e.id === active.value?.signal.follow));
 const problems = computed(() => entries.value.filter((e) => e.signal.state === 'blocked'));
 const paused = computed(() => entries.value.filter((e) => e.signal.state === 'paused'));
@@ -139,12 +135,12 @@ watch(
   () => props.selected,
   () => (open.value = false)
 );
-const bottom = ref(120);
+const dockRevision = ref(0);
 let observer: ResizeObserver | undefined;
 watch(dock, (node) => {
   observer?.disconnect();
   if (!node) return;
-  observer = new ResizeObserver(() => (bottom.value = node.offsetHeight + 22));
+  observer = new ResizeObserver(() => dockRevision.value++);
   observer.observe(node);
 });
 const moving = computed(() => open.value && props.sites.some((s) => s.blueprintId === 'hauler_01'));
@@ -168,17 +164,20 @@ const signalIcons = {
 // A hidden target always remains available in the focus selector.
 const cards = computed(() => {
   props.revision;
-  const w = window.innerWidth,
-    h = window.innerHeight,
-    compact = w <= 580,
-    portrait = compact && h >= w;
-  const width = compact ? 138 : 166,
+  dockRevision.value;
+  const bounds = dock.value?.getBoundingClientRect();
+  const beside =
+    dock.value && getComputedStyle(dock.value).getPropertyValue('--beside-map').trim() === '1';
+  const w = beside && bounds ? bounds.left - 12 : window.innerWidth;
+  const toolbar = dock.value?.closest('.world')?.querySelector('.world-toolbar header');
+  const width = window.innerWidth <= 580 ? 138 : 166,
     height = 50;
   const rows: Array<{ entry: Entry; x: number; y: number; cx: number; cy: number }> = [];
   const left = width / 2 + 7,
-    right = w - width / 2 - (portrait ? 7 : h <= 460 ? 137 : 88);
-  const top = (portrait ? 184 : 78) + height / 2,
-    end = h - bottom.value - height / 2;
+    right = w - left;
+  const top = (toolbar?.getBoundingClientRect().bottom ?? 74) + 8 + height / 2;
+  const end =
+    (beside ? window.innerHeight - 68 : (bounds?.top ?? window.innerHeight - 120)) - 8 - height / 2;
   const rank = (e: Entry) =>
     e.id === focus.value ? 0 : e.signal.state === 'blocked' ? 1 : e.line ? 3 : 2;
   for (const e of [...entries.value].sort((a, b) => rank(a) - rank(b))) {
@@ -274,7 +273,7 @@ const cards = computed(() => {
       />
     </button>
     <div ref="dock" class="flow-dock">
-      <div class="row">
+      <div class="row" :class="{ 'has-paused': paused.length }">
         <strong>Flow</strong>
         <span>{{ links }} live {{ links === 1 ? 'line' : 'lines' }}</span>
         <button
@@ -289,19 +288,14 @@ const cards = computed(() => {
           <WorldBuildIcon name="pause" />
           {{ paused.length }} paused ›
         </button>
-        <select
-          aria-label="Find machine or route"
-          :value="active?.id ?? ''"
-          @change="pick(($event.target as HTMLSelectElement).value, true)"
-        >
-          <option value="">Find in world</option>
-          <option v-for="e in entries" :key="e.id" :value="e.id">
-            {{ e.title }} · {{ e.endpoints || e.signal.label }}
-          </option>
-        </select>
-        <button @click="open = false">
+        <IconSelect
+          label="Find machine or route"
+          :model-value="active?.id ?? ''"
+          :options="focusOptions"
+          @change="pick(String($event), true)"
+        />
+        <button class="close-flow" aria-label="Close flow" title="Close flow" @click="open = false">
           <WorldBuildIcon name="cancel" />
-          Close flow
         </button>
       </div>
       <template v-if="active">
@@ -417,6 +411,7 @@ button.flow-toggle {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   background: #142e40;
+  -webkit-tap-highlight-color: transparent;
 }
 .flow-card :deep(.build-icon) {
   width: 18px;
@@ -450,7 +445,7 @@ button.flow-toggle {
   box-sizing: border-box;
   pointer-events: auto;
   position: absolute;
-  bottom: max(12px, env(safe-area-inset-bottom));
+  bottom: calc(64px + env(safe-area-inset-bottom));
   left: 50%;
   transform: translateX(-50%);
   background: #081723f5;
@@ -463,8 +458,8 @@ button.flow-toggle {
   padding: 10px;
   box-shadow: 0 6px 24px #0004;
 }
-.flow-dock select {
-  max-width: min(210px, 50vw);
+.flow-dock .icon-select {
+  max-width: min(260px, 50vw);
 }
 .flow-dock button.alert {
   color: #ffb076;
@@ -474,6 +469,11 @@ button.flow-toggle {
   max-width: 100%;
   min-width: 0;
   white-space: normal;
+}
+.flow-dock button.close-flow {
+  min-width: 44px;
+  padding: 0;
+  justify-content: center;
 }
 .report,
 .hint {
@@ -505,6 +505,42 @@ button.flow-toggle {
   button.flow-toggle {
     top: calc(max(6px, env(safe-area-inset-top)) + 189px);
     left: 6px;
+  }
+}
+@media (orientation: landscape), (pointer: fine) and (min-width: 821px) {
+  .flow-dock {
+    --beside-map: 1;
+    top: var(--panel-top);
+    bottom: auto;
+    left: auto;
+    right: var(--panel-inset);
+    transform: none;
+    width: var(--panel-width);
+    max-height: calc(100dvh - var(--panel-top) - max(10px, env(safe-area-inset-bottom)));
+    padding: 14px;
+  }
+  .world-flow .flow-dock > .row {
+    justify-content: flex-start;
+  }
+  .world-flow .flow-dock .icon-select {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .flow-dock .report {
+    text-align: left;
+    margin: 14px 0;
+    line-height: 1.5;
+  }
+  .flow-dock .has-paused > span {
+    flex: 1 0 50%;
+  }
+  .flow-dock .has-paused > button:not(.close-flow) {
+    order: 1;
+    flex: 1 1 40%;
+  }
+  .flow-dock .close-flow {
+    margin-left: auto;
   }
 }
 </style>

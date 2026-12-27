@@ -1,3 +1,6 @@
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { acceptsLoad, beltKey } from './FactoryJunctions';
+import { routeShares, type Sink } from './BranchFlow';
 import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
 import { getMachineGenerationKw, getMachineDemandKw, MachineRegistry } from './MachineSDK';
 import { wiredSites, type SiteLine } from '../building/SitePlan';
@@ -8,7 +11,9 @@ export const BATTERY_KWH = 0.25;
 export const BAY_KW: Record<BayKind, number> = { mill: 5, press: 6, assembler: 8 };
 export const BELT_KW = 0.5;
 export const IDLE_KW = 0.1;
-export const beltKey = (belt: FactoryBelt) => belt.from + '>' + belt.to + ':' + belt.item;
+export { beltKey };
+const usesMotor = (b: FactoryBelt) =>
+  !b.off && (acceptsLoad(b) || (!!b.cargo && (b.merge?.weight !== 0 || b.cargo.progress < 1)));
 
 export interface FactoryMeter {
   chargeKwh: number;
@@ -26,6 +31,8 @@ export interface FactoryAllocation {
   belt: (id: string, belt: FactoryBelt) => boolean;
   line: (lineId: string) => boolean;
   gridEfficiency: number;
+  siteEfficiency?: ReadonlyMap<string, number>;
+  wireKw?: ReadonlyMap<string, number>;
 }
 export function validMeter(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false;
@@ -49,10 +56,16 @@ export function isModular(site?: Pick<ProductionSite, 'factoryLayout' | 'bluepri
 }
 
 type Site = Pick<ProductionSite, 'id' | 'blueprintId' | 'factoryLayout'>;
+function bayDemand(b: NonNullable<ProductionUnit['bays']>[number]) {
+  if (!b) return 0;
+  return b.batches && !CraftingRegistry.getById(b.recipeId ?? '')?.retired
+    ? BAY_KW[b.kind]
+    : IDLE_KW;
+}
 export function motorDemand(unit?: ProductionUnit) {
   let kw = 0;
-  for (const b of unit?.bays ?? []) if (b && !b.off) kw += b.batches ? BAY_KW[b.kind] : IDLE_KW;
-  for (const b of unit?.belts ?? []) if (!b.off) kw += BELT_KW;
+  for (const b of unit?.bays ?? []) if (b && !b.off) kw += bayDemand(b);
+  for (const b of unit?.belts ?? []) if (usesMotor(b)) kw += BELT_KW;
   return kw;
 }
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
@@ -79,20 +92,24 @@ export function dispatchFactoryEnergy(
 ): FactoryAllocation {
   const meters = new Map<string, FactoryMeter>();
   const running = new Set<string>();
+  const wireKw = new Map<string, number>(),
+    siteEfficiency = new Map<string, number>();
   const result: FactoryAllocation = {
+    siteEfficiency,
+    wireKw,
     bay: (id, i) => !!meters.get(id)?.powered.includes(i),
     belt: (id, b) => !!meters.get(id)?.runningBelts.includes(beltKey(b)),
     line: (id) => running.has(id),
     gridEfficiency: 1,
   };
   const factories = sites.filter((s) => isModular(s)).sort(byId);
-  if (!factories.length) return result;
+  if (!factories.length && !state.lines?.some((l) => l.kind === 'wire')) return result;
   const live = new Map(
     sites
       .filter((s) => !disabled[s.id] && state.recovery?.['building:' + s.id]?.phase !== 'reserved')
       .map((s) => [s.id, s])
   );
-  const outgoing = new Map<string, string[]>();
+  const outgoing = new Map<string, SiteLine[]>();
   const external = new Map<string, SiteLine[]>();
   const lines = state.lines ?? [];
   let otherDemand = 0;
@@ -100,7 +117,7 @@ export function dispatchFactoryEnergy(
     if (line.paused || !live.has(line.from) || !live.has(line.to)) continue;
     if (line.kind === 'wire') {
       const targets = outgoing.get(line.from) ?? [];
-      targets.push(line.to);
+      targets.push(line);
       outgoing.set(line.from, targets);
     }
     if (line.kind === 'belt') {
@@ -127,54 +144,84 @@ export function dispatchFactoryEnergy(
       motorDemand(unit) + (external.get(s.id) ?? []).reduce((n, l) => n + (l.fast ? 2 : 1), 0);
   }
   const wired = wiredSites(sites, disabled, lines);
-  const supplies: { available: number; targets: FactoryMeter[] }[] = [];
+  type Load = { id: string; demandKw: number; inputKw: number };
+  const ordinary = new Map<string, Load>();
+  const supplies: { available: number; paths: Map<string, SiteLine[]> }[] = [];
   for (const site of [...live.values()].sort(byId)) {
     if (isModular(site)) continue;
     const def = MachineRegistry.get(site.blueprintId);
     if (!def) continue;
-    otherDemand += getMachineDemandKw(def) * (wired.has(site.id) ? 0.9 : 1);
+    const demandKw = getMachineDemandKw(def) * (wired.has(site.id) ? 0.9 : 1);
+    if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });
     const available = getMachineGenerationKw(def);
     if (available <= 0) continue;
-    const seen = new Set([site.id]);
-    const targets: FactoryMeter[] = [];
-    for (const id of seen) {
+    const paths = new Map<string, SiteLine[]>([[site.id, []]]);
+    for (const [id, path] of paths) {
       if (id !== site.id && live.get(id)?.blueprintId !== 'power_pylon_01') continue;
-      for (const next of outgoing.get(id) ?? []) {
-        if (seen.has(next)) continue;
-        if (live.get(next)?.blueprintId === 'power_pylon_01') seen.add(next);
-        const m = meters.get(next);
-        if (m) {
-          seen.add(next);
-          m.connected = true;
-          targets.push(m);
-        }
+      for (const line of outgoing.get(id) ?? []) {
+        if (paths.has(line.to)) continue;
+        paths.set(line.to, [...path, line]);
+        const meter = meters.get(line.to);
+        if (meter) meter.connected = true;
       }
     }
-    supplies.push({ available, targets });
+    supplies.push({ available, paths });
   }
-  // Split generation at each fork. Reuse spare capacity from smaller loads.
-  function share(supply: (typeof supplies)[number], charge: boolean, limit: number) {
-    const need = (m: FactoryMeter) =>
-      Math.max(0, m.demandKw - m.inputKw + (charge ? (BATTERY_KWH - m.chargeKwh) * 3600 : 0));
-    let targets = supply.targets.filter((t) => need(t) > 1e-8);
-    while (targets.length && Math.min(limit, supply.available) > 1e-8) {
-      const portion = Math.min(limit, supply.available) / targets.length;
-      for (const m of targets) {
-        const kw = Math.min(portion, need(m));
-        m.inputKw += kw;
-        supply.available -= kw;
-        limit -= kw;
-      }
-      targets = targets.filter((t) => need(t) > 1e-8);
+  // A consumer reachable via a configured fork draws from cable dispatch only.
+  // Other loads retain the shared grid. Charge packs only from true surplus.
+  const controlled = new Set<string>();
+  for (const { paths } of supplies)
+    for (const [id, path] of paths)
+      if (ordinary.has(id) && path.some((l) => l.split)) controlled.add(id);
+  for (const load of ordinary.values()) if (!controlled.has(load.id)) otherDemand += load.demandKw;
+  function share(
+    supply: (typeof supplies)[number],
+    mode: 'load' | 'grid' | 'charge',
+    limit: number
+  ) {
+    if (Math.min(limit, supply.available) <= 1e-9) return;
+    const sinks: Sink[] = [];
+    for (const [id, path] of supply.paths) {
+      const meter = meters.get(id),
+        load = meter ?? ordinary.get(id);
+      if (!load) continue;
+      if (
+        mode === 'grid'
+          ? meter || controlled.has(id)
+          : !meter && (mode === 'charge' || !controlled.has(id))
+      )
+        continue;
+      const capacity =
+        load.demandKw * (mode === 'grid' ? result.gridEfficiency : 1) -
+        load.inputKw +
+        (meter && mode === 'charge' ? (BATTERY_KWH - meter.chargeKwh) * 3600 : 0);
+      sinks.push({
+        capacity,
+        path: path.filter((l) => l.split),
+        receive(kw) {
+          load.inputKw += kw;
+          supply.available -= kw;
+          for (const l of path) wireKw.set(l.id, (wireKw.get(l.id) ?? 0) + kw);
+        },
+      });
     }
+    routeShares(Math.min(limit, supply.available), sinks, true);
   }
-  supplies.sort((a, b) => a.targets.length - b.targets.length);
-  for (const s of supplies) share(s, false, s.available);
+  const count = (s: (typeof supplies)[number]) =>
+    [...s.paths.keys()].filter((id) => meters.has(id) || controlled.has(id)).length;
+  supplies.sort((a, b) => count(a) - count(b));
+  for (const s of supplies) share(s, 'load', s.available);
+  for (const id of controlled) {
+    const load = ordinary.get(id);
+    if (load) siteEfficiency.set(id, Math.min(1, load.inputKw / load.demandKw));
+  }
   let surplus = supplies.reduce((n, s) => n + s.available, 0) - otherDemand;
-  result.gridEfficiency = otherDemand > 0 ? Math.max(0, Math.min(1, 1 + surplus / otherDemand)) : 1;
+  result.gridEfficiency =
+    otherDemand > 1e-8 ? Math.max(0, Math.min(1, 1 + surplus / otherDemand)) : 1;
+  for (const s of supplies) share(s, 'grid', s.available);
   for (const s of supplies) {
     const before = s.available;
-    share(s, true, surplus);
+    share(s, 'charge', surplus);
     surplus -= before - s.available;
   }
   for (const [id, m] of meters) {
@@ -189,7 +236,8 @@ export function dispatchFactoryEnergy(
     };
     // Supply lines first, then machines in saved priority order. A partial
     // second remains in the pack until it can fund a complete motor step.
-    for (const b of unit.belts ?? []) if (!b.off && pay(BELT_KW)) m.runningBelts.push(beltKey(b));
+    for (const b of unit.belts ?? [])
+      if (usesMotor(b) && pay(BELT_KW)) m.runningBelts.push(beltKey(b));
     for (const l of (external.get(id) ?? []).sort(byId)) {
       if (pay(l.fast ? 2 : 1)) {
         running.add(l.id);
@@ -197,10 +245,25 @@ export function dispatchFactoryEnergy(
       }
     }
     unit.bays?.forEach((b, i) => {
-      if (b && !b.off && pay(b.batches ? BAY_KW[b.kind] : IDLE_KW)) m.powered.push(i);
+      if (b && !b.off && pay(bayDemand(b))) m.powered.push(i);
     });
     m.chargeKwh = Math.max(0, Math.min(BATTERY_KWH, budget / 3600));
     m.usedKwh += m.drawKw / 3600;
   }
   return result;
+}
+
+// Dispatch changes only the unit meter, so the inspector can run the same step
+// on disposable unit shells without charging batteries or consuming stock.
+export function previewEnergy(
+  state: ProductionState,
+  sites: readonly Site[],
+  disabled: Readonly<Record<string, boolean>>
+) {
+  const units = { ...state.units };
+  for (const s of sites) if (isModular(s) && units[s.id]) units[s.id] = { ...units[s.id] };
+  return dispatchFactoryEnergy({ ...state, units }, sites, disabled);
+}
+export function regulatedPower(lines: readonly SiteLine[] | undefined) {
+  return lines?.some((l) => l.kind === 'wire' && l.split);
 }

@@ -1,3 +1,4 @@
+import { indexTransit } from '@/models/building/TransitQueries';
 import { localRoads } from './RoadWorks';
 import { roadBarriers } from './RoadSurvey';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
@@ -601,6 +602,8 @@ function registerWalkways(scene: Scene, network: Mesh, glass: Mesh, lines: Link[
     ...network.getChildMeshes().filter((m) => m.metadata?.slidingDoor),
   ];
   for (const part of parts) part.checkCollisions = part.isPickable = true;
+  indexTransit(network);
+  indexTransit(glass);
   const collisions = globalThis.collisions;
   if (collisions) {
     collisions.appendCollisionByMeshes(parts, true);

@@ -9,7 +9,11 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
   const rugged = d.helmet === 'Cowl',
     swept = d.helmet === 'Cutaway',
     round = d.helmet === 'Crown';
-  const width = round ? 0.134 : swept ? 0.106 : 0.116;
+  const slim = d.helmet === 'Kestrel',
+    heavy = d.helmet === 'Bunker',
+    survey = d.helmet === 'Survey';
+  const aerial = d.aerialHeight / 100;
+  const width = round ? 0.134 : slim ? 0.099 : heavy ? 0.126 : swept ? 0.106 : 0.116;
   // Anchor the chin above the collar even on the largest head.
   const cy = 1.433 + (d.neck - 100) * 0.001 + 0.117 * k;
   const n = cy - 0.078 * k;
@@ -47,6 +51,29 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
     [0.13 * crown, width * 0.29, 0.04, -0.013],
     [0.132 * crown, 0.012, 0.017, -0.014],
   ];
+  if (slim || heavy || survey) {
+    // Sweep a smooth crown back, or break the silhouette into a squared
+    // brow and a flat roof with a separate instrument bridge.
+    shell[5] = [0.084 * crown, width * (slim ? 0.9 : 0.97), 0.108, slim ? -0.026 : -0.008];
+    shell[6] = [
+      0.115 * crown,
+      width * (slim ? 0.68 : 0.87),
+      slim ? 0.089 : 0.096,
+      slim ? -0.039 : -0.012,
+    ];
+    shell[7] = [
+      0.13 * crown,
+      width * (slim ? 0.39 : 0.78),
+      slim ? 0.046 : 0.084,
+      slim ? -0.041 : -0.014,
+    ];
+    shell[8] = [
+      0.133 * crown,
+      width * (slim ? 0.14 : 0.69),
+      slim ? 0.02 : 0.076,
+      slim ? -0.04 : -0.014,
+    ];
+  }
   const scale = ([y, w, h, z = 0]: Ring): Ring => [y * k, w * k, h * k, z * k];
   const edge = loft(
     b,
@@ -54,7 +81,7 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
     root,
     shell.map(scale),
     'y',
-    rugged ? 0.5 : round ? 0.71 : 0.96,
+    heavy ? 0.33 : survey ? 0.54 : slim ? 1 : rugged ? 0.5 : round ? 0.71 : 0.96,
     24
   );
   const p = (x: number, y: number, z: number): XYZ => [k * x, cy + k * y, k * z - 0.013];
@@ -66,7 +93,47 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
     [0.125, 0.037, 0.046, 0.011],
     [0.137, 0.018, 0.018, -0.016],
   ];
-  if (!rugged)
+  if (heavy) {
+    plate(b, 'trim', ...p(0, 0.093 * crown, 0.069), 0.249 * k, 0.036 * k, 0.106 * k);
+    plate(b, 'frame', ...p(0, 0.086 * crown, 0.122), 0.207 * k, 0.009 * k, 0.008 * k);
+    for (const side of [-1, 1]) {
+      plate(
+        b,
+        'trim',
+        ...p(0.086 * side, -0.052, 0.048),
+        0.05 * k,
+        0.084 * k,
+        0.107 * k,
+        -0.35 * side
+      );
+      for (const h of [-0.06, -0.045, -0.03])
+        plate(
+          b,
+          'frame',
+          ...p(0.09 * side, h, 0.102),
+          0.023 * k,
+          0.006 * k,
+          0.009 * k,
+          -0.35 * side
+        );
+    }
+  }
+  if (survey) {
+    plate(b, 'frame', ...p(0, 0.113 * crown, 0.084), 0.199 * k, 0.054 * k, 0.076 * k);
+    plate(b, 'trim', ...p(0, 0.138 * crown, 0.081), 0.203 * k, 0.015 * k, 0.084 * k);
+    for (const side of [-1, 0, 1]) {
+      pivot(b, 'titanium', ...p(0.059 * side, 0.113 * crown, 0.124), 0.021 * k, 0.019 * k, 'z');
+      pivot(
+        b,
+        side ? 'glass' : 'light',
+        ...p(0.059 * side, 0.113 * crown, 0.135),
+        0.015 * k,
+        0.006 * k,
+        'z'
+      );
+    }
+  }
+  if (!rugged && !slim && !heavy && !survey)
     loft(
       b,
       'trim',
@@ -107,21 +174,22 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
       for (const j of [-1, 1])
         pivot(b, 'titanium', ...p(sign * (width + 0.02), j * 0.021, -0.016), 0.005 * k, 0.008 * k);
   }
-  // Recessed channel runs from the occiput over the crown to the brow.
-  pipe(
-    b,
-    'frame',
-    [
-      p(0, -0.032, -0.116),
-      p(0, 0.038 * crown, -0.123),
-      p(0, 0.088 * crown, -0.112),
-      p(0, 0.119 * crown, -0.08),
-      p(0, 0.131 * crown, -0.033),
-      p(0, 0.128 * crown, 0.029),
-      p(0, 0.107 * crown, 0.075),
-    ],
-    0.005 * k
-  );
+  if (!slim && !heavy && !survey)
+    // Recessed channel runs from the occiput over the crown to the brow.
+    pipe(
+      b,
+      'frame',
+      [
+        p(0, -0.032, -0.116),
+        p(0, 0.038 * crown, -0.123),
+        p(0, 0.088 * crown, -0.112),
+        p(0, 0.119 * crown, -0.08),
+        p(0, 0.131 * crown, -0.033),
+        p(0, 0.128 * crown, 0.029),
+        p(0, 0.107 * crown, 0.075),
+      ],
+      0.005 * k
+    );
   plate(b, 'frame', ...p(0, -0.044, -0.109), 0.098 * k, 0.035 * k, 0.022 * k);
   plate(b, 'light', ...p(0, -0.045, -0.121), 0.056 * k, 0.005 * k, 0.004 * k);
   for (const s of [-1, 1]) {
@@ -131,17 +199,52 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
       r: number,
       len: number
     ) => pivot(b, m, ...p(s * (width + offset), 0, -0.016), r * k, len * k);
-    disc('frame', -0.004, 0.054, 0.021);
-    disc('titanium', 0.007, 0.045, 0.01);
-    disc('light', 0.013, 0.035, 0.004);
-    disc(rugged ? 'glass' : 'trim', 0.016, 0.032, 0.006);
+    if (d.temples === 'Flush') {
+      disc('trim', -0.004, 0.041, 0.014);
+      disc('frame', 0.003, 0.027, 0.003);
+      disc('light', 0.005, 0.02, 0.002);
+    } else if (d.temples === 'Filters') {
+      disc('frame', -0.002, 0.051, 0.023);
+      disc('titanium', 0.013, 0.047, 0.013);
+      disc('glass', 0.02, 0.037, 0.006);
+      for (let i = -2; i <= 2; i++)
+        plate(
+          b,
+          'trim',
+          ...p((width + 0.024) * s, i * 0.012, -0.016),
+          0.006 * k,
+          0.005 * k,
+          (0.066 - 0.009 * Math.abs(i)) * k
+        );
+    } else if (d.temples === 'Fins') {
+      disc('frame', -0.003, 0.046, 0.02);
+      for (const i of [-1, 0, 1]) {
+        pipe(
+          b,
+          'trim',
+          [
+            p((width + 0.006) * s, 0.013 * i, -0.016),
+            p((width + 0.01) * s, 0.018 * i + 0.012, -0.072),
+            p((width + 0.006) * s, 0.026 * i + 0.029, -0.134),
+          ],
+          0.013 * k,
+          6,
+          0.002 * k
+        );
+      }
+    } else {
+      disc('frame', -0.004, 0.054, 0.021);
+      disc('titanium', 0.007, 0.045, 0.01);
+      disc('light', 0.013, 0.035, 0.004);
+      disc(rugged ? 'glass' : 'trim', 0.016, 0.032, 0.006);
+    }
     if (d.aerial === 'Fin')
       plate(
         b,
         'trim',
-        ...p(s * (width + 0.001), 0.046, -0.048),
+        ...p(s * (width + 0.001), 0.058 * aerial - 0.012, -0.048),
         0.013 * k,
-        0.117 * k,
+        0.117 * k * aerial,
         0.036 * k,
         -s * 0.14
       );
@@ -149,13 +252,16 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
       pipe(
         b,
         'titanium',
-        [p(s * (width - 0.008), 0.018, -0.041), p(s * (width + 0.009), 0.089, -0.06)],
+        [p(s * (width - 0.008), 0.018, -0.041), p(s * (width + 0.009), 0.089 * aerial, -0.06)],
         0.006 * k
       );
       pipe(
         b,
         'frame',
-        [p(s * (width + 0.009), 0.085, -0.06), p(s * (width + 0.014), 0.154, -0.075)],
+        [
+          p(s * (width + 0.009), 0.085 * aerial, -0.06),
+          p(s * (width + 0.014), 0.154 * aerial, -0.075),
+        ],
         0.003 * k,
         6,
         0.0014 * k
@@ -188,7 +294,7 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
           ? 0.081
           : 0.098;
   const w = width * (goggles ? 0.98 : eclipse ? 0.97 : 0.875),
-    y = goggles ? 0.011 : -0.006;
+    y = (goggles ? 0.011 : -0.006) + (d.sight - 100) * 0.0009;
   const convex = (point: XYZ): XYZ => {
     const t = (point[1] - cy) / k;
     return [point[0] * (1 + Math.min(0, t) * (1.23 + 3 * (1 - jaw))), point[1], point[2]];
@@ -233,6 +339,7 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
   } else plate(b, 'trim', ...p(0, -0.103, 0.088), 0.063 * k * jaw, 0.025 * k, 0.064 * k);
   // The display follows the glass rather than projecting flat decals.
   const at = (x: number, t: number, lift = 0): XYZ => {
+    x *= d.eyeGap / 100;
     const r = (Math.abs(x) ** 2.7 + Math.abs(t) ** 2.7) ** (1 / 2.7);
     const z = 0.147 - Math.max(0, r - 0.33) * 0.021 - Math.max(0, r - 0.61) * 0.041;
     return convex(p(w * x, y + h * t, z + lift));
@@ -258,8 +365,26 @@ export function helmet({ loft, pivot, pipe, plate }: Kit, d: Frame) {
     );
   if (d.optics === 'Beacon') pivot(b, 'light', ...at(0, 0), 0.028 * k, 0.012 * k, 'z');
   for (const s of [-1, 1]) {
+    if (d.optics === 'Pixels') {
+      for (const i of [-1, 0, 1])
+        plate(
+          b,
+          'light',
+          ...at(s * (0.4 + 0.115 * i), 0.045, 0.001),
+          0.007 * k,
+          0.037 * k,
+          0.007 * k
+        );
+    }
+    if (d.optics === 'Orbit') {
+      const path = Array.from({ length: 17 }, (_, i) => {
+        const a = (i * Math.PI) / 8;
+        return at(s * 0.405 + 0.183 * Math.cos(a), 0.045 + ((0.183 * w) / h) * Math.sin(a));
+      });
+      pipe(b, 'light', path, 0.0037 * k, 6);
+    }
     if (d.optics === 'Lenses') {
-      const r = Math.min(w * 0.39, h * 0.68);
+      const r = Math.min(w * 0.39, h * 0.68, w * 0.00445 * d.eyeGap);
       pivot(b, 'frame', ...at(s * 0.46, 0), r * k, 0.027 * k, 'z');
       pivot(b, 'titanium', ...at(s * 0.46, 0, 0.015), r * 0.84 * k, 0.008 * k, 'z');
       pivot(b, 'glass', ...at(s * 0.46, 0, 0.021), r * 0.72 * k, 0.009 * k, 'z');

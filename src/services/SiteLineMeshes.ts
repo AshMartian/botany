@@ -1,16 +1,20 @@
+import { gasPipe, gases } from '@/models/machines/PipeMedia';
+import { utilityBatches } from './UtilityBatches';
+import { utilityPath } from './UtilityPorts';
+import { utilityMeshes } from './UtilityMesh';
+import type { Circuit } from '@/models/machines/Irrigation';
+import { conveyor } from './ConveyorMesh';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { DOME } from '@/models/biology/Biosphere';
 import { trimLivingPort } from '@/models/biology/Ports';
 import { trimFactoryPort } from '@/models/building/FactoryPorts';
 import { isModular } from '@/models/machines/FactoryEnergy';
 import { machineSignals } from './MachineSignals';
-import { Color3, Mesh, MeshBuilder, Vector3, type Scene } from '@babylonjs/core';
+import { Color3, Mesh, StandardMaterial, Vector3, type Scene } from '@babylonjs/core';
 import { routeSignals } from './RouteSignals';
-import { readRoute } from '@/models/machines/AutomationFlow';
 import { useProductionStore } from '@/stores/productionStore';
-import { waterSpans } from '@/models/machines/WaterSpans';
-import { useMachineStore } from '@/stores/machineStore';
 import { coatedMetal } from '@/models/scene/SurfaceMaterials';
-import { linePoints, lineTools, type SiteLine } from '@/models/building/SitePlan';
+import { linePath, linePoints, lineTools, type SiteLine } from '@/models/building/SitePlan';
 import type { ProductionSite } from '@/models/machines/Production';
 import type { Point2 } from '@/models/machines/Spatial';
 
@@ -30,136 +34,132 @@ function terrainPath(points: Point2[], height: number) {
   }
   return path;
 }
-// Batch the tread plates and twin rails separately so running lights can
-// change without rebuilding the belt or creating a mesh per metre at rest.
-function conveyor(path: Vector3[], scene: Scene) {
-  const plates: Mesh[] = [],
-    rails: Mesh[] = [];
-  for (let i = 1; i < path.length; i++) {
-    const a = path[i - 1],
-      b = path[i],
-      d = b.subtract(a);
-    const yaw = Math.atan2(d.x, d.z),
-      pitch = -Math.atan2(d.y, Math.hypot(d.x, d.z));
-    const add = (side: number, width: number, height: number, depth: number, rise: number) => {
-      const m = MeshBuilder.CreateBox('conveyor-part', { width, height, depth }, scene);
-      m.rotation.set(pitch, yaw, 0);
-      m.position
-        .copyFrom(Vector3.Center(a, b))
-        .addInPlaceFromFloats(side * Math.cos(yaw), rise, -side * Math.sin(yaw));
-      return m;
-    };
-    plates.push(add(0, 0.82, 0.22, d.length() - 0.015, 0));
-    for (const sign of [-1, 1]) rails.push(add(sign * 0.38, 0.07, 0.08, d.length() + 0.04, 0.13));
-    for (const sign of [-1, 1]) {
-      const mark = add(sign * 0.11, 0.26, 0.015, 0.045, 0.116);
-      mark.rotation.y += sign * 0.5;
-      rails.push(mark);
-    }
-  }
-  const railMesh = Mesh.MergeMeshes(rails, true),
-    plateMesh = Mesh.MergeMeshes(plates, true);
-  if (!railMesh || !plateMesh) throw Error('Cannot create conveyor');
-  return [railMesh, plateMesh];
-}
-
 export function siteLineMeshes(scene: Scene) {
   const signals = routeSignals(scene);
   const renderMachines = machineSignals(scene);
   const steel = coatedMetal(scene, 'conveyor-graphite', '#364450', 'utility');
-  const idle = coatedMetal(scene, 'utility-paused', '#866957', 'utility');
-  const stalled = coatedMetal(scene, 'utility-stalled', '#e87638', 'utility');
-  stalled.emissiveColor = Color3.FromHexString('#ff7c38').scale(0.32);
+  const metal = coatedMetal(scene, 'utility-coupler', '#aabec6', 'utility');
+  const gasket = coatedMetal(scene, 'utility-gasket', '#253139', 'utility');
+  const hose = coatedMetal(scene, 'utility-hose', '#287f90', 'utility');
   const materials = new Map<string, ReturnType<typeof coatedMetal>>();
+  // The edge light is readable in the orange daylight as well as at night.
+  const strips = new Map<string, StandardMaterial>();
+  function strip(state: string) {
+    let mat = strips.get(state);
+    if (!mat) {
+      mat = new StandardMaterial('belt-' + state, scene);
+      mat.disableLighting = true;
+      mat.emissiveColor = Color3.FromHexString(
+        state === 'running'
+          ? '#69ffd0'
+          : state === 'blocked'
+            ? '#ff9f30'
+            : state === 'paused'
+              ? '#bd99ff'
+              : '#80c8f8'
+      );
+      strips.set(state, mat);
+    }
+    return mat;
+  }
   const cache = new Map<string, Mesh[]>();
+  const batch = utilityBatches(scene);
   return (
     sites: readonly ProductionSite[],
     lines: readonly SiteLine[],
-    wired: Set<string>,
-    disabled: Record<string, boolean>
+    circuits: ReadonlyMap<string, Circuit>
   ) => {
     renderMachines(sites);
-    if (!lines.length && !cache.size) return;
+    if (!lines.length && !cache.size && !circuits.size) return;
     const live = new Set<string>(),
       active = new Set<string>();
-    const machines = useMachineStore();
-    const circuits = lines.some((l) => l.kind === 'pipe') ? machines.irrigation : new Map();
+    const { network } = useMachineGlanceStore();
+    const data = useProductionStore().data;
     const all = new Map(sites.map((s) => [s.id, s]));
-    const context = {
-      all,
-      disabled,
-      links: wired,
-      data: useProductionStore().data,
-      efficiency: machines.powerGridStats.efficiency,
-      circuits,
-      water: waterSpans(circuits),
-    };
+    const paid = new Set<string>();
+    function installed(key: string, path: Vector3[], kind: SiteLine['kind'] | 'hose', id?: string) {
+      live.add(key);
+      let meshes = cache.get(key);
+      if (!meshes) {
+        meshes = kind === 'belt' ? conveyor(path, scene) : utilityMeshes(scene, path, kind);
+        for (const m of meshes) {
+          m.isPickable = false;
+          if (id) m.metadata = { siteLineId: id };
+        }
+        meshes[1].material = kind === 'belt' ? steel : metal;
+        if (meshes[2]) meshes[2].material = gasket;
+        cache.set(key, meshes);
+      }
+      return meshes;
+    }
+    const expanded = (id: string) => !!data.units[id]?.expanded;
+    function keyFor(id: string, kind: string, path: Vector3[]) {
+      return JSON.stringify([
+        id,
+        kind,
+        path.map((p) => [Math.round(p.x * 100), Math.round(p.y * 100), Math.round(p.z * 100)]),
+      ]);
+    }
     for (const line of lines) {
+      if (line.kind === 'pipe' && !gasPipe(line) && !line.paused)
+        paid.add(JSON.stringify([line.from, line.to].sort()));
       const a = all.get(line.from),
         b = all.get(line.to);
       if (!a || !b) continue;
-      const points = linePoints(line, a.position, b.position);
+      const points = (line.kind === 'belt' ? linePath : linePoints)(line, a.position, b.position);
       if (line.kind === 'belt' && a.blueprintId === DOME) trimLivingPort(points);
       if (line.kind === 'belt' && b.blueprintId === DOME) {
         trimLivingPort(points.reverse());
         points.reverse();
       }
-      if (isModular(a)) trimFactoryPort(points, a, context.data.units[a.id]?.expanded);
-      if (isModular(b)) {
-        trimFactoryPort(points.reverse(), b, context.data.units[b.id]?.expanded);
+      if (line.kind === 'belt' && isModular(a))
+        trimFactoryPort(points, a, data.units[a.id]?.expanded);
+      if (line.kind === 'belt' && isModular(b)) {
+        trimFactoryPort(points.reverse(), b, data.units[b.id]?.expanded);
         points.reverse();
       }
       if (points.length < 2) continue;
       // Keep the mesh in sync with excavations and origin changes.
-      const path = terrainPath(
-        points,
-        line.kind === 'belt' ? 0.29 : line.kind === 'pipe' ? 0.15 : 0.09
-      );
+      const path =
+        line.kind === 'belt'
+          ? terrainPath(points, 0.29)
+          : utilityPath(scene, line.kind, points, a, b, expanded);
       if (!path) continue;
-      const key = JSON.stringify([line.id, points, path.map((p) => Math.round(p.y * 100))]);
-      live.add(key);
-      let meshes = cache.get(key);
-      if (!meshes) {
-        meshes =
-          line.kind === 'belt'
-            ? conveyor(path, scene)
-            : [
-                MeshBuilder.CreateTube(
-                  'site-' + line.kind,
-                  { path, radius: line.kind === 'pipe' ? 0.12 : 0.065, tessellation: 8 },
-                  scene
-                ),
-              ];
-        for (const m of meshes) {
-          m.isPickable = false;
-          m.metadata = { siteLineId: line.id };
-        }
-        if (meshes[1]) meshes[1].material = steel;
-        cache.set(key, meshes);
-      }
-      if (!materials.has(line.kind)) {
-        const color = lineTools[line.kind].color;
-        const mat = coatedMetal(scene, 'site-' + line.kind, color, 'utility');
+      const meshes = installed(keyFor(line.id, line.kind, path), path, line.kind, line.id);
+      const medium = gasPipe(line) ? line.item : line.kind;
+      if (line.kind !== 'belt' && !materials.has(medium)) {
+        const color = gasPipe(line) ? gases[line.item].color : lineTools[line.kind].color;
+        const mat = coatedMetal(scene, 'site-' + medium, color, 'utility');
         mat.emissiveColor = Color3.FromHexString(color).scale(0.24);
-        materials.set(line.kind, mat);
+        materials.set(medium, mat);
       }
-      const state = readRoute(line, context).state,
-        on = state === 'running';
-      if (on) {
+      const signal = network.lines.get(line.id);
+      const state = signal?.state ?? 'ready';
+      if (signal?.speed) {
         active.add(line.id);
-        const speed =
-          line.kind === 'belt'
-            ? (isModular(a) || isModular(b) ? 1 : context.efficiency) / (line.fast ? 2 : 4)
-            : line.kind === 'wire'
-              ? 0.48
-              : Math.sign(context.water(line.from, line.to)) * 0.32;
-        signals.show(line, path, speed);
+        signals.show(line, path, signal.speed);
       }
-      meshes[0].material = on
-        ? (materials.get(line.kind) ?? idle)
-        : state === 'blocked'
-          ? stalled
-          : idle;
+      if (line.kind === 'belt') meshes[0].material = strip(state);
+      else {
+        meshes[0].material = materials.get(medium) ?? metal;
+        meshes[3].material = strip(state);
+      }
+    }
+    // Automatic hoses share the same sockets but cannot be edited like paid runs.
+    for (const [id, route] of circuits) {
+      const a = all.get(id);
+      if (!a) continue;
+      for (const target of route.links) {
+        const pair = JSON.stringify([id, target.id].sort());
+        if (paid.has(pair)) continue;
+        const b = all.get(target.id);
+        if (!b) continue;
+        const path = utilityPath(scene, 'hose', [a.position, b.position], a, b);
+        if (!path) continue;
+        const meshes = installed(keyFor(pair, 'hose', path), path, 'hose');
+        meshes[0].material = hose;
+        meshes[3].material = strip(network.water(id, b.id) ? 'running' : 'ready');
+      }
     }
     signals.finish(active);
     for (const [key, meshes] of cache)
@@ -167,5 +167,6 @@ export function siteLineMeshes(scene: Scene) {
         for (const m of meshes) m.dispose();
         cache.delete(key);
       }
+    batch(cache.values());
   };
 }

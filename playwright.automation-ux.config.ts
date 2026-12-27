@@ -15,7 +15,7 @@ export default defineConfig({
     video: 'off',
     trace: 'retain-on-failure',
     launchOptions: {
-      executablePath: '/usr/bin/chromium-browser',
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
       headless: true,
       args: [
         '--no-sandbox',

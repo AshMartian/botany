@@ -18,6 +18,9 @@ import {
   type Kit,
   type Wall,
 } from '@/models/building/InteriorLayout';
+import AssetControls from './AssetControls.vue';
+import { furnitureSpec } from '@/models/building/FurnitureSettings';
+import type { AssetSettings } from '@/models/building/AssetSettings';
 import PlanFurnishing from './PlanFurnishing.vue';
 const props = defineProps<{
   floor: string;
@@ -216,6 +219,15 @@ function remove(pick = selected.value) {
   const draft = cloneInterior(layout.value);
   removeAt(draft, pick);
   apply(propose(draft));
+}
+function restyle(settings?: AssetSettings) {
+  if (selected.value?.type !== 'item') return;
+  const draft = cloneInterior(layout.value);
+  const item = draft.items[selected.value.index];
+  if (JSON.stringify(item.settings) === JSON.stringify(settings)) return;
+  if (settings) item.settings = settings;
+  else delete item.settings;
+  apply(propose(draft, selected.value));
 }
 function rotate() {
   if (tool.value === 'item') turn.value = (turn.value + 3) % 4;
@@ -440,7 +452,7 @@ function clear(which: 'walls' | 'items') {
             :stroke="marker?.type === 'item' && marker.index === i ? highlight : 'transparent'"
             stroke-width=".085"
           />
-          <PlanFurnishing :kind="item.kind" />
+          <PlanFurnishing :kind="item.kind" :settings="item.settings" />
         </g>
         <circle
           v-if="tool === 'wall' && (hover || anchor)"
@@ -452,7 +464,7 @@ function clear(which: 'walls' | 'items') {
       </svg>
       <div class="scale"><span>1 m grid</span><span>0.25 m furniture snap</span></div>
     </div>
-    <aside>
+    <aside :class="{ editing: !!selectedItem }">
       <div class="switch">
         <button
           :aria-pressed="tab === 'objects'"
@@ -530,6 +542,13 @@ function clear(which: 'walls' | 'items') {
           <button @click="clear('items')" :disabled="!layout.items.length">Clear objects</button>
         </template>
       </div>
+      <AssetControls
+        v-if="selectedItem"
+        :spec="furnitureSpec[selectedItem.kind]"
+        :model-value="selectedItem.settings"
+        :disabled="busy"
+        @update:model-value="restyle"
+      />
       <p role="status" :class="{ warning: notice || preview?.failure || blocked.size }">
         {{ notice || preview?.failure || tip }}
       </p>
@@ -611,6 +630,7 @@ aside {
   gap: 9px;
   align-content: start;
   min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
 }
 .switch,
 .catalog {
@@ -643,6 +663,22 @@ button[aria-pressed='true'] {
 button:disabled {
   opacity: 0.5;
   cursor: default;
+}
+.catalog {
+  max-height: clamp(124px, 31dvh, 320px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* Let the color and finish controls stay beside the board during a drag. */
+.editing .catalog {
+  max-height: clamp(72px, 15dvh, 160px);
+}
+@media (min-width: 591px) {
+  aside {
+    max-height: min(calc(55dvh + 68px), 588px);
+    overflow-y: auto;
+  }
 }
 .catalog button {
   flex-direction: column;

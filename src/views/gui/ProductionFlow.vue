@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UpcomingOrders from './UpcomingOrders.vue';
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import {
@@ -13,6 +14,7 @@ const props = defineProps<{
   unit?: ProductionUnit;
   running: boolean;
   preview?: boolean;
+  hideUpcoming?: boolean;
 }>();
 const figure = ref<HTMLElement>();
 const inView = ref(true),
@@ -50,7 +52,7 @@ const progress = computed(() =>
   >
     <figcaption>
       <span
-        >{{ preview ? 'Recipe preview' : 'Live cycle' }} · <b>{{ recipe?.name }}</b></span
+        >{{ preview ? 'Recipe preview' : unit?.queueSlot === -1 ? 'Paused' : 'Live cycle' }} · <b>{{ recipe?.name }}</b></span
       ><span v-if="!preview">{{ unit?.batches ?? 0 }} left</span>
     </figcaption>
     <div class="flow-grid">
@@ -99,6 +101,7 @@ const progress = computed(() =>
         ><small>Output buffer</small>
       </div>
     </div>
+    <UpcomingOrders v-if="!hideUpcoming" :jobs="unit?.upcoming" />
   </figure>
 </template>
 <style scoped>

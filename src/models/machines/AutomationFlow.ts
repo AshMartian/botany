@@ -1,7 +1,10 @@
+import { outputPaths } from './FactoryFlow';
+import { acceptsLoad } from './FactoryJunctions';
+import { gasPipe, gases } from './PipeMedia';
 import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
-import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
+import { wiredSites, beltSpeed, BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import { getMachineDemandKw, getMachineGenerationKw, MachineRegistry } from './MachineSDK';
 import {
@@ -27,6 +30,12 @@ export interface Reading {
   need?: { itemId: string; quantity: number };
   // Follow an upstream supplier, downstream buffer or a stopped port.
   follow?: string;
+  heldByReserve?: boolean;
+}
+export interface RouteReading extends Reading {
+  /** Signed visual travel per second. For conveyors this is the powered production rate. */
+  speed: number;
+  reverse: boolean;
 }
 const reading = (
   state: Signal,
@@ -48,6 +57,8 @@ export interface FlowContext {
   stored: Record<string, number>;
   disabled: Record<string, boolean>;
   efficiency: number;
+  wireKw?: ReadonlyMap<string, number>;
+  siteEfficiency?: ReadonlyMap<string, number>;
   level: number;
 }
 
@@ -99,7 +110,16 @@ export function readRoute(
     water: ReturnType<typeof waterSpans>;
   }
 ): Reading {
-  if (l.paused) return reading('paused', 'Paused', 'Resume this line to restore its connection.');
+  if (l.paused) {
+    const auto = l.kind === 'pipe' && !gasPipe(l) ? water(l.from, l.to) : 0;
+    if (auto)
+      return reading(
+        'paused',
+        'Paused · Hose ' + rate(Math.abs(auto)),
+        'An automatic hose still carries water between these ports.'
+      );
+    return reading('paused', 'Paused', 'Resume this line to restore its connection.');
+  }
   const dest = all.get(l.to);
   if (!dest || !all.has(l.from)) return blocked('Port missing', 'Choose a new endpoint.');
   for (const id of [l.from, l.to]) {
@@ -116,6 +136,23 @@ export function readRoute(
     return links.has(l.from)
       ? reading('running', 'Live', 'This wire carries a live connection from a generator.')
       : blocked('No supply', 'Connect the upstream pylon to a generator.', l.from);
+  if (gasPipe(l)) {
+    if (l.status === 'Waiting for priority' || l.status === 'Outlet closed')
+      return reading('ready', l.status, 'Adjust the gas split.', l.from);
+    const gas = gases[l.item].name;
+    return l.drive && l.status === 'Moving'
+      ? reading(
+          'running',
+          gas + ' · ' + Number(((l.drive * 60) / BELT_TRAVEL).toFixed(2)) + '/min',
+          'From source stock to receiving buffer.',
+          l.to
+        )
+      : blocked(
+          gas + ' · ' + (l.status ?? 'Starting'),
+          'Supply this gas and leave room at the destination.',
+          l.status === 'Destination full' ? l.to : l.from
+        );
+  }
   if (l.kind === 'pipe') {
     const flow = water(l.from, l.to);
     if (flow)
@@ -184,21 +221,26 @@ export function readRoute(
     const why = l.reserve
       ? 'Keeping ' + l.reserve + ' at pickup. Lower the reserve or supply more.'
       : 'Supply ' + item(l.item) + ' at the pickup buffer.';
-    return blocked(l.reserve ? 'Reserve ' + l.reserve : 'No ' + item(l.item), why, l.from);
+    return {
+      ...blocked(l.reserve ? 'Reserve ' + l.reserve : 'No ' + item(l.item), why, l.from),
+      heldByReserve: l.reserve > 0,
+    };
   }
+  if (l.status === 'Waiting for priority' || l.status === 'Outlet closed')
+    return reading('ready', l.status, 'Adjust split at pickup.', l.from);
   if (l.status !== 'Moving')
     return reading(
       'ready',
       'Starting',
       'Ports have stock and space. Waiting for the next powered tick.'
     );
-  const seconds = (l.fast ? 2 : 4) / (payer ? 1 : efficiency);
+  const seconds = BELT_TRAVEL / (l.drive || beltSpeed(l, payer ? 1 : efficiency));
   return reading(
     'running',
     '1 per ' + Number(seconds.toFixed(1)) + ' s',
     stock + ' ' + item(l.item) + ' at pickup · ' + l.reserve + ' reserved',
     l.to,
-    l.progress / 4
+    l.progress / BELT_TRAVEL
   );
 }
 
@@ -210,6 +252,8 @@ export function automationFlow({
   stored,
   disabled,
   efficiency,
+  wireKw,
+  siteEfficiency,
   level,
 }: FlowContext) {
   const all = new Map(sites.map((s) => [s.id, s])),
@@ -224,16 +268,45 @@ export function automationFlow({
       throughput.set(from, (throughput.get(from) ?? 0) + Math.abs(flow));
     }
   const reserved = (id: string) => data.recovery?.['building:' + id]?.phase === 'reserved';
-  const lineReadings = new Map<string, Reading>(),
+  const lineReadings = new Map<string, RouteReading>(),
     machines = new Map<string, Reading>();
   const context = { all, disabled, links, data, efficiency, circuits, water };
-  for (const l of lines) lineReadings.set(l.id, readRoute(l, context));
+  for (const l of lines) {
+    let signal = readRoute(l, context);
+    if (l.kind === 'wire' && wireKw && signal.state === 'running') {
+      const kw = wireKw.get(l.id) ?? 0;
+      signal = reading(
+        kw > 1e-8 ? 'running' : 'ready',
+        Number(kw.toFixed(2)) + ' kW',
+        kw > 1e-8
+          ? 'Power delivered to connected loads.'
+          : l.split?.weight === 0
+            ? 'Outlet closed. Adjust split.'
+            : 'Live wire with no draw.'
+      );
+    }
+    const flow = l.kind === 'pipe' && signal.state === 'running' ? water(l.from, l.to) : 0;
+    const dedicated = isModular(all.get(l.from)) || isModular(all.get(l.to));
+    const speed =
+      signal.state !== 'running'
+        ? 0
+        : gasPipe(l)
+          ? (l.drive ?? 0) / BELT_TRAVEL
+          : l.kind === 'pipe'
+            ? Math.sign(flow) * 0.32
+            : l.kind === 'wire'
+              ? 0.48
+              : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) / BELT_TRAVEL;
+    lineReadings.set(l.id, { ...signal, speed, reverse: flow < 0 });
+  }
   function machine(s: ProductionSite): Reading | undefined {
     const { id, blueprintId: type } = s,
       unit = data.units[id],
       status = unit?.status ?? '',
       c = circuits.get(id);
     const spec = MachineRegistry.get(type);
+    if (!disabled[id] && siteEfficiency?.get(id) === 0)
+      return blocked('No allocation', 'Check upstream power split and priority.');
     const demand = spec ? getMachineDemandKw(spec) : 0,
       generation = spec ? getMachineGenerationKw(spec) : 0;
     if (reserved(id))
@@ -247,7 +320,13 @@ export function automationFlow({
         : blocked('Unpowered relay', 'Wire the pylon to a generator.');
     if (/away|region inactive|outside loaded|out of region/i.test(status))
       return reading('paused', 'Away', status);
-    if (!efficiency && demand && type !== 'replicator_01' && !isModular(s)) return power();
+    if (
+      !(siteEfficiency?.get(id) ?? efficiency) &&
+      demand &&
+      type !== 'replicator_01' &&
+      !isModular(s)
+    )
+      return power();
     if (c) {
       const storage =
         type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L · ' : '';
@@ -351,6 +430,8 @@ export function automationFlow({
     if (type === 'replicator_01' || type === 'industrial_factory_01') {
       if (/needs recovery/.test(status))
         return blocked(status, 'Check the factory layout in the console.');
+      if (unit?.queueSlot === -1)
+        return reading('paused', 'Orders paused', 'Open the Replicator queue to resume an order.');
       // Bay orders share a buffer. Allocate in slot order, on a private copy,
       // so two bays cannot both claim the same inputs.
       const available = { ...unit?.stock };
@@ -365,7 +446,7 @@ export function automationFlow({
                 ? 'Disconnect idle loads or cable another generator.'
                 : 'Wire a generator to the factory or a relay.'
             );
-          if (unit?.belts?.some((b) => b.from === index && b.cargo))
+          if (unit && index !== undefined && outputPaths(unit, index)?.length === 0)
             return blocked('Output queued', 'Clear the receiving machine or resume its conveyor.');
         }
         const recipe = order.recipeId && CraftingRegistry.getById(order.recipeId);
@@ -382,7 +463,15 @@ export function automationFlow({
           );
         const inputs = Object.entries(recipeInputs(recipe.id));
         for (const [resource, q] of inputs) {
-          const inlet = unit?.belts?.find((b) => b.to === index && b.item === resource);
+          const feeds = unit?.belts?.filter((b) => b.to === index && b.item === resource) ?? [];
+          const live = feeds.filter(
+            (b) =>
+              !b.off &&
+              (b.cargo ? b.merge?.weight !== 0 : acceptsLoad(b)) &&
+              (!unit?.meter || unit.meter.runningBelts.includes(beltKey(b)))
+          );
+          const inlet =
+            live.find((b) => b.cargo) ?? live.find((b) => b.from === -1) ?? live[0] ?? feeds[0];
           const short = q - ((inlet ? bay?.received : available)?.[resource] ?? 0);
           if (inlet && short > 0) {
             const powerLost = unit?.meter && !unit.meter.runningBelts.includes(beltKey(inlet));
@@ -391,6 +480,8 @@ export function automationFlow({
                 inlet.off ? 'Belt off' : 'Belt unpowered',
                 'Restore the conveyor feeding ' + item(resource) + '.'
               );
+            if (!live.length && !acceptsLoad(inlet))
+              return blocked('Branch closed', 'Raise the belt share above zero.');
             if (inlet.cargo)
               return reading('ready', 'Incoming ' + item(resource), 'Conveyor load in transit.');
             if (inlet.from !== -1)
@@ -584,7 +675,7 @@ export function automationFlow({
       return reading(
         'ready',
         Number((demand * (links.has(id) ? 0.9 : 1)).toFixed(2)) + ' kW demand',
-        'Grid supply ' + Math.round(efficiency * 100) + '%'
+        'Grid supply ' + Math.round((siteEfficiency?.get(id) ?? efficiency) * 100) + '%'
       );
   }
   for (const site of sites) {
