@@ -145,3 +145,23 @@ it('protects active road stops, manual route and cargo until the vehicle exits t
   expect(await p.setAutopilot('rig', false)).toBe(true);
   expect(p.data.units.rig.destinationId).toBe('depot');
 });
+
+it('restores a repeating processor, consumes every batch and stops without deleting its stock', async () => {
+  const production = useProductionStore(),
+    inventory = useInventoryStore();
+  await production.load();
+  expect(await production.configureProcessor('b', 'refine_iron', 'continuous')).toBe(true);
+  await inventory.addItem('production-console', new Regolith(9));
+  expect(await production.transfer('b', 'regolith', 6, 'deposit')).toBe(true);
+  for (let i = 0; i < 20; i++) await production.tick();
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b.continuous).toBe(true);
+  for (let i = 0; i < 50; i++) await production.tick();
+  expect(production.data.units.b.stock.iron).toBe(2);
+  expect(production.data.units.b.batches).toBe(1);
+  expect(await production.configureProcessor('b', 'refine_iron', 0)).toBe(true);
+  expect(await production.transfer('b', 'regolith', 3, 'deposit')).toBe(true);
+  for (let i = 0; i < 25; i++) await production.tick();
+  expect(production.data.units.b.continuous).toBeUndefined();
+  expect(production.data.units.b.stock).toMatchObject({ iron: 2, regolith: 3 });
+});

@@ -4,10 +4,16 @@ import {
   AIR,
   CLIMATE_GOALS,
   CONDENSATE_AWARD,
+  OPEN_SKY_AWARD,
+  nativeOxygen,
+  exchangeMultiplier,
+  canUnseal,
   EXCHANGE,
   airAt,
   type ExchangeStatus,
 } from '@/models/scene/Climate';
+import ClimateLines from './ClimateLines.vue';
+import { planetIndustry } from '@/models/machines/PlanetIndustry';
 import { worldPosition } from '@/models/machines/Spatial';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -22,34 +28,73 @@ const station = computed(() => site.value?.blueprintId === EXCHANGE);
 const air = computed(() => colony.data.atmosphere);
 const report = computed(() => colony.climateReport);
 const planet = computed(() => airAt(air.value));
-const local = computed(() => {
-  const location = site.value
-    ? worldPosition(site.value, materials.spatialOrigin())
-    : materials.center();
-  return airAt(air.value, location);
-});
-const dust = (value: number) => Math.round(value * 100) + '%';
+const location = computed(() =>
+  site.value ? worldPosition(site.value, materials.spatialOrigin()) : materials.center()
+);
+const local = computed(() => airAt(air.value, location.value));
+const open = computed(() => canUnseal(air.value, location.value));
+const climateMachine = computed(
+  () =>
+    station.value ||
+    !!planetIndustry(site.value?.blueprintId ?? '') ||
+    (props.siteId === 'terr_a' && air.value.awards >= OPEN_SKY_AWARD - 1)
+);
 const next = computed(() => CLIMATE_GOALS[air.value.awards]);
-const rows = computed(() => [
-  {
-    title: 'Oxygen',
-    a: local.value.oxygen.toFixed(3) + '%',
-    b: planet.value.oxygen.toFixed(3) + '%',
-    icon: 'O₂',
-  },
-  {
-    title: 'Carbon dioxide',
-    a: local.value.co2.toFixed(3) + '%',
-    b: planet.value.co2.toFixed(3) + '%',
-    icon: 'CO₂',
-  },
-  {
-    title: 'Mean air',
-    a: local.value.temperature.toFixed(1) + '°C',
-    b: planet.value.temperature.toFixed(1) + '°C',
-  },
-  { title: 'Dust lift', a: dust(local.value.dustFactor), b: dust(planet.value.dustFactor) },
-]);
+const stabilizing = computed(() => air.value.awards === OPEN_SKY_AWARD - 1);
+const reserve = computed(() => nativeOxygen(air.value));
+const exchangeBoost = computed(
+  () => +exchangeMultiplier(air.value, report.value?.multiplier ?? 1).toFixed(1)
+);
+const warning = computed(() => {
+  const here = local.value.breathable ? planet.value : local.value;
+  if (here.temperature < AIR.temperatureMin)
+    return `Cold air · ${here.temperature.toFixed(2)}°C. Supply Solar Mirror Arrays with wafers and power.`;
+  if (here.co2KPa > AIR.co2Max)
+    return 'CO₂ too high. Supply Carbon Vaults with regolith and sustain greenery at Exchanges.';
+  if (here.pressure < AIR.pressureMin || here.oxygenKPa < AIR.oxygenKPaMin)
+    return 'Thin air. Supply Orbital Air Terminals with wire.';
+  if (here.temperature > AIR.temperatureMax)
+    return 'Excess heat. Reduce local industrial output and let the air cool.';
+  return 'Check the gas mix and nearby emissions. Both local and planetary readings must recover.';
+});
+const rows = computed(() => {
+  const column = (
+    key: 'pressure' | 'oxygen' | 'oxygenKPa' | 'co2KPa' | 'temperature',
+    title: string,
+    min: number,
+    max: number,
+    suffix: string,
+    digits: number
+  ) => {
+    const read = (n: number) => ({
+      text:
+        (n < min && +n.toFixed(digits) >= min
+          ? '<' + min
+          : n > max && +n.toFixed(digits) <= max
+            ? '>' + max
+            : n.toFixed(digits)) + suffix,
+      state: n < min ? 'low' : n > max ? 'high' : 'ok',
+    });
+    return {
+      title,
+      target: (min === 0 ? '≤' : min + '–') + max + suffix,
+      a: read(local.value[key]),
+      b: read(planet.value[key]),
+    };
+  };
+  return [
+    column('pressure', 'Total kPa', AIR.pressureMin, AIR.pressureMax, '', 2),
+    column('oxygen', 'O₂ mix', AIR.oxygenMin, AIR.oxygenMax, '%', 2),
+    column('oxygenKPa', 'O₂ kPa', AIR.oxygenKPaMin, AIR.oxygenKPaMax, '', 3),
+    column('co2KPa', 'CO₂ kPa', 0, AIR.co2Max, '', 3),
+    column('temperature', 'Temp.', AIR.temperatureMin, AIR.temperatureMax, '°C', 2),
+  ];
+});
+const status = computed(() => {
+  if (open.value) return 'Breathable · helmets off';
+  if (local.value.breathable && planet.value.breathable) return 'Air in range · awaiting clearance';
+  return air.value.awards >= OPEN_SKY_AWARD ? 'Suits resealed' : 'Helmets required';
+});
 const stations = computed(
   () => report.value?.stations.filter((s) => !station.value || s.id === props.siteId) ?? []
 );
@@ -77,7 +122,7 @@ function advice(s: ExchangeStatus) {
 }
 </script>
 <template>
-  <details class="atmo" :open="station" data-testid="climate-panel">
+  <details class="atmo" :open="climateMachine" data-testid="climate-panel">
     <summary>
       <svg
         aria-hidden="true"
@@ -94,7 +139,7 @@ function advice(s: ExchangeStatus) {
       <span>
         Atmosphere <small>{{ report?.districts ?? 0 }} sustained</small>
       </span>
-      <b>{{ planet.oxygen.toFixed(3) }}% O₂</b>
+      <b data-testid="outside-status" :class="{ advice: !open }">{{ status }}</b>
     </summary>
     <div class="readings">
       <section
@@ -104,7 +149,7 @@ function advice(s: ExchangeStatus) {
       >
         <div class="station" v-for="s in stations" :key="s.id">
           <strong>{{ stationName(s.id) }}</strong>
-          <b v-if="s.greenery && s.power">×{{ 2 * (report?.multiplier ?? 1) }}&nbsp;O₂</b>
+          <b v-if="s.greenery && s.power">×{{ exchangeBoost }}&nbsp;O₂ capacity</b>
           <p :class="s.counts ? 'sustained' : 'advice'">{{ advice(s) }}</p>
           <p>
             Generation {{ s.generation.toFixed(1) }}&nbsp;kW · Demand
@@ -128,34 +173,56 @@ function advice(s: ExchangeStatus) {
       <table aria-label="Atmosphere readings">
         <thead>
           <tr>
-            <th>Outside air</th>
+            <th>Outside</th>
             <th>Local</th>
             <th>Mars</th>
+            <th>Target</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.title">
-            <th :aria-label="row.title">{{ row.icon ?? row.title }}</th>
-            <td>{{ row.a }}</td>
-            <td>{{ row.b }}</td>
+            <th>{{ row.title }}</th>
+            <td v-for="(data, index) in [row.a, row.b]" :key="index" :class="data.state">
+              <span :aria-label="data.state">{{
+                data.state === 'low' ? '↓' : data.state === 'high' ? '↑' : '✓'
+              }}</span>
+              {{ data.text }}
+            </td>
+            <td>{{ row.target }}</td>
           </tr>
         </tbody>
       </table>
-      <p v-if="report" class="flux">
-        O₂ net {{ ((report.captured - report.respiration) * 60).toFixed(1) }}&nbsp;ppm/min · CO₂
-        vented {{ (report.vented * 60).toFixed(1) }}&nbsp;ppm/min ·
-        {{ report.heatKw.toFixed(1) }}&nbsp;kW heat
+      <p class="mix">
+        CO₂ by volume &nbsp; {{ local.co2.toFixed(3) }}% local · {{ planet.co2.toFixed(3) }}% Mars
+        <template v-if="report?.co2KPaPerMinute != null">
+          · {{ report.co2KPaPerMinute > 0 ? '+' : ''
+          }}{{ report.co2KPaPerMinute.toFixed(4) }} kPa/min net</template
+        >
+        &nbsp; · &nbsp; Local dust lift {{ Math.round(local.dustFactor * 100) }}%
       </p>
       <section class="goal" data-testid="climate-goal">
-        <strong>{{ next?.name ?? 'Terraformed atmosphere achieved' }}</strong>
+        <strong :class="{ advice: !next && !open }">{{
+          next?.name ?? (open ? 'Open sky achieved' : 'Helmets required')
+        }}</strong>
         <template v-if="next">
           <b>+{{ next.xp }} XP</b>
           <progress
+            v-if="stabilizing"
+            aria-label="Breathable seconds"
+            :max="AIR.stableSeconds"
+            :value="air.stableSeconds"
+          />
+          <progress
+            v-else
             :aria-label="next.inhabited ? 'Occupied sustained districts' : 'Sustained districts'"
             :max="next.districts"
             :value="next.inhabited ? (report?.inhabitedDistricts ?? 0) : (report?.districts ?? 0)"
           />
-          <p>
+          <p v-if="stabilizing">
+            {{ report?.safeDistricts ?? 0 }} / {{ next.inhabited }} occupied, sustained districts in
+            range · {{ air.stableSeconds }} / {{ AIR.stableSeconds }} s
+          </p>
+          <p v-else>
             <template v-if="next.inhabited">
               {{ report?.inhabitedDistricts ?? 0 }} / {{ next.inhabited }} occupied sustained
               districts
@@ -163,23 +230,49 @@ function advice(s: ExchangeStatus) {
             <template v-else
               >{{ report?.districts ?? 0 }} / {{ next.districts }} sustained districts</template
             >
-            <span v-if="next.oxygen"> · Reach {{ next.oxygen }}%&nbsp;O₂ on Mars</span>
+            <span v-if="next.oxygen"> · Grow a {{ next.oxygen }}% oxygen reserve</span>
+          </p>
+          <p v-if="stabilizing">
+            Keep Mars and all three districts in range. A breach resets the timer.
           </p>
         </template>
-        <p v-if="!next">Mars reached the oxygen target. Keep helmets on outside sealed habitats.</p>
-        <p v-if="!next || report?.regulating" class="flux">
-          Automatic O₂ control slows conversion at {{ AIR.oxygenTarget }}% and resumes as oxygen
-          falls.
+        <p v-else-if="open">
+          Residents can take their helmets off here. Keep the mirrors supplied to maintain warmth.
         </p>
-        <p v-if="air.awards">
-          Earned {{ CLIMATE_GOALS.slice(0, air.awards).reduce((n, g) => n + g.xp, 0) }} XP from
-          atmospheric milestones.
+        <p v-else class="advice">
+          {{ warning }}
+        </p>
+        <p class="flux">
+          <template v-if="next">Native O₂ reserve {{ reserve.toFixed(3) }}%</template>
+          <span v-if="air.awards">
+            {{ next ? '·' : 'Milestones' }}
+            {{ CLIMATE_GOALS.slice(0, air.awards).reduce((n, g) => n + g.xp, 0) }} XP earned</span
+          >
+        </p>
+      </section>
+      <ClimateLines />
+      <section class="instructions">
+        <strong>Power the supply lines</strong>
+        <p>
+          Set up belts or haulers. Select “Repeat while supplied” on replicators. Export wire for a
+          bulk mix of buffer gas and oxygen. Vaults bind carbon in rock and leave CO₂ for plants.
+          Maintain the orbital mirrors with wafers.
+        </p>
+        <p>
+          Only oxygen grown here counts toward the {{ AIR.oxygenTarget }}% reserve, measured against
+          the original atmosphere and new emissions. Denser air speeds up growth near powered
+          Exchanges.
+        </p>
+        <p v-if="report" class="flux">
+          Imported {{ air.imported.toFixed(2) }} kPa · Mirror warming +{{
+            air.solarHeat.toFixed(1)
+          }}°C · {{ report.heatKw.toFixed(1) }} kW waste heat
         </p>
       </section>
       <section>
         <strong>Condensate recovery · {{ unlocked ? 'Unlocked' : 'Oxygen network reward' }}</strong>
         <p>
-          <template v-if="!unlocked">Reach 1%&nbsp;O₂ with 3 sustained districts. </template>
+          <template v-if="!unlocked">Grow a 1% O₂ reserve with 3 sustained districts. </template>
           Occupied sustained districts with {{ AIR.canopy * 100 }}% forest canopy recover all
           drinking water. Farms still need irrigation.
         </p>
@@ -200,7 +293,7 @@ function advice(s: ExchangeStatus) {
           Mature moss, a healthy grown living dome or 50% forest canopy enables
           {{ AIR.recycling * 100 }}% drinking water recycling in sustained districts.
         </p>
-        <p>Hot air lifts more dust. 100% is normal dust lift.</p>
+        <p>Warming lifts dust. Denser air and greenery reduce it.</p>
       </section>
     </div>
   </details>
@@ -272,7 +365,14 @@ function advice(s: ExchangeStatus) {
   border-bottom: 1px solid #264653;
   font-weight: 500;
 }
-.atmo tbody td:last-child {
+.atmo td:last-child {
+  color: #abc7d5;
+}
+.atmo td.low,
+.atmo td.high {
+  color: #ffd5a3;
+}
+.atmo td.ok {
   color: #93f0cd;
 }
 .atmo th:first-child {
@@ -318,7 +418,7 @@ function advice(s: ExchangeStatus) {
 }
 @media (max-width: 490px) {
   .atmo table {
-    font-size: 11px;
+    font-size: clamp(10px, 2.9vw, 12px);
   }
   .atmo summary {
     font-size: 12px;

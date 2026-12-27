@@ -1,5 +1,5 @@
 import { useColonyStore } from '@/stores/colonyStore';
-import { airAt } from './Climate';
+import { AIR, airAt } from './Climate';
 import { useProductionStore } from '@/stores/productionStore';
 import { DOME, MAT } from '@/models/biology/Biosphere';
 import { marsSky } from './MarsSky';
@@ -313,12 +313,26 @@ export function installAtmosphere(
       0.775 + 0.022 * moss,
       0.625 - 0.041 * dust + 0.12 * moss
     );
-    scene.clearColor.set(horizon.r, horizon.g, horizon.b, 1);
+
     zenith.set(
       0.537 + 0.21 * dust - 0.076 * moss,
       0.448 + 0.073 * dust + 0.015 * moss,
       0.429 + 0.081 * moss
     );
+    // Use the live gas column for both the terrain seam and the sky. Dust
+    // fronts keep their warm veil even in a dense, blue atmosphere.
+    const column = saturate((air.pressure - 1) / (AIR.importTarget - 1));
+    const blue = column * (1 - dust * 0.72);
+    const tint = (color: Color3, r: number, g: number, b: number) =>
+      color.set(
+        color.r + (r - color.r) * blue,
+        color.g + (g - color.g) * blue,
+        color.b + (b - color.b) * blue
+      );
+    tint(scene.fogColor, 0.68, 0.789, 0.845);
+    tint(horizon, 0.82, 0.887, 0.924);
+    tint(zenith, 0.177, 0.456, 0.697);
+    scene.clearColor.set(horizon.r, horizon.g, horizon.b, 1);
     sky.setColor3('horizon', horizon).setColor3('zenith', zenith).setFloat('dust', dust);
   });
 }

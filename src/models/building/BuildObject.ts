@@ -32,6 +32,9 @@ export type ProceduralBuildingPreset =
   | 'mycelium_bed'
   | 'living_dome'
   | 'atmosphere_exchange'
+  | 'solar_mirror'
+  | 'carbon_vault'
+  | 'air_terminal'
   | 'generic';
 
 export interface PlacedBuildingEffect {

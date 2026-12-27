@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import RepeatOrder from './RepeatOrder.vue';
+import PlanetSupply from './PlanetSupply.vue';
+import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
 import HaulerDispatch from './HaulerDispatch.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
@@ -56,9 +59,11 @@ const moving = ref(false),
   amount = ref(1);
 const items = productionItemIds();
 const canMove = computed(() => port('belt', props.site.blueprintId, false));
-const options = computed(() =>
-  props.site.blueprintId === 'rover_pad_01' ? ['maintenance_kit'] : items
-);
+const industry = computed(() => planetIndustry(props.site.blueprintId));
+const options = computed(() => {
+  const fixed = requiredBufferItem(props.site.blueprintId);
+  return fixed ? [fixed] : items;
+});
 function carried(id: string) {
   return inventory.items.reduce((n, i) => n + (i.id === id ? i.quantity : 0), 0);
 }
@@ -80,9 +85,10 @@ const recipes = computed(() =>
     recipeFitsProcessor(recipe, props.site.blueprintId)
   )
 );
-const draftBaseline = ref({ recipe: '', batches: 0 });
+const draftBaseline = ref({ recipe: '', batches: 0, repeat: false });
 const recipe = ref(''),
   batches = ref(1),
+  repeat = ref(false),
   message = ref('');
 watch(
   () => props.site.id,
@@ -90,8 +96,13 @@ watch(
     moving.value = false;
     recipe.value = unit.value?.recipeId || 'refine_iron';
     batches.value = unit.value?.batches || 1;
+    repeat.value = !!unit.value?.continuous;
     message.value = '';
-    draftBaseline.value = { recipe: unit.value?.recipeId ?? '', batches: unit.value?.batches ?? 0 };
+    draftBaseline.value = {
+      recipe: unit.value?.recipeId ?? '',
+      batches: unit.value?.batches ?? 0,
+      repeat: repeat.value,
+    };
   },
   { immediate: true }
 );
@@ -114,21 +125,30 @@ async function transfer(item: string, q: number, direction: 'deposit' | 'withdra
   }
 }
 const validOrder = computed(
-  () => Number.isInteger(batches.value) && batches.value >= 0 && batches.value <= 100
+  () =>
+    repeat.value || (Number.isInteger(batches.value) && batches.value >= 0 && batches.value <= 100)
 );
 const orderChanged = computed(
-  () => recipe.value !== draftBaseline.value.recipe || batches.value !== draftBaseline.value.batches
+  () =>
+    recipe.value !== draftBaseline.value.recipe ||
+    repeat.value !== draftBaseline.value.repeat ||
+    (!repeat.value && batches.value !== draftBaseline.value.batches)
 );
 async function schedule() {
   if (pending.value || !production.ready || !validOrder.value) return;
   const id = props.site.id;
   pending.value = 'order';
-  const submitted = { recipe: recipe.value, batches: batches.value };
+  const submitted = { recipe: recipe.value, batches: batches.value, repeat: repeat.value };
   try {
-    const saved = await production.configureProcessor(id, recipe.value, batches.value);
+    const saved = await production.configureProcessor(
+      id,
+      recipe.value,
+      repeat.value ? 'continuous' : batches.value
+    );
     if (id === props.site.id) {
       if (saved) draftBaseline.value = submitted;
-      message.value = saved && batches.value ? 'Order saved.' : production.message;
+      message.value =
+        saved && (repeat.value || batches.value) ? 'Order saved.' : production.message;
     }
   } finally {
     pending.value = '';
@@ -141,7 +161,11 @@ const liveOrder = computed(() =>
 const flowOrder = computed(() => liveOrder.value ?? order.value);
 const processor = computed(() => factory.value && props.site.factoryLayout !== 1);
 const running = computed(
-  () => enabled.value && unit.value?.status === 'Processing' && (unit.value?.batches ?? 0) > 0
+  () =>
+    enabled.value &&
+    (industry.value
+      ? unit.value?.status === industry.value.activity
+      : unit.value?.status === 'Processing' && (unit.value?.batches ?? 0) > 0)
 );
 const powerMode = computed(() =>
   machines.getMachinePowerMode(props.site.id, props.site.blueprintId)
@@ -229,6 +253,29 @@ const pauseLabel = computed(
         @haul="emit('haul')"
         @fit="emit('fit')"
       />
+      <PlanetSupply
+        v-if="industry && !moving"
+        :station="industry"
+        :unit="unit"
+        :carried="carried(industry.item)"
+      >
+        <div class="station-links">
+          <button @click="emit('connect', 'belt', false, industry.item)">
+            <WorldBuildIcon name="belt" />Feed {{ getItemDisplayName(industry.item) }} by belt
+          </button>
+          <button
+            :disabled="
+              !production.ready ||
+              !!pending ||
+              free < industry.quantity ||
+              carried(industry.item) < industry.quantity
+            "
+            @click="transfer(industry.item, industry.quantity, 'deposit')"
+          >
+            <WorldBuildIcon name="load" />Load {{ industry.quantity }} from pack
+          </button>
+        </div>
+      </PlanetSupply>
       <div v-if="!hauler && (!processor || moving)" class="station-links">
         <button v-if="site.blueprintId === 'habitat_dome_01'" @click="emit('rooms')">
           <WorldBuildIcon name="rooms" />Arrange rooms
@@ -302,15 +349,22 @@ const pauseLabel = computed(
                 </option>
               </select></label
             >
-            <label
+            <label v-if="!repeat"
               >Batches<input type="number" v-model.number="batches" min="0" max="100" required
             /></label>
+            <RepeatOrder v-model="repeat" />
             <button
               :class="{ primary: orderChanged }"
               :disabled="!production.ready || !!pending || !validOrder"
             >
               <WorldBuildIcon name="save" />{{
-                pending === 'order' ? 'Saving order…' : batches === 0 ? 'Stop order' : 'Save order'
+                pending === 'order'
+                  ? 'Saving order…'
+                  : repeat
+                    ? 'Save repeating order'
+                    : batches === 0
+                      ? 'Stop order'
+                      : 'Save order'
               }}
             </button>
           </form>
@@ -321,7 +375,7 @@ const pauseLabel = computed(
               :text="
                 'Save a recipe and batch count before routing its inputs. Each cycle needs ' +
                 PRODUCTION_CYCLE_SECONDS +
-                ' powered seconds. Zero batches stops the order. Paused or unpowered progress is retained.'
+                ' powered seconds. Turn repeat off and set zero batches to stop. Paused or unpowered progress is retained.'
               "
             />
           </div>
@@ -491,7 +545,7 @@ h2 {
   gap: 10px;
   align-items: end;
 }
-.order-form label,
+.order-form label:not(.repeat-order),
 .transfer-form label {
   display: grid !important;
   gap: 5px;
@@ -504,10 +558,11 @@ h2 {
 .transfer-form select {
   width: 100%;
 }
-.order-form input,
+.order-form input[type='number'],
 .transfer-form input {
   width: 100% !important;
 }
+.order-form .recipe-field:has(+ .repeat-order),
 .order-form > button {
   grid-column: 1/-1;
 }

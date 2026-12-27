@@ -13,7 +13,14 @@ import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
 import { routeWater, survey } from '@/models/machines/Irrigation';
 import { materialId } from '@/models/machines/MaterialAccess';
 import {
+  AIR_TERMINAL,
+  CARBON_VAULT,
+  SOLAR_MIRROR,
+  planetIndustry,
+} from '@/models/machines/PlanetIndustry';
+import {
   advanceProduction,
+  groundDeposit,
   newProduction,
   productionItem,
   recipeInputs,
@@ -23,7 +30,7 @@ import {
 } from '@/models/machines/Production';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
 import { planMaterials } from '@/models/machines/Progression';
-import { AIR, airAt } from '@/models/scene/Climate';
+import { AIR, airAt, atClimateTarget, canUnseal } from '@/models/scene/Climate';
 import { useProductionStore } from '@/stores/productionStore';
 import { planPantry, useColonyStore } from '@/stores/colonyStore';
 import { computePowerGridStats } from '@/stores/machineStore';
@@ -56,6 +63,12 @@ function bill(ids: string[], extras: Bill[] = []) {
   return total;
 }
 
+function recipeFor(id: string) {
+  const recipe = CraftingRegistry.getById(id);
+  if (!recipe) throw Error('Unknown recipe ' + id);
+  return recipe;
+}
+
 // Replay each batch against concrete inventory IDs. A planner can quote the right total
 // and still double-spend stock or list an order before its prerequisites.
 function replay(cost: Bill) {
@@ -73,8 +86,7 @@ function replay(cost: Bill) {
   }
   let batches = 0;
   for (const step of plan.steps) {
-    const recipe = CraftingRegistry.getById(step.recipeId);
-    if (!recipe) throw Error('Unknown recipe ' + step.recipeId);
+    const recipe = recipeFor(step.recipeId);
     for (const [id, amount] of Object.entries(recipeInputs(step.recipeId)))
       spend(id, amount * step.batches);
     const id = recipe.outputItemId;
@@ -240,14 +252,19 @@ it('delivers the four membranes for an exchange through a real production line a
 function settle(
   sites: ProductionSite[],
   seconds: number,
-  stage: 'starter' | 'forests' | 'runout' | 'resupply' = 'starter'
+  stage: 'starter' | 'forests' | 'runout' | 'resupply' | 'planet' = 'starter',
+  until?: () => boolean
 ) {
-  const production = useProductionStore().data;
+  const machines = useProductionStore();
+  machines.ready = true;
+  const production = machines.data;
   const colony = useColonyStore(),
     d = colony.data;
   const grid = computePowerGridStats(sites, d.disabled, undefined, production.lines, production);
-  const plan = replay(bill(sites.map((s) => s.blueprintId)));
-  show('Buildings before lines and supplies', plan.gather, plan.batches, grid);
+  if (stage !== 'planet') {
+    const plan = replay(bill(sites.map((s) => s.blueprintId)));
+    show('Buildings before lines and supplies', plan.gather, plan.batches, grid);
+  }
   expect(grid.efficiency).toBe(1);
   const previousAwards = d.atmosphere.awards,
     initialSettlers = d.settlers;
@@ -258,21 +275,22 @@ function settle(
     condensing = 0,
     irrigationResumed = 0;
   let shortageReasons: string[] = [];
-  const continued = stage === 'runout' || stage === 'resupply';
+  const continued = stage === 'runout' || stage === 'resupply' || stage === 'planet';
   const pumps = sites.filter((s) => s.blueprintId === 'water_extractor_01');
   for (let t = 1; t <= seconds; t++) {
     if (stage !== 'starter')
       advanceProduction(
         production,
         sites,
-        () => 1,
+        (s) => (d.disabled[s.id] ? 0 : grid.efficiency),
         {},
         undefined,
         colony.flightTime,
         colony.level,
         grid.efficiency,
         undefined,
-        d
+        d,
+        (id) => atClimateTarget(d.atmosphere, id)
       );
     const routes = routeWater(
       sites,
@@ -302,22 +320,24 @@ function settle(
       irrigationResumed = d.clock;
     if (stage === 'forests' && awards.length) break;
     if (stage === 'runout' && d.settlers < initialSettlers) break;
+    if (until?.()) break;
   }
   const climate = colony.climateReport;
-  show('At', d.clock, 'seconds', {
-    arrivals,
-    awards,
-    ...(continued ? { irrigationResumed } : { depleted, condensing }),
-    shortage,
-    shortageReasons,
-    quarries: production.groundSpent,
-    settlers: d.settlers,
-    food: d.food,
-    stored: d.stored,
-    spent: d.spent,
-    air: airAt(d.atmosphere),
-    capture: climate?.captured,
-  });
+  if (stage !== 'planet')
+    show('At', d.clock, 'seconds', {
+      arrivals,
+      awards,
+      ...(continued ? { irrigationResumed } : { depleted, condensing }),
+      shortage,
+      shortageReasons,
+      quarries: production.groundSpent,
+      settlers: d.settlers,
+      food: d.food,
+      stored: d.stored,
+      spent: d.spent,
+      air: airAt(d.atmosphere),
+      capture: climate?.captured,
+    });
   return {
     d,
     climate,
@@ -446,16 +466,14 @@ it(
 function compareResupply(sites: ProductionSite[], exchanges: ProductionSite[]) {
   const colony = useColonyStore(),
     machines = useProductionStore();
-  const snapshot = JSON.stringify({ colony: colony.data, production: machines.data });
+  const snapshot = checkpoint();
   const atGoal = colony.data.clock;
   const baseline = settle(sites, 10800, 'runout');
   expect(baseline.irrigationResumed).toBeGreaterThan(atGoal);
   expect(baseline.shortage).toBeGreaterThan(baseline.irrigationResumed);
   expect(baseline.shortageReasons).toContain('Drinking water');
   expect(baseline.d.settlers).toBe(11);
-  const restored = JSON.parse(snapshot);
-  colony.data = restored.colony;
-  machines.data = restoreProduction(restored.production);
+  reload(snapshot);
   const diggers = exchanges.map(({ id, position }) =>
     site('dig-' + id, 'excavator_01', position.x, 12)
   );
@@ -478,6 +496,7 @@ function compareResupply(sites: ProductionSite[], exchanges: ProductionSite[]) {
   );
   show('One digger per district', costs.gather, costs.batches);
   const reserve = { ...colony.data.stored };
+  const withSoil = checkpoint();
   const supplied = settle(all, 10800 - atGoal, 'resupply');
   expect(supplied.shortage).toBe(0);
   expect(supplied.irrigationResumed).toBe(0);
@@ -491,4 +510,242 @@ function compareResupply(sites: ProductionSite[], exchanges: ProductionSite[]) {
   const spent = Object.values(machines.data.groundSpent);
   expect(spent).toHaveLength(3);
   expect(spent.every((q) => q > 0 && q < REGOLITH_CELL_CAPACITY)).toBe(true);
+  expect(airAt(supplied.d.atmosphere).breathable).toBe(false);
+  expect(supplied.d.atmosphere.awards).toBe(3);
+
+  reload(withSoil);
+  terraform(all, exchanges);
+}
+
+function checkpoint() {
+  return JSON.stringify({ colony: useColonyStore().data, production: useProductionStore().data });
+}
+
+// Rehydrate the same ledgers as a fresh session, including partially paid station time.
+function reload(snapshot: string) {
+  const colony = useColonyStore(),
+    machines = useProductionStore();
+  const saved = JSON.parse(snapshot);
+  colony.writeSnapshot(saved.colony);
+  colony.$reset();
+  machines.data = restoreProduction(saved.production);
+  machines.ready = true;
+  expect(colony.data.atmosphere).toEqual(saved.colony.atmosphere);
+  expect(colony.data.clock).toBe(saved.colony.clock);
+  expect(colony.data.xp).toBe(saved.colony.xp);
+}
+
+function climateLines(sites: ProductionSite[], exchanges: ProductionSite[]) {
+  const production = useProductionStore().data;
+  const additions: ProductionSite[] = [],
+    belts: Connection[] = [];
+  for (const { id, position } of exchanges) {
+    // Three parallel lanes, each starting at a different 12 m quarry cell.
+    const lane = (offset: number, target: string, orders: [string, number][]) => {
+      const x = position.x + offset;
+      let source = site(target + '-dig-' + id, 'excavator_01', x, -60);
+      additions.push(source);
+      let item = 'regolith';
+      for (const [recipeId, batches] of orders) {
+        const rep = site(recipeId + '-' + id, 'replicator_01', x, source.position.z - 16);
+        additions.push(rep);
+        Object.assign(unitFor(production, rep.id), { recipeId, batches });
+        belts.push({ kind: 'belt', from: source.id, to: rep.id, item });
+        item = recipeFor(recipeId).outputItemId;
+        source = rep;
+      }
+      const destination = site(target + '-' + id, target, x, source.position.z - 16);
+      additions.push(destination);
+      belts.push({ kind: 'belt', from: source.id, to: destination.id, item });
+    };
+    lane(-24, AIR_TERMINAL, [
+      ['refine_iron', 40],
+      ['craft_wire', 20],
+    ]);
+    lane(0, CARBON_VAULT, []);
+    lane(24, SOLAR_MIRROR, [
+      ['refine_silicon', 64],
+      ['craft_silicon_wafer', 10],
+    ]);
+    for (let i = 0; i < 6; i++)
+      additions.push(site('solar-' + id + i, 'solar_array_01', position.x + (i - 2.5) * 16, -42));
+  }
+  const all = [...sites, ...additions];
+  const links = connect(production, all, belts);
+  const cost = bill(
+    additions.map((s) => s.blueprintId),
+    links
+  );
+  const plan = replay(cost);
+  show(
+    'Climate expansion',
+    cost,
+    plan.gather,
+    plan.batches,
+    computePowerGridStats(all, {}, undefined, production.lines, production)
+  );
+  expect(belts).toHaveLength(7 * exchanges.length);
+  return { all, additions };
+}
+
+// The lines start empty. Every item must be in a buffer, a completed
+// recipe, or paid station time. Belt progress doesn't remove cargo in transit.
+function reconcileClimateLines(additions: ProductionSite[]) {
+  const state = useProductionStore().data;
+  const balance: Bill = {},
+    paid: Bill = {},
+    mined: Bill = {};
+  const post = (id: string, n: number) => (balance[id] = (balance[id] ?? 0) + n);
+  for (const s of additions) {
+    const { id, blueprintId } = s;
+    const unit = state.units[id];
+    if (blueprintId === 'excavator_01') {
+      const deposit = groundDeposit(s, state.groundSpent, state.groundCapacity);
+      const spent = state.groundSpent[deposit.key];
+      expect(spent).toBeGreaterThan(0);
+      expect(spent).toBeLessThanOrEqual(REGOLITH_CELL_CAPACITY);
+      mined[id] = spent;
+      post('regolith', spent);
+    }
+    const industry = planetIndustry(blueprintId);
+    if (industry) {
+      const elapsed = state.planetCycles?.[id] ?? 0;
+      expect(elapsed).toBeGreaterThan(0);
+      const loads = (elapsed + (unit.planetSeconds ?? 0)) / industry.seconds;
+      expect(Number.isInteger(loads)).toBe(true);
+      paid[id] = loads * industry.quantity;
+      post(industry.item, -paid[id]);
+    }
+    for (const [item, count] of Object.entries(unit?.stock ?? {})) post(item, -count);
+  }
+  for (const recipeId of ['refine_iron', 'craft_wire', 'refine_silicon', 'craft_silicon_wafer']) {
+    const recipe = recipeFor(recipeId);
+    const batches = state.completed[recipeId];
+    expect(batches).toBeGreaterThan(0);
+    for (const [item, count] of Object.entries(recipeInputs(recipeId, batches))) post(item, -count);
+    post(recipe.outputItemId, recipe.outputQuantity * batches);
+  }
+  show('Climate ledger', { mined, paid, batches: state.completed, balance });
+  expect(balance).toEqual({ regolith: 0, iron: 0, silicon: 0, wire: 0, silicon_wafer: 0 });
+}
+
+it('funds all three climate machines from empty belts and fresh quarries', () => {
+  const exchange = site('exchange', 'atmosphere_exchange_01', 0);
+  const { all, additions } = climateLines(
+    [exchange, site('aux', 'solar_array_01', 16)],
+    [exchange]
+  );
+  const { d } = settle(all, 300, 'planet');
+  const { planetReceipts, imported, sequestered, solarHeat } = d.atmosphere;
+  expect(planetReceipts).toEqual(useProductionStore().data.planetCycles);
+  expect(imported).toBeCloseTo(planetReceipts[AIR_TERMINAL + '-exchange'] * AIR.importPerSecond);
+  expect(sequestered).toBe(planetReceipts[CARBON_VAULT + '-exchange'] * AIR.sequestrationPerSecond);
+  expect(solarHeat).toBeGreaterThan(0);
+  expect(d.atmosphere.awards).toBe(0);
+  reconcileClimateLines(additions);
+});
+
+function terraform(sites: ProductionSite[], exchanges: ProductionSite[]) {
+  const colony = useColonyStore(),
+    machines = useProductionStore();
+  const { all, additions } = climateLines(sites, exchanges);
+  const stations = additions.filter((s) => planetIndustry(s.blueprintId));
+  const atmosphere = () => colony.data.atmosphere;
+  const air = () => airAt(atmosphere());
+  const reserve = { ...colony.data.stored };
+  const phase = (label: string, seconds: number, until?: () => boolean) => {
+    const result = settle(all, seconds, 'planet', until);
+    const { d, climate } = result;
+    show(label, d.clock, 'seconds', d.xp, 'XP', d.atmosphere.stableSeconds, 'stable', air());
+    expect(result.shortage).toBe(0);
+    expect(result.irrigationResumed).toBe(0);
+    expect(d.settlers).toBe(12);
+    expect(climate?.inhabitedDistricts).toBe(3);
+    expect(climate?.residentsCondensing).toBe(12);
+    expect(d.stored).toEqual(reserve);
+    expect(d.atmosphere.planetReceipts).toEqual(machines.data.planetCycles);
+    return result;
+  };
+  phase('First automated deliveries', 300);
+  expect(Object.keys(machines.data.planetCycles ?? {})).toHaveLength(9);
+  const paid = { ...machines.data.planetCycles };
+  const { imported, sequestered, solarHeat } = atmosphere();
+  for (const s of stations) colony.data.disabled[s.id] = true;
+  phase('Climate machinery offline', 60);
+  expect(machines.data.planetCycles).toEqual(paid);
+  expect(atmosphere().imported).toBe(imported);
+  expect(atmosphere().sequestered).toBe(sequestered);
+  expect(atmosphere().solarHeat).toBeLessThan(solarHeat);
+  for (const s of stations) delete colony.data.disabled[s.id];
+
+  phase('First breathable second', 2600, () => air().breathable);
+  expect(atmosphere().stableSeconds).toBe(1);
+  phase('Save before award', 118);
+  expect(atmosphere().stableSeconds).toBe(119);
+  expect(canUnseal(atmosphere())).toBe(false);
+  expect(atmosphere().awards).toBe(3);
+  expect(colony.data.xp).toBe(130);
+  reconcileClimateLines(additions);
+  reload(checkpoint());
+  phase('Open sky', 1);
+  expect(atmosphere().stableSeconds).toBe(120);
+  expect(atmosphere().awards).toBe(4);
+  expect(colony.data.xp).toBe(230);
+  for (const { position } of exchanges) expect(canUnseal(atmosphere(), position)).toBe(true);
+  phase('Import target', 500, () => atClimateTarget(atmosphere(), AIR_TERMINAL));
+  expect(atmosphere().imported).toBe(100);
+
+  // The ten wafer batches are deliberately finite. Let the mirrors fail
+  // without toggling them off, withdrawing any stock or tampering with heat.
+  phase('Wafer outage', 3200, () => !air().breathable);
+  expect(air().temperature).toBeLessThan(5);
+  expect(canUnseal(atmosphere())).toBe(false);
+  expect(atmosphere().stableSeconds).toBe(0);
+  for (const s of stations.filter((s) => s.blueprintId === SOLAR_MIRROR)) {
+    expect(machines.data.units[s.id].stock.silicon_wafer ?? 0).toBe(0);
+    expect(machines.data.units[s.id].planetSeconds).toBe(0);
+  }
+  reload(checkpoint());
+  const processors = exchanges.flatMap(({ id }) => [
+    'refine_silicon-' + id,
+    'craft_silicon_wafer-' + id,
+  ]);
+  for (const id of processors) {
+    const unit = machines.data.units[id];
+    expect(unit.batches).toBe(0);
+    unit.continuous = true;
+    unit.batches = 1;
+  }
+  phase('Recovery', 1000, () => atmosphere().stableSeconds === 120);
+  expect(atmosphere().stableSeconds).toBe(120);
+  expect(colony.data.clock).toBeLessThan(10800);
+  reload(checkpoint());
+  for (const id of processors) expect(machines.data.units[id].continuous).toBe(true);
+  // Fail at the first interruption, even if the climate would later recover.
+  const result = phase(
+    'Three hours',
+    10800 - colony.data.clock,
+    () => atmosphere().stableSeconds < 120
+  );
+  expect(result.d.clock).toBe(10800);
+  expect(result.d.food).toBeGreaterThan(260);
+  expect(atmosphere().awards).toBe(4);
+  expect(colony.data.xp).toBe(230);
+  expect(atmosphere().stableSeconds).toBe(120);
+  expect(air().breathable).toBe(true);
+  // Imports add 100 kPa to the remaining native gas.
+  expect(air().oxygen).toBeCloseTo(21, 0);
+  expect(air().oxygenKPa).toBeCloseTo(21, 0);
+  expect(air().pressure).toBeCloseTo(100, 0);
+  expect(air().co2KPa).toBeCloseTo(0.04, 2);
+  expect(air().temperature).toBeCloseTo(12, 2);
+  for (const id of processors) expect(machines.data.units[id].batches).toBe(1);
+  // Continuous orders use the finite silicon supply, even after a reload.
+  for (const { id } of exchanges) {
+    const digger = all.find((s) => s.id === SOLAR_MIRROR + '-dig-' + id);
+    if (!digger) throw Error('Missing silicon digger');
+    const state = machines.data;
+    expect(groundDeposit(digger, state.groundSpent, state.groundCapacity).left).toBe(0);
+  }
+  reconcileClimateLines(additions);
 }

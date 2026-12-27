@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
+import { PLANET_INDUSTRY } from '@/models/machines/PlanetIndustry';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { loadOrder, missingLoad, recipeSlots } from '@/models/machines/RecipeOrders';
@@ -123,7 +124,22 @@ it('follows the starter chapter with an actual membrane and the atmospheric goal
   useProductionStore().data.completed.laminate_membrane = 1;
   expect(quests.next?.id).toBe('exchange-network');
   useColonyStore().data.atmosphere.awards = 2;
+  const production = useProductionStore();
+  production.data.planetCycles = {};
+  for (const { id } of PLANET_INDUSTRY) {
+    expect(quests.next?.blueprintId).toBe(id);
+    const buildings = useBuildingStore();
+    buildings.placedBuildings.push({
+      id,
+      blueprintId: id,
+      position: { x: 0, y: 0, z: 0 },
+    } as (typeof buildings.placedBuildings)[number]);
+    expect(quests.next?.inspectId).toBe(id);
+    production.data.planetCycles[id] = 1;
+  }
   expect(quests.next?.id).toBe('oxygen-goal');
   useColonyStore().data.atmosphere.awards = 3;
+  expect(quests.next?.id).toBe('planet-open-sky');
+  useColonyStore().data.atmosphere.awards = 4;
   expect(quests.next).toBeUndefined();
 });

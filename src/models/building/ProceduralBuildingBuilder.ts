@@ -933,6 +933,9 @@ export function createProceduralBuilding(
     case 'hydroponics':
     case 'pipe_joint':
     case 'polar_harvester':
+    case 'air_terminal':
+    case 'carbon_vault':
+    case 'solar_mirror':
     case 'landing_pad':
       buildIndustrial(root, namePrefix, preset);
       break;

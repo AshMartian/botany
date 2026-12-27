@@ -64,8 +64,8 @@
         </button>
       </div>
       <p v-if="colony.activeCore !== 'Standard'">
-        Equipped · {{ colony.activeCore }} ·
-        {{ colony.mossRate }} L/min per bed · {{ colony.flightTime }} s per flight
+        Equipped · {{ colony.activeCore }} · {{ colony.mossRate }} L/min per bed ·
+        {{ colony.flightTime }} s per flight
       </p>
       <RobotWorkshop />
       <CrewRigs />
@@ -105,21 +105,32 @@
     <template v-if="type === PAD">
       <header>Foundation · {{ d.names[id] }}</header>
       <p>
-        Aim at the surface deck to snap a supported module onto it. For physical quarries,
-        caverns and tunnels, use the Terr-A · 3D excavation controls above, then return to
-        the world and dig at your reticle.
+        Aim at the surface deck to snap a supported module onto it. For physical quarries, caverns
+        and tunnels, use the Terr-A · 3D excavation controls above, then return to the world and dig
+        at your reticle.
       </p>
       <details v-if="mine" data-testid="legacy-survey-record">
         <summary>Legacy survey record · {{ mine.cells.length }} recorded cells</summary>
         <div class="mine">
           <svg viewBox="-126 -126 252 252" aria-label="Legacy survey record">
             <defs>
-              <pattern id="rock" width="28" height="28" x="-14" y="-14" patternUnits="userSpaceOnUse">
+              <pattern
+                id="rock"
+                width="28"
+                height="28"
+                x="-14"
+                y="-14"
+                patternUnits="userSpaceOnUse"
+              >
                 <rect x="1" y="1" width="26" height="26" rx="3" fill="#2c3744" />
               </pattern>
             </defs>
             <rect x="-126" y="-126" width="252" height="252" fill="url(#rock)" />
-            <g v-for="cell in cells" :key="cell.key" :transform="'translate(' + cell.x + ' ' + cell.z + ')'">
+            <g
+              v-for="cell in cells"
+              :key="cell.key"
+              :transform="'translate(' + cell.x + ' ' + cell.z + ')'"
+            >
               <rect x="-14" y="-14" width="28" height="28" fill="#58848c" />
               <rect x="-11" y="-11" width="22" height="22" rx="3" fill="#173747" stroke="#91d8dc" />
               <path v-if="cell.key === '0,0'" d="M-7 -7H7V7H-7Z" fill="#f6b660" />
@@ -129,9 +140,9 @@
           <div>
             <b>Saved survey history</b>
             <p>
-              These cells are records from an older save and do not represent physical tunnels.
-              Gold marks the old survey origin; white marks its last recorded position.
-              Use the 3D auger above to excavate the actual terrain.
+              These cells are records from an older save and do not represent physical tunnels. Gold
+              marks the old survey origin; white marks its last recorded position. Use the 3D auger
+              above to excavate the actual terrain.
             </p>
           </div>
         </div>
@@ -251,6 +262,7 @@
   </section>
 </template>
 <script setup lang="ts">
+import { PLANET_INDUSTRY } from '@/models/machines/PlanetIndustry';
 import AtmospherePanel from './AtmospherePanel.vue';
 import { EXCHANGE } from '@/models/scene/Climate';
 import { DOME, GLASSHOUSE } from '@/models/biology/Biosphere';
@@ -269,7 +281,15 @@ import { useProductionStore } from '@/stores/productionStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { LANDER, PAD, FARM, SEEDER } from '@/models/machines/Irrigation';
 const climateTypes = [
-  EXCHANGE, SEEDER, FARM, LANDER, GLASSHOUSE, DOME, 'habitat_dome_01', 'residential_tower_01',
+  ...PLANET_INDUSTRY.map((s) => s.id),
+  EXCHANGE,
+  SEEDER,
+  FARM,
+  LANDER,
+  GLASSHOUSE,
+  DOME,
+  'habitat_dome_01',
+  'residential_tower_01',
 ];
 const colony = useColonyStore(),
   d = colony.data,
@@ -283,11 +303,7 @@ function saveRooms(value: string) {
   colony.savePatch({ layouts: { ...d.layouts, [id.value]: value } });
 }
 function changeBay(slot: number, event: Event) {
-  saveRooms(swapBay(
-    layout.value,
-    slot,
-    Number((event.target as HTMLSelectElement).value)
-  ));
+  saveRooms(swapBay(layout.value, slot, Number((event.target as HTMLSelectElement).value)));
 }
 const owned = (key: string) => d.upgrades.includes(key as Skill);
 const mine = computed(() => d.mines[id.value]),

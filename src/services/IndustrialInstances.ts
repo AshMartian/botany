@@ -19,6 +19,9 @@ const shared = new Set([
   'hydroponics',
   'rover_pad',
   'polar_harvester',
+  'air_terminal',
+  'carbon_vault',
+  'solar_mirror',
 ]);
 const templates = new WeakMap<Scene, Map<string, Promise<TransformNode>>>();
 export async function placedStructure(blueprint: IBuildObject, prefix: string, scene: Scene, lineage?: Lineage) {

@@ -13,6 +13,7 @@ import {
   productionItem,
   PRODUCTION_CYCLE_SECONDS,
 } from '@/models/machines/Production';
+import { AIR_TERMINAL, CARBON_VAULT, SOLAR_MIRROR } from '@/models/machines/PlanetIndustry';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -20,7 +21,12 @@ import { localClimate } from '@/models/scene/Atmosphere';
 import {
   AIR,
   EXCHANGE,
+  OPEN_SKY_AWARD,
   advanceAtmosphere,
+  atClimateTarget,
+  canUnseal,
+  nativeOxygen,
+  releaseCoolant,
   newAtmosphere,
   airAt,
   restoreAtmosphere,
@@ -257,6 +263,16 @@ it('discards malformed fields without forgetting earned milestones or allowing i
   air.awards = 1;
   expect(restoreAtmosphere({ ...air, oxygen: Infinity })).toEqual(air);
   expect(restoreAtmosphere({ ...air, co2: -1 })).toEqual(air);
+  expect(restoreAtmosphere({ ...air, co2: 0, sequestered: AIR.co2 })).toEqual(air);
+  expect(
+    restoreAtmosphere({
+      ...air,
+      planetReceipts: { a: NaN, b: -1, c: 2.75 },
+      imported: 1e9,
+      solarHeat: Infinity,
+      stableSeconds: 12.5,
+    })
+  ).toEqual({ ...air, planetReceipts: { c: 2.75 } });
   expect(
     restoreAtmosphere({
       ...air,
@@ -579,4 +595,226 @@ it('applies only completed coolant spends once per machine across pauses, recove
   expect(dismantled.report.vented).toBe(AIR.coolantCo2);
   expect(advanceAtmosphere(dismantled.next, input).report.vented).toBe(baseline.report.vented);
   expect(() => restoreProduction({ ...p, ventedCoolant: { shop: 0.5 } })).toThrow(/coolant/);
+});
+
+const equipment = (id: string, x: number) => [
+  site('terminal' + id, AIR_TERMINAL, x),
+  site('vault' + id, CARBON_VAULT, x + 10),
+  site('mirror' + id, SOLAR_MIRROR, x + 20),
+];
+
+it('credits paid fractions once and keeps partial pressure separate from concentration', () => {
+  const input = setup(equipment('A', 0));
+  const initial = newAtmosphere();
+  const mars = airAt(initial);
+  expect(mars.pressure).toBeCloseTo(0.61);
+  expect(mars.oxygenKPa).toBeCloseTo(0.61 * 0.0013, 9);
+  expect(mars.co2KPa).toBeCloseTo(0.61 * 0.9532, 9);
+  expect(mars.breathable).toBe(false);
+
+  input.production.planetCycles = { terminalA: 0.5, vaultA: 0.25, mirrorA: 0.375 };
+  input.productionReady = false;
+  const pending = advanceAtmosphere(initial, input).next;
+  expect(pending.planetReceipts).toEqual({});
+  expect(pending.imported + pending.sequestered + pending.solarHeat).toBe(0);
+  input.productionReady = true;
+  const paid = advanceAtmosphere(pending, input).next;
+  expect(paid.planetReceipts).toEqual(input.production.planetCycles);
+  expect(paid.imported).toBeCloseTo(0.01);
+  expect(paid.sequestered).toBe(45);
+  expect(paid.solarHeat).toBeCloseTo(0.375 * AIR.solarPerSecond);
+  expect(paid.oxygen).toBe(initial.oxygen);
+  expect(paid.co2 + paid.sequestered).toBe(initial.co2);
+  const planet = airAt(paid);
+  expect(planet.oxygenKPa - mars.oxygenKPa).toBeCloseTo(0.21 * paid.imported, 9);
+  expect(planet.pressure).toBeCloseTo(0.62 - (0.61 * 45) / 1e6, 9);
+  expect(planet.co2).toBeCloseTo((100 * planet.co2KPa) / planet.pressure, 9);
+  const restored = restoreAtmosphere(JSON.parse(JSON.stringify(paid)));
+  expect(restored).toEqual(paid);
+  input.production.planetCycles = { terminalA: 0.1, vaultA: -1, mirrorA: Infinity };
+  const rollback = advanceAtmosphere(restored, input).next;
+  input.production.planetCycles = paid.planetReceipts;
+  const replay = advanceAtmosphere(rollback, input).next;
+  expect(replay.imported).toBe(paid.imported);
+  expect(replay.sequestered).toBe(paid.sequestered);
+  expect(replay.solarHeat).toBeLessThan(paid.solarHeat);
+  expect(replay.planetReceipts).toEqual(paid.planetReceipts);
+});
+
+it('honors pending work from a dismantled terminal without replaying it', () => {
+  const input = setup([]);
+  const id = AIR_TERMINAL + '_1720056489123_ae4b78';
+  input.production.planetCycles = { [id]: 3 };
+  const { next } = advanceAtmosphere(newAtmosphere(), input);
+  expect(next.imported).toBeCloseTo(3 * AIR.importPerSecond);
+  expect(next.planetReceipts[id]).toBe(3);
+  expect(advanceAtmosphere(restoreAtmosphere(next), input).next.imported).toBe(next.imported);
+});
+
+function settlements() {
+  const sites = ['A', 'B', 'C'].flatMap((id, index) => [
+    ...district(id, 1000 * index),
+    ...equipment(id, 1000 * index + 300),
+  ]);
+  const input = setup(sites);
+  input.residents = ['A', 'B', 'C'].map((id) => ({ home: 'home' + id }));
+  return input;
+}
+
+it('keeps CO₂ for native plants even if vaults and imports finish before the first settlement', () => {
+  const input = setup(equipment('A', 0));
+  input.production.planetCycles = { terminalA: 1e6, vaultA: 1e6, mirrorA: 1e6 };
+  const built = advanceAtmosphere(newAtmosphere(), input).next;
+  expect(built.imported).toBe(AIR.importTarget);
+  expect(atClimateTarget(built, AIR_TERMINAL)).toBe(true);
+  expect(atClimateTarget(built, CARBON_VAULT)).toBe(true);
+  expect(atClimateTarget(built, SOLAR_MIRROR)).toBe(false);
+  expect(airAt(built).temperature).toBeCloseTo(AIR.temperatureTarget);
+  expect(airAt(built).oxygen).toBeGreaterThan(20);
+  expect(airAt(built).co2KPa).toBeGreaterThan(AIR.co2Max);
+  expect(nativeOxygen(built)).toBeCloseTo(0.13);
+  const towns = settlements();
+  let air = restoreAtmosphere(built);
+  air.stations = ['A', 'B', 'C'].map((id) => ({ id: 'exchange' + id, seconds: 59 }));
+  const step = advanceAtmosphere(air, towns);
+  expect(step.xp).toBe(10);
+  expect(step.next.awards).toBe(1);
+  for (let i = 0; i < 1200; i++) air = advanceAtmosphere(air, towns).next;
+  expect(air.awards).toBe(3);
+  expect(nativeOxygen(air)).toBeCloseTo(21);
+  expect(airAt(air).co2KPa).toBeCloseTo(AIR.co2Target, 8);
+  expect(air.oxygen + air.co2 + air.sequestered).toBeCloseTo(AIR.oxygen + AIR.co2, 6);
+});
+
+it('reaches open sky from native air with three powered, supplied districts and no free gas', () => {
+  const input = settlements();
+  const counters: Record<string, number> = (input.production.planetCycles = {});
+  let air = newAtmosphere();
+  const awards = [];
+  for (let second = 1; second <= 2400; second++) {
+    // Simulate only the paid runtime counters. Production tests cover actual deliveries.
+    for (const { id, blueprintId } of input.sites) {
+      if (![AIR_TERMINAL, CARBON_VAULT, SOLAR_MIRROR].includes(blueprintId)) continue;
+      if (!atClimateTarget(air, blueprintId)) counters[id] = (counters[id] ?? 0) + 1;
+    }
+    const step = advanceAtmosphere(air, input);
+    air = step.next;
+    if (step.xp) awards.push({ second, xp: step.xp });
+    if (air.stableSeconds === 119) {
+      expect(canUnseal(air)).toBe(false);
+      air = restoreAtmosphere(JSON.parse(JSON.stringify(air)));
+    }
+    if (air.awards === OPEN_SKY_AWARD) break;
+  }
+  expect(awards.map((a) => a.xp)).toEqual([10, 30, 60, 100]);
+  expect(awards[3].second).toBeGreaterThanOrEqual(1200);
+  expect(awards[3].second - awards[2].second).toBeGreaterThanOrEqual(AIR.stableSeconds);
+  expect(air.stableSeconds).toBe(AIR.stableSeconds);
+  expect(canUnseal(air, input.origin)).toBe(true);
+  expect(canUnseal(air, { x: NaN, z: 0 })).toBe(false);
+  expect(air.imported).toBe(AIR.importTarget);
+  expect(air.oxygen + air.co2 + air.sequestered).toBeCloseTo(AIR.oxygen + AIR.co2, 6);
+  const reading = airAt(air);
+  expect(reading.co2KPa).toBeCloseTo(AIR.co2Target, 3);
+  expect(reading.temperature).toBeCloseTo(AIR.temperatureTarget);
+  expect(reading.dustFactor).toBeLessThan(airAt(newAtmosphere()).dustFactor);
+
+  // A local plume makes this district unsafe immediately, even with a permanent award.
+  const plume = releaseCoolant(air, 500, input.origin);
+  expect(canUnseal(plume)).toBe(true);
+  expect(canUnseal(plume, input.origin)).toBe(false);
+  const polluted = advanceAtmosphere(plume, input);
+  expect(polluted.report.safeDistricts).toBe(2);
+  expect(polluted.next.stableSeconds).toBe(0);
+  expect(atClimateTarget(polluted.next, CARBON_VAULT)).toBe(false);
+  const global = releaseCoolant(air, 8000, { x: 4000, z: 0 });
+  expect(canUnseal(global, input.origin)).toBe(false);
+  expect(global.stableSeconds).toBe(0);
+  expect(atClimateTarget(global, CARBON_VAULT)).toBe(false);
+
+  // Paid seconds stop while grid power remains on. Solar coverage must decay.
+  const previous = air;
+  for (let i = 0; i < 200; i++) air = advanceAtmosphere(air, input).next;
+  expect(airAt(air).temperature).toBeLessThan(AIR.temperatureMin);
+  expect(air.stableSeconds).toBe(0);
+  expect(air.imported).toBe(previous.imported);
+  expect(air.sequestered).toBe(previous.sequestered);
+  expect(canUnseal(air)).toBe(false);
+  expect(air.awards).toBe(OPEN_SKY_AWARD);
+  let xp = 0;
+  for (let i = 0; i < 300; i++) {
+    for (const id of ['mirrorA', 'mirrorB', 'mirrorC']) counters[id]++;
+    const step = advanceAtmosphere(air, input);
+    air = step.next;
+    xp += step.xp;
+  }
+  expect(xp).toBe(0);
+  expect(air.stableSeconds).toBe(AIR.stableSeconds);
+  expect(canUnseal(air)).toBe(true);
+});
+
+it('requires consecutive safe seconds and three inhabited, sustained districts', () => {
+  const input = settlements();
+  const air = newAtmosphere();
+  air.awards = 3;
+  air.oxygen = 210000;
+  air.co2 = AIR.oxygen + AIR.co2 - air.oxygen;
+  air.stations = ['A', 'B', 'C'].map((id) => ({ id: 'exchange' + id, seconds: 60 }));
+  input.production.planetCycles = { terminalA: 5000, vaultA: 5000, mirrorA: 2000 };
+  const ready = advanceAtmosphere(air, input).next;
+  expect(ready.stableSeconds).toBe(1);
+  ready.stableSeconds = AIR.stableSeconds - 1;
+  const blackout = advanceAtmosphere(ready, { ...input, efficiency: 0 });
+  expect(blackout.next.stableSeconds).toBe(0);
+  expect(blackout.xp).toBe(0);
+  const moved = advanceAtmosphere(ready, { ...input, residents: input.residents.slice(0, 2) });
+  expect(moved.next.stableSeconds).toBe(0);
+  expect(moved.report.safeDistricts).toBe(2);
+  expect(advanceAtmosphere(moved.next, input).next.stableSeconds).toBe(1);
+  const unsafe = releaseCoolant(ready, 500, input.origin);
+  const local = advanceAtmosphere(unsafe, input);
+  expect(airAt(unsafe).breathable).toBe(true);
+  expect(local.xp).toBe(0);
+  expect(local.next.stableSeconds).toBe(0);
+  expect(advanceAtmosphere(ready, input).xp).toBe(100);
+});
+
+it('restores legacy v1 air and commits orbital receipts with the colony snapshot', () => {
+  const saved = {
+    version: 1,
+    oxygen: 10000,
+    co2: AIR.co2 - 8700,
+    heat: 1,
+    awards: 2,
+    coolantReceipts: { press: 2 },
+    paidFlights: 4,
+    cells: {},
+    stations: [],
+  };
+  localStorage.setItem('terraform-colony-v1', JSON.stringify({ atmosphere: saved }));
+  const c = useColonyStore();
+  expect(c.data.atmosphere).toEqual({ ...newAtmosphere(), ...saved });
+  const p = useProductionStore();
+  p.ready = true;
+  p.data.planetCycles = { terminalA: 1.5, vaultA: 1.25 };
+  const sites = equipment('A', 0);
+  const spy = vi.spyOn(c, 'writeSnapshot').mockImplementationOnce(() => {
+    throw new Error('quota');
+  });
+  c.tick(sites, new Map(), 1, 0);
+  spy.mockRestore();
+  expect(c.data.atmosphere.planetReceipts).toEqual({});
+  c.tick(sites, new Map(), 1, 0);
+  const next = c.data.atmosphere;
+  expect(next.imported).toBeCloseTo(1.5 * AIR.importPerSecond);
+  expect(next.sequestered).toBeCloseTo(1.25 * AIR.sequestrationPerSecond);
+  expect(next.planetReceipts).toEqual(p.data.planetCycles);
+  setActivePinia(createPinia());
+  const reloaded = useColonyStore();
+  expect(reloaded.data.atmosphere).toEqual(next);
+  useProductionStore().ready = true;
+  useProductionStore().data.planetCycles = p.data.planetCycles;
+  reloaded.tick(sites, new Map(), 1, 0);
+  expect(reloaded.data.atmosphere.imported).toBe(next.imported);
+  expect(reloaded.data.atmosphere.sequestered).toBe(next.sequestered);
 });

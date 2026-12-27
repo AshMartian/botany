@@ -1,3 +1,5 @@
+import { atClimateTarget } from '@/models/scene/Climate';
+import { bufferMismatch } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
 import type { Dials } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
@@ -567,7 +569,7 @@ export const useProductionStore = defineStore('production', {
     async configureProcessor(
       id: string,
       recipeId: string,
-      batches: number,
+      order: number | 'continuous',
       onlyIfIdle = false
     ): Promise<boolean> {
       return this.transact(({ production }) => {
@@ -576,6 +578,7 @@ export const useProductionStore = defineStore('production', {
           throw Error('Choose a factory bay to place this order.');
         const recipe = CraftingRegistry.getById(recipeId);
         const level = recipe?.level;
+        const batches = order === 'continuous' ? 1 : order;
         if (batches && level && level > useColonyStore().level)
           throw new Error('Requires colony level ' + level + '.');
         if (
@@ -593,6 +596,8 @@ export const useProductionStore = defineStore('production', {
           throw new Error('Finish the current order first.');
         unit.recipeId = recipeId;
         unit.batches = batches;
+        if (order === 'continuous') unit.continuous = true;
+        else delete unit.continuous;
         unit.progress = 0;
         return batches
           ? 'Order saved. Load its ingredients into the buffer.'
@@ -617,8 +622,8 @@ export const useProductionStore = defineStore('production', {
           !bufferCapacity(this.site(destinationId).blueprintId)
         )
           throw new Error('Choose endpoints with item buffers.');
-        if (this.site(destinationId).blueprintId === 'rover_pad_01' && itemId !== 'maintenance_kit')
-          throw new Error('Service Depot item buffers accept Maintenance Kits.');
+        const mismatch = bufferMismatch(this.site(destinationId).blueprintId, itemId);
+        if (mismatch) throw new Error(mismatch);
         const unit = unitFor(production, id);
         setManualFreight(unit, { sourceId, destinationId, itemId });
         return 'Route saved. Cargo moves while this rover is enabled and its battery has charge.';
@@ -722,13 +727,9 @@ export const useProductionStore = defineStore('production', {
           quantity > 240
         )
           throw new Error('Choose 1–240 items.');
-        if (
-          direction === 'deposit' &&
-          site.blueprintId === 'rover_pad_01' &&
-          itemId !== 'maintenance_kit'
-        )
-          throw new Error('Service Depot buffers accept Maintenance Kits.');
         if (direction === 'deposit') {
+          const mismatch = bufferMismatch(site.blueprintId, itemId);
+          if (mismatch) throw new Error(mismatch);
           if (site.blueprintId === DOME && draft.production.biology?.beds[id]?.health === 0)
             throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
@@ -810,7 +811,8 @@ export const useProductionStore = defineStore('production', {
           useColonyStore().level,
           efficiency,
           energy,
-          useColonyStore().data
+          useColonyStore().data,
+          (id) => atClimateTarget(useColonyStore().data.atmosphere, id)
         );
         return '';
       }, true);

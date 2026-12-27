@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
@@ -421,7 +422,7 @@ function connect(kind: LineKind, source: boolean, item?: string) {
   if (source) draft.value.from = id;
   else draft.value.to = id;
   if (item) draft.value.item = item;
-  if (find(id)?.blueprintId === 'rover_pad_01') draft.value.item = 'maintenance_kit';
+  draft.value.item = requiredBufferItem(find(id)?.blueprintId) ?? draft.value.item;
 }
 function roomsView() {
   if (!station.value) return;
@@ -626,7 +627,7 @@ function setStop(from: boolean, id: string) {
       Object.entries(source?.stock ?? {}).find(([key, q]) => q > 0 && items.includes(key))?.[0] ||
       d.item;
   } else d.to = id;
-  if (delivery.value?.blueprintId === 'rover_pad_01') d.item = 'maintenance_kit';
+  d.item = requiredBufferItem(delivery.value?.blueprintId) ?? d.item;
 }
 async function saveHaul() {
   if (locked.value || savingHaul.value || !production.ready || haulIssue.value) return;
@@ -667,7 +668,7 @@ function chooseSite(id: string) {
     else message.value = 'Start at a highlighted supply port.';
   } else if (port(d.kind, site.blueprintId, false)) {
     d.to = id;
-    if (site.blueprintId === 'rover_pad_01') d.item = 'maintenance_kit';
+    d.item = requiredBufferItem(site.blueprintId) ?? d.item;
   } else message.value = 'Choose a highlighted port.';
 }
 async function save() {
@@ -865,6 +866,7 @@ const guidance = computed(() => {
     };
     return (
       tips[station.value.blueprintId] ||
+      planetIndustry(station.value.blueprintId)?.pipeline ||
       BuildRegistry.getById(station.value.blueprintId)?.name ||
       'Select a station control.'
     );
@@ -1681,7 +1683,7 @@ onBeforeUnmount(() => {
           <select
             v-model="draft.item"
             aria-label="Rover cargo"
-            :disabled="delivery?.blueprintId === 'rover_pad_01'"
+            :disabled="!!requiredBufferItem(delivery?.blueprintId)"
           >
             <option v-for="item in items" :key="item" :value="item">
               {{ getItemDisplayName(item) }}
@@ -1842,7 +1844,11 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <div class="row" v-if="mode === 'belt'">
-          <select aria-label="Cargo" v-model="draft.item">
+          <select
+            aria-label="Cargo"
+            v-model="draft.item"
+            :disabled="!!requiredBufferItem(b?.blueprintId)"
+          >
             <option v-for="item in items" :key="item" :value="item">
               {{ getItemDisplayName(item) }}
             </option>

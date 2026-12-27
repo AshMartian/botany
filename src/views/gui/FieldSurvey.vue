@@ -59,6 +59,17 @@
         >Next: {{ quests.next.title }} ·
         {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
       >
+      <button
+        v-if="outdoors"
+        class="sky-monitor"
+        data-testid="sky-monitor"
+        :class="{ clear: outdoors.clear, breach: outdoors.breach }"
+        @pointerdown.stop
+        @click.stop="openClimate"
+      >
+        <strong>{{ outdoors.message }}</strong>
+        <span>{{ outdoors.temperature }}°C · {{ outdoors.pressure }}&nbsp;kPa ›</span>
+      </button>
       <span class="keys">
         <span><kbd>T</kbd> Operations</span>
         <span><kbd>V</kbd> Ice</span>
@@ -118,6 +129,10 @@ import { Matrix, Vector3, Viewport } from '@babylonjs/core';
 import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
 import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
+import { AIR, airAt, canUnseal, EXCHANGE, OPEN_SKY_AWARD } from '@/models/scene/Climate';
+import { worldPosition } from '@/models/machines/Spatial';
+import { useMaterialStore } from '@/stores/materialStore';
+import { requestMachineSection } from './hubNavigation';
 import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -155,6 +170,45 @@ const shortageCountdown = computed(() => {
 });
 const foot = ref({ x: 0, z: 0 });
 const globalFoot = ref(WorldManager.getGlobalPlayerPosition());
+const outdoors = computed(() => {
+  const air = colony.data.atmosphere;
+  if (!air || air.awards < OPEN_SKY_AWARD - 1 || buildings.isPlacing) return;
+  const point = globalFoot.value;
+  const local = airAt(air, point);
+  const clear = canUnseal(air, point);
+  const breach = air.awards >= OPEN_SKY_AWARD && !clear;
+  const message = clear
+    ? 'Open sky'
+    : breach
+      ? 'Suits resealed'
+      : air.stableSeconds
+        ? 'Open sky ' + air.stableSeconds + '/' + AIR.stableSeconds + ' s'
+        : 'Helmets on';
+  return {
+    clear,
+    breach,
+    message,
+    temperature: local.temperature.toFixed(breach ? 2 : 1),
+    pressure: local.pressure.toFixed(1),
+  };
+});
+function openClimate() {
+  const origin = useMaterialStore().spatialOrigin();
+  const player = globalFoot.value;
+  let nearest = 'terr_a',
+    distance = Infinity;
+  for (const site of buildings.placedBuildings) {
+    if (site.blueprintId !== EXCHANGE) continue;
+    const p = worldPosition(site, origin);
+    const d = Math.hypot(player.x - p.x, player.z - p.z);
+    if (d < distance) {
+      nearest = site.id;
+      distance = d;
+    }
+  }
+  requestMachineSection(nearest, 'climate-panel');
+  machine.openMachine(nearest, nearest === 'terr_a' ? 'terr_a' : EXCHANGE);
+}
 const climate = POLAR_CLIMATE;
 const polar = computed(() => {
   const aim = buildings.isPlacing && colony.aim;
@@ -545,6 +599,37 @@ onUnmounted(() => {
   color: #b2c9d8;
 }
 
+.field:has(.sky-monitor) {
+  z-index: 100;
+}
+.sky-monitor {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  column-gap: 8px;
+  row-gap: 3px;
+  width: 100%;
+  pointer-events: auto;
+  padding: 8px 6px;
+  margin-top: 6px;
+  background: #143545;
+  color: #bfeaff;
+  font: 600 12px/1.4 system-ui;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+.sky-monitor.clear {
+  color: #91edcb;
+}
+.sky-monitor.breach {
+  color: #ffd19b;
+  background: #422921;
+}
+.sky-monitor:hover {
+  background: #235065;
+}
 .next-objective {
   display: block;
   font-size: 11px;

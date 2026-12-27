@@ -1,6 +1,8 @@
-# From loose regolith to 20% oxygen
+# From loose regolith to Open sky
 
 **The first pressure point is water.** Two identical starter settlements admitted four people in 152 seconds. On a 12 L deposit, drinking water ran out at 7:27 and all four had evacuated by minute ten. On 43 L, all four stayed with nearly 24 L stored. Survey the next lens before inviting residents.
+
+**Breathable air depends on all three industrial lines.** In the [three-hour comparison](#three-hour-comparison), 12 settlers earned Open sky at 1:37:50. A missed wafer order cooled the planet below 5 °C. Repeating orders restored safe conditions without another award.
 
 Run the [economy audit](../../src/tests/features/ColonyEconomy.spec.ts) from the repository root. The long run prints bills, award times and a three-hour survival comparison.
 
@@ -8,9 +10,9 @@ Run the [economy audit](../../src/tests/features/ColonyEconomy.spec.ts) from the
 COLONY_ECONOMY_REPORT=long node_modules/.bin/vitest run src/tests/features/ColonyEconomy.spec.ts
 ```
 
-Use `1` to stop at the oxygen award. The default tests omit the environment variable and run the first 17 minutes.
+Use `1` to stop at the oxygen award. Without the variable the tests run the first 17 minutes and a separate five-minute trial starting all three climate machines from empty buffers.
 
-The audit spends [catalog](../../src/models/building/FabricationCatalog.ts) batches in order against real inventory IDs, then checks whether machines can be built before their outputs are available. It covers 26 designs, 28 recipes, eight furnishings, four room kits, three tower presets and three factory bays. The production and settlement cases run separate simulation clocks from preplaced sites. They skip travel, placement checks, terrain work and player input.
+The audit spends [catalog](../../src/models/building/FabricationCatalog.ts) batches in order against real inventory IDs, then checks whether machines can be built before their outputs are available. It covers 29 designs, 28 recipes, eight furnishings, four room kits, three tower presets and three factory bays. The production and settlement cases run separate simulation clocks from preplaced sites. They skip travel, placement checks, terrain work and player input.
 
 ## The first hour
 
@@ -39,7 +41,7 @@ Values are regolith required from empty stock for each base design. Water uses t
 | Water and food           | Water Extractor 11 · Water Tank 12 · Pipe Junction 3 · Hydroponic Garden 16                                                        |
 | Construction and housing | Terrain Leveler Pad 10 · Habitat Dome 32 · Recreation Dome 15 · Residential Tower 98                                               |
 | Biology                  | Research Center 58 · Soil Reclaimer 22 · Moss Seeder 6 · Glasshouse Forest 89 · Mycelium Bed 1 culture · Living Spore Dome 1 spore |
-| Climate                  | Atmospheric Exchange 102                                                                                                           |
+| Climate                  | Atmospheric Exchange 102 · Orbital Air Terminal 105 · Carbon Vault 72 · Solar Mirror Array 103                                        |
 
 Tower footprints raise the Court and Wing presets to 155 and Spire to 164. Fixed fittings are included. A custom sofa needs one Alloy Frame and two Fiber Rolls. That costs 17 regolith and leaves a spare frame. A full lounge costs 21, a bunk room 23, a workshop 22 and a grow room 16. Moving the same furniture between floors incurs no new bill.
 
@@ -69,7 +71,7 @@ At minute 17, each district receives three empty Glasshouse Forests, three Soil 
 | 17:00        | All 12 residents use 90% drinking water recovery. Each tank holds over 23 L. Global O₂ 1.023%, CO₂ 94.427%, temperature −61.8 °C.                                             |
 | 18:24        | All three districts have at least one forest at 95% canopy. Condensate now replaces the last 10% of drinking water.                                                           |
 | 29:56        | The last ice deposit runs dry. Food production from forests eventually fills the pantry, pausing irrigation.                                                                  |
-| 1:09:48      | Three **inhabited** districts reach 20% global oxygen for 60 XP. O₂ 20.006%, CO₂ 75.447%, temperature −62.5 °C. All 12 residents remain, with 60.50 L stored and 263.96 food. |
+| 1:09:48      | Three **inhabited** districts earn Oxygen reserve at 20% native oxygen for 60 XP. O₂ 20.006%, CO₂ 75.447%, temperature −62.5 °C. All 12 residents remain, with 60.50 L stored and 263.96 food. |
 
 The oxygen network permanently unlocks condensate recovery. It requires a sustained district with at least 95% canopy in a powered Glasshouse Forest or a healthy mature Living Spore Dome. It covers drinking water only.
 
@@ -86,13 +88,57 @@ Both strategies start from the same saved stock and roster at the 20% award. The
 
 At the three-hour mark the automated site measured 21.000% O₂, 74.466% CO₂ and −62.33 °C. Each new digger used 104 of 360 available regolith, including material held in buffers. When soil production stalls, hydroponics draws down even a well-stocked reserve. Below 1 L locally, a district loses drinking water recovery as well. Automated soil supply conserved water for the entire comparison. It still depends on finite regolith and power. The audit assumes clear dig sites and skips terrain obstruction checks.
 
+## Opening the sky
+
+At the **Oxygen reserve** award, the 20% oxygen reading represents just **0.122 kPa of O₂** in a 0.610 kPa atmosphere. The three districts still need more air, less CO₂ and heat. The [atmosphere panel](../../src/views/gui/AtmospherePanel.vue) shows oxygen percentage alongside O₂ and CO₂ partial pressures. Earlier oxygen milestones still depend on biological conversion.
+
+Keep the forest supply running. Add the following [machines](../../src/models/machines/PlanetIndustry.ts) to each district. One set draws 24 kW before mining, processing and conveyors.
+
+| Machine | Construction bill | Paid work at full power |
+| --- | --- | --- |
+| Orbital Air Terminal | 6 Alloy Frames, 3 Exchange Membranes, 2 Power Cores, 6 Wire | 10 kW and 1 Wire per 120 s. Imports 0.02 kPa/s of 21% oxygen mix until imports total 100 kPa. |
+| Carbon Vault | 6 Concrete, 4 Alloy Frames, 2 Exchange Membranes, 1 Power Core | 6 kW and 1 Regolith per 60 s. Binds CO₂ in minerals, preserving feedstock for the oxygen reserve. Pauses near 0.04 kPa and restarts as emissions accumulate. |
+| Solar Mirror Array | 5 Alloy Frames, 3 Photovoltaic Cells, 1 Exchange Membrane, 2 Power Cores | 8 kW and 1 Silicon Wafer per 120 s. Reflectors heat the planet toward 12 °C. They need continued steering at the target. |
+
+### Building the supply lines
+
+Use three Terr-C excavators on separate deposits, four Replicators and six extra solar arrays **per district**. Give each arrow a standard 16 m conveyor. Choose the item made by the upstream machine. All three lanes can start empty.
+
+| Lane | Route | Audited orders per district |
+| --- | --- | --- |
+| Air | Terr-C → Refine Iron → Craft Wire → Orbital Air Terminal | 40 iron batches and 20 wire batches produce 60 Wire. The terminal stops importing automatically. |
+| Carbon | Terr-C → Carbon Vault | Send regolith directly. |
+| Heat | Terr-C → Refine Silicon → Craft Silicon Wafer → Solar Mirror Array | Start with 64 silicon batches. Ten wafer batches yield 20 wafers, enough for 40 minutes of steering. |
+
+To maintain warmth, select **Repeat while supplied** and **Save repeating order** on both silicon processors. The test deliberately waits until the first ten wafer batches run out to demonstrate recovery. In play, set both to repeat earlier. Watch the mirror's input, the wafer maker's output and the excavator's remaining deposit.
+
+Across all three districts the expansion adds 21 belts, including 42 Iron and 42 Wire for those links. The combined bill is **1,666 regolith in 768 batches** with whole-batch rounding. Demand rises from 261 to **468 of 486 kW**. The construction replay accounts for parts separately from the operating stock mined below.
+
+### Three-hour comparison
+
+This run branches from the same soil-supplied save at 1:09:48. The [game's Open sky check](../../src/models/scene/Climate.ts) requires 120 consecutive seconds with three sustained, inhabited districts. Each Exchange location and the global atmosphere must meet all five limits together. The required ranges are 80–110 kPa total pressure, 19.5–23.5% oxygen, 18–23 kPa O₂, at most 0.10 kPa CO₂ and 5–32 °C. These are gameplay thresholds.
+
+| Elapsed time | Observed result |
+| --- | --- |
+| 1:14:48–1:15:48 | Switch off all nine climate machines. Paid work, imports and carbon storage stop for 60 s. Temperature falls from −30.90 to −31.92 °C. Restore power. |
+| 1:35:51 | First safe second. Total pressure reaches 85.34 kPa, O₂ reaches 18.01 kPa, CO₂ measures 0.04009 kPa and temperature is 12 °C. |
+| 1:37:49–1:37:50 | Save and reload at 119 seconds. The next tick awards **Open sky** once for 100 XP, bringing the total to 230. Crew can unseal at all three Exchanges. |
+| 1:39:59 | Imports reach 100 kPa. Remaining native gas contributes another 0.196 kPa. |
+| 1:54:47 | All three mirrors have spent their last wafer. Temperature drops to 4.96 °C. The safe streak resets and outdoor unsealing is blocked despite the award. |
+| 1:57:18 | After reloading the cold save and enabling repeating orders, the planet has held safe conditions again for 120 s. Supply comes from the existing lines and XP stays at 230. Reload with both orders active. |
+| 3:00:00 | Conditions stayed safe for the rest of the run. The planet measures **100.197 kPa, 21.088% O₂ (21.130 kPa), 0.04003 kPa CO₂ and 12 °C**. All 12 settlers remain in three districts with the same 60.50 L in reserve. |
+
+**The next bottleneck is the silicon quarry.** Each district's three new excavators used 216, 86 and 360 regolith respectively out of 360 per cell. Each terminal spent 14 Wire, each vault spent 22 Regolith and each mirror spent 53 Silicon Wafers. Of the 120 wafers made per district, 67 remained buffered. That buys another 134 minutes of steering at full power, plus any time left on the current wafer. Move the excavator to fresh ground and reconnect its conveyor before those buffers run dry.
+
+The audit reconciles mined regolith, recipe inputs and outputs, stock in every new buffer, and partially used deliveries against the colony's receipts. It uses live production, grid, water and colony rules with staged building locations and quoted construction bills. The clock excludes construction and travel. The test round-trips colony saves through local storage and validates serialized production state. It skips browser controls, IndexedDB transaction timing, site placement and terrain obstruction checks.
+
 ## Balance findings
 
 - **Protect the first residents.** Show estimated drinking time remaining when a pump runs dry. A 12 L site still looked healthy for over five minutes after extraction stopped.
 - **Check when players switch to automation.** Hand crafting still beats a timed order for common parts. After the starter objectives, the guide now points to the first membrane, then to the Exchange and planetary goals. Watch whether players prepare a line before their first shortage.
 - **Flag the next supply failure.** Warn when a reclaimer is empty and a forest is consuming its last nutrients. In the long run, soil shortages became water shortages despite hundreds of food units remaining.
 - **Reward local production.** Food and drinking reserves are shared. The four skill upgrades cost 40 XP combined. Three moss beds and the second settlement already earn that much. Consider a district upgrade for occupied sites maintaining local reserves and production for a full day.
-- **Separate oxygen from habitability.** The final award measures oxygen and occupied districts. High CO₂ and low temperature persist. A later goal could require stable temperatures and a lower CO₂ fraction for multiple days.
+- **Check thermal reserves.** A repeating wafer order can keep mirrors running for hours after a quarry runs dry. The quarry and machine buffers together determine how much time remains.
 
 ## Changing the economy
 
@@ -106,6 +152,7 @@ At the three-hour mark the automated site measured 21.000% O₂, 74.466% CO₂ a
 | Raw harvesting instructions | [FabricationCatalog sources](../../src/models/building/FabricationCatalog.ts) |
 | New stackable component | [IndustrialPart](../../src/models/inventory/items/components/IndustrialPart.ts), [inventory icons](../../src/models/inventory/ItemIconRegistry.ts) and an output recipe |
 | Furniture parts, layouts and room kits | [InteriorLayout](../../src/models/building/InteriorLayout.ts) |
+| Climate construction bills, inputs and power | [PlanetIndustry](../../src/models/machines/PlanetIndustry.ts) |
 | Gas rates, heat, spacing and awards | [Climate](../../src/models/scene/Climate.ts) |
 
 After a change, run the [catalog tests](../../src/tests/features/FabricationCatalog.spec.ts), the economy replay above and the [browser scenarios](../../tests/e2e/recipe-book.spec.ts). A change to early processing can affect every later bill.

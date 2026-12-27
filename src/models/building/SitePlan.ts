@@ -1,3 +1,4 @@
+import { requiredBufferItem, bufferMismatch } from '../machines/PlanetIndustry';
 import { planRadius } from '@/models/building/FloorPlan';
 import { bioStations } from '../biology/Biosphere';
 import { BuildRegistry } from './BuildRegistry';
@@ -65,7 +66,7 @@ const buffers = [
   'polar_harvester_01',
 ];
 export function port(kind: LineKind, id: string, source: boolean) {
-  if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
+  if (kind === 'belt') return buffers.includes(id) || (!source && !!requiredBufferItem(id));
   if (kind === 'pipe')
     return [EXTRACTOR, TANK, PIPE].includes(id) || (!source && [FARM, SEEDER].includes(id));
   const def = MachineRegistry.get(id);
@@ -148,8 +149,10 @@ export function quoteLine(
       return 'Choose a different destination.';
     if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
       return 'Pumps need a junction or tank between them.';
-    if (line.kind === 'belt' && b.blueprintId === 'rover_pad_01' && line.item !== 'maintenance_kit')
-      return 'Service depots accept Maintenance Kits only.';
+    if (line.kind === 'belt') {
+      const mismatch = bufferMismatch(b.blueprintId, line.item);
+      if (mismatch) return mismatch;
+    }
     if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)
       return 'Keep 0–240 whole items.';
     if (!Number.isFinite(length) || length > tool.range)

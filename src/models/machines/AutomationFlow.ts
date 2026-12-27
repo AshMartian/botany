@@ -1,3 +1,4 @@
+import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
@@ -138,6 +139,12 @@ export function readRoute(
       'No water is crossing this span. Check demand and other connections.'
     );
   }
+  if (planetIndustry(dest.blueprintId) && data.units[l.to]?.status === TARGET_MET)
+    return reading(
+      'ready',
+      'Target met',
+      'Supplies are held at the source until conditions change.'
+    );
   if (dest.blueprintId === DOME && data.biology?.beds[l.to]?.health === 0)
     return blocked('Dome lost', 'Reroute the belt to another dome.', l.to);
   const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
@@ -566,6 +573,31 @@ export function automationFlow({
         (status ? status.replace(/_/g, ' ') + ' · ' : '') + space + ' items',
         undefined,
         (unit?.progress ?? 0) / (type === 'excavator_01' ? 5 : 10)
+      );
+    }
+    const industry = planetIndustry(type);
+    if (industry) {
+      if (status === TARGET_MET) return reading('ready', 'Target met', industry.effect);
+      const { item: resource, quantity, activity, seconds } = industry;
+      const remaining = unit?.planetSeconds ?? 0;
+      const stock = unit?.stock[resource] ?? 0;
+      if (!remaining && stock < quantity) {
+        const delivery = incomingFreight(data, disabled, id, resource);
+        if (delivery) return delivery;
+        return {
+          ...blocked(
+            'Need ' + item(resource),
+            'Connect a belt, send a hauler or load from your pack.'
+          ),
+          need: { itemId: resource, quantity: quantity - stock },
+        };
+      }
+      return reading(
+        remaining ? 'running' : 'ready',
+        remaining ? activity : 'Supplied',
+        `${Math.ceil(remaining)} s prepaid · ${stock} ${item(resource)} in reserve`,
+        undefined,
+        remaining / seconds
       );
     }
     if (type === 'rover_pad_01') {

@@ -1,3 +1,4 @@
+import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
 // src/models/building/BuildRegistry.ts
 import { Vector3 } from '@babylonjs/core';
@@ -425,6 +426,17 @@ function createStarterBlueprints(): IBuildObject[] {
         powerDrawKw: 6,
         footprintRadius: 2.4,
       }
+    ),
+    ...PLANET_INDUSTRY.map(
+      (s) =>
+        new BuildObject(s.id, s.name, industryPurpose(s), s.cost, '', Vector3.Zero(), {
+          category: 'terraforming',
+          tier: 3,
+          tags: s.tags,
+          proceduralPreset: s.preset,
+          powerDrawKw: s.kw,
+          footprintRadius: s.radius,
+        })
     ),
   ];
 }

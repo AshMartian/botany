@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { requiredBufferItem } from '@/models/machines/PlanetIndustry';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -75,7 +76,7 @@ function fresh(kind: LineKind): LineDraft {
     from,
     to,
     bends: [],
-    item: to && focus?.blueprintId === 'rover_pad_01' ? 'maintenance_kit' : 'regolith',
+    item: requiredBufferItem(focus?.blueprintId) ?? 'regolith',
     reserve: 0,
     fast: false,
   };
@@ -216,7 +217,7 @@ function choose(p: Point2) {
       if (d.to === d.from) d.to = '';
     } else if (d.from !== n.id && port(d.kind, n.type, false)) {
       d.to = n.id;
-      if (n.type === 'rover_pad_01') d.item = 'maintenance_kit';
+      d.item = requiredBufferItem(n.type) ?? d.item;
     } else if (n.id !== d.from) hint.value = 'Incompatible port. Choose a highlighted station.';
   } else if (source.value && d.bends.length < 8) d.bends.push(relative(p));
   else
@@ -466,7 +467,7 @@ const starter = computed(
             v-model="draft.to"
             @change="
               aim();
-              if (target?.blueprintId === 'rover_pad_01') draft.item = 'maintenance_kit';
+              draft.item = requiredBufferItem(target?.blueprintId) ?? draft.item;
             "
           >
             <option value="">Choose end</option>
@@ -475,7 +476,10 @@ const starter = computed(
         >
         <template v-if="draft.kind === 'belt'">
           <label
-            >Cargo<select v-model="draft.item">
+            >Cargo<select
+              v-model="draft.item"
+              :disabled="!!requiredBufferItem(target?.blueprintId)"
+            >
               <option v-for="item in items" :key="item" :value="item">
                 {{ getItemDisplayName(item) }}
               </option>

@@ -1,3 +1,4 @@
+import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { ingredientId } from './FactoryBays';
 import { isModular, type FactoryAllocation } from './FactoryEnergy';
@@ -56,6 +57,20 @@ function orders(state: ProductionState, sites: ProductionSite[], options: Freigh
   const { energy, colonyLevel = 1, power } = options;
   for (const site of sites) {
     const unit = state.units[site.id];
+    const industry = planetIndustry(site.blueprintId);
+    if (industry && (power?.(site) ?? 1) > 0 && unit?.status !== TARGET_MET) {
+      // Target one truckload. Commitments below include cargo already in transit.
+      running = true;
+      const { item, name, quantity } = industry;
+      needs.set(key(site.id, item), {
+        site,
+        item,
+        recipe: name,
+        next: unit?.planetSeconds ? 0 : quantity,
+        total: Math.max(quantity, ROVER_DRIVE.loadSize),
+      });
+      continue;
+    }
     if (!unit || !processor(site)) continue;
     for (const belt of unit.belts ?? []) {
       if (belt.to === -1 && belt.cargo && !belt.off && (!energy || energy.belt(site.id, belt))) {

@@ -1,3 +1,4 @@
+import { PLANET_INDUSTRY } from '../machines/PlanetIndustry';
 import { gearIds, equipment } from './Equipment';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
 // src/models/inventory/ItemIconRegistry.ts
@@ -49,6 +50,21 @@ export interface ItemIconSpec {
 }
 
 export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
+  ...PLANET_INDUSTRY.map(
+    ({ id, name, preset }): ItemIconSpec => ({
+      fileStem: preset,
+      displayName: name,
+      itemIds: [preset],
+      aliases: [name],
+      blueprintIds: [id],
+      source: {
+        kind: 'procedural-building',
+        preset,
+        yawDeg: preset === 'air_terminal' ? 27 : 36,
+        pitchDeg: preset === 'carbon_vault' ? 34 : 23,
+      },
+    })
+  ),
   ...[
     ['alloy_frame', 'Alloy Frame', ''],
     ['fiber_roll', 'Fiber Roll', ''],

@@ -98,6 +98,9 @@ const portraits: Partial<Record<ProceduralBuildingPreset, number>> = {
   habitat_dome: 0.46,
   solar_array: 0.51,
   replicator: -0.85,
+  air_terminal: 0.63,
+  carbon_vault: -0.5,
+  solar_mirror: 0.36,
 };
 
 class Exhibit {
@@ -196,6 +199,7 @@ class Exhibit {
     ctx.fillStyle = shadow;
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(buffer, 0, 0, width, h);
     this.last = now;
     if (this.card.dataset.preview !== 'ready') this.card.dataset.preview = 'ready';
@@ -214,7 +218,10 @@ class Exhibit {
 // creation and copies across frames to leave room for the colony underneath.
 class Gallery {
   private buffer = document.createElement('canvas');
-  private engine = new Engine(this.buffer, true, { alpha: true, stencil: false });
+  // Multisample resolves can drop opaque geometry when Chromium copies the
+  // shared WebGL buffer between virtual scenes. Downsample a larger, single-
+  // sample target so edges stay smooth without intermittent blank cards.
+  private engine = new Engine(this.buffer, false, { alpha: true, stencil: false });
   private still = window.matchMedia('(prefers-reduced-motion: reduce)');
   private cards = new Map<
     HTMLCanvasElement,
@@ -244,7 +251,7 @@ class Gallery {
     this.request();
   }
   constructor() {
-    this.engine.setSize(352, 240);
+    this.engine.setSize(704, 480);
     this.still.addEventListener('change', this.request);
   }
   private request = () => {

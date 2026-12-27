@@ -1,3 +1,5 @@
+import { AIR, OPEN_SKY_AWARD, airAt, atClimateTarget } from '@/models/scene/Climate';
+import { PLANET_INDUSTRY, industryPurpose } from '@/models/machines/PlanetIndustry';
 import { useSupplyStore } from './supplyStore';
 import { worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import { duration } from '@/models/machines/SupplyRunway';
@@ -208,7 +210,7 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'oxygen-network',
-          title: 'Reach 1% oxygen on Mars',
+          title: 'Grow a 1% oxygen reserve',
           detail:
             'Sustain a third district. Feed Glasshouse Forests from Soil Reclaimers and keep the grid powered. Open an Exchange to compare local air with the planet.',
           optional: true,
@@ -216,15 +218,39 @@ export const useQuestStore = defineStore('quests', {
           inspectId: first('atmosphere_exchange_01'),
           complete: data.atmosphere.awards >= 2,
         },
+        ...PLANET_INDUSTRY.map((station) => ({
+          id: 'planet-' + station.id,
+          title: 'Supply the ' + station.name,
+          detail: station.pipeline + '. Connect a belt or hauler. ' + industryPurpose(station),
+          optional: true,
+          blueprintId: station.id,
+          inspectId: first(station.id),
+          complete:
+            data.atmosphere.awards >= OPEN_SKY_AWARD ||
+            sites.some(
+              (site) =>
+                site.blueprintId === station.id &&
+                (production.data.planetCycles?.[site.id] ?? 0) > 0
+            ),
+        })),
         {
           id: 'oxygen-goal',
-          title: 'Reach 20% planetary oxygen',
+          title: 'Grow a 20% oxygen reserve',
           detail:
-            'Keep three occupied districts supplied. Expand living domes, forests and moss to sustain global oxygen production. The outside air still needs a helmet.',
+            'Keep three occupied districts supplied. Grow forests, moss and living domes around Exchanges. Imported air boosts growth but only oxygen made on Mars counts toward this reserve.',
           optional: true,
           blueprintId: 'atmosphere_exchange_01',
           inspectId: first('atmosphere_exchange_01'),
           complete: data.atmosphere.awards >= 3,
+        },
+        {
+          id: 'planet-open-sky',
+          title: 'Open sky · let residents go outside unsealed',
+          detail: `Maintain breathable air across Mars and three occupied, sustained districts for ${AIR.stableSeconds} seconds. Check the Exchange for local gas pressures and temperature. Keep solar mirrors supplied after the award.`,
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= OPEN_SKY_AWARD,
         },
         {
           id: 'service',
@@ -448,7 +474,11 @@ export const useQuestStore = defineStore('quests', {
         rows.find((row) => !row.optional && !row.complete) ??
         rows.find((row) => row.id.startsWith('replace:') && !row.complete) ??
         rows.find(
-          (row) => (row.id.startsWith('exchange-') || row.id.startsWith('oxygen-')) && !row.complete
+          (row) =>
+            (row.id.startsWith('exchange-') ||
+              row.id.startsWith('oxygen-') ||
+              row.id.startsWith('planet-')) &&
+            !row.complete
         )
       );
     },
@@ -488,6 +518,28 @@ export const useQuestStore = defineStore('quests', {
         warnings.push(
           'Stored food or drinking-water reserves cover less than five minutes without supply. Restore pumping or food production.'
         );
+      const air = c.data.atmosphere;
+      if (air.awards >= OPEN_SKY_AWARD && !airAt(air).breathable)
+        warnings.push(
+          'Outdoor suits resealed. Check pressure, CO₂ and heating at an Atmospheric Exchange.'
+        );
+      for (const station of PLANET_INDUSTRY) {
+        const sites = useBuildingStore().placedBuildings.filter(
+          (s) => s.blueprintId === station.id
+        );
+        if ((!sites.length && air.awards < OPEN_SKY_AWARD) || atClimateTarget(air, station.id))
+          continue;
+        if (
+          !sites.some(
+            (s) =>
+              machines.isMachineEnabled(s.id) &&
+              production.data.units[s.id]?.status === station.activity
+          )
+        )
+          warnings.push(
+            `${station.name} offline. Check power and deliveries. ${station.pipeline}.`
+          );
+      }
       if (!production.ready && production.message) warnings.push(production.message);
       return warnings;
     },
