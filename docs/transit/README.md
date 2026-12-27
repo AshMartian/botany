@@ -2,6 +2,8 @@
 
 ![A tube, a street-level crossing and two shuttle roads between four modular towers](summit.jpg)
 
+For two-way Terr-D traffic and editable road heights, open **N → Roads**. See [Freight roads and tower interiors](../roads/README.md).
+
 Press **N**, select a station in **Manage**, and open **Passages & roads**. Pick a tower, factory or mature dome within 48 m. The distance is measured between building centres. Allow at least 5 m of clear span between doors.
 
 - Choose **Tube** or **Skybridge**. Set each floor independently. Use **1 · Street** for a ground entrance. The doors open when a traveller approaches.
@@ -22,7 +24,7 @@ The planner first tries nearby positions along the beam. If a utility runs paral
 
 ![A shuttle approaches the opening between the bridge supports](underpass.jpg)
 
-Each 3.52 m road has a single lane with white edge markings. One powered shuttle serves both directions, braking at each stop and reversing for the return trip.
+Each 3.52 m station shuttle road has a single lane with white edge markings. One powered shuttle serves both directions, braking at each stop and reversing for the return trip.
 
 ## Crossing a hillside
 
