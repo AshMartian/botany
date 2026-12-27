@@ -83,7 +83,7 @@ function factorySlots(production: ProductionState, site: ProductionSite, index =
 
 // Check the live suit inside the transaction, even for orders placed remotely
 // from the network panel. Older local anchors have no saved global position.
-function suitPosition(site: ProductionSite) {
+export function suitPosition(site: ProductionSite) {
   const foot = globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
   if (!foot) return;
   const anchor = site.globalPosition ?? site.position;
@@ -627,6 +627,9 @@ export const useProductionStore = defineStore('production', {
         return contained ? 'Side expansion paused.' : 'Side buds can expand on clear ground.';
       });
     },
+    managePlants(id: string, action: flowers.PlantAction) {
+      return this.transact((draft) => flowers.managePlants(draft, id, action));
+    },
     spliceSeeds(id: string, aStackId: string, bStackId: string, dials: Dials = {}) {
       return this.transact((draft) => flowers.spliceSeeds(draft, id, aStackId, bStackId, dials));
     },
@@ -758,6 +761,7 @@ export const useProductionStore = defineStore('production', {
         !sites.some((site) =>
           (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId)
         ) &&
+        !Object.keys(this.data.biology?.planters ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length
       )
         return;

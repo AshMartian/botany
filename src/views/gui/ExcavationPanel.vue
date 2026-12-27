@@ -55,8 +55,9 @@
       </li>
     </ol>
     <p>
-      Excavation reaches up to 24 m below the surface. Foundation supports are protected; move your
-      aim if a cut is blocked.
+      Excavation reaches up to 24 m below the surface. Foundation supports are protected. Living
+      roots reach 3 m deep. Digging through them harms the dome. Feed it soil or water to repair
+      damage.
     </p>
     <p>
       Completed terrain edits are saved and restored after travel or reload. Auger mode and radius

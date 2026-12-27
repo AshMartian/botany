@@ -10,11 +10,13 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import { rooms, defaultLayout } from '@/services/CrewRoute';
+import { hydroSlots, type PlanterSpan } from '../biology/HomePlanters';
 
 // Build each bay in its own tangent frame, then batch its static surfaces by finish.
 export function furnishHabitat(root: TransformNode) {
   const scene = root.getScene();
   const batches = new Map<PBRMaterial, Mesh[]>();
+  const stocks = new Map<PBRMaterial, PlanterSpan[]>();
   function finish(name: string, hex: string, glow = 0, metal = 0.22) {
     const m = new PBRMaterial(root.name + ' ' + name, scene);
     m.albedoColor = Color3.FromHexString(hex);
@@ -320,6 +322,8 @@ export function furnishHabitat(root: TransformNode) {
         disc(carbon, x, 0.888, z, 0.127, 0.046);
         disc(alloy, x, 0.909, z, 0.119, 0.019);
         disc(carbon, x, 0.92, z, 0.103, 0.01);
+        const startJade = insert(jade).i.length,
+          startLime = insert(lime).i.length;
         for (let k = 0; k < 8; k++) {
           const a = k * 2.4 + i + j;
           // Folded leaves attach to the grow cup, with an arched midrib.
@@ -344,6 +348,24 @@ export function furnishHabitat(root: TransformNode) {
                 idx.push(n - 3, n - 2, n, n, n - 2, n + 1);
               }
             }
+          }
+        }
+        if (!j && Math.abs(i) === 1) {
+          const slot = hydroSlots[i < 0 ? 0 : 1];
+          for (const color of [jade, lime]) {
+            const ranges = stocks.get(color) ?? [];
+            ranges.push({
+              id: slot.id,
+              first: color === jade ? startJade : startLime,
+              end: insert(color).i.length,
+              x,
+              y: 1.282,
+              z,
+              yaw: Math.PI,
+              height: 0.676,
+              radius: 0.189,
+            });
+            stocks.set(color, ranges);
           }
         }
       }
@@ -471,6 +493,7 @@ export function furnishHabitat(root: TransformNode) {
         group.parent = root;
         group.material = material;
         group.metadata = { furniture: true, bayIndex };
+        if (stocks.has(material)) group.metadata.planters = stocks.get(material);
       }
     }
   };

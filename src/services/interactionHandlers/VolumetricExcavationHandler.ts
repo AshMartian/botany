@@ -1,4 +1,6 @@
 import { soilAt, splitGround } from '@/models/biology/Biosphere';
+import { cutRoots, rootWarning } from '@/models/biology/RootNetwork';
+import { excavationRoots } from '../ExcavationRoots';
 import WorldManager from '@/models/terrain/WorldManager';
 import { PickingInfo } from '@babylonjs/core';
 import type { InteractionHandler } from '../CrosshairService';
@@ -29,12 +31,15 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       ((useProductionStore().data.excavation?.manualReadyAt ?? 0) - Date.now()) / 1000
     );
     if (wait > 0) return [`Auger cooling · ${wait}s`, 'F'];
-    const quality =
+    const bio = useProductionStore().data.biology;
+    const radius = useExcavationToolStore().radius;
+    const quality = hit?.pickedPoint && soilAt(bio, WorldManager.toGlobal(hit.pickedPoint)).quality;
+    const warning =
       hit?.pickedPoint &&
-      soilAt(useProductionStore().data.biology, WorldManager.toGlobal(hit.pickedPoint)).quality;
+      rootWarning(excavationRoots(bio, engineToOre(hit.pickedPoint), radius).length);
     const label = quality ? ' · soil quality ' + Math.round(quality * 100) + '%' : '';
     return [
-      `Excavate · ${(useExcavationToolStore().radius * 2).toFixed(1)} m diameter` + label,
+      `Excavate · ${(radius * 2).toFixed(1)} m diameter` + (warning ? ' · ' + warning : label),
       'F',
     ];
   }
@@ -83,12 +88,16 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         result.state.manualReadyAt = Date.now() + Math.max(1000, work * 1000);
         draft.production.excavation = result.state;
         draft.production.ore = result.ore;
+        const wounded = cutRoots(draft.production.biology, result.rootVolumes);
         earned = Object.values(grants).reduce((sum, n) => sum + n, 0);
         const summary = Object.entries(grants)
           .filter(([, n]) => n > 0)
           .map(([id, n]) => `${n} ${productionItem(id).name}`)
           .join(', ');
-        return `${result.removedVolume.toFixed(1)} m³ removed · ${summary || 'fractional material saved'} · discoveries and reserves saved.`;
+        const outcome = wounded
+          ? 'Roots damaged. Feed the affected domes to restore them.'
+          : 'Discoveries and reserves saved.';
+        return `${result.removedVolume.toFixed(1)} m³ removed · ${summary || 'fractional material saved'} · ${outcome}`;
       });
       tool.status = production.message;
       if (success) {

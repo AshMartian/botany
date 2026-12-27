@@ -53,7 +53,7 @@ it('requires research and distinct viable parents, including after a pack change
   expect(spliceSeeds).toHaveBeenCalledWith('lab', 'seed-1', 'seed-0', {});
   pack.setItems([seed(0), { ...seed(2), flower: undefined }]);
   await nextTick();
-  expect(view.getByText('Find one more flower seed')).toBeTruthy();
+  expect(view.getByText('Find one more plant seed')).toBeTruthy();
   expect(view.queryByText('Splice seeds')).toBeNull();
 });
 it('locks research behind lab soil and only sends the traits the player adjusted', async () => {

@@ -1,6 +1,15 @@
 import { type FlowerPlot, validPlots, wildFlower, flowerBeds } from './FlowerGenes';
 import { budStart } from './DomeProfile';
-import { domeOverlapIssue } from './DomeSpacing';
+import { rootLinks } from './RootNetwork';
+import {
+  type GroundPlant,
+  type Planters,
+  advanceGrove,
+  growPlant,
+  advancePlanters,
+  validPlanters,
+  validPlants,
+} from './GrovePlants';
 import { sustainDome } from './DomeHealth';
 import { type Garden, validGarden, advanceGarden, gardenStop, type GardenVisit } from './Garden';
 import alea from 'alea';
@@ -37,6 +46,10 @@ export interface Habitat {
   contained?: boolean;
   garden?: Garden;
   flowers?: FlowerPlot[];
+  plants?: GroundPlant[];
+  plantSerial?: number;
+  pauseSeeding?: boolean;
+  rootIntegrity?: number;
   health?: number;
   genes: Lineage;
   nutrients: number;
@@ -60,6 +73,7 @@ export interface SoilPatch extends Point2 {
 export interface Biosphere {
   research: number;
   flowerStudy?: number;
+  planters?: Planters;
   waste: number;
   beds: Record<string, Habitat>;
   patches: Record<string, SoilPatch>;
@@ -125,6 +139,7 @@ export function validBiosphere(b: Biosphere) {
     record(b) &&
     whole(b.research, 96) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
+    (b.planters === undefined || validPlanters(b.planters)) &&
     range(b.waste, 24) &&
     record(b.beds) &&
     record(b.patches) &&
@@ -136,6 +151,8 @@ export function validBiosphere(b: Biosphere) {
         (h.contained === undefined || typeof h.contained === 'boolean') &&
         (h.garden === undefined || validGarden(h.garden)) &&
         (h.flowers === undefined || validPlots(h.flowers)) &&
+        validPlants(h) &&
+        (h.rootIntegrity === undefined || range(h.rootIntegrity)) &&
         (h.health === undefined || range(h.health)) &&
         range(h.nutrients, 120) &&
         range(h.growth) &&
@@ -302,8 +319,8 @@ function succession(
       h.flowers = flowerBeds.map((_, i) => ({ genes: wildFlower(id, i), growth: 0 }));
     }
     if (h.flowers && h.nutrients > 0) {
-      const rate = ((h.health ?? 1) * (gardener ? 1.25 : 1) * (1 + 0.08 * h.pollinators)) / 75;
-      for (const plot of h.flowers) plot.growth = Math.min(1, plot.growth + rate);
+      const rate = (h.health ?? 1) * (gardener ? 1.25 : 1) * (1 + 0.08 * h.pollinators);
+      for (const plot of h.flowers) growPlant(plot, rate);
     }
   }
   if (h.forest >= 0.65 && bio.research >= 96 && h.nutrients > 0) {
@@ -338,27 +355,39 @@ function succession(
     }
   }
 }
-// Only living, joined descendants draw from a parent's surplus. Stage the
-// transfers so each nutrient crosses at most one seam per second. Split
-// limited supplies fairly between sisters, even if save order changes.
+// Share across living seams, including unrelated domes. Keep each
+// transfer local to one edge per tick. Incoming and outgoing limits are
+// apportioned before applying deltas so even a cycle cannot duplicate food.
 function feedBranches(domes: Map<string, ProductionSite>, beds: Biosphere['beds']) {
-  const requests = new Map<string, Habitat[]>();
-  for (const site of domes.values()) {
-    const parent = site.parentDomeId && domes.get(site.parentDomeId);
-    const child = beds[site.id];
-    if (!parent || child.growth < 0.72 || child.nutrients >= 45) continue;
-    const source = beds[parent.id];
-    if (source.growth < 1 || source.nutrients <= 30 || domeOverlapIssue(parent, site)) continue;
-    const children = requests.get(parent.id) ?? [];
-    children.push(child);
-    requests.set(parent.id, children);
+  const links = rootLinks([...domes.values()], beds);
+  const requests = new Map<string, string[]>();
+  const incoming = new Map<string, number>();
+  for (const [id, peers] of links) {
+    const source = beds[id];
+    if (source.growth < 1 || source.nutrients <= 30) continue;
+    for (const peer of peers) {
+      const target = beds[peer];
+      if (target.growth < 0.72 || target.nutrients >= 45) continue;
+      // A parent feeds young branches first. Peers and grown children
+      // backfill only below the reserve, avoiding a perpetual two-way flow.
+      if (
+        domes.get(peer)?.parentDomeId !== id &&
+        (target.nutrients >= 30 || source.nutrients <= 45)
+      )
+        continue;
+      const list = requests.get(id) ?? [];
+      list.push(peer);
+      requests.set(id, list);
+      incoming.set(peer, (incoming.get(peer) ?? 0) + 1);
+    }
   }
   const changes = new Map<Habitat, number>();
   for (const [id, children] of requests) {
     const source = beds[id];
     const share = Math.min(3, (source.nutrients - 30) / children.length);
-    for (const child of children) {
-      const transfer = Math.min(share, 45 - child.nutrients);
+    for (const peer of children) {
+      const child = beds[peer];
+      const transfer = Math.min(share, (45 - child.nutrients) / (incoming.get(peer) ?? 1));
       changes.set(source, (changes.get(source) ?? 0) - transfer);
       changes.set(child, (changes.get(child) ?? 0) + transfer);
     }
@@ -377,6 +406,7 @@ export function advanceBiology(
   if (!stations.length && !state.biology) return;
   const b = (state.biology ??= newBiosphere());
   settleSpores(b);
+  advancePlanters(b, sites, powered, state);
   const living = new Set(stations.map((s) => s.id));
   for (const id of Object.keys(b.beds)) if (!living.has(id)) delete b.beds[id];
   // Patches outlast the equipment that conditioned the ground.
@@ -474,6 +504,8 @@ export function advanceBiology(
     const before = h.pods;
     const gardener = gardeners.get(id);
     succession(id, h, b, glass, quality, gardener);
+    if (glass || (h.growth >= 0.72 && b.research >= 70))
+      advanceGrove(s, sites, h, glass, !!gardener);
     if (!glass && h.health === 0) {
       unit.status = 'Dome lost · dismantle and replant';
       continue;

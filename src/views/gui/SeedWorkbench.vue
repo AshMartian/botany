@@ -3,7 +3,13 @@ import { computed, defineAsyncComponent, ref, watch } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { crossFlower, validFlower, type Dials } from '@/models/biology/FlowerGenes';
+import {
+  crossFlower,
+  validFlower,
+  kindOf,
+  originKinds,
+  type Dials,
+} from '@/models/biology/FlowerGenes';
 
 const SeedPreview = defineAsyncComponent(() => import('./SeedPreview.vue'));
 const props = defineProps<{ id: string }>();
@@ -90,6 +96,12 @@ function tune(index: number, value: number) {
   dials.value = { ...dials.value, [c.key]: value };
   message.value = '';
 }
+function traitLabel(control: (typeof controls)[number]) {
+  if (control.key !== 'petals' || !hybrid.value) return control.label;
+  return { tree: 'Foliage', vine: 'Leaves', mushroom: 'Lobes', flower: 'Petals' }[
+    kindOf(hybrid.value)
+  ];
+}
 function display(key: Trait, value: number) {
   if (key === 'size') return value.toFixed(2) + '×';
   if (key === 'curl') return Math.round(value * 100) + '%';
@@ -161,21 +173,27 @@ async function submit(study = false) {
             @change="choose(i, ($event.target as HTMLSelectElement).value)"
           >
             <option v-for="(seed, k) in seeds" :key="seed.id" :value="seed.id">
-              {{ seed.genes.name }} · {{ k + 1 }}
+              {{ seed.genes.name }} · {{ originKinds(seed.genes).join(' × ') }} · {{ k + 1 }}
             </option>
           </select>
         </label>
       </div>
       <div v-else class="prompt">
-        <b>{{ seeds.length ? 'Find one more flower seed' : 'Collect two flower seeds' }}</b>
+        <b>{{ seeds.length ? 'Find one more plant seed' : 'Collect two plant seeds' }}</b>
         <span
-          >Harvest seeds from mature flowers inside a living dome. Bring both to a staffed, powered
-          lab.</span
+          >Harvest trees, vines, mushrooms or flowers in a living dome or Glasshouse Forest. Bring
+          both to a staffed, powered lab.</span
         >
       </div>
       <template v-if="hybrid">
         <SeedPreview :genes="hybrid" />
         <div class="traits">
+          <small class="ancestry"
+            >{{ originKinds(hybrid).join(' × ') }} · Gen {{ hybrid.generation }}</small
+          >
+          <small class="hint"
+            >A sets the shape. B adds features. Swap the parents to change the result.</small
+          >
           <div class="bar">
             <b>Traits · {{ level }} / 3</b>
             <button
@@ -192,10 +210,10 @@ async function submit(study = false) {
             :key="control.key"
             :class="{ locked: i >= level }"
           >
-            <span>{{ control.label }}</span>
+            <span>{{ traitLabel(control) }}</span>
             <input
               type="range"
-              :aria-label="control.label"
+              :aria-label="traitLabel(control)"
               :min="control.min"
               :max="control.max"
               :step="control.step"
@@ -229,7 +247,8 @@ async function submit(study = false) {
         :disabled="paused || pending || !soil"
         @click="submit(true)"
       >
-        Study {{ controls[level].label.toLowerCase() }} · 1 soil <span>{{ soil }} in lab</span>
+        Study {{ traitLabel(controls[level]).toLowerCase() }} · 1 soil
+        <span>{{ soil }} in lab</span>
       </button>
       <div v-if="paused" class="hint">Enable the lab to continue.</div>
       <div v-else-if="level < controls.length && !soil" class="hint">
@@ -366,6 +385,11 @@ async function submit(study = false) {
   font: inherit;
   text-overflow: ellipsis;
   cursor: pointer;
+}
+.ancestry {
+  color: #a8e5c3;
+  font-size: 13px;
+  text-transform: capitalize;
 }
 .traits {
   gap: 0;

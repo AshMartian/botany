@@ -1,7 +1,7 @@
 import { Color3, PBRMaterial, TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { ramp } from './DomeProfile';
-import type { FlowerGenes } from './FlowerGenes';
+import { kindOf, originKinds, type FlowerGenes } from './FlowerGenes';
 import { Layer } from './OrganicLayer';
 
 const tau = Math.PI * 2;
@@ -11,9 +11,31 @@ const hue = (h: number, s: number, v: number) =>
 const radial = (p: Vector3, a: number, r: number, y: number) =>
   new Vector3(p.x + r * Math.sin(a), p.y + y, p.z + r * Math.cos(a));
 
-// Local axes keep the veins, stamens and seed head attached as a flower
-// tilts towards the light. The plant is one mesh at every stage.
-export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: number): TransformNode {
+/** Mature height in metres, including the crown. Used for framing and clearance. */
+export function specimenHeight(genes: FlowerGenes) {
+  switch (kindOf(genes)) {
+    case 'tree':
+      return 3.5 + 1.25 * (genes.size - 0.65);
+    case 'mushroom':
+      return (
+        (1.205 + 0.18 * genes.curl + (genes.kinds?.includes('flower') ? 0.248 : 0)) * genes.size
+      );
+    case 'vine':
+      return 1.58 * genes.size;
+    case 'flower':
+      return (genes.form === 'fan' ? 1.43 : 1.55) * genes.size;
+  }
+}
+
+// One mesh per specimen. Close and distant meshes use the same axes and
+// growth curves, so changing detail never rerolls a limb or a flower.
+export function buildSpecimen(
+  root: TransformNode,
+  genes: FlowerGenes,
+  age: number,
+  distant = false
+): TransformNode {
+  const lowDetail = distant || age < 0.22;
   const node = new TransformNode(root.name + '_specimen_' + genes.key, root.getScene());
   node.parent = root;
   const layer = new Layer();
@@ -21,10 +43,16 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
   const phase = random() * tau,
     bias = random() - 0.5;
   const { petals, curl, form } = genes;
-  const vine = form === 'vine',
-    fan = form === 'fan';
+  const kind = kindOf(genes);
+  const ancestry = originKinds(genes);
+  const woody = ancestry.includes('tree'),
+    twining = ancestry.includes('vine'),
+    capped = ancestry.includes('mushroom'),
+    flowering = ancestry.includes('flower');
+  const vine = kind === 'vine' || (form === 'vine' && !twining),
+    fan = form === 'fan' && kind !== 'vine';
   const ground = Vector3.Zero();
-  const stem = hue(86 + 18 * bias, 0.51, 0.42);
+  const stem = woody ? hue(27 + 16 * bias, 0.55, 0.51) : hue(86 + 18 * bias, 0.51, 0.42);
   const leafHue = 108 + 32 * bias + 9 * Math.cos(genes.hue / 57);
   const height = 0.105 + (fan ? 1.13 : 1.24) * ramp(0, 0.67, age);
   const width = 0.012 + 0.018 * ramp(0.02, 0.54, age);
@@ -49,12 +77,21 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
     }
   }
 
-  function leaf(origin: Vector3, a: number, length: number, pitch: number, scale: number) {
+  function leaf(
+    origin: Vector3,
+    a: number,
+    length: number,
+    pitch: number,
+    scale: number,
+    accent = false
+  ) {
     if (length < 0.008) return;
     const twist = Math.sin(a + phase) * (0.18 + 0.39 * curl);
     const ridge: Vector3[] = [];
-    for (let j = 0; j <= 8; j++) {
-      const t = j / 8;
+    const steps = lowDetail ? 3 : accent ? 6 : 8;
+    const across = lowDetail || accent ? 1 : 2;
+    for (let j = 0; j <= steps; j++) {
+      const t = j / steps;
       const arch = Math.sin(Math.PI * t);
       const angle = a + twist * t;
       const mid = radial(
@@ -64,9 +101,10 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
         length * (pitch * t + 0.24 * arch - 0.18 * t * t)
       );
       ridge.push(mid);
-      const w = length * scale * arch ** 0.76 * (1 + 0.16 * Math.sin(7 * t + phase));
-      for (let k = -2; k <= 2; k++) {
-        const u = k / 2;
+      const w =
+        length * scale * arch ** (accent ? 1.26 : 0.76) * (1 + 0.16 * Math.sin(7 * t + phase));
+      for (let k = -across; k <= across; k++) {
+        const u = k / across;
         const vein = Math.abs(u);
         const p = radial(
           mid,
@@ -76,18 +114,23 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
         );
         layer.point(
           p,
-          hue(leafHue - 22 * t + 9 * u, 0.53 + 0.1 * vein, 0.45 + 0.29 * t - 0.13 * vein),
-          0.65 + 0.32 * t
+          hue(
+            (accent ? genes.hue + 14 * Math.sin(4 * a + phase) : leafHue) - 22 * t + 9 * u,
+            0.53 + 0.1 * vein,
+            (accent ? 0.52 : 0.44) + 0.29 * t - 0.13 * vein
+          ),
+          0.53 + 0.43 * t - 0.09 * Math.cos(a * 3)
         );
       }
-      if (j) layer.stitch(layer.count - 10, 5, false);
+      if (j) layer.stitch(layer.count - 2 * (2 * across + 1), 2 * across + 1, false);
     }
-    layer.vein(
-      ridge,
-      ridge.map((_, i) => length * (0.012 - 0.00136 * i)),
-      '#a2bf68',
-      3
-    );
+    if (!lowDetail && !accent)
+      layer.vein(
+        ridge,
+        ridge.map((_, i) => length * (0.012 - 0.00136 * i)),
+        '#a2bf68',
+        3
+      );
   }
 
   function blossom(center: Vector3, az: number, r: number, stage: number, main = false) {
@@ -117,8 +160,10 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
       const length = 0.9 + 0.12 * Math.sin(i * 3.7 + phase);
       const w = Math.min(0.46, 2.24 / petals);
       const ribbon: Vector3[] = [];
-      for (let j = 0; j <= 8; j++) {
-        const t = j / 8;
+      const steps = lowDetail ? 3 : 8;
+      const across = lowDetail ? 1 : 2;
+      for (let j = 0; j <= steps; j++) {
+        const t = j / steps;
         const arch = Math.sin(t * Math.PI);
         const angle = a + curl * 0.43 * t + 0.08 * Math.sin(a * 2 + t);
         const dist = 0.034 + length * t * (spread + 0.14) + 0.14 * arch * (1 - spread);
@@ -131,8 +176,8 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
           w * (0.54 + 0.46 * t) * arch ** (0.45 + 0.46 * curl) * (0.49 + 0.51 * spread);
         const mid = at(angle, dist, rise);
         ribbon.push(mid);
-        for (let side = -2; side <= 2; side++) {
-          const u = side / 2;
+        for (let side = -across; side <= across; side++) {
+          const u = side / across;
           const folded =
             u * u * (0.27 + 0.23 * curl + 0.13 * Math.sin(16 * t + 3 * a)) +
             u * 0.15 * Math.cos(a * 4 + t * 3);
@@ -151,16 +196,16 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
             (0.7 + 0.39 * t) * (1 + 0.24 * edge + 0.085 * Math.sin(t * 14 + u * 4))
           );
         }
-        if (j) layer.stitch(layer.count - 10, 5, false);
+        if (j) layer.stitch(layer.count - 2 * (2 * across + 1), 2 * across + 1, false);
       }
-      if (main)
+      if (main && !lowDetail)
         layer.vein(
           ribbon,
           ribbon.map((_, j) => size * (0.014 - j * 0.0016)),
           hue(pigment + 24, 0.49, 0.91),
           3
         );
-      if (i % 2 === 0) {
+      if (!lowDetail && i % 2 === 0) {
         const calyx = at(a, 0.18, -0.09);
         layer.vein(
           [center, calyx, at(a + 0.085, 0.36, 0.11 * (1 - spread) - 0.21 * spread)],
@@ -176,9 +221,9 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
       size * (0.153 + ripe * 0.068),
       size * (0.141 + ripe * 0.088),
       ripe > 0.6 ? '#743a29' : '#dc862f',
-      10
+      lowDetail ? 5 : 10
     );
-    if (opening < 0.06) return;
+    if (lowDetail || opening < 0.06) return;
     for (let i = 0; i < (main ? 17 : 9); i++) {
       const a = i * turn + phase;
       const base = at(a, 0.104, 0.063);
@@ -209,78 +254,389 @@ export function buildSpecimen(root: TransformNode, genes: FlowerGenes, age: numb
     }
   }
 
-  const curve = (t: number) => {
-    const radius = (vine ? 0.145 : 0.064) * Math.sin(Math.PI * t * 0.87) * ramp(0, 0.45, age);
-    return radial(ground, phase + t * (vine ? 10 + curl * 6 : 2.7), radius, height * t);
-  };
-  const spine = Array.from({ length: 25 }, (_, i) => curve(i / 24));
-  layer.vein(
-    spine,
-    spine.map((_, i) => width * (1.12 - (0.83 * i) / 24)),
-    stem,
-    8
-  );
-  for (let i = 0; i < 13; i++) {
-    const t = i / 12;
-    const growth =
-      i < 2 ? 0.27 + 0.73 * ramp(0, 0.3, age) : ramp(0.02 + 0.28 * t, 0.31 + 0.25 * t, age);
-    const length = growth * (0.23 + 0.21 * Math.sin(t * Math.PI)) * (fan ? 1.12 : vine ? 0.76 : 1);
-    leaf(
-      spine[2 + Math.floor(t * 18)],
-      phase + i * turn,
-      length,
-      0.31 + 0.24 * Math.cos(i * 3.24) + 0.39 * t,
-      fan ? 0.17 : vine ? 0.39 : 0.254
-    );
+  // Fluted stalks start with a flat ring at soil level even on a lean.
+  function stalk(path: Vector3[], radius: (t: number) => number, color: string, sides: number) {
+    path.forEach((p, index) => {
+      const t = index / (path.length - 1);
+      for (let i = 0; i < sides; i++) {
+        const a = (tau * i) / sides;
+        const fluting = Math.cos(7 * a + phase + t * 3);
+        const fold = (0.05 + 0.18 * (1 - t) ** 4) * fluting;
+        layer.point(
+          radial(p, a, radius(t) * (1 + fold), 0),
+          color,
+          (0.46 + 0.54 * Math.sin(2.75 * t)) * (0.85 + 0.19 * fluting + 0.08 * Math.sin(a * 4 + t))
+        );
+      }
+      if (index) layer.stitch(layer.count - 2 * sides, sides);
+    });
   }
-  for (let i = 0; i < (fan ? 4 : 3); i++) {
-    const t = i / 3;
-    const reach = ramp(0.16 + 0.08 * t, 0.59 + 0.06 * t, age);
-    if (reach < 0.005) continue;
-    const origin = spine[fan ? 3 + i : 9 + 4 * i];
-    const yaw = fan ? (i % 2 ? 1 : -1) * Math.PI * 0.5 + phase * 0.02 : phase + i * turn;
-    const span = fan ? (i < 2 ? 0.4 : 0.239) : vine ? 0.31 : 0.207;
-    const arm = Array.from({ length: 10 }, (_, k) => {
-      const u = k / 9;
-      const run = span * reach * (1 - (1 - u) ** 1.73);
-      const rise = reach * (fan ? 0.69 + 0.34 * t : 0.31 - 0.15 * t) * (u * 0.85 + 0.15 * u * u);
-      return radial(origin, yaw + 0.17 * Math.sin(3 * u + phase), run, rise);
+
+  // A bell growing out from the stalk, with alternating raised gills
+  // below the overhang and a rolled, lobed lip. Spores ripen on top.
+  function cap(center: Vector3, r: number, az: number) {
+    if (r < 0.008) return;
+    const n = lowDetail ? 12 : r < 0.3 ? Math.max(18, petals * 2) : Math.max(24, petals * 4);
+    const dome = 0.39 + 0.35 * curl;
+    const section = lowDetail
+      ? [
+          [0.18, -0.24],
+          [1, -0.07],
+          [0.77, 0.28],
+          [0.24, dome],
+        ]
+      : [
+          [0.15, -0.24],
+          [0.53, -0.08],
+          [0.92, -0.14],
+          [1, -0.07],
+          [0.94, 0.07],
+          [0.75, 0.29],
+          [0.49, dome * 0.83],
+          [0.22, dome],
+        ];
+    const surface = (angle: number, x: number, y: number) => {
+      const ripple = Math.sin(angle * petals + az);
+      return radial(
+        center,
+        angle,
+        r * x * (1 + 0.05 * ripple),
+        r * (y + x * (0.09 * Math.cos(angle + az) + 0.032 * ripple))
+      );
+    };
+    const first = layer.count;
+    section.forEach(([x, y], j) => {
+      const gills = j < (lowDetail ? 1 : 3);
+      const color = gills
+        ? '#eed3ac'
+        : hue(genes.hue + 24 * x, 0.74 - 0.44 * x ** 5, 0.95 - 0.43 * y);
+      for (let i = 0; i < n; i++) {
+        const a = (tau * i) / n;
+        layer.point(
+          surface(a, x, y + (gills && i % 2 ? 0.055 : 0)),
+          color,
+          gills
+            ? i % 2
+              ? 0.75
+              : 0.32
+            : 0.89 +
+                0.19 * Math.sin(petals * a + az) +
+                0.12 * Math.sin(3 * a) +
+                0.09 * Math.cos(15 * a + x * 17)
+        );
+      }
+      if (j) layer.stitch(layer.count - 2 * n, n);
+    });
+    layer.underside(first, n, radial(center, 0, 0, -0.25 * r), '#ceb487');
+    layer.lid(radial(center, 0, 0, (dome + 0.03) * r), hue(genes.hue, 0.77, 0.74), n);
+    if (ripe && !lowDetail)
+      for (let i = 0; i < petals + 3; i++) {
+        const x = 0.16 + 0.55 * Math.sqrt(i / (petals + 3));
+        const y =
+          x < 0.49
+            ? dome * (1 - (0.17 * (x - 0.22)) / 0.27)
+            : dome * 0.83 + ((0.29 - dome * 0.83) * (x - 0.49)) / 0.26;
+        const size = r * ripe * (0.035 + 0.025 * Math.cos(i * 8));
+        bead(surface(az + i * turn, x, y), size, size * 0.84, '#ffe4b1', 5);
+      }
+  }
+
+  function streamer(origin: Vector3, yaw: number, length: number) {
+    if (length < 0.035) return;
+    const n = lowDetail ? 8 : 16;
+    const points = Array.from({ length: n + 1 }, (_, i) => {
+      const t = i / n;
+      return radial(
+        origin,
+        yaw + t * (5 + curl * 9),
+        length * 0.145 * Math.sin(t * 2.7),
+        -t * length
+      );
     });
     layer.vein(
-      arm,
-      arm.map((_, j) => width * (0.63 - 0.043 * j)),
-      stem,
-      6
+      points,
+      points.map((_, i) => length * (0.024 - (0.018 * i) / n)),
+      hue(leafHue, 0.51, 0.45),
+      lowDetail ? 3 : 5
     );
-    for (let j = 0; j < 3; j++)
-      leaf(arm[2 + j * 2], yaw + (j % 2 ? -1 : 1) * 1.42, reach * (0.21 - 0.037 * j), 0.48, 0.245);
-    if (vine) {
-      const tendril = Array.from({ length: 19 }, (_, j) => {
-        const u = j / 18;
+    for (let i = 1; i <= 4; i++)
+      leaf(
+        points[(i * n) / 4],
+        yaw + i * turn,
+        length * (0.31 - 0.033 * i),
+        -0.14,
+        0.36,
+        i % 2 === 0
+      );
+    if (ripe)
+      bead(points[n], 0.045 * length * ripe, 0.077 * length * ripe, hue(genes.hue, 0.74, 0.99), 5);
+  }
+
+  function spray(p: Vector3, a: number, r: number) {
+    const count = 4 + Math.floor(petals * 0.42);
+    for (let i = 0; i < count; i += lowDetail ? 2 : 1)
+      leaf(
+        p,
+        a + i * turn,
+        r * (1 + 0.24 * Math.sin(i * 10 + a)),
+        0.39 + 0.58 * Math.sin(i * 5 + a),
+        0.28,
+        i % 3 !== 0
+      );
+  }
+
+  // A woody parent gives even a low-growing offspring buttress roots.
+  if (woody && !lowDetail) {
+    const k = (kind === 'tree' ? 1 : 0.58) * ramp(0.06, 0.53, age);
+    if (k > 0.02)
+      for (let i = 0; i < 6; i++) {
+        const a = phase + (i * tau) / 6;
+        layer.vein(
+          [
+            new Vector3(0, 0.27 * k, 0),
+            radial(ground, a, 0.18 * k, 0.072 * k),
+            radial(ground, a + 0.24, 0.44 * k, 0),
+          ],
+          [0.087 * k, 0.071 * k, 0.006 * k],
+          stem
+        );
+      }
+  }
+
+  function mushroom() {
+    const reach = 0.085 + 0.915 * ramp(0, 0.8, age);
+    const n = lowDetail ? 5 : 12;
+    const spine = Array.from({ length: n + 1 }, (_, i) => {
+      const t = i / n;
+      return radial(
+        ground,
+        phase + 2 * t,
+        (0.084 + 0.12 * bias) * reach * Math.sin(t * Math.PI),
+        t * 0.99 * reach
+      );
+    });
+    stalk(
+      spine,
+      (t) => reach * (0.094 + 0.14 * (1 - t) ** 4 + 0.056 * t ** 5),
+      woody ? stem : '#dec39b',
+      lowDetail ? 6 : 24
+    );
+    const crown = spine[n];
+    const r = 0.046 + (0.482 + 0.13 * bias) * ramp(0.11, 0.81, age);
+    cap(crown, r, phase);
+    if (flowering) blossom(radial(crown, 0, 0, r * (0.4 + 0.35 * curl)), bias, 0.31, age, true);
+    for (let i = 0; i < 5; i++) {
+      const a = phase + i * turn;
+      if (twining && age > 0.18)
+        streamer(radial(crown, a, r * 0.87, -0.07 * r), a, reach * (0.58 + 0.17 * Math.cos(a)));
+      if (woody && age > 0.22) {
+        const fork = spine[Math.floor(n * 0.37)];
+        const tip = radial(fork, a, reach * 0.4, reach * (0.21 + 0.075 * Math.sin(a)));
+        layer.vein(
+          [fork, radial(fork, a - 0.2, 0.3 * reach, 0.054 * reach), tip],
+          [reach * 0.058, reach * 0.036, 0.004],
+          stem
+        );
+        spray(tip, a, reach * 0.225);
+      }
+    }
+  }
+
+  function tree() {
+    const k = 0.035 + 0.965 * ramp(0, 0.85, age);
+    const trunk = Array.from({ length: 17 }, (_, i) => {
+      const t = i / 16;
+      return radial(
+        ground,
+        phase + t * (2.4 + curl * 5),
+        0.165 * k * Math.sin(Math.PI * t),
+        3.55 * t * k
+      );
+    });
+    stalk(
+      trunk,
+      (t) => k * (0.138 * (1 - t) + 0.021 + 0.085 * (1 - t) ** 8),
+      stem,
+      lowDetail ? 6 : 18
+    );
+    spray(trunk[16], phase, 0.42 * k + 0.053);
+    if (age < 0.16) return;
+    for (let i = 0; i < 11; i++) {
+      const t = i / 10;
+      // Lower branches come in first. Leaves open before trailing runners
+      // and bracket caps, so a sapling isn't a scaled-down mature tree.
+      const limb = k * ramp(0.14 + 0.28 * t, 0.37 + 0.28 * t, age);
+      if (limb < 0.02) continue;
+      const graft = limb * ramp(0.31, 0.64, age);
+      const a = phase + i * turn;
+      const start = trunk[5 + i];
+      const span = limb * (0.75 - (fan ? 0.13 : 0.32) * t + 0.12 * Math.sin(phase + i));
+      const rise = limb * (0.77 - 0.45 * t + 0.17 * Math.sin(a));
+      const arm = Array.from({ length: lowDetail ? 4 : 7 }, (_, j) => {
+        const u = j / (lowDetail ? 3 : 6);
         return radial(
-          arm[6],
-          yaw + u * 11,
-          0.086 * reach * Math.sin(u * Math.PI * 0.77),
-          -0.39 * reach * u
+          start,
+          a - 0.22 * Math.sin(3 * u),
+          span * u * (1.3 - 0.3 * u),
+          rise * u * (0.21 + 0.79 * u)
         );
       });
       layer.vein(
-        tendril,
-        tendril.map((_, j) => 0.009 * reach * (1 - j / 20)),
+        arm,
+        arm.map((_, j) => limb * (0.076 - (0.065 * j) / (arm.length - 1))),
         stem,
-        4
+        lowDetail ? 3 : 6
+      );
+      const elbow = arm[lowDetail ? 2 : 4],
+        tip = arm[arm.length - 1];
+      if (capped && i % 3 === 0) cap(tip, 0.41 * graft, a);
+      else spray(tip, a, limb * (0.48 - 0.11 * t));
+      if (!lowDetail && graft > 0.04) {
+        const fork = radial(elbow, a + 1.46, 0.29 * graft, 0.2 * graft);
+        layer.vein([elbow, fork], [graft * 0.034, graft * 0.009], stem, 4);
+        spray(fork, a + 1.46, 0.29 * graft);
+      }
+      if (twining && i % 2 === 0) streamer(elbow, a, graft * (1.08 + 0.21 * Math.sin(i)));
+      if (flowering && i % 3 === 1) blossom(tip, a, 0.36 * graft, age);
+      if (ripe && !flowering && i % 2 === 1)
+        bead(radial(tip, a, 0, -0.077 * ripe), ripe * 0.079, ripe * 0.119, hue(genes.hue, 0.64, 1));
+    }
+    if (capped)
+      for (let i = 0; i < 3; i++)
+        cap(
+          radial(trunk[3 + i], phase + i * turn, 0.12 * k, 0),
+          0.32 * k * ramp(0.32, 0.56, age),
+          phase + i
+        );
+    if (flowering) blossom(trunk[16], bias, 0.41 * k, age, true);
+  }
+
+  // Both a free-standing climber and the old flower forms start from
+  // a single centre line. A climbing parent adds trailing stems to each arm.
+  function herb() {
+    const curve = (t: number) => {
+      const radius = (vine ? 0.145 : 0.064) * Math.sin(Math.PI * t * 0.87) * ramp(0, 0.45, age);
+      return radial(
+        ground,
+        phase + t * (vine ? 10 + curl * 6 : 2.7),
+        radius,
+        (kind === 'vine' ? height * 1.08 : height) * t
+      );
+    };
+    const spine = Array.from({ length: 25 }, (_, i) => curve(i / 24));
+    layer.vein(
+      spine,
+      spine.map((_, i) => width * (woody ? 2.45 : 1) * (1.12 - (0.83 * i) / 24)),
+      stem,
+      lowDetail ? 3 : 8
+    );
+    const leafCount = kind === 'vine' ? petals : 13;
+    for (let i = 0; i < leafCount; i++) {
+      const t = i / (leafCount - 1);
+      const growth =
+        i < 2 ? 0.27 + 0.73 * ramp(0, 0.3, age) : ramp(0.02 + 0.28 * t, 0.31 + 0.25 * t, age);
+      const length =
+        growth * (0.23 + 0.21 * Math.sin(t * Math.PI)) * (fan ? 1.12 : vine ? 0.76 : 1);
+      leaf(
+        spine[2 + Math.floor(t * 18)],
+        phase + i * turn,
+        length,
+        0.31 + 0.24 * Math.cos(i * 3.24) + 0.39 * t,
+        fan ? 0.17 : vine ? 0.39 : 0.254
       );
     }
-    blossom(arm[9], yaw * 0.68, 0.165 + 0.023 * Math.sin(i + phase), age - 0.029 * i - 0.04);
+    for (let i = 0; i < (fan ? 4 : 3); i++) {
+      const t = i / 3;
+      const reach = ramp(0.16 + 0.08 * t, 0.59 + 0.06 * t, age);
+      if (reach < 0.005) continue;
+      const origin = spine[fan ? 3 + i : 9 + 4 * i];
+      const yaw = fan ? (i % 2 ? 1 : -1) * Math.PI * 0.5 + phase * 0.02 : phase + i * turn;
+      const span = fan ? (i < 2 ? 0.4 : 0.239) : twining || vine ? 0.31 : 0.207;
+      const arm = Array.from({ length: 10 }, (_, k) => {
+        const u = k / 9;
+        const run = span * reach * (1 - (1 - u) ** 1.73);
+        const rise = reach * (fan ? 0.69 + 0.34 * t : 0.31 - 0.15 * t) * (u * 0.85 + 0.15 * u * u);
+        return radial(origin, yaw + 0.17 * Math.sin(3 * u + phase), run, rise);
+      });
+      layer.vein(
+        arm,
+        arm.map((_, j) => width * (0.63 - 0.043 * j)),
+        stem,
+        lowDetail ? 3 : 6
+      );
+      for (let j = 0; j < 3; j++)
+        leaf(
+          arm[2 + j * 2],
+          yaw + (j % 2 ? -1 : 1) * 1.42,
+          reach * (0.21 - 0.037 * j),
+          0.48,
+          0.245
+        );
+      if (twining) {
+        streamer(arm[9], yaw, reach * ((fan ? 0.59 : 0.39) + 0.16 * t));
+        if (kind === 'vine') leaf(arm[9], yaw, 0.224 * reach, 0.42, 0.37, true);
+      } else if (vine) {
+        const tendril = Array.from({ length: 19 }, (_, j) => {
+          const u = j / 18;
+          return radial(
+            arm[6],
+            yaw + u * 11,
+            0.086 * reach * Math.sin(u * Math.PI * 0.77),
+            -0.39 * reach * u
+          );
+        });
+        layer.vein(
+          tendril,
+          tendril.map((_, j) => 0.009 * reach * (1 - j / 20)),
+          stem,
+          4
+        );
+      }
+      if (capped) cap(arm[6], reach * 0.186, yaw);
+      if (woody) spray(arm[4], yaw, 0.179 * reach);
+      if (flowering)
+        blossom(arm[9], yaw * 0.68, 0.165 + 0.023 * Math.sin(i + phase), age - 0.029 * i - 0.04);
+    }
+    if (kind === 'vine') spray(spine[24], phase, 0.053 + 0.194 * ramp(0, 0.7, age));
+    if (capped) cap(spine[22], 0.26 * ramp(0.3, 0.73, age), phase);
+    if (flowering) blossom(spine[24], bias * 1.28, 0.291 + 0.035 * curl, age, true);
   }
-  blossom(spine[24], bias * 1.28, 0.291 + 0.035 * curl, age, true);
+  if (kind === 'tree') tree();
+  else if (kind === 'mushroom') mushroom();
+  else herb();
+
+  // Small basal fruiting bodies carry the cap trait across generations.
+  if (capped && kind !== 'tree')
+    for (let i = 0; i < 3; i++) {
+      const a = phase + i * turn;
+      const k = ramp(0.14 + 0.07 * i, 0.67 + 0.07 * i, age);
+      if (k < 0.04) continue;
+      const h = k * (0.26 + 0.083 * i);
+      const p = radial(ground, a, 0.242 * k, 0);
+      const tip = radial(p, a, 0.122 * k, h);
+      stalk(
+        [
+          p,
+          radial(p, a - 0.25, 0.076 * k, h * 0.32),
+          radial(p, a - 0.15, 0.115 * k, h * 0.63),
+          tip,
+        ],
+        (t) => k * (0.036 + 0.033 * (1 - t) ** 3 + 0.021 * t ** 3),
+        '#d8b895',
+        lowDetail ? 4 : 7
+      );
+      cap(tip, h * 0.55, a);
+    }
+
+  const size = kind === 'tree' ? specimenHeight(genes) / 4 : genes.size;
+  const limit = kind === 'tree' ? 1.242 : 0.842;
   // The widest genotype still fits its pocket beside the walking surface.
   for (let i = 0; i < layer.positions.length; i += 3) {
     const p = layer.positions,
       radius = Math.hypot(p[i], p[i + 2]);
-    const scale = Math.min(genes.size, 0.842 / (radius || 1));
+    const scale = Math.min(size, limit / (radius || 1));
     p[i] *= scale;
-    p[i + 1] = Math.max(0, p[i + 1] * genes.size);
+    p[i + 1] = Math.max(0, p[i + 1] * size);
     p[i + 2] *= scale;
   }
   const mesh = layer.finish(node, node.name + '_flower', 'tissue');

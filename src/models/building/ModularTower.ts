@@ -1,5 +1,6 @@
 import { Color3, PBRMaterial, type Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { Layer } from '../biology/OrganicLayer';
+import { baySlot, furnitureSlot, type PlanterSpan } from '../biology/HomePlanters';
 import { petal } from '../biology/FungalGeometry';
 import { detailSurface } from '../scene/SurfaceMaterials';
 import { toRaw } from 'vue';
@@ -42,6 +43,10 @@ function cabinFinishes(root: TransformNode, palette: Palette) {
 }
 type InteriorPalette = ReturnType<typeof cabinFinishes>;
 
+class Plantings extends Layer {
+  slots: PlanterSpan[] = [];
+}
+
 function furnish(
   p: MachineParts,
   m: InteriorPalette,
@@ -50,8 +55,9 @@ function furnish(
   y: number,
   z: number,
   side: number,
-  foliage: Layer,
-  seed = 0
+  foliage: Plantings,
+  seed = 0,
+  planter?: string
 ) {
   const yaw = (side * Math.PI) / 2,
     dx = Math.sin(yaw),
@@ -111,6 +117,7 @@ function furnish(
       p.drum(m.steel, [bud.x, y + 0.696, bud.z], 0.234, 0.038, 0.248);
       p.drum(m.frame, [bud.x, y + 0.717, bud.z], 0.188, 0.012);
       const h = 0.67 + 0.22 * Math.cos(phase * 0.58);
+      const first = foliage.indices.length;
       for (let k = 0; k < 9; k++) {
         const angle = phase + 2.4 * k;
         const radius = (0.365 - 0.028 * k) * (0.93 + 0.09 * Math.sin(angle));
@@ -124,6 +131,19 @@ function furnish(
           k < 4 ? '#407445' : '#619841',
           k < 4 ? '#75a64a' : '#b5d965'
         );
+      }
+      if (i === 4 && planter) {
+        foliage.slots.push({
+          id: planter,
+          first,
+          end: foliage.indices.length,
+          x: bud.x,
+          y: y + 0.72,
+          z: bud.z,
+          yaw: yaw + Math.PI,
+          height: 1.27,
+          radius: 0.32,
+        });
       }
     }
     for (const u of [-1.28, 1.28]) place(m.steel, u, 1.42, 1.65, 0.045, 1.59, 0.054);
@@ -145,7 +165,14 @@ function furnish(
   }
 }
 
-function placeItem(p: MachineParts, m: InteriorPalette, item: Item, base: number, foliage: Layer) {
+function placeItem(
+  p: MachineParts,
+  m: InteriorPalette,
+  item: Item,
+  level: number,
+  foliage: Plantings
+) {
+  const base = floorY(level);
   const { x, z, turn, kind } = item;
   const yaw = (turn * Math.PI) / 2,
     dx = Math.sin(yaw),
@@ -161,7 +188,9 @@ function placeItem(p: MachineParts, m: InteriorPalette, item: Item, base: number
       base,
       z - 1.34 * dz,
       turn,
-      foliage
+      foliage,
+      0,
+      furnitureSlot(level, item)
     );
     return;
   }
@@ -216,6 +245,7 @@ function placeItem(p: MachineParts, m: InteriorPalette, item: Item, base: number
     p.drum(m.linen, [x, base + 0.542, z], 0.795, 0.08);
     p.drum(m.frame, [x, base + 0.583, z], 0.705, 0.018);
     const stalk = new Vector3(x, base + 0.57, z);
+    const first = foliage.indices.length;
     for (let k = 0; k < 17; k++) {
       const angle = x + 2 * z + yaw + 2.4 * k;
       petal(
@@ -229,6 +259,17 @@ function placeItem(p: MachineParts, m: InteriorPalette, item: Item, base: number
         k % 3 ? '#84b94c' : '#b5d965'
       );
     }
+    foliage.slots.push({
+      id: furnitureSlot(level, item),
+      first,
+      end: foliage.indices.length,
+      x,
+      y: base + 0.59,
+      z,
+      yaw: yaw + Math.PI,
+      height: 1.74,
+      radius: 0.392,
+    });
   }
 }
 type Panel = (
@@ -304,14 +345,14 @@ function buildPartition(
   }
 }
 
-function finishGarden(parent: TransformNode, foliage: Layer) {
+function finishGarden(parent: TransformNode, foliage: Plantings) {
   if (!foliage.count) return;
   const garden = foliage.finish(parent, parent.name + '_planters', 'tissue');
   const pigment = garden.material;
   // Growth lamps keep the shaded foliage readable behind the tinted glazing.
   if (pigment instanceof PBRMaterial) pigment.emissiveColor = new Color3(0.014, 0.045, 0.003);
   parent.onDisposeObservable.addOnce(() => pigment?.dispose(false, false));
-  garden.metadata = { decorative: true };
+  garden.metadata = { decorative: true, planters: foliage.slots };
 }
 
 export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
@@ -332,7 +373,7 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
   const basement = new TransformNode(prefix + '_B1', scene);
   basement.parent = root;
   basement.setEnabled(false);
-  const foliage = new Layer();
+  const foliage = new Plantings();
   // Each storey reserves its own four docking faces. Keep an outdoor entrance
   // with a canopy and seal all remaining unused berths.
   let canopy: TransformNode | undefined;
@@ -458,7 +499,7 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
                 // merely by reserving a dock. Stow them with the blank only
                 // when that particular door is commissioned.
                 if (!layout && room !== 'C' && exposed.filter(Boolean).length === 1) {
-                  const plants = new Layer();
+                  const plants = new Plantings();
                   furnish(parts, decor(), room, 0, 0, -BAY / 2, 0, plants, x + z * 2 + base);
                   finishGarden(cover, plants);
                   furnished = true;
@@ -481,7 +522,7 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
           if (!ghost)
             for (const s of [-1, 0, 1]) wall(m.frame, s * 1.32, 1.91, -0.044, 0.063, 1.94, 0.142);
           if (!ghost && !furnished && room !== 'C') {
-            furnish(p, decor(), room, x, base, z, side, foliage);
+            furnish(p, decor(), room, x, base, z, side, foliage, 0, baySlot(level, i));
             furnished = true;
           }
         }
@@ -541,7 +582,7 @@ export function modularTower(scene: Scene, prefix: string, plan: FloorPlan) {
     if (layout) {
       for (const wall of layout.walls)
         buildPartition(parent, p, m, trim, wall, base, height, ghost);
-      if (!ghost) for (const item of layout.items) placeItem(p, decor(), item, base, foliage);
+      if (!ghost) for (const item of layout.items) placeItem(p, decor(), item, level, foliage);
     }
     if (level === -1) p.finish('deck');
   }

@@ -5,6 +5,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { Mesh, NullEngine, Scene, VertexData, Vector3 } from '@babylonjs/core';
 import { useBuildingStore } from '@/stores/buildingStore';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
+import { DOME, newBiosphere, newHabitat } from '@/models/biology/Biosphere';
+import { saveRootStroke } from '@/services/ExcavationRoots';
 let engine: NullEngine, scene: Scene, mesh: Mesh;
 const center = (64 * 128) / 127;
 const index = (x: number, z: number) => (z * 128 + x) * 3;
@@ -103,6 +105,58 @@ it('uses the selected shovel to dig and raise, protecting foundations and requir
   } finally {
     now.mockRestore();
   }
+});
+
+it('warns at a living skirt, accounts only for lowered samples and reverses a cancelled stroke', async () => {
+  const { useInventoryStore } = await import('@/stores/inventoryStore');
+  const { usePlayerStore } = await import('@/stores/playerStore');
+  const { useProductionStore } = await import('@/stores/productionStore');
+  const { default: collector } = await import('@/services/RegolithCollector');
+  const { PickingInfo } = await import('@babylonjs/core');
+  const player = 'root-shovel',
+    pack = useInventoryStore(),
+    p = useProductionStore();
+  usePlayerStore().setPlayerId(player);
+  useBuildingStore().placedBuildings[0].blueprintId = DOME;
+  await pack.addItem(player, createCraftedItem('shovel'));
+  await pack.equipItem(player, pack.items[0].stackId);
+  expect(
+    await p.transact(({ production, items }) => {
+      const bio = (production.biology = newBiosphere());
+      bio.beds.support = { ...newHabitat('support'), growth: 1 };
+      production.excavation = undefined;
+      expect(items.some((i) => i.id === 'shovel')).toBe(true);
+      return '';
+    })
+  ).toBe(true);
+  const point = new Vector3((74 * 128) / 127, 10, center);
+  const terrain = TerrainModificationManager.getInstance();
+  const plan = terrain.planShovel('0_0', point, 'Dig');
+  if (!plan) throw Error('Root skirt blocked');
+  expect(plan.changed).toBe(true);
+  expect(terrain.planShovel('0_0', { x: center, y: 10, z: center }, 'Dig')).toBeUndefined();
+  expect(
+    await pack.withExclusiveAccess(player, () =>
+      saveRootStroke(player, createCraftedItem('regolith'), plan.lowered, () => false)
+    )
+  ).toBe(false);
+  expect(await p.load()).toBe(true);
+  expect(p.data.biology?.beds.support.rootIntegrity).toBeUndefined();
+  expect(pack.getItemById('regolith')).toBeUndefined();
+  mesh.metadata = { isTerrainChunk: true };
+  const hit = new PickingInfo();
+  hit.pickedMesh = mesh;
+  hit.pickedPoint = point;
+  expect(collector.getInteractionText(hit)[0]).toContain('Risk to living roots');
+  await collector.onInteract(hit);
+  terrain.flush();
+  expect(mesh.getVerticesData('position')?.[index(74, 64) + 1]).toBeCloseTo(9.62);
+  expect(await p.load()).toBe(true);
+  expect(pack.getItemById('regolith')?.quantity).toBe(1);
+  expect(p.data.biology?.beds.support.rootIntegrity).toBeCloseTo(
+    1 - plan.lowered.reduce((n, v) => n + v.depth * v.area, 0) / 100,
+    6
+  );
 });
 
 it('protects the rotated ends of sized foundations while allowing excavation outside their narrow sides', () => {

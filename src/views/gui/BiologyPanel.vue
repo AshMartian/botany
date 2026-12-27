@@ -2,6 +2,9 @@
 import { computed, ref } from 'vue';
 import { schedule } from '@/services/Residents';
 import { gardenBeds, gardenStop } from '@/models/biology/Garden';
+import GrovePanel from './GrovePanel.vue';
+import PlanterPanel from './PlanterPanel.vue';
+import { rootGroups, rootDepth, rootRadius } from '@/models/biology/RootNetwork';
 import FlowerPlots from './FlowerPlots.vue';
 import SeedWorkbench from './SeedWorkbench.vue';
 import DomeGarden from './DomeGarden.vue';
@@ -56,6 +59,12 @@ const quality = computed(() =>
 );
 const pct = (value = 0) => Math.floor(value * 100 + 1e-6) + '%';
 const health = computed(() => h.value?.health ?? 1);
+const group = computed(() =>
+  type.value === DOME && bio.value
+    ? (rootGroups(buildings.placedBuildings, bio.value.beds).get(props.id) ?? [])
+    : []
+);
+const integrity = computed(() => h.value?.rootIntegrity ?? 1);
 const capacity = computed(() => budCapacity(site.value));
 const expanded = computed(() => spentBuds(site.value?.expandedBuds));
 const branchStatus = computed(() => {
@@ -309,6 +318,26 @@ function collect(item: (typeof samples)[number]) {
           <b>Health {{ Math.ceil(health * 100) }}%</b>
           <progress max="1" :value="health" aria-label="Dome health" />
         </div>
+        <details class="roots">
+          <summary>
+            Root network · {{ group.length }} {{ group.length === 1 ? 'dome' : 'domes' }} ·
+            {{ pct(integrity) }} intact
+          </summary>
+          <p>
+            Keep excavations clear of the top {{ rootDepth }} m of ground within {{ rootRadius }} m
+            of each mature dome. Cutting roots damages the shell. Feed injured domes directly to
+            regrow roots.
+          </p>
+          <small v-for="member in group" :key="member">
+            {{ member === id ? 'This dome' : colony.data.names[member] || member }} · Roots
+            {{ pct(bio?.beds[member]?.rootIntegrity ?? 1) }} · Health
+            {{ pct(bio?.beds[member]?.health ?? 1) }}
+          </small>
+        </details>
+        <small v-if="integrity < 1 && health" class="critical"
+          >{{ integrity ? 'Root damage' : 'Severed roots' }} · Supply soil or water for
+          recovery.</small
+        >
         <small v-if="family.domes > 1"
           >Family · {{ family.domes }} domes across {{ family.generations }} generations</small
         >
@@ -401,10 +430,12 @@ function collect(item: (typeof samples)[number]) {
         </button>
       </div>
     </template>
+    <GrovePanel v-if="type === DOME || type === GLASSHOUSE" :id="id" />
     <DomeGarden v-if="type === DOME" :id="id" />
     <FlowerPlots v-if="type === DOME" :id="id" />
     <p v-if="message" role="status">{{ message }}</p>
   </section>
+  <PlanterPanel v-else :id="id" />
 </template>
 <style scoped>
 .biology {

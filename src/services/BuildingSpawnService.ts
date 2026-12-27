@@ -1,5 +1,7 @@
 import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
 import { animateBiosphere } from './BiosphereView';
+import { homePlanters } from '@/models/biology/HomePlanters';
+import { mountHomePlanters } from './HomePlanterView';
 import { toRaw, watch } from 'vue';
 import { registerBuildingBounds } from '@/models/building/BuildingBounds';
 import { FactoryFloor } from '@/models/building/FactoryFloor';
@@ -287,6 +289,10 @@ export default class BuildingSpawnService {
       }
 
       animateBiosphere(instanceRoot, buildingData);
+      if (homePlanters(buildingData).length) {
+        const production = useProductionStore();
+        mountHomePlanters(instanceRoot, () => production.data.biology?.planters?.[buildingData.id]);
+      }
       if (modular || buildingData.blueprintId === 'storage_depot_01') {
         const production = useProductionStore();
         const floor = modular ? new FactoryFloor(instanceRoot) : undefined;

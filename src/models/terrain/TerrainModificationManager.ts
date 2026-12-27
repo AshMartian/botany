@@ -1,4 +1,6 @@
 import { planRadius } from '@/models/building/FloorPlan';
+import { DOME } from '@/models/biology/Biosphere';
+import { domeProfile } from '@/models/biology/DomeProfile';
 import { activeOreFrame, engineToOre } from './OreCoordinates';
 import { isExcavatedSector } from './ExcavationSupport';
 import { useProductionStore } from '@/stores/productionStore';
@@ -66,13 +68,13 @@ export default class TerrainModificationManager {
   /** Leave one vertex-spacing of support around placed structures so adjacent
    * scoops and placement blend skirts cannot undermine their foundations.
    */
-  private protectedSurface(ignoreCenter?: {
-    x: number;
-    z: number;
-  }): (x: number, z: number) => boolean {
+  private protectedSurface(
+    ignoreCenter?: { x: number; z: number },
+    dig = false
+  ): (x: number, z: number) => boolean {
     const margin = this.chunkSize / (this.resolution - 1);
     const excavation = useProductionStore().data.excavation;
-    const origin = engineToOre({x:0,y:0,z:0});
+    const origin = engineToOre({ x: 0, y: 0, z: 0 });
     const footprints = useBuildingStore()
       .placedBuildings.filter(
         (site) =>
@@ -82,14 +84,22 @@ export default class TerrainModificationManager {
       )
       .map((site) => ({
         ...site.position,
-        footprint: site.foundationFootprint, yaw: rotationYaw(site.rotation),
-        radius: (site.floorPlan ? planRadius(site.floorPlan) : BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) + margin,
+        footprint: site.foundationFootprint,
+        yaw: rotationYaw(site.rotation),
+        radius:
+          (dig && site.blueprintId === DOME
+            ? domeProfile.radius
+            : site.floorPlan
+              ? planRadius(site.floorPlan)
+              : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2)) + margin,
       }));
     return (x, z) =>
-      isExcavatedSector(excavation, x+origin.x, z+origin.z, margin, activeOreFrame()) ||
-      footprints.some((site) => site.footprint
-        ? foundationContains(site.footprint, x-site.x, z-site.z, site.yaw, margin)
-        : (x - site.x) ** 2 + (z - site.z) ** 2 <= site.radius ** 2);
+      isExcavatedSector(excavation, x + origin.x, z + origin.z, margin, activeOreFrame()) ||
+      footprints.some((site) =>
+        site.footprint
+          ? foundationContains(site.footprint, x - site.x, z - site.z, site.yaw, margin)
+          : (x - site.x) ** 2 + (z - site.z) ** 2 <= site.radius ** 2
+      );
   }
 
   /** Quote a stroke against a snapshot. Recheck after the inventory write so
@@ -111,7 +121,7 @@ export default class TerrainModificationManager {
       radiusInVertices: radius / spacing,
       resolution: this.resolution,
     });
-    const protectedAt = this.protectedSurface();
+    const protectedAt = this.protectedSurface(undefined, mode === 'Dig');
     if (protectedAt(point.x, point.z)) return;
     type Copy = { id: string; mesh: Mesh; index: number; x: number; z: number };
     const grid = new Map<string, EarthSample & { copies: Copy[] }>();
@@ -149,11 +159,28 @@ export default class TerrainModificationManager {
       }
     }
     const { edits, cost } = shovelPlan([...grid.values()], mode, point.y);
+    // Physical samples are unique even at chunk seams. Count the lowered
+    // portion only, never the raised lip or protected vertices.
+    const lowered =
+      mode === 'Dig' && useProductionStore().data.biology
+        ? edits
+            .filter(({ delta }) => delta < 0)
+            .map(({ v, delta }) => {
+              const { mesh, x, z } = v.copies[0];
+              const center = engineToOre({
+                x: mesh.position.x + x * spacing,
+                y: v.height,
+                z: mesh.position.z + z * spacing,
+              });
+              return { center, depth: -delta, area: spacing * spacing };
+            })
+        : [];
     return {
       cost,
+      lowered,
       changed: !!edits.length,
       apply: () => {
-        const blocked = this.protectedSurface();
+        const blocked = this.protectedSurface(undefined, mode === 'Dig');
         const touched = new Map<string, Mesh>();
         if (!edits.length || blocked(point.x, point.z)) return false;
         for (const { v } of edits)
@@ -370,18 +397,29 @@ export default class TerrainModificationManager {
       if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
         if (footprint) {
           const positions = targetMesh.getVerticesData(VertexBuffer.PositionKind);
-          if (positions) for (let i = 0; i < positions.length; i += 3) {
-            const x = positions[i], z = positions[i+2];
-            if (foundationContains(footprint.footprint, x + targetMesh.position.x-engineX, z+targetMesh.position.z-engineZ, footprint.yaw, -0.5))
-              targetMesh.metadata.terrainChunk.paintSplatAtLocal(x, z, 0.7, 'dug', 0.85);
-          }
-        } else targetMesh.metadata.terrainChunk.paintSplatAtLocal(
-          engineX - targetMesh.position.x,
-          engineZ - targetMesh.position.z,
-          innerRadius,
-          'dug',
-          0.85
-        );
+          if (positions)
+            for (let i = 0; i < positions.length; i += 3) {
+              const x = positions[i],
+                z = positions[i + 2];
+              if (
+                foundationContains(
+                  footprint.footprint,
+                  x + targetMesh.position.x - engineX,
+                  z + targetMesh.position.z - engineZ,
+                  footprint.yaw,
+                  -0.5
+                )
+              )
+                targetMesh.metadata.terrainChunk.paintSplatAtLocal(x, z, 0.7, 'dug', 0.85);
+            }
+        } else
+          targetMesh.metadata.terrainChunk.paintSplatAtLocal(
+            engineX - targetMesh.position.x,
+            engineZ - targetMesh.position.z,
+            innerRadius,
+            'dug',
+            0.85
+          );
       }
     }
 
@@ -641,12 +679,18 @@ export default class TerrainModificationManager {
       // A durable excavation may have replaced this sector while a native brush
       // waited in the batch queue. Recheck before mutating its immutable source.
       const excavation = useProductionStore().data.excavation;
-      const origin = engineToOre({x:0,y:0,z:0});
+      const origin = engineToOre({ x: 0, y: 0, z: 0 });
       const guard = this.chunkSize / (this.resolution - 1);
       const significantUpdates = Array.from(updates.entries()).filter(
-        ([vertexIndex, [, , delta]]) => Math.abs(delta) >= threshold &&
-          !isExcavatedSector(excavation, positions[vertexIndex*3]+mesh.position.x+origin.x,
-            positions[vertexIndex*3+2]+mesh.position.z+origin.z, guard, activeOreFrame())
+        ([vertexIndex, [, , delta]]) =>
+          Math.abs(delta) >= threshold &&
+          !isExcavatedSector(
+            excavation,
+            positions[vertexIndex * 3] + mesh.position.x + origin.x,
+            positions[vertexIndex * 3 + 2] + mesh.position.z + origin.z,
+            guard,
+            activeOreFrame()
+          )
       );
 
       if (significantUpdates.length === 0) {

@@ -15,8 +15,8 @@ import { Membrane } from './Membrane';
 import { PBRMaterial, Color3, TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { Layer } from './OrganicLayer';
-import { flowerBeds } from './FlowerGenes';
-import { gardenBeds, gardenThreshold } from './Garden';
+import { canopySites, plantingBeds, inAisle, inGardenPath } from './GroundPlan';
+import { gardenThreshold } from './Garden';
 import { lineage, type Habitat, type Lineage } from './Biosphere';
 
 const tau = Math.PI * 2;
@@ -73,25 +73,6 @@ export function petal(
   }
 }
 
-// The grower walks from each front planter to the far bed. Keep both
-// angled paths clear even when the understory has filled out.
-function inGardenPath(x: number, z: number, reach = 0) {
-  if (z < -2.92 - reach || z > 3.18 + reach) return false;
-  return Math.abs(x) < reach + Math.max(1.16, 0.56 + 0.35 * (z + reach + 2.32));
-}
-const plantingBeds = [...gardenBeds, ...flowerBeds];
-function inAisle(p: Vector3) {
-  return (
-    plantingBeds.some((b) => Math.hypot(p.x - b.x, p.z - b.z) < 1.32) ||
-    (p.z >= 0 && Math.abs(p.x) < 1.89) ||
-    inGardenPath(p.x, p.z) ||
-    budAngles.some(
-      (a) =>
-        p.x * Math.sin(a) + p.z * Math.cos(a) > 0 &&
-        Math.abs(p.x * Math.cos(a) - p.z * Math.sin(a)) < 1.21
-    )
-  );
-}
 export function mushroom(l: Layer, p: Vector3, size: number, a: number, color: string) {
   const phase = p.x * 3.4 + p.z * 6.1 + a * 1.32;
   const stem = size * (0.67 + 0.12 * Math.sin(phase));
@@ -301,11 +282,9 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
     }
   }
   if (!glass) {
-    for (let i = 0; i < 23; i++) {
-      const a = i * 2.39996 + 0.18 * rand();
-      const d = i < 7 ? 2.43 + rand() : 4.67 + rand() * 1.36;
-      const base = polar(zero, a, d);
-      if (inAisle(base)) continue;
+    for (const { x, z } of canopySites(genes)) {
+      const base = v(x, 0, z);
+      const d = Math.hypot(x, z);
       trunkBases.push(base);
       const h = (8.95 - 0.093 * d * d) * (0.78 + 0.24 * rand());
       const bark = tone(29 + rand() * 12, 0.36, 0.32 + 0.16 * rand());

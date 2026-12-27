@@ -7,6 +7,7 @@ import type {
   VolumeCutRegion,
   VolumeMeshData,
   VolumePatch,
+  VolumeProtectedColumn,
 } from './VolumeTypes';
 
 let module: ManifoldModule | undefined;
@@ -370,6 +371,45 @@ export function measureVolumeCutRegions(
       }
     }
     return amounts;
+  } finally {
+    removed?.delete();
+    cutter?.delete();
+    before.delete();
+  }
+}
+
+/** Independent, potentially overlapping columns of interest. Unlike ore
+ * regions these are measurements only and never debit material rewards. */
+export function measureCutColumns(
+  patch: VolumePatch,
+  brush: VolumeBrush,
+  columns: readonly VolumeProtectedColumn[]
+): number[] {
+  if (!columns.length) return [];
+  const before = solidFor(patch);
+  let cutter: Manifold | undefined;
+  let removed: Manifold | undefined;
+  try {
+    cutter = cutterFor(patch, brush);
+    removed = before.intersect(cutter);
+    const result: number[] = [];
+    for (const { x, z, radius, top, bottom } of columns) {
+      const body = cutterFor(patch, {
+        id: 'measure',
+        center: { x, y: (top + bottom) / 2, z },
+        axis: { x: 0, y: (top - bottom) / 2, z: 0 },
+        radius,
+      });
+      let overlap: Manifold | undefined;
+      try {
+        overlap = removed.intersect(body);
+        result.push(Math.max(0, overlap.volume()));
+      } finally {
+        overlap?.delete();
+        body.delete();
+      }
+    }
+    return result;
   } finally {
     removed?.delete();
     cutter?.delete();

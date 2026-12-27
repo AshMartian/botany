@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Watch one spore grow into a connected forest](generations.mp4) · [Use the seed workbench](#breed-a-flower)
+[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove)
 
 ![Two branches of living domes surround the residential tower](seven-generations.jpg)
 
@@ -44,7 +44,15 @@ Open **Terraforming & Biology** in the build menu. Use **F** at a station or sel
 
 A parent has two flanks. Each daughter takes over a small lobe, extends to a center 13.4 m away and grows a full shell with its own door, health, garden and produce. One of its lobes faces the parent. With enough clear ground the outward bud keeps growing the chain. Daughters turn toward a route around nearby housing when space allows. The terrain and existing buildings can interrupt a branch.
 
-Once a daughter reaches 72% growth, a mature parent shares up to three nutrients per simulation second with it. The parent keeps 30 in reserve and splits the available surplus between both daughters. Transfers stop at 45 in the receiving dome. Each nutrient can travel one generation per tick. Independent domes that touch share a passage and keep separate food reserves. Dismantling a daughter leaves its slot spent.
+Once a daughter reaches 72% growth, a mature parent shares up to three nutrients per simulation second with it. The parent keeps 30 in reserve and splits the available surplus between both daughters. Transfers stop at 45 in the receiving dome. Each nutrient can cross one seam per tick. Independent neighbours and grown daughters can also send help if they have more than 45 nutrients and a joined dome has less than 30. Dismantling a daughter leaves its slot spent.
+
+### Protect the network
+
+Open **Root network** in a living dome to see every connected shell, its health and its root integrity. Domes join the network when their shells meet, even if planted separately. A severed or dead bridge splits the network. Family history stays intact.
+
+Keep digging tools away from the upper 3 m of ground within 12 m of a mature dome’s centre. Young roots follow the expanding shell. Check the **Risk to living roots** warning when digging. The deck stays protected, but tunnelling underneath or cutting into the skirt can harm more than one dome. Each cubic metre of fresh ground removed in a root zone costs that dome one percentage point of root integrity and half a point of health. Cutting empty space again does no further damage.
+
+At zero integrity a dome loses its nutrient connections. An unfed mature dome with severed roots withers four times as fast. Supply soil or water directly while it is alive. A full sol with nutrients restores the entire mat. At zero health all planted specimens in the dome die. Seeds in your inventory and harvested produce survive.
 
 **Loose spores** fly when an amber pod ripens. The pod stays available to harvest. A parent can seed up to three soil patches 28–34 m away. Look for a seven-second flight, then 30 seconds of root growth and mushrooms. The patch reaches 6 m in radius and 58% soil quality at the center. Check **Spread** for bearings from the dome center facing out the front door.
 
@@ -94,7 +102,27 @@ This 27-second demo uses the game’s biology panel in the same test settlement,
 
 [Desktop console](desktop-workbench.jpg) · [Phone console](phone-workbench.jpg) · [Exterior terminal](seed-workbench.jpg) · [See the same offspring in the left flower bed](amber-lace.jpg)
 
-The [specimen generator](../../src/models/biology/Specimen.ts) draws the same plant for both views from a saved set of traits. Each packet carries its generation, drawing seed, color, form and dial values. The save contains a fixed number of traits regardless of ancestry. The harvest and splicing loop applies to flowering plants in the three dedicated beds. Wild forest plants, crops, moths and dome spores follow their own growth systems.
+The [specimen generator](../../src/models/biology/Specimen.ts) draws the same plant for both views from a saved set of traits. Each packet carries its generation, drawing seed, color, form and dial values. The save contains a fixed number of traits regardless of ancestry. Older flower packets and beds remain usable. Background canopy, food crops, moths and dome spores keep their own growth systems.
+
+## Plant a grove
+
+[Watch a tree cross spread to generation five](hybrids.mp4) · [Tree × vine](tree-vine.jpg) · [Tree × mushroom](tree-cap.jpg)
+
+The 30-second clip uses scripted inputs, accelerated simulation time and the game’s own biology panels in a test settlement. The lab crosses Iris crown with Mauve coil and Glacier cap. Mauve crown coil grows in the living dome, and Iris crown cap grows in a Glasshouse Forest. Both lines reach generation five. The final two shots show plants raised from the same harvest in a hydroponic cup and a habitat tray.
+
+1. **Find wild seeds.** Feed the Glasshouse Forest with soil, or grow a living dome to 72% and complete Forest succession. At 25% forest cover the **Grove floor** map reveals wild trees, vines and mushrooms. Look for flowers in the three beds or on the glasshouse floor. Select a mature plant and harvest two packets. Wild sources regrow and stay available.
+2. **Choose the shape.** At the seed workbench, Parent A sets the main shape. Parent B adds inherited features. A tree can trail vines or carry mushroom caps on its branches. Reverse the parents to get a climbing or cap-shaped plant with woody features. Later crosses can combine all four groups. The middle control adjusts foliage, leaf count, lobes or petals according to the main shape.
+3. **Choose open soil.** Open a building with **F** or select it in **N**. Choose a packet on **Grove floor** and tap the map or use **My position** while standing on the soil. Arrow keys move the cursor 25 cm, or 5 cm with Shift. Trunks, existing plants, beds, entrances, shared arches and gardener routes need clearance. Each planting spends one seed and eight nutrients.
+4. **Follow descendants.** Full growth at normal speed takes 48 seconds for mushrooms, 75 for flowers, 76 for vines and 135 for trees. A visiting gardener and lantern moths can speed growth. Once mature, each hand-planted specimen and each of its offspring can raise two descendants. Every 55 eligible seconds the plant tries nearby ground. Each successful seedling costs two nutrients. The grove needs at least 75% health and 14 nutrients before each attempt.
+5. **Shape the forest.** Dotted lines connect parents to offspring. Each generation varies in colour, size, curl and structure. Select a descendant to save its seeds. Uncheck **Allow natural spread** to pause dispersal. Thinning removes a specimen without yielding seeds. Automatic spread stops at 18 plants per floor, leaving six of the 24 spaces for hand planting. Spread stays within the current building. Carry seeds to start a branch in another dome.
+
+[Living grove and ancestry map](grove-floor.jpg) · [Cap-bearing tree in the glasshouse](glasshouse-tree.jpg) · [Tree in a habitat tray](habitat-planter.jpg)
+
+### Bring a variety home
+
+Select **Indoor planters** in a habitat dome, residential tower or hydroponics station. Choose the fixture and a packet, then **Replace plant**. This spends one packet and replaces the original foliage or the previous plant. Harvest before replacing, moving or removing a fixture to keep its variety. Each compact plant grows with power, yields two seeds per harvest and stays in its container. Custom rooms support pots and grow beds. Permanent tower beds stay available while fixtures that fold away at transit doors stay clear.
+
+Detailed models appear near the player. The game draws up to eight nearby household plants per building, returning distant fixtures to their standard foliage. The saved plants continue growing. The [seed and save checks](../../src/tests/features/FlowerActions.spec.ts), [planter checks](../../src/tests/features/HomePlanters.spec.ts) and [network checks](../../src/tests/features/RootNetwork.spec.ts) cover the main interactions.
 
 ## Forest rendering and performance
 

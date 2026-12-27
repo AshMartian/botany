@@ -1,4 +1,8 @@
 import { applyExcavation } from '@/models/terrain/ExcavationOperations';
+import { DOME } from '@/models/biology/Biosphere';
+import { domeProfile } from '@/models/biology/DomeProfile';
+import { cutRoots } from '@/models/biology/RootNetwork';
+import { excavationRoots, excavationSitePoint } from './ExcavationRoots';
 import { oreWorkStrokes } from '@/models/terrain/OreWorkPlan';
 import {
   candidatesNear,
@@ -11,7 +15,6 @@ import {
 } from '@/models/terrain/UndergroundOre';
 import {
   activeOreFrame,
-  engineToOre,
   orePointToEngine,
   orePointInFrame,
   oreToEngine,
@@ -33,6 +36,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 import {
   initVolumeKernel,
   buildVolumePatch,
+  measureCutColumns,
   clearVolumeKernelCache,
 } from '@/models/terrain/VolumeKernel';
 import {
@@ -199,16 +203,19 @@ export class ExcavationService {
     return patches;
   }
 
-  supports(exclude?: ReadonlySet<string>): VolumeProtectedColumn[] {
+  supports(
+    exclude?: ReadonlySet<string>,
+    digCenter?: VolumeBrush['center']
+  ): VolumeProtectedColumn[] {
     return useBuildingStore().placedBuildings.flatMap((site) => {
       // Mounted equipment is supported by its foundation's load-bearing footings.
       if (exclude?.has(site.id) || site.foundationId || site.blueprintId === 'hauler_01') return [];
-      const engine = site.globalPosition
-        ? WorldManager.toEngine(
-            new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
-          )
-        : new Vector3(site.position.x, site.position.y, site.position.z);
-      const p = engineToOre(engine);
+      const anchor = excavationSitePoint(site);
+      const p = digCenter ? orePointInFrame(anchor, activeOreFrame(), digCenter) : anchor;
+      // Only an excavation tool may disturb the living skirt or tunnel
+      // below the deck. Transit construction retains full footing checks.
+      if (digCenter && site.blueprintId === DOME)
+        return [{ x: p.x, z: p.z, radius: domeProfile.radius, top: p.y + 3, bottom: p.y - 0.6 }];
       const points =
         site.blueprintId === 'terrain_pad_01'
           ? foundationFootings(site.foundationFootprint, rotationYaw(site.rotation)).map((f) => ({
@@ -239,13 +246,26 @@ export class ExcavationService {
       id,
       center,
       radius,
-      protectedColumns: this.supports().filter(
+      protectedColumns: this.supports(undefined, center).filter(
         (c) => Math.hypot(c.x - center.x, c.z - center.z) < radius + c.radius
       ),
     };
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
     const { bodies, regions, beforeOre } = this.oreRegions(production, center, radius);
-    const result = applyExcavation(state, this.sectors(brush, state), brush, manual, regions);
+    const patches = this.sectors(brush, state);
+    const result = applyExcavation(state, patches, brush, manual, regions);
+    const rootVolumes = new Map<string, number>();
+    if (result.removedVolume > 1e-6) {
+      const zones = excavationRoots(production.biology, center, radius);
+      // Measure only sectors that actually changed, against the old solids.
+      // The two occupants of a shared root zone see their own cut volume.
+      if (zones.length)
+        for (const patch of patches) {
+          if (result.state.patches[patch.key] === state.patches[patch.key]) continue;
+          const losses = measureCutColumns(state.patches[patch.key] ?? patch, brush, zones);
+          zones.forEach(({ id }, i) => rootVolumes.set(id, (rootVolumes.get(id) ?? 0) + losses[i]));
+        }
+    }
     const touched = regions
       .filter((d) => (result.removedRegions[d.id] ?? 0) > 1e-6)
       .map((d) => bodies.get(d.id)!);
@@ -255,7 +275,7 @@ export class ExcavationService {
       bankOre(ore, d.id, result.removedRegions[d.id]);
       if (manual) oreItems[d.itemId] = (oreItems[d.itemId] ?? 0) + claimOre(ore, d.id, 48);
     }
-    return { ...result, ore, oreItems };
+    return { ...result, ore, oreItems, ...(rootVolumes.size ? { rootVolumes } : {}) };
   }
 
   oreRegions(production: ProductionState, center: VolumeBrush['center'], radius: number) {
@@ -283,14 +303,6 @@ export class ExcavationService {
     return { bodies, regions, beforeOre };
   }
 
-  private sitePoint(site: ProductionSite) {
-    const engine = site.globalPosition
-      ? WorldManager.toEngine(
-          new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
-        )
-      : site.position;
-    return engineToOre(engine);
-  }
   private workfaceKey(p: { x: number; z: number }) {
     return `${activeOreFrame() === 'raster' ? '' : `cap-aeqd-v1:${activeOreFrame()}:`}${Math.floor(p.x / 12)}:${Math.floor(p.z / 12)}`;
   }
@@ -307,10 +319,29 @@ export class ExcavationService {
     return accepted;
   }
 
+  private bankCut(
+    production: ProductionState,
+    key: string,
+    result: ReturnType<ExcavationService['cut']>
+  ) {
+    // Validate and stage the loose rubble before publishing the excavation or
+    // its injuries. A blocked automated stroke is caught within the tick.
+    result.state.autoRemainder = { ...result.state.autoRemainder };
+    const credited = this.credit(
+      { ...production, excavation: result.state },
+      key,
+      result.regolithVolume
+    );
+    production.excavation = result.state;
+    production.ore = result.ore;
+    cutRoots(production.biology, result.rootVolumes);
+    return credited;
+  }
+
   /** Powered Terr-C opens a finite quarry rather than silently dispensing stock. */
   automate(site: ProductionSite, production: ProductionState): boolean {
     if (!this.ready) return false;
-    const p = this.sitePoint(site);
+    const p = excavationSitePoint(site);
     const key = this.workfaceKey(p);
     if (this.credit(production, key)) return true;
     const unit = production.units[site.id];
@@ -338,10 +369,9 @@ export class ExcavationService {
             `terr-c-tunnel:${site.id}:${yaw}:${pitch}:${n}`
           );
           if (result.removedVolume <= 1e-6) continue;
-          production.excavation = result.state;
-          production.ore = result.ore;
+          const credited = this.bankCut(production, key, result);
           unit.excavationCursor = n + 1;
-          if (this.credit(production, key, result.regolithVolume)) return true;
+          if (credited) return true;
         } catch (error) {
           console.warn('Tunnel workface paused', error);
           return false;
@@ -369,10 +399,8 @@ export class ExcavationService {
           `terr-c:${key}:${ordinal}`
         );
         if (result.removedVolume <= 1e-6) continue;
-        result.state.autoOrdinal[key] = ordinal + 1;
-        production.excavation = result.state;
-        production.ore = result.ore;
-        if (this.credit(production, key, result.regolithVolume)) return true;
+        result.state.autoOrdinal = { ...result.state.autoOrdinal, [key]: ordinal + 1 };
+        if (this.bankCut(production, key, result)) return true;
       } catch (error) {
         console.warn('Excavator workface paused', error);
         return false;
@@ -395,7 +423,7 @@ export class ExcavationService {
     if (deposit.spent >= deposit.capacity)
       return { status: 'Ore reserve exhausted · survey a replacement vein' };
     if (!oreToEngine(deposit)) return { status: 'Travel back to this deposit’s terrain region' };
-    const p = this.sitePoint(site),
+    const p = excavationSitePoint(site),
       localDeposit = { ...deposit, center: orePointInFrame(deposit.center, deposit.frame, p) },
       distance = Math.hypot(p.x - localDeposit.center.x, p.z - localDeposit.center.z);
     if (
@@ -437,6 +465,7 @@ export class ExcavationService {
         unit.oreCursor = index + 1;
         production.excavation = cut.state;
         production.ore = cut.ore;
+        cutRoots(production.biology, cut.rootVolumes);
         if (claimOre(cut.ore, deposit.id, 1) > 0)
           return {
             itemId: deposit.itemId,

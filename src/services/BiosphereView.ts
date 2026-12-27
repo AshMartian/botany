@@ -164,7 +164,7 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
   const player = usePlayerStore();
   const model = models.get(root);
   const garden = model && gardenView(root);
-  const flowers = model && flowerView(root);
+  const flowers = model || type === GLASSHOUSE ? flowerView(root, type === GLASSHOUSE) : undefined;
   const drift = model && sporeDrift(root, site);
   let forest = model?.forest;
   let threads: Mesh | undefined,

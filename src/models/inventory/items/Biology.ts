@@ -1,5 +1,5 @@
 import { Resource } from '../Resource';
-import type { FlowerGenes } from '../../biology/FlowerGenes';
+import { originKinds, type FlowerGenes } from '../../biology/FlowerGenes';
 
 export class Soil extends Resource {
   constructor(quantity = 1) {
@@ -53,7 +53,7 @@ export class FlowerSeed extends Resource {
   constructor(quantity = 1, flower?: FlowerGenes) {
     super({
       id: 'flower_seed',
-      name: flower ? flower.name + ' seed' : 'Flower Seed',
+      name: flower ? flower.name + ' seed' : 'Plant Seed',
       quantity,
       flower,
       stackable: false,
@@ -63,8 +63,11 @@ export class FlowerSeed extends Resource {
   }
   override getDescription() {
     const traits = this.flower
-      ? `Generation ${this.flower.generation} · ${this.flower.petals} petals. `
+      ? `Generation ${this.flower.generation} · ${originKinds(this.flower).join(' × ')}. `
       : '';
-    return traits + 'Plant in a living dome or splice two seeds at a Biological Research Center.';
+    return (
+      traits +
+      'Plant in a grove, glasshouse or indoor planter. Splice two seeds at a Biological Research Center.'
+    );
   }
 }

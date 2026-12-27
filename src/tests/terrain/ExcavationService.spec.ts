@@ -1,3 +1,9 @@
+import 'fake-indexeddb/auto';
+import { openDB } from 'idb';
+import { DOME, newBiosphere, newHabitat } from '@/models/biology/Biosphere';
+import { VolumetricExcavationHandler } from '@/services/interactionHandlers/VolumetricExcavationHandler';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { newOreState, validOreState } from '@/models/terrain/UndergroundOre';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -5,6 +11,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import {
   Mesh,
   NullEngine,
+  PickingInfo,
   Ray,
   Scene,
   StandardMaterial,
@@ -462,6 +469,129 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(JSON.stringify(store.data)).toBe(before);
     expect(volumes()[0]).toBe(originalMesh);
     expect(result.regolith).toBeGreaterThan(0);
+  });
+
+  it('warns before an overlapping root cut and charges both mats only on a committed, fresh scoop', async () => {
+    const pack = useInventoryStore(),
+      store = useProductionStore(),
+      tool = useExcavationToolStore();
+    const player = 'root-cut';
+    usePlayerStore().setPlayerId(player);
+    await pack.initializeInventory(player);
+    const db = await openDB('game-inventory');
+    await db.delete('player-inventories', 'terraform-production-v1');
+    await db.put('player-inventories', [], player);
+    db.close();
+    const sites = (useBuildingStore().placedBuildings = [1, 15, 29].map((x, i) => ({
+      id: 'root' + i,
+      blueprintId: DOME,
+      position: { x: x - 100, y: 0, z: 1 },
+      globalPosition: { x, y: 0, z: 1 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      placedByPlayerId: player,
+    })));
+    expect(
+      await store.transact(({ production }) => {
+        const bio = (production.biology = newBiosphere());
+        for (const site of sites) bio.beds[site.id] = { ...newHabitat(site.id), growth: 1 };
+        return '';
+      })
+    ).toBe(true);
+    WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 0));
+    vi.stubGlobal('scene', scene);
+    try {
+      const hit = new PickingInfo();
+      hit.pickedPoint = new Vector3(-92, 0, 8);
+      hit.pickedMesh = chunks.get('0:0')?.getMesh() ?? null;
+      const handler = new VolumetricExcavationHandler();
+      tool.enabled = tool.ready = true;
+      tool.radius = 1.5;
+      expect(handler.getInteractionText(hit)[0]).toContain('roots of 2 domes');
+      const integrity = () => sites.map((s) => store.data.biology?.beds[s.id].rootIntegrity ?? 1);
+      pack.maxInventorySize = 0;
+      await handler.onInteract(hit);
+      expect(tool.status).toContain('Inventory full');
+      expect(integrity()).toEqual([1, 1, 1]);
+      expect(store.data.excavation).toBeUndefined();
+      pack.maxInventorySize = 4;
+      await handler.onInteract(hit);
+      expect(tool.status).toContain('Roots damaged');
+      const remaining = integrity();
+      if (!store.data.excavation) throw Error('Missing excavation');
+      expect(remaining[0]).toBeCloseTo(1 - store.data.excavation.removedVolume / 100, 4);
+      expect(remaining[1]).toBeCloseTo(remaining[0], 4);
+      expect(remaining[2]).toBe(1);
+      store.$reset();
+      expect(await store.load()).toBe(true);
+      expect(
+        await store.transact(({ production }) => {
+          if (!production.excavation) throw Error('Missing saved excavation');
+          production.excavation.manualReadyAt = 0;
+          return '';
+        })
+      ).toBe(true);
+      await handler.onInteract(hit);
+      expect(tool.status).toContain('No removable rock');
+      expect(integrity()).toEqual(remaining);
+      hit.pickedPoint.y = -7;
+      expect(handler.getInteractionText(hit)[0]).not.toContain('roots');
+      await handler.onInteract(hit);
+      expect(integrity()).toEqual(remaining);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves the deck and rigid supports while automated digging affects live roots below', () => {
+    const production = newProduction();
+    const bio = (production.biology = newBiosphere());
+    const h = (bio.beds.dome = newHabitat('dome'));
+    h.growth = 1;
+    const site = {
+      id: 'dome',
+      blueprintId: DOME,
+      position: { x: 6, y: 0, z: 6 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      placedByPlayerId: 'digger',
+    };
+    useBuildingStore().placedBuildings = [site];
+    expect(service.cut(production, site.position, 0.5, true).removedVolume).toBe(0);
+    const tunnel = service.cut(production, { x: 6, y: -2, z: 6 }, 0.8, true);
+    expect(tunnel.rootVolumes?.get('dome')).toBeCloseTo(tunnel.removedVolume);
+    expect(h.rootIntegrity).toBeUndefined();
+    useBuildingStore().placedBuildings.push({ ...site, id: 'tank', blueprintId: 'water_tank_01' });
+    expect(service.cut(production, { x: 6, y: -2, z: 6 }, 0.8, true).removedVolume).toBe(0);
+    useBuildingStore().placedBuildings.pop();
+    const siteC = { id: 'drill', blueprintId: 'excavator_01', position: { x: 6, y: 0, z: 2 } };
+    production.units.drill = {
+      stock: {},
+      batches: 0,
+      progress: 0,
+      excavationPlan: { mode: 'tunnel', yaw: 0, pitch: 0 },
+    };
+    expect(service.automate(siteC, production)).toBe(true);
+    expect(h.rootIntegrity).toBeLessThan(1);
+  });
+
+  it('does not injure roots again when an adjacent scoop removes only rock outside the mat', () => {
+    const production = newProduction();
+    const bio = (production.biology = newBiosphere());
+    bio.beds.edge = { ...newHabitat('edge'), growth: 1 };
+    useBuildingStore().placedBuildings = [
+      {
+        id: 'edge',
+        blueprintId: DOME,
+        position: { x: -6, y: 0, z: 8 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        placedByPlayerId: 'miner',
+      },
+    ];
+    const first = service.cut(production, { x: 5, y: -1, z: 8 }, 2.5, true);
+    expect(first.rootVolumes?.get('edge')).toBeGreaterThan(0);
+    production.excavation = first.state;
+    const beyond = service.cut(production, { x: 7, y: -1, z: 8 }, 1.4, true);
+    expect(beyond.removedVolume).toBeGreaterThan(0);
+    expect(beyond.rootVolumes?.get('edge') ?? 0).toBeCloseTo(0, 6);
   });
 
   it('rejects non-finite brushes before enumerating sectors and rejects stale disposed services', () => {

@@ -3,6 +3,8 @@ import alea from 'alea';
 // A short, portable description of a game asset. Parents are folded into
 // a fixed-size drawing seed so a long lineage never grows the save record.
 const forms = ['spire', 'vine', 'fan'] as const;
+export const plantKinds = ['flower', 'tree', 'vine', 'mushroom'] as const;
+export type PlantKind = (typeof plantKinds)[number];
 export interface FlowerGenes {
   key: string;
   name: string;
@@ -14,6 +16,17 @@ export interface FlowerGenes {
   form: (typeof forms)[number];
   seed: number;
   shapeSeed: number;
+  // The first entry supplies the growth habit. Older seeds are pure
+  // flowers, including flowers with the original curling 'vine' form.
+  kinds?: PlantKind[];
+}
+export const kindOf = (g: FlowerGenes): PlantKind => g.kinds?.[0] ?? 'flower';
+export const originKinds = (g: FlowerGenes): PlantKind[] => g.kinds?.slice() ?? ['flower'];
+function validKinds(kinds: unknown) {
+  if (kinds === undefined) return true;
+  if (!Array.isArray(kinds) || !kinds.length || kinds.length > plantKinds.length) return false;
+  for (const kind of kinds) if (!plantKinds.includes(kind)) return false;
+  return new Set(kinds).size === kinds.length;
 }
 export type Dials = Partial<Pick<FlowerGenes, 'size' | 'petals' | 'curl'>>;
 export interface FlowerPlot {
@@ -46,7 +59,8 @@ export function validFlower(value: unknown): value is FlowerGenes {
     Number.isInteger(g.petals) &&
     inRange(g.petals, 4, 14) &&
     inRange(g.curl, 0, 1) &&
-    forms.includes(g.form)
+    forms.includes(g.form) &&
+    validKinds(g.kinds)
   );
 }
 export function validPlots(plots: FlowerPlot[]) {
@@ -70,7 +84,12 @@ function describe(seed: number, traits: Omit<FlowerGenes, 'seed' | 'name' | 'key
     'Mauve',
     'Coral',
   ][Math.floor((traits.hue + 18) / 36) % 10];
-  const stem = { spire: 'spire', vine: 'lace', fan: 'fan' }[traits.form];
+  const stem = traits.kinds
+    ? traits.kinds
+        .slice(0, 2)
+        .map((kind) => ({ tree: 'crown', mushroom: 'cap', flower: 'bloom', vine: 'coil' })[kind])
+        .join(' ')
+    : { spire: 'spire', vine: 'lace', fan: 'fan' }[traits.form];
   const code = seed.toString(36);
   return {
     ...traits,
@@ -91,6 +110,40 @@ export function wildFlower(domeId: string, index: number): FlowerGenes {
     petals: 5 + Math.floor(rand() * 8),
     curl: round(0.1 + 0.8 * rand()),
     form: forms[index],
+  });
+}
+
+export function wildPlant(siteId: string, index: number, kind: PlantKind): FlowerGenes {
+  if (!Number.isSafeInteger(index) || index < 0 || !plantKinds.includes(kind))
+    throw Error('Choose a plant group and a valid position.');
+  if (kind === 'flower' && flowerBeds[index]) return wildFlower(siteId, index);
+  const rand = alea('wild-plant', siteId, index, kind);
+  const seed = rand.uint32();
+  return describe(seed, {
+    generation: 1,
+    shapeSeed: seed,
+    hue: Math.floor(rand() * 360),
+    size: round(0.77 + 0.5 * rand()),
+    petals: 5 + Math.floor(rand() * 8),
+    curl: round(0.1 + 0.8 * rand()),
+    form: forms[Math.floor(rand() * forms.length)],
+    ...(kind === 'flower' ? {} : { kinds: [kind] }),
+  });
+}
+
+export function varyPlant(parent: FlowerGenes, salt: string): FlowerGenes {
+  if (!validFlower(parent)) throw Error('Select a viable seed.');
+  const rand = alea('offspring', parent.key, salt);
+  const seed = rand.uint32();
+  return describe(seed, {
+    generation: Math.min(parent.generation + 1, Number.MAX_SAFE_INTEGER - 1),
+    shapeSeed: seed,
+    form: parent.form,
+    hue: round((parent.hue + 24 * rand() - 12 + 360) % 360),
+    size: round(Math.max(0.65, Math.min(1.45, parent.size + 0.1 * rand() - 0.05))),
+    petals: Math.max(4, Math.min(14, parent.petals + Math.floor(3 * rand()) - 1)),
+    curl: round(Math.max(0, Math.min(1, parent.curl + 0.16 * rand() - 0.08))),
+    ...(parent.kinds ? { kinds: originKinds(parent) } : {}),
   });
 }
 
@@ -116,8 +169,12 @@ export function crossFlower(a: FlowerGenes, b: FlowerGenes, dials: Dials = {}): 
   const curl = dials.curl ?? round(a.curl * 0.4 + b.curl * 0.6);
   const form = rand() < 0.55 ? a.form : b.form;
   const seed = alea(a.key, b.key, size, petals, curl).uint32();
+  // Keep the first parent's silhouette and graft each inherited structure
+  // onto it once. Repeated crosses never grow an unbounded family tree.
+  const kinds = [...new Set([...originKinds(a), ...originKinds(b)])];
   return describe(seed, {
-    generation: 1 + Math.max(a.generation, b.generation),
+    generation: Math.min(1 + Math.max(a.generation, b.generation), Number.MAX_SAFE_INTEGER - 1),
+    ...(kinds.length === 1 && kinds[0] === 'flower' ? {} : { kinds }),
     // Adjusting the dials must not rotate the whole plant or reroll the stem.
     shapeSeed: rand.uint32(),
     hue: round(hue),

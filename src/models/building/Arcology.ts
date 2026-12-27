@@ -1,5 +1,17 @@
 import { animateDoor } from './PressureDoors';
-import { AbstractMesh, Color3, Mesh, PBRMaterial, Scene, TransformNode } from '@babylonjs/core';
+import { lobbySlots, type PlanterSpan } from '../biology/HomePlanters';
+import {
+  AbstractMesh,
+  Color3,
+  Mesh,
+  PBRMaterial,
+  Scene,
+  TransformNode,
+  Vector3,
+  VertexData,
+} from '@babylonjs/core';
+import { Layer } from '../biology/OrganicLayer';
+import { petal } from '../biology/FungalGeometry';
 import { toRaw } from 'vue';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { trackEquipment, trackFactoryRoom } from './FactoryVisibility';
@@ -264,16 +276,6 @@ function residences(p: MachineParts, m: Palette, prefix: string) {
       p.box(m.shell, [s * 2.486, 0.654, -1.96 + i * 1.08], [0.753, 0.134, 1.004]);
     p.drum(m.frame, [s * 2.584, 0.434, 2.615], 1.04, 0.761, 0.941);
     p.drum(m.cyan, [s * 2.584, 0.837, 2.615], 0.927, 0.051);
-    p.drum(m.steel, [s * 2.584, 1.47, 2.615], 0.275, 1.277);
-    for (let i = 0; i < 7; i++) {
-      const angle = (i * 2 * Math.PI) / 7;
-      p.box(
-        m.shell,
-        [s * 2.584 + 0.255 * Math.sin(angle), 1.696, 2.615 + 0.255 * Math.cos(angle)],
-        [0.186, 0.791, 0.152],
-        [0.349, angle, 0]
-      );
-    }
   }
   p.casing(m.shell, [0, 29.275, 0], [crown * 2 + 0.3, crown * 2 + 0.3, 0.782], 0.56, 0, true);
   p.box(m.frame, [0, 30.033, 0], [4.789, 0.883, 4.779]);
@@ -289,6 +291,62 @@ function residences(p: MachineParts, m: Palette, prefix: string) {
     p.drum(m.steel, [x, 32.09, 0], 0.218, 1.91, 0.098);
     p.drum(m.amber, [x, 33.049, 0], 0.158, 0.2);
   }
+}
+
+// Batch the two decorative rosettes into the existing porcelain draw. Inventory
+// transplants trim only the appended indices, leaving the building intact.
+function lobbyPlants(root: TransformNode, m: Palette) {
+  const shell = root.getChildMeshes(true).find((mesh) => mesh.material === m.shell);
+  if (!(shell instanceof Mesh)) return;
+  const layer = new Layer();
+  const fronts: number[] = [];
+  const start = shell.getTotalIndices();
+  const planters = lobbySlots.map(({ id }, i): PlanterSpan => {
+    const x = i ? -2.584 : 2.584,
+      y = 0.86,
+      z = 2.615;
+    const origin = new Vector3(x, y, z);
+    const first = layer.indices.length;
+    for (let k = 0; k < 8; k++) {
+      petal(
+        layer,
+        origin,
+        2.4 * k + i,
+        0.47 - k * 0.041,
+        0.37 + 0.107 * k,
+        0.104,
+        '#375927',
+        k % 2 ? '#bcdd68' : '#89c258'
+      );
+    }
+    // Unlike the garden material the porcelain culls back faces.
+    const face = layer.indices.slice(first);
+    fronts.push(...face);
+    layer.indices.push(...face.reverse());
+    return {
+      id,
+      first: start + first,
+      end: start + layer.indices.length,
+      x,
+      y,
+      z,
+      yaw: i ? 1.08 : -1.08,
+      height: 2.2,
+      radius: 0.61,
+    };
+  });
+  const leaves = new VertexData();
+  leaves.positions = layer.positions;
+  leaves.colors = layer.colors;
+  leaves.uvs = layer.uvs;
+  leaves.indices = layer.indices;
+  leaves.normals = [];
+  // Use the upper face to shade both sides of a thin leaf.
+  VertexData.ComputeNormals(layer.positions, fronts, leaves.normals);
+  VertexData.ExtractFromMesh(shell, true, true).merge([leaves]).applyToMesh(shell);
+  shell.metadata = { ...shell.metadata, planters };
+  // Updating an attached mesh computes its parent transform before placement.
+  root.markAsDirty('position');
 }
 
 function serviceWall(p: MachineParts, m: Palette) {
@@ -588,6 +646,7 @@ function shell(
           colors[j + 2] *= 1 - soot * 0.74;
         }
   );
+  if (tower) lobbyPlants(root, m);
 }
 
 // The scene owns the source meshes. Individual buildings own their transforms,

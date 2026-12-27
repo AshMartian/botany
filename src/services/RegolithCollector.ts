@@ -1,4 +1,6 @@
 import { soilAt } from '@/models/biology/Biosphere';
+import { rootWarning } from '@/models/biology/RootNetwork';
+import { saveRootStroke, shovelRootVolumes } from './ExcavationRoots';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useProductionStore } from '@/stores/productionStore';
 import { strike, toolReach } from '@/models/common/character/ToolMotion';
@@ -132,6 +134,10 @@ class RegolithCollector implements InteractionHandler {
               ? 'Need ' + cost + ' regolith'
               : '';
       if (inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, !!issue);
+      const warning =
+        !issue && plan?.lowered?.length
+          ? rootWarning(shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size)
+          : '';
       return [
         issue ||
           mode +
@@ -141,7 +147,8 @@ class RegolithCollector implements InteractionHandler {
                 Math.abs(cost) +
                 ' ' +
                 (cost < 0 ? scoop.label : 'regolith')
-              : ''),
+              : '') +
+            (warning ? ' · ' + warning : ''),
         'F',
       ];
     }
@@ -201,6 +208,17 @@ class RegolithCollector implements InteractionHandler {
           )
             return false;
           if (!cost) return plan.apply();
+          const finish = () =>
+            this.mode === mode &&
+            inventoryStore.loadout.hand?.id === tool &&
+            !mesh.isDisposed() &&
+            plan.apply();
+          if (
+            cost < 0 &&
+            plan.lowered?.length &&
+            shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
+          )
+            return saveRootStroke(playerId, scoop.serialize(), plan.lowered, finish);
           const before = inventoryStore.items;
           const grant =
             cost < 0
@@ -212,13 +230,7 @@ class RegolithCollector implements InteractionHandler {
               : null
             : planResourceConsumption(before, { Regolith: cost });
           if (!next || !(await commit(next))) return false;
-          if (
-            this.mode === mode &&
-            inventoryStore.loadout.hand?.id === tool &&
-            !mesh.isDisposed() &&
-            plan.apply()
-          )
-            return true;
+          if (finish()) return true;
           if (!(await commit(before))) throw Error('Could not reverse shovel payment');
           return false;
         });

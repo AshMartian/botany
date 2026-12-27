@@ -14,6 +14,7 @@ import {
 } from '@babylonjs/core';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { ROVER_WHEEL_RADIUS } from '@/services/RoverVisualMotion';
+import { ringSlots, type PlanterSpan } from '../biology/HomePlanters';
 
 type XYZ = [number, number, number];
 type Surface = 'enamel' | 'steel' | 'light' | 'leaf' | 'glass';
@@ -960,6 +961,27 @@ export function buildIndustrial(
       mat.emissiveColor = Color3.FromHexString(signal).toLinearSpace();
       mat.emissiveIntensity = 1.36;
     } else if (surface === 'leaf') {
+      if (type === 'hydroponics') {
+        // Each of the fourteen rosettes has the same leaf topology. Reserve
+        // every third cup on the outer ring, clear of the mast and grow lamp.
+        const stride = mesh.getTotalIndices() / 14;
+        const planters = ringSlots.map(({ id }, i): PlanterSpan => {
+          const yaw = (i * tau) / 3;
+          const [x, y, z] = radial(1.19, 0.735, yaw);
+          return {
+            id,
+            first: 3 * i * stride,
+            end: (3 * i + 1) * stride,
+            x,
+            y,
+            z,
+            yaw,
+            height: 0.68,
+            radius: 0.307,
+          };
+        });
+        mesh.metadata = { planters };
+      }
       mat.backFaceCulling = false;
       mat.twoSidedLighting = true;
       mat.roughness = 0.72;
