@@ -486,7 +486,9 @@ const role = computed(() => terrRole(site.value?.blueprintId || ''));
 const capacity = computed(() => bufferCapacity(site.value?.blueprintId || 'hauler_01'));
 const replicator = computed(() => site.value?.blueprintId === 'replicator_01');
 const isStorage = computed(() => site.value?.blueprintId === 'storage_depot_01');
-const recipes = computed(() => CraftingRegistry.getAllRecipes());
+const recipes = computed(() => CraftingRegistry.getAllRecipes().filter(
+  (r) => !r.requiresFactory || site.value?.blueprintId === 'industrial_factory_01'
+));
 const recipeId = ref('refine_iron_ore'),
   batches = ref(1),
   resource = ref('regolith'),

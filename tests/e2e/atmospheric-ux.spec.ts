@@ -13,6 +13,9 @@ test('atmospheric processes preserve readable status, ledger and shared stock ac
     'src/views/gui/ProductionPanel.vue',
     'src/views/gui/machineSections.ts',
     'src/models/machines/AtmosphericProcessing.ts',
+    'src/models/machines/EmissionLedger.ts',
+    'src/views/gui/FactoryBays.vue',
+    'src/models/building/CraftingRecipe.ts',
     'src/models/machines/MachineSDK.ts',
     'tests/fixtures/atmospheric-ux.html',
     'tests/e2e/atmospheric-ux.spec.ts',
@@ -88,13 +91,19 @@ test('atmospheric processes preserve readable status, ledger and shared stock ac
   await panel.getByRole('status').scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(out, 'console-blocked.png') });
   await page.getByRole('button', { name: 'Panel', exact: true }).click();
-  const summary = panel.locator('summary');
+  const summary = panel.locator('summary').filter({ hasText: 'Process ledger' });
   await summary.focus();
   await page.keyboard.press('Enter');
-  await expect(panel.locator('dl')).toBeVisible();
+  await expect(summary.locator('..').locator('dl')).toBeVisible();
   await audit('Open ledger');
   await summary.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(out, 'process-ledger.png') });
+  await panel.getByTestId('atmospheric-budget').locator('summary').click();
+  await expect(panel.getByTestId('temperature-effect')).toContainText('not modelled');
+  await expect(panel.getByTestId('atmospheric-budget').locator('dd')).toHaveText(['3','0','11','4']);
+  await audit('Atmospheric budget');
+  await panel.getByTestId('temperature-effect').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(out, 'atmospheric-budget.png') });
   await page.getByRole('button', { name: 'Paused', exact: true }).click();
   await expect(panel.getByRole('status')).toContainText('Paused');
   await expect(panel.getByRole('button', { name: 'Resume process' })).toBeVisible();
@@ -109,6 +118,23 @@ test('atmospheric processes preserve readable status, ledger and shared stock ac
   await scope.evaluate(el => { el.scrollTop = 0; });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: path.join(out, 'moxie.png') });
+  await page.getByRole('button', { name: 'Factory', exact: true }).click();
+  await expect(page.getByTestId('factory-send-oxygen')).toBeVisible();
+  await expect(page.getByTestId('factory-send-slag')).toBeVisible();
+  await expect(page.getByTestId('factory-collect-oxygen')).toBeVisible();
+  await expect(page.getByTestId('factory-collect-slag')).toBeVisible();
+  await expect(page.getByTestId('factory-send-iron')).toHaveCount(0);
+  await page.getByTestId('factory-batches').fill('2');
+  await expect(page.getByTestId('factory-order-summary')).toContainText('2 Oxygen');
+  await expect(page.getByTestId('factory-order-summary')).toContainText('2 Slag');
+  const power = page.getByTestId('factory-process-power');
+  await expect(power).toHaveText('24 kW while processing · wired factory required');
+  expect(await power.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await power.evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: path.join(out, 'factory-process-power.png') });
+  await audit('Factory three co-products');
+  await page.getByTestId('factory-send-slag').evaluate(el => el.scrollIntoView({ block: 'center' }));
+  await page.screenshot({ path: path.join(out, 'factory-coproduct-controls.png') });
   expect(errors).toEqual([]);
   const after = hashes();
   expect(after).toEqual(before);

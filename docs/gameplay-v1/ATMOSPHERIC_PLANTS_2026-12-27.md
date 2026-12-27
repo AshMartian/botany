@@ -49,3 +49,29 @@ The procedural models have distinct intake/reactor/tank layouts, SVG catalog ico
 ## Validation
 
 Final results are recorded with the release handoff. Dedicated tests cover powered cycles, shortages, both-product capacity, power fractions, pause/reload, malformed saves, unchanged resource histories, real gas-pipe export, physical water hauling, shared walk-up readings, optional quests, UI transfers, model geometry and collisions. UI checks are Chromium desktop/touch emulation, not physical-device or calibrated performance certification.
+
+## Factory co-products and recovery
+
+New **Iron Oxide Electrolysis** and **Silica Oxide Electrolysis** profiles run only in a powered industrial factory bay. Each uses 2 ore for 1 refined Iron/Silicon, 1 Oxygen and 1 Slag per 20-second cycle, at 24 kW nominal process demand. These are explicit game-scaled separation profiles, not an assertion that every ordinary smelting route liberates oxygen. Existing wet and ordinary ore recipes are unchanged. NASA describes [molten-regolith electrolysis producing oxygen and iron/silicon alloys](https://ntrs.nasa.gov/citations/20240013999).
+
+All recipe outputs settle atomically. A product can follow its own internal conveyor, or remain in the shared factory buffer. Gas pipes can export shared-buffer oxygen into storage or other existing gas endpoints. An Iron conveyor cannot hide unrouted Oxygen/Slag collection controls. Capacity includes every product; no gas is silently discarded when its outlet is full. New outputs survive inlets, belt custody, collection and reload using the existing inventory ledger.
+
+Slag is a visible mineral inventory item and can be reused with **Mix Slag Concrete**: 3 Slag + 1 Water → 4 Concrete. This is aggregate recycling, not a source of new metal or water. Construction forecasts credit all queued co-products, track dedicated outputs by item, and show their actual producer without counting the same intermediate twice.
+
+| Method | Products to handle | Status |
+| --- | --- | --- |
+| Oxide electrolysis | Refined material, oxygen, refractory slag | Implemented explicit factory profiles |
+| Water electrolysis + Sabatier | Methane, oxygen, internal returned water | Implemented integrated plant |
+| CO₂ electrolysis (MOXIE) | Oxygen, carbon-monoxide exhaust | Implemented; CO is recorded as vented |
+| Hydrogen reduction of an oxide | Metal, water/steam, gangue | Future distinct process; not free oxygen from an existing recipe |
+| Carbon-based reduction | Metal, CO/CO₂ exhaust, slag | Future distinct process; not assigned to all smelting |
+
+## Local and global atmospheric accounting
+
+`ProductionState.emissions` records completed-cycle atmospheric CO₂ intake and vented CO independently, with per-installation counters and explicit saved geographic anchors where available. Global totals persist when a plant is dismantled. Reloading, partial work, blocked output, paused operation and stored gases produce no duplicate emissions. Legacy unit histories are retained but are not guessed/backfilled into a new global ledger.
+
+CO is not a significant direct greenhouse gas like CO₂. It affects atmospheric chemistry indirectly on Earth; that is not a validated Mars CO₂-equivalent factor. [NOAA's explanation](https://gml.noaa.gov/education/isotopes/otherisotopes.html) supports keeping species separate. MOXIE conversion does not destroy planetary carbon: CO₂-derived carbon remains in its CO exhaust. Stored methane/oxygen are not atmospheric releases.
+
+The UI therefore says **Temperature effect: not modelled**. These normalized process counters are not tonnes, ppm, a local plume concentration or a computed global temperature. No per-cycle Kelvin increase, Earth GWP coefficient, weather fog change or claimed cooling benefit is attached.
+
+A future climate coupling must first map process units to calibrated species mass and stored chemical energy. Local waste heat needs an air/ground energy budget and transport; global warming needs background atmospheric mass, pressure, radiative effects and Mars photochemistry. Electrical input is not automatically all waste heat because products can store chemical energy. Neither local process heat nor optical dust/fog should be mistaken for a planetary greenhouse-temperature simulation.

@@ -4,7 +4,7 @@ import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
 import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
 import { beltKey, isModular } from './FactoryEnergy';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import { wiredSites, beltSpeed, BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import { getMachineDemandKw, getMachineGenerationKw, MachineRegistry } from './MachineSDK';
@@ -447,8 +447,6 @@ export function automationFlow({
                 ? 'Disconnect idle loads or cable another generator.'
                 : 'Wire a generator to the factory or a relay.'
             );
-          if (unit && index !== undefined && outputPaths(unit, index)?.length === 0)
-            return blocked('Output queued', 'Clear the receiving machine or resume its conveyor.');
         }
         const recipe = order.recipeId && CraftingRegistry.getById(order.recipeId);
         if (!recipe || !order.batches)
@@ -457,6 +455,13 @@ export function automationFlow({
             order.status === 'Batch order complete' ? 'Order complete' : 'No order',
             space + ' items · Select a recipe and save a batch count.'
           );
+        if (unit && index !== undefined)
+          for (const id of Object.keys(recipeOutputs(recipe)))
+            if (outputPaths(unit, index, id)?.length === 0)
+              return blocked(
+                'Output queued',
+                'Clear the ' + item(id) + ' receiving machine or resume its conveyor.'
+              );
         if ((recipe.level ?? 1) > level)
           return blocked(
             'Level ' + recipe.level + ' required',
@@ -531,7 +536,12 @@ export function automationFlow({
             need: { itemId: resource, quantity: short },
           };
         }
-        if (used - inputs.reduce((n, [, q]) => n + q, 0) + recipe.outputQuantity > capacity)
+        if (
+          used -
+            inputs.reduce((n, [, q]) => n + q, 0) +
+            Object.values(recipeOutputs(recipe)).reduce((n, q) => n + q, 0) >
+          capacity
+        )
           return blocked('Output full', 'Collect finished stock or connect a conveyor.');
         for (const [resource, q] of inputs)
           if (!unit?.belts?.some((b) => b.to === index && b.item === resource))
