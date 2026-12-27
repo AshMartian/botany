@@ -106,7 +106,10 @@ const relevantStock = computed(() => [
       }}
     </button>
     <p class="transfer-help">
-      <template v-if="process.inputs.water">Load Water canisters using Move items, a conveyor or Terr-D. Utility tank water is separate.</template>
+      <template v-if="process.inputs.water"
+        >Load Water canisters using Move items, a conveyor or Terr-D. Utility tank water is
+        separate.</template
+      >
       Collect gases from the item buffer or route them through gas pipes.
     </p>
     <small>Gas counts are normalized canister units; Water counts are litres.</small>
@@ -130,7 +133,7 @@ const relevantStock = computed(() => [
           <dd>{{ ledger?.waterRecycled ?? 0 }} L</dd>
         </div>
         <div>
-          <dt>Electric work</dt>
+          <dt title="Base power × productive cycle time; excludes standby and grid distribution.">Nominal process energy</dt>
           <dd>{{ (ledger?.workKwh ?? 0).toFixed(3) }} kWh</dd>
         </div>
       </dl>

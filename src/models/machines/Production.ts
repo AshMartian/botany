@@ -1,3 +1,4 @@
+import { recordEmission, validEmissions, type EmissionLedger } from './EmissionLedger';
 import {
   advanceAtmosphere,
   validAtmosphericLedger,
@@ -160,6 +161,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
 import { validSurveyEquipment, type SurveyEquipmentState } from '../terrain/SurveyEquipment';
 
 export interface ProductionState {
+  emissions?: EmissionLedger;
   surveyEquipment?: SurveyEquipmentState;
   buildFreight?: BuildFreight[];
   lineSites?: Record<string, LineSite>;
@@ -443,7 +445,12 @@ export function advanceProduction(
       for (const bay of unit.bays ?? []) if (bay?.batches) bay.status = unit.status;
       continue;
     }
-    if (advanceAtmosphere(unit, site.blueprintId, efficiency)) continue;
+    if (
+      advanceAtmosphere(unit, site.blueprintId, efficiency, (event) =>
+        recordEmission(state, site, event)
+      )
+    )
+      continue;
     if (site.blueprintId === 'rover_pad_01') {
       const center = worldPosition(site, origin);
       const targets = sites
@@ -885,6 +892,10 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid district route settings.');
   if (state.excavation !== undefined && !isExcavation(state.excavation))
     throw new Error('Invalid excavation save. Terrain and stock retained for recovery.');
+  if (state.emissions !== undefined && !validEmissions(state.emissions))
+    throw new Error(
+      'Invalid species emissions ledger. Climate and resource records retained for recovery.'
+    );
   const deck = state.flightDeck;
   if (
     deck !== undefined &&

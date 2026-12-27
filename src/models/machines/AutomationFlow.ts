@@ -1,3 +1,4 @@
+import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
@@ -638,6 +639,29 @@ export function automationFlow({
         unit.service ? status.split(' · ')[0] : unit.cargo ? load : 'Pickup · ' + load,
         detail,
         unit.cargo ? unit.destinationId : unit.sourceId
+      );
+    }
+    const atmosphere = atmosphericProcess(type);
+    if (atmosphere) {
+      for (const [resource, q] of Object.entries(atmosphere.inputs))
+        if ((unit?.stock[resource] ?? 0) < q)
+          return {
+            ...blocked('Need water', 'Deliver Water canisters by conveyor, Terr-D or Move items.'),
+            need: { itemId: resource, quantity: q - (unit?.stock[resource] ?? 0) },
+          };
+      const consumed = Object.values(atmosphere.inputs).reduce((n, q) => n + q, 0);
+      const made = Object.values(atmosphere.outputs).reduce((n, q) => n + q, 0);
+      if (used - consumed + made > capacity)
+        return blocked(
+          'Output full',
+          'Make room for every gas co-product. No water is spent while blocked.'
+        );
+      return reading(
+        'running',
+        atmosphere.name,
+        (status || 'Atmospheric intake ready') + ' · ' + space + ' items',
+        undefined,
+        (unit?.progress ?? 0) / atmosphere.seconds
       );
     }
     if (type === 'excavator_01' || type === 'polar_harvester_01') {
