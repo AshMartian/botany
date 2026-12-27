@@ -8,10 +8,13 @@ mkdir -p "$store"
 exec 9>"$home/lock"
 flock 9
 tmp=$(mktemp -d "$home/build.XXXXXXXX")
+# Keep the archive, generated modules, and test output in private temporary
+# storage. Only the installed dependency cache and accepted releases persist.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/terraform-app.XXXXXXXX")
 pid=''
 cleanup() {
   if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; fi
-  rm -rf "$tmp"
+  rm -rf "$scratch" "$tmp"
 }
 trap cleanup EXIT
 branch=refs/heads/main
@@ -40,7 +43,7 @@ if [[ ${1:-} == --rollback ]]; then
 fi
 mode=${1:-}
 echo "Preparing $branch at $rev"
-cd "$tmp"
+cd "$scratch"
 if [[ ${1:-} == --artifact ]]; then
   # Explicit bootstrap of an already compiled app before the first main release.
   cp -a --reflink=auto "$2" dist-app
@@ -53,13 +56,15 @@ else
   done
   git -C "$repo" archive "$rev" "${paths[@]}" | tar xf -
   if [[ -n $(find . -type l -print -quit) ]]; then echo 'Source symlinks are not supported' >&2; exit 1; fi
-  if ! cmp -s package-lock.json "$home/deps/package-lock.json" ||
-     ! cmp -s package.json "$home/deps/package.json" || [[ ! -x "$home/deps/node_modules/.bin/vite" ]]; then
-    mkdir deps
-    cp package*.json deps/
-    (cd deps && npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefer-offline)
+  if node "$home/tools/dependency-cache.cjs" "$scratch" "$home/deps"; then
+    echo "Reusing matching npm dependencies"
+  else
+    echo "Installing dependencies for the committed package and lockfile"
+    mkdir "$tmp/deps"
+    cp package*.json "$tmp/deps/"
+    (cd "$tmp/deps" && npm ci --include=dev --ignore-scripts --no-audit --no-fund --prefer-offline)
     rm -rf "$home/deps"
-    mv deps "$home/deps"
+    mv "$tmp/deps" "$home/deps"
   fi
   ln -s "$home/deps/node_modules" node_modules
   # Older main revisions predate the shared app packaging. Only supply missing shell files.
@@ -100,7 +105,7 @@ test -f dist-app/game-sw.js
 test -z "$(find dist-app -type l -print -quit)"
 find dist-app/assets -type f \( -name '*.js' -o -name '*.css' \) -size +4k -exec gzip -k -5 '{}' +
 # Run the very same server used by the permanent loopback listener.
-node "$home/tools/host.cjs" "$tmp/dist-app" 14176 &
+node "$home/tools/host.cjs" "$scratch/dist-app" 14176 &
 pid=$!
 for _ in {1..50}; do
   kill -0 "$pid"

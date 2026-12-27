@@ -16,7 +16,7 @@ mkdir -p "$home/tools" "$home/pwa" "$units" "$(dirname "$hook")"
 printf '%s\n' "$repo" >"$home/repo"
 node_modules/.bin/esbuild scripts/release/local/host.mjs --bundle --platform=node --outfile="$home/tools/host.cjs"
 install -m755 scripts/release/local/publish.sh "$home/tools/"
-cp scripts/release/local/check.mjs "$home/tools/"
+cp scripts/release/local/{check.mjs,dependency-cache.cjs} "$home/tools/"
 ln -sfnT ../deps/node_modules "$home/tools/node_modules"
 # The deployment shell is also available to main commits predating PWA packaging.
 cp -r vite.app.config.ts index.html public/{app-icon.svg,manifest.webmanifest,icons,game-sw.js} "$home/pwa/"
