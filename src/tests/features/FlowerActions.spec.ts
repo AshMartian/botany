@@ -331,3 +331,38 @@ it('plants in glass, replaces a habitat tray, and only grows a persistent pot wi
   );
   expect(bio.planters).toEqual({});
 });
+
+it('awards discovery XP once, persists both parents and propagates a lab rename to copies and planted seeds', async () => {
+  const { p, pack, bed } = await colony();
+  expect(await p.harvestFlower('dome', 0)).toBe(true);
+  expect(await p.harvestFlower('dome', 1)).toBe(true);
+  const [a, a2, b, b2] = pack.items;
+  const genes = crossFlower(wildFlower('dome', 0), wildFlower('dome', 1));
+  expect(
+    await p.spliceSeeds('lab', a.stackId, b.stackId, {
+      art: { glow: { target: 'all', pattern: 'dots' } },
+    })
+  ).toBe(false);
+  expect(pack.items).toHaveLength(4);
+  expect(await p.spliceSeeds('lab', a.stackId, b.stackId, {}, ' Evening   bells ')).toBe(true);
+  expect(p.data.biology?.botany?.xp).toBe(25);
+  expect(await p.spliceSeeds('lab', a2.stackId, b2.stackId)).toBe(true);
+  expect(p.data.biology?.botany?.xp).toBe(25);
+  expect(pack.items.map((x) => x.flower?.name)).toEqual(['Evening bells', 'Evening bells']);
+  expect(await p.plantFlower('dome', 2, pack.items[0].stackId)).toBe(true);
+  expect(await p.renameSpecies('lab', wildFlower('dome', 0).key, 'Bad')).toBe(false);
+  expect(await p.renameSpecies('lab', genes.key, 'A'.repeat(49))).toBe(false);
+  expect(await p.renameSpecies('lab', genes.key, 'Dusk')).toBe(true);
+  p.$reset();
+  expect(await p.load()).toBe(true);
+  await pack.forceRefreshInventory(player);
+  expect(bed()?.flowers?.[2]?.genes.name).toBe('Dusk');
+  expect(pack.items[0].name).toBe('Dusk seed');
+  expect(p.data.biology?.botany?.species[genes.key].parents).toEqual([
+    a.flower?.key,
+    b.flower?.key,
+  ]);
+  expect(await p.renameSpecies('lab', genes.key, '')).toBe(true);
+  expect(pack.items[0].flower).toEqual(genes);
+  expect(bed()?.flowers?.[2]?.genes).toEqual(genes);
+});

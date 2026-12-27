@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, ref, watch } from 'vue';
+import { progress, discoveryXP } from '@/models/biology/Botany';
+import type { PlantArt } from '@/models/biology/PlantArt';
+import PigmentEditor from './PigmentEditor.vue';
 import { seedSize } from '@/models/biology/HomePlanters';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -18,7 +21,16 @@ const production = useProductionStore(),
   pack = useInventoryStore(),
   machines = useMachineStore();
 const unlocked = computed(() => (production.data.biology?.research ?? 0) >= 96);
-const level = computed(() => production.data.biology?.flowerStudy ?? 0);
+const stats = computed(() => progress(production.data.biology));
+const level = computed(() => stats.value.controls);
+const customName = ref('');
+function edit(art?: PlantArt) {
+  const next = { ...dials.value };
+  if (art) next.art = art;
+  else delete next.art;
+  dials.value = next;
+  message.value = '';
+}
 const soil = computed(() => production.data.units[props.id]?.stock.soil ?? 0);
 const pending = ref(false),
   message = ref('');
@@ -51,8 +63,12 @@ const parents = computed(() =>
 const hybrid = computed(() => {
   const [left, right] = parents.value;
   if (!left || !right || left.id === right.id) return;
-  return crossFlower(left.genes, right.genes, dials.value);
+  const result = crossFlower(left.genes, right.genes, dials.value);
+  return production.data.biology?.botany?.species[result.key]?.genes ?? result;
 });
+const known = computed(
+  () => hybrid.value && production.data.biology?.botany?.species[hybrid.value.key]
+);
 watch(
   seeds,
   (items) => {
@@ -72,11 +88,15 @@ watch(
   { immediate: true }
 );
 watch([a, b, () => props.id], () => {
+  customName.value = '';
   dials.value = {};
 });
-watch(level, (lvl, oldLevel) => {
-  if (lvl < oldLevel) dials.value = {};
-});
+watch(
+  () => stats.value.level,
+  (lvl, oldLevel) => {
+    if (lvl < oldLevel) dials.value = {};
+  }
+);
 watch(
   () => props.id,
   () => {
@@ -115,6 +135,14 @@ async function submit(study = false) {
   message.value = '';
   try {
     if (study) await production.studyFlowers(props.id);
+    else if (customName.value.trim() && !known.value)
+      await production.spliceSeeds(
+        props.id,
+        a.value,
+        b.value,
+        { ...dials.value },
+        customName.value
+      );
     else await production.spliceSeeds(props.id, a.value, b.value, { ...dials.value });
     message.value = production.message;
   } finally {
@@ -188,6 +216,15 @@ async function submit(study = false) {
       </div>
       <template v-if="hybrid">
         <SeedPreview :genes="hybrid" />
+        <PigmentEditor
+          v-if="stats.level >= 5"
+          :level="stats.level"
+          :genes="hybrid"
+          :changes="dials.art"
+          :disabled="pending"
+          @change="edit"
+        />
+
         <div class="traits">
           <small class="ancestry"
             >{{ originKinds(hybrid).join(' × ') }} · Gen {{ hybrid.generation }} ·
@@ -254,9 +291,26 @@ async function submit(study = false) {
       </button>
       <div v-if="paused" class="hint">Enable the lab to continue.</div>
       <div v-else-if="level < controls.length && !soil" class="hint">
-        Load soil into the lab to unlock the next trait.
+        Earn Bio XP or load soil to unlock the next trait.
       </div>
       <template v-if="hybrid">
+        <label v-if="!known" class="nickname">
+          <span>Species name <small>Optional</small></span>
+          <input
+            v-model="customName"
+            maxlength="48"
+            :placeholder="hybrid.name"
+            :disabled="pending"
+            aria-label="Species name"
+          />
+        </label>
+        <div class="bonus">
+          {{
+            known
+              ? 'Already catalogued · No new discovery XP'
+              : 'New discovery · +' + discoveryXP + ' Bio XP'
+          }}
+        </div>
         <button class="splice" type="button" :disabled="paused || pending" @click="submit()">
           Splice seeds
         </button>
@@ -269,6 +323,37 @@ async function submit(study = false) {
   </section>
 </template>
 <style scoped>
+.nickname {
+  display: grid;
+  gap: 5px;
+}
+.nickname span {
+  display: flex;
+  justify-content: space-between;
+}
+.nickname small {
+  color: #9fc3b6;
+}
+.nickname input {
+  min-width: 0;
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: #e0fff0;
+  background: #0f2226;
+  border: 1px solid #497971;
+  border-radius: 7px;
+  padding: 9px;
+}
+.nickname input::placeholder {
+  color: #9cbdb5;
+}
+.bonus {
+  color: #b7ed9a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .seed-bench,
 .bench-locked {
   font:

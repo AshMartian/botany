@@ -1,3 +1,4 @@
+import { type Botany, validBook, discoverGrove, labTick } from './Botany';
 import { type FlowerPlot, validPlots, wildFlower, flowerBeds } from './FlowerGenes';
 import { budStart } from './DomeProfile';
 import { rootLinks } from './RootNetwork';
@@ -73,6 +74,7 @@ export interface SoilPatch extends Point2 {
 export interface Biosphere {
   research: number;
   flowerStudy?: number;
+  botany?: Botany;
   planters?: Planters;
   waste: number;
   beds: Record<string, Habitat>;
@@ -138,6 +140,7 @@ export function validBiosphere(b: Biosphere) {
   return (
     record(b) &&
     whole(b.research, 96) &&
+    (b.botany === undefined || validBook(b.botany)) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
     (b.planters === undefined || validPlanters(b.planters)) &&
     range(b.waste, 24) &&
@@ -439,6 +442,7 @@ export function advanceBiology(
     }
     if (type === LAB) {
       const researcher = crew[assigned++];
+      if (researcher) labTick(b);
       const block = studyBlock(b);
       if (block || !researcher) {
         unit.status = block || 'Waiting for a rested, housed colonist';
@@ -506,6 +510,7 @@ export function advanceBiology(
     succession(id, h, b, glass, quality, gardener);
     if (glass || (h.growth >= 0.72 && b.research >= 70))
       advanceGrove(s, sites, h, glass, !!gardener);
+    discoverGrove(b, h);
     if (!glass && h.health === 0) {
       unit.status = 'Dome lost · dismantle and replant';
       continue;

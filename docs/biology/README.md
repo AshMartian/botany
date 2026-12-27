@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4)
+[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4) · [Breed a glowing hybrid](encyclopedia.mp4)
 
 ![Two branches of living domes surround the residential tower](seven-generations.jpg)
 
@@ -97,12 +97,44 @@ This 27-second demo uses the game’s biology panel in the same test settlement,
 1. Bring a living dome to 72% growth and study **Forest succession**. Three wildflower beds appear at 25% forest coverage. Keep the dome fed. Healthy plants take about 75 simulation seconds to mature before bonuses from gardeners and lantern moths.
 2. Open the dome with **F** or select it in **N**. Under **Flower beds**, harvest a mature bloom for two individual seed packets. Leave two inventory slots free. The flower returns to 55% growth. Colonists tend food crops and leave these flowers for you.
 3. Finish **Lantern moths** at 96 research points. Open a staffed, fully powered Biological Research Center at the exterior terminal beside its door. In **Seed workbench**, choose two packets. Try seeds from different beds. Drag the preview to rotate it and scrub from sprout to seed head.
-4. Splice with inherited traits using just the two parent seeds, or load soil and spend one unit on each permanent control in order. Size ranges from 0.65× to 1.45×, petal count from 4 to 14, and curl from 0% to 100%. **Splice seeds** exchanges the two selected packets for one new seed.
+4. Splice with inherited traits or use the controls earned through Bio XP. You can also spend one soil per study to unlock the first three controls early. Size ranges from 0.65× to 1.45×, petal count from 4 to 14, and curl from 0% to 100%. Leave **Species name** blank for a generated name or enter your own. **Splice seeds** exchanges the two selected packets for one new seed.
 5. Return to **Flower beds**, choose your packet and use **Replace** on a bed. This spends one packet and eight nutrients. Harvest the old plant first if you want to keep its seeds. When the offspring matures, you can harvest it and use either seed as a parent again.
 
 [Desktop console](desktop-workbench.jpg) · [Phone console](phone-workbench.jpg) · [Exterior terminal](seed-workbench.jpg) · [See the same offspring in the left flower bed](amber-lace.jpg)
 
 The [specimen generator](../../src/models/biology/Specimen.ts) draws the same plant for both views from a saved set of traits. Each packet carries its generation, drawing seed, color, form and dial values. The save contains a fixed number of traits regardless of ancestry. Older flower packets and beds remain usable. Background canopy, food crops, moths and dome spores keep their own growth systems.
+
+## Botanical encyclopedia
+
+[Watch Vesper Heart unlock glow colour](encyclopedia.mp4) · [See the gradient editor](gradient-editor.jpg) · [Compare species at night](botanical-night.jpg)
+
+![Vesper Heart and its two parents in the Botanical encyclopedia](botanical-atlas.jpg)
+
+The walkthrough uses scripted input in the game's workbench and encyclopedia. A test colony starts with 14 discoveries, four packets and 455 Bio XP. Creating Vesper Heart brings it to 480 XP and unlocks level 9.
+
+Open **Botanical encyclopedia** at a Biological Research Center. Filter by flowers, trees, vines or fungi. Search for a name or an inherited type, then drag a specimen to rotate it. Switch to **Night** to compare glowing markings. Select a parent or descendant to follow the family across pages.
+
+At a staffed, powered lab, enter a new name for a lab creation and choose **Save name**. **Use default** restores its procedural name. Renaming updates packets, planted copies and family links. Wild plants and natural offspring keep their own names. Discoveries stay in the book even after the last plant is gone. Older saves recover existing seeds and plants, but some older varieties have no recorded parents or origin.
+
+### Bio levels
+
+The colony earns **25 Bio XP** the first time a splice produces a new species. Repeating an identical cross gives another seed with the existing name. Each powered lab with a researcher contributes **1 XP per 30 simulation seconds** to the shared total, even after the final research project. Open **Level rewards** to see the next unlock. Earlier soil studies count toward these levels.
+
+| Level | Total XP | Control |
+| --- | ---: | --- |
+| 1 | 0 | Splice seeds after Lantern moths research |
+| 2 | 25 | Size |
+| 3 | 55 | Foliage, lobes and petals |
+| 4 | 90 | Curl |
+| 5 | 140 | Flower and mushroom cap gradients and patterns |
+| 6 | 200 | Leaf gradients and patterns |
+| 7 | 275 | Stem and root gradients and patterns |
+| 8 | 365 | Bioluminescence and emission patterns |
+| 9 | 480 | Glow colour |
+
+In **Colour & light**, select **Bloom**, **Leaf** or **Stem**. Click the three swatches to pick colours and slide the middle stop to shift the transition. Try a smooth wash, veins, stripes or dots. **Inherit** reverts that part to the parents' contribution. When both parents carry a gradient for the same part, A supplies the start and B the end. The offspring takes the middle colour and pattern from either parent and averages their midpoint positions.
+
+Under **Glow**, choose the whole plant or a region and try a wash, dots, lines or spores. The glowing spore marks sit on the plant surface. They do not release particles or illuminate nearby objects. The glow pattern, target and colour pass together from a parent. The same traits appear on the seed preview, the grown plant and its encyclopedia entry.
 
 ## Plant a grove
 
@@ -130,7 +162,7 @@ The [climbing code](../../src/models/biology/ClimbingVines.ts) follows the trunk
 
 ### Read a seed name
 
-Names are automatic. In **Spiral Ember coil bloom · YQCA**, *Spiral* reflects high curl, *Ember* is the pigment group and *coil bloom* means a vine with flower ancestry. The short code helps distinguish similar seeds. New seeds can also carry *Dwarf* or *Giant* for size, *Plumed* for a high leaf or petal count, or *Lance* for low curl. Size takes precedence. Existing saved names stay intact. The seed key still identifies the variety.
+The default name describes the plant. In **Spiral Ember coil bloom · YQCA**, *Spiral* reflects high curl, *Ember* is the pigment group and *coil bloom* means a vine with flower ancestry. The short code helps distinguish similar seeds. New seeds can also carry *Dwarf* or *Giant* for size, *Plumed* for a high leaf or petal count, or *Lance* for low curl. Size takes precedence. You can still search for the original name in the [encyclopedia](#botanical-encyclopedia) after renaming a species.
 
 ### Give branches room
 

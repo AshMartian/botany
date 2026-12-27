@@ -1,4 +1,5 @@
 import alea from 'alea';
+import { inheritArt, validArt, type PlantArt } from './PlantArt';
 
 // A short, portable description of a game asset. Parents are folded into
 // a fixed-size drawing seed so a long lineage never grows the save record.
@@ -19,6 +20,7 @@ export interface FlowerGenes {
   // The first entry supplies the growth habit. Older seeds are pure
   // flowers, including flowers with the original curling 'vine' form.
   kinds?: PlantKind[];
+  art?: PlantArt;
 }
 export const kindOf = (g: FlowerGenes): PlantKind => g.kinds?.[0] ?? 'flower';
 export const originKinds = (g: FlowerGenes): PlantKind[] => g.kinds?.slice() ?? ['flower'];
@@ -28,7 +30,7 @@ function validKinds(kinds: unknown) {
   for (const kind of kinds) if (!plantKinds.includes(kind)) return false;
   return new Set(kinds).size === kinds.length;
 }
-export type Dials = Partial<Pick<FlowerGenes, 'size' | 'petals' | 'curl'>>;
+export type Dials = Partial<Pick<FlowerGenes, 'size' | 'petals' | 'curl'>> & { art?: PlantArt };
 export interface FlowerPlot {
   genes: FlowerGenes;
   growth: number;
@@ -60,6 +62,7 @@ export function validFlower(value: unknown): value is FlowerGenes {
     inRange(g.petals, 4, 14) &&
     inRange(g.curl, 0, 1) &&
     forms.includes(g.form) &&
+    validArt(g.art) &&
     validKinds(g.kinds)
   );
 }
@@ -156,6 +159,7 @@ export function varyPlant(parent: FlowerGenes, salt: string): FlowerGenes {
     size: round(Math.max(0.65, Math.min(1.45, parent.size + 0.1 * rand() - 0.05))),
     petals: Math.max(4, Math.min(14, parent.petals + Math.floor(3 * rand()) - 1)),
     curl: round(Math.max(0, Math.min(1, parent.curl + 0.16 * rand() - 0.08))),
+    ...(parent.art ? { art: parent.art } : {}),
     ...(parent.kinds ? { kinds: originKinds(parent) } : {}),
   });
 }
@@ -166,7 +170,8 @@ export function crossFlower(a: FlowerGenes, b: FlowerGenes, dials: Dials = {}): 
     !dials ||
     typeof dials !== 'object' ||
     Array.isArray(dials) ||
-    Object.keys(dials).some((k) => !['size', 'petals', 'curl'].includes(k)) ||
+    Object.keys(dials).some((k) => !['size', 'petals', 'curl', 'art'].includes(k)) ||
+    !validArt(dials.art) ||
     (dials.size !== undefined && !inRange(dials.size, 0.65, 1.45)) ||
     (dials.petals !== undefined &&
       (!Number.isInteger(dials.petals) || !inRange(dials.petals, 4, 14))) ||
@@ -181,7 +186,9 @@ export function crossFlower(a: FlowerGenes, b: FlowerGenes, dials: Dials = {}): 
   const petals = dials.petals ?? Math.round((a.petals + b.petals) / 2);
   const curl = dials.curl ?? round(a.curl * 0.4 + b.curl * 0.6);
   const form = rand() < 0.55 ? a.form : b.form;
-  const seed = alea(a.key, b.key, size, petals, curl).uint32();
+  const base = alea(a.key, b.key, size, petals, curl).uint32();
+  const art = inheritArt(a.art, b.art, dials.art, base);
+  const seed = art ? alea(base, JSON.stringify(art)).uint32() : base;
   // Keep the first parent's silhouette and graft each inherited structure
   // onto it once. Repeated crosses never grow an unbounded family tree.
   const kinds = [...new Set([...originKinds(a), ...originKinds(b)])];
@@ -190,6 +197,7 @@ export function crossFlower(a: FlowerGenes, b: FlowerGenes, dials: Dials = {}): 
     ...(kinds.length === 1 && kinds[0] === 'flower' ? {} : { kinds }),
     // Adjusting the dials must not rotate the whole plant or reroll the stem.
     shapeSeed: rand.uint32(),
+    ...(art ? { art } : {}),
     hue: round(hue),
     size,
     petals,

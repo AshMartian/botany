@@ -1,3 +1,12 @@
+import {
+  book,
+  progress,
+  discover,
+  discoveryXP,
+  requireControls,
+  named,
+  indexPlants,
+} from '@/models/biology/Botany';
 import type { Point2 } from '@/models/machines/Spatial';
 import { groundIssue, groundPlan } from '@/models/biology/GroundPlan';
 import { addPlant } from '@/models/biology/GrovePlants';
@@ -98,12 +107,13 @@ function addSeeds(items: ProductionDraft['items'], genes: FlowerGenes, quantity:
 const traits = ['size', 'petals', 'curl'] as const;
 export function studyFlowers(draft: ProductionDraft, id: string) {
   const bio = lab(draft, id);
-  const level = bio.flowerStudy ?? 0;
+  const level = progress(bio).controls;
   if (level >= traits.length) throw Error('All plant controls are unlocked.');
   const stock = unitFor(draft.production, id).stock;
   if (!stock.soil) throw Error('Load one Soil into the research center.');
   stock.soil--;
   bio.flowerStudy = level + 1;
+  book(bio);
   return level === 1
     ? 'Unlocked foliage, lobes and petals.'
     : 'Unlocked plant ' + traits[level] + ' control.';
@@ -114,16 +124,63 @@ export function spliceSeeds(
   id: string,
   aStackId: string,
   bStackId: string,
-  dials: Dials = {}
+  dials: Dials = {},
+  name = ''
 ) {
-  const level = lab(draft, id).flowerStudy ?? 0;
+  const bio = lab(draft, id);
   if (aStackId === bStackId) throw Error('Choose two different seed packets.');
-  if (traits.slice(level).some((key) => dials?.[key] !== undefined))
-    throw Error('Study plants to unlock that control.');
-  const child = crossFlower(seed(draft, aStackId), seed(draft, bStackId), dials);
+  requireControls(bio, dials);
+  const a = seed(draft, aStackId),
+    b = seed(draft, bStackId);
+  const child = crossFlower(a, b, dials);
+  const existing = bio.botany?.species[child.key];
+  const original = child.name;
+  child.name = existing?.genes.name ?? named(name, original);
   const remaining = draft.items.filter((i) => i.stackId !== aStackId && i.stackId !== bStackId);
   draft.items = addSeeds(remaining, child, 1);
-  return child.name + ' seed added to inventory.';
+  discover(bio, a);
+  discover(bio, b);
+  if (existing) return child.name + ' seed added · Already catalogued.';
+  const before = progress(bio);
+  discover(bio, child, 'lab', [a.key, b.key]).original = original;
+  book(bio).xp += discoveryXP;
+  const after = progress(bio);
+  return (
+    child.name +
+    ' discovered · +' +
+    discoveryXP +
+    ' Bio XP' +
+    (after.level > before.level
+      ? ' · Level ' + after.level + ' · ' + after.stage.label + ' unlocked'
+      : '')
+  );
+}
+
+export function renameSpecies(draft: ProductionDraft, id: string, key: string, name: string) {
+  const bio = lab(draft, id);
+  const entry = bio.botany?.species[key];
+  if (entry?.source !== 'lab') throw Error('Choose a species created at the lab.');
+  const label = named(name, entry.original);
+  entry.genes.name = label;
+  function update(plot: FlowerPlot) {
+    if (plot.genes.key === key) plot.genes = { ...plot.genes, name: label };
+  }
+  for (const item of draft.items)
+    if (item.flower?.key === key) {
+      item.flower = { ...item.flower, name: label };
+      item.name = label + ' seed';
+    }
+  for (const h of Object.values(bio.beds)) {
+    h.plants?.forEach(update);
+    h.flowers?.forEach(update);
+  }
+  for (const slots of Object.values(bio.planters ?? {})) Object.values(slots).forEach(update);
+  return 'Species renamed to ' + label + '.';
+}
+
+export function recoverSpecies({ production, items }: ProductionDraft) {
+  if (production.biology) indexPlants(production.biology, items);
+  return '';
 }
 
 export function harvestFlower(draft: ProductionDraft, id: string, index: number) {
@@ -150,6 +207,7 @@ export type PlantAction =
 
 function takeSeed(draft: ProductionDraft, stackId: string) {
   const genes = seed(draft, stackId);
+  if (draft.production.biology) discover(draft.production.biology, genes);
   draft.items = draft.items.filter((item) => item.stackId !== stackId);
   return { ...genes };
 }
@@ -157,6 +215,7 @@ function takeSeed(draft: ProductionDraft, stackId: string) {
 function collectPlant(draft: ProductionDraft, plot: FlowerPlot) {
   if (plot.growth !== 1) throw Error('Wait for the plant to mature.');
   draft.items = addSeeds(draft.items, plot.genes, 2);
+  if (draft.production.biology) discover(draft.production.biology, plot.genes);
   plot.growth = 0.55;
   return 'Collected two ' + plot.genes.name + ' seeds.';
 }

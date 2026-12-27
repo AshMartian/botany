@@ -189,7 +189,7 @@ export const useProductionStore = defineStore('production', {
       }
     },
     async load(): Promise<boolean> {
-      this.ready = await this.transact(() => '');
+      this.ready = await this.transact(flowers.recoverSpecies);
       return this.ready;
     },
     async surveyOre(): Promise<boolean> {
@@ -632,8 +632,13 @@ export const useProductionStore = defineStore('production', {
     managePlants(id: string, action: flowers.PlantAction) {
       return this.transact((draft) => flowers.managePlants(draft, id, action));
     },
-    spliceSeeds(id: string, aStackId: string, bStackId: string, dials: Dials = {}) {
-      return this.transact((draft) => flowers.spliceSeeds(draft, id, aStackId, bStackId, dials));
+    spliceSeeds(id: string, aStackId: string, bStackId: string, dials: Dials = {}, name = '') {
+      return this.transact((draft) =>
+        flowers.spliceSeeds(draft, id, aStackId, bStackId, dials, name)
+      );
+    },
+    renameSpecies(id: string, key: string, name: string) {
+      return this.transact((draft) => flowers.renameSpecies(draft, id, key, name));
     },
     studyFlowers(id: string) {
       return this.transact((draft) => flowers.studyFlowers(draft, id));

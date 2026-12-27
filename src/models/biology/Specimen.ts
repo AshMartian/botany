@@ -1,3 +1,4 @@
+import { PlantPigments } from './PlantPigments';
 import { hostTrees, vineTip, type Arbor, type Runner } from './ClimbingVines';
 import { Color3, PBRMaterial, TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
@@ -28,6 +29,7 @@ export function buildSpecimen(
   const node = new TransformNode(root.name + '_specimen_' + genes.key, root.getScene());
   node.parent = root;
   const layer = new Layer();
+  const paint = genes.art && new PlantPigments(layer, genes.art);
   const random = alea(String(genes.shapeSeed));
   const phase = random() * tau,
     bias = random() - 0.5;
@@ -76,6 +78,7 @@ export function buildSpecimen(
   ) {
     if (length < 0.008) return;
     const twist = Math.sin(a + phase) * (0.18 + 0.39 * curl);
+    const first = layer.count;
     const ridge: Vector3[] = [];
     const steps = lowDetail ? 3 : accent ? 6 : 8;
     const across = lowDetail || accent ? 1 : 2;
@@ -113,6 +116,7 @@ export function buildSpecimen(
       }
       if (j) layer.stitch(layer.count - 2 * (2 * across + 1), 2 * across + 1, false);
     }
+    paint?.blade(first, 'leaf', steps, across);
     if (!lowDetail && !accent)
       layer.vein(
         ridge,
@@ -148,6 +152,7 @@ export function buildSpecimen(
       const spread = ramp(0.52 + 0.05 * Math.sin(a * 3), 0.82, stage);
       const length = 0.9 + 0.12 * Math.sin(i * 3.7 + phase);
       const w = Math.min(0.46, 2.24 / petals);
+      const first = layer.count;
       const ribbon: Vector3[] = [];
       const steps = lowDetail ? 3 : 8;
       const across = lowDetail ? 1 : 2;
@@ -187,6 +192,7 @@ export function buildSpecimen(
         }
         if (j) layer.stitch(layer.count - 2 * (2 * across + 1), 2 * across + 1, false);
       }
+      paint?.blade(first, 'flower', steps, across);
       if (main && !lowDetail)
         layer.vein(
           ribbon,
@@ -204,6 +210,7 @@ export function buildSpecimen(
         );
       }
     }
+    const headStart = layer.count;
     const head = at(0, 0, 0.055 + ripe * 0.16);
     bead(
       head,
@@ -212,6 +219,7 @@ export function buildSpecimen(
       ripe > 0.6 ? '#743a29' : '#dc862f',
       lowDetail ? 5 : 10
     );
+    paint?.seed(headStart);
     if (lowDetail || opening < 0.06) return;
     for (let i = 0; i < (main ? 17 : 9); i++) {
       const a = i * turn + phase;
@@ -227,9 +235,12 @@ export function buildSpecimen(
         '#ffdaa2',
         3
       );
+      const pollen = layer.count;
       bead(tip, 0.025 * size, 0.039 * size, '#ffc654', 5);
+      paint?.seed(pollen);
     }
     if (ripe > 0) {
+      const seeds = layer.count;
       const count = main ? 23 : 11;
       for (let i = 0; i < count; i++) {
         const t = (i + 0.5) / count;
@@ -240,6 +251,7 @@ export function buildSpecimen(
         );
         bead(seed, 0.049 * size * ripe, 0.071 * size * ripe, i % 3 ? '#f2c36e' : '#d08742', 6);
       }
+      paint?.seed(seeds);
     }
   }
 
@@ -326,6 +338,8 @@ export function buildSpecimen(
     layer.underside(first, n, radial(center, 0, 0, -0.25 * r), '#ceb487');
     layer.lid(radial(center, 0, 0, (dome + 0.03) * r), hue(genes.hue, 0.77, 0.74), n);
     layer.capFinish(first, center, r, az);
+    paint?.cap(first, center, r);
+    const spores = layer.count;
     if (ripe && !lowDetail)
       for (let i = 0; i < petals + 3; i++) {
         const x = 0.16 + 0.55 * Math.sqrt(i / (petals + 3));
@@ -336,6 +350,7 @@ export function buildSpecimen(
         const size = r * ripe * (0.035 + 0.025 * Math.cos(i * 8));
         bead(surface(az + i * turn, x, y), size, size * 0.84, '#ffe4b1', 5);
       }
+    paint?.seed(spores);
   }
 
   function streamer(origin: Vector3, yaw: number, length: number) {
@@ -740,6 +755,7 @@ export function buildSpecimen(
   mesh.receiveShadows = true;
   const material = mesh.material;
   if (material instanceof PBRMaterial) {
+    paint?.apply(mesh, material);
     material.roughness = 0.71;
     material.specularIntensity = 0.48;
   }

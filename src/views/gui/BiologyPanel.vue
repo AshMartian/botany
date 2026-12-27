@@ -7,6 +7,8 @@ import PlanterPanel from './PlanterPanel.vue';
 import { rootGroups, rootDepth, rootRadius } from '@/models/biology/RootNetwork';
 import FlowerPlots from './FlowerPlots.vue';
 import SeedWorkbench from './SeedWorkbench.vue';
+import BioProgress from './BioProgress.vue';
+import { progress as bioProgress } from '@/models/biology/Botany';
 import DomeGarden from './DomeGarden.vue';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import {
@@ -201,6 +203,7 @@ function collect(item: (typeof samples)[number]) {
       <strong>{{ status }}</strong>
     </header>
     <template v-if="type === LAB">
+      <BioProgress :id="id" />
       <ol>
         <li
           v-for="study in studies"
@@ -241,7 +244,7 @@ function collect(item: (typeof samples)[number]) {
         Biology.</small
       >
       <template v-if="work >= 96">
-        <div v-if="(bio?.flowerStudy ?? 0) < 3" class="bio-actions">
+        <div v-if="bioProgress(bio).controls < 3" class="bio-actions">
           <button :disabled="pending || !carried('soil')" @click="transfer('soil', 'deposit')">
             Load 1 soil · {{ carried('soil') }} held
           </button>

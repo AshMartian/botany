@@ -12,11 +12,13 @@ import {
   TransformNode,
   Vector3,
 } from '@babylonjs/core';
+import { setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 import { buildSpecimen } from '@/models/biology/Specimen';
 import type { FlowerGenes } from '@/models/biology/FlowerGenes';
 
 const props = defineProps<{ genes: FlowerGenes }>();
 const canvas = ref<HTMLCanvasElement>();
+const night = ref(false);
 const age = ref(82),
   yaw = ref(0);
 const stages = [
@@ -72,6 +74,7 @@ onMounted(() => {
   engine.setSize(564, 340);
   const ratio = surface.width / surface.height;
   const scene = new Scene(engine, { virtual: true });
+  setSurfaceQuality(scene, 'high');
   scene.clearColor = new Color4(0, 0, 0, 0);
   const camera = new FreeCamera('seed viewer', new Vector3(0, 2.7, 5), scene);
   camera.mode = Camera.ORTHOGRAPHIC_CAMERA;
@@ -117,6 +120,10 @@ onMounted(() => {
       camera.position.set(0, center + 1.94, 5);
       camera.setTarget(new Vector3(0, center, 0));
     }
+    const dim = night.value && props.genes.art?.glow;
+    sky.intensity = dim ? 0.12 : 0.83;
+    sun.intensity = dim ? 0.1 : 1.82;
+    rim.intensity = dim ? 0.37 : 1.23;
     turntable.rotation.y = yaw.value;
     if (!scene.isReady()) {
       waitingSince ||= performance.now();
@@ -139,7 +146,7 @@ onMounted(() => {
     dirty = true;
     request();
   });
-  const stopRotation = watch(yaw, request);
+  const stopRotation = watch([yaw, night], request);
   request();
   release = () => {
     stopSeed();
@@ -153,7 +160,7 @@ onBeforeUnmount(() => release?.());
 </script>
 <template>
   <div class="specimen">
-    <div class="window">
+    <div class="window" :class="{ night: night && genes.art?.glow }">
       <div class="plate"></div>
       <canvas
         v-if="!fallback"
@@ -171,6 +178,16 @@ onBeforeUnmount(() => release?.());
         @keydown.right.prevent="yaw += 0.31"
       />
       <span v-else class="offline">3D preview unavailable</span>
+      <button
+        class="preview-light"
+        type="button"
+        v-if="genes.art?.glow"
+        aria-label="Night preview"
+        :aria-pressed="night"
+        @click="night = !night"
+      >
+        {{ night ? 'Night' : 'Day' }}
+      </button>
       <span class="gen">Gen {{ genes.generation }}</span>
       <span class="phase">{{ stage }}</span>
       <button
@@ -236,6 +253,22 @@ onBeforeUnmount(() => release?.());
   </div>
 </template>
 <style scoped>
+.specimen .window.night {
+  background: #06151e;
+}
+.specimen .window .preview-light {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  color: #bdffe8;
+  background: #0b2125b8;
+  border: 1px solid #53867d;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  z-index: 2;
+}
+
 .specimen {
   position: relative;
   overflow: hidden;
