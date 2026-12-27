@@ -92,6 +92,7 @@ export function planInventoryAddition(
     const quantity = Math.min(remaining, limit);
     next.push({
       ...item,
+      ...(item.flower ? { flower: { ...item.flower } } : {}),
       quantity,
       stackId: generateUUID(),
       position: { type: 'inventory', index },
@@ -1046,6 +1047,7 @@ export const useInventoryStore = defineStore('inventory', {
      * @returns The corresponding item class instance
      */
     getItemClass(item: IInventoryItem) {
+      if (item.id === 'flower_seed') return new items.FlowerSeed(item.quantity, item.flower);
       return this.createItemClassFromId(item.id, item.quantity);
     },
   },

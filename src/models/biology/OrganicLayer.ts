@@ -7,6 +7,7 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import { canopyTexture } from '../building/Canopy';
+import { domeLeaves } from './DomeFoliage';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 
 const tau = 2 * Math.PI;
@@ -92,7 +93,7 @@ export class Layer {
   finish(
     root: TransformNode,
     name: string,
-    kind: 'wood' | 'leaf' | 'glass' | 'gold' | 'sap' | 'film' | 'tissue' | 'glow'
+    kind: 'wood' | 'leaf' | 'frond' | 'glass' | 'gold' | 'sap' | 'film' | 'tissue' | 'glow'
   ) {
     const scene = root.getScene();
     const mesh = new Mesh(name + '_' + kind, scene);
@@ -143,12 +144,13 @@ export class Layer {
       material.useSpecularOverAlpha = true;
       material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       detailSurface(material, 'glazing');
-    } else if (kind === 'leaf') {
+    } else if (kind === 'leaf' || kind === 'frond') {
       material.backFaceCulling = false;
       material.twoSidedLighting = true;
       // Compensate for the mean absorption of the mottled pigment.
       material.albedoColor.set(1.38, 1.36, 1.23);
-      material.albedoTexture = canopyTexture(scene);
+      if (kind === 'frond') domeLeaves(material);
+      else material.albedoTexture = canopyTexture(scene);
       material.useAlphaFromAlbedoTexture = true;
       material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHATEST;
       material.alphaCutOff = 0.36;

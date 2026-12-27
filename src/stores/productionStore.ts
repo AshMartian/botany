@@ -1,3 +1,5 @@
+import * as flowers from './flowerActions';
+import type { Dials } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, MAT, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { useMaterialStore } from './materialStore';
@@ -624,6 +626,18 @@ export const useProductionStore = defineStore('production', {
         h.contained = contained;
         return contained ? 'Side expansion paused.' : 'Side buds can expand on clear ground.';
       });
+    },
+    spliceSeeds(id: string, aStackId: string, bStackId: string, dials: Dials = {}) {
+      return this.transact((draft) => flowers.spliceSeeds(draft, id, aStackId, bStackId, dials));
+    },
+    studyFlowers(id: string) {
+      return this.transact((draft) => flowers.studyFlowers(draft, id));
+    },
+    harvestFlower(id: string, index: number) {
+      return this.transact((draft) => flowers.harvestFlower(draft, id, index));
+    },
+    plantFlower(id: string, index: number, stackId: string) {
+      return this.transact((draft) => flowers.plantFlower(draft, id, index, stackId));
     },
     async manageGarden(id: string, action: GardenAction) {
       return this.transact(({ production }) => {

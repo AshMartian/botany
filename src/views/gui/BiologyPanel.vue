@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { schedule } from '@/services/Residents';
+import { gardenBeds, gardenStop } from '@/models/biology/Garden';
+import FlowerPlots from './FlowerPlots.vue';
+import SeedWorkbench from './SeedWorkbench.vue';
 import DomeGarden from './DomeGarden.vue';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import {
@@ -66,8 +70,49 @@ const branchStatus = computed(() => {
   return 'Next bud ' + pct(progress);
 });
 const visitors = computed(() =>
-  colony.data.residents.filter((r) => r.dome === props.id).map((r) => r.name)
+  colony.data.residents
+    .filter((r) => r.dome === props.id)
+    .map((r) => {
+      const { task, phase } = schedule(r, colony.data.clock);
+      if (phase < 18) return r.name + ' is on the way';
+      if (phase >= 30) return r.name + ' is returning home';
+      if (task === 'gather') return r.name + ' is visiting the forest';
+      const { index } = gardenStop(phase);
+      return (
+        r.name +
+        (index === undefined
+          ? ' is moving between beds'
+          : ' is tending the ' + gardenBeds[index].label.toLowerCase() + ' bed')
+      );
+    })
 );
+// Follow the saved parent links in either direction. Independent spore
+// plantings may share a roof but do not share the same nutrient supply.
+const family = computed(() => {
+  const edges = new Map<string, string[]>();
+  for (const s of buildings.placedBuildings) {
+    if (s.blueprintId !== DOME || !s.parentDomeId) continue;
+    const parent = bio.value?.beds[s.parentDomeId],
+      child = bio.value?.beds[s.id];
+    if (!parent || parent.health === 0 || child?.health === 0) continue;
+    for (const [from, to] of [
+      [s.id, s.parentDomeId],
+      [s.parentDomeId, s.id],
+    ]) {
+      const branch = edges.get(from) ?? [];
+      branch.push(to);
+      edges.set(from, branch);
+    }
+  }
+  const ids = new Set([props.id]),
+    generations = new Set<number>();
+  for (const id of ids) {
+    const bed = bio.value?.beds[id];
+    if (bed) generations.add(bed.genes.generation);
+    for (const next of edges.get(id) ?? []) ids.add(next);
+  }
+  return { domes: ids.size, generations: generations.size };
+});
 const nurseries = computed(() => {
   const parent = field.value;
   if (!parent) return [];
@@ -186,6 +231,16 @@ function collect(item: (typeof samples)[number]) {
         {{ work >= 42 ? 'Living Spore Dome' : 'Mycelium Bed' }} in Terraforming &amp;
         Biology.</small
       >
+      <template v-if="work >= 96">
+        <div v-if="(bio?.flowerStudy ?? 0) < 3" class="bio-actions">
+          <button :disabled="pending || !carried('soil')" @click="transfer('soil', 'deposit')">
+            Load 1 soil · {{ carried('soil') }} held
+          </button>
+          <span>{{ stored('soil') }} in lab</span>
+        </div>
+        <SeedWorkbench :id="id" />
+      </template>
+      <small v-else>Complete Lantern moths to unlock the seed workstation.</small>
     </template>
     <template v-else-if="type === COMPOSTER">
       <div class="bio-metrics">
@@ -254,7 +309,10 @@ function collect(item: (typeof samples)[number]) {
           <b>Health {{ Math.ceil(health * 100) }}%</b>
           <progress max="1" :value="health" aria-label="Dome health" />
         </div>
-        <small v-if="visitors.length">Visiting · {{ visitors.join(', ') }}</small>
+        <small v-if="family.domes > 1"
+          >Family · {{ family.domes }} domes across {{ family.generations }} generations</small
+        >
+        <small v-for="activity in visitors" :key="activity">{{ activity }}</small>
       </template>
       <progress
         v-if="type !== DOME || health > 0"
@@ -307,10 +365,11 @@ function collect(item: (typeof samples)[number]) {
       <details v-if="type === DOME && health && h?.growth === 1">
         <summary>Spread · {{ nurseries.length }} / 3 spore patches</summary>
         <p>
-          Each side bud stores 24 surplus nutrients over 48 s. Leave level ground behind the dome
-          for its daughters. To grow elsewhere, plant a pod from your pack. Place centers 12–16.6 m
-          apart to share a roof or 26–34 m apart for a passage. Face both entrances away from the
-          join.
+          Each bud stores 24 nutrients over 48 s. Joined daughters draw on reserves above 30 and can
+          pass nutrients on. Branches curve around nearby housing. Leave level ground behind the
+          dome for its daughters. To grow elsewhere, plant a pod from your pack. Place centers
+          12–16.6 m apart to share a roof or 26–34 m apart for a passage. Face both entrances away
+          from the join.
         </p>
         <small v-if="nurseries.length">From the center, facing out of the airlock</small>
         <small v-for="(patch, i) in nurseries" :key="i">{{ patch }}</small>
@@ -343,6 +402,7 @@ function collect(item: (typeof samples)[number]) {
       </div>
     </template>
     <DomeGarden v-if="type === DOME" :id="id" />
+    <FlowerPlots v-if="type === DOME" :id="id" />
     <p v-if="message" role="status">{{ message }}</p>
   </section>
 </template>

@@ -17,6 +17,7 @@ export function sustainDome(h: Habitat) {
   h.pollinators = Math.min(h.pollinators, Math.floor(24 * remaining));
   if (!remaining) {
     h.garden?.plots.fill(null);
+    delete h.flowers;
     h.nutrients = h.fruit = h.pods = 0;
   }
 }

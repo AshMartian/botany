@@ -1,6 +1,8 @@
+import { type FlowerPlot, validPlots, wildFlower, flowerBeds } from './FlowerGenes';
 import { budStart } from './DomeProfile';
+import { domeOverlapIssue } from './DomeSpacing';
 import { sustainDome } from './DomeHealth';
-import { type Garden, validGarden, advanceGarden } from './Garden';
+import { type Garden, validGarden, advanceGarden, gardenStop, type GardenVisit } from './Garden';
 import alea from 'alea';
 import { schedule, type Population } from '@/services/Residents';
 import type { ProductionSite, ProductionState, ProductionUnit } from '../machines/Production';
@@ -34,6 +36,7 @@ export interface Habitat {
   budding?: number;
   contained?: boolean;
   garden?: Garden;
+  flowers?: FlowerPlot[];
   health?: number;
   genes: Lineage;
   nutrients: number;
@@ -56,6 +59,7 @@ export interface SoilPatch extends Point2 {
 }
 export interface Biosphere {
   research: number;
+  flowerStudy?: number;
   waste: number;
   beds: Record<string, Habitat>;
   patches: Record<string, SoilPatch>;
@@ -120,6 +124,7 @@ export function validBiosphere(b: Biosphere) {
   return (
     record(b) &&
     whole(b.research, 96) &&
+    (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
     range(b.waste, 24) &&
     record(b.beds) &&
     record(b.patches) &&
@@ -130,6 +135,7 @@ export function validBiosphere(b: Biosphere) {
         (h.budding === undefined || whole(h.budding, 2 * budSeconds)) &&
         (h.contained === undefined || typeof h.contained === 'boolean') &&
         (h.garden === undefined || validGarden(h.garden)) &&
+        (h.flowers === undefined || validPlots(h.flowers)) &&
         (h.health === undefined || range(h.health)) &&
         range(h.nutrients, 120) &&
         range(h.growth) &&
@@ -269,7 +275,7 @@ function succession(
   bio: Biosphere,
   glass: boolean,
   quality: number,
-  gardener: boolean
+  gardener?: GardenVisit
 ) {
   const step = 0.8 + 0.4 * h.genes.vigor + 0.45 * quality;
   if (!glass) h.growth = clamp(h.growth + step / 85);
@@ -288,7 +294,18 @@ function succession(
   } else if (!glass && h.growth === 1) {
     h.nutrients = Math.max(0, h.nutrients - 0.15);
   }
-  if (!glass && established) advanceGarden(h, gardener);
+  if (!glass && established) {
+    advanceGarden(h, !!gardener, gardener);
+    // The first understory colonises open beds once. A replacement inherits
+    // the same food, care and pollinator bonuses as its wild neighbours.
+    if (h.forest >= 0.25 && !h.flowers) {
+      h.flowers = flowerBeds.map((_, i) => ({ genes: wildFlower(id, i), growth: 0 }));
+    }
+    if (h.flowers && h.nutrients > 0) {
+      const rate = ((h.health ?? 1) * (gardener ? 1.25 : 1) * (1 + 0.08 * h.pollinators)) / 75;
+      for (const plot of h.flowers) plot.growth = Math.min(1, plot.growth + rate);
+    }
+  }
   if (h.forest >= 0.65 && bio.research >= 96 && h.nutrients > 0) {
     h.fruit += 1 + h.pollinators * 0.12;
     if (h.fruit >= 45) {
@@ -321,6 +338,34 @@ function succession(
     }
   }
 }
+// Only living, joined descendants draw from a parent's surplus. Stage the
+// transfers so each nutrient crosses at most one seam per second. Split
+// limited supplies fairly between sisters, even if save order changes.
+function feedBranches(domes: Map<string, ProductionSite>, beds: Biosphere['beds']) {
+  const requests = new Map<string, Habitat[]>();
+  for (const site of domes.values()) {
+    const parent = site.parentDomeId && domes.get(site.parentDomeId);
+    const child = beds[site.id];
+    if (!parent || child.growth < 0.72 || child.nutrients >= 45) continue;
+    const source = beds[parent.id];
+    if (source.growth < 1 || source.nutrients <= 30 || domeOverlapIssue(parent, site)) continue;
+    const children = requests.get(parent.id) ?? [];
+    children.push(child);
+    requests.set(parent.id, children);
+  }
+  const changes = new Map<Habitat, number>();
+  for (const [id, children] of requests) {
+    const source = beds[id];
+    const share = Math.min(3, (source.nutrients - 30) / children.length);
+    for (const child of children) {
+      const transfer = Math.min(share, 45 - child.nutrients);
+      changes.set(source, (changes.get(source) ?? 0) - transfer);
+      changes.set(child, (changes.get(child) ?? 0) + transfer);
+    }
+  }
+  for (const [bed, change] of changes) bed.nutrients += change;
+}
+
 export function advanceBiology(
   state: ProductionState,
   sites: readonly ProductionSite[],
@@ -339,14 +384,20 @@ export function advanceBiology(
   const residents =
     population?.residents.filter((r) => r.home && r.nutrition > 0 && r.hydration > 0).length ?? 0;
   b.waste = Math.min(24, (Math.round(b.waste * 24) + residents) / 24);
-  const gardeners = new Map<string, string>();
+  const gardeners = new Map<string, GardenVisit & { name: string }>();
   if (population)
     for (const r of population.residents) {
       if (!r.dome || !r.home || Math.min(r.energy, r.hydration, r.nutrition) < 10) continue;
       const { task, phase } = schedule(r, population.clock);
-      if (task === 'tend' && phase >= 18 && phase < 30) gardeners.set(r.dome, r.name);
+      if (task === 'tend' && phase >= 18 && phase < 30)
+        gardeners.set(r.dome, {
+          name: r.name,
+          index: gardenStop(phase).index,
+          hungry: (population.food ?? Infinity) < population.settlers * 2,
+        });
     }
   let assigned = 0;
+  const domes = new Map<string, ProductionSite>();
   for (const s of stations.sort((a, b) => a.id.localeCompare(b.id))) {
     const { id, blueprintId: type } = s;
     if (state.recovery?.['building:' + id]?.phase === 'reserved') continue;
@@ -422,12 +473,13 @@ export function advanceBiology(
     const mature = h.growth === 1;
     const before = h.pods;
     const gardener = gardeners.get(id);
-    succession(id, h, b, glass, quality, !!gardener);
+    succession(id, h, b, glass, quality, gardener);
     if (!glass && h.health === 0) {
       unit.status = 'Dome lost · dismantle and replant';
       continue;
     }
     if (!glass) {
+      domes.set(id, s);
       // Each bud stores a finite share of the parent's nutrient surplus.
       // Pausing preserves progress. No second payment when terrain loads.
       if (
@@ -469,8 +521,9 @@ export function advanceBiology(
               : 'Forest flourishing';
     if (!glass && h.growth === 1) {
       if (!h.nutrients) unit.status = 'Feed soil or water · health declining';
-      else if (gardener) unit.status = gardener + ' · tending the garden';
+      else if (gardener) unit.status = gardener.name + ' · tending the garden';
       else if ((h.health ?? 1) < 1) unit.status = 'Recovering';
     }
   }
+  if (domes.size > 1) feedBranches(domes, b.beds);
 }

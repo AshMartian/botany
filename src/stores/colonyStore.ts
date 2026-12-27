@@ -559,6 +559,25 @@ export const useColonyStore = defineStore('colony', {
       d.clock++;
       const pantry = pantryCapacity(sites);
       const bio = useProductionStore().data.biology;
+      // Reserve newly freed space for picked crops before passive food.
+      // Loading structures in a different order must not starve later gardens.
+      if (bio && d.food < pantry) {
+        for (const s of sites) {
+          if (s.blueprintId !== DOME || d.disabled[s.id]) continue;
+          const bed = bio.beds[s.id];
+          // Production and colony snapshots commit separately. Credit only
+          // the unclaimed portion of the lifetime harvest, including after
+          // a reload or a harvest made while the pantry was full.
+          const receipts = d.gardenReceipts[s.id] ?? 0;
+          const unclaimed = (bed?.garden?.produce ?? 0) - receipts;
+          if (unclaimed > 0 && d.food < pantry) {
+            const food = Math.min(unclaimed, pantry - d.food);
+            d.gardenReceipts[s.id] = receipts + food;
+            d.food += food;
+          }
+          if (d.food >= pantry) break;
+        }
+      }
       const homes = sites
         .filter(
           (s) =>
@@ -573,16 +592,6 @@ export const useColonyStore = defineStore('colony', {
         if (d.disabled[s.id]) continue;
         if (bio && (s.blueprintId === DOME || (s.blueprintId === GLASSHOUSE && efficiency >= 1))) {
           const bed = bio.beds[s.id];
-          // Production and colony snapshots commit separately. Credit only
-          // the unclaimed portion of the lifetime harvest, including after
-          // a reload or a harvest made while the pantry was full.
-          const receipts = d.gardenReceipts[s.id] ?? 0;
-          const unclaimed = (bed?.garden?.produce ?? 0) - receipts;
-          if (unclaimed > 0 && d.food < pantry) {
-            const food = Math.min(unclaimed, pantry - d.food);
-            d.gardenReceipts[s.id] = receipts + food;
-            d.food += food;
-          }
           if (bed?.nutrients && d.food < pantry)
             d.food = Math.min(pantry, d.food + gardenFood(bed));
         }

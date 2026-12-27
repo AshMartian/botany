@@ -23,6 +23,8 @@ export interface Resident {
   bonds: Record<number, number>;
   /** Reassigned each shift. Never restored without a valid walking route. */
   dome?: string;
+  /** Untrusted until the live colony has checked access and staffing. */
+  resumeDome?: string;
   harvest: number;
   dispatch: number;
   charge: number;
@@ -86,6 +88,7 @@ export function restoreResidents(raw: unknown, count: number) {
     ) {
       r.home = item.home;
       r.bed = item.bed;
+      if (typeof item.dome === 'string' && item.dome) r.resumeDome = item.dome;
     }
     if (item.role === 'operate') r.role = 'operate';
     for (const k of [
@@ -114,6 +117,7 @@ export function restoreResidents(raw: unknown, count: number) {
   return list;
 }
 export interface Population {
+  food?: number;
   settlers: number;
   residents: Resident[];
   nextResident: number;

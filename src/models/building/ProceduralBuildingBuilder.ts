@@ -803,6 +803,29 @@ function biologyStation(root: TransformNode, lab: boolean, m: PaletteMaterials) 
       p.box(green, [s * 0.36, 1.92, 4.16], [0.64, 0.27, 0.05]);
     }
     p.box(steel, [0, 0.072, 4.21], [2.1, 0.144, 0.57]);
+    // Exterior seed station, part of the lab's pickable machine assembly.
+    p.casing(frame, [1.79, 0.68, 3.32], [1.19, 1.19, 0.85], 0.12);
+    p.casing(hull, [1.79, 1.14, 3.52], [1.35, 0.19, 0.91], 0.08);
+    p.casing(steel, [1.79, 1.65, 3.28], [1.23, 0.91, 0.18], 0.1);
+    p.box(frame, [1.79, 1.68, 3.38], [1.1, 0.65, 0.04]);
+    p.box(cyan, [1.79, 1.69, 3.41], [0.018, 0.43, 0.015]);
+    for (const s of [-1, 1]) {
+      p.box(green, [1.79 + 0.092 * s, 1.73 + s * 0.07, 3.41], [0.21, 0.09, 0.02], [0, 0, s * 0.53]);
+      const x = 1.79 + 0.4 * s;
+      p.drum(frame, [x, 1.26, 3.69], 0.32, 0.07);
+      p.drum(glass, [x, 1.47, 3.69], 0.26, 0.36);
+      const light = s < 0 ? green : cyan;
+      p.drum(light, [x, 1.6, 3.69], 0.27, 0.031);
+      p.box(frame, [x, 1.435, 3.818], [0.076, 0.197, 0.02]);
+      p.box(light, [x, 1.416, 3.831], [0.038, 0.118, 0.008]);
+      for (let k = 0; k < 4; k++)
+        p.box(light, [x, 1.89 - k * 0.035, 3.41], [0.115 + 0.04 * Math.cos(k + s), 0.012, 0.008]);
+      p.drum(steel, [x, 1.67, 3.69], 0.29, 0.06);
+    }
+    for (const x of [1.66, 1.79, 1.92]) {
+      p.drum(frame, [x, 1.28, 3.83], 0.1, 0.09);
+      p.box(cyan, [x, 1.327, 3.845], [0.009, 0.006, 0.048]);
+    }
   } else {
     p.casing(frame, [0, 0.18, 0], [3.7, 0.36, 2.76]);
     for (const x of [-0.89, 0.89]) {

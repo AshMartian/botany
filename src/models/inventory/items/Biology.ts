@@ -1,4 +1,5 @@
 import { Resource } from '../Resource';
+import type { FlowerGenes } from '../../biology/FlowerGenes';
 
 export class Soil extends Resource {
   constructor(quantity = 1) {
@@ -45,5 +46,25 @@ export class DomeSpore extends Resource {
   }
   override getDescription() {
     return 'Plant to grow a living dome. Mature domes produce more spores.';
+  }
+}
+
+export class FlowerSeed extends Resource {
+  constructor(quantity = 1, flower?: FlowerGenes) {
+    super({
+      id: 'flower_seed',
+      name: flower ? flower.name + ' seed' : 'Flower Seed',
+      quantity,
+      flower,
+      stackable: false,
+      maxStackSize: 1,
+      iconPath: '/resources/graphics/textures/items/flower_seed.svg',
+    });
+  }
+  override getDescription() {
+    const traits = this.flower
+      ? `Generation ${this.flower.generation} · ${this.flower.petals} petals. `
+      : '';
+    return traits + 'Plant in a living dome or splice two seeds at a Biological Research Center.';
   }
 }

@@ -99,7 +99,47 @@ export function manageGarden(bio: Biosphere, id: string, action: GardenAction) {
   return 'Tended ' + gardenBeds[i].label.toLowerCase() + ' bed.';
 }
 
-export function advanceGarden(h: Habitat, gardener: boolean) {
+// Arrival and departure follow the same clock as the airlock. The simulation
+// and the walking rig both sample this route, including the pauses to work.
+export function gardenStop(phase: number) {
+  // Left bed, far bed, right bed. Keep the pauses on whole simulation ticks.
+  const along = Math.max(0, Math.min(1, (Math.abs(phase - 25.25) - 0.5) / 2.75));
+  const u = along * along * (3 - 2 * along);
+  const near = phase < 25 ? 0 : 2;
+  const index = u === 1 ? near : u === 0 ? 1 : undefined;
+  const sign = near === 0 ? 1 : -1;
+  return {
+    x: sign * 1.72 * u,
+    z: -2.32 + 4.92 * u,
+    facing: index === 1 ? Math.PI : (sign * Math.PI) / 2,
+    index: phase >= 18 && phase < 30 ? index : undefined,
+  };
+}
+
+export interface GardenVisit {
+  index?: number;
+  hungry: boolean;
+}
+
+// A grower starts an empty garden from the surplus, keeping the bud's
+// maintenance reserve. A food shortage favours the quickest crop.
+export function advanceGarden(h: Habitat, gardener: boolean, visit?: GardenVisit) {
+  if (
+    gardener &&
+    visit?.index !== undefined &&
+    gardenBeds[visit.index] &&
+    !h.garden?.manual &&
+    h.growth >= gardenThreshold &&
+    (h.health ?? 1) >= 0.75 &&
+    h.nutrients >= sowCost + 12
+  ) {
+    const plots = (h.garden ??= { plots: gardenBeds.map(() => null), produce: 0 }).plots;
+    if (!plots[visit.index]) {
+      const crop: Crop = visit.hungry ? 'cap' : (['cap', 'melon', 'berry'] as const)[visit.index];
+      plots[visit.index] = { crop, growth: 0 };
+      h.nutrients -= sowCost;
+    }
+  }
   const g = h.garden;
   if (!g || h.health === 0 || h.growth < gardenThreshold) return 0;
   const work = (gardener ? 1.5 : 1) * (1 + 0.06 * h.pollinators) * (h.health ?? 1);
@@ -112,7 +152,13 @@ export function advanceGarden(h: Habitat, gardener: boolean) {
     }
     // A visiting gardener can pick one bed per tick. Replant the player's
     // cultivar only when there are nutrients left to sustain the dome.
-    if (gardener && !g.manual && !picked && plant.growth === 1) {
+    if (
+      gardener &&
+      !g.manual &&
+      !picked &&
+      plant.growth === 1 &&
+      (!visit || visit.index === index)
+    ) {
       picked = pick(g, index);
       if (h.nutrients > sowCost) {
         h.nutrients -= sowCost;

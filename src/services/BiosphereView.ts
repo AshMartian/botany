@@ -3,9 +3,12 @@ import { toRaw } from 'vue';
 import alea from 'alea';
 import { DOME, MAT, GLASSHOUSE, type Habitat } from '@/models/biology/Biosphere';
 import { models, buildForest, floweringCohort, portal } from '@/models/biology/FungalGeometry';
+import { understory } from '@/models/biology/ForestFloor';
 import { Layer } from '@/models/biology/OrganicLayer';
-import { gardenBeds } from '@/models/biology/Garden';
+import { gardenBeds, gardenThreshold } from '@/models/biology/Garden';
 import { airlock } from '@/models/biology/Airlock';
+import { flowerBeds } from '@/models/biology/FlowerGenes';
+import { flowerView } from '@/models/biology/FlowerView';
 import { gardenView } from '@/models/biology/GardenView';
 import { grafts } from '@/models/biology/Grafts';
 import { domeNeighbors, inJoint, growthTimeline } from '@/models/biology/Union';
@@ -128,7 +131,15 @@ function moth(root: TransformNode, id: string, i: number, h: Habitat) {
       body.rotation.y = -a;
       const index = i % gardenBeds.length;
       const crop = habitat.garden?.plots[index];
-      if (crop) {
+      const flower = habitat.flowers?.[index];
+      if (flower && flower.growth > 0.55 && (!crop || i >= gardenBeds.length)) {
+        const bed = flowerBeds[index];
+        const visit = Math.max(0, Math.cos(a * 0.53)) ** 2;
+        const height = flower.genes.size * (flower.genes.form === 'fan' ? 1.24 : 1.35);
+        body.position.x += visit * (bed.x + 0.22 * Math.cos(4 * a) - body.position.x);
+        body.position.z += visit * (bed.z + 0.22 * Math.sin(4 * a) - body.position.z);
+        body.position.y += visit * (height + 0.37 + 0.1 * Math.sin(8 * a) - body.position.y);
+      } else if (crop) {
         // This individual periodically leaves its orbit to visit a ripening bed.
         const bed = gardenBeds[index];
         const visit = Math.max(0, Math.cos(a * 0.53)) ** 2 * Math.min(1, crop.growth * 3);
@@ -153,6 +164,7 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
   const player = usePlayerStore();
   const model = models.get(root);
   const garden = model && gardenView(root);
+  const flowers = model && flowerView(root);
   const drift = model && sporeDrift(root, site);
   let forest = model?.forest;
   let threads: Mesh | undefined,
@@ -167,6 +179,7 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
     generation = -1;
   let moths: ReturnType<typeof moth>[] = [];
   let cohort: Mesh | undefined;
+  let flowerPaths: readonly number[] | undefined;
   let pores: TransformNode[] = [];
   let locks = model ? [model.lock] : [];
   let doorCheck = 0;
@@ -187,6 +200,9 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
     });
   const film = shell?.find(({ mesh }) => mesh.name.endsWith('_film'))?.mesh;
   const floor = model?.bell.getChildMeshes(true).find((m) => m.name.endsWith('_floor_tissue'));
+  const ground =
+    model && floor instanceof Mesh ? understory(floor, model.forest.trunkBases) : undefined;
+  let walks: number[] = [];
   let siteCount = 0;
   let neighbors: PlacedBuildingData[] = [];
   let adjacent: ReturnType<typeof domeNeighbors> = { neighbors: [], joints: [] };
@@ -240,6 +256,12 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
     const key = JSON.stringify([paths.length, angles, adjacent.joints.map((j) => j.column)]);
     if (ports === key || (!ports && !angles.length && !adjacent.joints.length)) return;
     ports = key;
+    const newWalks = [
+      ...adjacent.joints.map((j) => j.angle),
+      ...angles.filter(([, height]) => !height).map(([a]) => a),
+    ];
+    if (newWalks.length !== walks.length || newWalks.some((v, i) => Math.abs(v - walks[i]) > 0.001))
+      walks = newWalks;
     pores.forEach((p) => p.dispose());
     locks = [model.lock];
     pores = angles.map(([a, h, length, slope, reverse]) => {
@@ -375,6 +397,8 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
         nextScan = clock + 0.45;
         syncPores();
       }
+      if (progress >= gardenThreshold || model.veins.health === 0)
+        ground?.(walks, Math.sqrt(distance), foliage, model.veins.health > 0);
       // A dead shell must never trap a visitor. Its seals retract completely.
       if (model.veins.health === 0) {
         for (const lock of locks) for (const seal of lock.folds) seal.setEnabled(false);
@@ -403,18 +427,23 @@ export function animateBiosphere(root: TransformNode, site: PlacedBuildingData) 
         node.scaling.y = Math.max(0.001, clamp(scale));
       }
     }
+    flowers?.(bed, distance);
     if (!bed || !near) return;
     garden?.(bed, clock);
     if (data && drift) drift(data, dt, clock, toRaw(buildings.placedBuildings));
-    if (bed.cycles !== generation || moths.length !== bed.pollinators) {
-      generation = bed.cycles;
+    if (bed.cycles !== generation || walks !== flowerPaths) {
+      flowerPaths = walks;
+      cohort?.dispose();
+      cohort = undefined;
       if (forest && bed.cycles) {
-        cohort?.dispose();
-        cohort = floweringCohort(forest.flowers, bed);
+        cohort = floweringCohort(forest.flowers, bed, walks);
         cohort.isPickable = false;
         const material = cohort.material;
         cohort.onDisposeObservable.addOnce(() => material?.dispose(false, false));
       }
+    }
+    if (bed.cycles !== generation || moths.length !== bed.pollinators) {
+      generation = bed.cycles;
       moths.forEach((m) => m.body.dispose());
       moths = Array.from({ length: bed.pollinators }, (_, i) => moth(root, id, i, bed));
     }

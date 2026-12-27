@@ -3,6 +3,8 @@ import { Ray, Vector3, type TransformNode } from '@babylonjs/core';
 // Work in model coordinates so a rotated or travelling station keeps its mount.
 // Probe the casing, skipping cargo, moving wheels and turbine blades.
 export function signalMount(root: TransformNode, blueprint: string) {
+  // Organic walls move as buds inflate. Anchor the lamp on the ground beside the entrance.
+  if (blueprint === 'living_dome_01') return { seat: new Vector3(2.12, -0.025, 8), rise: 0.94 };
   const world = root.computeWorldMatrix(true),
     inverse = world.clone().invert();
   const meshes = root

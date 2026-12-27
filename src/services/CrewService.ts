@@ -6,7 +6,7 @@ import { actor } from './CrewActor';
 import { crewCrowd, rigSlots, type CrewSample } from './CrewCrowd';
 import { isHabitatGlazed } from '@/models/building/HabitatLOD';
 import { visitRoute } from './DomeVisits';
-import type { Resident } from './Residents';
+import { BLOCK, type Resident } from './Residents';
 import { crewRoute, turn, type CrewPose } from './CrewRoute';
 import { TOWER, commute, trip } from './DistrictRoutes';
 import { useMachineStore } from '@/stores/machineStore';
@@ -208,7 +208,13 @@ function createCrew(scene: Scene) {
     );
   }
 
-  type Home = { building: PlacedBuildingData; yaw: number; powered: boolean; opaque: boolean };
+  type Home = {
+    groundRounds?: boolean;
+    building: PlacedBuildingData;
+    yaw: number;
+    powered: boolean;
+    opaque: boolean;
+  };
   const homes = new Map<string, Home>();
   const gardens = new Map<string, PlacedBuildingData>();
   let time = colony.data.clock;
@@ -225,10 +231,19 @@ function createCrew(scene: Scene) {
     } else if (building.blueprintId === TOWER) {
       // An assigned resident follows a single route. Fallback rounds stay
       // outside the tower's +Z airlock when there is no powered connection.
-      const walk = commute(scene, person, time);
-      const yard = trip(time + person.bed * 2, 3.2, 0.66);
-      const lateral = (person.bed - 1.5) * 0.85,
-        front = 6.95 + yard.d;
+      // Growers patrol the ground entrance between visits. Complete four
+      // loops per shift so each trip begins and ends at the same doorstep.
+      const rounds =
+        person.role === 'tend' &&
+        (home.groundRounds ??= Array.from(gardens.values()).some(
+          (g) => Math.hypot(g.position.x - p.x, g.position.z - p.z) <= 48
+        ));
+      const walk = rounds ? undefined : commute(scene, person, time);
+      const yard = rounds
+        ? trip(time + BLOCK - person.bed * 4, 3, 3 / (BLOCK / 8 - 0.75))
+        : trip(time + person.bed * 2, 3.2, 0.66);
+      const lateral = (person.bed - 1.5) * (rounds ? 1 : 0.85),
+        front = (rounds ? 7 : 6.95) + yard.d;
       const speed = walk?.speed ?? yard.speed;
       route = {
         x: walk ? walk.x - p.x : lateral * Math.cos(yaw) + front * Math.sin(yaw),

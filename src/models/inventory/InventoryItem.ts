@@ -1,4 +1,5 @@
 import type { Lineage } from '../biology/Biosphere';
+import type { FlowerGenes } from '../biology/FlowerGenes';
 // Define an interface to use in the constructor method and for serialization
 
 // Define the interface for inventory items
@@ -26,6 +27,7 @@ export class InventoryItemDefinition {
 
 export interface IInventoryItem {
   lineage?: Lineage;
+  flower?: FlowerGenes;
   id: string;
   name: string;
   iconPath: string;
@@ -37,6 +39,7 @@ export interface IInventoryItem {
 }
 
 export class InventoryItem implements IInventoryItem {
+  public flower?: FlowerGenes;
   public id: string;
   public name: string;
   public iconPath = '/resources/graphics/textures/items/unknown.jpg';
@@ -56,6 +59,7 @@ export class InventoryItem implements IInventoryItem {
     this.quantity = Math.max(0, definition.quantity);
     this.consumable = definition.consumable || false;
     this.placeableBlueprintId = definition.placeableBlueprintId;
+    if (definition.flower) this.flower = { ...definition.flower };
   }
 
   /**
@@ -80,6 +84,7 @@ export class InventoryItem implements IInventoryItem {
       quantity: this.quantity,
       consumable: this.consumable,
       ...(this.placeableBlueprintId ? { placeableBlueprintId: this.placeableBlueprintId } : {}),
+      ...(this.flower ? { flower: this.flower } : {}),
     });
   }
 
@@ -98,6 +103,7 @@ export class InventoryItem implements IInventoryItem {
     if (this.placeableBlueprintId) {
       serialized.placeableBlueprintId = this.placeableBlueprintId;
     }
+    if (this.flower) serialized.flower = { ...this.flower };
     return serialized;
   }
 

@@ -1,3 +1,4 @@
+import { forestFloor } from './ForestFloor';
 import { TransformNode, Vector3, type PBRMaterial, VertexData } from '@babylonjs/core';
 import type { PlacedBuildingData as Site } from '@/stores/buildingStore';
 import { BuildRegistry } from '../building/BuildRegistry';
@@ -104,7 +105,7 @@ function halfGraft(root: TransformNode, other: string, route: Route) {
     for (let i = 0; i <= 12; i++) {
       const x = radius * (1 - i / 6);
       const grain = 0.94 + 0.06 * Math.cos(4 * x + 3 * Math.sin(z));
-      bed.point(new Vector3(x, 0.115, z), i === 0 || i === 12 ? '#684635' : '#957653', grain);
+      bed.point(new Vector3(x, 0.115, z), i === 0 || i === 12 ? '#684635' : '#716143', grain);
     }
     bed.point(new Vector3(-radius, -1.23, z), '#654635');
     if (k) bed.stitch(bed.count - 30, 15, false);
@@ -146,6 +147,7 @@ function halfGraft(root: TransformNode, other: string, route: Route) {
   }
   const skin = film.finish(node, node.name, 'film');
   const lining = bed.finish(node, node.name, 'tissue');
+  forestFloor(lining);
   const veins = new Membrane(skin.material as PBRMaterial);
   const layers = [skin, lining].map((mesh, i) => {
     mesh.receiveShadows = true;

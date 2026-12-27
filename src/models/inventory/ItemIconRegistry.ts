@@ -53,12 +53,20 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
     ['soil', 'Soil', ''],
     ['mycelium_culture', 'Mycelium Culture', 'mycelium_bed_01'],
     ['dome_spore', 'Dome Spore', 'living_dome_01'],
+    ['flower_seed', 'Flower Seed', ''],
     ['biology_lab', 'Biological Research Center', 'biology_lab_01'],
     ['soil_reclaimer', 'Soil Reclaimer', 'soil_reclaimer_01'],
-  ].map(([id, displayName, blueprint]): ItemIconSpec => ({
-    displayName, fileStem: id, fileExtension: 'svg', itemIds: [id], aliases: [displayName],
-    blueprintIds: blueprint ? [blueprint] : [], source: {kind: 'handcrafted'}
-  })),
+  ].map(
+    ([id, displayName, blueprint]): ItemIconSpec => ({
+      displayName,
+      fileStem: id,
+      fileExtension: 'svg',
+      itemIds: [id],
+      aliases: [displayName],
+      blueprintIds: blueprint ? [blueprint] : [],
+      source: { kind: 'handcrafted' },
+    })
+  ),
   ...gearIds
     .filter((id) => id !== 'pickaxe')
     .map(

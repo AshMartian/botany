@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="husk" x2=".85" y2="1">
+      <stop stop-color="#fff2ae"/><stop offset=".46" stop-color="#e7a45e"/><stop offset="1" stop-color="#88344e"/>
+    </linearGradient>
+    <linearGradient id="silk" x1=".2" x2=".8" y2="1">
+      <stop stop-color="#fff0f6"/><stop offset=".55" stop-color="#ee95c9"/><stop offset="1" stop-color="#926ecf"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="22" fill="#152738"/>
+  <path d="M61 72C72 34 40 22 19 24C21 49 36 58 61 72M63 71C35 21 62 19 70 9C91 36 77 51 63 71M65 74Q74 25 112 28Q108 61 65 74" fill="url(#silk)"/>
+  <path d="M63 75Q55 47 30 32M64 77Q59 51 68 24M64 79Q72 51 100 37" stroke="#ffdcd7" stroke-width="2" fill="none"/>
+  <path d="M68 58C62 67 30 65 30 93C30 115 62 123 79 101C90 85 76 74 68 58" fill="url(#husk)"/>
+  <path d="M67 64C51 78 45 99 58 107M67 63C57 89 83 90 64 106M61 67Q34 78 39 97" stroke="#ffe7a6" stroke-width="2" fill="none"/>
+  <circle cx="65" cy="64" r="6" fill="#ffefac"/>
+</svg>

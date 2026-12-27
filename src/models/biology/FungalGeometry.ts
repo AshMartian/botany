@@ -1,3 +1,4 @@
+import { forestFloor } from './ForestFloor';
 import { airlock } from './Airlock';
 import { fuseBuds, budAngles } from './Fusion';
 import {
@@ -14,6 +15,7 @@ import { Membrane } from './Membrane';
 import { PBRMaterial, Color3, TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { Layer } from './OrganicLayer';
+import { flowerBeds } from './FlowerGenes';
 import { gardenBeds, gardenThreshold } from './Garden';
 import { lineage, type Habitat, type Lineage } from './Biosphere';
 
@@ -48,23 +50,41 @@ export function petal(
   color: string,
   tip: string
 ) {
-  for (let k = 0; k <= 4; k++) {
-    const t = k / 4,
-      w = width * Math.sin(Math.PI * t);
-    const mid = polar(p, a, t * r, lift * t + r * 0.33 * Math.sin(t * Math.PI));
-    for (const side of [-1, 0, 1])
+  const curl = Math.sin(3 * a + p.x * 5 + p.z * 4);
+  for (let k = 0; k <= 5; k++) {
+    const t = k / 5;
+    const w = width * Math.sin(Math.PI * t) ** 0.77 * (0.87 + 0.26 * t);
+    const mid = polar(
+      p,
+      a + 0.19 * curl * t,
+      t * r,
+      lift * t + r * (0.23 + 0.13 * curl) * Math.sin(Math.PI * t)
+    );
+    for (const side of [-1, 0, 1]) {
+      const edge = side * w * (1 + side * 0.12 * curl);
+      const rise = side ? 0.21 * edge * (2 * t - 1) + 0.055 * w * Math.sin(a + 7 * t) : 0.31 * w;
       l.point(
-        polar(mid, a + Math.PI / 2, side * w, side ? 0 : w * 0.48),
+        polar(mid, a + Math.PI / 2, edge, rise),
         k > 2 ? tip : color,
-        0.5 + t * 0.65
+        (0.48 + t * 0.62) * (side ? 0.92 + 0.12 * side * curl : 1.16)
       );
+    }
     if (k) l.stitch(l.count - 6, 3, false);
   }
 }
+
+// The grower walks from each front planter to the far bed. Keep both
+// angled paths clear even when the understory has filled out.
+function inGardenPath(x: number, z: number, reach = 0) {
+  if (z < -2.92 - reach || z > 3.18 + reach) return false;
+  return Math.abs(x) < reach + Math.max(1.16, 0.56 + 0.35 * (z + reach + 2.32));
+}
+const plantingBeds = [...gardenBeds, ...flowerBeds];
 function inAisle(p: Vector3) {
   return (
-    gardenBeds.some((b) => Math.hypot(p.x - b.x, p.z - b.z) < 1.32) ||
+    plantingBeds.some((b) => Math.hypot(p.x - b.x, p.z - b.z) < 1.32) ||
     (p.z >= 0 && Math.abs(p.x) < 1.89) ||
+    inGardenPath(p.x, p.z) ||
     budAngles.some(
       (a) =>
         p.x * Math.sin(a) + p.z * Math.cos(a) > 0 &&
@@ -73,21 +93,50 @@ function inAisle(p: Vector3) {
   );
 }
 export function mushroom(l: Layer, p: Vector3, size: number, a: number, color: string) {
-  const q = polar(p, a, size * 0.18, size * 0.76);
+  const phase = p.x * 3.4 + p.z * 6.1 + a * 1.32;
+  const stem = size * (0.67 + 0.12 * Math.sin(phase));
+  const q = polar(p, a, size * 0.14, stem);
   l.vein(
-    [p, polar(p, a + 0.5, size * 0.065, size * 0.44), q],
-    [0.115 * size, 0.058 * size, 0.085 * size],
-    '#d5bc8c'
+    [
+      p,
+      polar(p, a + 0.41, size * 0.053, stem * 0.36),
+      polar(p, a - 0.26, size * 0.12, stem * 0.78),
+      q,
+    ],
+    [0.104 * size, 0.071 * size, 0.049 * size, 0.069 * size],
+    '#ceb794',
+    6
   );
+  const capRadius = size * (0.332 + 0.046 * Math.cos(phase));
+  const n = size > 0.53 ? 20 : 12;
   for (const [i, [r, y]] of [
-    [0.055, 0],
-    [0.38, -0.06],
-    [0.32, 0.09],
-    [0.17, 0.21],
-    [0.002, 0.25],
+    [0.12, -0.03],
+    [0.79, -0.059],
+    [1, -0.055],
+    [0.96, 0.017],
+    [0.69, 0.132],
+    [0.31, 0.203],
+    [0.005, 0.226],
   ].entries()) {
-    l.ring(q.add(v(0, y * size, 0)), r * size, i < 2 ? '#bf8f5d' : color, 10);
-    if (i) l.stitch(l.count - 20, 10);
+    for (let j = 0; j < n; j++) {
+      const angle = (tau * j) / n;
+      const ripple = 0.069 * Math.sin(3 * angle + phase) + 0.04 * Math.cos(5 * angle - phase);
+      const grain = Math.cos(angle * (n / 2) + phase * 0.2);
+      const tilt = 0.092 * Math.sin(phase) * Math.sin(angle) * r;
+      const pos = polar(
+        q,
+        angle,
+        r * capRadius * (1 + ripple),
+        size * (y + tilt + r * ripple * 0.36)
+      );
+      l.point(
+        pos,
+        i < 2 ? '#ad906d' : color,
+        (i < 2 ? 0.54 + grain * 0.18 : i === 2 ? 0.79 : 0.54 + i * 0.108) *
+          (1 + 1.38 * ripple + 0.036 * grain)
+      );
+    }
+    if (i) l.stitch(l.count - 2 * n, n);
   }
 }
 export function buildBed(root: TransformNode) {
@@ -107,16 +156,51 @@ export function buildBed(root: TransformNode) {
 }
 // A bounded generation of pollinated flowers grows between the older plants.
 // Each successful seed set replaces this single batch, keeping draw calls fixed.
-export function floweringCohort(root: TransformNode, h: Habitat) {
+export function floweringCohort(root: TransformNode, h: Habitat, walks: readonly number[] = []) {
   const rand = alea(root.name + '/cohort/' + h.cycles);
   const l = new Layer();
   for (let i = 0; i < 25; i++) {
     const angle = i * 2.39996;
     const base = polar(zero, angle, 1.6 + rand() * 4.3);
     if (inAisle(base)) continue;
-    const bud = polar(base, angle, 0.26, 0.78 + rand() * 0.74);
-    l.vein([base, polar(base, angle + 0.8, 0.12, 0.42), bud], [0.041, 0.03, 0.022], '#596232', 4);
-    const r = 0.12 + rand() * 0.11;
+    const skip = walks.some(
+      (a) =>
+        base.x * Math.sin(a) + base.z * Math.cos(a) > 0 &&
+        Math.abs(base.x * Math.cos(a) - base.z * Math.sin(a)) < 1.5
+    );
+    const bud = polar(base, angle, 0.26, 0.62 + rand() * 0.6);
+    // Screen the entire spread before emitting the plant, including leaves
+    // whose stem sits just beyond the end of the walking route.
+    if (
+      skip ||
+      inAisle(bud) ||
+      inGardenPath(base.x, base.z, 0.26) ||
+      inGardenPath(bud.x, bud.z, 0.21)
+    )
+      continue;
+    for (let j = 0; j < 4; j++)
+      petal(
+        l,
+        base,
+        angle + j * 2.4,
+        0.22,
+        bud.y * (0.31 + j * 0.072),
+        0.041,
+        '#355735',
+        '#8a9a56'
+      );
+    l.vein(
+      [
+        base,
+        polar(base, angle + 0.3, 0.072, bud.y * 0.32),
+        polar(base, angle + 0.48, 0.195, bud.y * 0.72),
+        bud,
+      ],
+      [0.024, 0.019, 0.014, 0.01],
+      '#5c683c',
+      5
+    );
+    const r = 0.082 + rand() * 0.094;
     for (let j = 0; j < h.petals; j++) {
       const a = angle + (tau * j) / h.petals;
       petal(
@@ -124,8 +208,8 @@ export function floweringCohort(root: TransformNode, h: Habitat) {
         bud,
         a,
         r,
-        r * 0.53,
-        0.13,
+        r * (0.31 + 0.22 * Math.cos(a * 3)),
+        r * 0.38,
         tone(h.bloomHue + rand() * 15, 0.41, 0.72),
         tone(h.bloomHue + 36, 0.28, 0.83)
       );
@@ -135,17 +219,24 @@ export function floweringCohort(root: TransformNode, h: Habitat) {
         a + 0.2,
         r * 0.6,
         r * 0.78,
-        0.075,
+        r * 0.21,
         tone(h.bloomHue - 36, 0.46, 0.68),
         '#ffeda4'
       );
     }
-    bulb(l, bud, 0.082, 0.19, '#ffb662', 6);
+    bulb(l, bud, r * 0.24, r * 0.31, '#c59448', 7);
   }
   return l.finish(root, root.name + '_cohort', 'tissue');
 }
 export function buildForest(root: TransformNode, genes: Lineage, glass = false) {
   const rand = alea(root.name + '/grove');
+  const trunkBases: Vector3[] = [];
+  const shape = alea(root.name + '/branch habit');
+  // Approximate overhead occlusion once per canopy. Accumulate above
+  // each metre cell, then sample the field on all four vertex batches.
+  const cover = new Float32Array(20 * 20 * 12);
+  const cell = (x: number, y: number, z: number) =>
+    Math.floor(x + 10) + 20 * Math.floor(z + 10) + 400 * Math.max(0, Math.min(11, Math.floor(y)));
   const trees = child(root, 'canopy'),
     flowers = child(root, 'flowers'),
     fungi = child(root, 'fungi');
@@ -155,48 +246,58 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
     caps = new Layer();
   const pigment = genes.hue,
     flower = tone(pigment + 115, 0.39, 0.68);
-  // Curved sprays from the shared compound leaf atlas, with independent
-  // pitch and roll around each twig. Clamp tips inside the living skin.
+  // Distinct frond silhouettes per branch. The tip twists and droops
+  // under its own weight. All dimensions are in the mature dome frame.
   function crown(p: Vector3, r: number, count: number) {
     const phase = rand() * tau;
+    const variant = p.y < 0.4 ? (shape() < 0.6 ? 3 : 0) : Math.floor(shape() * 3);
+    const baseHue = [84, 110, 75, 94][variant] + 6 * Math.sin(pigment / 57);
+    const hang = 0.33 + 0.74 * shape();
     for (let k = 0; k < count; k++) {
       const a = phase + k * 2.39996,
         pitch = ((k + rand()) / count) * 2.04 - 0.57;
       const len = r * (0.87 + 0.48 * rand()),
         roll = rand() * 2.3 - 1.15;
-      const across = v(Math.cos(a), 0, -Math.sin(a)).scale(Math.cos(roll));
-      const axis = across.addInPlace(
-        polar(zero, a, -Math.sin(pitch), Math.cos(pitch)).scale(Math.sin(roll))
-      );
-      const color = tone(
-        66 + rand() * 27 + 6 * Math.sin(pigment / 57),
-        0.36 + rand() * 0.28,
-        0.45 + rand() * 0.32
-      );
+      const twist = (shape() - 0.5) * 1.4;
+      const across = v(Math.cos(a), 0, -Math.sin(a));
+      const normal = polar(zero, a, -Math.sin(pitch), Math.cos(pitch));
+      const color = tone(baseHue + rand() * 24 - 12, 0.33 + rand() * 0.28, 0.52 + rand() * 0.28);
       const start = leaves.indices.length;
       let coversBed = false;
-      for (const t of [0, 0.51, 1]) {
+      const width = len * (variant === 3 ? 0.29 : 0.41);
+      const tile = (variant + (k % 6 === 0 ? 1 : 0)) % 4;
+      const flip = shape() < 0.5 ? 1 : -1;
+      for (let row = 0; row <= 3; row++) {
+        const t = row / 3;
         const mid = polar(
           p,
           a,
           len * t * Math.cos(pitch),
-          len * t * (Math.sin(pitch) + 0.58 * (1 - t))
+          len * t * (Math.sin(pitch) + hang * (1 - t))
         );
+        mid.addInPlace(across.scale(0.075 * len * twist * t * t));
+        const angle = roll + twist * t;
+        const axis = across.scale(Math.cos(angle)).addInPlace(normal.scale(Math.sin(angle)));
         for (const s of [-1, 1]) {
-          const pt = mid.add(axis.scale(s * len * 0.44));
+          const pt = mid.add(axis.scale(s * width * (0.89 + 0.14 * Math.sin(Math.PI * t))));
           pt.y = Math.min(9.86 + Math.sin(a * 3) * 0.24, Math.max(0.025, pt.y));
-          const scale = Math.min(1, (wallRadius(pt.y + 0.12) - 0.2) / Math.hypot(pt.x, pt.z));
+          const scale = Math.min(1, (wallRadius(pt.y + 0.12) - 0.28) / Math.hypot(pt.x, pt.z));
           pt.x *= scale;
           pt.z *= scale;
-          if (pt.y < 1.8 && gardenBeds.some((b) => Math.hypot(pt.x - b.x, pt.z - b.z) < 1.13))
+          if (pt.y < 2.12 && inGardenPath(pt.x, pt.z)) coversBed = true;
+          if (pt.y < 1.8 && plantingBeds.some((b) => Math.hypot(pt.x - b.x, pt.z - b.z) < 1.13))
             coversBed = true;
-          leaves.point(pt, color, (0.42 + t) * (0.55 + 0.079 * pt.y), s < 0 ? 0 : 0.75, t);
+          const u = ((tile % 2) + 0.5 + 0.489 * flip * s) * 0.5;
+          const v = ((tile >> 1) + 0.002 + t * 0.987) * 0.5;
+          leaves.point(pt, color, (0.53 + t * 0.83) * (0.74 + 0.057 * pt.y), u, v);
         }
-        if (t) leaves.stitch(leaves.count - 4, 2, false);
+        if (row) leaves.stitch(leaves.count - 4, 2, false);
       }
-      // Remove each encroaching frond as a whole without shifting the
-      // random stream that defines the rest of the forest.
       if (coversBed) leaves.indices.length = start;
+      else {
+        const mid = polar(p, a, len * 0.45 * Math.cos(pitch), len * 0.45 * Math.sin(pitch));
+        cover[cell(mid.x, mid.y, mid.z)] += width * len;
+      }
     }
   }
   if (!glass) {
@@ -205,25 +306,65 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
       const d = i < 7 ? 2.43 + rand() : 4.67 + rand() * 1.36;
       const base = polar(zero, a, d);
       if (inAisle(base)) continue;
+      trunkBases.push(base);
       const h = (8.95 - 0.093 * d * d) * (0.78 + 0.24 * rand());
       const bark = tone(29 + rand() * 12, 0.36, 0.32 + 0.16 * rand());
       const bend = rand() * tau;
-      const stalk = (t: number) => polar(base, bend + 1.94 * t, 0.115 * h * t, h * t);
+      const lean = 0.065 + shape() * 0.077;
+      const twist = (shape() - 0.5) * 3.7;
+      const girth = (0.027 + shape() * 0.013) * h;
+      const stalk = (t: number) =>
+        polar(base, bend + twist * t, lean * h * t * (1 + 0.14 * Math.sin(8 * t)), h * t);
+      const stations = [0, 0.035, 0.092, 0.17, 0.25, 0.34, 0.44, 0.55, 0.66, 0.78, 0.89, 1];
       trunks.vein(
-        [base, stalk(0.07), stalk(0.25), stalk(0.49), stalk(0.72), stalk(1)],
-        [0.072 * h, 0.037 * h, 0.03 * h, 0.022 * h, 0.015 * h, 0.006 * h],
+        stations.map(stalk),
+        stations.map((t) => girth * (0.1 + 0.91 * (1 - t) ** 0.85 + 1.08 * Math.exp(-t * 36))),
         bark,
-        8
+        9
       );
+      // Each buttress rises from the same curved trunk, then narrows into soil.
+      for (let j = 0; j < 5; j++) {
+        const yaw = bend + (tau * (j + shape() * 0.28)) / 5;
+        const distance = girth * (2.8 + 1.2 * shape());
+        const nodes = [
+          stalk(0.092),
+          polar(base, yaw, girth * 0.76, 0.26),
+          polar(base, yaw + 0.14, girth * 1.6, 0.085),
+          polar(base, yaw - 0.19, distance, 0.003),
+        ];
+        trunks.vein(nodes, [0.46 * girth, 0.65 * girth, 0.36 * girth, 0.002], bark, 5);
+      }
       for (let j = 0; j < 6; j++) {
-        const yaw = bend + j * 2.4;
-        const fork = stalk(0.32 + j * 0.112);
-        const elbow = polar(fork, yaw, 0.11 * h, 0.098 * h);
-        const end = polar(elbow, yaw + 0.53, 0.098 * h, 0.125 * h);
-        trunks.vein([fork, elbow, end], [0.019 * h, 0.011 * h, 0.004 * h], bark, 6);
+        const yaw = bend + j * 2.4 + 0.5 * (shape() - 0.5);
+        const fork = stalk(0.29 + j * 0.108 + shape() * 0.045);
+        const curvature = (shape() - 0.5) * 1.35;
+        const span = h * (0.157 + shape() * 0.076);
+        const lift = h * (0.13 + shape() * 0.119);
+        const branch = Array.from({ length: 7 }, (_, k) => {
+          const t = k / 6;
+          return polar(
+            fork,
+            yaw + curvature * t,
+            span * t,
+            lift * t * (0.73 + 0.27 * t + 0.12 * Math.sin(t * tau))
+          );
+        });
+        const elbow = branch[3],
+          end = branch[6];
+        trunks.vein(
+          branch,
+          branch.map((_, k) => h * (0.003 + 0.016 * (1 - k / 6) ** 1.4)),
+          bark,
+          6
+        );
         crown(end, 1.24 + rand() * 0.83, 15);
         const twig = polar(elbow, yaw - 1, 0.1 * h, 0.062 * h);
-        trunks.vein([elbow, twig], [0.054, 0.015], bark, 4);
+        trunks.vein(
+          [elbow, polar(elbow, yaw - 1.25, 0.047 * h, 0.016 * h), twig],
+          [0.054, 0.031, 0.011],
+          bark,
+          4
+        );
         crown(twig, 1.12, 8);
         if (j % 3 === 0) {
           const length = Math.min(end.y - 0.3, 1.2 + rand() * 3.5);
@@ -273,7 +414,13 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
       continue;
     }
     const bud = polar(p, a, 0.18, size);
-    blooms.vein([p, polar(p, a + 0.4, 0.06, size * 0.55), bud], [0.04, 0.023, 0.015], '#5f763a', 4);
+    blooms.vein(
+      [p, polar(p, a + 0.48, 0.046, size * 0.29), polar(p, a + 0.24, 0.13, size * 0.72), bud],
+      [0.022, 0.018, 0.012, 0.008],
+      '#506638',
+      5
+    );
+    const bract = tone(pigment + 100 + shape() * 42, 0.29 + shape() * 0.18, 0.64 + shape() * 0.16);
     for (let k = 0; k < 7; k++) {
       petal(
         blooms,
@@ -281,24 +428,49 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         a + k * 2.4,
         0.31 + rand() * 0.27,
         0.15 + rand() * 0.56,
-        0.115,
-        '#32532c',
-        '#879743'
+        0.046 + 0.039 * shape(),
+        '#305632',
+        '#768a44'
       );
       petal(
         blooms,
         bud,
         a + (k * tau) / 7,
-        0.18 * size,
-        (0.06 + rand() * 0.17) * size,
-        0.083 * size,
-        flower,
-        '#e9c472'
+        (0.11 + 0.08 * shape()) * size,
+        (0.025 + rand() * 0.09) * size,
+        0.051 * size,
+        glass ? flower : bract,
+        '#d6bb93'
       );
     }
-    bulb(blooms, bud, 0.085, 0.13, '#ffb445', 5);
+    bulb(blooms, bud, 0.029 * size, 0.034 * size, '#c59646', 6);
   }
   if (trunks.count) {
+    // Keep trailing vines and broad roots outside the planting pockets.
+    // Bend the stem together with the leaves to avoid severing the vine.
+    for (const layer of [trunks, blooms, caps]) {
+      const p = layer.positions;
+      for (let i = 0; i < p.length; i += 3) {
+        if (p[i + 1] < 2.06)
+          for (const bed of plantingBeds) {
+            const x = p[i] - bed.x,
+              z = p[i + 2] - bed.z;
+            const d2 = x * x + z * z;
+            if (d2 < 1.02 * 1.02) {
+              const scale = 1.02 / Math.sqrt(d2 || 1);
+              p[i] = bed.x + x * scale;
+              p[i + 2] = bed.z + z * scale;
+            }
+          }
+        const limit = wallRadius(p[i + 1] + 0.11) - 0.15;
+        const d2 = p[i] * p[i] + p[i + 2] * p[i + 2];
+        if (d2 > limit * limit) {
+          const k = limit / Math.sqrt(d2);
+          p[i] *= k;
+          p[i + 2] *= k;
+        }
+      }
+    }
     // Reserve the swept volume of both seals and the connecting chamber,
     // including during the vertical growth animation of the canopy.
     for (const layer of [trunks, leaves, blooms, caps]) {
@@ -309,6 +481,8 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         for (let j = i; j < i + 3; j++) {
           const k = 3 * indices[j];
           if (positions[k + 2] > 4.09 && Math.abs(positions[k]) < 1.95) encroaches = true;
+          if (positions[k + 1] < 2.09 && inGardenPath(positions[k], positions[k + 2]))
+            encroaches = true;
         }
         if (!encroaches) {
           indices[n++] = indices[i];
@@ -318,12 +492,25 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
       }
       indices.length = n;
     }
+    for (let i = cover.length - 401; i >= 0; i--) cover[i] += cover[i + 400];
+    for (const l of [trunks, leaves, blooms, caps]) {
+      for (let i = 0; i < l.count; i++) {
+        const x = l.positions[i * 3],
+          y = l.positions[i * 3 + 1],
+          z = l.positions[i * 3 + 2];
+        const c = cell(x, y + 0.36, z);
+        const overhead =
+          (cover[c] * 4 + cover[c - 1] + cover[c + 1] + cover[c + 20] + cover[c - 20]) * 0.125;
+        const shade = (0.68 + 0.32 * Math.exp(-0.12 * overhead)) * (0.58 + 0.42 * ramp(0, 0.48, y));
+        for (let j = 0; j < 3; j++) l.colors[4 * i + j] *= shade;
+      }
+    }
     trunks.finish(trees, root.name + '_trees', 'wood');
-    leaves.finish(trees, root.name + '_fronds', 'leaf').metadata = { decorative: true };
+    leaves.finish(trees, root.name + '_fronds', 'frond').metadata = { decorative: true };
   }
   blooms.finish(flowers, root.name + '_bloom', 'tissue').metadata = { decorative: true };
   caps.finish(fungi, root.name + '_caps', 'tissue').metadata = { decorative: true };
-  return { trees, flowers, fungi };
+  return { trees, flowers, fungi, trunkBases };
 }
 
 // Mycelial cords are anchored to the soil, independently of the expanding
@@ -572,11 +759,12 @@ export function buildLivingDome(root: TransformNode, genes = lineage(root.name))
   });
   const base = new Layer();
   base.ring(zero, wallRadius(0), '#3a2519', 96);
-  base.ring(v(0, 0.11, 0), wallRadius(0.11), '#584b30', 96);
+  base.ring(v(0, 0.11, 0), wallRadius(0.11), '#655839', 96);
   base.stitch(0, 96);
-  base.lid(v(0, 0.11, 0), '#535027', 96);
+  base.lid(v(0, 0.11, 0), '#69603c', 96);
   const floor = base.finish(bell, root.name + '_floor', 'tissue');
-  const growSoil = fuseBuds(floor);
+  forestFloor(floor);
+  const growSoil = fuseBuds(floor, false, true);
   const fan = rootFan(root, root.name);
   fan.setEnabled(false);
   const grove = child(root, 'grove', v(0, 0.11, 0));

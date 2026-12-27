@@ -95,8 +95,12 @@ async function act(action: GardenAction) {
           :disabled="disabled"
           @change="act({ kind: 'crew', enabled: !!garden?.manual })"
         />
-        Let colonists harvest and replant</label
+        Let colonists plant, harvest and replant</label
       >
+      <small v-if="!garden?.manual && beds.every((b) => !b.plant)">
+        A visiting grower can start a garden with 20 nutrients. Low food reserves favor quick honey
+        caps.
+      </small>
       <small v-if="bed.nutrients < sowCost"
         >Feed the dome to keep crops growing and replenish planting nutrients.</small
       >

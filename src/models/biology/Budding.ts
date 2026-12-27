@@ -13,6 +13,39 @@ import { domeOverlapIssue, naturalDomeElevation } from './DomeSpacing';
 export const budSpacing = 13.4;
 export const spentBuds = (mask = 0) => (mask & 1) + ((mask >> 1) & 1);
 
+// The first pair fans out to clear the founder's entrance. Further along
+// either branch, aim the free lobe along a chord around nearby housing.
+// Only change the new shell's orientation. Its centre must still grow out
+// of the parent's visible bud, and its next site needs a fresh survey.
+function daughterYaw(
+  position: Site['position'],
+  parent: Site,
+  sites: readonly Site[],
+  direction: number,
+  bearing: number
+) {
+  const straight = direction + Math.sign(bearing) * (Math.PI - Math.abs(bearing));
+  if (!parent.parentDomeId) return straight;
+  let radius = 36;
+  let yaw = straight;
+  for (const home of sites) {
+    if (!['habitat_dome_01', 'residential_tower_01'].includes(home.blueprintId)) continue;
+    const x = home.position.x - position.x,
+      z = home.position.z - position.z;
+    const distance = Math.hypot(x, z);
+    if (distance >= radius || distance < budSpacing) continue;
+    const inward = Math.atan2(x, z) - direction;
+    const side = Math.sign(Math.sin(inward));
+    const turn = Math.acos(Math.cos(inward)) - Math.acos(budSpacing / (2 * distance));
+    // Preserve clearance for the inward lobe, its airlock and the
+    // grandparent's foundation even where two housing catchments meet.
+    if (!side || turn < 0.2 || turn > 1.12) continue;
+    radius = distance;
+    yaw = direction + side * (turn - Math.abs(bearing));
+  }
+  return yaw;
+}
+
 // A new garden gets its own surveyed position and a door pointing away
 // from the seam. Its inward lobe coincides with its link back to the parent.
 export function nextDaughter(
@@ -57,7 +90,7 @@ export function nextDaughter(
       )
         continue;
     }
-    const yaw = direction + Math.sign(bearing) * (Math.PI - Math.abs(bearing));
+    const yaw = daughterYaw(position, parent, sites, direction, bearing);
     const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
     const id = parent.id + '_bud' + index;
     const child: Site = {

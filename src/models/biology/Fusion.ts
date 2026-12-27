@@ -56,7 +56,7 @@ function shapeButton(
 // one set of triangles through the saddle, so there is no interior wall,
 // even partway through growth. The same deformation carries the skirt,
 // ground cover and roots with the advancing front.
-export function fuseBuds(mesh: Mesh, skin = false) {
+export function fuseBuds(mesh: Mesh, skin = false, soil = false) {
   const source = mesh.getVerticesData('position');
   const normals = mesh.getVerticesData('normal');
   const indices = mesh.getIndices();
@@ -64,6 +64,8 @@ export function fuseBuds(mesh: Mesh, skin = false) {
   const positions = Float32Array.from(source);
   const shading = Float32Array.from(normals);
   const target = positions.slice();
+  const uv = soil ? new Float32Array((positions.length / 3) * 2) : null;
+  if (uv) mesh.setVerticesData('uv', uv, true);
   const endNormals = shading.slice();
   const regions = budAngles.map((angle) => {
     const sin = Math.sin(angle),
@@ -172,6 +174,14 @@ export function fuseBuds(mesh: Mesh, skin = false) {
       else for (const joint of joints) weldFloor(positions, joint);
     }
     mesh.updateVerticesData('position', positions, true);
+    if (uv) {
+      // Reproject after welding so the soil under a shared arch does not stretch.
+      for (let i = 0, j = 0; i < positions.length; i += 3) {
+        uv[j++] = positions[i] * 0.64;
+        uv[j++] = positions[i + 2] * 0.64;
+      }
+      mesh.updateVerticesData('uv', uv);
+    }
     if (skin) mesh.updateVerticesData('normal', shading);
   };
   update([1, 1]);
