@@ -30,6 +30,12 @@ const surface = computed(
       ><b>{{ range.soil ? Math.round(range.soil * 100) + '%' : 'Bare regolith' }}</b>
     </div>
     <div class="measure">
+      <span>Minimum moisture</span><b>{{ Math.round(range.moisture * 100) }}%</b>
+    </div>
+    <div class="measure" v-if="genes.pioneer === 'moss'">
+      <span>Ground cover</span><b>Mycelium required</b>
+    </div>
+    <div class="measure">
       <span>Temperature</span><b>{{ range.minC }} to {{ range.maxC }} °C</b>
     </div>
     <div class="measure">

@@ -22,6 +22,14 @@ export function paintForestTile(
     const plants = s.plant ? cover(s, s.plant, catalog[s.plant.key].genes) / 16 : 0;
     const canopy = s.plant && kindOf(catalog[s.plant.key].genes) === 'tree' ? plants : 0;
     const i = 4 * (offset + (s.index % stride) + Math.floor(s.index / stride) * width);
+    if (s.mat && catalog[s.mat.key].genes.pioneer === 'mycelium' && !plants) {
+      // Trace the fungal front in pale ochre before moss arrives.
+      pixels[i] = 218;
+      pixels[i + 1] = 177;
+      pixels[i + 2] = 128;
+      pixels[i + 3] = Math.round(mat * 100);
+      continue;
+    }
     pixels[i] = Math.round(148 - 56 * plants - 37 * canopy);
     pixels[i + 1] = Math.round(177 - 23 * plants - 28 * canopy);
     pixels[i + 2] = Math.round(58 + 9 * plants + 12 * canopy);

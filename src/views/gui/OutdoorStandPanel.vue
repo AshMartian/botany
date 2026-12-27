@@ -36,7 +36,13 @@ const supplySeconds = computed(() =>
 const climate = computed(() => {
   const site = buildings.placedBuildings.find((b) => b.id === props.id);
   return site && bio.value
-    ? fieldClimate(bio.value, site, colony.waterContext().engineOrigin, colony.data.atmosphere)
+    ? fieldClimate(
+        bio.value,
+        site,
+        colony.waterContext().engineOrigin,
+        colony.data.atmosphere,
+        colony.data
+      )
     : undefined;
 });
 const seeds = computed(() =>
@@ -84,7 +90,7 @@ const powerIssue = computed(() => {
 const blocker = computed(() => {
   if (powerIssue.value) return powerIssue.value;
   if (plants.value.length >= standLimit) return 'All ' + standLimit + ' spaces are occupied.';
-  if (!seed.value) return 'Collect a seed packet to start a plant.';
+  if (!seed.value) return 'Choose a packet from the lab or harvest a mature plant.';
   if (!bio.value || !climate.value) return 'Surveying this site…';
   return (
     fieldIssue(bio.value, seed.value, climate.value) ||
@@ -97,8 +103,6 @@ const condition = computed(() => {
   if (plant.health === 0)
     return 'Withered · clears in ' + (witherSeconds - (plant.wither ?? 0)) + ' s';
   const issues = habitatFit(plant.genes, climate.value);
-  if (!stand.value?.water) issues.push('Dry');
-  if (!props.powered) issues.push('No power');
   return (
     issues.join(' · ') ||
     ((plant.health ?? 1) < 1 ? 'Recovering' : plant.growth >= 1 ? 'Mature' : 'Growing')
@@ -143,30 +147,53 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
           <select v-model="selected" aria-label="Seed packet" :disabled="pending">
             <option v-for="(item, i) in seeds" :key="item.id" :value="item.id">
               #{{ i + 1 }} · {{ item.genes.name }} ·
-              {{ item.genes.pioneer ? 'Pioneer' : plantLabel(item.genes) }} · G{{
-                item.genes.generation
+              {{
+                item.genes.pioneer === 'mycelium'
+                  ? 'Spores'
+                  : item.genes.pioneer === 'moss'
+                    ? 'Ground cover'
+                    : plantLabel(item.genes)
               }}
+              · G{{ item.genes.generation }}
             </option>
           </select>
         </label>
-        <span v-else
-          >Find pioneer seeds at the Biological Research Center or harvest a mature plant.</span
-        >
-        <p :class="{ warning: blocker }">{{ blocker || 'Suitable for this site' }}</p>
+        <span v-else>{{
+          climate?.rooted
+            ? 'The underground network is established.'
+            : 'Dawnthread spores can take root in bare regolith.'
+        }}</span>
+        <p :class="{ warning: blocker }">
+          {{
+            blocker ||
+            (climate && need && climate.moisture < need.moisture
+              ? 'The spray supplies the first watering.'
+              : 'Suitable for this site')
+          }}
+        </p>
         <button
           type="button"
           class="plant"
           :disabled="pending || !!blocker"
           @click="run(() => production.spraySeeds(id, selected))"
         >
-          Spray seed · 1 water
+          Spray {{ seed?.pioneer === 'mycelium' ? 'spores' : 'seed' }} · 1 water
         </button>
       </div>
       <div v-if="climate" class="climate">
         <span>Conditions</span><span>Here</span><span>{{ need ? 'Seed needs' : '' }}</span>
         <span>Soil</span
         ><b :class="{ warning: need && climate.soil < need.soil }">{{ pct(climate.soil) }}</b
-        ><span>{{ need ? '≥ ' + pct(need.soil) : '' }}</span> <span>Daily low</span
+        ><span>{{ need ? '≥ ' + pct(need.soil) : '' }}</span>
+        <span>Moisture</span>
+        <b :class="{ warning: need && climate.moisture < need.moisture }">{{
+          pct(climate.moisture)
+        }}</b>
+        <span>{{ need ? '≥ ' + pct(need.moisture) : '' }}</span>
+        <span>Mycelium</span>
+        <b>{{ climate.rooted ? 'Rooted' : 'Absent' }}</b>
+        <span>{{ seed?.pioneer === 'moss' ? 'Required' : '' }}</span>
+        <span>Daily low</span
         ><b
           :class="{
             warning: need && (climate.temperature < need.minC || climate.temperature > need.maxC),
@@ -210,8 +237,8 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
     </div>
     <span
       >{{ water }} water in pack · Each unit waters the whole patch for {{ waterSeconds }} seconds.
-      Mature plants can spread beyond the sprayer. Withered plants enrich the soil where they
-      grew.</span
+      Keep spores watered to build soil. Priming the bed with 2 L extends the spray’s reach from 24
+      to 32 m.</span
     >
     <div class="wild" v-if="wild.count">
       <strong>Wild growth across the colony</strong>
@@ -237,7 +264,9 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
                   : p.fruit === 1
                     ? 'Fruit ready'
                     : p.growth === 1
-                      ? 'Seeds ready'
+                      ? p.genes.pioneer === 'mycelium'
+                        ? 'Spores ready'
+                        : 'Seeds ready'
                       : pct(p.growth)
               }}
             </option>
@@ -259,7 +288,7 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
           :disabled="pending || !!powerIssue || specimen.health === 0 || specimen.growth !== 1"
           @click="run(() => production.harvestStand(id, focused))"
         >
-          Harvest seeds
+          Harvest {{ specimen.genes.pioneer === 'mycelium' ? 'spores' : 'seeds' }}
         </button>
         <button
           v-if="canFruit(specimen.genes)"

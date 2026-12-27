@@ -170,7 +170,8 @@ it('previews pioneer tolerances early and recomputes them for a larger habit aft
   const { view, bio } = setup(18, [moss, mat, tree]);
   const left = view.getByLabelText('Parent A') as HTMLSelectElement;
   expect(left.options).toHaveLength(2);
-  expect(await view.findByText('Bare regolith')).toBeTruthy();
+  expect(await view.findByText('Mycelium required')).toBeTruthy();
+  expect(view.getByText('Minimum moisture')).toBeTruthy();
   expect(view.getByText(/Tolerates −70/)).toBeTruthy();
   expect(view.getByText(/Moss Seeder · Bio 1/)).toBeTruthy();
   bio.research = 96;

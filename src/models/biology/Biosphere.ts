@@ -1,3 +1,4 @@
+import type { WaterTable } from './PlantClimate';
 import { advanceStands, validStands, type OutdoorStand } from './Outdoor';
 import { rotationYaw } from '../building/FoundationFootprint';
 import { type Forest, standAt, validForest } from './ForestGrid';
@@ -207,18 +208,23 @@ export function validBiosphere(b: Biosphere) {
 // Overlaps use the richer soil, never two payouts for one scoop.
 export function soilAt(bio: Biosphere | undefined, point: Point2) {
   let patch: SoilPatch | undefined = bio?.wild?.[patchKey(point)];
-  let quality = Math.max(patch?.quality ?? 0, standAt(bio?.forest, point)?.soil ?? 0);
+  const stand = standAt(bio?.forest, point);
+  let quality = Math.max(patch?.quality ?? 0, stand?.soil ?? 0);
+  let rooted = !!stand?.rooted;
   if (bio)
     for (const p of Object.values(bio.patches)) {
       const d = Math.hypot(point.x - p.x, point.z - p.z);
       if (d >= p.radius) continue;
       const local = p.quality * Math.min(1, (1 - d / p.radius) * 1.6);
+      // Beds, living domes, fallen spores and inoculated fields build
+      // fungal soil. Dig balances and decomposed plants alone do not.
+      if (local > 0) rooted = true;
       if (local > quality) {
         quality = local;
         patch = p;
       }
     }
-  return { quality, fraction: quality * 0.75, patch };
+  return { quality, fraction: quality * 0.75, patch, rooted };
 }
 export function splitGround(bio: Biosphere | undefined, point: Point2, count: number) {
   const sample = soilAt(bio, point);
@@ -422,12 +428,12 @@ export function advanceBiology(
   sites: readonly ProductionSite[],
   powered: (site: ProductionSite) => number,
   origin: Point2,
-  population?: Population & { atmosphere?: Atmosphere }
+  population?: Population & WaterTable & { atmosphere?: Atmosphere }
 ) {
   const stations = sites.filter((s) => bioStations.includes(s.blueprintId));
   if (!stations.length && !state.biology) return;
   const b = (state.biology ??= newBiosphere());
-  advanceStands(b, sites, powered, origin, population?.atmosphere);
+  advanceStands(b, sites, powered, origin, population?.atmosphere, population);
   settleSpores(b);
   advancePlanters(b, sites, powered, state);
   const living = new Set(stations.map((s) => s.id));

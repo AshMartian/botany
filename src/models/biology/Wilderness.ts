@@ -37,7 +37,7 @@ import {
   type Layer,
   type Cohort,
 } from './ForestGrid';
-import { habitatFit, outdoorLevel, surfaceClimate } from './PlantClimate';
+import { habitatFit, limits, outdoorLevel, surfaceClimate, type WaterTable } from './PlantClimate';
 import { crown } from './PlantSpace';
 
 // Sparse four-metre exceptions keep precise excavation remainders and
@@ -54,6 +54,26 @@ export interface WildPatch extends SoilPatch {
   plant?: WildPlant;
 }
 export type Wilderness = Record<string, WildPatch>;
+export interface Irrigator extends Point2 {
+  strength: number;
+  radius: number;
+}
+// Project only the handful of stand centres reached by active sprinklers.
+// Overlap keeps the wetter reading. No per-plant water records are needed.
+function irrigation(sources: readonly Irrigator[]) {
+  const map = new Map<string, number>();
+  for (const source of sources) {
+    const { x, z, radius, strength } = source;
+    const start = (a: number) => (Math.floor((a - radius) / standSize) + 0.5) * standSize;
+    for (let i = start(x); i < x + radius; i += standSize)
+      for (let j = start(z); j < z + radius; j += standSize) {
+        const amount = strength * (1 - Math.hypot(i - x, j - z) / radius);
+        const key = i + ',' + j;
+        if (amount > (map.get(key) ?? 0)) map.set(key, amount);
+      }
+  }
+  return (p: Point2) => map.get(p.x + ',' + p.z) ?? 0;
+}
 export interface SeedFlight extends Point2 {
   genes: FlowerGenes;
   age?: number;
@@ -193,7 +213,9 @@ export function advanceWild(
   sites: readonly ProductionSite[],
   origin: Point2,
   air: Atmosphere | undefined,
-  flights: SeedFlight[]
+  flights: SeedFlight[],
+  table?: WaterTable,
+  irrigators: readonly Irrigator[] = []
 ) {
   const legacy = Object.values(b.wild ?? {}).filter((s) => s.mat || s.plant);
   if (!b.forest && !flights.length && !legacy.length) return;
@@ -209,6 +231,18 @@ export function advanceWild(
   const level = progress(b).level;
   const catalog = book(b).species;
   const mask = clearances(b, sites, origin);
+  const spray = irrigation(irrigators);
+  function conditions(s: Stand, point: Point2) {
+    const local = soilAt(b, point);
+    return surfaceClimate(
+      point,
+      Math.max(s.soil, local.quality),
+      air,
+      table,
+      spray(point),
+      s.rooted || local.rooted
+    );
+  }
   const pending = new Map<string, Map<number, Stand>>();
   function edit(key: string) {
     let tile = pending.get(key);
@@ -249,17 +283,33 @@ export function advanceWild(
       }
       delete cell[layer];
     }
+  // Moss replaces the visible fruiting layer only after the underground
+  // network is established. It cannot displace another moss lineage.
+  function occupied(s: Readonly<Stand>, g: FlowerGenes) {
+    if (!g.pioneer) return !!s.plant;
+    if (!s.mat) return false;
+    return g.pioneer !== 'moss' || !s.rooted || catalog[s.mat.key].genes.pioneer !== 'mycelium';
+  }
   function settle(point: Point2, g: FlowerGenes, parent?: FlowerGenes) {
     if (!onMap(point) || level < outdoorLevel(g)) return false;
     const { tile, s } = target(point);
     const layer = g.pioneer ? 'mat' : 'plant';
-    if (s[layer] || s.blocked === 65535) return false;
-    const fertility = Math.max(s.soil, soilAt(b, point).quality);
-    if (habitatFit(g, surfaceClimate(point, fertility, air)).length) return false;
+    if (occupied(s, g) || s.blocked === 65535) return false;
+    const climate = conditions(s, point);
+    // A marginal stand can survive, but germination needs a moisture margin.
+    if (habitatFit(g, climate).length || climate.moisture < limits(g).moisture + 0.035)
+      return false;
     if (parent && parent.key !== g.key) {
       discover(b, parent);
       discover(b, g, 'offspring', [parent.key]);
     } else discover(b, g, parent ? 'saved' : 'wild');
+    // When moss takes the surface, the mature fruiting bodies get one
+    // last chance to extend the same fungal lineage onto neighbouring soil.
+    if (g.pioneer === 'moss') {
+      s.rooted = true;
+      if (s.mat && s.mat.life >= 98)
+        flights.push({ ...point, genes: catalog[s.mat.key].genes, age: s.mat.age });
+    }
     s[layer] = { key: g.key, age: 1, life: 118 };
     tile.set(s.index, s);
     return true;
@@ -280,9 +330,6 @@ export function advanceWild(
   }
   function grow(s: Stand, layer: Layer, c: Cohort, center: Point2) {
     const g = catalog[c.key].genes;
-    const soil =
-      g.pioneer || s.soil >= matSoilCap ? s.soil : Math.max(s.soil, soilAt(b, center).quality);
-    const climate = surfaceClimate(center, soil, air);
     if (c.life <= 18) {
       if (c.life > period) s[layer] = { ...c, life: c.life - period };
       else {
@@ -295,6 +342,10 @@ export function advanceWild(
       }
       return;
     }
+    // Older saves have unmarked pioneer mats. Retain their established
+    // substrate while applying today's water and tolerance checks.
+    if (g.pioneer === 'moss' && !s.rooted && s.soil > 0) s.rooted = true;
+    const climate = conditions(s, center);
     if (habitatFit(g, climate).length) {
       const loss = Math.round(period * 1.1 * (1 - 0.36 * resistance(g)));
       s[layer] = { ...c, life: Math.max(18, c.life - loss) };
@@ -308,16 +359,25 @@ export function advanceWild(
       age: age >= 2 * lifetime ? age - lifetime : age,
     };
     if (age < maturity(g)) return;
-    if (g.pioneer && s.soil < matSoilCap) s.soil = Math.min(matSoilCap, s.soil + 0.004 * period);
+    if (g.pioneer === 'mycelium') s.rooted = true;
+    // Hyphae keep working under a moss mat. Round only when the whole
+    // chunk is packed, with at least one soil quantum per healthy period.
+    if (g.pioneer && s.rooted && s.soil < matSoilCap)
+      s.soil = Math.min(matSoilCap, s.soil + period * (0.0003 + 0.0006 * climate.moisture));
     // Account for litter from aging stands without scheduling birthdays.
     if (age >= lifetime && s.soil < 1) s.soil = Math.min(1, s.soil + 0.004);
-    if (age % 64 < period) {
-      const seed = standSeed(center);
-      if (g.pioneer && !s.plant && s.soil >= 0.35 && b.research >= 70) settle(center, native(seed));
-      const interval = capacity(s.blocked) < 5 ? 4 : capacity(s.blocked) < 11 ? 2 : 1;
-      if ((Math.floor(age / 64) + seed) % interval === 0)
-        flights.push({ ...center, genes: g, age });
-    }
+    if (age % 64 >= period || c.life < 98) return;
+    const needs = limits(g);
+    const surplus = climate.moisture - needs.moisture;
+    if (surplus < 0.035) return;
+    const seed = standSeed(center);
+    // Only an established moss ecosystem can recruit a native canopy.
+    if (g.pioneer === 'moss' && !s.plant && s.soil >= 0.45 && b.research >= 70)
+      settle(center, native(seed));
+    const poor = climate.soil - needs.soil < 0.12;
+    const interval = (surplus < 0.16 || poor ? 11 : 7) * (capacity(s.blocked) < 5 ? 2 : 1);
+    const season = Math.floor(age / 64);
+    if ((season + seed) % interval === 0) flights.push({ ...center, genes: g, age });
   }
   for (const key of due) {
     const base = chunkOrigin(key);
@@ -346,10 +406,9 @@ export function advanceWild(
       const p = { x: f.x + length * x, z: f.z + length * z };
       if (!onMap(p)) continue;
       const point = f.age ? p : standCenter(chunkOrigin(chunkAt(p)), standIndex(p));
-      const layer = f.genes.pioneer ? 'mat' : 'plant';
       const tile = pending.get(chunkAt(point));
       const existing = tile ? tile.get(standIndex(point)) : standAt(forest, point);
-      if (existing?.[layer]) continue;
+      if (existing && occupied(existing, f.genes)) continue;
       if (settle(point, offspring(f.genes), f.genes)) break;
     }
   }

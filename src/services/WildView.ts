@@ -28,7 +28,7 @@ export function paintRegions(chunks: Iterable<TerrainChunk>, bio: Biosphere | un
         const p = { x: base.x + (x + 0.5) * standSize, z: base.z + (z + 0.5) * standSize };
         const s = standAt(bio?.forest, p);
         if (!s) continue;
-        const shade = Math.min(1, s.soil * 0.88 + localCover(bio, p) * 0.63);
+        const shade = Math.min(1, localCover(bio, p) * (1 + s.soil));
         field[(z + 1) * (stride + 2) + x + 1] = Math.round(shade * 15) * 17;
       }
     if (old ? old.every((v, i) => v === field[i]) : !field.some(Boolean)) continue;

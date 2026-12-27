@@ -22,7 +22,8 @@ import {
 import { createNoise2D } from 'simplex-noise';
 import alea from 'alea';
 import { watch, toRaw } from 'vue';
-import { MATURE_LITRES, SEEDER } from '@/models/machines/Irrigation';
+import { fieldCover } from '@/models/biology/Outdoor';
+import { SEEDER } from '@/models/machines/Irrigation';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sunDirection } from './SunShadows';
 import { bankIntegral, updateFogBanks } from './FogBanks';
@@ -266,7 +267,7 @@ export function installAtmosphere(
       for (const site of sites) {
         const growth =
           site.blueprintId === SEEDER
-            ? (site.irrigatedLitres ?? 0) / MATURE_LITRES
+            ? fieldCover(bio?.stands?.[site.id])
             : site.blueprintId === 'mycelium_dome_01'
               ? 0.65
               : site.blueprintId === DOME

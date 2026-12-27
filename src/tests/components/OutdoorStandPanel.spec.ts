@@ -19,9 +19,9 @@ function setup() {
   const pack = useInventoryStore(),
     production = useProductionStore(),
     buildings = useBuildingStore();
-  const moss = pioneerSeed('moss'),
+  const spores = pioneerSeed('mycelium'),
     tree = wildPlant('iris', 1, 'tree');
-  const seeds = [moss, tree].map((flower, index) => ({
+  const seeds = [spores, tree, pioneerSeed('moss')].map((flower, index) => ({
     id: 'flower_seed',
     stackId: 'seed-' + index,
     name: flower.name,
@@ -71,7 +71,7 @@ function setup() {
 it('checks research, power, level and field conditions before spending the selected packet', async () => {
   const { production, view, button, bio, pack } = setup();
   const spray = vi.spyOn(production, 'spraySeeds').mockResolvedValue(true);
-  const plant = button(/Spray seed/);
+  const plant = button(/Spray spores/);
   expect(plant.disabled).toBe(false);
   bio.research = 17;
   await nextTick();
@@ -81,6 +81,10 @@ it('checks research, power, level and field conditions before spending the selec
   expect(plant.disabled).toBe(true);
   await view.rerender({ powered: true });
   const select = view.getByLabelText('Seed packet');
+  await fireEvent.update(select, 'seed-2');
+  expect(view.getByText(/Spray mycelium spores here first/)).toBeTruthy();
+  expect(view.getByText('Moisture')).toBeTruthy();
+  expect(plant.disabled).toBe(true);
   await fireEvent.update(select, 'seed-1');
   expect(view.getByText(/Bio level 7/)).toBeTruthy();
   expect(plant.disabled).toBe(true);
@@ -131,10 +135,10 @@ it('allows a new seed with a full tank but prevents another refill', async () =>
   stand.water = 12;
   await nextTick();
   expect(button(/Water plants/).disabled).toBe(true);
-  expect(button(/Spray seed/).disabled).toBe(false);
+  expect(button(/Spray spores/).disabled).toBe(false);
 });
 
-it('keeps the original moss bed gauge alongside the outdoor plot in the machine console', async () => {
+it('keeps the bed priming gauge alongside the outdoor plot in the machine console', async () => {
   const pinia = createPinia();
   setActivePinia(pinia);
   useBuildingStore().placedBuildings.push({
@@ -152,8 +156,8 @@ it('keeps the original moss bed gauge alongside the outdoor plot in the machine 
   const view = render(MachineMenu, { global: { plugins: [pinia] } });
   await nextTick();
   expect(view.getByTestId('outdoor-stand').textContent).toContain('Enable the seeder');
-  const gauge = view.getByRole('progressbar', { name: 'Moss growth' }) as HTMLProgressElement;
+  const gauge = view.getByRole('progressbar', { name: 'Bed priming' }) as HTMLProgressElement;
   expect(gauge.value).toBe(MATURE_LITRES);
   expect(gauge.max).toBe(MATURE_LITRES);
-  expect(view.getByTestId('irrigation').textContent).toContain('100% grown');
+  expect(view.getByTestId('irrigation').textContent).toContain('100% primed');
 });

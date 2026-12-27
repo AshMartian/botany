@@ -334,12 +334,17 @@ export function spraySeeds(draft: ProductionDraft, id: string, stackId: string) 
   const colony = useColonyStore();
   const origin = colony.waterContext().engineOrigin;
   const genes = seed(draft, stackId);
-  const issue = fieldIssue(bio, genes, fieldClimate(bio, site, origin, colony.data.atmosphere));
+  const issue = fieldIssue(
+    bio,
+    genes,
+    fieldClimate(bio, site, origin, colony.data.atmosphere, colony.data)
+  );
   if (issue) throw Error(issue);
   draft.items = consumeItems(draft.items, { Water: 1 });
   if (!sowOutside(bio, site, sites, origin, stand, takeSeed(draft, stackId)))
     throw Error('No room for another mature plant.');
   stand.water = Math.min(tankLimit, stand.water + 1);
+  stand.dampness = 1;
   return 'Sprayed ' + genes.name + ' with one Water.';
 }
 

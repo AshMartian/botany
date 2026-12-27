@@ -152,9 +152,9 @@
                     : 'Apply nutrients · 1 water'
               }}
             </button>
-            <progress aria-label="Moss growth" :value="litres" :max="MATURE_LITRES" />
+            <progress aria-label="Bed priming" :value="litres" :max="MATURE_LITRES" />
             <span
-              >{{ Math.floor((litres / MATURE_LITRES) * 100) }}% grown · {{ litres.toFixed(2) }} /
+              >{{ Math.floor((litres / MATURE_LITRES) * 100) }}% primed · {{ litres.toFixed(2) }} /
               {{ MATURE_LITRES }} L delivered</span
             >
           </template>

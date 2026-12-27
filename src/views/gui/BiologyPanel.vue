@@ -246,17 +246,18 @@ function collect(item: (typeof samples)[number]) {
       <template v-if="work >= 18">
         <h4>Surface starters</h4>
         <small
-          >Each packet costs 1 water from your pack. Spray a seed with another water at a Moss
-          Seeder. Both starters enrich bare ground as they spread.</small
+          >Spray Dawnthread spores on bare ground at a Moss Seeder. Keep the bed watered as the
+          underground network builds soil, then plant Frostveil moss. Each packet and each spray
+          costs 1 water.</small
         >
         <div class="bio-actions">
           <button
-            v-for="kind in ['moss', 'mycelium'] as const"
+            v-for="kind in ['mycelium', 'moss'] as const"
             :key="kind"
             :disabled="pending || !carried('water')"
             @click="run(() => production.issuePioneer(id, kind))"
           >
-            Grow {{ kind === 'moss' ? 'Frostveil moss' : 'Dawnthread mycelium' }}
+            {{ kind === 'moss' ? 'Grow Frostveil moss' : 'Pack Dawnthread spores' }}
           </button>
           <span>{{ carried('water') }} water held</span>
         </div>

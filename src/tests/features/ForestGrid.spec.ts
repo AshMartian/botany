@@ -96,7 +96,7 @@ it('projects a root population into the right orbital pixels and evolves it afte
   expect(atlas[alpha + 4]).toBe(0);
   for (let i = 0; i < period * 20; i++) advanceStands(b, [], () => 1, { x: 9000, z: 5500 });
   expect(forestStats(b).trees).toBe(0);
-  expect(forestStats(b).count).toBeGreaterThan(0);
+  expect(forestStats(b).count).toBe(0);
   expect(standAt(b.forest, origin)?.soil).toBeGreaterThan(0.8);
 });
 it('reconstructs the same near plants after travel, cache eviction and save reload with no offscreen individuals', () => {

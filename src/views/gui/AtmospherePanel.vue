@@ -290,7 +290,7 @@ function advice(s: ExchangeStatus) {
           district {{ AIR.spacing }}&nbsp;m away adds 25% to output, up to 100%.
         </p>
         <p>
-          Mature moss, a healthy grown living dome or 50% forest canopy enables
+          50% outdoor cover, a healthy grown living dome or 50% forest canopy enables
           {{ AIR.recycling * 100 }}% drinking water recycling in sustained districts.
         </p>
         <p>Warming lifts dust. Denser air and greenery reduce it.</p>

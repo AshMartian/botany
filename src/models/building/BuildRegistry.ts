@@ -378,7 +378,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'moss_seeder_01',
       'Moss Seeder',
-      'Draws 4 kW. Irrigate with 2 L within 18 m for a 10 m moss bed. After Surface mycelium, spray hardy seeds and water from your pack.',
+      'Draws 4 kW. Spray lab spores and water to build soil before sowing moss. Prime the bed with 2 L from a pump within 18 m for wider irrigation.',
       { Regolith: 2, Water: 1 },
       '',
       Vector3.Zero(),

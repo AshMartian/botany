@@ -180,7 +180,7 @@ export const plantLabel = (g: FlowerGenes) => g.pioneer ?? kindOf(g);
 
 export function pioneerSeed(kind: Pioneer): FlowerGenes {
   const moss = kind === 'moss';
-  const seed = alea('surface-founder', kind).uint32();
+  const seed = alea('surface-founder-v2', kind).uint32();
   const genes = describe(seed, {
     generation: 1,
     shapeSeed: seed,
@@ -190,7 +190,7 @@ export function pioneerSeed(kind: Pioneer): FlowerGenes {
     curl: moss ? 0.19 : 0.58,
     form: 'fan',
     pioneer: kind,
-    hardiness: moss ? 0.97 : 0.95,
+    hardiness: moss ? 0.91 : 0.99,
     ...(moss ? {} : { kinds: ['mushroom'] }),
   });
   genes.name = moss ? 'Frostveil moss' : 'Dawnthread mycelium';

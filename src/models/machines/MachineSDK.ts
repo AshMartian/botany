@@ -541,7 +541,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     {
       blueprintId: 'moss_seeder_01',
       title: 'Biological Moss Seeder',
-      subtitle: 'Bio-aerosol unit cultivating hardy pioneer moss across Martian regolith.',
+      subtitle: 'Spray spores to build soil, then sow moss. Prime with 2 L for wider irrigation.',
       category: 'terraforming',
       powerDemandKw: 4,
       powerProfile: { demandKw: 4 },

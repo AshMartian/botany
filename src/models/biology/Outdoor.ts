@@ -1,8 +1,8 @@
 import { BuildRegistry } from '../building/BuildRegistry';
-import { SEEDER } from '../machines/Irrigation';
+import { MATURE_LITRES, SEEDER } from '../machines/Irrigation';
 import type { ProductionSite } from '../machines/Production';
 import { worldPosition, type Point2 } from '../machines/Spatial';
-import { advanceWild, decompose, clearOfWild, type SeedFlight } from './Wilderness';
+import { advanceWild, decompose, clearOfWild, type Irrigator, type SeedFlight } from './Wilderness';
 import type { Atmosphere } from '../scene/AirSample';
 import { soilAt, type Biosphere } from './Biosphere';
 import { discover, progress } from './Botany';
@@ -10,9 +10,11 @@ import { validPlot, varyPlant, type FlowerGenes, type FlowerPlot } from './Flowe
 import { growPlant } from './GrovePlants';
 import {
   surfaceClimate,
+  retention,
   advanceVitality,
   habitatFit,
   outdoorLevel,
+  type WaterTable,
   type Climate,
 } from './PlantClimate';
 import { crown } from './PlantSpace';
@@ -26,6 +28,8 @@ export interface OutdoorStand {
   serial: number;
   water: number;
   elapsed?: number;
+  // Remaining surface wetness after the pump stops, independent of tank stock.
+  dampness?: number;
   status: string;
   spray: number;
 }
@@ -34,8 +38,14 @@ export const tankLimit = 12;
 export const waterSeconds = 90;
 export const fieldSoilCap = 0.68;
 export function fieldCover(stand?: OutdoorStand) {
-  if (!stand?.water) return 0;
-  return stand.plants.reduce((sum, p) => sum + p.growth * (p.health ?? 1), 0) / standLimit;
+  if (!stand) return 0;
+  // Underground pioneers condition soil. Only the next stage greens it.
+  return (
+    stand.plants.reduce(
+      (sum, p) => (p.genes.pioneer === 'mycelium' ? sum : sum + p.growth * (p.health ?? 1)),
+      0
+    ) / standLimit
+  );
 }
 const spreadSeconds = 45;
 const count = (n: number, limit = Number.MAX_SAFE_INTEGER) =>
@@ -49,6 +59,8 @@ export function validStands(stands: Record<string, OutdoorStand>) {
       !count(s.serial) ||
       !count(s.water, tankLimit) ||
       !count(s.spray, 4) ||
+      (s.dampness !== undefined &&
+        !(Number.isFinite(s.dampness) && s.dampness >= 0 && s.dampness <= 1)) ||
       (s.elapsed !== undefined && !count(s.elapsed, waterSeconds - 1)) ||
       typeof s.status !== 'string' ||
       s.status.length > 120 ||
@@ -81,17 +93,26 @@ export function fieldClimate(
   b: Biosphere,
   site: ProductionSite,
   origin: Point2,
-  air?: Atmosphere
-): Climate {
+  air?: Atmosphere,
+  table?: WaterTable
+) {
   const center = worldPosition(site, origin);
-  return surfaceClimate(center, soilAt(b, center).quality, air);
+  const { quality, rooted } = soilAt(b, center);
+  const spray = b.stands?.[site.id]?.dampness ?? 0;
+  return surfaceClimate(center, quality, air, table, spray, rooted);
 }
 
 export function fieldIssue(b: Biosphere, genes: FlowerGenes, climate: Climate) {
   if (b.research < 18) return 'Complete Surface mycelium first.';
   const level = outdoorLevel(genes);
   if (progress(b).level < level) return 'Reach Bio level ' + level + ' for this growth habit.';
-  return habitatFit(genes, climate).join(' · ');
+  // Sowing includes a paid spray. Inspect the resulting moisture, even
+  // for the first packet on dry ground. Subsequent growth uses the live reading.
+  return habitatFit(genes, {
+    ...climate,
+    rooted: !!climate.rooted,
+    moisture: Math.max(climate.moisture ?? 0, retention(climate.soil)),
+  }).join(' · ');
 }
 
 export function newStand(): OutdoorStand {
@@ -134,7 +155,7 @@ export function sowOutside(
     if (!clearOfWild(b.wild, { x: at.x + x, z: at.z + z }, clearance)) continue;
     stand.plants.push({ id: ++stand.serial, genes, x, z, growth: 0, age: 0 });
     stand.spray = 4;
-    stand.status = 'Spraying seeds';
+    stand.status = genes.pioneer === 'mycelium' ? 'Spraying spores' : 'Spraying seeds';
     return true;
   }
   return false;
@@ -145,11 +166,13 @@ export function advanceStands(
   sites: readonly ProductionSite[],
   powered: (s: ProductionSite) => number,
   origin: Point2,
-  air?: Atmosphere
+  air?: Atmosphere,
+  table?: WaterTable
 ) {
   const stands = b.stands;
   const flights: SeedFlight[] = [];
-  if (!stands) return advanceWild(b, sites, origin, air, flights);
+  const irrigators: Irrigator[] = [];
+  if (!stands) return advanceWild(b, sites, origin, air, flights, table);
   for (const [id, s] of Object.entries(stands)) {
     const site = sites.find((t) => t.id === id && t.blueprintId === SEEDER);
     if (!site) {
@@ -159,13 +182,20 @@ export function advanceStands(
     const active = powered(site) >= 1,
       wet = active && s.water > 0;
     s.spray = wet && s.plants.length ? Math.max(0, s.spray - 1) : 0;
-    const climate = fieldClimate(b, site, origin, air);
     const center = worldPosition(site, origin);
-    let pioneers = 0,
+    const primed = Math.min(1, (site.irrigatedLitres ?? 0) / MATURE_LITRES);
+    // A two-litre bed extends the reach and slows drying. Historical litres
+    // cannot run the sprinkler once the current water reserve is spent.
+    s.dampness = wet ? 1 : Math.max(0, (s.dampness ?? 0) - 1 / (45 + 30 * primed));
+    const climate = fieldClimate(b, site, origin, air, table);
+    if (s.dampness) irrigators.push({ ...center, strength: s.dampness, radius: 24 + 8 * primed });
+    const roomForFungi =
+      s.plants.filter((q) => q.genes.pioneer === 'mycelium').length < standLimit / 2;
+    let fungi = 0,
       stressed = 0;
     let parent: OutdoorPlant | undefined;
     s.plants = s.plants.filter((p) => {
-      const status = advanceVitality(p, climate, wet);
+      const status = advanceVitality(p, climate, climate.moisture > 0);
       if (status === 'gone') {
         decompose(b, { x: center.x + p.x, z: center.z + p.z }, p);
         return false;
@@ -176,27 +206,36 @@ export function advanceStands(
       }
       if (p.growth < 1) growPlant(p, p.genes.pioneer ? 1.5 : 1);
       else {
-        if (p.genes.pioneer) pioneers++;
+        if (p.genes.pioneer === 'mycelium') fungi++;
         p.age = Math.min(spreadSeconds, p.age + 1);
-        if (p.age === 24) flights.push({ x: center.x + p.x, z: center.z + p.z, genes: p.genes });
-        if (p.age === spreadSeconds && !parent) parent = p;
+        if (p.age === 24 && (p.health ?? 1) > 0.8)
+          flights.push({ x: center.x + p.x, z: center.z + p.z, genes: p.genes });
+        // Leave room for moss and player-selected crops in the managed bed.
+        if (
+          p.age === spreadSeconds &&
+          !parent &&
+          (p.health ?? 1) > 0.8 &&
+          (p.genes.pioneer !== 'mycelium' || roomForFungi)
+        )
+          parent = p;
+        if (p.age === spreadSeconds) p.age = 0;
       }
       return true;
     });
-    if (pioneers) {
-      const { x, z } = worldPosition(site, origin);
+    if (fungi) {
+      const { x, z } = center;
       const patch = (b.patches['field:' + id] ??= { x, z, radius: 8, quality: 0, carry: 0 });
-      patch.quality = Math.min(fieldSoilCap, patch.quality + 0.003 * Math.min(3, pioneers));
+      const gain = (0.0008 + 0.0002 * Math.min(3, fungi)) * (0.5 + 0.5 * climate.moisture);
+      patch.quality = Math.min(fieldSoilCap, patch.quality + gain);
     }
-    if (parent) parent.age = 0;
     if (parent && s.plants.length < standLimit) {
       const child = varyPlant(parent.genes, id + ':' + (s.serial + 1));
-      if (sowOutside(b, site, sites, origin, s, child)) {
+      if (!habitatFit(child, climate).length && sowOutside(b, site, sites, origin, s, child)) {
         discover(b, parent.genes);
         discover(b, child, 'offspring', [parent.genes.key]);
       }
     }
-    if (wet && s.plants.length) {
+    if (wet) {
       s.elapsed = ((s.elapsed ?? 0) + 1) % waterSeconds;
       if (s.elapsed === 0) {
         s.water--;
@@ -207,8 +246,8 @@ export function advanceStands(
       ? 'Ready to sow'
       : !active
         ? 'Needs power'
-        : !s.water
-          ? 'Out of water'
+        : !s.water && stressed
+          ? 'Dry · add water'
           : stressed
             ? stressed + ' under stress'
             : s.spray
@@ -217,5 +256,5 @@ export function advanceStands(
                 ? 'Field full'
                 : 'Growing';
   }
-  advanceWild(b, sites, origin, air, flights);
+  advanceWild(b, sites, origin, air, flights, table, irrigators);
 }

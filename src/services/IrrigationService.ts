@@ -1,5 +1,5 @@
 import { toRaw } from 'vue';
-import { fieldSoilCap } from '@/models/biology/Outdoor';
+import { fieldCover } from '@/models/biology/Outdoor';
 import { paintWild, paintRegions, wildView } from './WildView';
 import { outdoorView } from './OutdoorView';
 import { startExcavation } from './ExcavationService';
@@ -18,7 +18,7 @@ import { Color3, Mesh, MeshBuilder, Scene, Vector3 } from '@babylonjs/core';
 import { sceneGroundNavigation, startRovers } from './RoverService';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useColonyStore } from '@/stores/colonyStore';
-import { MATURE_LITRES, SEEDER } from '@/models/machines/Irrigation';
+import { SEEDER } from '@/models/machines/Irrigation';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { useBuildingStore } from '@/stores/buildingStore';
 import BuildingSpawnService from './BuildingSpawnService';
@@ -147,13 +147,9 @@ export function startIrrigation(scene: Scene) {
       const { x, z } = site.position;
       if (!effect || !window.terrainManager) continue;
       // Reconcile newly streamed neighbours without adding another coat on reload.
-      // Enriched ground persists after its pioneers die. Quantize the
-      // splat so small changes in fertility do not churn streamed tiles.
-      const quality = production.data.biology?.patches['field:' + site.id]?.quality ?? 0;
-      const fraction = Math.max(
-        (site.irrigatedLitres ?? 0) / MATURE_LITRES,
-        Math.floor((quality / fieldSoilCap) * 8) / 8
-      );
+      // A primed bed and underground mycelium alone leave bare ground.
+      // Quantize the splat to avoid churning tiles as leaves grow.
+      const fraction = Math.floor(fieldCover(production.data.biology?.stands?.[site.id]) * 8) / 8;
       if (!fraction) continue;
       const radius = effect.radius * Math.sqrt(fraction);
       for (const chunk of window.terrainManager.loadedChunks.values()) {

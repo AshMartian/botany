@@ -125,7 +125,7 @@ export function routeWater(
     if (s.blueprintId === SEEDER || s.blueprintId === FARM) {
       c.status = 'No pump in range';
       if (s.blueprintId === SEEDER && (s.irrigatedLitres ?? 0) >= MATURE_LITRES)
-        c.status = 'Mature · flow stopped';
+        c.status = 'Primed · flow stopped';
       else if (s.blueprintId === FARM && !farmLitres) c.status = 'Pantry full';
       else beds.push(s);
     } else hubs.push(s);

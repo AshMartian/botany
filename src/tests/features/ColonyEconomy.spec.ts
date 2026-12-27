@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { planted } from '../seededFields';
 import '@/stores/terrainStore';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, expect, it } from 'vitest';
@@ -404,6 +405,7 @@ it(
       s.position.x -= 24;
       s.position.z = 12;
     }
+    useProductionStore().data.biology = planted(sites);
     const one = replay(bill(district));
     show('Single district', one.gather, one.batches);
     const { d, climate, awards, shortage } = settle(sites, 1020);

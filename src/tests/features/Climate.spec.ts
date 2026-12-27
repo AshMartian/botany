@@ -1,3 +1,4 @@
+import { planted } from '../seededFields';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { newStand, standLimit } from '@/models/biology/Outdoor';
@@ -63,7 +64,7 @@ function setup(sites: Site[]): Parameters<typeof advanceAtmosphere>[1] {
     origin: { x: 0, z: 0 },
     routes: new Map(),
     efficiency: 1,
-    production: newProduction(),
+    production: { ...newProduction(), biology: planted(sites) },
     disabled: {},
     residents: [],
     stored: Object.fromEntries(sites.filter((s) => s.blueprintId === TANK).map((s) => [s.id, 3])),
@@ -77,7 +78,7 @@ it('converts gas only with irrigated moss and crops, living canopies and healthy
     site('trees', GLASSHOUSE),
     site('forest', DOME),
   ]);
-  input.production.biology = newBiosphere();
+  input.production.biology = planted(input.sites);
   const beds = input.production.biology.beds;
   beds.forest = { ...newHabitat('forest'), health: 1, forest: 1, growth: 1 };
   beds.trees = { ...newHabitat('trees'), forest: 0.5 };
@@ -98,7 +99,7 @@ it('converts gas only with irrigated moss and crops, living canopies and healthy
   expect(remote.co2).toBeLessThan(95.32);
   beds.forest.health = 0;
   beds.trees.forest = 0;
-  input.sites[0].irrigatedLitres = 0;
+  input.production.biology.stands = {};
   input.routes = new Map();
   expect(advanceAtmosphere(next, input).report.captured).toBe(0);
   input.disabled = { moss: true, trees: true, forest: true, farm: true };
@@ -213,6 +214,7 @@ it('recovers only covered residents’ water, draws the fullest tank and stops o
     site('remote', 'habitat_dome_01', 800),
     site('reserve', TANK, 850),
   ];
+  useProductionStore().data.biology = planted(sites);
   d.atmosphere.stations = [
     { id: 'exchangeA', seconds: 59 },
     { id: 'copy', seconds: 59 },
@@ -238,6 +240,7 @@ it('commits air, streaks and rewards atomically and restores legacy saves', () =
     d = c.data;
   expect(d.atmosphere).toEqual(newAtmosphere());
   const sites = [...district('A', 0), ...district('B', 1000)];
+  useProductionStore().data.biology = planted(sites);
   d.atmosphere.stations = [
     { id: 'exchangeA', seconds: 59 },
     { id: 'exchangeB', seconds: 59 },
@@ -382,7 +385,7 @@ it('unlocks full recovery only at the oxygen network and preserves stock across 
   ];
   const c = useColonyStore(),
     d = c.data;
-  const bio = newBiosphere();
+  const bio = planted(sites);
   bio.beds.trees = { ...newHabitat('trees'), forest: AIR.canopy };
   useProductionStore().data.biology = bio;
   d.food = 24;
@@ -437,7 +440,7 @@ it('cannot double-credit overlapping forests, count empty housing or recover wat
   const air = newAtmosphere();
   air.awards = 2;
   air.stations = ['exchangeA', 'copy', 'exchangeB'].map((id) => ({ id, seconds: 60 }));
-  input.production.biology = newBiosphere();
+  input.production.biology = planted(input.sites);
   const tree = (input.production.biology.beds.trees = {
     ...newHabitat('trees'),
     forest: AIR.canopy - 0.001,
@@ -821,7 +824,7 @@ it('restores legacy v1 air and commits orbital receipts with the colony snapshot
   expect(reloaded.data.atmosphere.sequestered).toBe(next.sequestered);
 });
 
-it('credits living outdoor coverage once and preserves the independent irrigated moss allowance', () => {
+it('credits living outdoor coverage once and never awards capture for bare irrigation', () => {
   const field = site('bed', SEEDER);
   field.irrigatedLitres = 0;
   const input = setup([field]);
@@ -837,8 +840,7 @@ it('credits living outdoor coverage once and preserves the independent irrigated
   expect(capture()).toBe(0);
   s.plants[0].health = 1;
   field.irrigatedLitres = MATURE_LITRES;
-  expect(capture()).toBeCloseTo(AIR.moss);
-  field.irrigatedLitres = 0;
-  s.water = 0;
+  expect(capture()).toBeCloseTo(AIR.moss / standLimit);
+  s.plants = [];
   expect(capture()).toBe(0);
 });

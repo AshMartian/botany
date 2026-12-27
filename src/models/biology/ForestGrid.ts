@@ -27,6 +27,8 @@ export interface Stand {
   index: number;
   soil: number;
   blocked: number;
+  // A fungal network can persist under a successor or dormant ground.
+  rooted?: boolean;
   mat?: Cohort;
   plant?: Cohort;
 }
@@ -66,7 +68,8 @@ export function packChunk(rows: readonly Stand[]) {
   const data = new DataView(raw.buffer);
   rows.forEach((s, i) => {
     let offset = i * bytes;
-    data.setUint8(offset, s.index);
+    // Six bits address the stand. Old saves leave the root bit clear.
+    data.setUint8(offset, s.index | (s.rooted ? 0x40 : 0));
     data.setUint8(offset + 1, Math.round(s.soil * 250));
     data.setUint16(offset + 2, s.blocked);
     offset += 4;
@@ -102,11 +105,12 @@ export function readChunk(encoded: string): readonly Readonly<Stand>[] {
   const rows: Stand[] = [];
   let last = -1;
   for (let offset = 0; offset < raw.length; offset += bytes) {
-    const index = raw[offset],
+    const index = raw[offset] & ~0x40,
       soil = raw[offset + 1] / 250;
     if (index <= last || index >= 64 || soil > 1) throw Error('Invalid forest stand');
     last = index;
     const s: Stand = { index, soil, blocked: view.getUint16(offset + 2) };
+    if (raw[offset] & 0x40) s.rooted = true;
     let i = offset + 4;
     for (const layer of layers) {
       const seed = view.getUint32(i),
@@ -150,7 +154,9 @@ export function localCover(b: Biosphere | undefined, p: Point2) {
   let n = 0;
   for (const layer of layers) {
     const c = s[layer];
-    if (c) n += cover(s, c, b.botany.species[c.key].genes);
+    if (!c) continue;
+    const genes = b.botany.species[c.key].genes;
+    if (genes.pioneer !== 'mycelium') n += cover(s, c, genes);
   }
   return n / 32;
 }
@@ -194,7 +200,7 @@ function summary(encoded: string, book: Botany) {
       totals.count += n;
       if (tree) totals.trees += n;
       totals.generation = Math.max(totals.generation, g.generation);
-      totals.cover += cover(s, c, g) * (tree ? 2 : 1);
+      if (g.pioneer !== 'mycelium') totals.cover += cover(s, c, g) * (tree ? 2 : 1);
     }
   }
   return remember(summaries, encoded, { totals, refs }, 2048).totals;

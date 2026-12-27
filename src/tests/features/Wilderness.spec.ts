@@ -8,7 +8,13 @@ import {
   validBiosphere,
   splitGround,
 } from '@/models/biology/Biosphere';
-import { advanceStands, newStand, sowOutside } from '@/models/biology/Outdoor';
+import {
+  advanceStands,
+  newStand,
+  sowOutside,
+  fieldClimate,
+  fieldIssue,
+} from '@/models/biology/Outdoor';
 import {
   readChunk,
   packChunk,
@@ -30,7 +36,7 @@ import {
 } from '@/models/biology/FlowerGenes';
 import { discover, book } from '@/models/biology/Botany';
 import { newAtmosphere, advanceAtmosphere } from '@/models/scene/Climate';
-import { AIR_TERMINAL, SOLAR_MIRROR } from '@/models/machines/PlanetIndustry';
+import { limits } from '@/models/biology/PlantClimate';
 import { newProduction } from '@/models/machines/Production';
 import { SEEDER } from '@/models/machines/Irrigation';
 const origin = { x: 256, z: 512 };
@@ -42,56 +48,97 @@ function setup() {
   book(b).xp = 275;
   b.stands = { field: s };
   s.water = 1;
-  expect(sowOutside(b, site, [site], origin, s, pioneerSeed('moss'))).toBe(true);
+  expect(sowOutside(b, site, [site], origin, s, pioneerSeed('mycelium'))).toBe(true);
   return { b, s };
 }
-it('spreads a single watered patch beyond the machine, survives removal and develops a forest as the colony warms', () => {
-  let { b } = setup();
-  let air = newAtmosphere();
-  const production = newProduction();
-  const machines = [AIR_TERMINAL, AIR_TERMINAL, SOLAR_MIRROR, SOLAR_MIRROR].map(
-    (blueprintId, i) => ({ blueprintId, id: 'air' + i, position: { x: -15 + i * 6, y: 0, z: 16 } })
-  );
-  const counters: Record<string, number> = (production.planetCycles = {});
-  const home = { id: 'home', blueprintId: 'habitat_dome_01', position: { x: 10, y: 0, z: 0 } };
-  let firstTrees = 0;
-  for (let t = 1; t <= 3350; t++) {
-    if (t === 1100) {
-      firstTrees = forestStats(b).trees;
-      expect(firstTrees).toBeGreaterThan(10);
-    }
-    if (t === 301) {
-      expect(forestStats(b).trees).toBe(0);
-      expect(forestStats(b).count).toBeGreaterThan(2);
-      expect(b.stands).toEqual({});
-      b = JSON.parse(JSON.stringify(b));
-      expect(validBiosphere(b)).toBe(true);
-    }
-    const sites = [...machines, home, ...(t <= 90 ? [site] : [])];
-    for (const s of machines) counters[s.id] = t;
-    production.biology = b;
-    air = advanceAtmosphere(air, {
-      sites,
-      production,
-      routes: new Map(),
-      origin,
-      efficiency: 1,
-      stored: {},
-      disabled: {},
-      residents: [],
-    }).next;
-    advanceStands(b, sites, () => 1, origin, air);
-  }
-  const total = forestStats(b);
-  expect(total.trees).toBeGreaterThan(firstTrees);
-  expect(total.count).toBeGreaterThan(768);
-  expect(total.generation).toBeGreaterThan(3);
-  expect(Object.keys(b.forest?.chunks ?? {}).length).toBeGreaterThan(4);
-  expect(JSON.stringify(b.forest).length).toBeLessThan(total.count * 6);
-  expect(JSON.stringify(b.forest)).not.toContain('genes');
-  expect(Object.values(b.wild ?? {}).every((c) => !c.plant && !c.mat)).toBe(true);
+it('builds a small, local patch on one watering and leaves soil when the water runs out', () => {
+  const { b, s } = setup();
+  for (let i = 0; i < 90; i++) advanceStands(b, [site], () => 1, origin);
+  expect(s.water).toBe(0);
+  const initial = soilAt(b, origin);
+  expect(initial.rooted).toBe(true);
+  expect(initial.quality).toBeGreaterThan(0);
+  expect(initial.quality).toBeLessThan(limits(pioneerSeed('moss')).soil);
+  expect(forestStats(b).stands).toBeGreaterThan(0);
+  for (let i = 0; i < 500; i++) advanceStands(b, [site], () => 1, origin);
+  expect(forestStats(b).count).toBe(0);
+  expect(s.plants).toHaveLength(0);
+  expect(soilAt(b, origin).quality).toBeGreaterThan(initial.quality);
+  expect(soilAt(b, { x: origin.x + 32, z: origin.z }).quality).toBe(0);
   expect(validBiosphere(b)).toBe(true);
-}, 25000);
+});
+
+it('extends the wet area with a primed sprayer but never turns a historical delivery into a water source', () => {
+  function run(litres: number) {
+    const { b, s } = setup();
+    s.water = 10;
+    const sites = [{ ...site, irrigatedLitres: litres }];
+    for (let i = 0; i < 860; i++) advanceStands(b, sites, () => 1, origin);
+    const distance = Math.max(
+      ...Object.entries(b.forest?.chunks ?? {}).flatMap(([key, data]) =>
+        readChunk(data).map((row) => {
+          const p = standCenter(chunkOrigin(key), row.index);
+          return Math.hypot(p.x - origin.x, p.z - origin.z);
+        })
+      )
+    );
+    expect(forestStats(b).trees).toBe(0);
+    for (let i = 0; i < 520; i++) advanceStands(b, sites, () => 0, origin);
+    expect(forestStats(b).count).toBe(0);
+    expect(s.water).toBe(1);
+    return distance;
+  }
+  expect(run(0)).toBeLessThan(24);
+  const wetted = run(2);
+  expect(wetted).toBeGreaterThan(24);
+  expect(wetted).toBeLessThan(32);
+});
+
+it('keeps moss behind the fungal frontier and recruits trees only on wet, conditioned ground', () => {
+  const air = newAtmosphere();
+  air.imported = 95;
+  air.solarHeat = 75;
+  function run(plantMoss: boolean, depleted: boolean) {
+    const start = setup();
+    let b = start.b;
+    const s = start.s;
+    s.water = 8;
+    const sites = [{ ...site, irrigatedLitres: 2 }];
+    const spent: Record<string, number> = {};
+    if (depleted)
+      for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) spent[i + ',' + j] = 48;
+    const waterFrame = { version: 1 as const, origin };
+    const table = { waterFrame, spent };
+    for (let t = 1; t <= 3600; t++) {
+      if (t === 240 && plantMoss) {
+        const moss = pioneerSeed('moss');
+        expect(fieldIssue(b, moss, fieldClimate(b, site, origin, air, table))).toBe('');
+        expect(sowOutside(b, site, sites, origin, s, moss)).toBe(true);
+        s.water++;
+      }
+      if (t === 540) {
+        b = JSON.parse(JSON.stringify(b));
+        expect(validBiosphere(b)).toBe(true);
+      }
+      advanceStands(b, t <= 720 ? sites : [], () => 1, origin, air, table);
+    }
+    expect(b.stands).toEqual({});
+    expect(JSON.stringify(b.forest)).not.toContain('genes');
+    expect(validBiosphere(b)).toBe(true);
+    for (const data of Object.values(b.forest?.chunks ?? {}))
+      for (const row of readChunk(data))
+        if (row.mat && book(b).species[row.mat.key].genes.pioneer === 'moss')
+          expect(row.rooted).toBe(true);
+    return forestStats(b);
+  }
+  expect(run(true, true).count).toBe(0);
+  expect(run(false, false).trees).toBe(0);
+  const thriving = run(true, false);
+  expect(thriving.trees).toBeGreaterThan(0);
+  expect(thriving.stands).toBeGreaterThan(12);
+  expect(thriving.generation).toBeGreaterThan(3);
+  expect(thriving.count).toBeLessThan(5000);
+});
 it('recycles the dead plant once at its roots and preserves the soil after the seeder leaves', () => {
   const { b, s } = setup();
   const p = s.plants[0];
@@ -133,8 +180,12 @@ it('lets an outdoor tree strain reseed fertile ground outside the field and reco
 });
 
 it('gives wild vegetation a carbon sink, respects construction after an origin shift and rejects invalid cells', () => {
-  const { b } = setup();
-  for (let t = 0; t < 90; t++) advanceStands(b, [site], () => 1, origin);
+  const { b, s } = setup();
+  s.water = 6;
+  for (let t = 0; t < 240; t++) advanceStands(b, [site], () => 1, origin);
+  expect(forestStats(b).cover).toBe(0);
+  expect(sowOutside(b, site, [site], origin, s, pioneerSeed('moss'))).toBe(true);
+  for (let t = 0; t < 280; t++) advanceStands(b, [site], () => 1, origin);
   const forest = b.forest;
   if (!forest) throw Error('Missing forest');
   const [key, data] = Object.entries(forest.chunks)[0];
@@ -167,7 +218,7 @@ it('gives wild vegetation a carbon sink, respects construction after an origin s
   const footprint = standAt(forest, p)?.blocked ?? 0;
   // All four central root sites should be inside the new building.
   expect(footprint & 0x0660).toBe(0x0660);
-  expect(soilAt(b, p).quality).toBeLessThan(0.2);
+  expect(soilAt(b, p).quality).toBeGreaterThan(0);
 });
 
 it('recycles wild biomass once and preserves fractional excavation credit', () => {

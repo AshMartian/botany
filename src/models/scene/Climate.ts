@@ -3,7 +3,6 @@ import { DOME, GLASSHOUSE } from '@/models/biology/Biosphere';
 import {
   CAPACITY,
   FARM,
-  MATURE_LITRES,
   RATION_SECONDS,
   SEEDER,
   TANK,
@@ -293,10 +292,8 @@ function flux(site: Site, input: Inputs, wired: Set<string>) {
   let capture = 0;
   if (enabled) {
     if (type === SEEDER) {
-      // Both modes cover the same soil. A fully watered field can provide
-      // the whole moss allowance, never two payouts on the same footprint.
-      const field = fraction === 1 ? fieldCover(input.production.biology?.stands?.[id]) : 0;
-      capture = AIR.moss * Math.max(field, clamp((site.irrigatedLitres ?? 0) / MATURE_LITRES));
+      // A primed irrigation bed alone has no living canopy.
+      capture = AIR.moss * fieldCover(input.production.biology?.stands?.[id]);
     }
     if (type === FARM)
       capture =
@@ -329,7 +326,7 @@ function flux(site: Site, input: Inputs, wired: Set<string>) {
         : 0,
     mature:
       capture > 0 &&
-      ((type === SEEDER && capture === AIR.moss) ||
+      ((type === SEEDER && capture >= AIR.moss / 2) ||
         (type === GLASSHOUSE && capture >= AIR.glasshouse / 2) ||
         (type === DOME && bed?.growth === 1 && (bed.health ?? 1) >= 0.5)),
     vent: industrial ? AIR.ventPerKw * kw : 0,

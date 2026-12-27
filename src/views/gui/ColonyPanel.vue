@@ -48,7 +48,7 @@
       <header>
         Terr-A · Field upgrades <strong>{{ d.xp }} XP available</strong>
       </header>
-      <p>Collect resources or excavate for 1 XP. Mature a moss bed for 10 XP.</p>
+      <p>Collect resources or excavate for 1 XP. Prime a seeder bed for 10 XP.</p>
       <div class="row">
         Chassis
         <button

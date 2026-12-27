@@ -91,13 +91,13 @@
         {{ (store.range * 2 + 1) ** 2 + 4 }} total.
       </template>
       <template v-else-if="store.activeCore === 'Nursery'">
-        · 25% more moss flow. A bed takes 48 s and 2 L at full power with enough water.
+        · 25% faster bed priming. A bed takes 48 s and 2 L at full power with enough water.
       </template>
       <template v-else-if="store.activeCore === 'Orbital'">
         · 15% shorter powered flights · {{ store.flightTime }} s per delivery.
       </template>
       <template v-else>
-        · Equip one chassis module to boost excavation, moss growth or cargo.</template
+        · Equip one chassis module to boost excavation, bed priming or cargo.</template
       >
     </p>
     <p v-if="milestones.length" class="milestones">
@@ -198,7 +198,7 @@ const defaults = factoryBody();
 const sliders = { ...weathering, ...dimensions };
 const benefits: Record<string, string> = {
   Seismic: 'Cheaper drilling and wider scans',
-  Nursery: 'Faster moss growth',
+  Nursery: 'Faster bed priming',
   Orbital: 'Shorter cargo flights',
 };
 const milestones = computed(() => Object.entries(store.equipment.core).filter(([, goal]) => goal));

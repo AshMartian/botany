@@ -396,7 +396,10 @@ it('makes pioneers at the first staffed study and persists a sprayed lineage wit
   const [moss, mat] = seeds();
   await pack.addItem(player, new FlowerSeed(1, wildPlant('mars', 2, 'tree')));
   expect(await p.spliceSeeds('lab', seeds()[2].stackId, mat.stackId)).toBe(false);
-  expect(await p.spliceSeeds('lab', moss.stackId, mat.stackId)).toBe(true);
+  expect(await p.spraySeeds('field', moss.stackId)).toBe(false);
+  expect(p.message).toMatch(/mycelium spores/);
+  expect(water()).toBe(4);
+  expect(await p.spliceSeeds('lab', mat.stackId, moss.stackId)).toBe(true);
   const [tree, child] = seeds();
   expect(await p.spraySeeds('field', tree.stackId)).toBe(false);
   machine.disabledBuildingIds.field = true;
