@@ -114,7 +114,8 @@ if [[ "$mode" == --artifact ]]; then
   label=bootstrap
 else
   label=${rev:0:12}
-  for file in vite.app.config.ts vite.config.js habitat-tour.html; do
+  # The full game suite imports the district builder from the QA scripts.
+  for file in vite.app.config.ts vite.config.js habitat-tour.html scripts/qa; do
     if git -C "$repo" cat-file -e "$rev:$file" 2>/dev/null; then paths+=("$file"); fi
   done
   git -C "$repo" archive "$rev" "${paths[@]}" | tar xf -
