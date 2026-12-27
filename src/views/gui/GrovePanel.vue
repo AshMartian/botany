@@ -12,7 +12,9 @@ import {
 import { kindOf, originKinds, validFlower, type PlantKind } from '@/models/biology/FlowerGenes';
 import { groundIssue, groundPlan, plantingBeds } from '@/models/biology/GroundPlan';
 import { driftLimit, floorLimit, seedTime } from '@/models/biology/GrovePlants';
-import { sowCost } from '@/models/biology/Garden';
+import { sowCost, ripe } from '@/models/biology/Garden';
+import { indoorClimate } from '@/models/biology/PlantClimate';
+import PlantVitals from './PlantVitals.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore, suitPosition } from '@/stores/productionStore';
@@ -48,6 +50,11 @@ const active = ref(0),
   confirmClear = ref(false);
 const selected = computed(() => plants.value.find((p) => p.id === active.value));
 const paused = computed(() => pending.value || !machines.isMachineEnabled(props.id));
+const powered = computed(
+  () => machines.isMachineEnabled(props.id) && machines.powerGridStats.efficiency >= 1
+);
+const climate = computed(() => indoorClimate(h.value, !!plan.value?.glass, powered.value));
+const ready = computed(() => plants.value.filter(ripe).length);
 const issue = computed(() => {
   if (!plan.value || !h.value || !mark.value) return '';
   return (
@@ -158,6 +165,9 @@ async function act(action: PlantAction) {
     pending.value = false;
   }
 }
+watch(selected, (value) => {
+  if (!value && active.value) inspect(0);
+});
 watch(
   () => props.id,
   () => {
@@ -176,6 +186,14 @@ watch(
       >Grow the forest to 25% to establish wild seed sources. Feed soil to accelerate growth.</small
     >
     <template v-else>
+      <small>
+        Soil {{ pct(climate.soil) }} · {{ climate.temperature }} °C ·
+        {{ climate.pressure.toFixed(1) }} kPa
+        <template v-if="ready"> · {{ ready }} ready to pick</template>
+      </small>
+      <small class="alert" v-if="!powered || !h.nutrients">
+        {{ !powered ? 'Restore full power' : 'Feed the grove' }} to prevent plant loss.
+      </small>
       <div class="layout">
         <div class="plot">
           <svg
@@ -263,10 +281,13 @@ watch(
               :transform="'translate(' + -p.x + ' ' + p.z + ')'"
               @click.stop="inspect(p.id)"
             >
-              <title>{{ p.genes.name }} · G{{ p.genes.generation }} · {{ pct(p.growth) }}</title>
+              <title>
+                {{ p.genes.name }} · G{{ p.genes.generation }} · {{ pct(p.growth) }} · Health
+                {{ pct(p.health ?? 1) }}{{ ripe(p) ? ' · Ripe' : '' }}
+              </title>
               <circle
                 r=".55"
-                fill="#0b262a"
+                :fill="p.health === 0 ? '#542d24' : (p.health ?? 1) < 0.7 ? '#713e28' : '#0b262a'"
                 :stroke="p.id === active ? 'white' : colors[kindOf(p.genes)]"
                 :stroke-width="p.id === active ? 0.14 : 0.055"
                 :stroke-dasharray="p.growth === 1 ? 'none' : '0.2 0.12'"
@@ -277,6 +298,15 @@ watch(
                 :fill="kindOf(p.genes) === 'vine' ? 'none' : colors[kindOf(p.genes)]"
                 stroke-width=".085"
                 stroke-linejoin="round"
+              />
+              <circle
+                v-if="ripe(p)"
+                cx=".38"
+                cy="-.38"
+                r=".19"
+                fill="#ffdb75"
+                stroke="#734620"
+                stroke-width=".055"
               />
             </g>
             <g
@@ -303,7 +333,17 @@ watch(
           >
             <option value="0">Select a plant to harvest…</option>
             <option v-for="p in plants" :key="p.id" :value="p.id">
-              #{{ p.id }} · {{ kindOf(p.genes) }} · G{{ p.genes.generation }} · {{ pct(p.growth) }}
+              #{{ p.id }} · {{ p.genes.pioneer ?? kindOf(p.genes) }} · G{{ p.genes.generation }} ·
+              {{ pct(p.growth) }}
+              {{
+                p.health === 0
+                  ? '· Withered'
+                  : ripe(p)
+                    ? '· Ripe'
+                    : (p.health ?? 1) < 0.7
+                      ? '· Weak'
+                      : ''
+              }}
             </option>
           </select>
           <template v-if="selected">
@@ -311,7 +351,8 @@ watch(
               selected.genes.name
             }}</strong>
             <small
-              >{{ originKinds(selected.genes).join(' × ') }} · Gen {{ selected.genes.generation }} ·
+              >{{ selected.genes.pioneer ?? originKinds(selected.genes).join(' × ') }} · Gen
+              {{ selected.genes.generation }} ·
               {{
                 selected.source === 'wild'
                   ? 'Wild source'
@@ -321,14 +362,22 @@ watch(
               }}
               · {{ pct(selected.growth) }}</small
             >
-            <small v-if="selected.source !== 'wild'"
+            <PlantVitals
+              :plot="selected"
+              :climate="climate"
+              :disabled="paused"
+              :starved="!h.nutrients"
+              @pick="act({ kind: 'fruit', plantId: selected.id })"
+            />
+            <small v-if="ripe(selected)">Pick fruit before harvesting seeds to keep both.</small>
+            <small v-if="selected.source !== 'wild' && selected.health !== 0"
               >Offspring {{ selected.offspring }} / 2
               <span v-if="selected.offspring < 2 && selected.growth === 1"
                 >· Seed cycle {{ selected.age }} / {{ seedTime }} s</span
               ></small
             >
             <button
-              :disabled="paused || selected.growth !== 1"
+              :disabled="paused || selected.growth !== 1 || selected.health === 0"
               @click="act({ kind: 'collect', plantId: selected.id })"
             >
               Harvest 2 seeds
@@ -466,7 +515,8 @@ button:disabled {
   cursor: default;
   opacity: 0.5;
 }
-button.thin {
+button.thin,
+small.alert {
   color: #f9be9d;
 }
 label input {

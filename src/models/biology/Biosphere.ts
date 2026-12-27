@@ -1,3 +1,6 @@
+import { advanceStands, validStands, type OutdoorStand } from './Outdoor';
+import type { Atmosphere } from '../scene/AirSample';
+import type { PlantKind } from './FlowerGenes';
 import { type Botany, validBook, discoverGrove, labTick } from './Botany';
 import { type FlowerPlot, validPlots, wildFlower, flowerBeds } from './FlowerGenes';
 import { budStart } from './DomeProfile';
@@ -6,7 +9,6 @@ import {
   type GroundPlant,
   type Planters,
   advanceGrove,
-  growPlant,
   advancePlanters,
   validPlanters,
   validPlants,
@@ -26,7 +28,11 @@ export const DOME = 'living_dome_01';
 export const GLASSHOUSE = 'mycelium_dome_01';
 export const bioStations = [LAB, COMPOSTER, MAT, DOME, GLASSHOUSE];
 export const studies = [
-  { name: 'Surface mycelium', work: 18, unlock: 'Grow a network from a Mycelium Culture.' },
+  {
+    name: 'Surface mycelium',
+    work: 18,
+    unlock: 'Grow mycelium and breed cold-hardy starter seeds.',
+  },
   { name: 'Vault spores', work: 42, unlock: 'Plant a Dome Spore to grow a living shelter.' },
   { name: 'Forest succession', work: 70, unlock: 'Soil sustains vines, flowers and canopy trees.' },
   { name: 'Lantern moths', work: 96, unlock: 'Pollinators accelerate fruiting in mature forests.' },
@@ -43,6 +49,7 @@ export const budReserve = 24;
 // A lateral daughter has already joined one of its two lobes to its parent.
 export const budCapacity = (s?: { parentDomeId?: string }) => (s?.parentDomeId ? 1 : 2);
 export interface Habitat {
+  lostSources?: PlantKind[];
   budding?: number;
   contained?: boolean;
   garden?: Garden;
@@ -76,6 +83,8 @@ export interface Biosphere {
   flowerStudy?: number;
   botany?: Botany;
   planters?: Planters;
+  planterProduce?: Record<string, number>;
+  stands?: Record<string, OutdoorStand>;
   waste: number;
   beds: Record<string, Habitat>;
   patches: Record<string, SoilPatch>;
@@ -142,6 +151,9 @@ export function validBiosphere(b: Biosphere) {
     whole(b.research, 96) &&
     (b.botany === undefined || validBook(b.botany)) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
+    (b.stands === undefined || validStands(b.stands)) &&
+    (b.planterProduce === undefined ||
+      (record(b.planterProduce) && Object.values(b.planterProduce).every((n) => whole(n)))) &&
     (b.planters === undefined || validPlanters(b.planters)) &&
     range(b.waste, 24) &&
     record(b.beds) &&
@@ -321,10 +333,6 @@ function succession(
     if (h.forest >= 0.25 && !h.flowers) {
       h.flowers = flowerBeds.map((_, i) => ({ genes: wildFlower(id, i), growth: 0 }));
     }
-    if (h.flowers && h.nutrients > 0) {
-      const rate = (h.health ?? 1) * (gardener ? 1.25 : 1) * (1 + 0.08 * h.pollinators);
-      for (const plot of h.flowers) growPlant(plot, rate);
-    }
   }
   if (h.forest >= 0.65 && bio.research >= 96 && h.nutrients > 0) {
     h.fruit += 1 + h.pollinators * 0.12;
@@ -403,11 +411,12 @@ export function advanceBiology(
   sites: readonly ProductionSite[],
   powered: (site: ProductionSite) => number,
   origin: Point2,
-  population?: Population
+  population?: Population & { atmosphere?: Atmosphere }
 ) {
   const stations = sites.filter((s) => bioStations.includes(s.blueprintId));
   if (!stations.length && !state.biology) return;
   const b = (state.biology ??= newBiosphere());
+  advanceStands(b, sites, powered, origin, population?.atmosphere);
   settleSpores(b);
   advancePlanters(b, sites, powered, state);
   const living = new Set(stations.map((s) => s.id));
@@ -437,6 +446,9 @@ export function advanceBiology(
     const unit: ProductionUnit = (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
     const stock = unit.stock;
     if (powered(s) < 1) {
+      const bed = b.beds[id];
+      if (bed && (type === DOME || type === GLASSHOUSE))
+        advanceGrove(s, sites, bed, type === GLASSHOUSE, false, false);
       unit.status = 'Paused · enable and restore power';
       continue;
     }

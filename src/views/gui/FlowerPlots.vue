@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { flowerBeds, validFlower } from '@/models/biology/FlowerGenes';
 import { sowCost } from '@/models/biology/Garden';
+import { indoorClimate } from '@/models/biology/PlantClimate';
+import PlantVitals from './PlantVitals.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -15,6 +17,13 @@ const pending = ref(false),
   message = ref(''),
   packet = ref('');
 const busy = computed(() => pending.value || !machines.isMachineEnabled(props.id));
+const climate = computed(() =>
+  indoorClimate(
+    dome.value,
+    false,
+    machines.isMachineEnabled(props.id) && machines.powerGridStats.efficiency >= 1
+  )
+);
 const seeds = computed(() =>
   pack.items.flatMap((s) =>
     s.id === 'flower_seed' && s.quantity > 0 && validFlower(s.flower)
@@ -31,12 +40,13 @@ watch(
 watch(seeds, (list) => {
   if (!list.some((s) => s.id === packet.value)) packet.value = '';
 });
-async function act(index: number, replace = false) {
+async function act(index: number, action: 'seed' | 'replace' | 'fruit' = 'seed') {
   if (busy.value) return;
   pending.value = true;
   const id = props.id;
   try {
-    if (replace) await production.plantFlower(id, index, packet.value);
+    if (action === 'replace') await production.plantFlower(id, index, packet.value);
+    else if (action === 'fruit') await production.managePlants(id, { kind: 'fruitBed', index });
     else await production.harvestFlower(id, index);
     if (id === props.id) message.value = production.message;
   } finally {
@@ -53,8 +63,8 @@ async function act(index: number, replace = false) {
     >
     <template v-else>
       <small
-        >Harvest two seeds per bloom. Take a pair to the Biological Research Center to create a new
-        species.</small
+        >Pick ripe fruit first. Harvest two seeds per mature plant to cross at the Biological
+        Research Center.</small
       >
       <small v-if="dome.nutrients <= 0">Feed the dome to resume flower growth.</small>
       <select v-if="seeds.length" v-model="packet" aria-label="Seed to plant">
@@ -75,11 +85,24 @@ async function act(index: number, replace = false) {
           >
           <small
             >{{ flowerBeds[i].label }} · G{{ plot.genes.generation }} ·
-            {{ plot.growth === 1 ? 'Seed ready' : Math.floor(plot.growth * 100) + '%' }}</small
+            {{
+              plot.health === 0
+                ? 'Lost'
+                : plot.growth === 1
+                  ? 'Seed ready'
+                  : Math.floor(plot.growth * 100) + '%'
+            }}</small
           >
+          <PlantVitals
+            :plot="plot"
+            :climate="climate"
+            :starved="dome.nutrients <= 0"
+            :disabled="busy"
+            @pick="act(i, 'fruit')"
+          />
         </div>
         <button
-          :disabled="busy || plot.growth < 1"
+          :disabled="busy || plot.growth < 1 || plot.health === 0"
           :aria-label="'Harvest ' + flowerBeds[i].label + ' seeds'"
           @click="act(i)"
         >
@@ -89,7 +112,7 @@ async function act(index: number, replace = false) {
           v-if="packet"
           :disabled="busy || dome.nutrients < sowCost"
           :aria-label="'Replace ' + flowerBeds[i].label + ' flower'"
-          @click="act(i, true)"
+          @click="act(i, 'replace')"
         >
           Replace
         </button>

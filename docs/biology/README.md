@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
+[Grow a tree outdoors](#grow-a-tree-outdoors) · [Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
 
 [Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4) · [Breed a glowing hybrid](encyclopedia.mp4)
 
@@ -90,6 +90,28 @@ A mature dome adds one job and, at 50% forest, six recreation spaces. Leave a cl
 
 [Garden and visiting colonist](garden.jpg) · [Colony surrounded by domes](colony.jpg)
 
+## Grow a tree outdoors
+
+[Watch a field grow, fruit and dry out in 27 seconds](hardiness.mp4) · [Inspect the lab preview](hardiness-lab.jpg) · [Open the family view](pioneers.jpg) · [Look up into the branches](curved-forks.jpg)
+
+![A fourth-generation fruit tree growing beside a Moss Seeder on Mars](outdoor-harvest.jpg)
+
+1. Finish **Surface mycelium** at 18 research points. At a staffed, powered Biological Research Center, make **Frostveil moss** and **Dawnthread mycelium** for one water per packet. You can already splice these two pioneers. Their seeds are separate from the culture used to construct a Mycelium Bed.
+2. Open **Outdoor planting** on a powered Moss Seeder. Select a packet and compare its limits to the site. **Spray seed** costs the packet and one water from your pack. Each water supplies the whole plot for 90 simulation seconds. Use **Water plants** to build a reserve of up to 12. The original piped moss bed has its own gauge and still matures after two litres.
+3. Keep the pioneers watered. Mature plants can produce descendants with slightly different tolerances. Pioneers enrich the ground up to 68% soil quality. You can mine that soil even after the field dies. Clear a space if the 12 places fill up before your new strain is ready. The field contributes to atmospheric conversion up to the same limit as the piped bed on that site.
+4. Complete **Lantern moths** to splice other growth habits. Try a tree as Parent A and a moss–mycelium hybrid as Parent B. Cross the resulting tree with another packet of the hybrid. The lab shows the new hardiness, soil minimum, temperature and pressure ranges below the rotating preview. Check these before spending either packet. The encyclopedia keeps them with the lineage.
+5. At **Bio level 7**, take the tree to a suitable field. In this example the fourth generation has 92% hardiness and needs at least 33% soil. It tolerates the starting daily low of −70 °C and 0.61 kPa. Imported air, carbon storage and solar mirrors change which species can live here. The daily low is seven degrees below the local air reading. The game uses the seeder as the sampling point for its whole field.
+
+### Stress and fruit
+
+Plants stop growing and ripening under stress. Inspect the plant to see the limiting condition. Restore water, power or nutrients while there is still health left. Severe stress kills a plant faster, and hardier plants lose health more slowly. At zero health a plant loses its fruit and withers over 18 simulation seconds. Wild sources can return when conditions improve. A permanent flower bed gets a native seed, while a lost player strain needs another packet.
+
+**Pick fruit** adds two food from a mature tree or one from a vine. A healthy tree can ripen another crop in 60 seconds and a vine in 45. A visiting gardener can harvest fruit in a living dome when automatic harvesting is enabled. The pantry keeps a record of food already credited and accepts overflow when space opens. **Harvest seeds** instead gives two packets, clears fruit and takes the plant back to 55% growth.
+
+The film uses a staged glasshouse and a separate flat test site. The camera, clock and captions are scripted. The recording advances the game simulation, grants the later research and Bio level for the tree demonstration, runs the actual splice and spray actions, picks fruit and jumps ahead to an empty reserve. The counter shows simulated time. The terrain keeps its enriched patch after the last plants die.
+
+The [branch generator](../../src/models/biology/TreeLimb.ts) bends each seeded axis, flares the bark into a curved collar and blends normals at the fork. Climbing vines follow the resulting branches. Meshes are generated on the client. Saves keep the plant description, growth and condition.
+
 ## Breed a flower
 
 [Watch Amber lace grow from a cross to a seed-bearing flower](seed-workbench.mp4)
@@ -124,13 +146,13 @@ The colony earns **25 Bio XP** the first time a splice produces a new species. R
 
 | Level | Total XP | Control |
 | --- | ---: | --- |
-| 1 | 0 | Splice seeds after Lantern moths research |
+| 1 | 0 | Outdoor pioneers after Surface mycelium and full splicing after Lantern moths |
 | 2 | 25 | Size |
-| 3 | 55 | Foliage, lobes and petals |
+| 3 | 55 | Foliage, lobes and petals, outdoor flowers and fungi |
 | 4 | 90 | Curl |
-| 5 | 140 | Flower and mushroom cap gradients and patterns |
+| 5 | 140 | Flower and mushroom cap gradients and patterns, outdoor vines |
 | 6 | 200 | Leaf gradients and patterns |
-| 7 | 275 | Stem and root gradients and patterns |
+| 7 | 275 | Stem and root gradients and patterns, outdoor trees |
 | 8 | 365 | Bioluminescence and emission patterns |
 | 9 | 480 | Glow colour |
 

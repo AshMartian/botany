@@ -81,6 +81,16 @@
         />
         <OreSurveyPanel v-if="activeBlueprintId === 'terr_a'" />
         <BiologyPanel v-if="activeBuildingId" :key="activeBuildingId" :id="activeBuildingId" />
+        <OutdoorStandPanel
+          v-if="activeBuildingId && activeBlueprintId === SEEDER"
+          :key="'field-' + activeBuildingId"
+          :id="activeBuildingId"
+          :powered="
+            isActiveMachinePowered &&
+            powerGridStats.efficiency >= 1 &&
+            powerGridStats.totalGenerationKw > 0
+          "
+        />
         <ProductionPanel />
         <ExcavatorWorkPanel v-if="activeBlueprintId === 'excavator_01'" />
         <button
@@ -532,6 +542,7 @@
 
 <script setup lang="ts">
 import BiologyPanel from './BiologyPanel.vue';
+import OutdoorStandPanel from './OutdoorStandPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { kinds, port } from '@/models/building/SitePlan';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
@@ -798,8 +809,10 @@ const factoryMeter = computed(() => {
   return useProductionStore().data.units[id]?.meter ?? { demandKw: 0, drawKw: 0 };
 });
 
-const machineDemandKw = computed(() =>
-  factoryMeter.value?.demandKw ?? (activeDefinition.value ? getMachineDemandKw(activeDefinition.value) : 0)
+const machineDemandKw = computed(
+  () =>
+    factoryMeter.value?.demandKw ??
+    (activeDefinition.value ? getMachineDemandKw(activeDefinition.value) : 0)
 );
 
 const machineInternalPowerKw = computed(() =>

@@ -37,9 +37,8 @@ watch(available, (list) => {
       <template v-if="socket"
         >{{ compatible(s.genes) ? seedSize(s.genes) : 'Needs ' + seedSize(s.genes) }} ·
       </template>
-      {{ i + 1 }} · {{ s.genes.name }} · {{ originKinds(s.genes).join(' × ') }} · G{{
-        s.genes.generation
-      }}
+      {{ i + 1 }} · {{ s.genes.name }} · {{ s.genes.pioneer ?? originKinds(s.genes).join(' × ') }} ·
+      G{{ s.genes.generation }}
     </option>
   </select>
   <small v-if="seeds.length && !available.length"

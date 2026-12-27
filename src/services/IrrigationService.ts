@@ -1,3 +1,6 @@
+import { toRaw } from 'vue';
+import { fieldSoilCap } from '@/models/biology/Outdoor';
+import { outdoorView } from './OutdoorView';
 import { startExcavation } from './ExcavationService';
 import { startOrePresentation } from './OrePresentationService';
 import { startTankPresentation } from './TankPresentationService';
@@ -57,6 +60,10 @@ export function startIrrigation(scene: Scene) {
   startRecovery(scene);
   startOnboarding(scene);
   const renderLines = siteLineMeshes(scene);
+  const fields = outdoorView(
+    toRaw(scene),
+    (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y
+  );
   const hoses = new Map<string, Mesh>();
   const flowing = coatedMetal(scene, 'irrigation-flow', '#198FAA', 'utility');
   flowing.emissiveColor = Color3.FromHexString('#074D61');
@@ -65,7 +72,9 @@ export function startIrrigation(scene: Scene) {
   let elapsed = 0;
   let lastOrigin = '';
   scene.onBeforeRenderObservable.add(() => {
-    elapsed += Math.min(1000, scene.getEngine().getDeltaTime());
+    const delta = Math.min(1000, scene.getEngine().getDeltaTime());
+    fields(toRaw(buildings.placedBuildings), toRaw(production.data).biology?.stands, delta / 1000);
+    elapsed += delta;
     if (elapsed < 1000) return;
     elapsed -= 1000;
     if (!colony.initializeWaterFrame()) return;
@@ -135,9 +144,16 @@ export function startIrrigation(scene: Scene) {
     for (const site of buildings.placedBuildings) {
       if (site.blueprintId !== SEEDER) continue;
       const { x, z } = site.position;
-      if (!effect || !site.irrigatedLitres || !window.terrainManager) continue;
+      if (!effect || !window.terrainManager) continue;
       // Reconcile newly streamed neighbours without adding another coat on reload.
-      const fraction = site.irrigatedLitres / MATURE_LITRES;
+      // Enriched ground persists after its pioneers die. Quantize the
+      // splat so small changes in fertility do not churn streamed tiles.
+      const quality = production.data.biology?.patches['field:' + site.id]?.quality ?? 0;
+      const fraction = Math.max(
+        (site.irrigatedLitres ?? 0) / MATURE_LITRES,
+        Math.floor((quality / fieldSoilCap) * 8) / 8
+      );
+      if (!fraction) continue;
       const radius = effect.radius * Math.sqrt(fraction);
       for (const chunk of window.terrainManager.loadedChunks.values()) {
         const mesh = chunk.getMesh();

@@ -9,7 +9,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { newBiosphere } from '@/models/biology/Biosphere';
-import { crossFlower, wildFlower, wildPlant } from '@/models/biology/FlowerGenes';
+import { crossFlower, wildFlower, wildPlant, pioneerSeed } from '@/models/biology/FlowerGenes';
 
 beforeEach(() => {
   setActivePinia(createPinia());
@@ -161,4 +161,22 @@ it('rejects a stale selection when changing sockets and accepts every size on th
   expect(view.emitted('update:modelValue')).toContainEqual(['']);
   await view.rerender({ socket: undefined, modelValue: '' });
   expect(choices()).toEqual([false, false]);
+});
+
+it('previews pioneer tolerances early and recomputes them for a larger habit after Lantern moths', async () => {
+  const moss = { ...seed(0), flower: pioneerSeed('moss') };
+  const mat = { ...seed(1), flower: pioneerSeed('mycelium') };
+  const tree = { ...seed(2), flower: wildPlant('mars', 2, 'tree') };
+  const { view, bio } = setup(18, [moss, mat, tree]);
+  const left = view.getByLabelText('Parent A') as HTMLSelectElement;
+  expect(left.options).toHaveLength(2);
+  expect(await view.findByText('Bare regolith')).toBeTruthy();
+  expect(view.getByText(/Tolerates −70/)).toBeTruthy();
+  expect(view.getByText(/Moss Seeder · Bio 1/)).toBeTruthy();
+  bio.research = 96;
+  await nextTick();
+  await fireEvent.update(left, tree.stackId);
+  expect(view.getByText(/Too fragile/)).toBeTruthy();
+  expect(view.getByText(/Moss Seeder · Bio 7/)).toBeTruthy();
+  expect(view.getByText(/2 food per pick/)).toBeTruthy();
 });

@@ -15,6 +15,12 @@ import {
 import { groundIssue, groundPlan } from '@/models/biology/GroundPlan';
 import { advanceGrove, advancePlanters, driftLimit } from '@/models/biology/GrovePlants';
 import { crossFlower, flowerBeds, wildFlower, kindOf } from '@/models/biology/FlowerGenes';
+import { Water } from '@/models/inventory/items';
+import { SEEDER } from '@/models/machines/Irrigation';
+import { book } from '@/models/biology/Botany';
+import { FlowerSeed } from '@/models/inventory/items/Biology';
+import { wildPlant, pioneerSeed } from '@/models/biology/FlowerGenes';
+import { planPantry } from '@/stores/colonyStore';
 import { InventoryItem } from '@/models/inventory/InventoryItem';
 import { unitFor } from '@/models/machines/Production';
 import { allocateBeds } from '@/services/Residents';
@@ -365,4 +371,116 @@ it('awards discovery XP once, persists both parents and propagates a lab rename 
   expect(await p.renameSpecies('lab', genes.key, '')).toBe(true);
   expect(pack.items[0].flower).toEqual(genes);
   expect(bed()?.flowers?.[2]?.genes).toEqual(genes);
+});
+
+it('makes pioneers at the first staffed study and persists a sprayed lineage without duplicating packets', async () => {
+  const { pack, p, machine } = await colony();
+  const sites = useBuildingStore().placedBuildings;
+  sites.push({ ...sites[3], id: 'reserve', position: { x: 150, y: 0, z: 0 } });
+  sites.push({ ...sites[1], id: 'field', blueprintId: SEEDER, position: { x: 120, y: 0, z: 0 } });
+  const study = async (n: number) =>
+    p.transact(({ production }) => {
+      assert(production.biology);
+      production.biology.research = n;
+      return '';
+    });
+  await study(17);
+  await pack.addItem(player, new Water(6));
+  const water = () => pack.items.find((i) => i.id === 'water')?.quantity;
+  expect(await p.issuePioneer('lab', 'moss')).toBe(false);
+  expect(water()).toBe(6);
+  await study(18);
+  expect(await p.issuePioneer('lab', 'moss'), p.message).toBe(true);
+  expect(await p.issuePioneer('lab', 'mycelium')).toBe(true);
+  const seeds = () => pack.items.filter((i) => i.flower);
+  const [moss, mat] = seeds();
+  await pack.addItem(player, new FlowerSeed(1, wildPlant('mars', 2, 'tree')));
+  expect(await p.spliceSeeds('lab', seeds()[2].stackId, mat.stackId)).toBe(false);
+  expect(await p.spliceSeeds('lab', moss.stackId, mat.stackId)).toBe(true);
+  const [tree, child] = seeds();
+  expect(await p.spraySeeds('field', tree.stackId)).toBe(false);
+  machine.disabledBuildingIds.field = true;
+  expect(await p.spraySeeds('field', child.stackId)).toBe(false);
+  delete machine.disabledBuildingIds.field;
+  expect(water()).toBe(4);
+  const spray = () => p.spraySeeds('field', child.stackId);
+  expect(await Promise.all([spray(), spray()])).toEqual([true, false]);
+  expect(water()).toBe(3);
+  expect(await p.waterStand('field')).toBe(true);
+  assert(child.flower);
+  const key = child.flower.key;
+  expect(await p.renameSpecies('lab', key, 'North Star')).toBe(true);
+  expect(
+    await p.transact(({ production }) => {
+      for (let i = 0; i < 121; i++)
+        advanceBiology(production, sites, () => 1, useColonyStore().waterContext().engineOrigin);
+      return '';
+    })
+  ).toBe(true);
+  p.$reset();
+  expect(await p.load()).toBe(true);
+  const stand = () => {
+    const field = p.data.biology?.stands?.field;
+    assert(field);
+    return field;
+  };
+  expect(stand().plants[0].genes.name).toBe('North Star');
+  expect(stand().plants.length).toBeGreaterThan(1);
+  expect(stand().water).toBe(1);
+  expect(await p.harvestStand('field', 1)).toBe(true);
+  expect(await p.harvestStand('field', 1)).toBe(false);
+  expect(seeds().filter((i) => i.flower?.key === key)).toHaveLength(2);
+  expect(await p.clearStand('field', 1)).toBe(true);
+  expect(stand().plants[0].id).not.toBe(1);
+});
+
+it('checks site fertility at sowing and credits a hardy outdoor tree exactly once after a reload', async () => {
+  const { pack, p } = await colony();
+  const sites = useBuildingStore().placedBuildings;
+  sites.push({ ...sites[3], id: 'reserve', position: { x: 150, y: 0, z: 0 } });
+  const site = { ...sites[1], id: 'field', blueprintId: SEEDER, position: { x: 120, y: 0, z: 0 } };
+  sites.push(site);
+  const origin = useColonyStore().waterContext().engineOrigin;
+  const donor = crossFlower(pioneerSeed('moss'), pioneerSeed('mycelium'));
+  const hardy = crossFlower(crossFlower(wildPlant('mars', 2, 'tree'), donor), donor);
+  await pack.addItem(player, new FlowerSeed(1, hardy));
+  const spray = () => p.spraySeeds('field', pack.items[0].stackId);
+  await p.transact(({ production }) => {
+    assert(production.biology);
+    book(production.biology).xp = 275;
+    return '';
+  });
+  expect(await spray()).toBe(false);
+  expect(p.message).toMatch(/Poor soil/);
+  await p.transact(({ production }) => {
+    assert(production.biology);
+    production.biology.patches.alpha = {
+      x: origin.x + 120,
+      z: origin.z,
+      quality: 0.6,
+      radius: 8,
+      carry: 0,
+    };
+    return '';
+  });
+  expect(await spray()).toBe(false);
+  expect(pack.items[0].flower).toEqual(hardy);
+  await pack.addItem(player, new Water(3));
+  expect(await spray(), p.message).toBe(true);
+  for (let i = 0; i < 2; i++) expect(await p.waterStand('field')).toBe(true);
+  await p.transact(({ production }) => {
+    for (let i = 0; i < 195; i++) advanceBiology(production, sites, () => 1, origin);
+    return '';
+  });
+  const pick = () => p.pickOutdoorFruit('field', 1);
+  expect(await Promise.all([pick(), pick()])).toEqual([true, false]);
+  p.$reset();
+  expect(await p.load()).toBe(true);
+  const b = p.data.biology;
+  const receipt = planPantry([site], { food: 0, disabled: {}, gardenReceipts: {} }, 1, b);
+  expect(receipt.food).toBe(2);
+  expect(
+    planPantry([site], { food: 2, disabled: {}, gardenReceipts: receipt.receipts }, 1, b).food
+  ).toBe(2);
+  expect(b?.stands?.field.plants[0]).toMatchObject({ growth: 1, fruit: 0 });
 });

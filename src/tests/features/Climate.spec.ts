@@ -1,5 +1,7 @@
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
+import { newStand, standLimit } from '@/models/biology/Outdoor';
+import { pioneerSeed } from '@/models/biology/FlowerGenes';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { newBiosphere, newHabitat, GLASSHOUSE, DOME } from '@/models/biology/Biosphere';
@@ -817,4 +819,26 @@ it('restores legacy v1 air and commits orbital receipts with the colony snapshot
   reloaded.tick(sites, new Map(), 1, 0);
   expect(reloaded.data.atmosphere.imported).toBe(next.imported);
   expect(reloaded.data.atmosphere.sequestered).toBe(next.sequestered);
+});
+
+it('credits living outdoor coverage once and preserves the independent irrigated moss allowance', () => {
+  const field = site('bed', SEEDER);
+  field.irrigatedLitres = 0;
+  const input = setup([field]);
+  const b = (input.production.biology = newBiosphere());
+  const s = newStand();
+  s.water = 1;
+  s.plants = [{ id: 1, x: 2, z: 0, age: 0, genes: pioneerSeed('moss'), health: 0.5, growth: 1 }];
+  s.serial = 1;
+  b.stands = { bed: s };
+  const capture = () => advanceAtmosphere(newAtmosphere(), input).report.captured;
+  expect(capture()).toBeCloseTo((AIR.moss * 0.5) / standLimit);
+  s.plants[0].health = 0;
+  expect(capture()).toBe(0);
+  s.plants[0].health = 1;
+  field.irrigatedLitres = MATURE_LITRES;
+  expect(capture()).toBeCloseTo(AIR.moss);
+  field.irrigatedLitres = 0;
+  s.water = 0;
+  expect(capture()).toBe(0);
 });

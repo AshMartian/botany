@@ -14,13 +14,24 @@ import { homePlanters, fitsSocket, seedSize } from '@/models/biology/HomePlanter
 import { DOME, GLASSHOUSE, LAB, researchers } from '@/models/biology/Biosphere';
 import {
   crossFlower,
+  pioneerSeed,
+  type Pioneer,
   flowerBeds,
   validFlower,
   type Dials,
   type FlowerGenes,
   type FlowerPlot,
 } from '@/models/biology/FlowerGenes';
-import { gardenThreshold, sowCost } from '@/models/biology/Garden';
+import { SEEDER } from '@/models/machines/Irrigation';
+import { consumeItems } from '@/models/machines/MaterialAccess';
+import {
+  fieldClimate,
+  fieldIssue,
+  newStand,
+  sowOutside,
+  tankLimit,
+} from '@/models/biology/Outdoor';
+import { gardenThreshold, sowCost, harvestFruit } from '@/models/biology/Garden';
 import { FlowerSeed } from '@/models/inventory/items/Biology';
 import { unitFor } from '@/models/machines/Production';
 import { useBuildingStore } from './buildingStore';
@@ -46,9 +57,10 @@ function station({ production }: ProductionDraft, id: string, blueprint: string)
   return bio;
 }
 
-function lab(draft: ProductionDraft, id: string) {
+function lab(draft: ProductionDraft, id: string, pioneers = false) {
   const bio = station(draft, id, LAB);
-  if (bio.research < 96) throw Error('Complete Lantern moths research first.');
+  if (bio.research < 18) throw Error('Complete Surface mycelium first.');
+  if (!pioneers && bio.research < 96) throw Error('Complete Lantern moths research first.');
   const grid = useMachineStore().powerGridStats;
   if (
     grid.totalGenerationKw <= 0 ||
@@ -127,13 +139,16 @@ export function spliceSeeds(
   dials: Dials = {},
   name = ''
 ) {
-  const bio = lab(draft, id);
+  const bio = lab(draft, id, true);
   if (aStackId === bStackId) throw Error('Choose two different seed packets.');
   requireControls(bio, dials);
   const a = seed(draft, aStackId),
     b = seed(draft, bStackId);
-  const child = crossFlower(a, b, dials);
-  const existing = bio.botany?.species[child.key];
+  if (bio.research < 96 && (!a.pioneer || !b.pioneer))
+    throw Error('Complete Lantern moths to splice other plants.');
+  const hybrid = crossFlower(a, b, dials);
+  const existing = bio.botany?.species[hybrid.key];
+  const child = existing ? { ...existing.genes } : hybrid;
   const original = child.name;
   child.name = existing?.genes.name ?? named(name, original);
   const remaining = draft.items.filter((i) => i.stackId !== aStackId && i.stackId !== bStackId);
@@ -157,7 +172,7 @@ export function spliceSeeds(
 }
 
 export function renameSpecies(draft: ProductionDraft, id: string, key: string, name: string) {
-  const bio = lab(draft, id);
+  const bio = lab(draft, id, true);
   const entry = bio.botany?.species[key];
   if (entry?.source !== 'lab') throw Error('Choose a species created at the lab.');
   const label = named(name, entry.original);
@@ -174,6 +189,7 @@ export function renameSpecies(draft: ProductionDraft, id: string, key: string, n
     h.plants?.forEach(update);
     h.flowers?.forEach(update);
   }
+  for (const stand of Object.values(bio.stands ?? {})) stand.plants.forEach(update);
   for (const slots of Object.values(bio.planters ?? {})) Object.values(slots).forEach(update);
   return 'Species renamed to ' + label + '.';
 }
@@ -195,6 +211,9 @@ export function plantFlower(draft: ProductionDraft, id: string, index: number, s
   plot.genes = takeSeed(draft, stackId);
   const genes = plot.genes;
   plot.growth = 0;
+  delete plot.health;
+  delete plot.wither;
+  delete plot.fruit;
   return genes.name + ' planted.';
 }
 
@@ -203,7 +222,9 @@ export type PlantAction =
   | { kind: 'collect' | 'thin'; plantId: number }
   | { kind: 'spread'; enabled: boolean }
   | { kind: 'pot'; slot: string; stackId: string }
-  | { kind: 'pickPot'; slot: string };
+  | { kind: 'pickPot' | 'fruitPot'; slot: string }
+  | { kind: 'fruitBed'; index: number }
+  | { kind: 'fruit'; plantId: number };
 
 function takeSeed(draft: ProductionDraft, stackId: string) {
   const genes = seed(draft, stackId);
@@ -213,10 +234,11 @@ function takeSeed(draft: ProductionDraft, stackId: string) {
 }
 
 function collectPlant(draft: ProductionDraft, plot: FlowerPlot) {
-  if (plot.growth !== 1) throw Error('Wait for the plant to mature.');
+  if (plot.health === 0 || plot.growth !== 1) throw Error('Wait for the plant to mature.');
   draft.items = addSeeds(draft.items, plot.genes, 2);
   if (draft.production.biology) discover(draft.production.biology, plot.genes);
   plot.growth = 0.55;
+  delete plot.fruit;
   return 'Collected two ' + plot.genes.name + ' seeds.';
 }
 
@@ -225,14 +247,18 @@ export function managePlants(draft: ProductionDraft, id: string, action: PlantAc
   const site = sites.find((s) => s.id === id);
   if (!site) throw Error('Choose an available planting site.');
   const bio = station(draft, id, site.blueprintId);
-  if (action.kind === 'pot' || action.kind === 'pickPot') {
+  if (action.kind === 'fruitBed')
+    return harvestFruit(bio, id, specimen(draft, id, action.index).plot);
+  if (action.kind === 'pot' || action.kind === 'pickPot' || action.kind === 'fruitPot') {
     const fixture = homePlanters(site).find((slot) => slot.id === action.slot);
     if (!fixture) throw Error('Choose an available planter.');
     const planters = (bio.planters ??= {});
     const pots = (planters[id] ??= {});
-    if (action.kind === 'pickPot') {
+    if (action.kind !== 'pot') {
       if (!pots[action.slot]) throw Error('Plant a seed here first.');
-      return collectPlant(draft, pots[action.slot]);
+      return action.kind === 'fruitPot'
+        ? harvestFruit(bio, id, pots[action.slot])
+        : collectPlant(draft, pots[action.slot]);
     }
     const genes = seed(draft, action.stackId);
     if (!fitsSocket(genes, fixture.socket))
@@ -265,13 +291,78 @@ export function managePlants(draft: ProductionDraft, id: string, action: PlantAc
     h.nutrients -= sowCost;
     return genes.name + ' planted.';
   }
-  if (action.kind === 'collect' || action.kind === 'thin') {
+  if (action.kind === 'collect' || action.kind === 'thin' || action.kind === 'fruit') {
     const plant = h.plants?.find((p) => p.id === action.plantId);
     if (!plant) throw Error('Select a living plant.');
+    if (action.kind === 'fruit') return harvestFruit(bio, id, plant);
     if (action.kind === 'collect') return collectPlant(draft, plant);
     if (plant.source === 'wild') throw Error('Keep the wild seed source.');
     h.plants = h.plants?.filter((p) => p.id !== plant.id);
     return 'Cleared ' + plant.genes.name + '.';
   }
   throw Error('Choose a plant action.');
+}
+
+export function issuePioneer(draft: ProductionDraft, id: string, kind: Pioneer) {
+  const bio = lab(draft, id, true);
+  if (kind !== 'moss' && kind !== 'mycelium') throw Error('Choose a surface starter.');
+  const genes = pioneerSeed(kind);
+  draft.items = addSeeds(consumeItems(draft.items, { Water: 1 }), genes, 1);
+  discover(bio, genes, 'wild');
+  return genes.name + ' added to your pack.';
+}
+
+function seeder(draft: ProductionDraft, id: string) {
+  const bio = station(draft, id, SEEDER);
+  if (bio.research < 18) throw Error('Complete Surface mycelium first.');
+  const grid = useMachineStore().powerGridStats;
+  if (grid.totalGenerationKw <= 0 || grid.efficiency < 1)
+    throw Error('The Moss Seeder needs full power.');
+  const stand = ((bio.stands ??= {})[id] ??= newStand());
+  return { bio, stand };
+}
+
+export function spraySeeds(draft: ProductionDraft, id: string, stackId: string) {
+  const { bio, stand } = seeder(draft, id);
+  const sites = useBuildingStore().placedBuildings;
+  const site = sites.find((s) => s.id === id);
+  if (!site) throw Error('Choose an available Moss Seeder.');
+  const colony = useColonyStore();
+  const origin = colony.waterContext().engineOrigin;
+  const genes = seed(draft, stackId);
+  const issue = fieldIssue(bio, genes, fieldClimate(bio, site, origin, colony.data.atmosphere));
+  if (issue) throw Error(issue);
+  draft.items = consumeItems(draft.items, { Water: 1 });
+  if (!sowOutside(bio, site, sites, origin, stand, takeSeed(draft, stackId)))
+    throw Error('No room for another mature plant.');
+  stand.water = Math.min(tankLimit, stand.water + 1);
+  return 'Sprayed ' + genes.name + ' with one Water.';
+}
+
+export function waterStand(draft: ProductionDraft, id: string) {
+  const { stand } = seeder(draft, id);
+  if (stand.water >= tankLimit) throw Error('Water reserve full.');
+  draft.items = consumeItems(draft.items, { Water: 1 });
+  stand.water++;
+  stand.spray = 4;
+  stand.status = stand.plants.length ? 'Spraying' : 'Ready to sow';
+  return 'Added one Water.';
+}
+
+export function tendStand(
+  draft: ProductionDraft,
+  id: string,
+  plantId: number,
+  action: 'seed' | 'clear' | 'fruit'
+) {
+  const { bio, stand } = seeder(draft, id);
+  const plant = stand.plants.find((p) => p.id === plantId);
+  if (!plant) throw Error('Select a plant in this field.');
+  if (action === 'fruit') return harvestFruit(bio, id, plant);
+  if (action === 'seed') {
+    plant.age = 0;
+    return collectPlant(draft, plant);
+  }
+  stand.plants = stand.plants.filter((p) => p !== plant);
+  return 'Cleared ' + plant.genes.name + '.';
 }

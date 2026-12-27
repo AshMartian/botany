@@ -52,7 +52,12 @@ import { usePlayerStore } from './playerStore';
 import { terrRole } from '@/models/machines/Fleet';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import WorldManager from '@/models/terrain/WorldManager';
-import { finitePoint, type Point2, type ResourceFrame, type SpatialContext } from '@/models/machines/Spatial';
+import {
+  finitePoint,
+  type Point2,
+  type ResourceFrame,
+  type SpatialContext,
+} from '@/models/machines/Spatial';
 
 export const skills = {
   prospecting: { name: 'Deep scan', cost: 5, detail: 'Survey 5 × 5 cells', parent: '' },
@@ -285,16 +290,18 @@ export function planPantry(
     for (const s of sites) {
       if (d.disabled[s.id]) continue;
       const bed = bio.beds[s.id];
-      if (s.blueprintId === DOME) {
+      const produce = bed?.garden?.produce ?? bio.planterProduce?.[s.id];
+      if (produce) {
         // Production and colony saves commit separately. Claim only the
         // uncredited portion, leaving overflow available after a reload.
-        const paid = d.gardenReceipts[s.id] ?? 0;
-        const credit = Math.min((bed?.garden?.produce ?? 0) - paid, pantry - food);
+        const paid = receipts[s.id] ?? d.gardenReceipts[s.id] ?? 0;
+        const credit = Math.min(produce - paid, pantry - food);
         if (credit > 0) {
           receipts[s.id] = paid + credit;
           food += credit;
         }
-      } else if (s.blueprintId !== GLASSHOUSE || efficiency < 1) continue;
+      }
+      if (s.blueprintId !== DOME && (s.blueprintId !== GLASSHOUSE || efficiency < 1)) continue;
       if (bed?.nutrients) passive += gardenFood(bed);
     }
     food = Math.min(pantry, food + passive);
@@ -697,9 +704,10 @@ export const useColonyStore = defineStore('colony', {
         const fed = Math.min(1, d.food / demand);
         d.food = Math.max(0, d.food - demand);
         // Recycling reduces the draw of housed residents. No water enters stock.
-        let thirsty = climate.report.residentsCondensing === d.settlers
-          ? 0
-          : Math.max(0, demand - climate.report.waterSavedPerMinute / 60);
+        let thirsty =
+          climate.report.residentsCondensing === d.settlers
+            ? 0
+            : Math.max(0, demand - climate.report.waterSavedPerMinute / 60);
         // Drinking reserves are shared. Use the fullest first so one district
         // cannot lose its last litre while neighbouring tanks are still full.
         const tanks = sites

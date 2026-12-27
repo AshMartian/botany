@@ -223,8 +223,8 @@ function collect(item: (typeof samples)[number]) {
         contributes one point per powered second.
       </p>
       <p>
-        Each starter sample is free once. Grow replacements with one soil from the station or your
-        pack.
+        Your first bed culture and dome spore are free. Grow replacements with one soil from the
+        station or your pack.
       </p>
       <div class="bio-actions">
         <template v-for="(sample, i) in samples" :key="sample">
@@ -243,6 +243,27 @@ function collect(item: (typeof samples)[number]) {
         {{ work >= 42 ? 'Living Spore Dome' : 'Mycelium Bed' }} in Terraforming &amp;
         Biology.</small
       >
+      <template v-if="work >= 18">
+        <h4>Surface starters</h4>
+        <small
+          >Each packet costs 1 water from your pack. Spray a seed with another water at a Moss
+          Seeder. Both starters enrich bare ground as they spread.</small
+        >
+        <div class="bio-actions">
+          <button
+            v-for="kind in ['moss', 'mycelium'] as const"
+            :key="kind"
+            :disabled="pending || !carried('water')"
+            @click="run(() => production.issuePioneer(id, kind))"
+          >
+            Grow {{ kind === 'moss' ? 'Frostveil moss' : 'Dawnthread mycelium' }}
+          </button>
+          <span>{{ carried('water') }} water held</span>
+        </div>
+        <small v-if="work < 96"
+          >Pioneers can already be crossed. Complete Lantern moths to splice other species.</small
+        >
+      </template>
       <template v-if="work >= 96">
         <div v-if="bioProgress(bio).controls < 3" class="bio-actions">
           <button :disabled="pending || !carried('soil')" @click="transfer('soil', 'deposit')">
@@ -250,9 +271,8 @@ function collect(item: (typeof samples)[number]) {
           </button>
           <span>{{ stored('soil') }} in lab</span>
         </div>
-        <SeedWorkbench :id="id" />
       </template>
-      <small v-else>Complete Lantern moths to unlock the seed workstation.</small>
+      <SeedWorkbench :id="id" />
     </template>
     <template v-else-if="type === COMPOSTER">
       <div class="bio-metrics">

@@ -378,7 +378,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'moss_seeder_01',
       'Moss Seeder',
-      'Terr-G biosystem. Draws 4 kW; delivers a mature 10 m moss bed after 2 L of irrigation within 18 m.',
+      'Draws 4 kW. Irrigate with 2 L within 18 m for a 10 m moss bed. After Surface mycelium, spray hardy seeds and water from your pack.',
       { Regolith: 2, Water: 1 },
       '',
       Vector3.Zero(),

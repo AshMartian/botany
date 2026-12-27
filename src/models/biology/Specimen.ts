@@ -1,3 +1,4 @@
+import { bendTrunk, treeLimb } from './TreeLimb';
 import { lightGrowth } from './GroveLight';
 import { PlantPigments } from './PlantPigments';
 import { hostTrees, vineTip, type Arbor, type Runner } from './ClimbingVines';
@@ -24,7 +25,8 @@ export function buildSpecimen(
   age: number,
   distant = false,
   room?: GrowingRoom,
-  runner?: Runner
+  runner?: Runner,
+  ripeness = 0
 ): TransformNode {
   const lowDetail = distant || age < 0.22;
   const node = new TransformNode(root.name + '_specimen_' + genes.key, root.getScene());
@@ -66,6 +68,99 @@ export function buildSpecimen(
       const a = Math.PI * (i / 4 - 0.5);
       layer.ring(radial(p, 0, 0, h * Math.sin(a)), r * Math.cos(a), color, n, 0.49 + i * 0.19);
       if (i) layer.stitch(layer.count - 2 * n, n);
+    }
+  }
+
+  // Hang a ripe cluster from a real node. The stalk and the fruit share
+  // the specimen draw, and keep their attachment as branches are trained.
+  function fruit(at: Vector3, a: number, scale: number) {
+    if (!(ripeness > 0) || scale < 0.03) return;
+    const stage = Math.min(1, ripeness);
+    const r = scale * (0.043 + 0.054 * Math.sqrt(stage));
+    const tint = 78 + (16 + 18 * Math.sin(phase + a) - 78) * stage;
+    const origin = radial(at, a, r * 0.43, -r * 0.69);
+    layer.vein([at, origin], [r * 0.11, r * 0.077], stem, 4);
+    for (let i = 0; i < (lowDetail ? 1 : 3); i++) {
+      const angle = a + i * turn;
+      const end = radial(origin, angle, r * (lowDetail ? 0.24 : 0.88), -r * (0.8 + 0.51 * i));
+      layer.vein([origin, end], [r * 0.089, r * 0.052], stem, 3);
+      const start = layer.count;
+      const size = r * (lowDetail ? 1.05 : 0.68 + 0.08 * Math.sin(a + i));
+      bead(
+        end,
+        size,
+        size * (1.09 + curl * 0.25),
+        hue(tint + 4 * Math.sin(angle), 0.52 + stage * 0.31, 0.59 + 0.37 * stage),
+        lowDetail ? 5 : 8
+      );
+      paint?.seed(start);
+    }
+  }
+
+  // Offsetting small hummocks keeps the silhouette low. Short, softly
+  // shaded shoots catch the light between longer, amber-tipped capsules.
+  function moss() {
+    const spread = 0.12 + 0.88 * ramp(0, 0.84, age);
+    const pigment = 87 + 12 * Math.sin(phase) + 7 * Math.cos(genes.hue / 57);
+    const sides = lowDetail ? 5 : 11,
+      rows = lowDetail ? 2 : 4;
+    for (let i = 0; i < 11; i++) {
+      const a = phase + i * turn;
+      const width = spread * (i === 0 ? 0.162 : 0.102 + 0.024 * Math.cos(a * 4));
+      const p = radial(ground, a, spread * 0.214 * Math.sqrt(i / 10), 0);
+      const h = spread * (0.124 - (0.051 * i) / 10 + 0.011 * Math.sin(a * 3));
+      const base = layer.count;
+      for (let j = 0; j <= rows; j++) {
+        const t = j / rows;
+        const r = width * Math.cos(t * 1.57);
+        const color = hue(
+          pigment + 11 * Math.sin(a) - t * 11,
+          0.53 + 0.12 * Math.sin(a * 3),
+          0.37 + 0.31 * t
+        );
+        const first = layer.count;
+        for (let k = 0; k < sides; k++) {
+          const yaw = (k * tau) / sides;
+          const mottling = Math.sin(yaw * 3 + a + j * 0.7) * Math.cos(i + 5 * yaw);
+          const q = radial(
+            p,
+            yaw,
+            r * (1 + 0.076 * mottling),
+            h * Math.sin(t * 1.57) * (1 + 0.051 * mottling)
+          );
+          layer.point(q, color, (0.34 + t * 0.72) * (1 + 0.21 * mottling), k / sides, t);
+        }
+        layer.wrap(first);
+        if (j) layer.stitch(first - sides - 1, sides + 1, false);
+      }
+      if (!lowDetail) layer.fibreFinish(base, 'moss');
+      paint?.blade(base, 'leaf', rows, sides / 2);
+      if (!lowDetail) {
+        const start = layer.count;
+        const shoots = petals * 4 + 39;
+        for (let k = 0; k < shoots; k++) {
+          const yaw = a + k * turn;
+          const t = Math.sqrt((k + 0.2) / shoots);
+          const foot = radial(p, yaw, t * width, h * Math.sqrt(1 - t * t) * 0.91);
+          const reach = spread * (0.015 + 0.009 * Math.cos(i + k) ** 2);
+          const tip = radial(foot, yaw, reach * 0.51, reach);
+          const color = hue(pigment + Math.sin(yaw) * 9, 0.63, 0.65 + 0.14 * Math.cos(k));
+          const n = layer.point(radial(foot, yaw + Math.PI / 2, reach * 0.17, 0), color, 0.54);
+          layer.point(radial(foot, yaw - Math.PI / 2, reach * 0.17, 0), color, 0.68);
+          layer.point(tip, color, 1.18);
+          layer.indices.push(n, n + 1, n + 2);
+        }
+        paint?.blade(start, 'leaf', shoots - 1, 1);
+      }
+      const open = ramp(0.49 + 0.016 * i, 0.78 + 0.016 * i, age);
+      if (open > 0.04 && i % 2 === 0 && (!lowDetail || i <= 2)) {
+        const tip = radial(p, a, 0.023 * open, h + (0.071 + 0.012 * Math.cos(a)) * open);
+        const base = radial(p, a, 0, 0.88 * h);
+        layer.vein([base, tip], [0.0038 * open, 0.0029 * open], '#a67935', 3);
+        const start = layer.count;
+        bead(tip, 0.007 * open, 0.013 * open, '#d3a74b', 4);
+        paint?.seed(start);
+      }
     }
   }
 
@@ -276,7 +371,7 @@ export function buildSpecimen(
       layer.wrap(layer.count - sides);
       if (index) layer.stitch(layer.count - 2 * (sides + 1), sides + 1, false);
     });
-    layer.fibreFinish(start);
+    layer.fibreFinish(start, kind === 'tree' ? 'bark' : 'root');
   }
 
   // A bell growing out from the stalk, with alternating raised gills
@@ -399,7 +494,7 @@ export function buildSpecimen(
   }
 
   // A woody parent gives even a low-growing offspring buttress roots.
-  if (woody && !lowDetail) {
+  if (woody && !lowDetail && genes.pioneer !== 'moss') {
     const k = (kind === 'tree' ? 1 : 0.58) * ramp(0.06, 0.53, age);
     if (k > 0.02)
       for (let i = 0; i < 6; i++) {
@@ -482,6 +577,7 @@ export function buildSpecimen(
         3.55 * t * k
       );
     });
+    bendTrunk(trunk, phase);
     const girth = (t: number) => k * (0.138 * (1 - t) + 0.021 + 0.085 * (1 - t) ** 8);
     const arbor: Arbor = { points: trunk, radii: trunk.map((_, i) => girth(i / 16)), branches: [] };
     arbors.push(arbor);
@@ -499,31 +595,42 @@ export function buildSpecimen(
       const start = trunk[5 + i];
       const span = limb * (0.75 - (fan ? 0.13 : 0.32) * t + 0.12 * Math.sin(phase + i));
       const rise = limb * (0.77 - 0.45 * t + 0.17 * Math.sin(a));
-      const arm = Array.from({ length: lowDetail ? 4 : 7 }, (_, j) => {
-        const u = j / (lowDetail ? 3 : 6);
-        return radial(
-          start,
-          a - 0.22 * Math.sin(3 * u),
-          span * u * (1.3 - 0.3 * u),
-          rise * u * (0.21 + 0.79 * u)
-        );
+      const tip = radial(start, a - 0.22 * Math.sin(3), span, rise);
+      // Reduce the radial resolution alone. Vine routes use the same
+      // attachment points as the close-up mesh at every growth stage.
+      const first = layer.count;
+      const branch = treeLimb(layer, arbor, {
+        base: start,
+        tip,
+        width: limb * 0.076,
+        taper: limb * 0.011,
+        phase: a + curl * 4.1,
+        steps: 9,
+        sides: lowDetail ? 3 : 9,
+        color: stem,
       });
-      const radii = arm.map((_, j) => limb * (0.076 - (0.065 * j) / (arm.length - 1)));
-      arbor.branches.push({ points: arm, radii });
-      layer.vein(arm, radii, stem, lowDetail ? 3 : 6);
-      const elbow = arm[lowDetail ? 2 : 4],
-        tip = arm[arm.length - 1];
+      if (!lowDetail) layer.fibreFinish(first, 'bark');
+      arbor.branches.push(branch);
+      const elbow = branch.points[6];
       if (capped && i % 3 === 0) cap(tip, 0.41 * graft, a);
       else spray(tip, a, limb * (0.48 - 0.11 * t));
       if (!lowDetail && graft > 0.04) {
         const fork = radial(elbow, a + 1.46, 0.29 * graft, 0.2 * graft);
-        layer.vein([elbow, fork], [graft * 0.034, graft * 0.009], stem, 4);
+        treeLimb(layer, branch, {
+          base: elbow,
+          tip: fork,
+          width: graft * 0.029,
+          taper: graft * 0.009,
+          phase: a + 1.46,
+          steps: 4,
+          sides: 4,
+          color: stem,
+        });
         spray(fork, a + 1.46, 0.29 * graft);
       }
       if (twining && i % 2 === 0) streamer(elbow, a, graft * (1.08 + 0.21 * Math.sin(i)));
       if (flowering && i % 3 === 1) blossom(tip, a, 0.36 * graft, age);
-      if (ripe && !flowering && i % 2 === 1)
-        bead(radial(tip, a, 0, -0.077 * ripe), ripe * 0.079, ripe * 0.119, hue(genes.hue, 0.64, 1));
+      if (i % 2 === 1) fruit(tip, a, graft);
     }
     if (capped)
       for (let i = 0; i < 3; i++)
@@ -616,6 +723,7 @@ export function buildSpecimen(
           4
         );
       }
+      if (kind === 'vine' && !runner) fruit(arm[7], yaw, reach * 0.74);
       if (capped) cap(arm[6], reach * 0.186, yaw);
       if (woody) spray(arm[4], yaw, 0.179 * reach);
       if (flowering)
@@ -625,12 +733,13 @@ export function buildSpecimen(
     if (capped) cap(spine[22], 0.26 * ramp(0.3, 0.73, age), phase);
     if (flowering) blossom(spine[24], bias * 1.28, 0.291 + 0.035 * curl, age, true);
   }
-  if (kind === 'tree') tree();
+  if (genes.pioneer === 'moss') moss();
+  else if (kind === 'tree') tree();
   else if (kind === 'mushroom') mushroom();
   else herb();
 
   // Small basal fruiting bodies carry the cap trait across generations.
-  if (capped && kind !== 'tree')
+  if (capped && kind !== 'tree' && genes.pioneer !== 'moss')
     for (let i = 0; i < 3; i++) {
       const a = phase + i * turn;
       const k = ramp(0.14 + 0.07 * i, 0.67 + 0.07 * i, age);
@@ -744,6 +853,8 @@ export function buildSpecimen(
             );
           }
         }
+        if (kind === 'vine' && j % 8 === 3 && joint.y > 0.24)
+          fruit(joint, a, 0.73 * open * genes.size);
         const bud = joint.add(n.scale(len * 0.38));
         if (flowering && j % 6 === 1) blossom(bud, a, len * 0.4, open * age);
         if (capped && j % 7 === 4) cap(bud, len * 0.38, a);
@@ -758,8 +869,8 @@ export function buildSpecimen(
   const material = mesh.material;
   if (material instanceof PBRMaterial) {
     paint?.apply(mesh, material);
-    material.roughness = 0.71;
-    material.specularIntensity = 0.48;
+    material.roughness = genes.pioneer === 'moss' ? 0.94 : 0.71;
+    material.specularIntensity = genes.pioneer === 'moss' ? 0.18 : 0.48;
   }
   mesh.onDisposeObservable.addOnce(() => material?.dispose(false, false));
   return node;

@@ -1,7 +1,7 @@
 import { atClimateTarget } from '@/models/scene/Climate';
 import { bufferMismatch } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
-import type { Dials } from '@/models/biology/FlowerGenes';
+import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
 import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, MAT, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { useMaterialStore } from './materialStore';
@@ -647,6 +647,24 @@ export const useProductionStore = defineStore('production', {
     managePlants(id: string, action: flowers.PlantAction) {
       return this.transact((draft) => flowers.managePlants(draft, id, action));
     },
+    issuePioneer(id: string, kind: Pioneer) {
+      return this.transact((draft) => flowers.issuePioneer(draft, id, kind));
+    },
+    spraySeeds(id: string, stackId: string) {
+      return this.transact((draft) => flowers.spraySeeds(draft, id, stackId));
+    },
+    waterStand(id: string) {
+      return this.transact((draft) => flowers.waterStand(draft, id));
+    },
+    harvestStand(id: string, plantId: number) {
+      return this.transact((draft) => flowers.tendStand(draft, id, plantId, 'seed'));
+    },
+    clearStand(id: string, plantId: number) {
+      return this.transact((draft) => flowers.tendStand(draft, id, plantId, 'clear'));
+    },
+    pickOutdoorFruit(id: string, plantId: number) {
+      return this.transact((draft) => flowers.tendStand(draft, id, plantId, 'fruit'));
+    },
     spliceSeeds(id: string, aStackId: string, bStackId: string, dials: Dials = {}, name = '') {
       return this.transact((draft) =>
         flowers.spliceSeeds(draft, id, aStackId, bStackId, dials, name)
@@ -784,6 +802,7 @@ export const useProductionStore = defineStore('production', {
         !sites.some((site) =>
           (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId)
         ) &&
+        !Object.keys(this.data.biology?.stands ?? {}).length &&
         !Object.keys(this.data.biology?.planters ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length
       )

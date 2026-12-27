@@ -10,6 +10,7 @@ import type { FlowerPlot } from '@/models/biology/FlowerGenes';
 import { crown, growingRoom, type Obstacle } from '@/models/biology/PlantSpace';
 import { indoorHeight, type PlanterSpan } from '@/models/biology/HomePlanters';
 import { buildSpecimen, specimenHeight } from '@/models/biology/Specimen';
+import { applyCondition, fruitStage } from '@/models/biology/PlantCondition';
 
 type Plots = Record<string, FlowerPlot>;
 type Slot = {
@@ -119,7 +120,7 @@ function fixtures(root: TransformNode) {
       slots.set(span.id, slot);
     }
   }
-  const plants = new Map<string, { node: TransformNode; key: string }>();
+  const plants = new Map<string, { node: TransformNode; key: string; height: number }>();
   const spot = new Vector3();
   const update = (eye: Vector3, plots: Plots) => {
     const nearby: Slot[] = [];
@@ -148,12 +149,17 @@ function fixtures(root: TransformNode) {
       }
     for (const slot of shown) {
       const { source, span, distance } = slot;
-      const { genes, growth } = plots[span.id];
+      const plot = plots[span.id];
+      const { genes, growth } = plot;
+      const fruit = fruitStage(plot);
       const stage = Math.round(growth * 32);
       const low = distance > 6 ** 2;
-      const key = genes.key + '/' + stage + '/' + low;
+      const key = genes.key + '/' + stage + '/' + low + '/' + fruit;
       const old = plants.get(span.id);
-      if (old?.key === key) continue;
+      if (old?.key === key) {
+        applyCondition(old.node, plot, old.height);
+        continue;
+      }
       old?.node.dispose();
       const plant = crown({ x: 0, z: 0 }, genes);
       const rise = Math.min(span.height, indoorHeight(genes)) / specimenHeight(genes);
@@ -166,7 +172,7 @@ function fixtures(root: TransformNode) {
         top: (p.top ?? 0) / rise,
       }));
       const room = growingRoom(plant, [], barriers);
-      const node = buildSpecimen(source, genes, stage / 32, low, room);
+      const node = buildSpecimen(source, genes, stage / 32, low, room, undefined, fruit);
       node.metadata = { planterId: span.id };
       node.position.set(span.x, span.y, span.z);
       node.rotation.y = span.yaw;
@@ -174,7 +180,9 @@ function fixtures(root: TransformNode) {
       // top as a final hard stop under lamps, including on older saved plants.
       const top = node.getChildMeshes()[0].getBoundingInfo().boundingBox.maximum.y;
       node.scaling.set(width, Math.min(rise, span.height / Math.max(0.001, top)), width);
-      plants.set(span.id, { node, key });
+      const height = node.scaling.y;
+      applyCondition(node, plot, height);
+      plants.set(span.id, { node, key, height });
     }
   };
   return {

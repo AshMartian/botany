@@ -2,6 +2,9 @@
 import { computed, ref, watch } from 'vue';
 import { homePlanters, fitsSocket } from '@/models/biology/HomePlanters';
 import { originKinds } from '@/models/biology/FlowerGenes';
+import { indoorClimate } from '@/models/biology/PlantClimate';
+import { ripe } from '@/models/biology/Garden';
+import PlantVitals from './PlantVitals.vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -21,6 +24,9 @@ const key = ref(''),
 const fixture = computed(() => slots.value.find((s) => s.id === key.value));
 const plot = computed(() => pots.value?.[key.value]);
 const paused = computed(() => !machines.isMachineEnabled(props.id));
+const climate = computed(() =>
+  indoorClimate(undefined, false, !paused.value && machines.powerGridStats.efficiency >= 1)
+);
 watch(
   slots,
   (list) => {
@@ -35,7 +41,7 @@ watch(
   }
 );
 watch(key, () => (message.value = ''));
-async function act(plant: boolean) {
+async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
   if (paused.value || pending.value) return;
   const id = props.id,
     slot = key.value;
@@ -43,10 +49,10 @@ async function act(plant: boolean) {
   try {
     const ok = await production.managePlants(
       id,
-      plant ? { kind: 'pot', slot, stackId: packet.value } : { kind: 'pickPot', slot }
+      kind === 'pot' ? { kind, slot, stackId: packet.value } : { kind, slot }
     );
     if (id === props.id && slot === key.value) {
-      if (ok && plant) packet.value = '';
+      if (ok && kind === 'pot') packet.value = '';
       message.value = production.message;
     }
   } finally {
@@ -57,13 +63,11 @@ async function act(plant: boolean) {
 <template>
   <section v-if="slots.length" class="pots" aria-label="Indoor planters">
     <strong>Indoor planters</strong>
-    <small
-      >Plants grow under power and stay in their pots. Harvest before replacing to save
-      seeds.</small
-    >
+    <small>Power keeps plants alive. Pick ripe fruit before harvesting seeds to keep both.</small>
     <select v-model="key" aria-label="Choose planter" :disabled="pending">
       <option v-for="s in slots" :key="s.id" :value="s.id">
-        {{ s.socket }} · {{ s.label }} · {{ pots?.[s.id]?.genes.name ?? 'Original foliage' }}
+        {{ s.socket }} · {{ s.label }} · {{ pots?.[s.id]?.genes.name ?? 'Original foliage'
+        }}{{ pots?.[s.id] && ripe(pots[s.id]) ? ' · Ripe' : '' }}
       </option>
     </select>
     <div v-if="fixture" class="capacity">
@@ -77,15 +81,24 @@ async function act(plant: boolean) {
         >Established plant · keeps growing here</small
       >
       <span
-        >{{ originKinds(plot.genes).join(' × ') }} · Gen {{ plot.genes.generation }} ·
-        {{ Math.floor(plot.growth * 100) }}%</span
+        >{{ plot.genes.pioneer ?? originKinds(plot.genes).join(' × ') }} · Gen
+        {{ plot.genes.generation }} · {{ Math.floor(plot.growth * 100) }}%</span
       >
-      <button :disabled="paused || pending || plot.growth < 1" @click="act(false)">
+      <PlantVitals
+        :plot="plot"
+        :climate="climate"
+        :disabled="paused || pending"
+        @pick="act('fruitPot')"
+      />
+      <button
+        :disabled="paused || pending || plot.growth < 1 || plot.health === 0"
+        @click="act('pickPot')"
+      >
         Harvest 2 seeds
       </button>
     </template>
     <SeedPicker v-model="packet" :socket="fixture?.socket" />
-    <button :disabled="!packet || pending || paused" @click="act(true)">
+    <button :disabled="!packet || pending || paused" @click="act('pot')">
       Replace plant · 1 seed
     </button>
     <small v-if="paused || machines.powerGridStats.efficiency < 1"
