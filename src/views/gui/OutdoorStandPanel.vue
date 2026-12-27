@@ -5,6 +5,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { ripe, fruitFood } from '@/models/biology/Garden';
+import { wildStats } from '@/models/biology/Wilderness';
 import { progress } from '@/models/biology/Botany';
 import {
   fieldClimate,
@@ -22,6 +23,7 @@ const production = useProductionStore(),
   buildings = useBuildingStore(),
   colony = useColonyStore();
 const bio = computed(() => production.data.biology);
+const wild = computed(() => wildStats(bio.value?.wild));
 const level = computed(() => progress(bio.value).level);
 const stand = computed(() => bio.value?.stands?.[props.id]);
 const plants = computed(() => stand.value?.plants ?? []);
@@ -208,8 +210,14 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
     </div>
     <span
       >{{ water }} water in pack · Each unit waters the whole patch for {{ waterSeconds }} seconds.
-      Mature plants can spread.</span
+      Mature plants can spread beyond the sprayer. Withered plants enrich the soil where they
+      grew.</span
     >
+    <div class="wild" v-if="wild.count">
+      <strong>Wild growth across the colony</strong>
+      <span>{{ wild.count }} plants · {{ wild.trees }} trees · Gen {{ wild.generation }}</span>
+      <span>Wild plants rely on local conditions and use no tank water.</span>
+    </div>
     <template v-if="specimen">
       <div class="monitor">
         <label
@@ -271,6 +279,17 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
 </template>
 
 <style scoped>
+.wild {
+  display: grid;
+  gap: 3px;
+  border-left: 2px solid #79d5aa;
+  padding: 2px 10px;
+  color: #b9ddd0;
+}
+.wild strong {
+  color: #a7efc5;
+}
+
 .field {
   display: grid;
   gap: 13px;

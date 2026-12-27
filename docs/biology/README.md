@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Grow a tree outdoors](#grow-a-tree-outdoors) · [Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
+[Watch one moss patch become a forest](wild-forest.mp4) · [Grow a tree outdoors](#grow-a-tree-outdoors) · [Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
 
 [Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4) · [Breed a glowing hybrid](encyclopedia.mp4)
 
@@ -101,6 +101,26 @@ A mature dome adds one job and, at 50% forest, six recreation spaces. Leave a cl
 3. Keep the pioneers watered. Mature plants can produce descendants with slightly different tolerances. Pioneers enrich the ground up to 68% soil quality. You can mine that soil even after the field dies. Clear a space if the 12 places fill up before your new strain is ready. The field contributes to atmospheric conversion up to the same limit as the piped bed on that site.
 4. Complete **Lantern moths** to splice other growth habits. Try a tree as Parent A and a moss–mycelium hybrid as Parent B. Cross the resulting tree with another packet of the hybrid. The lab shows the new hardiness, soil minimum, temperature and pressure ranges below the rotating preview. Check these before spending either packet. The encyclopedia keeps them with the lineage.
 5. At **Bio level 7**, take the tree to a suitable field. In this example the fourth generation has 92% hardiness and needs at least 33% soil. It tolerates the starting daily low of −70 °C and 0.61 kPa. Imported air, carbon storage and solar mirrors change which species can live here. The daily low is seven degrees below the local air reading. The game uses the seeder as the sampling point for its whole field.
+
+### Beyond the sprayer
+
+[Watch the 35-second timelapse](wild-forest.mp4) · [View the woodland](wild-forest.jpg)
+
+Plant one packet of Frostveil moss and watch **Wild growth across the colony** in Outdoor planting. The tank runs dry after 90 seconds on one unit of water. A healthy pioneer can release its first spores before then. Descendants disperse from their own roots, even after the original machine is removed. They sample local soil, temperature and pressure, contribute to carbon capture and leave room for buildings.
+
+After **Forest succession**, fertile mats can shelter windborne seeds. Flowers and fungi need Bio level 3, vines need level 5 and trees need level 7. Each type still has to survive the local climate. A hardy strain from the workbench can spread directly into suitable soil. The encyclopedia records up to six generations of variation per wild lineage. Later generations carry the last strain forward.
+
+Wild pioneers build soil up to 74% quality. A plant that finishes withering returns more nutrients to the four-metre square beneath its roots, up to 100% quality. A fully grown pioneer adds nine percentage points, a tree adds 24 and other plants add 14. Smaller plants add less. This applies to outdoor plants and ground beds inside domes and glasshouses. You can excavate the enriched ground later. The simulation supports 384 occupied squares per save with room for one mat and one taller plant in each.
+
+The recording follows 56 minutes and 40 seconds of accelerated gameplay in a staged Bio level 7 colony. The lab made one packet and the seeder sprayed it once. The camera follows a scripted route over level terrain. Two air terminals and two solar mirrors receive continuous operating credit for the climate simulation. The recording skips their resource supply chain. Plant counts, soil readings and the changing atmosphere come from the game.
+
+| Film time | Observation |
+| --- | --- |
+| 0:04 | The tank empties. The first wild mat is growing. |
+| 0:08 | The founder decomposes. Wild moss continues to enrich its soil. |
+| 0:12 | Moss has spread over 50 m from the seeder, past the 10 m bed. |
+| 0:14 | The first trees establish as the surface warms and pressure rises. |
+| 0:27 | The camera drops below the canopy. The run ends with 757 wild plants, including 191 trees. |
 
 ### Stress and fruit
 

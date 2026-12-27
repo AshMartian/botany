@@ -2,13 +2,14 @@ import { BuildRegistry } from '../building/BuildRegistry';
 import { SEEDER } from '../machines/Irrigation';
 import type { ProductionSite } from '../machines/Production';
 import { worldPosition, type Point2 } from '../machines/Spatial';
-import { AIR, airAt, type Atmosphere } from '../scene/AirSample';
+import { advanceWild, decompose, clearOfWild, type SeedFlight } from './Wilderness';
+import type { Atmosphere } from '../scene/AirSample';
 import { soilAt, type Biosphere } from './Biosphere';
 import { discover, progress } from './Botany';
 import { validPlot, varyPlant, type FlowerGenes, type FlowerPlot } from './FlowerGenes';
 import { growPlant } from './GrovePlants';
 import {
-  surfaceLowOffset,
+  surfaceClimate,
   advanceVitality,
   habitatFit,
   outdoorLevel,
@@ -83,12 +84,7 @@ export function fieldClimate(
   air?: Atmosphere
 ): Climate {
   const center = worldPosition(site, origin);
-  const reading = air && airAt(air, center);
-  return {
-    soil: soilAt(b, center).quality,
-    temperature: (reading?.temperature ?? AIR.temperature) - surfaceLowOffset,
-    pressure: reading?.pressure ?? AIR.initialPressure,
-  };
+  return surfaceClimate(center, soilAt(b, center).quality, air);
 }
 
 export function fieldIssue(b: Biosphere, genes: FlowerGenes, climate: Climate) {
@@ -135,6 +131,7 @@ export function sowOutside(
     const x = r * Math.cos(angle),
       z = r * Math.sin(angle);
     if (occupied.some((p) => Math.hypot(x - p.x, z - p.z) < clearance + p.radius)) continue;
+    if (!clearOfWild(b.wild, { x: at.x + x, z: at.z + z }, clearance)) continue;
     stand.plants.push({ id: ++stand.serial, genes, x, z, growth: 0, age: 0 });
     stand.spray = 4;
     stand.status = 'Spraying seeds';
@@ -151,7 +148,8 @@ export function advanceStands(
   air?: Atmosphere
 ) {
   const stands = b.stands;
-  if (!stands) return;
+  const flights: SeedFlight[] = [];
+  if (!stands) return advanceWild(b, sites, origin, air, flights);
   for (const [id, s] of Object.entries(stands)) {
     const site = sites.find((t) => t.id === id && t.blueprintId === SEEDER);
     if (!site) {
@@ -162,12 +160,16 @@ export function advanceStands(
       wet = active && s.water > 0;
     s.spray = wet && s.plants.length ? Math.max(0, s.spray - 1) : 0;
     const climate = fieldClimate(b, site, origin, air);
+    const center = worldPosition(site, origin);
     let pioneers = 0,
       stressed = 0;
     let parent: OutdoorPlant | undefined;
     s.plants = s.plants.filter((p) => {
       const status = advanceVitality(p, climate, wet);
-      if (status === 'gone') return false;
+      if (status === 'gone') {
+        decompose(b, { x: center.x + p.x, z: center.z + p.z }, p);
+        return false;
+      }
       if (status !== 'healthy') {
         stressed++;
         return true;
@@ -176,6 +178,8 @@ export function advanceStands(
       else {
         if (p.genes.pioneer) pioneers++;
         p.age = Math.min(spreadSeconds, p.age + 1);
+        if (p.age === 24)
+          flights.push({ x: center.x + p.x, z: center.z + p.z, genes: p.genes, drift: 0 });
         if (p.age === spreadSeconds && !parent) parent = p;
       }
       return true;
@@ -185,8 +189,8 @@ export function advanceStands(
       const patch = (b.patches['field:' + id] ??= { x, z, radius: 8, quality: 0, carry: 0 });
       patch.quality = Math.min(fieldSoilCap, patch.quality + 0.003 * Math.min(3, pioneers));
     }
+    if (parent) parent.age = 0;
     if (parent && s.plants.length < standLimit) {
-      parent.age = 0;
       const child = varyPlant(parent.genes, id + ':' + (s.serial + 1));
       if (sowOutside(b, site, sites, origin, s, child)) {
         discover(b, parent.genes);
@@ -214,4 +218,5 @@ export function advanceStands(
                 ? 'Field full'
                 : 'Growing';
   }
+  advanceWild(b, sites, origin, air, flights);
 }

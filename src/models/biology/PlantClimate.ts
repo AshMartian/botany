@@ -6,7 +6,8 @@ import {
   type FlowerGenes,
   type FlowerPlot,
 } from './FlowerGenes';
-import { AIR } from '../scene/AirSample';
+import type { Point2 } from '../machines/Spatial';
+import { AIR, airAt, type Atmosphere } from '../scene/AirSample';
 import type { Habitat } from './Biosphere';
 
 // Game balance values, shared by the lab, planting checks and simulation.
@@ -18,6 +19,14 @@ export interface Climate {
 export const surfaceLowOffset = 7;
 export const startingLow = AIR.temperature - surfaceLowOffset;
 export const startingPressure = AIR.initialPressure;
+export function surfaceClimate(at: Point2, soil: number, air?: Atmosphere): Climate {
+  const reading = air && airAt(air, at);
+  return {
+    soil,
+    temperature: (reading?.temperature ?? AIR.temperature) - surfaceLowOffset,
+    pressure: reading?.pressure ?? AIR.initialPressure,
+  };
+}
 const clamp = (x: number) => Math.max(0, Math.min(1, x));
 export const canFruit = (g: FlowerGenes) => kindOf(g) === 'tree' || kindOf(g) === 'vine';
 export const outdoorLevel = (g: FlowerGenes) =>

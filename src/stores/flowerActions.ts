@@ -189,6 +189,10 @@ export function renameSpecies(draft: ProductionDraft, id: string, key: string, n
     h.plants?.forEach(update);
     h.flowers?.forEach(update);
   }
+  for (const c of Object.values(bio.wild ?? {})) {
+    if (c.mat) update(c.mat);
+    if (c.plant) update(c.plant);
+  }
   for (const stand of Object.values(bio.stands ?? {})) stand.plants.forEach(update);
   for (const slots of Object.values(bio.planters ?? {})) Object.values(slots).forEach(update);
   return 'Species renamed to ' + label + '.';

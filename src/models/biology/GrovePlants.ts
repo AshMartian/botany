@@ -9,6 +9,7 @@ import {
   kindOf,
   validPlot,
   plantKinds,
+  flowerBeds,
   wildFlower,
   varyPlant,
   wildPlant,
@@ -168,7 +169,8 @@ export function advanceGrove(
   h: Habitat,
   glass: boolean,
   gardener: boolean,
-  powered = true
+  powered = true,
+  decay?: (point: Point2, plot: FlowerPlot) => void
 ) {
   if (h.health === 0) return;
   const climate = indoorClimate(h, glass, powered);
@@ -179,8 +181,10 @@ export function advanceGrove(
       const status = advanceVitality(plot, climate, fed);
       // A permanent bed holds a native seed after its planted species is
       // lost. This preserves its slot and the old fixed-length save format.
-      if (status === 'gone') h.flowers[index] = { genes: wildFlower(site.id, index), growth: 0 };
-      else if (status === 'healthy' && fed && plot.growth < 1) growPlant(plot, rate);
+      if (status === 'gone') {
+        decay?.(flowerBeds[index], plot);
+        h.flowers[index] = { genes: wildFlower(site.id, index), growth: 0 };
+      } else if (status === 'healthy' && fed && plot.growth < 1) growPlant(plot, rate);
     }
   // Roll this out to existing saves without respawning cleared plants.
   let plan: GroundPlan | undefined;
@@ -201,6 +205,7 @@ export function advanceGrove(
     const p = plants[i];
     const status = advanceVitality(p, climate, fed);
     if (status === 'gone') {
+      decay?.(p, p);
       if (p.source === 'wild') {
         const lost = (h.lostSources ??= []);
         const kind = kindOf(p.genes);

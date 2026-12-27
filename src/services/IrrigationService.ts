@@ -1,5 +1,6 @@
 import { toRaw } from 'vue';
 import { fieldSoilCap } from '@/models/biology/Outdoor';
+import { paintWild, wildView } from './WildView';
 import { outdoorView } from './OutdoorView';
 import { startExcavation } from './ExcavationService';
 import { startOrePresentation } from './OrePresentationService';
@@ -60,10 +61,9 @@ export function startIrrigation(scene: Scene) {
   startRecovery(scene);
   startOnboarding(scene);
   const renderLines = siteLineMeshes(scene);
-  const fields = outdoorView(
-    toRaw(scene),
-    (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y
-  );
+  const ground = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
+  const fields = outdoorView(toRaw(scene), ground);
+  const forest = wildView(toRaw(scene), ground);
   const hoses = new Map<string, Mesh>();
   const flowing = coatedMetal(scene, 'irrigation-flow', '#198FAA', 'utility');
   flowing.emissiveColor = Color3.FromHexString('#074D61');
@@ -74,6 +74,11 @@ export function startIrrigation(scene: Scene) {
   scene.onBeforeRenderObservable.add(() => {
     const delta = Math.min(1000, scene.getEngine().getDeltaTime());
     fields(toRaw(buildings.placedBuildings), toRaw(production.data).biology?.stands, delta / 1000);
+    forest(
+      toRaw(production.data).biology?.wild,
+      WorldManager.getGlobalPlayerPosition(),
+      delta / 1000
+    );
     elapsed += delta;
     if (elapsed < 1000) return;
     elapsed -= 1000;
@@ -171,6 +176,12 @@ export function startIrrigation(scene: Scene) {
         );
       }
     }
+    if (window.terrainManager)
+      paintWild(
+        window.terrainManager.loadedChunks.values(),
+        toRaw(production.data).biology?.wild,
+        origin
+      );
     if (changed.length)
       void buildings
         .saveIrrigation(changed)

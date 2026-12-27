@@ -1,4 +1,6 @@
 import { advanceStands, validStands, type OutdoorStand } from './Outdoor';
+import { rotationYaw } from '../building/FoundationFootprint';
+import { decompose, patchKey, validWild, type Wilderness } from './Wilderness';
 import type { Atmosphere } from '../scene/AirSample';
 import type { PlantKind } from './FlowerGenes';
 import { type Botany, validBook, discoverGrove, labTick } from './Botany';
@@ -85,6 +87,7 @@ export interface Biosphere {
   planters?: Planters;
   planterProduce?: Record<string, number>;
   stands?: Record<string, OutdoorStand>;
+  wild?: Wilderness;
   waste: number;
   beds: Record<string, Habitat>;
   patches: Record<string, SoilPatch>;
@@ -152,6 +155,7 @@ export function validBiosphere(b: Biosphere) {
     (b.botany === undefined || validBook(b.botany)) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
     (b.stands === undefined || validStands(b.stands)) &&
+    (b.wild === undefined || validWild(b.wild)) &&
     (b.planterProduce === undefined ||
       (record(b.planterProduce) && Object.values(b.planterProduce).every((n) => whole(n)))) &&
     (b.planters === undefined || validPlanters(b.planters)) &&
@@ -199,8 +203,8 @@ export function validBiosphere(b: Biosphere) {
 // The field lives in the same fixed Mars coordinates as the saved buildings.
 // Overlaps use the richer soil, never two payouts for one scoop.
 export function soilAt(bio: Biosphere | undefined, point: Point2) {
-  let quality = 0;
-  let patch: SoilPatch | undefined;
+  let patch: SoilPatch | undefined = bio?.wild?.[patchKey(point)];
+  let quality = patch?.quality ?? 0;
   if (bio)
     for (const p of Object.values(bio.patches)) {
       const d = Math.hypot(point.x - p.x, point.z - p.z);
@@ -445,10 +449,22 @@ export function advanceBiology(
     if (state.recovery?.['building:' + id]?.phase === 'reserved') continue;
     const unit: ProductionUnit = (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
     const stock = unit.stock;
+    const decay = (local: Point2, plot: FlowerPlot) => {
+      const base = worldPosition(s, origin),
+        yaw = rotationYaw(s.rotation);
+      decompose(
+        b,
+        {
+          x: base.x + local.x * Math.cos(yaw) + local.z * Math.sin(yaw),
+          z: base.z + local.z * Math.cos(yaw) - local.x * Math.sin(yaw),
+        },
+        plot
+      );
+    };
     if (powered(s) < 1) {
       const bed = b.beds[id];
       if (bed && (type === DOME || type === GLASSHOUSE))
-        advanceGrove(s, sites, bed, type === GLASSHOUSE, false, false);
+        advanceGrove(s, sites, bed, type === GLASSHOUSE, false, false, decay);
       unit.status = 'Paused · enable and restore power';
       continue;
     }
@@ -521,7 +537,7 @@ export function advanceBiology(
     const gardener = gardeners.get(id);
     succession(id, h, b, glass, quality, gardener);
     if (glass || (h.growth >= 0.72 && b.research >= 70))
-      advanceGrove(s, sites, h, glass, !!gardener);
+      advanceGrove(s, sites, h, glass, !!gardener, true, decay);
     discoverGrove(b, h);
     if (!glass && h.health === 0) {
       unit.status = 'Dome lost · dismantle and replant';

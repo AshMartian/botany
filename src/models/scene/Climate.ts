@@ -26,6 +26,7 @@ import type { ProductionState } from '@/models/machines/Production';
 import { finitePoint, worldPosition, type Point2 } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
 
+import { wildStats } from '@/models/biology/Wilderness';
 import { fieldCover } from '@/models/biology/Outdoor';
 import {
   AIR,
@@ -503,7 +504,9 @@ export function advanceAtmosphere(previous: Atmosphere, input: Inputs) {
       coolantReceipts[id] = spent;
     }
   }
-  let capture = 0,
+  // Off-grid vegetation draws from the same planetary carbon budget.
+  // It is never multiplied by a powered district's exchange bonus.
+  let capture = (AIR.moss * wildStats(input.production.biology?.wild).cover) / 12,
     respiration = 0,
     vent = launchSite ? 0 : exhaust,
     heatKw = launchSite ? 0 : combustion;

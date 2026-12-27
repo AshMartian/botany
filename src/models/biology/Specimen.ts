@@ -26,7 +26,8 @@ export function buildSpecimen(
   distant = false,
   room?: GrowingRoom,
   runner?: Runner,
-  ripeness = 0
+  ripeness = 0,
+  woodland = false
 ): TransformNode {
   const lowDetail = distant || age < 0.22;
   const node = new TransformNode(root.name + '_specimen_' + genes.key, root.getScene());
@@ -481,15 +482,18 @@ export function buildSpecimen(
   }
 
   function spray(p: Vector3, a: number, r: number) {
-    const count = 4 + Math.floor(petals * 0.42);
-    for (let i = 0; i < count; i += lowDetail ? 2 : 1)
+    // In open woodland, broad sun leaves fill the gaps between twig tips.
+    // Keep a whole whorl on the distant mesh so the canopy survives a zoom out.
+    const canopy = woodland && kind === 'tree';
+    const count = (canopy ? 9 : 4) + Math.floor(petals * 0.42);
+    for (let i = 0; i < count; i += lowDetail && !canopy ? 2 : 1)
       leaf(
         p,
         a + i * turn,
-        r * (1 + 0.24 * Math.sin(i * 10 + a)),
+        r * ((canopy ? 1.38 : 1) + 0.24 * Math.sin(i * 10 + a)),
         0.39 + 0.58 * Math.sin(i * 5 + a),
-        0.28,
-        i % 3 !== 0
+        canopy ? 0.37 : 0.28,
+        canopy ? i % 4 === 0 : i % 3 !== 0
       );
   }
 

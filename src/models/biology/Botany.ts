@@ -108,6 +108,10 @@ export function discoverGrove(b: Biosphere, h: Habitat) {
 }
 export function indexPlants(b: Biosphere, items: readonly { flower?: FlowerGenes }[]) {
   for (const h of Object.values(b.beds)) discoverGrove(b, h);
+  for (const c of Object.values(b.wild ?? {})) {
+    if (c.mat) discover(b, c.mat.genes);
+    if (c.plant) discover(b, c.plant.genes);
+  }
   for (const stand of Object.values(b.stands ?? {}))
     for (const plot of stand.plants) discover(b, plot.genes);
   for (const pots of Object.values(b.planters ?? {}))
