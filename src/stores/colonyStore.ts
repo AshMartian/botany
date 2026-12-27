@@ -81,6 +81,21 @@ export function initial() {
     xp: 0,
     upgrades: [] as Skill[],
     ...factoryBody(),
+    helmet: 'Dome',
+    visor: 'Screen',
+    optics: 'Joy',
+    torso: 'Keel',
+    shoulders: 'Petal',
+    sleeve: 'Shell',
+    gauntlet: 'Blade',
+    spine: 'Lamella',
+    dorsal: 'Fairing',
+    basin: 'Yoke',
+    quad: 'Guard',
+    greave: 'Taper',
+    shoe: 'Tread',
+    dust: 27,
+    wear: 16,
     dug: false,
     green: false,
     landed: false,
@@ -134,6 +149,7 @@ function load(): ReturnType<typeof initial> {
   try {
     const saved = object(JSON.parse(localStorage.getItem(key) ?? '{}'));
     const restored: Record<string, unknown> = { ...defaults };
+    if (saved.paint && !saved.helmet) Object.assign(restored, factoryBody());
     // Preserve valid legacy scalar fields, including body customization. Invalid
     // values do not overwrite defaults or become arithmetic/string operands.
     for (const [field, fallback] of Object.entries(defaults)) {

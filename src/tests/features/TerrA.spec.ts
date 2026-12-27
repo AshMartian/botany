@@ -1,3 +1,15 @@
+import {
+  contours,
+  contourKeys,
+  shapeChoices,
+  shapeKeys,
+  partKeys,
+  mount,
+  fittings,
+  scaleKey,
+  partColor,
+  shellDefaults,
+} from '@/models/common/character/BodyParts';
 import { test, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { LoadAssetContainerAsync, NullEngine, Scene } from '@babylonjs/core';
@@ -11,12 +23,41 @@ import {
 } from '@/models/common/character/TerrAShell';
 import {
   equipment,
-  frames,
+  factoryBody,
   readFrame,
   favoriteName,
   paints,
 } from '@/models/common/character/Workshop';
 
+// Pre-workshop recipes remain fixtures for save compatibility.
+const frames = {
+  Pioneer: factoryBody(),
+  Kestrel: {
+    ...factoryBody(),
+    width: 86,
+    depth: 88,
+    legs: 92,
+    arms: 84,
+    head: 92,
+    paint: '#54c9c6',
+    trim: '#eef6fb',
+    optics: 'Twin',
+    finish: 'Carbon',
+  },
+  Atlas: {
+    ...factoryBody(),
+    width: 120,
+    depth: 125,
+    legs: 124,
+    arms: 126,
+    boots: 115,
+    hips: 115,
+    paint: '#de573a',
+    trim: '#fdc874',
+    light: '#ffb940',
+    finish: 'Hazard',
+  },
+};
 const rig = readFileSync('public/resources/graphics/characters/Terr-A.rig');
 test('the robot export contains only unlocked appearance fields', () => {
   const state = { ...frames.Atlas, pack: 'Jets', left: 'Auger', width: 999, food: 42 };
@@ -162,9 +203,9 @@ test.each([
   }
 });
 
-test('favorite names use preset or hull paint and never overwrite an existing title', () => {
-  expect(favoriteName(frames.Atlas.paint, ['terr-a ATLAS', 'Terr-A Atlas 2'])).toBe(
-    'Terr-A Atlas 3'
+test('favorite names use hull paint and never overwrite an existing title', () => {
+  expect(favoriteName(frames.Atlas.paint, ['terr-a VERMILION', 'Terr-A Vermilion 2'])).toBe(
+    'Terr-A Vermilion 3'
   );
   expect(favoriteName(paints.Glacier, [])).toBe('Terr-A Glacier');
   expect(favoriteName('#345abb', [])).toBe('Terr-A #345ABB');
@@ -260,3 +301,103 @@ test.each([80, 100, 130])(
     }
   }
 );
+
+function rigJoints() {
+  const model = JSON.parse(rig.toString('utf8', 4, 4 + rig.readUInt32LE(0)));
+  const bones = new Map<string, number>();
+  model.skins[0].joints.forEach((id: number, i: number) =>
+    bones.set(model.nodes[id].name.replace(/^mixamorig/, ''), i)
+  );
+  return bones;
+}
+
+test('appearance data round-trips every independent control and rejects damaged favorites', () => {
+  const frame = factoryBody();
+  const allowed = equipment(6, true, true, true);
+  for (const key of shapeKeys) frame[key] = shapeChoices[key][shapeChoices[key].length - 1];
+  for (const key of contourKeys) frame[key] = contours[key][2];
+  partKeys.forEach((p, i) => {
+    frame[partColor(p)] = '#85c2aa';
+    frame[mount(p)] = fittings[(i % (fittings.length - 1)) + 1];
+    frame[scaleKey(p)] = 65 + i * 6;
+  });
+  expect(readFrame(JSON.parse(JSON.stringify(frame)), allowed)).toEqual(frame);
+  const old = Object.fromEntries(
+    Object.entries(frame).filter(([key]) => !(key in shellDefaults()))
+  );
+  expect(readFrame(old, allowed)).toEqual(factoryBody());
+  for (const invalid of [
+    { quad: 'Bad' },
+    { footMount: 'bad' },
+    { crown: NaN },
+    { handColor: 'red' },
+    { armScale: Infinity },
+  ]) {
+    expect(() => readFrame({ ...frame, ...invalid }, allowed)).toThrow('Invalid Terr-A setting');
+  }
+  expect(
+    fittedFrame({ ...frame, headScale: 0, waistWidth: 999, armColor: 'var(--unknown)' }, allowed)
+  ).toMatchObject({ headScale: 65, waistWidth: 132, armColor: '' });
+});
+
+test('mirrored regions have usable coating and attachment sockets across profile extremes', () => {
+  const bones = rigJoints();
+  const keys = Object.keys(equipment(6, true, true, true).shoulders);
+  for (let i = 0; i < 8; i++) {
+    const d = factoryBody();
+    d.shoulders = keys[i % keys.length];
+    for (const key of shapeKeys) d[key] = shapeChoices[key][i % shapeChoices[key].length];
+    for (const key of contourKeys) d[key] = contours[key][i % 2 ? 1 : 2];
+    d.head = d.width = d.arms = i % 2 ? 80 : 130;
+    d.legs = d.hips = d.boots = i % 2 ? 130 : 80;
+    const bare = fabricate(d, bones);
+    for (const p of partKeys) {
+      d[mount(p)] = fittings[1 + (i % (fittings.length - 1))];
+      d[scaleKey(p)] = i % 2 ? 65 : 135;
+    }
+    const fitted = fabricate(d, bones);
+    expect(fitted.size).toBe(6);
+    const regions = new Set([
+      ...(bare.get('trim')?.parts ?? []),
+      ...(bare.get('paint')?.parts ?? []),
+    ]);
+    expect(regions).toEqual(new Set(partKeys));
+    const totals = (mesh: typeof fitted) => {
+      const count = new Map<string, number>();
+      for (const batch of mesh.values())
+        batch.parts.forEach((part, i) => {
+          const x = batch.positions[i * 3];
+          const key = part + (partKeys.indexOf(part) < 5 ? '' : x > 0 ? 'Left' : 'Right');
+          count.set(key, (count.get(key) ?? 0) + 1);
+        });
+      return count;
+    };
+    const next = totals(fitted);
+    for (const [key, count] of totals(bare))
+      expect(next.get(key), key + ' fitting ' + i).toBeGreaterThan(count);
+    for (const [layer, batch] of fitted) {
+      const vertices = batch.parts.length;
+      expect(vertices).toBeLessThan(65536);
+      expect(batch.positions).toHaveLength(vertices * 3);
+      expect(batch.joints).toHaveLength(vertices * 4);
+      expect(batch.normals.every(Number.isFinite)).toBe(true);
+      expect(batch.positions.every(Number.isFinite)).toBe(true);
+      const { indices: ids, parts, positions: v } = batch;
+      for (let j = 0; j < ids.length; j += 3) {
+        const a = ids[j],
+          b = ids[j + 1],
+          c = ids[j + 2];
+        if (!parts[a] || parts[a] !== parts[b] || parts[b] !== parts[c])
+          throw Error('Ambiguous triangle pick');
+        const u = v[b * 3] - v[a * 3],
+          y = v[b * 3 + 1] - v[a * 3 + 1],
+          w = v[b * 3 + 2] - v[a * 3 + 2];
+        const e = v[c * 3] - v[a * 3],
+          f = v[c * 3 + 1] - v[a * 3 + 1],
+          g = v[c * 3 + 2] - v[a * 3 + 2];
+        if (Math.hypot(y * g - w * f, w * e - u * g, u * f - y * e) < 1e-12)
+          throw Error('Degenerate ' + layer + ' ' + parts[a] + ' ' + i);
+      }
+    }
+  }
+});

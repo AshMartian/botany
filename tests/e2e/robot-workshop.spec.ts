@@ -1,5 +1,11 @@
 import { test, expect, type Page } from '@playwright/test';
 
+async function expand(page: Page, id: string) {
+  const area = page.locator('[data-part="' + id + '"]');
+  if (!(await area.evaluate((e) => (e as HTMLDetailsElement).open)))
+    await area.locator('summary').click();
+}
+
 async function openWorkshop(page: Page) {
   await page.goto('/');
   await page.locator('.play .button').first().click();
@@ -31,7 +37,9 @@ test('inspect a live robot, move, orbit, and reload a named favorite', async ({ 
       };
     });
   const base = await position();
-  await panel.getByRole('button', { name: 'Atlas', exact: true }).click();
+  await expand(page, 'pelvis');
+  await page.locator('#terr-a-hips').fill('115');
+  await expand(page, 'chest');
   await slider.press('End');
   await panel.getByRole('button', { name: /Reset Chest width/ }).click();
   await expect(slider).toHaveValue('100');
@@ -57,7 +65,7 @@ test('inspect a live robot, move, orbit, and reload a named favorite', async ({ 
   await page.mouse.down();
   await page.mouse.move(1113, 420, { steps: 15 });
   await page.mouse.up();
-  await expect.poll(async () => (await position()).yaw).toBeGreaterThan(2.9);
+  await expect.poll(async () => (await position()).yaw).toBeGreaterThan(base.yaw + 2.9);
   await expect(panel).toBeVisible();
   expect(await page.evaluate(() => !!document.pointerLockElement)).toBe(false);
   await panel.locator('.machine-content').evaluate((el) => el.scrollTo(0, 0));
@@ -66,7 +74,8 @@ test('inspect a live robot, move, orbit, and reload a named favorite', async ({ 
   await page.getByRole('button', { name: 'Save favorite' }).click();
   await page.getByRole('button', { name: 'Load Dawn' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('workshop.png') });
-  await page.getByRole('button', { name: 'Kestrel' }).click();
+  await expand(page, 'chest');
+  await slider.fill('86');
   await expect(panel.locator('.workshop').getByText(/GLB/)).toHaveCount(0);
   await expect(panel.locator('.workshop input[type=file]')).toHaveCount(0);
   await expect(slider).toHaveValue('86');
@@ -75,7 +84,7 @@ test('inspect a live robot, move, orbit, and reload a named favorite', async ({ 
   await page.getByRole('button', { name: 'Load Dawn' }).click();
   await expect(slider).toHaveValue('130');
   await expect.poll(async () => (await position()).shoulder).toBeGreaterThan(base.shoulder + 5);
-  await page.getByRole('button', { name: 'Pioneer' }).click();
+  await slider.fill('100');
   await page.getByLabel('Design name').fill('Dawn');
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Update favorite' }).click();
@@ -124,6 +133,34 @@ test('inspect a live robot, move, orbit, and reload a named favorite', async ({ 
   expect(errors).toEqual([]);
 });
 
+// Project an interior point of the moving shell independently of the picker.
+const point = (page: Page, id: string, side = 0) =>
+  page.evaluate(
+    ({ id, side }) => {
+      const scene = (window as any).scene,
+        m = scene.getMeshByName('Terr-A chassis');
+      const v = m.getPositionData(true),
+        bind = m.getVerticesData('position');
+      const sum = m.position.clone().setAll(0),
+        tmp = sum.clone();
+      let count = 0;
+      m.metadata.parts.forEach((part: string, i: number) => {
+        if (part !== id || (side && Math.sign(bind[i * 3]) !== side)) return;
+        sum.addInPlace(tmp.set(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]));
+        count++;
+      });
+      const viewport = scene.activeCamera.viewport.toGlobal(innerWidth, innerHeight);
+      const { x, y } = sum.constructor.Project(
+        sum.scale(1 / count),
+        m.getWorldMatrix(),
+        scene.getTransformMatrix(),
+        viewport
+      );
+      return { x, y };
+    },
+    { id, side }
+  );
+
 test.describe('touch workshop', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   test('orbit and steer beside the panel in portrait and landscape', async ({
@@ -138,6 +175,15 @@ test.describe('touch workshop', () => {
     await page.getByText('Robot workshop', { exact: false }).tap();
     const panel = page.getByRole('dialog');
     await expect(panel).toHaveAttribute('aria-modal', 'false');
+    await page.waitForFunction(() => (window as any).scene.activeCamera.rotation.y > 2.5);
+    const { x, y } = await point(page, 'head');
+    await page.touchscreen.tap(x, y);
+    const head = panel.locator('[data-part=head]');
+    await expect(head).toHaveAttribute('open', '');
+    const fit = head.locator('[data-fit=Lamp]');
+    await fit.tap();
+    await expect(fit).toHaveAttribute('aria-pressed', 'true');
+    await panel.locator('.machine-content').evaluate((e) => e.scrollTo(0, 0));
     const cdp = await context.newCDPSession(page);
     const state = () =>
       page.evaluate(() => ({
@@ -196,7 +242,8 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
       localStorage.setItem('terraform-colony-v1', JSON.stringify(colony));
   }, earned);
   await openWorkshop(page);
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click();
+  await page.locator('#terr-a-width').fill('120');
+  await page.locator('#terr-a-paint').fill('#de573a');
   const quick = page.getByRole('button', { name: 'Favorite', exact: true });
   await quick.click();
   const shoulders = page.locator('#terr-a-shoulders');
@@ -204,12 +251,16 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
   const core = page.locator('#terr-a-core');
   const dust = page.locator('#terr-a-dust');
   const wear = page.locator('#terr-a-wear');
+  await expand(page, 'shoulder');
   await shoulders.selectOption('Bastion');
+  await expand(page, 'head');
   await visor.selectOption('Eclipse');
+  await expand(page, 'chest');
   await core.selectOption('Orbital');
+  await expand(page, 'surface');
   await dust.fill('65');
   await wear.fill('24');
-  const texture = page.getByLabel('Hull texture');
+  const texture = page.locator('#terr-a-finish');
   const tile = () =>
     page.evaluate(() => {
       const normal = (window as any).scene.getMeshByName('Terr-A chassis').material.bumpTexture;
@@ -220,12 +271,16 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
     await expect.poll(tile).toBe('Terr-A ' + finish + ' normal');
   }
   await quick.click();
-  await expect(page.getByRole('dialog').getByRole('status')).toContainText('Saved Terr-A Atlas 2');
-  const load = page.getByRole('button', { name: 'Load Terr-A Atlas 2' });
+  await expect(page.getByRole('dialog').getByRole('status')).toContainText(
+    'Saved Terr-A Vermilion 2'
+  );
+  const load = page.getByRole('button', { name: 'Load Terr-A Vermilion 2' });
   const weathered = () =>
     page.evaluate(() => {
       const mesh = (window as any).scene.getMeshByName('Terr-A chassis');
       return (
+        mesh.material.detailMap.texture?.isReady() &&
+        mesh.material.pluginManager.getPlugin('FoundryFinish').dust === 0.65 &&
         mesh.useVertexColors &&
         mesh.getVerticesData('color')?.length === 4 * mesh.getTotalVertices()
       );
@@ -235,7 +290,7 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
   await expect(core).toHaveValue('Orbital');
   await expect(dust).toHaveValue('65');
   await expect.poll(weathered).toBe(true);
-  await page.getByRole('button', { name: 'Load Terr-A Atlas', exact: true }).click();
+  await page.getByRole('button', { name: 'Load Terr-A Vermilion', exact: true }).click();
   await expect(core).toHaveValue('Standard');
   await expect.poll(weathered).toBe(false);
   await page.evaluate(() => localStorage.setItem('terraform-colony-v1', JSON.stringify({ xp: 0 })));
@@ -264,6 +319,7 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
   await expect(visor).toHaveValue('Eclipse');
   await expect(core).toHaveValue('Orbital');
   await expect.poll(weathered).toBe(true);
+  await expand(page, 'surface');
   await page.getByRole('button', { name: 'Reset Mars dust to 0%' }).click();
   await expect(dust).toHaveValue('0');
   await page.getByRole('button', { name: /Undo/ }).click();
@@ -274,7 +330,8 @@ test('a tight shoulder view keeps all six skinned layers visible with the feet o
   page,
 }, info) => {
   await openWorkshop(page);
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click();
+  await page.locator('#terr-a-width').fill('120');
+  await page.locator('#terr-a-paint').fill('#de573a');
   await page.evaluate(() => {
     const scene = (window as any).scene;
     const root = scene.meshes.find((m: any) => m.name.startsWith('characterRoot_'));
@@ -332,9 +389,72 @@ test('loading a favorite switches the active bonus without stacking modules', as
   await expect(effect).toContainText('34 s');
   await core.selectOption('Nursery');
   await expect(effect).toContainText('48 s');
-  await page.getByRole('button', { name: 'Load Terr-A Pioneer', exact: true }).click();
+  await page.getByRole('button', { name: 'Load Terr-A Ochre red', exact: true }).click();
   await expect(effect).toContainText('12 kJ');
   await expect(page.getByText(/Equipped · Seismic/)).toContainText(
     '2 L/min per bed · 40 s per flight'
   );
+});
+
+test('tap the skinned model, drag onto either shoulder, repaint and undo without losing the fitting', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await openWorkshop(page);
+  const area = (id: string) => page.locator('details.area[data-part="' + id + '"]');
+  const frame = () =>
+    page.evaluate(() => (window as any).scene.getMeshByName('Terr-A chassis').metadata.frame);
+  const click = async (id: string, side = 0) => {
+    const { x, y } = await point(page, id, side);
+    await page.mouse.click(x, y);
+    await expect(area(id)).toHaveAttribute('open', '');
+  };
+  await click('head');
+  const lamp = area('head').locator('[data-fit=Lamp]');
+  await lamp.scrollIntoViewIfNeeded();
+  const box = await lamp.boundingBox();
+  if (!box) throw Error('Missing fittings');
+  await page.mouse.move(box.x + 12, box.y + 10);
+  await page.mouse.down();
+  const target = await point(page, 'shoulder', 1);
+  await page.mouse.move(target.x, target.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(area('shoulder')).toHaveAttribute('open', '');
+  await expect.poll(frame).toMatchObject({ shoulderMount: 'Lamp', headMount: 'None' });
+  await page.locator('#terr-a-shoulderScale').fill('133');
+  await page.locator('#terr-a-shoulderColor').fill('#ff0000');
+  await expect
+    .poll(async () =>
+      page.evaluate(() => {
+        const m = (window as any).scene.getMeshByName('Terr-A chassis');
+        const color = m.getVerticesData('color'),
+          pos = m.getVerticesData('position');
+        const sides = new Set();
+        m.metadata.parts.forEach((p: string, i: number) => {
+          if (p === 'shoulder' && color[4 * i] === 1 && color[4 * i + 1] === 0)
+            sides.add(Math.sign(pos[3 * i]));
+        });
+        return sides.size;
+      })
+    )
+    .toBe(2);
+  await area('shoulder').getByText('Use palette').click();
+  await expect.poll(frame).toMatchObject({ shoulderColor: '' });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(frame).toMatchObject({ shoulderColor: '#ff0000', shoulderScale: 133 });
+  await click('head');
+  await click('shoulder', -1);
+  await page.getByRole('button', { name: 'Favorite', exact: true }).click();
+  await area('shoulder').locator('[data-fit=None]').click();
+  await expect.poll(frame).toMatchObject({ shoulderMount: 'None' });
+  await openWorkshop(page);
+  await page.getByRole('button', { name: 'Load Terr-A Ochre red' }).click();
+  await expect
+    .poll(frame)
+    .toMatchObject({ shoulderColor: '#ff0000', shoulderScale: 133, shoulderMount: 'Lamp' });
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await expect
+    .poll(() => page.evaluate(() => Math.abs((window as any).scene.activeCamera.rotation.y)))
+    .toBeLessThan(0.06);
+  await click('back');
 });

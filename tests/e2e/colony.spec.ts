@@ -38,11 +38,14 @@ test('Terr-A surveys, operates machinery, excavates and orders cargo', async ({
   const panel = page.getByTestId('colony-ops');
   await expect(panel).toContainText('Field upgrades');
   await panel.getByText('Robot workshop', { exact: false }).click();
-  await panel.getByRole('button', { name: 'Atlas' }).click();
+  await panel.locator('#terr-a-width').fill('120');
+  await panel.locator('[data-part=hand] summary').click();
   await panel.getByLabel('Left arm').selectOption('Clamp');
   await expect
     .poll(() =>
-      page.evaluate(() => (window as any).scene.getMeshByName('Terr-A chassis').metadata.frame.width)
+      page.evaluate(
+        () => (window as any).scene.getMeshByName('Terr-A chassis').metadata.frame.width
+      )
     )
     .toBe(120);
   await page.screenshot({ path: testInfo.outputPath('workshop.png') });
@@ -50,19 +53,37 @@ test('Terr-A surveys, operates machinery, excavates and orders cargo', async ({
   await panel.getByText('Glacier').click();
   await page.screenshot({ path: testInfo.outputPath('console.png') });
   await panel.getByRole('button', { name: /Terrain Leveler/ }).click();
-  // The shaft consumes 60 kJ. Reserve another 30 kJ for the first tunnel.
-  await expect(panel).toContainText(/(?:9\d|1[01]\d|120) \/ 120 kJ/);
-  await panel.getByText(/Excavate permanent/).click();
-  await panel.getByText('Dig east').click();
-  await expect(panel).toContainText('2 cells');
-  await panel.getByText('Move west').click();
-  await expect(panel).toContainText('Moved to 0,0');
+  // The physical auger now cuts at the reticle in the world.
+  const auger = page.getByTestId('excavation-enable');
+  await auger.click();
+  await expect(auger).toHaveAttribute('aria-checked', 'true');
+  await page.keyboard.press('Escape');
+  const excavation = () =>
+    page.evaluate(() => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      return {
+        volume: stores.get('production').data.excavation?.removedVolume ?? 0,
+        stock: stores
+          .get('inventory')
+          .items.reduce((n: number, item: { quantity: number }) => n + item.quantity, 0),
+      };
+    });
+  const before = await excavation();
+  await page.evaluate(() => {
+    const s = (window as any).scene;
+    s.meshes.find((m: any) => m.name.startsWith('playerHead_')).rotation.x = 0.84;
+  });
+  await expect(page.getByText(/Excavate ·/).first()).toBeVisible();
+  await page.keyboard.press('KeyF');
+  await expect.poll(async () => (await excavation()).volume).toBeGreaterThan(before.volume);
+  await expect.poll(async () => (await excavation()).stock).toBeGreaterThan(before.stock);
   await page.screenshot({ path: testInfo.outputPath('mine.png') });
   await page.evaluate(
     (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'landing_pad_01'),
     ids[3]
   );
-  await panel.getByRole('button', { name: 'iron' }).click();
+  await panel.getByRole('button', { name: 'iron', exact: true }).click();
   await expect(panel).toContainText('Pause route');
   await panel.getByText('Pause route').click();
   await expect(panel).toContainText('Resume route');

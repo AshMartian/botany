@@ -1,24 +1,29 @@
 import type { EquipmentId } from '@/models/inventory/Equipment';
-import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { sole } from './TerrABoot';
 import type { Frame } from './Workshop';
 export { fittedFrame, type Frame } from './Workshop';
-
-type XYZ = [number, number, number];
-type Coating = 'paint' | 'trim' | 'frame' | 'light' | 'glass' | 'titanium';
-
+import { shellKit, type Ring } from './ShellKit';
+export type { Surface } from './ShellKit';
+import { helmet } from './Helmet';
+import { abdomen, backpack, breastplate, chestRise, pelvis } from './Chassis';
+import { boot, greave, pauldron, thigh, upperArm, vambrace } from './LimbPlates';
+import { hardpoints } from './Hardpoints';
 // Lateral socket travel in bind-space metres. Keep a small overlap at
 // each bearing. A thick limb still needs clearance on a narrow chassis.
 export function socketOffsets(d: Frame) {
-  const shoulder = Math.max(
+  const spacing = Math.max(
+    (0.124 * d.width * d.taper) / 10000 + (0.075 * d.arms) / 100 - 0.18,
     (0.192 * d.width) / 100 + (0.092 * d.arms) / 100 - 0.18,
     (0.153 * d.hips) / 100 + (0.074 * d.arms) / 100 - 0.19,
     (0.156 * d.head) / 100 + (0.083 * d.arms) / 100 - 0.18
   );
+  const shoulder = Math.max(spacing - 0.021, spacing + 0.00115 * (d.span - 100));
   const hip =
     Math.max(
       (0.101 * d.hips) / 100,
-      (0.091 * d.legs) / 100 + 0.01,
+      (Math.max(0.091, d.greave === 'Bulwark' ? 0.00088 * d.calf : 0.00074 * d.calf) * d.legs) /
+        100 +
+        0.01,
       (0.072 * d.boots) / 100 + 0.02
     ) - 0.101;
   return { LeftShoulder: shoulder, RightShoulder: -shoulder, LeftUpLeg: hip, RightUpLeg: -hip };
@@ -26,8 +31,8 @@ export function socketOffsets(d: Frame) {
 
 export function coatings(d: Frame) {
   return {
-    paint: [d.paint, 0.18, d.finish === 'Carbon' ? 0.52 : 0.29],
-    trim: [d.trim, 0.08, 0.34],
+    paint: [d.paint, d.metal / 100, (d.finish === 'Carbon' ? 0.52 : 0.29) * (2 - d.polish / 100)],
+    trim: [d.trim, 0.08, 0.34 * (2 - d.polish / 100)],
     frame: [d.frame, 0.31, 0.47],
     light: [d.light, 0.04, 0.23],
     glass: ['#0c1929', 0.38, 0.14],
@@ -35,18 +40,6 @@ export function coatings(d: Frame) {
   } as const;
 }
 
-export interface Surface {
-  positions: number[];
-  indices: number[];
-  normals: number[];
-  uvs?: number[];
-  rim?: number[];
-  joints: number[];
-  weights: number[];
-}
-
-// Loft a sequence of rounded sections along a local axis in the T-pose.
-// A rigid skin per plate preserves seams while the existing skeleton solves IK.
 export interface Fittings {
   hand?: EquipmentId;
   back?: EquipmentId;
@@ -54,288 +47,54 @@ export interface Fittings {
   gliding?: boolean;
 }
 export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings = {}) {
-  const batches = new Map<Coating, Surface>();
-  // Split only the UV seam and caps, after computing shared smooth normals.
-  const splits: { index: number; vertex: number; u: number; v: number }[] = [];
-  const tile = 0.24; // metres per relief tile
-  type Ring = [number, number, number, number?]; // axial offset, radii, forward offset
-  function loft(
-    bone: string,
-    material: Coating,
-    origin: XYZ,
-    rings: Ring[],
-    axis: 'x' | 'y' | 'z' = 'y',
-    power = 0.7,
-    segments = 16,
-    tilt = 0,
-    capsAt: 'both' | 'start' | 'end' = 'both'
-  ) {
-    const id = bones.get(bone);
-    if (id == null) throw Error('Missing Terr-A joint ' + bone);
-    let batch = batches.get(material);
-    if (!batch) {
-      batch = { positions: [], indices: [], normals: [], joints: [], weights: [] };
-      if (material === 'paint') batch.uvs = [];
-      if (d.wear && (material === 'paint' || material === 'trim')) batch.rim = [];
-      batches.set(material, batch);
-    }
-    const { positions, indices, joints, weights, uvs } = batch;
-    const repeats = Math.max(
-      1,
-      Math.round((Math.PI * Math.max(...rings.map((r) => r[1] + r[2]))) / tile)
-    );
-    const caps: number[] = [];
-    const start = positions.length / 3;
-    const curve = (v: number) => Math.sign(v) * Math.abs(v) ** power;
-    for (const [index, [along, w, h, offset = 0]] of rings.entries()) {
-      const rim = index === 0 || index === rings.length - 1;
-      for (let i = 0; i < segments; i++) {
-        const a = (i * Math.PI * 2) / segments;
-        const u = curve(Math.cos(a)) * w,
-          v = curve(Math.sin(a)) * h + offset;
-        const x = axis === 'x' ? along : u;
-        const y = axis === 'x' ? -u : axis === 'z' ? -v : along;
-        const z = axis === 'z' ? along : v;
-        positions.push(
-          origin[0] + x * Math.cos(tilt) - y * Math.sin(tilt),
-          origin[1] + x * Math.sin(tilt) + y * Math.cos(tilt),
-          origin[2] + z
-        );
-        if (uvs) {
-          uvs.push((i * repeats) / segments, along / tile);
-          caps.push(u / tile, v / tile);
-        }
-        batch.rim?.push(rim ? 1 : 0);
-        joints.push(id, 0, 0, 0);
-        weights.push(1, 0, 0, 0);
-      }
-    }
-    for (let i = 0; i < segments; i++) {
-      const next = (i + 1) % segments;
-      for (let r = 1; r < rings.length; r++) {
-        const prev = start + (r - 1) * segments;
-        const a = prev + i,
-          b = prev + next;
-        if (uvs && next === 0) {
-          for (const [offset, vertex] of [
-            [2, b],
-            [3, b],
-            [5, b + segments],
-          ]) {
-            splits.push({
-              index: indices.length + offset,
-              vertex,
-              u: repeats,
-              v: uvs[vertex * 2 + 1],
-            });
-          }
-        }
-        indices.push(a, a + segments, b, b, a + segments, b + segments);
-      }
-      const end = start + (rings.length - 1) * segments;
-      if (i > 0 && i < segments - 1) {
-        const ends = [];
-        if (capsAt !== 'end') ends.push(start, start + i, start + next);
-        if (capsAt !== 'start') ends.push(end, end + next, end + i);
-        for (const vertex of ends) {
-          const uv = (vertex - start) * 2;
-          if (uvs) splits.push({ index: indices.length, vertex, u: caps[uv], v: caps[uv + 1] });
-          indices.push(vertex);
-        }
-      }
-    }
-  }
-  function plate(
-    b: string,
-    m: Coating,
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    depth: number,
-    tilt = 0,
-    power = 0.45
-  ) {
-    const r = Math.min(w, h, depth) * 0.24;
-    loft(
-      b,
-      m,
-      [x, y, z],
-      [
-        [-h / 2, w / 2 - r, depth / 2 - r],
-        [-h / 2 + r, w / 2, depth / 2],
-        [h / 2 - r, w / 2, depth / 2],
-        [h / 2, w / 2 - r, depth / 2 - r],
-      ],
-      'y',
-      power,
-      12,
-      tilt
-    );
-  }
-  function pivot(
-    b: string,
-    m: Coating,
-    x: number,
-    y: number,
-    z: number,
-    r: number,
-    length: number,
-    axis: 'x' | 'y' | 'z' = 'x',
-    top = r
-  ) {
-    const t = Math.min(length * 0.19, r * 0.19, top * 0.19);
-    loft(
-      b,
-      m,
-      [x, y, z],
-      [
-        [-length / 2, r - t, r - t],
-        [-length / 2 + t, r, r],
-        [length / 2 - t, top, top],
-        [length / 2, top - t, top - t],
-      ],
-      axis,
-      1,
-      16
-    );
-  }
-  const head = 'Head',
-    chest = 'Spine2',
+  const kit = shellKit(d, bones),
+    { region, loft, pivot, plate } = kit;
+  const chest = 'Spine2',
     w = d.width / 100,
-    f = d.depth / 100,
-    k = d.head / 100;
+    f = d.depth / 100;
   const sockets = socketOffsets(d);
-  const base: XYZ = [0, 1.576, -0.02];
-  function lens(m: Coating, z: number, rings: Ring[], axis: 'y' | 'z' = 'y') {
+  helmet(kit, d);
+  region('chest');
+  pivot(chest, 'frame', 0, 1.378, -0.02, 0.085, 0.038, 'y');
+  if (d.torso === 'Collar') {
     loft(
-      head,
-      m,
-      [0, base[1], base[2] + z * k],
-      rings.map(([y, x, r, shift = 0]) => [y * k, x * k, r * k, shift * k]),
-      axis,
-      0.76,
-      28
+      chest,
+      'paint',
+      [0, 1.245, -0.016],
+      [
+        [-0.129, (0.108 * w * d.taper) / 100, 0.087 * f],
+        [-0.082, 0.155 * w, 0.113 * f],
+        [0.03, 0.18 * w, 0.129 * f],
+        [0.104, 0.161 * w, 0.108 * f],
+        [0.135, 0.119 * w, 0.082 * f],
+      ]
     );
-  }
-  // Swept ceramic cranial shield, obsidian faceplate and recessed optical strip.
-  lens('frame', 0, [
-    [-0.131, 0.07, 0.071],
-    [-0.084, 0.12, 0.117],
-    [-0.061, 0.12, 0.117],
-    [-0.047, 0.108, 0.102],
-  ]);
-  lens('trim', 0, [
-    [-0.062, 0.122, 0.12],
-    [-0.05, 0.131, 0.134],
-    [0.065, 0.133, 0.142],
-    [0.114, 0.11, 0.12],
-    [0.138, 0.063, 0.067],
-    [0.143, 0.026, 0.03],
-  ]);
-  // All three windows meet the same optical plane. The brow and chin
-  // change with the glass, independently of the installed lens array.
-  if (d.visor === 'Horizon') {
-    lens('paint', 0.078, [
-      [-0.061, 0.092, 0.068],
-      [-0.041, 0.133, 0.083],
-      [0.044, 0.135, 0.085],
-      [0.063, 0.104, 0.074],
-    ]);
-    lens('glass', 0.087, [
-      [-0.04, 0.115, 0.074],
-      [-0.032, 0.132, 0.087],
-      [0.031, 0.132, 0.087],
-      [0.041, 0.121, 0.075],
-    ]);
-  } else if (d.visor === 'Eclipse') {
-    lens('glass', 0.076, [
-      [-0.107, 0.048, 0.066],
-      [-0.089, 0.075, 0.084],
-      [0.015, 0.129, 0.099],
-      [0.073, 0.127, 0.09],
-    ]);
-    lens('paint', 0.08, [
-      [0.055, 0.13, 0.101],
-      [0.068, 0.138, 0.113],
-      [0.087, 0.116, 0.08],
-      [0.102, 0.086, 0.043],
-    ]);
-  } else {
-    lens('glass', 0.076, [
-      [-0.092, 0.063, 0.064, 0.023],
-      [-0.059, 0.109, 0.085, 0.01],
-      [0.032, 0.133, 0.099],
-      [0.069, 0.12, 0.087],
-      [0.074, 0.081, 0.065],
-    ]);
-  }
+    loft(
+      chest,
+      'trim',
+      [0, 1.245, -0.016],
+      [
+        [-0.044, 0.177 * w, 0.134 * f],
+        [0.04, 0.192 * w, 0.137 * f, 0.0003 * (d.breast - 100)],
+        [0.095, 0.174 * w, 0.121 * f],
+        [0.129, 0.128 * w, 0.098 * f],
+      ]
+    );
+  } else breastplate(kit, d);
+  region('back');
+  if (d.dorsal !== 'Cell') backpack(kit, d);
   for (const s of [-1, 1]) {
-    pivot(head, 'frame', s * 0.129 * k, 1.576 - 0.005 * k, -0.02 - 0.008 * k, 0.062 * k, 0.027 * k);
-    pivot(head, 'paint', s * 0.145 * k, 1.576 - 0.005 * k, -0.02 - 0.008 * k, 0.049 * k, 0.012 * k);
-    pivot(head, 'light', s * 0.152 * k, 1.576 - 0.005 * k, -0.02 - 0.008 * k, 0.025 * k, 0.006 * k);
-    pivot(head, 'glass', s * 0.156 * k, 1.576 - 0.005 * k, -0.02 - 0.008 * k, 0.019 * k, 0.007 * k);
-    if (d.optics === 'Twin')
-      plate(
-        head,
-        'light',
-        s * 0.046 * k,
-        1.576,
-        -0.02 + 0.177 * k,
-        0.029 * k,
-        0.043 * k,
-        0.018 * k,
-        0,
-        0.86
-      );
-  }
-  if (d.optics === 'Beacon')
-    pivot(head, 'light', 0, 1.576, -0.02 + 0.177 * k, 0.032 * k, 0.013 * k, 'z');
-  if (d.optics === 'Strip')
-    for (let i = -4; i <= 4; i++)
-      plate(
-        head,
-        'light',
-        i * 0.018 * k,
-        1.576 + 0.004 * k,
-        -0.02 + (0.177 - i * i * 0.00089) * k,
-        0.017 * k,
-        0.015 * k,
-        0.011 * k
-      );
-  plate(head, 'frame', 0, 1.576 - 0.014 * k, -0.02 - 0.125 * k, 0.144 * k, 0.053 * k, 0.03 * k);
-  plate(head, 'light', 0, 1.576 - 0.014 * k, -0.02 - 0.142 * k, 0.087 * k, 0.008 * k, 0.005 * k);
-  pivot('Neck', 'titanium', 0, 1.424, -0.024, 0.066, 0.123, 'y');
-  pivot(chest, 'frame', 0, 1.391, -0.02, 0.108, 0.042, 'y');
-  pivot(chest, 'light', 0, 1.407, -0.02, 0.095, 0.014, 'y');
-  loft(
-    chest,
-    'paint',
-    [0, 1.245, -0.016],
-    [
-      [-0.129, 0.108 * w, 0.087 * f],
-      [-0.082, 0.155 * w, 0.113 * f],
-      [0.03, 0.18 * w, 0.129 * f],
-      [0.104, 0.161 * w, 0.108 * f],
-      [0.135, 0.119 * w, 0.082 * f],
-    ]
-  );
-  loft(
-    chest,
-    'trim',
-    [0, 1.245, -0.016],
-    [
-      [-0.044, 0.177 * w, 0.134 * f],
-      [0.04, 0.192 * w, 0.137 * f],
-      [0.095, 0.174 * w, 0.121 * f],
-      [0.129, 0.128 * w, 0.098 * f],
-    ]
-  );
-  // Recessed dorsal power cell with concentric light and raised unit mark.
-  for (const s of [-1, 1]) {
-    const rear = s === -1,
-      z = -0.016 + s * 0.13 * f;
+    const rear = s === -1;
+    if (rear ? d.dorsal !== 'Cell' : d.torso !== 'Collar' && d.core === 'Standard') continue;
+    region(rear ? 'back' : 'chest');
+    const z =
+      -0.016 +
+      s * 0.13 * f +
+      (rear
+        ? -0.00046 * (d.backDepth - 100)
+        : d.torso === 'Collar'
+          ? 0.0003 * (d.breast - 100)
+          : chestRise(d) + 0.012);
     pivot(chest, 'frame', 0, 1.262, z, 0.094, rear ? 0.102 : 0.04, 'z');
     pivot(chest, 'titanium', 0, 1.262, z + s * (rear ? 0.05 : 0.02), 0.081, 0.018, 'z');
     if (!rear && d.core !== 'Standard') {
@@ -391,51 +150,58 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
       );
     plate(chest, 'trim', 0, 1.258, z + s * (rear ? 0.076 : 0.047), 0.032, 0.007, 0.006);
   }
-  // Leave a narrow floating bearing inside the torso for spine flexion.
-  pivot('Spine1', 'frame', 0, 1.126, -0.013, 0.06, 0.077, 'y');
-  for (let i = 0; i < 4; i++)
-    pivot(
-      i < 2 ? 'Spine' : 'Spine1',
-      i % 2 ? 'titanium' : 'frame',
+
+  region('waist');
+  if (d.spine === 'Bands') {
+    // Leave a narrow floating bearing inside the torso for spine flexion.
+    pivot('Spine1', 'frame', 0, 1.126, -0.013, 0.06, 0.077, 'y');
+    for (let i = 0; i < 4; i++)
+      pivot(
+        i < 2 ? 'Spine' : 'Spine1',
+        i % 2 ? 'trim' : 'frame',
+        0,
+        1.005 + i * 0.032,
+        -0.01,
+        ((0.096 + i * 0.002) * d.waistWidth) / 100,
+        0.036,
+        'y'
+      );
+  } else abdomen(kit, d);
+  region('pelvis');
+  if (d.basin === 'Ring') {
+    loft(
+      'Hips',
+      'frame',
+      [0, 0.907, -0.01],
+      [
+        [-0.083, 0.05, 0.063],
+        [-0.022, (0.146 * d.hips) / 100, 0.106],
+        [0.038, (0.153 * d.hips) / 100, 0.109],
+        [0.053, (0.137 * d.hips) / 100, 0.097],
+      ],
+      'y',
+      0.7,
+      16,
       0,
-      1.005 + i * 0.032,
-      -0.01,
-      0.096 + i * 0.002,
-      0.036,
-      'y'
+      'start'
     );
-  loft(
-    'Hips',
-    'frame',
-    [0, 0.907, -0.01],
-    [
-      [-0.083, 0.05, 0.063],
-      [-0.022, (0.146 * d.hips) / 100, 0.106],
-      [0.038, (0.153 * d.hips) / 100, 0.109],
-      [0.053, (0.137 * d.hips) / 100, 0.097],
-    ],
-    'y',
-    0.7,
-    16,
-    0,
-    'start'
-  );
-  loft(
-    'Hips',
-    'paint',
-    [0, 0.907, -0.01],
-    [
-      [0.053, (0.137 * d.hips) / 100, 0.097],
-      [0.061, (0.143 * d.hips) / 100, 0.105],
-      [0.08, (0.139 * d.hips) / 100, 0.105],
-      [0.087, 0.105, 0.096],
-    ],
-    'y',
-    0.7,
-    16,
-    0,
-    'end'
-  );
+    loft(
+      'Hips',
+      'paint',
+      [0, 0.907, -0.01],
+      [
+        [0.053, (0.137 * d.hips) / 100, 0.097],
+        [0.061, (0.143 * d.hips) / 100, 0.105],
+        [0.08, (0.139 * d.hips) / 100, 0.105],
+        [0.087, 0.105, 0.096],
+      ],
+      'y',
+      0.7,
+      16,
+      0,
+      'end'
+    );
+  } else pelvis(kit, d);
   for (const s of [-1, 1]) {
     const side = s === 1 ? 'Left' : 'Right';
     const arm = side + 'Arm',
@@ -451,8 +217,16 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
     // Extend a rigid spindle from the torso out to the moving arm.
     const inner = 0.13 * w,
       outer = 0.155 + sockets.LeftShoulder;
+    region('chest');
     pivot(chest, 'frame', (s * (inner + outer)) / 2, 1.317, -0.012, 0.055 * a, outer - inner);
     pivot(chest, 'titanium', s * (outer - 0.043), 1.317, -0.012, 0.061 * a, 0.024);
+    if (d.torso !== 'Collar') {
+      // Exposed annular bearings telescope with custom socket spacing.
+      pivot(chest, 'frame', s * (outer - 0.026), 1.321, -0.018, 0.079 * a, 0.037);
+      pivot(chest, 'titanium', s * (outer - 0.037), 1.321, -0.018, 0.081 * a, 0.009);
+      pivot(chest, 'trim', s * (outer - 0.016), 1.321, -0.018, 0.082 * a, 0.006);
+    }
+    region('pelvis');
     pivot(
       'Hips',
       'frame',
@@ -462,87 +236,109 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
       0.054 * l,
       0.101 + sockets.LeftUpLeg
     );
+    region('shoulder');
     // Shoulder bearings and tapered sleeves share the same elbow centre.
-    pivot(arm, 'frame', s * 0.185, 1.337, -0.026, 0.075 * a, 0.114);
+    pivot(arm, 'frame', s * 0.185, 1.337, -0.026, 0.066 * a, 0.108);
     // Along the arm, +Y in the bind pose becomes the outside of the shoulder.
     // Keep the inner bearing diameter fixed as the outer silhouette changes.
     const bastion = d.shoulders === 'Bastion';
     const sweep = d.shoulders === 'Sweep';
-    if (sweep || bastion) {
-      const profile: Ring[] = bastion
-        ? [
-            [0.163, 0.079, 0.076],
-            [0.184, 0.103, 0.103],
-            [0.239, 0.103, 0.103],
-            [0.262, 0.082, 0.079],
-          ]
-        : [
-            [0.161, 0.081, 0.081, 0],
-            [0.198, 0.095, 0.118, -0.03],
-            [0.223, 0.093, 0.109, -0.024],
-            [0.263, 0.08, 0.078],
-          ];
-      if (s < 0) profile.reverse();
-      loft(
-        arm,
-        'paint',
-        [0, 1.337, -0.026],
-        profile.map(([along, u, v, z = 0]) => [along * s, u * a, v * a, z * a]),
-        'x',
-        bastion ? 0.36 : 0.88
-      );
-      if (bastion) {
-        plate(arm, 'frame', s * 0.212, 1.337 + 0.105 * a, -0.026, 0.052, 0.016 * a, 0.153 * a);
-        for (const i of [-1, 0, 1])
-          plate(
-            arm,
-            'light',
-            s * 0.212,
-            1.337 + 0.114 * a,
-            -0.026 + i * 0.04 * a,
-            0.031,
-            0.006 * a,
-            0.018 * a
-          );
-      } else {
-        plate(arm, 'trim', s * 0.211, 1.337 + 0.094 * a, -0.058, 0.022, 0.014 * a, 0.118 * a);
-      }
+
+    if (!sweep && !bastion && d.shoulders !== 'Round') {
+      pauldron(kit, d, s, arm);
     } else {
-      pivot(arm, 'paint', s * 0.222, 1.337, -0.026, 0.092 * a, 0.093);
+      const span = d.shoulderWidth / 100;
+      if (sweep || bastion) {
+        const profile: Ring[] = bastion
+          ? [
+              [0.163, 0.079, 0.076],
+              [0.184, 0.103, 0.103],
+              [0.239, 0.103, 0.103],
+              [0.262, 0.082, 0.079],
+            ]
+          : [
+              [0.161, 0.081, 0.081, 0],
+              [0.198, 0.095, 0.118, -0.03],
+              [0.223, 0.093, 0.109, -0.024],
+              [0.263, 0.08, 0.078],
+            ];
+        if (s < 0) profile.reverse();
+        loft(
+          arm,
+          'paint',
+          [0, 1.337, -0.026],
+          profile.map(([along, u, v, z = 0]) => [
+            (0.211 + (along - 0.211) * span) * s,
+            u * a,
+            v * a,
+            z * a,
+          ]),
+          'x',
+          bastion ? 0.36 : 0.88
+        );
+        if (bastion) {
+          plate(arm, 'frame', s * 0.212, 1.337 + 0.105 * a, -0.026, 0.052, 0.016 * a, 0.153 * a);
+          for (const i of [-1, 0, 1])
+            plate(
+              arm,
+              'light',
+              s * 0.212,
+              1.337 + 0.114 * a,
+              -0.026 + i * 0.04 * a,
+              0.031,
+              0.006 * a,
+              0.018 * a
+            );
+        } else {
+          plate(arm, 'trim', s * 0.211, 1.337 + 0.094 * a, -0.058, 0.022, 0.014 * a, 0.118 * a);
+        }
+      } else {
+        pivot(arm, 'paint', s * 0.222, 1.337, -0.026, 0.092 * a, 0.093 * span);
+      }
+      pivot(arm, 'trim', s * (0.222 + 0.046 * span), 1.337, -0.026, 0.081 * a, 0.028);
     }
-    pivot(arm, 'trim', s * 0.268, 1.337, -0.026, 0.081 * a, 0.028);
+    region('arm');
     pivot(arm, 'frame', s * 0.314, 1.337, -0.024, 0.048 * a, 0.118);
-    pivot(arm, 'titanium', s * 0.304, 1.337, -0.024, 0.058 * a, 0.019);
-    pivot(fore, 'frame', s * 0.38, 1.333, -0.024, Math.min(0.063 * a, 0.067), 0.114 * a, 'z');
-    pivot(fore, 'trim', s * 0.38, 1.333, -0.024, 0.043 * a, 0.126 * a, 'z');
-    pivot(fore, 'glass', s * 0.38, 1.333, -0.024, 0.028 * a, 0.135 * a, 'z');
+
+    if (d.sleeve === 'Barrel') {
+      pivot(arm, 'trim', s * 0.304, 1.337, -0.024, 0.058 * a, 0.019);
+    } else upperArm(kit, d, s, arm);
+    region('forearm');
+    const e = (a * d.elbow) / 100;
+    pivot(fore, 'frame', s * 0.38, 1.333, -0.024, Math.min(0.051 * e, 0.064), 0.093 * e, 'z');
+    pivot(fore, 'trim', s * 0.38, 1.333, -0.024, 0.039 * e, 0.105 * e, 'z');
+    pivot(fore, 'glass', s * 0.38, 1.333, -0.024, 0.029 * e, 0.114 * e, 'z');
     pivot(fore, 'frame', s * 0.422, 1.335, -0.02, 0.041 * a, 0.071);
-    const sleeve: Ring[] = [
-      [-0.075, 0.062 * a, 0.064 * a],
-      [-0.065, 0.068 * a, 0.071 * a],
-      [0.06, 0.057 * a, 0.062 * a],
-      [0.073, 0.05 * a, 0.055 * a],
-    ];
-    if (s < 0) {
-      sleeve.reverse();
-      for (const ring of sleeve) ring[0] *= -1;
-    }
-    loft(fore, 'trim', [s * 0.519, 1.335, -0.02], sleeve, 'x');
-    // Follow the sleeve's rounded square cross section around the entire cuff.
-    loft(
-      fore,
-      'paint',
-      [s * 0.466, 1.335, -0.02],
-      [
-        [-0.019, 0.071 * a, 0.074 * a],
-        [-0.014, 0.077 * a, 0.08 * a],
-        [0.014, 0.077 * a, 0.08 * a],
-        [0.019, 0.071 * a, 0.074 * a],
-      ],
-      'x'
-    );
+
+    if (d.gauntlet === 'Sleeve') {
+      const sleeve: Ring[] = [
+        [-0.075, 0.062 * a, 0.064 * a],
+        [-0.065, 0.068 * a, 0.071 * a],
+        [0.06, (0.057 * a * d.cuff) / 100, (0.062 * a * d.cuff) / 100],
+        [0.073, (0.05 * a * d.cuff) / 100, (0.055 * a * d.cuff) / 100],
+      ];
+      if (s < 0) {
+        sleeve.reverse();
+        for (const ring of sleeve) ring[0] *= -1;
+      }
+      loft(fore, 'trim', [s * 0.519, 1.335, -0.02], sleeve, 'x');
+      // Follow the sleeve's rounded square cross section around the entire cuff.
+      loft(
+        fore,
+        'paint',
+        [s * 0.466, 1.335, -0.02],
+        [
+          [-0.019, 0.071 * a, 0.074 * a],
+          [-0.014, 0.077 * a, 0.08 * a],
+          [0.014, 0.077 * a, 0.08 * a],
+          [0.019, 0.071 * a, 0.074 * a],
+        ],
+        'x'
+      );
+    } else vambrace(kit, d, s, fore);
     pivot(fore, 'glass', s * 0.612, 1.335, -0.02, 0.047 * a, 0.052);
     pivot(fore, 'light', s * 0.607, 1.335, -0.02, 0.051 * a, 0.009);
+    region('hand');
     const tool = s === 1 ? d.left : d.right;
     const twoHanded = gear.hand === 'pickaxe' || gear.hand === 'shovel';
     if (twoHanded || (s < 0 && gear.hand)) {
@@ -617,6 +413,22 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
     } else if (tool === 'Bare') {
       plate(hand, 'frame', s * 0.68, 1.335, -0.014, 0.104, 0.059, 0.101);
       plate(hand, 'trim', s * 0.678, 1.361, -0.014, 0.08, 0.025, 0.084);
+
+      if (d.fingers === 'Knuckle')
+        for (let j = 0; j < 4; j++)
+          plate(hand, 'paint', s * 0.708, 1.373, 0.019 - j * 0.022, 0.046, 0.017, 0.018);
+      if (d.fingers === 'Servo')
+        for (let j = 0; j < 3; j++)
+          kit.pipe(
+            hand,
+            'titanium',
+            [
+              [s * 0.644, 1.352, -0.017 * j],
+              [s * 0.667, 1.379, -0.017 * j],
+              [s * 0.712, 1.372, -0.017 * j],
+            ],
+            0.006
+          );
       for (let j = 0; j < 4; j++) {
         const finger = side + 'Hand' + ['Index', 'Middle', 'Ring', 'Pinky'][j],
           z = 0.019 - j * 0.022;
@@ -656,10 +468,14 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
             0.024
           );
     }
-    for (let i = 0; i < 4; i++) {
-      const y = 1.19 + i * 0.023;
-      plate(chest, 'frame', s * 0.11 * w, y, -0.016 - 0.107 * f, 0.04, 0.01, 0.023, -s * 0.27);
-    }
+
+    region('back');
+    if (d.dorsal === 'Cell')
+      for (let i = 0; i < 4; i++) {
+        const y = 1.19 + i * 0.023;
+        plate(chest, 'frame', s * 0.11 * w, y, -0.016 - 0.107 * f, 0.04, 0.01, 0.023, -s * 0.27);
+      }
+    region('chest');
     if (gear.armor) {
       plate(chest, 'titanium', s * 0.129 * w, 1.25, 0.083 * f, 0.073 * w, 0.173, 0.058, -s * 0.19);
       plate(
@@ -685,6 +501,7 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
         -s * 0.19
       );
     }
+    region('back');
     if (gear.back === 'glide_wings') {
       const baseZ = -0.12 - 0.14 * f;
       pivot(chest, 'frame', s * 0.123, 1.316, baseZ + 0.045, 0.048, 0.14, 'z');
@@ -736,81 +553,104 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
       pivot(chest, 'frame', s * 0.132 * w, 1.377, -0.016 - 0.13 * f, 0.012, 0.368, 'y');
       pivot(chest, 'light', s * 0.132 * w, 1.561, -0.016 - 0.13 * f, 0.014, 0.025, 'y');
     }
-    // The collar and ceramic share one perimeter with no internal end caps.
-    // Recess the dark bearing inside the collar, clear of its visible bevel.
-    pivot(upper, 'frame', x, 0.829, -0.006, 0.065 * l, 0.148, 'y');
-    loft(
-      upper,
-      'trim',
-      [x, 0.665, -0.003],
-      [
-        [-0.126, 0.055 * l, 0.061 * l],
-        [-0.081, 0.065 * l, 0.069 * l],
-        [0.046, 0.077 * l, 0.089 * l],
-        [0.059, 0.075 * l, 0.086 * l],
-      ],
-      'y',
-      0.7,
-      16,
-      0,
-      'start'
-    );
-    loft(
-      upper,
-      'paint',
-      [x, 0.665, -0.003],
-      [
-        [0.059, 0.075 * l, 0.086 * l],
-        [0.065, 0.081 * l, 0.091 * l],
-        [0.092, 0.081 * l, 0.091 * l],
-        [0.107, 0.072 * l, 0.077 * l],
-      ],
-      'y',
-      0.7,
-      16,
-      0,
-      'end'
-    );
-    pivot(upper, 'frame', x, 0.56, -0.003, 0.056 * l, 0.117, 'y');
-    pivot(leg, 'frame', x, 0.48, -0.003, 0.069 * l, 0.152 * l);
-    pivot(leg, 'titanium', x, 0.48, -0.003, 0.051 * l, 0.163 * l);
-    pivot(leg, 'glass', x, 0.48, -0.003, 0.033 * l, 0.17 * l);
-    plate(leg, 'trim', x, 0.482, 0.055 * l, 0.105 * l, 0.116, 0.058 * l);
-    loft(
-      leg,
-      'paint',
-      [x, 0.31, -0.002],
-      [
-        [-0.112, 0.052 * l, 0.056 * l],
-        [-0.078, 0.053 * l, 0.066 * l],
-        [0.057, 0.074 * l, 0.085 * l, -0.012],
-        [0.096, 0.062 * l, 0.066 * l],
-        [0.12, 0.045 * l, 0.052 * l],
-      ]
-    );
-    plate(leg, 'frame', x, 0.328, -0.071 * l, 0.064 * l, 0.143, 0.043 * l);
-    plate(leg, 'light', x, 0.328, -0.094 * l, 0.009 * l, 0.073, 0.006 * l);
+
+    region('thigh');
+    if (d.quad === 'Band') {
+      // The collar and ceramic share one perimeter with no internal end caps.
+      // Recess the dark bearing inside the collar, clear of its visible bevel.
+      pivot(upper, 'frame', x, 0.829, -0.006, 0.065 * l, 0.148, 'y');
+      loft(
+        upper,
+        'trim',
+        [x, 0.665, -0.003],
+        [
+          [-0.126, (0.055 * l * d.thighTaper) / 100, (0.061 * l * d.thighTaper) / 100],
+          [-0.081, 0.065 * l, 0.069 * l],
+          [0.046, 0.077 * l, 0.089 * l],
+          [0.059, 0.075 * l, 0.086 * l],
+        ],
+        'y',
+        0.7,
+        16,
+        0,
+        'start'
+      );
+      loft(
+        upper,
+        'paint',
+        [x, 0.665, -0.003],
+        [
+          [0.059, 0.075 * l, 0.086 * l],
+          [0.065, 0.081 * l, 0.091 * l],
+          [0.092, 0.081 * l, 0.091 * l],
+          [0.107, 0.072 * l, 0.077 * l],
+        ],
+        'y',
+        0.7,
+        16,
+        0,
+        'end'
+      );
+    } else thigh(kit, d, s, upper);
+    pivot(upper, 'frame', x, 0.56, -0.003, 0.042 * l, 0.127, 'y');
+    region('shin');
+    const joint = (l * d.knee) / 100;
+    pivot(leg, 'frame', x, 0.48, -0.003, 0.055 * joint, 0.128 * joint);
+    pivot(leg, 'titanium', x, 0.48, -0.003, 0.044 * joint, 0.137 * joint);
+    pivot(leg, 'glass', x, 0.48, -0.003, 0.033 * joint, 0.144 * joint);
+
+    pivot(leg, 'titanium', x + s * 0.072 * joint, 0.48, -0.003, 0.021 * joint, 0.009);
+    if (d.greave === 'Collar') {
+      plate(leg, 'trim', x, 0.482, 0.055 * l, 0.105 * l, 0.116, 0.058 * l);
+      loft(
+        leg,
+        'paint',
+        [x, 0.31, -0.002],
+        [
+          [-0.112, (0.052 * l * d.ankle) / 100, (0.056 * l * d.ankle) / 100],
+          [-0.078, 0.053 * l, 0.066 * l],
+          [0.057, (0.074 * l * d.calf) / 100, (0.085 * l * d.calf) / 100, -0.012],
+          [0.096, 0.062 * l, 0.066 * l],
+          [0.12, 0.045 * l, 0.052 * l],
+        ]
+      );
+      plate(leg, 'frame', x, 0.328, -0.071 * l, 0.064 * l, 0.143, 0.043 * l);
+      plate(leg, 'light', x, 0.328, -0.094 * l, 0.009 * l, 0.073, 0.006 * l);
+    } else greave(kit, d, s, leg);
     pivot(leg, 'frame', x, 0.161, -0.002, 0.048 * l, 0.094, 'y');
     pivot(leg, 'titanium', x, 0.185, 0.002, 0.058 * l, 0.014, 'y');
-    plate(
-      foot,
-      'frame',
-      x,
-      sole.bottom + sole.thickness / 2,
-      sole.center,
-      2 * sole.halfWidth * b,
-      sole.thickness,
-      2 * sole.halfLength * b
-    );
-    plate(foot, 'trim', x, 0.075, 0.068, 0.138 * b, 0.074, 0.232 * b);
-    plate(foot, 'glass', x, 0.113, 0.007, 0.121 * b, 0.081, 0.134 * b);
-    plate(foot, 'paint', x, 0.118, 0.068 + 0.065 * b, 0.114 * b, 0.03, 0.068 * b);
-    plate(foot, 'light', x, 0.063, 0.059 - 0.119 * b, 0.061 * b, 0.009, 0.012 * b);
+    region('foot');
+    if (d.shoe === 'Pad') {
+      plate(
+        foot,
+        'frame',
+        x,
+        sole.bottom + sole.thickness / 2,
+        sole.center,
+        2 * sole.halfWidth * b,
+        sole.thickness,
+        2 * sole.halfLength * b
+      );
+      plate(foot, 'trim', x, 0.075, 0.068, 0.138 * b, 0.074, 0.232 * b);
+      plate(foot, 'glass', x, 0.113, 0.007, 0.121 * b, 0.081, 0.134 * b);
+      plate(
+        foot,
+        'paint',
+        x,
+        0.118 + 0.00025 * (d.toe - 100),
+        0.068 + 0.065 * b,
+        0.114 * b,
+        (0.03 * d.toe) / 100,
+        0.068 * b
+      );
+      plate(foot, 'light', x, 0.063, 0.059 - 0.119 * b, 0.061 * b, 0.009, 0.012 * b);
+    } else boot(kit, d, s, foot);
     if (d.finish === 'Lichen' || d.finish === 'Carbon' || d.finish === 'Hazard') {
       for (let i = 0; i < 5; i++) {
         const hazard = d.finish === 'Hazard',
           carbon = d.finish === 'Carbon';
-        if (!sweep && !bastion)
+        region('shoulder');
+        if (d.shoulders === 'Round')
           plate(
             arm,
             carbon ? 'titanium' : hazard ? 'frame' : 'trim',
@@ -822,42 +662,23 @@ export function fabricate(d: Frame, bones: Map<string, number>, gear: Fittings =
             0.066,
             s * (hazard ? 0.5 : 0.1)
           );
-        plate(
-          leg,
-          carbon ? 'frame' : hazard ? 'glass' : 'trim',
-          x + s * 0.054 * l,
-          0.291 + i * 0.019,
-          -0.047 * l,
-          0.026 * l,
-          hazard ? 0.011 : 0.006,
-          0.034 * l,
-          s * (hazard ? 0.55 : carbon ? -0.2 : Math.sin(i))
-        );
+        region('shin');
+        if (d.greave === 'Collar')
+          plate(
+            leg,
+            carbon ? 'frame' : hazard ? 'glass' : 'trim',
+            x + s * 0.054 * l,
+            0.291 + i * 0.019,
+            -0.047 * l,
+            0.026 * l,
+            hazard ? 0.011 : 0.006,
+            0.034 * l,
+            s * (hazard ? 0.55 : carbon ? -0.2 : Math.sin(i))
+          );
       }
     }
   }
-  for (const batch of batches.values())
-    VertexData.ComputeNormals(batch.positions, batch.indices, batch.normals, {
-      useRightHandedSystem: true,
-    });
-  const paint = batches.get('paint');
-  if (paint?.uvs) {
-    const copies = new Map<string, number>();
-    for (const { index, vertex, u, v } of splits) {
-      const key = vertex + '_' + u + '_' + v;
-      let copy = copies.get(key);
-      if (copy === undefined) {
-        copy = paint.positions.length / 3;
-        copies.set(key, copy);
-        for (const values of [paint.positions, paint.normals])
-          values.push(...values.slice(vertex * 3, vertex * 3 + 3));
-        for (const values of [paint.joints, paint.weights])
-          values.push(...values.slice(vertex * 4, vertex * 4 + 4));
-        paint.rim?.push(paint.rim[vertex]);
-        paint.uvs.push(u, v);
-      }
-      paint.indices[index] = copy;
-    }
-  }
-  return batches;
+
+  hardpoints(kit, d, bones);
+  return kit.finish();
 }

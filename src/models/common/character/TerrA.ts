@@ -1,5 +1,5 @@
 import { mountToolMotion } from './ToolMotion';
-import { detailSurface, projectDetailUVs } from '@/models/scene/SurfaceMaterials';
+import { projectDetailUVs } from '@/models/scene/SurfaceMaterials';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { gearId } from '@/models/inventory/Equipment';
 import { watch } from 'vue';
@@ -16,6 +16,7 @@ import {
   TransformNode,
   Texture,
   VertexData,
+  VertexBuffer,
   Vector3,
 } from '@babylonjs/core';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -31,29 +32,23 @@ import {
   type Surface,
 } from './TerrAShell';
 
-// Bake color in bind space so dust and exposed metal follow the rigid plates.
-// Matching positions at the UV seam receive the same variation on both sides.
-const dustColor = Color3.FromHexString('#bb7045').toLinearSpace();
-const alloy = Color3.FromHexString('#a9b6c1').toLinearSpace();
-function weatheredColors(batch: Surface, base: Color3, d: Frame) {
-  const colors = new Float32Array((batch.positions.length / 3) * 4);
-  const tint = new Color3();
-  for (let i = 0, j = 0; i < batch.positions.length; i += 3, j++) {
-    const x = batch.positions[i],
-      y = batch.positions[i + 1],
-      z = batch.positions[i + 2];
-    const seed = Math.sin(x * 137 + y * 297 + z * 179) * 113.7;
-    const grain = seed - Math.floor(seed);
-    const wear = (((batch.rim?.[j] ?? 0) * d.wear) / 100) * (0.14 + 0.86 * grain ** 2);
-    const dust = (d.dust / 100) * (0.18 + 0.8 * Math.max(0, 1 - y / 1.12)) * (0.68 + 0.32 * grain);
-    Color3.LerpToRef(base, alloy, wear, tint);
-    Color3.LerpToRef(tint, dustColor, dust, tint);
-    colors[j * 4] = tint.r;
-    colors[j * 4 + 1] = tint.g;
-    colors[j * 4 + 2] = tint.b;
-    colors[j * 4 + 3] = 1;
-  }
-  return colors;
+import { FoundryFinish, pigment } from './FoundryFinish';
+import { partColor, partKeys } from './BodyParts';
+import { channels, weathering } from './Workshop';
+
+const pigmentFields = new Set([...Object.keys(channels), ...partKeys.map(partColor)]);
+const finishFields = new Set([
+  ...pigmentFields,
+  ...Object.keys(weathering),
+  'metal',
+  'polish',
+  'brightness',
+]);
+
+function equal(a: number[], b: number[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
 }
 
 // Drive the shell directly from the player's skinned animation and terrain IK.
@@ -112,6 +107,8 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
   const pose = landingPose(root, skeleton);
   const toolMotion = mountToolMotion(root, skeleton);
   let surfaces: Pick<Surface, 'positions' | 'joints'>[] = [];
+  let shell: ReturnType<typeof fabricate> = new Map();
+  const finishes = new Map<string, FoundryFinish>();
   const stop = watch(
     () => ({
       ...fittedFrame(colony.data, colony.equipment),
@@ -125,14 +122,24 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
     (d, previous) => {
       // XP and unlock changes can invalidate equipment without changing the worn shell.
       if (previous && JSON.stringify(d) === JSON.stringify(previous)) return;
-      const offsets = socketOffsets(d);
-      for (const { name, units, keys } of sockets) {
-        for (const { key, x } of keys) key.value.x = x + offsets[name] * units;
-      }
-      footprint = d.boots / 100;
       const layers = coatings(d);
-      const shell = fabricate(d, joints, d.gear);
-      surfaces = Array.from(shell.values(), ({ positions, joints }) => ({ positions, joints }));
+      const changed = (key: string) =>
+        !previous || d[key as keyof Frame] !== previous[key as keyof Frame];
+      const rebuild =
+        !previous ||
+        Object.keys(d).some((key) => key !== 'gear' && !finishFields.has(key) && changed(key)) ||
+        JSON.stringify(previous.gear) !== JSON.stringify(d.gear);
+      const repaint = rebuild || Array.from(pigmentFields).some(changed);
+      const old = shell;
+      if (rebuild) {
+        const offsets = socketOffsets(d);
+        for (const { name, units, keys } of sockets) {
+          for (const { key, x } of keys) key.value.x = x + offsets[name] * units;
+        }
+        footprint = d.boots / 100;
+        shell = fabricate(d, joints, d.gear);
+        surfaces = Array.from(shell.values(), ({ positions, joints }) => ({ positions, joints }));
+      }
       for (const [channel, batch] of shell) {
         let mesh = meshes.get(channel);
         if (!mesh) {
@@ -145,30 +152,42 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
             : Material.ClockWiseSideOrientation;
           const coating = new PBRMaterial('Terr-A ' + channel, scene);
           mesh.material = coating;
-          if (channel !== 'light') {
-            detailSurface(coating, channel === 'glass' ? 'glass' : 'alloy');
-            glow?.addExcludedMesh(mesh);
-          }
+          if (channel !== 'light' && channel !== 'glass')
+            finishes.set(channel, new FoundryFinish(coating));
+          // Small display features need crisp emission. Blurring them in
+          // the world glow pass bleeds the hidden face through the helmet.
+          glow?.addExcludedMesh(mesh);
           globalThis.shadowGenerator?.addShadowCaster(mesh, false);
           meshes.set(channel, mesh);
         }
         const mat = mesh.material as PBRMaterial;
+        mesh.metadata = { frame: d, parts: batch.parts };
+        const coating = finishes.get(channel);
+        if (coating) {
+          coating.dust = d.dust / 100;
+          coating.wear = d.wear / 100;
+        }
         const [hex, metal, rough] = layers[channel];
-        mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
         mat.metallic = metal;
         mat.roughness = rough;
-        mat.emissiveColor = mat.albedoColor.scale(channel === 'light' ? 1 : 0.16);
+        if (!repaint && !(channel === 'light' && changed('brightness'))) continue;
+        mat.albedoColor = Color3.FromHexString(hex).toLinearSpace();
+        mat.emissiveColor = mat.albedoColor.scale(
+          channel === 'light' ? (1.05 * d.brightness) / 100 : channel === 'glass' ? 0.08 : 0
+        );
         const data = new VertexData();
         const exposed = channel !== 'light' && channel !== 'glass';
-        mesh.useVertexColors = exposed && (d.dust > 0 || !!batch.rim);
-        if (mesh.useVertexColors) {
-          data.colors = weatheredColors(batch, mat.albedoColor, d);
+        mesh.useVertexColors = exposed;
+        if (exposed) {
+          data.colors = pigment(batch, mat.albedoColor, d);
           mat.albedoColor = Color3.White();
-          mat.roughness = rough + ((0.92 - rough) * d.dust) / 100;
-          mat.metallic = metal * (1 - d.dust / 100);
+        }
+        if (!rebuild) {
+          if (data.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, data.colors);
+          continue;
         }
         if (batch.uvs) {
-          data.uvs = batch.uvs;
+          data.uvs = new Float32Array(batch.uvs);
           if (d.finish !== previous?.finish) {
             pending?.dispose();
             const texture = new Texture(hullNormal(d.finish), scene, false, false);
@@ -189,14 +208,26 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
           }
         }
         if (exposed && !batch.uvs) data.uvs = projectDetailUVs(batch.positions);
-        data.positions = batch.positions;
-        data.indices = batch.indices;
-        data.normals = batch.normals;
-        data.matricesIndices = batch.joints;
-        data.matricesWeights = batch.weights;
-        data.applyToMesh(mesh);
+        const positions = new Float32Array(batch.positions);
+        const normals = new Float32Array(batch.normals);
+        // A continuous edit usually changes only the surface geometry.
+        // Reuse the GPU buffers when the topology and rigid skin match.
+        const before = old.get(channel);
+        if (before && equal(before.indices, batch.indices) && equal(before.joints, batch.joints)) {
+          mesh.updateVerticesData(VertexBuffer.PositionKind, positions);
+          mesh.updateVerticesData(VertexBuffer.NormalKind, normals);
+          if (data.uvs) mesh.updateVerticesData(VertexBuffer.UVKind, data.uvs);
+          if (data.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, data.colors);
+          continue;
+        }
+        data.positions = positions;
+        data.normals = normals;
+        data.indices = new Uint16Array(batch.indices);
+        data.matricesIndices = new Float32Array(batch.joints);
+        data.matricesWeights = new Float32Array(batch.weights);
+        data.applyToMesh(mesh, true);
         mesh.setBoundingInfo(new BoundingInfo(minimum, maximum, mesh.computeWorldMatrix(true)));
-        mesh.metadata = { frame: d };
+        mesh.hasVertexAlpha = false;
       }
     },
     { immediate: true }

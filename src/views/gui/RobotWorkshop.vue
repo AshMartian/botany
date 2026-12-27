@@ -25,65 +25,145 @@
         Undo
       </button>
     </nav>
-    <div class="frames" role="group" aria-label="Chassis presets">
-      <button
-        v-for="(frame, name) in frames"
-        :key="name"
-        :aria-pressed="matches(frame)"
-        @click="apply(frame)"
-      >
-        <WorldBuildIcon name="robot" />
-        {{ name }}
-      </button>
+    <div class="views" aria-label="Camera views">
+      <button @click="view(Math.PI)">Front</button>
+      <button @click="view(Math.PI / 2)">Side</button>
+      <button @click="view(0)">Back</button>
+      <button aria-label="Zoom out" @click="zoom(0.14)">−</button>
+      <button aria-label="Zoom in" @click="zoom(-0.14)">+</button>
     </div>
     <div class="palette">
       <label v-for="(label, key) in channels" :key="key"
-        >{{ label }}<input type="color" v-model="d[key]"
+        >{{ label }}<input type="color" :id="'terr-a-' + key" v-model="d[key]"
       /></label>
     </div>
-    <div class="grid">
-      <div class="dimension" v-for="(label, key) in sliders" :key="key">
-        <div class="measurement">
-          <label :for="'terr-a-' + key">{{ label }}</label>
-          <button
-            class="reset"
-            :disabled="d[key] === defaults[key]"
-            :aria-label="'Reset ' + label + ' to ' + defaults[key] + '%'"
-            :title="'Reset to ' + defaults[key] + '%'"
-            @click="
-              d[key] = defaults[key];
-              commit();
-            "
-          >
-            <WorldBuildIcon name="reset" />
-            {{ d[key] }}%
-          </button>
+    <p class="hint">Select a part on Terr-A or in the list. Paired panels mirror your edits.</p>
+    <details
+      class="area"
+      v-for="group in groups"
+      :key="group.id"
+      :data-part="group.id"
+      :open="selected === group.id"
+    >
+      <summary @click.prevent="select(group.id)">
+        <i
+          class="mark"
+          :style="{ '--swatch': (group.part && d[partColor(group.part)]) || d.paint }"
+          :class="{ override: group.part && d[partColor(group.part)] }"
+        ></i>
+        <strong>{{ group.title }}</strong>
+        <small
+          >{{ d[group.choices[0]]
+          }}<template v-if="group.part && d[mount(group.part)] !== 'None'">
+            · {{ d[mount(group.part)] }}</template
+          ></small
+        >
+      </summary>
+      <div class="controls">
+        <p v-if="group.id === 'hand'">
+          Finger styles show on bare hands. Held tools take priority over arm modules.
+        </p>
+        <div class="grid">
+          <label v-for="key in group.choices" :key="key">
+            {{ labels[key] }}
+            <select :id="'terr-a-' + key" v-model="d[key]">
+              <option
+                v-for="entry in options[key]"
+                :key="entry.value"
+                :value="entry.value"
+                :disabled="!!entry.lock"
+              >
+                {{ entry.value }}{{ entry.lock ? ' · ' + entry.lock : '' }}
+              </option>
+            </select>
+          </label>
         </div>
-        <input
-          type="range"
-          :min="key in weathering ? 0 : 80"
-          :max="key in weathering ? 100 : 130"
-          v-model.number="d[key]"
-          :id="'terr-a-' + key"
-          :aria-valuetext="d[key] + '%'"
-        />
+        <div class="grid">
+          <div class="dimension" v-for="key in group.sliders" :key="key">
+            <div class="measurement">
+              <label :for="'terr-a-' + key">{{ measure(key)[0] }}</label>
+              <button
+                class="reset"
+                :disabled="d[key] === defaults[key]"
+                :aria-label="'Reset ' + measure(key)[0] + ' to ' + defaults[key] + '%'"
+                :title="'Reset to ' + defaults[key] + '%'"
+                @click="
+                  d[key] = defaults[key];
+                  commit();
+                "
+              >
+                <WorldBuildIcon name="reset" />{{ d[key] }}%
+              </button>
+            </div>
+            <input
+              type="range"
+              :min="measure(key)[1]"
+              :max="measure(key)[2]"
+              v-model.number="d[key]"
+              :id="'terr-a-' + key"
+              :aria-valuetext="d[key] + '%'"
+            />
+          </div>
+        </div>
+        <template v-if="group.part">
+          <div class="paint">
+            <label
+              >Local paint
+              <input
+                type="color"
+                :aria-label="group.title + ' paint'"
+                :id="'terr-a-' + partColor(group.part)"
+                :value="d[partColor(group.part)] || d.paint"
+                @input="setPaint(group.part, $event)"
+              />
+            </label>
+            <button
+              :disabled="!d[partColor(group.part)]"
+              @click="
+                d[partColor(group.part)] = '';
+                commit();
+              "
+            >
+              Use palette
+            </button>
+          </div>
+          <div class="mounts">
+            <p>Tap to fit here or drag onto another part</p>
+            <div class="tray">
+              <button
+                v-for="item in fittings"
+                :key="item"
+                :data-fit="item"
+                :aria-pressed="item === d[mount(group.part)]"
+                @pointerdown="startDrag($event, item)"
+                @pointermove="drag($event)"
+                @pointerup="drop($event, group.part)"
+                @pointercancel="cancelDrag"
+                @click="keyboardFit($event, group.part, item)"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path :d="icons[item]" /></svg
+                >{{ item }}
+              </button>
+            </div>
+            <label v-if="d[mount(group.part)] !== 'None'" class="sizing">
+              {{ d[mount(group.part)] }} size · {{ d[scaleKey(group.part)] }}%
+              <input
+                type="range"
+                min="65"
+                max="135"
+                :id="'terr-a-' + scaleKey(group.part)"
+                v-model.number="d[scaleKey(group.part)]"
+              />
+            </label>
+          </div>
+        </template>
       </div>
-    </div>
-    <div class="grid parts">
-      <label v-for="(label, key) in labels" :key="key"
-        >{{ label }}
-        <select :id="'terr-a-' + key" v-model="d[key]">
-          <option
-            v-for="(lock, item) in store.equipment[key]"
-            :key="item"
-            :value="item"
-            :disabled="!!lock"
-          >
-            {{ item }}{{ lock ? ' · ' + lock : '' }}
-          </option>
-        </select>
-      </label>
-    </div>
+    </details>
+    <Teleport to="body" v-if="moving">
+      <div class="ghost" :style="{ left: moving.x + 'px', top: moving.y + 'px' }">
+        {{ moving.item }}
+      </div>
+    </Teleport>
     <p class="module-effect" role="note">
       <strong>{{ store.activeCore }}</strong>
       <template v-if="store.activeCore === 'Seismic'">
@@ -150,6 +230,20 @@
   </details>
 </template>
 <script setup lang="ts">
+import {
+  contours,
+  parts,
+  partColor,
+  scaleKey,
+  mount,
+  fittings,
+  shapeChoices,
+  type Fitting,
+  type Part,
+  type ShapeKey,
+  type Contour,
+} from '@/models/common/character/BodyParts';
+import { pickPart } from '@/models/common/character/PartPicker';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useMachineStore } from '@/stores/machineStore';
@@ -157,7 +251,6 @@ import { useAppStore } from '@/stores/appStore';
 import {
   channels,
   dimensions,
-  frames,
   equipment,
   weathering,
   factoryBody,
@@ -188,14 +281,15 @@ function toggle(event: Event) {
     current = fittedFrame(d, store.equipment);
     history.value = [];
   }
-  machine.workshop = open ? { yaw: 0, pitch: 0.08, zoom: 1 } : null;
+  machine.workshop = open ? { yaw: Math.PI - 0.31, pitch: 0.065, zoom: 0.91 } : null;
+  if (open) nextTick(() => document.querySelector('.inspecting .machine-content')?.scrollTo(0, 0));
 }
 onBeforeUnmount(() => {
   machine.workshop = null;
   clearTimeout(feedbackTimer);
 });
 const defaults = factoryBody();
-const sliders = { ...weathering, ...dimensions };
+
 const benefits: Record<string, string> = {
   Seismic: 'Cheaper drilling and wider scans',
   Nursery: 'Faster moss growth',
@@ -203,7 +297,7 @@ const benefits: Record<string, string> = {
 };
 const milestones = computed(() => Object.entries(store.equipment.core).filter(([, goal]) => goal));
 const labels = {
-  shoulders: 'Shoulders',
+  shoulders: 'Shoulder shell',
   finish: 'Hull texture',
   visor: 'Visor',
   optics: 'Lens array',
@@ -211,7 +305,201 @@ const labels = {
   pack: 'Back module',
   left: 'Left arm',
   right: 'Right arm',
+  aerial: 'Antenna',
+  helmet: 'Housing',
+  torso: 'Breastplate',
+  spine: 'Abdomen',
+  basin: 'Hip guard',
+  dorsal: 'Spine cover',
+  sleeve: 'Sleeve',
+  gauntlet: 'Bracer',
+  quad: 'Thigh guard',
+  greave: 'Greave',
+  shoe: 'Sole',
+  fingers: 'Fingers',
 };
+type Choice = keyof typeof labels;
+type Slider = Contour | keyof typeof dimensions | keyof typeof weathering;
+type Section = Part | 'surface';
+interface Group {
+  id: Section;
+  part?: Part;
+  title: string;
+  choices: Choice[];
+  sliders: Slider[];
+}
+const area = (part: Part, choices: Choice[], sliders: Slider[] = []): Group => ({
+  id: part,
+  part,
+  title: parts[part],
+  choices,
+  sliders,
+});
+const groups: Group[] = [
+  {
+    id: 'surface',
+    title: 'Finish & fabrication',
+    choices: ['finish'],
+    sliders: ['dust', 'wear', 'metal', 'polish', 'plating', 'bevel', 'brightness'],
+  },
+  area('head', ['helmet', 'visor', 'optics', 'aerial'], ['head', 'crown', 'jaw', 'neck']),
+  area('chest', ['torso', 'core'], ['width', 'depth', 'taper', 'breast']),
+  area('back', ['dorsal', 'pack'], ['backDepth']),
+  area('waist', ['spine'], ['waistWidth']),
+  area('pelvis', ['basin'], ['hips']),
+  area('shoulder', ['shoulders'], ['shoulderWidth', 'span', 'capRoll']),
+  area('arm', ['sleeve'], ['arms']),
+  area('forearm', ['gauntlet'], ['cuff', 'elbow']),
+  area('hand', ['fingers', 'left', 'right']),
+  area('thigh', ['quad'], ['legs', 'thighTaper']),
+  area('shin', ['greave'], ['calf', 'ankle', 'knee']),
+  area('foot', ['shoe'], ['boots', 'toe']),
+];
+function measure(key: Slider): readonly [string, number, number] {
+  if (key in contours) return contours[key as Contour];
+  if (key in dimensions) return [dimensions[key as keyof typeof dimensions], 80, 130];
+  return [weathering[key as keyof typeof weathering], 0, 100];
+}
+const options = computed(() => {
+  const allowed = store.equipment;
+  return Object.fromEntries(
+    (Object.keys(labels) as Choice[]).map((key) => [
+      key,
+      key in shapeChoices
+        ? shapeChoices[key as ShapeKey].map((value) => ({ value, lock: '' }))
+        : Object.entries(allowed[key as keyof typeof allowed]).map(([value, lock]) => ({
+            value,
+            lock,
+          })),
+    ])
+  ) as Record<Choice, { value: string; lock: string }[]>;
+});
+function view(yaw: number) {
+  if (machine.workshop) Object.assign(machine.workshop, { yaw, pitch: 0.09 });
+}
+function zoom(delta: number) {
+  if (machine.workshop)
+    machine.workshop.zoom = Math.max(0.55, Math.min(2, machine.workshop.zoom + delta));
+}
+const selected = ref<Section | null>('chest');
+function reveal(id: Section) {
+  selected.value = id;
+  nextTick(() =>
+    document
+      .querySelector<HTMLElement>('.workshop [data-part="' + id + '"]')
+      ?.scrollIntoView({ block: 'start' })
+  );
+}
+function select(id: Section) {
+  if (id === selected.value) selected.value = null;
+  else reveal(id);
+}
+function setPaint(part: Part, event: Event) {
+  d[partColor(part)] = (event.target as HTMLInputElement).value;
+}
+const icons: Record<Fitting, string> = {
+  None: 'M5 5L19 19M19 5L5 19',
+  Tube: 'M4 19V9a8 7 0 0 1 16 0v10h-4V9a4 3 0 1 0-8 0v10zM3 15h6m6 0h6',
+  Spike: 'M4 20h16v-4H4zM7 16L12 3l5 13',
+  Lamp: 'M7 16l-2-4a7 7 0 1 1 14 0l-2 4zM8 20h8M12 7v4M10 9h4',
+  Pipe: 'M4 20V8l4-4h3v4H9l-1 2v10zM16 4h4v16h-4zM3 15h6m6 0h6',
+  Rail: 'M3 19h6m6 0h6M5 19V5h14v14M8 19V8h8v11',
+  Vent: 'M4 4h16v16H4zM8 8h8M8 12h8M8 16h8',
+  Armor: 'M12 3l8 3v8l-8 7-8-7V6zM8 9l4-2 4 2',
+};
+const moving = ref<{ item: Fitting; x: number; y: number }>();
+let origin: { item: Fitting; pointer: number; x: number; y: number } | undefined;
+function startDrag(e: PointerEvent, item: Fitting) {
+  if (e.button !== 0 || origin) return;
+  (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  origin = { item, x: e.clientX, y: e.clientY, pointer: e.pointerId };
+}
+function drag(e: PointerEvent) {
+  if (!origin || origin.pointer !== e.pointerId) return;
+  if (moving.value || Math.hypot(origin.x - e.clientX, origin.y - e.clientY) > 6)
+    moving.value = { item: origin.item, x: e.clientX, y: e.clientY };
+}
+function cancelDrag() {
+  moving.value = undefined;
+  origin = undefined;
+}
+function fit(part: Part, item: Fitting) {
+  d[mount(part)] = item;
+  commit();
+  if (selected.value !== part) reveal(part);
+  status.value = parts[part] + ' · ' + (item === 'None' ? 'Attachment removed' : item + ' fitted');
+}
+function keyboardFit(e: MouseEvent, part: Part, item: Fitting) {
+  if (e.detail === 0) fit(part, item);
+}
+function drop(e: PointerEvent, part: Part) {
+  if (!origin || origin.pointer !== e.pointerId) return;
+  const target = document.elementFromPoint(e.clientX, e.clientY);
+  const id = target?.closest<HTMLElement>('[data-part]')?.dataset.part;
+  const slot = !moving.value
+    ? part
+    : id && id in parts
+      ? (id as Part)
+      : target?.closest('[role="dialog"]')
+        ? undefined
+        : pickPart(window.scene, e.clientX, e.clientY);
+  if (slot) fit(slot, origin.item);
+  else status.value = 'Drop on Terr-A or a body part in the list.';
+  cancelDrag();
+}
+watch(
+  () => !!machine.workshop,
+  (active, _, cleanup) => {
+    if (!active) return;
+    const controller = new AbortController();
+    const options = { signal: controller.signal, capture: true };
+    let tap: PointerEvent | undefined;
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (
+          e.button === 0 &&
+          (e.target as Element).closest('#canvas,#level') &&
+          !(e.target as Element).closest('[role="dialog"],button,input,select')
+        )
+          tap = e;
+      },
+      options
+    );
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (
+          tap?.pointerId === e.pointerId &&
+          Math.hypot(e.clientX - tap.clientX, e.clientY - tap.clientY) > 5
+        )
+          tap = undefined;
+      },
+      options
+    );
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        if (tap?.pointerId !== e.pointerId) return;
+        tap = undefined;
+        const part = pickPart(window.scene, e.clientX, e.clientY);
+        if (part) reveal(part);
+      },
+      options
+    );
+    window.addEventListener(
+      'pointercancel',
+      () => {
+        tap = undefined;
+      },
+      options
+    );
+    cleanup(() => {
+      controller.abort();
+      cancelDrag();
+    });
+  }
+);
 const status = ref('');
 let feedbackTimer: ReturnType<typeof setTimeout>;
 watch(status, (message) => {
@@ -419,7 +707,6 @@ input {
   padding: 12px;
   margin-bottom: 8px;
 }
-.frames,
 .palette {
   display: flex;
   gap: 8px;
@@ -560,20 +847,212 @@ summary {
   z-index: 1;
 }
 @media (max-width: 720px) {
-  .frames,
   .palette {
     flex-wrap: wrap;
   }
 }
 @media (max-width: 500px) {
-  .frames button {
-    flex-direction: column;
-    gap: 3px;
-    min-height: 44px;
-    min-width: max-content;
-  }
   nav {
     flex-wrap: wrap;
+  }
+}
+.views,
+.paint,
+.paint label,
+.area summary,
+.tray {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.views button {
+  padding: 5px;
+  flex: 2;
+}
+.views button[aria-label] {
+  flex: 1;
+  font-size: 16px;
+  line-height: 18px;
+}
+.palette {
+  margin: 10px 0 4px;
+}
+.palette input,
+.paint input {
+  height: 25px;
+}
+.hint {
+  margin-bottom: 10px;
+}
+.area {
+  border-top: 1px solid #2d485a;
+}
+.area[open] {
+  background: #10283a;
+  border-radius: 8px;
+  border: 1px solid #406475;
+  margin: 5px 0;
+}
+.area {
+  scroll-margin-block: 42px;
+}
+.area summary {
+  position: relative;
+  list-style: none;
+  gap: 10px;
+  padding: 10px 9px;
+  background: none;
+  color: #ddebf0;
+  z-index: 0;
+}
+.area summary::-webkit-details-marker {
+  display: none;
+}
+.area summary:hover {
+  background: #23536955;
+}
+.area summary::after {
+  content: '+';
+  color: #82e2d4;
+  font-weight: 600;
+  font-size: 17px;
+  line-height: 1;
+}
+.area[open] summary::after {
+  content: '−';
+}
+.area[open] summary strong {
+  color: #8fefdf;
+}
+.area summary small {
+  margin-left: auto;
+  text-align: right;
+}
+.mark {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--swatch);
+  box-shadow: 0 0 0 1px #ffffff3b;
+}
+.mark.override {
+  box-shadow:
+    0 0 0 2px #102033,
+    0 0 0 3px #9adcd6;
+}
+.controls {
+  padding: 0 10px 12px;
+}
+.controls .grid + .grid {
+  margin-top: 10px;
+}
+.grid:empty {
+  display: none;
+}
+.paint {
+  justify-content: space-between;
+  margin: 10px 0 3px;
+  border-top: 1px solid #355466;
+  padding-top: 9px;
+}
+.paint button {
+  flex: none;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.paint input {
+  width: 54px;
+  margin: 0;
+}
+.tray {
+  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+.tray button {
+  display: grid;
+  place-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 7px 0 4px;
+  font: 500 11px/1.2 system-ui;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+.tray svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: #93ece1;
+}
+.tray button[aria-pressed='true'] {
+  background: #236164;
+  border-color: #82e2d4;
+}
+.sizing {
+  display: block;
+  margin-top: 9px;
+}
+.ghost {
+  position: fixed;
+  pointer-events: none;
+  transform: translate(-50%, -145%);
+  z-index: 100000;
+  border-radius: 8px;
+  background: #82e2d4;
+  color: #122538;
+  padding: 6px 12px;
+  font: 600 13px system-ui;
+}
+@media (max-width: 950px) and (orientation: landscape), (max-width: 400px) {
+  .tray {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .grid {
+    grid-template-columns: 1fr;
+  }
+  .measurement button {
+    min-height: 24px;
+  }
+  .views {
+    gap: 3px;
+  }
+  .views button {
+    padding: 4px;
+  }
+  .area summary {
+    gap: 6px;
+  }
+}
+@media (max-height: 560px), (max-width: 640px) {
+  .workshop > summary {
+    position: static;
+  }
+  .area {
+    scroll-margin-block: 0;
+  }
+}
+@media (min-width: 1000px) and (min-height: 700px) {
+  nav {
+    position: sticky;
+    top: 35px;
+    z-index: 1;
+    background: #102033;
+    padding: 3px 0;
+    border-bottom: 1px solid #355466;
+  }
+  .area,
+  h3,
+  button,
+  input,
+  select {
+    scroll-margin-top: 82px;
   }
 }
 </style>

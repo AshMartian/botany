@@ -1,0 +1,13 @@
+[package]
+name = "terr-a-material"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "bake"
+path = "bake.rs"
+
+[dependencies]
+mapsynth = { git = "https://github.com/xirtus/Mapsynth", rev = "8b407c5f54c63415d3c180255ff3d35b8b10f9b9" }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }

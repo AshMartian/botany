@@ -33,7 +33,7 @@ test('crew imports and legacy player saves leave Terr-A in the workshop chassis'
   });
   await expect(page.getByText('Select a binary', { exact: false })).toBeVisible();
   await page.getByText('Robot workshop', { exact: false }).click();
-  await page.getByRole('button', { name: 'Atlas', exact: true }).click();
+  await page.locator('#terr-a-width').fill('120');
   await page.keyboard.press('Escape');
   // Simulate a previous release with a valid human GLB saved for the player.
   await page.evaluate(async () => {

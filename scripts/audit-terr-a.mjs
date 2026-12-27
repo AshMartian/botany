@@ -14,15 +14,17 @@ async function audit() {
     args: ['--use-gl=angle', '--use-angle=gl', '--enable-webgl', '--ignore-gpu-blocklist'],
   });
   const builds = [
-    ['Kestrel', 'Kestrel', {}],
-    ['Pioneer', 'Pioneer', {}],
-    ['Atlas', 'Atlas', {}],
     [
-      'Heavy',
-      'Atlas',
-      { width: 130, arms: 130, legs: 130, hips: 130, boots: 130, depth: 130, head: 130 },
+      'Kestrel',
+      { width: 86, depth: 88, legs: 92, arms: 84, head: 92, finish: 'Carbon', optics: 'Twin' },
     ],
-    ['Mixed', 'Kestrel', { width: 80, hips: 130, head: 130, arms: 130, legs: 130, boots: 130 }],
+    ['Pioneer', {}],
+    [
+      'Atlas',
+      { width: 120, depth: 125, legs: 124, arms: 126, boots: 115, hips: 115, finish: 'Hazard' },
+    ],
+    ['Heavy', { width: 130, arms: 130, legs: 130, hips: 130, boots: 130, depth: 130, head: 130 }],
+    ['Mixed', { width: 80, hips: 130, head: 130, arms: 130, legs: 130, boots: 130 }],
   ];
   // Optional earned parts in an isolated browser save. Keep the baseline
   // captures unchanged for comparisons with earlier motion audits.
@@ -33,7 +35,7 @@ async function audit() {
     Heavy: { shoulders: 'Sweep', visor: 'Eclipse', core: 'Seismic', wear: 100 },
   };
   try {
-    for (const [name, preset, overrides] of builds) {
+    for (const [name, overrides] of builds) {
       if (process.env.CHASSIS && !process.env.CHASSIS.split(',').includes(name)) continue;
       const page = await browser.newPage({ viewport: { width: 1080, height: 680 } });
       const errors = [];
@@ -51,10 +53,11 @@ async function audit() {
       await page.locator('#loading_overlay').waitFor({ state: 'hidden' });
       await page.keyboard.press('KeyT');
       await page.locator('summary').filter({ hasText: 'Robot workshop' }).click();
-      await page.getByRole('dialog').getByRole('button', { name: preset, exact: true }).click();
       const kit = process.env.TERR_A_KITS ? kits[name] : {};
       for (const [key, value] of Object.entries({ ...overrides, ...kit })) {
         const control = page.locator('#terr-a-' + key);
+        const area = control.locator('xpath=ancestor::details[1]');
+        if (!(await area.evaluate((e) => e.open))) await area.locator('summary').click();
         if (typeof value === 'string') await control.selectOption(value);
         else await control.fill(String(value));
       }

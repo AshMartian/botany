@@ -1,3 +1,4 @@
+import { fitShell, shellDefaults } from './BodyParts';
 export const dimensions = {
   width: 'Chest width',
   depth: 'Chest depth',
@@ -14,6 +15,7 @@ export const colors = { paint: '#db612e', trim: '#e4ecef', frame: '#19273b', lig
 export function factoryBody() {
   return {
     ...colors,
+    ...shellDefaults(),
     width: 100,
     depth: 100,
     head: 100,
@@ -33,34 +35,6 @@ export function factoryBody() {
     pack: 'Cell',
   };
 }
-export const frames = {
-  Pioneer: factoryBody(),
-  Kestrel: {
-    ...factoryBody(),
-    width: 86,
-    depth: 88,
-    legs: 92,
-    arms: 84,
-    head: 92,
-    paint: '#54c9c6',
-    trim: '#eef6fb',
-    optics: 'Twin',
-    finish: 'Carbon',
-  },
-  Atlas: {
-    ...factoryBody(),
-    width: 120,
-    depth: 125,
-    legs: 124,
-    arms: 126,
-    boots: 115,
-    hips: 115,
-    paint: '#de573a',
-    trim: '#fdc874',
-    light: '#ffb940',
-    finish: 'Hazard',
-  },
-};
 export function equipment(level: number, dug: boolean, green: boolean, landed: boolean) {
   const arms = {
     Bare: '',
@@ -71,17 +45,33 @@ export function equipment(level: number, dug: boolean, green: boolean, landed: b
   return {
     shoulders: {
       Round: '',
+      Guard: '',
+      Petal: '',
+      Mantle: '',
       Sweep: level >= 2 ? '' : 'Level 2',
       Bastion: dug ? '' : 'Excavate a basement',
     },
-    visor: { Classic: '', Horizon: '', Eclipse: level >= 3 ? '' : 'Level 3' },
+    visor: {
+      Classic: '',
+      Screen: '',
+      Goggles: '',
+      Horizon: '',
+      Eclipse: level >= 3 ? '' : 'Level 3',
+    },
     core: {
       Standard: '',
       Seismic: dug ? '' : 'Excavate a basement',
       Nursery: green ? '' : 'Mature a moss bed',
       Orbital: landed ? '' : 'Unload Earth cargo',
     },
-    optics: { Strip: '', Twin: '', Beacon: level >= 3 ? '' : 'Level 3' },
+    optics: {
+      Strip: '',
+      Joy: '',
+      Focus: '',
+      Lenses: '',
+      Twin: '',
+      Beacon: level >= 3 ? '' : 'Level 3',
+    },
     finish: {
       Satin: '',
       Carbon: '',
@@ -126,6 +116,7 @@ export function fittedFrame(data: Partial<Frame>, allowed: Equipment): Frame {
     if (typeof value === 'string' && (allowed[key] as Record<string, string>)[value] === '')
       frame[key] = value;
   }
+  fitShell(frame, data);
   return frame;
 }
 
@@ -155,14 +146,19 @@ export function readFrame(value: unknown, allowed: Equipment) {
     if (typeof source[key] !== 'string' || !Object.hasOwn(allowed[key], source[key]))
       throw Error('Unknown module');
   }
+  fitShell(defaults, source, true);
   return fittedFrame(source, allowed);
 }
 
 export function favoriteName(paint: string, names: string[]) {
   const color = paint.toLowerCase();
-  const preset = Object.entries(frames).find(([, frame]) => frame.paint === color)?.[0];
+  const legacyPaint: Record<string, string> = {
+    '#db612e': 'Ochre red',
+    '#54c9c6': 'Lagoon',
+    '#de573a': 'Vermilion',
+  };
   const swatch = Object.entries(paints).find(([, hex]) => hex === color)?.[0];
-  const base = 'Terr-A ' + (preset ?? swatch ?? color.toUpperCase());
+  const base = 'Terr-A ' + (legacyPaint[color] ?? swatch ?? color.toUpperCase());
   const used = new Set(names.map((name) => name.toLowerCase()));
   let title = base;
   for (let i = 2; used.has(title.toLowerCase()); i++) title = base + ' ' + i;
