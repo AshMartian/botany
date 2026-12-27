@@ -1,7 +1,7 @@
 import { useColonyStore } from '@/stores/colonyStore';
 import { AIR, airAt } from './Climate';
 import { useProductionStore } from '@/stores/productionStore';
-import { patchKey } from '@/models/biology/Wilderness';
+import { localCover } from '@/models/biology/ForestGrid';
 import { DOME, MAT } from '@/models/biology/Biosphere';
 import { marsSky } from './MarsSky';
 import {
@@ -262,10 +262,7 @@ export function installAtmosphere(
     const sites = toRaw(buildings.placedBuildings);
     const bio = toRaw(production.data).biology;
     const vegetation = (px: number, pz: number) => {
-      const cell = bio?.wild?.[patchKey({ x: px + originX, z: pz + originZ })];
-      const cover = (p?: { growth: number; health?: number }) =>
-        p ? p.growth * (p.health ?? 1) : 0;
-      let green = 0.5 * cover(cell?.mat) + 0.5 * cover(cell?.plant);
+      let green = localCover(bio, { x: px + originX, z: pz + originZ });
       for (const site of sites) {
         const growth =
           site.blueprintId === SEEDER

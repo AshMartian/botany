@@ -1,6 +1,7 @@
 import '@/stores/terrainStore';
 import { FreeCamera, Mesh, MeshBuilder, NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { expect, it, vi } from 'vitest';
+import { newBiosphere } from '@/models/biology/Biosphere';
 import { pioneerSeed } from '@/models/biology/FlowerGenes';
 import { matSoilCap, type Wilderness } from '@/models/biology/Wilderness';
 import { paintWild, wildView } from '@/services/WildView';
@@ -27,7 +28,7 @@ it('batches wild strains, follows terrain and origin shifts and releases distant
   try {
     new FreeCamera('player', Vector3.Zero(), scene);
     setSurfaceQuality(scene, 'high');
-    const w = field(),
+    const w = { ...newBiosphere(), wild: field() },
       draw = wildView(scene, (x) => x * 0.1);
     draw(w, { x: 0, z: 0 }, 1);
     expect(scene.meshes).toHaveLength(1);

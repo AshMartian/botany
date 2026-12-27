@@ -1,3 +1,5 @@
+import { atlasWidth, atlasHeight, forestAtlas } from './ForestAtlas';
+import type { Biosphere } from '../biology/Biosphere';
 import {
   Engine,
   Scene,
@@ -12,6 +14,7 @@ import {
   MeshBuilder,
   StandardMaterial,
   Texture,
+  RawTexture,
   HemisphericLight,
   DirectionalLight,
   VertexData,
@@ -178,6 +181,7 @@ export default class PlanetRenderer {
   private destination: Mesh;
   private waterMaterial: ShaderMaterial;
   private waterMesh: Mesh;
+  private forestLayer?: { mesh: Mesh; map: RawTexture };
   private resize = () => this.engine.resize();
   private resizeObserver: ResizeObserver;
   private render = () => this.scene.render();
@@ -382,6 +386,45 @@ export default class PlanetRenderer {
     this.destination.setEnabled(true);
     this.destination.isPickable = false;
     this.destination.position.copyFromFloats(...this.xyz(toGlobe(point, GLOBE_RADIUS + 0.0000001)));
+  }
+  setForest(bio?: Biosphere) {
+    if (!bio?.forest) {
+      this.forestLayer?.mesh.setEnabled(false);
+      return;
+    }
+    const pixels = forestAtlas(bio);
+    if (this.forestLayer) {
+      this.forestLayer.mesh.setEnabled(true);
+      this.forestLayer.map.update(pixels);
+      return;
+    }
+    const mesh = MeshBuilder.CreateSphere(
+      'atlasVegetation',
+      { diameter: GLOBE_RADIUS * 2, segments: 96 },
+      this.scene
+    );
+    mesh.isPickable = false;
+    const map = RawTexture.CreateRGBATexture(
+      pixels,
+      atlasWidth,
+      atlasHeight,
+      this.scene,
+      false,
+      false,
+      Texture.BILINEAR_SAMPLINGMODE
+    );
+    map.hasAlpha = true;
+    map.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const material = new StandardMaterial('atlasVegetation', this.scene);
+    material.diffuseTexture = map;
+    material.emissiveTexture = map;
+    material.emissiveColor = new Color3(0.13, 0.16, 0.12);
+    material.useAlphaFromDiffuseTexture = true;
+    material.specularColor = Color3.Black();
+    material.zOffset = -0.5;
+    mesh.alphaIndex = -1;
+    mesh.material = material;
+    this.forestLayer = { mesh, map };
   }
   setWaterLevel(level: number, visible: boolean): void {
     this.waterMaterial.setFloat('level', level / 512);

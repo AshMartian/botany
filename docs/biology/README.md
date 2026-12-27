@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Watch one moss patch become a forest](wild-forest.mp4) · [Grow a tree outdoors](#grow-a-tree-outdoors) · [Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
+[Watch a region turn green from orbit](regional-forest.mp4) · [See how forest simulation scales](#regional-forests) · [Grow a tree outdoors](#grow-a-tree-outdoors) · [Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
 
 [Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4) · [Breed a glowing hybrid](encyclopedia.mp4)
 
@@ -104,15 +104,59 @@ A mature dome adds one job and, at 50% forest, six recreation spaces. Leave a cl
 
 ### Beyond the sprayer
 
-[Watch the 35-second timelapse](wild-forest.mp4) · [View the woodland](wild-forest.jpg)
+[Watch a region turn green](regional-forest.mp4) · [View the woodland](wild-forest.jpg)
 
 Plant one packet of Frostveil moss and watch **Wild growth across the colony** in Outdoor planting. The tank runs dry after 90 seconds on one unit of water. A healthy pioneer can release its first spores before then. Descendants disperse from their own roots, even after the original machine is removed. They sample local soil, temperature and pressure, contribute to carbon capture and leave room for buildings.
 
 After **Forest succession**, fertile mats can shelter windborne seeds. Flowers and fungi need Bio level 3, vines need level 5 and trees need level 7. Each type still has to survive the local climate. A hardy strain from the workbench can spread directly into suitable soil. The encyclopedia records up to six generations of variation per wild lineage. Later generations carry the last strain forward.
 
-Wild pioneers build soil up to 74% quality. A plant that finishes withering returns more nutrients to the four-metre square beneath its roots, up to 100% quality. A fully grown pioneer adds nine percentage points, a tree adds 24 and other plants add 14. Smaller plants add less. This applies to outdoor plants and ground beds inside domes and glasshouses. You can excavate the enriched ground later. The simulation supports 384 occupied squares per save with room for one mat and one taller plant in each.
+Wild pioneers build soil up to 74% quality. Withering returns nutrients up to 100% quality. In a managed plot, a fully grown pioneer adds nine percentage points, a tree adds 24 and other plants add 14 to the four-metre square beneath their roots. Smaller plants give less. Wild stands recycle litter across the stand, weighted by population and growth. Excavating either kind of ground recovers soil.
 
-The recording follows 56 minutes and 40 seconds of accelerated gameplay in a staged Bio level 7 colony. The lab made one packet and the seeder sprayed it once. The camera follows a scripted route over level terrain. Two air terminals and two solar mirrors receive continuous operating credit for the climate simulation. The recording skips their resource supply chain. Plant counts, soil readings and the changing atmosphere come from the game.
+### Regional forests
+
+[Watch the 29.5-second regional timelapse](regional-forest.mp4)
+
+The recording starts with one Frostveil packet at Bio level 7. The tank empties after 90 simulation seconds. At 0:11 the camera switches to the orbital atlas and the recording releases all individual wild plant meshes. The white dot marks the colony. At 0:20 the camera descends over the grouped canopy, then enters the trees on foot.
+
+The run uses the game's atmosphere, forest, atlas and plant renderers with accelerated clocks, scripted cameras and staged terrain. Two solar mirrors and two air terminals receive continuous operating credit. Their resource supply chain is omitted. The numbers are specific to this colony and placement.
+
+| At 71 minutes 40 seconds | Result |
+| --- | ---: |
+| Chunks reached | 112 |
+| Occupied stands | 5,697 |
+| Estimated wild population | 119,142 |
+| Estimated trees included | 25,238 |
+| Regional forest JSON | 137,996 bytes |
+| Complete biology JSON including the shared species catalog | 147,177 bytes |
+| Individual plant instances in the final high-quality view | 606 |
+| Distant groups sharing one canopy mesh | 431 |
+
+The complete biology object survived an IndexedDB write and read unchanged. In a separate 64-second sample starting at this point the atmosphere and outdoor simulation averaged 1.56 ms per simulated second, with a 95th percentile of 2.4 ms. This local Chromium measurement excludes rendering, storage and the other colony systems.
+
+#### What the game saves
+
+- A terrain chunk spans 128 m. Its 8 × 8 grid of 16 m stands follows the surface. The game stores only occupied or previously enriched stands. A stand holds two populations, a pioneer mat and a taller layer, across up to sixteen four-metre root sites.
+- Each record uses 18 bytes, encoded as 24 characters in the JSON save. It stores the stand index, fertility, a 16-bit clearance mask and the two populations' species IDs, ages and health. A full chunk uses 1,536 characters plus its key. The encyclopedia holds each strain's genes once. Individual managed plants, dig remainders and precise local compost remain separate.
+- During active play, each second advances a different group of chunks by 16 simulation seconds. Local climate, available soil, research and a deterministic shelter field control survival and recruitment. Wind carries descendants into neighbouring stands. Camera position never drives succession. The shelter field uses world coordinates so no terrain mesh has to be loaded.
+- The old 384-cell ceiling is gone. CPU and save size still increase with the number of occupied stands. Offscreen populations are estimates. The game preserves their dominant strain and growth phase. It does not track each wild tree's exact history. On migration the oldest living strain in each layer leads the stand, other discoveries stay in the encyclopedia, and the fine soil records survive. Individual wild plants can move on this first conversion.
+
+#### What the client reconstructs
+
+| Quality | Individual plant range | Grouped canopy range |
+| --- | ---: | ---: |
+| Low | 14 m | 84 m |
+| Balanced | 27 m | 152 m |
+| High | 40 m | 245 m |
+
+These are nominal distances to stand centres. The transition to grouped trees varies by up to 7 m between stands, and the outer edge fades. Balanced and High show detailed growth and fruit within 9 m. Farther away, strains share instanced meshes, then a whole stand becomes one canopy instance. The atlas and terrain use stand coverage. Adjacent terrain tiles share an interpolation border. The generated colour layer stays out of the persisted terrain edit queue.
+
+Two disposable caches hold up to 192 decoded chunk payloads and 2,048 summaries. Deterministic world coordinates reconstruct root locations after travel or reload. The tests in [ForestGrid.spec.ts](../../src/tests/features/ForestGrid.spec.ts) exercise eviction, regional saves, old save conversion, map projection, climate loss and tile seams. [Wilderness.spec.ts](../../src/tests/features/Wilderness.spec.ts) covers a complete growing colony after removal of its seeder.
+
+#### Earlier field study
+
+[Watch the original 35-second run](wild-forest.mp4)
+
+This earlier capture used the original individual-plant simulation. The recording follows 56 minutes and 40 seconds of accelerated gameplay in a staged Bio level 7 colony. The lab made one packet and the seeder sprayed it once. The camera follows a scripted route over level terrain. Two air terminals and two solar mirrors receive continuous operating credit for the climate simulation. The recording skips their resource supply chain. Plant counts, soil readings and the changing atmosphere come from the game.
 
 | Film time | Observation |
 | --- | --- |

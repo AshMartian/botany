@@ -1,6 +1,7 @@
 import { advanceStands, validStands, type OutdoorStand } from './Outdoor';
 import { rotationYaw } from '../building/FoundationFootprint';
-import { decompose, patchKey, validWild, type Wilderness } from './Wilderness';
+import { type Forest, standAt, validForest } from './ForestGrid';
+import { ground, decompose, patchKey, validWild, type Wilderness } from './Wilderness';
 import type { Atmosphere } from '../scene/AirSample';
 import type { PlantKind } from './FlowerGenes';
 import { type Botany, validBook, discoverGrove, labTick } from './Botany';
@@ -88,6 +89,7 @@ export interface Biosphere {
   planterProduce?: Record<string, number>;
   stands?: Record<string, OutdoorStand>;
   wild?: Wilderness;
+  forest?: Forest;
   waste: number;
   beds: Record<string, Habitat>;
   patches: Record<string, SoilPatch>;
@@ -155,6 +157,7 @@ export function validBiosphere(b: Biosphere) {
     (b.botany === undefined || validBook(b.botany)) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
     (b.stands === undefined || validStands(b.stands)) &&
+    (b.forest === undefined || validForest(b.forest, b.botany)) &&
     (b.wild === undefined || validWild(b.wild)) &&
     (b.planterProduce === undefined ||
       (record(b.planterProduce) && Object.values(b.planterProduce).every((n) => whole(n)))) &&
@@ -204,7 +207,7 @@ export function validBiosphere(b: Biosphere) {
 // Overlaps use the richer soil, never two payouts for one scoop.
 export function soilAt(bio: Biosphere | undefined, point: Point2) {
   let patch: SoilPatch | undefined = bio?.wild?.[patchKey(point)];
-  let quality = patch?.quality ?? 0;
+  let quality = Math.max(patch?.quality ?? 0, standAt(bio?.forest, point)?.soil ?? 0);
   if (bio)
     for (const p of Object.values(bio.patches)) {
       const d = Math.hypot(point.x - p.x, point.z - p.z);
@@ -218,7 +221,11 @@ export function soilAt(bio: Biosphere | undefined, point: Point2) {
   return { quality, fraction: quality * 0.75, patch };
 }
 export function splitGround(bio: Biosphere | undefined, point: Point2, count: number) {
-  const { fraction, patch } = soilAt(bio, point);
+  const sample = soilAt(bio, point);
+  const fraction = sample.fraction;
+  // Only digging allocates a fine-grained exception. Climate probes and
+  // reads of remote terrain must never enlarge a save.
+  const patch = sample.patch ?? (fraction && bio && count ? ground(bio, point) : undefined);
   if (!patch || !count) return { regolith: count, soil: 0 };
   const mix = count * fraction + patch.carry;
   const soil = Math.floor(mix);

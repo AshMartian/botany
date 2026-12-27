@@ -36,13 +36,16 @@
 
 <script setup lang="ts">
 import performanceService from '@/services/PerformanceService';
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { computed, toRaw, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { clampPoint, chunkAt, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
 import {
   buildSurveyPositions,
   sampleSurvey,
   type SurveyTile,
 } from '@/models/navigation/SurveyTile';
+import { useProductionStore } from '@/stores/productionStore';
+import { period, stride } from '@/models/biology/ForestGrid';
+import { paintForestTile } from '@/models/navigation/ForestAtlas';
 import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import { SurveyOverview } from '@/models/navigation/SurveyOverview';
@@ -138,6 +141,9 @@ interface LoadedTile extends SurveyTile {
 const tiles = new Map<string, LoadedTile>();
 const MAX_CACHE_TILES = 16;
 const terrain = useTerrainStore();
+const production = useProductionStore();
+const vegetation = new WeakMap<LoadedTile, { data: string; image: HTMLCanvasElement }>();
+watch(() => Math.floor((production.data.biology?.forest?.time ?? -1) / period), draw);
 
 function screen(point: MapPoint, width: number, height: number): { x: number; y: number } {
   let dx = point.x - center.value.x;
@@ -221,6 +227,24 @@ function drawMeasured(): void {
       (tile.image instanceof HTMLCanvasElement || (tile.image.complete && tile.image.naturalWidth))
     )
       ctx.drawImage(tile.image, left, top, sizeX, size);
+    const bio = toRaw(production.data.biology);
+    const data = bio?.forest?.chunks[tile.x + '_' + tile.z];
+    if (bio && data) {
+      let cached = vegetation.get(tile);
+      if (!cached || cached.data !== data) {
+        const image = document.createElement('canvas');
+        image.width = image.height = stride;
+        const context = image.getContext('2d');
+        if (context) {
+          const pixels = context.createImageData(stride, stride);
+          paintForestTile(bio, data, pixels.data);
+          context.putImageData(pixels, 0, 0);
+          cached = { data, image };
+          vegetation.set(tile, cached);
+        }
+      }
+      if (cached) ctx.drawImage(cached.image, left, top, sizeX, size);
+    }
     if (props.water && tile.positions) {
       if (!tile.flood || tile.floodLevel !== props.level) {
         const overlay = document.createElement('canvas');

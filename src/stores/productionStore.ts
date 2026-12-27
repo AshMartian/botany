@@ -803,6 +803,7 @@ export const useProductionStore = defineStore('production', {
           (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId)
         ) &&
         !Object.keys(this.data.biology?.stands ?? {}).length &&
+        !this.data.biology?.forest &&
         !Object.values(this.data.biology?.wild ?? {}).some((c) => c.mat || c.plant) &&
         !Object.keys(this.data.biology?.planters ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length

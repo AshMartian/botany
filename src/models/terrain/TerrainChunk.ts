@@ -294,7 +294,7 @@ export default class TerrainChunk {
     if (this.splatBuffer && this.splatMap) {
       this.screeDirty = true;
       bakeCavity(this.splatBuffer, this.splatResolution, positions, this.resolution);
-      this.splatMap.update(this.splatBuffer);
+      this.uploadSplat();
     }
     this.mesh.refreshBoundingInfo();
   }
@@ -437,9 +437,43 @@ export default class TerrainChunk {
 
     if (modified) {
       if (channel === 'dug') this.screeDirty = true;
-      this.splatMap.update(this.splatBuffer);
+      this.uploadSplat();
       this.scheduleSplatPersist();
     }
+  }
+
+  // The base splat belongs to irrigation and digging. Never put derived
+  // forest pixels into the durable override queue, even when a player digs
+  // through them. One texture upload covers the entire streamed chunk.
+  private forestCover?: Uint8Array;
+  public setForestCover(standGrid: Uint8Array) {
+    const res = this.splatResolution,
+      n = Math.sqrt(standGrid.length);
+    const pixels = new Uint8Array(res * res);
+    for (let z = 0; z < res; z++)
+      for (let x = 0; x < res; x++) {
+        const u = 0.5 + (x * (n - 2)) / (res - 1),
+          v = 0.5 + (z * (n - 2)) / (res - 1);
+        const du = u - Math.floor(u),
+          dv = v - Math.floor(v);
+        const i = Math.floor(v) * n + Math.floor(u);
+        const top = standGrid[i] * (1 - du) + standGrid[i + 1] * du;
+        const bottom = standGrid[i + n] * (1 - du) + standGrid[i + n + 1] * du;
+        pixels[z * res + x] = Math.round(top * (1 - dv) + bottom * dv);
+      }
+    this.forestCover = pixels.some(Boolean) ? pixels : undefined;
+    this.uploadSplat();
+  }
+  private uploadSplat() {
+    if (!this.splatBuffer || !this.splatMap) return;
+    if (!this.forestCover) {
+      this.splatMap.update(this.splatBuffer);
+      return;
+    }
+    const composite = this.splatBuffer.slice();
+    for (let i = 0; i < this.forestCover.length; i++)
+      composite[4 * i] = Math.max(composite[4 * i], this.forestCover[i]);
+    this.splatMap.update(composite);
   }
 
   private scheduleSplatPersist(): void {
@@ -560,7 +594,7 @@ export default class TerrainChunk {
       if (padsChanged && this.splatMap) {
         this.biome?.updateTracks(sites, origin);
         bakeAprons(this.splatBuffer, this.splatResolution, this.size, clearances);
-        this.splatMap.update(this.splatBuffer);
+        this.uploadSplat();
       }
       // Only remove obstructing gravel and basalt. Roads must not repaint
       // the biome or create the vehicle tracks used for factory entrances.
@@ -645,6 +679,7 @@ export default class TerrainChunk {
       this.splatMap.dispose();
       this.splatMap = null;
       this.splatBuffer = null;
+      this.forestCover = undefined;
     }
 
     if (this.mesh) {

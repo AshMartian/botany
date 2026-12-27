@@ -5,7 +5,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { ripe, fruitFood } from '@/models/biology/Garden';
-import { wildStats } from '@/models/biology/Wilderness';
+import { forestStats } from '@/models/biology/ForestGrid';
 import { progress } from '@/models/biology/Botany';
 import {
   fieldClimate,
@@ -23,7 +23,7 @@ const production = useProductionStore(),
   buildings = useBuildingStore(),
   colony = useColonyStore();
 const bio = computed(() => production.data.biology);
-const wild = computed(() => wildStats(bio.value?.wild));
+const wild = computed(() => forestStats(bio.value));
 const level = computed(() => progress(bio.value).level);
 const stand = computed(() => bio.value?.stands?.[props.id]);
 const plants = computed(() => stand.value?.plants ?? []);
@@ -215,8 +215,14 @@ const pct = (value: number) => Math.floor(100 * value + 1e-8) + '%';
     >
     <div class="wild" v-if="wild.count">
       <strong>Wild growth across the colony</strong>
-      <span>{{ wild.count }} plants · {{ wild.trees }} trees · Gen {{ wild.generation }}</span>
-      <span>Wild plants rely on local conditions and use no tank water.</span>
+      <span
+        >Est. {{ wild.count.toLocaleString() }} plants · {{ wild.trees.toLocaleString() }} trees ·
+        Gen {{ wild.generation }}</span
+      >
+      <span
+        >{{ Object.keys(bio?.forest?.chunks ?? {}).length.toLocaleString() }} terrain chunks · Wild
+        plants keep growing while you travel.</span
+      >
     </div>
     <template v-if="specimen">
       <div class="monitor">

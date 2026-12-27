@@ -178,8 +178,7 @@ export function advanceStands(
       else {
         if (p.genes.pioneer) pioneers++;
         p.age = Math.min(spreadSeconds, p.age + 1);
-        if (p.age === 24)
-          flights.push({ x: center.x + p.x, z: center.z + p.z, genes: p.genes, drift: 0 });
+        if (p.age === 24) flights.push({ x: center.x + p.x, z: center.z + p.z, genes: p.genes });
         if (p.age === spreadSeconds && !parent) parent = p;
       }
       return true;

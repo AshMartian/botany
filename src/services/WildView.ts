@@ -1,3 +1,6 @@
+import { canopyView, visitForest } from './ForestLod';
+import type { Biosphere } from '@/models/biology/Biosphere';
+import { chunkOrigin, standSize, stride, localCover, standAt } from '@/models/biology/ForestGrid';
 import { Matrix, Mesh, Quaternion, TransformNode, Vector3, type Scene } from '@babylonjs/core';
 import { kindOf } from '@/models/biology/FlowerGenes';
 import { fruitStage } from '@/models/biology/PlantCondition';
@@ -9,6 +12,30 @@ import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import { getSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 import type TerrainChunk from '@/models/terrain/TerrainChunk';
 
+// Sample one ring outside the tile. Adjacent tiles interpolate the same
+// coarse field across seams. Only the render texture receives this layer.
+const maps = new WeakMap<TerrainChunk, Uint8Array>();
+export function paintRegions(chunks: Iterable<TerrainChunk>, bio: Biosphere | undefined) {
+  for (const chunk of chunks) {
+    const old = maps.get(chunk);
+    if (!bio?.forest && !old) continue;
+    const mesh = chunk.getMesh();
+    if (!mesh?.isVisible || mesh.isDisposed()) continue;
+    const base = chunkOrigin(chunk.key);
+    const field = new Uint8Array((stride + 2) ** 2);
+    for (let z = -1; z <= stride; z++)
+      for (let x = -1; x <= stride; x++) {
+        const p = { x: base.x + (x + 0.5) * standSize, z: base.z + (z + 0.5) * standSize };
+        const s = standAt(bio?.forest, p);
+        if (!s) continue;
+        const shade = Math.min(1, s.soil * 0.88 + localCover(bio, p) * 0.63);
+        field[(z + 1) * (stride + 2) + x + 1] = Math.round(shade * 15) * 17;
+      }
+    if (old ? old.every((v, i) => v === field[i]) : !field.some(Boolean)) continue;
+    chunk.setForestCover(field);
+    maps.set(chunk, field);
+  }
+}
 const painted = new WeakMap<TerrainChunk, Map<string, number>>();
 
 // Reconcile the actual streamed tiles, including neighbours across a seam.
@@ -94,36 +121,46 @@ function update(batch: Batch, samples: Sample[], near: boolean) {
 // rebuild their branching geometry and fruit as they mature.
 export function wildView(scene: Scene, ground: (x: number, z: number) => number | undefined) {
   const batches = new Map<string, Batch>();
+  const canopies = canopyView(scene);
   const root = new TransformNode('wild-growth', scene);
   let elapsed = 1;
-  return (wild: Wilderness | undefined, origin: Point2, dt: number) => {
+  return (bio: Biosphere | undefined, origin: Point2, dt: number) => {
+    const wild = bio?.wild;
     elapsed += dt;
-    if (elapsed < 0.25 || (!wild && !batches.size)) return;
+    if (elapsed < 0.25) return;
     elapsed = 0;
     const eye = scene.activeCamera?.globalPosition;
     const low = getSurfaceQuality(scene) === 'low';
     const groups = new Map<string, Sample[]>();
+    const collect = (p: WildPlant) => {
+      if (!eye || !p.growth) return;
+      const x = p.x - origin.x,
+        z = p.z - origin.z;
+      const distance = (eye.x - x) ** 2 + (eye.z - z) ** 2;
+      const limit = kindOf(p.genes) === 'tree' ? (low ? 38 : 120) : low ? 18 : 72;
+      if (distance > limit ** 2) return;
+      const y = ground(x, z);
+      if (y === undefined) return;
+      const d2 = distance + (eye.y - y) ** 2;
+      if (d2 > limit ** 2) return;
+      const near = !low && d2 < 9 ** 2;
+      const key = near
+        ? [p.genes.key, Math.ceil(p.growth * 12), fruitStage(p)].join(':')
+        : p.genes.key;
+      let group = groups.get(key);
+      if (!group) groups.set(key, (group = []));
+      group.push({ p, x, y, z });
+    };
+
+    // Legacy individual saves are visible until their first simulation tick.
     if (eye && wild)
-      for (const c of Object.values(wild))
-        for (const p of [c.mat, c.plant]) {
-          if (!p || !p.growth) continue;
-          const x = p.x - origin.x,
-            z = p.z - origin.z;
-          const distance = (eye.x - x) ** 2 + (eye.z - z) ** 2;
-          const limit = kindOf(p.genes) === 'tree' ? (low ? 38 : 120) : low ? 18 : 72;
-          if (distance > limit ** 2) continue;
-          const y = ground(x, z);
-          if (y === undefined) continue;
-          const d2 = distance + (eye.y - y) ** 2;
-          if (d2 > limit ** 2) continue;
-          const near = !low && d2 < 9 ** 2;
-          const key = near
-            ? [p.genes.key, Math.ceil(p.growth * 12), fruitStage(p)].join(':')
-            : p.genes.key;
-          let group = groups.get(key);
-          if (!group) groups.set(key, (group = []));
-          group.push({ p, x, y, z });
-        }
+      for (const c of Object.values(wild)) {
+        if (c.mat) collect(c.mat);
+        if (c.plant) collect(c.plant);
+      }
+    canopies(
+      eye && bio ? visitForest(bio, origin, eye, getSurfaceQuality(scene), ground, collect) : []
+    );
     for (const [key, batch] of batches)
       if (!groups.has(key)) {
         batch.node.dispose();

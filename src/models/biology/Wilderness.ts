@@ -1,26 +1,48 @@
+import { createNoise2D } from 'simplex-noise';
 import alea from 'alea';
 import { BuildRegistry } from '../building/BuildRegistry';
 import type { ProductionSite } from '../machines/Production';
 import { worldPosition, type Point2 } from '../machines/Spatial';
 import type { Atmosphere } from '../scene/AirSample';
 import { soilAt, type Biosphere, type SoilPatch } from './Biosphere';
-import { discover, progress } from './Botany';
+import { book, discover, progress } from './Botany';
 import {
   kindOf,
   validPlot,
   varyPlant,
+  resistance,
   wildPlant,
   type FlowerGenes,
   type FlowerPlot,
 } from './FlowerGenes';
-import { growPlant } from './GrovePlants';
-import { advanceVitality, habitatFit, outdoorLevel, surfaceClimate } from './PlantClimate';
+import {
+  chunkAt,
+  chunkOrigin,
+  standCenter,
+  standAt,
+  standIndex,
+  onMap,
+  standSize,
+  layers,
+  period,
+  capacity,
+  maturity,
+  lifespan,
+  population,
+  standSeed,
+  newForest,
+  packChunk,
+  readChunk,
+  type Stand,
+  type Layer,
+  type Cohort,
+} from './ForestGrid';
+import { habitatFit, outdoorLevel, surfaceClimate } from './PlantClimate';
 import { crown } from './PlantSpace';
 
-// World-space cells survive origin changes and the loss of the original
-// sprayer. One pioneer mat and one taller plant can share a soil sample.
+// Sparse four-metre exceptions keep precise excavation remainders and
+// managed compost. Previous saves can also contain individual wild plants.
 export const cellSize = 4;
-export const wildLimit = 384;
 export const matSoilCap = 0.74;
 const driftLimit = 6;
 export interface WildPlant extends FlowerPlot, Point2 {
@@ -34,18 +56,15 @@ export interface WildPatch extends SoilPatch {
 export type Wilderness = Record<string, WildPatch>;
 export interface SeedFlight extends Point2 {
   genes: FlowerGenes;
-  drift: number;
   age?: number;
 }
 const cell = (n: number) => Math.round(n / cellSize);
 export const patchKey = (p: Point2) => cell(p.x) + ',' + cell(p.z);
 const keyAt = (p: Point2) => ({ x: cell(p.x) * cellSize, z: cell(p.z) * cellSize });
-const layers = ['plant', 'mat'] as const;
 const range = (n: number, hi: number) => Number.isFinite(n) && n >= 0 && n <= hi;
 
 export function validWild(w: Wilderness) {
   if (!w || typeof w !== 'object' || Array.isArray(w)) return false;
-  if (Object.values(w).filter((c) => c?.mat || c?.plant).length > wildLimit) return false;
   return Object.entries(w).every(([k, c]) => {
     if (
       !c ||
@@ -77,7 +96,7 @@ export function validWild(w: Wilderness) {
     });
   });
 }
-function ground(b: Biosphere, point: Point2) {
+export function ground(b: Biosphere, point: Point2) {
   const fields = (b.wild ??= {});
   return (fields[patchKey(point)] ??= { ...keyAt(point), quality: 0, carry: 0, radius: cellSize });
 }
@@ -90,24 +109,6 @@ export function decompose(b: Biosphere, point: Point2, plot: FlowerPlot) {
   const c = ground(b, point);
   const mass = kindOf(plot.genes) === 'tree' ? 0.24 : plot.genes.pioneer ? 0.09 : 0.14;
   c.quality = Math.min(1, before + mass * plot.growth);
-}
-
-export function wildStats(w?: Wilderness) {
-  let count = 0,
-    trees = 0,
-    generation = 0,
-    cover = 0;
-  for (const c of Object.values(w ?? {}))
-    for (const layer of layers) {
-      const p = c[layer];
-      if (!p || p.health === 0) continue;
-      count++;
-      const tree = kindOf(p.genes) === 'tree';
-      if (tree) trees++;
-      generation = Math.max(generation, p.genes.generation);
-      cover += p.growth * (p.health ?? 1) * (tree ? 2 : 1);
-    }
-  return { count, trees, generation, cover };
 }
 
 export function clearOfWild(w: Wilderness | undefined, point: Point2, radius: number) {
@@ -127,19 +128,66 @@ export function clearOfWild(w: Wilderness | undefined, point: Point2, radius: nu
   return true;
 }
 
-function obstacles(b: Biosphere, sites: readonly ProductionSite[], origin: Point2) {
-  const solid: (Point2 & { radius: number })[] = [];
-  for (const site of sites) {
-    if (['terrain_pad_01', 'mycelium_bed_01', 'hauler_01'].includes(site.blueprintId)) continue;
-    const at = worldPosition(site, origin);
-    const radius = BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2;
-    solid.push({ ...at, radius: radius + 0.5 });
-    for (const p of b.stands?.[site.id]?.plants ?? [])
-      solid.push(crown({ x: at.x + p.x, z: at.z + p.z }, p.genes));
-  }
-  return solid;
+// A fixed shelter field gives broad exposed ridges and smaller pockets of
+// favourable ground. It works on unloaded terrain and needs no noise map in
+// the save. Even an exposed site has a chance to host a hardy pioneer.
+const wind = createNoise2D(alea('martian-shelter'));
+function exposed(p: Point2) {
+  const shelter =
+    0.76 +
+    0.65 * wind(p.x / 319, p.z / 319) +
+    0.4 * wind(p.x / 106, p.z / 106) +
+    0.19 * wind(p.x / 41, p.z / 41);
+  const gaps = Math.min(15, 16 - Math.round(16 * shelter));
+  if (gaps <= 0) return 0;
+  let mask = 0;
+  const phase = standSeed(p) >>> 16;
+  for (let k = 0; k < gaps; k++) mask |= 1 << ((phase + k * 7) & 15);
+  return mask;
 }
 
+// Only test a 4 m footprint mask where a structure or managed plot actually
+// overlaps a stand. The same mask is respected at every level of detail.
+function clearances(b: Biosphere, sites: readonly ProductionSite[], origin: Point2) {
+  const masks = new Map<string, number>();
+  function reserve(at: Point2, r: number) {
+    const x0 = Math.floor((at.x - r) / 4),
+      z0 = Math.floor((at.z - r) / 4);
+    for (let x = x0; x * 4 <= at.x + r; x++)
+      for (let z = z0; z * 4 <= at.z + r; z++) {
+        if ((x * 4 + 2 - at.x) ** 2 + (z * 4 + 2 - at.z) ** 2 > r * r) continue;
+        const key = Math.floor(x / 4) + ',' + Math.floor(z / 4);
+        masks.set(key, (masks.get(key) ?? 0) | (1 << ((x & 3) + 4 * (z & 3))));
+      }
+  }
+  for (const site of sites) {
+    if (['terrain_pad_01', 'mycelium_bed_01', 'hauler_01'].includes(site.blueprintId)) continue;
+    const center = worldPosition(site, origin);
+    reserve(center, (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) + 2.3);
+    for (const p of b.stands?.[site.id]?.plants ?? [])
+      reserve({ x: center.x + p.x, z: center.z + p.z }, crown(p, p.genes).radius + 2);
+  }
+  return (p: Point2) =>
+    exposed(p) | (masks.get(Math.floor(p.x / standSize) + ',' + Math.floor(p.z / standSize)) ?? 0);
+}
+
+const directions = [
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+  [0, -1],
+  [1, -1],
+];
+function native(seed: number) {
+  const i = seed % 12;
+  return wildPlant('surface', i, i < 7 ? 'tree' : i < 9 ? 'vine' : i === 9 ? 'mushroom' : 'flower');
+}
+
+// The camera never participates. A different stripe of terrain gets its
+// accumulated 16 seconds on each production tick, including unloaded chunks.
 export function advanceWild(
   b: Biosphere,
   sites: readonly ProductionSite[],
@@ -147,104 +195,167 @@ export function advanceWild(
   air: Atmosphere | undefined,
   flights: SeedFlight[]
 ) {
-  if (!b.wild && !flights.length) return;
-  const cells = Object.values(b.wild ?? {});
+  const legacy = Object.values(b.wild ?? {}).filter((s) => s.mat || s.plant);
+  if (!b.forest && !flights.length && !legacy.length) return;
+  const forest = (b.forest ??= newForest());
+  const now = ++forest.time;
+  const due = Object.keys(forest.chunks)
+    .filter((key) => {
+      const [x, z] = key.split('_').map(Number);
+      return (x * 5 + z * 3 + now) % period === 0;
+    })
+    .sort();
+  if (!due.length && !flights.length && !legacy.length) return;
   const level = progress(b).level;
-  let total = cells.filter((c) => c.mat || c.plant).length;
-  let mats = cells.filter((c) => c.mat).length;
-  let plants = cells.filter((c) => c.plant).length;
-  const fixed = obstacles(b, sites, origin);
-  const blocked = (p: Point2, r: number) =>
-    fixed.some(
-      (f) => Math.abs(f.x - p.x) < f.radius + r && Math.hypot(f.x - p.x, f.z - p.z) < f.radius + r
-    );
-  function establish(at: Point2, g: FlowerGenes, source?: SeedFlight) {
+  const catalog = book(b).species;
+  const mask = clearances(b, sites, origin);
+  const pending = new Map<string, Map<number, Stand>>();
+  function edit(key: string) {
+    let tile = pending.get(key);
+    if (!tile) {
+      tile = new Map();
+      const data = forest.chunks[key];
+      if (data) for (const s of readChunk(data)) tile.set(s.index, { ...s });
+      pending.set(key, tile);
+    }
+    return tile;
+  }
+  function target(point: Point2) {
+    const tile = edit(chunkAt(point)),
+      index = standIndex(point);
+    const s = tile.get(index) ?? { index, soil: 0, blocked: mask(point) };
+    return { tile, s };
+  }
+  // Compact old individual saves once. Preserve every discovered lineage
+  // and the exact soil beneath it. Oldest living cohort leads each layer.
+  for (const cell of legacy)
+    for (const layer of layers) {
+      const p = cell[layer];
+      if (!p) continue;
+      discover(b, p.genes);
+      if (onMap(p)) {
+        const { tile, s } = target(standCenter(chunkOrigin(chunkAt(p)), standIndex(p)));
+        const age = Math.max(1, Math.round(p.growth * maturity(p.genes)) + p.age);
+        const life = Math.max(1, 18 + Math.round((p.health ?? 1) * 100) - (p.wither ?? 0));
+        const prior = s[layer];
+        if (
+          !prior ||
+          (prior.life <= 18 && life > 18) ||
+          (prior.life > 18 === life > 18 && prior.age < age)
+        )
+          s[layer] = { key: p.genes.key, age, life };
+        s.soil = Math.max(s.soil, cell.quality);
+        tile.set(s.index, s);
+      }
+      delete cell[layer];
+    }
+  function settle(point: Point2, g: FlowerGenes, parent?: FlowerGenes) {
+    if (!onMap(point) || level < outdoorLevel(g)) return false;
+    const { tile, s } = target(point);
     const layer = g.pioneer ? 'mat' : 'plant';
-    const c = b.wild?.[patchKey(at)];
-    const occupied = c?.mat || c?.plant;
-    if (c?.[layer] || (!occupied && total >= wildLimit) || level < outdoorLevel(g)) return false;
-    const r = crown(at, g).radius;
-    if (blocked(at, r) || !clearOfWild(b.wild, at, r)) return false;
-    if (habitatFit(g, surfaceClimate(at, soilAt(b, at).quality, air)).length) return false;
-    if (!occupied) total++;
-    if (g.pioneer) mats++;
-    else plants++;
-    if (source && source.genes.key !== g.key) {
-      discover(b, source.genes);
-      discover(b, g, 'offspring', [source.genes.key]);
-    } else discover(b, g, source ? 'saved' : 'wild');
-    ground(b, at)[layer] = {
-      x: at.x,
-      z: at.z,
-      genes: g,
-      growth: 0,
-      age: 0,
-      drift: source ? Math.min(driftLimit, source.drift + 1) : 0,
-    };
+    if (s[layer] || s.blocked === 65535) return false;
+    const fertility = Math.max(s.soil, soilAt(b, point).quality);
+    if (habitatFit(g, surfaceClimate(point, fertility, air)).length) return false;
+    if (parent && parent.key !== g.key) {
+      discover(b, parent);
+      discover(b, g, 'offspring', [parent.key]);
+    } else discover(b, g, parent ? 'saved' : 'wild');
+    s[layer] = { key: g.key, age: 1, life: 118 };
+    tile.set(s.index, s);
     return true;
   }
-  for (const c of cells) {
-    for (const layer of layers) {
-      const p = c[layer];
-      if (!p) continue;
-      // New construction displaces vegetation. Removing a machine never
-      // uproots free-living descendants elsewhere.
-      if (blocked(p, crown(p, p.genes).radius)) {
-        delete c[layer];
-        continue;
+  const variants = new Map<string, FlowerGenes>();
+  function offspring(g: FlowerGenes) {
+    let child = variants.get(g.key);
+    if (child) return child;
+    let node = catalog[g.key],
+      depth = 0;
+    while (node?.source === 'offspring' && depth < driftLimit) {
+      node = catalog[node.parents[0]];
+      depth++;
+    }
+    child = depth < driftLimit ? varyPlant(g, 'wind') : g;
+    variants.set(g.key, child);
+    return child;
+  }
+  function grow(s: Stand, layer: Layer, c: Cohort, center: Point2) {
+    const g = catalog[c.key].genes;
+    const soil =
+      g.pioneer || s.soil >= matSoilCap ? s.soil : Math.max(s.soil, soilAt(b, center).quality);
+    const climate = surfaceClimate(center, soil, air);
+    if (c.life <= 18) {
+      if (c.life > period) s[layer] = { ...c, life: c.life - period };
+      else {
+        const mass = g.pioneer ? 0.09 : kindOf(g) === 'tree' ? 0.24 : 0.14;
+        s.soil = Math.min(
+          1,
+          s.soil + ((mass * population(s, c, g)) / 16) * Math.min(1, c.age / maturity(g))
+        );
+        delete s[layer];
       }
-      const environment = surfaceClimate(p, soilAt(b, p).quality, air);
-      // Pioneers retain frost. Larger plants require fertile soil as well
-      // as a suitable local atmosphere. Senescent plants stop taking water.
-      // Vary lifespan by root location, without saving a random clock.
-      // Siblings that sprouted together leave gaps at different times.
-      const offset = Math.abs(Math.floor(p.x * 31 + p.z * 67)) % 360;
-      const lifetime = (kindOf(p.genes) === 'tree' ? 1440 : 720) + offset;
-      const status = advanceVitality(p, environment, p.age < lifetime);
-      if (status === 'gone') {
-        decompose(b, p, p);
-        delete c[layer];
-        continue;
-      }
-      if (status !== 'healthy') continue;
-      if (p.growth < 1) {
-        growPlant(p, p.genes.pioneer ? 1.5 : 1);
-        continue;
-      }
-      p.age++;
-      if (layer === 'mat' && c.quality < matSoilCap)
-        c.quality = Math.min(matSoilCap, c.quality + 0.004);
-      if (p.age % 48 === 1) flights.push(p);
-      if (layer !== 'mat' || c.plant || p.age % 32 !== 0 || b.research < 70 || c.quality < 0.35)
-        continue;
-      // Windborne wild founders use the same deterministic seed pool as
-      // protected groves. A fertile mat nurses them without changing species.
-      const rand = alea('succession', c.x, c.z);
-      const k = Math.floor(rand() * 12);
-      const kind = k < 7 ? 'tree' : k < 9 ? 'vine' : k === 9 ? 'mushroom' : 'flower';
-      const genes = wildPlant('surface', k, kind);
-      if (level < outdoorLevel(genes)) continue;
-      for (let i = 0; i < 8; i++) {
-        const a = rand() * Math.PI * 2;
-        const at = { x: c.x + 1.45 * Math.cos(a), z: c.z + 1.45 * Math.sin(a) };
-        if (establish(at, genes)) break;
-      }
+      return;
+    }
+    if (habitatFit(g, climate).length) {
+      const loss = Math.round(period * 1.1 * (1 - 0.36 * resistance(g)));
+      s[layer] = { ...c, life: Math.max(18, c.life - loss) };
+      return;
+    }
+    const age = c.age + period;
+    const lifetime = lifespan(g);
+    s[layer] = {
+      ...c,
+      life: Math.min(118, c.life + 24),
+      age: age >= 2 * lifetime ? age - lifetime : age,
+    };
+    if (age < maturity(g)) return;
+    if (g.pioneer && s.soil < matSoilCap) s.soil = Math.min(matSoilCap, s.soil + 0.004 * period);
+    // Account for litter from aging stands without scheduling birthdays.
+    if (age >= lifetime && s.soil < 1) s.soil = Math.min(1, s.soil + 0.004);
+    if (age % 64 < period) {
+      const seed = standSeed(center);
+      if (g.pioneer && !s.plant && s.soil >= 0.35 && b.research >= 70) settle(center, native(seed));
+      const interval = capacity(s.blocked) < 5 ? 4 : capacity(s.blocked) < 11 ? 2 : 1;
+      if ((Math.floor(age / 64) + seed) % interval === 0)
+        flights.push({ ...center, genes: g, age });
     }
   }
-  // Newborns never receive the tick that created them. A finite number
-  // of local variants per lineage keeps the encyclopedia and saves bounded.
-  for (const p of flights) {
-    if ((p.genes.pioneer ? mats : plants) >= wildLimit) continue;
-    const rand = alea('wind', p.x, p.z, p.genes.key, total, p.age ?? 0);
-    const child = p.drift < driftLimit ? varyPlant(p.genes, 'wind') : p.genes;
-    const start = rand() * Math.PI * 2;
-    for (let i = 0; i < 14; i++) {
-      const theta = start + 2.39996323 * i;
-      const distance = 3 + rand() * (p.drift === 0 ? 6 : 3.5);
-      const target = { x: p.x + Math.cos(theta) * distance, z: p.z + Math.sin(theta) * distance };
-      const center = keyAt(target);
-      const at = { x: center.x + 2.7 * (rand() - 0.5), z: center.z + 2.7 * (rand() - 0.5) };
-      if (establish(at, child, p)) break;
+  for (const key of due) {
+    const base = chunkOrigin(key);
+    const tile = edit(key);
+    for (const s of tile.values()) {
+      if (!s.mat && !s.plant) continue;
+      const center = standCenter(base, s.index);
+      s.blocked = mask(center);
+      if (!capacity(s.blocked)) {
+        delete s.plant;
+        delete s.mat;
+      } else {
+        if (s.plant) grow(s, 'plant', s.plant, center);
+        if (s.mat) grow(s, 'mat', s.mat, center);
+      }
+      if (!s.plant && !s.mat && !s.soil) tile.delete(s.index);
     }
+  }
+  // Apply dispersal after all source updates. Tile order and travel cannot
+  // give newborns extra turns. Only the frontier needs to try a new strain.
+  for (const f of flights) {
+    const start = standSeed(f) + Math.floor((f.age ?? now) / 64) * 3;
+    for (let i = 0; i < (f.age ? 2 : 8); i++) {
+      const [x, z] = directions[(start + i * 3) % 8];
+      const length = f.age ? standSize : 7;
+      const p = { x: f.x + length * x, z: f.z + length * z };
+      if (!onMap(p)) continue;
+      const point = f.age ? p : standCenter(chunkOrigin(chunkAt(p)), standIndex(p));
+      const layer = f.genes.pioneer ? 'mat' : 'plant';
+      const tile = pending.get(chunkAt(point));
+      const existing = tile ? tile.get(standIndex(point)) : standAt(forest, point);
+      if (existing?.[layer]) continue;
+      if (settle(point, offspring(f.genes), f.genes)) break;
+    }
+  }
+  for (const [key, tile] of pending) {
+    if (tile.size)
+      forest.chunks[key] = packChunk([...tile.values()].sort((a, b) => a.index - b.index));
+    else delete forest.chunks[key];
   }
 }
