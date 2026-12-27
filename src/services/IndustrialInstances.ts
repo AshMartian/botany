@@ -1,0 +1,81 @@
+import type { Lineage } from '@/models/biology/Biosphere';
+import { toRaw } from 'vue';
+import { Mesh, Scene, TransformNode } from '@babylonjs/core';
+import type { IBuildObject } from '@/models/building/BuildObject';
+import { createBuildingModel } from '@/models/building/BuildingModel';
+
+// Same geometry and local mechanisms, independent placement and picking identities.
+// Moving vehicles, interiors, previews and imported assets have separate lifecycles.
+const shared = new Set([
+  'solar_array',
+  'wind_turbine',
+  'power_pylon',
+  'storage_depot',
+  'water_tank',
+  'pipe_joint',
+  'landing_pad',
+  'water_extractor',
+  'moss_seeder',
+  'hydroponics',
+  'rover_pad',
+  'polar_harvester',
+]);
+const templates = new WeakMap<Scene, Map<string, Promise<TransformNode>>>();
+export async function placedStructure(blueprint: IBuildObject, prefix: string, scene: Scene, lineage?: Lineage) {
+  const type = blueprint.proceduralPreset;
+  if (!type || blueprint.prefabPath || !shared.has(type))
+    return createBuildingModel(blueprint, prefix, scene, lineage);
+  scene = toRaw(scene);
+  let models = templates.get(scene);
+  if (!models) {
+    models = new Map();
+    templates.set(scene, models);
+    scene.onDisposeObservable.addOnce(() => templates.delete(scene));
+  }
+  const label = 'master_' + type;
+  let template = models.get(type);
+  if (!template) {
+    template = createBuildingModel(blueprint, label, scene).then((model) => {
+      for (const m of model.getChildMeshes()) {
+        m.isVisible = false;
+        m.isPickable = false;
+        m.receiveShadows = true;
+      }
+      return model;
+    });
+    models.set(type, template);
+  }
+  let original: TransformNode;
+  try {
+    original = await template;
+  } catch (error) {
+    if (models.get(type) === template) models.delete(type);
+    throw error;
+  }
+  const root = new TransformNode(prefix + '_root', scene);
+  root.metadata = { ...original.metadata };
+  function copy(source: TransformNode, parent: TransformNode) {
+    for (const child of source.getChildren(undefined, true)) {
+      if (!(child instanceof TransformNode)) continue;
+      const name = child.name.replace(label, prefix);
+      // Transparent glass keeps per-object sorting.
+      const node =
+        child instanceof Mesh
+          ? child.material && child.material.alpha < 1
+            ? child.clone(name, parent, true)
+            : child.createInstance(name)
+          : new TransformNode(name, scene);
+      node.parent = parent;
+      node.position.copyFrom(child.position);
+      node.scaling.copyFrom(child.scaling);
+      node.rotationQuaternion = child.rotationQuaternion?.clone() ?? null;
+      // The unloaded template owns the one scene clock driving all turbine hubs.
+      if (child.name.endsWith('_rotorHub')) node.rotation = child.rotation;
+      else node.rotation.copyFrom(child.rotation);
+      if (child.metadata) node.metadata = { ...child.metadata };
+      copy(child, node);
+    }
+  }
+  copy(original, root);
+  return root;
+}

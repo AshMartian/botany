@@ -1,0 +1,181 @@
+import '@/stores/terrainStore';
+import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { it, expect } from 'vitest';
+import { automationFlow, type FlowContext } from '@/models/machines/AutomationFlow';
+import { newProduction, unitFor, advanceProduction } from '@/models/machines/Production';
+import { routeWater, EXTRACTOR, TANK, PIPE, FARM } from '@/models/machines/Irrigation';
+import { waterSpans } from '@/models/machines/WaterSpans';
+import { routeSignals } from '@/services/RouteSignals';
+import type { SiteLine } from '@/models/building/SitePlan';
+
+const site = (id: string, blueprintId: string, x = 0) => ({
+  id,
+  blueprintId,
+  position: { x, y: 0, z: 0 },
+});
+const line = (kind: SiteLine['kind'] = 'belt', from = 'src', to = 'dst'): SiteLine => ({
+  id: from + '-' + to,
+  kind,
+  from,
+  to,
+  item: 'regolith',
+  bends: [],
+  reserve: 1,
+  paused: false,
+  fast: false,
+  sections: 2,
+  progress: 0,
+});
+const setup = () => {
+  const data = newProduction(),
+    belt = line();
+  const source = unitFor(data, 'src'),
+    dest = unitFor(data, 'dst');
+  dest.recipeId = 'refine_iron';
+  dest.batches = 1;
+  source.stock.regolith = 7;
+  data.lines = [belt];
+  const ctx: FlowContext = {
+    sites: [site('src', 'storage_depot_01'), site('dst', 'replicator_01', 12)],
+    data,
+    disabled: {},
+    circuits: new Map(),
+    stored: {},
+    efficiency: 1,
+    level: 1,
+  };
+  return {
+    ctx,
+    belt,
+    source,
+    dest,
+    read: () => automationFlow(ctx),
+    route: () => automationFlow(ctx).lines.get(belt.id),
+  };
+};
+it('traces an actual stalled recipe and follows powered progress without changing anything', () => {
+  const { ctx, belt, read, route } = setup();
+  ctx.disabled.src = true;
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'blocked',
+    follow: belt.id,
+    label: 'Need 3 Regolith',
+  });
+  expect(route()).toMatchObject({ state: 'blocked', follow: 'src', label: 'Source off' });
+  ctx.disabled.src = false;
+  for (let i = 0; i < 12; i++) advanceProduction(ctx.data, ctx.sites, () => 1, {});
+  const snapshot = JSON.stringify(ctx.data);
+  expect(route()?.state).toBe('running');
+  expect(read().machines.get('dst')).toMatchObject({ state: 'running', progress: 0.05 });
+  expect(JSON.stringify(ctx.data)).toBe(snapshot);
+});
+it('distinguishes disabled, reserved, unpowered, paused and full routes from stale moving status', () => {
+  const { ctx, belt, source, dest, route } = setup();
+  belt.status = 'Moving';
+  source.stock.regolith = 1;
+  expect(route()).toMatchObject({ follow: 'src', label: 'Reserve 1' });
+  source.stock.regolith = 6;
+  dest.stock.iron = 64;
+  expect(route()).toMatchObject({ follow: 'dst', label: 'Destination full' });
+  ctx.efficiency = 0;
+  expect(route()?.label).toBe('No grid power');
+  belt.paused = true;
+  expect(route()?.state).toBe('paused');
+  belt.paused = false;
+  ctx.disabled.dst = true;
+  expect(route()?.label).toBe('Destination off');
+});
+it('shows the bay short of materials when two orders compete for the last batch', () => {
+  const { ctx, dest, read } = setup();
+  ctx.sites = [site('dst', 'industrial_factory_01')];
+  dest.stock.regolith = 3;
+  Object.assign(dest, {
+    bays: [
+      null,
+      ...[1, 2].map(() => ({ recipeId: 'refine_iron', batches: 1, progress: 2, kind: 'mill' })),
+    ],
+    recipeId: undefined,
+    batches: 0,
+  });
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'blocked',
+    label: 'Bay 3 · Need 3 Regolith',
+  });
+  expect(dest.stock.regolith).toBe(3);
+  dest.stock.regolith = 6;
+  expect(read().machines.get('dst')?.label).toBe('2 running');
+  ctx.efficiency = 0;
+  expect(read().machines.get('dst')?.label).toBe('No grid power');
+});
+it('follows occupied rover cargo to its full destination', () => {
+  const { ctx, read } = setup();
+  const rover = site('truck', 'hauler_01');
+  ctx.sites = [...ctx.sites, rover];
+  Object.assign(unitFor(ctx.data, rover.id), {
+    status: 'Cargo held · delivery buffer full',
+    cargo: { itemId: 'iron_ore', quantity: 4, remaining: 0 },
+    sourceId: 'src',
+    destinationId: 'dst',
+    energyWh: 50,
+  });
+  expect(read().machines.get('truck')).toMatchObject({
+    state: 'blocked',
+    follow: 'dst',
+    detail: expect.stringContaining('4 Iron Ore · 25% battery'),
+  });
+});
+it('computes signed branch flow instead of lighting every pipe in an active network', () => {
+  const pump = site('p', EXTRACTOR),
+    joint = site('j', PIPE, 10),
+    tank = site('t', TANK, 20),
+    farm = site('f', FARM, 21),
+    dead = site('d', PIPE, 36);
+  const sites = [pump, joint, tank, farm, dead];
+  const lines = [
+    line('pipe', 'j', 'p'),
+    line('pipe', 'j', 't'),
+    line('pipe', 't', 'f'),
+    line('pipe', 't', 'd'),
+  ];
+  const water = (disabled: Record<string, boolean>, fill: number) =>
+    waterSpans(
+      routeWater(sites, disabled, 1, {}, { t: fill }, 1, true, {}, undefined, {}, 2, lines)
+    );
+  const supplied = water({}, 0);
+  expect(supplied('j', 'p')).toBeCloseTo(-6);
+  expect(supplied('j', 't')).toBeCloseTo(6);
+  expect(supplied('t', 'f')).toBeCloseTo(1);
+  expect(supplied('t', 'd')).toBe(0);
+  const backup = water({ p: true }, 3);
+  expect(backup('j', 't')).toBe(0);
+  expect(backup('t', 'f')).toBeCloseTo(1);
+  expect(water({ p: true }, 0)('t', 'f')).toBe(0);
+});
+it('reuses the same 3D indicator across rebases and removes it on stop', () => {
+  const engine = new NullEngine(),
+    scene = new Scene(engine);
+  try {
+    const marks = routeSignals(scene),
+      belt = line(),
+      path = [Vector3.Zero(), new Vector3(2, 1, 0), new Vector3(2, 1, 8)];
+    belt.progress = 2;
+    marks.show(belt, path, 0.25);
+    const m = scene.getMeshByName('route-signal-' + belt.id);
+    if (!m) throw Error('No belt load');
+    expect(m.position.x).toBeCloseTo(2);
+    expect(m.position.z).toBeGreaterThan(2);
+    expect(m.isPickable).toBe(false);
+    marks.show(
+      belt,
+      path.map((p) => p.add(new Vector3(100, 0, 0))),
+      0.25
+    );
+    expect(m.position.x).toBeCloseTo(102);
+    marks.finish(new Set());
+    expect(m.isDisposed()).toBe(true);
+    expect(scene.meshes).toHaveLength(0);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});

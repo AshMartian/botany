@@ -1,0 +1,633 @@
+import { applyExcavation } from '@/models/terrain/ExcavationOperations';
+import { oreWorkStrokes } from '@/models/terrain/OreWorkPlan';
+import {
+  candidatesNear,
+  discoverOre,
+  newOreState,
+  bankOre,
+  claimOre,
+  type OreItemId,
+  type OreDeposit,
+} from '@/models/terrain/UndergroundOre';
+import {
+  activeOreFrame,
+  engineToOre,
+  orePointToEngine,
+  orePointInFrame,
+  oreToEngine,
+  oreGeographicAddress,
+  ORE_MIN_DRILL_DISTANCE,
+  ORE_DRILL_RANGE,
+} from '@/models/terrain/OreCoordinates';
+import { registerObjectShadow } from '@/models/scene/ObjectShadows';
+import {
+  Color3,
+  Mesh,
+  PointLight,
+  Scene,
+  StandardMaterial,
+  Vector3,
+  VertexData,
+} from '@babylonjs/core';
+import WorldManager from '@/models/terrain/WorldManager';
+import {
+  initVolumeKernel,
+  buildVolumePatch,
+  clearVolumeKernelCache,
+} from '@/models/terrain/VolumeKernel';
+import {
+  newExcavation,
+  isVolumeBrush,
+  REGOLITH_VOLUME,
+  type ExcavationState,
+  type SavedVolumePatch,
+} from '@/models/terrain/ExcavationState';
+import type { VolumeBrush, VolumeProtectedColumn } from '@/models/terrain/VolumeTypes';
+import { foundationFootings, rotationYaw } from '@/models/building/FoundationFootprint';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { useExcavationToolStore } from '@/stores/excavationToolStore';
+import type { ProductionSite, ProductionState } from '@/models/machines/Production';
+
+const SECTOR_CELLS = 8;
+const MAX_DEPTH = 24;
+const services = new WeakMap<Scene, ExcavationService>();
+
+/** Renderer is a projection of the committed production ledger; never an inventory authority. */
+export class ExcavationService {
+  private ready = false;
+  private meshes = new Map<string, { mesh: Mesh; signature: string }>();
+  private originals = new Map<Mesh, number[]>();
+  private material: StandardMaterial;
+  private lamp: PointLight;
+  private lastLedger?: ExcavationState;
+  private lastState = '';
+  private lastOrigin = '';
+  private lastChunks = '';
+  constructor(private scene: Scene) {
+    this.lamp = new PointLight('terr-a-excavation-lamp', Vector3.Zero(), scene);
+    this.lamp.diffuse = new Color3(0.85, 0.92, 1);
+    this.lamp.intensity = 0.65;
+    this.lamp.range = 12;
+    this.lamp.setEnabled(false);
+    this.material = new StandardMaterial('excavated-regolith', scene);
+    this.material.diffuseColor = new Color3(0.48, 0.24, 0.13);
+    this.material.specularColor = new Color3(0.06, 0.04, 0.025);
+    // Cavities remain readable without pretending that sunlight reaches enclosed caves.
+    this.material.ambientColor = new Color3(0.2, 0.12, 0.08);
+    void initVolumeKernel()
+      .then(() => {
+        if (scene.isDisposed) return;
+        this.ready = true;
+        useExcavationToolStore().ready = true;
+      })
+      .catch((error: unknown) => {
+        useExcavationToolStore().status = `Excavation unavailable: ${String(error)}`;
+      });
+    scene.onBeforeRenderObservable.add(() => {
+      const foot = scene.meshes.find((m) => m.name.startsWith('playerFoot_'));
+      if (foot) {
+        const top = window.terrainManager?.sampleHeightAtEngine(
+          foot.position.x,
+          foot.position.z
+        )?.y;
+        this.lamp.position.set(foot.position.x, foot.position.y + 1.8, foot.position.z);
+        this.lamp.setEnabled(
+          this.ready &&
+            (useExcavationToolStore().enabled || (top !== undefined && foot.position.y < top - 0.7))
+        );
+      }
+      this.sync();
+    });
+    scene.onDisposeObservable.add(() => {
+      this.ready = false;
+      for (const [mesh, indices] of this.originals)
+        if (!mesh.isDisposed()) {
+          mesh.setIndices(indices);
+          delete mesh.metadata?.volumeSourceIndices;
+          delete mesh.metadata?.volumeFaceMap;
+        }
+      this.originals.clear();
+      for (const entry of this.meshes.values()) entry.mesh.dispose();
+      this.meshes.clear();
+      this.material.dispose();
+      this.lamp.dispose();
+      clearVolumeKernelCache();
+      useExcavationToolStore().ready = false;
+      services.delete(scene);
+    });
+  }
+
+  /** Snapshot native grid sectors, aligned exactly with their original triangle edges. */
+  private sectors(brush: VolumeBrush, state: ExcavationState): SavedVolumePatch[] {
+    const manager = window.terrainManager;
+    if (!this.ready || !manager) throw new Error('Terrain and excavation are still preparing.');
+    const size = manager.getChunkSize(),
+      { center: p, radius: r } = brush;
+    const patches: SavedVolumePatch[] = [];
+    for (let cz = Math.floor((p.z - r) / size); cz <= Math.floor((p.z + r) / size); cz++) {
+      for (let cx = Math.floor((p.x - r) / size); cx <= Math.floor((p.x + r) / size); cx++) {
+        const chunk = manager.loadedChunks.get(manager.getChunkKey(cx, cz));
+        const mesh = chunk?.getMesh(),
+          positions = chunk?.getMutablePositions();
+        if (!chunk || !mesh || !positions || !mesh.isVisible)
+          throw new Error('Move closer and wait for terrain to load.');
+        const resolution = chunk.getResolution(),
+          step = size / (resolution - 1);
+        const firstX = Math.max(
+          0,
+          Math.floor((p.x - r - cx * size) / step / SECTOR_CELLS) * SECTOR_CELLS
+        );
+        const firstZ = Math.max(
+          0,
+          Math.floor((p.z - r - cz * size) / step / SECTOR_CELLS) * SECTOR_CELLS
+        );
+        for (
+          let gz = firstZ;
+          gz < resolution - 1 && cz * size + gz * step <= p.z + r;
+          gz += SECTOR_CELLS
+        ) {
+          for (
+            let gx = firstX;
+            gx < resolution - 1 && cx * size + gx * step <= p.x + r;
+            gx += SECTOR_CELLS
+          ) {
+            const frame = activeOreFrame();
+            const key = `${frame === 'raster' ? '' : `cap-aeqd-v1:${frame}:`}${cx}:${cz}:${gx}:${gz}`;
+            if (state.patches[key]) {
+              patches.push(state.patches[key]);
+              continue;
+            }
+            const nx = Math.min(SECTOR_CELLS + 1, resolution - gx),
+              nz = Math.min(SECTOR_CELLS + 1, resolution - gz);
+            const heights: number[] = [];
+            for (let z = 0; z < nz; z++)
+              for (let x = 0; x < nx; x++)
+                heights.push(positions[((gz + z) * resolution + gx + x) * 3 + 1] + mesh.position.y);
+            patches.push({
+              key,
+              ...(frame === 'raster' ? {} : { frame }),
+              chunkX: cx,
+              chunkZ: cz,
+              gridX: gx,
+              gridZ: gz,
+              resolution,
+              origin: {
+                x: cx * size + gx * step,
+                y: Math.min(...heights) - 32,
+                z: cz * size + gz * step,
+              },
+              width: (nx - 1) * step,
+              depth: (nz - 1) * step,
+              nx,
+              nz,
+              heights,
+              cuts: [],
+            });
+          }
+        }
+      }
+    }
+    for (const patch of patches) {
+      if (p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
+        throw new Error('24 m excavation depth reached. Open another workface.');
+    }
+    return patches;
+  }
+
+  private supports(): VolumeProtectedColumn[] {
+    const origin = WorldManager.getGlobalPlayerPosition();
+    return useBuildingStore().placedBuildings.flatMap((site) => {
+      // Mounted equipment is supported by its foundation's load-bearing footings.
+      if (site.foundationId || site.blueprintId === 'hauler_01') return [];
+      const engine = site.globalPosition
+        ? WorldManager.toEngine(
+            new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
+          )
+        : new Vector3(site.position.x, site.position.y, site.position.z);
+      const p = engineToOre(engine);
+      const points =
+        site.blueprintId === 'terrain_pad_01'
+          ? foundationFootings(site.foundationFootprint, rotationYaw(site.rotation)).map((f) => ({
+              x: p.x + f.x,
+              z: p.z + f.z,
+              radius: 0.55,
+            }))
+          : [
+              {
+                x: p.x,
+                z: p.z,
+                radius: (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) + 0.7,
+              },
+            ];
+      return points.map((f) => ({ ...f, top: p.y + 3, bottom: p.y - 40 }));
+    });
+  }
+
+  cut(
+    production: ProductionState,
+    center: { x: number; y: number; z: number },
+    radius: number,
+    manual: boolean,
+    id: string = crypto.randomUUID()
+  ) {
+    const state = production.excavation ?? newExcavation();
+    const brush: VolumeBrush = {
+      id,
+      center,
+      radius,
+      protectedColumns: this.supports().filter(
+        (c) => Math.hypot(c.x - center.x, c.z - center.z) < radius + c.radius
+      ),
+    };
+    if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
+    const beforeOre = production.ore ?? newOreState();
+    const bodies = new Map<string, OreDeposit>(
+      candidatesNear(
+        center,
+        radius,
+        (x, z) => {
+          const engine = orePointToEngine({ x, y: 0, z });
+          return window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y ?? null;
+        },
+        activeOreFrame()
+      ).map((d) => [d.id, { ...d, geographicCenter: oreGeographicAddress(d.center) }])
+    );
+    for (const d of Object.values(beforeOre.deposits)) bodies.set(d.id, d);
+    const regions = [...bodies.values()]
+      .filter((d) => (d.frame ?? 'raster') === activeOreFrame() && d.spent < d.capacity)
+      .map((d) => ({ ...d, center: orePointInFrame(d.center, d.frame, center) }))
+      .filter(
+        (d) =>
+          Math.hypot(d.center.x - center.x, d.center.y - center.y, d.center.z - center.z) <
+          d.radius + radius
+      );
+    const result = applyExcavation(state, this.sectors(brush, state), brush, manual, regions);
+    const touched = regions
+      .filter((d) => (result.removedRegions[d.id] ?? 0) > 1e-6)
+      .map((d) => bodies.get(d.id)!);
+    const ore = discoverOre(structuredClone(beforeOre), touched);
+    const oreItems: Partial<Record<OreItemId, number>> = {};
+    for (const d of touched) {
+      bankOre(ore, d.id, result.removedRegions[d.id]);
+      if (manual) oreItems[d.itemId] = (oreItems[d.itemId] ?? 0) + claimOre(ore, d.id, 48);
+    }
+    return { ...result, ore, oreItems };
+  }
+
+  private sitePoint(site: ProductionSite) {
+    const engine = site.globalPosition
+      ? WorldManager.toEngine(
+          new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
+        )
+      : site.position;
+    return engineToOre(engine);
+  }
+  private workfaceKey(p: { x: number; z: number }) {
+    return `${activeOreFrame() === 'raster' ? '' : `cap-aeqd-v1:${activeOreFrame()}:`}${Math.floor(p.x / 12)}:${Math.floor(p.z / 12)}`;
+  }
+  /** Processing existing rubble still requires the production loop's power, buffer and deposit checks. */
+  private credit(production: ProductionState, key: string, removedVolume = 0): boolean {
+    const state = production.excavation;
+    if (!state) return false;
+    const bank = (state.autoRemainder?.[key] ?? 0) + removedVolume;
+    if (!Number.isFinite(bank) || bank < 0 || bank > 4096)
+      throw new Error('Invalid excavated rubble balance.');
+    if (bank === 0) return false;
+    const accepted = bank >= REGOLITH_VOLUME;
+    (state.autoRemainder ??= {})[key] = accepted ? bank - REGOLITH_VOLUME : bank;
+    return accepted;
+  }
+
+  /** Powered Terr-C opens a finite quarry rather than silently dispensing stock. */
+  automate(site: ProductionSite, production: ProductionState): boolean {
+    if (!this.ready) return false;
+    const p = this.sitePoint(site);
+    const key = this.workfaceKey(p);
+    if (this.credit(production, key)) return true;
+    const unit = production.units[site.id];
+    const plan = unit?.excavationPlan;
+    if (plan?.mode === 'tunnel') {
+      const yaw = (plan.yaw * Math.PI) / 180,
+        pitch = (plan.pitch * Math.PI) / 180;
+      const start = unit.excavationCursor ?? 0;
+      for (let n = start; n < Math.min(40, start + 12); n++) {
+        const distance = 4 + n * 0.5;
+        const engine = orePointToEngine({ x: p.x, y: 0, z: p.z });
+        const surface = window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
+        if (surface === undefined) return false;
+        const center = {
+          x: p.x + Math.sin(yaw) * distance * Math.cos(pitch),
+          y: surface - 0.6 - (distance - 4) * Math.sin(pitch),
+          z: p.z + Math.cos(yaw) * distance * Math.cos(pitch),
+        };
+        try {
+          const result = this.cut(
+            production,
+            center,
+            1.5,
+            false,
+            `terr-c-tunnel:${site.id}:${yaw}:${pitch}:${n}`
+          );
+          if (result.removedVolume <= 1e-6) continue;
+          production.excavation = result.state;
+          production.ore = result.ore;
+          unit.excavationCursor = n + 1;
+          if (this.credit(production, key, result.regolithVolume)) return true;
+        } catch (error) {
+          console.warn('Tunnel workface paused', error);
+          return false;
+        }
+      }
+      unit.excavationCursor = Math.min(40, start + 12);
+      return false;
+    }
+    const start = production.excavation?.autoOrdinal[key] ?? 0;
+    // Try protected/already empty cells without paying out for skipped air.
+    for (let ordinal = start; ordinal < Math.min(360, start + 12); ordinal++) {
+      const cell = ordinal % 36,
+        layer = Math.floor(ordinal / 36);
+      const x = Math.floor(p.x / 12) * 12 + (cell % 6) * 2 + 1;
+      const z = Math.floor(p.z / 12) * 12 + Math.floor(cell / 6) * 2 + 1;
+      const engine = orePointToEngine({ x, y: 0, z });
+      const top = window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
+      if (top === undefined) return false;
+      try {
+        const result = this.cut(
+          production,
+          { x, y: top - 0.45 - layer * 1.75, z },
+          1.4,
+          false,
+          `terr-c:${key}:${ordinal}`
+        );
+        if (result.removedVolume <= 1e-6) continue;
+        result.state.autoOrdinal[key] = ordinal + 1;
+        production.excavation = result.state;
+        production.ore = result.ore;
+        if (this.credit(production, key, result.regolithVolume)) return true;
+      } catch (error) {
+        console.warn('Excavator workface paused', error);
+        return false;
+      }
+    }
+    (production.excavation ??= newExcavation()).autoOrdinal[key] = Math.min(360, start + 12);
+    return false;
+  }
+
+  /** One powered ore work stroke, called only within the production transaction. */
+  mineOre(
+    site: ProductionSite,
+    production: ProductionState
+  ): { itemId?: OreItemId; status: string } {
+    if (!this.ready) return { status: 'Ore drilling is preparing · wait for terrain' };
+    const unit = production.units[site.id],
+      id = unit?.oreDepositId;
+    const deposit = id ? production.ore?.deposits[id] : undefined;
+    if (!deposit || !production.ore) return { status: 'Survey and assign an underground deposit' };
+    if (deposit.spent >= deposit.capacity)
+      return { status: 'Ore reserve exhausted · survey a replacement vein' };
+    if (!oreToEngine(deposit)) return { status: 'Travel back to this deposit’s terrain region' };
+    const p = this.sitePoint(site),
+      localDeposit = { ...deposit, center: orePointInFrame(deposit.center, deposit.frame, p) },
+      distance = Math.hypot(p.x - localDeposit.center.x, p.z - localDeposit.center.z);
+    if (
+      distance < ORE_MIN_DRILL_DISTANCE ||
+      distance > ORE_DRILL_RANGE ||
+      Math.abs(p.y - deposit.center.y) > ORE_DRILL_RANGE
+    )
+      return { status: 'Ore vein out of reach · place Terr-C 6–24 m beside its marker' };
+    const name = deposit.itemId === 'iron_ore' ? 'Iron Ore' : 'Silica Ore';
+    if (claimOre(production.ore, deposit.id, 1) > 0)
+      return {
+        itemId: deposit.itemId,
+        status: `Collected ${name} · ${deposit.capacity - deposit.spent} units remain`,
+      };
+    const strokes = oreWorkStrokes(p, localDeposit);
+    for (let tries = 0; tries < 12; tries++) {
+      const index = unit.oreCursor ?? 0,
+        stroke = strokes[index];
+      if (!stroke)
+        return { status: 'No exposed ore remains at this workface · choose another vein' };
+      try {
+        const cut = this.cut(
+          production,
+          stroke.center,
+          stroke.radius,
+          false,
+          `ore:${deposit.id}:${site.id}:${index}`
+        );
+        if (cut.removedVolume <= 1e-6) {
+          unit.oreCursor = index + 1;
+          continue;
+        }
+        const key = this.workfaceKey(p);
+        const loose = (cut.state.autoRemainder ??= {});
+        const balance = (loose[key] ?? 0) + cut.regolithVolume;
+        if (balance > 4096)
+          throw new Error('Loose overburden capacity reached. Collect regolith before continuing.');
+        loose[key] = balance;
+        unit.oreCursor = index + 1;
+        production.excavation = cut.state;
+        production.ore = cut.ore;
+        if (claimOre(cut.ore, deposit.id, 1) > 0)
+          return {
+            itemId: deposit.itemId,
+            status: `Collected ${name} · ${deposit.capacity - cut.ore.deposits[deposit.id].spent} units remain`,
+          };
+        return {
+          status:
+            stroke.phase === 'access'
+              ? `Boring access · stroke ${index + 1} · ${name}`
+              : `Exposing ${name} · work stroke ${index + 1}`,
+        };
+      } catch (error) {
+        return {
+          status: `Ore workface blocked · ${error instanceof Error ? error.message : 'retry after terrain loads'}`,
+        };
+      }
+    }
+    return { status: 'Previously excavated access cleared · continuing toward ore' };
+  }
+
+  private sync() {
+    if (!this.ready) return;
+    const production = useProductionStore();
+    if (!production.ready) return;
+    const state = production.data.excavation;
+    const manager = window.terrainManager;
+    if (!manager) return;
+    const origin = WorldManager.getGlobalPlayerPosition();
+    const originKey = `${activeOreFrame()}:${origin.x}:${origin.z}`;
+    const chunks = [...manager.loadedChunks.values()]
+      .filter((c) => c.getMesh()?.isVisible)
+      .map((c) => `${c.key}:${c.getMesh()?.uniqueId}`)
+      .join('|');
+    if (state === this.lastLedger && originKey === this.lastOrigin && chunks === this.lastChunks)
+      return;
+    const signature = JSON.stringify(state);
+    if (
+      signature === this.lastState &&
+      originKey === this.lastOrigin &&
+      chunks === this.lastChunks
+    ) {
+      this.lastLedger = state;
+      return;
+    }
+    const live = new Set<string>();
+    const byMesh = new Map<Mesh, SavedVolumePatch[]>();
+    for (const patch of Object.values(state?.patches ?? {})) {
+      if ((patch.frame ?? 'raster') !== activeOreFrame()) continue;
+      const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
+      const base = chunk?.getMesh();
+      if (!base || !base.isVisible || base.isDisposed()) continue;
+      live.add(patch.key);
+      const group = byMesh.get(base) ?? [];
+      group.push(patch);
+      byMesh.set(base, group);
+      const sig = JSON.stringify(patch);
+      let entry = this.meshes.get(patch.key);
+      if (!entry || entry.signature !== sig) {
+        // Build first; failure never removes the existing solid surface.
+        const data = buildVolumePatch(patch);
+        const mesh = new Mesh(`volumetric-terrain:${patch.key}`, this.scene);
+        const vd = new VertexData();
+        vd.positions = data.positions;
+        vd.indices = data.indices;
+        const normals: number[] = [];
+        VertexData.ComputeNormals(data.positions, data.indices, normals);
+        const cutDepth: number[] = [];
+        // Intact top vertices retain the native terrain normal; column walls must
+        // not darken the rectangular sector perimeter or produce starburst shading.
+        for (let i = 0; i < data.positions.length; i += 3) {
+          const x = Math.max(
+            0,
+            Math.min(patch.nx - 1, (data.positions[i] / patch.width) * (patch.nx - 1))
+          );
+          const z = Math.max(
+            0,
+            Math.min(patch.nz - 1, (data.positions[i + 2] / patch.depth) * (patch.nz - 1))
+          );
+          const ix = Math.min(patch.nx - 2, Math.floor(x)),
+            iz = Math.min(patch.nz - 2, Math.floor(z));
+          const u = x - ix,
+            v = z - iz;
+          const a = patch.heights[iz * patch.nx + ix],
+            b = patch.heights[iz * patch.nx + ix + 1];
+          const c = patch.heights[(iz + 1) * patch.nx + ix],
+            d = patch.heights[(iz + 1) * patch.nx + ix + 1];
+          // Match the source grid diagonal exactly rather than its bilinear approximation.
+          const top = v >= u ? a + (d - c) * u + (c - a) * v : a + (b - a) * u + (d - b) * v;
+          const depth = Math.max(0, top - data.positions[i + 1] - patch.origin.y);
+          cutDepth.push(depth);
+          if (depth < 0.002) {
+            const dx = (((b - a) * (1 - v) + (d - c) * v) * (patch.nx - 1)) / patch.width;
+            const dz = (((c - a) * (1 - u) + (d - b) * u) * (patch.nz - 1)) / patch.depth;
+            const n = new Vector3(-dx, 1, -dz).normalize();
+            normals[i] = n.x;
+            normals[i + 1] = n.y;
+            normals[i + 2] = n.z;
+          }
+        }
+        vd.normals = normals;
+        const uvs: number[] = [];
+        for (let i = 0; i < data.positions.length; i += 3)
+          uvs.push(data.positions[i] / 4, data.positions[i + 2] / 4);
+        vd.uvs = uvs;
+        vd.applyToMesh(mesh);
+        mesh.setVerticesData('tbCutDepth', cutDepth, false, 1);
+        mesh.setVerticesData(
+          'tbOreWeights',
+          new Float32Array((data.positions.length / 3) * 2),
+          true,
+          2
+        );
+        mesh.material = base.material ?? this.material;
+        mesh.isPickable = true;
+        mesh.checkCollisions = true;
+        mesh.receiveShadows = base.receiveShadows;
+        mesh.metadata = {
+          volumetricTerrain: true,
+          patchKey: patch.key,
+          nativeTerrainOffset: {
+            x: patch.origin.x - patch.chunkX * manager.getChunkSize(),
+            y: patch.origin.y - base.position.y,
+            z: patch.origin.z - patch.chunkZ * manager.getChunkSize(),
+          },
+        };
+        entry?.mesh.dispose();
+        registerObjectShadow(mesh);
+        entry = { mesh, signature: sig };
+        this.meshes.set(patch.key, entry);
+      }
+      entry.mesh.position.copyFrom(orePointToEngine(patch.origin));
+      entry.mesh.material = base.material ?? this.material;
+      entry.mesh.computeWorldMatrix(true);
+    }
+    for (const [key, entry] of this.meshes)
+      if (!live.has(key)) {
+        entry.mesh.dispose();
+        this.meshes.delete(key);
+      }
+    for (const [base, patches] of byMesh) {
+      if (!this.originals.has(base)) this.originals.set(base, Array.from(base.getIndices() ?? []));
+      const original = this.originals.get(base)!;
+      const blocked = new Set<number>();
+      for (const patch of patches)
+        for (let z = patch.gridZ; z < patch.gridZ + patch.nz - 1; z++)
+          for (let x = patch.gridX; x < patch.gridX + patch.nx - 1; x++)
+            blocked.add(z * patch.resolution + x);
+      const resolution = patches[0].resolution,
+        indices: number[] = [];
+      const faceMap = new Int32Array(original.length / 3).fill(-1);
+      const cells = resolution - 1,
+        skirtStart = cells * cells * 6;
+      for (let i = 0; i < original.length; i += 3) {
+        const tri = original.slice(i, i + 3);
+        const min = Math.min(...tri);
+        // Native top triangles share their upper-left cell's minimum vertex index.
+        if (tri.every((v) => v < resolution * resolution) && blocked.has(min)) continue;
+        if (i >= skirtStart) {
+          const edge = Math.floor((i - skirtStart) / (cells * 6));
+          const cell = Math.floor(((i - skirtStart) % (cells * 6)) / 6);
+          const topCell =
+            edge === 0
+              ? cell
+              : edge === 1
+                ? (cells - 1) * resolution + cell
+                : edge === 2
+                  ? cell * resolution
+                  : cell * resolution + cells - 1;
+          if (blocked.has(topCell)) continue;
+        }
+        faceMap[i / 3] = indices.length / 3;
+        indices.push(...tri);
+      }
+      base.metadata = { ...base.metadata, volumeSourceIndices: original, volumeFaceMap: faceMap };
+      base.setIndices(indices);
+    }
+    for (const [mesh, indices] of this.originals)
+      if (mesh.isDisposed()) this.originals.delete(mesh);
+      else if (!byMesh.has(mesh)) {
+        mesh.setIndices(indices);
+        delete mesh.metadata?.volumeSourceIndices;
+        delete mesh.metadata?.volumeFaceMap;
+        this.originals.delete(mesh);
+      }
+    this.lastLedger = state;
+    this.lastState = signature;
+    this.lastOrigin = originKey;
+    this.lastChunks = chunks;
+  }
+}
+export function startExcavation(scene: Scene): ExcavationService {
+  let service = services.get(scene);
+  if (!service) {
+    service = new ExcavationService(scene);
+    services.set(scene, service);
+  }
+  return service;
+}
+export function excavationService(scene: Scene): ExcavationService | undefined {
+  return services.get(scene);
+}

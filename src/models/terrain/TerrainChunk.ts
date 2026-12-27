@@ -1,32 +1,70 @@
+import { marsPatch } from './MarsPatch';
 import {
   Mesh,
   Vector3,
-  VertexData,
+  VertexBuffer,
   Scene as BabylonScene,
   StandardMaterial,
   Color3,
   MeshBuilder,
+  RawTexture,
 } from '@babylonjs/core';
-import TerrainMaterial from './TerrainMaterial';
+import {
+  createScree,
+  screeTransforms,
+  outcropTransforms,
+  OutcropField,
+  type RockClearance,
+} from './Scree';
+import { bakeCavity, bakeAprons } from './Regolith';
+type Pad = RockClearance & { bay?: number };
+import TerrainMaterial, { type TerrainBiomePlugin } from './TerrainMaterial';
+import { computeTerrainSurfaceNormals, captureTerrainEdgeNormals } from './TerrainNormals';
 import { TerrainChunkDTO } from './TerrainManager';
 import { createNoise2D } from 'simplex-noise';
 import alea from 'alea';
-import { useTerrainStore } from '@/stores/terrainStore';
+import { watch, type WatchStopHandle } from 'vue';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { buildPolarMask, normalizePolarPoint, POLAR_CELL_SIZE } from './PolarBiome';
+import { useTerrainStore, SplatOverride } from '@/stores/terrainStore';
 import TerrainProcGen from './TerrainProcGen';
+import {
+  buildTerrainMeshBuffers,
+  generateProceduralHeightmap as buildProceduralHeightmap,
+  syncSkirtVertexHeights,
+  DEFAULT_TERRAIN_SKIRT_DEPTH,
+} from './HeightmapParser';
 
 export default class TerrainChunk {
   private mesh: Mesh | null = null;
+  private scree: Mesh | null = null;
+  private screeDirty = true;
+  private gravelEnabled = false;
+  private chipsEnabled = false;
+  private outcrops: OutcropField | null = null;
+  private rockExclusions?: readonly Pad[];
+  private resourceCount = -1;
+  private surfaceEdgeNormals: Float32Array | null = null;
+  private splatMap: RawTexture | null = null;
+  private polarMap: RawTexture | null = null;
+  private stopPolarWatch: WatchStopHandle | null = null;
+  private splatBuffer: Uint8Array | null = null;
+  private splatResolution = 64;
+  private biome?: TerrainBiomePlugin;
+  private pendingSplatOverrides: Map<number, SplatOverride> = new Map();
+  private splatSaveTimer: ReturnType<typeof setTimeout> | null = null;
   private x: number;
   private y: number;
   private size: number;
   private scene: BabylonScene;
-  // private baseResolution = 512; // Maximum resolution
-  private resolution = 128; // Maximum resolution
+  private resolution = 128;
 
   private heightScale = 512;
-  private noise: ReturnType<typeof createNoise2D>;
   private terrainStore = useTerrainStore();
   private static procGen: TerrainProcGen | null = null;
+  // Shared global noise function so adjacent procedural fallback chunks evaluate
+  // identical heights along every shared world-space border.
+  private static globalNoise: ReturnType<typeof createNoise2D> | null = null;
 
   constructor(x: number, y: number, size: number, scene: BabylonScene) {
     this.x = x;
@@ -39,12 +77,13 @@ export default class TerrainChunk {
       TerrainChunk.procGen = new TerrainProcGen(scene);
     }
 
-    // Create noise function with seeded noise
-    this.noise = createNoise2D(alea(this.getSeed()));
+    if (!TerrainChunk.globalNoise) {
+      TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
+    }
   }
 
-  private getSeed(): string {
-    return `mars_${this.x}_${this.y}`;
+  public getResolution(): number {
+    return this.resolution;
   }
 
   public get key(): string {
@@ -69,43 +108,18 @@ export default class TerrainChunk {
       // createMeshFromHeightmap now applies vertex data and sets basic mesh properties
       await this.createMeshFromHeightmap(heightmapData);
 
-      // Apply material and wait for it to be ready
-      await this.applyTerrainMaterial(); // This now waits internally
+      // Apply material and compile without polling
+      await this.applyTerrainMaterial();
 
-      // --- Wait for Mesh and Material Readiness ---
       if (this.mesh && this.mesh.material) {
-        const maxAttempts = 30; // 3 seconds total wait
-        let attempts = 0;
-        while (attempts < maxAttempts) {
-          // Check mesh readiness (including submeshes) and material readiness
-          if (this.mesh.isReady(true) && this.mesh.material.isReady(this.mesh)) {
-            break; // Exit loop if ready
-          }
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          attempts++;
-        }
-
-        if (attempts >= maxAttempts) {
-          console.warn(
-            `Chunk ${this.key} mesh or material did not become ready after ${maxAttempts * 100}ms.`
-          );
-          // Throw an error to indicate failure
-          throw new Error(`Chunk ${this.key} readiness timeout`);
-        } else {
-          // --- Enable Interaction ONLY when fully ready ---
-          this.mesh.checkCollisions = true;
-          this.mesh.isPickable = true;
-          // Update metadata as well
-          if (this.mesh.metadata) {
-            this.mesh.metadata.isInteractable = true;
-          }
-          console.log(`Chunk ${this.key} mesh and material are ready. Collisions/Picking enabled.`);
+        this.mesh.checkCollisions = true;
+        this.mesh.isPickable = true;
+        if (this.mesh.metadata) {
+          this.mesh.metadata.isInteractable = true;
         }
       } else {
-        console.error(`Mesh or material missing after creation/application for chunk ${this.key}`);
         throw new Error(`Mesh or material missing for chunk ${this.key}`);
       }
-      // --- End Readiness Wait ---
     } catch (error) {
       console.error(`Failed to generate chunk ${this.x}_${this.y}:`, error);
       // Dispose potentially partially created mesh on error
@@ -138,74 +152,31 @@ export default class TerrainChunk {
     }
 
     try {
-      // IMPORTANT: Mars patches are referenced as patch_Z_X.raw where Z is vertical (0-71) and X is horizontal (0-143)
-      // In our system, this.x is horizontal (0-143) and this.y is vertical (0-71)
-      // So patch_Z_X.raw maps to patch_Y_X.raw in our system
-      const url = `https://ashmartian.com/mars/patch_${this.y}_${this.x}.raw`;
-
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch heightmap: ${response.statusText}`);
-      }
-
-      const buffer = await response.arrayBuffer();
-      // Check if buffer is empty or too small
-      if (buffer.byteLength < 100) {
-        console.warn(
-          `Heightmap data for chunk ${this.x},${this.y} is empty or too small (${buffer.byteLength} bytes)`
-        );
-        throw new Error('Empty heightmap data');
-      }
-
-      return this.parseHeightmapData(buffer);
+      return await marsPatch(this.x, this.y);
     } catch (error) {
-      console.error(`Failed to fetch/parse heightmap for chunk ${this.x},${this.y}:`, error);
-      // Always throw to trigger procedural fallback or error handling in generate
-      throw error;
+      console.warn(
+        `Heightmap fetch unavailable for chunk ${this.x},${this.y}; using procedural fallback:`,
+        error
+      );
+      return this.generateProceduralHeightmap();
     }
   }
 
-  private parseHeightmapData(buffer: ArrayBuffer): Float32Array {
-    // The raw heightmap data is 16-bit values (2 bytes per height)
-    const bytes = new Uint8Array(buffer);
-    const size = Math.sqrt(bytes.length / 2); // Calculate size from byte length
-
-    // Create output array for the parsed heights
-    const data = new Float32Array(size * size);
-
-    // CRITICAL FIX: Parse data following the exact C# implementation
-    // The key issue is ensuring our coordinate system matches the heightmap orientation
-    let i = 0;
-
-    // Note: In the C# implementation, Z goes from size-1 down to 0
-    // This reverses the Z direction compared to a normal top-to-bottom read
-    for (let z = size - 1; z >= 0; z--) {
-      for (let x = 0; x < size; x++) {
-        // Convert two bytes to a normalized height (0-1 range)
-        // bytes[i+1] is the high byte, bytes[i] is the low byte
-        const rawHeight = (bytes[i + 1] * 256 + bytes[i]) / 65535;
-
-        // Validate height value
-        if (!isFinite(rawHeight)) {
-          console.warn(`Invalid height value at position ${x},${z}`);
-          data[x + z * size] = 0;
-        } else {
-          data[x + z * size] = rawHeight;
-        }
-
-        i += 2; // Move to next 2-byte pair
-      }
+  /**
+   * Generates deterministic world-space procedural Mars terrain when remote patches are unavailable.
+   */
+  private generateProceduralHeightmap(): Float32Array {
+    if (!TerrainChunk.globalNoise) {
+      TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
     }
 
-    // Add debug logging for data range
-    let min = 1,
-      max = 0;
-    for (let i = 0; i < data.length; i++) {
-      min = Math.min(min, data[i]);
-      max = Math.max(max, data[i]);
-    }
-
-    return data;
+    return buildProceduralHeightmap({
+      chunkX: this.x,
+      chunkY: this.y,
+      chunkSize: this.size,
+      resolution: this.resolution,
+      noise2D: TerrainChunk.globalNoise,
+    });
   }
 
   private async createMeshFromHeightmap(heightmapData: Float32Array): Promise<void> {
@@ -215,164 +186,170 @@ export default class TerrainChunk {
     }
 
     try {
-      const positions: number[] = [];
-      const indices: number[] = [];
-      const normals: number[] = [];
-      const uvs: number[] = [];
+      const { positions, indices, uvs } = buildTerrainMeshBuffers({
+        heightmapData,
+        chunkX: this.x,
+        chunkY: this.y,
+        chunkSize: this.size,
+        resolution: this.resolution,
+        heightScale: this.heightScale,
+        skirtDepth: DEFAULT_TERRAIN_SKIRT_DEPTH,
+      });
 
-      // Create vertices with exact spacing to ensure no gaps
-      const spacing = this.size / (this.resolution - 1);
-
-      // IMPORTANT: Match vertex creation with heightmap data orientation
-      for (let z = 0; z < this.resolution; z++) {
-        for (let x = 0; x < this.resolution; x++) {
-          // Position in LOCAL space using exact multiples of spacing
-          const localX = x * spacing;
-          const localZ = z * spacing;
-
-          // FIX: Get height from heightmap with correct Z-orientation
-          // Use flipped Z coordinate to access heightmap data to match the parsing logic
-          const heightIndex = (this.resolution - 1 - z) * this.resolution + x;
-          let height = 0;
-
-          if (heightIndex < heightmapData.length) {
-            const rawHeight = heightmapData[heightIndex];
-            // Apply proper height scaling
-            height = isFinite(rawHeight) ? rawHeight * this.heightScale : 0;
+      // Apply any persisted height overrides from IndexedDB before syncing skirts & normals
+      const persisted = await this.terrainStore.loadPersistedChunk(this.key);
+      if (persisted?.vertexData?.length) {
+        let appliedOverrides = false;
+        for (const v of persisted.vertexData) {
+          if (
+            typeof v.height === 'number' &&
+            Number.isFinite(v.height) &&
+            v.x >= 0 &&
+            v.x < this.resolution &&
+            v.y >= 0 &&
+            v.y < this.resolution
+          ) {
+            positions[(v.y * this.resolution + v.x) * 3 + 1] = v.height;
+            appliedOverrides = true;
           }
-
-          // Add subtle noise for visual interest, but keep edges consistent
-          const isEdgeVertex =
-            x === 0 || x === this.resolution - 1 || z === 0 || z === this.resolution - 1;
-
-          if (!isEdgeVertex) {
-            // Get world position for consistent noise
-            const worldX = this.x * this.size + localX;
-            const worldZ = this.y * this.size + localZ;
-
-            // Add subtle noise only to non-edge vertices
-            const noiseValue = this.generateSimpleNoise(worldX, worldZ);
-            height += noiseValue * 5; // Small variation of only 5 units
-          }
-
-          positions.push(localX, height, localZ);
-
-          // UV coordinates
-          uvs.push(x / (this.resolution - 1), z / (this.resolution - 1));
+        }
+        if (appliedOverrides) {
+          syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
         }
       }
 
-      // Create indices with consistent ordering
-      for (let z = 0; z < this.resolution - 1; z++) {
-        for (let x = 0; x < this.resolution - 1; x++) {
-          const bottomLeft = z * this.resolution + x;
-          const bottomRight = bottomLeft + 1;
-          const topLeft = (z + 1) * this.resolution + x;
-          const topRight = topLeft + 1;
+      // Compute normals using only main terrain triangles so vertical skirt faces
+      // do not bend edge vertex normals outward and create a lighting seam.
+      const normals = computeTerrainSurfaceNormals(positions, indices, this.resolution);
+      this.surfaceEdgeNormals = captureTerrainEdgeNormals(normals, this.resolution);
 
-          // Create triangles with consistent winding order
-          indices.push(bottomLeft, bottomRight, topRight);
-          indices.push(bottomLeft, topRight, topLeft);
-        }
-      }
-
-      // Calculate normals
-      VertexData.ComputeNormals(positions, indices, normals);
-
-      // Apply vertex data to mesh
-      const vertexData = new VertexData();
-      vertexData.positions = positions;
-      vertexData.indices = indices;
-      vertexData.normals = normals;
-      vertexData.uvs = uvs;
-      vertexData.applyToMesh(this.mesh);
+      // Mark positions and normals updatable for real-time terrain sculpting
+      this.mesh.setVerticesData(VertexBuffer.PositionKind, positions, true);
+      this.mesh.setVerticesData(VertexBuffer.NormalKind, normals, true);
+      this.mesh.setVerticesData(VertexBuffer.UVKind, uvs, false);
+      this.mesh.setIndices(indices);
 
       // Set basic mesh properties (interaction disabled initially)
       this.mesh.checkCollisions = false; // Disabled until fully ready in generate()
       this.mesh.isPickable = false; // Disabled until fully ready in generate()
-      // *** ENSURE isVisible is false here too ***
       this.mesh.isVisible = false; // Ensure it starts hidden
-      this.mesh.visibility = 1; // Keep visibility property at 1
-      this.mesh.metadata = { isTerrainChunk: true, isInteractable: false }; // Mark as not interactable yet
+      this.mesh.visibility = 1;
+      this.mesh.metadata = { isTerrainChunk: true, isInteractable: false, terrainChunk: this };
       this.mesh.name = `terrain_chunk_${this.x}_${this.y}`;
 
-      // Force updates
-      this.mesh.computeWorldMatrix(true);
-      this.mesh.refreshBoundingInfo();
-      this.mesh._updateBoundingInfo();
-      // this.mesh.forceSharedVertices(); // Might not be needed/desirable
-
-      // NO material application here - moved to applyTerrainMaterial
-      // NO physics impostor setup here - handle elsewhere if needed
-
-      // Debug visualization for development
       this.mesh.showBoundingBox = false;
-      this.mesh.enablePointerMoveEvents = true; // Keep this if needed for other interactions
+      this.mesh.enablePointerMoveEvents = true;
 
-      // Ensure bounding info is properly computed after vertex data application
       this.mesh.computeWorldMatrix(true);
       this.mesh.refreshBoundingInfo();
     } catch (error) {
       console.error(`Error creating terrain chunk mesh at ${this.x},${this.y}:`, error);
-      throw error; // Re-throw to be caught by generate()
+      throw error;
     }
   }
 
-  // Simple consistent noise function for subtle terrain variation
-  private generateSimpleNoise(x: number, z: number): number {
-    // Use a very simple noise function
-    const scale = 0.01; // Large scale for subtle variations
-    return (Math.sin(x * scale) * Math.cos(z * scale) + 1) / 2; // 0 to 1 range
+  /**
+   * Returns a mutable Float32Array view of this chunk's vertex positions for seam stitching.
+   */
+  public getMutablePositions(): Float32Array | null {
+    if (!this.mesh) return null;
+    const raw = this.mesh.getVerticesData(VertexBuffer.PositionKind);
+    if (!raw || raw.length === 0) return null;
+    return raw instanceof Float32Array ? raw : new Float32Array(raw);
+  }
+
+  /**
+   * Commits stitched edge positions back to the GPU buffer, keeps downward skirt vertices
+   * aligned below the stitched perimeter, and recomputes crease-free terrain normals.
+   */
+  public commitStitchedPositions(positions: Float32Array): void {
+    if (!this.mesh) return;
+    const rawIndices = this.mesh.getIndices();
+    if (!rawIndices) return;
+
+    syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
+    this.mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false, false);
+
+    const indices = rawIndices instanceof Uint32Array ? rawIndices : new Uint32Array(rawIndices);
+    const normals = computeTerrainSurfaceNormals(positions, indices, this.resolution);
+    this.surfaceEdgeNormals = captureTerrainEdgeNormals(normals, this.resolution);
+
+    this.mesh.updateVerticesData(VertexBuffer.NormalKind, normals, false, false);
+    if (this.splatBuffer && this.splatMap) {
+      this.screeDirty = true;
+      bakeCavity(this.splatBuffer, this.splatResolution, positions, this.resolution);
+      this.splatMap.update(this.splatBuffer);
+    }
+    this.mesh.refreshBoundingInfo();
+  }
+
+  /** Independent main-surface perimeter normals, retained so seam updates cannot accumulate averaging drift. */
+  public getSurfaceEdgeNormals(): Float32Array | null {
+    return this.surfaceEdgeNormals;
   }
 
   private async applyTerrainMaterial(): Promise<void> {
     if (!this.mesh) return;
 
     try {
-      // Create the CustomMaterial using our updated class
-      const customMaterial = TerrainMaterial.create(
+      const inventory = useInventoryStore();
+      const origin = { x: this.x * this.size, z: this.y * this.size };
+      const { material, splatMap, splatBuffer, plugin, polarMap } = TerrainMaterial.create(
         `terrain_material_${this.x}_${this.y}`,
-        this.scene
+        this.scene,
+        this.splatResolution,
+        this.size,
+        origin,
+        inventory.polarSpent
       );
+      this.biome = plugin;
+      plugin.heightScale = this.heightScale;
 
-      // Set material properties
-      customMaterial.specularColor = new Color3(0.2, 0.1, 0.05);
-      customMaterial.ambientColor = new Color3(0.5, 0.5, 0.5);
-      customMaterial.diffuseColor = new Color3(0.8, 0.6, 0.4);
-
-      // Apply the material to the mesh
-      this.mesh.material = customMaterial;
-
-      // Ensure mesh receives shadows and casts them correctly
-      if (globalThis.shadowGenerator) {
-        this.mesh.receiveShadows = true; // Ensure this is true
-        globalThis.shadowGenerator.addShadowCaster(this.mesh, true);
-      }
-
-      // --- Internal Wait for Material Readiness ---
-      const meshRef = this.mesh; // Capture mesh reference
-      const maxAttempts = 30; // 3 seconds
-      let attempts = 0;
-      while (attempts < maxAttempts) {
-        if (customMaterial.isReady(meshRef)) {
-          // Force compilation once ready
-          await customMaterial.forceCompilationAsync(meshRef);
-          console.log(`Material for chunk ${this.key} is ready.`);
-          return; // Material is ready
+      this.splatMap = splatMap;
+      this.splatBuffer = splatBuffer;
+      this.mesh.material = material;
+      this.polarMap = polarMap;
+      this.stopPolarWatch = watch(
+        () => inventory.polarRevision,
+        () => {
+          const p = inventory.lastPolarChange && normalizePolarPoint(inventory.lastPolarChange);
+          const pole = p && (p.z < POLAR_CELL_SIZE || p.z > 9216 - POLAR_CELL_SIZE);
+          if (
+            p &&
+            !pole &&
+            (p.x < origin.x - POLAR_CELL_SIZE ||
+              p.x > origin.x + this.size + POLAR_CELL_SIZE ||
+              p.z < origin.z - POLAR_CELL_SIZE ||
+              p.z > origin.z + this.size + POLAR_CELL_SIZE)
+          )
+            return;
+          this.polarMap?.update(buildPolarMask(origin, this.size, inventory.polarSpent));
         }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        attempts++;
-      }
-      console.warn(
-        `Material for chunk ${this.key} did not become ready after ${maxAttempts * 100}ms.`
       );
-      // Throw error if material doesn't become ready
-      throw new Error(`Material readiness timeout for chunk ${this.key}`);
+
+      const positions = this.getMutablePositions();
+      if (positions) bakeCavity(splatBuffer, this.splatResolution, positions, this.resolution);
+      // Restore any persisted splat overrides (moss R / dug regolith G)
+      const persisted = await this.terrainStore.loadPersistedChunk(this.key);
+      if (persisted?.splatOverrides?.length && this.splatBuffer && this.splatMap) {
+        const totalTexels = this.splatResolution * this.splatResolution;
+        for (const override of persisted.splatOverrides) {
+          if (override.idx >= 0 && override.idx < totalTexels) {
+            const baseByte = override.idx * 4;
+            this.splatBuffer[baseByte] = Math.max(0, Math.min(255, Math.round(override.r)));
+            this.splatBuffer[baseByte + 1] = Math.max(0, Math.min(255, Math.round(override.g)));
+          }
+        }
+      }
+      splatMap.update(splatBuffer);
+
+      // Terrain receives shadows; avoid casting terrain-on-terrain shadows for performance
+      this.mesh.receiveShadows = true;
+
+      await material.forceCompilationAsync(this.mesh);
     } catch (error) {
       console.error(`Error applying material to chunk ${this.x},${this.y}:`, error);
-      // Create a fallback material if custom material fails
       if (this.mesh) {
-        // Check mesh still exists
         const fallbackMaterial = new StandardMaterial(
           `terrain_fallback_${this.x}_${this.y}`,
           this.scene
@@ -380,11 +357,104 @@ export default class TerrainChunk {
         fallbackMaterial.diffuseColor = new Color3(0.8, 0.6, 0.4);
         fallbackMaterial.specularColor = new Color3(0.2, 0.1, 0.05);
         this.mesh.material = fallbackMaterial;
-        // Consider if fallback needs a readiness check/wait too, or just assume it's ready
       }
-      // Re-throw the error so generate() knows something went wrong
       throw error;
     }
+  }
+
+  /**
+   * Paint dynamic terrain layers onto this chunk's splat map in local chunk coordinates.
+   * channel: 'moss' (R channel = terraformed moss) | 'dug' (G channel = exposed regolith).
+   */
+  public paintSplatAtLocal(
+    localX: number,
+    localZ: number,
+    radius: number,
+    channel: 'moss' | 'dug',
+    strengthDelta: number,
+    mode: 'add' | 'minimum' = 'add'
+  ): void {
+    if (!this.splatMap || !this.splatBuffer) return;
+
+    const channelOffset = channel === 'moss' ? 0 : 1;
+    const res = this.splatResolution;
+    // Clamp addressing shares the last dug texel with the adjacent first
+    // texel. A 128 m hit must therefore land on texel 63, not 64.
+    const texel = (v: number) =>
+      channel === 'dug'
+        ? Math.round((v / this.size) * (res - 1))
+        : Math.floor((v / this.size) * res);
+    const centerU = texel(localX);
+    const centerV = texel(localZ);
+    const radiusPx = Math.max(1, Math.ceil((radius / this.size) * res));
+
+    const minX = Math.max(0, centerU - radiusPx);
+    const maxX = Math.min(res - 1, centerU + radiusPx);
+    const minY = Math.max(0, centerV - radiusPx);
+    const maxY = Math.min(res - 1, centerV + radiusPx);
+
+    let modified = false;
+    for (let py = minY; py <= maxY; py++) {
+      for (let px = minX; px <= maxX; px++) {
+        const dist = Math.hypot(px - centerU, py - centerV);
+        if (dist > radiusPx) continue;
+        const falloff = Math.pow(1 - dist / radiusPx, 1.5);
+        const texelIdx = py * res + px;
+        const idx = texelIdx * 4 + channelOffset;
+        const paint = Math.round(strengthDelta * 255 * falloff);
+        const nextVal =
+          mode === 'minimum'
+            ? Math.max(this.splatBuffer[idx], paint)
+            : Math.max(0, Math.min(255, this.splatBuffer[idx] + paint));
+        if (nextVal !== this.splatBuffer[idx]) {
+          this.splatBuffer[idx] = nextVal;
+          const baseByte = texelIdx * 4;
+          this.pendingSplatOverrides.set(texelIdx, {
+            idx: texelIdx,
+            r: this.splatBuffer[baseByte],
+            g: this.splatBuffer[baseByte + 1],
+          });
+          modified = true;
+        }
+      }
+    }
+
+    if (modified) {
+      if (channel === 'dug') this.screeDirty = true;
+      this.splatMap.update(this.splatBuffer);
+      this.scheduleSplatPersist();
+    }
+  }
+
+  private scheduleSplatPersist(): void {
+    if (this.splatSaveTimer !== null) {
+      clearTimeout(this.splatSaveTimer);
+    }
+    this.splatSaveTimer = setTimeout(() => {
+      this.splatSaveTimer = null;
+      this.flushPendingSplatOverrides();
+    }, 150);
+  }
+
+  private flushPendingSplatOverrides(): void {
+    if (this.pendingSplatOverrides.size === 0) return;
+    const overrides = Array.from(this.pendingSplatOverrides.values());
+    this.pendingSplatOverrides.clear();
+    void this.terrainStore.updateSplatBatch(this.key, overrides).catch((error) => {
+      console.error(`Failed to persist splat overrides for chunk ${this.key}:`, error);
+    });
+  }
+
+  /**
+   * Paint terraformed moss intensity onto this chunk's splat map in local chunk coordinates.
+   */
+  public paintMossAtLocal(
+    localX: number,
+    localZ: number,
+    radius: number,
+    strengthDelta: number
+  ): void {
+    this.paintSplatAtLocal(localX, localZ, radius, 'moss', strengthDelta);
   }
 
   public applyNetworkData(data: TerrainChunkDTO): void {
@@ -426,37 +496,140 @@ export default class TerrainChunk {
     }
   }
 
+  /** Called on the existing 4 Hz streaming tick, including quality changes. */
+  public updateScree(player: Vector3, range: number, sites: readonly Pad[]): void {
+    if (!this.mesh || !this.splatBuffer) return;
+    const half = this.size * 0.5;
+    const origin = this.mesh.position;
+    const dx = Math.max(0, Math.abs(player.x - origin.x - half) - half);
+    const dz = Math.max(0, Math.abs(player.z - origin.z - half) - half);
+    // Low disables only cosmetic gravel. The solid geology remains navigable.
+    const reach = Math.max(28, range);
+    if (dx * dx + dz * dz > reach * reach) {
+      if (this.scree?.isEnabled()) this.scree.setEnabled(false);
+      this.outcrops?.update(null);
+      return;
+    }
+    const resources = this.terrainStore.chunks[this.key]?.resourceNodes;
+    const count = resources?.length ?? 0;
+    const instanced = !!this.scene.getEngine().getCaps().instancedArrays;
+    const gravel = range > 0 && instanced;
+    const chips = gravel && range > 32;
+    if (
+      gravel !== this.gravelEnabled ||
+      chips !== this.chipsEnabled ||
+      this.screeDirty ||
+      this.rockExclusions !== sites ||
+      this.resourceCount !== count
+    ) {
+      const positions = this.getMutablePositions();
+      if (!positions) return;
+      this.gravelEnabled = gravel;
+      this.chipsEnabled = chips;
+      const padsChanged = this.rockExclusions !== sites;
+      this.rockExclusions = sites;
+      this.resourceCount = count;
+      const clearances: RockClearance[] = [];
+      for (const site of sites) {
+        const x = site.x - origin.x,
+          z = site.z - origin.z;
+        if (
+          Math.abs(x - half) <= half + site.radius + 4 &&
+          Math.abs(z - half) <= half + site.radius + 4
+        )
+          clearances.push({ x, z, radius: site.radius });
+      }
+      if (padsChanged && this.splatMap) {
+        this.biome?.updateTracks(sites, origin);
+        bakeAprons(this.splatBuffer, this.splatResolution, this.size, clearances);
+        this.splatMap.update(this.splatBuffer);
+      }
+      // Resource coordinates are chunk-local. Keep the approaches clear even
+      // after mining, so rocks never pop up on a just-depleted deposit.
+      for (const node of resources ?? [])
+        clearances.push({ x: node.x, z: node.y, radius: node.loose ? 1.25 : 2.75 });
+      const colors: number[] = [];
+      const matrices =
+        gravel &&
+        screeTransforms(
+          this.key,
+          positions,
+          this.resolution,
+          this.splatBuffer,
+          this.splatResolution,
+          clearances,
+          colors,
+          chips
+        );
+      if (matrices && matrices.length) {
+        this.scree ??= createScree(this.mesh, this.key);
+        this.scree.thinInstanceSetBuffer('matrix', matrices, 16, true);
+        this.scree.thinInstanceSetBuffer('color', new Float32Array(colors), 4, true);
+      } else {
+        this.scree?.dispose();
+        this.scree = null;
+      }
+      const rocks = outcropTransforms(
+        this.key,
+        positions,
+        this.resolution,
+        this.splatBuffer,
+        this.splatResolution,
+        clearances
+      );
+      if (this.outcrops) this.outcrops.replace(rocks);
+      else if (rocks.length)
+        this.outcrops = new OutcropField(this.mesh, this.key, rocks, instanced);
+      this.screeDirty = false;
+    }
+    if (this.scree && !this.scree.isEnabled()) this.scree.setEnabled(true);
+    this.outcrops?.update(player);
+  }
+
   public dispose(): void {
+    this.outcrops?.dispose();
+    this.outcrops = null;
+    this.scree?.dispose();
+    this.scree = null;
+    this.stopPolarWatch?.();
+    this.stopPolarWatch = null;
+    this.polarMap?.dispose();
+    this.polarMap = null;
+    if (this.splatSaveTimer !== null) {
+      clearTimeout(this.splatSaveTimer);
+      this.splatSaveTimer = null;
+    }
+    this.flushPendingSplatOverrides();
+
     // Clean up any resources for this chunk
     if (TerrainChunk.procGen) {
       TerrainChunk.procGen.cleanupChunk(this.x, this.y);
     }
 
+    if (this.splatMap) {
+      this.splatMap.dispose();
+      this.splatMap = null;
+      this.splatBuffer = null;
+    }
+
     if (this.mesh) {
-      // Remove from shadow generator if added
-      if (globalThis.shadowGenerator) {
-        globalThis.shadowGenerator.removeShadowCaster(this.mesh, true);
-      }
-      // Dispose material first
       if (this.mesh.material) {
-        this.mesh.material.dispose();
+        this.mesh.material.dispose(true, false);
       }
       this.mesh.dispose();
       this.mesh = null;
+      this.surfaceEdgeNormals = null;
     }
   }
 
   // Simplified synchronous check
   public isFullyReady(): boolean {
-    // Check if mesh exists, is ready (incl. submeshes), has vertices,
-    // material exists and is ready, and interaction flags are enabled.
     return !!(
       this.mesh &&
-      this.mesh.isReady(true) && // Use true to check submeshes too
       this.mesh.getTotalVertices() > 0 &&
-      this.mesh.material?.isReady(this.mesh) &&
-      this.mesh.checkCollisions === true && // Check if collisions were enabled
-      this.mesh.isPickable === true // Check if picking was enabled
+      this.mesh.material &&
+      this.mesh.checkCollisions === true &&
+      this.mesh.isPickable === true
     );
   }
 

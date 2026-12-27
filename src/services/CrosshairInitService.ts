@@ -1,0 +1,25 @@
+import { VolumetricExcavationHandler } from './interactionHandlers/VolumetricExcavationHandler';
+import crosshairService from '@/services/CrosshairService';
+import regolithCollector from '@/services/RegolithCollector';
+import {
+  MachineInteractionHandler,
+  MachineQuickActionHandler,
+  IndicatorPowerHandler,
+} from '@/services/interactionHandlers/MachineInteractionHandler';
+import { polarIceCollector } from './PolarIceCollector';
+
+const machineInteractionHandler = new MachineInteractionHandler();
+const indicatorPower = new IndicatorPowerHandler();
+const machineQuickAction = new MachineQuickActionHandler();
+
+export default class CrosshairInitService {
+  static async init() {
+    await crosshairService.init();
+    crosshairService.registerInteractionHandler(new VolumetricExcavationHandler());
+    crosshairService.registerInteractionHandler(regolithCollector);
+    crosshairService.registerInteractionHandler(polarIceCollector);
+    crosshairService.registerInteractionHandler(machineInteractionHandler);
+    crosshairService.registerInteractionHandler(machineQuickAction);
+    crosshairService.registerInteractionHandler(indicatorPower);
+  }
+}

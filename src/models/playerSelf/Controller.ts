@@ -1,3 +1,5 @@
+import { CameraDrag, isMovementBlocked } from './ControllerJoystick';
+import { usePerformanceStore } from '@/stores/performanceStore';
 import {
   Scene,
   KeyboardEventTypes,
@@ -7,9 +9,11 @@ import {
   PointerInfo,
 } from '@babylonjs/core'; // <-- Import PointerEventTypes, PointerInfo
 import { usePlayerStore } from '@/stores/playerStore';
-import { useInventoryStore, InventoryItemWithPosition } from '@/stores/inventoryStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
 import { storeToRefs } from 'pinia'; // <-- Import storeToRefs
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { useAppStore } from '@/stores/appStore';
 
 // Keep track of controller instances for HMR cleanup
 let currentControllerInstance: Controller | null = null;
@@ -20,7 +24,32 @@ export default class Controller {
   scene: Scene;
 
   // --- Properties to hold listeners/observers for cleanup ---
-  private _elementContent: HTMLElement | null = null;
+  private canvasDrag?: CameraDrag;
+  // Babylon receives keyboard events on the canvas. Keep movement working
+  // when a workshop slider or button has focus, including key releases.
+  private workshopKey = (event: KeyboardEvent) => {
+    if (
+      !useMachineStore().isOpen ||
+      !/^(Key[WASDC]|ShiftLeft|ShiftRight)$/.test(event.code) ||
+      event.target === this.scene.getEngine().getRenderingCanvas()
+    )
+      return;
+    if (event.type === 'keydown') {
+      if (
+        isMovementBlocked() ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        (event.target as HTMLElement)?.closest?.('textarea, input[type=text], [contenteditable]')
+      )
+        return;
+      event.preventDefault();
+    }
+    this.moveKey(
+      event.code,
+      event.type === 'keydown' ? KeyboardEventTypes.KEYDOWN : KeyboardEventTypes.KEYUP
+    );
+  };
   // Change mouse click listener type to handle PointerInfo
   private _pointerObserver: Nullable<Observer<PointerInfo>> = null; // <-- CHANGE THIS, specify PointerInfo type
   private _pointerLockChangeListener: (() => void) | null = null;
@@ -44,8 +73,12 @@ export default class Controller {
     });
 
     // --- Setup other listeners (pointer lock, move) ---
+    window.addEventListener('keydown', this.workshopKey);
+    window.addEventListener('keyup', this.workshopKey);
     this.setupPointerLockListeners();
     this.setupPointerMoveListener();
+    const canvas = document.getElementById('canvas');
+    if (canvas && !useAppStore().isMobile) this.canvasDrag = new CameraDrag(canvas);
     // --- End setup ---
 
     // Track this instance for HMR
@@ -56,6 +89,7 @@ export default class Controller {
 
   // --- START REPLACEMENT ---
   private keyEvent(e: any) {
+    if (useAppStore().mapOpen || useAppStore().menuOpen || usePerformanceStore().panelOpen) return;
     const buildingStore = useBuildingStore(); // Get store instance
     const { isPlacing } = storeToRefs(buildingStore); // Get reactive ref
 
@@ -70,7 +104,7 @@ export default class Controller {
     const target = e.event.target as HTMLElement;
     if (
       target.closest(
-        '.inventory-panel, .settings-panel, .build-menu-container, input, textarea, button'
+        '.inventory-panel, .settings-panel, .build-menu-container, .machine-menu-container, input, textarea, button'
       )
     ) {
       // console.log('Controller: Key event ignored due to focused UI element.');
@@ -78,15 +112,19 @@ export default class Controller {
     }
 
     const inventoryStore = useInventoryStore();
+    const machineStore = useMachineStore();
     // const buildingStore = useBuildingStore(); // Already defined above
-    const playerStore = usePlayerStore();
     // const { isPlacing } = storeToRefs(buildingStore); // Already defined above
     const code = e.event.code;
     const eventType = e.type;
+    if (machineStore.workshop && code === 'Tab') return;
 
     // --- Prevent Default Browser Actions (Keep relevant ones) ---
     // Prevent default for Tab if menus are open
-    if (code === 'Tab' && (inventoryStore.isOpen || buildingStore.isBuildModeActive)) {
+    if (
+      code === 'Tab' &&
+      (inventoryStore.isOpen || buildingStore.isBuildModeActive || machineStore.isOpen)
+    ) {
       e.event.preventDefault();
     }
     // Prevent default for B/I unless placing (toggles handled below)
@@ -96,7 +134,7 @@ export default class Controller {
     // Prevent default for Escape if menus are open (closing handled below)
     if (
       code === 'Escape' &&
-      (inventoryStore.isOpen || buildingStore.isBuildModeActive) &&
+      (inventoryStore.isOpen || buildingStore.isBuildModeActive || machineStore.isOpen) &&
       !isPlacing.value // Keep !isPlacing check
     ) {
       e.event.preventDefault();
@@ -106,6 +144,9 @@ export default class Controller {
     // --- Handle Toggles (B, I, Tab, Escape) ---
     if (eventType === KeyboardEventTypes.KEYDOWN) {
       if (code === 'KeyB') {
+        if (machineStore.isOpen) {
+          machineStore.closeMachine();
+        }
         // Toggle build menu. Store action handles cancelling placement if needed.
         if (!buildingStore.isBuildModeActive && document.pointerLockElement) {
           // --- MODIFICATION: Only exit lock if NOT placing ---
@@ -117,6 +158,9 @@ export default class Controller {
         return; // Stop processing 'B' further if it toggled the menu
       }
       if (code === 'KeyI' || code === 'Tab') {
+        if (machineStore.isOpen) {
+          machineStore.closeMachine();
+        }
         // Toggle inventory.
         const openingInventory = !inventoryStore.isInventoryOpen;
         inventoryStore.toggleInventory();
@@ -135,6 +179,10 @@ export default class Controller {
       // Handle Escape key for closing menus (only if NOT placing)
       if (code === 'Escape' && !isPlacing.value) {
         // Keep !isPlacing check
+        if (machineStore.isOpen) {
+          machineStore.closeMachine();
+          return;
+        }
         if (inventoryStore.isOpen) {
           inventoryStore.toggleInventory();
           return; // Stop processing Escape further
@@ -149,6 +197,20 @@ export default class Controller {
     }
     // --- End Toggles ---
 
+    if (
+      code === 'KeyR' &&
+      eventType === KeyboardEventTypes.KEYDOWN &&
+      !e.event.repeat &&
+      !isPlacing.value &&
+      inventoryStore.loadout.hand?.id === 'shovel'
+    )
+      inventoryStore.cycleShovel();
+    this.moveKey(code, eventType);
+  }
+
+  private moveKey(code: string, eventType: KeyboardEventTypes) {
+    const playerStore = usePlayerStore();
+    const inventoryStore = useInventoryStore();
     // --- Handle Movement, Jump, Sprint, Hotbar ---
     // This section now runs regardless of placement mode.
     const selfPlayer = playerStore.selfPlayer;
@@ -166,6 +228,7 @@ export default class Controller {
       else if (code === 'KeyA') forward.left = true;
       else if (code === 'KeyD') forward.right = true;
       else if (code === 'ShiftLeft' || code === 'ShiftRight') forward.sprint = true;
+      else if (code === 'KeyC') forward.walk = true;
       else if (code === 'Space') playerStore.setJump(selfPlayer.id, true);
       // Hotbar selection (1-9)
       else if (code.match(/^Digit[1-9]$/)) {
@@ -183,6 +246,7 @@ export default class Controller {
       else if (code === 'KeyA') forward.left = false;
       else if (code === 'KeyD') forward.right = false;
       else if (code === 'ShiftLeft' || code === 'ShiftRight') forward.sprint = false;
+      else if (code === 'KeyC') forward.walk = false;
       else if (code === 'Space') playerStore.setJump(selfPlayer.id, false);
       movementChanged = true; // Assume change on keyup
     } // End KEYUP Block
@@ -201,6 +265,8 @@ export default class Controller {
 
   // --- NEW: Handle Pointer Events (Clicks) ---
   private handlePointerEvent(pointerInfo: PointerInfo) {
+    if (['touch', 'pen'].includes((pointerInfo.event as PointerEvent).pointerType)) return;
+    if (useAppStore().mapOpen || useAppStore().menuOpen || usePerformanceStore().panelOpen) return;
     const buildingStore = useBuildingStore();
     const { isPlacing } = storeToRefs(buildingStore); // Get reactive ref
 
@@ -215,18 +281,12 @@ export default class Controller {
     // NOTE: Click handling during placement is now primarily in BuildingPlacementService's Interaction Handler
     // const buildingStore = useBuildingStore(); // Already defined above
     const inventoryStore = useInventoryStore();
+    const machineStore = useMachineStore();
 
     // Handle Left Click (Button Index 0)
     if (pointerInfo.type === PointerEventTypes.POINTERDOWN && pointerInfo.event.button === 0) {
-      // --- REMOVED: Placement-specific left click logic ---
-      // if (buildingStore.isPlacing) {
-      //   // BuildingPlacementService now handles this click via its own pointer observer/interaction handler
-      //   return; // Don't process other click logic if placing
-      // }
-      // --- END REMOVAL ---
-
-      // If inventory or build menu is open, don't capture pointer lock
-      if (inventoryStore.isOpen || buildingStore.isBuildModeActive) {
+      // If inventory, build menu, or machine menu is open, don't capture pointer lock
+      if (inventoryStore.isOpen || buildingStore.isBuildModeActive || machineStore.isOpen) {
         return;
       }
 
@@ -237,12 +297,14 @@ export default class Controller {
         // <-- USE nativeEvent HERE
         (item) => {
           // Check if item is an HTMLElement and has classList
-          // Added build-menu-container check
+          // Added build-menu-container / machine-menu-container check
           if (item?.classList?.contains) {
             // Added safety check for item and classList
             return (
               item.classList.contains('no_focus_game') ||
-              item.classList.contains('build-menu-container')
+              item.classList.contains('build-menu-container') ||
+              item.classList.contains('machine-menu-container') ||
+              item.classList.contains('machine-menu-overlay')
             );
           }
           return false;
@@ -252,7 +314,7 @@ export default class Controller {
       // --- MODIFIED: Request pointer lock ONLY if not placing and UI allows ---
       if (!checkFocusAvailable && !document.pointerLockElement && !isPlacing.value) {
         // Added !isPlacing.value check
-        this.requestPointerLock(); // Keep this for general gameplay focus
+        void this.requestPointerLock();
       }
       // --- END MODIFICATION ---
     }
@@ -335,13 +397,12 @@ export default class Controller {
   }
   // --- End setup functions ---
 
-  private requestPointerLock() {
-    // This method might still be useful if called explicitly by the placement service
-    // Keep the implementation, but remove the automatic call on canvas click.
+  private async requestPointerLock() {
     try {
       const canvas = document.getElementById('canvas');
       if (canvas && canvas.requestPointerLock) {
-        canvas.requestPointerLock();
+        // A denied lock still leaves ordinary drag-to-look available.
+        await canvas.requestPointerLock();
       } else {
         console.warn('Canvas element not found or requestPointerLock not supported.');
       }
@@ -355,6 +416,9 @@ export default class Controller {
   public cleanup(): void {
     console.log('🧹 Cleaning up Controller instance...');
 
+    window.removeEventListener('keydown', this.workshopKey);
+    window.removeEventListener('keyup', this.workshopKey);
+    this.canvasDrag?.dispose();
     // Remove keyboard observer
     if (this._keyboardObserver) {
       this.scene.onKeyboardObservable.remove(this._keyboardObserver);
@@ -398,7 +462,7 @@ export default class Controller {
     }
 
     // Nullify references
-    this._elementContent = null;
+    this.canvasDrag = undefined;
     // this.scene = null; // Avoid nullifying scene if it's managed globally
 
     // Clear the HMR instance reference if this is the one being cleaned up

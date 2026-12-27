@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0;background:#485362;height:100vh;letter-spacing:3px}#hotbar-reference{position:fixed;left:10%;width:80%;height:70px;bottom:20px;background:#1c2433;border:1px solid #758292}</style></head><body><div id="app"></div><div id="hotbar-reference" aria-label="Reference hotbar area"></div><script type="module">
+import {createApp} from 'vue';import{createPinia,setActivePinia}from'pinia';
+import Crosshair from '/src/views/gui/Crosshair.vue';
+import {useBuildingStore}from'/src/stores/buildingStore.ts';import{usePlayerStore}from'/src/stores/playerStore.ts';import{useInventoryStore}from'/src/stores/inventoryStore.ts';import{productionItem}from'/src/models/machines/Production.ts';
+const pinia=createPinia();setActivePinia(pinia);const b=useBuildingStore(),p=usePlayerStore();
+b.isPlacing=true;b.selectedBlueprintId='storage_depot_01';b.placementError='Choose untouched terrain for earthworks; existing foundation modules remain supported.';
+p.interactions=[{key:'F',text:'(Cannot Place)',priority:10},{key:'R',text:'Rotate',priority:10},{key:'X',text:'Cancel',priority:10}];
+window.placementFixture={buildings:b,player:p,inventory:useInventoryStore(),productionItem};createApp(Crosshair).use(pinia).mount('#app');
+</script></body></html>

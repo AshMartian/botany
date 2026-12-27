@@ -1,3 +1,4 @@
+import { useColonyStore } from '@/stores/colonyStore';
 import {
   Vector3,
   AbstractMesh,
@@ -10,6 +11,11 @@ import {
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import WorldManager from '@/models/terrain/WorldManager';
 import { usePlayerStore } from '@/stores/playerStore';
+import BuildingSpawnService from '@/services/BuildingSpawnService';
+import { RegisterLoadingScreen } from '@babylonjs/core/Loading/loadingScreen';
+
+// Loading UI methods and their default factory are separate registrations in Babylon 9.
+RegisterLoadingScreen();
 
 /**
  * Handles player spawning and teleportation functionality
@@ -86,15 +92,15 @@ export default class PlayerSpawner {
    * Teleport player to a global position with proper loading
    */
   public async teleportToVirtualPosition(globalPos: Vector3): Promise<boolean> {
+    if (!useColonyStore().initializeWaterFrame()) return false;
     const engine = this.scene.getEngine();
-    engine.displayLoadingUI();
 
     try {
+      engine.displayLoadingUI();
       const playerState = SharedPlayerState.getInstance();
       const playerMesh = playerState.findPlayerMesh();
       if (!playerMesh) {
         console.error('Cannot teleport: Player mesh not found');
-        engine.hideLoadingUI();
         return false;
       }
 
@@ -118,7 +124,6 @@ export default class PlayerSpawner {
         window.miniMap.show();
       }
 
-      engine.hideLoadingUI();
       return success;
     } catch (error) {
       console.error('Teleportation failed:', error);
@@ -128,8 +133,13 @@ export default class PlayerSpawner {
         window.terrainManager.lockForTeleport(false);
       }
 
-      engine.hideLoadingUI();
       return false;
+    } finally {
+      try {
+        engine.hideLoadingUI();
+      } catch (error) {
+        console.warn('Teleport loading UI cleanup failed:', error);
+      }
     }
   }
 
@@ -155,26 +165,33 @@ export default class PlayerSpawner {
 
     try {
       // STEP 1: Set global player position in WorldManager
+      const previousOrigin = WorldManager.getGlobalPlayerPosition();
       WorldManager.setGlobalPlayerPosition(globalPos);
+      BuildingSpawnService.rebaseBuildings(previousOrigin);
 
       // STEP 2: Reset player to origin (engine space) at a safe height
       const safeHeight = 1000;
       playerMesh.position = new Vector3(0, safeHeight, 0);
       console.log('Reset player to engine origin at safe height:', safeHeight);
 
-      // STEP 3: Lock manager and clear existing terrain chunks
-      terrainManager.lockForTeleport(true);
-      await terrainManager.clearAllChunks();
-
-      // STEP 4: Calculate target chunk coordinates
+      // STEP 3: Calculate target chunk coordinates
       const chunkX = Math.floor(globalPos.x / terrainManager.getChunkSize());
       const chunkY = Math.floor(globalPos.z / terrainManager.getChunkSize());
       const centerChunkKey = terrainManager.getChunkKey(chunkX, chunkY);
 
-      // STEP 5: Load ONLY the center chunk first and wait for it to be fully ready
-      console.log(`Loading center chunk ${centerChunkKey} with high priority...`);
-      // Use the consolidated loadChunk method, passing true for high priority
-      const centerChunk = await terrainManager.loadChunk(chunkX, chunkY);
+      // STEP 4: Reuse already-ready center chunk on initial spawn, otherwise clear and reload
+      terrainManager.lockForTeleport(true);
+      const existingCenter = terrainManager.loadedChunks.get(centerChunkKey);
+      let centerChunk =
+        isInitialSpawn && existingCenter && existingCenter.isFullyReady() ? existingCenter : null;
+
+      if (!centerChunk) {
+        await terrainManager.clearAllChunks();
+        console.log(`Loading center chunk ${centerChunkKey} with high priority...`);
+        centerChunk = await terrainManager.loadChunk(chunkX, chunkY);
+      } else {
+        console.log(`Reusing preloaded center chunk ${centerChunkKey} for initial spawn.`);
+      }
 
       console.log('Finished loading center chunk attempt, proceeding with raycast check.');
 
@@ -207,7 +224,14 @@ export default class PlayerSpawner {
           const hit = ray.intersectsMesh(centerMesh);
 
           if (hit.hit && hit.pickedPoint) {
-            const groundHeight = hit.pickedPoint.y;
+            // A saved position can be directly on a ledge. Install solid
+            // outcrops before gravity starts, including after a teleport.
+            terrainManager.updateGeology(centerChunk, hit.pickedPoint);
+            const ledge = this.scene.pickWithRay(
+              ray,
+              (mesh) => mesh.metadata?.basalt && mesh.isEnabled()
+            );
+            const groundHeight = Math.max(hit.pickedPoint.y, ledge?.pickedPoint?.y ?? -Infinity);
             playerMesh.position.y = groundHeight + 2; // Position player slightly above ground
             console.log(
               `Raycast successful using intersectsMesh. Positioned player at engine height ${playerMesh.position.y}`

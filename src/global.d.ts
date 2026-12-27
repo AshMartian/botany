@@ -34,6 +34,7 @@ declare global {
   // --- End type updates ---
 
   interface Window {
+    __GAME_PERF__?: import('./services/PerformanceService').PerformanceService;
     store?: {
       getPlayerId: () => string;
       getSelfPlayerId: () => string;

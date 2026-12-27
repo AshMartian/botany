@@ -4,20 +4,40 @@ import {
   Matrix,
   Tools,
   Scene,
-  Color3,
   DirectionalLight,
   ShadowGenerator,
-  SSAORenderingPipeline,
-  Texture,
-  MeshBuilder,
   StandardMaterial,
   Vector3,
-  Color4,
+  AbstractMesh,
+  PBRMaterial,
+  type Color4,
+  type Material,
 } from '@babylonjs/core';
 
-// import { useSettingsStore } from '@/stores/settingsStore'; // Move settings to store eventually
 import LightPoints from '@/models/scene/LightPoints';
-// Sky import removed as it's not used
+import { installAtmosphere } from './Atmosphere';
+import { focusShadows, sunDirection } from './SunShadows';
+
+// Match the material shader when deciding which meshes can generate bloom.
+// PBR modulates its map by color and intensity. Standard adds the texture.
+// GlowLayer multiplies our color by that texture in the mask pass.
+function bloomSignal(material: Material | null, result?: Color4) {
+  if (material instanceof PBRMaterial || material instanceof StandardMaterial) {
+    const c = material.emissiveColor;
+    const texture = material.emissiveTexture;
+    const intensity =
+      (material instanceof PBRMaterial ? material.emissiveIntensity : 1) * (texture?.level ?? 1);
+    const textureOnly = !!texture && material instanceof StandardMaterial;
+    const peak = textureOnly ? 1 : Math.max(c.r, c.g, c.b);
+    if (material.alpha > 0 && peak * intensity >= 0.18) {
+      if (textureOnly) result?.set(intensity, intensity, intensity, material.alpha);
+      else result?.set(c.r * intensity, c.g * intensity, c.b * intensity, material.alpha);
+      return true;
+    }
+  }
+  result?.set(0, 0, 0, material?.alpha ?? 1);
+  return false;
+}
 
 export interface EnvironmentSettings {
   hdr: {
@@ -30,26 +50,9 @@ export interface EnvironmentSettings {
     blurKernelSize: number;
     intensity: number;
   };
-  fog: {
-    color: {
-      r: number;
-      g: number;
-      b: number;
-    };
-    density: number;
-    mode: number;
-  };
-  directionalLight: {
-    intensity: number;
-  };
+  directionalLight: { intensity: number };
   shadowGenerator: {
     mapSize: number;
-    usePercentageCloserFiltering: boolean;
-    numCascades: number;
-    autoCalcDepthBounds: boolean;
-    depthClamp: boolean;
-    stabilizeCascades: boolean;
-    cascadeBlendPercentage: number;
     bias: number;
     filteringQuality: number;
   };
@@ -62,32 +65,15 @@ const environmentSettings = {
     gammaSpace: false,
   },
   glow: {
-    mainTextureFixedSize: 3000,
-    blurKernelSize: 6,
-    intensity: 0.6,
+    mainTextureFixedSize: 256,
+    blurKernelSize: 8,
+    intensity: 0.27,
   },
-  fog: {
-    color: {
-      r: 65,
-      g: 56,
-      b: 35,
-    },
-    density: 0.025,
-    mode: 1,
-  },
-  directionalLight: {
-    intensity: 3,
-  },
+  directionalLight: { intensity: 2.62 },
   shadowGenerator: {
-    mapSize: 4096,
-    usePercentageCloserFiltering: true,
-    numCascades: 6,
-    autoCalcDepthBounds: false,
-    depthClamp: true,
-    stabilizeCascades: false,
-    cascadeBlendPercentage: 0,
-    bias: 0.001,
-    filteringQuality: 0,
+    mapSize: 1024,
+    bias: 0.00018,
+    filteringQuality: ShadowGenerator.QUALITY_MEDIUM,
   },
 };
 
@@ -121,86 +107,88 @@ export default class Environment {
     });
 
     gl.intensity = this.settings.glow.intensity;
+    // Retain depth occluders between the eye and the furthest visible light.
+    // In particular, don't draw distant 128x128 terrain grids a second time for a HUD-sized glow.
+    const visible: AbstractMesh[] = [];
+    gl.mainTexture.getCustomRenderList = (_, meshes, count) => {
+      visible.length = 0;
+      const eye = this.scene.activeCamera?.globalPosition;
+      if (!eye || !meshes) return visible;
+      let reach = 0;
+      for (let i = 0; i < count; i++) {
+        const mesh = meshes[i];
+        if (!bloomSignal(mesh.material) || !gl.hasMesh(mesh) || mesh.visibility <= 0) continue;
+        const sphere = mesh.getBoundingInfo().boundingSphere;
+        const distance = Vector3.Distance(sphere.centerWorld, eye);
+        if (distance - sphere.radiusWorld > 30) continue;
+        reach = Math.max(reach, Math.min(38, distance + sphere.radiusWorld));
+      }
+      if (!reach) return visible;
+      for (let i = 0; i < count; i++) {
+        const mesh = meshes[i];
+        if (mesh.infiniteDistance) continue;
+        const box = mesh.getBoundingInfo().boundingBox;
+        const min = box.minimumWorld,
+          max = box.maximumWorld;
+        if (
+          eye.x + reach < min.x ||
+          eye.x - reach > max.x ||
+          eye.z + reach < min.z ||
+          eye.z - reach > max.z ||
+          eye.y + reach < min.y ||
+          eye.y - reach > max.y
+        )
+          continue;
+        visible.push(mesh);
+      }
+      return visible;
+    };
+    gl.customEmissiveColorSelector = (_mesh, _subMesh, material, color) => {
+      bloomSignal(material, color);
+    };
   }
 
   setupFog() {
-    // Mars-like dusty orange/reddish atmosphere
-    const marsAtmosphereColor = new Color3(0.54, 0.39, 0.29); //color(prophoto-rgb 0.54 0.39 0.29)
-
-    this.scene.fogColor = marsAtmosphereColor;
-    this.scene.fogDensity = 0.005; // Much less dense for better visibility in gameplay
-    this.scene.fogMode = this.settings.fog.mode;
-    this.scene.fogEnabled = true;
-    this.scene.clearColor = new Color4(0.54, 0.39, 0.29);
-
-    // For linear fog mode (if used)
-    this.scene.fogStart = 200;
-    this.scene.fogEnd = 800;
-
-    // Update the settings for persistence
-    this.settings.fog.color = {
-      r: marsAtmosphereColor.r,
-      g: marsAtmosphereColor.g,
-      b: marsAtmosphereColor.b,
-    };
-
-    console.log('Mars atmosphere fog configured:', this.scene.fogColor.toString());
+    installAtmosphere(this.scene);
   }
 
   setupLightAndShadow() {
-    // Create light if not found
+    const lightDirection = sunDirection.clone();
     let light = this.scene.getLightById('MainDirectionLight') as DirectionalLight;
 
     if (!light) {
-      // Create new directional light with proper settings for dramatic shadows
-      light = new DirectionalLight('MainDirectionLight', new Vector3(-1, -2, -1), this.scene);
-      light.position = new Vector3(100, 150, 100); // Position higher for better shadow coverage
-      light.intensity = 1.2; // Brighter light
+      light = new DirectionalLight('MainDirectionLight', lightDirection, this.scene);
       console.warn('Created new directional light - was missing from scene');
     } else {
-      // Update existing light for better shadows
-      light.direction = new Vector3(-1, -2, -1);
-      light.position = new Vector3(100, 150, 100);
-      light.intensity = 1.2;
+      light.direction = lightDirection;
     }
 
-    // Now safely set properties
-    light.intensity = 1.2;
+    light.position = lightDirection.scale(-70);
+    light.diffuse.set(1, 0.782, 0.604);
+    light.specular.copyFrom(light.diffuse);
+    light.intensity = this.settings.directionalLight.intensity;
     light.shadowEnabled = true;
-    light.shadowMinZ = 1;
-    light.shadowMaxZ = 500;
-
-    // IMPORTANT FIX: Set up shadow auto-calculation
-    light.autoUpdateExtends = true;
-    light.autoCalcShadowZBounds = true;
-
-    // Create a higher resolution shadow map (4096 for better detail)
-    const shadowGenerator = new ShadowGenerator(4096, light);
-
-    // Configure shadow quality - increase resolution and quality
-    shadowGenerator.useExponentialShadowMap = true;
-    shadowGenerator.usePoissonSampling = true;
+    const shadowGenerator = new ShadowGenerator(this.settings.shadowGenerator.mapSize, light);
+    focusShadows(light, shadowGenerator);
     shadowGenerator.usePercentageCloserFiltering = true;
-    shadowGenerator.filteringQuality = ShadowGenerator.QUALITY_HIGH;
-    shadowGenerator.bias = 0.0005; // Adjusted for better shadow quality
-    shadowGenerator.normalBias = 0.02; // Prevent self-shadowing
-
-    // Force the shadow generator to update its transforms
+    shadowGenerator.filteringQuality = this.settings.shadowGenerator.filteringQuality;
+    shadowGenerator.bias = this.settings.shadowGenerator.bias;
+    shadowGenerator.normalBias = 0.013;
+    // Diffuse bounce off the plain keeps the shaded aprons legible.
+    shadowGenerator.setDarkness(0.085);
+    // Soften the outermost ~2.6 m of the walking map as casters leave it.
+    shadowGenerator.frustumEdgeFalloff = 0.16;
     shadowGenerator.forceBackFacesOnly = false;
-    shadowGenerator.depthScale = 50; // IMPORTANT FIX: Reduced for better shadow precision
+    // Ice vents and glass structures use alpha blending; let them cast opacity-weighted shadows.
     shadowGenerator.transparencyShadow = true;
+    shadowGenerator.enableSoftTransparentShadow = true;
 
-    // Register all terrain chunks as shadow receivers
-    console.log('Registering terrain chunks for shadows...');
-    let terrainCount = 0;
+    // Register existing terrain chunks as shadow receivers
     this.scene.meshes.forEach((mesh) => {
       if (mesh.name.startsWith('terrain_chunk_')) {
-        console.log(`Adding shadow receiver: ${mesh.name}`);
         mesh.receiveShadows = true;
-        terrainCount++;
       }
     });
-    // console.log(`Added ${terrainCount} terrain chunks to shadow system`);
 
     // Store shadow generator for later access
     this.shadowGenerator = shadowGenerator;
@@ -211,102 +199,49 @@ export default class Environment {
     console.log('Shadow system configured with light direction:', light.direction.toString());
   }
 
-  setupSSAO() {
-    const ssaoRatio = {
-      ssaoRatio: 0.5, // Коэффициент разрешения SSAO
-      combineRatio: 1.0, // Коэффициент разрешения итогового изображения
-    };
-
-    const ssao = new SSAORenderingPipeline('ssao', this.scene, ssaoRatio);
-    ssao.fallOff = 0.1;
-    ssao.area = 1;
-    ssao.radius = 0.0001;
-    ssao.totalStrength = 1.0;
-    ssao.base = 0.5;
-
-    scene.postProcessRenderPipelineManager.attachCamerasToRenderPipeline(
-      'ssao',
-      this.scene.activeCamera
-    );
-  }
-
   setupLightPoints() {
     const lightPoints = new LightPoints();
     lightPoints.setupLights();
   }
 
-  setupSkybox() {
-    // Create much larger skybox that covers the entire play area
-    const skybox = MeshBuilder.CreateBox('skyBox', { size: 900 }, this.scene);
-    const skyboxMaterial = new StandardMaterial('skyBoxMaterial', this.scene);
-    skyboxMaterial.backFaceCulling = false;
-
-    // Use a Mars-like skybox texture
-    skyboxMaterial.reflectionTexture = new CubeTexture(
-      '/resources/graphics/textures/skybox',
-      this.scene
+  private isColliderMeshName(name: string): boolean {
+    return (
+      name.startsWith('playerFoot_') ||
+      name.startsWith('playerHead_') ||
+      name.startsWith('characterBody_')
     );
-    skyboxMaterial.reflectionTexture.coordinatesMode = Texture.SKYBOX_MODE;
-    skyboxMaterial.disableLighting = true;
-    skybox.material = skyboxMaterial;
-
-    // Add a slight tint to match fog color
-    skyboxMaterial.diffuseColor = new Color3(0.65, 0.56, 0.35);
-    skyboxMaterial.specularColor = new Color3(0, 0, 0);
-
-    // Ensure skybox is not pickable and has correct rendering group
-    skybox.isPickable = false;
-    skybox.renderingGroupId = 0;
-    skybox.infiniteDistance = true; // This makes it always appear distant regardless of position
-
-    // Add an observer to make the skybox follow the active camera
-    this.scene.onBeforeRenderObservable.add(() => {
-      if (this.scene.activeCamera) {
-        skybox.position = this.scene.activeCamera.position.clone();
-      }
-    });
-
-    console.log('Skybox created with size 2000');
   }
 
   public setupPlayerShadows() {
-    if (this.shadowGenerator) {
-      // Find all player meshes in the scene
-      const playerMeshes = this.scene.meshes.filter(
-        (mesh) =>
-          mesh.name.includes('player_') ||
-          mesh.name.includes('playerFoot_') ||
-          mesh.name.includes('characterRoot_')
-      );
+    if (!this.shadowGenerator) return;
 
-      // console.log(`Setting up shadows for ${playerMeshes.length} player meshes`);
-
-      // Add them to shadow generator
-      playerMeshes.forEach((mesh) => {
-        this.shadowGenerator?.addShadowCaster(mesh);
-
-        // Make sure player meshes don't receive shadows (prevents self-shadowing artifacts)
+    // Ensure collider/proxy box meshes are never in the shadow map (prevents square shadow)
+    for (const mesh of this.scene.meshes) {
+      if (this.isColliderMeshName(mesh.name)) {
+        this.shadowGenerator.removeShadowCaster(mesh, false);
+        mesh.receiveShadows = false;
+      } else if (mesh.name.startsWith('characterRoot_')) {
+        this.shadowGenerator.removeShadowCaster(mesh, false);
         mesh.receiveShadows = false;
 
-        // Process child meshes
         if (mesh.getChildMeshes) {
-          mesh.getChildMeshes().forEach((childMesh) => {
-            this.shadowGenerator?.addShadowCaster(childMesh);
+          for (const childMesh of mesh.getChildMeshes()) {
+            if (
+              this.isColliderMeshName(childMesh.name) ||
+              !childMesh.isVisible ||
+              childMesh.getTotalVertices() === 0
+            ) {
+              this.shadowGenerator.removeShadowCaster(childMesh, false);
+              childMesh.receiveShadows = false;
+              continue;
+            }
+            this.shadowGenerator.addShadowCaster(childMesh, false);
             childMesh.receiveShadows = false;
-          });
+          }
         }
-      });
-
-      // Ensure terrain gets all the shadows
-      this.scene.meshes
-        .filter((mesh) => mesh.name.startsWith('terrain_chunk_'))
-        .forEach((terrainMesh) => {
-          terrainMesh.receiveShadows = true;
-        });
+      } else if (mesh.name.startsWith('terrain_chunk_')) {
+        mesh.receiveShadows = true;
+      }
     }
-  }
-
-  setupSky() {
-    // Sky.init();
   }
 }

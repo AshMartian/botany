@@ -1,8 +1,58 @@
 // src/models/building/BuildObject.ts
-import { Vector3 } from '@babylonjs/core'; // Add this import
+import { Vector3 } from '@babylonjs/core';
+import type { FoundationFootprint } from './FoundationFootprint';
+
+export type BuildCategory = 'colony' | 'terrain' | 'terraforming' | 'vehicles';
+
+export type ProceduralBuildingPreset =
+  | 'replicator'
+  | 'solar_array'
+  | 'wind_turbine'
+  | 'power_pylon'
+  | 'habitat_dome'
+  | 'water_extractor'
+  | 'moss_seeder'
+  | 'terrain_pad'
+  | 'rover_pad'
+  | 'water_tank'
+  | 'pipe_joint'
+  | 'landing_pad'
+  | 'hydroponics'
+  | 'commons'
+  | 'excavator'
+  | 'hauler'
+  | 'storage_depot'
+  | 'polar_harvester'
+  | 'industrial_factory'
+  | 'residential_tower'
+  | 'mycelium_dome'
+  | 'biology_lab'
+  | 'soil_reclaimer'
+  | 'mycelium_bed'
+  | 'living_dome'
+  | 'generic';
+
+export interface PlacedBuildingEffect {
+  type: 'paint_moss';
+  radius: number;
+  strength?: number;
+}
 
 export interface BuildResourceCost {
   [resourceName: string]: number;
+}
+
+export interface BuildObjectOptions {
+  category?: BuildCategory;
+  tier?: number;
+  tags?: string[];
+  proceduralPreset?: ProceduralBuildingPreset;
+  footprintRadius?: number;
+  foundationFootprint?: FoundationFootprint;
+  onPlacedEffect?: PlacedBuildingEffect;
+  powerOutputKw?: number;
+  powerDrawKw?: number;
+  powerRelayRadius?: number;
 }
 
 export interface IBuildObject {
@@ -11,8 +61,18 @@ export interface IBuildObject {
   description: string;
   resourceCost: BuildResourceCost;
   prefabPath: string;
-  placementOffset?: Vector3; // <-- ADDED THIS LINE
-  // Add other common properties like previewMeshPath, category, etc. later
+  /** Legacy authored-pivot hint. Gameplay now grounds model bounds instead. */
+  placementOffset?: Vector3;
+  category: BuildCategory;
+  tier: number;
+  tags: string[];
+  proceduralPreset?: ProceduralBuildingPreset;
+  footprintRadius?: number;
+  foundationFootprint?: FoundationFootprint;
+  onPlacedEffect?: PlacedBuildingEffect;
+  powerOutputKw?: number;
+  powerDrawKw?: number;
+  powerRelayRadius?: number;
 }
 
 export class BuildObject implements IBuildObject {
@@ -21,7 +81,17 @@ export class BuildObject implements IBuildObject {
   public description: string;
   public resourceCost: BuildResourceCost;
   public prefabPath: string;
-  public placementOffset: Vector3; // <-- ADDED THIS LINE
+  public placementOffset: Vector3;
+  public category: BuildCategory;
+  public tier: number;
+  public tags: string[];
+  public proceduralPreset?: ProceduralBuildingPreset;
+  public footprintRadius?: number;
+  public foundationFootprint?: FoundationFootprint;
+  public onPlacedEffect?: PlacedBuildingEffect;
+  public powerOutputKw?: number;
+  public powerDrawKw?: number;
+  public powerRelayRadius?: number;
 
   constructor(
     id: string,
@@ -29,13 +99,24 @@ export class BuildObject implements IBuildObject {
     description: string,
     resourceCost: BuildResourceCost,
     prefabPath: string,
-    placementOffset: Vector3 = Vector3.Zero() // <-- ADDED PARAMETER with default
+    placementOffset: Vector3 = Vector3.Zero(),
+    options: BuildObjectOptions = {}
   ) {
     this.id = id;
     this.name = name;
     this.description = description;
     this.resourceCost = resourceCost;
     this.prefabPath = prefabPath;
-    this.placementOffset = placementOffset; // <-- ASSIGN THIS PROPERTY
+    this.placementOffset = placementOffset;
+    this.category = options.category ?? 'colony';
+    this.tier = options.tier ?? 1;
+    this.tags = options.tags ? [...options.tags] : [];
+    this.proceduralPreset = options.proceduralPreset;
+    this.footprintRadius = options.footprintRadius;
+    this.foundationFootprint = options.foundationFootprint;
+    this.onPlacedEffect = options.onPlacedEffect;
+    this.powerOutputKw = options.powerOutputKw;
+    this.powerDrawKw = options.powerDrawKw;
+    this.powerRelayRadius = options.powerRelayRadius;
   }
 }

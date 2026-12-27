@@ -229,3 +229,57 @@ test('a four-person sol keeps separate body lanes in every layout', () => {
     expect(closest, diagnostic).toBeGreaterThanOrEqual(0.5);
   }
 });
+
+test.each(catalog.profile)(
+  '%s retains the preview stance and opposite arm swing on level ground',
+  async (profile) => {
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const recipe = { ...resident('42', 0), ...eclipse, profile };
+    const bytes = dress(
+      readFileSync('public/resources/graphics/characters/settlers/' + profile + '.glb'),
+      recipe
+    );
+    const source = await LoadAssetContainerAsync(new Uint8Array(bytes), scene, {
+      pluginExtension: '.glb',
+      pluginOptions: { gltf: { skipMaterials: true } },
+    });
+    const crew = actor(scene, source, 'Gait', true, recipe);
+    try {
+      const joints = new Map(
+        crew.root.getChildTransformNodes().map((n) => [n.name.split(' / ').pop(), n])
+      );
+      const pos = (name: string) => {
+        const node = joints.get(name);
+        if (!node) throw Error('Missing joint ' + name);
+        return node.computeWorldMatrix(true).getTranslation();
+      };
+      const sample = (speed: number, phase: number) => {
+        scene.onBeforeAnimationsObservable.notifyObservers(scene);
+        crew.move(speed);
+        const clip = scene.animationGroups.find((g) => g.isPlaying);
+        if (!clip || !crew.pose) throw Error('Missing crew animation');
+        clip.goToFrame(clip.from + phase * (clip.to - clip.from));
+        const ankle = pos('LeftFoot'),
+          hips = pos('Hips');
+        const forearm = joints.get('LeftForeArm');
+        if (!forearm?.rotationQuaternion) throw Error('Missing forearm rotation');
+        const elbow = forearm.rotationQuaternion.clone();
+        crew.pose(speed, 0);
+        expect(pos('Hips').equalsWithEpsilon(hips, 1e-5)).toBe(true);
+        expect(pos('LeftFoot').equalsWithEpsilon(ankle, 1e-5)).toBe(true);
+        expect(forearm.rotationQuaternion.equalsWithEpsilon(elbow, 1e-5)).toBe(true);
+        return { hand: pos('LeftHand').z, foot: pos('LeftFoot').z };
+      };
+      sample(0, 0);
+      const front = sample(1.25, 0);
+      const back = sample(1.25, 0.5);
+      expect(front.foot - back.foot).toBeGreaterThan(0.55);
+      expect(back.hand - front.hand).toBeGreaterThan(0.25);
+    } finally {
+      crew.dispose();
+      source.dispose();
+      engine.dispose();
+    }
+  }
+);

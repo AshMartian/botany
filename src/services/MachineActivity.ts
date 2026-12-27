@@ -1,0 +1,59 @@
+import { conditionFactor } from '@/models/machines/ServiceJobs';
+import {
+  bufferCapacity,
+  groundDeposit,
+  stockSize,
+  type ProductionSite,
+  type ProductionState,
+} from '@/models/machines/Production';
+
+/** Work eligibility follows the committed production callback; ore jobs do not use local regolith budgets. */
+export function excavatorWorkEligible(
+  site: ProductionSite,
+  production: ProductionState,
+  oreCursorAdvanced = false
+): boolean {
+  const unit = production.units[site.id];
+  if (
+    site.blueprintId !== 'excavator_01' ||
+    !unit ||
+    production.recovery?.['building:' + site.id]?.phase === 'reserved' ||
+    stockSize(unit.stock) >= bufferCapacity(site.blueprintId)
+  )
+    return false;
+  if (!unit.oreDepositId)
+    return groundDeposit(site, production.groundSpent, production.groundCapacity).left >= 1;
+  const deposit = production.ore?.deposits[unit.oreDepositId];
+  if (!deposit || deposit.spent >= deposit.capacity) return false;
+  const status = unit.status ?? '';
+  // These are the actual work statuses emitted by advanceProduction/mineOre, not inferred output.
+  if (
+    /^(Extracting |Boring access|Exposing |Collected |Previously excavated access cleared)/.test(
+      status
+    )
+  )
+    return true;
+  // A newly committed access stroke is evidence even if an older save has no status text.
+  return status === '' && oreCursorAdvanced;
+}
+
+/** Read-only work eligibility shared by visual mechanisms, independent of UI text. */
+export interface MachineActivitySignal {
+  enabled: boolean;
+  powerFraction: number;
+  canWork: boolean;
+  condition?: number;
+}
+export function machineActivity(signal: MachineActivitySignal) {
+  if (!signal.enabled) return { state: 'paused', rate: 0 } as const;
+  if (!(signal.powerFraction > 0)) return { state: 'unpowered', rate: 0 } as const;
+  if (!signal.canWork) return { state: 'idle', rate: 0 } as const;
+  return {
+    state: 'active',
+    rate: Math.min(1, signal.powerFraction) * conditionFactor(signal.condition),
+  } as const;
+}
+/** Unwrapped radians, at most half a revolution per active second at full output. */
+export function advanceMechanismPhase(phase: number, rate: number, seconds: number) {
+  return phase + Math.PI * Math.max(0, Math.min(1, rate)) * Math.max(0, Math.min(0.1, seconds));
+}

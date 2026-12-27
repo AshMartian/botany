@@ -1,103 +1,132 @@
+import { DOME, validLineage, type Lineage } from '@/models/biology/Biosphere';
+import type { PolygonPad } from '@/models/building/PadPolygon';
+import type { LineDraft } from '@/models/building/SitePlan';
+import type { Point2 } from '@/models/machines/Spatial';
+import { defaultLayout, validLayout } from '@/services/CrewRoute';
+import {
+  normalizeFoundation,
+  foundationCost,
+  foundationRadius,
+  type FoundationFootprint,
+} from '@/models/building/FoundationFootprint';
+import { useColonyStore } from './colonyStore';
+import {
+  matchesResource,
+  hasRequiredResources,
+  planResourceConsumption,
+} from '@/models/inventory/ResourceCost';
+import { useMaterialStore } from './materialStore';
+import { useProductionStore } from './productionStore';
+import { useRecoveryStore } from './recoveryStore';
 import { defineStore } from 'pinia';
-import { IBuildObject } from '@/models/building/BuildObject';
-import * as buildObjects from '@/models/building/objects';
-import { useInventoryStore } from './inventoryStore';
+import { BuildCategory, BuildResourceCost, IBuildObject } from '@/models/building/BuildObject';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import {
+  CraftingRegistry,
+  ICraftingRecipe,
+  createCraftedItem,
+} from '@/models/building/CraftingRecipe';
+import {
+  useInventoryStore,
+  type InventoryItemWithPosition,
+  planInventoryAddition,
+} from './inventoryStore';
+import { usePlayerStore } from './playerStore';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
-import { openDB, IDBPDatabase } from 'idb'; // <-- Import IDB types
-import { Vector3, Quaternion } from '@babylonjs/core'; // <-- Import Vector3 and Quaternion
+import WorldDropService from '@/services/WorldDropService';
+import { openDB, IDBPDatabase } from 'idb';
+import { Vector3, Quaternion } from '@babylonjs/core';
+import WorldManager from '@/models/terrain/WorldManager';
 
-// --- Add IndexedDB Configuration ---
+// IndexedDB Configuration
 const DB_NAME = 'game-buildings';
 const DB_VERSION = 1;
 const STORE_NAME = 'placed-structures';
-// --- End IndexedDB Configuration ---
 
-// --- Add DB Instance Holder ---
 let buildingDbInstance: IDBPDatabase | null = null;
 
-// --- Define structure for saved building data ---
 export interface PlacedBuildingData {
-  id: string; // Unique instance ID for this placed object
-  blueprintId: string; // ID of the blueprint used (e.g., 'replicator_01')
-  position: { x: number; y: number; z: number }; // Use serializable format
-  rotation: { x: number; y: number; z: number; w: number }; // Use serializable format
-  placedByPlayerId: string; // Track who placed it
-}
-// --- End structure definition ---
-
-// Helper function to check resource availability (Keep existing function)
-function hasRequiredResources(
-  inventoryItems: IInventoryItem[],
-  recipe: { [key: string]: number }
-): boolean {
-  // ... (keep existing implementation)
-  if (!recipe) return true; // Handle cases where recipe might be undefined or empty (no cost)
-  for (const [resourceName, requiredAmount] of Object.entries(recipe)) {
-    // Sum up quantity of the required resource across all stacks in inventory
-    const totalAvailable = inventoryItems
-      .filter((item) => item.name === resourceName)
-      .reduce((sum, item) => sum + item.quantity, 0);
-
-    if (totalAvailable < requiredAmount) {
-      console.warn(
-        `Insufficient resource: Need ${requiredAmount} of ${resourceName}, have ${totalAvailable}`
-      );
-      return false;
-    }
-  }
-  return true;
+  id: string;
+  blueprintId: string;
+  /** Version 2 stores the supporting surface, independent of the rendered model. */
+  anchorVersion?: 2;
+  /** Newly built factories start empty. Unmarked saves retain their original production line. */
+  factoryLayout?: 1;
+  position: { x: number; y: number; z: number };
+  /** Planet anchor for atlas navigation; older saves have engine coordinates only. */
+  lineage?: Lineage;
+  globalPosition?: { x: number; y: number; z: number };
+  rotation: { x: number; y: number; z: number; w: number };
+  placedByPlayerId: string;
+  irrigatedLitres?: number;
+  foundationId?: string;
+  paidMaterials?: Record<string, number>;
+  foundationFootprint?: FoundationFootprint;
 }
 
-// --- Modify State Interface ---
+function getAvailableResourceCount(inventoryItems: IInventoryItem[], resourceName: string): number {
+  return inventoryItems
+    .filter((item) => matchesResource(item, resourceName))
+    .reduce((sum, item) => sum + item.quantity, 0);
+}
+
+function resolvePlayerId(): string {
+  const playerStore = usePlayerStore();
+  return playerStore.selfPlayerId || 'local_player';
+}
+
+export interface EarthworksPreviewState {
+  regolithNeeded: number;
+  regolithYield: number;
+}
+
 export interface BuildingState {
+  worldBuild: {
+    focusId: string;
+    draft?: LineDraft;
+    editId?: string;
+    drawPad?: boolean;
+    outline?: PolygonPad;
+  } | null;
+  worldAim: Point2 | null;
   isBuildModeActive: boolean;
   availableBlueprints: IBuildObject[];
-  placedBuildings: PlacedBuildingData[]; // <-- ADD THIS: Array to hold placed buildings
+  availableRecipes: ICraftingRecipe[];
+  placedBuildings: PlacedBuildingData[];
   selectedBlueprintId: string | null;
+  placingFromInventoryStackId: string | null;
   isPlacing: boolean;
-  // Optional: Add state for current ghost mesh position/rotation if needed by UI
   canPlace: boolean;
-  // Optional: Add state for current ghost mesh position/rotation if needed by UI
-  // currentPlacementPosition: Vector3 | null;
-  // currentPlacementRotation: Quaternion | null;
+  isPlacementPending: boolean;
+  placementError: string | null;
+  pendingPlacementRefund: InventoryItemWithPosition[] | null;
+  earthworksPreview: EarthworksPreviewState;
+  activeTab: 'build' | 'craft' | 'plan';
+  activeCategory: BuildCategory | 'all';
+  searchQuery: string;
+  showAffordableOnly: boolean;
+  craftBatches: number;
+  habitatDraft: string;
+  foundationDraft: FoundationFootprint | null;
 }
-// --- End State Interface Modification ---
 
-// --- Add IndexedDB Helper Functions ---
 async function getBuildingDb(): Promise<IDBPDatabase> {
-  // Return existing instance if available
   if (buildingDbInstance) {
-    // Remove !buildingDbInstance.closed check
     return buildingDbInstance;
   }
-  // Open new connection
   buildingDbInstance = await openDB(DB_NAME, DB_VERSION, {
     upgrade(db) {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
-        // Use 'id' as the keyPath and autoIncrement it for unique instance IDs
         db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: false });
-        // Add an index if you need to query by blueprintId or playerId later
-        // store.createIndex('blueprintId', 'blueprintId');
-        // store.createIndex('placedByPlayerId', 'placedByPlayerId');
       }
     },
-    // Handle external closes (e.g., browser dev tools)
-    // closed() {
-    //   console.warn('Building DB connection closed unexpectedly.');
-    //   buildingDbInstance = null;
-    // }
   });
   return buildingDbInstance;
 }
 
 async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise<void> {
-  try {
-    const db = await getBuildingDb();
-    await db.put(STORE_NAME, buildingData);
-    console.log(`Saved building ${buildingData.id} (${buildingData.blueprintId}) to DB`);
-  } catch (e) {
-    console.error('Failed to save building to IndexedDB:', e);
-  }
+  const db = await getBuildingDb();
+  await db.put(STORE_NAME, buildingData);
 }
 
 async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
@@ -119,39 +148,235 @@ async function removePlacedBuildingFromDB(buildingInstanceId: string): Promise<v
     console.log(`Removed building ${buildingInstanceId} from DB`);
   } catch (e) {
     console.error(`Failed to remove building ${buildingInstanceId} from IndexedDB:`, e);
+    throw e;
   }
 }
-// --- End IndexedDB Helper Functions ---
 
 export const useBuildingStore = defineStore('building', {
-  // --- Update Initial State ---
   state: (): BuildingState => ({
+    worldBuild: null,
+    worldAim: null,
     isBuildModeActive: false,
-    availableBlueprints: Object.values(buildObjects).map(
-      (BuildObjectClass) => new BuildObjectClass()
-    ),
-    placedBuildings: [], // <-- INITIALIZE as empty array
+    availableBlueprints: BuildRegistry.getAllBlueprints(),
+    availableRecipes: CraftingRegistry.getAllRecipes(),
+    placedBuildings: [],
     selectedBlueprintId: null,
+    placingFromInventoryStackId: null,
     isPlacing: false,
     canPlace: false,
-    // currentPlacementPosition: null,
-    // currentPlacementRotation: null,
+    isPlacementPending: false,
+    placementError: null,
+    pendingPlacementRefund: null,
+    earthworksPreview: { regolithNeeded: 0, regolithYield: 0 },
+    activeTab: 'build',
+    activeCategory: 'all',
+    searchQuery: '',
+    showAffordableOnly: false,
+    craftBatches: 1,
+    habitatDraft: defaultLayout,
+    foundationDraft: null,
   }),
-  // --- End Update Initial State ---
 
   actions: {
-    // --- Add Initialization Action ---
+    enterWorldBuild(focusId = '', draft?: LineDraft, editId?: string) {
+      if (this.isPlacing || this.isPlacementPending || this.worldBuild) return;
+      if (document.pointerLockElement) document.exitPointerLock?.();
+      this.isBuildModeActive = false;
+      this.worldBuild = { focusId, draft, editId };
+      this.worldAim = null;
+    },
+    drawPadInWorld() {
+      this.enterWorldBuild();
+      if (this.worldBuild) this.worldBuild.drawPad = true;
+    },
+    exitWorldBuild() {
+      if (this.isPlacementPending) return;
+      this.cancelPlacement();
+      this.worldBuild = null;
+      this.worldAim = null;
+    },
+    configureFoundation(value: FoundationFootprint) {
+      if (this.isPlacing || this.isPlacementPending) return;
+      this.foundationDraft = normalizeFoundation(value);
+    },
+    configuredBlueprint(blueprint: IBuildObject): IBuildObject {
+      if (blueprint.id !== 'terrain_pad_01') return blueprint;
+      const shape = normalizeFoundation(
+        this.worldBuild?.outline ?? this.foundationDraft ?? undefined
+      );
+      return {
+        ...blueprint,
+        description: `Levels a ${shape.width} × ${shape.depth} m ${shape.shape === 'polygon' ? 'custom concrete' : shape.shape === 'rectangle' ? 'rectangular' : 'round / oval'} deck. Snap modules onto its supported surface.`,
+        foundationFootprint: shape,
+        footprintRadius: foundationRadius(shape),
+        resourceCost: foundationCost(blueprint.resourceCost, shape),
+      };
+    },
+    async saveIrrigation(ids: string[]) {
+      const db = await getBuildingDb();
+      const selected = new Set(ids);
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      for (const site of this.placedBuildings) {
+        if (selected.has(site.id)) {
+          void tx.store.put({
+            ...site,
+            position: { ...site.position },
+            ...(site.globalPosition ? { globalPosition: { ...site.globalPosition } } : {}),
+            rotation: { ...site.rotation },
+            ...(site.lineage ? { lineage: { ...site.lineage } } : {}),
+            ...(site.paidMaterials ? { paidMaterials: { ...site.paidMaterials } } : {}),
+            ...(site.foundationFootprint
+              ? { foundationFootprint: normalizeFoundation(site.foundationFootprint) }
+              : {}),
+          });
+        }
+      }
+      await tx.done;
+    },
+
     async initializeBuildingStore() {
       this.placedBuildings = await loadPlacedBuildingsFromDB();
-      // The spawning of these buildings is now handled in Game.ts after this initialization
       console.log('Building store initialized, loaded buildings:', this.placedBuildings);
+      const inventory = useInventoryStore();
+      const owner = usePlayerStore().selfPlayerId || inventory.currentPlayerId;
+      // Game starts both loads concurrently. Join inventory initialization before receipt recovery.
+      if (owner) await inventory.initializeInventory(owner);
+      if (inventory.isInitialized && inventory.currentPlayerId) {
+        const recovered = await useMaterialStore().recoverConstructionPayments(
+          inventory.currentPlayerId,
+          async (id) => !!(await (await getBuildingDb()).get(STORE_NAME, id))
+        );
+        if (!recovered) this.placementError = useMaterialStore().message;
+      }
     },
-    // --- End Initialization Action ---
+
+    registerBlueprint(bp: IBuildObject) {
+      BuildRegistry.registerBlueprint(bp);
+      const existingIndex = this.availableBlueprints.findIndex((item) => item.id === bp.id);
+      if (existingIndex >= 0) {
+        this.availableBlueprints.splice(existingIndex, 1, bp);
+      } else {
+        this.availableBlueprints.push(bp);
+      }
+    },
+
+    registerRecipe(recipe: ICraftingRecipe) {
+      CraftingRegistry.registerRecipe(recipe);
+      const existingIndex = this.availableRecipes.findIndex((item) => item.id === recipe.id);
+      if (existingIndex >= 0) {
+        this.availableRecipes.splice(existingIndex, 1, recipe);
+      } else {
+        this.availableRecipes.push(recipe);
+      }
+    },
+
+    hasPlacedBuilding(blueprintId: string): boolean {
+      return this.placedBuildings.some((building) => building.blueprintId === blueprintId);
+    },
+
+    getResourceCount(resourceName: string): number {
+      const inventoryStore = useInventoryStore();
+      return getAvailableResourceCount(inventoryStore.items, resourceName);
+    },
+
+    canAffordCost(cost: BuildResourceCost): boolean {
+      const inventoryStore = useInventoryStore();
+      return hasRequiredResources(inventoryStore.items, cost);
+    },
+
+    canCraftRecipe(recipeId: string, batches = 1): { ok: boolean; reason?: string } {
+      if (!Number.isInteger(batches) || batches < 1 || batches > 100)
+        return { ok: false, reason: 'Choose 1–100 whole batches.' };
+      const recipe = this.availableRecipes.find((r) => r.id === recipeId);
+      if (!recipe) {
+        return { ok: false, reason: `Recipe "${recipeId}" not found.` };
+      }
+
+      if (recipe.level && recipe.level > useColonyStore().level)
+        return { ok: false, reason: 'Requires colony level ' + recipe.level + '.' };
+      if (recipe.requiresBuildingId && !this.hasPlacedBuilding(recipe.requiresBuildingId)) {
+        const requiredBlueprint = this.availableBlueprints.find(
+          (bp) => bp.id === recipe.requiresBuildingId
+        );
+        const requiredName = requiredBlueprint?.name ?? recipe.requiresBuildingId;
+        return {
+          ok: false,
+          reason: `Requires a placed ${requiredName}.`,
+        };
+      }
+
+      const cost = Object.fromEntries(
+        Object.entries(recipe.inputs).map(([name, quantity]) => [name, quantity * batches])
+      );
+      if (!useMaterialStore().canFund(cost)) {
+        return {
+          ok: false,
+          reason: 'Insufficient resources.',
+        };
+      }
+
+      const inventoryStore = useInventoryStore();
+      const outputItem = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * batches);
+      const staged = useMaterialStore().preview(cost);
+      const paid = staged ? planResourceConsumption(staged, cost) : null;
+      if (
+        !paid ||
+        planInventoryAddition(paid, outputItem, inventoryStore.maxInventorySize).added !==
+          outputItem.quantity
+      ) {
+        return {
+          ok: false,
+          reason: 'Inventory is full.',
+        };
+      }
+
+      return { ok: true };
+    },
+
+    async craftRecipe(
+      recipeId: string,
+      batches = 1
+    ): Promise<{ success: boolean; message: string }> {
+      const inventory = useInventoryStore();
+      const playerId = resolvePlayerId();
+      const preliminary = this.canCraftRecipe(recipeId, batches);
+      if (!preliminary.ok)
+        return { success: false, message: preliminary.reason ?? 'Cannot craft this order.' };
+      const selected = this.availableRecipes.find((r) => r.id === recipeId)!;
+      const totalCost = Object.fromEntries(
+        Object.entries(selected.inputs).map(([name, q]) => [name, q * batches])
+      );
+      if (
+        !hasRequiredResources(inventory.items, totalCost) &&
+        !(await useMaterialStore().stage(totalCost))
+      )
+        return { success: false, message: useMaterialStore().message };
+      return inventory.withExclusiveAccess(playerId, async (commit) => {
+        const check = this.canCraftRecipe(recipeId, batches);
+        if (!check.ok) return { success: false, message: check.reason ?? 'Cannot craft recipe.' };
+        const recipe = this.availableRecipes.find((entry) => entry.id === recipeId);
+        if (!recipe) return { success: false, message: 'Recipe unavailable.' };
+        const cost = Object.fromEntries(
+          Object.entries(recipe.inputs).map(([name, quantity]) => [name, quantity * batches])
+        );
+        const paid = planResourceConsumption(inventory.items, cost);
+        if (!paid) return { success: false, message: 'Insufficient resources.' };
+        const output = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * batches);
+        const prepared = planInventoryAddition(paid, output, inventory.maxInventorySize);
+        if (prepared.added !== output.quantity)
+          return { success: false, message: 'Inventory is full.' };
+        if (!(await commit(prepared.items)))
+          return {
+            success: false,
+            message:
+              'Could not save crafting. Materials were not charged. Check browser storage and retry.',
+          };
+        return { success: true, message: `Crafted ${output.quantity}x ${output.name}.` };
+      });
+    },
 
     toggleBuildMode() {
-      // ... (keep existing implementation)
       if (this.isPlacing) {
-        // If currently placing, cancel placement instead of toggling menu
         this.cancelPlacement();
       } else {
         this.isBuildModeActive = !this.isBuildModeActive;
@@ -160,7 +385,6 @@ export const useBuildingStore = defineStore('building', {
     },
 
     enterBuildMode() {
-      // ... (keep existing implementation)
       if (!this.isBuildModeActive && !this.isPlacing) {
         this.isBuildModeActive = true;
         console.log('Build menu opened');
@@ -168,54 +392,85 @@ export const useBuildingStore = defineStore('building', {
     },
 
     exitBuildMode() {
-      // ... (keep existing implementation)
       if (this.isBuildModeActive) {
         this.isBuildModeActive = false;
         console.log('Build menu closed');
       }
-      // Also cancel placement if exiting build mode entirely
       if (this.isPlacing) {
         this.cancelPlacement();
       }
     },
 
     selectBlueprintToBuild(blueprintId: string) {
-      // ... (keep existing resource check)
-      const blueprint = this.availableBlueprints.find((bp) => bp.id === blueprintId);
+      if (this.isPlacementPending) return;
+      if (!this.pendingPlacementRefund) this.placementError = null;
+      const source = this.availableBlueprints.find((bp) => bp.id === blueprintId);
+      const blueprint = source ? this.configuredBlueprint(source) : undefined;
       if (!blueprint) {
         console.error(`Blueprint with ID ${blueprintId} not found.`);
         return;
       }
 
-      const inventoryStore = useInventoryStore();
-      const currentInventory = inventoryStore.items; // Use the reactive items state
-
-      if (hasRequiredResources(currentInventory, blueprint.resourceCost)) {
+      // World mode can preview an unfunded design. Confirmation still requires the full payment.
+      if (
+        this.worldBuild ||
+        hasRequiredResources(useInventoryStore().items, blueprint.resourceCost) ||
+        useMaterialStore().canFund(blueprint.resourceCost)
+      ) {
         console.log(`Sufficient resources for ${blueprint.name}. Initiating placement...`);
         this.selectedBlueprintId = blueprintId;
-        this.isPlacing = true; // <-- Enter placement mode
-        this.isBuildModeActive = false; // Close the build menu UI
-        this.canPlace = false; // Placement starts as invalid until raycast confirms
-
-        // --- Trigger external placement logic ---
-        // The BuildingPlacementService watches for this state change (isPlacing = true)
-        // and automatically calls its startPlacement method.
-        // --- End trigger ---
+        this.placingFromInventoryStackId = null;
+        this.isPlacing = true;
+        this.isBuildModeActive = false;
+        this.canPlace = false;
       } else {
         console.log(`Insufficient resources to build ${blueprint.name}.`);
-        // TODO: Provide user feedback (e.g., highlight missing resources in UI)
       }
     },
 
-    setPlacementStatus(canPlace: boolean /*, position?: Vector3, rotation?: Quaternion */) {
-      // This action is called frequently by BuildingPlacementService during raycasting
+    startPlacementFromInventory(stackId: string, blueprintId: string): boolean {
+      // A slab is cast on site and always pays for its measured area.
+      if (this.isPlacementPending || blueprintId === 'terrain_pad_01') return false;
+      if (!this.pendingPlacementRefund) this.placementError = null;
+      const blueprint = this.availableBlueprints.find((bp) => bp.id === blueprintId);
+      if (!blueprint) {
+        console.error(`Blueprint with ID ${blueprintId} not found.`);
+        return false;
+      }
 
-      // Optional: Update position/rotation if needed for UI feedback
-      // if (position) this.currentPlacementPosition = position;
-      // if (rotation) this.currentPlacementRotation = rotation;
+      const inventoryStore = useInventoryStore();
+      const stack = inventoryStore.items.find((item) => item.stackId === stackId);
+      if (!stack || stack.quantity < 1) {
+        console.warn(`Inventory stack ${stackId} is missing or empty.`);
+        return false;
+      }
 
+      if (stack.placeableBlueprintId !== blueprintId) {
+        console.warn(
+          `Inventory stack ${stackId} blueprint mismatch: expected ${blueprintId}, got ${stack.placeableBlueprintId}.`
+        );
+        return false;
+      }
+
+      this.selectedBlueprintId = blueprintId;
+      this.placingFromInventoryStackId = stackId;
+      this.isPlacing = true;
+      this.isBuildModeActive = false;
+      this.canPlace = false;
+      this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
+      inventoryStore.isInventoryOpen = false;
+      return true;
+    },
+
+    setPlacementStatus(canPlace: boolean) {
       if (this.isPlacing) {
         this.canPlace = canPlace;
+      }
+    },
+
+    setEarthworksPreview(regolithNeeded: number, regolithYield: number) {
+      if (this.isPlacing) {
+        this.earthworksPreview = { regolithNeeded, regolithYield };
       }
     },
 
@@ -225,176 +480,315 @@ export const useBuildingStore = defineStore('building', {
       console.log('Placement cancelled.');
       this.isPlacing = false;
       this.selectedBlueprintId = null;
+      this.placingFromInventoryStackId = null;
       this.canPlace = false;
-      // this.currentPlacementPosition = null;
-      // this.currentPlacementRotation = null;
-
-      // --- Trigger external cleanup ---
-      // The BuildingPlacementService watches for this state change (isPlacing = false)
-      // and automatically calls its stopPlacement method.
-      // --- End trigger ---
+      this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
     },
 
-    // --- Modify confirmPlacement to save data ---
-    async confirmPlacement(position: Vector3, rotation: Quaternion): Promise<boolean> {
-      // <-- ADD position and rotation parameters
-      if (!this.isPlacing || !this.canPlace || !this.selectedBlueprintId) {
-        console.warn(
-          'Cannot confirm placement: Not placing, invalid position, or no blueprint selected.'
-        );
-        return false;
-      }
-
-      const blueprint = this.availableBlueprints.find((bp) => bp.id === this.selectedBlueprintId);
-      if (!blueprint) {
-        console.error(
-          `Selected blueprint ${this.selectedBlueprintId} not found during confirmation.`
-        );
-        this.cancelPlacement();
-        return false;
-      }
-
-      console.log(
-        `Placement confirmed for ${blueprint.name} at ${position}. Attempting to consume resources...`
+    plantedLineage(id: string, items: InventoryItemWithPosition[]) {
+      if (id !== DOME) return {};
+      const source = items.find((i) =>
+        this.placingFromInventoryStackId
+          ? i.stackId === this.placingFromInventoryStackId
+          : i.id === 'dome_spore'
       );
+      const genes = source?.lineage;
+      return genes && validLineage(genes) ? { lineage: { ...genes } } : {};
+    },
 
-      const inventoryStore = useInventoryStore();
-      // TODO: Replace 'player1' with a dynamic or globally accessible player ID
-      const playerId = inventoryStore.$state.items.length > 0 ? 'player1' : 'unknown_player'; // Placeholder for getting actual player ID
-      if (playerId === 'unknown_player') {
-        console.error('Cannot consume resources: Player ID is missing or could not be determined.');
-        // Potentially load player ID from another store if available
-        // const playerStore = usePlayerStore(); // Example
-        // playerId = playerStore.selfPlayerId;
-        // if (!playerId) return false;
-        return false;
+    async confirmPlacement(
+      position: Vector3,
+      rotation: Quaternion,
+      earthworks?: {
+        regolithNeeded: number;
+        regolithYield: number;
+        foundationId?: string;
+        flattenTerrain?: () => void;
       }
-
-      let consumptionSuccess = true;
-      const resourcesToConsume = { ...blueprint.resourceCost };
-      const updatePromises: Promise<void>[] = [];
-
-      // ... (keep existing resource consumption logic) ...
-      for (const [resourceName, amountNeeded] of Object.entries(resourcesToConsume) as [
-        string,
-        number,
-      ][]) {
-        let amountRemainingToConsume: number = amountNeeded;
-        const matchingStacks = inventoryStore.items.filter((item) => item.name === resourceName);
-
-        for (const stack of matchingStacks) {
-          if (amountRemainingToConsume <= 0) break;
-
-          const amountToTake = Math.min(amountRemainingToConsume, stack.quantity);
-          const newQuantity = stack.quantity - amountToTake;
-
-          if (newQuantity <= 0) {
-            updatePromises.push(inventoryStore.removeItem(playerId, stack.stackId));
-          } else {
-            updatePromises.push(
-              inventoryStore.updateItemQuantity(playerId, stack.stackId, newQuantity)
+    ): Promise<boolean> {
+      if (this.isPlacementPending || !this.isPlacing || !this.canPlace || !this.selectedBlueprintId)
+        return false;
+      const source = this.availableBlueprints.find((bp) => bp.id === this.selectedBlueprintId);
+      const blueprint = source ? this.configuredBlueprint(source) : undefined;
+      if (!blueprint) return false;
+      const inventory = useInventoryStore();
+      const playerId = resolvePlayerId();
+      this.isPlacementPending = true;
+      const stagedCost: BuildResourceCost = this.placingFromInventoryStackId
+        ? {}
+        : { ...blueprint.resourceCost };
+      if (earthworks?.regolithNeeded)
+        stagedCost.Regolith = (stagedCost.Regolith ?? 0) + earthworks.regolithNeeded;
+      if (!hasRequiredResources(inventory.items, stagedCost)) {
+        try {
+          if (this.pendingPlacementRefund) {
+            const restored = await inventory.withExclusiveAccess(playerId, (commit) =>
+              commit(inventory.items.map((item) => ({ ...item, position: { ...item.position } })))
+            );
+            if (!restored) {
+              this.placementError =
+                'Material recovery could not be saved. Keep this game open and free browser storage before retrying.';
+              return false;
+            }
+            this.pendingPlacementRefund = null;
+          }
+          const kitId = this.placingFromInventoryStackId;
+          const global = WorldManager.toGlobal(position);
+          const chart = (
+            WorldManager as typeof WorldManager & { terrainChart?: 'raster' | 'north' | 'south' }
+          ).terrainChart;
+          const building: PlacedBuildingData = {
+            id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
+            blueprintId: blueprint.id,
+            anchorVersion: 2,
+            ...this.plantedLineage(blueprint.id, inventory.items),
+            ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
+            position: { x: position.x, y: position.y, z: position.z },
+            globalPosition: { x: global.x, y: global.y, z: global.z },
+            ...(chart ? { geographicChart: chart } : {}),
+            rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
+            placedByPlayerId: playerId,
+            paidMaterials: kitId
+              ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
+              : { ...blueprint.resourceCost },
+            foundationId: earthworks?.foundationId,
+            ...(blueprint.foundationFootprint
+              ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
+              : {}),
+          };
+          const placed = await useMaterialStore().withConstructionPayment(
+            {
+              id: building.id,
+              playerId,
+              cost: stagedCost,
+              ...(kitId ? { kit: { stackId: kitId, blueprintId: blueprint.id } } : {}),
+            },
+            () => savePlacedBuildingToDB(building),
+            async (id) => !!(await (await getBuildingDb()).get(STORE_NAME, id))
+          );
+          if (!placed) {
+            this.placementError = useMaterialStore().message;
+            return false;
+          }
+          this.placedBuildings.push(building);
+          this.placementError = null;
+          if (
+            blueprint.id === 'habitat_dome_01' &&
+            !kitId &&
+            this.habitatDraft !== defaultLayout &&
+            validLayout(this.habitatDraft)
+          ) {
+            const colony = useColonyStore();
+            if (
+              !colony.savePatch({
+                layouts: { ...colony.data.layouts, [building.id]: this.habitatDraft },
+              })
+            )
+              this.placementError =
+                'Dome saved with default rooms. Retry the layout in its console.';
+          }
+          this.isPlacing = false;
+          this.selectedBlueprintId = null;
+          this.placingFromInventoryStackId = null;
+          this.canPlace = false;
+          this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
+          try {
+            earthworks?.flattenTerrain?.();
+          } catch (error) {
+            console.error('Structure saved, but its earthworks failed:', error);
+            this.placementError =
+              'Structure saved, but terrain preparation failed. Inspect its foundation.';
+          }
+          if (earthworks && earthworks.regolithYield > 0)
+            await WorldDropService.grantOrDropRegolith({
+              scene: globalThis.scene ?? null,
+              playerId,
+              quantity: earthworks.regolithYield,
+              aroundPosition: position,
+              footprintRadius: blueprint.footprintRadius,
+            });
+          return true;
+        } finally {
+          this.isPlacementPending = false;
+        }
+      }
+      const placed = await inventory.withExclusiveAccess(playerId, async (commit) => {
+        let inventoryBefore: InventoryItemWithPosition[] | null = null;
+        let debited = false;
+        try {
+          // A failed compensation must finish before any further purchase can proceed.
+          if (this.pendingPlacementRefund) {
+            if (
+              !(await commit(
+                inventory.items.map((item) => ({ ...item, position: { ...item.position } }))
+              ))
+            ) {
+              this.placementError =
+                'Material recovery could not be saved. Keep this game open and free browser storage before retrying.';
+              return false;
+            }
+            this.pendingPlacementRefund = null;
+          }
+          this.placementError = null;
+          inventoryBefore = inventory.items.map((item) => ({
+            ...item,
+            position: { ...item.position },
+          }));
+          const kitId = this.placingFromInventoryStackId;
+          const cost: BuildResourceCost = kitId ? {} : { ...blueprint.resourceCost };
+          if (earthworks && earthworks.regolithNeeded > 0)
+            cost.Regolith = (cost.Regolith ?? 0) + earthworks.regolithNeeded;
+          let next = planResourceConsumption(inventoryBefore, cost);
+          if (!next) {
+            this.placementError = 'Not enough materials for this placement.';
+            return false;
+          }
+          if (kitId) {
+            const kit = next.find((item) => item.stackId === kitId);
+            if (!kit || kit.quantity < 1 || kit.placeableBlueprintId !== blueprint.id) {
+              this.placementError = 'The selected building kit is unavailable.';
+              return false;
+            }
+            next = next.flatMap((item) =>
+              item.stackId !== kitId
+                ? [item]
+                : item.quantity > 1
+                  ? [{ ...item, quantity: item.quantity - 1 }]
+                  : []
             );
           }
-          amountRemainingToConsume -= amountToTake;
-        }
-
-        if (amountRemainingToConsume > 0) {
-          console.error(
-            `Failed to consume enough ${resourceName}. Needed ${amountNeeded}, could only find ${amountNeeded - amountRemainingToConsume}.`
+          const previousQuantities = new Map(
+            inventoryBefore.map((item) => [item.stackId, item.quantity])
           );
-          consumptionSuccess = false;
-          break;
-        }
-      }
-
-      if (consumptionSuccess) {
-        try {
-          await Promise.all(updatePromises);
-          console.log(`Resources consumed successfully for ${blueprint.name}.`);
-
-          // --- Create and Save Building Data ---
-          const newBuildingData: PlacedBuildingData = {
-            id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`, // Generate a unique ID
+          const changed =
+            next.length !== inventoryBefore.length ||
+            next.some((item) => previousQuantities.get(item.stackId) !== item.quantity);
+          if (changed) {
+            if (!(await commit(next))) {
+              this.placementError =
+                'Could not save material payment. Nothing was placed or charged. Check browser storage and retry.';
+              return false;
+            }
+            debited = true;
+          }
+          const global = WorldManager.toGlobal(position);
+          const building: PlacedBuildingData = {
+            id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
             blueprintId: blueprint.id,
-            position: { x: position.x, y: position.y, z: position.z }, // Serialize Vector3
-            rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w }, // Serialize Quaternion
+            anchorVersion: 2,
+            ...this.plantedLineage(blueprint.id, inventoryBefore),
+            ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
+            position: { x: position.x, y: position.y, z: position.z },
+            globalPosition: { x: global.x, y: global.y, z: global.z },
+            rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
             placedByPlayerId: playerId,
+            paidMaterials: kitId
+              ? { [inventoryBefore.find((i) => i.stackId === kitId)!.name]: 1 }
+              : { ...blueprint.resourceCost },
+            foundationId: earthworks?.foundationId,
+            ...(blueprint.foundationFootprint
+              ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
+              : {}),
           };
-
-          this.placedBuildings.push(newBuildingData); // Add to local state
-          await savePlacedBuildingToDB(newBuildingData); // Save to IndexedDB
-          // --- End Save Building Data ---
-
-          // --- Trigger external finalization (Spawning the *real* mesh) ---
-          // The BuildingPlacementService should finalize the placement
-          // (e.g., spawn the *real* object mesh in the scene) based on this success.
-          // This could involve emitting an event, or having Game.ts watch placedBuildings.
-          // Currently, Game.ts only spawns on load. A mechanism to spawn *this specific*
-          // new building is needed here or in the service/game logic.
-          // Example (conceptual): eventBus.emit('building-placed', newBuildingData);
-          // --- End Trigger ---
-
-          // Reset placement state *after* successful save and potential finalization trigger
+          await savePlacedBuildingToDB(building);
+          this.placedBuildings.push(building);
+          if (
+            blueprint.id === 'habitat_dome_01' &&
+            !kitId &&
+            this.habitatDraft !== defaultLayout &&
+            validLayout(this.habitatDraft)
+          ) {
+            const colony = useColonyStore();
+            if (
+              !colony.savePatch({
+                layouts: { ...colony.data.layouts, [building.id]: this.habitatDraft },
+              })
+            )
+              this.placementError =
+                'Dome saved with default rooms. Retry the layout in its console.';
+          }
           this.isPlacing = false;
-          this.selectedBlueprintId = null; // Clear selected blueprint *after* successful placement
+          this.selectedBlueprintId = null;
+          this.placingFromInventoryStackId = null;
           this.canPlace = false;
-          // this.currentPlacementPosition = null;
-          // this.currentPlacementRotation = null;
-
-          return true; // Indicate success
+          this.earthworksPreview = { regolithNeeded: 0, regolithYield: 0 };
+          // Surface side effects occur only after the paid structure is durable.
+          try {
+            earthworks?.flattenTerrain?.();
+          } catch (error) {
+            console.error('Structure saved, but its earthworks failed:', error);
+            this.placementError =
+              'Structure saved, but terrain preparation failed. Inspect its foundation.';
+          }
+          return true;
         } catch (error) {
-          console.error(
-            `Error during resource consumption or saving for ${blueprint.name}:`,
-            error
-          );
-          consumptionSuccess = false;
-          await inventoryStore.forceRefreshInventory(playerId); // Refresh inventory on error
+          console.error(`Could not persist ${blueprint.name}:`, error);
+          if (debited && inventoryBefore) {
+            if (!(await commit(inventoryBefore))) {
+              inventory.setItems(inventoryBefore);
+              this.pendingPlacementRefund = inventoryBefore;
+              this.placementError =
+                'Structure was not saved. Materials are recovered in this session, but recovery could not be saved. Keep the game open, free browser storage and retry.';
+              return false;
+            }
+          }
+          this.placementError =
+            'Could not save this structure. Materials were restored; no terrain was changed. Check browser storage and retry.';
+          return false;
+        } finally {
+          this.isPlacementPending = false;
         }
+      });
+      if (placed && earthworks && earthworks.regolithYield > 0) {
+        await WorldDropService.grantOrDropRegolith({
+          scene: globalThis.scene ?? null,
+          playerId,
+          quantity: earthworks.regolithYield,
+          aroundPosition: position,
+          footprintRadius: blueprint.footprintRadius,
+        });
       }
-
-      if (!consumptionSuccess) {
-        console.error(`Failed to consume resources for ${blueprint.name}. Build cancelled.`);
-        // Don't automatically cancel placement, allow user to retry or manually cancel
-        return false; // Indicate failure
-      }
-      return false; // Should not be reached
+      return placed;
     },
-    // --- End Modify confirmPlacement ---
 
-    // Action called by placement service *after* the real object is placed (or if needed)
-    // This might not be strictly necessary if state resets correctly in confirmPlacement
     clearPlacedBlueprint() {
       if (!this.isPlacing) {
-        // Only clear if not actively placing anymore
         this.selectedBlueprintId = null;
       }
     },
 
-    // --- Add Action to Remove Building ---
-    async removeBuilding(buildingInstanceId: string) {
-      const index = this.placedBuildings.findIndex((b) => b.id === buildingInstanceId);
-      if (index > -1) {
-        const buildingToRemove = this.placedBuildings[index]; // Get data before removing
-        this.placedBuildings.splice(index, 1); // Remove from local state
-        await removePlacedBuildingFromDB(buildingInstanceId); // Remove from DB
-
-        // --- Trigger external removal ---
-        // Notify the scene/game logic to remove the corresponding mesh.
-        // Example (conceptual): sceneManager.removeBuildingMesh(buildingInstanceId);
-        // --- End Trigger ---
-
-        console.log(
-          `Removed building instance ${buildingInstanceId} (${buildingToRemove.blueprintId})`
-        );
-      } else {
-        console.warn(`Building instance ${buildingInstanceId} not found in store.`);
+    async removeBuilding(buildingInstanceId: string): Promise<boolean> {
+      const site = this.placedBuildings.find((s) => s.id === buildingInstanceId);
+      if (!site) return true;
+      if (site.factoryLayout === 1) {
+        // A reservation closes all bay and stock transactions before the
+        // building is removed from its separate database.
+        const production = useProductionStore();
+        if (production.data.recovery?.['building:' + site.id]?.phase !== 'reserved') {
+          const recovery = useRecoveryStore();
+          const removed = await recovery.dismantle(site.id);
+          if (!removed) this.placementError = recovery.message;
+          return removed;
+        }
+        if (!production.canDismantle(site.id)) {
+          this.placementError =
+            'Remove installed machines and empty the factory before dismantling.';
+          return false;
+        }
       }
+      try {
+        await removePlacedBuildingFromDB(buildingInstanceId);
+      } catch {
+        this.placementError = 'Dismantling was not saved. Structure and recovery claim retained.';
+        return false;
+      }
+      const index = this.placedBuildings.findIndex((s) => s.id === buildingInstanceId);
+      if (index >= 0) this.placedBuildings.splice(index, 1);
+      return true;
     },
-    // --- End Action to Remove Building ---
   },
 });
 
-// --- Add HMR Handling for DB Connection ---
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     if (buildingDbInstance) {

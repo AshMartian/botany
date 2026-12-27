@@ -1,0 +1,195 @@
+import {
+  Color3,
+  FreeCamera,
+  Matrix,
+  MeshBuilder,
+  StandardMaterial,
+  Vector3,
+  Viewport,
+  type Camera,
+  type Scene,
+  type Mesh,
+} from '@babylonjs/core';
+import { distance } from '@/models/building/SitePlan';
+import type { Point2 } from '@/models/machines/Spatial';
+
+/** A temporary camera on the live scene. Player camera and controls stay intact. */
+export class ConstructionView {
+  private original: Camera | null;
+  private camera: FreeCamera;
+  private target: Point2;
+  private pitch = 0.92;
+  private yaw = 0;
+  private radius = 30;
+  private preview?: Mesh;
+  private boundary?: Mesh;
+  private material: StandardMaterial;
+  private groundY: number;
+  constructor(
+    private scene: Scene,
+    private home: Point2 & { y: number }
+  ) {
+    this.original = scene.activeCamera;
+    const forward = this.original?.getForwardRay().direction;
+    if (forward) this.yaw = Math.atan2(forward.x, forward.z);
+    this.camera = new FreeCamera('construction-view', Vector3.Zero(), scene);
+    this.camera.minZ = 0.15;
+    this.camera.maxZ = this.original?.maxZ ?? 2000;
+    this.camera.fov = 0.94;
+    this.material = new StandardMaterial('route-preview', scene);
+    this.material.disableLighting = true;
+    this.material.alpha = 0.9;
+    this.target = { x: home.x, z: home.z };
+    this.groundY = home.y;
+    scene.activeCamera = this.camera;
+    this.update();
+  }
+  private update() {
+    const { x, z } = this.target;
+    this.groundY = window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? this.groundY;
+    const focus = new Vector3(x, this.groundY + 1, z);
+    const horizontal = this.radius * Math.cos(this.pitch);
+    this.camera.position.set(
+      x - horizontal * Math.sin(this.yaw),
+      focus.y + this.radius * Math.sin(this.pitch),
+      z - horizontal * Math.cos(this.yaw)
+    );
+    this.camera.setTarget(focus);
+    this.camera.getViewMatrix(true);
+    this.camera.getProjectionMatrix(true);
+  }
+  frame(p: Point2 = this.home, radius = 30, top = false) {
+    this.target = { x: p.x, z: p.z };
+    // Fit the same working area on portrait screens without clipping the room handles.
+    const portrait = window.innerHeight / (window.innerWidth * this.camera.viewport.width);
+    this.radius = Math.min(100, radius * Math.max(1, portrait * (top ? 0.8 : 1)));
+    this.pitch = top ? 1.4 : 0.92;
+    this.update();
+  }
+  /** Reserve the desktop inspector's CSS width; keep world positions and native picking intact. */
+  setViewport(width: number) {
+    this.camera.viewport = new Viewport(0, 0, Math.min(1, Math.max(0.35, width)), 1);
+    this.camera.getProjectionMatrix(true);
+  }
+  orbit(dx: number, dy: number) {
+    this.yaw += dx * 0.007;
+    this.pitch = Math.min(1.5, Math.max(0.36, this.pitch + dy * 0.006));
+    this.update();
+  }
+  zoom(factor: number) {
+    this.radius = Math.max(7, Math.min(100, this.radius * factor));
+    this.update();
+  }
+  pan(dx: number, dy: number) {
+    const s = this.radius / window.innerHeight,
+      c = Math.cos(this.yaw),
+      t = Math.sin(this.yaw);
+    const next = {
+      x: this.target.x + s * (-dx * c + dy * t),
+      z: this.target.z + s * (dx * t + dy * c),
+    };
+    if (distance(next, this.home) <= 80) {
+      this.target = next;
+      this.update();
+    }
+  }
+  project(point: Point2, height = 0, ground?: number) {
+    const y = ground ?? window.terrainManager?.sampleHeightAtEngine(point.x, point.z)?.y;
+    if (y === undefined) return;
+    const viewport = this.camera.viewport.toGlobal(window.innerWidth, window.innerHeight);
+    const projected = Vector3.Project(
+      new Vector3(point.x, y + height, point.z),
+      Matrix.Identity(),
+      this.camera.getTransformationMatrix(),
+      viewport
+    );
+    if (
+      projected.z < 0 ||
+      projected.z > 1 ||
+      projected.x < viewport.x ||
+      projected.x > viewport.x + viewport.width ||
+      projected.y < 0 ||
+      projected.y > window.innerHeight
+    )
+      return;
+    return { left: projected.x + 'px', top: projected.y + 'px' };
+  }
+  private ray(x: number, y: number) {
+    return this.scene.createPickingRay(x, y, Matrix.Identity(), this.camera);
+  }
+  surface(x: number, y: number): Point2 | undefined {
+    const hit = window.terrainManager?.raycastTerrainFast(this.ray(x, y), 180);
+    if (!hit || distance(hit.point, this.home) > 80) return;
+    return { x: hit.point.x, z: hit.point.z };
+  }
+  pick(x: number, y: number) {
+    // Only pick on a click or drop. Per-frame scene traversal is costly in mature colonies.
+    const hit = this.scene.pickWithRay(
+      this.ray(x, y),
+      (m) => m.isEnabled() && m.isVisible && !!(m.metadata?.buildingId || m.metadata?.siteLineId)
+    );
+    const meta = hit?.pickedMesh?.metadata;
+    return {
+      site: meta?.buildingId as string | undefined,
+      line: meta?.siteLineId as string | undefined,
+    };
+  }
+  showReach(radius: number) {
+    this.boundary?.dispose();
+    this.boundary = undefined;
+    if (!radius) return;
+    const lines: Vector3[][] = [];
+    for (let i = 0; i < 96; i++) {
+      const segment: Vector3[] = [];
+      for (const n of [i, i + 0.67]) {
+        const angle = (n * Math.PI) / 48;
+        const x = this.home.x + Math.cos(angle) * radius,
+          z = this.home.z + Math.sin(angle) * radius;
+        const sample = window.terrainManager?.sampleHeightAtEngine(x, z);
+        if (sample) segment.push(new Vector3(x, sample.y + 0.12, z));
+      }
+      if (segment.length === 2) lines.push(segment);
+    }
+    if (!lines.length) return;
+    const ring = MeshBuilder.CreateLineSystem('construction-reach', { lines }, this.scene);
+    ring.isPickable = false;
+    ring.color = Color3.FromHexString('#adfaff');
+    this.boundary = ring;
+  }
+  draw(points: Point2[], color: string) {
+    this.preview?.dispose();
+    this.preview = undefined;
+    if (points.length < 2) return;
+    const path: Vector3[] = [];
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i],
+        count = Math.ceil(distance(a, b));
+      for (let j = path.length ? 1 : 0; j <= count && count; j++) {
+        const x = a.x + ((b.x - a.x) * j) / count,
+          z = a.z + ((b.z - a.z) * j) / count;
+        const sample = window.terrainManager?.sampleHeightAtEngine(x, z);
+        if (!sample) return;
+        path.push(new Vector3(x, sample.y + 0.38, z));
+      }
+    }
+    if (path.length < 2) return;
+    const preview = MeshBuilder.CreateTube(
+      'construction-preview',
+      { path, radius: 0.11, tessellation: 6 },
+      this.scene
+    );
+    preview.isPickable = false;
+    this.material.emissiveColor = Color3.FromHexString(color);
+    preview.material = this.material;
+    this.preview = preview;
+  }
+  dispose() {
+    if (this.scene.isDisposed) return;
+    if (this.scene.activeCamera === this.camera) this.scene.activeCamera = this.original;
+    this.preview?.dispose();
+    this.boundary?.dispose();
+    this.material.dispose();
+    this.camera.dispose();
+  }
+}

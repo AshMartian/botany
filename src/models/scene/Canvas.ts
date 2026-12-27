@@ -1,23 +1,10 @@
 export default class Canvas {
-  static setCanvas() {
-    const canvas = document.getElementById('canvas') as unknown as HTMLCanvasElement;
+  static setCanvas(): HTMLCanvasElement {
+    const canvas = document.getElementById('canvas') as HTMLCanvasElement;
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
-
-    window.onresize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-    };
-
-    window.addEventListener(
-      'orientationchange',
-      () => {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-      },
-      false
-    );
-
+    // Once created, Babylon owns the drawing buffer. Direct resize assignments
+    // would bypass its resize observable and leave fullscreen HUD textures stretched.
     return canvas;
   }
 }

@@ -1,0 +1,117 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { useMachineStore } from '@/stores/machineStore';
+import {
+  CraftingRegistry,
+  createCraftedItem,
+  type CraftableItemId,
+} from '@/models/building/CraftingRecipe';
+import { gearIds, equipment } from '@/models/inventory/Equipment';
+import { advanceProduction, newProduction, recipeInputs } from '@/models/machines/Production';
+import { SEEDER } from '@/models/machines/Irrigation';
+import { v4 } from 'uuid';
+
+let player: string;
+const site = (blueprintId: string) => ({
+  id: 'station',
+  blueprintId,
+  position: { x: 0, y: 0, z: 0 },
+  rotation: { x: 0, y: 0, z: 0, w: 1 },
+  placedByPlayerId: player,
+});
+beforeEach(async () => {
+  localStorage.clear();
+  setActivePinia(createPinia());
+  player = v4();
+  usePlayerStore().setPlayerId(player);
+  await useInventoryStore().initializeInventory(player);
+});
+async function give(id: CraftableItemId, count = 1) {
+  const inventory = useInventoryStore();
+  expect(await inventory.addItem(player, createCraftedItem(id, count))).toBe(count);
+  const stack = inventory.getItemById(id);
+  if (!stack) throw Error('Missing ' + id);
+  return stack.stackId;
+}
+it.each(gearIds)('crafts %s through paid orders and recognizes the resulting stack', async (id) => {
+  const buildings = useBuildingStore();
+  buildings.placedBuildings.push(site('replicator_01'));
+  const recipe = CraftingRegistry.getById('craft_' + id);
+  if (!recipe) throw Error('Missing recipe for ' + id);
+  const colony = useColonyStore();
+  const inventory = useInventoryStore();
+  const level = equipment[id].level;
+  for (const [input, amount] of Object.entries(recipeInputs(recipe.id)))
+    await give(input as CraftableItemId, amount);
+  if (level > 1) expect((await buildings.craftRecipe(recipe.id)).success).toBe(false);
+  colony.data.xp = (level - 1) * 10;
+  expect(await buildings.craftRecipe(recipe.id)).toMatchObject({ success: true });
+  expect(inventory.items).toHaveLength(1);
+  expect(inventory.items[0]).toMatchObject({ id, quantity: 1, stackable: false });
+  await inventory.useItem(player, inventory.items[0].stackId);
+  expect(inventory.loadout[equipment[id].slot]?.id).toBe(id);
+});
+it('blocks a locked queued jetpack without spending production stock', () => {
+  const state = newProduction();
+  const stock = recipeInputs('craft_jetpack');
+  state.units.station = { recipeId: 'craft_jetpack', stock: { ...stock }, progress: 0, batches: 1 };
+  const tick = (level: number) =>
+    advanceProduction(state, [site('replicator_01')], () => 1, {}, undefined, 60, level);
+  for (let i = 0; i < 21; i++) tick(1);
+  expect(state.units.station.stock).toEqual(stock);
+  for (let i = 0; i < 20; i++) tick(2);
+  expect(state.units.station.stock.jetpack).toBe(1);
+});
+it('follows selected slots, swaps packs exclusively and restores owned gear without duplicates', async () => {
+  const inv = useInventoryStore();
+  const pick = await give('pickaxe');
+  const shovel = await give('shovel');
+  const pack = await give('jetpack');
+  const wings = await give('glide_wings');
+  const armor = await give('impact_armor');
+  for (const item of [pick, shovel, pack, wings, armor])
+    expect(await inv.equipItem(player, item)).toBe(true);
+  expect(inv.loadout.hand?.stackId).toBe(shovel);
+  inv.setActiveHotbarSlot(0);
+  expect(usePlayerStore().getEquippedToolId(player)).toBe('pickaxe');
+  expect(inv.getItemByStackId(pack)?.equipped).toBe(false);
+  inv.setActiveHotbarSlot(8);
+  expect(inv.loadout.hand).toBeUndefined();
+  await inv.moveItem(player, pick, { type: 'hotbar', index: 8 });
+  expect(inv.loadout.hand?.id).toBe('pickaxe');
+  setActivePinia(createPinia());
+  const fresh = useInventoryStore();
+  await fresh.initializeInventory(player);
+  expect(fresh.items).toHaveLength(5);
+  expect(fresh.loadout.back?.stackId).toBe(wings);
+  expect(fresh.loadout.armor?.stackId).toBe(armor);
+  await fresh.removeItem(player, wings);
+  expect(fresh.loadout.back).toBeUndefined();
+  expect(await fresh.equipItem(player, wings)).toBe(false);
+});
+it('only feeds a powered bed with the can in hand, refunds failed saves and matures once', async () => {
+  const buildings = useBuildingStore(),
+    machines = useMachineStore(),
+    inv = useInventoryStore();
+  buildings.placedBuildings.push(site(SEEDER));
+  machines.activeBuildingId = 'station';
+  const feed = () => machines.feedMoss('station');
+  await give('water', 3);
+  const can = await give('nutrient_can');
+  expect(await feed()).toBe(false);
+  await inv.equipItem(player, can);
+  expect(await feed()).toBe(false);
+  buildings.placedBuildings.push({ ...site('solar_array_01'), id: 'generator' });
+  vi.spyOn(buildings, 'saveIrrigation').mockRejectedValueOnce(new Error('quota'));
+  expect(await feed()).toBe(false);
+  expect(inv.getItemById('water')?.quantity).toBe(3);
+  expect(await Promise.all([feed(), feed(), feed()])).toEqual([true, true, false]);
+  expect(inv.getItemById('water')?.quantity).toBe(1);
+  expect(buildings.placedBuildings[0].irrigatedLitres).toBe(2);
+  expect(useColonyStore().data).toMatchObject({ green: true, xp: 10 });
+});

@@ -1,5 +1,8 @@
 import { Scene as BabylonScene } from '@babylonjs/core';
+import { useAppStore } from '@/stores/appStore';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import { miniMapView } from './MiniMapView';
+import WorldManager from './WorldManager';
 import { AdvancedDynamicTexture, Image, Control, Rectangle, TextBlock, Grid } from '@babylonjs/gui';
 
 export default class MiniMap {
@@ -16,7 +19,8 @@ export default class MiniMap {
 
   constructor(scene: BabylonScene) {
     this.scene = scene;
-    this.mapSize = 200; // Size in pixels
+    const mobile = useAppStore().isMobile;
+    this.mapSize = mobile ? 72 : 152;
 
     // Create fullscreen UI
     this.advancedTexture = AdvancedDynamicTexture.CreateFullscreenUI('MiniMapUI');
@@ -25,14 +29,38 @@ export default class MiniMap {
     this.mapContainer = new Rectangle();
     this.mapContainer.width = this.mapSize + 'px';
     this.mapContainer.height = this.mapSize + 'px';
-    this.mapContainer.thickness = 2;
-    this.mapContainer.background = 'rgba(0, 0, 0, 0.5)';
-    this.mapContainer.cornerRadius = 5;
+    this.mapContainer.thickness = 1;
+    this.mapContainer.color = '#90b3c5';
+    this.mapContainer.background = '#112535';
+    this.mapContainer.cornerRadius = mobile ? 12 : 8;
+    if (mobile) {
+      this.mapContainer.color = '#112535';
+      this.mapContainer.background = '#112535';
+      this.mapContainer.alpha = 0.85;
+    }
     this.mapContainer.horizontalAlignment = Control.HORIZONTAL_ALIGNMENT_RIGHT;
     this.mapContainer.verticalAlignment = Control.VERTICAL_ALIGNMENT_TOP;
     this.mapContainer.top = '10px';
     this.mapContainer.left = '-10px';
     this.advancedTexture.addControl(this.mapContainer);
+
+    // Keep both desktop and touch map sizes in CSS pixels at every quality scale.
+    const engine = scene.getEngine();
+    const align = () => {
+      const canvas = engine.getRenderingCanvas();
+      if (canvas?.clientWidth) this.advancedTexture.idealWidth = canvas.clientWidth;
+      if (mobile) {
+        const bar = document.getElementById('top_bar');
+        const style = bar && getComputedStyle(bar);
+        const top = style ? parseFloat(style.paddingTop) : 8;
+        const right = style ? parseFloat(style.paddingRight) : 12;
+        this.mapContainer.top = top + 58 + 'px';
+        this.mapContainer.left = -right + 'px';
+      }
+    };
+    align();
+    const resize = engine.onResizeObservable.add(align);
+    scene.onDisposeObservable.addOnce(() => engine.onResizeObservable.remove(resize));
 
     // Create a 3x3 grid for map tiles
     this.mapGrid = new Grid();
@@ -42,6 +70,7 @@ export default class MiniMap {
       this.mapGrid.addRowDefinition(1 / 3);
       this.mapGrid.addColumnDefinition(1 / 3);
     }
+    this.mapGrid.alpha = mobile ? 1 : 0.77;
     this.mapContainer.addControl(this.mapGrid);
 
     // Create player marker (white dot)
@@ -49,8 +78,9 @@ export default class MiniMap {
     this.playerMarker.width = '10px';
     this.playerMarker.height = '10px';
     this.playerMarker.cornerRadius = 5;
-    this.playerMarker.thickness = 0;
-    this.playerMarker.background = 'white';
+    this.playerMarker.background = '#95edff';
+    this.playerMarker.thickness = 1.5;
+    this.playerMarker.color = '#071e29';
     this.playerMarker.zIndex = 10; // Ensure it's on top
     this.mapContainer.addControl(this.playerMarker);
 
@@ -104,23 +134,10 @@ export default class MiniMap {
 
     if (!virtualPos) return;
 
-    // Calculate which chunk the player is in
-    const chunkSize = 128;
-    const chunkX = Math.floor(virtualPos.x / chunkSize);
-    const chunkZ = Math.floor(virtualPos.z / chunkSize);
-
-    // Calculate local position within current chunk (0-1)
-    const localX = (virtualPos.x % chunkSize) / chunkSize;
-    const localZ = (virtualPos.z % chunkSize) / chunkSize;
-
-    // Update player marker position - center in the middle chunk
-    const centerChunkSize = this.mapSize / 3;
-    const mapX = centerChunkSize + localX * centerChunkSize;
-    const mapZ = centerChunkSize + localZ * centerChunkSize;
-
-    // Position the player marker relative to the container center
-    this.playerMarker.left = mapX - this.mapSize / 2 + 'px';
-    this.playerMarker.top = mapZ - this.mapSize / 2 + 'px';
+    const view = miniMapView(virtualPos, this.mapSize),
+      { chunkX, chunkZ } = view;
+    this.playerMarker.left = view.left + 'px';
+    this.playerMarker.top = view.top + 'px';
 
     // Add debug info to minimap
     if (window.terrainManager?.debugMode) {
@@ -160,49 +177,35 @@ export default class MiniMap {
   private updateMapTiles(centerChunkX: number, centerChunkZ: number): void {
     // console.log(`MiniMap: Updating tiles around chunk (${centerChunkX}, ${centerChunkZ})`);
 
-    // FIXED: Ensure chunk coordinates are within valid range with a safety margin
-    // Mars is 144 patches wide (X) and 72 patches tall (Z)
-    // Use a 1-chunk safety margin to avoid edge cases
-    centerChunkX = Math.max(1, Math.min(142, centerChunkX));
-    centerChunkZ = Math.max(1, Math.min(70, centerChunkZ));
-
     // Clear grid
     this.mapGrid.children.slice().forEach((child) => {
       this.mapGrid.removeControl(child);
     });
 
-    // Load 3x3 grid of tiles around current position
-    for (let row = 0; row < 3; row++) {
-      for (let col = 0; col < 3; col++) {
-        // Calculate chunk coordinates
-        const chunkX = centerChunkX + (col - 1);
-        const chunkZ = centerChunkZ + (row - 1);
+    // Edge neighbours remain empty; never shift the center image away from its marker.
+    const view = miniMapView(
+      { x: centerChunkX * WorldManager.chunkSize, z: centerChunkZ * WorldManager.chunkSize },
+      this.mapSize
+    );
+    for (const { row, col, x: chunkX, z: chunkZ, valid: isValidChunk } of view.tiles) {
+      const tileContainer = new Rectangle();
+      tileContainer.thickness = 0;
+      tileContainer.background = isValidChunk ? '#80472c' : '#112535';
+      this.mapGrid.addControl(tileContainer, row, col);
+      if (isValidChunk) {
+        // FIXED: Use correct URL format - respect the heightmap URL pattern
+        // Following the pattern from TerrainChunk.fetchHeightmapData
+        // patch_Z_X.raw where Z is vertical (0-71) and X is horizontal (0-143)
+        const imageUrl = `https://ashmartian.com/mars/patch_${chunkZ}_${chunkX}_color.jpg`;
 
-        // Check if chunk is valid
-        const isValidChunk = chunkX >= 0 && chunkX < 144 && chunkZ >= 0 && chunkZ < 72;
+        // Create image
+        const tileImage = new Image(`map_tile_${chunkX}_${chunkZ}`, imageUrl);
+        tileImage.stretch = Image.STRETCH_FILL;
+        tileImage.width = '100%';
+        tileImage.height = '100%';
 
-        // Create container for the tile
-        const tileContainer = new Rectangle();
-        tileContainer.thickness = 1;
-        tileContainer.background = isValidChunk ? '#8B4513' : '#333333'; // Mars brown or dark gray for invalid
-        this.mapGrid.addControl(tileContainer, row, col);
-
-        // Only attempt to load valid chunks
-        if (isValidChunk) {
-          // FIXED: Use correct URL format - respect the heightmap URL pattern
-          // Following the pattern from TerrainChunk.fetchHeightmapData
-          // patch_Z_X.raw where Z is vertical (0-71) and X is horizontal (0-143)
-          const imageUrl = `https://ashmartian.com/mars/patch_${chunkZ}_${chunkX}_color.jpg`;
-
-          // Create image
-          const tileImage = new Image(`map_tile_${chunkX}_${chunkZ}`, imageUrl);
-          tileImage.stretch = Image.STRETCH_FILL;
-          tileImage.width = '100%';
-          tileImage.height = '100%';
-
-          // Add image to container
-          tileContainer.addControl(tileImage);
-        }
+        // Add image to container
+        tileContainer.addControl(tileImage);
       }
     }
   }

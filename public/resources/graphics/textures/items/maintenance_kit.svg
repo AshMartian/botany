@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <title>Maintenance kit</title>
+  <defs>
+    <linearGradient id="steel" x2="0.22" y2="1">
+      <stop stop-color="#eaf6ff"/>
+      <stop offset=".32" stop-color="#a2bbca"/>
+      <stop offset=".45" stop-color="#e4f4ff"/>
+      <stop offset="1" stop-color="#7b95ab"/>
+    </linearGradient>
+    <linearGradient id="shell" x2="0" y2="1">
+      <stop stop-color="#435972"/>
+      <stop offset=".48" stop-color="#1a2b3d"/>
+      <stop offset=".9" stop-color="#293e56"/>
+      <stop offset="1" stop-color="#8595a4"/>
+    </linearGradient>
+    <linearGradient id="top" x2=".95" y2=".3">
+      <stop stop-color="#f59d48"/>
+      <stop offset=".4" stop-color="#ffd79a"/>
+      <stop offset="1" stop-color="#ea7626"/>
+    </linearGradient>
+    <linearGradient id="lid" x2="0" y2="1">
+      <stop stop-color="#ffbd6c"/>
+      <stop offset=".16" stop-color="#f68529"/>
+      <stop offset="1" stop-color="#ab4318"/>
+    </linearGradient>
+    <path id="handle" d="M49 35v-8q0-4 4-3l18 4q4 1 4 5v8" fill="none"/>
+    <g id="latch">
+      <rect width="11" height="18" rx="1.6" fill="#0d1520"/>
+      <rect x="1.5" y="1" width="8" height="14" rx="1" fill="url(#steel)"/>
+      <rect x="2" y="5" width="7" height="3" rx=".6" fill="#35495d"/>
+      <path d="M2 9h7" stroke="#fff"/>
+    </g>
+  </defs>
+  <rect width="128" height="128" fill="#000"/>
+  <path d="m85 108 26-15 2-4V44L85 59Z" fill="#182737" stroke="#53667e"/>
+  <path d="m90 102 19-11V60L90 70Z" fill="#0e1825"/>
+  <path d="m96 95 8-5V66l-8 5Z" fill="#243551"/>
+  <path d="m92 78 15-8m-15 14 15-8m-15 14 15-8" stroke="#50647a" stroke-width="2"/>
+  <path d="m85 73 28-16V43L85 57Z" fill="#a54a19"/>
+  <path d="m15 41 24-13 4-1 65 13 5 3-28 16Z" fill="url(#top)" stroke="#f3bc69"/>
+  <path d="m28 41 14-8 56 11-14 9Z" fill="#b5531b" stroke="#fbcd80"/>
+  <path d="m33 40 9-5 51 10-10 6Z" fill="url(#top)"/>
+  <path d="m41 36 8-4 10 2-8 4Zm26 5 8-4 10 2-8 5Z" fill="#263545"/>
+  <use href="#handle" stroke="#162332" stroke-width="9"/>
+  <use href="#handle" stroke="#556b7f" stroke-width="5"/>
+  <use href="#handle" stroke="#becedb" stroke-width="1" transform="translate(-1 -2)"/>
+  <g transform="matrix(.92 .215 0 1 14 41)">
+    <rect width="80" height="50" rx="3" fill="url(#shell)" stroke="#9bafbf"/>
+    <rect x="5" y="19" width="70" height="26" rx="3" fill="#161f2c" stroke="#708296"/>
+    <rect width="80" height="15" rx="2" fill="url(#lid)"/>
+    <path d="M1 15h78" stroke="#111d2a" stroke-width="3"/>
+    <path d="M3 1h74" stroke="#ffe6bb"/>
+    <path d="M2 46h76" stroke="#73859b"/>
+    <path d="M10 27h11m-11 5h11m-11 5h11m38-10h11m-11 5h11m-11 5h11" stroke="#455d75" stroke-width="2"/>
+    <use href="#latch" x="10" y="6"/>
+    <use href="#latch" x="59" y="6"/>
+    <path d="m27 38 13-12c-1-7 6-11 11-8l-6 5 4 4 6-5c2 7-3 11-10 10L32 44Z" fill="url(#steel)" stroke="#080f18" stroke-width="1.4"/>
+    <circle cx="32" cy="39" r="1.45" fill="#182837"/>
+    <path d="M3 39v9h9m56 0h9v-9" fill="none" stroke="#0f1924" stroke-width="5"/>
+  </g>
+</svg>

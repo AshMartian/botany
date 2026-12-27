@@ -1,0 +1,87 @@
+import 'fake-indexeddb/auto';
+import '@/stores/terrainStore';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { openDB } from 'idb';
+import { Vector3 } from '@babylonjs/core';
+import WorldManager from '@/models/terrain/WorldManager';
+import { useRecoveryStore } from '@/stores/recoveryStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { salvageQuote } from '@/models/machines/Recovery';
+const source = {
+  id: 'salvage',
+  blueprintId: 'hauler_01',
+  anchorVersion: 2 as const,
+  position: { x: 0, y: 0, z: 0 },
+  globalPosition: { x: 100, y: 0, z: 200 },
+  rotation: { x: 0, y: 0, z: 0, w: 1 },
+  placedByPlayerId: 'recovery',
+  paidMaterials: { Iron: 4, Wire: 2, 'Power Core': 1 },
+};
+beforeEach(async () => {
+  localStorage.clear();
+  setActivePinia(createPinia());
+  WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 200));
+  usePlayerStore().setPlayerId('recovery');
+  const inv = useInventoryStore();
+  await inv.initializeInventory('recovery');
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  await db.put('player-inventories', [], 'recovery');
+  db.close();
+  inv.items = [];
+  useBuildingStore().placedBuildings = [source];
+  await useBuildingStore().saveIrrigation([source.id]);
+  await useProductionStore().load();
+});
+it('reclaims a bounded fraction once without returning a charged Power Core', async () => {
+  expect(salvageQuote(source.paidMaterials, (n) => n)).toEqual({ Iron: 2, Wire: 1 });
+  const r = useRecoveryStore();
+  expect(await r.dismantle(source.id)).toBe(true);
+  expect(useBuildingStore().placedBuildings).toEqual([]);
+  expect(await r.collect('building:salvage')).toBe(true);
+  expect(await r.collect('building:salvage')).toBe(false);
+  expect(useInventoryStore().items.map((i) => [i.id, i.quantity])).toEqual([
+    ['iron', 2],
+    ['wire', 1],
+  ]);
+});
+it('keeps the structure and reservation after a failed delete, then resumes without a second cache', async () => {
+  const b = useBuildingStore(),
+    remove = vi.spyOn(b, 'removeBuilding').mockResolvedValue(false),
+    r = useRecoveryStore();
+  try {
+    expect(await r.dismantle(source.id)).toBe(false);
+    expect(b.placedBuildings).toHaveLength(1);
+    expect(useProductionStore().data.recovery?.['building:salvage'].phase).toBe('reserved');
+  } finally {
+    remove.mockRestore();
+  }
+  expect(await r.dismantle(source.id)).toBe(true);
+  expect(Object.keys(useProductionStore().data.recovery!)).toHaveLength(1);
+});
+it('recovers a committed delete after reload and holds a full-inventory cache intact', async () => {
+  const r = useRecoveryStore(),
+    finish = vi.spyOn(r, 'finish').mockResolvedValue(false);
+  try {
+    expect(await r.dismantle(source.id)).toBe(false);
+  } finally {
+    finish.mockRestore();
+  }
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('recovery');
+  await useInventoryStore().initializeInventory('recovery');
+  await useBuildingStore().initializeBuildingStore();
+  await useProductionStore().load();
+  await useRecoveryStore().reconcile();
+  expect(useBuildingStore().placedBuildings.some((s) => s.id === source.id)).toBe(false);
+  useInventoryStore().maxInventorySize = 0;
+  expect(await useRecoveryStore().collect('building:salvage')).toBe(false);
+  expect(useProductionStore().data.recovery?.['building:salvage'].stock).toEqual({
+    iron: 2,
+    wire: 1,
+  });
+});

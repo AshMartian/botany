@@ -1,4 +1,4 @@
-import { Resource, InventoryItemDefinition } from '@/models/inventory';
+import { Resource, InventoryItemDefinition, getItemIconById } from '@/models/inventory';
 
 export class Silicon extends Resource implements InventoryItemDefinition {
   constructor(quantity = 1) {
@@ -6,7 +6,7 @@ export class Silicon extends Resource implements InventoryItemDefinition {
       quantity,
       id: 'silicon',
       name: 'Silicon',
-      iconPath: '/assets/textures/silicon.png',
+      iconPath: getItemIconById('silicon'),
       stackable: true,
       maxStackSize: 999,
       type: 'mineral',

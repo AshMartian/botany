@@ -1,23 +1,47 @@
+import { detailSurface } from '@/models/scene/SurfaceMaterials';
+import { useColonyStore } from '@/stores/colonyStore';
+import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import {
-  Vector3,
-  Scene,
+  AbstractMesh,
+  Color4,
+  LoadAssetContainerAsync,
   Mesh,
-  StandardMaterial,
-  Color3,
-  VertexData,
-  Texture,
-  PhysicsImpostor,
-  CannonJSPlugin,
-  SceneLoader,
+  ParticleSystem,
   PBRMaterial,
-  Observable,
-  CreatePolyhedronVertexData,
+  PhysicsImpostor,
+  RawTexture,
+  Scene,
+  SceneLoader,
+  Texture,
+  Vector3,
+  VertexBuffer,
 } from '@babylonjs/core';
-import { ResourceNode } from '@/stores/terrainStore';
+import type { ResourceNode } from '@/stores/terrainStore';
 import { Spawner } from '../Spawner';
 import alea from 'alea';
 import { Iron } from '@/models/inventory/items/resources/Iron';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import {
+  chipRockPositionsAtPoint,
+  createProceduralIronOreMaterial,
+  createProceduralIronOreMesh,
+} from './ProceduralRockBuilder';
+
+// The source remains the only physics body and resource target. Babylon
+// selects the render geometry per camera, including the sun shadow pass.
+export function attachIronDistanceModel(pickup: Mesh, source: Mesh) {
+  if (!source.geometry || pickup.isDisposed() || pickup.hasLODLevels) return;
+  const distant = new Mesh('iron_distance_' + pickup.name, pickup.getScene());
+  source.geometry.applyToMesh(distant);
+  distant.material = pickup.material;
+  distant.receiveShadows = true;
+  distant.isPickable = false;
+  pickup.addLODLevel(24, distant);
+  pickup.onDisposeObservable.addOnce(() => {
+    pickup.removeLODLevel(distant);
+    distant.dispose();
+  });
+}
 
 /**
  * IronSpawner handles the spawning and management of iron resource nodes
@@ -26,6 +50,13 @@ export class IronSpawner extends Spawner {
   private textureUrl = '/resources/graphics/textures/resources/iron.jpg';
   protected inventoryStore = useInventoryStore();
   private modelLoaded = false;
+  private readonly distanceModel: Promise<Mesh | null>;
+  private retired = false;
+  private disposeDistance?: () => void;
+  private sharedDepositMaterial: PBRMaterial | null = null;
+  private sharedLooseFallbackMaterial: PBRMaterial | null = null;
+  private sharedChipParticleTexture: RawTexture | null = null;
+  private activeChipTimers: Set<number> = new Set();
   private meshesAwaitingPhysics: Array<{ mesh: Mesh; isLoose: boolean }> = [];
   private physicsCheckInterval: number | null = null;
 
@@ -39,6 +70,24 @@ export class IronSpawner extends Spawner {
   constructor(scene: Scene) {
     super(scene);
     this.prefabPath = '/resources/graphics/prefabs/resources/iron.glb'; // Path to iron ore model
+
+    // A small geometry-only asset loads independently. Slow or missing LODs
+    // leave the authored model in place without delaying world startup.
+    this.distanceModel = LoadAssetContainerAsync(
+      '/resources/graphics/prefabs/resources/iron-distance.glb',
+      scene
+    )
+      .then((container) => {
+        if (this.retired || scene.isDisposed) {
+          container.dispose();
+          return null;
+        }
+        const model = container.meshes.find((m): m is Mesh => m instanceof Mesh && !!m.geometry);
+        if (model) this.disposeDistance = () => container.dispose();
+        else container.dispose();
+        return model ?? null;
+      })
+      .catch(() => null);
 
     // Immediate model loading
     this.loadPrefabModel()
@@ -199,52 +248,24 @@ export class IronSpawner extends Spawner {
   }
 
   /**
-   * Creates a procedurally generated iron mesh with approximately 1000 vertices
+   * Creates a procedurally generated jagged Martian iron meteorite/ore boulder mesh.
    * @param name Name of the mesh
    * @param size Base size of the mesh
-   * @param seed Seed for randomization
+   * @param seed Seed for deterministic randomization
+   * @param isLoose Whether this is a small loose iron chunk (lower subdivisions, unflattened base)
    */
-  private createProceduralIronMesh(name: string, size: number, seed: string): Mesh {
-    const mesh = new Mesh(name, this.scene);
-    const rng = alea(seed);
-
-    // Create a polyhedron as a starting point (~1000 vertices)
-    const baseData = CreatePolyhedronVertexData({
-      type: 3, // Icosahedron
-      size: size,
-      sizeX: size * (0.8 + rng() * 0.4),
-      sizeY: size * (0.8 + rng() * 0.4),
-      sizeZ: size * (0.8 + rng() * 0.4),
+  private createProceduralIronMesh(
+    name: string,
+    size: number,
+    seed: string,
+    isLoose = false
+  ): Mesh {
+    return createProceduralIronOreMesh(name, this.scene, {
+      size,
+      seed,
+      subdivisions: isLoose ? 2 : 3,
+      flattenBottom: !isLoose,
     });
-
-    // Deform vertices with noise to create a rocky appearance
-    const positions = baseData.positions;
-    if (positions) {
-      for (let i = 0; i < positions.length; i += 3) {
-        const vertex = new Vector3(positions[i], positions[i + 1], positions[i + 2]);
-        const vertexDir = vertex.normalize();
-
-        // Apply more consistent noise
-        const noiseValue =
-          0.2 *
-          size *
-          (Math.sin(vertex.x * 5 + seed.charCodeAt(0)) +
-            Math.cos(vertex.y * 5 + seed.charCodeAt(1)) +
-            Math.sin(vertex.z * 5 + seed.charCodeAt(2)));
-
-        positions[i] += vertexDir.x * noiseValue;
-        positions[i + 1] += vertexDir.y * noiseValue;
-        positions[i + 2] += vertexDir.z * noiseValue;
-      }
-    }
-
-    // Recalculate normals for proper lighting and smooth shading
-    VertexData.ComputeNormals(positions, baseData.indices, baseData.normals);
-
-    // Apply the modified vertex data to our mesh
-    baseData.applyToMesh(mesh);
-
-    return mesh;
   }
 
   async preloadAssets(): Promise<void> {
@@ -294,6 +315,8 @@ export class IronSpawner extends Spawner {
 
         // Make sure it exists before calling methods on it
         if (this.preloadedModel) {
+          if (this.preloadedModel.material instanceof PBRMaterial)
+            detailSurface(this.preloadedModel.material, 'stone');
           this.preloadedModel.setEnabled(false); // Hide the original model
           console.log(
             `Successfully loaded iron prefab from ${this.prefabPath} with ${this.preloadedModel.getTotalVertices()} vertices`
@@ -314,60 +337,66 @@ export class IronSpawner extends Spawner {
       // Create or clone the mesh based on whether it's loose or not
       if (node.loose) {
         if (this.preloadedModel) {
-          // Use the prefab model for loose pieces
-          mesh = this.preloadedModel.clone(`resource_${node.nodeId}`) as Mesh;
+          // Use the prefab model for loose pieces and detach from container parent
+          mesh = this.preloadedModel.clone(`resource_${node.nodeId}`, null) as Mesh;
+          mesh.parent = null;
           mesh.scaling.setAll(0.3); // Small scale for loose pieces
-          mesh.setEnabled(true); // Make sure it's visible
-          console.log(`Loose iron mesh created with ID: resource_${node.nodeId}`);
+          mesh.setEnabled(true);
+          void this.distanceModel.then((source) => {
+            if (source && !this.retired) attachIronDistanceModel(mesh, source);
+          });
         } else {
-          console.warn(`No preloaded model available for loose iron, using fallback`);
           // Fallback to procedural if prefab isn't available
           const size = 0.3;
-          mesh = this.createProceduralIronMesh(`resource_${node.nodeId}`, size, node.nodeId);
+          mesh = this.createProceduralIronMesh(`resource_${node.nodeId}`, size, node.nodeId, true);
 
-          // Apply material for the fallback
-          const material = new PBRMaterial(`iron_material_${node.nodeId}`, this.scene);
-          material.albedoColor = new Color3(0.6, 0.3, 0.3);
-          material.metallic = 0.7;
-          material.roughness = 0.3;
-          material.useRoughnessFromMetallicTextureAlpha = false;
-          mesh.material = material;
+          if (!this.sharedLooseFallbackMaterial) {
+            this.sharedLooseFallbackMaterial = createProceduralIronOreMaterial(
+              this.scene,
+              'iron_loose_fallback_material',
+              1.6
+            );
+          }
+          mesh.material = this.sharedLooseFallbackMaterial;
         }
       } else {
         // Create procedural mesh for deposits
         const size = 0.5 + (node.quantity / 120) * 1.5;
-        mesh = this.createProceduralIronMesh(`resource_${node.nodeId}`, size, node.nodeId);
+        mesh = this.createProceduralIronMesh(`resource_${node.nodeId}`, size, node.nodeId, false);
 
-        // Create and apply PBR material with texture for better appearance
-        const material = new PBRMaterial(`iron_material_${node.nodeId}`, this.scene);
-
-        // Apply texture for deposits
-        const texture = new Texture(this.textureUrl, this.scene);
-        texture.uScale = 2;
-        texture.vScale = 2;
-        material.albedoTexture = texture;
-        material.bumpTexture = texture; // Use same texture for bump to add detail
-        material.bumpTexture.level = 0.4; // Adjust bump intensity
-        material.useRoughnessFromMetallicTextureAlpha = false;
-        material.metallic = 0.7; // More metallic appearance
-        material.roughness = 0.3; // Less rough for shininess
-        material.subSurface.isRefractionEnabled = true;
-        material.subSurface.refractionIntensity = 0.1;
-
-        mesh.material = material;
+        // Reuse one shared procedural PBRMaterial across all deposits
+        if (!this.sharedDepositMaterial) {
+          this.sharedDepositMaterial = createProceduralIronOreMaterial(
+            this.scene,
+            'iron_deposit_shared_material',
+            2.2
+          );
+        }
+        mesh.material = this.sharedDepositMaterial;
       }
 
-      // Increase position Y to avoid clipping with terrain
-      const terrainHeight = position.y;
-      const offset = node.loose ? 0.5 : 1; // Adjust based on loose or deposit
-      position.y = terrainHeight + offset;
-      mesh.position = position;
-
-      // Add random rotation for variety
+      // Add random rotation before measuring world bounds so grounding is exact.
+      // Deposits keep their flattened base mostly upright with subtle natural tilt.
       const rng = alea(node.nodeId);
-      mesh.rotation.x = rng() * Math.PI * 2;
-      mesh.rotation.y = rng() * Math.PI * 2;
-      mesh.rotation.z = rng() * Math.PI * 2;
+      if (node.loose) {
+        mesh.rotation.x = rng() * Math.PI * 2;
+        mesh.rotation.y = rng() * Math.PI * 2;
+        mesh.rotation.z = rng() * Math.PI * 2;
+      } else {
+        mesh.rotation.x = (rng() - 0.5) * 0.35;
+        mesh.rotation.y = rng() * Math.PI * 2;
+        mesh.rotation.z = (rng() - 0.5) * 0.35;
+      }
+
+      // Ground the mesh flush onto the terrain surface using its actual world bounding box
+      const terrainHeight = position.y;
+      mesh.position = position.clone();
+      mesh.computeWorldMatrix(true);
+      mesh.refreshBoundingInfo();
+      const minWorldY = mesh.getBoundingInfo().boundingBox.minimumWorld.y;
+      const embedDepth = node.loose ? 0.03 : 0.18;
+      mesh.position.y += terrainHeight - minWorldY - embedDepth;
+      mesh.computeWorldMatrix(true);
 
       // Check if physics is enabled before creating physics impostor
       if (!this.scene.getPhysicsEngine()) {
@@ -405,6 +434,7 @@ export class IronSpawner extends Spawner {
       }
 
       // Set interaction metadata
+      const localMinBaseY = mesh.getBoundingInfo().boundingBox.minimum.y;
       mesh.metadata = {
         isResource: true,
         resourceId: node.nodeId,
@@ -412,11 +442,28 @@ export class IronSpawner extends Spawner {
         chunkId: node.nodeId.split('_').slice(1, 3).join('_'),
         isInteractable: true,
         isLoose: node.loose,
+        minBaseY: localMinBaseY,
+        chipCount: 0,
       };
 
-      // Cast shadows
+      // Cast shadows & configure collisions for fixed deposits
       mesh.receiveShadows = true;
+      registerObjectShadow(mesh);
       mesh.isPickable = true;
+
+      if (!node.loose) {
+        mesh.checkCollisions = true;
+        globalThis.collisions?.appendCollisionByMeshes([mesh]);
+        // appendCollisionByMeshes hides collision-only meshes and disables picking;
+        // restore visibility and pickability so the deposit stays rendered and mineable.
+        mesh.isVisible = true;
+        mesh.isPickable = true;
+      }
+
+      // Ensure collision entries & physics impostors are always cleaned up on disposal
+      mesh.onDisposeObservable.addOnce(() => {
+        this.cleanupMeshCollision(mesh);
+      });
 
       return mesh;
     } catch (error) {
@@ -426,11 +473,169 @@ export class IronSpawner extends Spawner {
   }
 
   /**
+   * Remove a deposit mesh from the global collision list and clean up physics state.
+   */
+  private cleanupMeshCollision(mesh: AbstractMesh): void {
+    mesh.checkCollisions = false;
+    mesh.isPickable = false;
+
+    const collisionList = globalThis.collisions?.listCollisions;
+    if (collisionList) {
+      const idx = collisionList.indexOf(mesh);
+      if (idx !== -1) {
+        collisionList.splice(idx, 1);
+      }
+    }
+
+    if (this.meshesAwaitingPhysics.length > 0) {
+      this.meshesAwaitingPhysics = this.meshesAwaitingPhysics.filter((item) => item.mesh !== mesh);
+    }
+
+    if (mesh.physicsImpostor) {
+      mesh.physicsImpostor.dispose();
+      mesh.physicsImpostor = null;
+    }
+  }
+
+  /**
+   * Lazily creates a tiny procedural metallic speck texture for mining chip bursts.
+   */
+  private getChipParticleTexture(): RawTexture {
+    if (this.sharedChipParticleTexture) {
+      return this.sharedChipParticleTexture;
+    }
+
+    const size = 8;
+    const data = new Uint8Array(size * size * 4);
+    const center = (size - 1) / 2;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = Math.abs(x - center) / center;
+        const dy = Math.abs(y - center) / center;
+        // Angular rock-shard silhouette
+        const inside = dx + dy <= 1.25;
+        const idx = (y * size + x) * 4;
+        data[idx] = 235;
+        data[idx + 1] = 228;
+        data[idx + 2] = 220;
+        data[idx + 3] = inside ? 255 : 0;
+      }
+    }
+
+    this.sharedChipParticleTexture = RawTexture.CreateRGBATexture(
+      data,
+      size,
+      size,
+      this.scene,
+      false,
+      false,
+      Texture.NEAREST_SAMPLINGMODE
+    );
+    this.sharedChipParticleTexture.name = 'iron_mining_chip_particle_tex';
+    return this.sharedChipParticleTexture;
+  }
+
+  /**
+   * Spawns a short-lived burst of metallic ore chips at the mining impact point.
+   */
+  private spawnMiningChipParticles(position: Vector3): void {
+    try {
+      const ps = new ParticleSystem(`iron_chip_burst_${Date.now()}`, 24, this.scene);
+      ps.particleTexture = this.getChipParticleTexture();
+      ps.emitter = position.clone();
+      ps.minEmitBox = new Vector3(-0.05, -0.05, -0.05);
+      ps.maxEmitBox = new Vector3(0.05, 0.05, 0.05);
+
+      ps.color1 = new Color4(0.75, 0.78, 0.84, 1.0);
+      ps.color2 = new Color4(0.62, 0.34, 0.22, 1.0);
+      ps.colorDead = new Color4(0.35, 0.22, 0.16, 0.0);
+
+      ps.minSize = 0.03;
+      ps.maxSize = 0.08;
+      ps.minLifeTime = 0.14;
+      ps.maxLifeTime = 0.28;
+      ps.emitRate = 220;
+      ps.manualEmitCount = 18;
+
+      ps.direction1 = new Vector3(-1.4, 1.2, -1.4);
+      ps.direction2 = new Vector3(1.4, 2.6, 1.4);
+      ps.minEmitPower = 1.2;
+      ps.maxEmitPower = 2.8;
+      ps.gravity = new Vector3(0, -9.8, 0);
+      ps.updateSpeed = 0.016;
+      ps.disposeOnStop = true;
+
+      ps.start();
+
+      const timerId = window.setTimeout(() => {
+        this.activeChipTimers.delete(timerId);
+        ps.stop();
+        ps.dispose(false);
+      }, 350);
+      this.activeChipTimers.add(timerId);
+    } catch (err) {
+      console.warn('Failed to spawn iron mining chip particles:', err);
+    }
+  }
+
+  /**
+   * Carves a localized chip into a fixed iron deposit mesh in place without scaling or floating.
+   */
+  private chipDepositMesh(mesh: Mesh, node: ResourceNode, hitPoint?: Vector3): void {
+    const rawPositions = mesh.getVerticesData(VertexBuffer.PositionKind);
+    const indices = mesh.getIndices();
+    if (!rawPositions || !indices) return;
+
+    const positions =
+      rawPositions instanceof Float32Array ? rawPositions : new Float32Array(rawPositions);
+
+    mesh.computeWorldMatrix(true);
+    const bbox = mesh.getBoundingInfo().boundingBox;
+
+    let localHit: Vector3;
+    if (hitPoint) {
+      const invWorld = mesh.getWorldMatrix().clone().invert();
+      localHit = Vector3.TransformCoordinates(hitPoint, invWorld);
+    } else {
+      localHit = new Vector3(bbox.maximum.x * 0.85, (bbox.minimum.y + bbox.maximum.y) * 0.55, 0);
+    }
+
+    const extent = bbox.extendSize.length();
+    const chipRadius = Math.max(0.28, extent * 0.42);
+    const chipDepth = Math.max(0.08, extent * 0.14);
+    const minBaseY =
+      typeof mesh.metadata?.minBaseY === 'number' ? mesh.metadata.minBaseY : bbox.minimum.y;
+
+    const chipCount = (mesh.metadata?.chipCount ?? 0) + 1;
+    if (mesh.metadata) {
+      mesh.metadata.chipCount = chipCount;
+    }
+
+    const { modifiedCount, normals } = chipRockPositionsAtPoint({
+      positions,
+      indices,
+      localHitPoint: { x: localHit.x, y: localHit.y, z: localHit.z },
+      chipRadius,
+      chipDepth,
+      seed: `${node.nodeId}_chip_${chipCount}`,
+      minBaseY,
+    });
+
+    if (modifiedCount > 0) {
+      mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false);
+      mesh.updateVerticesData(VertexBuffer.NormalKind, normals, false);
+      mesh.refreshBoundingInfo();
+    }
+  }
+
+  /**
    * Handle mining or collecting iron resources
    */
   protected async handleResourceInteraction(
     node: ResourceNode,
-    playerId: string
+    playerId: string,
+    mesh: AbstractMesh,
+    hitPoint?: Vector3
   ): Promise<boolean> {
     // For loose iron, collect the whole item
     if (node.loose) {
@@ -438,29 +643,45 @@ export class IronSpawner extends Spawner {
       const iron = new Iron(1);
 
       // Add to player inventory
-      await this.inventoryStore.addItem(playerId, iron.serialize());
+      if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== 1) return false;
+      useColonyStore().earn(1);
 
       // Mark as mined so it disappears
       node.mined = true;
 
       return true;
     } else {
-      // For deposits, mine 1 unit each time and reduce the quantity
+      // Take only what fits and persist the actual depletion.
       if (node.quantity > 0) {
-        // Create iron item (1 piece per mining action)
-        const iron = new Iron(1);
+        const pick = this.inventoryStore.loadout.hand?.id === 'pickaxe';
+        const room =
+          this.inventoryStore.inventoryItemCount < this.inventoryStore.maxInventorySize
+            ? 2
+            : this.inventoryStore.items.reduce(
+                (n, item) => (item.id === 'iron' ? n + item.maxStackSize - item.quantity : n),
+                0
+              );
+        const mineAmount = Math.min(pick ? 2 : 1, node.quantity, room);
+        if (mineAmount < 1) return false;
+        const iron = new Iron(mineAmount);
 
         // Add to player inventory
-        await this.inventoryStore.addItem(playerId, iron.serialize());
+        if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== mineAmount)
+          return false;
+        useColonyStore().earn(1);
 
         // Reduce the deposit quantity
-        node.quantity -= 1;
+        node.quantity -= mineAmount;
+
+        // Tactile metallic chip burst at the impact point
+        this.spawnMiningChipParticles(hitPoint ?? mesh.getAbsolutePosition());
 
         console.log(`Mined iron deposit, remaining quantity: ${node.quantity}`);
 
-        // Mark as mined only when fully depleted
         if (node.quantity <= 0) {
           node.mined = true;
+        } else if (mesh instanceof Mesh) {
+          this.chipDepositMesh(mesh, node, hitPoint);
         }
 
         return true;
@@ -470,43 +691,50 @@ export class IronSpawner extends Spawner {
     }
   }
 
+  protected async updateResourceState(node: ResourceNode, _playerId: string): Promise<number> {
+    return node.loose ? 0 : Math.max(0, node.quantity);
+  }
+
   /**
-   * Update the mesh to reflect current node state
+   * Update the mesh to reflect current node state without shrinking or floating fixed deposits.
    */
   updateMesh(mesh: Mesh, node: ResourceNode): void {
-    // Only adjust scale if it's not a loose piece and has valid quantity
-    if (!node.loose && mesh && node.quantity > 0) {
-      // Calculate scale based on remaining quantity
-      // Full deposit (max quantity) = 100% size, empty = 0% size
-      const maxQuantity = this.PROBABILITY.DEPOSIT_MAX_QUANTITY;
-      const minQuantity = this.PROBABILITY.DEPOSIT_MIN_QUANTITY;
-      const quantityRange = maxQuantity - minQuantity;
-
-      // Scale from 30% to 100% based on quantity
-      const minScale = 0.3; // Minimum size at lowest quantity
-      const maxScale = 1.0; // Maximum size at highest quantity
-
-      // Calculate scale factor (quantity percent from min-max range)
-      const normalizedQuantity = Math.max(0, node.quantity - minQuantity) / quantityRange;
-      const scaleFactor = minScale + normalizedQuantity * (maxScale - minScale);
-
-      // Apply scale to the mesh based on remaining quantity
-      mesh.scaling.setAll(scaleFactor);
-
-      console.log(`Updated iron deposit mesh scale: ${scaleFactor} for quantity: ${node.quantity}`);
-    }
-
     // Hide mesh if fully mined
     if (node.mined) {
       mesh.setEnabled(false);
     }
   }
 
+  protected disposeMesh(mesh: AbstractMesh): void {
+    this.cleanupMeshCollision(mesh);
+    super.disposeMesh(mesh);
+  }
+
   // Cleanup resources on dispose
   dispose() {
+    this.retired = true;
+    this.disposeDistance?.();
+    this.disposeDistance = undefined;
     if (this.physicsCheckInterval !== null) {
       window.clearInterval(this.physicsCheckInterval);
       this.physicsCheckInterval = null;
     }
+    for (const timerId of this.activeChipTimers) {
+      window.clearTimeout(timerId);
+    }
+    this.activeChipTimers.clear();
+    if (this.sharedChipParticleTexture) {
+      this.sharedChipParticleTexture.dispose();
+      this.sharedChipParticleTexture = null;
+    }
+    if (this.sharedDepositMaterial) {
+      this.sharedDepositMaterial.dispose(true, true);
+      this.sharedDepositMaterial = null;
+    }
+    if (this.sharedLooseFallbackMaterial) {
+      this.sharedLooseFallbackMaterial.dispose(true, true);
+      this.sharedLooseFallbackMaterial = null;
+    }
+    super.dispose();
   }
 }

@@ -46,19 +46,18 @@ export default class Collisions {
     return false;
   }
 
-  appendCollisionByMeshes(meshes: Array<AbstractMesh>) {
+  appendCollisionByMeshes(meshes: Array<AbstractMesh>, preserveVisibility = false) {
     meshes.forEach((mesh) => {
       if (mesh.checkCollisions || Helpers.hasTag(mesh, 'collision')) {
         mesh.checkCollisions = true;
-        mesh.isVisible = false;
-        mesh.isPickable = false;
+        if (!preserveVisibility) {
+          mesh.isVisible = false;
+          mesh.isPickable = false;
+        }
 
         this.listCollisions.push(mesh);
       }
-    });
-
-    this.scene.getMeshesByTags('invisible').forEach((mesh) => {
-      mesh.isVisible = false;
+      if (Helpers.hasTag(mesh, 'invisible')) mesh.isVisible = false;
     });
   }
 }

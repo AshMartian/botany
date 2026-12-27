@@ -1,0 +1,212 @@
+import { bioStations } from '../biology/Biosphere';
+import { BuildRegistry } from './BuildRegistry';
+import {
+  getMachineDemandKw,
+  getMachineGenerationKw,
+  MachineRegistry,
+} from '@/models/machines/MachineSDK';
+import { EXTRACTOR, FARM, PAD, PIPE, SEEDER, TANK } from '@/models/machines/Irrigation';
+import type { Point2 } from '@/models/machines/Spatial';
+import type { ProductionSite } from '@/models/machines/Production';
+
+export const lineTools = {
+  wire: {
+    name: 'Wire',
+    color: '#ffb555',
+    range: 24,
+    step: 8,
+    guide:
+      'Connect a solar array or wind turbine to a power consumer. Use pylons to extend the run. Factories require a wired supply to charge. Other grid loads save 10%.',
+  },
+  pipe: {
+    name: 'Pipe',
+    color: '#54dafa',
+    range: 36,
+    step: 9,
+    guide:
+      'Start at a pump, tank or junction. Connect a water hub or choose a dedicated inlet for a garden or seeder. Automatic hoses reach 18 m.',
+  },
+  belt: {
+    name: 'Conveyor',
+    color: '#a5ea92',
+    range: 48,
+    step: 8,
+    guide:
+      'Connect two stationary buffers. Choose what moves and how much stays at the source. A full destination pauses deliveries.',
+  },
+} as const;
+export type LineKind = keyof typeof lineTools;
+export const kinds = Object.keys(lineTools) as LineKind[];
+export interface LineDraft {
+  kind: LineKind;
+  from: string;
+  to: string;
+  /** Metres from the first port, invariant under atlas travel and origin rebasing. */
+  bends: Point2[];
+  item: string;
+  reserve: number;
+  fast: boolean;
+}
+export interface SiteLine extends LineDraft {
+  id: string;
+  sections: number;
+  progress: number;
+  paused: boolean;
+  status?: string;
+}
+const pylon = 'power_pylon_01';
+const buffers = [
+  ...bioStations,
+  'storage_depot_01',
+  'industrial_factory_01',
+  'replicator_01',
+  'excavator_01',
+  'polar_harvester_01',
+];
+export function port(kind: LineKind, id: string, source: boolean) {
+  if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
+  if (kind === 'pipe')
+    return [EXTRACTOR, TANK, PIPE].includes(id) || (!source && [FARM, SEEDER].includes(id));
+  const def = MachineRegistry.get(id);
+  return (
+    id === pylon || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
+  );
+}
+export function validLine(l: SiteLine, items: string[]) {
+  return (
+    !!l &&
+    kinds.includes(l.kind) &&
+    [l.from, l.to, l.id].every((id) => typeof id === 'string' && id.length > 0) &&
+    l.from !== l.to &&
+    Array.isArray(l.bends) &&
+    l.bends.length <= 8 &&
+    l.bends.every(
+      (p) =>
+        p &&
+        Number.isFinite(p.x) &&
+        Number.isFinite(p.z) &&
+        Math.hypot(p.x, p.z) <= lineTools[l.kind].range + 1e-6
+    ) &&
+    Number.isInteger(l.sections) &&
+    l.sections > 0 &&
+    l.sections <= Math.ceil(lineTools[l.kind].range / lineTools[l.kind].step) &&
+    typeof l.paused === 'boolean' &&
+    typeof l.fast === 'boolean' &&
+    Number.isInteger(l.reserve) &&
+    l.reserve >= 0 &&
+    l.reserve <= 240 &&
+    Number.isFinite(l.progress) &&
+    l.progress >= 0 &&
+    l.progress < 4 &&
+    items.includes(l.item) &&
+    (l.status === undefined || typeof l.status === 'string')
+  );
+}
+export function linePoints(line: LineDraft, start: Point2, end: Point2) {
+  return [start, ...line.bends.map((p) => ({ x: start.x + p.x, z: start.z + p.z })), end];
+}
+export const distance = (a: Point2, b: Point2) => Math.hypot(a.x - b.x, a.z - b.z);
+function clearance(a: Point2, b: Point2, p: Point2) {
+  const x = b.x - a.x,
+    z = b.z - a.z;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.z - a.z) * z) / (x * x + z * z)));
+  return distance(p, { x: a.x + x * t, z: a.z + z * t });
+}
+export function intersectsRun(points: Point2[], kind: LineKind, center: Point2, radius: number) {
+  const limit = radius + (kind === 'belt' ? 0.45 : 0.13);
+  for (let i = 1; i < points.length; i++) {
+    if (clearance(points[i - 1], points[i], center) < limit) return true;
+  }
+  return false;
+}
+export function quoteLine(
+  line: LineDraft,
+  sites: readonly ProductionSite[],
+  existing: readonly SiteLine[],
+  editId = ''
+) {
+  const a = sites.find((s) => s.id === line.from),
+    b = sites.find((s) => s.id === line.to);
+  const tool = lineTools[line.kind],
+    previous = existing.find((l) => l.id === editId);
+  const points = a && b ? linePoints(line, a.position, b.position) : [];
+  const legs = points.slice(1).map((p, i) => distance(p, points[i]));
+  const length = legs.reduce((n, d) => n + d, 0);
+  const sections = Math.ceil(length / tool.step);
+  const add = Math.max(0, sections - (previous?.sections ?? 0));
+  const cost: Record<string, number> = {};
+  if (add) {
+    if (line.kind !== 'wire') cost.Iron = add;
+    if (line.kind !== 'pipe') cost.Wire = add;
+  }
+  function issue() {
+    if (editId && (!previous || previous.kind !== line.kind))
+      return 'Reopen this line before editing.';
+    if (!a || !port(line.kind, a.blueprintId, true)) return 'Choose a starting port.';
+    if (!b || !port(line.kind, b.blueprintId, false) || a === b)
+      return 'Choose a different destination.';
+    if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
+      return 'Pumps need a junction or tank between them.';
+    if (line.kind === 'belt' && b.blueprintId === 'rover_pad_01' && line.item !== 'maintenance_kit')
+      return 'Service depots accept Maintenance Kits only.';
+    if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)
+      return 'Keep 0–240 whole items.';
+    if (!Number.isFinite(length) || length > tool.range)
+      return 'Shorten the run to ' + tool.range + ' m or add another station.';
+    if (line.bends.length > 8 || legs.some((d) => d < 0.5))
+      return 'Use up to 8 bends, at least 0.5 m apart.';
+    for (const l of existing) {
+      if (l.id === editId || l.kind !== line.kind) continue;
+      if (line.kind === 'pipe' && l.to === b.id && [SEEDER, FARM].includes(b.blueprintId))
+        return 'Edit the existing inlet for this building.';
+      if (
+        (l.from === a.id && l.to === b.id && (line.kind !== 'belt' || line.item === l.item)) ||
+        (l.to === a.id && l.from === b.id && line.kind !== 'belt')
+      )
+        return 'This connection already exists. Edit it below.';
+    }
+    for (const s of sites) {
+      if (s === a || s === b || [PAD, 'hauler_01'].includes(s.blueprintId)) continue;
+      const bp = BuildRegistry.getById(s.blueprintId);
+      if (intersectsRun(points, line.kind, s.position, bp?.footprintRadius ?? 2))
+        return 'Add a bend around ' + (bp?.name ?? 'the structure') + '.';
+    }
+    return '';
+  }
+  return {
+    points,
+    length,
+    cost,
+    sections: Math.max(sections, previous?.sections ?? 0),
+    issue: issue(),
+  };
+}
+export function wiredSites(
+  sites: readonly Pick<ProductionSite, 'id' | 'blueprintId'>[],
+  disabled: Record<string, boolean>,
+  lines: readonly SiteLine[]
+) {
+  const live = new Set<string>();
+  if (!lines.some((l) => l.kind === 'wire')) return live;
+  const outputs = new Map<string, string[]>();
+  for (const l of lines)
+    if (l.kind === 'wire' && !l.paused && !disabled[l.to]) {
+      const destinations = outputs.get(l.from) ?? [];
+      destinations.push(l.to);
+      outputs.set(l.from, destinations);
+    }
+  const nodes = new Map(sites.map((s) => [s.id, s.blueprintId]));
+  const queue = sites
+    .filter((s) => !disabled[s.id] && s.blueprintId !== pylon && port('wire', s.blueprintId, true))
+    .map((s) => s.id);
+  for (const id of queue) {
+    live.add(id);
+    for (const to of outputs.get(id) ?? []) {
+      const type = nodes.get(to);
+      if (!type || live.has(to) || !port('wire', type, false)) continue;
+      live.add(to);
+      if (type === pylon) queue.push(to);
+    }
+  }
+  return live;
+}

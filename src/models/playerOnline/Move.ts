@@ -1,4 +1,4 @@
-import MoveCommon from '../сommon/Move';
+import MoveCommon from '../common/Move';
 
 export default class Move extends MoveCommon {
   constructor(playerId: string) {

@@ -8,6 +8,9 @@ export interface AppState {
   currentPage: PageType;
   pendingLevelId: string | null;
   isFirstLoad: boolean;
+  isWorldLoading: boolean;
+  isPlayerSpawned: boolean;
+  loadingStatus: string;
   isMobile: boolean;
   menuOpen: boolean;
   mapOpen: boolean;
@@ -18,9 +21,16 @@ export const useAppStore = defineStore('app', {
     currentPage: 'MainPage',
     pendingLevelId: null,
     isFirstLoad: true,
+    isWorldLoading: false,
+    isPlayerSpawned: false,
+    loadingStatus: 'Loading terrain',
     isMobile: (() => {
       const userAgent = navigator.userAgent || navigator.vendor;
-      return /android|iphone|ipad|ipod|iemobile|blackberry|mini|windows ce|palm/i.test(userAgent);
+      return (
+        /android|iphone|ipad|ipod|iemobile|blackberry|mini|windows ce|palm/i.test(userAgent) ||
+        navigator.maxTouchPoints > 1 ||
+        window.matchMedia?.('(pointer: coarse)').matches === true
+      );
     })(),
     menuOpen: false,
     mapOpen: false,
@@ -54,6 +64,15 @@ export const useAppStore = defineStore('app', {
 
     setFirstLoadComplete() {
       this.isFirstLoad = false;
+    },
+    setWorldLoading(isLoading: boolean, status?: string) {
+      this.isWorldLoading = isLoading;
+      if (status !== undefined) {
+        this.loadingStatus = status;
+      }
+    },
+    setPlayerSpawned(spawned: boolean) {
+      this.isPlayerSpawned = spawned;
     },
     setMenuOpen(isOpen: boolean) {
       this.menuOpen = isOpen;

@@ -1,0 +1,2246 @@
+{
+  "schemaVersion": 1,
+  "suiteVersion": "terraform-bench-v1",
+  "status": "passed",
+  "startedAt": "2026-12-23T05:54:18.826Z",
+  "build": {
+    "entry": "/assets/index-D5i0GW9U.js",
+    "entrySha256": "745e91c00969ff3778cf361d273a949e57ed624d94466410ba712b6b0cce380a",
+    "entryBytes": 1177191,
+    "htmlSha256": "d1283bb49119a1e272085190d79b6673487cacf0dc604a93418c4e21b1a10597"
+  },
+  "calibrations": {
+    "mobile-mid/starter/1": {
+      "schemaVersion": 1,
+      "profile": "mobile-mid",
+      "rate": 4.16,
+      "achievedRate": 4.16,
+      "valid": true,
+      "targetScore": 1000,
+      "achievedScore": 1003,
+      "unthrottledScore": 4041,
+      "samples": [
+        {
+          "phase": "warmup",
+          "rate": 1,
+          "samples": [
+            3674.5,
+            3885
+          ],
+          "median": 3885,
+          "relativeSpread": 0.05418275418275418
+        },
+        {
+          "phase": "unthrottled",
+          "rate": 1,
+          "samples": [
+            3956.5,
+            4041,
+            4063.5
+          ],
+          "median": 4041,
+          "relativeSpread": 0.026478594407324918
+        },
+        {
+          "phase": "probe",
+          "rate": 6.0615000000000006,
+          "samples": [
+            707.5
+          ],
+          "median": 707.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 3.53,
+          "samples": [
+            1153
+          ],
+          "median": 1153,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.79,
+          "samples": [
+            891
+          ],
+          "median": 891,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.16,
+          "samples": [
+            1013.5
+          ],
+          "median": 1013.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "throttled",
+          "rate": 4.16,
+          "samples": [
+            881,
+            1003,
+            1017.5
+          ],
+          "median": 1003,
+          "relativeSpread": 0.13609172482552342
+        },
+        {
+          "phase": "unthrottled-recheck",
+          "rate": 1,
+          "samples": [
+            4170,
+            4175,
+            4198.5
+          ],
+          "median": 4175,
+          "relativeSpread": 0.006826347305389222
+        }
+      ],
+      "target": {
+        "id": "mobile-mid",
+        "targetScore": 1000,
+        "tolerance": 0.03,
+        "meaning": "upstream benchmark CPU score class"
+      },
+      "unthrottled": {
+        "phase": "unthrottled",
+        "rate": 1,
+        "samples": [
+          3956.5,
+          4041,
+          4063.5
+        ],
+        "median": 4041,
+        "relativeSpread": 0.026478594407324918
+      },
+      "throttled": {
+        "phase": "throttled",
+        "rate": 4.16,
+        "samples": [
+          881,
+          1003,
+          1017.5
+        ],
+        "median": 1003,
+        "relativeSpread": 0.13609172482552342
+      },
+      "recheck": {
+        "phase": "unthrottled-recheck",
+        "rate": 1,
+        "samples": [
+          4170,
+          4175,
+          4198.5
+        ],
+        "median": 4175,
+        "relativeSpread": 0.006826347305389222
+      },
+      "drift": 0.03316010888393972,
+      "measurements": [
+        {
+          "phase": "warmup",
+          "rate": 1,
+          "samples": [
+            3674.5,
+            3885
+          ],
+          "median": 3885,
+          "relativeSpread": 0.05418275418275418
+        },
+        {
+          "phase": "unthrottled",
+          "rate": 1,
+          "samples": [
+            3956.5,
+            4041,
+            4063.5
+          ],
+          "median": 4041,
+          "relativeSpread": 0.026478594407324918
+        },
+        {
+          "phase": "probe",
+          "rate": 6.0615000000000006,
+          "samples": [
+            707.5
+          ],
+          "median": 707.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 3.53,
+          "samples": [
+            1153
+          ],
+          "median": 1153,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.79,
+          "samples": [
+            891
+          ],
+          "median": 891,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.16,
+          "samples": [
+            1013.5
+          ],
+          "median": 1013.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "throttled",
+          "rate": 4.16,
+          "samples": [
+            881,
+            1003,
+            1017.5
+          ],
+          "median": 1003,
+          "relativeSpread": 0.13609172482552342
+        },
+        {
+          "phase": "unthrottled-recheck",
+          "rate": 1,
+          "samples": [
+            4170,
+            4175,
+            4198.5
+          ],
+          "median": 4175,
+          "relativeSpread": 0.006826347305389222
+        }
+      ],
+      "settings": {
+        "durationMs": 250,
+        "samples": 3,
+        "maxSpread": 0.2,
+        "maxDrift": 0.1,
+        "targetTolerance": 0.03,
+        "maxRate": 100,
+        "maxIterations": 10,
+        "id": "mobile-mid"
+      },
+      "achievedSlowdown": 4.028913260219342,
+      "provenance": {
+        "url": "https://chromium.googlesource.com/devtools/devtools-frontend/+/d88696f4feffe052ac14a7b9f678e6c0ce246a4a/front_end/panels/mobile_throttling/CalibrationController.ts",
+        "revision": "d88696f4feffe052ac14a7b9f678e6c0ce246a4a",
+        "benchmark": "Lighthouse BenchmarkIndex, DevTools string-growth/array-copy workload",
+        "license": "BSD-3-Clause; retained below",
+        "documentation": "https://developer.chrome.com/blog/devtools-grounded-real-world",
+        "benchmarkVersion": "devtools-benchmark-index-2024-v1"
+      },
+      "limitations": "CPU/main-thread benchmark approximation only; not A16, iPhone/iPad, Safari, GPU, thermals, memory bandwidth or device FPS equivalence."
+    },
+    "mobile-mid/starter/2": {
+      "schemaVersion": 1,
+      "profile": "mobile-mid",
+      "rate": 4.33,
+      "achievedRate": 4.33,
+      "valid": true,
+      "targetScore": 1000,
+      "achievedScore": 992,
+      "unthrottledScore": 4056.5,
+      "samples": [
+        {
+          "phase": "warmup",
+          "rate": 1,
+          "samples": [
+            3939,
+            4225
+          ],
+          "median": 4225,
+          "relativeSpread": 0.06769230769230769
+        },
+        {
+          "phase": "unthrottled",
+          "rate": 1,
+          "samples": [
+            4056.5,
+            4148.5,
+            4056.5
+          ],
+          "median": 4056.5,
+          "relativeSpread": 0.022679649944533465
+        },
+        {
+          "phase": "probe",
+          "rate": 6.08475,
+          "samples": [
+            702.5
+          ],
+          "median": 702.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 3.54,
+          "samples": [
+            1225.5
+          ],
+          "median": 1225.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.81,
+          "samples": [
+            906
+          ],
+          "median": 906,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.17,
+          "samples": [
+            1051
+          ],
+          "median": 1051,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.49,
+          "samples": [
+            945.5
+          ],
+          "median": 945.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.33,
+          "samples": [
+            1023.5
+          ],
+          "median": 1023.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.41,
+          "samples": [
+            978.5
+          ],
+          "median": 978.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.37,
+          "samples": [
+            981.5
+          ],
+          "median": 981.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.34,
+          "samples": [
+            974
+          ],
+          "median": 974,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.33,
+          "samples": [
+            992.5
+          ],
+          "median": 992.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "throttled",
+          "rate": 4.33,
+          "samples": [
+            977,
+            992,
+            1002.5
+          ],
+          "median": 992,
+          "relativeSpread": 0.025705645161290324
+        },
+        {
+          "phase": "unthrottled-recheck",
+          "rate": 1,
+          "samples": [
+            4165,
+            4270.5,
+            4401
+          ],
+          "median": 4270.5,
+          "relativeSpread": 0.05526284978339773
+        }
+      ],
+      "target": {
+        "id": "mobile-mid",
+        "targetScore": 1000,
+        "tolerance": 0.03,
+        "meaning": "upstream benchmark CPU score class"
+      },
+      "unthrottled": {
+        "phase": "unthrottled",
+        "rate": 1,
+        "samples": [
+          4056.5,
+          4148.5,
+          4056.5
+        ],
+        "median": 4056.5,
+        "relativeSpread": 0.022679649944533465
+      },
+      "throttled": {
+        "phase": "throttled",
+        "rate": 4.33,
+        "samples": [
+          977,
+          992,
+          1002.5
+        ],
+        "median": 992,
+        "relativeSpread": 0.025705645161290324
+      },
+      "recheck": {
+        "phase": "unthrottled-recheck",
+        "rate": 1,
+        "samples": [
+          4165,
+          4270.5,
+          4401
+        ],
+        "median": 4270.5,
+        "relativeSpread": 0.05526284978339773
+      },
+      "drift": 0.05275483791445823,
+      "measurements": [
+        {
+          "phase": "warmup",
+          "rate": 1,
+          "samples": [
+            3939,
+            4225
+          ],
+          "median": 4225,
+          "relativeSpread": 0.06769230769230769
+        },
+        {
+          "phase": "unthrottled",
+          "rate": 1,
+          "samples": [
+            4056.5,
+            4148.5,
+            4056.5
+          ],
+          "median": 4056.5,
+          "relativeSpread": 0.022679649944533465
+        },
+        {
+          "phase": "probe",
+          "rate": 6.08475,
+          "samples": [
+            702.5
+          ],
+          "median": 702.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 3.54,
+          "samples": [
+            1225.5
+          ],
+          "median": 1225.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.81,
+          "samples": [
+            906
+          ],
+          "median": 906,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.17,
+          "samples": [
+            1051
+          ],
+          "median": 1051,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.49,
+          "samples": [
+            945.5
+          ],
+          "median": 945.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.33,
+          "samples": [
+            1023.5
+          ],
+          "median": 1023.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.41,
+          "samples": [
+            978.5
+          ],
+          "median": 978.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.37,
+          "samples": [
+            981.5
+          ],
+          "median": 981.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.34,
+          "samples": [
+            974
+          ],
+          "median": 974,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.33,
+          "samples": [
+            992.5
+          ],
+          "median": 992.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "throttled",
+          "rate": 4.33,
+          "samples": [
+            977,
+            992,
+            1002.5
+          ],
+          "median": 992,
+          "relativeSpread": 0.025705645161290324
+        },
+        {
+          "phase": "unthrottled-recheck",
+          "rate": 1,
+          "samples": [
+            4165,
+            4270.5,
+            4401
+          ],
+          "median": 4270.5,
+          "relativeSpread": 0.05526284978339773
+        }
+      ],
+      "settings": {
+        "durationMs": 250,
+        "samples": 3,
+        "maxSpread": 0.2,
+        "maxDrift": 0.1,
+        "targetTolerance": 0.03,
+        "maxRate": 100,
+        "maxIterations": 10,
+        "id": "mobile-mid"
+      },
+      "achievedSlowdown": 4.089213709677419,
+      "provenance": {
+        "url": "https://chromium.googlesource.com/devtools/devtools-frontend/+/d88696f4feffe052ac14a7b9f678e6c0ce246a4a/front_end/panels/mobile_throttling/CalibrationController.ts",
+        "revision": "d88696f4feffe052ac14a7b9f678e6c0ce246a4a",
+        "benchmark": "Lighthouse BenchmarkIndex, DevTools string-growth/array-copy workload",
+        "license": "BSD-3-Clause; retained below",
+        "documentation": "https://developer.chrome.com/blog/devtools-grounded-real-world",
+        "benchmarkVersion": "devtools-benchmark-index-2024-v1"
+      },
+      "limitations": "CPU/main-thread benchmark approximation only; not A16, iPhone/iPad, Safari, GPU, thermals, memory bandwidth or device FPS equivalence."
+    },
+    "mobile-mid/starter/3": {
+      "schemaVersion": 1,
+      "profile": "mobile-mid",
+      "rate": 4.33,
+      "achievedRate": 4.33,
+      "valid": true,
+      "targetScore": 1000,
+      "achievedScore": 991,
+      "unthrottledScore": 4232.5,
+      "samples": [
+        {
+          "phase": "warmup",
+          "rate": 1,
+          "samples": [
+            3868.5,
+            3931
+          ],
+          "median": 3931,
+          "relativeSpread": 0.015899262274230476
+        },
+        {
+          "phase": "unthrottled",
+          "rate": 1,
+          "samples": [
+            4077.5,
+            4232.5,
+            4349
+          ],
+          "median": 4232.5,
+          "relativeSpread": 0.06414648552864737
+        },
+        {
+          "phase": "probe",
+          "rate": 6.34875,
+          "samples": [
+            685
+          ],
+          "median": 685,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 3.67,
+          "samples": [
+            1133.5
+          ],
+          "median": 1133.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 5,
+          "samples": [
+            858
+          ],
+          "median": 858,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.33,
+          "samples": [
+            986.5
+          ],
+          "median": 986.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "throttled",
+          "rate": 4.33,
+          "samples": [
+            989,
+            996.5,
+            991
+          ],
+          "median": 991,
+          "relativeSpread": 0.0075681130171543895
+        },
+        {
+          "phase": "unthrottled-recheck",
+          "rate": 1,
+          "samples": [
+            3963.5,
+            4197.5,
+            4197
+          ],
+          "median": 4197,
+          "relativeSpread": 0.05575411007862759
+        }
+      ],
+      "target": {
+        "id": "mobile-mid",
+        "targetScore": 1000,
+        "tolerance": 0.03,
+        "meaning": "upstream benchmark CPU score class"
+      },
+      "unthrottled": {
+        "phase": "unthrottled",
+        "rate": 1,
+        "samples": [
+          4077.5,
+          4232.5,
+          4349
+        ],
+        "median": 4232.5,
+        "relativeSpread": 0.06414648552864737
+      },
+      "throttled": {
+        "phase": "throttled",
+        "rate": 4.33,
+        "samples": [
+          989,
+          996.5,
+          991
+        ],
+        "median": 991,
+        "relativeSpread": 0.0075681130171543895
+      },
+      "recheck": {
+        "phase": "unthrottled-recheck",
+        "rate": 1,
+        "samples": [
+          3963.5,
+          4197.5,
+          4197
+        ],
+        "median": 4197,
+        "relativeSpread": 0.05575411007862759
+      },
+      "drift": 0.008387477849970515,
+      "measurements": [
+        {
+          "phase": "warmup",
+          "rate": 1,
+          "samples": [
+            3868.5,
+            3931
+          ],
+          "median": 3931,
+          "relativeSpread": 0.015899262274230476
+        },
+        {
+          "phase": "unthrottled",
+          "rate": 1,
+          "samples": [
+            4077.5,
+            4232.5,
+            4349
+          ],
+          "median": 4232.5,
+          "relativeSpread": 0.06414648552864737
+        },
+        {
+          "phase": "probe",
+          "rate": 6.34875,
+          "samples": [
+            685
+          ],
+          "median": 685,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 3.67,
+          "samples": [
+            1133.5
+          ],
+          "median": 1133.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 5,
+          "samples": [
+            858
+          ],
+          "median": 858,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "probe",
+          "rate": 4.33,
+          "samples": [
+            986.5
+          ],
+          "median": 986.5,
+          "relativeSpread": 0
+        },
+        {
+          "phase": "throttled",
+          "rate": 4.33,
+          "samples": [
+            989,
+            996.5,
+            991
+          ],
+          "median": 991,
+          "relativeSpread": 0.0075681130171543895
+        },
+        {
+          "phase": "unthrottled-recheck",
+          "rate": 1,
+          "samples": [
+            3963.5,
+            4197.5,
+            4197
+          ],
+          "median": 4197,
+          "relativeSpread": 0.05575411007862759
+        }
+      ],
+      "settings": {
+        "durationMs": 250,
+        "samples": 3,
+        "maxSpread": 0.2,
+        "maxDrift": 0.1,
+        "targetTolerance": 0.03,
+        "maxRate": 100,
+        "maxIterations": 10,
+        "id": "mobile-mid"
+      },
+      "achievedSlowdown": 4.270938446014127,
+      "provenance": {
+        "url": "https://chromium.googlesource.com/devtools/devtools-frontend/+/d88696f4feffe052ac14a7b9f678e6c0ce246a4a/front_end/panels/mobile_throttling/CalibrationController.ts",
+        "revision": "d88696f4feffe052ac14a7b9f678e6c0ce246a4a",
+        "benchmark": "Lighthouse BenchmarkIndex, DevTools string-growth/array-copy workload",
+        "license": "BSD-3-Clause; retained below",
+        "documentation": "https://developer.chrome.com/blog/devtools-grounded-real-world",
+        "benchmarkVersion": "devtools-benchmark-index-2024-v1"
+      },
+      "limitations": "CPU/main-thread benchmark approximation only; not A16, iPhone/iPad, Safari, GPU, thermals, memory bandwidth or device FPS equivalence."
+    }
+  },
+  "verifications": {
+    "mobile-mid/starter/1": {
+      "valid": true,
+      "drift": 0.04454342984409809,
+      "throttledDrift": 0.023928215353938187,
+      "unthrottled": {
+        "rate": 1,
+        "samples": [
+          3885,
+          4280.5,
+          4221
+        ],
+        "median": 4221,
+        "relativeSpread": 0.09369817578772803
+      },
+      "throttled": {
+        "rate": 4.16,
+        "samples": [
+          1027,
+          1041,
+          1026
+        ],
+        "median": 1027,
+        "relativeSpread": 0.014605647517039922
+      },
+      "provenance": {
+        "url": "https://chromium.googlesource.com/devtools/devtools-frontend/+/d88696f4feffe052ac14a7b9f678e6c0ce246a4a/front_end/panels/mobile_throttling/CalibrationController.ts",
+        "revision": "d88696f4feffe052ac14a7b9f678e6c0ce246a4a",
+        "benchmark": "Lighthouse BenchmarkIndex, DevTools string-growth/array-copy workload",
+        "license": "BSD-3-Clause; retained below",
+        "documentation": "https://developer.chrome.com/blog/devtools-grounded-real-world",
+        "benchmarkVersion": "devtools-benchmark-index-2024-v1"
+      }
+    },
+    "mobile-mid/starter/2": {
+      "valid": true,
+      "drift": 0.08159743621348459,
+      "throttledDrift": 0.013608870967741993,
+      "unthrottled": {
+        "rate": 1,
+        "samples": [
+          4133,
+          4387.5,
+          4392.5
+        ],
+        "median": 4387.5,
+        "relativeSpread": 0.059145299145299146
+      },
+      "throttled": {
+        "rate": 4.33,
+        "samples": [
+          1005.5,
+          1010,
+          987
+        ],
+        "median": 1005.5,
+        "relativeSpread": 0.022874191944306316
+      },
+      "provenance": {
+        "url": "https://chromium.googlesource.com/devtools/devtools-frontend/+/d88696f4feffe052ac14a7b9f678e6c0ce246a4a/front_end/panels/mobile_throttling/CalibrationController.ts",
+        "revision": "d88696f4feffe052ac14a7b9f678e6c0ce246a4a",
+        "benchmark": "Lighthouse BenchmarkIndex, DevTools string-growth/array-copy workload",
+        "license": "BSD-3-Clause; retained below",
+        "documentation": "https://developer.chrome.com/blog/devtools-grounded-real-world",
+        "benchmarkVersion": "devtools-benchmark-index-2024-v1"
+      }
+    },
+    "mobile-mid/starter/3": {
+      "valid": true,
+      "drift": 0.04500886001181337,
+      "throttledDrift": 0.008072653884964698,
+      "unthrottled": {
+        "rate": 1,
+        "samples": [
+          4042,
+          4003,
+          4175.5
+        ],
+        "median": 4042,
+        "relativeSpread": 0.04267689262741217
+      },
+      "throttled": {
+        "rate": 4.33,
+        "samples": [
+          994.5,
+          983,
+          959.5
+        ],
+        "median": 983,
+        "relativeSpread": 0.03560528992878942
+      },
+      "provenance": {
+        "url": "https://chromium.googlesource.com/devtools/devtools-frontend/+/d88696f4feffe052ac14a7b9f678e6c0ce246a4a/front_end/panels/mobile_throttling/CalibrationController.ts",
+        "revision": "d88696f4feffe052ac14a7b9f678e6c0ce246a4a",
+        "benchmark": "Lighthouse BenchmarkIndex, DevTools string-growth/array-copy workload",
+        "license": "BSD-3-Clause; retained below",
+        "documentation": "https://developer.chrome.com/blog/devtools-grounded-real-world",
+        "benchmarkVersion": "devtools-benchmark-index-2024-v1"
+      }
+    }
+  },
+  "trialTimings": {
+    "mobile-mid/starter/1": {
+      "calibrationStartedAt": "2026-12-23T05:54:19.322Z",
+      "order": 1,
+      "gameStartedAt": "2026-12-23T05:54:23.193Z",
+      "verificationStartedAt": "2026-12-23T05:56:40.039Z",
+      "verifiedAt": "2026-12-23T05:56:42.162Z"
+    },
+    "mobile-mid/starter/2": {
+      "calibrationStartedAt": "2026-12-23T05:56:42.351Z",
+      "order": 2,
+      "gameStartedAt": "2026-12-23T05:56:47.741Z",
+      "verificationStartedAt": "2026-12-23T05:59:04.785Z",
+      "verifiedAt": "2026-12-23T05:59:06.901Z"
+    },
+    "mobile-mid/starter/3": {
+      "calibrationStartedAt": "2026-12-23T05:59:07.090Z",
+      "order": 3,
+      "gameStartedAt": "2026-12-23T05:59:10.959Z",
+      "verificationStartedAt": "2026-12-23T06:01:28.063Z",
+      "verifiedAt": "2026-12-23T06:01:30.176Z"
+    }
+  },
+  "cases": [
+    {
+      "id": "mobile-mid/starter/restore",
+      "trials": [
+        {
+          "boundary": "fixture-restore",
+          "status": "passed",
+          "metrics": {
+            "loadMs": 12234.327546000002
+          },
+          "checks": [
+            {
+              "name": "fixture-structure-count",
+              "passed": true
+            },
+            {
+              "name": "stable-warmup",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "fixtureFingerprint": "1c093852d8ddc6d00f58c20743505bab0e49c40b1aec689db157b1f617daaf11",
+          "calibrationId": "mobile-mid/starter/1"
+        },
+        {
+          "boundary": "fixture-restore",
+          "status": "passed",
+          "metrics": {
+            "loadMs": 12088.273799000017
+          },
+          "checks": [
+            {
+              "name": "fixture-structure-count",
+              "passed": true
+            },
+            {
+              "name": "stable-warmup",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "fixtureFingerprint": "1c093852d8ddc6d00f58c20743505bab0e49c40b1aec689db157b1f617daaf11",
+          "calibrationId": "mobile-mid/starter/2"
+        },
+        {
+          "boundary": "fixture-restore",
+          "status": "passed",
+          "metrics": {
+            "loadMs": 12229.40124700003
+          },
+          "checks": [
+            {
+              "name": "fixture-structure-count",
+              "passed": true
+            },
+            {
+              "name": "stable-warmup",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "fixtureFingerprint": "1c093852d8ddc6d00f58c20743505bab0e49c40b1aec689db157b1f617daaf11",
+          "calibrationId": "mobile-mid/starter/3"
+        }
+      ]
+    },
+    {
+      "id": "mobile-mid/starter/idle",
+      "trials": [
+        {
+          "calibrationId": "mobile-mid/starter/1",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.700000000000728,
+            "frameP95Ms": 33.30000000000291,
+            "frameP99Ms": 33.400000000001455,
+            "fps": 52.83792389746856,
+            "cpuP95Ms": 20.40000000037253,
+            "cpuP50Ms": 16.90000000037253,
+            "renderP95Ms": 16.5,
+            "animationP95Ms": 2,
+            "cameraAvgMs": 0.23515037595665544,
+            "interactionAvgMs": 0.36466165415984686,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 47,
+            "triangles": 121392,
+            "loadMs": 8029.862976,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 531
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 531,
+          "durationMs": 10027.699999999626
+        },
+        {
+          "calibrationId": "mobile-mid/starter/2",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.700000000000728,
+            "frameP95Ms": 33.400000000001455,
+            "frameP99Ms": 33.400000000001455,
+            "fps": 45.251123802689165,
+            "cpuP95Ms": 24.90000000037253,
+            "cpuP50Ms": 19.399999998509884,
+            "renderP95Ms": 18.399999998509884,
+            "animationP95Ms": 2.800000000745058,
+            "cameraAvgMs": 0.3217582417590605,
+            "interactionAvgMs": 0.4013186813014877,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 47,
+            "triangles": 121392,
+            "loadMs": 8147.281802000012,
+            "longFramePercent": 0.22026431718061676
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 454
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 454,
+          "durationMs": 10020.399999999627
+        },
+        {
+          "calibrationId": "mobile-mid/starter/3",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.700000000000728,
+            "frameP95Ms": 33.400000000001455,
+            "frameP99Ms": 33.400000000001455,
+            "fps": 45.326570955052816,
+            "cpuP95Ms": 24.799999998882413,
+            "cpuP50Ms": 19.5,
+            "renderP95Ms": 19.09999999962747,
+            "animationP95Ms": 2.400000000372529,
+            "cameraAvgMs": 0.31406593405447164,
+            "interactionAvgMs": 0.40087912088812705,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 47,
+            "triangles": 121392,
+            "loadMs": 8201.677744000044,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 454
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 454,
+          "durationMs": 10010
+        }
+      ]
+    },
+    {
+      "id": "mobile-mid/starter/traverse",
+      "trials": [
+        {
+          "calibrationId": "mobile-mid/starter/1",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 33.400000000001455,
+            "frameP99Ms": 50,
+            "fps": 50.51715187093167,
+            "cpuP95Ms": 21.799999998882413,
+            "cpuP50Ms": 16.09999999962747,
+            "renderP95Ms": 15.599999999627471,
+            "animationP95Ms": 2.199999999254942,
+            "cameraAvgMs": 0.3116370808678501,
+            "interactionAvgMs": 0.3826429980202657,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 41,
+            "triangles": 119804,
+            "loadMs": 8078.919729000001,
+            "longFramePercent": 0.592885375494071
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 506
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "real-input-moved-player",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 506,
+          "durationMs": 10008.000000000371
+        },
+        {
+          "calibrationId": "mobile-mid/starter/2",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 33.400000000001455,
+            "frameP99Ms": 66.59999999999854,
+            "fps": 45.6260857410994,
+            "cpuP95Ms": 23.5,
+            "cpuP50Ms": 17.59999999962747,
+            "renderP95Ms": 16.800000000745058,
+            "animationP95Ms": 2.800000000745058,
+            "cameraAvgMs": 0.3399563318354334,
+            "interactionAvgMs": 0.40589519656430034,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 41,
+            "triangles": 119804,
+            "loadMs": 8168.378712999984,
+            "longFramePercent": 1.9693654266958425
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 457
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "real-input-moved-player",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 457,
+          "durationMs": 10003.800000000003
+        },
+        {
+          "calibrationId": "mobile-mid/starter/3",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.700000000004366,
+            "frameP95Ms": 49.900000000001455,
+            "frameP99Ms": 66.60000000000582,
+            "fps": 44.02823397861484,
+            "cpuP95Ms": 25.59999999962747,
+            "cpuP50Ms": 18.100000001490116,
+            "renderP95Ms": 16.800000000745058,
+            "animationP95Ms": 2.700000001117587,
+            "cameraAvgMs": 0.4065610860217346,
+            "interactionAvgMs": 0.46131221715748577,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 41,
+            "triangles": 119804,
+            "loadMs": 8093.4379690000205,
+            "longFramePercent": 1.5873015873015872
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 441
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "real-input-moved-player",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 441,
+          "durationMs": 10001.600000000748
+        }
+      ]
+    },
+    {
+      "id": "mobile-mid/starter/atlas",
+      "trials": [
+        {
+          "calibrationId": "mobile-mid/starter/1",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 16.79999999998836,
+            "frameP99Ms": 16.80000000000291,
+            "fps": 60.002400096003804,
+            "cpuP95Ms": 2.199999999254942,
+            "cpuP50Ms": 1.299999998882413,
+            "renderP95Ms": 1.599999999627471,
+            "animationP95Ms": 0,
+            "cameraAvgMs": 0.28801996673700614,
+            "interactionAvgMs": 0.06522462560412491,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 11,
+            "triangles": 80832,
+            "loadMs": 9193.679023999997,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 600
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "globe",
+          "frames": 600,
+          "durationMs": 10008.600000000006
+        },
+        {
+          "calibrationId": "mobile-mid/starter/2",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 16.79999999998836,
+            "frameP99Ms": 16.80000000000291,
+            "fps": 60.00219641983569,
+            "cpuP95Ms": 2.199999999254942,
+            "cpuP50Ms": 1.5,
+            "renderP95Ms": 1.700000001117587,
+            "animationP95Ms": 0,
+            "cameraAvgMs": 0.3616279069940711,
+            "interactionAvgMs": 0.08239202658054837,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 11,
+            "triangles": 80832,
+            "loadMs": 9267.073513999989,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 601
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "globe",
+          "frames": 601,
+          "durationMs": 10013.899999999994
+        },
+        {
+          "calibrationId": "mobile-mid/starter/3",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 16.799999999995634,
+            "frameP99Ms": 16.80000000000291,
+            "fps": 60.00240009600385,
+            "cpuP95Ms": 2.300000000745058,
+            "cpuP50Ms": 1.5,
+            "renderP95Ms": 1.699999999254942,
+            "animationP95Ms": 0,
+            "cameraAvgMs": 0.3595673876896674,
+            "interactionAvgMs": 0.10083194675788705,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 11,
+            "triangles": 80832,
+            "loadMs": 9033.154676999955,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 600
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "globe",
+          "frames": 600,
+          "durationMs": 10004.900000000373
+        }
+      ]
+    },
+    {
+      "id": "mobile-mid/starter/survey",
+      "trials": [
+        {
+          "calibrationId": "mobile-mid/starter/1",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 16.79999999998836,
+            "frameP99Ms": 16.80000000000291,
+            "fps": 60.002400096003804,
+            "cpuP95Ms": null,
+            "cpuP50Ms": null,
+            "renderP95Ms": null,
+            "animationP95Ms": null,
+            "cameraAvgMs": 0.35424292849348904,
+            "interactionAvgMs": 0.0840266222930738,
+            "surveyDrawAvgMs": 1.4125000000931323,
+            "drawCalls": null,
+            "triangles": null,
+            "loadMs": 10199.99575799999,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 600
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "survey",
+          "frames": 600,
+          "durationMs": 10005.500000000378
+        },
+        {
+          "calibrationId": "mobile-mid/starter/2",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 16.70000000001164,
+            "frameP99Ms": 16.80000000000291,
+            "fps": 60.001800054001635,
+            "cpuP95Ms": null,
+            "cpuP50Ms": null,
+            "renderP95Ms": null,
+            "animationP95Ms": null,
+            "cameraAvgMs": 0.3379367720769616,
+            "interactionAvgMs": 0.10066555737333369,
+            "surveyDrawAvgMs": 1.5249999999068677,
+            "drawCalls": null,
+            "triangles": null,
+            "loadMs": 10603.614849000005,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 600
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "survey",
+          "frames": 600,
+          "durationMs": 10003.00000000112
+        },
+        {
+          "calibrationId": "mobile-mid/starter/3",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 16.80000000000291,
+            "frameP99Ms": 16.80000000000291,
+            "fps": 60.002400096003804,
+            "cpuP95Ms": null,
+            "cpuP50Ms": null,
+            "renderP95Ms": null,
+            "animationP95Ms": null,
+            "cameraAvgMs": 0.3106489185144669,
+            "interactionAvgMs": 0.07254575706782833,
+            "surveyDrawAvgMs": 1.5124999999534339,
+            "drawCalls": null,
+            "triangles": null,
+            "loadMs": 10274.934447999985,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 600
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "survey",
+          "frames": 600,
+          "durationMs": 10003.499999999258
+        }
+      ]
+    },
+    {
+      "id": "mobile-mid/starter/sustain",
+      "trials": [
+        {
+          "calibrationId": "mobile-mid/starter/1",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 33.39999999999418,
+            "frameP99Ms": 33.40000000000873,
+            "fps": 51.509307646958895,
+            "cpuP95Ms": 20.399999998509884,
+            "cpuP50Ms": 16.800000000745058,
+            "renderP95Ms": 15,
+            "animationP95Ms": 2.199999999254942,
+            "cameraAvgMs": 0.35523255812112503,
+            "interactionAvgMs": 0.39282945736109226,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 41,
+            "triangles": 119804,
+            "loadMs": 8172.7801229999895,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 1031
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "no-unexpected-resident-growth",
+              "passed": true
+            },
+            {
+              "name": "no-sustained-mesh-growth",
+              "passed": true
+            },
+            {
+              "name": "stable-idle-chunk-count",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 1031,
+          "durationMs": 20006.79999999926
+        },
+        {
+          "calibrationId": "mobile-mid/starter/2",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 33.39999999999418,
+            "frameP99Ms": 33.40000000000873,
+            "fps": 52.30867614584477,
+            "cpuP95Ms": 20.299999998882413,
+            "cpuP50Ms": 17,
+            "renderP95Ms": 14.799999998882413,
+            "animationP95Ms": 2.5,
+            "cameraAvgMs": 0.3108778625801348,
+            "interactionAvgMs": 0.37204198470829725,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 41,
+            "triangles": 119804,
+            "loadMs": 8207.299180000002,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 1047
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "no-unexpected-resident-growth",
+              "passed": true
+            },
+            {
+              "name": "no-sustained-mesh-growth",
+              "passed": true
+            },
+            {
+              "name": "stable-idle-chunk-count",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 1047,
+          "durationMs": 20011.800000001123
+        },
+        {
+          "calibrationId": "mobile-mid/starter/3",
+          "status": "passed",
+          "metrics": {
+            "frameP50Ms": 16.69999999999709,
+            "frameP95Ms": 33.30000000000291,
+            "frameP99Ms": 33.40000000000873,
+            "fps": 53.86247348059403,
+            "cpuP95Ms": 20.40000000037253,
+            "cpuP50Ms": 16.5,
+            "renderP95Ms": 15.299999998882413,
+            "animationP95Ms": 2.200000001117587,
+            "cameraAvgMs": 0.31250000002069606,
+            "interactionAvgMs": 0.3564814814935542,
+            "surveyDrawAvgMs": null,
+            "drawCalls": 41,
+            "triangles": 119804,
+            "loadMs": 8110.806546000007,
+            "longFramePercent": 0
+          },
+          "checks": [
+            {
+              "name": "enough-frame-samples",
+              "passed": true,
+              "observed": 1079
+            },
+            {
+              "name": "profile-quality",
+              "passed": true
+            },
+            {
+              "name": "structure-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "finite-player-position",
+              "passed": true
+            },
+            {
+              "name": "vertical-grounding-stable",
+              "passed": true
+            },
+            {
+              "name": "expected-view-measured",
+              "passed": true
+            },
+            {
+              "name": "inventory-workload-preserved",
+              "passed": true
+            },
+            {
+              "name": "no-unexpected-resident-growth",
+              "passed": true
+            },
+            {
+              "name": "no-sustained-mesh-growth",
+              "passed": true
+            },
+            {
+              "name": "stable-idle-chunk-count",
+              "passed": true
+            },
+            {
+              "name": "per-frame-cpu-coverage",
+              "passed": true
+            },
+            {
+              "name": "progression-qa",
+              "passed": true
+            },
+            {
+              "name": "cpu-reference-verified",
+              "passed": true
+            }
+          ],
+          "scope": "surface",
+          "frames": 1079,
+          "durationMs": 20022.500000000742
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "limitations": [
+    "CPU reference classes, not physical-device equivalence.",
+    "Software renderer frame times are informative; no mobile GPU/thermal/memory certification.",
+    "Synthetic terrain responses; real Mars/network validation is a separate integration lane.",
+    "World fixtures bypass construction costs; paid progression is validated separately."
+  ],
+  "compatibility": {
+    "host": {
+      "id": "ashbox",
+      "platform": "linux",
+      "release": "7.3.6-100.fc43.x86_64",
+      "arch": "x64",
+      "cpuModel": "AMD Ryzen 9 7900X 12-Core Processor",
+      "logicalCpus": 24,
+      "totalMemoryBytes": 66469515264,
+      "node": "v22.22.1",
+      "gpuDriver": "b3e2b97da1c3b33ddfe2df72d1bc6d6f674c7ec036f8fdad56f2bbe8af3e9ca9"
+    },
+    "browser": {
+      "version": "158.0.8127.88",
+      "executableSha256": "d63c478cc676872fb629c546944a9b1548769797afde32ad90af5df392121758",
+      "flags": [
+        "--no-sandbox",
+        "--use-gl=angle",
+        "--use-angle=gl",
+        "--enable-webgl"
+      ],
+      "playwrightVersion": "1.65.2",
+      "timerQuantumMs": 0.1,
+      "crossOriginIsolated": false
+    },
+    "renderer": {
+      "description": "ANGLE (NVIDIA Corporation, NVIDIA GeForce RTX 3060/PCIe/SSE2, OpenGL ES 3.2)",
+      "webgl": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "glsl": "WebGL GLSL ES 3.00 (OpenGL ES GLSL ES 3.0 Chromium)",
+      "kind": "hardware"
+    },
+    "profiles": {
+      "mobile-mid": {
+        "viewport": {
+          "width": 393,
+          "height": 647
+        },
+        "deviceScaleFactor": 3,
+        "hasTouch": true,
+        "maxTouchPoints": 5,
+        "isMobile": true,
+        "quality": "low",
+        "cpu": "mobile-mid",
+        "hardwareConcurrency": 4,
+        "cpuTarget": 1000,
+        "benchmark": "devtools-benchmark-index-2024-v1"
+      }
+    },
+    "protocol": {
+      "version": 4,
+      "calibrationBoundary": "fresh blank context before and after every trial; no running game during probes",
+      "noisePolicy": "measured-clock-floor-v1",
+      "surveyGeographicSpan": 192,
+      "mapProjection": "center-tangent-coslat-v1",
+      "surveyActions": "three zoom steps; planning water320 then256",
+      "restore": "fixture reload after terrain-sampling prepass; not a first-install cold load",
+      "seconds": 10,
+      "warmup": 8,
+      "stable": 2,
+      "maxWarmup": 60,
+      "minFrames": 30,
+      "repeats": 3,
+      "soakSeconds": 20,
+      "scenarioIds": [
+        "starter"
+      ],
+      "phases": [
+        "idle",
+        "traverse",
+        "atlas",
+        "survey",
+        "sustain"
+      ],
+      "cache": "fresh-browser-and-context; routing disables HTTP cache; warm compiled/material state per measured phase",
+      "network": "local build plus pinned synthetic terrain; zero added latency",
+      "calibration": {
+        "targetTolerance": 0.03,
+        "maxDrift": 0.1,
+        "maxSpread": 0.2
+      },
+      "absoluteFps": null
+    },
+    "seed": 42,
+    "fixtureVersion": {
+      "plan": "bench-fixture-v1",
+      "terrain": {
+        "version": "synthetic-terrain-v1",
+        "resolution": 128,
+        "meaning": "Deterministic bounded slopes for benchmark isolation; not physical Mars elevation or network validation.",
+        "files": {
+          "terrain-v1.raw": {
+            "sha256": "92d6f5b1ac9969009d0098b8eef397db430b20025aa9e44c04cbe796a397a5af",
+            "bytes": 32768
+          },
+          "survey-v1.png": {
+            "sha256": "5c30511b327f8f66a7bd901f791abe0e5f24b51a8097f30121a73698f853a51d",
+            "bytes": 2906
+          }
+        }
+      },
+      "materialized": {
+        "starter": "1c093852d8ddc6d00f58c20743505bab0e49c40b1aec689db157b1f617daaf11"
+      }
+    }
+  },
+  "url": "http://127.0.0.1:39657/",
+  "validation": {
+    "referenceEvidence": {
+      "valid": true,
+      "findings": [],
+      "profiles": {
+        "mobile-mid": {
+          "native": [
+            4041,
+            4221,
+            4056.5,
+            4387.5,
+            4232.5,
+            4042
+          ],
+          "achieved": [
+            1003,
+            1027,
+            992,
+            1005.5,
+            991,
+            983
+          ],
+          "target": 1000,
+          "nativeMedian": 4221,
+          "achievedMedian": 1003
+        }
+      }
+    },
+    "calibrationsVerified": true,
+    "allQaPassed": true,
+    "selfComparison": "pass",
+    "findings": [],
+    "readyForBaseline": true
+  },
+  "finishedAt": "2026-12-23T06:01:30.244Z",
+  "acceptedAt": "2026-12-23T06:03:42.908Z",
+  "baselineSource": "report.json"
+}

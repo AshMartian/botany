@@ -1,6 +1,6 @@
-// import Body from '../сommon/Body';
+// import Body from '../common/Body';
 // import Controller from './Controller';
-// import Character from '@/models/сommon/character/Character';
+// import Character from '@/models/common/character/Character';
 // import Move from '@/models/player/Move';
 
 // export default class Player {

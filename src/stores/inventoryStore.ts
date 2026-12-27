@@ -1,14 +1,50 @@
+import { shovelModes, type ShovelMode } from '@/models/terrain/ShovelBrush';
+import {
+  CONSTRUCTION_PAYMENTS_KEY,
+  restoreConstructionPayments,
+  type ConstructionPayments,
+} from '@/models/machines/ConstructionPayment';
 // src/stores/inventoryStore.ts
+import { equipment, gearId, type EquipmentSlot } from '@/models/inventory/Equipment';
+import { Tool } from '@/models/inventory/Tool';
 import { defineStore } from 'pinia';
+import { toRaw } from 'vue';
+import { restoreProduction, type ProductionState } from '@/models/machines/Production';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
-import { openDB } from 'idb';
+import { openDB, IDBPDatabase, type IDBPTransaction } from 'idb';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
+import {
+  polarDepositAt,
+  polarSurfaceAt,
+  type PolarPoint,
+  type PolarResource,
+} from '@/models/terrain/PolarBiome';
+
+// Serialize inventory writes so a late snapshot cannot erase a pickup or another purchase.
+const mutationQueues = new WeakMap<object, Promise<void>>();
+const mutationVersions = new WeakMap<object, number>();
+function markMutation(store: object): void {
+  mutationVersions.set(store, (mutationVersions.get(store) ?? 0) + 1);
+}
+function enqueueInventory<T>(store: object, operation: () => Promise<T>): Promise<T> {
+  const previous = mutationQueues.get(store) ?? Promise.resolve();
+  const result = previous.then(operation);
+  mutationQueues.set(
+    store,
+    result.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  return result;
+}
 
 // Database configuration
 const DB_NAME = 'game-inventory';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_NAME = 'player-inventories';
+const POLAR_STORE = 'polar-deposits';
 
 // Define the position type for inventory items
 export interface ItemPosition {
@@ -18,8 +54,63 @@ export interface ItemPosition {
 
 // Extended inventory item with position information
 export interface InventoryItemWithPosition extends IInventoryItem {
+  equipped?: boolean;
   stackId: string; // Unique ID for each stack in the inventory
   position: ItemPosition;
+}
+
+/** Prepare bounded stacks without mutating the live inventory or claiming unaccepted units. */
+export function planInventoryAddition(
+  current: InventoryItemWithPosition[],
+  item: IInventoryItem,
+  capacity: number
+): { items: InventoryItemWithPosition[]; added: number } {
+  const next = current.map((entry) => ({ ...entry, position: { ...entry.position } }));
+  if (!Number.isFinite(item.quantity) || item.quantity <= 0) return { items: next, added: 0 };
+  const requested = Math.floor(item.quantity);
+  let remaining = requested;
+  const limit =
+    item.stackable && Number.isFinite(item.maxStackSize)
+      ? Math.max(1, Math.floor(item.maxStackSize))
+      : 1;
+  if (item.stackable)
+    for (const entry of next) {
+      if (entry.id !== item.id || !entry.stackable || remaining <= 0) continue;
+      const take = Math.max(0, Math.min(remaining, entry.maxStackSize - entry.quantity));
+      entry.quantity += take;
+      remaining -= take;
+    }
+  while (remaining > 0) {
+    const occupied = new Set(
+      next
+        .filter((entry) => entry.position.type === 'inventory')
+        .map((entry) => entry.position.index)
+    );
+    let index = 0;
+    while (occupied.has(index) && index < capacity) index++;
+    if (index >= capacity) break;
+    const quantity = Math.min(remaining, limit);
+    next.push({
+      ...item,
+      quantity,
+      stackId: generateUUID(),
+      position: { type: 'inventory', index },
+    });
+    remaining -= quantity;
+  }
+  return { items: next, added: requested - remaining };
+}
+
+export interface ProductionDraft {
+  production: ProductionState;
+  items: InventoryItemWithPosition[];
+  polarSpent: Record<string, number>;
+  constructionPayments?: ConstructionPayments;
+}
+export interface ProductionCommitResult {
+  success: boolean;
+  message: string;
+  production?: ProductionState;
 }
 
 // State interface for the inventory store
@@ -28,49 +119,95 @@ interface InventoryState {
   isInventoryOpen: boolean;
   maxInventorySize: number;
   activeHotbarSlot: number;
+  shovelMode: ShovelMode;
+  fuel: number;
+  gliding: boolean;
+  hovering: boolean;
+  stroke: number;
+  currentPlayerId: string | null;
+  isInitialized: boolean;
+  polarSpent: Record<string, number>;
+  polarRevision: number;
+  polarReady: boolean;
+  lastPolarChange: PolarPoint | null;
+  polarMessage: string;
+}
+
+let inventoryDbPromise: Promise<IDBPDatabase> | null = null;
+const inFlightInitByStore = new WeakMap<object, { playerId: string; promise: Promise<void> }>();
+
+function getInventoryDB(): Promise<IDBPDatabase> {
+  if (!inventoryDbPromise) {
+    inventoryDbPromise = openDB(DB_NAME, DB_VERSION, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+        if (!db.objectStoreNames.contains(POLAR_STORE)) db.createObjectStore(POLAR_STORE);
+      },
+    }).catch((err) => {
+      inventoryDbPromise = null;
+      throw err;
+    });
+  }
+  return inventoryDbPromise;
+}
+
+/**
+ * Unwrap Vue reactive proxies and produce plain structured-cloneable objects
+ * so IndexedDB never fails with DataCloneError.
+ */
+function toPlainInventoryItems(items: InventoryItemWithPosition[]): InventoryItemWithPosition[] {
+  const rawItems = toRaw(items);
+  return rawItems.map((item) => {
+    const rawItem = toRaw(item);
+    const rawPosition = rawItem.position
+      ? toRaw(rawItem.position)
+      : { type: 'inventory' as const, index: 0 };
+
+    return JSON.parse(
+      JSON.stringify({
+        ...rawItem,
+        position: {
+          type: rawPosition.type === 'hotbar' ? 'hotbar' : 'inventory',
+          index: Number(rawPosition.index ?? 0),
+        },
+      })
+    ) as InventoryItemWithPosition;
+  });
 }
 
 // Helper functions for IndexedDB operations
-async function saveToIndexedDB(playerId: string, items: InventoryItemWithPosition[]) {
+async function saveToIndexedDB(
+  playerId: string,
+  items: InventoryItemWithPosition[]
+): Promise<boolean> {
   try {
-    const db = await openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
-        }
-      },
-    });
-
-    // Serialize items before storing
-    const serializedItems = items.map((item) => JSON.parse(JSON.stringify(item)));
-    console.log('Saving inventory to IndexedDB:', serializedItems);
+    const serializedItems = toPlainInventoryItems(items);
+    const db = await getInventoryDB();
     await db.put(STORE_NAME, serializedItems, playerId);
+    return true;
   } catch (e) {
     console.warn('Failed to save inventory to IndexedDB:', e);
+    return false;
   }
 }
 
-async function loadFromIndexedDB(playerId: string): Promise<InventoryItemWithPosition[]> {
+async function loadFromIndexedDB(playerId: string): Promise<InventoryItemWithPosition[] | null> {
   try {
-    const db = await openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
-        }
-      },
-    });
+    const db = await getInventoryDB();
 
-    const items: InventoryItemWithPosition[] = await db.get(STORE_NAME, playerId);
-    if (items && Array.isArray(items)) {
-      // console.log('Loaded inventory from IndexedDB:', items);
-
+    const storedItems: InventoryItemWithPosition[] = await db.get(STORE_NAME, playerId);
+    if (storedItems && Array.isArray(storedItems)) {
       // Filter out any duplicate stack IDs
       const uniqueStackIds = new Set<string>();
-      const filteredItems = items.filter((item: any) => {
-        if (uniqueStackIds.has(item.stackId)) {
+      const filteredItems = storedItems.filter((item: any) => {
+        if (item?.stackId && uniqueStackIds.has(item.stackId)) {
           return false; // Skip duplicates
         }
-        uniqueStackIds.add(item.stackId);
+        if (item?.stackId) {
+          uniqueStackIds.add(item.stackId);
+        }
         return true; // Keep unique items
       });
 
@@ -87,10 +224,11 @@ async function loadFromIndexedDB(playerId: string): Promise<InventoryItemWithPos
         return validItem;
       });
     }
+    return [];
   } catch (e) {
     console.warn('Failed to load inventory from IndexedDB:', e);
+    return null;
   }
-  return [];
 }
 
 // Define the Pinia store
@@ -99,8 +237,20 @@ export const useInventoryStore = defineStore('inventory', {
     ({
       items: [],
       isInventoryOpen: false,
-      maxInventorySize: 27 * 3, // 3 rows of 9 items
-      activeHotbarSlot: 1,
+      maxInventorySize: 27 * 3, // Three bays of 27 slots
+      activeHotbarSlot: 0,
+      shovelMode: 'Dig',
+      fuel: 1,
+      gliding: false,
+      hovering: false,
+      stroke: 0,
+      currentPlayerId: null,
+      isInitialized: false,
+      polarSpent: {},
+      polarRevision: 0,
+      polarReady: false,
+      lastPolarChange: null,
+      polarMessage: '',
     }) as InventoryState,
 
   getters: {
@@ -137,8 +287,21 @@ export const useInventoryStore = defineStore('inventory', {
       const hotbarItems = state.items.filter((item) => item.position.type === 'hotbar');
       return hotbarItems.length;
     },
-    // Get the current active hotbar slot
-    activeHotbarSlot: (state) => state.activeHotbarSlot,
+    loadout(state) {
+      const slots: Partial<Record<EquipmentSlot, InventoryItemWithPosition>> = {};
+      for (const item of state.items) {
+        const id = gearId(item.id);
+        if (!id || !(item.quantity > 0)) continue;
+        const slot = equipment[id].slot;
+        if (
+          slot === 'hand'
+            ? item.position.type === 'hotbar' && item.position.index === state.activeHotbarSlot
+            : item.equipped === true
+        )
+          slots[slot] = item;
+      }
+      return slots;
+    },
     // Get the active hotbar item
     activeHotbarItem: (state) => {
       const activeSlot = state.items.find(
@@ -149,123 +312,428 @@ export const useInventoryStore = defineStore('inventory', {
   },
 
   actions: {
-    // Initialize the inventory from storage
-    async initializeInventory(playerId: string) {
-      if (!playerId) {
-        console.error('Player ID not found. Cannot initialize inventory.');
-        return;
+    // Resolve and validate playerId against active store playerId.
+    // Returns { ok: false } when playerId mismatches currentPlayerId;
+    // returns { ok: true, playerId } where playerId may be null if missing.
+    resolvePlayerId(playerId?: string): { ok: boolean; playerId: string | null } {
+      const normalized = playerId?.trim() || null;
+
+      if (normalized && this.currentPlayerId && normalized !== this.currentPlayerId) {
+        console.warn(
+          `Player ID mismatch in inventoryStore: active "${this.currentPlayerId}", received "${normalized}". Ignoring operation.`
+        );
+        return { ok: false, playerId: null };
       }
 
-      // Clear existing items first
-      this.items = [];
+      const effectivePlayerId = normalized || this.currentPlayerId;
+      if (effectivePlayerId && !this.currentPlayerId) {
+        this.currentPlayerId = effectivePlayerId;
+      }
 
-      // Load items from IndexedDB
-      const items = await loadFromIndexedDB(playerId);
-      if (items && items.length > 0) {
-        this.items = items;
-      } else {
-        console.log('No items found in IndexedDB for player:', playerId);
+      return { ok: true, playerId: effectivePlayerId };
+    },
+
+    /** Inventory, machine buffers, in-transit cargo and finite ice share one commit.
+     * Run synchronous draft operations only: no external await inside this transaction.
+     */
+    async productionTransaction(
+      playerId: string,
+      operation: (draft: ProductionDraft) => string
+    ): Promise<ProductionCommitResult> {
+      return enqueueInventory(this, () => this.commitProductionDraft(playerId, operation));
+    },
+
+    /** Internal commit primitive; callers must already hold this store's inventory queue. */
+    async commitProductionDraft(
+      playerId: string,
+      operation: (draft: ProductionDraft) => string,
+      includeConstruction = false
+    ): Promise<ProductionCommitResult> {
+      const resolved = this.resolvePlayerId(playerId);
+      if (!resolved.ok || !resolved.playerId)
+        return { success: false, message: 'Player inventory unavailable.' };
+      let tx: IDBPTransaction<unknown, string[], 'readwrite'> | undefined;
+      try {
+        const db = await getInventoryDB();
+        tx = db.transaction([STORE_NAME, POLAR_STORE], 'readwrite');
+        void tx.done.catch(() => undefined);
+        const inventories = tx.objectStore(STORE_NAME),
+          ledger = tx.objectStore(POLAR_STORE);
+        const [saved, savedProduction, records, constructionPayments] = await Promise.all([
+          inventories.get(resolved.playerId),
+          inventories.get('terraform-production-v1'),
+          ledger.getAll(),
+          includeConstruction
+            ? inventories.get(CONSTRUCTION_PAYMENTS_KEY)
+            : Promise.resolve(undefined),
+        ]);
+        if (saved !== undefined && !Array.isArray(saved))
+          throw new Error('Invalid saved inventory.');
+        const polarSpent: Record<string, number> = {};
+        for (const record of records) {
+          if (
+            typeof record?.key !== 'string' ||
+            !record.key.startsWith('polar-v1:') ||
+            !Number.isFinite(record.spent) ||
+            record.spent < 0
+          )
+            throw new Error('Invalid polar stock record.');
+          polarSpent[record.key] = record.spent;
+        }
+        const draft: ProductionDraft = {
+          production: restoreProduction(savedProduction),
+          items: toPlainInventoryItems(saved ?? this.items),
+          polarSpent: { ...polarSpent },
+          ...(includeConstruction
+            ? { constructionPayments: restoreConstructionPayments(constructionPayments) }
+            : {}),
+        };
+        const message = operation(draft);
+        restoreProduction(draft.production);
+        await inventories.put(
+          JSON.parse(JSON.stringify(draft.production)),
+          'terraform-production-v1'
+        );
+        await inventories.put(toPlainInventoryItems(draft.items), resolved.playerId);
+        if (includeConstruction)
+          await inventories.put(
+            restoreConstructionPayments(draft.constructionPayments),
+            CONSTRUCTION_PAYMENTS_KEY
+          );
+        for (const [key, spent] of Object.entries(draft.polarSpent)) {
+          if (
+            !key.startsWith('polar-v1:') ||
+            !Number.isFinite(spent) ||
+            spent < (polarSpent[key] ?? 0)
+          )
+            throw new Error('Invalid polar depletion.');
+          if (spent !== (polarSpent[key] ?? 0)) await ledger.put({ key, spent }, key);
+        }
+        await tx.done;
+        markMutation(this);
+        this.items = draft.items;
+        const polarChanged = Object.entries(draft.polarSpent).some(
+          ([key, spent]) => spent !== (this.polarSpent[key] ?? 0)
+        );
+        this.polarSpent = draft.polarSpent;
+        this.polarReady = true;
+        if (polarChanged) {
+          this.polarRevision++;
+          this.lastPolarChange = null;
+        }
+        return { success: true, message, production: draft.production };
+      } catch (error) {
+        if (tx) {
+          try {
+            tx.abort();
+          } catch {
+            /* Transaction already ended. */
+          }
+          await tx.done.catch(() => undefined);
+        }
+        return {
+          success: false,
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Production was not saved. Retry after freeing browser storage.',
+        };
       }
     },
 
-    // Add an item to the inventory
-    async addItem(playerId: string, item: IInventoryItem) {
-      // Find first empty inventory slot
-      const occupiedInventorySlots = this.items
-        .filter((i) => i.position.type === 'inventory')
-        .map((i) => i.position.index);
+    /** Read only inside exclusive construction access, before opening an edit transaction. */
+    async readConstructionPayments(): Promise<ConstructionPayments> {
+      const db = await getInventoryDB();
+      return restoreConstructionPayments(await db.get(STORE_NAME, CONSTRUCTION_PAYMENTS_KEY));
+    },
 
-      let emptySlotIndex = 0;
-      while (
-        occupiedInventorySlots.includes(emptySlotIndex) &&
-        emptySlotIndex < this.maxInventorySize
-      ) {
-        emptySlotIndex++;
-      }
+    /** Payment, external building persistence and compensation occupy one queue slot. */
+    async withExclusiveProductionAccess<T>(
+      playerId: string,
+      operation: (
+        commit: (edit: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>
+      ) => Promise<T>
+    ): Promise<T> {
+      return enqueueInventory(this, () =>
+        operation((edit) => this.commitProductionDraft(playerId, edit, true))
+      );
+    },
 
-      if (emptySlotIndex >= this.maxInventorySize) {
-        console.warn('Inventory is full, item cannot be added');
-        return;
-      }
+    /** Hold payment and compensation in one queue slot; queued pickups run afterward. */
+    async withExclusiveAccess<T>(
+      playerId: string,
+      operation: (commit: (items: InventoryItemWithPosition[]) => Promise<boolean>) => Promise<T>
+    ): Promise<T> {
+      return enqueueInventory(this, async () =>
+        operation(async (nextItems) => {
+          const resolved = this.resolvePlayerId(playerId);
+          if (!resolved.ok || !resolved.playerId) return false;
+          if (!(await saveToIndexedDB(resolved.playerId, nextItems))) return false;
+          markMutation(this);
+          this.items = nextItems;
+          return true;
+        })
+      );
+    },
 
-      // Generate a new stack ID for this item
-      const stackId = generateUUID();
+    /** Reject a stale purchase plan rather than paying for two outputs with one snapshot. */
+    async commitItems(playerId: string, nextItems: InventoryItemWithPosition[]): Promise<boolean> {
+      const expectedVersion = mutationVersions.get(this) ?? 0;
+      return this.withExclusiveAccess(playerId, async (commit) => {
+        if ((mutationVersions.get(this) ?? 0) !== expectedVersion) return false;
+        return commit(nextItems);
+      });
+    },
 
-      // Add position information and stackId to the item
-      const itemWithPosition: InventoryItemWithPosition = {
-        ...item,
-        stackId,
-        position: {
-          type: 'inventory',
-          index: emptySlotIndex,
-        },
-      };
-
-      // If item is stackable, try to find existing stack first
-      if (item.stackable) {
-        const existingItem = this.items.find(
-          (i) => i.id === item.id && i.quantity < i.maxStackSize
-        );
-
-        if (existingItem) {
-          // Calculate how much can be added to this stack
-          const spaceAvailable = existingItem.maxStackSize - existingItem.quantity;
-          const amountToAdd = Math.min(spaceAvailable, item.quantity);
-          existingItem.quantity += amountToAdd;
-
-          // If there's leftover quantity, create a new stack
-          const remaining = item.quantity - amountToAdd;
-          if (remaining > 0) {
-            // Create a copy with the remaining quantity
-            const newItem = {
-              ...itemWithPosition,
-              quantity: remaining,
-            };
-            this.items.push(newItem);
-          }
-        } else {
-          // No existing stack with space, add as new item
-          this.items.push(itemWithPosition);
+    // Initialize the inventory from storage
+    async initializeInventory(playerId: string) {
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const normalizedPlayerId = playerId?.trim();
+        if (!normalizedPlayerId) {
+          console.error('Player ID not found. Cannot initialize inventory.');
+          return;
         }
-      } else {
-        // Item is not stackable, just add it
-        this.items.push(itemWithPosition);
-      }
 
-      // Save inventory state to IndexedDB
-      if (playerId) {
-        await saveToIndexedDB(playerId, this.items);
-      } else {
-        console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
-      }
+        // Already initialized for this player — do not overwrite loaded/in-memory items
+        if (this.isInitialized && this.currentPlayerId === normalizedPlayerId) {
+          return;
+        }
+
+        // Reuse in-flight initialization for the same store & player
+        const inFlight = inFlightInitByStore.get(this);
+        if (inFlight && inFlight.playerId === normalizedPlayerId) {
+          return inFlight.promise;
+        }
+
+        const wasInitialized = this.isInitialized;
+        const previousPlayerId = this.currentPlayerId;
+        this.currentPlayerId = normalizedPlayerId;
+
+        const loadPromise = (async () => {
+          const loadedItems = await loadFromIndexedDB(normalizedPlayerId);
+
+          // If loadFromIndexedDB failed (null), keep existing items intact
+          if (loadedItems === null) {
+            return;
+          }
+
+          // Ignore stale load if playerId changed while loading
+          if (this.currentPlayerId !== normalizedPlayerId) {
+            return;
+          }
+
+          if (loadedItems.length > 0) {
+            this.items = loadedItems;
+          } else if (wasInitialized && previousPlayerId !== normalizedPlayerId) {
+            this.items = [];
+          } else {
+            console.log('No items found in IndexedDB for player:', normalizedPlayerId);
+          }
+
+          this.isInitialized = true;
+        })();
+
+        inFlightInitByStore.set(this, { playerId: normalizedPlayerId, promise: loadPromise });
+
+        try {
+          await loadPromise;
+        } finally {
+          const currentInFlight = inFlightInitByStore.get(this);
+          if (currentInFlight?.promise === loadPromise) {
+            inFlightInitByStore.delete(this);
+          }
+        }
+      });
+    },
+
+    // Add an item to the inventory
+    async loadPolarDeposits(): Promise<boolean> {
+      return enqueueInventory(this, async () => {
+        try {
+          const db = await getInventoryDB();
+          const records: Array<{ key: string; spent: number }> = await db.getAll(POLAR_STORE);
+          this.polarSpent = Object.fromEntries(
+            records
+              .filter(
+                (r) =>
+                  typeof r.key === 'string' &&
+                  r.key.startsWith('polar-v1:') &&
+                  Number.isFinite(r.spent) &&
+                  r.spent >= 0
+              )
+              .map((r) => [r.key, r.spent])
+          );
+          this.polarReady = true;
+          this.lastPolarChange = null;
+          this.polarRevision++;
+          return true;
+        } catch {
+          this.polarReady = false;
+          return false;
+        }
+      });
+    },
+
+    async harvestPolar(
+      playerId: string,
+      point: PolarPoint,
+      kind: PolarResource,
+      quantity = 1
+    ): Promise<{ added: number; reason: string }> {
+      return enqueueInventory(this, async () => {
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok || !resolved.playerId) return { added: 0, reason: 'identity' };
+        if (
+          !Number.isFinite(quantity) ||
+          quantity < 1 ||
+          !Number.isFinite(point.x) ||
+          !Number.isFinite(point.z) ||
+          (kind !== 'water_ice' && kind !== 'frozen_co2')
+        )
+          return { added: 0, reason: 'invalid' };
+        const water = polarDepositAt(point, 'water_ice'),
+          co2 = polarDepositAt(point, 'frozen_co2');
+        const deposit = kind === 'water_ice' ? water : co2;
+        let tx: IDBPTransaction<unknown, string[], 'readwrite'> | undefined;
+        try {
+          const db = await getInventoryDB();
+          tx = db.transaction([STORE_NAME, POLAR_STORE], 'readwrite');
+          // Handle aborts even if a synchronous storage error occurs before awaiting tx.done.
+          void tx.done.catch(() => undefined);
+          const ledger = tx.objectStore(POLAR_STORE);
+          const observed: Record<string, number> = {};
+          for (const entry of [water, co2]) {
+            const record = await ledger.get(entry.key);
+            if (record && (!Number.isFinite(record.spent) || record.spent < 0))
+              throw new Error('Invalid polar stock record');
+            observed[entry.key] = record?.spent ?? 0;
+          }
+          const surface = polarSurfaceAt(point, observed);
+          const available = polarDepositAt(point, kind, observed).left;
+          const remember = () => {
+            if (
+              !Object.entries(observed).some(
+                ([key, value]) => (this.polarSpent[key] ?? 0) !== value
+              )
+            )
+              return;
+            this.polarSpent = { ...this.polarSpent, ...observed };
+            this.lastPolarChange = { ...point };
+            this.polarRevision++;
+          };
+          if (!available || surface.kind !== kind) {
+            await tx.done;
+            remember();
+            return { added: 0, reason: available ? 'covered' : 'empty' };
+          }
+          // Re-read the durable inventory inside the same transaction, including other tabs' grants.
+          const stored = await tx.objectStore(STORE_NAME).get(resolved.playerId);
+          if (stored !== undefined && !Array.isArray(stored))
+            throw new Error('Invalid saved inventory');
+          const current: InventoryItemWithPosition[] = (stored ?? this.items).map(
+            (entry: InventoryItemWithPosition, index: number) => ({
+              ...entry,
+              stackId: entry.stackId || generateUUID(),
+              position: entry.position ?? { type: 'inventory', index },
+            })
+          );
+          const amount = Math.min(Math.floor(quantity), available);
+          const item =
+            kind === 'water_ice' ? new items.WaterIce(amount) : new items.FrozenCO2(amount);
+          const plan = planInventoryAddition(current, item, this.maxInventorySize);
+          if (!plan.added) {
+            await tx.done;
+            remember();
+            return { added: 0, reason: 'full' };
+          }
+          await tx
+            .objectStore(STORE_NAME)
+            .put(toPlainInventoryItems(plan.items), resolved.playerId);
+          observed[deposit.key] += plan.added;
+          await ledger.put({ key: deposit.key, spent: observed[deposit.key] }, deposit.key);
+          await tx.done;
+          markMutation(this);
+          this.items = plan.items;
+          this.polarReady = true;
+          remember();
+          return { added: plan.added, reason: 'collected' };
+        } catch {
+          if (tx) {
+            try {
+              tx.abort();
+            } catch {
+              /* Already aborted or complete. */
+            }
+            await tx.done.catch(() => undefined);
+          }
+          return { added: 0, reason: 'save' };
+        }
+      });
+    },
+
+    async addItem(playerId: string, item: IInventoryItem): Promise<number> {
+      return enqueueInventory(this, async () => {
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok || !resolved.playerId) return 0;
+        const prepared = planInventoryAddition(this.items, item, this.maxInventorySize);
+        if (
+          prepared.added !== item.quantity ||
+          !(await saveToIndexedDB(resolved.playerId, prepared.items))
+        )
+          return 0;
+        markMutation(this);
+        this.items = prepared.items;
+        return prepared.added;
+      });
     },
 
     // Remove an item from the inventory
     async removeItem(playerId: string, stackId: string) {
-      this.items = this.items.filter((item) => item.stackId !== stackId);
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok) {
+          return;
+        }
 
-      // Save inventory state to IndexedDB
-      if (playerId) {
-        await saveToIndexedDB(playerId, this.items);
-      }
+        this.items = this.items.filter((item) => item.stackId !== stackId);
+
+        // Save inventory state to IndexedDB
+        if (resolved.playerId) {
+          await saveToIndexedDB(resolved.playerId, this.items);
+        } else {
+          console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
+        }
+      });
     },
 
     // Update the quantity of an item
     async updateItemQuantity(playerId: string, stackId: string, quantity: number) {
-      const item = this.items.find((item) => item.stackId === stackId);
-      if (item) {
-        item.quantity = Math.min(quantity, item.maxStackSize);
-
-        // Remove if quantity reaches 0
-        if (item.quantity <= 0) {
-          this.items = this.items.filter((i) => i !== item);
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok) {
+          return;
         }
 
-        // Save inventory state to IndexedDB
-        if (playerId) {
-          await saveToIndexedDB(playerId, this.items);
+        const item = this.items.find((item) => item.stackId === stackId);
+        if (item) {
+          item.quantity = Math.min(quantity, item.maxStackSize);
+
+          // Remove if quantity reaches 0
+          if (item.quantity <= 0) {
+            this.items = this.items.filter((i) => i !== item);
+          }
+
+          // Save inventory state to IndexedDB
+          if (resolved.playerId) {
+            await saveToIndexedDB(resolved.playerId, this.items);
+          } else {
+            console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
+          }
         }
-      }
+      });
     },
 
     // Toggle the inventory open/closed state
@@ -275,69 +743,81 @@ export const useInventoryStore = defineStore('inventory', {
 
     // Move an item to a new position
     async moveItem(playerId: string, stackId: string, newPosition: ItemPosition) {
-      const sourceIndex = this.items.findIndex((i) => i.stackId === stackId);
-      if (sourceIndex === -1) return;
-
-      const sourceItem = this.items[sourceIndex];
-      const targetIndex = this.items.findIndex(
-        (i) => i.position.type === newPosition.type && i.position.index === newPosition.index
-      );
-
-      // Create a new array with all items except source and target
-      const newItems = this.items.filter(
-        (_, index) => index !== sourceIndex && index !== targetIndex
-      );
-
-      if (targetIndex !== -1) {
-        const targetItem = this.items[targetIndex];
-
-        if (targetItem.stackId === sourceItem.stackId) {
-          return; // Prevent moving to the same stack
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok) {
+          return;
         }
 
-        // If items are the same type and stackable
-        if (targetItem.id === sourceItem.id && sourceItem.stackable && targetItem.stackable) {
-          const totalQuantity = targetItem.quantity + sourceItem.quantity;
+        const size = newPosition.type === 'hotbar' ? 9 : this.maxInventorySize;
+        if (
+          !Number.isInteger(newPosition.index) ||
+          newPosition.index < 0 ||
+          newPosition.index >= size
+        )
+          return;
+        const sourceIndex = this.items.findIndex((i) => i.stackId === stackId);
+        if (sourceIndex === -1) return;
 
-          if (totalQuantity <= targetItem.maxStackSize) {
-            // Combine stacks
-            newItems.push({
-              ...targetItem,
-              quantity: totalQuantity,
-            });
-          } else {
-            // Fill target stack to max and keep remainder in source
-            newItems.push(
-              {
+        const sourceItem = this.items[sourceIndex];
+        const targetIndex = this.items.findIndex(
+          (i) => i.position.type === newPosition.type && i.position.index === newPosition.index
+        );
+
+        // Create a new array with all items except source and target
+        const newItems = this.items.filter(
+          (_, index) => index !== sourceIndex && index !== targetIndex
+        );
+
+        if (targetIndex !== -1) {
+          const targetItem = this.items[targetIndex];
+
+          if (targetItem.stackId === sourceItem.stackId) {
+            return; // Prevent moving to the same stack
+          }
+
+          // If items are the same type and stackable
+          if (targetItem.id === sourceItem.id && sourceItem.stackable && targetItem.stackable) {
+            const totalQuantity = targetItem.quantity + sourceItem.quantity;
+
+            if (totalQuantity <= targetItem.maxStackSize) {
+              // Combine stacks
+              newItems.push({
                 ...targetItem,
-                quantity: targetItem.maxStackSize,
-              },
-              {
-                ...sourceItem,
-                quantity: totalQuantity - targetItem.maxStackSize,
-                position: sourceItem.position,
-              }
+                quantity: totalQuantity,
+              });
+            } else {
+              // Fill target stack to max and keep remainder in source
+              newItems.push(
+                {
+                  ...targetItem,
+                  quantity: targetItem.maxStackSize,
+                },
+                {
+                  ...sourceItem,
+                  quantity: totalQuantity - targetItem.maxStackSize,
+                  position: sourceItem.position,
+                }
+              );
+            }
+          } else {
+            // Swap positions
+            newItems.push(
+              { ...sourceItem, position: newPosition },
+              { ...targetItem, position: sourceItem.position }
             );
           }
         } else {
-          // Swap positions
-          newItems.push(
-            { ...sourceItem, position: newPosition },
-            { ...targetItem, position: sourceItem.position }
-          );
+          // Move source item to new position
+          newItems.push({ ...sourceItem, position: newPosition });
         }
-      } else {
-        // Move source item to new position
-        newItems.push({ ...sourceItem, position: newPosition });
-      }
 
-      // Update state with new array
-      this.items = newItems;
-
-      // Save to IndexedDB
-      if (playerId) {
-        await saveToIndexedDB(playerId, this.items);
-      }
+        // A failed drag must leave both the selected tool and the saved
+        // hotbar in their previous positions.
+        if (resolved.playerId && (await saveToIndexedDB(resolved.playerId, newItems)))
+          this.items = newItems;
+      });
     },
 
     // Create a new stack by splitting an existing one
@@ -347,68 +827,154 @@ export const useInventoryStore = defineStore('inventory', {
       quantity: number,
       position: ItemPosition
     ) {
-      // Create a new stack based on the original item
-      const newStack: InventoryItemWithPosition = {
-        ...originalItem,
-        stackId: generateUUID(), // Generate new unique ID for the split stack
-        quantity: quantity,
-        position: position,
-      };
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok) {
+          return;
+        }
 
-      this.items.push(newStack);
+        // Create a new stack based on the original item
+        const newStack: InventoryItemWithPosition = {
+          ...originalItem,
+          stackId: generateUUID(), // Generate new unique ID for the split stack
+          quantity: quantity,
+          position: position,
+        };
 
-      // Save inventory state to IndexedDB
-      if (playerId) {
-        await saveToIndexedDB(playerId, this.items);
-      }
+        this.items.push(newStack);
+
+        // Save inventory state to IndexedDB
+        if (resolved.playerId) {
+          await saveToIndexedDB(resolved.playerId, this.items);
+        } else {
+          console.warn('Player ID not found. Cannot save inventory to IndexedDB.');
+        }
+      });
     },
 
+    cycleShovel() {
+      this.shovelMode =
+        shovelModes[(shovelModes.indexOf(this.shovelMode) + 1) % shovelModes.length];
+    },
+    // Wearables stay on their original stack. Selecting a hand tool reserves
+    // a free quick slot or swaps with the current one if all nine are full.
+    async equipItem(playerId: string, stackId: string, remove = false) {
+      return this.withExclusiveAccess(playerId, async (commit) => {
+        const item = this.getItemByStackId(stackId);
+        const id = gearId(item?.id);
+        if (
+          !id ||
+          !item ||
+          item.quantity !== 1 ||
+          item.stackable ||
+          !this.resolvePlayerId(playerId).ok
+        )
+          return false;
+        const slot = equipment[id].slot;
+        if (slot !== 'hand') {
+          return commit(
+            this.items.map((other) => {
+              const key = gearId(other.id);
+              if (!key || equipment[key].slot !== slot) return other;
+              return { ...other, equipped: !remove && other.stackId === stackId };
+            })
+          );
+        }
+        if (!remove && item.position.type === 'hotbar') {
+          this.setActiveHotbarSlot(item.position.index);
+          return true;
+        }
+        const type = remove ? 'inventory' : 'hotbar';
+        const count = remove ? this.maxInventorySize : 9;
+        let index = 0;
+        while (index < count && this.getItemAtPosition(type, index)) index++;
+        if (index === count) {
+          if (remove) return false;
+          index = this.activeHotbarSlot;
+        }
+        const target = this.getItemAtPosition(type, index);
+        const next = this.items.map((other) =>
+          other.stackId === stackId
+            ? { ...other, position: { type, index } as ItemPosition }
+            : other.stackId === target?.stackId
+              ? { ...other, position: item.position }
+              : other
+        );
+        if (!(await commit(next))) return false;
+        if (!remove) this.setActiveHotbarSlot(index);
+        return true;
+      });
+    },
     // Use an item from inventory
     async useItem(playerId: string, stackId: string) {
-      // This is a placeholder for item usage logic
-      // In a real implementation, you would handle the effects of using the item
-      console.log(`Player ${playerId} used item with stack ID ${stackId}`);
-
-      const item = this.getItemByStackId(stackId);
-      if (!item) {
+      if (gearId(this.getItemByStackId(stackId)?.id)) {
+        await this.equipItem(playerId, stackId);
         return;
       }
-      // For consumable/stackable items, reduce quantity after use
-      const itemClass = this.getItemClass(item);
-      itemClass?.use();
-      if (item.stackable && item.quantity > 1 && item.consumable) {
-        await this.updateItemQuantity(playerId, stackId, item.quantity - 1);
-      } else if (item.consumable) {
-        // If the item is consumable but not stackable, remove it from inventory
-        await this.removeItem(playerId, stackId);
-      }
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok) {
+          return;
+        }
+
+        const effectivePlayerId = resolved.playerId ?? playerId;
+
+        const item = this.getItemByStackId(stackId);
+        if (!item) {
+          return;
+        }
+        // For consumable/stackable items, reduce quantity after use
+        const itemClass = this.getItemClass(item);
+        itemClass?.use();
+        if (item.stackable && item.quantity > 1 && item.consumable) {
+          this.items = this.items.map((entry) =>
+            entry.stackId === stackId ? { ...entry, quantity: entry.quantity - 1 } : entry
+          );
+          await saveToIndexedDB(effectivePlayerId, this.items);
+        } else if (item.consumable) {
+          // If the item is consumable but not stackable, remove it from inventory
+          this.items = this.items.filter((entry) => entry.stackId !== stackId);
+          await saveToIndexedDB(effectivePlayerId, this.items);
+        }
+      });
     },
 
     // Force a refresh of the inventory from storage
     async forceRefreshInventory(playerId: string) {
-      if (!playerId) {
-        console.error('Player ID not found. Cannot refresh inventory.');
-        return;
-      }
+      return enqueueInventory(this, async () => {
+        markMutation(this);
+        const resolved = this.resolvePlayerId(playerId);
+        if (!resolved.ok) {
+          return;
+        }
 
-      console.log('Forcing inventory refresh from IndexedDB');
+        if (!resolved.playerId) {
+          console.error('Player ID not found. Cannot refresh inventory.');
+          return;
+        }
 
-      // Load fresh data from IndexedDB
-      const items = await loadFromIndexedDB(playerId);
-      if (items && items.length > 0) {
-        this.items = items;
-      }
+        console.log('Forcing inventory refresh from IndexedDB');
+
+        // Load fresh data from IndexedDB
+        const loadedItems = await loadFromIndexedDB(resolved.playerId);
+        if (loadedItems && loadedItems.length > 0) {
+          this.items = loadedItems;
+        }
+      });
     },
 
     // set active hotbar slot
     setActiveHotbarSlot(slotIndex: number) {
-      if (slotIndex >= 0 && slotIndex < 9) {
+      if (Number.isInteger(slotIndex) && slotIndex >= 0 && slotIndex < 9) {
         this.activeHotbarSlot = slotIndex;
       }
     },
 
     // Set the inventory items directly (for testing or initialization)
     setItems(items: InventoryItemWithPosition[]) {
+      markMutation(this);
       this.items = items.map((item, index) => ({
         ...item,
         stackId: item.stackId || generateUUID(),
@@ -446,6 +1012,8 @@ export const useInventoryStore = defineStore('inventory', {
      * @returns The item class instance or null if not found
      */
     createItemClassFromId(id: string, quantity = 1) {
+      const key = gearId(id);
+      if (key) return key === 'pickaxe' ? new items.Pickaxe(quantity) : new Tool(key, quantity);
       const itemClasses = items;
       for (const ItemClass of Object.values(itemClasses)) {
         const item = new ItemClass(quantity);

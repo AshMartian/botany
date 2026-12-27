@@ -1,3 +1,7 @@
+import performanceService from '@/services/PerformanceService';
+import { startDistrictTransit } from '@/services/DistrictTransit';
+import { startCrew } from '@/services/CrewService';
+import { startLandings } from '@/services/LandingService';
 import {
   Color3,
   Engine,
@@ -5,13 +9,17 @@ import {
   Scene as BabylonScene,
   CannonJSPlugin,
   Quaternion,
-  AbstractMesh, // Added AbstractMesh
-  Mesh, // Added Mesh for instanceof check
-  AssetContainer, // Added AssetContainer
-} from '@babylonjs/core'; // Added Quaternion
+  AbstractMesh,
+  Mesh,
+  AssetContainer,
+  Ray,
+} from '@babylonjs/core';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
-import { useBuildingStore } from '@/stores/buildingStore'; // <-- ADD THIS IMPORT
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { useAppStore } from '@/stores/appStore';
+import { WindTurbineKit } from '@/models/inventory/items';
 import PlayerSpawner from '@/models/playerOnline/PlayerSpawner';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -31,36 +39,46 @@ import OutLiner from '@/models/scene/OutLiner';
 import Doors from '@/models/mehanics/Doors';
 import Prefabs from '@/models/scene/Prefabs';
 import TerrainManager from '@/models/terrain/TerrainManager';
+import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import MiniMap from '@/models/terrain/MiniMap';
 import GlobalMap from '@/models/terrain/GlobalMap';
-import BuildingPlacementService from '@/services/BuildingPlacementService'; // <-- ADD THIS IMPORT
-import { PlacedBuildingData } from '@/stores/buildingStore'; // Import the type
-// Import our new services
+import BuildingPlacementService from '@/services/BuildingPlacementService';
+import { PlacedBuildingData } from '@/stores/buildingStore';
 import crosshairService from '@/services/CrosshairService';
 import regolithCollector from '@/services/RegolithCollector';
 import * as CANNON from 'cannon';
 
+import { startIrrigation } from '@/services/IrrigationService';
+import BuildingSpawnService from '@/services/BuildingSpawnService';
+import PlayerInitService from '@/services/PlayerInitService';
+import CrosshairInitService from '@/services/CrosshairInitService';
+import TerrainInitService from '@/services/TerrainInitService';
+
 window.CANNON = CANNON;
 
-import { watch, WatchStopHandle } from 'vue'; // <-- Import watch and WatchStopHandle
-// Add this outside the class for HMR access
+import { watch, WatchStopHandle } from 'vue';
+
+export const PLAYER_ID_STORAGE_KEY = 'terraform_together_player_id';
+
 let currentGameInstance: Game | null = null;
 
 export default class Game {
-  private scene: BabylonScene | undefined; // Allow undefined for cleanup
-  private engine: Engine | undefined; // Allow undefined for cleanup
+  private scene: BabylonScene | undefined;
+  private engine: Engine | undefined;
   private positionSaveInterval?: number;
   private playerSpawner!: PlayerSpawner;
   private debugMode = false;
   private debugVerboseLogging = false;
   private lastEngineDistanceCheckTime = 0;
-  private buildingPlacementService: BuildingPlacementService | null = null; // <-- ADD THIS
-  private buildingWatcher: WatchStopHandle | null = null; // <-- ADD THIS for watcher cleanup
+  private buildingPlacementService: BuildingPlacementService | null = null;
+  private buildingWatcher: WatchStopHandle | null = null;
   private debugKeyListener: ((e: KeyboardEvent) => void) | null = null;
 
   init() {
-    // Apply safety patch to collision system
-    // safetyPatchCollisionSystem();
+    const appStore = useAppStore();
+    appStore.setPlayerSpawned(false);
+    appStore.setWorldLoading(true, 'Initializing scene');
+
     const store = usePlayerStore();
 
     const playerId = this.getPlayerId();
@@ -68,13 +86,11 @@ export default class Game {
     store.setPlayerId(playerId);
     store.addPlayer(playerId, skinColor);
 
-    // --- Initialize Inventory and Building Stores ---
     const inventoryStore = useInventoryStore();
     inventoryStore.initializeInventory(playerId);
 
-    const buildingStore = useBuildingStore(); // <-- GET BUILDING STORE INSTANCE
-    buildingStore.initializeBuildingStore(); // <-- INITIALIZE IT (loads from DB)
-    // --- End Store Initialization ---
+    const buildingStore = useBuildingStore();
+    const buildingsReady = buildingStore.initializeBuildingStore();
 
     globalThis.assetContainers = [];
     const canvas = Canvas.setCanvas();
@@ -86,19 +102,15 @@ export default class Game {
     const sceneModel = new GameScene(engine);
     this.scene = sceneModel.babylonScene;
 
-    // Ensure physics is enabled with proper gravity BEFORE any entities are created
     if (!this.scene.getPhysicsEngine()) {
       console.log('Initializing physics engine in Game.ts');
       this.scene.enablePhysics(new Vector3(0, -9.81, 0), new CannonJSPlugin());
     }
 
-    // Create player spawner
     this.playerSpawner = new PlayerSpawner(this.scene, this.debugMode);
 
-    // Setup debug keys for emergency recovery
     this.setupDebugKeys();
 
-    // Make game instance available globally with teleport method
     window.game = {
       teleportToVirtualPosition: (position: Vector3) =>
         this.playerSpawner.teleportToVirtualPosition(position),
@@ -106,44 +118,38 @@ export default class Game {
     };
 
     sceneModel.load(async () => {
-      // Initialize shared player state
       const playerState = SharedPlayerState.getInstance();
-      playerState.setScene(this.scene!); // Use non-null assertion here as scene is set above
+      playerState.setScene(this.scene!);
       new Audio();
-      // Initialize environment first to ensure shadowGenerator is created
       sceneModel.setEnvironment();
 
-      // Get saved position or use default
       const savedPosition = this.playerSpawner.getSavedPosition();
       const spawnPosition = savedPosition || new Vector3(30, 0, 30);
 
       await this.initializeGameComponents(spawnPosition, async () => {
-        // --- Spawn Placed Buildings ---
-        // This needs to happen *after* prefabs/assets might be loaded
-        // and the scene is ready. Placing it here or in initializeGameComponents
-        // might be suitable depending on asset loading strategy.
-        await this.spawnPlacedBuildings(); // Make async and await
-        // --- End Spawn ---
+        const buildingStore = useBuildingStore();
+        await buildingsReady;
+        await BuildingSpawnService.spawnPlacedBuildings(this.scene!, buildingStore);
+        startIrrigation(this.scene!);
+        startLandings(this.scene!);
+        startDistrictTransit(globalThis.scene);
+        startCrew(globalThis.scene);
       });
 
-      // Add position sanitizer and terrain validation
       this.startPositionPersistence();
 
-      // Add regular terrain update check
       this.scene!.registerBeforeRender(() => {
-        // Get current player position for terrain updates
         const store = usePlayerStore();
         if (!store.selfPlayerId) return;
 
         const playerMesh = this.scene!.getMeshByName('playerFoot_' + store.selfPlayerId);
         if (playerMesh && window.terrainManager) {
-          // Update terrain chunks based on current player position
           window.terrainManager.updateChunks(playerMesh.position);
         }
       });
     });
 
-    // Make this instance accessible for HMR cleanup
+    // One module-owned instance allows replacement and cleanup during HMR.
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     currentGameInstance = this;
   }
@@ -155,64 +161,40 @@ export default class Game {
     }
 
     RegisterTagsExtension();
-    Prefabs.initialize(window.scene); // <-- INITIALIZE PREFABS
+    Prefabs.initialize(window.scene);
     new DevMode();
     globalThis.collisions = new Collisions();
 
-    // Initialize terrain system first
-    window.terrainManager = new TerrainManager(window.scene, 128, 4);
-
-    console.log(
-      'Using position for spawn:',
-      spawnPosition !== new Vector3(30, 0, 30) ? 'Saved position' : 'Default position',
-      spawnPosition.toString()
-    );
-
     try {
-      // Initialize terrain system first
-      await window.terrainManager.initialize(spawnPosition);
+      const appStore = useAppStore();
+      appStore.setWorldLoading(true, 'Loading Mars terrain');
+      await TerrainInitService.init(spawnPosition);
 
-      // Now initialize player after terrain is ready
+      appStore.setWorldLoading(true, 'Spawning player');
       await new Promise<void>((resolve) => {
         PlayerSelf.init(async () => {
-          // Use the player spawner to spawn the player
-          await this.playerSpawner.spawnPlayer(spawnPosition);
+          await PlayerInitService.spawnPlayerAndSetupShadows(this.playerSpawner, spawnPosition);
 
-          // Set up player shadows after player is fully loaded
-          if (globalThis.environment) {
-            globalThis.environment.setupPlayerShadows();
-          }
-
-          // Wait a frame to ensure all meshes are properly initialized
           this.scene?.executeWhenReady(async () => {
-            // Added optional chaining
-            // Initialize our crosshair system after player is loaded
-            console.log('Initializing crosshair and regolith collection systems');
             try {
-              await crosshairService.init();
-              crosshairService.registerInteractionHandler(regolithCollector);
-              console.log('Successfully initialized crosshair service');
+              await CrosshairInitService.init();
             } catch (error) {
               console.error('Failed to initialize crosshair service:', error);
             }
 
-            // --- Initialize Building Placement Service ---
-            // --- VERIFIED: Initialized after scene is ready ---
-            this.buildingPlacementService = new BuildingPlacementService(this.scene!); // Pass scene
-            // --- End Initialization ---
+            this.buildingPlacementService = new BuildingPlacementService(this.scene!);
 
-            await callback(); // Call the callback which now includes spawnPlacedBuildings (make sure it's awaited)
+            await callback();
+
             Materials.addCustomMaterial();
             BlendModes.init();
             OutLiner.init();
 
-            // --- Setup Watcher for New Buildings ---
-            // --- VERIFIED: Watcher logic seems correct ---
             const buildingStore = useBuildingStore();
             this.buildingWatcher = watch(
-              () => [...buildingStore.placedBuildings], // Watch a copy to detect additions
+              () => [...buildingStore.placedBuildings],
               (newBuildings, oldBuildings) => {
-                if (!oldBuildings) return; // Initial load case handled by spawnPlacedBuildings
+                if (!oldBuildings) return;
 
                 const newlyAdded = newBuildings.filter(
                   (newB) => !oldBuildings.some((oldB) => oldB.id === newB.id)
@@ -221,219 +203,354 @@ export default class Game {
                 if (newlyAdded.length > 0) {
                   console.log(`[Watcher] Detected ${newlyAdded.length} new buildings to spawn.`);
                   newlyAdded.forEach((buildingData) => {
-                    this.spawnSingleBuilding(buildingData); // Spawn each new building
+                    BuildingSpawnService.spawnSingleBuilding(
+                      this.scene!,
+                      buildingStore,
+                      buildingData
+                    );
+                  });
+                }
+
+                const removed = oldBuildings.filter(
+                  (oldB) => !newBuildings.some((newB) => newB.id === oldB.id)
+                );
+
+                if (removed.length > 0) {
+                  console.log(`[Watcher] Detected ${removed.length} removed buildings to despawn.`);
+                  removed.forEach((buildingData) => {
+                    BuildingSpawnService.despawnSingleBuilding(this.scene!, buildingData.id);
                   });
                 }
               }
             );
             new Doors();
+            appStore.setPlayerSpawned(true);
+            appStore.setWorldLoading(false);
             resolve();
           });
         });
       });
     } catch (error) {
       console.error('Failed to load initial terrain:', error);
-      // Fallback initialization without terrain
+      const appStore = useAppStore();
       await new Promise<void>((resolve) => {
         PlayerSelf.init(async () => {
-          await callback(); // Call the callback even on fallback (make sure it's awaited)
+          await callback();
           Materials.addCustomMaterial();
           BlendModes.init();
           OutLiner.init();
           new Doors();
+          appStore.setPlayerSpawned(true);
+          appStore.setWorldLoading(false);
           resolve();
         });
       });
     }
 
-    // Initialize mini map and global map after everything else
+    (window as any).__GAME_DEBUG__ = {
+      getPerformanceSnapshot: () => performanceService.snapshot(),
+      getInputState: () => {
+        const move = usePlayerStore().selfPlayer?.move;
+        return move ? { ...move.forward, jump: move.jump, rotate: { ...move.rotate } } : null;
+      },
+      getState: () => {
+        const playerStore = usePlayerStore();
+        const appStore = useAppStore();
+        const inventoryStore = useInventoryStore();
+        const playerId = playerStore.selfPlayerId;
+        const footMesh = playerId ? this.scene?.getMeshByName('playerFoot_' + playerId) : null;
+        const player = playerId ? playerStore.getPlayer(playerId) : null;
+        const charRoots =
+          this.scene?.meshes.filter((m) => m.name.startsWith('characterRoot_')) ?? [];
+        const activeCharRoot = playerId
+          ? this.scene?.getMeshById('characterRoot_' + playerId)
+          : null;
+        const ikState = activeCharRoot?.metadata?.ikController?.getDebugState?.() ?? null;
+        const buildingStore = useBuildingStore();
+        const machineStore = useMachineStore();
+        return {
+          isWorldLoading: appStore.isWorldLoading,
+          isPlayerSpawned: appStore.isPlayerSpawned,
+          loadingStatus: appStore.loadingStatus,
+          loadedChunkCount: window.terrainManager?.loadedChunks.size ?? 0,
+          playerPosition: footMesh
+            ? { x: footMesh.position.x, y: footMesh.position.y, z: footMesh.position.z }
+            : null,
+          isFlying: player?.move.isFlying ?? null,
+          inventoryItemCount: inventoryStore.items.length,
+          isPlacing: buildingStore.isPlacing,
+          placedBuildingCount: buildingStore.placedBuildings.length,
+          isMachineMenuOpen: machineStore.isOpen,
+          characterRootCount: charRoots.length,
+          ikState,
+        };
+      },
+      getSceneDiagnostics: () => {
+        if (!this.scene) return null;
+        return {
+          meshes: this.scene.meshes
+            .filter((m) => !m.name.startsWith('terrain_chunk_'))
+            .map((m) => ({
+              name: m.name,
+              id: m.id,
+              parent: m.parent?.name ?? null,
+              isVisible: m.isVisible,
+              isEnabled: m.isEnabled(),
+              pos: {
+                x: +m.position.x.toFixed(2),
+                y: +m.position.y.toFixed(2),
+                z: +m.position.z.toFixed(2),
+              },
+            })),
+          skeletons: this.scene.skeletons.map((s) => ({
+            name: s.name,
+            boneCount: s.bones.length,
+            bones: s.bones.map((b) => b.name),
+          })),
+        };
+      },
+      collectRegolithAt: async (offsetX = 0, offsetZ = 4) => {
+        const playerStore = usePlayerStore();
+        const playerId = playerStore.selfPlayerId;
+        const footMesh = playerId ? this.scene?.getMeshByName('playerFoot_' + playerId) : null;
+        if (!this.scene || !footMesh) return null;
+
+        const targetX = footMesh.position.x + offsetX;
+        const targetZ = footMesh.position.z + offsetZ;
+        const ray = new Ray(
+          new Vector3(targetX, footMesh.position.y + 50, targetZ),
+          Vector3.Down(),
+          200
+        );
+        const beforeHit = this.scene.pickWithRay(ray, (m) => m.metadata?.isTerrainChunk === true);
+        if (!beforeHit?.hit || !beforeHit.pickedPoint || !beforeHit.pickedMesh) return null;
+
+        const beforeY = beforeHit.pickedPoint.y;
+        await regolithCollector.onInteract(beforeHit);
+        TerrainModificationManager.getInstance().flush();
+
+        const afterHit = this.scene.pickWithRay(ray, (m) => m.metadata?.isTerrainChunk === true);
+        const afterY = afterHit?.pickedPoint?.y ?? beforeY;
+        return {
+          beforeY,
+          afterY,
+          deltaY: afterY - beforeY,
+          chunkName: beforeHit.pickedMesh.name,
+        };
+      },
+      paintMossAt: (offsetX = 3, offsetZ = 4, radius = 6) => {
+        const playerStore = usePlayerStore();
+        const playerId = playerStore.selfPlayerId;
+        const footMesh = playerId ? this.scene?.getMeshByName('playerFoot_' + playerId) : null;
+        if (!this.scene || !footMesh) return false;
+
+        const targetX = footMesh.position.x + offsetX;
+        const targetZ = footMesh.position.z + offsetZ;
+        const ray = new Ray(
+          new Vector3(targetX, footMesh.position.y + 50, targetZ),
+          Vector3.Down(),
+          200
+        );
+        const hit = this.scene.pickWithRay(ray, (m) => m.metadata?.isTerrainChunk === true);
+        if (!hit?.hit || !hit.pickedPoint || !hit.pickedMesh) return false;
+
+        const parts = hit.pickedMesh.name.split('_');
+        const chunkId = `${parts[parts.length - 2]}_${parts[parts.length - 1]}`;
+        TerrainModificationManager.getInstance().paintTerrainAtPoint(
+          chunkId,
+          hit.pickedPoint.x,
+          hit.pickedPoint.z,
+          radius,
+          'moss',
+          1.0
+        );
+        return true;
+      },
+      grantWindTurbineKit: async () => {
+        const playerId = usePlayerStore().selfPlayerId;
+        if (!playerId) return false;
+        const inventoryStore = useInventoryStore();
+        await inventoryStore.addItem(playerId, new WindTurbineKit(1));
+        return true;
+      },
+      cancelPlacement: () => {
+        useBuildingStore().cancelPlacement();
+      },
+      placeBuildingNearPlayer: (blueprintId: string, offsetX = 0, offsetZ = 6) => {
+        const playerId = usePlayerStore().selfPlayerId;
+        const footMesh = playerId ? this.scene?.getMeshByName('playerFoot_' + playerId) : null;
+        if (!footMesh) return null;
+        const targetX = footMesh.position.x + offsetX;
+        const targetZ = footMesh.position.z + offsetZ;
+        const sampled = window.terrainManager?.sampleHeightAtEngine(targetX, targetZ);
+        const targetY = sampled ? sampled.y : footMesh.position.y;
+        const id = `e2e_${blueprintId}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        const buildingStore = useBuildingStore();
+        buildingStore.placedBuildings.push({
+          id,
+          blueprintId,
+          ...(blueprintId === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
+          position: { x: targetX, y: targetY, z: targetZ },
+          rotation: { x: 0, y: 0, z: 0, w: 1 },
+          placedByPlayerId: playerId || 'local_player',
+        });
+        return id;
+      },
+      openMachineMenu: (buildingId: string, blueprintId: string) => {
+        useMachineStore().openMachine(buildingId, blueprintId);
+      },
+      setIKDebug: (enabled: boolean) => {
+        const playerId = usePlayerStore().selfPlayerId;
+        const activeCharRoot = playerId
+          ? this.scene?.getMeshById('characterRoot_' + playerId)
+          : null;
+        activeCharRoot?.metadata?.ikController?.setDebugVisuals?.(enabled);
+      },
+      getIKAnatomyAudit: () => {
+        const playerId = usePlayerStore().selfPlayerId;
+        const activeCharRoot = playerId
+          ? this.scene?.getMeshById('characterRoot_' + playerId)
+          : null;
+        return activeCharRoot?.metadata?.ikController?.getAnatomyAudit?.() ?? null;
+      },
+      sculptSlopeAtPlayer: (offsetX = 2.5, offsetZ = 0, radius = 6, heightDelta = 3.5) => {
+        const playerId = usePlayerStore().selfPlayerId;
+        const footMesh = playerId ? this.scene?.getMeshByName('playerFoot_' + playerId) : null;
+        if (!this.scene || !footMesh) return false;
+        const targetX = footMesh.position.x + offsetX;
+        const targetZ = footMesh.position.z + offsetZ;
+        const ray = new Ray(
+          new Vector3(targetX, footMesh.position.y + 50, targetZ),
+          Vector3.Down(),
+          200
+        );
+        const hit = this.scene.pickWithRay(ray, (m) => m.metadata?.isTerrainChunk === true);
+        if (!hit?.hit || !hit.pickedPoint || !hit.pickedMesh) return false;
+        const parts = hit.pickedMesh.name.split('_');
+        const chunkId = `${parts[parts.length - 2]}_${parts[parts.length - 1]}`;
+        const modManager = TerrainModificationManager.getInstance();
+        modManager.setScene(this.scene);
+        modManager.modifyTerrainAtPoint(
+          chunkId,
+          hit.pickedPoint.x,
+          hit.pickedPoint.z,
+          radius,
+          heightDelta
+        );
+        modManager.flush();
+        return true;
+      },
+      setAuditCameraSideView: (sideDist = 2.6, heightOffset = 0.2) => {
+        const playerId = usePlayerStore().selfPlayerId;
+        const footMesh = playerId ? this.scene?.getMeshByName('playerFoot_' + playerId) : null;
+        const cam = this.scene?.activeCamera as any;
+        if (!footMesh || !cam) return false;
+        if (typeof cam.setPosition === 'function' && typeof cam.setTarget === 'function') {
+          cam.setTarget(
+            new Vector3(footMesh.position.x, footMesh.position.y - 0.1, footMesh.position.z)
+          );
+          cam.setPosition(
+            new Vector3(
+              footMesh.position.x + sideDist,
+              footMesh.position.y + heightOffset,
+              footMesh.position.z + 1.2
+            )
+          );
+          return true;
+        }
+        return false;
+      },
+    };
+
     if (window.scene) {
       window.miniMap = new MiniMap(window.scene);
       window.globalMap = new GlobalMap(window.scene);
     }
-
-    // new Prefabs(() => { // Legacy constructor call removed
-    //   //Optimize.setMeshes(globalThis.scene.meshes)
-    // });
   }
 
-  getPlayerId() {
+  getPlayerId(): string {
     const queryString = window.location.search;
     const urlParams = new URLSearchParams(queryString);
-    let playerId = urlParams.get('playerId');
+    const urlPlayerId = urlParams.get('playerId')?.trim();
 
-    if (!playerId) {
-      playerId = 'guest_' + uuidv4();
+    if (urlPlayerId) {
+      try {
+        window.localStorage?.setItem(PLAYER_ID_STORAGE_KEY, urlPlayerId);
+      } catch (error) {
+        console.warn('Failed to persist playerId to localStorage:', error);
+      }
+      return urlPlayerId;
     }
 
-    return playerId;
+    try {
+      const storedPlayerId = window.localStorage?.getItem(PLAYER_ID_STORAGE_KEY)?.trim();
+      if (storedPlayerId) {
+        return storedPlayerId;
+      }
+    } catch (error) {
+      console.warn('Failed to read playerId from localStorage:', error);
+    }
+
+    const generatedPlayerId = 'guest_' + uuidv4();
+    try {
+      window.localStorage?.setItem(PLAYER_ID_STORAGE_KEY, generatedPlayerId);
+    } catch (error) {
+      console.warn('Failed to persist generated playerId to localStorage:', error);
+    }
+
+    return generatedPlayerId;
   }
 
   private startPositionPersistence(): void {
-    // Clear existing interval
     if (this.positionSaveInterval) {
       clearInterval(this.positionSaveInterval);
     }
 
-    // Save position every 5 seconds
     this.positionSaveInterval = window.setInterval(() => {
       const store = usePlayerStore();
       if (!store.selfPlayerId) return;
-      const playerMesh = globalThis.scene?.getMeshByName('playerFoot_' + store.selfPlayerId); // Added optional chaining for safety during cleanup
+      const playerMesh = globalThis.scene?.getMeshByName('playerFoot_' + store.selfPlayerId);
 
       if (playerMesh) {
-        // Save the virtual position only
         const virtualPos = WorldManager.toGlobal(playerMesh.position);
         this.playerSpawner.updateGlobalMapPosition(virtualPos);
       }
     }, 5000);
   }
 
-  // --- ADD METHOD TO SPAWN SAVED BUILDINGS ---
-  private async spawnPlacedBuildings(): Promise<void> {
-    // Make async
-    if (!this.scene) {
-      console.error('Cannot spawn buildings, scene not ready.');
-      return;
-    }
-    const buildingStore = useBuildingStore();
-    const buildingsToSpawn = buildingStore.placedBuildings;
-
-    console.log(`Attempting to spawn ${buildingsToSpawn.length} saved buildings...`);
-    // Use Promise.all to wait for all initial buildings to attempt spawning
-    await Promise.all(
-      buildingsToSpawn.map((buildingData) => this.spawnSingleBuilding(buildingData))
-    );
-    console.log('Finished initial spawning of placed buildings.');
-  }
-
-  /**
-   * Spawns a single building mesh based on its data.
-   * Reusable for initial load and dynamic placement.
-   * @param buildingData The data of the building to spawn.
-   */
-  private async spawnSingleBuilding(buildingData: PlacedBuildingData): Promise<void> {
-    const buildingStore = useBuildingStore(); // Get store instance inside method
-    console.log(
-      `  - Spawning: ${buildingData.blueprintId} (ID: ${buildingData.id}) at ${JSON.stringify(buildingData.position)}`
-    );
-
-    // --- Find the blueprint definition ---
-    const blueprint = buildingStore.availableBlueprints.find(
-      (bp) => bp.id === buildingData.blueprintId
-    );
-    if (!blueprint) {
-      console.warn(
-        `  - Could not find blueprint definition for ${buildingData.blueprintId}. Skipping.`
-      );
-      return; // Skip this building
-    }
-
-    // --- Use Prefabs service to load and instantiate ---
-    try {
-      const container = await Prefabs.loadAssetContainer(blueprint.prefabPath); // Use the static method
-      if (!container) {
-        console.warn(`  - Prefab asset container not loaded: ${blueprint.prefabPath}`);
-        return;
-      }
-
-      // Instantiate the mesh into the scene
-      const instanceResult = container.instantiateModelsToScene(
-        (name) => `placed_${buildingData.id}_${name}`, // Unique name for the instance
-        false, // Don't clone materials unless needed
-        { doNotInstantiate: false }
-      );
-
-      const instanceRoot = instanceResult?.rootNodes?.[0] as AbstractMesh; // Get the root node
-      if (!instanceRoot) {
-        console.warn(`  - Failed to instantiate prefab: ${blueprint.prefabPath}`);
-        return;
-      }
-
-      // Set position and rotation from saved data
-      instanceRoot.position = new Vector3(
-        buildingData.position.x,
-        buildingData.position.y,
-        buildingData.position.z
-      );
-      // Ensure rotationQuaternion is initialized
-      if (!instanceRoot.rotationQuaternion) {
-        instanceRoot.rotationQuaternion = Quaternion.Identity();
-      }
-      instanceRoot.rotationQuaternion.copyFromFloats(
-        buildingData.rotation.x,
-        buildingData.rotation.y,
-        buildingData.rotation.z,
-        buildingData.rotation.w
-      );
-
-      // Add necessary components/scripts (collision, interaction, etc.)
-      instanceRoot.checkCollisions = true; // Example: Enable collisions
-      instanceRoot.metadata = {
-        buildingId: buildingData.id,
-        type: 'placedBuilding',
-        blueprintId: buildingData.blueprintId,
-      }; // Example metadata
-      instanceRoot.setEnabled(true);
-
-      // Add collision meshes to the global collision system
-      // Ensure the root node itself is included if it has geometry/collision shape
-      const meshesForCollision = instanceRoot.getChildMeshes(true); // Get all descendants
-      if (instanceRoot instanceof Mesh && instanceRoot.geometry) {
-        // <-- Check if root is Mesh and has geometry
-        meshesForCollision.push(instanceRoot);
-      }
-      // --- VERIFIED: Collision appending logic ---
-      globalThis.collisions?.appendCollisionByMeshes(meshesForCollision);
-
-      console.log(`  - Successfully spawned: ${buildingData.id} (${blueprint.name})`);
-    } catch (error) {
-      console.error(`  - Error spawning building ${buildingData.id} (${blueprint.name}):`, error);
-    }
-  }
-  // --- END SPAWN METHOD ---
-
   public cleanup(): void {
     console.log('🧹 Cleaning up game instance for HMR...');
 
-    // 1. Clear intervals
     if (this.positionSaveInterval) {
       clearInterval(this.positionSaveInterval);
       this.positionSaveInterval = undefined;
       console.log('   - Cleared position save interval');
     }
 
-    // 2. Remove event listeners
     if (this.debugKeyListener) {
       window.removeEventListener('keydown', this.debugKeyListener);
       this.debugKeyListener = null;
       console.log('   - Removed debug key listener');
     }
 
-    // --- Stop Building Watcher ---
     if (this.buildingWatcher) {
-      this.buildingWatcher(); // Call the stop handle
+      this.buildingWatcher();
       this.buildingWatcher = null;
       console.log('   - Stopped building watcher');
     }
-    // Add removal for any other global listeners added by Game or its components
 
-    // 3. Dispose Babylon Scene
     if (this.scene) {
       try {
-        // Stop rendering loop associated with this scene
-        this.engine?.stopRenderLoop(); // Ensure render loop tied to this engine/scene stops
+        this.engine?.stopRenderLoop();
         this.scene.dispose();
-        crosshairService.dispose(); // Dispose crosshair service
+        crosshairService.dispose();
         console.log('   - Disposed Babylon Scene');
       } catch (error) {
         console.error('   - Error disposing scene:', error);
       }
-      this.scene = undefined; // Help GC
-      // globalThis.scene = undefined; // Reset global - Be careful if other parts rely on this staying briefly
+      this.scene = undefined;
     }
 
-    // 4. Dispose Babylon Engine
     if (this.engine) {
       try {
         this.engine.dispose();
@@ -441,41 +558,30 @@ export default class Game {
       } catch (error) {
         console.error('   - Error disposing engine:', error);
       }
-      this.engine = undefined; // Help GC
+      this.engine = undefined;
     }
 
-    // 5. Clean up other components and globals (add dispose methods if they exist)
-    // if (window.terrainManager?.dispose) window.terrainManager.dispose(); // Example
     window.terrainManager?.clearAllChunks();
 
-    // --- Dispose Building Placement Service ---
     this.buildingPlacementService?.dispose();
     this.buildingPlacementService = null;
     console.log('   - Disposed Building Placement Service');
-    // --- End Dispose ---
-    window.terrainManager = undefined;
-    window.miniMap = undefined; // Assuming MiniMap doesn't need explicit dispose
-    window.globalMap = undefined; // Assuming GlobalMap doesn't need explicit dispose
-    // globalThis.collisions = undefined; // Assuming Collisions doesn't need explicit dispose
-    globalThis.environment = undefined; // If environment setup needs cleanup
-    globalThis.assetContainers = []; // Reset asset containers
-    window.game = undefined; // Remove global game reference
 
-    // 6. Clear the HMR instance reference
+    window.terrainManager = undefined;
+    window.miniMap = undefined;
+    window.globalMap?.dispose();
+    window.globalMap = undefined;
+    globalThis.environment = undefined;
+    globalThis.assetContainers = [];
+    window.game = undefined;
+
     currentGameInstance = null;
     console.log('🧹 Game cleanup complete.');
   }
 
-  /**
-   * Setup debug keyboard shortcuts for emergency recovery
-   */
   private setupDebugKeys(): void {
-    // Define the listener function
     this.debugKeyListener = (e: KeyboardEvent) => {
-      // Assign to this.debugKeyListener
-      // Only in development
       if (import.meta.env.NODE_ENV !== 'production') {
-        // Alt+R: Reset terrain system (emergency recovery)
         if (e.key === 'r' && e.altKey) {
           console.warn('🚨 EMERGENCY TERRAIN RESET 🚨');
           if (window.terrainManager) {
@@ -483,18 +589,17 @@ export default class Game {
 
             const store = usePlayerStore();
 
-            const playerMesh = this.scene?.getMeshByName('playerFoot_' + store.selfPlayerId); // Added optional chaining
+            const playerMesh = this.scene?.getMeshByName('playerFoot_' + store.selfPlayerId);
 
             if (playerMesh) {
               const globalPos = WorldManager.toVirtual(playerMesh.position);
               setTimeout(() => {
-                window.terrainManager?.initialize(globalPos); // Added optional chaining
+                window.terrainManager?.initialize(globalPos);
               }, 500);
             }
           }
         }
 
-        // Alt+D: Toggle debug information
         if (e.key === 'd' && e.altKey) {
           if (window.terrainManager) {
             const status = window.terrainManager.debugStatus();
@@ -502,7 +607,6 @@ export default class Game {
           }
         }
 
-        // Alt+L: Toggle verbose logging
         if (e.key === 'l' && e.altKey) {
           if (window.terrainManager) {
             this.debugVerboseLogging = !this.debugVerboseLogging;
@@ -510,32 +614,26 @@ export default class Game {
           }
         }
 
-        // Alt+B: Show world boundaries
         if (e.key === 'b' && e.altKey) {
           console.log('Showing world boundaries');
           if (window.terrainManager) {
-            // Create physical boundary barriers
             if (typeof window.terrainManager.createWorldBoundaries === 'function') {
               window.terrainManager.createWorldBoundaries();
             }
-            // Show visual boundary lines
             if (typeof window.terrainManager.showWorldBoundaries === 'function') {
               window.terrainManager.showWorldBoundaries();
             }
           }
         }
       }
-    }; // End of listener function definition
+    };
 
-    // Add the listener using the stored reference
     if (this.debugKeyListener) {
-      // Check if listener is defined before adding
-      window.addEventListener('keydown', this.debugKeyListener); // Use the stored listener
+      window.addEventListener('keydown', this.debugKeyListener);
     }
   }
 }
 
-// Add Vite HMR hook (outside the class)
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     console.log('[HMR] Dispose triggered for Game.ts');

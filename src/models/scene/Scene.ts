@@ -3,13 +3,13 @@ import {
   RollingAverage,
   Scene as BabylonScene,
   SceneLoader,
-  SceneOptimizer,
-  SceneOptimizerOptions,
   ArcRotateCamera,
   Vector3,
 } from '@babylonjs/core';
 
 import Environment from '@/models/scene/Environment';
+import { bindQuality } from '@/models/performance/ApplyQuality';
+import performanceService from '@/services/PerformanceService';
 
 export default class GameScene {
   babylonScene: BabylonScene;
@@ -19,14 +19,19 @@ export default class GameScene {
     this.babylonScene = new BabylonScene(engine);
     globalThis.scene = this.babylonScene;
     this.engine = engine;
+    performanceService.attach(this.babylonScene, 'surface');
+    window.__GAME_PERF__ = performanceService;
 
     // Create default camera
     this.createDefaultCamera();
 
     const rollingAverage = new RollingAverage(60);
+    globalThis.average = 1;
 
     globalThis.scene.onBeforeRenderObservable.add(() => {
-      rollingAverage.add(globalThis.scene.getAnimationRatio());
+      // Bound physics displacement after shader compilation, tab suspension or a slow frame.
+      // The active simulation already drops catch-up time rather than advancing offline.
+      rollingAverage.add(Math.min(3, Math.max(0, globalThis.scene.getAnimationRatio())));
       globalThis.average = rollingAverage.average;
     });
   }
@@ -51,13 +56,26 @@ export default class GameScene {
     // Set as active camera
     this.babylonScene.activeCamera = camera;
 
-    // Enable debug layer for development
-    this.babylonScene.debugLayer.show();
+    // Enable debug layer in development only when explicitly requested via ?inspector=1
+    if (import.meta.env.DEV && window.location.search.includes('inspector=1')) {
+      import('@babylonjs/inspector')
+        .then(() => {
+          this.babylonScene.debugLayer.show();
+        })
+        .catch((err) => console.warn('Inspector load skipped:', err));
+    }
   }
 
   async load(callbackLoad: () => void) {
-    window.addEventListener('resize', () => {
-      this.engine.resize();
+    const resize = () => this.engine.resize();
+    window.addEventListener('resize', resize);
+    const canvas = this.engine.getRenderingCanvas();
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' && canvas ? new ResizeObserver(resize) : null;
+    if (canvas) resizeObserver?.observe(canvas);
+    this.babylonScene.onDisposeObservable.addOnce(() => {
+      window.removeEventListener('resize', resize);
+      resizeObserver?.disconnect();
     });
 
     SceneLoader.CleanBoneMatrixWeights = true;
@@ -68,12 +86,19 @@ export default class GameScene {
     // if (storeVuex.state.levelId === 1) {
     try {
       callbackLoad();
-      const divFps = document.getElementById('fps_counter') as HTMLElement;
+      const divFps = document.getElementById('fps_counter') as HTMLElement | null;
       this.optimize();
 
+      let lastFpsUpdate = 0;
       this.engine.runRenderLoop(() => {
         this.babylonScene.render();
-        divFps.innerHTML = this.engine.getFps().toFixed() + ' fps';
+        if (divFps) {
+          const now = performance.now();
+          if (now - lastFpsUpdate >= 250) {
+            lastFpsUpdate = now;
+            divFps.textContent = this.engine.getFps().toFixed() + ' fps';
+          }
+        }
       });
     } catch (e) {
       console.error(e);
@@ -116,22 +141,18 @@ export default class GameScene {
 
   private optimize() {
     const scene = globalThis.scene;
-    scene.autoClearDepthAndStencil = false;
     scene.disablePhysicsEngine();
     scene.skipPointerMovePicking = true;
-
-    const options = new SceneOptimizerOptions(60);
-    const optimizer = new SceneOptimizer(scene, options);
-    optimizer.start();
   }
 
   setEnvironment() {
     const environment = new Environment();
     environment.setupHDR();
     environment.setupGlow();
-    environment.setupSSAO();
     environment.setupFog();
     environment.setupLightAndShadow();
     environment.setupLightPoints();
+    bindQuality(this.babylonScene, true);
+    if (new URLSearchParams(location.search).get('profile') === '1') performanceService.start();
   }
 }

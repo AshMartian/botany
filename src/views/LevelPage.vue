@@ -1,44 +1,50 @@
 <template>
   <div>
     <div id="level">
-      <canvas id="canvas"></canvas>
-      <TopBar />
+      <canvas
+        @touchmove.capture.prevent
+        @mousedown.prevent
+        @contextmenu.prevent
+        id="canvas"
+      ></canvas>
+      <WorldBuild v-if="worldBuilding && !isLoading" />
+      <TopBar v-show="!inspecting" />
+      <TravelWaypoint v-if="!isLoading && !worldBuilding" />
+      <FieldSurvey v-if="!isLoading && !worldBuilding" />
       <MenuLevel />
+      <PerformancePanel />
+      <OrbitalMap v-if="mapOpen" />
       <Settings />
 
       <div id="loading_overlay" v-if="isLoading">
-        <div id="loading_overlay_text">{{ $t('message.loading') }}...</div>
+        <div id="loading_overlay_text">{{ loadingStatus || $t('message.loading') }}...</div>
       </div>
 
-      <MobileJoystick v-if="isMobile"></MobileJoystick>
+      <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding"></MobileJoystick>
 
       <!-- Add our new components -->
-      <Hotbar :inInventory="false" />
+      <Hotbar v-show="!inspecting && !inventoryOpen" :inInventory="false" />
       <Inventory />
-      <Crosshair />
+      <Crosshair v-show="!inspecting" />
     </div>
   </div>
 </template>
 
 <style scoped>
 #canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
   border: 0;
   outline: none;
 }
 
 #level {
   position: relative;
-}
-
-#app,
-#canvas,
-#level,
-html,
-body {
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 #loading_overlay {
@@ -67,15 +73,23 @@ body {
 </style>
 
 <script lang="ts">
-import { defineComponent } from 'vue';
+import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
+import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
+import TravelWaypoint from '@/views/gui/TravelWaypoint.vue';
+import WorldBuild from '@/views/gui/WorldBuild.vue';
+import { useBuildingStore } from '@/stores/buildingStore';
+import PerformancePanel from '@/views/gui/PerformancePanel.vue';
 import MenuLevel from '@/views/gui/MenuLevel.vue';
+import OrbitalMap from '@/views/gui/OrbitalMap.vue';
 import Settings from '@/views/gui/Settings.vue';
 import MobileJoystick from '@/views/gui/MobileJoystick.vue';
 import Hotbar from '@/views/gui/Hotbar.vue';
 import Inventory from '@/views/gui/Inventory.vue';
 import Crosshair from '@/views/gui/Crosshair.vue';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useMachineStore } from '@/stores/machineStore';
 import { useAppStore } from '@/stores/appStore';
 
 export default defineComponent({
@@ -98,7 +112,8 @@ export default defineComponent({
 
       console.log('[LevelPage] Mounting and initializing game...');
       // --- Create and store the instance ---
-      this.gameInstance = new Game();
+      // Keep Babylon nodes, GPU buffers and hierarchy traversals outside Vue proxies.
+      this.gameInstance = markRaw(new Game());
       this.gameInstance.init();
       // --- End instance creation/storage ---
     });
@@ -118,13 +133,29 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    inventoryOpen() {
+      return useInventoryStore().isOpen;
+    },
+    worldBuilding() {
+      return !!useBuildingStore().worldBuild;
+    },
+    inspecting() {
+      return this.worldBuilding || !!useMachineStore().workshop;
+    },
+    mapOpen() {
+      return useAppStore().mapOpen;
+    },
     isMobile() {
       const appStore = useAppStore();
       return appStore.isMobile;
     },
     isLoading() {
-      // TODO: Implement actual loading state logic if needed
-      return false;
+      const appStore = useAppStore();
+      return appStore.isWorldLoading;
+    },
+    loadingStatus() {
+      const appStore = useAppStore();
+      return appStore.loadingStatus;
     },
     // Removed 'finish' computed property as it wasn't defined in data/props
   },
@@ -132,9 +163,14 @@ export default defineComponent({
     // Removed 'finish' watcher as 'finish' computed property was removed
   },
   components: {
+    WorldBuild,
     MobileJoystick,
     TopBar,
+    TravelWaypoint,
+    FieldSurvey,
     MenuLevel,
+    PerformancePanel,
+    OrbitalMap,
     Settings,
     Hotbar,
     Inventory,

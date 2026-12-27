@@ -1,55 +1,85 @@
 <template>
-  <div id="top_bar" class="no_focus_game">
-    <div class="grid">
-      <div id="menu_button" class="child">
-        <div class="menu_button" @click="openMenu"></div>
-      </div>
-      <div class="child">
-        <button v-if="savepointId !== null" class="back" @click="backToSavepoint"></button>
-      </div>
-      <div class="child" style="text-align: right">
-        <span class="child" id="fps_counter" v-show="this.showFps"></span>
-      </div>
-    </div>
+  <div id="top_bar" class="no_focus_game" :class="{ touch: app.isMobile }">
+    <TouchDock v-if="app.isMobile" />
+    <template v-else>
+      <button
+        class="mission-menu-button"
+        aria-label="Open mission menu"
+        @click="app.setMenuOpen(true)"
+      >
+        <WorldBuildIcon name="menu" />
+        <span>Menu</span>
+      </button>
+      <MapButton />
+      <button
+        class="mission-menu-button"
+        aria-label="Open performance panel"
+        @click="performance.panelOpen = true"
+      >
+        <WorldBuildIcon name="performance" />
+        {{ performance.recording ? '● REC' : 'Perf' }}
+      </button>
+    </template>
+    <span id="fps_counter" v-show="showFps"></span>
   </div>
 </template>
-
-<style>
-#fps_counter {
-  background-color: black;
-  border: 2px solid red;
-  text-align: center;
-  font-size: 16px;
-  color: white;
-}
-</style>
-
-<script>
+<script setup lang="ts">
+import WorldBuildIcon from '../WorldBuildIcon.vue';
+import { usePerformanceStore } from '@/stores/performanceStore';
+import { ref } from 'vue';
 import { Settings } from '@/models/storage/Settings';
 import { useAppStore } from '@/stores/appStore';
-
-export default {
-  mounted() {
-    this.showFps = Settings.getValueByName('show_fps');
-    // this.$store.subscribe((mutation) => {
-    //   if (mutation.type === 'SET_SETTING_FIELD_VALUE') {
-    //     if (mutation.payload.name === 'show_fps') {
-    //       this.showFps = mutation.payload.value;
-    //     }
-    //   }
-    // });
-  },
-  methods: {
-    openMenu() {
-      const appStore = useAppStore();
-
-      appStore.setMenuOpen(true);
-    },
-  },
-  data: function () {
-    return {
-      showFps: false,
-    };
-  },
-};
+import TouchDock from './TouchDock.vue';
+import MapButton from './MapButton.vue';
+const app = useAppStore();
+const performance = usePerformanceStore();
+const showFps = ref(Settings.getValueByName('show_fps'));
 </script>
+<style scoped>
+#top_bar {
+  margin: 0;
+  height: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(12px + env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 0
+    max(12px, env(safe-area-inset-left));
+  z-index: 115;
+  pointer-events: none;
+}
+#top_bar :deep(button) {
+  pointer-events: auto;
+  min-height: 44px;
+  touch-action: manipulation;
+}
+.mission-menu-button {
+  background: #112535de;
+  color: #d6eff8;
+  border: 1px solid #6b96a7;
+  border-radius: 5px;
+  padding: 9px 12px;
+  font:
+    12px Arial,
+    sans-serif;
+  cursor: pointer;
+}
+#fps_counter {
+  margin-left: auto;
+  font: 11px monospace;
+  color: #b4d3e1;
+  padding: 6px;
+  background: #102433ba;
+}
+#top_bar.touch {
+  padding: calc(8px + env(safe-area-inset-top))
+    max(clamp(5px, 50vw - 155px, 12px), env(safe-area-inset-right)) 0
+    max(clamp(5px, 50vw - 155px, 12px), env(safe-area-inset-left));
+  justify-content: center;
+}
+.touch #fps_counter {
+  position: absolute;
+  top: calc(66px + env(safe-area-inset-top));
+  right: calc(80px + max(12px, env(safe-area-inset-right)));
+  border-radius: 10px;
+}
+</style>

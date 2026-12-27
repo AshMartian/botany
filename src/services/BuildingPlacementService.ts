@@ -1,405 +1,849 @@
+import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
+import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
+import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { intersectsRun, linePoints, lineTools } from '@/models/building/SitePlan';
+import { touchesOutline } from '@/models/building/PadPolygon';
+import { foundationDistance, foundationContains, foundationFootings, foundationRadius, foundationSnap, rotationYaw, footprintPolygon, footprintsOverlap, type FoundationFootprint } from '@/models/building/FoundationFootprint';
+import {useMaterialStore} from '@/stores/materialStore';
+import { centerViewRay } from '@/models/scene/ViewRay';
+import { useProductionStore } from '@/stores/productionStore';
+import { localPosition } from '@/models/machines/Spatial';
+import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
+import { useColonyStore } from '@/stores/colonyStore';
 // src/services/BuildingPlacementService.ts
 import {
   Scene,
   AbstractMesh,
+  TransformNode,
   Vector3,
-  // Color3, // <-- REMOVED
+  Color3,
   Nullable,
   Observer,
   Quaternion,
   Ray,
-  PickingInfo,
-  AssetContainer,
-  InstantiatedEntries,
-  // StandardMaterial, // <-- REMOVE
-  Mesh, // Keep for instanceof checks
+  StandardMaterial,
+  Material,
 } from '@babylonjs/core';
 import { storeToRefs } from 'pinia';
-import { watch } from 'vue';
+import { watch, type WatchStopHandle } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useAppStore } from '@/stores/appStore';
 import { IBuildObject } from '@/models/building/BuildObject';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { createBuildingModel } from '@/models/building/BuildingModel';
 import crosshairService from '@/services/CrosshairService';
-import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler'; // Adjust path if needed
-import Prefabs from '@/models/scene/Prefabs'; // Use the updated Prefabs service
+import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler';
+import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
+import WorldManager from '@/models/terrain/WorldManager';
 
 // Keep track of instance for HMR
 let currentPlacementServiceInstance: BuildingPlacementService | null = null;
 
-const MAX_PLACEMENT_DISTANCE = 50; // Define constant for placement distance
+export function activePlacement() {
+  return currentPlacementServiceInstance;
+}
+
+const MAX_CAMERA_RAY_DISTANCE = 35;
+const MIN_PLAYER_PLACEMENT_DIST = 2.0;
+export const MAX_PLAYER_PLACEMENT_DIST = 14.0;
+const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
+const CAMERA_POS_EPSILON_SQ = 1e-5;
+const CAMERA_DIR_EPSILON_SQ = 1e-6;
+const GHOST_LERP_SPEED = 18;
+const EARTHWORKS_DEBOUNCE_MS = 160;
+const EARTHWORKS_MOVE_THRESHOLD_SQ = 0.25 * 0.25;
+const DEFAULT_FOOTPRINT_RADIUS = 2.0;
+const BUILDING_CLEARANCE_MARGIN = 0.25;
+const EXCAVATION_EARTHWORKS_MESSAGE = 'Choose untouched terrain for earthworks; existing foundation modules remain supported.';
+const EXCAVATION_SUPPORT_MESSAGE = 'Excavated ground cannot support this structure. Choose intact ground or mount a module on an existing foundation.';
+
+export function snapFoundation(
+  sites: readonly {
+    id: string; blueprintId: string; position: { x: number; y: number; z: number };
+    foundationFootprint?: FoundationFootprint;
+    rotation?: { x: number; y: number; z: number; w: number };
+  }[],
+  blueprint: Pick<IBuildObject, 'id' | 'footprintRadius'>,
+  hit: Vector3
+) {
+  const radius = blueprint.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS;
+  if (blueprint.id === 'terrain_pad_01' || blueprint.id === 'hauler_01') return;
+  for (const pad of sites) {
+    if (pad.blueprintId !== 'terrain_pad_01') continue;
+    const dx = hit.x - pad.position.x, dz = hit.z - pad.position.z, yaw = rotationYaw(pad.rotation);
+    if (!foundationContains(pad.foundationFootprint, dx, dz, yaw, -0.25)) continue;
+    const snap = !pad.foundationFootprint && radius >= 3 && radius <= 3.75
+      ? { x: 0, z: 0 }
+      : foundationSnap(pad.foundationFootprint, dx, dz, yaw, radius);
+    if (!snap) continue;
+    return { id: pad.id, point: new Vector3(pad.position.x + snap.x, pad.position.y + 0.32, pad.position.z + snap.z) };
+  }
+}
 
 export default class BuildingPlacementService {
   private scene: Scene;
   private buildingStore = useBuildingStore();
   private interactionHandler: BuildingPlacementInteractionHandler;
-  private ghostMeshContainer: Nullable<InstantiatedEntries> = null; // Store the instantiated container
-  private ghostMeshRoot: Nullable<AbstractMesh> = null; // Store the root node from instantiation
-  // --- REMOVE START: Material Properties ---
-  // private ghostMaterialValidPBR: StandardMaterial;
-  // private ghostMaterialInvalidPBR: StandardMaterial;
-  // --- REMOVE END ---
+  private ghostMeshRoot: Nullable<TransformNode> = null;
+  private ghostMaterialValid: StandardMaterial;
+  private ghostMaterialInvalid: StandardMaterial;
   private currentBlueprint: Nullable<IBuildObject> = null;
   private placementObserver: Nullable<Observer<Scene>> = null;
-  // private pointerObserver: Nullable<Observer<PointerInfo>> = null; // <-- REMOVED For click handling
   private lastPlacementPosition: Vector3 = Vector3.Zero();
   private lastPlacementRotation: Quaternion = Quaternion.Identity();
-  private placementRay: Nullable<Ray> = null; // <-- ADDED: Reusable ray object
-  // --- REMOVE START: Validity Tracking for Material ---
-  // private previousPlacementValid: boolean | null = null;
-  // --- REMOVE END ---
-  private lastValidationTime = 0; // <-- ADDED: For throttling validation
-  // --- ADDED/RENAMED Throttling Properties ---
-  private readonly farDistanceThreshold = 15; // Distance beyond which we throttle more heavily
-  // --- INCREASE THESE VALUES SIGNIFICANTLY FOR TESTING ---
-  private readonly farValidationInterval = 2000; // WAS 1000 - Very long interval
-  private readonly nearValidationInterval = 500; // WAS 250 - Longer interval
-  // --- END INCREASE ---
-  // --- End Throttling Properties ---
+  private currentRotationY = 0;
+  private placementRay: Nullable<Ray> = null;
+  private previousPlacementValid: boolean | null = null;
+  private foundationId?: string;
+  private placementGeneration = 0;
+  private stopStoreWatch: WatchStopHandle;
+  private lastHitChunkId: string | null = null;
+  private lastHitGroundPoint: Vector3 = Vector3.Zero();
+  private lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
+  private earthworksDebounceTimer: number | null = null;
+  private isEarthworksSettled = false;
+  private lastScheduledEarthworksPoint: Vector3 = new Vector3(Infinity, Infinity, Infinity);
+  private lastScheduledEarthworksChunkId: string | null = null;
+  private cachedCanAffordEarthworks = true;
+  private downRay: Ray = new Ray(Vector3.Zero(), Vector3.Down(), 120);
+  private lastRaycastTime = 0;
+  private lastCameraPos: Vector3 = new Vector3(Infinity, Infinity, Infinity);
+  private lastCameraDir: Vector3 = new Vector3(Infinity, Infinity, Infinity);
+  private currentCameraDir: Vector3 = Vector3.Forward();
+  private hasValidRayHit = false;
+  private hasSnappedGhostPosition = false;
+  private targetGhostPosition: Vector3 = Vector3.Zero();
+  private isGhostVisible = false;
+  private lastWithinPlayerRange = false;
+  private lastWorldAim: { x: number; z: number } | null = null;
 
   constructor(scene: Scene) {
     this.scene = scene;
     this.interactionHandler = new BuildingPlacementInteractionHandler(this);
 
-    // --- REMOVE START: Material Creation ---
-    // this.ghostMaterialValidPBR = new StandardMaterial('ghostValidStd', this.scene);
-    // // ... config ...
-    // this.ghostMaterialInvalidPBR = new StandardMaterial('ghostInvalidStd', this.scene);
-    // // ... config ...
-    // --- REMOVE END ---
+    this.ghostMaterialValid = new StandardMaterial('ghostValidHolomat', this.scene);
+    this.ghostMaterialValid.alpha = 0.55;
+    this.ghostMaterialValid.emissiveColor = Color3.FromHexString('#22e5ff');
+    this.ghostMaterialValid.diffuseColor = Color3.FromHexString('#14b8d4');
+    this.ghostMaterialValid.specularColor = Color3.Black();
+    this.ghostMaterialValid.backFaceCulling = false;
+
+    this.ghostMaterialInvalid = new StandardMaterial('ghostInvalidHolomat', this.scene);
+    this.ghostMaterialInvalid.alpha = 0.55;
+    this.ghostMaterialInvalid.emissiveColor = Color3.FromHexString('#ff3b3b');
+    this.ghostMaterialInvalid.diffuseColor = Color3.FromHexString('#cc2222');
+    this.ghostMaterialInvalid.specularColor = Color3.Black();
+    this.ghostMaterialInvalid.backFaceCulling = false;
 
     // Watch store changes to start/stop placement
     const { isPlacing, selectedBlueprintId } = storeToRefs(this.buildingStore);
 
-    watch(isPlacing, (newValue, oldValue) => {
+    this.stopStoreWatch = watch(isPlacing, (newValue, oldValue) => {
       if (newValue && !oldValue) {
         const blueprint = this.buildingStore.availableBlueprints.find(
           (bp) => bp.id === selectedBlueprintId.value
         );
         if (blueprint) {
-          this.startPlacement(blueprint);
+          this.startPlacement(this.buildingStore.configuredBlueprint(blueprint));
         } else {
           console.error('Selected blueprint not found when starting placement.');
-          this.buildingStore.cancelPlacement(); // Auto-cancel if blueprint is missing
+          this.buildingStore.cancelPlacement();
         }
       } else if (!newValue && oldValue) {
         this.stopPlacement();
       }
     });
 
-    // Track instance for HMR
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     currentPlacementServiceInstance = this;
     console.log('🏗️ BuildingPlacementService initialized.');
   }
 
-  public getGhostMesh(): Nullable<AbstractMesh> {
+  public getGhostMesh(): Nullable<TransformNode> {
     return this.ghostMeshRoot;
   }
 
-  // --- REMOVE START: _applyMaterialToHierarchy function ---
-  // private _applyMaterialToHierarchy(root: AbstractMesh, material: StandardMaterial): void { ... }
-  // --- REMOVE END ---
+  public refreshMaterials() {
+    this.cachedCanAffordEarthworks = this.canAffordCurrentPlacement(this.lastEarthworks.regolithNeeded);
+  }
+
+  public get placementYaw() { return this.currentRotationY; }
+
+  public rotateGhost(deltaRadians = Math.PI / 4): void {
+    this.currentRotationY = (this.currentRotationY + deltaRadians) % (Math.PI * 2);
+    const rotationQuat = Quaternion.FromEulerAngles(0, this.currentRotationY, 0);
+    this.lastPlacementRotation.copyFrom(rotationQuat);
+    this.isEarthworksSettled = false;
+    this.clearEarthworksDebounce();
+    this.evaluateEarthworksNow();
+    if (this.ghostMeshRoot) {
+      if (!this.ghostMeshRoot.rotationQuaternion) {
+        this.ghostMeshRoot.rotationQuaternion = rotationQuat.clone();
+      } else {
+        this.ghostMeshRoot.rotationQuaternion.copyFrom(rotationQuat);
+      }
+    }
+  }
+
+  private applyMaterialToHierarchy(root: TransformNode, material: Nullable<Material>): void {
+    if (root instanceof AbstractMesh) {
+      root.material = material;
+    }
+    const childMeshes = root.getChildMeshes(false);
+    for (const mesh of childMeshes) {
+      mesh.material = material;
+    }
+  }
+
+  private setGhostVisibility(visible: boolean): void {
+    if (!this.ghostMeshRoot) {
+      this.isGhostVisible = false;
+      return;
+    }
+    this.ghostMeshRoot.setEnabled(visible);
+    for (const descendant of this.ghostMeshRoot.getDescendants(false)) {
+      descendant.setEnabled(visible);
+    }
+    if (this.ghostMeshRoot instanceof AbstractMesh) {
+      this.ghostMeshRoot.isVisible = visible;
+    }
+    const childMeshes = this.ghostMeshRoot.getChildMeshes(false);
+    for (const mesh of childMeshes) {
+      mesh.setEnabled(visible);
+      mesh.isVisible = visible;
+    }
+    this.isGhostVisible = visible;
+  }
 
   private async startPlacement(blueprint: IBuildObject): Promise<void> {
     console.log(`[Placement Start] Starting placement for: ${blueprint.name}`);
+    const generation = ++this.placementGeneration;
     this.currentBlueprint = blueprint;
+    this.routeConflict = '';
     this.buildingStore.setPlacementStatus(false);
-    // this.previousPlacementValid = null; // <-- REMOVE
-    this.lastValidationTime = 0; // Reset validation timer
+    this.previousPlacementValid = null;
+    this.currentRotationY = 0;
+    this.lastHitChunkId = null;
+    this.lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
+    this.clearEarthworksDebounce();
+    this.isEarthworksSettled = false;
+    this.lastScheduledEarthworksPoint.set(Infinity, Infinity, Infinity);
+    this.lastScheduledEarthworksChunkId = null;
+    this.cachedCanAffordEarthworks = this.canAffordCurrentPlacement(0);
+    this.lastRaycastTime = 0;
+    this.lastCameraPos.set(Infinity, Infinity, Infinity);
+    this.lastCameraDir.set(Infinity, Infinity, Infinity);
+    this.hasValidRayHit = false;
+    this.hasSnappedGhostPosition = false;
+    this.targetGhostPosition.set(0, 0, 0);
+    this.isGhostVisible = false;
+    this.lastWithinPlayerRange = false;
+    this.lastPlacementRotation.copyFrom(Quaternion.Identity());
+    this.foundationId = undefined;
 
-    // Register interaction handler with crosshair service IMMEDIATELY
+    // Register interaction handler with crosshair service immediately
     crosshairService.registerInteractionHandler(this.interactionHandler);
-    console.log('[Placement Start] Interaction handler registered.'); // Add log
-
-    // Always request pointer lock on placement start
-    this.requestPointerLock();
+    this.lastWorldAim = null;
+    if (!this.buildingStore.worldBuild) this.requestPointerLock();
+    this.scene.getEngine().getRenderingCanvas()?.addEventListener('click', this.placeByClick);
 
     try {
-      // Initialize reusable ray
-      this.placementRay = new Ray(Vector3.Zero(), Vector3.Forward(), MAX_PLACEMENT_DISTANCE);
+      this.placementRay = new Ray(Vector3.Zero(), Vector3.Forward(), MAX_CAMERA_RAY_DISTANCE);
 
-      // Now load the asset
-      const container = await Prefabs.loadAssetContainer(blueprint.prefabPath);
-      if (!container) throw new Error('Asset container failed to load via Prefabs service');
-
-      // --- REMOVE START: Detailed Container/Geometry Logging (optional, keep if useful) ---
-      // console.log(`[Placement Start Inspect Container] Loaded: ${blueprint.prefabPath}`);
-      // ... logs ...
-      // const hasGeometry = ...;
-      // if (!hasGeometry) { ... }
-      // --- REMOVE END ---
-
-      // --- REMOVE START: Cloning Logic ---
-      // if (!container.rootNodes || container.rootNodes.length === 0) { ... }
-      // const originalRootNode = container.rootNodes[0] as AbstractMesh;
-      // if (!originalRootNode) { ... }
-      // const clonedRoot = originalRootNode.clone(...);
-      // if (!clonedRoot) { ... }
-      // console.log(`[Placement Start Inspect Clone] Cloned Node: ...`);
-      // ... logs ...
-      // this.scene.addMesh(clonedRoot, true);
-      // this.ghostMeshRoot = clonedRoot;
-      // this.ghostMeshContainer = null;
-      // console.log(`[Placement Start] Assigned CLONED mesh as ghost: ${this.ghostMeshRoot.name}`);
-      // --- REMOVE END ---
-
-      // --- ADD START: Instantiate Models ---
-      console.log(`[Placement Start] Instantiating models from ${blueprint.prefabPath}`);
-      // Ensure unique names for instantiated meshes
-      const instanceNamePrefix = `ghost_${blueprint.id}_${Date.now()}`;
-      this.ghostMeshContainer = container.instantiateModelsToScene(
-        (name) => `${instanceNamePrefix}_${name}`, // Generate unique names
-        true // Clone materials
+      const rootNode = await createBuildingModel(
+        blueprint,
+        `ghost_${blueprint.id}_${Date.now()}`,
+        this.scene
       );
-
       if (
-        !this.ghostMeshContainer ||
-        !this.ghostMeshContainer.rootNodes ||
-        this.ghostMeshContainer.rootNodes.length === 0
+        generation !== this.placementGeneration ||
+        !this.buildingStore.isPlacing ||
+        this.currentBlueprint !== blueprint
       ) {
-        throw new Error('Failed to instantiate models or no root nodes found in instantiation.');
+        rootNode.dispose(false, false);
+        return;
       }
-
-      // Assume the first root node is the main one for placement control
-      this.ghostMeshRoot = this.ghostMeshContainer.rootNodes[0];
-      console.log(`[Placement Start] Instantiated ghost root: ${this.ghostMeshRoot.name}`);
-      // --- ADD END: Instantiate Models ---
-
-      // --- Apply settings to the instantiated hierarchy ---
-      if (this.ghostMeshRoot) {
-        this.ghostMeshRoot.setEnabled(false); // Start disabled
-        this.ghostMeshRoot.metadata = { isInteractable: false };
-
-        // Apply settings recursively to all instantiated meshes
-        this.ghostMeshContainer.newMeshes.forEach((mesh) => {
-          mesh.isPickable = false;
-          mesh.checkCollisions = false; // Disable collisions for the ghost
-          // mesh.layerMask = 0x10000000; // Optional: Put ghost on a separate layer
-        });
-        console.log(
-          `[Placement Start] Applied settings (isPickable=false, checkCollisions=false) to ${this.ghostMeshContainer.newMeshes.length} instantiated meshes.`
-        );
-      } else {
-        // This case should be caught by the earlier check, but added for safety
-        throw new Error('Ghost mesh root is null after instantiation.');
+      this.ghostMeshRoot = rootNode;
+      this.setGhostVisibility(false);
+      this.ghostMeshRoot.metadata = { ...rootNode.metadata, isInteractable: false };
+      this.ghostMeshRoot.rotationQuaternion = Quaternion.FromEulerAngles(
+        0,
+        this.currentRotationY,
+        0
+      );
+      for (const mesh of rootNode.getChildMeshes()) {
+        mesh.isPickable = false;
+        mesh.checkCollisions = false;
       }
-      // --- End Apply Settings ---
+      this.applyMaterialToHierarchy(rootNode, this.ghostMaterialInvalid);
+      this.previousPlacementValid = false;
 
-      // --- REMOVE START: Material Application ---
-      // this._applyMaterialToHierarchy(this.ghostMeshRoot, this.ghostMaterialInvalidPBR);
-      // --- REMOVE END ---
-
-      // Register the update loop
-      this.placementObserver = this.scene.onBeforeRenderObservable.add((scene) => {
-        // --- MODIFY: Throttle updatePlacement less aggressively if needed ---
-        // if (scene.getFrameId() % 3 === 0) { // Check every 3 frames
-        this.updatePlacement(); // Or run every frame if performance allows
-        // }
+      this.placementObserver = this.scene.onBeforeRenderObservable.add(() => {
+        this.updatePlacement();
       });
     } catch (error) {
+      if (generation !== this.placementGeneration) return;
       console.error(
         `[Placement Start Error] Failed to load or instantiate ghost for ${blueprint.name}:`,
         error
       );
-      // Ensure handler is unregistered on failure
       crosshairService.unregisterInteractionHandler(this.interactionHandler);
-      console.log('[Placement Start Error] Interaction handler unregistered due to error.');
-      // End Ensure
-      this.buildingStore.cancelPlacement(); // Cancel if loading fails
+      this.buildingStore.cancelPlacement();
     }
   }
 
   private updatePlacement(): void {
-    // Add checks for ray, camera, and ghostMeshRoot
     if (
       !this.currentBlueprint ||
       !this.placementRay ||
       !this.scene.activeCamera ||
       !this.ghostMeshRoot
-    )
-      return;
-
-    const camera = this.scene.activeCamera;
-    // Get screen center coords (can be cached if screen size doesn't change often)
-    const screenWidth = this.scene.getEngine().getRenderWidth();
-    const screenHeight = this.scene.getEngine().getRenderHeight();
-
-    // Update the reusable ray directly from camera center view
-    this.scene.createPickingRayToRef(
-      screenWidth / 2,
-      screenHeight / 2,
-      null,
-      this.placementRay, // Update the existing ray object
-      camera
-    );
-    this.placementRay.length = MAX_PLACEMENT_DISTANCE; // Ensure length is set
-    // END Ray Update
-
-    // Use the updated ray and cached mesh list for picking
-    const hit = this.scene.pickWithRay(
-      this.placementRay, // <-- Argument 1: The ray
-      (mesh) => mesh.isPickable && !mesh.name.startsWith('ghost_') // Exclude ghosts from raycast targets
-    );
-    // End Raycast
-
-    // Check if hit is valid and within reasonable distance
-    if (
-      hit?.pickedPoint &&
-      hit.distance <= MAX_PLACEMENT_DISTANCE &&
-      this.currentBlueprint // ghostMeshRoot already checked at start
     ) {
-      // Position and Rotate Ghost
-      const basePosition = hit.pickedPoint;
-      // --- MODIFY START: Re-introduce offset if needed, otherwise keep simple ---
-      const offset = this.currentBlueprint.placementOffset || Vector3.Zero();
-      const finalPosition = basePosition.add(offset);
-      // const finalPosition = basePosition; // Use this if offset is not desired yet
-      // --- MODIFY END ---
+      return;
+    }
 
-      // Ensure positioning the ROOT node
-      this.ghostMeshRoot.position = finalPosition; // This should be correct now
-      // End Ensure
+    const now = performance.now();
+    const camera = this.scene.activeCamera;
+    camera.getDirectionToRef(Vector3.Forward(), this.currentCameraDir);
 
-      this.lastPlacementPosition.copyFrom(finalPosition);
+    const cameraChanged =
+      Vector3.DistanceSquared(camera.globalPosition, this.lastCameraPos) > CAMERA_POS_EPSILON_SQ ||
+      Vector3.DistanceSquared(this.currentCameraDir, this.lastCameraDir) > CAMERA_DIR_EPSILON_SQ;
 
-      if (!this.ghostMeshRoot.rotationQuaternion) {
-        this.ghostMeshRoot.rotationQuaternion = Quaternion.Identity();
+    const terrainManager = window.terrainManager;
+    const world = this.buildingStore.worldBuild;
+    const aim = this.buildingStore.worldAim;
+    const shouldRaycast = world ? aim !== this.lastWorldAim :
+      cameraChanged && (terrainManager ? true : now - this.lastRaycastTime >= RAYCAST_THROTTLE_MS);
+
+    if (shouldRaycast) {
+      this.lastRaycastTime = now;
+      this.lastCameraPos.copyFrom(camera.globalPosition);
+      this.lastCameraDir.copyFrom(this.currentCameraDir);
+
+      this.lastWorldAim = aim;
+      if (!world) centerViewRay(camera, MAX_CAMERA_RAY_DISTANCE, this.placementRay);
+
+      let targetGroundPoint: Vector3 | null = null;
+      let targetChunkId: string | null = null;
+
+      if (world) {
+        const sample = aim && terrainManager?.sampleHeightAtEngine(aim.x, aim.z);
+        if (aim && sample) {
+          targetGroundPoint = new Vector3(aim.x, sample.y, aim.z);
+          targetChunkId = sample.chunkId;
+        }
+      } else if (terrainManager) {
+        const fastHit = terrainManager.raycastTerrainFast(
+          this.placementRay,
+          MAX_CAMERA_RAY_DISTANCE
+        );
+        if (fastHit) {
+          targetGroundPoint = fastHit.point;
+          targetChunkId = fastHit.chunkId;
+        }
+      } else {
+        const hit = this.scene.pickWithRay(
+          this.placementRay,
+          (mesh) => mesh.metadata?.isTerrainChunk === true && mesh.isVisible && mesh.isEnabled()
+        );
+        if (hit?.hit && hit.pickedPoint) {
+          targetGroundPoint = hit.pickedPoint;
+          if (hit.pickedMesh?.metadata?.isTerrainChunk === true) {
+            const parts = hit.pickedMesh.name.split('_');
+            targetChunkId = `${parts[parts.length - 2]}_${parts[parts.length - 1]}`;
+          }
+        }
       }
-      // TODO: Add actual rotation logic later if needed
-      this.lastPlacementRotation.copyFrom(this.ghostMeshRoot.rotationQuaternion);
-      // End Position/Rotation
 
-      // Perform Validation
-      const isValid = this.validatePosition(this.ghostMeshRoot); // Validate using the root node
-      this.buildingStore.setPlacementStatus(isValid); // Update store with validity
+      if (targetGroundPoint) {
+        let withinPlayerRange = true;
 
-      // --- REMOVE START: Material Application Logic ---
-      // const placementValidityChanged = isValid !== this.previousPlacementValid;
-      // if (placementValidityChanged) {
-      //   const material = isValid ? this.ghostMaterialValidPBR : this.ghostMaterialInvalidPBR;
-      //   this._applyMaterialToHierarchy(this.ghostMeshRoot, material);
-      // }
-      // this.previousPlacementValid = isValid;
-      // --- REMOVE END ---
+        // Limit placement to a natural radius around the player
+        const playerId = usePlayerStore().selfPlayerId;
+        const playerFoot = playerId ? this.scene.getMeshByName('playerFoot_' + playerId) : null;
+        if (playerFoot) {
+          const dx = targetGroundPoint.x - playerFoot.position.x;
+          const dz = targetGroundPoint.z - playerFoot.position.z;
+          const distSq = dx * dx + dz * dz;
 
-      // --- Enable ghost if it was disabled ---
-      if (!this.ghostMeshRoot.isEnabled()) {
-        this.ghostMeshRoot.setEnabled(true);
-        console.log('[Placement Update] Ghost enabled (Valid Hit)'); // Log enabling
+          const safeDistance = Math.max(MIN_PLAYER_PLACEMENT_DIST, (this.currentBlueprint.footprintRadius ?? 0) + 0.3);
+          if (this.currentBlueprint.foundationFootprint?.shape === 'polygon'
+            ? distSq < MIN_PLAYER_PLACEMENT_DIST ** 2
+            : distSq < safeDistance * safeDistance) {
+            withinPlayerRange = false;
+          } else if (world && distSq > MAX_PLAYER_PLACEMENT_DIST ** 2) {
+            // A world-space click must stay at its actual location, even outside reach.
+            withinPlayerRange = false;
+          } else if (distSq > MAX_PLAYER_PLACEMENT_DIST * MAX_PLAYER_PLACEMENT_DIST) {
+            // Clamp ghost smoothly to the outer placement ring around the player
+            const dist = Math.sqrt(distSq);
+            const clampedX = playerFoot.position.x + (dx / dist) * MAX_PLAYER_PLACEMENT_DIST;
+            const clampedZ = playerFoot.position.z + (dz / dist) * MAX_PLAYER_PLACEMENT_DIST;
+
+            if (terrainManager) {
+              const sampled = terrainManager.sampleHeightAtEngine(clampedX, clampedZ);
+              if (sampled) {
+                targetGroundPoint = new Vector3(clampedX, sampled.y, clampedZ);
+                targetChunkId = sampled.chunkId;
+              } else {
+                withinPlayerRange = false;
+              }
+            } else {
+              this.downRay.origin.set(clampedX, playerFoot.position.y + 40, clampedZ);
+              const clampHit = this.scene.pickWithRay(
+                this.downRay,
+                (mesh) =>
+                  mesh.metadata?.isTerrainChunk === true && mesh.isVisible && mesh.isEnabled()
+              );
+              if (clampHit?.hit && clampHit.pickedPoint) {
+                targetGroundPoint = clampHit.pickedPoint;
+                if (clampHit.pickedMesh?.metadata?.isTerrainChunk === true) {
+                  const parts = clampHit.pickedMesh.name.split('_');
+                  targetChunkId = `${parts[parts.length - 2]}_${parts[parts.length - 1]}`;
+                } else {
+                  targetChunkId = null;
+                }
+              } else {
+                withinPlayerRange = false;
+              }
+            }
+          }
+        }
+
+        const snap = snapFoundation(
+          this.buildingStore.placedBuildings,
+          this.currentBlueprint,
+          targetGroundPoint
+        );
+        this.foundationId = snap?.id;
+        if (snap) {
+          targetGroundPoint = snap.point;
+          targetChunkId = null;
+          if (playerFoot) {
+            const d = Math.hypot(
+              snap.point.x - playerFoot.position.x,
+              snap.point.z - playerFoot.position.z
+            );
+            withinPlayerRange =
+              d >=
+                Math.max(
+                  MIN_PLAYER_PLACEMENT_DIST,
+                  (this.currentBlueprint.footprintRadius ?? 0) + 0.3
+                ) && d <= MAX_PLAYER_PLACEMENT_DIST;
+          }
+        }
+        this.targetGhostPosition.copyFrom(targetGroundPoint);
+        this.lastPlacementPosition.copyFrom(this.targetGhostPosition);
+        this.lastHitGroundPoint.copyFrom(targetGroundPoint);
+        this.lastWithinPlayerRange = withinPlayerRange;
+        this.hasValidRayHit = true;
+        this.lastHitChunkId = targetChunkId;
+        useColonyStore().aim = { x: this.targetGhostPosition.x, z: this.targetGhostPosition.z };
+
+        if (world || !this.hasSnappedGhostPosition) {
+          this.ghostMeshRoot.position.copyFrom(this.targetGhostPosition);
+          this.hasSnappedGhostPosition = true;
+        }
+      } else {
+        useColonyStore().aim = null;
+        this.hasValidRayHit = false;
+        this.lastWithinPlayerRange = false;
+        this.lastHitChunkId = null;
+      }
+    }
+
+    if (this.hasValidRayHit) {
+      // Smoothly interpolate ghost position at render rate
+      const dt = Math.min(this.scene.getEngine().getDeltaTime() / 1000, 0.1);
+      const lerpAlpha = 1 - Math.exp(-GHOST_LERP_SPEED * dt);
+      Vector3.LerpToRef(
+        this.ghostMeshRoot.position,
+        this.targetGhostPosition,
+        lerpAlpha,
+        this.ghostMeshRoot.position
+      );
+
+      const rotationQuat = Quaternion.FromEulerAngles(0, this.currentRotationY, 0);
+      if (!this.ghostMeshRoot.rotationQuaternion) {
+        this.ghostMeshRoot.rotationQuaternion = rotationQuat;
+      } else {
+        this.ghostMeshRoot.rotationQuaternion.copyFrom(rotationQuat);
+      }
+      this.lastPlacementRotation.copyFrom(rotationQuat);
+
+      if (!this.isGhostVisible) {
+        this.setGhostVisibility(true);
+      }
+
+      // Instant O(1) footprint-overlap + player-range validation for immediate cyan/red feedback
+      const canAfford = this.isEarthworksSettled
+        ? this.cachedCanAffordEarthworks
+        : this.canAffordCurrentPlacement(0);
+      const isValid = this.lastWithinPlayerRange && this.validatePosition() && canAfford;
+      this.syncPlacementFeedback(isValid);
+
+      // True 160ms debounce for heavier previewFlattenAtPoint earthworks evaluation
+      const movedSq = Vector3.DistanceSquared(
+        this.lastHitGroundPoint,
+        this.lastScheduledEarthworksPoint
+      );
+      const chunkChanged = this.lastHitChunkId !== this.lastScheduledEarthworksChunkId;
+      if (
+        movedSq >= EARTHWORKS_MOVE_THRESHOLD_SQ ||
+        chunkChanged ||
+        (!this.isEarthworksSettled && this.earthworksDebounceTimer === null)
+      ) {
+        this.scheduleEarthworksEvaluation();
       }
     } else {
-      // --- Hit miss or too far ---
-      this.buildingStore.setPlacementStatus(false); // Set status to invalid
+      this.clearEarthworksDebounce();
+      this.isEarthworksSettled = false;
+      this.lastScheduledEarthworksPoint.set(Infinity, Infinity, Infinity);
+      this.lastScheduledEarthworksChunkId = null;
 
-      // --- Disable ghost if it was enabled ---
-      if (this.ghostMeshRoot.isEnabled()) {
-        this.ghostMeshRoot.setEnabled(false);
-        console.log('[Placement Update] Ghost disabled (Ray Miss/Too Far)'); // Log disabling
+      if (this.lastEarthworks.regolithNeeded !== 0 || this.lastEarthworks.regolithYield !== 0) {
+        this.lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
+        this.buildingStore.setEarthworksPreview(0, 0);
       }
 
-      // --- REMOVE START: Material Application on Invalid ---
-      // if (this.previousPlacementValid !== false) {
-      //   this.previousPlacementValid = false;
-      //   if (this.ghostMeshRoot) {
-      //     this._applyMaterialToHierarchy(this.ghostMeshRoot, this.ghostMaterialInvalidPBR);
-      //   }
-      // }
-      // --- REMOVE END ---
+      if (this.buildingStore.canPlace) {
+        this.buildingStore.setPlacementStatus(false);
+      }
+
+      if (this.isGhostVisible) {
+        this.setGhostVisibility(false);
+      }
+      this.hasSnappedGhostPosition = false;
+
+      if (this.previousPlacementValid !== false) {
+        this.previousPlacementValid = false;
+        this.applyMaterialToHierarchy(this.ghostMeshRoot, this.ghostMaterialInvalid);
+      }
     }
   }
 
-  // --- validatePosition remains largely the same, ensure parameter is AbstractMesh ---
-  private validatePosition(meshToValidate: AbstractMesh): boolean {
-    // Basic validation: Check for intersections with other collidable meshes (excluding self/player/ghosts)
-    const collidableMeshes = globalThis.collisions?.listCollisions || [];
+  private clearEarthworksDebounce(): void {
+    if (this.earthworksDebounceTimer !== null) {
+      window.clearTimeout(this.earthworksDebounceTimer);
+      this.earthworksDebounceTimer = null;
+    }
+  }
 
-    // --- Use getHierarchyBoundingVectors on the root of the ghost ---
-    const ghostBounds = meshToValidate.getHierarchyBoundingVectors(true); // true includes descendants
-    const ghostWorldMin = Vector3.TransformCoordinates(
-      ghostBounds.min,
-      meshToValidate.getWorldMatrix()
-    );
-    const ghostWorldMax = Vector3.TransformCoordinates(
-      ghostBounds.max,
-      meshToValidate.getWorldMatrix()
-    );
+  private scheduleEarthworksEvaluation(): void {
+    this.clearEarthworksDebounce();
+    this.lastScheduledEarthworksPoint.copyFrom(this.lastHitGroundPoint);
+    this.lastScheduledEarthworksChunkId = this.lastHitChunkId;
+    this.isEarthworksSettled = false;
 
-    for (const otherMesh of collidableMeshes) {
-      if (
-        otherMesh !== meshToValidate && // Don't check against self
-        !otherMesh.name.includes('player') && // Ignore player
-        !otherMesh.name.startsWith('ghost_') && // Ignore other ghosts (including descendants of current ghost)
-        otherMesh.isEnabled() &&
-        otherMesh instanceof Mesh &&
-        otherMesh.getBoundingInfo() && // Check if bounding info exists
-        otherMesh.getBoundingInfo().boundingBox.intersectsMinMax(ghostWorldMin, ghostWorldMax)
-      ) {
-        // console.log(`[Validation] Invalid placement: Intersects with ${otherMesh.name}`);
-        return false; // Invalid if intersecting
+    this.earthworksDebounceTimer = window.setTimeout(() => {
+      this.earthworksDebounceTimer = null;
+      this.evaluateEarthworksNow();
+    }, EARTHWORKS_DEBOUNCE_MS);
+  }
+
+  private evaluateEarthworksNow(): void {
+    if (!this.currentBlueprint || !this.buildingStore.isPlacing || !this.hasValidRayHit) {
+      return;
+    }
+
+    let earthworks = { regolithNeeded: 0, regolithYield: 0 };
+
+    if (this.lastHitChunkId) {
+      const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
+      const blendRadius = innerRadius + 2.5;
+      const modManager = TerrainModificationManager.getInstance();
+      modManager.setScene(this.scene);
+      const plan = modManager.previewFlattenAtPoint(
+        this.lastHitChunkId,
+        this.lastHitGroundPoint.x,
+        this.lastHitGroundPoint.z,
+        this.lastHitGroundPoint.y,
+        innerRadius,
+        blendRadius,
+        this.currentBlueprint.foundationFootprint ? { footprint: this.currentBlueprint.foundationFootprint, yaw: this.currentRotationY } : undefined
+      );
+      earthworks = {
+        regolithNeeded: plan.regolithNeeded,
+        regolithYield: plan.regolithYield,
+      };
+    }
+
+    if (
+      earthworks.regolithNeeded !== this.lastEarthworks.regolithNeeded ||
+      earthworks.regolithYield !== this.lastEarthworks.regolithYield
+    ) {
+      this.lastEarthworks = earthworks;
+      this.buildingStore.setEarthworksPreview(earthworks.regolithNeeded, earthworks.regolithYield);
+    }
+
+    this.cachedCanAffordEarthworks = this.canAffordCurrentPlacement(earthworks.regolithNeeded);
+    this.lastScheduledEarthworksPoint.copyFrom(this.lastHitGroundPoint);
+    this.lastScheduledEarthworksChunkId = this.lastHitChunkId;
+    this.isEarthworksSettled = true;
+
+    const isValid =
+      this.lastWithinPlayerRange && this.validatePosition() && this.cachedCanAffordEarthworks;
+    this.syncPlacementFeedback(isValid);
+  }
+
+  private canAffordCurrentPlacement(extraRegolith = 0): boolean {
+    if (!this.currentBlueprint) {
+      return false;
+    }
+
+    const kitStackId = this.buildingStore.placingFromInventoryStackId;
+    if (kitStackId) {
+      const inventoryStore = useInventoryStore();
+      const hasKit = inventoryStore.items.some(
+        (item) => item.stackId === kitStackId && item.quantity >= 1
+      );
+      if (!hasKit) {
+        return false;
+      }
+      if (extraRegolith > 0) {
+        return useMaterialStore().canFund({Regolith:extraRegolith});
+      }
+      return true;
+    }
+
+    const combinedCost = { ...this.currentBlueprint.resourceCost };
+    if (extraRegolith > 0) {
+      combinedCost.Regolith = (combinedCost.Regolith || 0) + extraRegolith;
+    }
+    return useMaterialStore().canFund(combinedCost);
+  }
+
+  private syncPlacementFeedback(isValid: boolean): void {
+    if (isValid !== this.buildingStore.canPlace) {
+      this.buildingStore.setPlacementStatus(isValid);
+    }
+
+    if (this.ghostMeshRoot && isValid !== this.previousPlacementValid) {
+      this.applyMaterialToHierarchy(
+        this.ghostMeshRoot,
+        isValid ? this.ghostMaterialValid : this.ghostMaterialInvalid
+      );
+      this.previousPlacementValid = isValid;
+    }
+  }
+
+  public routeConflict = '';
+  private validatePosition(): boolean {
+    this.routeConflict = '';
+    if (!this.currentBlueprint) {
+      return false;
+    }
+
+    const candidateX = this.targetGhostPosition.x;
+    const candidateZ = this.targetGhostPosition.z;
+    if (!Number.isFinite(candidateX) || !Number.isFinite(candidateZ)) {
+      return false;
+    }
+
+    const polygon = this.currentBlueprint.foundationFootprint?.shape === 'polygon' ? this.currentBlueprint.foundationFootprint : undefined;
+    if (polygon) {
+      const suit = this.scene.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)?.position;
+      if (suit && foundationDistance(polygon,suit.x-candidateX,suit.z-candidateZ,this.currentRotationY)<0.3) return false;
+    }
+    const candidateRadius = this.currentBlueprint.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS;
+    if (this.buildingStore.placementError === EXCAVATION_SUPPORT_MESSAGE || this.buildingStore.placementError === EXCAVATION_EARTHWORKS_MESSAGE) this.buildingStore.placementError = null;
+    if (!this.foundationId) {
+      const global = engineToOre(this.targetGhostPosition);
+      const excavation = useProductionStore().data.excavation;
+      // Native flattening cannot rebase the immutable heights behind a CSG sector.
+      // Include the blend skirt and shared-vertex guard, even for deep tunnels.
+      const earthworksRadius = (this.currentBlueprint.footprintRadius ?? 2.2) + 2.5 + WorldManager.chunkSize / 127;
+      if (isExcavatedSector(excavation, global.x, global.z, earthworksRadius, activeOreFrame())) {
+        this.buildingStore.placementError = EXCAVATION_EARTHWORKS_MESSAGE;
+        return false;
+      }
+      const points = this.currentBlueprint.id === 'terrain_pad_01'
+        ? foundationFootings(this.currentBlueprint.foundationFootprint, this.currentRotationY).map(p => ({ x: global.x+p.x, z: global.z+p.z, radius: 0.55 }))
+        : [{ x: global.x, z: global.z, radius: candidateRadius+0.7 }];
+      const columns = points.map(p => ({...p, top: global.y, bottom: global.y-40}));
+      if (intersectsExcavationSupport(excavation, columns, activeOreFrame())) {
+        this.buildingStore.placementError = EXCAVATION_SUPPORT_MESSAGE;
+        return false;
       }
     }
-    // TODO: Add terrain slope checks, etc. here
-    return true; // Valid if no intersections found
+    const placedBuildings = this.buildingStore.placedBuildings;
+
+    for (let i = 0; i < placedBuildings.length; i++) {
+      const placed = placedBuildings[i];
+      if (placed.id === this.foundationId) continue;
+      const vehicle =
+        placed.blueprintId === 'hauler_01'
+          ? useProductionStore().data.units[placed.id]?.motion
+          : undefined;
+      const position = vehicle
+        ? localPosition(vehicle.position, WorldManager.getGlobalPlayerPosition())
+        : placed.position;
+      const placedRadius = vehicle
+        ? ROVER_DRIVE.radius
+        : placed.foundationFootprint ? foundationRadius(placed.foundationFootprint)
+        : (BuildRegistry.getById(placed.blueprintId)?.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS);
+      // Ground-level modules need one terrain vertex-spacing between their
+      // foundations. Deck modules do not perform earthworks and keep tight spacing.
+      const clearance = this.foundationId
+        ? BUILDING_CLEARANCE_MARGIN
+        : WorldManager.chunkSize / 127;
+      if ((candidateX-position.x)**2 + (candidateZ-position.z)**2 >= (candidateRadius+placedRadius+clearance+0.02)**2) continue;
+      const candidateFootprint = this.currentBlueprint.foundationFootprint ?? { shape: 'round' as const, width: candidateRadius * 2, depth: candidateRadius * 2 };
+      const placedFootprint = placed.foundationFootprint ?? { shape: 'round' as const, width: placedRadius * 2, depth: placedRadius * 2 };
+      // Existing machine circles can be smaller than the editable foundation minimum.
+      const circleCollision = !this.currentBlueprint.foundationFootprint && !placed.foundationFootprint;
+      if (polygon || placedFootprint.shape === 'polygon') {
+        const candidate = footprintPolygon(candidateFootprint,candidateX,candidateZ,this.currentRotationY);
+        const other = footprintPolygon(placedFootprint,position.x,position.z,rotationYaw(placed.rotation));
+        if (touchesOutline(candidate,other,clearance)) return false;
+      } else if (circleCollision) {
+        const minDistance = candidateRadius + placedRadius + clearance;
+        if ((candidateX-position.x)**2 + (candidateZ-position.z)**2 < minDistance**2) return false;
+      } else {
+        const candidateShape = footprintPolygon(candidateFootprint, candidateX, candidateZ, this.currentRotationY, clearance / 2);
+        const placedShape = footprintPolygon(placedFootprint, position.x, position.z, rotationYaw(placed.rotation), clearance / 2);
+        if (footprintsOverlap(candidateShape, placedShape)) return false;
+      }
+    }
+
+    const lines = useProductionStore().data.lines;
+    if (lines?.length && this.currentBlueprint.id !== 'hauler_01') {
+      const nodes = new Map(placedBuildings.map(s => [s.id, s.position]));
+      for (const line of lines) {
+        const a = nodes.get(line.from), b = nodes.get(line.to);
+        if (!a || !b) continue;
+        const path = linePoints(line,a,b);
+        if (polygon ? touchesOutline(footprintPolygon(polygon,candidateX,candidateZ,this.currentRotationY),path,line.kind==='belt'?0.45:0.13,false)
+          : intersectsRun(path,line.kind,this.targetGhostPosition,candidateRadius)) {
+          this.routeConflict = lineTools[line.kind].name + ' in the way · select the line to reroute';
+          return false;
+        }
+      }
+    }
+    return true;
   }
+
+  private placeByClick = (event: MouseEvent): void => {
+    if (event.button !== 0 || document.pointerLockElement !== event.currentTarget ||
+        isGameplayInputBlocked() || !this.isGhostVisible || !this.buildingStore.canPlace ||
+        this.buildingStore.isPlacementPending || !this.buildingStore.isPlacing) return;
+    this.confirmPlacementAttempt();
+  };
 
   private stopPlacement(): void {
+    this.scene.getEngine().getRenderingCanvas()?.removeEventListener('click', this.placeByClick);
+    this.placementGeneration++;
+    useColonyStore().aim = null;
     console.log('[Placement Stop] Stopping placement.');
+    this.clearEarthworksDebounce();
+
     if (this.placementObserver) {
       this.scene.onBeforeRenderObservable.remove(this.placementObserver);
       this.placementObserver = null;
     }
 
-    // --- REMOVE START: Dispose Cloned Mesh ---
-    // if (this.ghostMeshRoot) {
-    //   this.ghostMeshRoot.dispose(false, true);
-    //   console.log(`[Placement Stop] Disposed cloned ghost mesh: ${this.ghostMeshRoot.name}`);
-    // }
-    // --- REMOVE END ---
-
-    // --- ADD START: Dispose Instantiated Container ---
-    if (this.ghostMeshContainer) {
-      this.ghostMeshContainer.dispose();
-      console.log('[Placement Stop] Disposed instantiated ghost container.');
-      this.ghostMeshContainer = null;
+    // Detach shared ghost materials before disposing ghost nodes/containers
+    if (this.ghostMeshRoot) {
+      this.applyMaterialToHierarchy(this.ghostMeshRoot, null);
     }
-    // --- ADD END ---
 
-    this.ghostMeshRoot = null; // Clear reference to the root
+    this.ghostMeshRoot?.dispose(false, false);
+
+    this.ghostMeshRoot = null;
+    this.foundationId = undefined;
     this.currentBlueprint = null;
     this.placementRay = null;
-    // this.previousPlacementValid = null; // <-- REMOVE
+    this.previousPlacementValid = null;
+    this.currentRotationY = 0;
+    this.lastHitChunkId = null;
+    this.lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
+    this.isEarthworksSettled = false;
+    this.lastScheduledEarthworksPoint.set(Infinity, Infinity, Infinity);
+    this.lastScheduledEarthworksChunkId = null;
+    this.cachedCanAffordEarthworks = true;
+    this.lastRaycastTime = 0;
+    this.lastCameraPos.set(Infinity, Infinity, Infinity);
+    this.lastCameraDir.set(Infinity, Infinity, Infinity);
+    this.hasValidRayHit = false;
+    this.hasSnappedGhostPosition = false;
+    this.targetGhostPosition.set(0, 0, 0);
+    this.isGhostVisible = false;
+    this.lastWithinPlayerRange = false;
 
     crosshairService.unregisterInteractionHandler(this.interactionHandler);
-    console.log('[Placement Stop] Interaction handler unregistered.'); // Add log
   }
 
-  // Called by Interaction Handler or Controller
   public confirmPlacementAttempt(): void {
+    if (this.buildingStore.worldBuild && this.lastWorldAim !== this.buildingStore.worldAim) return;
+    if (!this.currentBlueprint || !this.hasValidRayHit) {
+      console.log('Cannot confirm placement: Position invalid or no blueprint.');
+      return;
+    }
+
+    const movedSq = Vector3.DistanceSquared(
+      this.lastHitGroundPoint,
+      this.lastScheduledEarthworksPoint
+    );
+    if (
+      !this.isEarthworksSettled ||
+      this.earthworksDebounceTimer !== null ||
+      movedSq >= EARTHWORKS_MOVE_THRESHOLD_SQ ||
+      this.lastHitChunkId !== this.lastScheduledEarthworksChunkId
+    ) {
+      this.clearEarthworksDebounce();
+      this.evaluateEarthworksNow();
+    }
+
     if (this.buildingStore.canPlace && this.currentBlueprint) {
-      this.buildingStore.confirmPlacement(this.lastPlacementPosition, this.lastPlacementRotation);
+      const chunkId = this.lastHitChunkId;
+      const groundPoint = this.lastHitGroundPoint.clone();
+      const innerRadius = this.currentBlueprint.footprintRadius ?? 2.2;
+      const blendRadius = innerRadius + 2.5;
+      const footprint = this.currentBlueprint.foundationFootprint ? { footprint: this.currentBlueprint.foundationFootprint, yaw: this.currentRotationY } : undefined;
+      const earthworks = {
+        regolithNeeded: this.lastEarthworks.regolithNeeded,
+        regolithYield: this.lastEarthworks.regolithYield,
+        foundationId: this.foundationId,
+        flattenTerrain: chunkId
+          ? () => {
+              const modManager = TerrainModificationManager.getInstance();
+              modManager.setScene(this.scene);
+              modManager.flattenTerrainAtPoint(
+                chunkId,
+                groundPoint.x,
+                groundPoint.z,
+                groundPoint.y,
+                innerRadius,
+                blendRadius,
+                footprint
+              );
+            }
+          : undefined,
+      };
+      this.buildingStore.confirmPlacement(
+        this.lastPlacementPosition.clone(),
+        this.lastPlacementRotation.clone(),
+        earthworks
+      );
     } else {
       console.log('Cannot confirm placement: Position invalid or no blueprint.');
-      // TODO: Add user feedback (e.g., sound effect)
     }
   }
 
-  // Called by Interaction Handler or Controller
   public cancelPlacementAttempt(): void {
     this.buildingStore.cancelPlacement();
   }
 
-  // --- REMOVED: handlePointerEvent method ---
-  // private handlePointerEvent(pointerInfo: PointerInfo): void { ... }
-  // --- END REMOVAL ---
-
-  private requestPointerLock() {
+  private requestPointerLock(): void {
+    if (useAppStore().isMobile) return;
     try {
-      const canvas = document.getElementById('canvas') as HTMLCanvasElement | null; // Added type assertion
+      const canvas = document.getElementById('canvas') as HTMLCanvasElement | null;
       if (canvas && canvas.requestPointerLock) {
-        // --- ADDED: Explicit focus call (for diagnostics) ---
-        canvas.focus(); // Try setting focus explicitly before/after lock
-        // --- END ADD ---
+        canvas.focus();
         canvas.requestPointerLock();
-        console.log('Pointer lock requested by BuildingPlacementService.');
       } else {
         console.warn('Canvas element not found or requestPointerLock not supported.');
       }
@@ -408,16 +852,14 @@ export default class BuildingPlacementService {
     }
   }
 
-  // HMR Cleanup
   public dispose(): void {
     console.log('🏗️ Disposing BuildingPlacementService...');
-    this.stopPlacement(); // Ensure cleanup happens
-    // --- REMOVE START: Material Disposal ---
-    // this.ghostMaterialValidPBR?.dispose();
-    // this.ghostMaterialInvalidPBR?.dispose();
-    // --- REMOVE END ---
+    this.stopStoreWatch();
+    this.stopPlacement();
+    this.ghostMaterialValid?.dispose();
+    this.ghostMaterialInvalid?.dispose();
     this.currentBlueprint = null;
-    this.placementRay = null; // Ensure ray is cleared on dispose
+    this.placementRay = null;
     if (currentPlacementServiceInstance === this) {
       currentPlacementServiceInstance = null;
     }
@@ -425,15 +867,11 @@ export default class BuildingPlacementService {
   }
 }
 
-// --- Add Vite HMR hook ---
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     console.log('[HMR] Dispose triggered for BuildingPlacementService.ts');
     if (currentPlacementServiceInstance) {
       currentPlacementServiceInstance.dispose();
-    } else {
-      console.warn('[HMR] No current placement service instance found to clean up.');
     }
   });
 }
-// --- End HMR hook ---

@@ -1,3 +1,4 @@
+import type { Lineage } from '../biology/Biosphere';
 // Define an interface to use in the constructor method and for serialization
 
 // Define the interface for inventory items
@@ -10,6 +11,7 @@ export class InventoryItemDefinition {
   public quantity: number;
   public description: string;
   public consumable: boolean;
+  public placeableBlueprintId?: string;
   constructor(quantity: number) {
     this.id = '';
     this.name = '';
@@ -23,6 +25,7 @@ export class InventoryItemDefinition {
 }
 
 export interface IInventoryItem {
+  lineage?: Lineage;
   id: string;
   name: string;
   iconPath: string;
@@ -30,6 +33,7 @@ export interface IInventoryItem {
   consumable?: boolean;
   stackable: boolean;
   maxStackSize: number;
+  placeableBlueprintId?: string;
 }
 
 export class InventoryItem implements IInventoryItem {
@@ -41,6 +45,7 @@ export class InventoryItem implements IInventoryItem {
   public quantity = 1;
   public description = '';
   public consumable = false;
+  public placeableBlueprintId?: string;
 
   constructor(definition: IInventoryItem) {
     this.id = definition.id;
@@ -50,6 +55,7 @@ export class InventoryItem implements IInventoryItem {
     this.maxStackSize = definition.maxStackSize;
     this.quantity = Math.max(0, definition.quantity);
     this.consumable = definition.consumable || false;
+    this.placeableBlueprintId = definition.placeableBlueprintId;
   }
 
   /**
@@ -72,6 +78,8 @@ export class InventoryItem implements IInventoryItem {
       stackable: this.stackable,
       maxStackSize: this.maxStackSize,
       quantity: this.quantity,
+      consumable: this.consumable,
+      ...(this.placeableBlueprintId ? { placeableBlueprintId: this.placeableBlueprintId } : {}),
     });
   }
 
@@ -79,7 +87,7 @@ export class InventoryItem implements IInventoryItem {
    * Serialize the item to IInventoryItem
    */
   public serialize(): IInventoryItem {
-    return {
+    const serialized: IInventoryItem = {
       id: this.id,
       name: this.name,
       iconPath: this.iconPath,
@@ -87,6 +95,10 @@ export class InventoryItem implements IInventoryItem {
       stackable: this.stackable,
       maxStackSize: this.maxStackSize,
     };
+    if (this.placeableBlueprintId) {
+      serialized.placeableBlueprintId = this.placeableBlueprintId;
+    }
+    return serialized;
   }
 
   /**

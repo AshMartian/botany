@@ -1,0 +1,275 @@
+import { defineStore } from 'pinia';
+import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
+import { Vector3 } from '@babylonjs/core';
+import { useColonyStore } from './colonyStore';
+import type { ProductionDraft, ProductionCommitResult } from './inventoryStore';
+import type { Point2 } from '@/models/machines/Spatial';
+import { worldPosition } from '@/models/machines/Spatial';
+import { useBuildingStore } from './buildingStore';
+import { useProductionStore } from './productionStore';
+import { useInventoryStore } from './inventoryStore';
+import WorldManager from '@/models/terrain/WorldManager';
+import {
+  STORAGE_ACCESS_RADIUS,
+  materialCounts,
+  materialId,
+  planStaging,
+  canFund,
+  localStorageSites,
+  stageMaterials,
+  storageDistance,
+  normalizedMaterialCost,
+  payConstructionMaterials,
+  refundConstructionMaterials,
+} from '@/models/machines/MaterialAccess';
+import type { WorldPoint } from '@/models/machines/Spatial';
+import type { InventoryItemWithPosition } from './inventoryStore';
+import { usePlayerStore } from './playerStore';
+export const useMaterialStore = defineStore('materials', {
+  state: () => ({ useStorage: true, pending: false, message: '' }),
+  actions: {
+    spatialOrigin(): Point2 {
+      const world = WorldManager as typeof WorldManager & { getSpatialOrigin?: () => Point2 };
+      return world.getSpatialOrigin?.() ?? world.getGlobalPlayerPosition();
+    },
+    center(): WorldPoint {
+      const foot = globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
+      const global = WorldManager.toGlobal(foot?.position ?? Vector3.Zero());
+      return { x: global.x, y: global.y, z: global.z };
+    },
+    sources() {
+      return this.useStorage
+        ? localStorageSites(
+            useBuildingStore().placedBuildings,
+            this.center(),
+            this.spatialOrigin(),
+            useColonyStore().data.disabled
+          )
+        : [];
+    },
+    accessSnapshot(cost: Record<string, number> = {}) {
+      const production = useProductionStore().data,
+        sources = this.sources(),
+        origin = this.spatialOrigin(),
+        center = this.center();
+      const personal = materialCounts(useInventoryStore().items, production, []);
+      const storage = materialCounts([], production, sources);
+      const available = materialCounts(useInventoryStore().items, production, sources);
+      const missing = Object.fromEntries(
+        Object.entries(normalizedMaterialCost(cost)).map(([id, q]) => [
+          id,
+          Math.max(0, q - (available[id] ?? 0)),
+        ])
+      );
+      return {
+        radius: STORAGE_ACCESS_RADIUS,
+        personal,
+        storage,
+        available,
+        missing,
+        sources: sources.map((source) => ({
+          id: source.id,
+          distance: storageDistance(worldPosition(source, origin), center, origin),
+          stock: { ...(production.units[source.id]?.stock ?? {}) },
+        })),
+      };
+    },
+    count(name: string): number {
+      try {
+        return (
+          materialCounts(useInventoryStore().items, useProductionStore().data, this.sources())[
+            materialId(name)
+          ] ?? 0
+        );
+      } catch {
+        return 0;
+      }
+    },
+    preview(cost: Record<string, number>): InventoryItemWithPosition[] | null {
+      try {
+        return planStaging(
+          { items: useInventoryStore().items, production: useProductionStore().data },
+          cost,
+          this.sources(),
+          useInventoryStore().maxInventorySize
+        ).items;
+      } catch {
+        return null;
+      }
+    },
+    canFund(cost: Record<string, number>): boolean {
+      try {
+        return canFund(cost, useInventoryStore().items, useProductionStore().data, this.sources());
+      } catch {
+        return false;
+      }
+    },
+    async recoverConstructionPayments(
+      playerId: string,
+      exists: (id: string) => Promise<boolean>
+    ): Promise<boolean> {
+      if (this.pending) return false;
+      this.pending = true;
+      const production = useProductionStore();
+      production.pending++;
+      try {
+        return await this.constructionLock(playerId, () =>
+          useInventoryStore().withExclusiveProductionAccess(playerId, (commit) =>
+            this.recoverConstructionInside(playerId, exists, commit)
+          )
+        );
+      } catch (error) {
+        this.message =
+          error instanceof Error ? error.message : 'Construction recovery could not be read.';
+        return false;
+      } finally {
+        production.pending--;
+        this.pending = false;
+      }
+    },
+    async constructionLock<T>(playerId: string, operation: () => Promise<T>): Promise<T> {
+      return withConstructionMutex(playerId, operation);
+    },
+    async recoverConstructionInside(
+      playerId: string,
+      exists: (id: string) => Promise<boolean>,
+      commit: (operation: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>
+    ): Promise<boolean> {
+      const receipts = Object.values(await useInventoryStore().readConstructionPayments()).filter(
+        (r) => r.playerId === playerId
+      );
+      if (!receipts.length) return true;
+      const durable = new Set<string>();
+      for (const receipt of receipts) if (await exists(receipt.buildingId)) durable.add(receipt.id);
+      const sourceIds = new Set(
+        useBuildingStore()
+          .placedBuildings.filter((s) => s.blueprintId === 'storage_depot_01')
+          .map((s) => s.id)
+      );
+      const result = await commit((draft) => {
+        for (const old of receipts) {
+          const receipt = draft.constructionPayments?.[old.id];
+          if (!receipt) continue;
+          if (durable.has(receipt.id)) delete draft.constructionPayments![receipt.id];
+          else
+            refundConstructionMaterials(
+              draft,
+              receipt,
+              sourceIds,
+              useInventoryStore().maxInventorySize
+            );
+        }
+        return 'Construction payments recovered.';
+      });
+      if (result.production) {
+        useProductionStore().data = result.production;
+        useProductionStore().ready = true;
+      }
+      this.message = result.message;
+      return result.success;
+    },
+    async withConstructionPayment(
+      payment: {
+        id: string;
+        playerId: string;
+        cost: Record<string, number>;
+        kit?: { stackId: string; blueprintId: string };
+      },
+      persist: () => Promise<void>,
+      exists: (id: string) => Promise<boolean>
+    ): Promise<boolean> {
+      if (this.pending) return false;
+      this.pending = true;
+      const production = useProductionStore();
+      production.pending++;
+      try {
+        return await this.constructionLock(payment.playerId, () =>
+          useInventoryStore().withExclusiveProductionAccess(payment.playerId, async (commit) => {
+            const update = async (operation: (draft: ProductionDraft) => string) => {
+              const result = await commit(operation);
+              if (result.production) {
+                production.data = result.production;
+                production.ready = true;
+              }
+              this.message = result.message;
+              return result;
+            };
+            if (!(await this.recoverConstructionInside(payment.playerId, exists, update)))
+              return false;
+            const paid = await update((draft) => {
+              payConstructionMaterials(draft, payment.cost, this.sources(), payment);
+              return (
+                'Construction paid directly from inventory and enabled Storage Zones within ' +
+                STORAGE_ACCESS_RADIUS +
+                ' m.'
+              );
+            });
+            if (!paid.success) return false;
+            try {
+              await persist();
+            } catch (error) {
+              // A write may have completed before an adapter rejected. Never refund a durable building.
+              if (!(await exists(payment.id))) {
+                const sourceIds = new Set(
+                  useBuildingStore()
+                    .placedBuildings.filter((s) => s.blueprintId === 'storage_depot_01')
+                    .map((s) => s.id)
+                );
+                const recovered = await update((draft) => {
+                  const held = draft.constructionPayments?.[payment.id];
+                  if (held)
+                    refundConstructionMaterials(
+                      draft,
+                      held,
+                      sourceIds,
+                      useInventoryStore().maxInventorySize
+                    );
+                  return 'Structure was not saved. Materials restored to their original sources.';
+                });
+                if (!recovered.success)
+                  this.message =
+                    'Structure was not saved. A durable material recovery claim is retained. ' +
+                    recovered.message;
+                return false;
+              }
+            }
+            const closed = await update((draft) => {
+              delete draft.constructionPayments?.[payment.id];
+              return 'Structure and direct material payment saved.';
+            });
+            if (!closed.success)
+              this.message =
+                'Structure saved. Its paid receipt is retained for safe recovery on reload.';
+            return true;
+          })
+        );
+      } catch (error) {
+        this.message =
+          error instanceof Error ? error.message : 'Construction payment could not be saved.';
+        return false;
+      } finally {
+        production.pending--;
+        this.pending = false;
+      }
+    },
+    async stage(cost: Record<string, number>): Promise<boolean> {
+      if (this.pending) return false;
+      this.pending = true;
+      try {
+        const p = useProductionStore();
+        if (!p.ready && !(await p.load())) {
+          this.message = p.message;
+          return false;
+        }
+        const success = await p.transact((draft) => {
+          stageMaterials(draft, cost, this.sources(), useInventoryStore().maxInventorySize);
+          return 'Materials staged from Storage Zones within ' + STORAGE_ACCESS_RADIUS + ' m.';
+        });
+        this.message = p.message;
+        return success;
+      } finally {
+        this.pending = false;
+      }
+    },
+  },
+});

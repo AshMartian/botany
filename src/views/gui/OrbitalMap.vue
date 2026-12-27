@@ -1,0 +1,1109 @@
+<template>
+  <section
+    class="orbital-map no_focus_game"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="atlas-title"
+    @keydown.stop
+    :data-view="mode"
+    :data-transitioning="transitioning"
+    :style="{ '--atlas-fade-ms': `${fadeMs}ms` }"
+  >
+    <header class="atlas-header">
+      <div>
+        <span class="eyebrow">TERRAFORM TOGETHER / NAVIGATION</span>
+        <h1 id="atlas-title">Mars <span>orbital atlas</span></h1>
+      </div>
+      <button ref="closeButton" class="close-atlas" @click="close">
+        Return <kbd>M / Esc</kbd>
+      </button>
+    </header>
+    <div class="atlas-body">
+      <main
+        ref="viewport"
+        class="atlas-viewport"
+        @wheel.capture.prevent.stop="zoomWheel"
+        @pointerdown.capture="zoomPointerDown"
+        @pointermove.capture="zoomPointerMove"
+        @pointerup.capture="zoomPointerEnd"
+        @pointercancel.capture="zoomPointerEnd"
+        @lostpointercapture="zoomCaptureLost"
+      >
+        <canvas
+          @touchmove.capture.prevent
+          @mousedown.prevent
+          @contextmenu.prevent
+          ref="planetCanvas"
+          class="planet-canvas atlas-map-layer"
+          :class="{
+            'is-active': mode === 'planet',
+            'is-backdrop': mode === 'surface' && !surfaceCovered,
+          }"
+          :aria-hidden="mode !== 'planet'"
+          :tabindex="mode === 'planet' ? 0 : -1"
+          aria-label="Mars globe. Drag to orbit, scroll to zoom, click to select a destination."
+        />
+        <SurfaceSurvey
+          v-if="surveyMounted"
+          ref="surfaceSurvey"
+          class="atlas-map-layer"
+          :class="{ 'is-active': mode === 'surface' }"
+          :aria-hidden="mode !== 'surface'"
+          :inert="mode !== 'surface'"
+          :active="mode === 'surface' || preparingSurvey"
+          :zoom-out-enabled="!zoomNavigationLocked"
+          external-zoom
+          :entry-span="entrySpan"
+          :globe-available="rendererReady"
+          :projected-pick="projectedPick"
+          :initial-span="entrySpan"
+          :focus="surveyFocus"
+          :selected="selected"
+          :sites="sites"
+          :level="seaLevel"
+          :water="water"
+          :patches="patches"
+          :structures="structures"
+          @select="select"
+          @height="setHeight"
+          @ready="surveyReady = true"
+          @zoomout="returnFromSurvey"
+          @zoom="zoomFactor"
+          @viewchange="surveyViewChanged"
+        />
+        <div v-if="mode === 'planet'" class="planet-caption">
+          <span class="eyebrow">MARS / PLANETARY OVERVIEW</span>
+          <p>One planet. Every place you build.</p>
+          <small
+            >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
+            survey loads chunk imagery and saved terrain edits.</small
+          >
+        </div>
+        <div v-if="renderError" class="render-error" role="alert">
+          {{ renderError }} <button @click="openSurvey">Open surface survey</button>
+        </div>
+      </main>
+      <aside class="atlas-sidebar">
+        <section>
+          <div class="section-label">01 / DESTINATION</div>
+          <h2>{{ selectedSite?.name ?? 'Surface waypoint' }}</h2>
+          <p class="coords">
+            {{ latitude }} · {{ longitude }}<br />PATCH {{ destinationChunk.x }}:{{
+              destinationChunk.z
+            }}
+            · {{ Math.round(selected.x) }}, {{ Math.round(selected.z) }}
+          </p>
+          <p v-if="selectedSite?.estimated" class="notice">
+            Legacy save: position estimated from the current world origin.
+          </p>
+          <div class="destination-actions">
+            <button @click="focusPlayer">Locate my body</button
+            ><button @click="openSurvey">Inspect surface ↗</button>
+          </div>
+          <button class="primary-action" @click="setWaypoint">
+            {{ waypointSet ? 'Waypoint saved ✓' : 'Set waypoint' }}
+          </button>
+        </section>
+        <section>
+          <div class="section-label">02 / FUTURE WATER</div>
+          <label class="toggle"
+            ><input type="checkbox" v-model="water" /> Show potential inundation</label
+          >
+          <label class="water-label" for="future-water"
+            >Planning level <strong>{{ seaLevel }} / 512</strong></label
+          >
+          <input
+            id="future-water"
+            type="range"
+            min="0"
+            max="512"
+            step="1"
+            v-model.number="seaLevel"
+          />
+          <p class="help">
+            Normalized height {{ (seaLevel / 512).toFixed(3) }} · terrain units. TIFF datum
+            calibration pending; this is a scenario, not a maximum ocean prediction.
+          </p>
+          <p class="risk" :class="risk" role="status">{{ riskText }}</p>
+          <p v-if="height !== null" class="help">
+            Ground {{ height.toFixed(1) }} · Clearance {{ (height - seaLevel).toFixed(1) }} units ·
+            {{ heightSource }}
+          </p>
+          <p class="help">
+            Lowland sites stay selectable. Plan to relocate or develop sealed habitats as water
+            rises.
+          </p>
+        </section>
+        <section>
+          <div class="section-label">
+            03 / YOUR SURFACE NETWORK <span>{{ sites.length }}</span>
+          </div>
+          <label class="toggle"
+            ><input type="checkbox" v-model="structures" /> Structures &amp; footprints</label
+          >
+          <label class="toggle"
+            ><input type="checkbox" v-model="patches" /> Terraform patches</label
+          >
+          <label class="toggle"
+            ><input type="checkbox" v-model="snap" /> Snap globe selection to structures</label
+          >
+          <div class="site-list" aria-label="Built structures">
+            <button
+              v-for="site in sites"
+              :key="site.id"
+              :aria-pressed="site.id === selectedSiteId"
+              @click="chooseSite(site)"
+            >
+              <span>◇ {{ site.name }}</span
+              ><small>{{
+                site.estimated
+                  ? 'ESTIMATED'
+                  : `PATCH ${chunkAt(site.position).x}:${chunkAt(site.position).z}`
+              }}</small>
+            </button>
+            <p v-if="!sites.length" class="help">
+              Your saved structures will appear here. Select one to snap to its location.
+            </p>
+          </div>
+          <div class="destination-actions" v-if="sites.length">
+            <button @click="cycleSite(-1)">← Previous</button
+            ><button @click="cycleSite(1)">Next structure →</button>
+          </div>
+        </section>
+        <section class="prototype-section">
+          <div class="section-label">DEVELOPMENT TRAVEL</div>
+          <p class="help">
+            Prototype transfer moves your current body instantly. Ship flight, fuel costs and
+            deployed-body control transfer are planned.
+          </p>
+          <label v-if="risk === 'lowland' || risk === 'shore' || risk === 'unknown'" class="toggle"
+            ><input type="checkbox" v-model="acceptRisk" />
+            {{
+              risk === 'unknown'
+                ? 'Proceed with unverified elevation'
+                : 'Accept future flood exposure'
+            }}</label
+          >
+          <button
+            class="transfer-action"
+            :disabled="transferring || (!acceptRisk && risk !== 'highland')"
+            @click="transfer"
+          >
+            {{ transferring ? 'Transferring…' : 'Prototype transfer to destination' }}
+          </button>
+          <p v-if="transferError" class="notice" role="alert">{{ transferError }}</p>
+        </section>
+      </aside>
+    </div>
+    <footer class="atlas-footer">
+      <span
+        ><i class="cyan"></i> Structures <i class="white"></i> Active body
+        <i class="green"></i> Moss patches <i class="amber"></i> Destination</span
+      ><span>{{
+        mode === 'planet'
+          ? 'Select a place, then inspect or travel'
+          : 'Survey uses existing chunk imagery · footprints are schematic'
+      }}</span>
+    </footer>
+  </section>
+</template>
+
+<script setup lang="ts">
+import performanceService from '@/services/PerformanceService';
+import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { Vector3 } from '@babylonjs/core';
+import PlanetRenderer from '@/models/navigation/PlanetRenderer';
+import { latitudeScale, type AtlasView } from '@/models/navigation/AtlasViewScale';
+import { AtlasZoomInput } from '@/models/navigation/AtlasZoomInput';
+import {
+  chunkAt,
+  clampPoint,
+  floodRisk,
+  resolveStructurePosition,
+  type MapPoint,
+} from '@/models/navigation/AtlasCoordinates';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useTerrainStore } from '@/stores/terrainStore';
+import { useAppStore } from '@/stores/appStore';
+import { useNavigationStore } from '@/stores/navigationStore';
+import WorldManager from '@/models/terrain/WorldManager';
+import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import SurfaceSurvey from './SurfaceSurvey.vue';
+
+const app = useAppStore();
+const buildings = useBuildingStore();
+const terrain = useTerrainStore();
+const navigation = useNavigationStore();
+const origin = WorldManager.getGlobalPlayerPosition();
+const playerPoint = SharedPlayerState.getInstance().getVirtualPosition() ?? origin;
+const selected = ref<MapPoint>(clampPoint(navigation.waypoint ?? playerPoint));
+const surveyFocus = ref<MapPoint>({ ...selected.value });
+const selectedSiteId = ref<string | null>(null);
+const mode = ref<'planet' | 'surface'>('planet');
+const surveyMounted = ref(false);
+const rendererReady = ref(false);
+const surfaceCovered = ref(false);
+let backdropTimer: ReturnType<typeof setTimeout> | null = null;
+const entrySpan = ref(768);
+const preparingSurvey = ref(false);
+const surveyReady = ref(false);
+const surfaceSurvey = ref<InstanceType<typeof SurfaceSurvey>>();
+const viewport = ref<HTMLElement>();
+const zoomPointers = new Map<number, { x: number; y: number }>();
+let pinching = false;
+let pinchDistance = 0;
+let pendingZoomReturn = false;
+function currentZoomView(): AtlasView {
+  if ((mode.value === 'surface' || preparingSurvey.value) && surfaceSurvey.value)
+    return { point: surfaceSurvey.value.getViewCenter(), span: surfaceSurvey.value.getSpan() };
+  return renderer?.getGroundView() ?? { point: selected.value, span: entrySpan.value };
+}
+function reconcileZoom(): void {
+  if (!renderer || mode.value !== 'surface' || transitioning.value || zoomNavigationLocked.value)
+    return;
+  const view = currentZoomView();
+  if (pendingZoomReturn && view.span >= 960) openPlanet(view.point, view.span, true);
+}
+function applyZoomSpan(span: number): void {
+  const previous = currentZoomView().span;
+  if (span > previous) pendingZoomReturn = span >= 960;
+  else if (span < previous) pendingZoomReturn = false;
+  renderer?.setZoomSpan(span);
+  if (mode.value === 'surface' || preparingSurvey.value) surfaceSurvey.value?.setViewSpan(span);
+  reconcileZoom();
+}
+const zoomInput = new AtlasZoomInput({
+  readSpan: () => currentZoomView().span,
+  applySpan: applyZoomSpan,
+  limits: () => ({
+    min: Math.max(16 * latitudeScale(currentZoomView().point), renderer?.getMinimumSpan() ?? 0),
+    max: renderer?.getMaximumSpan() ?? 100000,
+  }),
+});
+function zoomWheel(event: WheelEvent): void {
+  zoomInput.wheel(event.deltaY, event.deltaMode, viewport.value?.clientHeight ?? 1);
+}
+function zoomFactor(factor: number): void {
+  zoomInput.pinch(factor);
+}
+function zoomPointerDown(event: PointerEvent): void {
+  if (event.pointerType !== 'touch') return;
+  zoomPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (zoomPointers.size < 2) return;
+  event.preventDefault();
+  event.stopPropagation();
+  zoomInput.cancel();
+  renderer?.cancelOrbitGesture();
+  surfaceSurvey.value?.cancelGesture();
+  pinching = true;
+  pinchDistance = zoomPointerDistance();
+  for (const id of zoomPointers.keys()) viewport.value?.setPointerCapture(id);
+}
+function zoomPointerDistance(): number {
+  const [a, b] = [...zoomPointers.values()];
+  return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+}
+function zoomPointerMove(event: PointerEvent): void {
+  if (!zoomPointers.has(event.pointerId)) return;
+  zoomPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  if (!pinching) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const distance = zoomPointerDistance();
+  if (distance > 0 && pinchDistance > 0) zoomInput.pinch(pinchDistance / distance);
+  pinchDistance = distance;
+}
+function zoomPointerEnd(event: PointerEvent): void {
+  if (!zoomPointers.delete(event.pointerId)) return;
+  if (pinching) {
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  pinchDistance = zoomPointerDistance();
+  if (!zoomPointers.size) pinching = false;
+}
+function zoomCaptureLost(event: PointerEvent): void {
+  if (event.target === viewport.value) zoomPointerEnd(event);
+}
+const fadeMs = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ? 0 : 420;
+const transitioning = ref(false);
+let transitionTarget: 'planet' | 'surface' | null = null;
+let transitionSerial = 0;
+let transitionTimer: ReturnType<typeof setTimeout> | null = null;
+let transitionFrame: number | null = null;
+let preloadTimer: ReturnType<typeof setTimeout> | null = null;
+let releasePreload: (() => void) | null = null;
+const zoomNavigationLocked = ref(false);
+let zoomLockTimer: ReturnType<typeof setTimeout> | null = null;
+const seaLevel = computed({
+  get: () => navigation.planningWaterLevel,
+  set: (value: number) => navigation.setWaterLevel(value),
+});
+const water = ref(true);
+const patches = ref(true);
+const structures = ref(true);
+const snap = ref(true);
+const height = ref<number | null>(null);
+const heightSource = ref('unavailable');
+const acceptRisk = ref(false);
+const transferring = ref(false);
+const transferError = ref('');
+const renderError = ref('');
+const planetCanvas = ref<HTMLCanvasElement>();
+const closeButton = ref<HTMLButtonElement>();
+let renderer: PlanetRenderer | null = null;
+let disposed = false;
+const previousFocus = document.activeElement as HTMLElement | null;
+const sites = computed(() =>
+  buildings.placedBuildings.map((building) => {
+    const blueprint = buildings.availableBlueprints.find((bp) => bp.id === building.blueprintId);
+    const q = building.rotation;
+    return {
+      id: building.id,
+      name: blueprint?.name ?? building.blueprintId,
+      position: clampPoint(resolveStructurePosition(building, origin)),
+      radius: blueprint?.footprintRadius ?? 2.2,
+      yaw: Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x)),
+      estimated: !building.globalPosition,
+    };
+  })
+);
+const selectedSite = computed(() => sites.value.find((site) => site.id === selectedSiteId.value));
+const destinationChunk = computed(() => chunkAt(selected.value));
+const latitude = computed(() => {
+  const lat = 90 - (selected.value.z / WorldManager.WORLD_HEIGHT) * 180;
+  return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}`;
+});
+const longitude = computed(
+  () => `${((selected.value.x / WorldManager.WORLD_WIDTH) * 360).toFixed(2)}°E`
+);
+const waypointSet = computed(
+  () => navigation.waypoint?.x === selected.value.x && navigation.waypoint?.z === selected.value.z
+);
+const risk = computed(() => floodRisk(height.value, seaLevel.value));
+const riskText = computed(
+  () =>
+    ({
+      unknown: 'Elevation unverified · inspect the surface before planning a base.',
+      lowland: 'Below planning water level · future flood exposure.',
+      shore: 'Near planning shoreline · choose higher ground for a lasting base.',
+      highland: 'Above planning water level · assess slope and resources before landing.',
+    })[risk.value]
+);
+function close(): void {
+  app.setMapOpen(false);
+}
+function select(point: MapPoint, siteId?: string): void {
+  let chosen = siteId ? sites.value.find((site) => site.id === siteId) : undefined;
+  if (!chosen && snap.value && structures.value && mode.value === 'planet') {
+    // A quarter chunk is close enough to snap at planet scale; seam-aware distance.
+    let best = 32;
+    for (const site of sites.value) {
+      const rawDx = Math.abs(site.position.x - point.x);
+      const distance = Math.hypot(
+        Math.min(rawDx, WorldManager.WORLD_WIDTH - rawDx),
+        site.position.z - point.z
+      );
+      if (distance < best) {
+        best = distance;
+        chosen = site;
+      }
+    }
+  }
+  selected.value = clampPoint(chosen?.position ?? point);
+  selectedSiteId.value = chosen?.id ?? null;
+  height.value = null;
+  acceptRisk.value = false;
+  transferError.value = '';
+  renderer?.setDestination(selected.value);
+}
+function chooseSite(site: (typeof sites.value)[number]): void {
+  select(site.position, site.id);
+  renderer?.focus(site.position);
+  surveyFocus.value = { ...site.position };
+}
+function cycleSite(direction: number): void {
+  const count = sites.value.length;
+  if (!count) return;
+  const index = sites.value.findIndex((site) => site.id === selectedSiteId.value);
+  chooseSite(sites.value[(index + direction + count) % count]);
+}
+function focusPlayer(): void {
+  select(playerPoint);
+  renderer?.focus(playerPoint);
+  surveyFocus.value = { ...playerPoint };
+}
+function cancelTransitionWork(): void {
+  transitionTarget = null;
+  releasePreload?.();
+  if (backdropTimer !== null) clearTimeout(backdropTimer);
+  backdropTimer = null;
+  if (transitionTimer !== null) clearTimeout(transitionTimer);
+  if (transitionFrame !== null) cancelAnimationFrame(transitionFrame);
+  transitionTimer = null;
+  transitionFrame = null;
+  if (zoomLockTimer !== null) clearTimeout(zoomLockTimer);
+  zoomLockTimer = null;
+}
+function setGlobeRendering(visible: boolean): void {
+  renderer?.setVisible(visible);
+  performanceService.setSurveyBackdrop(mode.value === 'surface' && visible && rendererReady.value);
+}
+function completeTransition(target: 'planet' | 'surface', serial: number): void {
+  if (disposed || serial !== transitionSerial) return;
+  mode.value = target;
+  preparingSurvey.value = false;
+  zoomNavigationLocked.value = true;
+  zoomLockTimer = setTimeout(() => {
+    zoomNavigationLocked.value = false;
+    zoomLockTimer = null;
+    reconcileZoom();
+  }, 500);
+  const finish = () => {
+    if (disposed || serial !== transitionSerial) return;
+    transitionTimer = null;
+    transitioning.value = false;
+    transitionTarget = null;
+    setGlobeRendering(mode.value === 'planet' || !surfaceCovered.value);
+    reconcileZoom();
+  };
+  if (fadeMs) transitionTimer = setTimeout(finish, fadeMs);
+  else finish();
+}
+function projectedPick(xNorm: number, yNorm: number): { point: MapPoint; siteId?: string } | null {
+  return renderer?.projectedPick(xNorm, yNorm) ?? null;
+}
+function surveyViewChanged(view: AtlasView & { covered: boolean }): void {
+  if (transitionTarget === 'planet') return;
+  if (mode.value !== 'surface' && !preparingSurvey.value) return;
+  renderer?.setGroundView(view.point, view.span);
+  surfaceCovered.value = view.covered;
+  if (backdropTimer !== null) clearTimeout(backdropTimer);
+  backdropTimer = null;
+  if (!view.covered) setGlobeRendering(true);
+  else if (mode.value === 'surface' && !transitioning.value) {
+    const stop = () => {
+      backdropTimer = null;
+      if (!disposed && mode.value === 'surface' && surfaceCovered.value && !transitioning.value)
+        setGlobeRendering(false);
+    };
+    if (fadeMs) backdropTimer = setTimeout(stop, fadeMs);
+    else stop();
+  }
+}
+function waitForFirstData(prepared: Promise<unknown>): Promise<void> {
+  return new Promise((resolve) => {
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      if (preloadTimer !== null) clearTimeout(preloadTimer);
+      preloadTimer = null;
+      if (releasePreload === finish) releasePreload = null;
+      resolve();
+    };
+    releasePreload = finish;
+    preloadTimer = setTimeout(finish, 180);
+    void prepared.then(finish, finish);
+  });
+}
+async function enterSurvey(point: MapPoint, span: number, automatic = false): Promise<void> {
+  if (automatic && (mode.value !== 'planet' || transitioning.value || zoomNavigationLocked.value))
+    return;
+  if (!Number.isFinite(span) || span <= 0) return;
+  renderer?.setGroundView(point, span);
+  surfaceCovered.value = false;
+  setGlobeRendering(true);
+  entrySpan.value = span;
+  const serial = ++transitionSerial;
+  const firstDetail = !surveyMounted.value;
+  cancelTransitionWork();
+  transitionTarget = 'surface';
+  transitioning.value = true;
+  zoomNavigationLocked.value = true;
+  preparingSurvey.value = true;
+  surveyFocus.value = clampPoint(point);
+  surveyMounted.value = true;
+  for (const chunk of window.terrainManager?.loadedChunks.values() ?? [])
+    void chunk.flushPendingSplatOverrides();
+  await nextTick();
+  if (disposed || serial !== transitionSerial) return;
+  const prepared = Promise.resolve(
+    surfaceSurvey.value?.prepareView(surveyFocus.value, renderer?.getGroundView().span ?? span)
+  );
+  if (firstDetail && fadeMs) await waitForFirstData(prepared);
+  if (disposed || serial !== transitionSerial) return;
+  if (!surveyReady.value) {
+    transitioning.value = false;
+    preparingSurvey.value = false;
+    renderError.value = 'The surface survey could not draw on this device.';
+    return;
+  }
+  // Establish the incoming layer's first painted layout before changing its opacity.
+  planetCanvas.value?.getBoundingClientRect();
+  if (fadeMs)
+    transitionFrame = requestAnimationFrame(() => {
+      transitionFrame = null;
+      completeTransition('surface', serial);
+    });
+  else completeTransition('surface', serial);
+}
+function openSurvey(): void {
+  void enterSurvey(selected.value, renderer?.getGroundView().span ?? entrySpan.value);
+}
+function zoomIntoSurface(view?: AtlasView): boolean {
+  if (mode.value !== 'planet' || transitioning.value || zoomNavigationLocked.value) return false;
+  const footprint = view ??
+    renderer?.getGroundView() ?? { point: selected.value, span: entrySpan.value };
+  void enterSurvey(footprint.point, footprint.span, true);
+  return true;
+}
+function openPlanet(point?: MapPoint, span = entrySpan.value, automatic = false): void {
+  if (automatic && (mode.value !== 'surface' || transitioning.value || zoomNavigationLocked.value))
+    return;
+  pendingZoomReturn = false;
+  const center = clampPoint(point ?? surfaceSurvey.value?.getViewCenter() ?? surveyFocus.value);
+  const serial = ++transitionSerial;
+  cancelTransitionWork();
+  transitionTarget = 'planet';
+  transitioning.value = true;
+  zoomNavigationLocked.value = true;
+  preparingSurvey.value = false;
+  renderer?.returnToGlobe(center, span);
+  setGlobeRendering(true);
+  if (fadeMs)
+    transitionFrame = requestAnimationFrame(() => {
+      transitionFrame = null;
+      completeTransition('planet', serial);
+    });
+  else completeTransition('planet', serial);
+}
+function returnFromSurvey(point: MapPoint, span: number): void {
+  openPlanet(point, span, true);
+}
+function setHeight(point: MapPoint, value: number | null, source: string): void {
+  if (point.x !== selected.value.x || point.z !== selected.value.z) return;
+  height.value = value;
+  heightSource.value = source;
+}
+function setWaypoint(): void {
+  navigation.setWaypoint(selected.value);
+}
+async function transfer(): Promise<void> {
+  if (!window.game || transferring.value) {
+    transferError.value = 'Game is not ready for travel.';
+    return;
+  }
+  transferring.value = true;
+  transferError.value = '';
+  try {
+    const success = await window.game.teleportToVirtualPosition(
+      new Vector3(selected.value.x, 0, selected.value.z)
+    );
+    if (success) close();
+    else
+      transferError.value =
+        'Transfer failed. Destination retained; try again when terrain is available.';
+  } catch (error) {
+    console.error('Atlas transfer failed:', error);
+    transferError.value = 'Transfer failed. Destination retained for retry.';
+  } finally {
+    transferring.value = false;
+  }
+}
+function updateSites(): void {
+  const moss = patches.value
+    ? Object.values(terrain.chunks)
+        .filter((chunk) => chunk.splatOverrides?.some((texel) => texel.r > 0))
+        .map((chunk) => {
+          const [x, z] = chunk.chunkId.split('_').map(Number);
+          return { x: x * 128 + 64, z: z * 128 + 64 };
+        })
+    : [];
+  renderer?.setSites(structures.value ? sites.value : [], playerPoint, moss);
+}
+function key(event: KeyboardEvent): void {
+  if (
+    event.code === 'Escape' ||
+    (event.code === 'KeyM' && !(event.target as HTMLElement).closest('input, textarea, select'))
+  ) {
+    event.preventDefault();
+    event.stopPropagation();
+    close();
+  }
+  if (event.key === 'Tab') {
+    const root = closeButton.value?.closest('section');
+    const focusable = root?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input, [tabindex="0"]'
+    );
+    if (!focusable?.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+}
+watch([sites, structures, patches], updateSites);
+watch(mode, (value) => {
+  performanceService.setScope(value === 'planet' ? 'globe' : 'survey');
+  performanceService.setSurveyBackdrop(
+    value === 'surface' && rendererReady.value && (!surfaceCovered.value || transitioning.value)
+  );
+});
+watch([seaLevel, water], () => renderer?.setWaterLevel(seaLevel.value, water.value));
+watch(() => terrain.lastUpdated, updateSites);
+watch([selected, seaLevel], () => {
+  acceptRisk.value = false;
+});
+onMounted(async () => {
+  performanceService.setScope('globe');
+  closeButton.value?.focus();
+  document.addEventListener('keydown', key, true);
+  try {
+    if (!planetCanvas.value) return;
+    renderer = new PlanetRenderer(planetCanvas.value, select, zoomIntoSurface, true);
+    rendererReady.value = true;
+    renderer.focus(selected.value);
+    renderer.setDestination(selected.value);
+    renderer.setWaterLevel(seaLevel.value, water.value);
+    updateSites();
+  } catch {
+    renderError.value = 'The 3D globe could not start on this device.';
+  }
+  await terrain.loadAtlasPatches();
+  if (!disposed) updateSites();
+});
+onBeforeUnmount(() => {
+  zoomInput.dispose();
+  zoomPointers.clear();
+  performanceService.setScope('surface');
+  performanceService.setSurveyBackdrop(false);
+  disposed = true;
+  transitionSerial++;
+  cancelTransitionWork();
+  document.removeEventListener('keydown', key, true);
+  renderer?.dispose();
+  void nextTick(() => previousFocus?.isConnected && previousFocus.focus());
+});
+</script>
+
+<style scoped>
+.orbital-map {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  z-index: 500;
+  display: flex;
+  flex-direction: column;
+  background: #07101b;
+  color: #e5edf2;
+  font:
+    14px/1.45 Arial,
+    sans-serif;
+}
+.orbital-map * {
+  box-sizing: border-box;
+}
+.atlas-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 18px 26px;
+  border-bottom: 1px solid #263441;
+  background: #0c1724;
+}
+.eyebrow,
+.section-label {
+  font: 10px/1.5 monospace;
+  letter-spacing: 1.5px;
+  color: #9cb1bf;
+}
+h1 {
+  font-size: 25px;
+  margin: 3px 0 0;
+  font-weight: 600;
+  letter-spacing: -0.6px;
+}
+h1 span {
+  font-weight: 300;
+  color: #c1cdd5;
+}
+button {
+  cursor: pointer;
+  border: 1px solid #354858;
+  border-radius: 5px;
+  padding: 9px 12px;
+  font: inherit;
+  background: #142331;
+  color: #dceaf0;
+}
+button:hover {
+  background: #243c4d;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid #a1e6ff;
+  outline-offset: 3px;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: wait;
+}
+
+kbd {
+  font: 10px monospace;
+  color: #91aaba;
+  margin-left: 12px;
+}
+.atlas-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.atlas-viewport {
+  touch-action: none;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background: #02050d;
+}
+.atlas-map-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: center center;
+  transition:
+    opacity var(--atlas-fade-ms, 420ms) cubic-bezier(0.22, 0.61, 0.36, 1),
+    transform var(--atlas-fade-ms, 420ms) cubic-bezier(0.22, 0.61, 0.36, 1);
+}
+.atlas-map-layer.is-backdrop {
+  opacity: 1;
+  transition: none;
+}
+.atlas-map-layer.is-active {
+  opacity: 1;
+  pointer-events: auto;
+}
+.planet-canvas.atlas-map-layer {
+  transform: none;
+}
+.surface-survey.atlas-map-layer {
+  transform: none;
+}
+.atlas-map-layer.is-active {
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas-map-layer {
+    transition: none;
+  }
+  .planet-canvas.atlas-map-layer,
+  .surface-survey.atlas-map-layer {
+    transform: none;
+  }
+}
+.planet-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  touch-action: none;
+}
+.planet-caption {
+  position: absolute;
+  bottom: 30px;
+  left: 28px;
+  pointer-events: none;
+}
+.planet-caption p {
+  font-size: 22px;
+  margin: 7px 0;
+}
+.planet-caption small {
+  color: #8fa9ba;
+  line-height: 1.7;
+}
+.atlas-sidebar {
+  width: 330px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  background: #101d2b;
+  border-left: 1px solid #293b49;
+  padding: 0 20px;
+}
+.atlas-sidebar section {
+  padding: 20px 0;
+  border-bottom: 1px solid #2b3a48;
+}
+.section-label {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+h2 {
+  font-size: 18px;
+  font-weight: 500;
+  margin: 7px 0;
+}
+.coords {
+  font: 11px/1.9 monospace;
+  color: #a8c3ce;
+}
+.destination-actions {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0;
+}
+.destination-actions button {
+  flex: 1;
+  font-size: 11px;
+  padding: 9px 5px;
+}
+.primary-action {
+  width: 100%;
+  background: #9bd8e8;
+  color: #102633;
+  font-weight: bold;
+  border-color: #c0f1ff;
+}
+.primary-action:hover {
+  background: #c0f1ff;
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 9px 0;
+  font-size: 12px;
+}
+input[type='checkbox'],
+input[type='range'] {
+  accent-color: #8cdceb;
+}
+input[type='range'] {
+  width: 100%;
+}
+.water-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #b3c7d1;
+  margin: 14px 0 7px;
+}
+.help {
+  color: #9fb4c0;
+  font-size: 11px;
+  line-height: 1.65;
+  margin: 9px 0 0;
+}
+.risk {
+  padding: 11px;
+  border-left: 2px solid #8297a7;
+  background: #192b3b;
+  font-size: 12px;
+}
+.risk.lowland,
+.risk.shore {
+  border-color: #e6ad64;
+  color: #f3ca90;
+}
+.risk.highland {
+  border-color: #8bcdaa;
+  color: #b5dfc8;
+}
+.notice {
+  font-size: 11px;
+  line-height: 1.6;
+  color: #f6c887;
+}
+.site-list {
+  max-height: 180px;
+  overflow-y: auto;
+  margin-top: 14px;
+}
+.site-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  margin: 4px 0;
+  font-size: 12px;
+  gap: 8px;
+}
+.site-list button[aria-pressed='true'] {
+  border-color: #9cdfed;
+  background: #234251;
+}
+.site-list small {
+  font: 8px monospace;
+  color: #98b8c7;
+  flex-shrink: 0;
+}
+.transfer-action {
+  width: 100%;
+  margin-top: 12px;
+  font-size: 12px;
+  border-style: dashed;
+}
+.atlas-footer {
+  padding: 10px 26px;
+  font: 10px monospace;
+  color: #9cb0bc;
+  border-top: 1px solid #2b3b48;
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+}
+.atlas-footer i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin: 0 5px 0 10px;
+}
+.cyan {
+  background: #8ce8ff;
+}
+.white {
+  background: #fff;
+}
+.green {
+  background: #67dd9d;
+}
+.amber {
+  background: #ffd48a;
+}
+.render-error {
+  position: absolute;
+  top: 20px;
+  left: 20px;
+  right: 20px;
+  background: #263547;
+  padding: 20px;
+}
+@media (max-width: 800px) {
+  .atlas-header {
+    gap: 12px;
+    padding: 12px;
+    flex-wrap: wrap;
+  }
+  h1 {
+    font-size: 20px;
+  }
+
+  .atlas-sidebar {
+    width: 270px;
+    padding: 0 12px;
+  }
+  .planet-caption p {
+    font-size: 16px;
+  }
+  .atlas-footer {
+    padding: 8px;
+  }
+  .atlas-footer > span:last-child {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .atlas-body {
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .atlas-viewport {
+    flex: none;
+    height: clamp(190px, 38dvh, 300px);
+  }
+  .atlas-sidebar {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .planet-caption {
+    bottom: 12px;
+    left: 12px;
+  }
+  .planet-caption p {
+    display: none;
+  }
+  .atlas-header .eyebrow {
+    font-size: 8px;
+  }
+  .close-atlas kbd {
+    display: none;
+  }
+}
+@media (pointer: coarse) {
+  button {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+  input[type='range'] {
+    height: 44px;
+  }
+  input[type='checkbox'] {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+  }
+  .toggle {
+    min-height: 44px;
+  }
+  .atlas-header {
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .atlas-sidebar {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .atlas-footer {
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+    flex-shrink: 0;
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .atlas-header {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+  .atlas-header .eyebrow {
+    display: none;
+  }
+  .atlas-header h1 {
+    font-size: 18px;
+  }
+
+  .close-atlas kbd {
+    display: none;
+  }
+  .atlas-sidebar {
+    width: 280px;
+  }
+  .planet-caption {
+    bottom: 8px;
+    left: 12px;
+  }
+  .planet-caption p {
+    display: none;
+  }
+}
+</style>

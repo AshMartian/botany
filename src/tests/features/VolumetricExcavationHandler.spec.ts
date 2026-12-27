@@ -1,0 +1,126 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { PickingInfo, Vector3, type AbstractMesh } from '@babylonjs/core';
+import { newExcavation } from '@/models/terrain/ExcavationState';
+import { newOreState } from '@/models/terrain/UndergroundOre';
+import { useExcavationToolStore } from '@/stores/excavationToolStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useColonyStore } from '@/stores/colonyStore';
+
+const fake = vi.hoisted(() => ({ cut: vi.fn() }));
+vi.mock('@/services/ExcavationService', () => ({ excavationService: () => fake }));
+import { VolumetricExcavationHandler } from '@/services/interactionHandlers/VolumetricExcavationHandler';
+
+function hit(volume = true): PickingInfo {
+  const picked = new PickingInfo();
+  picked.pickedPoint = Vector3.Zero();
+  picked.pickedMesh = {
+    metadata: volume ? { volumetricTerrain: true } : { isTerrainChunk: true },
+  } as AbstractMesh;
+  return picked;
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  fake.cut.mockReset();
+  localStorage.clear();
+  setActivePinia(createPinia());
+  useProductionStore().ready = true;
+  useExcavationToolStore().ready = true;
+  useExcavationToolStore().enabled = true;
+  vi.spyOn(Date, 'now').mockReturnValue(10000000);
+});
+
+describe('manual excavation interaction safeguards', () => {
+  it('requires the enabled tool for both native terrain and already excavated walls', async () => {
+    const handler = new VolumetricExcavationHandler();
+    expect(handler.canInteract(hit())).toBe(true);
+    expect(handler.canInteract(hit(false))).toBe(true);
+    useExcavationToolStore().enabled = false;
+    expect(handler.canInteract(hit())).toBe(false);
+    expect(handler.canInteract(hit(false))).toBe(false);
+    await handler.onInteract(hit());
+    expect(fake.cut).not.toHaveBeenCalled();
+  });
+
+  it('persists cooldown proportional to exact output volume and enforces it after reload', async () => {
+    const production = useProductionStore();
+    const inventory = useInventoryStore();
+    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const transact = vi.spyOn(production, 'transact').mockImplementation(async (operation) => {
+      const draft = {
+        production: JSON.parse(JSON.stringify(production.data)),
+        items: [...inventory.items],
+        polarSpent: {},
+      };
+      production.message = operation(draft);
+      production.data = draft.production;
+      inventory.items = draft.items;
+      return true;
+    });
+    fake.cut.mockReturnValue({
+      state: { ...newExcavation(), removedVolume: 12 },
+      removedVolume: 12,
+      regolithVolume: 12,
+      removedRegions: {},
+      regolith: 3,
+      ore: newOreState(),
+      oreItems: {},
+    });
+    await new VolumetricExcavationHandler().onInteract(hit());
+    expect(production.data.excavation?.manualReadyAt).toBe(10003000);
+    expect(inventory.items.reduce((n, item) => n + item.quantity, 0)).toBe(3);
+    production.data = JSON.parse(JSON.stringify(production.data));
+    const reloaded = new VolumetricExcavationHandler();
+    expect(reloaded.getInteractionText()[0]).toMatch(/3s/);
+    await reloaded.onInteract(hit());
+    expect(transact).toHaveBeenCalledTimes(1);
+    expect(fake.cut).toHaveBeenCalledTimes(1);
+    expect(earn).toHaveBeenCalledExactlyOnceWith(3);
+  });
+
+  it('rechecks durable cooldown inside a queued transaction before previewing or granting stock', async () => {
+    const production = useProductionStore();
+    vi.spyOn(production, 'transact').mockImplementation(async (operation) => {
+      const draft = {
+        production: {
+          ...production.data,
+          excavation: { ...newExcavation(), manualReadyAt: 10001000 },
+        },
+        items: [],
+        polarSpent: {},
+      };
+      expect(() => operation(draft)).toThrow(/cooling/);
+      return false;
+    });
+    await new VolumetricExcavationHandler().onInteract(hit());
+    expect(fake.cut).not.toHaveBeenCalled();
+    expect(useInventoryStore().items).toEqual([]);
+  });
+
+  it('awards no progression XP when a previewed grant fails to commit', async () => {
+    const production = useProductionStore();
+    const earn = vi.spyOn(useColonyStore(), 'earn');
+    fake.cut.mockReturnValue({
+      state: { ...newExcavation(), removedVolume: 12 },
+      removedVolume: 12,
+      regolithVolume: 12,
+      removedRegions: {},
+      regolith: 3,
+      ore: newOreState(),
+      oreItems: {},
+    });
+    vi.spyOn(production, 'transact').mockImplementation(async (operation) => {
+      operation({
+        production: JSON.parse(JSON.stringify(production.data)),
+        items: [],
+        polarSpent: {},
+      });
+      return false;
+    });
+    await new VolumetricExcavationHandler().onInteract(hit());
+    expect(earn).not.toHaveBeenCalled();
+    expect(production.data.excavation).toBeUndefined();
+  });
+});

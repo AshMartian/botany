@@ -1,0 +1,49 @@
+import { Resource } from '../Resource';
+
+export class Soil extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'soil',
+      name: 'Soil',
+      quantity,
+      stackable: true,
+      maxStackSize: 20,
+      iconPath: '/resources/graphics/textures/items/soil.svg',
+    });
+  }
+  override getDescription() {
+    return 'Dig fertile patches or reclaim habitat waste. Feed mycelium, a glasshouse or a living dome.';
+  }
+}
+export class MyceliumCulture extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'mycelium_culture',
+      name: 'Mycelium Culture',
+      quantity,
+      stackable: true,
+      maxStackSize: 20,
+      placeableBlueprintId: 'mycelium_bed_01',
+      iconPath: '/resources/graphics/textures/items/mycelium_culture.svg',
+    });
+  }
+  override getDescription() {
+    return 'Plant a surface bed. Supply water or soil to spread hyphae.';
+  }
+}
+export class DomeSpore extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'dome_spore',
+      name: 'Dome Spore',
+      quantity,
+      stackable: false,
+      maxStackSize: 1,
+      placeableBlueprintId: 'living_dome_01',
+      iconPath: '/resources/graphics/textures/items/dome_spore.svg',
+    });
+  }
+  override getDescription() {
+    return 'Plant to grow a living dome. Mature domes produce more spores.';
+  }
+}

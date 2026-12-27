@@ -71,13 +71,7 @@ export default defineComponent({
 
     // Compute image source based on item ID
     const itemImageSrc = computed(() => {
-      // If the item has a getImageUrl method, use it
-      if (itemClass && itemClass.iconPath) {
-        return itemClass.iconPath;
-      }
-
-      // Otherwise, use a default path based on item ID
-      return `/resources/graphics/items/${props.item.id.toLowerCase()}.png`;
+      return props.item.iconPath || inventoryStore.getItemClass(props.item)?.iconPath;
     });
 
     // Handle drag start
@@ -105,7 +99,10 @@ export default defineComponent({
       onDragEnd,
       isDragging,
       tooltipRef,
-      rarity: itemClass?.getRarity(),
+      rarity:
+        itemClass && 'getRarity' in itemClass && typeof itemClass.getRarity === 'function'
+          ? itemClass.getRarity()
+          : 'Common',
       description: itemClass?.getDescription(),
     };
   },

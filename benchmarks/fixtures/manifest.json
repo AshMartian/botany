@@ -1,0 +1,15 @@
+{
+  "version": "synthetic-terrain-v1",
+  "resolution": 128,
+  "meaning": "Deterministic bounded slopes for benchmark isolation; not physical Mars elevation or network validation.",
+  "files": {
+    "terrain-v1.raw": {
+      "sha256": "92d6f5b1ac9969009d0098b8eef397db430b20025aa9e44c04cbe796a397a5af",
+      "bytes": 32768
+    },
+    "survey-v1.png": {
+      "sha256": "5c30511b327f8f66a7bd901f791abe0e5f24b51a8097f30121a73698f853a51d",
+      "bytes": 2906
+    }
+  }
+}

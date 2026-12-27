@@ -1,0 +1,52 @@
+export interface VolumePoint {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface VolumeProtectedColumn {
+  x: number;
+  z: number;
+  radius: number;
+  top: number;
+  bottom: number;
+}
+
+/** Persisted brush coordinates and protected supports are in world space. */
+export interface VolumeBrush {
+  id: string;
+  center: VolumePoint;
+  radius: number;
+  protectedColumns?: VolumeProtectedColumn[];
+}
+
+/** Disjoint material bodies, expressed in the patch's global metric chart. */
+export interface VolumeCutRegion {
+  id: string;
+  center: VolumePoint;
+  radius: number;
+}
+
+/** A terrain grid sector. Heights are global Y; origin.y is the solid floor. */
+export interface VolumePatch {
+  key: string;
+  origin: VolumePoint;
+  width: number;
+  depth: number;
+  nx: number;
+  nz: number;
+  heights: number[];
+  cuts: VolumeBrush[];
+}
+
+/** Positions are relative to patch.origin; indices use Babylon's winding. */
+export interface VolumeMeshData {
+  positions: Float32Array;
+  indices: Uint32Array;
+  volume: number;
+}
+
+export interface VolumeCutPreview extends VolumeMeshData {
+  removedVolume: number;
+  updatedPatch: VolumePatch;
+}

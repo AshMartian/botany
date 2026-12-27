@@ -1,0 +1,498 @@
+import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
+import { beltKey, isModular } from './FactoryEnergy';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
+import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
+import { getMachineDemandKw, getMachineGenerationKw, MachineRegistry } from './MachineSDK';
+import {
+  bufferCapacity,
+  usedCapacity,
+  recipeInputs,
+  PRODUCTION_CYCLE_SECONDS,
+  type ProductionState,
+  type ProductionSite,
+  type ProductionUnit,
+} from './Production';
+import { CAPACITY, PIPE, TANK, type Circuit } from './Irrigation';
+import { ROVER_BATTERY_WH } from './ServiceJobs';
+import { waterSpans } from './WaterSpans';
+
+export type Signal = 'running' | 'blocked' | 'ready' | 'paused';
+export interface Reading {
+  state: Signal;
+  label: string;
+  detail: string;
+  progress?: number;
+  /** Next batch shortage, after allocating inputs to earlier bays. */
+  need?: { itemId: string; quantity: number };
+  // Follow an upstream supplier, downstream buffer or a stopped port.
+  follow?: string;
+}
+const reading = (
+  state: Signal,
+  label: string,
+  detail: string,
+  follow?: string,
+  progress?: number
+): Reading => ({ state, label, detail, follow, progress });
+const blocked = (label: string, detail: string, follow?: string) =>
+  reading('blocked', label, detail, follow);
+const power = () => blocked('No grid power', 'Enable a generator or reduce demand on the grid.');
+const rate = (n: number) => Number(n.toFixed(2)) + ' L/min';
+type Order = Pick<ProductionUnit, 'recipeId' | 'batches' | 'status' | 'progress'>;
+
+export interface FlowContext {
+  sites: readonly ProductionSite[];
+  data: ProductionState;
+  circuits: ReadonlyMap<string, Circuit>;
+  stored: Record<string, number>;
+  disabled: Record<string, boolean>;
+  efficiency: number;
+  level: number;
+}
+
+// Both the moving scene markers and the inspection labels use this verdict.
+// A committed transfer can leave the source at its reserve even while the last tick says Moving.
+export function readRoute(
+  l: SiteLine,
+  {
+    all,
+    disabled,
+    links,
+    data,
+    efficiency,
+    circuits,
+    water,
+  }: {
+    all: ReadonlyMap<string, ProductionSite>;
+    disabled: Record<string, boolean>;
+    links: ReadonlySet<string>;
+    data: ProductionState;
+    efficiency: number;
+    circuits: ReadonlyMap<string, Circuit>;
+    water: ReturnType<typeof waterSpans>;
+  }
+): Reading {
+  if (l.paused) return reading('paused', 'Paused', 'Resume this line to restore its connection.');
+  const dest = all.get(l.to);
+  if (!dest || !all.has(l.from)) return blocked('Port missing', 'Choose a new endpoint.');
+  for (const id of [l.from, l.to]) {
+    if (data.recovery?.['building:' + id]?.phase === 'reserved')
+      return blocked('Port closing', 'Finish or cancel dismantling.', id);
+    if (disabled[id])
+      return blocked(
+        id === l.from ? 'Source off' : 'Destination off',
+        'Enable the stopped endpoint.',
+        id
+      );
+  }
+  if (l.kind === 'wire')
+    return links.has(l.from)
+      ? reading('running', 'Live', 'This wire carries a live connection from a generator.')
+      : blocked('No supply', 'Connect the upstream pylon to a generator.', l.from);
+  if (l.kind === 'pipe') {
+    const flow = water(l.from, l.to);
+    if (flow)
+      return reading(
+        'running',
+        rate(Math.abs(flow)),
+        flow > 0
+          ? 'Water is moving to the destination.'
+          : 'Water is moving back toward the first port.',
+        flow > 0 ? l.to : l.from
+      );
+    for (const id of [l.from, l.to]) {
+      const c = circuits.get(id);
+      if (c && /Dry|No |offline/.test(c.status))
+        return blocked(c.status, 'Check the water source, power and inlet.', id);
+    }
+    return reading(
+      'ready',
+      'No flow',
+      'No water is crossing this span. Check demand and other connections.'
+    );
+  }
+  const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
+  if (payer) {
+    if (!data.units[payer]?.meter?.runningLines.includes(l.id))
+      return blocked('Belt unpowered', 'Check the factory battery and supply cable.', payer);
+  } else if (!efficiency) return power();
+  const stock = data.units[l.from]?.stock[l.item] ?? 0;
+  const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
+  if (destSize >= bufferCapacity(dest.blueprintId))
+    return blocked(
+      'Destination full',
+      'Take items from the receiving buffer or add an output route.',
+      l.to
+    );
+  if (stock <= l.reserve) {
+    const why = l.reserve
+      ? 'Keeping ' + l.reserve + ' at pickup. Lower the reserve or supply more.'
+      : 'Supply ' + item(l.item) + ' at the pickup buffer.';
+    return blocked(l.reserve ? 'Reserve ' + l.reserve : 'No ' + item(l.item), why, l.from);
+  }
+  if (l.status !== 'Moving')
+    return reading(
+      'ready',
+      'Starting',
+      'Ports have stock and space. Waiting for the next powered tick.'
+    );
+  const seconds = (l.fast ? 2 : 4) / (payer ? 1 : efficiency);
+  return reading(
+    'running',
+    '1 per ' + Number(seconds.toFixed(1)) + ' s',
+    stock + ' ' + item(l.item) + ' at pickup · ' + l.reserve + ' reserved',
+    l.to,
+    l.progress / 4
+  );
+}
+
+/** Read the same committed stocks, orders, links and power limits as the simulation. */
+export function automationFlow({
+  sites,
+  data,
+  circuits,
+  stored,
+  disabled,
+  efficiency,
+  level,
+}: FlowContext) {
+  const all = new Map(sites.map((s) => [s.id, s])),
+    lines = data.lines ?? [],
+    links = wiredSites(sites, disabled, lines);
+  const water = waterSpans(circuits);
+  const throughput = new Map<string, number>();
+  for (const [id, route] of circuits)
+    for (const target of route.links) {
+      const flow = water(id, target.id),
+        from = flow > 0 ? id : target.id;
+      throughput.set(from, (throughput.get(from) ?? 0) + Math.abs(flow));
+    }
+  const reserved = (id: string) => data.recovery?.['building:' + id]?.phase === 'reserved';
+  const lineReadings = new Map<string, Reading>(),
+    machines = new Map<string, Reading>();
+  const context = { all, disabled, links, data, efficiency, circuits, water };
+  for (const l of lines) lineReadings.set(l.id, readRoute(l, context));
+  function machine(s: ProductionSite): Reading | undefined {
+    const { id, blueprintId: type } = s,
+      unit = data.units[id],
+      status = unit?.status ?? '',
+      c = circuits.get(id);
+    const spec = MachineRegistry.get(type);
+    const demand = spec ? getMachineDemandKw(spec) : 0,
+      generation = spec ? getMachineGenerationKw(spec) : 0;
+    if (reserved(id))
+      return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
+    if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
+    if (generation)
+      return reading('running', '+' + generation + ' kW', 'Supplying the shared power grid.');
+    if (type === 'power_pylon_01')
+      return links.has(id)
+        ? reading('running', 'Relay live', 'Connected to a generator.')
+        : blocked('Unpowered relay', 'Wire the pylon to a generator.');
+    if (/away|region inactive|outside loaded|out of region/i.test(status))
+      return reading('paused', 'Away', status);
+    if (!efficiency && demand && type !== 'replicator_01' && !isModular(s)) return power();
+    if (c) {
+      const storage =
+        type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L · ' : '';
+      if (/No |offline|Dry/.test(c.status))
+        return blocked(
+          c.status,
+          storage +
+            (c.status === 'Dry lens'
+              ? 'Relocate the pump to fresh ice.'
+              : 'Check power, the water source and selected inlet.'),
+          c.source?.id
+        );
+      const flow = type === PIPE ? (throughput.get(id) ?? 0) : c.litresPerMinute;
+      return reading(
+        flow ? 'running' : 'ready',
+        flow ? rate(flow) : type === TANK ? (stored[id] ?? 0).toFixed(1) + ' L' : c.status,
+        storage + (flow && c.status === 'Idle' ? 'Supplying storage' : c.status)
+      );
+    }
+    const used = unit ? usedCapacity(unit) : 0,
+      capacity = bufferCapacity(type),
+      space = used + ' / ' + capacity;
+    if (type === LAB) {
+      const work = data.biology?.research ?? 0;
+      return reading(
+        work === 96
+          ? 'ready'
+          : /Waiting|Raise|Grow|Free|Paused/.test(status)
+            ? 'blocked'
+            : 'running',
+        work + ' / 96 research',
+        status || 'Awaiting staff',
+        undefined,
+        work / 96
+      );
+    }
+    if (type === MAT || type === DOME || type === GLASSHOUSE) {
+      const h = data.biology?.beds[id];
+      const patch = data.biology?.patches[id];
+      const value =
+        type === MAT
+          ? patch?.quality
+          : type === DOME && (h?.growth ?? 0) < 1
+            ? h?.growth
+            : h?.forest;
+      const label =
+        type === MAT
+          ? ' soil quality'
+          : type === DOME && (h?.growth ?? 0) < 1
+            ? ' membrane'
+            : ' forest';
+      const detail = h?.pods ? h.pods + ' ripe · ' + status : status;
+      return reading(
+        h?.pods || value === 1
+          ? 'ready'
+          : h?.nutrients || (type === DOME && h?.growth !== 1)
+            ? 'running'
+            : 'blocked',
+        Math.floor((value ?? 0) * 100) + '%' + label,
+        detail,
+        undefined,
+        value
+      );
+    }
+    if (type === COMPOSTER) {
+      const soil = unit?.stock.soil ?? 0;
+      const r = reading(
+        soil ? 'ready' : status === 'Reclaiming soil' ? 'running' : 'blocked',
+        soil + ' soil ready',
+        status,
+        undefined,
+        (unit?.progress ?? 0) / 8
+      );
+      if (!soil && !unit?.stock.regolith) r.need = { itemId: 'regolith', quantity: 1 };
+      return r;
+    }
+    if (type === 'storage_depot_01')
+      return reading(
+        used >= capacity ? 'blocked' : 'ready',
+        space + ' items',
+        used >= capacity
+          ? 'Make room for deliveries.'
+          : 'Stored items are available for transfers and construction.',
+        undefined,
+        used / capacity
+      );
+    if (type === 'replicator_01' || type === 'industrial_factory_01') {
+      if (/needs recovery/.test(status))
+        return blocked(status, 'Check the factory layout in the console.');
+      // Bay orders share a buffer. Allocate in slot order, on a private copy,
+      // so two bays cannot both claim the same inputs.
+      const available = { ...unit?.stock };
+      const inspectOrder = (order: Order, index?: number): Reading => {
+        const bay = index === undefined ? null : unit?.bays?.[index];
+        if (bay && index !== undefined) {
+          if (bay.off) return blocked('Powered off', 'Switch the machine on to resume.');
+          if (unit?.meter && !unit.meter.powered.includes(index))
+            return blocked(
+              'Power deficit',
+              unit.meter.connected
+                ? 'Disconnect idle loads or cable another generator.'
+                : 'Wire a generator to the factory or a relay.'
+            );
+          if (unit?.belts?.some((b) => b.from === index && b.cargo))
+            return blocked('Output queued', 'Clear the receiving machine or resume its conveyor.');
+        }
+        const recipe = order.recipeId && CraftingRegistry.getById(order.recipeId);
+        if (!recipe || !order.batches)
+          return reading(
+            'ready',
+            order.status === 'Batch order complete' ? 'Order complete' : 'No order',
+            space + ' items · Select a recipe and save a batch count.'
+          );
+        if ((recipe.level ?? 1) > level)
+          return blocked(
+            'Level ' + recipe.level + ' required',
+            'Choose a recipe available at your colony level.'
+          );
+        const inputs = Object.entries(recipeInputs(recipe.id));
+        for (const [resource, q] of inputs) {
+          const inlet = unit?.belts?.find((b) => b.to === index && b.item === resource);
+          const short = q - ((inlet ? bay?.received : available)?.[resource] ?? 0);
+          if (inlet && short > 0) {
+            const powerLost = unit?.meter && !unit.meter.runningBelts.includes(beltKey(inlet));
+            if (inlet.off || powerLost)
+              return blocked(
+                inlet.off ? 'Belt off' : 'Belt unpowered',
+                'Restore the conveyor feeding ' + item(resource) + '.'
+              );
+            if (inlet.cargo)
+              return reading('ready', 'Incoming ' + item(resource), 'Conveyor load in transit.');
+            if (inlet.from !== -1)
+              return blocked(
+                'Awaiting ' + item(resource),
+                'Check machine ' + (inlet.from + 1) + ' and its supply.'
+              );
+          }
+          if (short <= 0) continue;
+          const feed =
+            lines.find(
+              (l) =>
+                l.kind === 'belt' &&
+                l.to === id &&
+                l.item === resource &&
+                lineReadings.get(l.id)?.state === 'running'
+            ) ?? lines.find((l) => l.kind === 'belt' && l.to === id && l.item === resource);
+          const route = feed && lineReadings.get(feed.id);
+          if (used >= capacity)
+            return blocked('Input buffer full', 'Clear space for ' + item(resource) + '.');
+          return {
+            ...blocked(
+              'Need ' + short + ' ' + item(resource),
+              recipe.name +
+                ' · ' +
+                (route
+                  ? 'Feed conveyor · ' + route.label
+                  : 'Load from your pack or connect a feed conveyor.'),
+              feed?.id
+            ),
+            need: { itemId: resource, quantity: short },
+          };
+        }
+        if (used - inputs.reduce((n, [, q]) => n + q, 0) + recipe.outputQuantity > capacity)
+          return blocked('Output full', 'Collect finished stock or connect a conveyor.');
+        for (const [resource, q] of inputs)
+          if (!unit?.belts?.some((b) => b.to === index && b.item === resource))
+            available[resource] -= q;
+        const fraction = order.progress / PRODUCTION_CYCLE_SECONDS;
+        return reading(
+          'running',
+          item(recipe.outputItemId) + ' · ' + Math.floor(fraction * 100) + '%',
+          recipe.name +
+            ' · ' +
+            order.batches +
+            (order.batches === 1 ? ' batch left · ' : ' batches left · ') +
+            space +
+            ' items',
+          undefined,
+          fraction
+        );
+      };
+      // Older factories only have a top-level order.
+      const bays = unit?.bays;
+      if (bays || isModular(s)) {
+        if (!bays?.some(Boolean))
+          return reading(
+            'ready',
+            'Empty bays',
+            'Install a machine in a factory bay to start production.'
+          );
+        const queue = bays.flatMap((bay, i) =>
+          bay?.batches ? [{ slot: i + 1, read: inspectOrder(bay, i) }] : []
+        );
+        if (!queue.length)
+          return reading(
+            'ready',
+            'No orders',
+            space + ' items · Schedule batches on an installed machine.'
+          );
+        const stopped = queue.find((row) => row.read.state !== 'running');
+        const summary = queue
+          .map(({ slot, read }) => 'Bay ' + slot + ' · ' + read.label)
+          .join(' / ');
+        if (stopped)
+          return {
+            ...stopped.read,
+            label: 'Bay ' + stopped.slot + ' · ' + stopped.read.label,
+            detail: stopped.read.detail + ' · ' + summary,
+          };
+        return reading(
+          'running',
+          queue.length + ' running',
+          summary,
+          undefined,
+          queue[0].read.progress
+        );
+      }
+      return unit
+        ? inspectOrder(unit)
+        : reading('ready', 'No order', 'Choose a recipe and set the batch count.');
+    }
+    if (type === 'hauler_01') {
+      const battery =
+        Math.round(((unit?.energyWh ?? ROVER_BATTERY_WH) * 100) / ROVER_BATTERY_WH) + '% battery';
+      const load = unit?.cargo
+        ? unit.cargo.quantity + ' ' + item(unit.cargo.itemId)
+        : unit?.itemId
+          ? item(unit.itemId)
+          : '';
+      const detail = [status, load, battery].filter(Boolean).join(' · ');
+      if (
+        /empty|blocked|unavailable|held|full|missing|unloaded|not loaded|exceeds|waiting|stopped|obstruct/i.test(
+          status
+        )
+      )
+        return blocked(
+          status.split(' · ')[0],
+          detail,
+          /pickup stock/i.test(status)
+            ? unit?.sourceId
+            : /buffer full/i.test(status)
+              ? unit?.destinationId
+              : unit?.service?.padId
+        );
+      if (
+        status.startsWith('Select pickup') &&
+        unit?.sourceId &&
+        (!all.has(unit.sourceId) || !all.has(unit.destinationId ?? ''))
+      )
+        return blocked('Stop missing', 'Select a new pickup or delivery buffer.');
+      if (!unit?.sourceId && !unit?.service && !unit?.cargo)
+        return reading('ready', 'No route', 'Choose pickup, delivery and cargo. ' + battery);
+      return reading(
+        'running',
+        unit.service ? status.split(' · ')[0] : unit.cargo ? load : 'Pickup · ' + load,
+        detail,
+        unit.cargo ? unit.destinationId : unit.sourceId
+      );
+    }
+    if (type === 'excavator_01' || type === 'polar_harvester_01') {
+      if (used >= capacity)
+        return blocked('Output full', 'Route stock to storage or move items to your pack.');
+      if (
+        /exhausted|unavailable|blocked|survey|missing|unable|outside|failed|obstruct|protected|unsafe/i.test(
+          status
+        )
+      )
+        return blocked(status.split(' · ')[0], status);
+      const ore = unit?.oreDepositId && data.ore?.deposits[unit.oreDepositId];
+      const output = ore ? ore.itemId : status.startsWith('Collecting ') ? status.slice(11) : '';
+      return reading(
+        status && !status.startsWith('Paused') ? 'running' : 'ready',
+        output ? item(output) + ' · ' + (unit?.stock[output] ?? 0) : status || 'Starting',
+        (status ? status.replace(/_/g, ' ') + ' · ' : '') + space + ' items',
+        undefined,
+        (unit?.progress ?? 0) / (type === 'excavator_01' ? 5 : 10)
+      );
+    }
+    if (type === 'rover_pad_01') {
+      if (unit?.maintenanceTarget && !unit.stock.maintenance_kit)
+        return {
+          ...blocked('Need a repair kit', 'Deliver a Maintenance Kit to service nearby machines.'),
+          need: { itemId: 'maintenance_kit', quantity: 1 },
+        };
+      return reading(
+        unit?.maintenanceTarget ? 'running' : 'ready',
+        (unit?.stock.maintenance_kit ?? 0) + ' kits',
+        status || 'Service depot ready'
+      );
+    }
+    if (demand)
+      return reading(
+        'ready',
+        Number((demand * (links.has(id) ? 0.9 : 1)).toFixed(2)) + ' kW demand',
+        'Grid supply ' + Math.round(efficiency * 100) + '%'
+      );
+  }
+  for (const site of sites) {
+    const result = machine(site);
+    if (result) machines.set(site.id, result);
+  }
+  return { machines, lines: lineReadings, water };
+}

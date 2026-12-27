@@ -7,6 +7,7 @@ import alea from 'alea';
  * Base abstract Spawner class that all specific spawners will extend.
  * Provides common functionality and required method signatures for spawners.
  */
+const pendingNodes = new WeakSet<ResourceNode>();
 export abstract class Spawner {
   protected scene: Scene;
   protected prefabPath = '';
@@ -182,40 +183,49 @@ export abstract class Spawner {
    * @param nodeId The ID of the resource node
    * @param playerId The ID of the interacting player
    * @param mesh The mesh being interacted with
+   * @param hitPoint Optional world-space raycast hit point for localized effects/chipping
    * @returns True if interaction was successful
    */
   public async interactWithResource(
     nodeId: string,
     playerId: string,
-    mesh: AbstractMesh
+    mesh: AbstractMesh,
+    hitPoint?: Vector3
   ): Promise<boolean> {
     if (!mesh.metadata) return false;
 
     const { chunkId } = mesh.metadata;
     const node = await this.terrainStore.getResourceNode(chunkId, nodeId);
 
-    if (!node || node.mined) return false;
+    if (!node || node.mined || pendingNodes.has(node)) return false;
+    pendingNodes.add(node);
+    try {
+      // Handle the interaction based on the resource type
+      const success = await this.handleResourceInteraction(node, playerId, mesh, hitPoint);
 
-    // Handle the interaction based on the resource type
-    const success = await this.handleResourceInteraction(node, playerId, mesh);
+      if (success) {
+        // Update the resource node state
+        const remainingQuantity = await this.updateResourceState(node, playerId);
 
-    if (success) {
-      // Update the resource node state
-      const remainingQuantity = await this.updateResourceState(node, playerId);
+        if (remainingQuantity <= 0) {
+          // Resource is fully depleted
+          await this.terrainStore.mineResourceNode(chunkId, nodeId);
+          this.disposeMesh(mesh);
+        } else {
+          await this.terrainStore.updateResourceNode(chunkId, nodeId, {
+            quantity: remainingQuantity,
+          });
+          // Update the mesh to reflect new quantity
+          this.updateMesh(mesh, { ...node, quantity: remainingQuantity });
+        }
 
-      if (remainingQuantity <= 0) {
-        // Resource is fully depleted
-        await this.terrainStore.mineResourceNode(chunkId, nodeId);
-        this.disposeMesh(mesh);
-      } else {
-        // Update the mesh to reflect new quantity
-        this.updateMesh(mesh, { ...node, quantity: remainingQuantity });
+        return true;
       }
 
-      return true;
+      return false;
+    } finally {
+      pendingNodes.delete(node);
     }
-
-    return false;
   }
 
   /**
@@ -225,7 +235,8 @@ export abstract class Spawner {
   protected abstract handleResourceInteraction(
     node: ResourceNode,
     playerId: string,
-    mesh: AbstractMesh
+    mesh: AbstractMesh,
+    hitPoint?: Vector3
   ): Promise<boolean>;
 
   /**

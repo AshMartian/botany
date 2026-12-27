@@ -1,5 +1,24 @@
-import { Mesh, Vector3, VertexData, Scene as BabylonScene } from '@babylonjs/core';
-import { useTerrainStore } from '@/stores/terrainStore'; // Keep the import
+import { activeOreFrame, engineToOre } from './OreCoordinates';
+import { isExcavatedSector } from './ExcavationSupport';
+import { useProductionStore } from '@/stores/productionStore';
+import { brushRadius, shovelPlan, type EarthSample, type ShovelMode } from './ShovelBrush';
+import { foundationContains, rotationYaw } from '../building/FoundationFootprint';
+import type { FlattenFootprint } from './TerrainEarthworks';
+import { Mesh, VertexBuffer, Scene as BabylonScene } from '@babylonjs/core';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { useTerrainStore, VertexProperties } from '@/stores/terrainStore';
+import WorldManager from './WorldManager';
+import { computeTerrainSurfaceNormals } from './TerrainNormals';
+import { syncSkirtVertexHeights } from './HeightmapParser';
+import type TerrainChunk from './TerrainChunk';
+import { computeBrushSamples, getAffectedNeighborChunks } from './TerrainBrush';
+import {
+  computeFlattenPlan,
+  computeRegolithBalance,
+  EarthworksPlan,
+  FlattenVertexDelta,
+} from './TerrainEarthworks';
 
 /**
  * Singleton class that handles all terrain modifications in one place
@@ -21,8 +40,8 @@ export default class TerrainModificationManager {
   private isProcessing = false;
   private batchTimeoutMs = 50; // Increased to reduce update frequency
 
-  // Cross-chunk handling for boundary modifications
-  private chunkSize = 512; // Standard chunk size
+  // Cross-chunk handling for boundary modifications (aligned with WorldManager.chunkSize)
+  private chunkSize = WorldManager.chunkSize;
   private resolution = 128; // Standard resolution
 
   private constructor() {
@@ -43,27 +62,162 @@ export default class TerrainModificationManager {
     this.scene = scene;
   }
 
+  /** Leave one vertex-spacing of support around placed structures so adjacent
+   * scoops and placement blend skirts cannot undermine their foundations.
+   */
+  private protectedSurface(ignoreCenter?: {
+    x: number;
+    z: number;
+  }): (x: number, z: number) => boolean {
+    const margin = this.chunkSize / (this.resolution - 1);
+    const excavation = useProductionStore().data.excavation;
+    const origin = engineToOre({x:0,y:0,z:0});
+    const footprints = useBuildingStore()
+      .placedBuildings.filter(
+        (site) =>
+          site.blueprintId !== 'hauler_01' &&
+          (!ignoreCenter ||
+            Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) > 0.001)
+      )
+      .map((site) => ({
+        ...site.position,
+        footprint: site.foundationFootprint, yaw: rotationYaw(site.rotation),
+        radius: (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) + margin,
+      }));
+    return (x, z) =>
+      isExcavatedSector(excavation, x+origin.x, z+origin.z, margin, activeOreFrame()) ||
+      footprints.some((site) => site.footprint
+        ? foundationContains(site.footprint, x-site.x, z-site.z, site.yaw, margin)
+        : (x - site.x) ** 2 + (z - site.z) ** 2 <= site.radius ** 2);
+  }
+
+  /** Quote a stroke against a snapshot. Recheck after the inventory write so
+   * an unloaded chunk or a newly placed foundation cannot consume payment. */
+  public planShovel(chunkId: string, point: { x: number; y: number; z: number }, mode: ShovelMode) {
+    const primary = this.findChunkMesh(chunkId);
+    if (!primary) return;
+    const [cx, cz] = chunkId.split('_').map(Number);
+    const size = this.resolution - 1,
+      spacing = this.chunkSize / size;
+    const radius = brushRadius(mode);
+    const x0 = (point.x - primary.position.x) / spacing;
+    const z0 = (point.z - primary.position.z) / spacing;
+    const affected = getAffectedNeighborChunks({
+      chunkX: cx,
+      chunkY: cz,
+      centerX: x0,
+      centerZ: z0,
+      radiusInVertices: radius / spacing,
+      resolution: this.resolution,
+    });
+    const protectedAt = this.protectedSurface();
+    if (protectedAt(point.x, point.z)) return;
+    type Copy = { id: string; mesh: Mesh; index: number; x: number; z: number };
+    const grid = new Map<string, EarthSample & { copies: Copy[] }>();
+    for (const { chunkX, chunkY, centerX, centerZ } of [
+      { chunkX: cx, chunkY: cz, centerX: x0, centerZ: z0 },
+      ...affected,
+    ]) {
+      const id = chunkX + '_' + chunkY;
+      const mesh = this.findChunkMesh(id);
+      const p = mesh?.getVerticesData(VertexBuffer.PositionKind);
+      if (!mesh || !p || !mesh.getIndices() || this.modificationLocks.get(id)) return;
+      const r = radius / spacing;
+      for (let z = Math.max(0, Math.ceil(centerZ - r)); z <= Math.min(size, centerZ + r); z++) {
+        for (let x = Math.max(0, Math.ceil(centerX - r)); x <= Math.min(size, centerX + r); x++) {
+          const distance = Math.hypot(x - centerX, z - centerZ) * spacing;
+          if (
+            distance >= radius ||
+            protectedAt(mesh.position.x + x * spacing, mesh.position.z + z * spacing)
+          )
+            continue;
+          const index = z * this.resolution + x;
+          const gx = chunkX * size + x,
+            gz = chunkY * size + z,
+            key = gx + ',' + gz;
+          const v = grid.get(key) ?? {
+            x: gx,
+            z: gz,
+            height: p[index * 3 + 1] + mesh.position.y,
+            distance,
+            copies: [] as Copy[],
+          };
+          v.copies.push({ id, mesh, index, x, z });
+          grid.set(key, v);
+        }
+      }
+    }
+    const { edits, cost } = shovelPlan([...grid.values()], mode, point.y);
+    return {
+      cost,
+      changed: !!edits.length,
+      apply: () => {
+        const blocked = this.protectedSurface();
+        const touched = new Map<string, Mesh>();
+        if (!edits.length || blocked(point.x, point.z)) return false;
+        for (const { v } of edits)
+          for (const { id, mesh, index, x, z } of v.copies) {
+            const p = mesh.getVerticesData(VertexBuffer.PositionKind);
+            if (
+              !p ||
+              mesh.isDisposed() ||
+              this.findChunkMesh(id) !== mesh ||
+              this.modificationLocks.get(id) ||
+              this.pendingUpdates.get(id)?.has(index) ||
+              blocked(mesh.position.x + x * spacing, mesh.position.z + z * spacing) ||
+              Math.abs(p[index * 3 + 1] + mesh.position.y - v.height) > 0.001
+            )
+              return false;
+            touched.set(id, mesh);
+          }
+        for (const { v, delta } of edits)
+          for (const { id, index, x, z } of v.copies) {
+            if (!this.pendingUpdates.has(id)) this.pendingUpdates.set(id, new Map());
+            this.pendingUpdates.get(id)!.set(index, [x, z, delta]);
+          }
+        for (const [id, mesh] of touched) {
+          this.processBatchUpdate(id, 0.0001);
+          mesh.metadata?.terrainChunk?.paintSplatAtLocal?.(
+            point.x - mesh.position.x,
+            point.z - mesh.position.z,
+            radius,
+            'dug',
+            0.65
+          );
+        }
+        return true;
+      },
+    };
+  }
+
   /**
    * Modify terrain at a specific point in a chunk
    * This is the main public API for terrain modification
    */
   public modifyTerrainAtPoint(
     chunkId: string,
-    worldX: number,
-    worldZ: number,
+    engineX: number,
+    engineZ: number,
     radius: number,
-    heightDelta: number
-  ): void {
+    heightDelta: number,
+    paintChannel?: 'moss' | 'dug'
+  ): boolean {
+    // Ensure scene reference is up to date even if initialized before GameScene
+    if (!this.scene && globalThis.scene) {
+      this.scene = globalThis.scene;
+    }
+
     // Find the mesh for this chunk
     const mesh = this.findChunkMesh(chunkId);
-    if (!mesh) return;
+    if (!mesh) return false;
 
     const [chunkX, chunkY] = chunkId.split('_').map(Number);
-    if (isNaN(chunkX) || isNaN(chunkY)) return;
+    if (isNaN(chunkX) || isNaN(chunkY)) return false;
 
-    // Convert world position to local chunk position
-    const localX = worldX - chunkX * this.chunkSize;
-    const localZ = worldZ - chunkY * this.chunkSize;
+    // Convert engine-space hit position to local chunk position directly via mesh.position
+    // (immune to floating-origin shifts between engine space and global space)
+    const localX = engineX - mesh.position.x;
+    const localZ = engineZ - mesh.position.z;
 
     // Convert to vertex grid coordinates
     const spacing = this.chunkSize / (this.resolution - 1);
@@ -71,128 +225,304 @@ export default class TerrainModificationManager {
     const vertexZ = Math.round(localZ / spacing);
 
     // Calculate radius in vertex space
-    const radiusVertices = Math.ceil(radius / spacing);
+    const radiusVertices = Math.max(1, Math.ceil(radius / spacing));
 
-    // Check if modification might affect neighboring chunks
-    const affectsNeighbors = this.checkNeighborChunks(vertexX, vertexZ, radiusVertices);
+    // Modify the primary chunk geometry
+    let applied = this.modifyTerrainInRadius(
+      chunkId,
+      radiusVertices,
+      vertexX,
+      vertexZ,
+      heightDelta
+    );
 
-    // Modify the primary chunk
-    this.modifyTerrainInRadius(chunkId, radiusVertices, vertexX, vertexZ, heightDelta);
-
-    // Handle neighbor chunks if needed
-    if (affectsNeighbors.length > 0) {
-      this.handleNeighborChunks(
-        affectsNeighbors,
-        chunkX,
-        chunkY,
-        vertexX,
-        vertexZ,
-        radiusVertices,
-        heightDelta
+    // Dynamically paint the chunk splat map (dug regolith when excavating, or explicit channel)
+    const activeChannel = paintChannel ?? (heightDelta < 0 ? 'dug' : undefined);
+    if (applied && activeChannel && mesh.metadata?.terrainChunk?.paintSplatAtLocal) {
+      mesh.metadata.terrainChunk.paintSplatAtLocal(
+        localX,
+        localZ,
+        radius * 1.25,
+        activeChannel,
+        0.85
       );
     }
-  }
 
-  /**
-   * Check if modification affects neighboring chunks
-   */
-  private checkNeighborChunks(centerX: number, centerZ: number, radius: number): string[] {
-    const affectedNeighbors: string[] = [];
-
-    // Check edge proximity (we consider a vertex "near edge" if it's within radius of chunk border)
-    const nearLeftEdge = centerX - radius <= 0;
-    const nearRightEdge = centerX + radius >= this.resolution - 1;
-    const nearTopEdge = centerZ - radius <= 0;
-    const nearBottomEdge = centerZ + radius >= this.resolution - 1;
-
-    if (nearLeftEdge) affectedNeighbors.push('left');
-    if (nearRightEdge) affectedNeighbors.push('right');
-    if (nearTopEdge) affectedNeighbors.push('top');
-    if (nearBottomEdge) affectedNeighbors.push('bottom');
-
-    // Also check diagonals
-    if (nearLeftEdge && nearTopEdge) affectedNeighbors.push('topLeft');
-    if (nearRightEdge && nearTopEdge) affectedNeighbors.push('topRight');
-    if (nearLeftEdge && nearBottomEdge) affectedNeighbors.push('bottomLeft');
-    if (nearRightEdge && nearBottomEdge) affectedNeighbors.push('bottomRight');
-
-    return affectedNeighbors;
-  }
-
-  /**
-   * Handle modifications that affect neighboring chunks
-   */
-  private handleNeighborChunks(
-    neighbors: string[],
-    chunkX: number,
-    chunkY: number,
-    vertexX: number,
-    vertexZ: number,
-    radius: number,
-    heightDelta: number
-  ): void {
+    // Handle neighbor chunks if needed so seams stay watertight
+    const neighbors = getAffectedNeighborChunks({
+      chunkX,
+      chunkY,
+      centerX: vertexX,
+      centerZ: vertexZ,
+      radiusInVertices: radiusVertices,
+      resolution: this.resolution,
+    });
     for (const neighbor of neighbors) {
-      let neighborChunkX = chunkX;
-      let neighborChunkY = chunkY;
-      let neighborVertexX = vertexX;
-      let neighborVertexZ = vertexZ;
+      const neighborChunkId = `${neighbor.chunkX}_${neighbor.chunkY}`;
+      const changed = this.modifyTerrainInRadius(
+        neighborChunkId,
+        radiusVertices,
+        neighbor.centerX,
+        neighbor.centerZ,
+        heightDelta
+      );
+      applied ||= changed;
+      if (changed && activeChannel) {
+        const neighborMesh = this.findChunkMesh(neighborChunkId);
+        if (neighborMesh?.metadata?.terrainChunk?.paintSplatAtLocal) {
+          neighborMesh.metadata.terrainChunk.paintSplatAtLocal(
+            engineX - neighborMesh.position.x,
+            engineZ - neighborMesh.position.z,
+            radius * 1.25,
+            activeChannel,
+            0.85
+          );
+        }
+      }
+    }
+    return applied;
+  }
 
-      switch (neighbor) {
-        case 'left':
-          neighborChunkX--;
-          neighborVertexX += this.resolution - 1;
-          break;
-        case 'right':
-          neighborChunkX++;
-          neighborVertexX -= this.resolution - 1;
-          break;
-        case 'top':
-          neighborChunkY--;
-          neighborVertexZ += this.resolution - 1;
-          break;
-        case 'bottom':
-          neighborChunkY++;
-          neighborVertexZ -= this.resolution - 1;
-          break;
-        case 'topLeft':
-          neighborChunkX--;
-          neighborChunkY--;
-          neighborVertexX += this.resolution - 1;
-          neighborVertexZ += this.resolution - 1;
-          break;
-        case 'topRight':
-          neighborChunkX++;
-          neighborChunkY--;
-          neighborVertexX -= this.resolution - 1;
-          neighborVertexZ += this.resolution - 1;
-          break;
-        case 'bottomLeft':
-          neighborChunkX--;
-          neighborChunkY++;
-          neighborVertexX += this.resolution - 1;
-          neighborVertexZ -= this.resolution - 1;
-          break;
-        case 'bottomRight':
-          neighborChunkX++;
-          neighborChunkY++;
-          neighborVertexX -= this.resolution - 1;
-          neighborVertexZ -= this.resolution - 1;
-          break;
+  /**
+   * Dynamically paint terrain splat map (e.g. moss or dug soil) without modifying elevation.
+   */
+  public paintTerrainAtPoint(
+    chunkId: string,
+    engineX: number,
+    engineZ: number,
+    radius: number,
+    channel: 'moss' | 'dug',
+    strengthDelta = 0.8
+  ): void {
+    if (!this.scene && globalThis.scene) {
+      this.scene = globalThis.scene;
+    }
+    const mesh = this.findChunkMesh(chunkId);
+    if (!mesh?.metadata?.terrainChunk?.paintSplatAtLocal) return;
+
+    const localX = engineX - mesh.position.x;
+    const localZ = engineZ - mesh.position.z;
+    mesh.metadata.terrainChunk.paintSplatAtLocal(localX, localZ, radius, channel, strengthDelta);
+  }
+
+  /**
+   * Preview flattening cut/fill volumes and Regolith cost/yield across the primary chunk
+   * and any overlapping neighbor chunks WITHOUT mutating any meshes.
+   */
+  public previewFlattenAtPoint(
+    chunkId: string,
+    engineX: number,
+    engineZ: number,
+    targetHeight: number,
+    innerRadius: number,
+    blendRadius: number,
+    footprint?: FlattenFootprint
+  ): EarthworksPlan {
+    return this.buildMultiChunkFlattenPlan(
+      chunkId,
+      engineX,
+      engineZ,
+      targetHeight,
+      innerRadius,
+      blendRadius,
+      footprint
+    ).combinedPlan;
+  }
+
+  /**
+   * Flatten terrain around a point across the primary chunk and any overlapping neighbor chunks,
+   * paint the inner pad with the 'dug' splat channel, and flush immediately.
+   */
+  public flattenTerrainAtPoint(
+    chunkId: string,
+    engineX: number,
+    engineZ: number,
+    targetHeight: number,
+    innerRadius: number,
+    blendRadius: number,
+    footprint?: FlattenFootprint
+  ): EarthworksPlan {
+    const { combinedPlan, chunkPlans } = this.buildMultiChunkFlattenPlan(
+      chunkId,
+      engineX,
+      engineZ,
+      targetHeight,
+      innerRadius,
+      blendRadius,
+      footprint
+    );
+
+    for (const { chunkId: targetChunkId, mesh: targetMesh, plan } of chunkPlans) {
+      if (plan.vertexDeltas.length > 0 && !this.modificationLocks.get(targetChunkId)) {
+        let chunkUpdates = this.pendingUpdates.get(targetChunkId);
+        if (!chunkUpdates) {
+          chunkUpdates = new Map<number, number[]>();
+          this.pendingUpdates.set(targetChunkId, chunkUpdates);
+        }
+        for (const d of plan.vertexDeltas) {
+          const currentDelta = chunkUpdates.get(d.vertexIndex) || [d.x, d.z, 0];
+          currentDelta[2] += d.delta;
+          chunkUpdates.set(d.vertexIndex, currentDelta);
+        }
       }
 
-      // Find the neighboring chunk and modify it too
-      const neighborChunkId = `${neighborChunkX}_${neighborChunkY}`;
-      // Check if the neighbor chunk exists in the scene
-      if (this.findChunkMesh(neighborChunkId)) {
-        this.modifyTerrainInRadius(
-          neighborChunkId,
-          radius,
-          neighborVertexX,
-          neighborVertexZ,
-          heightDelta
+      if (innerRadius > 0 && targetMesh.metadata?.terrainChunk?.paintSplatAtLocal) {
+        if (footprint) {
+          const positions = targetMesh.getVerticesData(VertexBuffer.PositionKind);
+          if (positions) for (let i = 0; i < positions.length; i += 3) {
+            const x = positions[i], z = positions[i+2];
+            if (foundationContains(footprint.footprint, x + targetMesh.position.x-engineX, z+targetMesh.position.z-engineZ, footprint.yaw, -0.5))
+              targetMesh.metadata.terrainChunk.paintSplatAtLocal(x, z, 0.7, 'dug', 0.85);
+          }
+        } else targetMesh.metadata.terrainChunk.paintSplatAtLocal(
+          engineX - targetMesh.position.x,
+          engineZ - targetMesh.position.z,
+          innerRadius,
+          'dug',
+          0.85
         );
       }
     }
+
+    this.flush();
+    return combinedPlan;
+  }
+
+  private buildMultiChunkFlattenPlan(
+    chunkId: string,
+    engineX: number,
+    engineZ: number,
+    targetHeight: number,
+    innerRadius: number,
+    blendRadius: number,
+    footprint?: FlattenFootprint
+  ): {
+    combinedPlan: EarthworksPlan;
+    chunkPlans: Array<{ chunkId: string; mesh: Mesh; plan: EarthworksPlan }>;
+  } {
+    const emptyPlan: EarthworksPlan = {
+      targetHeight,
+      fillVolume: 0,
+      cutVolume: 0,
+      netVolume: 0,
+      regolithNeeded: 0,
+      regolithYield: 0,
+      vertexDeltas: [],
+    };
+
+    if (!this.scene && globalThis.scene) {
+      this.scene = globalThis.scene;
+    }
+
+    const primaryMesh = this.findChunkMesh(chunkId);
+    if (!primaryMesh) {
+      return { combinedPlan: emptyPlan, chunkPlans: [] };
+    }
+
+    const [chunkX, chunkY] = chunkId.split('_').map(Number);
+    if (isNaN(chunkX) || isNaN(chunkY)) {
+      return { combinedPlan: emptyPlan, chunkPlans: [] };
+    }
+
+    const localX = engineX - primaryMesh.position.x;
+    const localZ = engineZ - primaryMesh.position.z;
+    const spacing = this.chunkSize / (this.resolution - 1);
+    const vertexX = Math.round(localX / spacing);
+    const vertexZ = Math.round(localZ / spacing);
+    const radiusVertices = Math.max(1, Math.ceil(blendRadius / spacing));
+
+    const candidates: Array<{ chunkId: string; chunkX: number; chunkY: number; mesh: Mesh }> = [
+      { chunkId, chunkX, chunkY, mesh: primaryMesh },
+    ];
+
+    const neighbors = getAffectedNeighborChunks({
+      chunkX,
+      chunkY,
+      centerX: vertexX,
+      centerZ: vertexZ,
+      radiusInVertices: radiusVertices,
+      resolution: this.resolution,
+    });
+    for (const neighbor of neighbors) {
+      const neighborChunkId = `${neighbor.chunkX}_${neighbor.chunkY}`;
+      const neighborMesh = this.findChunkMesh(neighborChunkId);
+      if (neighborMesh) {
+        candidates.push({
+          chunkId: neighborChunkId,
+          chunkX: neighbor.chunkX,
+          chunkY: neighbor.chunkY,
+          mesh: neighborMesh,
+        });
+      }
+    }
+
+    const protectedSurface = this.protectedSurface({ x: engineX, z: engineZ });
+    const maxIdx = this.resolution - 1;
+    const seenGlobalVertices = new Set<string>();
+    const combinedVertexDeltas: FlattenVertexDelta[] = [];
+    const chunkPlans: Array<{ chunkId: string; mesh: Mesh; plan: EarthworksPlan }> = [];
+    let totalFill = 0;
+    let totalCut = 0;
+
+    for (const candidate of candidates) {
+      const positions = candidate.mesh.getVerticesData(VertexBuffer.PositionKind);
+      if (!positions) continue;
+
+      const plan = computeFlattenPlan({
+        positions,
+        resolution: this.resolution,
+        chunkSize: this.chunkSize,
+        centerLocalX: engineX - candidate.mesh.position.x,
+        centerLocalZ: engineZ - candidate.mesh.position.z,
+        targetHeight,
+        innerRadius,
+        blendRadius,
+        footprint,
+      });
+
+      plan.vertexDeltas = plan.vertexDeltas.filter(
+        (delta) =>
+          !protectedSurface(
+            positions[delta.vertexIndex * 3] + candidate.mesh.position.x,
+            positions[delta.vertexIndex * 3 + 2] + candidate.mesh.position.z
+          )
+      );
+      plan.fillVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, d.delta), 0);
+      plan.cutVolume = plan.vertexDeltas.reduce((n, d) => n + Math.max(0, -d.delta), 0);
+      Object.assign(plan, computeRegolithBalance(plan.fillVolume, plan.cutVolume));
+      chunkPlans.push({ chunkId: candidate.chunkId, mesh: candidate.mesh, plan });
+
+      for (const d of plan.vertexDeltas) {
+        const globalKey = `${candidate.chunkX * maxIdx + d.x}_${candidate.chunkY * maxIdx + d.z}`;
+        if (seenGlobalVertices.has(globalKey)) continue;
+        seenGlobalVertices.add(globalKey);
+
+        if (d.delta > 0) {
+          totalFill += d.delta;
+        } else {
+          totalCut += -d.delta;
+        }
+        combinedVertexDeltas.push(d);
+      }
+    }
+
+    const { netVolume, regolithNeeded, regolithYield } = computeRegolithBalance(
+      totalFill,
+      totalCut
+    );
+
+    return {
+      combinedPlan: {
+        targetHeight,
+        fillVolume: totalFill,
+        cutVolume: totalCut,
+        netVolume,
+        regolithNeeded,
+        regolithYield,
+        vertexDeltas: combinedVertexDeltas,
+      },
+      chunkPlans,
+    };
   }
 
   /**
@@ -205,61 +535,50 @@ export default class TerrainModificationManager {
     centerX: number,
     centerZ: number,
     heightDelta: number
-  ): void {
-    // Avoid modifying locked chunks
-    if (this.modificationLocks.get(chunkId)) return;
-
+  ): boolean {
+    if (this.modificationLocks.get(chunkId)) return false;
     const mesh = this.findChunkMesh(chunkId);
-    if (!mesh) return;
-
+    if (!mesh) return false;
     const positions = mesh.getVerticesData('position');
-    if (!positions) return;
+    if (!positions) return false;
+    let changed = false;
 
     // Create or get the map for this chunk's pending updates
-    if (!this.pendingUpdates.has(chunkId)) {
-      this.pendingUpdates.set(chunkId, new Map());
+    let chunkUpdates = this.pendingUpdates.get(chunkId);
+    if (!chunkUpdates) {
+      chunkUpdates = new Map<number, number[]>();
+      this.pendingUpdates.set(chunkId, chunkUpdates);
     }
-    const chunkUpdates = this.pendingUpdates.get(chunkId)!;
 
-    // Apply modification to all vertices within radius with distance-based falloff
-    for (
-      let z = Math.max(0, centerZ - radiusInVertices);
-      z <= Math.min(this.resolution - 1, centerZ + radiusInVertices);
-      z++
-    ) {
-      for (
-        let x = Math.max(0, centerX - radiusInVertices);
-        x <= Math.min(this.resolution - 1, centerX + radiusInVertices);
-        x++
-      ) {
-        // Calculate distance to center (squared)
-        const distSq = (x - centerX) ** 2 + (z - centerZ) ** 2;
+    const [chunkX, chunkY] = chunkId.split('_').map(Number);
+    const samples = computeBrushSamples({
+      chunkX,
+      chunkY,
+      centerX,
+      centerZ,
+      radiusInVertices,
+      resolution: this.resolution,
+      heightDelta,
+    });
 
-        // Skip if outside radius
-        if (distSq > radiusInVertices ** 2) continue;
-
-        // Calculate falloff based on distance (smoother brush)
-        const distance = Math.sqrt(distSq);
-        const falloff = Math.pow(1 - Math.min(1, distance / radiusInVertices), 2); // Quadratic falloff
-
-        // Apply falloff to height delta
-        const scaledDelta = heightDelta * falloff;
-
-        // Skip very small changes
-        if (Math.abs(scaledDelta) < 0.01) continue;
-
-        // Add to pending updates (vertices are identified by their index)
-        const vertexIndex = z * this.resolution + x;
-
-        // If we already have an update for this vertex, add to it
-        const currentDelta = chunkUpdates.get(vertexIndex) || [x, z, 0];
-        currentDelta[2] += scaledDelta;
-        chunkUpdates.set(vertexIndex, currentDelta);
-      }
+    const protectedSurface = this.protectedSurface();
+    for (const sample of samples) {
+      if (
+        protectedSurface(
+          positions[sample.vertexIndex * 3] + mesh.position.x,
+          positions[sample.vertexIndex * 3 + 2] + mesh.position.z
+        )
+      )
+        continue;
+      changed = true;
+      const currentDelta = chunkUpdates.get(sample.vertexIndex) || [sample.x, sample.z, 0];
+      currentDelta[2] += sample.delta;
+      chunkUpdates.set(sample.vertexIndex, currentDelta);
     }
 
     // Schedule batch update if not already scheduled
     this.scheduleBatchUpdate(chunkId);
+    return changed;
   }
 
   /**
@@ -284,7 +603,7 @@ export default class TerrainModificationManager {
   /**
    * Process all pending updates for a chunk in a single batch
    */
-  private processBatchUpdate(chunkId: string): void {
+  private processBatchUpdate(chunkId: string, threshold = 0.05): void {
     // --- ADDED Store Access Here ---
     const terrainStore = useTerrainStore();
     // --- END ADD ---
@@ -306,69 +625,78 @@ export default class TerrainModificationManager {
     this.modificationLocks.set(chunkId, true);
 
     try {
-      // Get a copy of positions to avoid reference issues
-      const positions = [...(mesh.getVerticesData('position') || [])];
+      const rawPositions = mesh.getVerticesData(VertexBuffer.PositionKind);
       const indices = mesh.getIndices();
 
-      if (!positions.length || !indices) {
-        // --- ADDED Lock Release ---
+      if (!rawPositions || !rawPositions.length || !indices) {
         this.isProcessing = false;
         this.modificationLocks.set(chunkId, false);
-        // --- END ADD ---
         return;
       }
 
-      // Prevent noise by debouncing small changes
-      const significantUpdates = Array.from(updates.entries()).filter(
-        ([_, [__, ___, delta]]) => Math.abs(delta) >= 0.05
-      ); // Filter out tiny changes
+      const positions =
+        rawPositions instanceof Float32Array ? rawPositions : new Float32Array(rawPositions);
 
-      // If no significant updates, skip processing
+      // A durable excavation may have replaced this sector while a native brush
+      // waited in the batch queue. Recheck before mutating its immutable source.
+      const excavation = useProductionStore().data.excavation;
+      const origin = engineToOre({x:0,y:0,z:0});
+      const guard = this.chunkSize / (this.resolution - 1);
+      const significantUpdates = Array.from(updates.entries()).filter(
+        ([vertexIndex, [, , delta]]) => Math.abs(delta) >= threshold &&
+          !isExcavatedSector(excavation, positions[vertexIndex*3]+mesh.position.x+origin.x,
+            positions[vertexIndex*3+2]+mesh.position.z+origin.z, guard, activeOreFrame())
+      );
+
       if (significantUpdates.length === 0) {
         this.pendingUpdates.set(chunkId, new Map());
-        // --- ADDED Lock Release ---
         this.isProcessing = false;
         this.modificationLocks.set(chunkId, false);
-        // --- END ADD ---
         return;
       }
 
-      // Apply all updates in one batch
-      for (const [vertexIndex, [x, z, delta]] of significantUpdates) {
-        // Calculate the positions array index (Y component)
-        const posIndex = vertexIndex * 3 + 1;
+      const batchStoreUpdates: Array<{
+        x: number;
+        y: number;
+        properties: Partial<VertexProperties>;
+      }> = [];
 
-        // Skip invalid indices
+      // Apply all updates in one batch in-place on the typed array
+      for (const [vertexIndex, [x, z, delta]] of significantUpdates) {
+        const posIndex = vertexIndex * 3 + 1;
         if (posIndex < 0 || posIndex >= positions.length) continue;
 
-        // Update the height
         positions[posIndex] += delta;
-
-        // Update the store (without triggering events)
-        // Get existing data first
-        // --- REPLACED this.terrainStore with terrainStore ---
-        const vertexData = terrainStore.getVertexData(chunkId, x, z);
-        // const storedHeight = vertexData.height || 0; // Not needed if storing absolute
-
-        // Update with the absolute height (not delta)
-        // --- REPLACED this.terrainStore with terrainStore ---
-        terrainStore.updateVertexData(chunkId, x, z, { height: positions[posIndex] });
-        // --- END REPLACE ---
+        batchStoreUpdates.push({
+          x,
+          y: z,
+          properties: { height: positions[posIndex] },
+        });
       }
 
-      // Apply positions update in one batch
-      // Clone the array to ensure Babylon gets a fresh reference
-      mesh.updateVerticesData('position', [...positions], false, false); // Use spread to clone
+      // Persist all vertex changes in a single IndexedDB transaction
+      if (batchStoreUpdates.length > 0) {
+        void terrainStore.updateVerticesBatch(chunkId, batchStoreUpdates).catch((error) => {
+          console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
+        });
+      }
 
-      // Recalculate normals once for the entire update
-      const normals: number[] = [];
-      VertexData.ComputeNormals(positions, indices, normals);
-      mesh.updateVerticesData('normal', normals, false, false);
-
-      // Update mesh bounding info
-      mesh.refreshBoundingInfo();
-
-      // Clear pending updates for this chunk
+      const chunk: TerrainChunk | undefined = mesh.metadata?.terrainChunk;
+      if (chunk) {
+        chunk.commitStitchedPositions(positions);
+        window.terrainManager?.syncChunkNormals([chunk]);
+      } else {
+        // Also support terrain meshes without a chunk owner (e.g. imported/test grids).
+        syncSkirtVertexHeights(positions, this.resolution);
+        mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false, false);
+        const normals = computeTerrainSurfaceNormals(
+          positions,
+          Array.from(indices),
+          this.resolution
+        );
+        mesh.updateVerticesData(VertexBuffer.NormalKind, normals, false, false);
+        mesh.refreshBoundingInfo();
+      }
       this.pendingUpdates.set(chunkId, new Map());
     } catch (error) {
       console.error(`Error updating terrain chunk ${chunkId}:`, error);

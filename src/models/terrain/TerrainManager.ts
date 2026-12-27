@@ -1,15 +1,27 @@
+import { computed } from 'vue';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { foundationRadius } from '@/models/building/FoundationFootprint';
+import performanceService from '@/services/PerformanceService';
 import {
   Vector3,
+  Ray,
   Scene as BabylonScene,
   MeshBuilder,
   Color3,
   StandardMaterial,
+  VertexBuffer,
+  Mesh,
 } from '@babylonjs/core';
 import TerrainChunk from './TerrainChunk';
 import WorldManager from './WorldManager';
 import TerrainProcGen from './TerrainProcGen';
+import { sampleGridHeightBilinear, rayMarchHeightfield } from './TerrainHeightSampler';
+import { stitchTerrainNormalEdges, type TerrainNormalPatch } from './TerrainNormals';
 
 declare global {
+  // eslint-disable-next-line no-var -- TypeScript globalThis augmentation requires var.
+  var terrainManager: TerrainManager | undefined;
   interface Window {
     terrainManager?: TerrainManager;
     playerController?: {
@@ -28,9 +40,32 @@ export interface TerrainChunkDTO {
   checksum: number;
 }
 
+// Complete concentric neighbourhoods. A fixed prefix of a square loop
+// previously filled one side first and left exposed skirts on the other.
+export function terrainNeighborhood(x: number, y: number, radius: number) {
+  const candidates = [];
+  for (let dx = -radius; dx <= radius; dx++)
+    for (let dy = -radius; dy <= radius; dy++) {
+      const d = dx * dx + dy * dy;
+      if (
+        d > Math.max(2, radius * radius) ||
+        x + dx < 0 ||
+        x + dx >= 144 ||
+        y + dy < 0 ||
+        y + dy >= 72
+      )
+        continue;
+      candidates.push({ x: x + dx, y: y + dy, d });
+    }
+  return candidates.sort((a, b) => a.d - b.d);
+}
+
 export default class TerrainManager {
   // Core chunk storage
   public loadedChunks: Map<string, TerrainChunk>;
+  public get loadingChunkCount(): number {
+    return this.loadingChunks.size;
+  }
   private loadingChunks: Set<string>; // Tracks chunks currently in the loadChunk process
   private fullyLoadedChunks: Set<string> = new Set(); // Tracks chunks confirmed ready via markChunkLoaded
   private targetChunksToLoad: Set<string> = new Set(); // Used during initialization
@@ -39,6 +74,35 @@ export default class TerrainManager {
   private scene: BabylonScene;
   private chunkSize: number;
   private renderDistance: number;
+  private qualityRefresh = false;
+
+  // Read only static footprint coordinates. Production ticks and moving
+  // vehicles must not rebuild the geology around every visible patch.
+  private readonly rockExclusions = computed(() =>
+    useBuildingStore()
+      .placedBuildings.filter((site) => site.blueprintId !== 'hauler_01')
+      .map((site) => ({
+        x: site.position.x,
+        z: site.position.z,
+        bay:
+          site.blueprintId === 'industrial_factory_01'
+            ? Math.atan2(2 * site.rotation.y * site.rotation.w, 1 - 2 * site.rotation.y ** 2)
+            : undefined,
+        radius:
+          (site.foundationFootprint
+            ? foundationRadius(site.foundationFootprint)
+            : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2)) + 1.25,
+      }))
+  );
+
+  public setRenderDistance(distance: number): void {
+    if (!Number.isFinite(distance)) return;
+    const next = Math.max(1, Math.min(3, Math.round(distance)));
+    if (next !== this.renderDistance) {
+      this.renderDistance = next;
+      this.qualityRefresh = true;
+    }
+  }
 
   // Tracking state
   private lastPlayerChunkX = -999;
@@ -48,13 +112,17 @@ export default class TerrainManager {
   public debugMode = false; // Enable for visualization
 
   // Performance and safety limits
-  private maxConcurrentChunks = 50; // Safety limit - 6x6 grid maximum
+  private maxConcurrentChunks = 50;
+  private loadGeneration = 0;
   private chunkLoadThrottleTime = 200; // ms between chunk batches
   private lastUpdateTime = 0; // Track last update time
   private debugVerbose = false; // Control verbose logging
 
   // Lock to prevent concurrent updates
   private loadingLock = false;
+
+  // Scratch vector for allocation-free O(1) height sampling
+  private sampleEnginePosScratch = Vector3.Zero();
 
   private static procGen: TerrainProcGen | null = null;
 
@@ -81,15 +149,39 @@ export default class TerrainManager {
     globalPosition: Vector3 = WorldManager.getGlobalPlayerPosition()
   ): Promise<void> {
     await this.clearAllChunks();
+    WorldManager.setGlobalPlayerPosition(globalPosition);
 
+    const chunkX = Math.max(0, Math.min(143, Math.floor(globalPosition.x / this.chunkSize)));
+    const chunkY = Math.max(0, Math.min(71, Math.floor(globalPosition.z / this.chunkSize)));
+
+    // Load the center chunk synchronously before player spawning begins
+    await this.loadChunk(chunkX, chunkY);
+
+    this.lastPlayerChunkX = chunkX;
+    this.lastPlayerChunkY = chunkY;
     this.initialized = true;
-    console.log('Terrain initialization process started');
+    console.log(`Terrain initialized with center chunk (${chunkX}, ${chunkY}) ready.`);
   }
 
   /**
    * Update chunks based on player position - call this frequently!
    */
   public updateChunks(playerEnginePosition: Vector3): void {
+    const start = performanceService.begin();
+    try {
+      this.updateChunksMeasured(playerEnginePosition);
+    } finally {
+      performanceService.end('terrain.update', start);
+    }
+  }
+
+  // Also called before dropping a player onto a freshly loaded destination.
+  public updateGeology(chunk: TerrainChunk, player: Vector3) {
+    const range = this.renderDistance === 1 ? 0 : this.renderDistance === 2 ? 32 : 52;
+    chunk.updateScree(player, range, this.rockExclusions.value);
+  }
+
+  private updateChunksMeasured(playerEnginePosition: Vector3): void {
     if (!this.initialized || this._isTeleporting) return;
 
     // Rate limit updates to prevent overloading
@@ -144,7 +236,15 @@ export default class TerrainManager {
     // }
 
     // Only update chunk loading/unloading if player moved to a different chunk
-    if (playerChunkX !== this.lastPlayerChunkX || playerChunkY !== this.lastPlayerChunkY) {
+    // Prune completed background loads too, including after reducing quality.
+    this.unloadDistantChunks(playerChunkX, playerChunkY);
+    for (const chunk of this.loadedChunks.values()) this.updateGeology(chunk, playerEnginePosition);
+    if (
+      this.qualityRefresh ||
+      playerChunkX !== this.lastPlayerChunkX ||
+      playerChunkY !== this.lastPlayerChunkY
+    ) {
+      this.qualityRefresh = false;
       console.log(
         `Player moved to new chunk (${playerChunkX}, ${playerChunkY}) from (${this.lastPlayerChunkX}, ${this.lastPlayerChunkY})`
       );
@@ -228,6 +328,7 @@ export default class TerrainManager {
 
       // Store in loaded chunks map ONLY after successful generation and positioning
       this.loadedChunks.set(key, chunk);
+      this.stitchChunkSeams(chunk, x, y);
       this.markChunkLoaded(x, y); // Update tracking
 
       // Process procedural generation elements
@@ -250,112 +351,31 @@ export default class TerrainManager {
    * Load chunks surrounding the player asynchronously.
    */
   private loadSurroundingChunks(centerX: number, centerY: number): void {
-    // Avoid loading too many chunks - impose hard limit
-    if (this.loadedChunks.size + this.loadingChunks.size >= this.maxConcurrentChunks) {
-      console.warn(
-        `Too many chunks in process (${this.loadedChunks.size} loaded, ${this.loadingChunks.size} loading), skipping new loads`
-      );
-      return;
-    }
-
-    interface ChunkToLoad {
-      x: number;
-      y: number;
-      distance: number;
-    }
-
-    const chunksToLoad: ChunkToLoad[] = [];
-
-    // Use smaller render distance when we have many chunks already
-    const adjustedRenderDistance =
-      this.loadedChunks.size > this.maxConcurrentChunks * 0.7
-        ? Math.min(1, this.renderDistance) // Reduce to 1 when approaching limit
-        : this.renderDistance;
-
-    // Only consider a maximum of 12 new chunks to avoid memory issues
-    const maxNewChunks = 12;
-
-    // First collect chunks that need loading
-    for (let r = 0; r <= adjustedRenderDistance; r++) {
-      for (let dx = -r; dx <= r; dx++) {
-        for (let dy = -r; dy <= r; dy++) {
-          // Only check chunks at the exact radius r boundary
-          if (Math.max(Math.abs(dx), Math.abs(dy)) === r) {
-            const x = centerX + dx;
-            const y = centerY + dy;
-
-            // Skip invalid coordinates
-            if (x < 0 || x >= 144 || y < 0 || y >= 72) continue;
-
-            const key = this.getChunkKey(x, y);
-
-            // Skip if already loaded or currently loading
-            if (!this.loadedChunks.has(key) && !this.loadingChunks.has(key)) {
-              chunksToLoad.push({
-                x,
-                y,
-                distance: r, // Use radius as distance
-              });
-
-              // Stop if we hit our limit
-              if (chunksToLoad.length >= maxNewChunks) break;
-            }
-          }
-        }
-        if (chunksToLoad.length >= maxNewChunks) break;
+    const generation = ++this.loadGeneration;
+    const pending = terrainNeighborhood(centerX, centerY, this.renderDistance).filter(
+      ({ x, y }) => {
+        const key = this.getChunkKey(x, y);
+        return !this.loadedChunks.has(key) && !this.loadingChunks.has(key);
       }
-      if (chunksToLoad.length >= maxNewChunks) break;
-    }
-
-    if (chunksToLoad.length === 0) {
-      if (this.debugVerbose) console.log('No new surrounding chunks to load.');
-      return;
-    }
-
-    // Sort by distance (closest first)
-    chunksToLoad.sort((a, b) => a.distance - b.distance);
-
-    if (this.debugVerbose)
-      console.log(
-        `Queueing ${chunksToLoad.length} surrounding chunks for loading:`,
-        chunksToLoad.map((c) => `${c.x}_${c.y}`)
-      );
-
-    // Load chunks sequentially or in small batches using the consolidated loadChunk
-    const loadNextBatch = async (index = 0) => {
-      if (index >= chunksToLoad.length) {
-        if (this.debugVerbose) console.log('Finished loading surrounding chunk batches.');
+    );
+    // Keep the near pair first. Retire stale timers on travel, quality change
+    // or a new centre. Only trim the warm cache when the budget needs it.
+    const loadBatch = async (index: number) => {
+      if (generation !== this.loadGeneration || this.scene.isDisposed || index >= pending.length)
         return;
-      }
-
-      const batchSize = 2; // Load 2 at a time
-      const batch = chunksToLoad.slice(index, index + batchSize);
-
-      if (this.debugVerbose)
-        console.log(
-          `Loading batch ${index / batchSize + 1}:`,
-          batch.map((c) => `${c.x}_${c.y}`)
-        );
-
-      // Use Promise.all for the small batch, calling the consolidated loadChunk
-      // We don't need the result here, just fire and forget (errors logged in loadChunk)
-      await Promise.all(
-        batch.map(async ({ x, y }) => {
-          try {
-            await this.loadChunk(x, y); // Await the consolidated function
-          } catch (error) {
-            // Error is already logged in loadChunk, no need to log again unless desired
-            // console.error(`Error loading chunk ${x},${y} in background batch:`, error);
-          }
-        })
-      );
-
-      // Schedule next batch
-      setTimeout(() => loadNextBatch(index + batchSize), this.chunkLoadThrottleTime);
+      const batch = pending.slice(index, index + 2);
+      if (
+        this.loadedChunks.size + this.loadingChunks.size + batch.length >
+        this.maxConcurrentChunks
+      )
+        this.unloadDistantChunks(centerX, centerY, this.renderDistance);
+      const capacity = this.maxConcurrentChunks - this.loadedChunks.size - this.loadingChunks.size;
+      const count = Math.max(0, Math.min(capacity, batch.length));
+      await Promise.all(batch.slice(0, count).map(({ x, y }) => this.loadChunk(x, y)));
+      if (index + count < pending.length && generation === this.loadGeneration)
+        setTimeout(() => void loadBatch(index + count), this.chunkLoadThrottleTime);
     };
-
-    // Start the first batch
-    loadNextBatch();
+    void loadBatch(0);
   }
 
   /**
@@ -371,7 +391,7 @@ export default class TerrainManager {
 
     // *** INCREASE BUFFER DISTANCE ***
     // Increase the buffer from +1 to +2 (or even +3 if needed)
-    const maxDistance = bufferDistance || this.renderDistance + 2; // Increased buffer
+    const maxDistance = bufferDistance ?? this.renderDistance + 1; // Increased buffer
 
     if (this.debugVerbose)
       console.log(
@@ -460,6 +480,7 @@ export default class TerrainManager {
   public async clearAllChunks(): Promise<void> {
     console.log('Clearing all terrain chunks...');
 
+    this.loadGeneration++;
     // Dispose all chunks
     for (const chunk of this.loadedChunks.values()) {
       chunk.dispose();
@@ -591,6 +612,88 @@ export default class TerrainManager {
       // if (this.debugVerbose) console.log(`Chunk ${key} not found in loadedChunks map.`);
       return null;
     }
+  }
+
+  /**
+   * O(1) heightfield lookup at engine-space `(engineX, engineZ)` using bilinear interpolation
+   * over the owning chunk's main vertex grid. Returns `null` if the chunk is not loaded/ready.
+   */
+  public sampleHeightAtEngine(
+    engineX: number,
+    engineZ: number
+  ): { y: number; chunkId: string } | null {
+    if (!Number.isFinite(engineX) || !Number.isFinite(engineZ)) {
+      return null;
+    }
+
+    this.sampleEnginePosScratch.set(engineX, 0, engineZ);
+    const globalPos = WorldManager.toGlobal(this.sampleEnginePosScratch);
+
+    const chunkX = Math.floor(globalPos.x / this.chunkSize);
+    const chunkY = Math.floor(globalPos.z / this.chunkSize);
+    if (chunkX < 0 || chunkX >= 144 || chunkY < 0 || chunkY >= 72) {
+      return null;
+    }
+
+    const key = this.getChunkKey(chunkX, chunkY);
+    const chunk = this.loadedChunks.get(key);
+    if (!chunk || !chunk.isFullyReady()) {
+      return null;
+    }
+
+    const positions = chunk.getMutablePositions();
+    if (!positions) {
+      return null;
+    }
+
+    const mesh = chunk.getMesh();
+    const rawLocalX = mesh ? engineX - mesh.position.x : globalPos.x - chunkX * this.chunkSize;
+    const rawLocalZ = mesh ? engineZ - mesh.position.z : globalPos.z - chunkY * this.chunkSize;
+    const localX = Math.max(0, Math.min(this.chunkSize, rawLocalX));
+    const localZ = Math.max(0, Math.min(this.chunkSize, rawLocalZ));
+
+    const sampledY = sampleGridHeightBilinear(
+      positions,
+      chunk.getResolution(),
+      this.chunkSize,
+      localX,
+      localZ
+    );
+    if (sampledY === null) {
+      return null;
+    }
+
+    const yOffset = mesh ? mesh.position.y : 0;
+    return { y: sampledY + yOffset, chunkId: key };
+  }
+
+  /**
+   * Fast O(steps) heightfield raycast against loaded terrain chunks with zero triangle iteration.
+   */
+  public raycastTerrainFast(
+    ray: Ray,
+    maxDistance: number
+  ): { point: Vector3; distance: number; chunkId: string } | null {
+    if (!Number.isFinite(maxDistance) || maxDistance <= 0) {
+      return null;
+    }
+
+    const hit = rayMarchHeightfield({
+      origin: ray.origin,
+      direction: ray.direction,
+      maxDistance,
+      sampleHeight: (x, z) => this.sampleHeightAtEngine(x, z),
+    });
+
+    if (!hit) {
+      return null;
+    }
+
+    return {
+      point: new Vector3(hit.x, hit.y, hit.z),
+      distance: hit.distance,
+      chunkId: hit.chunkId,
+    };
   }
 
   /**
@@ -791,6 +894,195 @@ export default class TerrainManager {
     eastWall.checkCollisions = true;
 
     console.log('World boundary barriers created');
+  }
+
+  /**
+   * Stitches shared border and corner vertices between a newly loaded chunk and any
+   * already-loaded neighbor chunks so non-overlapping remote heightmap tiles meet
+   * with zero gaps or corner pinholes.
+   */
+  private stitchChunkSeams(chunk: TerrainChunk, x: number, y: number): void {
+    const res = chunk.getResolution();
+    const basePositions = chunk.getMutablePositions();
+    if (!basePositions) return;
+
+    const positionCache = new Map<TerrainChunk, Float32Array>();
+    const dirtyChunks = new Set<TerrainChunk>();
+    positionCache.set(chunk, basePositions);
+
+    const getChunkPositions = (
+      cx: number,
+      cy: number
+    ): { target: TerrainChunk; pos: Float32Array } | null => {
+      const target = this.loadedChunks.get(this.getChunkKey(cx, cy));
+      if (!target || target.getResolution() !== res) return null;
+      let pos = positionCache.get(target);
+      if (!pos) {
+        const fetched = target.getMutablePositions();
+        if (!fetched) return null;
+        pos = fetched;
+        positionCache.set(target, pos);
+      }
+      return { target, pos };
+    };
+
+    const EPSILON = 1e-4;
+
+    const stitchEdge = (
+      neighborX: number,
+      neighborY: number,
+      getBaseIndex: (i: number) => number,
+      getNeighborIndex: (i: number) => number
+    ) => {
+      const neighbor = getChunkPositions(neighborX, neighborY);
+      if (!neighbor) return;
+
+      let changed = false;
+      for (let i = 0; i < res; i++) {
+        const bYIdx = getBaseIndex(i) * 3 + 1;
+        const nYIdx = getNeighborIndex(i) * 3 + 1;
+        const hA = basePositions[bYIdx];
+        const hB = neighbor.pos[nYIdx];
+        if (Math.abs(hA - hB) > EPSILON) {
+          const avg = (hA + hB) * 0.5;
+          basePositions[bYIdx] = avg;
+          neighbor.pos[nYIdx] = avg;
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        dirtyChunks.add(chunk);
+        dirtyChunks.add(neighbor.target);
+      }
+    };
+
+    // Stitch the 4 cardinal shared borders
+    stitchEdge(
+      x - 1,
+      y,
+      (z) => z * res,
+      (z) => z * res + (res - 1)
+    );
+    stitchEdge(
+      x + 1,
+      y,
+      (z) => z * res + (res - 1),
+      (z) => z * res
+    );
+    stitchEdge(
+      x,
+      y - 1,
+      (ix) => ix,
+      (ix) => (res - 1) * res + ix
+    );
+    stitchEdge(
+      x,
+      y + 1,
+      (ix) => (res - 1) * res + ix,
+      (ix) => ix
+    );
+
+    // Sync the 4 corners across all loaded chunks sharing each corner (up to 4 chunks per corner)
+    const corners: Array<Array<{ dx: number; dy: number; vx: number; vz: number }>> = [
+      // SW corner of (x, y)
+      [
+        { dx: 0, dy: 0, vx: 0, vz: 0 },
+        { dx: -1, dy: 0, vx: res - 1, vz: 0 },
+        { dx: 0, dy: -1, vx: 0, vz: res - 1 },
+        { dx: -1, dy: -1, vx: res - 1, vz: res - 1 },
+      ],
+      // SE corner of (x, y)
+      [
+        { dx: 0, dy: 0, vx: res - 1, vz: 0 },
+        { dx: 1, dy: 0, vx: 0, vz: 0 },
+        { dx: 0, dy: -1, vx: res - 1, vz: res - 1 },
+        { dx: 1, dy: -1, vx: 0, vz: res - 1 },
+      ],
+      // NW corner of (x, y)
+      [
+        { dx: 0, dy: 0, vx: 0, vz: res - 1 },
+        { dx: -1, dy: 0, vx: res - 1, vz: res - 1 },
+        { dx: 0, dy: 1, vx: 0, vz: 0 },
+        { dx: -1, dy: 1, vx: res - 1, vz: 0 },
+      ],
+      // NE corner of (x, y)
+      [
+        { dx: 0, dy: 0, vx: res - 1, vz: res - 1 },
+        { dx: 1, dy: 0, vx: 0, vz: res - 1 },
+        { dx: 0, dy: 1, vx: res - 1, vz: 0 },
+        { dx: 1, dy: 1, vx: 0, vz: 0 },
+      ],
+    ];
+
+    for (const cornerGroup of corners) {
+      const participants: Array<{ target: TerrainChunk; pos: Float32Array; yIdx: number }> = [];
+      let sum = 0;
+
+      for (const entry of cornerGroup) {
+        const fetched =
+          entry.dx === 0 && entry.dy === 0
+            ? { target: chunk, pos: basePositions }
+            : getChunkPositions(x + entry.dx, y + entry.dy);
+        if (!fetched) continue;
+        const yIdx = (entry.vz * res + entry.vx) * 3 + 1;
+        sum += fetched.pos[yIdx];
+        participants.push({ target: fetched.target, pos: fetched.pos, yIdx });
+      }
+
+      if (participants.length <= 1) continue;
+
+      const avg = sum / participants.length;
+      for (const p of participants) {
+        if (Math.abs(p.pos[p.yIdx] - avg) > EPSILON) {
+          p.pos[p.yIdx] = avg;
+          dirtyChunks.add(p.target);
+        }
+      }
+    }
+
+    for (const dirty of dirtyChunks) {
+      const updatedPositions = positionCache.get(dirty);
+      if (updatedPositions) {
+        dirty.commitStitchedPositions(updatedPositions);
+      }
+    }
+    this.syncChunkNormals(new Set([chunk, ...dirtyChunks]));
+  }
+
+  /** Blend only loaded shared borders, using independent surface normals to avoid reload drift. */
+  public syncChunkNormals(chunks: Iterable<TerrainChunk>): void {
+    type Patch = TerrainNormalPatch & { mesh: Mesh };
+    const primary = [...chunks];
+    const patches = new Map<string, Patch>();
+    for (const chunk of primary) {
+      const [cx, cz] = chunk.key.split('_').map(Number);
+      for (let dz = -1; dz <= 1; dz++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx,
+            z = cz + dz;
+          const key = this.getChunkKey(x, z);
+          if (patches.has(key)) continue;
+          const target = this.loadedChunks.get(key);
+          const sourceEdges = target?.getSurfaceEdgeNormals();
+          const mesh = target?.getMesh();
+          const raw = mesh?.getVerticesData(VertexBuffer.NormalKind);
+          if (!target || !sourceEdges || !mesh || !raw) continue;
+          patches.set(key, {
+            chunkX: x,
+            chunkZ: z,
+            resolution: target.getResolution(),
+            sourceEdges,
+            normals: raw instanceof Float32Array ? raw : new Float32Array(raw),
+            mesh,
+          });
+        }
+    }
+    const changed = primary
+      .map((chunk) => patches.get(chunk.key))
+      .filter((patch): patch is Patch => !!patch);
+    for (const patch of stitchTerrainNormalEdges(patches, changed))
+      patch.mesh.updateVerticesData(VertexBuffer.NormalKind, patch.normals, false, false);
   }
 
   public getChunkKey(x: number, y: number): string {

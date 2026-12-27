@@ -1,7 +1,10 @@
+import { strike, toolReach } from '@/models/common/character/ToolMotion';
 import { Vector3, Scene, Mesh, AbstractMesh, Ray } from '@babylonjs/core';
 import { ResourceNode, useTerrainStore } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { usePlayerStore } from '@/stores/playerStore';
 import WorldManager from './WorldManager';
+import { samplePolarBiome } from './PolarBiome';
 import * as spawners from './spawners';
 import { Spawner } from './Spawner';
 import { crosshairService } from '@/services/CrosshairService';
@@ -60,26 +63,45 @@ export default class TerrainProcGen {
   private registerInteractionHandler(): void {
     crosshairService.registerInteractionHandler({
       canInteract: (hit) => {
-        return hit.pickedMesh?.metadata?.isResource === true;
+        return hit?.pickedMesh?.metadata?.isResource === true;
       },
       getInteractionText: (hit) => {
-        const mesh = hit.pickedMesh;
+        const mesh = hit?.pickedMesh;
         if (!mesh?.metadata) return ['', ''];
 
         const { resourceType, isLoose } = mesh.metadata;
+        if (
+          !isLoose &&
+          resourceType === 'iron' &&
+          this.inventoryStore.loadout.hand?.id === 'pickaxe'
+        )
+          return [toolReach(hit!, true) || 'Mine iron · up to 2', 'F'];
         const verb = isLoose ? 'Collect' : 'Mine';
         return [`${verb} ${resourceType}`, 'F'];
       },
-      onInteract: (hit) => {
-        const mesh = hit.pickedMesh;
+      onInteract: async (hit) => {
+        const mesh = hit?.pickedMesh;
         if (!mesh?.metadata?.resourceId) return;
 
         const { resourceId, resourceType } = mesh.metadata;
         const spawner = this.spawnerInstances.get(resourceType);
 
         if (spawner) {
+          const playerId = usePlayerStore().selfPlayerId || 'local_player';
+          if (
+            resourceType === 'iron' &&
+            !mesh.metadata.isLoose &&
+            this.inventoryStore.loadout.hand?.id === 'pickaxe'
+          ) {
+            if (
+              !hit ||
+              !(await strike(hit, 'Pick')) ||
+              this.inventoryStore.loadout.hand?.id !== 'pickaxe'
+            )
+              return;
+          }
           // Use the spawner's interaction handler
-          spawner.interactWithResource(resourceId, 'player', mesh);
+          spawner.interactWithResource(resourceId, playerId, mesh, hit?.pickedPoint ?? undefined);
         }
       },
     });
@@ -122,6 +144,9 @@ export default class TerrainProcGen {
         node.z, // Z is height
         chunkY * 128 + node.y // Y position within chunk
       );
+      // Polar surface ice uses the shared finite deposit ledger, including in old saves.
+      // Keep legacy buried-ice vents outside the caps as a separate source.
+      if (node.type === 'water' && samplePolarBiome(globalPos).waterIce > 0.2) continue;
 
       // Convert to engine coordinates
       const enginePos = WorldManager.toEngine(globalPos);
@@ -153,7 +178,7 @@ export default class TerrainProcGen {
       const ray = new Ray(rayStart, Vector3.Down(), 2000); // Ray length of 2000 units
 
       const hit = this.scene.pickWithRay(ray, (mesh) => {
-        return mesh.name.includes('terrain_chunk');
+        return mesh.metadata?.isTerrainChunk === true && mesh.isEnabled();
       });
 
       if (!hit?.pickedPoint) {
@@ -182,7 +207,8 @@ export default class TerrainProcGen {
   public async interactWithNode(
     nodeId: string,
     playerId: string,
-    mesh: AbstractMesh
+    mesh: AbstractMesh,
+    hitPoint?: Vector3
   ): Promise<boolean> {
     if (!mesh.metadata) return false;
 
@@ -191,7 +217,7 @@ export default class TerrainProcGen {
 
     if (spawner) {
       // Use the spawner's interaction handler
-      return await spawner.interactWithResource(nodeId, playerId, mesh);
+      return await spawner.interactWithResource(nodeId, playerId, mesh, hitPoint);
     }
 
     return false;

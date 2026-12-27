@@ -1,8 +1,7 @@
-import Body from '../сommon/Body';
-import Character from '@/models/сommon/character/Character';
+import Body from '../common/Body';
+import Character from '@/models/common/character/Character';
 import Camera from '@/models/playerSelf/Camera';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useAppStore } from '@/stores/appStore';
 import Controller from '@/models/playerSelf/Controller';
 import Move from './Move';
 
@@ -21,9 +20,13 @@ class Player {
   private isInitialized = false; // Flag to prevent multiple inits without cleanup
 
   init(callbackLoad: any) {
-    // Add a log to see if init is called *before* cleanup finishes setting the flag
-    console.log(`🚀 Initializing PlayerSelf... (Current isInitialized: ${this.isInitialized})`);
-    // If isInitialized is true here, it confirms the race condition.
+    // Prevent duplicate character/body instances if init is called while already initialized
+    if (this.isInitialized) {
+      console.warn(
+        '⚠️ PlayerSelf.init called while already initialized; cleaning up previous instance.'
+      );
+      this.cleanup();
+    }
 
     const playerId = usePlayerStore().selfPlayerId;
     if (!playerId) {
@@ -42,12 +45,8 @@ class Player {
         this.cameraInstance = new Camera(); // Assuming Camera might have dispose/cleanup
         globalThis.camera = this.cameraInstance as Camera; // Store the specific instance, cast back if needed
 
-        const appStore = useAppStore();
-        if (!appStore.isMobile) {
-          // Assuming Controller handles its own HMR cleanup via its own hook
-          // We still store the instance if needed elsewhere, but don't manage its cleanup here
-          this.controllerInstance = new Controller();
-        }
+        // Keyboard/mouse remain available on tablets and computers with touch screens.
+        this.controllerInstance = new Controller();
 
         this.moveInstance = new Move(); // Assuming Move might have dispose/cleanup
         this.isInitialized = true; // Mark as initialized
@@ -91,8 +90,7 @@ class Player {
     };
 
     tryCleanup(this.moveInstance, 'Move');
-    // Note: Controller cleanup is assumed to be handled by its own HMR hook in Controller.ts
-    // tryCleanup(this.controllerInstance, 'Controller'); // Do not call cleanup here if Controller handles its own
+    tryCleanup(this.controllerInstance, 'Controller');
     tryCleanup(this.cameraInstance, 'Camera');
     tryCleanup(this.characterInstance, 'Character');
     tryCleanup(this.bodyInstance, 'Body');

@@ -233,3 +233,26 @@ describe('Inventory Component', () => {
     expect(typeof inventoryStore.moveItem).toBe('function');
   });
 });
+
+test('a tool stored in the last bay can be wielded without a drag', async () => {
+  const { getByRole, getByTestId } = renderInventory({
+    isInventoryOpen: true,
+    items: [
+      {
+        id: 'shovel',
+        name: 'Survey Shovel',
+        iconPath: 'shovel.svg',
+        quantity: 1,
+        stackable: false,
+        maxStackSize: 1,
+        stackId: 'last',
+        position: { type: 'inventory', index: 80 },
+      },
+    ],
+  });
+  await fireEvent.click(getByRole('button', { name: 'Bay 3' }));
+  await fireEvent.click(getByTestId('inventory-item'));
+  await fireEvent.click(getByRole('button', { name: 'Wield' }));
+  await vi.waitFor(() => expect(useInventoryStore().loadout.hand?.id).toBe('shovel'));
+  expect(useInventoryStore().items).toHaveLength(1);
+});

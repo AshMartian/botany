@@ -6,6 +6,7 @@ import {
   SceneLoader,
   AssetContainer,
 } from '@babylonjs/core';
+import '@babylonjs/loaders/glTF';
 import ContainerManager from '@/models/scene/ContainerManager'; // Keep if ContainerManager is still used elsewhere
 
 export interface PrefabItem {
@@ -17,6 +18,7 @@ export interface PrefabItem {
 export default class Prefabs {
   private static scene: Scene;
   private static loadedContainers: Map<string, AssetContainer> = new Map();
+  private static pendingLoads: Map<string, Promise<AssetContainer | null>> = new Map();
   private static originalPrefabs: Map<string, AbstractMesh> = new Map(); // Store original meshes marked as 'prefab'
 
   // Keep the constructor for potential legacy use or direct instantiation needs,
@@ -54,6 +56,7 @@ export default class Prefabs {
 
   // Static initialization method - Preferred way to set up
   public static initialize(scene: Scene) {
+    if (Prefabs.scene && Prefabs.scene !== scene) Prefabs.disposeAll();
     Prefabs.scene = scene;
     Prefabs.findAndDisableOriginalPrefabs();
   }
@@ -142,83 +145,72 @@ export default class Prefabs {
     }
   }
 
-  // Static method to load (or get cached) asset container
+  // Static method to load (or get cached) asset container with concurrent load deduplication
   public static async loadAssetContainer(path: string): Promise<AssetContainer | null> {
+    if (!Prefabs.scene && globalThis.scene) {
+      Prefabs.scene = globalThis.scene;
+    }
     if (!Prefabs.scene) {
       console.error('Prefabs service not initialized with a scene.');
       return null;
     }
-    // Normalize path separators just in case
-    const normalizedPath = path.replace(/\\/g, '/'); // Keep the leading slash if present, don't remove /resources/
 
-    if (Prefabs.loadedContainers.has(normalizedPath)) {
-      console.log(`[CACHE DISABLED] Returning cached AssetContainer for: ${normalizedPath}`);
-      return Prefabs.loadedContainers.get(normalizedPath)!;
+    // Normalize path separators while preserving any leading slash
+    const normalizedPath = path.replace(/\\/g, '/');
+
+    const cached = Prefabs.loadedContainers.get(normalizedPath);
+    if (cached) {
+      return cached;
     }
 
-    try {
-      // Extract filename and directory path
-      const lastSlashIndex = normalizedPath.lastIndexOf('/');
-      // Ensure rootUrl ends with a slash. If path starts with '/', keep it.
-      const rootUrl = normalizedPath.substring(0, lastSlashIndex + 1);
-      const sceneFilename = normalizedPath.substring(lastSlashIndex + 1);
+    const pending = Prefabs.pendingLoads.get(normalizedPath);
+    if (pending) {
+      return pending;
+    }
 
-      const container = await SceneLoader.LoadAssetContainerAsync(
-        rootUrl, // Use the extracted directory path
-        sceneFilename, // Use the extracted filename
-        Prefabs.scene
-      );
+    const loadingScene = Prefabs.scene;
+    const loadPromise = (async (): Promise<AssetContainer | null> => {
+      try {
+        const lastSlashIndex = normalizedPath.lastIndexOf('/');
+        const rootUrl = normalizedPath.substring(0, lastSlashIndex + 1);
+        const sceneFilename = normalizedPath.substring(lastSlashIndex + 1);
 
-      // --- ADD IMMEDIATE CONTAINER INSPECTION LOG ---
-      if (container) {
-        console.log(
-          `[Prefabs Load] Container loaded for ${sceneFilename}. Inspecting immediately:`
+        const container = await SceneLoader.LoadAssetContainerAsync(
+          rootUrl,
+          sceneFilename,
+          loadingScene
         );
-        console.log(`  - Root Nodes (${container.rootNodes.length}):`);
-        container.rootNodes.forEach((node, index) => {
-          console.log(
-            `    Root Node ${index}: ${node.name} (Type: ${node.constructor.name}, ID: ${node.uniqueId})`
-          );
-          const descendants = node.getDescendants(true);
-          console.log(
-            `      - Descendants (${descendants.length}): [${descendants.map((d) => `${d.name} (${d.constructor.name})`).join(', ')}]`
-          );
-          if (node instanceof Mesh) {
-            console.log(`      - Geometry:`, node.geometry);
-            console.log(`      - hasVertices: ${node.getTotalVertices() > 0}`);
-          }
-        });
-        console.log(`  - Meshes in Container (${container.meshes.length}):`);
-        container.meshes.forEach((mesh, index) => {
-          console.log(
-            `    Mesh ${index}: ${mesh.name} (Type: ${mesh.constructor.name}, ID: ${mesh.uniqueId}, Parent: ${mesh.parent?.name || 'null'})`
-          );
-          console.log(`      - Geometry:`, mesh.geometry);
-          console.log(`      - hasVertices: ${mesh.getTotalVertices() > 0}`);
-        });
-      } else {
+
+        if (loadingScene !== Prefabs.scene || loadingScene.isDisposed) {
+          container?.dispose();
+          return null;
+        }
+        if (container) {
+          Prefabs.loadedContainers.set(normalizedPath, container);
+          return container;
+        }
+
         console.error(
-          `[Prefabs Load] SceneLoader.LoadAssetContainerAsync returned null or undefined for ${sceneFilename}`
+          `[Prefabs] SceneLoader.LoadAssetContainerAsync returned null for ${normalizedPath}`
         );
+        return null;
+      } catch (error) {
+        console.error(`Failed to load AssetContainer: ${normalizedPath}`, error);
+        return null;
+      } finally {
+        if (loadingScene === Prefabs.scene) Prefabs.pendingLoads.delete(normalizedPath);
       }
-      // --- END IMMEDIATE CONTAINER INSPECTION LOG ---
+    })();
 
-      // --- Existing Caching Logic ---
-      Prefabs.loadedContainers.set(normalizedPath, container);
-
-      // Keep assets in memory - manage disposal if needed later
-      // container.addAllToScene(); // Don't add automatically, we instantiate manually
-      return container;
-    } catch (error) {
-      console.error(`Failed to load AssetContainer: ${normalizedPath}`, error);
-      return null;
-    }
+    Prefabs.pendingLoads.set(normalizedPath, loadPromise);
+    return loadPromise;
   }
 
   // Static method to dispose all cached containers
   public static disposeAll() {
     Prefabs.loadedContainers.forEach((container) => container.dispose());
     Prefabs.loadedContainers.clear();
+    Prefabs.pendingLoads.clear();
     Prefabs.originalPrefabs.clear(); // Clear original prefab references too
     console.log('Disposed all cached AssetContainers and prefab references.');
   }

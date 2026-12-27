@@ -18,6 +18,7 @@ export interface Forward {
   back: boolean;
   isMoving: boolean;
   sprint: boolean;
+  walk?: boolean;
 }
 
 // Player movement state
@@ -33,6 +34,7 @@ interface PlayerMoveState {
   speed: number;
   speedType: string;
   speedGravity: number;
+  rollSpeed: number;
 }
 
 // Player data
@@ -42,7 +44,6 @@ export interface Player {
   character: string;
   skinColor: Color3;
   points: number;
-  equippedToolId?: string; // New field to track equipped tool
 }
 
 // Game settings
@@ -82,7 +83,6 @@ const defaultPlayerTemplate: Player = {
   character: 'SpaceGirl.glb',
   skinColor: Color3.Random(),
   points: 0,
-  equippedToolId: undefined, // No tool equipped by default
   move: {
     forward: {
       front: false,
@@ -101,6 +101,7 @@ const defaultPlayerTemplate: Player = {
     speed: 0,
     speedType: 'Idle',
     speedGravity: 0,
+    rollSpeed: 0,
     syncData: {
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0 },
@@ -150,8 +151,7 @@ export const usePlayerStore = defineStore('player', {
 
     // Get equipped tool ID for a player
     getEquippedToolId: (state) => (playerId: string) => {
-      const player = state.players.find((player) => player.id === playerId);
-      return player?.equippedToolId;
+      return state.selfPlayerId === playerId ? useInventoryStore().loadout.hand?.id : undefined;
     },
   },
 
@@ -421,52 +421,6 @@ export const usePlayerStore = defineStore('player', {
       return this.globalPosition;
     },
 
-    // Tool management methods
-
-    /**
-     * Set the equipped tool for a player
-     * @param playerId The ID of the player
-     * @param toolId The ID of the tool to equip
-     */
-    setEquippedTool(playerId: string, toolId: string | undefined) {
-      const player = this.getPlayer(playerId);
-      if (player) {
-        // Only update if different
-        if (player.equippedToolId !== toolId) {
-          player.equippedToolId = toolId;
-          this.notifySubscribers(playerId, 'equippedTool', toolId);
-        }
-      }
-    },
-
-    /**
-     * Unequip the current tool from a player
-     * @param playerId The ID of the player
-     */
-    unequipTool(playerId: string) {
-      this.setEquippedTool(playerId, undefined);
-    },
-
-    /**
-     * Use the currently equipped tool
-     * @param playerId The ID of the player
-     */
-    useEquippedTool(playerId: string) {
-      const player = this.getPlayer(playerId);
-      const toolId = player?.equippedToolId;
-
-      if (toolId) {
-        const inventoryStore = useInventoryStore();
-        // Find the tool in inventory
-        const items = inventoryStore.allItems;
-        const toolStack = items.find((item) => item.id === toolId);
-
-        if (toolStack) {
-          inventoryStore.useItem(playerId, toolStack.stackId);
-        }
-      }
-    },
-
     // Inventory integration methods
 
     /**
@@ -479,9 +433,9 @@ export const usePlayerStore = defineStore('player', {
       playerId: string,
       item: IInventoryItem,
       quantity?: number
-    ): Promise<void> {
+    ): Promise<number> {
       const inventoryStore = useInventoryStore();
-      await inventoryStore.addItem(playerId, quantity ? { ...item, quantity } : item);
+      return await inventoryStore.addItem(playerId, quantity ? { ...item, quantity } : item);
     },
 
     /**
@@ -510,6 +464,16 @@ export const usePlayerStore = defineStore('player', {
       }
 
       this.subscribers[playerId].push(callback);
+      let subscribed = true;
+      return () => {
+        if (!subscribed) return;
+        subscribed = false;
+        const callbacks = this.subscribers[playerId];
+        if (!callbacks) return;
+        const index = callbacks.indexOf(callback);
+        if (index !== -1) callbacks.splice(index, 1);
+        if (!callbacks.length) delete this.subscribers[playerId];
+      };
     },
 
     notifySubscribers(playerId: string, type: string, data: any = null) {

@@ -1,0 +1,364 @@
+import { type TransformNode, Vector3 } from '@babylonjs/core';
+import alea from 'alea';
+import { Layer } from '../biology/OrganicLayer';
+
+const tau = 2 * Math.PI;
+const v = (x: number, y: number, z: number) => new Vector3(x, y, z);
+const offset = (origin: Vector3, angle: number, r: number, rise: number) =>
+  v(origin.x + r * Math.sin(angle), origin.y + rise, origin.z + r * Math.cos(angle));
+const ground = Vector3.Zero();
+const moss = 0.12;
+const barkShades = ['#80533b', '#76513f', '#9a7356', '#644537'];
+const cortex = '#d4cfa3';
+const jade = '#65955a';
+const lime = '#c8c75e';
+const teal = '#45d7b4';
+const amber = '#ffc257';
+
+/** A mature, generated canopy on the legacy 11 m glasshouse footprint. +Z is the path. */
+export function buildMyceliumDome(root: TransformNode, prefix: string): void {
+  const wood = new Layer(),
+    leaf = new Layer(),
+    glass = new Layer(),
+    gold = new Layer(),
+    sap = new Layer();
+  const random = alea('mycelium-v1-' + prefix);
+  const tauStep = tau / 12;
+  const skirt = 3.1;
+  const vault = (angle: number, t: number) =>
+    offset(ground, angle, 10.25 * Math.cos(t), skirt + 9.45 * Math.sin(t));
+  // Moss bed, root-bound retaining lip and an uninterrupted 3 m entrance.
+  wood.ring(ground, 10.58, '#574138', 64);
+  wood.ring(v(0, moss, 0), 10.49, '#476330', 64);
+  wood.stitch(0, 64);
+  // Thick insulated curb and bronze compression strip under the glass.
+  // Follow the portal cut-out, keeping the entrance clear.
+  const ring = Array.from({ length: 61 }, (_, i) =>
+    offset(ground, 0.16 + (i * (tau - 0.32)) / 60, 10.31, 0.273)
+  );
+  wood.vein(
+    ring,
+    ring.map(() => 0.223),
+    '#998c76',
+    8
+  );
+  const seal = ring.map((p) => p.add(v(0, 0.228, 0)));
+  wood.vein(
+    seal,
+    seal.map(() => 0.057),
+    '#6d5446',
+    6
+  );
+  for (const y of [moss, skirt]) {
+    for (let i = 0; i <= 60; i++)
+      glass.point(
+        offset(ground, 0.16 + (i * (tau - 0.32)) / 60, 10.25, y),
+        '#93dbc5',
+        1,
+        i / 60,
+        y / 13
+      );
+  }
+  glass.stitch(0, 61, false);
+  for (let row = 0; row <= 14; row++) {
+    const first = glass.count;
+    for (let j = 0; j < 60; j++)
+      glass.point(
+        vault((j * tau) / 60, (1.49 * row) / 14),
+        '#92dccd',
+        1,
+        j / 60,
+        skirt / 13 + row / 19
+      );
+    glass.wrap(first);
+    if (row) glass.stitch(first - 61, 61, false);
+  }
+  // At the path, curled stalks brace the free edges of the glazing.
+  const portal = [offset(ground, -0.16, 10.25, moss)];
+  for (let i = 0; i <= 8; i++) {
+    const angle = -0.16 + i * 0.04;
+    portal.push(offset(ground, angle, 10.25, skirt - 0.31 * (angle / 0.16) ** 6));
+  }
+  portal.push(offset(ground, 0.16, 10.25, moss));
+  wood.vein(
+    portal,
+    portal.map(() => 0.117),
+    cortex,
+    7
+  );
+  // Twelve ivory mycelial buttresses grow into forked petal vaults. Secondary
+  // veins run from one rib to the next and rejoin at the crown.
+  for (let i = 0; i < 12; i++) {
+    const a = (i + 0.5) * tauStep;
+    const nodes = [offset(ground, a, 10.25, moss)];
+    for (let j = 0; j <= 10; j++) nodes.push(vault(a, j * 0.149));
+    wood.vein(
+      nodes,
+      [0.39, 0.24, 0.175, 0.137, 0.111, 0.105, 0.1, 0.09, 0.088, 0.08, 0.08, 0.12],
+      cortex,
+      6
+    );
+    for (const sign of [-1, 1]) {
+      const path = [nodes[1]];
+      for (let k = 1; k <= 6; k++) {
+        const t = k / 6;
+        path.push(vault(a + sign * tauStep * 0.5 * t, 0.76 * t * t));
+      }
+      wood.vein(path, [0.15, 0.111, 0.091, 0.075, 0.063, 0.049, 0.044], cortex);
+      sap.vein(
+        [
+          offset(ground, a + sign * 0.14, 10.25, moss),
+          offset(ground, a + sign * 0.06, 10.25, 0.75),
+          nodes[1],
+        ],
+        [0.065, 0.05, 0.055],
+        teal
+      );
+    }
+    const spire = Array.from({ length: 7 }, (_, j) => vault(a + (tauStep * j) / 6, 0.76));
+    sap.vein(
+      spire,
+      spire.map(() => 0.038),
+      teal
+    );
+  }
+
+  // Fungal gills, luminous margins and a russet velvet pileus.
+  function mushroom(base: Vector3, h: number, r: number, cap: string, roof = false) {
+    const center = base.add(v(0, h, 0));
+    const n = roof ? 32 : 9;
+    if (!roof)
+      wood.vein(
+        [base, base.add(v(0, h * 0.5, 0.075 * r)), center],
+        [0.32 * r, 0.14 * r, 0.22 * r],
+        cortex,
+        6
+      );
+    const underside = gold.count;
+    gold.ring(center.add(v(0, -0.12 * r, 0)), r * 0.19, amber, n);
+    gold.ring(center.add(v(0, -0.19 * r, 0)), r * 0.94, amber, n);
+    gold.ring(center.add(v(0, -0.1 * r, 0)), r, amber, n);
+    gold.stitch(underside, n);
+    gold.stitch(underside + n, n);
+    if (roof) gold.underside(underside, n, center.add(v(0, -0.22 * r, 0)), amber);
+    const start = wood.count;
+    wood.ring(center.add(v(0, -0.1 * r, 0)), r, cap, n, 0.77);
+    wood.ring(center.add(v(0, 0.16 * r, 0)), r * 0.76, cap, n);
+    wood.ring(center.add(v(0, 0.27 * r, 0)), r * 0.27, '#edb555', n);
+    wood.stitch(start, n);
+    wood.stitch(start + n, n);
+    wood.lid(center.add(v(0, 0.3 * r, 0)), cap, n);
+  }
+  mushroom(v(0, 12.55, 0), 0, 1.54, '#d55736', true);
+  for (const side of [-1, 1]) {
+    mushroom(v(side * 2.61, moss, 8.98), 1.22, 0.676, '#ec693d');
+    mushroom(v(side * 3.65, moss, 9.03), 0.81, 0.446, '#cf4738');
+  }
+
+  // A folded blade has a raised spine, a bright tip and a shaded underside.
+  function blade(
+    base: Vector3,
+    a: number,
+    len: number,
+    lift: number,
+    width: number,
+    color: string
+  ) {
+    const mid = offset(base, a, len * 0.44, lift * 0.78 + len * 0.12);
+    const i = leaf.point(base, color, 0.39, 0.88, 0);
+    leaf.point(offset(mid, a + Math.PI / 2, width, -width * 0.39), color, 0.83, 0.96, 0.44);
+    leaf.point(mid, color, 1.07, 0.88, 0.44);
+    leaf.point(offset(mid, a - Math.PI / 2, width, -width * 0.39), color, 0.88, 0.8, 0.44);
+    leaf.point(offset(base, a, len, lift), color, 1.29, 0.88, 1);
+    leaf.indices.push(i, i + 1, i + 2, i, i + 2, i + 3, i + 2, i + 1, i + 4, i + 2, i + 4, i + 3);
+  }
+  // Sprays grow from the twig tip, with a shallow fold and arch. Their
+  // local frames follow the branch, independent of the camera or wind.
+  const foliage = alea('sprays/' + prefix);
+  function crown(center: Vector3, r: number, color: string) {
+    const phase = foliage() * tau;
+    for (let k = 0; k < 14; k++) {
+      const a = phase + k * 2.39996;
+      const pitch = -0.54 + (k + foliage()) * 0.14;
+      const len = r * (0.93 + 0.54 * foliage());
+      const width = len * (0.38 + 0.15 * foliage());
+      const roll = (foliage() - 0.5) * 1.64;
+      const across = v(Math.cos(a), 0, -Math.sin(a));
+      const lift = v(
+        -Math.sin(a) * Math.sin(pitch),
+        Math.cos(pitch),
+        -Math.cos(a) * Math.sin(pitch)
+      );
+      const axis = across.scale(Math.cos(roll)).add(lift.scale(Math.sin(roll)));
+      const first = leaf.count;
+      const light = (0.82 + k * 0.068) * (0.77 + 0.4 * foliage());
+      for (const t of [0, 0.52, 1]) {
+        const mid = offset(
+          center,
+          a,
+          len * t * Math.cos(pitch),
+          len * (t * Math.sin(pitch) + 0.46 * t * (1 - t))
+        );
+        for (const sign of [-1, 1]) {
+          const pt = mid.add(axis.scale(width * sign));
+          leaf.point(pt, color, light * (0.42 + t), sign < 0 ? 0 : 0.75, t);
+        }
+      }
+      for (const i of [first, first + 2]) leaf.indices.push(i, i + 1, i + 2, i + 2, i + 1, i + 3);
+    }
+  }
+  const shades = ['#bbc056', '#8ba14c', '#719d5c', '#b5c34a', '#c79a38'];
+  function tree(base: Vector3, h: number, r: number, branches: number) {
+    const angle = random() * tau;
+    const bark = barkShades[Math.floor(random() * barkShades.length)];
+    const lean = (t: number) => offset(base, angle + 0.9 * t, 0.072 * h * t, h * t);
+    const a = lean(0.3),
+      b = lean(0.54),
+      tip = lean(0.96);
+    const w = h * 0.026;
+    wood.vein([base.add(v(0, -0.067, 0)), a, b, tip], [w * 1.55, w, w * 0.76, w * 0.28], bark, 8);
+    // Flared roots and forked field threads return to the soil.
+    for (let k = 0; k < 5; k++) {
+      const yaw = angle + (tau * k) / 5;
+      const heel = offset(base, yaw, w * 2.5, w * 0.55);
+      const end = offset(base, yaw, w * 4.75, -0.006);
+      wood.vein([base.add(v(0, w * 1.9, 0)), heel, end], [w * 0.53, w * 0.38, 0.021], bark);
+      if (k % 2 === 0 && !(end.z > -0.6 && Math.abs(end.x) < 2.56)) {
+        const fork = offset(end, yaw + 0.44, 0.56, 0.022);
+        sap.vein([end, fork], [0.035, 0.026], teal, 4);
+        for (const sign of [-1, 1])
+          sap.vein([fork, offset(fork, yaw + sign * 0.51, 0.63, -0.013)], [0.026, 0.008], teal, 4);
+      }
+    }
+    const hue = Math.floor(random() * shades.length);
+    for (let k = 0; k < branches; k++) {
+      const yaw = angle + k * 2.4;
+      const start =
+        k % 3 ? Vector3.Lerp(b, tip, (k % 4) * 0.048) : Vector3.Lerp(a, b, (k % 5) * 0.1);
+      const elbow = offset(start, yaw + 0.14, r * 0.6, h * (k % 3 ? 0.08 : 0.19));
+      const end = offset(elbow, yaw - 0.21, r * 0.43, h * (0.13 + 0.12 * random()));
+      wood.vein([start, elbow, end], [w * 0.6, w * 0.31, w * 0.087], bark);
+      const split = offset(elbow, yaw + 1.24, r * 0.44, h * 0.098);
+      wood.vein([elbow, split], [w * 0.35, w * 0.08], bark);
+      crown(end, r * (0.62 + random() * 0.21), shades[(hue + k) % shades.length]);
+      crown(split, r * 0.47, shades[hue]);
+    }
+    crown(tip, r * 0.94, shades[hue]);
+  }
+  tree(v(-0.5, moss, -1.32), 9.83, 1.98, 8);
+  for (let i = 0; i < 6; i++) {
+    const a = ((i + 0.5) * tau) / 6;
+    tree(offset(ground, a, 4.45 + random() * 0.44, moss), 6.03 + random() * 1.96, 1.35, 5);
+  }
+  for (let i = 0; i < 11; i++) {
+    const a = ((i + 1) * tau) / 12;
+    tree(offset(ground, a, 7.55, moss), 3.47 + random() * 1.83, 0.94, 4);
+  }
+  // Ferns, clusters of fruiting bodies and a clear positive-Z walking lane.
+  for (let i = 0; i < 119; i++) {
+    const a = i * 2.39996,
+      r = 2.35 + Math.sqrt(random()) * 6.67;
+    const p = offset(ground, a, r, moss);
+    if (p.z > 0 && Math.abs(p.x) < 1.92) continue;
+    for (let k = 0; k < 9; k++) {
+      const size = 0.42 + random() * 0.6;
+      blade(
+        p,
+        a + 2.4 * k,
+        size,
+        size * (0.24 + random() * 0.84),
+        size * 0.19,
+        k % 4 ? jade : lime
+      );
+    }
+    if (i % 4 === 0) {
+      mushroom(p, 0.39 + random() * 0.48, 0.23 + 0.102 * Math.cos(i), '#d17134');
+      mushroom(offset(p, a, 0.43, 0), 0.37, 0.179, '#ad4e30');
+    }
+  }
+  // Reclaimed timber sleepers and low grasses at the edge of the path.
+  // Reserve the opaque part of the atlas for solid materials.
+  for (let j = 0; j < 19; j++) {
+    const p = v(0.105 * Math.sin(j * 0.52), moss + 0.026, 10.05 - 0.475 * j);
+    const corners = [
+      [0.932, 0.22],
+      [1.01, 0.164],
+      [1.01, -0.163],
+      [0.94, -0.219],
+      [-0.92, -0.221],
+      [-1.017, -0.149],
+      [-1.017, 0.157],
+      [-0.965, 0.22],
+    ];
+    const first = wood.count;
+    const shade = j % 3 ? '#ab9371' : '#ab8861';
+    for (const [x, z] of corners)
+      wood.point(
+        p.add(v(x * 1.018, -0.044, z * 1.04)),
+        shade,
+        0.41,
+        x * 0.185,
+        z * 0.58 + j * 0.071
+      );
+    for (const [x, z] of corners) {
+      wood.point(p.add(v(x, 0, z)), shade, 0.9 + random() * 0.1, x * 0.178, z * 0.56 + j * 0.071);
+    }
+    // Top with clipped corners and a dark edge set into the moss.
+    for (let i = 1; i < corners.length - 1; i++)
+      wood.indices.push(first + 8, first + 9 + i, first + 8 + i);
+    wood.stitch(first, corners.length);
+    if (j % 3 === 0)
+      for (const sign of [-1, 1]) {
+        const q = p.add(v(sign * 1.096, -0.007, 0));
+        sap.vein([q.add(v(0, 0, 0.105)), q.add(v(0, 0, -0.105))], [0.021, 0.021], teal, 4);
+      }
+  }
+  for (let k = 0; k < 520; k++) {
+    const sign = k % 2 ? 1 : -1;
+    const p =
+      k < 148
+        ? v(sign * (1.16 + random() * 0.74), moss, 1 + random() * 8.89)
+        : offset(ground, k * 2.39996, 1 + 8.68 * Math.sqrt(random()), moss);
+    if (p.z > 0 && Math.abs(p.x) < 1.12) continue;
+    const hue = k % 3 ? '#95a545' : '#b0bc63';
+    for (let j = 0; j < 6; j++) {
+      const a = 2.4 * j + k * 0.56,
+        u = 0.023 + random() * 0.013;
+      const c = offset(p, a, random() * 0.146, -0.01);
+      const i = leaf.point(offset(c, a + Math.PI / 2, u, 0), hue, 0.47, 0.8, 0.03);
+      leaf.point(offset(c, a - Math.PI / 2, u, 0), hue, 0.49, 0.95, 0.03);
+      leaf.point(
+        offset(c, a, 0.046 + random() * 0.145, 0.08 + random() * 0.196),
+        hue,
+        1.32,
+        0.894,
+        0.97
+      );
+      leaf.indices.push(i, i + 1, i + 2);
+    }
+  }
+  // Fan the path out to a small observation deck in front of the old tree.
+  const pad = wood.count;
+  wood.ring(v(0, moss - 0.02, 0.463), 1.212, '#4b3529', 20);
+  wood.ring(v(0, moss + 0.046, 0.463), 1.168, '#9b885f', 20);
+  wood.stitch(pad, 20);
+  wood.lid(v(0, moss + 0.048, 0.463), '#b99560', 20);
+  for (const side of [-1, 1]) {
+    const q = v(side * 1.067, moss, 0.499);
+    wood.vein([q, q.add(v(0, 0.498, 0)), q.add(v(0, 0.604, 0))], [0.137, 0.083, 0.115], cortex, 8);
+    gold.vein([q.add(v(0, 0.569, 0)), q.add(v(0, 0.623, 0))], [0.113, 0.095], amber, 8);
+  }
+  // Mottled moss shares foliage pigment. Its height is below the wind threshold.
+  const floor = leaf.count;
+  leaf.ring(v(0, moss, 0), 10.49, '#475126', 64);
+  leaf.lid(v(0, moss, 0), '#748338', 64);
+  for (let i = floor; i < leaf.count; i++) {
+    leaf.uvs[i * 2] = 0.89 + leaf.positions[i * 3] * 0.009;
+    leaf.uvs[i * 2 + 1] = 0.5 + leaf.positions[i * 3 + 2] * 0.045;
+  }
+  wood.finish(root, prefix, 'wood');
+  leaf.finish(root, prefix, 'leaf');
+  glass.finish(root, prefix, 'glass');
+  gold.finish(root, prefix, 'gold');
+  sap.finish(root, prefix, 'sap');
+}

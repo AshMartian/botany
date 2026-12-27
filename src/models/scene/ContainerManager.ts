@@ -9,6 +9,8 @@ export interface Container {
 }
 
 export default class ContainerManager {
+  private static pendingLoads: Map<string, Promise<AssetContainer | null>> = new Map();
+
   static async getContainer(name: string, path: string): Promise<InstantiatedEntries | null> {
     const filePath = path + name;
 
@@ -25,20 +27,30 @@ export default class ContainerManager {
       return this.getInstance(container.data);
     }
 
-    // const timestamp = await Helpers.getFileTimestamp(filePath)
+    let loadPromise = this.pendingLoads.get(filePath);
+    if (!loadPromise) {
+      loadPromise = (async () => {
+        const loadedContainer = await SceneLoader.LoadAssetContainerAsync(
+          path,
+          name,
+          globalThis.scene
+        );
+        if (loadedContainer) {
+          LODs.addLevels(loadedContainer.meshes);
+          await Materials.addMaterial(loadedContainer.meshes);
+          loadedContainer.removeAllFromScene();
+          globalThis.assetContainers.push({ name, data: loadedContainer });
+        }
+        return loadedContainer ?? null;
+      })().finally(() => {
+        this.pendingLoads.delete(filePath);
+      });
+      this.pendingLoads.set(filePath, loadPromise);
+    }
 
-    const loadedContainer = await SceneLoader.LoadAssetContainerAsync(path, name, globalThis.scene);
-
+    const loadedContainer = await loadPromise;
     if (loadedContainer) {
-      LODs.addLevels(loadedContainer.meshes);
-      await Materials.addMaterial(loadedContainer.meshes);
-
-      loadedContainer.removeAllFromScene();
-
-      const newContainer = { name, data: loadedContainer };
-      globalThis.assetContainers.push(newContainer);
-
-      return this.getInstance(newContainer.data);
+      return this.getInstance(loadedContainer);
     }
 
     return null;

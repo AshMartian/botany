@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Habitat 01 · Terraform Together</title>
+    <style>
+      aside {
+        position: fixed;
+        top: 16%;
+        right: 3vw;
+        background: #0c1527ef;
+        padding: 14px;
+        border-radius: 14px;
+        max-height: 54%;
+        overflow: auto;
+        overscroll-behavior: contain;
+        width: min(365px, 94vw);
+      }
+      aside[hidden] {
+        display: none;
+      }
+      #status {
+        display: inline-block;
+        background: #11192cda;
+        color: #d7ebff;
+        padding: 7px 10px;
+        border-radius: 10px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        overscroll-behavior: none;
+        overflow: hidden;
+        margin: 0;
+        background: #101321;
+        color: white;
+        font:
+          14px system-ui,
+          sans-serif;
+      }
+      canvas {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        outline: none;
+      }
+      body > header,
+      footer {
+        position: fixed;
+        left: 0;
+        right: 0;
+        padding: clamp(15px, 3vw, 38px);
+        pointer-events: none;
+      }
+      body > header {
+        top: 0;
+        background: linear-gradient(#0c0e20dc, transparent);
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+      }
+      footer {
+        bottom: 0;
+        text-align: center;
+        background: linear-gradient(transparent, #070817e8);
+      }
+      body > header .mission {
+        color: #dabfff;
+        letter-spacing: 0.18em;
+        font-size: 11px;
+        font-weight: 650;
+      }
+      .mission {
+        display: inline-block;
+        pointer-events: auto;
+        text-decoration: none;
+        text-transform: uppercase;
+        padding: 12px 14px;
+        border: 1px solid #bea9ef80;
+        background: #11192cda;
+        border-radius: 12px;
+      }
+      h1 {
+        font-weight: 450;
+        font-size: clamp(24px, 3.4vw, 44px);
+        letter-spacing: -0.04em;
+        margin: 5px 0 20px;
+      }
+      nav,
+      .tools {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        pointer-events: auto;
+        background: #131627e6;
+        padding: 5px;
+        border: 1px solid #b1acda66;
+        border-radius: 15px;
+        backdrop-filter: blur(14px);
+      }
+      button {
+        font: inherit;
+        font-weight: 500;
+        background: transparent;
+        border: none;
+        color: #e4e6ff;
+        border-radius: 10px;
+        padding: 12px 16px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #373950;
+      }
+      button[aria-pressed='true'] {
+        background: #d8c7ff;
+        color: #242637;
+      }
+      footer span {
+        display: block;
+        margin: 10px 0;
+        font-size: 13px;
+        letter-spacing: 0.03em;
+        text-shadow: 0 1px 4px #111;
+      }
+      @media (max-width: 670px) {
+        nav {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+        }
+        button {
+          font-size: 12px;
+          padding: 9px 6px;
+        }
+        body > header .mission {
+          font-size: 9px;
+        }
+        .tools {
+          gap: 1px;
+        }
+        footer {
+          padding-bottom: max(15px, env(safe-area-inset-bottom));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas aria-label="Habitat inspection camera. Drag to orbit and scroll to zoom."></canvas>
+    <header>
+      <div>
+        <a class="mission" href="/?play=1">Play mission ↗</a>
+        <h1>Habitat tour</h1>
+      </div>
+      <div class="tools"><button id="replay">Replay</button><button id="pause">Pause</button></div>
+    </header>
+    <footer>
+      <span id="status" role="status">Fitting Eclipse…</span>
+      <nav aria-label="Tour stops">
+        <button>Airlock</button><button>Hydroponics</button><button>Workstation</button
+        ><button>Quarters</button><button>Commons</button><button>Overview</button>
+      </nav>
+    </footer>
+    <script type="module" src="/src/tools/habitatTour.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,259 @@
+{
+  "fixture": {
+    "buildings": 268,
+    "residents": 232,
+    "shuttles": 11,
+    "commuters": 24,
+    "hardware": "ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3060 (0x00002503)), NVIDIA)",
+    "origin": [
+      3712,
+      3712
+    ],
+    "quality": "high",
+    "resolution": [
+      1280,
+      720
+    ]
+  },
+  "live": {
+    "warm1": {
+      "city": {
+        "frames": 279,
+        "fps": 32.8,
+        "medianMs": 33.3,
+        "p95Ms": 50,
+        "medianGpuMs": 4.28,
+        "drawCalls": 615,
+        "activeTriangles": 2194624
+      },
+      "plate": {
+        "frames": 237,
+        "fps": 27.9,
+        "medianMs": 33.3,
+        "p95Ms": 50,
+        "medianGpuMs": 6.42,
+        "drawCalls": 813,
+        "activeTriangles": 2119406
+      },
+      "forest": {
+        "frames": 322,
+        "fps": 37.7,
+        "medianMs": 33.3,
+        "p95Ms": 33.4,
+        "medianGpuMs": 3.19,
+        "drawCalls": 602,
+        "activeTriangles": 1457146
+      }
+    },
+    "warm2": {
+      "city": {
+        "frames": 282,
+        "fps": 33.2,
+        "medianMs": 33.3,
+        "p95Ms": 49.9,
+        "medianGpuMs": 4.95,
+        "drawCalls": 630,
+        "activeTriangles": 2339424
+      },
+      "plate": {
+        "frames": 247,
+        "fps": 28.9,
+        "medianMs": 33.3,
+        "p95Ms": 50,
+        "medianGpuMs": 6.23,
+        "drawCalls": 828,
+        "activeTriangles": 2231584
+      },
+      "forest": {
+        "frames": 273,
+        "fps": 31.7,
+        "medianMs": 33.3,
+        "p95Ms": 50,
+        "medianGpuMs": 3.25,
+        "drawCalls": 600,
+        "activeTriangles": 1454090
+      }
+    },
+    "short": {
+      "city": {
+        "frames": 79,
+        "fps": 15.9,
+        "medianMs": 50.1,
+        "p95Ms": 133.2,
+        "medianGpuMs": 5.77,
+        "drawCalls": 612,
+        "activeTriangles": 2156098
+      },
+      "plate": {
+        "frames": 108,
+        "fps": 21.3,
+        "medianMs": 49.9,
+        "p95Ms": 83.4,
+        "medianGpuMs": 5.78,
+        "drawCalls": 821,
+        "activeTriangles": 2226938
+      },
+      "forest": {
+        "frames": 27,
+        "fps": 5.5,
+        "medianMs": 116.7,
+        "p95Ms": 533.4,
+        "medianGpuMs": 3.83,
+        "drawCalls": 590,
+        "activeTriangles": 1424756
+      }
+    },
+    "afterInput": {
+      "city": {
+        "frames": 141,
+        "fps": 28.3,
+        "medianMs": 33.3,
+        "p95Ms": 50,
+        "medianGpuMs": 5.49,
+        "drawCalls": 624,
+        "activeTriangles": 2199988
+      },
+      "plate": {
+        "frames": 63,
+        "fps": 12.5,
+        "medianMs": 50,
+        "p95Ms": 183.3,
+        "medianGpuMs": 6.06,
+        "drawCalls": 813,
+        "activeTriangles": 2119406
+      },
+      "forest": {
+        "frames": 171,
+        "fps": 33.4,
+        "medianMs": 33.3,
+        "p95Ms": 33.4,
+        "medianGpuMs": 3.19,
+        "drawCalls": 598,
+        "activeTriangles": 1449456
+      }
+    }
+  },
+  "consecutiveRenders": {
+    "freight": [
+      {
+        "id": 161,
+        "time": 18804.5
+      },
+      {
+        "id": 162,
+        "time": 19068.5
+      },
+      {
+        "id": 163,
+        "time": 19340.299999952316
+      },
+      {
+        "id": 164,
+        "time": 19598.69999998808
+      },
+      {
+        "id": 165,
+        "time": 19869.599999964237
+      },
+      {
+        "id": 166,
+        "time": 20180
+      }
+    ],
+    "shuttle": [
+      {
+        "id": 186,
+        "time": 22886.299999952316
+      },
+      {
+        "id": 187,
+        "time": 23030.899999976158
+      },
+      {
+        "id": 188,
+        "time": 23199.299999952316
+      },
+      {
+        "id": 189,
+        "time": 23348.599999964237
+      },
+      {
+        "id": 190,
+        "time": 23485.299999952316
+      },
+      {
+        "id": 191,
+        "time": 23611.399999976158
+      }
+    ],
+    "canopy": [
+      {
+        "id": 225,
+        "time": 31725.19999998808
+      },
+      {
+        "id": 226,
+        "time": 31967.19999998808
+      },
+      {
+        "id": 227,
+        "time": 32134.69999998808
+      },
+      {
+        "id": 228,
+        "time": 32291.799999952316
+      },
+      {
+        "id": 229,
+        "time": 32428.19999998808
+      },
+      {
+        "id": 230,
+        "time": 32563.599999964237
+      }
+    ],
+    "vent": [
+      {
+        "id": 250,
+        "time": 36431.299999952316
+      },
+      {
+        "id": 251,
+        "time": 36566
+      },
+      {
+        "id": 252,
+        "time": 36706.799999952316
+      },
+      {
+        "id": 253,
+        "time": 36825.69999998808
+      },
+      {
+        "id": 254,
+        "time": 36930
+      },
+      {
+        "id": 255,
+        "time": 37047
+      }
+    ]
+  },
+  "reel": {
+    "resolution": [
+      1920,
+      1080
+    ],
+    "fps": 24,
+    "fixedStep": true,
+    "frames": 432,
+    "sourceChecks": [
+      "district min,median,max delta [4.705 5.119 5.642] peak at 71 peak luma delta 0.2089",
+      "crossing min,median,max delta [6.061 6.423 6.969] peak at 70 peak luma delta 0.2593",
+      "shuttle min,median,max delta [4.325 4.608 5.303] peak at 9 peak luma delta 0.1767",
+      "canopy min,median,max delta [ 9.525  9.817 10.382] peak at 68 peak luma delta 0.3186",
+      "vent min,median,max delta [2.669 2.795 2.94 ] peak at 1 peak luma delta 0.0888",
+      "freight min,median,max delta [5.419 6.188 6.505] peak at 42 peak luma delta 0.2756"
+    ]
+  }
+}

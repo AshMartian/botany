@@ -1,13 +1,14 @@
+import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
+import { hideBrush } from './ToolPreview';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
+import { centerViewRay } from '@/models/scene/ViewRay';
+import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
+import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
-import {
-  Scene,
-  PickingInfo,
-  Observer,
-  Nullable,
-  AbstractMesh,
-  KeyboardEventTypes,
-} from '@babylonjs/core'; // Added AbstractMesh, KeyboardEventTypes
+import { Scene, PickingInfo, Observer, Nullable, KeyboardEventTypes } from '@babylonjs/core'; // Added AbstractMesh, KeyboardEventTypes
 import { usePlayerStore } from '@/stores/playerStore';
+import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler'; // <-- ADD THIS IMPORT
 
 // Define the structure for an interaction prompt (used by BuildingPlacementInteractionHandler)
@@ -23,6 +24,7 @@ export interface InteractionHandler {
   canInteract: (hit: PickingInfo | null) => boolean; // Allow null for placement handler
   getInteractionText: (hit: PickingInfo | null) => [string, string?, number?]; // Allow null for placement handler
   onInteract: (hit: PickingInfo | null, key?: string) => void; // <-- Allow null hit, ADD optional key parameter
+  endStroke?: () => void;
   priority?: number; // Optional priority level for this handler
 }
 
@@ -39,6 +41,11 @@ class CrosshairService {
   private baseMaxDistance = 5; // Base interaction distance when camera is at default zoom
   private maxDistance = this.baseMaxDistance;
   private interactionHandlers: InteractionHandler[] = [];
+  private held?: { handler: InteractionHandler; mode: string };
+  private releaseTool = () => {
+    this.held?.handler.endStroke?.();
+    this.held = undefined;
+  };
   private currentHit: PickingInfo | null = null;
   private observer: Nullable<Observer<Scene>> = null;
   // private interactionText = ''; // Removed as interactions are now managed in playerStore
@@ -46,6 +53,8 @@ class CrosshairService {
   private isInteractionReady = true;
   private interactionCooldown = 500; // milliseconds
   private isInitialized = false;
+  private keyboardObserver: Nullable<Observer<any>> = null;
+  private cooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Initialize the crosshair service
@@ -59,11 +68,37 @@ class CrosshairService {
 
     this.scene = globalThis.scene;
 
+    const controls = useMachineControlsStore(),
+      pad = new MachinePad();
+    let supported = typeof navigator.getGamepads === 'function';
     // Set up the observer for continuous raycast
     this.observer = this.scene.onBeforeRenderObservable.add(() => {
       this.performCrosshairRaycast();
+      if (!supported) return;
+      let pads;
+      try {
+        pads = navigator.getGamepads();
+      } catch {
+        supported = false;
+        controls.connected = false;
+        return;
+      }
+      const { connected, press } = pad.sample(pads);
+      if (controls.connected !== connected) controls.connected = connected;
+      if (
+        !press ||
+        !useMachineGlanceStore().card ||
+        !this.currentHit ||
+        document.hidden ||
+        !document.hasFocus() ||
+        document.activeElement?.closest('input,select,textarea,[contenteditable=true]')
+      )
+        return;
+      const action = controls.lookup('pad', press);
+      if (action) this.interact(action);
     });
 
+    window.addEventListener('blur', this.releaseTool);
     this.setupInteractionInput();
     this.isInitialized = true;
     console.log('CrosshairService: Successfully initialized');
@@ -75,11 +110,63 @@ class CrosshairService {
    * Perform the actual raycast from camera
    */
   private performCrosshairRaycast(): void {
+    const start = performanceService.begin();
+    try {
+      this.performCrosshairRaycastMeasured();
+    } finally {
+      performanceService.end('interaction.pick', start);
+    }
+  }
+
+  private performCrosshairRaycastMeasured() {
     if (!this.scene) return;
+
+    hideBrush();
+    const glance = useMachineGlanceStore();
+    if (isGameplayInputBlocked()) {
+      glance.aim();
+      this.releaseTool();
+      this.currentHit = null;
+      usePlayerStore().clearInteractions();
+      return;
+    }
+
+    const playerStore = usePlayerStore();
+
+    // --- Evaluate Placement Handler First (High Priority) ---
+    // Check before scene.pickWithRay so active building placement skips expensive terrain raycasts completely.
+    for (const handler of this.interactionHandlers) {
+      if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract(null)) {
+        glance.aim();
+        this.releaseTool();
+        playerStore.clearInteractions();
+        const [combinedText, , priority] = handler.getInteractionText(null);
+        // Parse all "/"-delimited actions (e.g., "[F] Build / [R] Rotate / [X] Cancel")
+        const parts = combinedText.split('/');
+        for (const rawPart of parts) {
+          const part = rawPart.trim();
+          if (!part) continue;
+          const keyMatch = part.match(/^\[(.*?)\]/);
+          const key = keyMatch ? keyMatch[1] : 'F';
+          const actionText = part.substring(keyMatch ? keyMatch[0].length : 0).trim();
+          if (actionText) {
+            playerStore.setInteraction(actionText, key, handler.priority || priority || 0);
+          }
+        }
+        this.currentHit = null;
+        return;
+      }
+    }
+    // --- End Placement Handler Check ---
 
     // Access the camera directly from globalThis with proper typing
     const camera = globalThis.camera?.babylonCamera;
-    if (!globalThis.camera || !camera) return;
+    if (!globalThis.camera || !camera) {
+      this.currentHit = null;
+      playerStore.clearInteractions();
+      glance.aim();
+      return;
+    }
 
     // Get zoom factor from our camera instance
     const zoomFactor = globalThis.camera.zoomFactor * 2 || 1.0;
@@ -87,66 +174,77 @@ class CrosshairService {
     // Adjust max distance based on zoom level
     this.maxDistance = this.baseMaxDistance * zoomFactor;
 
-    const ray = this.scene.createPickingRay(
-      this.scene.getEngine().getRenderWidth() / 2,
-      this.scene.getEngine().getRenderHeight() / 2,
-      null,
-      camera
-    );
-
-    const hit = this.scene.pickWithRay(ray, (mesh) => {
+    const inventory = useInventoryStore();
+    const tool = inventory.loadout?.hand?.id;
+    if (this.held && (tool !== 'shovel' || this.held.mode !== inventory.shovelMode))
+      this.releaseTool();
+    // The boom plus a downward ray can exceed ordinary interaction reach.
+    const range =
+      tool === 'shovel' || tool === 'pickaxe' ? this.maxDistance + 2.5 : this.maxDistance;
+    // A longer sight line shares the same occlusion test. Tool and action ranges stay unchanged.
+    const ray = centerViewRay(camera, Math.max(range, 22));
+    const arm = new PickingInfo();
+    let hit = pickWorldRay(this.scene, ray, (mesh) => {
+      // These meshes are visible to the reticle only. Keep ordinary geometry
+      // in the same depth comparison so a wall still obscures the controls.
+      if (mesh.metadata?.station || mesh.metadata?.spanTarget)
+        return mesh.isVisible && mesh.isEnabled();
       // Only pick interactable or explicitly pickable meshes
       // Also exclude ghost meshes from being interactable targets
-      return (mesh.isPickable || mesh.metadata?.isInteractable) && !mesh.name.startsWith('ghost_');
+      if (!(mesh.isPickable || mesh.metadata?.isInteractable) || mesh.name.startsWith('ghost_'))
+        return false;
+      // Terr-B has a large open gap inside its arm. Keep it targetable across the gap
+      // when looking with empty hands, without creating a collider or casting a second ray.
+      if (
+        !tool &&
+        mesh.metadata?.blueprintId === 'replicator_01' &&
+        mesh.metadata.type === 'placedBuilding' &&
+        mesh.isVisible &&
+        mesh.isEnabled()
+      ) {
+        const box = mesh.getBoundingInfo().boundingBox;
+        if (ray.intersectsBoxMinMax(box.minimumWorld, box.maximumWorld)) {
+          const distance = box.centerWorld.subtract(ray.origin).dot(ray.direction);
+          if (distance > 0 && distance <= ray.length && (!arm.hit || distance < arm.distance)) {
+            const point = ray.origin.add(ray.direction.scale(distance));
+            if (box.intersectsPoint(point)) {
+              arm.hit = true;
+              arm.distance = distance;
+              arm.pickedPoint = point;
+              arm.pickedMesh = mesh;
+            }
+          }
+        }
+      }
+      return true;
     });
 
-    const playerStore = usePlayerStore();
+    // Never replace a nearer surface or an in-range interaction.
+    if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
+    const meta = hit?.hit && hit.pickedMesh?.metadata;
+    if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true);
+    else if (meta?.station && hit)
+      glance.aim(meta.station.buildingId, hit.distance <= this.maxDistance, true);
+    else if (meta?.type === 'placedBuilding' && hit)
+      glance.aim(meta.buildingId, hit.distance <= this.maxDistance);
+    else if (glance.target) glance.aim();
 
     // Clear all previous interactions before evaluating new ones
     playerStore.clearInteractions();
 
-    // --- Evaluate Placement Handler First (High Priority) ---
-    let placementHandlerActive = false;
-    for (const handler of this.interactionHandlers) {
-      if (handler instanceof BuildingPlacementInteractionHandler) {
-        // Placement handler's canInteract doesn't rely on the hit object
-        if (handler.canInteract(null)) {
-          // Pass null, check based on store state
-          placementHandlerActive = true;
-          const [combinedText, , priority] = handler.getInteractionText(null); // Pass null
-          // Parse the combined text (assuming format "[F] Action1 / [X] Action2")
-          const parts = combinedText.split('/');
-          const buildPart = parts[0]?.trim(); // e.g., "[F] Build" or "[F] (Cannot Place)"
-          const cancelPart = parts[1]?.trim(); // e.g., "[X] Cancel"
-
-          if (buildPart) {
-            const keyMatch = buildPart.match(/^\[(.*?)\]/); // Extract key like [F]
-            const key = keyMatch ? keyMatch[1] : 'F'; // Default to F if format is wrong
-            const buildText = buildPart.substring(keyMatch ? keyMatch[0].length : 0).trim(); // Extract text after key
-            if (buildText) {
-              playerStore.setInteraction(buildText, key, handler.priority || priority || 0); // Register interaction
-            }
-          }
-          if (cancelPart) {
-            const keyMatch = cancelPart.match(/^\[(.*?)\]/); // Extract key like [X]
-            const key = keyMatch ? keyMatch[1] : 'X'; // Default to X if format is wrong
-            const cancelText = cancelPart.substring(keyMatch ? keyMatch[0].length : 0).trim(); // Extract text after key
-            if (cancelText) {
-              playerStore.setInteraction(cancelText, key, handler.priority || priority || 0); // Register interaction
-            }
-          }
-          // Since placement is active, we might not need to process other handlers
-          // depending on desired behavior (e.g., prevent interacting with doors while placing)
-          // For now, let's break if placement is active to give it priority.
-          break;
-        }
-      }
-    }
-    // --- End Placement Handler Check ---
-
-    // --- Evaluate Other Handlers (if placement not active or if we allow overlap) ---
-    // Only process other handlers if placement isn't active AND we have a valid hit
-    if (!placementHandlerActive && hit && hit.hit && hit.distance <= this.maxDistance) {
+    // --- Evaluate Other Handlers (when placement is not active and we have a valid hit) ---
+    if (
+      hit &&
+      hit.hit &&
+      (hit.distance <= this.maxDistance ||
+        ((tool === 'shovel' || tool === 'pickaxe') &&
+          hit.pickedMesh?.metadata?.isTerrainChunk &&
+          hit.distance <= range) ||
+        (tool === 'pickaxe' &&
+          hit.pickedMesh?.metadata?.resourceType === 'iron' &&
+          !hit.pickedMesh?.metadata?.isLoose &&
+          hit.distance <= range))
+    ) {
       // Calculate normalized distance relative to base distance
       const normalizedDistance = hit.distance / zoomFactor;
 
@@ -176,6 +274,8 @@ class CrosshairService {
           // break;
         }
       }
+      if (this.held && this.isInteractionReady && this.held.handler.canInteract(normalizedHit))
+        this.interact('F', this.held.handler);
     } else {
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
@@ -185,169 +285,68 @@ class CrosshairService {
   /**
    * Set up input handling for multiple interaction keys
    */
-  // --- START REPLACEMENT ---
   private setupInteractionInput(): void {
     if (!this.scene) return;
-
-    this.scene.onKeyboardObservable.add((kbInfo) => {
-      // Only process key down events
-      if (kbInfo.type === KeyboardEventTypes.KEYDOWN) {
-        const pressedKey = kbInfo.event.code.replace('Key', ''); // e.g., 'F', 'X', 'E'
-
-        // Prevent interaction if a UI element has focus (redundant with Controller check, but safe)
-        const target = kbInfo.event.target as HTMLElement;
-        if (target.closest('input, textarea, button, .no_focus_game')) {
-          return;
-        }
-
-        const playerStore = usePlayerStore();
-        const interactions = playerStore.interactions; // Get currently displayed interactions
-        // --- ADD LOG ---
-        // console.log( // Reduced verbosity
-        //   `[Crosshair Input KeyDown] Current Interactions in Store:`,
-        //   JSON.stringify(interactions)
-        // );
-        // --- END LOG ---
-
-        // Find the interaction matching the pressed key in the CURRENTLY DISPLAYED interactions
-        const matchingInteraction = interactions.find(
-          (interaction) => interaction.key.toUpperCase() === pressedKey.toUpperCase()
-        );
-
-        // --- ADD LOG ---
-        // if (matchingInteraction) { // Reduced verbosity
-        //   console.log(
-        //     `[Crosshair Input KeyDown] Found matching interaction in store:`,
-        //     JSON.stringify(matchingInteraction)
-        //   );
-        // } else {
-        //   console.log(
-        //     `[Crosshair Input KeyDown] No matching interaction found in store for key ${pressedKey}.`
-        //   );
-        // }
-        // --- END LOG ---
-
-        // Proceed if an interaction for this key is displayed AND cooldown is ready
-        if (matchingInteraction && this.isInteractionReady) {
-          // --- LOG MOVED/MODIFIED ---
-          console.log(
-            `[Crosshair Input] Interaction Ready. Key ${pressedKey} matched store interaction: ${matchingInteraction.text}. Searching for handler...`
-          );
-          // --- END LOG ---
-
-          // Find the specific handler that generated this exact interaction
-          let handlerTriggered = false;
-          for (const handler of this.interactionHandlers) {
-            // --- ADD LOG ---
-            // console.log(`[Crosshair Input] Checking handler: ${handler.constructor.name}`); // Reduced verbosity
-            // --- END LOG ---
-
-            // Check if this handler is currently active
-            // Pass currentHit (which might be null, handlers must accept this)
-            // For placement handler, canInteract(null) checks store state.
-            // For others, canInteract(this.currentHit) checks the raycast hit.
-            const isActive =
-              handler instanceof BuildingPlacementInteractionHandler
-                ? handler.canInteract(null) // Placement handler checks store state
-                : handler.canInteract(this.currentHit); // Others check raycast hit
-
-            // --- ADD LOG ---
-            // console.log( // Reduced verbosity
-            //   `[Crosshair Input] Handler ${handler.constructor.name} isActive: ${isActive}`
-            // );
-            // --- END LOG ---
-
-            if (isActive) {
-              // Get the text/key this handler *would* generate right now
-              // Pass null to placement handler, currentHit to others
-              const [textData, defaultKey = 'F'] =
-                handler instanceof BuildingPlacementInteractionHandler
-                  ? handler.getInteractionText(null)
-                  : handler.getInteractionText(this.currentHit);
-
-              // --- ADD LOG ---
-              // console.log( // Reduced verbosity
-              //   `[Crosshair Input] Handler ${handler.constructor.name} generates textData: "${textData}", defaultKey: "${defaultKey}"`
-              // );
-              // --- END LOG ---
-
-              // Check if this handler generated the exact interaction we matched from the store
-              let generatesMatch = false;
-              // Handle combined text format (e.g., "[F] Build / [X] Cancel")
-              if (textData.includes('/') && textData.includes('[')) {
-                const parts = textData.split('/');
-                generatesMatch = parts.some((part) => {
-                  const trimmedPart = part.trim();
-                  const keyMatch = trimmedPart.match(/^\[(.*?)\]/);
-                  const key = keyMatch ? keyMatch[1] : defaultKey; // Use extracted key
-                  const label = trimmedPart.substring(keyMatch ? keyMatch[0].length : 0).trim();
-                  const match =
-                    key.toUpperCase() === pressedKey.toUpperCase() &&
-                    label === matchingInteraction.text;
-                  // --- ADD LOG ---
-                  // console.log(`[Crosshair Input] Combined Part Check: part="${trimmedPart}", extractedKey="${key}", label="${label}", pressedKey="${pressedKey}", storeLabel="${matchingInteraction.text}", match=${match}`);
-                  // --- END LOG ---
-                  return match;
-                });
-              }
-              // Handle single text format
-              else {
-                generatesMatch =
-                  defaultKey.toUpperCase() === pressedKey.toUpperCase() &&
-                  textData === matchingInteraction.text;
-                // --- ADD LOG ---
-                // console.log(`[Crosshair Input] Single Part Check: defaultKey="${defaultKey}", textData="${textData}", pressedKey="${pressedKey}", storeLabel="${matchingInteraction.text}", match=${generatesMatch}`);
-                // --- END LOG ---
-              }
-
-              // --- ADD LOG ---
-              // console.log( // Reduced verbosity
-              //   `[Crosshair Input] Handler ${handler.constructor.name} generatesMatch: ${generatesMatch}`
-              // );
-              // --- END LOG ---
-
-              // If this handler generated the matching interaction, trigger it
-              if (generatesMatch) {
-                // --- LOG MOVED/MODIFIED ---
-                console.log(
-                  `[Crosshair Input] Match Found! Handler ${handler.constructor.name} generated the match. Calling onInteract with key: ${pressedKey}`
-                );
-                // --- END LOG ---
-
-                // Call the handler's onInteract method.
-                // Pass currentHit (which might be null) and the pressed key.
-                handler.onInteract(this.currentHit, pressedKey); // Pass the actual pressed key ('F', 'X', etc.)
-                handlerTriggered = true;
-
-                // Set cooldown
-                this.isInteractionReady = false;
-                setTimeout(() => {
-                  this.isInteractionReady = true;
-                }, this.interactionCooldown);
-                break; // Found the handler, stop searching
-              }
-            }
-          } // End for loop over handlers
-
-          // --- LOG MOVED/MODIFIED ---
-          if (!handlerTriggered) {
-            console.warn(
-              `[Crosshair Input] No *active* handler generated the matched interaction for key ${pressedKey}.`
-            );
-          }
-          // --- END LOG ---
-        } else if (matchingInteraction && !this.isInteractionReady) {
-          // --- ADD LOG ---
-          // console.log( // Reduced verbosity
-          //   `[Crosshair Input] Interaction key ${pressedKey} pressed, but cooldown active.`
-          // );
-          // --- END LOG ---
-        }
-        // No 'else' needed - if no match or not ready, simply do nothing.
-      } // End KEYDOWN check
-    }); // End observable add
+    this.keyboardObserver = this.scene.onKeyboardObservable.add((info) => {
+      if (info.type === KeyboardEventTypes.KEYUP && info.event.code === 'KeyF') this.releaseTool();
+      if (info.type !== KeyboardEventTypes.KEYDOWN || info.event.repeat) return;
+      const target = info.event.target as HTMLElement | null;
+      if (
+        target?.closest?.('input, select,textarea, button, [contenteditable=true],.no_focus_game')
+      )
+        return;
+      const key = info.event.code.replace('Key', '');
+      if (useMachineGlanceStore().card) {
+        if (info.event.altKey || info.event.metaKey || info.event.ctrlKey) return;
+        const action = useMachineControlsStore().lookup('key', key);
+        if (action) this.interact(action, undefined, true);
+        return;
+      }
+      this.interact(key, undefined, true);
+    });
   }
-  // --- END REPLACEMENT ---
+
+  /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */
+  public interact(key = 'F', repeat?: InteractionHandler, keyboard = false): boolean {
+    if (!this.isInitialized || !this.isInteractionReady || isGameplayInputBlocked()) return false;
+    const pressedKey = key.toUpperCase();
+    const displayed = usePlayerStore().interactions.find(
+      (action) => action.key.toUpperCase() === pressedKey
+    );
+    if (!displayed) return false;
+    for (const handler of this.interactionHandlers) {
+      if (repeat && handler !== repeat) continue;
+      if (!handler.canInteract(this.currentHit)) continue;
+      const [text, defaultKey = 'F'] = handler.getInteractionText(this.currentHit);
+      const matches =
+        text.includes('/') && text.includes('[')
+          ? text.split('/').some((part) => {
+              const trimmed = part.trim();
+              const match = trimmed.match(/^\[(.*?)\]/);
+              return (
+                (match?.[1] ?? defaultKey).toUpperCase() === pressedKey &&
+                trimmed.slice(match?.[0].length ?? 0).trim() === displayed.text
+              );
+            })
+          : defaultKey.toUpperCase() === pressedKey && text === displayed.text;
+      if (!matches) continue;
+      const inv = useInventoryStore();
+      const shovel = handler.endStroke && inv.loadout?.hand?.id === 'shovel';
+      if (keyboard && shovel) this.held = { handler, mode: inv.shovelMode };
+      handler.onInteract(this.currentHit, pressedKey);
+      if (!keyboard && !repeat) handler.endStroke?.();
+      this.isInteractionReady = false;
+      this.cooldownTimer = setTimeout(
+        () => {
+          this.isInteractionReady = true;
+          this.cooldownTimer = null;
+        },
+        shovel || inv.loadout?.hand?.id === 'pickaxe' ? 675 : this.interactionCooldown
+      );
+      return true;
+    }
+    return false;
+  }
 
   /**
    * Register a new interaction handler
@@ -403,13 +402,23 @@ class CrosshairService {
    * Clean up resources when no longer needed
    */
   public dispose(): void {
+    if (this.isInitialized) {
+      useMachineGlanceStore().aim();
+      useMachineControlsStore().connected = false;
+    }
     if (this.observer && this.scene) {
       this.scene.onBeforeRenderObservable.remove(this.observer);
       this.observer = null;
     }
-    // TODO: Consider removing keyboard listener here too if necessary,
-    // though it might be shared across the application lifecycle.
-    // If removed, ensure it's re-added on re-initialization.
+    if (this.keyboardObserver && this.scene)
+      this.scene.onKeyboardObservable.remove(this.keyboardObserver);
+    window.removeEventListener('blur', this.releaseTool);
+    this.releaseTool();
+    hideBrush();
+    this.keyboardObserver = null;
+    if (this.cooldownTimer) clearTimeout(this.cooldownTimer);
+    this.cooldownTimer = null;
+    this.isInteractionReady = true;
     this.interactionHandlers = []; // Clear handlers
     this.currentHit = null;
     this.isInitialized = false;

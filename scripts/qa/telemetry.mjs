@@ -1,0 +1,309 @@
+/** Browser-side observation only: no store, pose, clock or balance writes. */
+export async function installTelemetry(page, { allowAtlasTravel = false } = {}) {
+  return page.evaluate(
+    async ({ allowAtlasTravel }) => {
+      if (window.__lateAudit?.scene === window.scene) return window.__lateAudit?.capabilities;
+      window.__lateAudit?.disposeAtlasGuard?.();
+      const Vector3 = window.scene.activeCamera.position.constructor;
+      const forbidden = [];
+      const trustedAtlasTransfers = [];
+      const started = performance.now();
+      window.__lateForbiddenCalls = forbidden;
+      for (const [name, fn] of Object.entries(window.__GAME_DEBUG__ ?? {}))
+        if (typeof fn === 'function' && !name.startsWith('get'))
+          window.__GAME_DEBUG__[name] = () => {
+            forbidden.push(name);
+            throw new Error('Developer mutation prohibited in paid playtest: ' + name);
+          };
+      let atlasTicket = null;
+      const captureAtlasClick = (event) => {
+        const button =
+          event.target instanceof Element
+            ? event.target.closest('.orbital-map .transfer-action')
+            : null;
+        if (
+          !event.isTrusted ||
+          !(button instanceof HTMLButtonElement) ||
+          button.disabled ||
+          !button.isConnected
+        )
+          return;
+        const ticket = (atlasTicket = { event, button });
+        const expire = () => {
+          if (atlasTicket === ticket) atlasTicket = null;
+        };
+        // Chrome runs capture-listener microtasks before the target listener. The
+        // active event/currentTarget check permits the actual Vue button callback;
+        // expiry after bubbling prevents parking a ticket for a later API call.
+        queueMicrotask(() => {
+          if (event.eventPhase === Event.NONE) expire();
+        });
+        setTimeout(expire, 0);
+      };
+      const finishAtlasClick = (event) => {
+        const ticket = atlasTicket;
+        if (ticket?.event === event)
+          queueMicrotask(() => {
+            if (atlasTicket === ticket) atlasTicket = null;
+          });
+      };
+      const disposeAtlasGuard = () => {
+        atlasTicket = null;
+        document.removeEventListener('click', captureAtlasClick, true);
+        document.removeEventListener('click', finishAtlasClick);
+      };
+      if (allowAtlasTravel === true) {
+        document.addEventListener('click', captureAtlasClick, true);
+        document.addEventListener('click', finishAtlasClick);
+      }
+      if (typeof window.game?.teleportToVirtualPosition === 'function') {
+        const original = window.game.teleportToVirtualPosition;
+        window.game.teleportToVirtualPosition = function (...args) {
+          const ticket = atlasTicket;
+          const point = args[0];
+          const finiteDestination =
+            point &&
+            [point.x, point.y, point.z].every(
+              (value) => typeof value === 'number' && Number.isFinite(value)
+            );
+          if (
+            !(
+              allowAtlasTravel === true &&
+              finiteDestination &&
+              ticket &&
+              ticket.event.isTrusted &&
+              ticket.event.currentTarget === ticket.button &&
+              (ticket.event.eventPhase === Event.AT_TARGET ||
+                ticket.event.eventPhase === Event.BUBBLING_PHASE)
+            )
+          ) {
+            forbidden.push('teleport');
+            throw new Error('Teleport prohibited in paid walking playtest');
+          }
+          atlasTicket = null;
+          const receipt = {
+            seconds: (performance.now() - started) / 1000,
+            source: 'trusted-atlas-click',
+            isTrusted: true,
+            trusted: true,
+            destination: point ? { x: point.x, y: point.y, z: point.z } : null,
+            outcome: 'pending',
+          };
+          trustedAtlasTransfers.push(receipt);
+          try {
+            const result = Reflect.apply(original, this, args);
+            Promise.resolve(result).then(
+              (success) => {
+                receipt.outcome = success === true ? 'succeeded' : 'failed';
+                receipt.completedSeconds = (performance.now() - started) / 1000;
+              },
+              (error) => {
+                receipt.outcome = 'rejected';
+                receipt.error = String(error);
+                receipt.completedSeconds = (performance.now() - started) / 1000;
+              }
+            );
+            return result;
+          } catch (error) {
+            receipt.outcome = 'rejected';
+            receipt.error = String(error);
+            receipt.completedSeconds = (performance.now() - started) / 1000;
+            throw error;
+          }
+        };
+      }
+      const scene = window.scene,
+        engine = scene.getEngine(),
+        gl = engine._gl,
+        info = gl?.getExtension('WEBGL_debug_renderer_info');
+      const a = (window.__lateAudit = {
+        scene,
+        started,
+        frames: 0,
+        movingFrames: 0,
+        stationaryFrames: 0,
+        maxStationaryWheelArc: 0,
+        visibleMovingFrames: 0,
+        wheelIntervals: 0,
+        maxWheelError: 0,
+        maxStraightSpeed: 0,
+        resyncs: 0,
+        excludedTurnIntervals: 0,
+        excludedResyncIntervals: 0,
+        contactSamples: 0,
+        unloadedContacts: 0,
+        maxContactError: 0,
+        minContact: Infinity,
+        maxContact: -Infinity,
+        contactErrors: [],
+        samples: [],
+        capabilities: {
+          webglVersion: engine.webGLVersion,
+          renderer: info
+            ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL)
+            : gl?.getParameter(gl.RENDERER),
+          browser: navigator.userAgent,
+          width: engine.getRenderWidth(),
+          height: engine.getRenderHeight(),
+          videoHasAudio: false,
+          calibratedPerformance: false,
+        },
+        forbiddenCalls: forbidden,
+        trustedAtlasTransfers,
+      });
+      Object.defineProperty(a, 'disposeAtlasGuard', { value: disposeAtlasGuard });
+      scene.onDisposeObservable?.addOnce(disposeAtlasGuard);
+      const prior = new Map();
+      let lastSample = 0;
+      scene.onAfterRenderObservable.add(() => {
+        a.frames++;
+        const dt = engine.getDeltaTime() / 1000;
+        if (document.hidden || dt <= 0 || dt > 0.25) return;
+        for (const root of scene.transformNodes) {
+          const m = root.metadata;
+          if (!m?.isMobile || !m.renderedGlobalPosition || !root.isEnabled()) continue;
+          const wheels = root.getChildMeshes().filter((w) => w.metadata?.roverWheel),
+            p = prior.get(root.id),
+            now = {
+              x: m.renderedGlobalPosition.x,
+              z: m.renderedGlobalPosition.z,
+              heading: m.renderedHeading,
+              odo: m.renderedOdometer,
+              resync: m.renderResyncCount,
+              wheels: wheels.map((w) => w.rotation.x),
+            };
+          const moved = p ? now.odo - p.odo : 0,
+            visible = root
+              .getChildMeshes()
+              .some((w) => w.isVisible && w.isEnabled() && w.isInFrustum(scene.frustumPlanes));
+          if (p && now.resync !== p.resync) {
+            a.resyncs += now.resync - p.resync;
+            a.excludedResyncIntervals++;
+          } else if (p && moved > 1e-7) {
+            a.movingFrames++;
+            if (visible) a.visibleMovingFrames++;
+            for (let i = 0; i < wheels.length; i++) {
+              const error = Math.abs(
+                Math.abs(now.wheels[i] - p.wheels[i]) *
+                  (wheels[i].metadata.roverWheelRadius ?? 0.325) -
+                  moved
+              );
+              a.maxWheelError = Math.max(a.maxWheelError, error);
+              a.wheelIntervals++;
+            }
+            if (
+              Math.abs(
+                Math.atan2(Math.sin(now.heading - p.heading), Math.cos(now.heading - p.heading))
+              ) <= 0.02
+            )
+              a.maxStraightSpeed = Math.max(
+                a.maxStraightSpeed,
+                Math.hypot(now.x - p.x, now.z - p.z) / dt
+              );
+            else a.excludedTurnIntervals++;
+            if (visible)
+              for (const w of wheels) {
+                w.computeWorldMatrix(true);
+                const c = w.getAbsolutePosition(),
+                  g = window.terrainManager?.sampleHeightAtEngine(c.x, c.z)?.y;
+                if (g === undefined) {
+                  a.unloadedContacts++;
+                  continue;
+                }
+                const axis = Vector3.TransformNormal(Vector3.Up(), w.getWorldMatrix()).normalize(),
+                  residual =
+                    c.y -
+                    Math.sqrt(Math.max(0, 1 - axis.y * axis.y)) *
+                      (w.metadata.roverWheelRadius ?? 0.325) -
+                    g;
+                a.contactSamples++;
+                a.minContact = Math.min(a.minContact, residual);
+                a.maxContact = Math.max(a.maxContact, residual);
+                a.maxContactError = Math.max(a.maxContactError, Math.abs(residual));
+                if (a.contactErrors.length < 100000) a.contactErrors.push(Math.abs(residual));
+              }
+          }
+          if (p && now.resync === p.resync && Math.abs(moved) <= 1e-7) {
+            a.stationaryFrames++;
+            for (let i = 0; i < wheels.length; i++)
+              a.maxStationaryWheelArc = Math.max(
+                a.maxStationaryWheelArc,
+                Math.abs(now.wheels[i] - p.wheels[i]) *
+                  (wheels[i].metadata.roverWheelRadius ?? 0.325)
+              );
+          }
+          prior.set(root.id, now);
+          if (performance.now() - lastSample > 1000) {
+            lastSample = performance.now();
+            a.samples.push({
+              seconds: (performance.now() - a.started) / 1000,
+              id: root.id,
+              position: { ...m.renderedGlobalPosition },
+              odometer: m.renderedOdometer,
+              speed: m.renderedSpeedMps,
+              resync: m.renderResyncCount,
+              pending: m.pendingVisualSeconds,
+              visible,
+            });
+          }
+        }
+      });
+      return a.capabilities;
+    },
+    { allowAtlasTravel: allowAtlasTravel === true }
+  );
+}
+export async function readTelemetry(page) {
+  return page.evaluate(() => {
+    const a = window.__lateAudit;
+    if (!a) return null;
+    const { scene, contactErrors, ...data } = a;
+    const sorted = [...contactErrors].sort((x, y) => x - y);
+    return {
+      ...data,
+      p95ContactError: sorted[Math.floor(sorted.length * 0.95)] ?? null,
+      minContact: Number.isFinite(a.minContact) ? a.minContact : null,
+      maxContact: Number.isFinite(a.maxContact) ? a.maxContact : null,
+    };
+  });
+}
+export function motionObservations(sessions) {
+  const valid = sessions.filter(Boolean),
+    moving = valid.reduce((n, s) => n + s.movingFrames, 0),
+    contacts = valid.reduce((n, s) => n + s.contactSamples, 0),
+    evidence = ['telemetry.json'];
+  const result = (id, measured, pass, notes) => ({
+    id,
+    result: !measured ? 'unmeasured' : pass ? 'pass' : 'fail',
+    ...(measured ? { evidence } : {}),
+    notes,
+  });
+  return [
+    result(
+      'RV01',
+      moving >= 120 &&
+        valid.reduce((n, s) => n + (s.stationaryFrames ?? 0), 0) >= 120 &&
+        valid.every((s) => s.wheelIntervals >= s.movingFrames * 6),
+      valid.every((s) => s.maxWheelError <= 0.01 && (s.maxStationaryWheelArc ?? Infinity) <= 0.01),
+      `Moving frames ${moving}; six wheels; max arc error ${Math.max(0, ...valid.map((s) => s.maxWheelError))} m`
+    ),
+    result(
+      'RV02',
+      moving >= 120,
+      valid.every((s) => s.maxStraightSpeed <= 2.05),
+      `Max straight frame speed ${Math.max(0, ...valid.map((s) => s.maxStraightSpeed))} m/s; turn/resync exclusions recorded`
+    ),
+    result(
+      'RV03',
+      moving >= 120,
+      valid.every((s) => s.resyncs === 0),
+      `Resync count ${valid.reduce((n, s) => n + s.resyncs, 0)}`
+    ),
+    result(
+      'RV04',
+      contacts >= 720,
+      valid.every((s) => s.maxContactError <= 0.08),
+      `Visible wheel samples ${contacts}; max signed-contact absolute residual ${Math.max(0, ...valid.map((s) => s.maxContactError))} m; unloaded samples excluded and counted`
+    ),
+  ];
+}

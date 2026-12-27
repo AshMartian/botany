@@ -1,0 +1,263 @@
+import { planResourceConsumption } from '@/models/inventory/ResourceCost';
+import type { ProductionDraft } from '@/stores/inventoryStore';
+import { planInventoryAddition, type InventoryItemWithPosition } from '@/stores/inventoryStore';
+import {
+  productionItem,
+  productionItemIds,
+  bufferCapacity,
+  unitFor,
+  type ProductionSite,
+  type ProductionState,
+} from './Production';
+import { worldPosition, type Point2, type WorldPoint } from './Spatial';
+import * as Spatial from './Spatial';
+import type { ConstructionPaymentReceipt } from './ConstructionPayment';
+export const STORAGE_ACCESS_RADIUS = 300;
+export function storageDistance(a: Point2, b: Point2, origin: Point2): number {
+  const distance = Reflect.get(Spatial, 'worldDistance') as
+    | undefined
+    | ((a: Point2, b: Point2, origin: Point2) => number);
+  return distance ? distance(a, b, origin) : Math.hypot(a.x - b.x, a.z - b.z);
+}
+export function materialId(name: string): string {
+  const id = productionItemIds().find(
+    (id) =>
+      id.toLowerCase() === name.toLowerCase() ||
+      productionItem(id).name.toLowerCase() === name.toLowerCase()
+  );
+  if (!id) throw new Error('Unsupported material: ' + name);
+  return id;
+}
+export function localStorageSites(
+  sites: readonly ProductionSite[],
+  center: WorldPoint,
+  origin: Point2,
+  disabled: Readonly<Record<string, boolean>> = {}
+): ProductionSite[] {
+  return sites
+    .filter(
+      (s) =>
+        s.blueprintId === 'storage_depot_01' &&
+        !disabled[s.id] &&
+        storageDistance(worldPosition(s, origin), center, origin) <= STORAGE_ACCESS_RADIUS
+    )
+    .sort((a, b) => a.id.localeCompare(b.id));
+}
+export function materialCounts(
+  items: readonly { id: string; quantity: number }[],
+  production: ProductionState,
+  sources: readonly ProductionSite[]
+): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const item of items) counts[item.id] = (counts[item.id] ?? 0) + item.quantity;
+  for (const source of sources)
+    for (const [id, q] of Object.entries(production.units[source.id]?.stock ?? {}))
+      counts[id] = (counts[id] ?? 0) + q;
+  return counts;
+}
+export function canFund(
+  cost: Record<string, number>,
+  items: readonly { id: string; quantity: number }[],
+  production: ProductionState,
+  sources: readonly ProductionSite[]
+): boolean {
+  const counts = materialCounts(items, production, sources);
+  return Object.entries(normalizedMaterialCost(cost)).every(([id, q]) => (counts[id] ?? 0) >= q);
+}
+/** Stage an entire order into personal inventory or leave every store unchanged. */
+export function planStaging(
+  draft: Pick<ProductionDraft, 'items' | 'production'>,
+  cost: Record<string, number>,
+  sources: readonly ProductionSite[],
+  capacity: number
+) {
+  if (!canFund(cost, draft.items, draft.production, sources))
+    throw new Error('Not enough materials in inventory and nearby Storage Zones.');
+  let items = draft.items;
+  const withdrawals: Array<{ source: string; id: string; quantity: number }> = [];
+  for (const [name, q] of Object.entries(cost)) {
+    const id = materialId(name),
+      have = items.filter((i) => i.id === id).reduce((n, i) => n + i.quantity, 0);
+    let needed = Math.max(0, q - have);
+    for (const source of sources) {
+      const available = draft.production.units[source.id]?.stock[id] ?? 0,
+        take = Math.min(needed, available);
+      if (!take) continue;
+      const plan = planInventoryAddition(items, productionItem(id, take), capacity);
+      if (plan.added !== take)
+        throw new Error('Clear inventory space to stage construction materials.');
+      items = plan.items;
+      withdrawals.push({ source: source.id, id, quantity: take });
+      needed -= take;
+    }
+  }
+  return { items, withdrawals };
+}
+export function stageMaterials(
+  draft: ProductionDraft,
+  cost: Record<string, number>,
+  sources: readonly ProductionSite[],
+  capacity: number
+): void {
+  const plan = planStaging(draft, cost, sources, capacity);
+  draft.items = plan.items;
+  for (const w of plan.withdrawals) unitFor(draft.production, w.source).stock[w.id] -= w.quantity;
+}
+export function consumeItems(
+  items: InventoryItemWithPosition[],
+  cost: Record<string, number>
+): InventoryItemWithPosition[] {
+  const result = planResourceConsumption(items, cost);
+  if (!result) throw new Error('Insufficient materials.');
+  return result;
+}
+
+export function normalizedMaterialCost(cost: Record<string, number>): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const [name, quantity] of Object.entries(cost)) {
+    if (!Number.isSafeInteger(quantity) || quantity < 0)
+      throw new Error('Invalid construction cost.');
+    if (!quantity) continue;
+    const id = materialId(name);
+    result[id] = (result[id] ?? 0) + quantity;
+    if (!Number.isSafeInteger(result[id])) throw new Error('Invalid construction cost.');
+  }
+  return result;
+}
+
+/** Debit the actual sources directly; backpack capacity never enters this plan. */
+export function payConstructionMaterials(
+  draft: ProductionDraft,
+  cost: Record<string, number>,
+  sources: readonly ProductionSite[],
+  identity: { id: string; playerId: string; kit?: { stackId: string; blueprintId: string } }
+): ConstructionPaymentReceipt {
+  if (!draft.constructionPayments)
+    throw new Error('Construction requires an exclusive durable payment transaction.');
+  const journal = draft.constructionPayments;
+  if (!identity.id || !identity.playerId)
+    throw new Error('Construction payment identity unavailable.');
+  if (journal[identity.id]) throw new Error('This construction payment is already pending.');
+  let items = draft.items.map((item) => ({ ...item, position: { ...item.position } }));
+  const receipt: ConstructionPaymentReceipt = {
+    id: identity.id,
+    buildingId: identity.id,
+    playerId: identity.playerId,
+    personal: [],
+    storage: [],
+  };
+  const debitItem = (index: number, quantity: number) => {
+    const item = items[index];
+    receipt.personal.push({ ...item, position: { ...item.position }, quantity });
+    item.quantity -= quantity;
+  };
+  if (identity.kit) {
+    const index = items.findIndex((item) => item.stackId === identity.kit!.stackId);
+    if (
+      index < 0 ||
+      items[index].quantity < 1 ||
+      items[index].placeableBlueprintId !== identity.kit.blueprintId
+    )
+      throw new Error('The selected building kit is unavailable.');
+    debitItem(index, 1);
+  }
+  const withdrawals = new Map<string, number>();
+  const eligible = [
+    ...new Map(
+      sources.filter((s) => s.blueprintId === 'storage_depot_01').map((s) => [s.id, s])
+    ).values(),
+  ].sort((a, b) => a.id.localeCompare(b.id));
+  for (const [id, quantity] of Object.entries(normalizedMaterialCost(cost))) {
+    let needed = quantity;
+    for (let index = 0; index < items.length && needed > 0; index++) {
+      if (items[index].id.toLowerCase() !== id.toLowerCase()) continue;
+      const take = Math.min(needed, items[index].quantity);
+      if (take > 0) {
+        debitItem(index, take);
+        needed -= take;
+      }
+    }
+    for (const source of eligible) {
+      if (!needed) break;
+      const key = source.id + '\0' + id;
+      const take = Math.min(
+        needed,
+        (draft.production.units[source.id]?.stock[id] ?? 0) - (withdrawals.get(key) ?? 0)
+      );
+      if (take > 0) {
+        receipt.storage.push({ source: source.id, itemId: id, quantity: take });
+        withdrawals.set(key, (withdrawals.get(key) ?? 0) + take);
+        needed -= take;
+      }
+    }
+    if (needed > 0)
+      throw new Error('Not enough materials in inventory and enabled Storage Zones within 300 m.');
+  }
+  items = items.filter((item) => item.quantity > 0);
+  // Publish the plan only after every cost and kit has been validated.
+  draft.items = items;
+  for (const debit of receipt.storage)
+    draft.production.units[debit.source].stock[debit.itemId] -= debit.quantity;
+  draft.constructionPayments = { ...journal, [receipt.id]: receipt };
+  return receipt;
+}
+
+/** Compensation restores deltas, never stale whole inventories/buffers.
+ * If a source/slot is unavailable, the atomic draft aborts and its durable claim remains. */
+export function refundConstructionMaterials(
+  draft: ProductionDraft,
+  receipt: ConstructionPaymentReceipt,
+  availableSourceIds: ReadonlySet<string>,
+  capacity: number
+): void {
+  const held = draft.constructionPayments?.[receipt.id];
+  if (!held) return;
+  receipt = held;
+  for (const debit of receipt.storage)
+    if (!availableSourceIds.has(debit.source) || !draft.production.units[debit.source])
+      throw new Error('Construction recovery retained: original Storage Zone is unavailable.');
+  let items = draft.items.map((item) => ({ ...item, position: { ...item.position } }));
+  for (const debit of receipt.personal) {
+    let remaining = debit.quantity;
+    const existing = items.find((item) => item.stackId === debit.stackId);
+    if (existing) {
+      if (existing.id !== debit.id)
+        throw new Error('Construction recovery retained: personal stack changed.');
+      const take = Math.min(remaining, Math.max(0, existing.maxStackSize - existing.quantity));
+      existing.quantity += take;
+      remaining -= take;
+    } else if (
+      (debit.position.type === 'hotbar' || debit.position.index < capacity) &&
+      !items.some(
+        (item) =>
+          item.position.type === debit.position.type && item.position.index === debit.position.index
+      )
+    ) {
+      items.push({ ...debit, position: { ...debit.position } });
+      remaining = 0;
+    }
+    if (remaining > 0) {
+      const addition = planInventoryAddition(items, { ...debit, quantity: remaining }, capacity);
+      if (addition.added !== remaining)
+        throw new Error(
+          'Construction recovery retained: clear a personal inventory slot and retry.'
+        );
+      items = addition.items;
+    }
+  }
+  const totals = new Map<string, number>();
+  for (const debit of receipt.storage)
+    totals.set(debit.source, (totals.get(debit.source) ?? 0) + debit.quantity);
+  for (const [id, quantity] of totals)
+    if (
+      Object.values(draft.production.units[id].stock).reduce((sum, q) => sum + q, 0) + quantity >
+      bufferCapacity('storage_depot_01')
+    )
+      throw new Error('Construction recovery retained: make room in the original Storage Zone.');
+  draft.items = items;
+  for (const debit of receipt.storage) {
+    const stock = draft.production.units[debit.source].stock;
+    stock[debit.itemId] = (stock[debit.itemId] ?? 0) + debit.quantity;
+  }
+  delete draft.constructionPayments?.[receipt.id];
+}

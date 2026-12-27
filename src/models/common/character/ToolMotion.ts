@@ -1,0 +1,356 @@
+import {
+  Matrix,
+  Quaternion,
+  Vector3,
+  type AbstractMesh,
+  type Skeleton,
+  type TransformNode,
+  type Scene,
+  type PickingInfo,
+} from '@babylonjs/core';
+import WorldManager from '@/models/terrain/WorldManager';
+
+type Action = 'Pick' | 'Dig' | 'Raise' | 'Flatten' | 'Smooth';
+type Stroke = {
+  action: Action;
+  target: Vector3;
+  mesh: AbstractMesh;
+  start: number;
+  impact?: number;
+  resolve: (ok: boolean) => void;
+};
+const rigs = new WeakMap<Scene, { root: AbstractMesh; stroke?: Stroke }>();
+const up = Vector3.Up();
+const ease = (t: number) => {
+  t = Math.max(0, Math.min(1, t));
+  return t * t * (3 - 2 * t);
+};
+
+// Measure reach from the character, independent of camera zoom.
+export function toolReach(hit: PickingInfo, pick = false) {
+  const root = hit.pickedMesh && rigs.get(hit.pickedMesh.getScene())?.root;
+  if (!root || !hit.pickedPoint) return '';
+  const v = hit.pickedPoint.subtract(root.position);
+  const distance = Math.hypot(v.x, v.z);
+  if (distance < 0.42) return 'Aim farther ahead';
+  if (distance > (pick ? 1.55 : 1.42) || Math.hypot(distance - 0.36, v.y - 1.06) > 1.61)
+    return 'Move closer';
+  return '';
+}
+
+// The rendered contact frame gates the transaction. A missed frame, tool
+// change, jump or destroyed target must never award material at a distance.
+export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
+  const mesh = hit.pickedMesh;
+  if (!mesh || !hit.pickedPoint) return Promise.resolve(false);
+  const rig = rigs.get(mesh.getScene());
+  if (!rig) return Promise.resolve(!mesh.getScene().activeCamera); // Non-rendering simulations.
+  if (rig.stroke || toolReach(hit, action === 'Pick')) return Promise.resolve(false);
+  const target = WorldManager.toGlobal(hit.pickedPoint);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      if (rig.stroke === stroke) rig.stroke = undefined;
+      resolve(false);
+    }, 1500);
+    const stroke: Stroke = {
+      mesh,
+      action,
+      target,
+      start: performance.now(),
+      resolve(ok) {
+        clearTimeout(timer);
+        resolve(ok);
+      },
+    };
+    rig.stroke = stroke;
+  });
+}
+
+// Solve rotations in the node's local frame. The GLB has a mirrored,
+// centimetre-scaled parent, so a world quaternion copy would invert twist.
+function aim(node: TransformNode, from: Vector3, to: Vector3) {
+  const inverse = Matrix.Invert(node.computeWorldMatrix(true));
+  const local = (v: Vector3) => Vector3.TransformNormal(v, inverse).normalize();
+  const q = Quaternion.Identity();
+  Quaternion.FromUnitVectorsToRef(local(from), local(to), q);
+  node.rotationQuaternion!.multiplyInPlace(q).normalize();
+}
+
+const pos = (node: TransformNode) => node.computeWorldMatrix(true).getTranslation();
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+const planar = (v: Vector3, normal: Vector3) =>
+  v.subtract(normal.scale(Vector3.Dot(v, normal))).normalize();
+
+// Both closed palms are modelled along the bind Z axis. The right wrist also
+// carries the head, so its knuckle direction determines the cutting edge.
+function fittedArm(skeleton: Skeleton, name: 'Left' | 'Right') {
+  const sign = name === 'Right' ? 1 : -1;
+  const bone = (suffix: string) =>
+    skeleton.bones.find((b) => b.name.endsWith(':' + name + suffix))!;
+  const shoulder = bone('Arm').getTransformNode()!;
+  const elbow = bone('ForeArm').getTransformNode()!;
+  const hand = bone('Hand').getTransformNode()!;
+  const bind = bone('Hand').getAbsoluteInverseBindMatrix();
+  const grip = new Vector3(-sign * 0.712, 1.335, -0.014);
+  const offset = grip.subtract(Matrix.Invert(bind).getTranslation());
+  const skin = () => bind.multiply(hand.computeWorldMatrix(true));
+  // The loader mirrors X. Recover the handedness of the fitted bind frame
+  // so the palm offset includes even the small Y and Z wrist displacements.
+  const parity = Math.sign(skin().determinant());
+  const fromWrist = (axis: Vector3, radial: Vector3) =>
+    radial
+      .scale(-sign * offset.x)
+      .add(Vector3.Cross(axis, radial).scale(-sign * parity * offset.y))
+      .add(axis.scale(offset.z));
+  const point = (local: Vector3) => Vector3.TransformCoordinates(local, skin());
+  function measure() {
+    const a = pos(shoulder),
+      b = pos(elbow),
+      c = pos(hand);
+    const upper = Vector3.Distance(a, b),
+      lower = Vector3.Distance(b, c);
+    const max = upper + lower - 0.003;
+    function solve(
+      target: Vector3,
+      axis: Vector3,
+      radial: Vector3,
+      side: Vector3,
+      forward: Vector3
+    ) {
+      const arm = target.subtract(a);
+      const r = clamp(arm.length(), Math.abs(upper - lower) + 0.002, max);
+      arm.normalize();
+      const mid = (upper * upper + r * r - lower * lower) / (2 * r);
+      const pole = side
+        .scale(sign * 0.83)
+        .subtract(up.scale(0.72))
+        .subtract(forward.scale(0.52));
+      const joint = a
+        .add(arm.scale(mid))
+        .add(planar(pole, arm).scale(Math.sqrt(Math.max(0, upper * upper - mid * mid))));
+      aim(shoulder, b.subtract(a), joint.subtract(a));
+      aim(elbow, pos(hand).subtract(pos(elbow)), target.subtract(pos(elbow)));
+      aim(hand, Vector3.TransformNormal(new Vector3(0, 0, 1), skin()), axis);
+      aim(hand, Vector3.TransformNormal(new Vector3(-sign, 0, 0), skin()), radial);
+    }
+    return { a, max, solve };
+  }
+  return { shoulder, measure, point, fromWrist };
+}
+
+// Save each boot's current IK contact before lowering the chassis. Flex the
+// knee toward the toes and counter-rotate the ankle to preserve sole pitch.
+function plantedLeg(skeleton: Skeleton, side: string) {
+  const joint = (name: string) =>
+    skeleton.bones.find((b) => b.name.endsWith(':' + side + name))!.getTransformNode()!;
+  const hip = joint('UpLeg'),
+    knee = joint('Leg'),
+    ankle = joint('Foot');
+  return (drop: number, forward: Vector3) => {
+    const a = pos(hip),
+      b = pos(knee),
+      c = pos(ankle);
+    const upper = Vector3.Distance(a, b),
+      lower = Vector3.Distance(b, c);
+    const target = c.add(up.scale(drop));
+    const line = target.subtract(a);
+    const distance = line.length();
+    if (distance < 0.1 || distance >= upper + lower) return;
+    line.normalize();
+    const along = (upper * upper + distance * distance - lower * lower) / (2 * distance);
+    const bend = planar(forward, line).scale(Math.sqrt(Math.max(0, upper * upper - along * along)));
+    const mid = a.add(line.scale(along)).add(bend);
+    const thighShin = () => hip.rotationQuaternion!.multiply(knee.rotationQuaternion!);
+    const foot = thighShin().multiply(ankle.rotationQuaternion!);
+    aim(hip, b.subtract(a), mid.subtract(a));
+    aim(knee, pos(ankle).subtract(pos(knee)), target.subtract(pos(knee)));
+    ankle.rotationQuaternion = thighShin().conjugate().multiply(foot).normalize();
+  };
+}
+
+export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
+  const scene = root.getScene();
+  const rig: { root: AbstractMesh; stroke?: Stroke } = { root };
+  rigs.set(scene, rig);
+  const bone = (name: string) => skeleton.bones.find((b) => b.name.endsWith(':' + name))!;
+  const spine = bone('Spine').getTransformNode()!;
+  const right = fittedArm(skeleton, 'Right');
+  const left = fittedArm(skeleton, 'Left');
+  const legs = [plantedLeg(skeleton, 'Left'), plantedLeg(skeleton, 'Right')];
+  const head = bone('Head').getTransformNode()!;
+  const sliders = ['RightHandIndex1', 'RightHandRing1'].map((name, index) => {
+    const joint = bone(name);
+    const node = joint.getTransformNode()!;
+    const rest = joint.getBindMatrix();
+    const axis = Vector3.TransformNormal(
+      new Vector3(0, 0, index ? 0.5 : 1),
+      joint.getParent()!.getAbsoluteInverseBindMatrix()
+    );
+    return (amount: number) => {
+      node.position.copyFrom(rest.getTranslation()).addInPlace(axis.scale(amount));
+      node.rotationQuaternion!.copyFrom(Quaternion.FromRotationMatrix(rest.getRotationMatrix()));
+    };
+  });
+  const setLength = (extension: number) => sliders.forEach((set) => set(extension));
+  const cancel = () => {
+    rig.stroke?.resolve(false);
+    rig.stroke = undefined;
+  };
+  root.onDisposeObservable.addOnce(() => {
+    cancel();
+    if (rigs.get(scene) === rig) rigs.delete(scene);
+  });
+  return (item?: string, interrupted = false, settling = false) => {
+    const wielded = item === 'pickaxe' || item === 'shovel';
+    if (interrupted || !wielded) {
+      if (wielded) setLength(-0.41);
+      return cancel();
+    }
+    const pick = item === 'pickaxe';
+    const now = performance.now();
+    let s = rig.stroke;
+    if (
+      s &&
+      ((settling && !s.impact) ||
+        pick !== (s.action === 'Pick') ||
+        (!s.impact && s.mesh.isDisposed()) ||
+        (s.impact && now - s.impact >= 280))
+    ) {
+      cancel();
+      s = undefined;
+    }
+    const point = s && WorldManager.toEngine(s.target);
+    if (point && s?.impact && !pick) {
+      const surface = window.terrainManager?.sampleHeightAtEngine(point.x, point.z);
+      if (surface) point.y = Math.max(point.y, surface.y);
+    }
+    const elapsed = s ? now - s.start : 0;
+    const impactTime = pick ? 365 : 315;
+    const apex = pick ? 185 : 130;
+    const wind = ease(elapsed / apex);
+    const drive = ease((elapsed - apex) / (impactTime - apex));
+    const release = s?.impact ? ease((now - s.impact - 20) / 260) : 0;
+    const work = wind * (1 - release);
+    const load = drive * (1 - release);
+    const level = s?.action === 'Smooth' || s?.action === 'Flatten';
+
+    // Keep the gait's boot contacts. Turn the shoulder line into the stroke,
+    // lean farther downhill and bank across the grade between the two boots.
+    const lateral = planar(pos(right.shoulder).subtract(pos(left.shoulder)), up);
+    const facing = Vector3.Cross(lateral, up);
+    const toward = point ? planar(point.subtract(root.position), up) : facing;
+    const yaw = Math.atan2(Vector3.Dot(toward, lateral), Vector3.Dot(toward, facing)) * work;
+    const forward = facing.scale(Math.cos(yaw)).add(lateral.scale(Math.sin(yaw)));
+    const side = Vector3.Cross(up, forward).normalize();
+    if (point) {
+      const height = (k: number) => {
+        const p = root.position.add(side.scale(k));
+        return window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? p.y;
+      };
+      const bank = clamp(height(0.25) - height(-0.25), -0.18, 0.18);
+      const slope = point.y - root.position.y;
+      const pitch = clamp((pick ? 0.87 : 0.97) - slope * 0.8, 0.13, 1.14);
+      if (load > 0 && !settling) {
+        // The collision body resets root each frame. Offset the visual pose
+        // only, using less compression when the terrain rises to meet the blade.
+        const drop =
+          load * clamp((level ? 0.034 : pick ? 0.055 : 0.073) - slope * 0.09, 0.02, 0.102);
+        for (const flex of legs) flex(drop, facing);
+        root.position.y -= drop;
+      }
+      const bend = load * pitch - (work - load) * (pick ? 0.14 : -0.1);
+      const line = up
+        .scale(Math.cos(bend))
+        .add(forward.scale(Math.sin(bend)))
+        .subtract(side.scale(bank * load))
+        .normalize();
+      const back = pos(head).subtract(pos(spine)).normalize();
+      const normal = Vector3.Lerp(back, up, work).normalize().add(line.subtract(up)).normalize();
+      aim(spine, back, normal);
+      const twist = (work - load) * 0.24 - load * 0.31;
+      const across = side.add(forward.scale(twist));
+      aim(
+        spine,
+        planar(pos(right.shoulder).subtract(pos(left.shoulder)), normal),
+        planar(across, normal)
+      );
+      aim(head, normal, Vector3.Lerp(normal, up, 0.58 * work));
+    }
+    const rear = right.measure(),
+      lead = left.measure();
+    const center = Vector3.Center(rear.a, lead.a);
+    const span = Vector3.Distance(rear.a, lead.a);
+    const gap = 0.235 + (span - 0.5) * 0.12 - load * (pick ? 0.075 : 0.044);
+    const place = (x: number, y: number, z: number) =>
+      center.add(side.scale(x)).add(up.scale(y)).add(forward.scale(z));
+    const ready = place(gap * 0.62, -0.29, 0.265);
+    const raised = pick ? place(0.11, 0.105, 0.33) : place(0.087, level ? -0.24 : -0.115, 0.265);
+    const contact = place(0.018, -0.195, 0.275);
+    if (point) {
+      const reach = point.subtract(contact);
+      // The head must have enough room to retract on high, close targets.
+      if (reach.length() < 0.68) contact.copyFrom(point.subtract(reach.normalize().scale(0.68)));
+    }
+    const rearGrip = Vector3.Lerp(ready, Vector3.Lerp(raised, contact, drive), work);
+    if (!pick) rearGrip.subtractInPlace(forward.scale(0.07 * Math.sin(Math.PI * release)));
+    // Carry across the chest so the blade clears a wall even during the landing brace.
+    const carry = side.scale(-0.92).add(forward.scale(0.22)).add(up.scale(0.32)).normalize();
+    const windup = forward
+      .scale(pick ? 0.035 : 0.93)
+      .subtract(side.scale(pick ? 0.22 : 0.39))
+      .add(up.scale(pick ? 1 : level ? -0.39 : 0.22))
+      .normalize();
+    const axial = pick ? 0.903 : 1.021;
+    const edge = pick ? 0.23 : 0;
+
+    // A shared shaft, not two independent wrist animations. Project its rear
+    // grip into the intersection of both reach volumes. Recompute pitch and
+    // sleeve travel after each adjustment to preserve the selected impact.
+    function handle() {
+      const delta = point ? point.subtract(rearGrip) : forward;
+      const distance = delta.length();
+      const along = Math.sqrt(Math.max(0.001, distance * distance - edge * edge));
+      const direction = delta.normalize();
+      const down = Vector3.Cross(side, direction).normalize();
+      const strikeAxis = direction.scale(along).subtract(down.scale(edge)).normalize();
+      const extension = clamp(along - axial, -0.41, 0.59);
+      const axis = Vector3.Lerp(
+        carry,
+        Vector3.SlerpToRef(windup, strikeAxis, drive, Vector3.Zero()),
+        work
+      ).normalize();
+      const blade = Vector3.Cross(side, axis).normalize();
+      const palm = planar(side, axis).add(blade.scale(0.32)).normalize();
+      const backWrist = rearGrip.subtract(right.fromWrist(axis, blade));
+      const frontWrist = rearGrip.add(axis.scale(gap)).subtract(left.fromWrist(axis, palm));
+      return { axis, blade, palm, backWrist, frontWrist, extension, distance };
+    }
+    let h = handle();
+    for (let i = 0; i < 12; i++) {
+      const r = h.backWrist.subtract(rear.a),
+        l = h.frontWrist.subtract(lead.a);
+      const dr = r.length() - rear.max,
+        dl = l.length() - lead.max;
+      const excess = h.distance - Math.hypot(axial + 0.59, edge);
+      if (point && load === 1 && excess > 0.0005) {
+        rearGrip.addInPlace(point.subtract(rearGrip).normalize().scale(excess));
+      } else if (Math.max(dr, dl) > 0.0005) {
+        rearGrip.subtractInPlace(dr > dl ? r.normalize().scale(dr) : l.normalize().scale(dl));
+      } else break;
+      h = handle();
+    }
+    const travel = -0.41 + work * (0.44 + drive * (h.extension - 0.03));
+    setLength(travel);
+    rear.solve(h.backWrist, h.axis, h.blade, side, forward);
+    lead.solve(h.frontWrist, h.axis, h.palm, side, forward);
+    if (s && point && !s.impact && elapsed >= impactTime) {
+      const tip = new Vector3(pick ? -0.942 : -0.712, 1.335, axial - 0.014 + travel);
+      if (Vector3.Distance(right.point(tip), point) > 0.025) return cancel();
+      s.impact = now;
+      const stroke = s;
+      scene.onAfterRenderObservable.addOnce(() => {
+        if (rig.stroke === stroke && !stroke.mesh.isDisposed()) stroke.resolve(true);
+      });
+    }
+  };
+}

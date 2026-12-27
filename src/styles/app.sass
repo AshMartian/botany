@@ -23,6 +23,23 @@ body, html
   color: #ffffff
   touch-action: pan-x pan-y
 
+// Block native selection and long-press callouts on the game and its HUD.
+// Nested panels retain their own scroll gestures and editable fields.
+#level, canvas
+  user-select: none
+  -webkit-user-select: none
+  -webkit-touch-callout: none
+
+#level :is(input, textarea, [contenteditable="true"])
+  user-select: text
+  -webkit-user-select: text
+  -webkit-touch-callout: default
+
+canvas
+  touch-action: none
+  overscroll-behavior: none
+  -webkit-user-drag: none
+
 .main_background
   background: url('../assets/images/main_bg_1.png') no-repeat
   background-size: cover

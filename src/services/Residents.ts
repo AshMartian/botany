@@ -1,0 +1,222 @@
+// Colony time advances once per simulation second. One sol lasts 288 seconds.
+export const BLOCK = 48;
+export const SOL = BLOCK * 6;
+export const duties = {
+  tend: 'Hydroponics',
+  operate: 'Flight control',
+  gather: 'Commons',
+  rest: 'Rest',
+  patrol: 'Field rounds',
+};
+export type Duty = keyof typeof duties;
+export type Role = 'tend' | 'operate';
+export interface Resident {
+  id: number;
+  name: string;
+  home: string;
+  bed: number;
+  role: Role;
+  nutrition: number;
+  hydration: number;
+  energy: number;
+  social: number;
+  bonds: Record<number, number>;
+  harvest: number;
+  dispatch: number;
+  charge: number;
+}
+const names = [
+  'Iris',
+  'Kenji',
+  'Amina',
+  'Ravi',
+  'Sol',
+  'Mina',
+  'Noor',
+  'Leo',
+  'June',
+  'Teo',
+  'Yara',
+  'Ari',
+];
+function newcomer(id: number): Resident {
+  return {
+    id,
+    name:
+      names[(id - 1) % names.length] +
+      (id > names.length ? ' ' + Math.ceil(id / names.length) : ''),
+    home: '',
+    bed: -1,
+    role: 'tend',
+    nutrition: 85,
+    hydration: 90,
+    energy: 80,
+    social: 65,
+    bonds: {},
+    harvest: 0,
+    dispatch: 0,
+    charge: 0,
+  };
+}
+export function restoreResidents(raw: unknown, count: number) {
+  const list: Resident[] = [];
+  const valid = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  if (!Array.isArray(raw)) return list;
+  const ids = new Set<number>();
+  for (const item of raw) {
+    // A damaged or duplicate record must not evict a valid later arrival.
+    if (list.length >= count) break;
+    if (
+      !item ||
+      !Number.isSafeInteger(item.id) ||
+      item.id <= 0 ||
+      item.id > 1e9 ||
+      ids.has(item.id)
+    )
+      continue;
+    ids.add(item.id);
+    const r = newcomer(item.id);
+    if (
+      typeof item.home === 'string' &&
+      Number.isInteger(item.bed) &&
+      item.bed >= 0 &&
+      item.bed < 4
+    ) {
+      r.home = item.home;
+      r.bed = item.bed;
+    }
+    if (item.role === 'operate') r.role = 'operate';
+    for (const k of [
+      'nutrition',
+      'hydration',
+      'energy',
+      'social',
+      'harvest',
+      'dispatch',
+      'charge',
+    ] as const)
+      if (valid(item[k]) && (['harvest', 'dispatch', 'charge'].includes(k) || item[k] <= 100))
+        r[k] = item[k];
+    if (item.bonds && typeof item.bonds === 'object')
+      for (const [key, value] of Object.entries(item.bonds))
+        if (
+          Number.isSafeInteger(+key) &&
+          +key > 0 &&
+          +key !== item.id &&
+          valid(value) &&
+          value <= 100
+        )
+          r.bonds[+key] = value;
+    list.push(r);
+  }
+  return list;
+}
+export interface Population {
+  settlers: number;
+  residents: Resident[];
+  nextResident: number;
+  clock: number;
+}
+export function allocateBeds(d: Population, homes: string[]) {
+  // Keep a four-slot index per available building. Filling a district after
+  // restoration or displacement must not rescan all homes and peers per arrival.
+  const beds = new Map<string, (Resident | undefined)[]>();
+  for (const id of homes) if (id && !beds.has(id)) beds.set(id, new Array(4));
+  const roster = d.residents;
+  if (roster.length > d.settlers) roster.length = d.settlers;
+  for (const r of roster) {
+    const slots = beds.get(r.home);
+    if (!slots || r.bed < 0 || r.bed >= 4 || slots[r.bed]) {
+      r.home = '';
+      r.bed = -1;
+      continue;
+    }
+    slots[r.bed] = r;
+    // Repair legacy saves that assigned both people to the same workstation.
+    const partner = slots[r.bed ^ 1];
+    if (partner?.role === r.role) r.role = partner.role === 'tend' ? 'operate' : 'tend';
+  }
+  // Keep displaced people on the roster without allocating unbounded missing save data.
+  const occupied = Math.min(d.settlers, beds.size * 4);
+  while (roster.length < occupied) roster.push(newcomer(d.nextResident++));
+  let index = 0;
+  for (const [home, slots] of beds) {
+    for (let bed = 0; bed < 4; bed++) {
+      if (slots[bed]) continue;
+      while (index < roster.length && roster[index].home) index++;
+      if (index === roster.length) return;
+      const r = roster[index++];
+      r.home = home;
+      r.bed = bed;
+      r.role = slots[bed ^ 1]?.role === 'tend' ? 'operate' : 'tend';
+      slots[bed] = r;
+    }
+  }
+}
+export function swapRole(roster: Resident[], r: Resident) {
+  const peer = roster.find((p) => p.home === r.home && p.bed === (r.bed ^ 1));
+  if (peer) peer.role = r.role;
+  r.role = r.role === 'tend' ? 'operate' : 'tend';
+}
+export function duty(r: Resident, block: number): Duty {
+  const offset = r.bed >= 2 ? 3 : 0;
+  const shift = (block + offset) % 6;
+  if (shift < 2) return r.role;
+  if (shift === 2) return 'gather';
+  if (shift === (r.bed % 2 ? 4 : 3)) return 'rest';
+  return 'patrol';
+}
+export function schedule(r: Resident, seconds: number) {
+  const local = seconds + SOL - r.bed * 4;
+  const phase = local % BLOCK;
+  const block = Math.floor(local / BLOCK) % 6;
+  return {
+    task: duty(r, block),
+    next: duty(r, block + 1),
+    phase,
+    active: phase >= 11 && phase < 37,
+  };
+}
+export function solTime(seconds: number) {
+  const minutes = Math.floor(((seconds % SOL) * 1440) / SOL);
+  return [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':');
+}
+const limit = (v: number) => Math.min(100, Math.max(0, v));
+export function liveShift(
+  d: Population,
+  powered: boolean,
+  foodFraction: number,
+  waterFraction: number
+) {
+  const growers: Resident[] = [],
+    operators: Resident[] = [];
+  const tables = new Map<string, Resident>();
+  for (const r of d.residents) {
+    const { task, active } = schedule(r, d.clock);
+    const inside = powered && !!r.home && active;
+    r.nutrition = limit(r.nutrition - 0.32 + 0.36 * foodFraction);
+    r.hydration = limit(r.hydration - 0.45 + 0.5 * waterFraction);
+    r.energy = limit(r.energy + (inside && task === 'rest' ? 1.6 : -0.13));
+    r.social = limit(r.social - 0.08);
+    if (!inside) continue;
+    if (task === 'gather') {
+      r.social = limit(r.social + 0.46);
+      const friend = tables.get(r.home);
+      if (friend) {
+        const affinity = limit((r.bonds[friend.id] ?? 0) + 1);
+        r.bonds[friend.id] = friend.bonds[r.id] = affinity;
+        r.social = limit(r.social + 1);
+        friend.social = limit(friend.social + 1);
+      } else tables.set(r.home, r);
+    }
+    if (Math.min(r.energy, r.hydration, r.nutrition) < 10) continue;
+    if (task === 'tend') growers.push(r);
+    if (task === 'operate') operators.push(r);
+  }
+  return { growers, operators };
+}
+export function performanceBonus(r: Resident) {
+  const condition = Math.min(r.energy, r.hydration, r.nutrition) / 100;
+  const support = Math.max(0, ...Object.values(r.bonds));
+  return condition * (0.3 + r.social * 0.001 + support * 0.001);
+}

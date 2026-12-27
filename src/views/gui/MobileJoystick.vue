@@ -1,144 +1,236 @@
 <template>
-  <div id="controller">
-    <div id="controller_jump">
-      <div id="controller_box_jump">
-        <div id="controller_button_jump"></div>
-      </div>
+  <div
+    v-show="!blocked"
+    id="controller"
+    @touchmove.capture.prevent
+    @contextmenu.prevent
+    class="touch-controls no_focus_game"
+    :class="{ inspecting: machine.workshop }"
+    aria-label="Gameplay touch controls"
+  >
+    <div
+      id="controller_look"
+      ref="lookArea"
+      class="touch-look"
+      @pointerdown.once="looked = true"
+      aria-label="Drag to look around"
+    >
+      <span v-if="!looked">Drag to look</span>
     </div>
-    <div id="controller_move">
-      <div id="controller_box_move"></div>
+    <div class="touch-movement">
+      <div id="controller_box_move" ref="moveArea" aria-label="Movement joystick"></div>
+      <span v-if="!moved">Push farther to run</span>
+    </div>
+    <div class="touch-actions">
+      <button
+        v-for="action in actions"
+        :key="action.key"
+        class="touch-interact"
+        :disabled="action.key === 'F' && buildings.isPlacing && !buildings.canPlace"
+        @click="crosshairService.interact(action.key)"
+      >
+        {{ action.text }}
+      </button>
+      <button
+        class="touch-jump"
+        aria-label="Jump"
+        @pointerdown.prevent="jumpStart"
+        @pointerup.prevent="controller?.jump(false)"
+        @pointercancel="controller?.jump(false)"
+        @lostpointercapture="controller?.jump(false)"
+      >
+        <svg
+          width="26"
+          height="26"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m5 11 7-7 7 7M12 4v13M6 21h12" />
+        </svg>
+      </button>
     </div>
   </div>
 </template>
-
-<style>
-#controller {
+<script setup lang="ts">
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import nipplejs, { type JoystickManager } from 'nipplejs';
+import ControllerJoystick, { isMovementBlocked } from '@/models/playerSelf/ControllerJoystick';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import crosshairService from '@/services/CrosshairService';
+const machine = useMachineStore();
+const buildings = useBuildingStore(),
+  player = usePlayerStore();
+const blocked = computed(isMovementBlocked);
+const actions = computed(() =>
+  player.interactions
+    .filter((action, index, all) => all.findIndex((other) => other.key === action.key) === index)
+    .slice(0, 3)
+);
+const moved = ref(false),
+  looked = ref(false);
+const moveArea = ref<HTMLElement | null>(null),
+  lookArea = ref<HTMLElement | null>(null);
+let controller: ControllerJoystick | null = null;
+let joystick: JoystickManager | null = null;
+function createStick(): void {
+  joystick?.destroy();
+  joystick = null;
+  if (!moveArea.value || blocked.value || !controller) return;
+  joystick = nipplejs.create(controller.getOptionsMove(moveArea.value));
+  joystick.on('move', (_event, data) => {
+    if (!moved.value && data.distance > 40) moved.value = true;
+    controller?.setForward(data);
+  });
+  joystick.on('end', () => controller?.moveEnd());
+}
+function jumpStart(event: PointerEvent): void {
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  controller?.jump(true);
+}
+function resize(): void {
+  controller?.reset();
+  createStick();
+}
+watch(
+  blocked,
+  () => {
+    controller?.reset();
+    createStick();
+  },
+  { flush: 'post' }
+);
+onMounted(() => {
+  controller = new ControllerJoystick(lookArea.value);
+  createStick();
+  window.addEventListener('resize', resize);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', resize);
+  joystick?.destroy();
+  controller?.dispose();
+});
+</script>
+<style scoped>
+.touch-controls {
   position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
+  inset: 0;
+  z-index: 99;
+  pointer-events: none;
   user-select: none;
+  -webkit-user-select: none;
+  color: #d6edf7;
+  font:
+    12px Arial,
+    sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
 }
-
-#controller_move {
-  padding: 0;
-  margin: 0;
+.touch-look {
   position: absolute;
-  bottom: 10%;
-  left: 0;
-  width: 150px;
-  height: 100px;
-  z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
+  inset: 0;
+  touch-action: none;
+  pointer-events: auto;
 }
-
-#controller_jump {
-  padding: 0;
-  margin: 0;
+.touch-look > span {
   position: absolute;
-  bottom: 10%;
-  right: 0;
-  width: 150px;
-  height: 100px;
-  z-index: 3;
-  display: flex;
-  flex-wrap: wrap;
+  top: 50%;
+  right: 18px;
+  font-size: 10px;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
 }
-
-#controller_box_jump {
-  width: 100%;
-  height: 100%;
-  position: relative;
+button {
+  pointer-events: auto;
+  touch-action: none;
+  color: #d6edf7;
+  background: #112735e8;
+  border: 1px solid #638c9f;
+  border-radius: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  font: inherit;
 }
-
-#controller_button_jump {
-  background: #3dc2ff;
-  border-radius: 50%;
-  opacity: 0.3;
-  margin-right: -50px;
-  margin-top: -50px;
-  width: 100px;
-  height: 100px;
-  position: absolute;
-  left: 0;
-  top: 50px;
-  animation: bounceIn 3s;
-  transition: all 0.3s ease-out;
+button:active {
+  background: #366175;
 }
-
-#controller_button_jump.active {
+button:disabled {
   opacity: 0.5;
 }
-
-#controller_box_move {
-  position: relative;
-  flex: 1;
-  animation: bounceIn 3s;
+.touch-movement {
+  position: absolute;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  left: max(12px, env(safe-area-inset-left));
+  width: 140px;
+  height: 140px;
 }
-
-@keyframes bounceIn {
-  from {
-    opacity: 0;
+#controller_box_move {
+  width: 140px;
+  height: 130px;
+  touch-action: none;
+  pointer-events: auto;
+}
+.touch-movement > span {
+  display: block;
+  font-size: 10px;
+  text-align: center;
+  color: #ecfaff;
+  text-shadow: 0 1px 3px #000;
+}
+.touch-actions {
+  position: absolute;
+  bottom: calc(72px + env(safe-area-inset-bottom));
+  right: max(12px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  max-width: 45%;
+}
+.touch-jump {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #b6f4ff;
+  border: 1px solid #b6f4ff99;
+  background: #091b29b8;
+  width: 64px;
+  height: 64px;
+}
+.touch-interact {
+  max-width: 100%;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .touch-movement {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: 124px;
+    height: 124px;
   }
-  to {
-    opacity: 1;
+  #controller_box_move {
+    width: 124px;
+    height: 115px;
+  }
+  .touch-actions {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    flex-direction: row;
+    max-width: 65%;
+    align-items: center;
+  }
+}
+@media (min-width: 641px), (orientation: landscape) {
+  .inspecting .touch-movement {
+    left: calc(min(42vw, 500px) + 18px);
+    bottom: 8px;
   }
 }
 </style>
-
-<script lang="ts">
-import { defineComponent } from 'vue';
-import * as nipples from 'nipplejs';
-import ControllerJoystick from '@/models/playerSelf/ControllerJoystick';
-
-export default defineComponent({
-  name: 'MobileJoystick',
-  mounted() {
-    this.$nextTick(() => {
-      setTimeout(() => {
-        this.initJoystick();
-      }, 3000);
-    });
-  },
-  methods: {
-    initJoystick() {
-      const controller = new ControllerJoystick();
-
-      this.$nextTick(() => {
-        const optionsMove = controller.getOptionsMove();
-        let joystickMove = nipples.create(optionsMove);
-
-        this.initMove(joystickMove, controller);
-
-        window.addEventListener(
-          'orientationchange',
-          () => {
-            joystickMove.destroy();
-            joystickMove = nipples.create(optionsMove);
-
-            this.initMove(joystickMove, controller);
-          },
-          false
-        );
-
-        controller.setJumpButton();
-      });
-    },
-    initMove(joystick: nipples.JoystickManager, controller: ControllerJoystick) {
-      joystick.on('move', (evt, data) => {
-        if (typeof data.direction == 'undefined') {
-          return false;
-        }
-
-        controller.setForward(data);
-      });
-
-      joystick.on('end', () => {
-        controller.moveEnd();
-      });
-    },
-  },
-});
-</script>

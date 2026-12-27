@@ -1,0 +1,420 @@
+import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
+// src/models/building/BuildRegistry.ts
+import { Vector3 } from '@babylonjs/core';
+import { BuildCategory, BuildObject, IBuildObject } from './BuildObject';
+import { Replicator } from './objects/Replicator';
+
+export interface BuildCategoryMeta {
+  id: BuildCategory;
+  label: string;
+  description: string;
+}
+
+export const BUILD_CATEGORIES: Array<{
+  id: BuildCategory;
+  label: string;
+  description: string;
+}> = [
+  {
+    id: 'colony',
+    label: 'Colony & Services',
+    description: 'Core colony infrastructure, power generation, habitats, and resource processing.',
+  },
+  {
+    id: 'terrain',
+    label: 'Terrain & Excavation',
+    description: 'Foundations, leveling pads, and surface excavation structures.',
+  },
+  {
+    id: 'terraforming',
+    label: 'Terraforming & Biology',
+    description: 'Bio-seeders and ecological equipment for transforming the Martian surface.',
+  },
+  {
+    id: 'vehicles',
+    label: 'Vehicles & Mobility',
+    description: 'Rover charging pads and surface transport support infrastructure.',
+  },
+];
+
+export class BuildRegistryStore {
+  private blueprints = new Map<string, IBuildObject>();
+
+  public registerBlueprint(bp: IBuildObject): void {
+    this.blueprints.set(bp.id, bp);
+  }
+
+  public getAllBlueprints(): IBuildObject[] {
+    return Array.from(this.blueprints.values());
+  }
+
+  public getByCategory(cat: BuildCategory): IBuildObject[] {
+    return this.getAllBlueprints().filter((bp) => bp.category === cat);
+  }
+
+  public getById(id: string): IBuildObject | undefined {
+    return this.blueprints.get(id);
+  }
+}
+
+function createStarterBlueprints(): IBuildObject[] {
+  return [
+    new Replicator(),
+    new BuildObject(
+      'residential_tower_01',
+      'Residential Tower',
+      'Four resident berths and a district station. Nearby towers, forests and factories connect within 48 m. Enter the marked airlock.',
+      { Iron: 12, Regolith: 20, Wire: 6, 'Power Core': 2 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'residential_tower',
+        footprintRadius: 6.5,
+        tier: 3,
+        powerDrawKw: 12,
+        tags: ['Housing', 'Transit'],
+      }
+    ),
+    new BuildObject(
+      'industrial_factory_01',
+      'Industrial Factory',
+      'Fit 6 machines, expandable to 8. Cable a generator to the 0.25 kWh battery. Use F inside to fit machines and conveyors. Holds 192 items.',
+      { Iron: 15, Regolith: 18, Wire: 8, 'Power Core': 3 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'industrial_factory',
+        footprintRadius: 9.5,
+        tier: 3,
+        powerDrawKw: 0, // Empty shell. Each installed machine and conveyor has its own load.
+        tags: ['Automation', 'Industry', 'Transit'],
+      }
+    ),
+    new BuildObject(
+      'mycelium_dome_01',
+      'Glasshouse Forest',
+      'A glass greenhouse with mature trees, recreation and pantry space. Add soil for edible understory crops. Connects to district transit.',
+      { Iron: 10, Regolith: 15, Water: 8, 'Silicon Wafer': 4 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'mycelium_dome',
+        footprintRadius: 11,
+        tier: 3,
+        category: 'terraforming',
+        powerDrawKw: 10,
+        tags: ['Forest', 'Biology', 'Transit'],
+      }
+    ),
+    new BuildObject(
+      'storage_depot_01',
+      'Storage Zone',
+      'Stores 240 items. Load or collect stock here; Terr-D moves cargo between buffers and zones.',
+      { Iron: 2, Regolith: 2 },
+      '',
+      Vector3.Zero(),
+      { proceduralPreset: 'storage_depot', footprintRadius: 2.2, tags: ['Storage', 'Logistics'] }
+    ),
+    new BuildObject(
+      'excavator_01',
+      'Terr-C Excavator',
+      `Collects 1 regolith every 5 powered seconds. New cells hold ${REGOLITH_CELL_CAPACITY} units; existing cells keep their budget. Holds 32 items. Draws 6 kW.`,
+      { Iron: 3, Wire: 2, Regolith: 2 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'excavator',
+        category: 'terrain',
+        footprintRadius: 2,
+        powerDrawKw: 6,
+        tags: ['Terr-C', 'Resource', 'Automation'],
+      }
+    ),
+    new BuildObject(
+      'hauler_01',
+      'Terr-D Dumptruck Rover',
+      'Deploy on open ground and configure pickup, delivery and resource. Physically drives up to 4 items between cleared docks within 80 m. Uses a 200 Wh battery and 2 kW traction; charges at a Service Depot.',
+      { Iron: 4, Wire: 2, 'Power Core': 1 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'hauler',
+        category: 'vehicles',
+        tier: 2,
+        footprintRadius: 2.2,
+        powerDrawKw: 0,
+        tags: ['Terr-D', 'Logistics', 'Automation'],
+      }
+    ),
+    new BuildObject(
+      'polar_harvester_01',
+      'Terr-E Polar Harvester',
+      'Collects 1 kg of exposed polar stock every 10 powered seconds. Removes CO₂ cover before water ice. Draws 6 kW.',
+      { Iron: 3, Silicon: 2, Wire: 2 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'polar_harvester',
+        category: 'terrain',
+        tier: 2,
+        footprintRadius: 1.8,
+        powerDrawKw: 6,
+        tags: ['Terr-E', 'Resource', 'Polar', 'Automation'],
+      }
+    ),
+    new BuildObject(
+      'water_tank_01',
+      'Water Tank',
+      'Stores 24 L and feeds connected machines when pumps stop.',
+      { Iron: 3, Silicon: 1 },
+      '',
+      Vector3.Zero(),
+      { proceduralPreset: 'water_tank', tags: ['Water', 'Storage'], footprintRadius: 1.5 }
+    ),
+    new BuildObject(
+      'pipe_joint_01',
+      'Pipe Junction',
+      'Extends water lines by 18 m. Switch off to isolate branches.',
+      { Iron: 1 },
+      '',
+      Vector3.Zero(),
+      { proceduralPreset: 'pipe_joint', tags: ['Water', 'Pipe'], footprintRadius: 0.45 }
+    ),
+    new BuildObject(
+      'landing_pad_01',
+      'Earth Landing Pad',
+      'Receives one four-unit starter aid shipment per world and supports resident arrivals. Draws 6 kW.',
+      { Iron: 6, Wire: 2, Regolith: 4 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'landing_pad',
+        category: 'vehicles',
+        tags: ['Supply', 'Rocket'],
+        footprintRadius: 4,
+        powerDrawKw: 6,
+      }
+    ),
+    new BuildObject(
+      'hydroponics_01',
+      'Hydroponic Garden',
+      'Connect water and 4 kW to grow two food rations per minute. Two jobs.',
+      { Iron: 2, Silicon: 2, Water: 1 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'hydroponics',
+        category: 'terraforming',
+        tags: ['Food', 'Water'],
+        footprintRadius: 2,
+        powerDrawKw: 4,
+      }
+    ),
+    new BuildObject(
+      'commons_01',
+      'Recreation Dome',
+      'A powered gathering space for six residents. Draws 3 kW.',
+      { Iron: 3, Silicon: 2 },
+      '',
+      Vector3.Zero(),
+      { proceduralPreset: 'commons', tags: ['Entertainment'], footprintRadius: 3.7, powerDrawKw: 3 }
+    ),
+    new BuildObject(
+      'solar_array_01',
+      'Solar Array',
+      'Generates 12 kW for the colony grid. The current grid is shared across all placed structures.',
+      { 'Photovoltaic Cell': 2, Wire: 2, Iron: 1 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Colony'],
+        proceduralPreset: 'solar_array',
+        footprintRadius: 1.8,
+        powerOutputKw: 12,
+      }
+    ),
+    new BuildObject(
+      'wind_turbine_01',
+      'Wind Turbine',
+      'Tall atmospheric turbine generating dependable wind power day and night.',
+      { 'Rotor Blade': 3, 'Power Core': 1, Wire: 2 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Wind', 'Colony'],
+        proceduralPreset: 'wind_turbine',
+        footprintRadius: 2.0,
+        powerOutputKw: 18,
+      }
+    ),
+    new BuildObject(
+      'power_pylon_01',
+      'Power Pylon',
+      'Use Site Plan to relay wires in 24 m spans. Connected machines draw 10% less power.',
+      { Iron: 2, Wire: 3 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Relay', 'Automation'],
+        proceduralPreset: 'power_pylon',
+        footprintRadius: 1.0,
+        powerRelayRadius: 24,
+      }
+    ),
+    new BuildObject(
+      'habitat_dome_01',
+      'Habitat Dome',
+      'Provides four resident beds. Life support draws 10 kW; arrivals also need stored water, food, jobs and recreation.',
+      { Iron: 6, Silicon: 3, Regolith: 5 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 2,
+        tags: ['Shelter', 'Oxygen'],
+        proceduralPreset: 'habitat_dome',
+        footprintRadius: 3.7,
+      }
+    ),
+    new BuildObject(
+      'water_extractor_01',
+      'Water Extractor',
+      'Survey with V. Pumps 6 L/min from finite ice into pipes within 18 m. Draws 8 kW.',
+      { Iron: 3, Regolith: 2 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Resource', 'Water'],
+        proceduralPreset: 'water_extractor',
+        footprintRadius: 1.6,
+      }
+    ),
+    new BuildObject(
+      'terrain_pad_01',
+      'Terrain Leveler Pad',
+      'Cast a reinforced level deck. Mix Concrete from Regolith and Water. Snap modules onto the slab.',
+      { Concrete: 4, Iron: 1 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'terrain',
+        tier: 1,
+        tags: ['Terrain', 'Foundation'],
+        proceduralPreset: 'terrain_pad',
+        footprintRadius: 4.5,
+      }
+    ),
+    new BuildObject(
+      'biology_lab_01',
+      'Biological Research Center',
+      'Housed colonists study surface mycelium, living domes, forest succession and pollinators. Collect starter cultures here.',
+      { Iron: 8, Wire: 4, Water: 4, 'Silicon Wafer': 2 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'biology_lab',
+        footprintRadius: 4.8,
+        tier: 2,
+        category: 'terraforming',
+        powerDrawKw: 5,
+        tags: ['Research', 'Colonists'],
+      }
+    ),
+    new BuildObject(
+      'soil_reclaimer_01',
+      'Soil Reclaimer',
+      'Mixes regolith with waste collected from occupied habitats. Supply regolith by hand or conveyor.',
+      { Iron: 4, Wire: 2, Regolith: 4 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'soil_reclaimer',
+        footprintRadius: 2.6,
+        tier: 2,
+        category: 'terraforming',
+        powerDrawKw: 2,
+        tags: ['Soil', 'Waste'],
+      }
+    ),
+    new BuildObject(
+      'mycelium_bed_01',
+      'Mycelium Bed',
+      'Plant a culture from the research center. Feed soil or water to spread a network up to 36 m across the surface. Dig enriched ground for soil.',
+      { 'Mycelium Culture': 1 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'mycelium_bed',
+        footprintRadius: 1.8,
+        tier: 2,
+        category: 'terraforming',
+        tags: ['Soil', 'Fungus'],
+      }
+    ),
+    new BuildObject(
+      'living_dome_01',
+      'Living Spore Dome',
+      'Plant a lab spore or a harvested pod. Fertile ground accelerates growth. Supply soil for a forest, then harvest daughter spores.',
+      { 'Dome Spore': 1 },
+      '',
+      Vector3.Zero(),
+      {
+        proceduralPreset: 'living_dome',
+        footprintRadius: 12,
+        tier: 3,
+        category: 'terraforming',
+        tags: ['Fungus', 'Forest', 'Transit'],
+      }
+    ),
+    new BuildObject(
+      'moss_seeder_01',
+      'Moss Seeder',
+      'Terr-G biosystem. Draws 4 kW; delivers a mature 10 m moss bed after 2 L of irrigation within 18 m.',
+      { Regolith: 2, Water: 1 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'terraforming',
+        tier: 1,
+        tags: ['Biology', 'Moss', 'Terraforming'],
+        proceduralPreset: 'moss_seeder',
+        footprintRadius: 1.5,
+        onPlacedEffect: {
+          type: 'paint_moss',
+          radius: 10,
+          strength: 0.9,
+        },
+      }
+    ),
+    new BuildObject(
+      'rover_pad_01',
+      'Terr-H Service Depot',
+      'Charges 200 Wh rover batteries and repairs nearby machines using manufactured Maintenance Kits. Draws 5 kW; holds 16 kits.',
+      { Iron: 5, Silicon: 2 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'vehicles',
+        tier: 2,
+        tags: ['Vehicles', 'Power'],
+        proceduralPreset: 'rover_pad',
+        powerDrawKw: 5,
+        footprintRadius: 3.2,
+      }
+    ),
+  ];
+}
+
+export const BuildRegistry = new BuildRegistryStore();
+
+for (const blueprint of createStarterBlueprints()) {
+  BuildRegistry.registerBlueprint(blueprint);
+}

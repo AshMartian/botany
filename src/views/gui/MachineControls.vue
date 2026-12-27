@@ -1,0 +1,112 @@
+<script setup lang="ts">
+import {
+  commands,
+  keys,
+  padButtons,
+  titles,
+  useMachineControlsStore,
+} from '@/stores/machineControlsStore';
+const controls = useMachineControlsStore();
+const devices = ['key', 'pad'] as const;
+defineEmits<{ (event: 'back'): void }>();
+</script>
+<template>
+  <section class="bindings">
+    <h2 id="mission-menu-title">Machine controls</h2>
+    <p>
+      Aim at a machine to open its console or use the action shown. Aim at the status light for live
+      stats and the optional standby switch.
+    </p>
+    <div class="row captions"><span>Action</span><span>Keyboard</span><span>Gamepad</span></div>
+    <div class="row" v-for="id in commands" :key="id">
+      <strong>{{ titles[id] }}</strong>
+      <select
+        v-for="device in devices"
+        :key="device"
+        :aria-label="titles[id] + ' ' + (device === 'key' ? 'key' : 'gamepad')"
+        :value="controls.bindings[device][id]"
+        @change="controls.assign(device, id, ($event.target as HTMLSelectElement).value)"
+      >
+        <option value="">Off</option>
+        <option
+          v-for="button in device === 'key' ? keys : padButtons"
+          :key="button"
+          :value="button"
+        >
+          {{ button }}
+        </option>
+      </select>
+    </div>
+    <p>
+      Choosing an occupied shortcut swaps the two. Quick action can load one batch, collect output
+      or enable a machine.
+    </p>
+    <p role="status">
+      {{ controls.connected ? 'Gamepad connected' : 'Press a controller button to connect' }} ·
+      {{ controls.saved ? 'Saved on this device' : 'Changes last until reload' }}
+    </p>
+    <div class="buttons">
+      <button @click="controls.reset()">Restore defaults</button
+      ><button @click="$emit('back')">Done</button>
+    </div>
+  </section>
+</template>
+<style scoped>
+.bindings {
+  color: #e1f4ff;
+  font: 14px/1.45 system-ui;
+}
+h2 {
+  margin: 0;
+  font-size: 23px;
+}
+p {
+  color: #b7cedb;
+  margin: 12px 0;
+}
+.row {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+  margin: 8px 0;
+}
+.captions {
+  color: #91dedf;
+  font-size: 12px;
+  margin-top: 18px;
+}
+.buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+select,
+button {
+  background: #1a3345;
+  color: #f0fbff;
+  border: 1px solid #537187;
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-height: 44px;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+button {
+  flex: 1;
+}
+button:last-child {
+  background: #9ce7de;
+  color: #082531;
+  font-weight: bold;
+}
+@media (max-width: 480px) {
+  .bindings {
+    font-size: 13px;
+  }
+  .row {
+    grid-template-columns: 1.25fr 1fr 1fr;
+  }
+}
+</style>

@@ -1,0 +1,216 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { fireEvent, render } from '@testing-library/vue';
+import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
+import { useTerrainStore } from '@/stores/terrainStore';
+function context2d() {
+  return new Proxy(
+    {},
+    {
+      get: (_target, key) => (key === 'measureText' ? () => ({ width: 10 }) : () => undefined),
+      set: () => true,
+    }
+  );
+}
+beforeEach(() => {
+  setActivePinia(createPinia());
+  vi.spyOn(useTerrainStore(), 'loadPersistedChunk').mockResolvedValue(null);
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    context2d() as CanvasRenderingContext2D
+  );
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {
+        return undefined;
+      }
+      disconnect() {
+        return undefined;
+      }
+    }
+  );
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('No network in component test')));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+function setup(extra: { initialSpan?: number; entrySpan?: number } = {}) {
+  return render(SurfaceSurvey, {
+    props: {
+      focus: { x: 800, z: 4608 },
+      selected: { x: 200, z: 300 },
+      sites: [],
+      level: 0,
+      water: false,
+      patches: false,
+      structures: false,
+      ...extra,
+    },
+  });
+}
+function pointer(element: Element, name: string, values: Record<string, number>) {
+  const event = new Event(name, { bubbles: true });
+  Object.assign(event, { button: 0, pointerId: 1, clientX: 200, clientY: 150 }, values);
+  element.dispatchEvent(event);
+}
+test('pinch bursts paint and synchronize the latest footprint once per animation frame', async () => {
+  const pending = new Map<number, FrameRequestCallback>();
+  let next = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    pending.set(++next, callback);
+    return next;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => pending.delete(id));
+  const flush = () => {
+    const callbacks = [...pending.values()];
+    pending.clear();
+    callbacks.forEach((callback) => callback(16));
+  };
+  const view = setup({ initialSpan: 900, entrySpan: 900 });
+  expect(view.emitted().ready).toHaveLength(1);
+  await view.rerender({ globeAvailable: true });
+  flush();
+  const before = view.emitted().viewchange?.length ?? 0;
+  const canvas = view.getByLabelText(/Surface survey/);
+  Object.assign(canvas, { setPointerCapture: () => undefined });
+  pointer(canvas, 'pointerdown', { pointerId: 1, clientX: 150 });
+  pointer(canvas, 'pointerdown', { pointerId: 2, clientX: 250 });
+  pointer(canvas, 'pointermove', { pointerId: 2, clientX: 255 });
+  pointer(canvas, 'pointermove', { pointerId: 2, clientX: 260 });
+  expect(view.emitted().viewchange?.length ?? 0).toBe(before);
+  expect(pending.size).toBe(1);
+  flush();
+  const views = view.emitted().viewchange as [{ span: number }][];
+  expect(views).toHaveLength(before + 1);
+  expect(views[views.length - 1][0].span).toBeCloseTo(900 / 1.1);
+  pointer(canvas, 'pointermove', { pointerId: 2, clientX: 265 });
+  expect(pending.size).toBe(1);
+  await view.rerender({ active: false });
+  expect(pending.size).toBe(0);
+  await view.rerender({ active: true });
+  expect(pending.size).toBe(1);
+  view.unmount();
+  expect(pending.size).toBe(0);
+});
+test('zooming outward at the widest survey scale returns the panned view center once', async () => {
+  const view = setup();
+  const canvas = view.getByLabelText(/Surface survey/);
+  Object.assign(canvas, { setPointerCapture: () => undefined });
+  pointer(canvas, 'pointerdown', {});
+  pointer(canvas, 'pointermove', { clientX: 240 });
+  pointer(canvas, 'pointerup', { clientX: 240 });
+  await fireEvent.click(view.getByLabelText('Zoom out on surface'));
+  await fireEvent.click(view.getByLabelText('Zoom out on surface'));
+  expect(view.emitted().zoomout).toHaveLength(1);
+  const point = (view.emitted().zoomout as unknown[][])[0][0] as { x: number; z: number };
+  expect(point.x).toBeCloseTo(748.8, 6);
+  expect(point.z).toBe(4608);
+  expect(view.emitted().select).toBeUndefined();
+});
+test('a pinch beyond the outer scale requests the globe without selecting a destination', async () => {
+  const view = setup();
+  const canvas = view.getByLabelText(/Surface survey/);
+  Object.assign(canvas, { setPointerCapture: () => undefined });
+  pointer(canvas, 'pointerdown', { pointerId: 1, clientX: 150 });
+  pointer(canvas, 'pointerdown', { pointerId: 2, clientX: 250 });
+  pointer(canvas, 'pointermove', { pointerId: 2, clientX: 190 });
+  pointer(canvas, 'pointerup', { pointerId: 2, clientX: 190 });
+  pointer(canvas, 'pointerup', { pointerId: 1, clientX: 150 });
+  expect(view.emitted().zoomout).toHaveLength(1);
+  expect(view.emitted().select).toBeUndefined();
+});
+
+test('the retained inactive survey does not leave hidden zoom controls in the tab order', async () => {
+  const view = setup();
+  await view.rerender({ active: false });
+  expect((view.getByLabelText('Zoom in on surface') as HTMLButtonElement).disabled).toBe(true);
+  expect((view.getByLabelText('Zoom out on surface') as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('surface dragging coasts briefly after release and cancels momentum when hidden', async () => {
+  const pending = new Map<number, FrameRequestCallback>();
+  let next = 0,
+    now = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    pending.set(++next, callback);
+    return next;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => pending.delete(id));
+  vi.spyOn(performance, 'now').mockImplementation(() => now);
+  const view = setup();
+  const canvas = view.getByLabelText(/Surface survey/);
+  Object.assign(canvas, { setPointerCapture: () => undefined });
+  pointer(canvas, 'pointerdown', {});
+  now = 16;
+  pointer(canvas, 'pointermove', { clientX: 240 });
+  pointer(canvas, 'pointerup', { clientX: 240 });
+  expect(pending.size).toBeGreaterThan(0);
+  const callbacks = [...pending.values()];
+  pending.clear();
+  now = 48;
+  callbacks.forEach((callback) => callback(now));
+  await fireEvent.click(view.getByLabelText('Zoom out on surface'));
+  const point = (view.emitted().zoomout as unknown[][])[0][0] as { x: number; z: number };
+  expect(point.x).toBeLessThan(748.8);
+  expect(view.emitted().select).toBeUndefined();
+  await view.rerender({ active: false });
+  expect(pending.size).toBe(0);
+});
+
+test('panning streams new tiles before release and keeps completed neighboring tiles', async () => {
+  vi.useFakeTimers();
+  const images: { onload: (() => void) | null }[] = [];
+  vi.stubGlobal(
+    'Image',
+    class {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 1024;
+      naturalHeight = 1024;
+      src = '';
+      constructor() {
+        images.push(this);
+      }
+    }
+  );
+  const fetcher = vi.mocked(fetch);
+  const view = setup();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(images).toHaveLength(11);
+  images.forEach((image) => image.onload?.());
+  await vi.advanceTimersByTimeAsync(0);
+  expect(fetcher).toHaveBeenCalledTimes(9);
+  const canvas = view.getByLabelText(/Surface survey/);
+  Object.assign(canvas, { setPointerCapture: () => undefined });
+  pointer(canvas, 'pointerdown', {});
+  pointer(canvas, 'pointermove', { clientX: 300 });
+  await vi.advanceTimersByTimeAsync(130);
+  expect(images).toHaveLength(14);
+  expect(fetcher).toHaveBeenCalledTimes(12);
+  pointer(canvas, 'pointercancel', {});
+  view.unmount();
+});
+
+test('a globe-scale survey preserves its entry footprint and delays detailed tiles until zoomed closer', async () => {
+  const view = setup({ initialSpan: 900, entrySpan: 900 });
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-detail-span')).toBe(
+    '900'
+  );
+  expect(fetch).not.toHaveBeenCalled();
+  await fireEvent.click(view.getByLabelText('Zoom out on surface'));
+  const exit = (view.emitted().zoomout as unknown[][])[0];
+  expect(exit[1]).toBe(900);
+  await fireEvent.click(view.getByLabelText('Zoom in on surface'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(fetch).toHaveBeenCalledTimes(9);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-detail-span')).toBe(
+    '540'
+  );
+});

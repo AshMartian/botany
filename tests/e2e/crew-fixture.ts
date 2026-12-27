@@ -1,0 +1,11 @@
+import { NullEngine, Scene } from '@babylonjs/core';
+import '@babylonjs/loaders/glTF';
+import { createPinia } from 'pinia';
+import { createApp } from 'vue';
+import CrewRigs from '@/views/gui/CrewRigs.vue';
+import { startCrew } from '@/services/CrewService';
+const app = createApp(CrewRigs);
+app.use(createPinia());
+window.scene = new Scene(new NullEngine());
+startCrew(window.scene);
+app.mount('#app');

@@ -1,6 +1,7 @@
 // src/stores/terrainStore.ts
+import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
-import { openDB } from 'idb';
+import { openDB, IDBPDatabase } from 'idb';
 import { createNoise2D, createNoise3D } from 'simplex-noise';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
@@ -36,6 +37,13 @@ export interface VertexProperties {
   height: number; // Can be positive or negative to represent terrain height modifications
 }
 
+// Compact splat map override for a single texel (R = moss, G = dug regolith)
+export interface SplatOverride {
+  idx: number;
+  r: number;
+  g: number;
+}
+
 // Chunk data structure
 export interface TerrainChunkData {
   chunkId: string; // Format: "x_y"
@@ -44,6 +52,7 @@ export interface TerrainChunkData {
   defaultVertexData: VertexProperties;
   vertexData: Array<Partial<VertexProperties> & { x: number; y: number }>; // Override data for specific vertices
   resourceNodes: ResourceNode[];
+  splatOverrides?: SplatOverride[];
   updatedAt: string;
 }
 
@@ -53,27 +62,44 @@ interface TerrainState {
   lastUpdated: string;
 }
 
-// Helper functions for IndexedDB operations
-async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
-  try {
-    const db = await openDB(DB_NAME, DB_VERSION, {
+let dbPromise: Promise<IDBPDatabase> | null = null;
+
+function getTerrainDB(): Promise<IDBPDatabase> {
+  if (!dbPromise) {
+    dbPromise = openDB(DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME);
         }
       },
     });
+  }
+  return dbPromise;
+}
 
-    // Create a clean, serializable copy for IndexedDB
-    const cleanData = {
-      ...chunkData,
-      // Make sure defaultVertexData is just plain data
-      defaultVertexData: { ...chunkData.defaultVertexData },
-      // Clean up each vertex data entry
-      vertexData: chunkData.vertexData.map((v) => ({ ...v })),
-      // Clean up each resource node
-      resourceNodes: chunkData.resourceNodes.map((r) => ({ ...r })),
+// Helper functions for IndexedDB operations
+async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
+  try {
+    const db = await getTerrainDB();
+    const rawChunk = toRaw(chunkData);
+
+    // Create a clean, plain-object serializable copy (stripped of Vue reactive proxies) for IndexedDB
+    const cleanData: TerrainChunkData = {
+      chunkId: rawChunk.chunkId,
+      width: rawChunk.width,
+      height: rawChunk.height,
+      defaultVertexData: { ...toRaw(rawChunk.defaultVertexData) },
+      vertexData: (rawChunk.vertexData || []).map((v) => ({ ...toRaw(v) })),
+      resourceNodes: (rawChunk.resourceNodes || []).map((r) => ({ ...toRaw(r) })),
+      updatedAt: rawChunk.updatedAt,
     };
+
+    if (rawChunk.splatOverrides && rawChunk.splatOverrides.length > 0) {
+      cleanData.splatOverrides = rawChunk.splatOverrides.map((s) => {
+        const rawS = toRaw(s);
+        return { idx: rawS.idx, r: rawS.r, g: rawS.g };
+      });
+    }
 
     await db.put(STORE_NAME, cleanData, chunkId);
   } catch (e) {
@@ -83,13 +109,7 @@ async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
 
 async function loadFromIndexedDB(chunkId: string): Promise<TerrainChunkData | null> {
   try {
-    const db = await openDB(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
-        }
-      },
-    });
+    const db = await getTerrainDB();
 
     const chunkData = await db.get(STORE_NAME, chunkId);
     return chunkData || null;
@@ -122,6 +142,22 @@ export const useTerrainStore = defineStore('terrain', {
   },
 
   actions: {
+    /** Restore edited patches for atlas summaries without generating or activating terrain. */
+    async loadAtlasPatches(): Promise<void> {
+      try {
+        const db = await getTerrainDB();
+        let cursor = await db.transaction(STORE_NAME).store.openCursor();
+        while (cursor) {
+          const data = cursor.value as TerrainChunkData;
+          if (data.splatOverrides?.some((texel) => texel.r > 0 || texel.g > 0) && !this.chunks[data.chunkId]) {
+            this.chunks[data.chunkId] = data;
+          }
+          cursor = await cursor.continue();
+        }
+      } catch (error) {
+        console.warn('Atlas could not restore saved terrain patches:', error);
+      }
+    },
     generateDefaultVertexProperties(seed: string): VertexProperties {
       const rng = alea(seed);
 
@@ -298,12 +334,13 @@ export const useTerrainStore = defineStore('terrain', {
       y: number,
       properties: Partial<VertexProperties>
     ): Promise<void> {
-      const chunk = this.chunks[chunkId];
+      let chunk = this.chunks[chunkId];
       if (!chunk) {
         // Try to load from IndexedDB first
         const loadedChunk = await loadFromIndexedDB(chunkId);
         if (loadedChunk) {
           this.chunks[chunkId] = loadedChunk;
+          chunk = loadedChunk;
         } else {
           console.warn(`Cannot update vertex data: Chunk ${chunkId} not found`);
           return;
@@ -353,6 +390,128 @@ export const useTerrainStore = defineStore('terrain', {
     },
 
     /**
+     * Load persisted chunk data from memory cache or IndexedDB without generating new data.
+     */
+    async loadPersistedChunk(chunkId: string): Promise<TerrainChunkData | null> {
+      if (this.chunks[chunkId]) {
+        return this.chunks[chunkId];
+      }
+
+      const loadedChunk = await loadFromIndexedDB(chunkId);
+      if (loadedChunk) {
+        this.chunks[chunkId] = loadedChunk;
+        return loadedChunk;
+      }
+
+      return null;
+    },
+
+    /**
+     * Batch-update multiple vertices in a single chunk and persist once to IndexedDB.
+     * Creates a minimal chunk record if the chunk has not yet been initialized in the store.
+     */
+    async updateVerticesBatch(
+      chunkId: string,
+      updates: Array<{ x: number; y: number; properties: Partial<VertexProperties> }>
+    ): Promise<void> {
+      if (updates.length === 0) return;
+
+      let chunk = await this.loadPersistedChunk(chunkId);
+      if (!chunk) {
+        chunk = {
+          chunkId,
+          width: 128,
+          height: 128,
+          defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
+          vertexData: [],
+          resourceNodes: [],
+          updatedAt: new Date().toISOString(),
+        };
+        this.chunks[chunkId] = chunk;
+      }
+
+      // Build O(1) lookup index for existing vertex overrides
+      const indexByCoord = new Map<string, number>();
+      for (let i = 0; i < chunk.vertexData.length; i++) {
+        const v = chunk.vertexData[i];
+        indexByCoord.set(`${v.x}_${v.y}`, i);
+      }
+
+      for (const { x, y, properties } of updates) {
+        const key = `${x}_${y}`;
+        const existingIdx = indexByCoord.get(key);
+        if (existingIdx === undefined) {
+          indexByCoord.set(key, chunk.vertexData.length);
+          chunk.vertexData.push({
+            x,
+            y,
+            ...chunk.defaultVertexData,
+            ...properties,
+          });
+        } else {
+          chunk.vertexData[existingIdx] = {
+            ...chunk.vertexData[existingIdx],
+            ...properties,
+          };
+        }
+      }
+
+      chunk.updatedAt = new Date().toISOString();
+      this.lastUpdated = chunk.updatedAt;
+      await saveToIndexedDB(chunkId, chunk);
+    },
+
+    /**
+     * Merge painted splat texel overrides (moss R / dug G) into a chunk and persist to IndexedDB.
+     */
+    async updateSplatBatch(chunkId: string, overrides: SplatOverride[]): Promise<void> {
+      if (overrides.length === 0) return;
+
+      let chunk = await this.loadPersistedChunk(chunkId);
+      if (!chunk) {
+        chunk = {
+          chunkId,
+          width: 128,
+          height: 128,
+          defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
+          vertexData: [],
+          resourceNodes: [],
+          splatOverrides: [],
+          updatedAt: new Date().toISOString(),
+        };
+        this.chunks[chunkId] = chunk;
+      }
+
+      if (!chunk.splatOverrides) {
+        chunk.splatOverrides = [];
+      }
+
+      const indexByTexel = new Map<number, number>();
+      for (let i = 0; i < chunk.splatOverrides.length; i++) {
+        indexByTexel.set(chunk.splatOverrides[i].idx, i);
+      }
+
+      for (const override of overrides) {
+        const existingIdx = indexByTexel.get(override.idx);
+        const cleanEntry: SplatOverride = {
+          idx: override.idx,
+          r: override.r,
+          g: override.g,
+        };
+        if (existingIdx === undefined) {
+          indexByTexel.set(override.idx, chunk.splatOverrides.length);
+          chunk.splatOverrides.push(cleanEntry);
+        } else {
+          chunk.splatOverrides[existingIdx] = cleanEntry;
+        }
+      }
+
+      chunk.updatedAt = new Date().toISOString();
+      this.lastUpdated = chunk.updatedAt;
+      await saveToIndexedDB(chunkId, chunk);
+    },
+
+    /**
      * Get vertex data for a specific position in a chunk
      */
     getVertexData(chunkId: string, x: number, y: number): Partial<VertexProperties> {
@@ -373,14 +532,7 @@ export const useTerrainStore = defineStore('terrain', {
       delete this.chunks[chunkId];
 
       try {
-        const db = await openDB(DB_NAME, DB_VERSION, {
-          upgrade(db) {
-            if (!db.objectStoreNames.contains(STORE_NAME)) {
-              db.createObjectStore(STORE_NAME);
-            }
-          },
-        });
-
+        const db = await getTerrainDB();
         await db.delete(STORE_NAME, chunkId);
       } catch (error) {
         console.error('Failed to clear chunk data from IndexedDB:', error);

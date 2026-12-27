@@ -80,8 +80,17 @@ export default defineComponent({
     // Get item details from the store
     const itemClass = computed(() => (props.item ? inventoryStore.getItemClass(props.item) : null));
 
-    const rarity = computed(() => itemClass.value?.getRarity());
-    const description = computed(() => itemClass.value?.getDescription());
+    const rarity = computed(() => {
+      const item = itemClass.value;
+      return item && 'getRarity' in item && typeof item.getRarity === 'function'
+        ? item.getRarity()
+        : 'Common';
+    });
+    const description = computed(() => {
+      const g = props.item?.lineage;
+      const text = itemClass.value?.getDescription();
+      return g ? `${text} Generation ${g.generation} · ${g.lobes} lobes · ${Math.round(g.vigor * 100)}% vigor` : text;
+    });
 
     return {
       position,

@@ -1,0 +1,456 @@
+import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
+import { planResourceConsumption } from '@/models/inventory/ResourceCost';
+import { pantryCapacity, SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
+import { useRecoveryStore } from './recoveryStore';
+import { useUtilityStore } from './utilityStore';
+// src/stores/machineStore.ts
+import { useProductionStore } from './productionStore';
+import { isModular, motorDemand } from '@/models/machines/FactoryEnergy';
+import type { ProductionState } from '@/models/machines/Production';
+import { useColonyStore } from './colonyStore';
+import { routeWater, EXTRACTOR } from '@/models/machines/Irrigation';
+import { defineStore } from 'pinia';
+import {
+  MachineActionContext,
+  MachineDefinition,
+  MachineRegistry,
+  MachineRegistryStore,
+  PowerGridStats,
+  createFallbackMachineDefinition,
+  getMachineDemandKw,
+  getMachineGenerationKw,
+  getMachineInternalPowerKw,
+} from '@/models/machines/MachineSDK';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { IInventoryItem } from '@/models/inventory/InventoryItem';
+import { PlacedBuildingData, useBuildingStore } from './buildingStore';
+import { useInventoryStore } from './inventoryStore';
+import { usePlayerStore } from './playerStore';
+
+export type { PowerGridStats };
+
+export type MachinePowerMode = 'grid' | 'auxiliary' | 'battery' | 'standby' | 'unpowered';
+
+export interface MachineState {
+  activeBuildingId: string | null;
+  activeBlueprintId: string | null;
+  isOpen: boolean;
+  workshop: { yaw: number; pitch: number; zoom: number } | null;
+  disabledBuildingIds: Record<string, boolean>;
+  lastActionMessage: string | null;
+}
+
+/**
+ * Pure helper computing colony-wide electrical generation, demand, net surplus/deficit,
+ * and efficiency (0..1), automatically skipping disabled machine instances.
+ */
+export function computePowerGridStats(
+  placedBuildings: ReadonlyArray<Pick<PlacedBuildingData, 'id' | 'blueprintId' | 'factoryLayout'>>,
+  disabledBuildingIds: Record<string, boolean> = {},
+  registry: Pick<MachineRegistryStore, 'get'> = MachineRegistry,
+  lines: readonly SiteLine[] = [],
+  production?: ProductionState
+): PowerGridStats {
+  const wired = wiredSites(placedBuildings, disabledBuildingIds, lines);
+  let totalGenerationKw = 0;
+  let totalDemandKw = 0;
+  let plantInput = 0,
+    plantLoad = 0;
+  const factories = new Set<string>();
+  let generatorCount = 0;
+  let consumerCount = 0;
+
+  for (const building of placedBuildings) {
+    if (disabledBuildingIds[building.id]) {
+      continue;
+    }
+
+    const def = registry.get(building.blueprintId);
+    if (!def) {
+      continue;
+    }
+
+    if (isModular(building)) {
+      const unit = production?.units[building.id];
+      const demand = motorDemand(unit);
+      plantInput += unit?.meter?.inputKw ?? 0;
+      plantLoad += demand;
+      totalDemandKw += demand;
+      factories.add(building.id);
+      if (demand > 0) consumerCount++;
+      continue;
+    }
+    const generationKw = getMachineGenerationKw(def);
+    const demandKw = getMachineDemandKw(def) * (wired.has(building.id) ? 0.9 : 1);
+
+    if (generationKw > 0) {
+      totalGenerationKw += generationKw;
+      generatorCount += 1;
+    }
+
+    if (demandKw > 0) {
+      totalDemandKw += demandKw;
+      consumerCount += 1;
+    }
+  }
+
+  for (const line of lines) {
+    if (
+      line.kind !== 'belt' ||
+      line.paused ||
+      disabledBuildingIds[line.from] ||
+      disabledBuildingIds[line.to]
+    )
+      continue;
+    if (
+      !placedBuildings.some((s) => s.id === line.from) ||
+      !placedBuildings.some((s) => s.id === line.to)
+    )
+      continue;
+    if (factories.has(line.from) || factories.has(line.to)) plantLoad += line.fast ? 2 : 1;
+    totalDemandKw += line.fast ? 2 : 1;
+    consumerCount++;
+  }
+  totalDemandKw = Math.round(totalDemandKw * 1000) / 1000;
+  const netPowerKw = totalGenerationKw - totalDemandKw;
+  // Only factory cable input competes with the remaining legacy loads.
+  const otherKw = totalDemandKw - plantLoad;
+  const rawEfficiency = otherKw <= 1e-7 ? 1 : (totalGenerationKw - plantInput) / otherKw;
+  const efficiency = Math.max(0, Math.min(1, rawEfficiency));
+
+  return {
+    totalGenerationKw,
+    totalDemandKw,
+    netPowerKw,
+    efficiency,
+    generatorCount,
+    consumerCount,
+  };
+}
+
+export const useMachineStore = defineStore('machine', {
+  state: (): MachineState => ({
+    activeBuildingId: null,
+    activeBlueprintId: null,
+    isOpen: false,
+    workshop: null,
+    disabledBuildingIds: useColonyStore().data.disabled,
+    lastActionMessage: null,
+  }),
+
+  getters: {
+    activeDefinition(state): MachineDefinition | null {
+      if (!state.activeBlueprintId) {
+        return null;
+      }
+
+      if (state.activeBlueprintId === 'terr_a')
+        return {
+          ...createFallbackMachineDefinition('terr_a', {
+            title: 'Terr-A',
+            category: 'Operations',
+            subtitle: 'Field robotics • Colony management',
+          }),
+          widgets: [],
+        };
+      const registered = MachineRegistry.get(state.activeBlueprintId);
+      if (registered) {
+        return registered;
+      }
+
+      const blueprint = BuildRegistry.getById(state.activeBlueprintId);
+      return createFallbackMachineDefinition(state.activeBlueprintId, {
+        title: blueprint?.name,
+        subtitle: blueprint?.description,
+        category: blueprint?.category,
+      });
+    },
+
+    irrigation(): ReturnType<typeof routeWater> {
+      const d = useColonyStore().data;
+      return routeWater(
+        useBuildingStore().placedBuildings,
+        this.disabledBuildingIds,
+        this.powerGridStats.efficiency,
+        d.spent,
+        d.stored,
+        d.upgrades.includes('pumping') ? 1.25 : 1,
+        d.food < pantryCapacity(useBuildingStore().placedBuildings),
+        d.inlets,
+        useColonyStore().waterContext(),
+        Object.values(useProductionStore().data.waterCredits ?? {})
+          .filter((x) => x.status === 'pending' && !d.waterReceipts[x.id])
+          .reduce(
+            (held, x) => {
+              held[x.tankId] = (held[x.tankId] ?? 0) + x.litres;
+              return held;
+            },
+            {} as Record<string, number>
+          ),
+        useColonyStore().mossRate,
+        useProductionStore().data.lines
+      );
+    },
+
+    powerGridStats(state): PowerGridStats {
+      const buildingStore = useBuildingStore();
+      return computePowerGridStats(
+        buildingStore.placedBuildings,
+        state.disabledBuildingIds,
+        MachineRegistry,
+        useProductionStore().data.lines,
+        useProductionStore().data
+      );
+    },
+
+    isMachineEnabled(state): (buildingId: string) => boolean {
+      return (buildingId: string) => !state.disabledBuildingIds[buildingId];
+    },
+
+    getMachinePowerMode(state): (buildingId: string, blueprintId?: string) => MachinePowerMode {
+      return (buildingId: string, blueprintId?: string): MachinePowerMode => {
+        if (state.disabledBuildingIds[buildingId]) {
+          return 'standby';
+        }
+
+        const buildingStore = useBuildingStore();
+        const resolvedBlueprintId =
+          blueprintId ??
+          buildingStore.placedBuildings.find((b) => b.id === buildingId)?.blueprintId ??
+          (buildingId === state.activeBuildingId ? state.activeBlueprintId : null);
+
+        const def = resolvedBlueprintId ? MachineRegistry.get(resolvedBlueprintId) : undefined;
+        if (
+          resolvedBlueprintId === 'industrial_factory_01' &&
+          buildingStore.placedBuildings.find((s) => s.id === buildingId)?.factoryLayout === 1
+        ) {
+          const meter = useProductionStore().data.units[buildingId]?.meter;
+          if (meter?.connected && (meter.inputKw > 0 || meter.chargeKwh > 0)) return 'grid';
+          return meter && (meter.chargeKwh > 0 || meter.drawKw > 0) ? 'battery' : 'unpowered';
+        }
+        if (resolvedBlueprintId === 'hauler_01')
+          return (useProductionStore().data.units[buildingId]?.energyWh ?? 200) > 0
+            ? 'battery'
+            : 'unpowered';
+        const demandKw = def ? getMachineDemandKw(def) : 0;
+        const internalPowerKw = def ? getMachineInternalPowerKw(def) : 0;
+
+        if (demandKw === 0) {
+          return 'grid';
+        }
+
+        const stats = computePowerGridStats(
+          buildingStore.placedBuildings,
+          state.disabledBuildingIds,
+          MachineRegistry,
+          useProductionStore().data.lines,
+          useProductionStore().data
+        );
+
+        if (stats.totalGenerationKw > 0) {
+          return 'grid';
+        }
+
+        if (internalPowerKw >= demandKw) {
+          return 'auxiliary';
+        }
+
+        return 'unpowered';
+      };
+    },
+
+    isMachinePowered(): (buildingId: string, blueprintId?: string) => boolean {
+      return (buildingId: string, blueprintId?: string): boolean => {
+        const mode = this.getMachinePowerMode(buildingId, blueprintId);
+        return mode === 'grid' || mode === 'auxiliary' || mode === 'battery';
+      };
+    },
+
+    isMachineGridBoosted(state): (buildingId: string, blueprintId?: string) => boolean {
+      return (buildingId: string, blueprintId?: string): boolean => {
+        const mode = this.getMachinePowerMode(buildingId, blueprintId);
+        if (mode !== 'grid') {
+          return false;
+        }
+
+        const buildingStore = useBuildingStore();
+        const stats = computePowerGridStats(
+          buildingStore.placedBuildings,
+          state.disabledBuildingIds,
+          MachineRegistry,
+          useProductionStore().data.lines,
+          useProductionStore().data
+        );
+        return stats.totalGenerationKw > 0 && stats.netPowerKw >= 0;
+      };
+    },
+  },
+
+  actions: {
+    async feedMoss(id: string) {
+      const inventory = useInventoryStore();
+      const buildings = useBuildingStore();
+      const player = usePlayerStore().currentPlayerId;
+      if (!player) return false;
+      return inventory.withExclusiveAccess(player, async (commit) => {
+        const site = buildings.placedBuildings.find((b) => b.id === id && b.blueprintId === SEEDER);
+        const eligible = () =>
+          site &&
+          this.activeBuildingId === id &&
+          inventory.loadout.hand?.id === 'nutrient_can' &&
+          this.isMachinePowered(id, SEEDER) &&
+          buildings.placedBuildings.includes(site) &&
+          (site.irrigatedLitres ?? 0) < MATURE_LITRES;
+        if (!site || !eligible()) return false;
+        const before = inventory.items;
+        const paid = planResourceConsumption(before, { Water: 1 });
+        if (!paid || !(await commit(paid))) return false;
+        // An irrigation tick can finish the bed while payment is queued.
+        if (!eligible()) {
+          await commit(before);
+          return false;
+        }
+        const initial = site.irrigatedLitres ?? 0;
+        const delivered = Math.min(1, MATURE_LITRES - initial);
+        site.irrigatedLitres = initial + delivered;
+        try {
+          await buildings.saveIrrigation([id]);
+        } catch {
+          site.irrigatedLitres = Math.max(0, site.irrigatedLitres - delivered);
+          await commit(before);
+          return false;
+        }
+        if (initial + delivered >= MATURE_LITRES) {
+          const colony = useColonyStore();
+          colony.data.green = true;
+          colony.earn(10);
+        }
+        inventory.stroke = performance.now();
+        return true;
+      });
+    },
+    computePowerGridStats(
+      placedBuildings?: ReadonlyArray<
+        Pick<PlacedBuildingData, 'id' | 'blueprintId' | 'factoryLayout'>
+      >
+    ): PowerGridStats {
+      const buildingStore = useBuildingStore();
+      return computePowerGridStats(
+        placedBuildings ?? buildingStore.placedBuildings,
+        this.disabledBuildingIds,
+        MachineRegistry,
+        useProductionStore().data.lines,
+        useProductionStore().data
+      );
+    },
+
+    openMachine(buildingId: string, blueprintId: string) {
+      if (typeof document !== 'undefined' && document.pointerLockElement)
+        document.exitPointerLock?.();
+      useColonyStore().message = '';
+      this.workshop = null;
+      this.activeBuildingId = buildingId;
+      this.activeBlueprintId = blueprintId;
+      this.isOpen = true;
+      this.lastActionMessage = null;
+    },
+
+    closeMachine() {
+      this.workshop = null;
+      this.isOpen = false;
+      this.activeBuildingId = null;
+      this.activeBlueprintId = null;
+      this.lastActionMessage = null;
+    },
+
+    toggleMachineEnabled(buildingId: string) {
+      if (this.disabledBuildingIds[buildingId]) {
+        delete this.disabledBuildingIds[buildingId];
+      } else {
+        this.disabledBuildingIds[buildingId] = true;
+      }
+      useColonyStore().save();
+    },
+
+    async executeAction(actionId: string): Promise<string> {
+      const message = await this.runMachineAction(actionId);
+      this.lastActionMessage = message;
+      return message;
+    },
+    async runMachineAction(actionId: string): Promise<string> {
+      const buildingId = this.activeBuildingId;
+      const blueprintId = this.activeBlueprintId;
+      const def = this.activeDefinition;
+
+      if (!buildingId || !blueprintId || !def) {
+        const message = 'No active machine selected.';
+        this.lastActionMessage = message;
+        return message;
+      }
+
+      if (actionId === 'toggle-power') {
+        this.toggleMachineEnabled(buildingId);
+        const isNowEnabled = this.isMachineEnabled(buildingId);
+        const message = `${def.title} ${isNowEnabled ? 'powered online' : 'switched to standby'}.`;
+        this.lastActionMessage = message;
+        return message;
+      }
+
+      if (actionId === 'dismantle') {
+        const recovery = useRecoveryStore();
+        const success = await recovery.dismantle(buildingId);
+        this.lastActionMessage = recovery.message;
+        if (success && this.activeBuildingId === buildingId) this.closeMachine();
+        return recovery.message;
+      }
+
+      if (
+        actionId === 'extract-water' &&
+        blueprintId === EXTRACTOR &&
+        this.isMachinePowered(buildingId, blueprintId)
+      ) {
+        const u = useUtilityStore();
+        return (await u.extract(buildingId)) ? 'Extracted 1x Water into inventory.' : u.message;
+      }
+      if (def.onAction) {
+        const context: MachineActionContext = {
+          buildingId,
+          blueprintId,
+          definition: def,
+          isEnabled: this.isMachineEnabled(buildingId),
+          isPowered: this.isMachinePowered(buildingId, blueprintId),
+          powerGrid: this.powerGridStats,
+          grantItem: async (item: IInventoryItem): Promise<boolean> => {
+            const inventoryStore = useInventoryStore();
+            const playerStore = usePlayerStore();
+            const playerId = playerStore.selfPlayerId || 'local_player';
+
+            if (!inventoryStore.hasSpaceForItem(item)) {
+              return false;
+            }
+
+            const accepted = await inventoryStore.addItem(playerId, item);
+            return accepted === item.quantity;
+          },
+          togglePower: () => {
+            this.toggleMachineEnabled(buildingId);
+          },
+          dismantle: async () => {
+            const buildingStore = useBuildingStore();
+            await buildingStore.removeBuilding(buildingId);
+            delete this.disabledBuildingIds[buildingId];
+            this.closeMachine();
+          },
+        };
+
+        const message = await def.onAction(actionId, context);
+        this.lastActionMessage = message;
+        return message;
+      }
+
+      const message = `Unknown action "${actionId}" for ${def.title}.`;
+      this.lastActionMessage = message;
+      return message;
+    },
+  },
+});

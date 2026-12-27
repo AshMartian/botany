@@ -1,3 +1,6 @@
+import { shuttleObstruction } from '@/services/DistrictRoutes';
+import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
+import performanceService from '@/services/PerformanceService';
 import {
   Vector3,
   UniversalCamera,
@@ -5,24 +8,19 @@ import {
   UniversalCamera as BabylonCamera,
   Ray,
   AbstractMesh,
-  Axis,
   Scalar, // Added Scalar
   Observer, // Added Observer
 } from '@babylonjs/core';
 import { usePlayerStore, Player } from '@/stores/playerStore';
+import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
-import { Helpers } from '@/models/Helpers';
-
-interface CalculateDistance {
-  distance: number;
-  amount: number;
-}
+import { useMachineStore } from '@/stores/machineStore';
 
 // Camera configuration constants
-const MAX_DIST_CAMERA_Z = 3.4;
+const MAX_DIST_CAMERA_Z = 3.56;
 const MAX_DIST_CAMERA_Y = 0.4;
 const SHOULDER_OFFSET_X = -0.5; // Offset to the right for over-the-shoulder view
-const SHOULDER_OFFSET_Y = 0.2; // Slight upward offset
+const SHOULDER_OFFSET_Y = -0.244; // Reserve the lower frame for the desktop tool belt.
 const SHOULDER_OFFSET_Z = -0.3; // Slight forward offset to prevent clipping
 
 // Zoom configuration
@@ -35,11 +33,27 @@ export default class Camera {
   babylonCamera: BabylonCamera;
   meshHead: AbstractMesh | null; // Allow null
   actualDistance: number;
-  calculateDistance: CalculateDistance;
+  private readonly machine = useMachineStore();
+  private followingWorkshop = false;
   player: Player | null; // Allow null if player might not exist
-  public zoomFactor = 1.0;
+  // Leave the lower edge free for the touch strip and keep the pilot out of the jump target.
+  private readonly touch = useAppStore().isMobile;
+  public zoomFactor = this.touch ? 1.34 : 1.0;
+
+  private toolSide = 0;
+  private get shoulderX(): number {
+    const held = useInventoryStore().loadout?.hand?.id;
+    const target = held === 'shovel' || held === 'pickaxe' ? 1 : 0;
+    this.toolSide +=
+      (target - this.toolSide) * Math.min(1, this.scene.getEngine().getDeltaTime() * 0.014);
+    const offset = SHOULDER_OFFSET_X + 1.04 * this.toolSide;
+    if (!this.touch) return offset;
+    const engine = this.scene.getEngine();
+    const aspect = engine.getRenderWidth() / Math.max(1, engine.getRenderHeight());
+    return offset * Math.min(1, aspect * 1.42);
+  }
   private _wheelListener: ((event: WheelEvent) => void) | null = null; // Store listener
-  private _beforeRenderObserver: void | null = null; // Store observer
+  private _beforeRenderObserver: Observer<Scene> | null = null; // Store observer
 
   constructor() {
     this.scene = globalThis.scene;
@@ -56,22 +70,12 @@ export default class Camera {
       this.meshHead = null; // Assign null
       // Player might also be considered invalid here
       this.player = null;
-      // Reset calculateDistance defaults
-      this.calculateDistance = {
-        amount: 0.02,
-        distance: -MAX_DIST_CAMERA_Z * this.zoomFactor,
-      };
-      this.actualDistance = -MAX_DIST_CAMERA_Z;
+      this.actualDistance = -MAX_DIST_CAMERA_Z * this.zoomFactor;
       return; // Stop constructor if mesh not found
     }
     this.meshHead = mesh as AbstractMesh;
 
-    this.actualDistance = -MAX_DIST_CAMERA_Z;
-
-    this.calculateDistance = {
-      amount: 0,
-      distance: 0,
-    };
+    this.actualDistance = -MAX_DIST_CAMERA_Z * this.zoomFactor;
 
     this.init();
   }
@@ -110,6 +114,11 @@ export default class Camera {
       // Determine zoom direction (-1 for zoom in, 1 for zoom out)
       const delta = Math.sign(event.deltaY);
 
+      const workshop = this.machine.workshop;
+      if (workshop) {
+        workshop.zoom = Scalar.Clamp(workshop.zoom + delta * ZOOM_SPEED, 0.55, MAX_ZOOM);
+        return;
+      }
       // Update zoom factor with limits
       this.zoomFactor = Scalar.Clamp(this.zoomFactor + delta * ZOOM_SPEED, MIN_ZOOM, MAX_ZOOM);
     };
@@ -119,107 +128,102 @@ export default class Camera {
 
   private attachCamera() {
     // Store the observer
-    this._beforeRenderObserver = this.scene.registerBeforeRender(() => {
+    this._beforeRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
       // Guard against running if meshHead is not valid or disposed
       if (!this.meshHead || this.meshHead.isDisposed() || !this.meshHead.position) {
         // console.warn("Camera attachCamera skipped: meshHead invalid or disposed.");
         return null;
       }
 
-      this.setDistance();
-
-      // Start with the head position
-      const basePosition = this.meshHead.position.clone();
-
-      // Calculate shoulder offset based on current rotation
-      const rightDir = this.babylonCamera.getDirection(Axis.X);
-      const upDir = this.babylonCamera.getDirection(Axis.Y);
-      const forwardDir = this.babylonCamera.getDirection(Axis.Z);
-
-      // Apply shoulder offset
-      basePosition.addInPlace(rightDir.scale(SHOULDER_OFFSET_X));
-      basePosition.addInPlace(upDir.scale(SHOULDER_OFFSET_Y));
-      basePosition.addInPlace(forwardDir.scale(SHOULDER_OFFSET_Z));
-
-      // Set camera position with shoulder offset
-      this.babylonCamera.position = basePosition;
-
-      // Smooth camera rotation
-      const targetRotationX = this.meshHead.rotation.x;
-      const targetRotationY = this.meshHead.rotation.y;
-
-      this.babylonCamera.rotation.x = Scalar.Lerp(
-        this.babylonCamera.rotation.x,
-        targetRotationX,
-        0.2
-      );
-      this.babylonCamera.rotation.y = Scalar.Lerp(
-        this.babylonCamera.rotation.y,
-        targetRotationY,
-        0.2
-      );
-
-      // Apply zoom to the actual distance
-      const targetDistance = this.calculateDistance.distance * this.zoomFactor;
-      this.actualDistance = Number(
-        Scalar.Lerp(this.actualDistance, targetDistance, this.calculateDistance.amount).toFixed(5)
-      );
-
-      // Apply camera offset based on actual distance with zoom
-      const dirZ = this.babylonCamera.getDirection(Axis.Z);
-      this.babylonCamera.position.addInPlace(dirZ.scaleInPlace(this.actualDistance));
-
-      const dirY = this.babylonCamera.getDirection(Axis.Y);
-      this.babylonCamera.position.addInPlace(dirY.scaleInPlace(-MAX_DIST_CAMERA_Y));
-      return null;
+      const start = performanceService.begin();
+      try {
+        this.follow(this.meshHead);
+      } finally {
+        performanceService.end('camera.occlusion', start);
+      }
     });
   }
 
-  private setDistance() {
-    // Guard against running if meshHead is not valid or disposed
-    if (!this.meshHead || this.meshHead.isDisposed() || !this.meshHead.position) {
-      this.calculateDistance.distance = -MAX_DIST_CAMERA_Z * this.zoomFactor; // Default distance
-      this.calculateDistance.amount = 0.02;
-      // console.warn("Camera setDistance skipped: meshHead invalid or disposed.");
-      return;
+  private follow(head: AbstractMesh) {
+    const camera = this.babylonCamera;
+    const engine = this.scene.getEngine();
+    const frames = Math.min(6, engine.getDeltaTime() * 0.06);
+    const workshop = this.machine.workshop;
+    const switching = !!workshop !== this.followingWorkshop;
+    this.followingWorkshop = !!workshop;
+    const turn = switching ? 1 : 1 - Math.pow(0.8, frames);
+    const yawDelta = head.rotation.y + (workshop?.yaw ?? 0) - camera.rotation.y;
+    const yaw = camera.rotation.y + Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta)) * turn;
+    const pitch = Scalar.Lerp(camera.rotation.x, workshop?.pitch ?? head.rotation.x, turn);
+    const pivot = head.position.clone();
+    const portrait = window.innerWidth <= 640 && window.innerHeight >= window.innerWidth;
+    const moving = this.player?.move.forward.isMoving;
+    const desired = workshop
+      ? (portrait ? 3.85 : 2.65) * workshop.zoom
+      : MAX_DIST_CAMERA_Z * this.zoomFactor - SHOULDER_OFFSET_Z + (moving ? 1.2 : 0);
+    const ease = 1 - Math.pow(workshop ? 0.78 : 0.98, frames);
+    const distance = switching ? desired : Scalar.Lerp(-this.actualDistance, desired, ease);
+    // Orbit the torso for inspection and low angles. The gameplay aim point
+    // stays at its usual shoulder height for level and downward views.
+    const low = Scalar.Clamp(-pitch / 0.4, 0, 1);
+    // Lower the aim pivot for ground work so the player can see the stroke
+    // from behind the shoulder without looking straight down.
+    const working = this.toolSide * Scalar.Clamp((pitch - 0.24) / 0.56, 0, 1);
+    pivot.y -= workshop ? 1.25 : 1.25 * low + 0.64 * working;
+    const halfHeight = distance * Math.tan(camera.fov / 2);
+    const aspect = engine.getRenderWidth() / Math.max(1, engine.getRenderHeight());
+    const panelWidth = Math.min(window.innerWidth * 0.42, 500) + 12;
+    const side = workshop
+      ? portrait
+        ? 0
+        : -halfHeight * aspect * (panelWidth / window.innerWidth)
+      : this.shoulderX;
+    const up = workshop
+      ? portrait
+        ? halfHeight * 0.32
+        : 0
+      : ((this.touch ? 0 : SHOULDER_OFFSET_Y) - MAX_DIST_CAMERA_Y) * (1 - low);
+
+    // Build the actual camera boom in view space before testing occlusion.
+    // Limit the vertical drop instead of collapsing the boom into Terr-A
+    // when an upward look would put the camera underground.
+    const sin = Math.sin(yaw),
+      cos = Math.cos(yaw);
+    const back = distance * Math.cos(pitch) - up * Math.sin(pitch);
+    const offset = new Vector3(
+      side * cos - back * sin,
+      distance * Math.sin(pitch) + up * Math.cos(pitch),
+      -side * sin - back * cos
+    );
+    let viewPitch = pitch;
+    const surface = window.terrainManager?.sampleHeightAtEngine(pivot.x, pivot.z)?.y;
+    const underground = surface !== undefined && pivot.y < surface - 0.6;
+    if ((pitch < 0 || workshop) && !underground) {
+      const ground = window.terrainManager?.sampleHeightAtEngine(
+        pivot.x + offset.x,
+        pivot.z + offset.z
+      )?.y;
+      const floor = (ground ?? head.position.y - 2.16) + 0.18 - pivot.y;
+      if (offset.y < floor) {
+        offset.y = floor;
+        viewPitch = Math.atan2(floor, back) - Math.atan2(up, distance);
+      }
     }
-
-    const headPosition = this.meshHead.position;
-    // Base forward vector is scaled by zoom factor
-    let forward = new Vector3(0, -MAX_DIST_CAMERA_Y, -MAX_DIST_CAMERA_Z * this.zoomFactor);
-    const m = this.meshHead.getWorldMatrix();
-    forward = Vector3.TransformCoordinates(forward, m);
-    const direction = Vector3.Normalize(forward.subtract(headPosition));
-    let distance = -MAX_DIST_CAMERA_Z * this.zoomFactor;
-    let amount = 0.02;
-
-    // Added optional chaining for safety
-    if (this.player?.move?.forward?.isMoving) {
-      distance = -MAX_DIST_CAMERA_Z * this.zoomFactor - 1.2;
-    }
-
-    // Add offset to raycast start position to match shoulder view
-    const rayStart = headPosition.clone();
-    const rightDir = this.babylonCamera.getDirection(Axis.X);
-    rayStart.addInPlace(rightDir.scale(SHOULDER_OFFSET_X));
-
-    const ray = new Ray(rayStart, direction, Math.abs(distance));
-
-    const pickResult = this.scene.pickWithRay(ray, (mesh) => {
-      // Ensure mesh is valid and check collisions
-      return mesh && !mesh.isDisposed() && mesh.checkCollisions;
-    });
-
-    if (pickResult && pickResult.pickedMesh) {
-      // Apply zoom factor to collision distance
-      distance = -Helpers.numberFixed(pickResult.distance - 1, 5); // Subtract buffer distance
-      // Ensure distance doesn't become positive (camera inside object)
-      distance = Math.min(distance, -0.1); // Ensure a minimum distance
-      amount = 0.5; // Faster lerp when avoiding collision
-    }
-
-    this.calculateDistance.distance = distance;
-    this.calculateDistance.amount = amount;
+    const length = offset.length();
+    const ray = new Ray(pivot, offset.scale(1 / length), length);
+    const hit = pickWorldRay(
+      this.scene,
+      ray,
+      (mesh) => !mesh.isDisposed() && mesh.isEnabled() && mesh.checkCollisions
+    );
+    const obstruction = Math.min(
+      hit?.hit ? hit.distance : Infinity,
+      shuttleObstruction(this.scene, ray)
+    );
+    const reach = Math.min(1, Math.max(0.1, obstruction - 0.16) / length) * distance;
+    this.actualDistance = -reach;
+    camera.rotation.set(viewPitch, yaw, 0);
+    camera.position.copyFrom(pivot).addInPlace(offset.scaleInPlace(reach / distance));
   }
 
   // --- Add this cleanup method ---

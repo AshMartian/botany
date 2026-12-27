@@ -1,0 +1,19 @@
+{
+  "encoding": "unsigned16 little endian source; PNG R=high byte, G=low byte",
+  "width": 1152,
+  "height": 576,
+  "patchColumns": 144,
+  "patchRows": 72,
+  "sourceSamplesPerPatch": 128,
+  "overviewSamplesPerPatch": 8,
+  "minRaw": 24576,
+  "maxRaw": 53949,
+  "medianRaw": 32512,
+  "normalization": "raw / 65535; no per-patch normalization",
+  "terrainHeightScale": 512,
+  "sourceSHA256": "e40f40a94c7a698132000bdaabe2f64f72db8ad9de3309be1a0112cb7ea517a4",
+  "datum": null,
+  "elevationScaleMetres": null,
+  "elevationOffsetMetres": null,
+  "note": "Recovered Cybertruck Sim RAW patches. Original TIFF datum/normalization metadata not recovered. Median is not physical sea level. Overview omits live terrain edits."
+}

@@ -1,37 +1,155 @@
 <template>
-  <div id="menu" class="modal no_focus_game" v-show="this?.$store?.state.level.isMenuOpen">
-    <div class="container">
-      <div class="content">
-        <div class="title margin_bottom">Menu</div>
-
-        <ul class="list">
-          <li>
-            <a @click="openSettings">Settings</a>
-          </li>
-          <li>
-            <a href="/">Exit</a>
-          </li>
-        </ul>
-
-        <div class="button_bar">
-          <a @click="closeMenu" class="button">Close</a>
-        </div>
-      </div>
+  <div
+    v-if="app.menuOpen"
+    class="mission-menu no_focus_game"
+    ref="menu"
+    tabindex="-1"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="mission-menu-title"
+    @keydown.esc="app.setMenuOpen(false)"
+  >
+    <div class="mission-card" v-if="controls">
+      <MachineControls @back="controls = false" />
+    </div>
+    <div class="mission-card" v-else>
+      <p class="mission-eyebrow">TERRAFORM TOGETHER / MISSION CONTROL</p>
+      <h1 id="mission-menu-title">A new world, together.</h1>
+      <p>Survey the surface. Build your network. Bring Mars to life.</p>
+      <button class="atlas-link" @click="openAtlas">
+        <WorldBuildIcon name="orbit" />
+        <span>Orbital atlas</span
+        ><small
+          >Inspect terrain, find structures &amp; plan your next destination <kbd>M</kbd></small
+        >
+      </button>
+      <button
+        @click="
+          app.setMenuOpen(false);
+          performance.panelOpen = true;
+        "
+      >
+        <WorldBuildIcon name="performance" />
+        Performance &amp; quality
+      </button>
+      <button @click="controls = true"><WorldBuildIcon name="manage" /> Machine controls</button>
+      <button @click="app.setMenuOpen(false)">
+        <WorldBuildIcon name="play" />
+        Resume mission
+      </button>
+      <button @click="exit">
+        <WorldBuildIcon name="home" />
+        Return to main menu
+      </button>
     </div>
   </div>
 </template>
-
-<script lang="ts">
-import { defineComponent } from 'vue';
-
-export default defineComponent({
-  methods: {
-    closeMenu() {
-      this.$store.commit('SET_OPEN_MENU', false);
-    },
-    openSettings() {
-      this.$store.commit('SET_SETTINGS_OPEN', true);
-    },
-  },
-});
+<script setup lang="ts">
+import WorldBuildIcon from './WorldBuildIcon.vue';
+import { usePerformanceStore } from '@/stores/performanceStore';
+import MachineControls from './MachineControls.vue';
+import { ref, watch, onMounted } from 'vue';
+import { useAppStore } from '@/stores/appStore';
+const app = useAppStore();
+const controls = ref(false);
+watch(
+  () => app.menuOpen,
+  () => {
+    controls.value = false;
+  }
+);
+const performance = usePerformanceStore();
+const menu = ref<HTMLDivElement | null>(null);
+onMounted(() => menu.value?.focus());
+function openAtlas(): void {
+  app.setMenuOpen(false);
+  app.setMapOpen(true);
+}
+function exit(): void {
+  app.setMenuOpen(false);
+  app.goToMainPage();
+}
 </script>
+<style scoped>
+.mission-menu {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+  position: fixed;
+  inset: 0;
+  z-index: 450;
+  display: grid;
+  place-items: center;
+  background: #030a12bb;
+  backdrop-filter: blur(12px);
+  color: #e4eff4;
+}
+.mission-card {
+  width: min(520px, calc(100% - 32px));
+  padding: clamp(16px, 4vw, 36px);
+  box-sizing: border-box;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  background: #10202ff5;
+  border: 1px solid #3c5364;
+  border-radius: 10px;
+  font:
+    14px/1.6 Arial,
+    sans-serif;
+}
+.mission-eyebrow {
+  font: 10px monospace;
+  letter-spacing: 1.5px;
+  color: #92b8c8;
+}
+h1 {
+  font-size: 28px;
+  margin: 15px 0;
+  font-weight: 500;
+}
+p {
+  color: #a8beca;
+}
+button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+  margin-top: 12px;
+  text-align: left;
+  padding: 14px;
+  background: #1a3041;
+  color: #e4eff4;
+  border: 1px solid #3c5364;
+  border-radius: 5px;
+  cursor: pointer;
+  font: inherit;
+}
+button:hover {
+  background: #2b4b60;
+}
+button:focus-visible {
+  outline: 2px solid #a2e9ff;
+}
+.atlas-link {
+  margin: 28px 0 18px;
+  border-color: #73bfce;
+}
+.atlas-link small {
+  grid-column: 2;
+}
+span {
+  display: block;
+  font-size: 20px;
+  color: #b0eeff;
+}
+small {
+  display: block;
+  color: #a9c5d3;
+  margin-top: 5px;
+}
+kbd {
+  float: right;
+}
+</style>

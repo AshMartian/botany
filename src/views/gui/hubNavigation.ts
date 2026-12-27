@@ -1,0 +1,26 @@
+import { shallowRef } from 'vue';
+
+export interface HubCardTarget {
+  kind: 'build' | 'craft';
+  id: string;
+}
+/** Presentation request only: resource ownership and progression remain in their stores. */
+export const hubCardTarget = shallowRef<HubCardTarget | null>(null);
+export function requestHubCard(kind: HubCardTarget['kind'], id: string) {
+  hubCardTarget.value = { kind, id };
+}
+export function finishHubCard(target: HubCardTarget) {
+  if (hubCardTarget.value === target) hubCardTarget.value = null;
+}
+export interface MachineSectionTarget {
+  buildingId: string;
+  section: string;
+}
+/** Focus a task after a console transition without opening another dialog. */
+export const machineSectionTarget = shallowRef<MachineSectionTarget | null>(null);
+export function requestMachineSection(buildingId: string, section: string) {
+  machineSectionTarget.value = { buildingId, section };
+}
+export function finishMachineSection(target: MachineSectionTarget) {
+  if (machineSectionTarget.value === target) machineSectionTarget.value = null;
+}

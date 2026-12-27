@@ -1,0 +1,612 @@
+import { bioStations } from '../biology/Biosphere';
+// src/models/machines/MachineSDK.ts
+import { IInventoryItem } from '@/models/inventory/InventoryItem';
+import { createCraftedItem } from '@/models/building/CraftingRecipe';
+
+export type MachinePortType = 'power' | 'item' | 'fluid' | 'data';
+
+export type MachinePortDirection = 'in' | 'out' | 'bidirectional';
+
+export interface MachinePortSpec {
+  id: string;
+  label: string;
+  type: MachinePortType;
+  direction: MachinePortDirection;
+  maxRate?: string;
+}
+
+export interface MachineActionButtonSpec {
+  id: string;
+  label: string;
+  variant?: 'primary' | 'secondary' | 'danger';
+  description?: string;
+}
+
+export type MachineWidgetSpec =
+  | {
+      type: 'status-banner';
+      title?: string;
+    }
+  | {
+      type: 'power-grid-panel';
+    }
+  | {
+      type: 'crafting-station';
+      filterByBuildingId?: string;
+      allowBasicRefining?: boolean;
+    }
+  | {
+      type: 'action-buttons';
+      actions: MachineActionButtonSpec[];
+    }
+  | {
+      type: 'automation-ports';
+    };
+
+export interface MachinePowerProfile {
+  generationKw?: number;
+  demandKw?: number;
+  internalPowerKw?: number;
+  relayRadius?: number;
+}
+
+export interface PowerGridStats {
+  totalGenerationKw: number;
+  totalDemandKw: number;
+  netPowerKw: number;
+  efficiency: number;
+  generatorCount: number;
+  consumerCount: number;
+}
+
+export interface MachineActionContext {
+  buildingId: string;
+  blueprintId: string;
+  definition: MachineDefinition;
+  isEnabled: boolean;
+  isPowered: boolean;
+  powerGrid: PowerGridStats;
+  grantItem: (item: IInventoryItem) => Promise<boolean>;
+  togglePower: () => void;
+  dismantle: () => Promise<void>;
+}
+
+export interface MachineDefinition {
+  blueprintId: string;
+  title: string;
+  subtitle: string;
+  category: string;
+  powerGenerationKw?: number;
+  powerDemandKw?: number;
+  internalPowerKw?: number;
+  powerRelayRadius?: number;
+  powerProfile?: MachinePowerProfile;
+  ports: MachinePortSpec[];
+  widgets: MachineWidgetSpec[];
+  onAction?: (actionId: string, context: MachineActionContext) => Promise<string> | string;
+}
+
+export function getMachineGenerationKw(
+  def: Pick<MachineDefinition, 'powerGenerationKw' | 'powerProfile'>
+): number {
+  const value = def.powerGenerationKw ?? def.powerProfile?.generationKw ?? 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function getMachineDemandKw(
+  def: Pick<MachineDefinition, 'powerDemandKw' | 'powerProfile'>
+): number {
+  const value = def.powerDemandKw ?? def.powerProfile?.demandKw ?? 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function getMachineInternalPowerKw(
+  def: Pick<MachineDefinition, 'internalPowerKw' | 'powerProfile'>
+): number {
+  const value = def.internalPowerKw ?? def.powerProfile?.internalPowerKw ?? 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+export function getMachineRelayRadius(
+  def: Pick<MachineDefinition, 'powerRelayRadius' | 'powerProfile'>
+): number {
+  const value = def.powerRelayRadius ?? def.powerProfile?.relayRadius ?? 0;
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+const STANDARD_POWER_AND_DISMANTLE_ACTIONS: MachineActionButtonSpec[] = [
+  {
+    id: 'toggle-power',
+    label: 'Toggle Power',
+    variant: 'secondary',
+    description: 'Switch this machine between active operation and standby mode.',
+  },
+  {
+    id: 'dismantle',
+    label: 'Dismantle Structure',
+    variant: 'danger',
+    description: 'Deconstruct this placed structure and remove it from the colony.',
+  },
+];
+
+export function createFallbackMachineDefinition(
+  blueprintId: string,
+  overrides?: { title?: string; subtitle?: string; category?: string }
+): MachineDefinition {
+  const formattedTitle =
+    overrides?.title ||
+    blueprintId
+      .replace(/_\d+$/, '')
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ') ||
+    'Colony Structure';
+
+  return {
+    blueprintId,
+    title: formattedTitle,
+    subtitle: overrides?.subtitle || 'Manage this structure’s work, resource stocks and power.',
+    category: overrides?.category || 'colony',
+    powerGenerationKw: 0,
+    powerDemandKw: 0,
+    powerProfile: { generationKw: 0, demandKw: 0 },
+    ports: [
+      {
+        id: 'dataLink',
+        label: 'Telemetry Bus',
+        type: 'data',
+        direction: 'bidirectional',
+        maxRate: '10 Mbps',
+      },
+    ],
+    widgets: [
+      { type: 'status-banner', title: 'Structure Status' },
+      { type: 'power-grid-panel' },
+      { type: 'automation-ports' },
+      { type: 'action-buttons', actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS] },
+    ],
+  };
+}
+
+export class MachineRegistryStore {
+  private definitions = new Map<string, MachineDefinition>();
+
+  public register(def: MachineDefinition): void {
+    const generationKw = getMachineGenerationKw(def);
+    const demandKw = getMachineDemandKw(def);
+    const internalPowerKw = getMachineInternalPowerKw(def);
+    const relayRadius = getMachineRelayRadius(def);
+
+    const normalized: MachineDefinition = {
+      ...def,
+      powerGenerationKw: def.powerGenerationKw ?? (generationKw > 0 ? generationKw : undefined),
+      powerDemandKw: def.powerDemandKw ?? (demandKw > 0 ? demandKw : undefined),
+      internalPowerKw: def.internalPowerKw ?? (internalPowerKw > 0 ? internalPowerKw : undefined),
+      powerRelayRadius: def.powerRelayRadius ?? (relayRadius > 0 ? relayRadius : undefined),
+      powerProfile: {
+        ...(def.powerProfile ?? {}),
+        ...(generationKw > 0 ? { generationKw } : {}),
+        ...(demandKw > 0 ? { demandKw } : {}),
+        ...(internalPowerKw > 0 ? { internalPowerKw } : {}),
+        ...(relayRadius > 0 ? { relayRadius } : {}),
+      },
+    };
+
+    this.definitions.set(def.blueprintId, normalized);
+  }
+
+  public get(blueprintId: string): MachineDefinition | undefined {
+    return this.definitions.get(blueprintId);
+  }
+
+  public getAll(): MachineDefinition[] {
+    return Array.from(this.definitions.values());
+  }
+
+  public has(blueprintId: string): boolean {
+    return this.definitions.has(blueprintId);
+  }
+
+  public unregister(blueprintId: string): boolean {
+    return this.definitions.delete(blueprintId);
+  }
+}
+
+const machinePurpose: Record<string, string> = {
+  excavator_01:
+    'Excavates finite regolith or assigned underground ore. Haul its output to keep collecting.',
+  hauler_01:
+    'Moves items between buffers using battery power. A powered Terr-H depot recharges it automatically.',
+  polar_harvester_01: 'Collects exposed CO₂ and water ice into buffers for Terr-B processing.',
+  storage_depot_01:
+    'Select an item in storage or in your pack to prepare a transfer. Nearby stock can fund building and crafting.',
+  rover_pad_01:
+    'Recharges rovers and uses manufactured Maintenance Kits to repair nearby machines.',
+  landing_pad_01: 'Supports resident arrivals and exchanges paid exports for imported resources.',
+  hydroponics_01:
+    'Grows food using piped water and power. Keep a drinking-water reserve for residents.',
+  industrial_factory_01: 'Fit empty bays, queue production and connect conveyors or methalox drones.',
+  residential_tower_01:
+    'Four berths and a transit station. Place other district buildings within 48 m.',
+  biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
+  soil_reclaimer_01: 'Each cycle converts one regolith and one unit of habitat waste into soil.',
+  mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
+  living_dome_01: 'Feed the forest and collect ripe pods to plant a new generation.',
+  mycelium_dome_01: 'Forest recreation and 48 extra pantry spaces. Supply soil to grow food.',
+  commons_01: 'Provides recreation that helps the colony welcome more residents.',
+  terrain_pad_01: 'Levels a building deck and provides access to the mine shaft below.',
+  pipe_joint_01:
+    'Connects water utilities within 18 m. Extend the network with additional junctions.',
+  water_tank_01:
+    'Stores up to 24 L of utility water. Bottle water for crafting or refill it from Water items.',
+};
+function createStarterMachineDefinitions(): MachineDefinition[] {
+  const services: MachineDefinition[] = [
+    ['excavator_01', 'Terr-C Excavator', 6, 'terrain'],
+    ['hauler_01', 'Terr-D Dumptruck Rover', 0, 'vehicles'],
+    ['polar_harvester_01', 'Terr-E Polar Harvester', 6, 'terrain'],
+    ['storage_depot_01', 'Storage Zone', 0, 'colony'],
+    ['rover_pad_01', 'Terr-H Service Depot', 5, 'vehicles'],
+    ['landing_pad_01', 'Earth Landing Pad', 6, 'vehicles'],
+    ['hydroponics_01', 'Hydroponic Garden', 4, 'terraforming'],
+    ['industrial_factory_01', 'Industrial Factory', 18, 'colony'],
+    ['residential_tower_01', 'Residential Tower', 12, 'colony'],
+    ['biology_lab_01', 'Biological Research Center', 5, 'terraforming'],
+    ['soil_reclaimer_01', 'Soil Reclaimer', 2, 'terraforming'],
+    ['mycelium_bed_01', 'Mycelium Bed', 0, 'terraforming'],
+    ['living_dome_01', 'Living Spore Dome', 0, 'terraforming'],
+    ['mycelium_dome_01', 'Glasshouse Forest', 10, 'terraforming'],
+    ['commons_01', 'Recreation Dome', 3, 'colony'],
+    ['terrain_pad_01', 'Foundation and mine shaft', 0, 'terrain'],
+    ['pipe_joint_01', 'Pipe Junction', 0, 'colony'],
+    ['water_tank_01', 'Water Tank', 0, 'colony'],
+  ].map(([id, title, kw, category]) => ({
+    ...createFallbackMachineDefinition(String(id), {
+      title: String(title),
+      category: String(category),
+      subtitle: machinePurpose[String(id)],
+    }),
+    ports: [
+      ...bioStations,
+      'industrial_factory_01',
+      'excavator_01',
+      'hauler_01',
+      'polar_harvester_01',
+      'storage_depot_01',
+      'rover_pad_01',
+    ].includes(String(id))
+      ? [
+          { id: 'itemIn', label: 'Local Item Buffer In', type: 'item', direction: 'in' },
+          { id: 'itemOut', label: 'Local Item Buffer Out', type: 'item', direction: 'out' },
+          ...(Number(kw)
+            ? [
+                {
+                  id: 'powerIn',
+                  label: 'Power Input',
+                  type: 'power' as const,
+                  direction: 'in' as const,
+                  maxRate: `${kw} kW`,
+                },
+              ]
+            : []),
+        ]
+      : createFallbackMachineDefinition(String(id)).ports,
+    powerDemandKw: Number(kw),
+    powerProfile: { demandKw: Number(kw) },
+  }));
+  return [
+    ...services,
+    {
+      blueprintId: 'replicator_01',
+      title: 'Replicator Fabrication Console',
+      subtitle:
+        'Molecular fabricator with a built-in 5 kW Auxiliary RTG bootstrap cell for colony tools, components, and refined Martian feedstock.',
+      category: 'colony',
+      powerDemandKw: 5,
+      internalPowerKw: 5,
+      powerProfile: { demandKw: 5, internalPowerKw: 5 },
+      ports: [
+        { id: 'powerIn', label: 'Power Input', type: 'power', direction: 'in', maxRate: '5 kW' },
+        {
+          id: 'itemIn',
+          label: 'Feedstock Hopper',
+          type: 'item',
+          direction: 'in',
+          maxRate: '12/min',
+        },
+        {
+          id: 'itemOut',
+          label: 'Fabricated Output',
+          type: 'item',
+          direction: 'out',
+          maxRate: '12/min',
+        },
+        {
+          id: 'dataBus',
+          label: 'Blueprint Telemetry',
+          type: 'data',
+          direction: 'bidirectional',
+          maxRate: '100 Mbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Fabrication Unit Status' },
+        { type: 'power-grid-panel' },
+        {
+          type: 'crafting-station',
+          filterByBuildingId: 'replicator_01',
+          allowBasicRefining: true,
+        },
+        { type: 'automation-ports' },
+        {
+          type: 'action-buttons',
+          actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
+        },
+      ],
+    },
+    {
+      blueprintId: 'solar_array_01',
+      title: 'Solar Array',
+      subtitle:
+        'Photovoltaic collector array converting Martian sunlight into steady colony power.',
+      category: 'colony',
+      powerGenerationKw: 12,
+      powerProfile: { generationKw: 12 },
+      ports: [
+        {
+          id: 'powerOut',
+          label: 'DC Grid Output',
+          type: 'power',
+          direction: 'out',
+          maxRate: '12 kW',
+        },
+        {
+          id: 'dataBus',
+          label: 'Array Telemetry',
+          type: 'data',
+          direction: 'out',
+          maxRate: '10 Mbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Solar Collector Status' },
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        {
+          type: 'action-buttons',
+          actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
+        },
+      ],
+    },
+    {
+      blueprintId: 'wind_turbine_01',
+      title: 'Mars Wind Turbine',
+      subtitle: 'High-torque aerodynamic turbine harvesting Martian surface winds day and night.',
+      category: 'colony',
+      powerGenerationKw: 18,
+      powerProfile: { generationKw: 18 },
+      ports: [
+        {
+          id: 'powerOut',
+          label: 'AC Grid Output',
+          type: 'power',
+          direction: 'out',
+          maxRate: '18 kW',
+        },
+        {
+          id: 'dataBus',
+          label: 'Anemometer Feed',
+          type: 'data',
+          direction: 'out',
+          maxRate: '10 Mbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Turbine Generator Status' },
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        {
+          type: 'action-buttons',
+          actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
+        },
+      ],
+    },
+    {
+      blueprintId: 'power_pylon_01',
+      title: 'Power Relay Pylon',
+      subtitle:
+        'Inductive power distribution relay extending colony grid reach across rough terrain.',
+      category: 'colony',
+      powerRelayRadius: 24,
+      powerProfile: { relayRadius: 24 },
+      ports: [
+        {
+          id: 'powerIn',
+          label: 'Grid Trunk In',
+          type: 'power',
+          direction: 'in',
+          maxRate: '100 kW',
+        },
+        {
+          id: 'powerOut',
+          label: 'Grid Distribution Out',
+          type: 'power',
+          direction: 'out',
+          maxRate: '100 kW',
+        },
+        {
+          id: 'dataBus',
+          label: 'Mesh Network Relay',
+          type: 'data',
+          direction: 'bidirectional',
+          maxRate: '1 Gbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Relay Node Status' },
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        {
+          type: 'action-buttons',
+          actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
+        },
+      ],
+    },
+    {
+      blueprintId: 'water_extractor_01',
+      title: 'Subsurface Water Extractor',
+      subtitle: 'Thermal vapor drill condensing buried Martian ice lenses into potable water.',
+      category: 'colony',
+      powerDemandKw: 8,
+      powerProfile: { demandKw: 8 },
+      ports: [
+        { id: 'powerIn', label: 'Pump Power In', type: 'power', direction: 'in', maxRate: '8 kW' },
+        {
+          id: 'fluidOut',
+          label: 'Purified Water Pipe',
+          type: 'fluid',
+          direction: 'out',
+          maxRate: '6 L/min',
+        },
+        {
+          id: 'itemOut',
+          label: 'Canister Dispenser',
+          type: 'item',
+          direction: 'out',
+          maxRate: '1 Water/cycle',
+        },
+        {
+          id: 'dataBus',
+          label: 'Aquifer Sensor',
+          type: 'data',
+          direction: 'bidirectional',
+          maxRate: '25 Mbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Extractor Pump Status' },
+        { type: 'power-grid-panel' },
+        {
+          type: 'action-buttons',
+          actions: [
+            {
+              id: 'extract-water',
+              label: 'Extract Water (+1)',
+              variant: 'primary',
+              description:
+                'Run a powered condensation cycle to collect 1 Water into your inventory.',
+            },
+            ...STANDARD_POWER_AND_DISMANTLE_ACTIONS,
+          ],
+        },
+        { type: 'automation-ports' },
+      ],
+      onAction: async (actionId, context) => {
+        if (actionId === 'extract-water') {
+          if (!context.isEnabled) {
+            return 'Subsurface Water Extractor is in standby. Power it online first.';
+          }
+          if (!context.isPowered) {
+            return 'Insufficient colony power. Connect a Solar Array or Wind Turbine to extract water.';
+          }
+          const waterItem = createCraftedItem('water', 1);
+          const added = await context.grantItem(waterItem);
+          if (!added) {
+            return 'Inventory is full. Free up a slot before extracting water.';
+          }
+          return 'Extracted 1x Water into inventory.';
+        }
+        return `Unsupported action "${actionId}" on ${context.definition.title}.`;
+      },
+    },
+    {
+      blueprintId: 'moss_seeder_01',
+      title: 'Biological Moss Seeder',
+      subtitle: 'Bio-aerosol unit cultivating hardy pioneer moss across Martian regolith.',
+      category: 'terraforming',
+      powerDemandKw: 4,
+      powerProfile: { demandKw: 4 },
+      ports: [
+        { id: 'powerIn', label: 'Power Input', type: 'power', direction: 'in', maxRate: '4 kW' },
+        {
+          id: 'fluidIn',
+          label: 'Nutrient Water In',
+          type: 'fluid',
+          direction: 'in',
+          maxRate: '2 L/min',
+        },
+        {
+          id: 'itemIn',
+          label: 'Spore Cartridge In',
+          type: 'item',
+          direction: 'in',
+          maxRate: '4/min',
+        },
+        {
+          id: 'dataBus',
+          label: 'Biome Telemetry',
+          type: 'data',
+          direction: 'bidirectional',
+          maxRate: '50 Mbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Bio-Seeder Status' },
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        {
+          type: 'action-buttons',
+          actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
+        },
+      ],
+    },
+    {
+      blueprintId: 'habitat_dome_01',
+      title: 'Pressurized Habitat Dome',
+      subtitle:
+        'Environmental life-support shelter maintaining breathable atmosphere and thermal balance.',
+      category: 'colony',
+      powerDemandKw: 10,
+      powerProfile: { demandKw: 10 },
+      ports: [
+        {
+          id: 'powerIn',
+          label: 'Life-Support Power In',
+          type: 'power',
+          direction: 'in',
+          maxRate: '10 kW',
+        },
+        {
+          id: 'fluidIn',
+          label: 'Water Supply In',
+          type: 'fluid',
+          direction: 'in',
+          maxRate: '4 L/min',
+        },
+        {
+          id: 'dataBus',
+          label: 'Atmosphere Monitor',
+          type: 'data',
+          direction: 'bidirectional',
+          maxRate: '100 Mbps',
+        },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Life Support Status' },
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        {
+          type: 'action-buttons',
+          actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
+        },
+      ],
+    },
+  ];
+}
+
+export const MachineRegistry = new MachineRegistryStore();
+
+for (const definition of createStarterMachineDefinitions()) {
+  MachineRegistry.register(definition);
+}

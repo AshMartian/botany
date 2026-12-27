@@ -1,0 +1,164 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { AbstractEngine, MeshBuilder, NullEngine, Scene, Vector3 } from '@babylonjs/core';
+const loading = vi.hoisted(() => ({ register: vi.fn() }));
+vi.mock('@babylonjs/core/Loading/loadingScreen', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@babylonjs/core/Loading/loadingScreen')>();
+  return {
+    ...actual,
+    RegisterLoadingScreen: (...args: Parameters<typeof actual.RegisterLoadingScreen>) => {
+      loading.register();
+      return actual.RegisterLoadingScreen(...args);
+    },
+  };
+});
+import { DefaultLoadingScreen } from '@babylonjs/core/Loading/loadingScreen';
+import PlayerSpawner from '@/models/playerOnline/PlayerSpawner';
+import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import WorldManager from '@/models/terrain/WorldManager';
+import BuildingSpawnService from '@/services/BuildingSpawnService';
+import { usePlayerStore } from '@/stores/playerStore';
+
+let engine: NullEngine, scene: Scene, spawner: PlayerSpawner;
+let oldOrigin: Vector3,
+  oldManager: typeof window.terrainManager,
+  oldMap: typeof window.miniMap,
+  oldScene: Scene;
+let terrain: {
+  getChunkSize: ReturnType<typeof vi.fn>;
+  getChunkKey: ReturnType<typeof vi.fn>;
+  loadedChunks: Map<string, unknown>;
+  lockForTeleport: ReturnType<typeof vi.fn>;
+  clearAllChunks: ReturnType<typeof vi.fn>;
+  loadChunk: ReturnType<typeof vi.fn>;
+  updateGeology: ReturnType<typeof vi.fn>;
+  loadSurroundingChunksAsync: ReturnType<typeof vi.fn>;
+  hasInitialized: boolean;
+};
+let player: ReturnType<typeof MeshBuilder.CreateBox>;
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  localStorage.clear();
+  setActivePinia(createPinia());
+  oldOrigin = WorldManager.getGlobalPlayerPosition();
+  oldManager = window.terrainManager;
+  oldMap = window.miniMap;
+  oldScene = globalThis.scene;
+  WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 200));
+  usePlayerStore().setPlayerId('travel-test');
+  engine = new NullEngine();
+  scene = new Scene(engine);
+  globalThis.scene = scene;
+  player = MeshBuilder.CreateBox('playerFoot_travel-test', {}, scene);
+  player.position.set(2, 80, 3);
+  const ground = MeshBuilder.CreateGround(
+    'native-landing-ground',
+    { width: 128, height: 128 },
+    scene
+  );
+  ground.position.y = 50;
+  ground.computeWorldMatrix(true);
+  const chunk = { getMesh: () => ground, isFullyReady: () => true };
+  terrain = {
+    getChunkSize: vi.fn(() => 128),
+    getChunkKey: vi.fn((x: number, z: number) => `${x}_${z}`),
+    loadedChunks: new Map(),
+    lockForTeleport: vi.fn(),
+    clearAllChunks: vi.fn(async () => undefined),
+    loadChunk: vi.fn(async () => chunk),
+    updateGeology: vi.fn(),
+    loadSurroundingChunksAsync: vi.fn(),
+    hasInitialized: false,
+  };
+  window.terrainManager = terrain as unknown as NonNullable<typeof window.terrainManager>;
+  window.miniMap = { show: vi.fn() } as unknown as NonNullable<typeof window.miniMap>;
+  vi.spyOn(SharedPlayerState.getInstance(), 'findPlayerMesh').mockReturnValue(player);
+  vi.spyOn(BuildingSpawnService, 'rebaseBuildings').mockImplementation(() => undefined);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  spawner = new PlayerSpawner(scene);
+});
+afterEach(() => {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  scene.dispose();
+  engine.dispose();
+  WorldManager.setGlobalPlayerPosition(oldOrigin);
+  window.terrainManager = oldManager;
+  window.miniMap = oldMap;
+  globalThis.scene = oldScene;
+});
+
+describe('Atlas transfer loading registration and cleanup', () => {
+  it('explicitly registers the installed default Babylon loading-screen factory', () => {
+    expect(loading.register).toHaveBeenCalled();
+    expect(
+      AbstractEngine.DefaultLoadingScreenFactory(document.createElement('canvas'))
+    ).toBeInstanceOf(DefaultLoadingScreen);
+  });
+
+  it('loads terrain and changes origin through the actual transfer path, then hides UI exactly once', async () => {
+    const display = vi.spyOn(engine, 'displayLoadingUI'),
+      hide = vi.spyOn(engine, 'hideLoadingUI');
+    const target = new Vector3(500, 0, 600);
+    expect(await spawner.teleportToVirtualPosition(target)).toBe(true);
+    expect(display).toHaveBeenCalledOnce();
+    expect(hide).toHaveBeenCalledOnce();
+    expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual(target.asArray());
+    expect(terrain.loadChunk).toHaveBeenCalledExactlyOnceWith(3, 4);
+    expect(player.position.asArray()).toEqual([0, 52, 0]);
+    expect(terrain.lockForTeleport).toHaveBeenCalledWith(true);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(terrain.loadSurroundingChunksAsync).toHaveBeenCalledExactlyOnceWith(3, 4);
+    expect(terrain.lockForTeleport).toHaveBeenLastCalledWith(false);
+    expect(terrain.hasInitialized).toBe(true);
+    expect(JSON.parse(localStorage.getItem('playerGlobalPosition')!).position).toEqual({
+      x: 500 / WorldManager.WORLD_WIDTH,
+      z: 600 / WorldManager.WORLD_HEIGHT,
+    });
+  });
+
+  it('contains a loading UI failure before origin changes and reports it instead of rejecting Atlas transfer', async () => {
+    const failure = new Error('LoadingScreen registration unavailable');
+    vi.spyOn(engine, 'displayLoadingUI').mockImplementation(() => {
+      throw failure;
+    });
+    const hide = vi.spyOn(engine, 'hideLoadingUI');
+    expect(await spawner.teleportToVirtualPosition(new Vector3(500, 0, 600))).toBe(false);
+    expect(console.error).toHaveBeenCalledWith('Teleportation failed:', failure);
+    expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual([100, 0, 200]);
+    expect(terrain.clearAllChunks).not.toHaveBeenCalled();
+    expect(terrain.loadChunk).not.toHaveBeenCalled();
+    expect(terrain.lockForTeleport).toHaveBeenCalledWith(false);
+    expect(hide).toHaveBeenCalledOnce();
+  });
+
+  it('hides UI once when the player is missing and preserves the existing origin', async () => {
+    vi.mocked(SharedPlayerState.getInstance().findPlayerMesh).mockReturnValue(null);
+    const hide = vi.spyOn(engine, 'hideLoadingUI');
+    expect(await spawner.teleportToVirtualPosition(new Vector3(500, 0, 600))).toBe(false);
+    expect(hide).toHaveBeenCalledOnce();
+    expect(terrain.loadChunk).not.toHaveBeenCalled();
+    expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual([100, 0, 200]);
+  });
+
+  it('unlocks terrain and hides UI after a terrain load failure', async () => {
+    terrain.loadChunk.mockRejectedValueOnce(new Error('Terrain unavailable'));
+    const hide = vi.spyOn(engine, 'hideLoadingUI');
+    expect(await spawner.teleportToVirtualPosition(new Vector3(500, 0, 600))).toBe(false);
+    expect(terrain.lockForTeleport).toHaveBeenLastCalledWith(false);
+    expect(terrain.hasInitialized).toBe(false);
+    expect(hide).toHaveBeenCalledOnce();
+  });
+
+  it('does not replace a successful transfer result with an optional loading-screen cleanup error', async () => {
+    vi.spyOn(engine, 'hideLoadingUI').mockImplementation(() => {
+      throw new Error('Overlay already removed');
+    });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(await spawner.teleportToVirtualPosition(new Vector3(500, 0, 600))).toBe(true);
+    expect(warning).toHaveBeenCalledWith('Teleport loading UI cleanup failed:', expect.any(Error));
+    expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual([500, 0, 600]);
+  });
+});

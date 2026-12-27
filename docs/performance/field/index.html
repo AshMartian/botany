@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terraform Together · Field study</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--tan:#f4ad72;--ink:#f3f0e9;--muted:#a5a7a5}
+body{margin:0;background:#101212;color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{width:min(95vw,1630px,143vh);margin:2vh auto 5vh}
+header,footer,nav{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
+h1{font-size:19px;font-weight:630;letter-spacing:-.03em;margin:0 auto 0 0}
+header{margin-bottom:14px}
+b,small{font:12px/1.5 ui-monospace,monospace;letter-spacing:.09em;color:var(--tan)}
+a,button{font:inherit;cursor:pointer;border:none;color:var(--muted);background:none;text-decoration:none}
+a:hover,button:hover{color:white}
+:focus-visible{outline:2px solid var(--tan);outline-offset:2px}
+button{padding:6px 0;border-bottom:2px solid transparent}
+button[aria-pressed=true]{border-color:var(--tan);color:var(--ink)}
+#stage{position:relative;aspect-ratio:16/9;isolation:isolate;overflow:hidden;background:black}
+img,video{display:block;width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+[hidden]{display:none!important}
+#drag{position:absolute;inset:0;cursor:ew-resize;touch-action:pan-y;user-select:none;--cut:50%}
+#old{clip-path:inset(0 calc(100% - var(--cut)) 0 0);pointer-events:none}
+#drag:after{content:"";position:absolute;left:var(--cut);width:2px;inset-block:0;background:#ffe1c0}
+#drag span{position:absolute;top:50%;left:var(--cut);background:#ffe1c0;color:#24241e;border-radius:20px;transform:translate(-50%,-50%);line-height:30px;width:36px;text-align:center}
+#drag small{position:absolute;bottom:8px;background:#101212d9;color:#fff;padding:4px 8px;font-size:11px}
+small:first-of-type{left:8px}small:last-of-type{right:8px}
+#drag:focus-visible{outline-offset:-4px}
+nav{margin:10px 0 6px;gap:2px 18px}
+footer{margin:12px 0 0;border-top:1px solid #343635;padding:13px 0}
+#caption{margin:0 auto 0 0;max-width:75%;color:#c4c5bf}
+#compare,#source{color:var(--tan)}
+@media(max-width:760px){main{width:96vw}body{font-size:14px}header b{display:none}#caption{max-width:none;width:100%}nav{gap:1px 14px}}
+</style>
+<main>
+<header><h1>Terraform Together</h1><b>COLONY STUDY &nbsp;/&nbsp; MARS</b><a href="concept.png">Concept art ↗</a><a href="README.md">Field notes ↗</a></header>
+<section id="stage" aria-label="Colony render">
+<img id="still" src="freight.png" alt="The ore plant and freight shuttle outside the greenhouse">
+<div id="drag" hidden role="slider" tabindex="0" aria-label="Share of earlier image shown" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><img id="old" alt="Earlier game build"><span>↔</span><small>BEFORE</small><small>AFTER</small></div>
+<video id="movie" src="district.mp4" preload="metadata" controls playsinline hidden aria-label="Silent in-engine colony tour"></video>
+</section>
+<nav aria-label="Camera views"></nav>
+<footer><p id="caption" aria-live="polite"></p><button id="compare" hidden>Compare</button><a id="source" href="freight.png">Open 4K ↗</a></footer>
+</main>
+<script>
+const frames=[
+['Freight','freight.png','Twin cyclones above the loading bay. The shuttle runs beneath the pedestrian bridge.'],
+['Film','district.mp4','A silent 24 fps camera study rendered in the game engine.'],
+['District','district.jpg','The test settlement has 268 buildings, 232 residents and 11 shuttle routes.',true],
+['Ore plant','process.jpg','The pressure vessel collars and insulated return duct are part of the factory mesh.',true],
+['Airlock','gate.jpg','An ochre stripe and a cut steel stencil mark the entrance to the plant.',true],
+['Machine hall','hall.jpg','A sightline down the operator aisle between the two processing lines.'],
+['Transit','shuttle.jpg','Shuttle stops have striped bumpers and room for braking.'],
+['Crossing','crossing.jpg','The freight apron meets the grove at the end of the street.'],
+['Grove','canopy.jpg','The revised camera is a little farther inside the entrance. Look up at the edges of the tree crowns.',true],
+['Ice vent','vent.jpg','A test vent placed with the resource spawner shows how the pool and frost meet.'],
+['Landing','landing.jpg','The regular player view before the settlement loads. These two captures use different display resolutions.',true]
+];
+const find=id=>document.getElementById(id);
+const drag=find('drag'),old=find('old'),still=find('still'),movie=find('movie'),compare=find('compare'),source=find('source');
+let position=50, comparing=false;
+function slide(percent){
+  position=Math.max(0,Math.min(100,percent));
+  drag.style.setProperty('--cut',position+'%');
+  drag.setAttribute('aria-valuenow',Math.round(position));
+}
+function sync(){
+  drag.hidden=compare.hidden||!comparing;
+  compare.textContent=drag.hidden?'Compare':'Show final';
+  compare.setAttribute('aria-pressed',!drag.hidden);
+}
+const buttons=frames.map(([label,path,caption,pair],index)=>{
+  const button=document.createElement('button');
+  button.textContent=label;
+  button.onclick=()=>{
+    buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===index));
+    const clip=path.endsWith('.mp4');
+    if(!clip){
+      movie.pause();
+      still.src=path;
+      still.alt=label+' — '+caption;
+    }
+    still.hidden=clip;
+    movie.hidden=!clip;
+    compare.hidden=!pair;
+    if(pair)old.src='before/'+path;
+    sync();
+    find('caption').textContent=caption;
+    source.href=path;
+    source.textContent=clip?'Open film ↗':'Open 4K ↗';
+    if(clip)movie.play().catch(()=>{});
+  };
+  document.querySelector('nav').append(button);
+  return button;
+});
+compare.onclick=()=>{comparing=!comparing;slide(50);sync();if(comparing)drag.focus()};
+function move(event){const rect=drag.getBoundingClientRect();slide(100*(event.clientX-rect.left)/rect.width)}
+drag.onpointerdown=event=>{drag.setPointerCapture(event.pointerId);move(event)};
+drag.onpointermove=event=>{if(drag.hasPointerCapture(event.pointerId))move(event)};
+drag.onkeydown=event=>{
+  const keys={ArrowLeft:position-4,ArrowRight:position+4,Home:0,End:100};
+  if(Object.hasOwn(keys,event.key)){event.preventDefault();slide(keys[event.key])}
+};
+buttons[0].click();
+</script>
+</html>

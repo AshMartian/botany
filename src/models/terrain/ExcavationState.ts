@@ -1,0 +1,171 @@
+import type { VolumeBrush, VolumePatch } from './VolumeTypes';
+
+export interface SavedVolumePatch extends VolumePatch {
+  chunkX: number;
+  chunkZ: number;
+  gridX: number;
+  gridZ: number;
+  resolution: number;
+  frame?: 'raster' | 'north' | 'south';
+}
+
+export interface ExcavationState {
+  version: 1;
+  patches: Record<string, SavedVolumePatch>;
+  removedVolume: number;
+  manualRemainder: number;
+  autoOrdinal: Record<string, number>;
+  /** Excavated cubic metres awaiting processing, anchored to the global 12 m deposit. */
+  autoRemainder?: Record<string, number>;
+  /** Durable scoop cooldown in milliseconds; absent in older saves. */
+  manualReadyAt?: number;
+}
+
+export const MAX_EXCAVATION_PATCHES = 4096;
+// A full 360-cell Terr-C workface needs 160 accepted cuts in its busiest sector.
+export const MAX_EXCAVATION_CUTS = 256;
+const MAX_COORDINATE = 1e9;
+export const MAX_EXCAVATION_VOLUME = 1e12;
+const SECTOR_CELLS = 8;
+export const REGOLITH_VOLUME = 4;
+
+export function newExcavation(): ExcavationState {
+  return { version: 1, patches: {}, removedVolume: 0, manualRemainder: 0, autoOrdinal: {} };
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+  );
+}
+
+function finite(value: unknown, low = -MAX_COORDINATE, high = MAX_COORDINATE): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= low && value <= high;
+}
+
+function integer(value: unknown, low: number, high: number): value is number {
+  return finite(value, low, high) && Number.isInteger(value);
+}
+
+function key(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= 256 &&
+    !['__proto__', 'constructor', 'prototype'].includes(value)
+  );
+}
+
+export function isVolumeBrush(value: unknown): value is VolumeBrush {
+  if (
+    !record(value) ||
+    !key(value.id) ||
+    !record(value.center) ||
+    !finite(value.center.x) ||
+    !finite(value.center.y) ||
+    !finite(value.center.z) ||
+    !finite(value.radius, 0.001, 64)
+  )
+    return false;
+  if (value.protectedColumns === undefined) return true;
+  if (!Array.isArray(value.protectedColumns) || value.protectedColumns.length > 256) return false;
+  return value.protectedColumns.every(
+    (column: unknown) =>
+      record(column) &&
+      finite(column.x) &&
+      finite(column.z) &&
+      finite(column.radius, 0.001, 256) &&
+      finite(column.top) &&
+      finite(column.bottom) &&
+      column.top > column.bottom &&
+      column.top - column.bottom <= 4096
+  );
+}
+
+export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
+  if (
+    !record(value) ||
+    !key(value.key) ||
+    !record(value.origin) ||
+    !finite(value.origin.x) ||
+    !finite(value.origin.y) ||
+    !finite(value.origin.z) ||
+    !finite(value.width, 0.001, 256) ||
+    !finite(value.depth, 0.001, 256)
+  )
+    return false;
+  if (value.frame !== undefined && !['raster', 'north', 'south'].includes(String(value.frame)))
+    return false;
+  if (
+    !integer(value.chunkX, -1e7, 1e7) ||
+    !integer(value.chunkZ, -1e7, 1e7) ||
+    !integer(value.resolution, 2, 4097) ||
+    !integer(value.gridX, 0, value.resolution - 2) ||
+    !integer(value.gridZ, 0, value.resolution - 2)
+  )
+    return false;
+  if (
+    value.gridX % SECTOR_CELLS !== 0 ||
+    value.gridZ % SECTOR_CELLS !== 0 ||
+    value.nx !== Math.min(SECTOR_CELLS + 1, value.resolution - value.gridX) ||
+    value.nz !== Math.min(SECTOR_CELLS + 1, value.resolution - value.gridZ)
+  )
+    return false;
+  const floor = value.origin.y;
+  if (
+    !Array.isArray(value.heights) ||
+    value.heights.length !== Number(value.nx) * Number(value.nz) ||
+    !value.heights.every(
+      (height: unknown) => finite(height) && height > floor && height - floor <= 4096
+    )
+  )
+    return false;
+  return (
+    Array.isArray(value.cuts) &&
+    value.cuts.length <= MAX_EXCAVATION_CUTS &&
+    value.cuts.every(isVolumeBrush)
+  );
+}
+
+function sectorId(patch: SavedVolumePatch): string {
+  return `${patch.frame ?? 'raster'}:${patch.chunkX}:${patch.chunkZ}:${patch.gridX}:${patch.gridZ}`;
+}
+
+/** Checks saved data before it can allocate geometry or grant resource credits. */
+export function isExcavation(value: unknown): value is ExcavationState {
+  if (
+    !record(value) ||
+    value.version !== 1 ||
+    !record(value.patches) ||
+    !record(value.autoOrdinal) ||
+    !finite(value.removedVolume, 0, MAX_EXCAVATION_VOLUME) ||
+    !finite(value.manualRemainder, 0, REGOLITH_VOLUME) ||
+    value.manualRemainder >= REGOLITH_VOLUME
+  )
+    return false;
+  if (value.manualReadyAt !== undefined && !finite(value.manualReadyAt, 0, Number.MAX_SAFE_INTEGER))
+    return false;
+  if (
+    value.autoRemainder !== undefined &&
+    (!record(value.autoRemainder) ||
+      Object.keys(value.autoRemainder).length > MAX_EXCAVATION_PATCHES ||
+      !Object.entries(value.autoRemainder).every(
+        ([id, amount]) => key(id) && finite(amount, 0, 4096)
+      ))
+  )
+    return false;
+  const patches = Object.entries(value.patches);
+  const ordinals = Object.entries(value.autoOrdinal);
+  if (patches.length > MAX_EXCAVATION_PATCHES || ordinals.length > MAX_EXCAVATION_PATCHES)
+    return false;
+  const seen = new Set<string>();
+  for (const [id, patch] of patches) {
+    if (!key(id) || !isSavedVolumePatch(patch) || patch.key !== id || seen.has(sectorId(patch)))
+      return false;
+    seen.add(sectorId(patch));
+  }
+  return ordinals.every(([id, ordinal]) => key(id) && integer(ordinal, 0, 1e9));
+}

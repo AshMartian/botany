@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
 import App from './App.vue';
+import { useAppStore } from './stores/appStore';
 import { createI18n } from 'vue-i18n';
 import './styles/app.sass';
 
@@ -52,4 +53,11 @@ const i18n = createI18n({
 });
 const pinia = createPinia();
 
-createApp(App).use(i18n).use(pinia).mount('#app');
+const app = createApp(App).use(i18n).use(pinia);
+const entry = new URL(location.href);
+if (entry.searchParams.get('play') === '1') {
+  entry.searchParams.delete('play');
+  history.replaceState(history.state, '', entry);
+  useAppStore(pinia).goToLevelPage('1');
+}
+app.mount('#app');
