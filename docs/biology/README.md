@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4)
+[Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4)
 
 ![Two branches of living domes surround the residential tower](seven-generations.jpg)
 
@@ -118,6 +118,20 @@ The 30-second clip uses scripted inputs, accelerated simulation time and the gam
 
 [Living grove and ancestry map](grove-floor.jpg) · [Cap-bearing tree in the glasshouse](glasshouse-tree.jpg) · [Tree in a habitat tray](habitat-planter.jpg)
 
+### Grow a climber
+
+[Watch the 24-second timelapse](vines.mp4) · [Look up from the forest floor](vine-crown.jpg) · [See a tree and post in the glasshouse](glasshouse-vines.jpg)
+
+Choose a vine as **Parent A**. A flower as **Parent B** adds blossoms along the stem. Turn up **Curl** for tighter coils. In **Grove floor**, choose open soil within about 2 m of a tree or a narrow, grounded post. For a ceiling canopy, plant near a clear stretch of mature mycelium wall away from airlocks and shared arches. The glasshouse supports tree and post climbing. Its glass stays bare. A vine without a support keeps its freestanding form, as do plants in household planters.
+
+The film shows three accelerated views of 76 simulation seconds each. The first uses a controlled comparison with the same seed, a planted tree and a test post. At 0:08 the camera follows a vine onto a branch inside a mature living dome. At 0:16 it follows the wall to the crown. In the dome test, 12 vines found the membrane and 10 found trees. Both scenes use the game's grove clock, seeded plants and renderer with a scripted camera. The plants start in a supplied grove with natural dispersal paused.
+
+The [climbing code](../../src/models/biology/ClimbingVines.ts) follows the trunks and forks used to draw the forest, including planted trees that bend around neighbours. It treats small fixtures as cylinders using their registered footprint and height, with a 3.15 m estimate when height is unavailable. Individual protrusions and leaves can intersect. Growth along the route comes from the saved plant's maturity. Removing a support makes the vine find a new one or return to its freestanding form at that same maturity. The game rebuilds the route locally when you return to the grove.
+
+### Read a seed name
+
+Names are automatic. In **Spiral Ember coil bloom · YQCA**, *Spiral* reflects high curl, *Ember* is the pigment group and *coil bloom* means a vine with flower ancestry. The short code helps distinguish similar seeds. New seeds can also carry *Dwarf* or *Giant* for size, *Plumed* for a high leaf or petal count, or *Lance* for low curl. Size takes precedence. Existing saved names stay intact. The seed key still identifies the variety.
+
 ### Give branches room
 
 [Compare 135 seconds of growth in 11 seconds](growing-space.mp4) · [Preview the canopy on the map](canopy-preview.jpg)
@@ -148,6 +162,10 @@ Select **Indoor planters** in a habitat dome, residential tower or hydroponics s
 Detailed models appear near the player. The game draws up to eight nearby household plants per building, returning distant fixtures to their standard foliage. The saved plants continue growing. The [seed and save checks](../../src/tests/features/FlowerActions.spec.ts), [planter checks](../../src/tests/features/HomePlanters.spec.ts) and [network checks](../../src/tests/features/RootNetwork.spec.ts) cover the main interactions.
 
 ## Forest rendering and performance
+
+[Inspect a mushroom cap](cap-detail.jpg) · [Inspect a tree’s roots](root-detail.jpg)
+
+Mushroom pores and root fibres use a single procedural texture inspired by [MapSynth](https://github.com/xirtus/Mapsynth). The game derives colour variation, slopes and roughness from the same noisy surface. [PlantRelief.ts](../../src/models/biology/PlantRelief.ts) bakes the pattern on demand, and each scene shares a 512 × 512 texture across the affected materials. Low quality skips this detail. The close-ups use the game models in controlled lighting.
 
 The floor combines a repeating loam normal map with a per-dome map of paths, beds and contact shadows. Grass uses curved, tapered 3D blades, up to 5,400 per dome in one draw. Distance reduces the active index count between 11 and 29 m. The mesh is released beyond 44 m. This adapts the curved blades and distance-based density ideas in [AMD GPUOpen’s procedural grass article](https://gpuopen.com/learn/mesh_shaders/mesh_shaders-procedural_grass_rendering/) to Babylon’s indexed meshes. On High, light passes through thin leaves more strongly than through their veins. Cutouts keep the leaf edges crisp.
 

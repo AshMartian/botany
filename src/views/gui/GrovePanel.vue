@@ -345,8 +345,8 @@ watch(
             </button>
           </template>
           <small v-else
-            >Tap open soil or use the arrow keys. Dark circles mark trunks. Gold beds and paths stay
-            clear.</small
+            >Tap open soil or use the arrow keys. Dark circles mark trunks. Plant vines within 2 m
+            of a tree, post or mature living wall to climb.</small
           >
           <SeedPicker
             v-model="packet"

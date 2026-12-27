@@ -299,7 +299,11 @@ function tile(scene: Scene, grain: Grain) {
   return base.clone();
 }
 
-export function detailSurface(source: PBRMaterial, finish: Finish) {
+export function detailSurface(
+  source: PBRMaterial,
+  finish: Finish,
+  tissue?: (scene: Scene) => Texture
+) {
   const material = toRaw(source);
   const scene = toRaw(material.getScene());
   const entry = library(scene);
@@ -340,7 +344,7 @@ export function detailSurface(source: PBRMaterial, finish: Finish) {
     }
     if (grain !== 'glass' && grain !== 'ice') {
       if (!texture && quality !== 'low') {
-        texture = tile(scene, grain);
+        texture = tissue ? tissue(scene) : tile(scene, grain);
         detail.texture = texture;
         detail.diffuseBlendLevel = canopy
           ? 0.52
@@ -363,6 +367,11 @@ export function detailSurface(source: PBRMaterial, finish: Finish) {
                 : grain === 'stone'
                   ? 0.95
                   : 0.48;
+        if (tissue) {
+          detail.diffuseBlendLevel = 0.68;
+          detail.bumpLevel = 0.72;
+          detail.roughnessBlendLevel = 0.54;
+        }
       }
       detail.isEnabled = quality !== 'low';
     }

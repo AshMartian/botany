@@ -1,3 +1,4 @@
+import { plantRelief, TissueUVs, inset, span } from './PlantRelief';
 import {
   Color3,
   Mesh,
@@ -20,6 +21,38 @@ export class Layer {
   positions: number[] = [];
   colors: number[] = [];
   uvs: number[] = [];
+  private relief?: number[];
+  private reliefUVs() {
+    const uv = (this.relief ??= []);
+    while (uv.length < this.uvs.length) uv.push(0.75, 0.75);
+    return uv;
+  }
+  capFinish(first: number, center: Vector3, radius: number, angle: number) {
+    const uv = this.reliefUVs();
+    const c = (Math.cos(angle) * 0.2) / radius,
+      s = (Math.sin(angle) * 0.2) / radius;
+    for (let i = first; i < this.count; i++) {
+      const x = this.positions[3 * i] - center.x,
+        z = this.positions[3 * i + 2] - center.z;
+      uv[2 * i] = 0.25 + x * c - z * s;
+      uv[2 * i + 1] = 0.25 + x * s + z * c;
+    }
+  }
+  root(nodes: Vector3[], radii: number[], color: string, n = 5) {
+    const start = this.count;
+    this.vein(nodes, radii, color, n);
+    this.fibreFinish(start);
+  }
+  fibreFinish(start: number) {
+    const first = start * 2;
+    const uv = this.reliefUVs();
+    const length = this.uvs[this.uvs.length - 1] || 1;
+    const repeats = this.uvs[this.uvs.length - 2] || 1;
+    for (let i = first; i < uv.length; i += 2) {
+      uv[i] = 0.5 + inset + (span * this.uvs[i]) / repeats;
+      uv[i + 1] = inset + (span * this.uvs[i + 1]) / length;
+    }
+  }
   private seams: number[] = [];
   indices: number[] = [];
   private pigments = new Map<string, Color3>();
@@ -113,10 +146,11 @@ export class Layer {
     data.positions = p;
     data.normals = normals;
     data.indices = this.indices;
-    data.uvs = this.uvs;
+    data.uvs = this.relief ? this.reliefUVs() : this.uvs;
     data.colors = this.colors;
     data.applyToMesh(mesh);
     const material = new PBRMaterial(mesh.name + '_surface', scene);
+    if (this.relief) new TissueUVs(material);
     material.albedoColor = Color3.White();
     material.metallic = 0;
     material.roughness = 0.82;
@@ -134,7 +168,12 @@ export class Layer {
         material.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
         detailSurface(material, 'glazing');
       } else if (kind === 'glow') material.emissiveColor.set(0.13, 0.27, 0.21);
-      else detailSurface(material, name === root.name ? 'biomass' : 'skin');
+      else
+        detailSurface(
+          material,
+          name === root.name ? 'biomass' : 'skin',
+          this.relief ? plantRelief : undefined
+        );
     } else if (kind === 'glass') {
       material.alpha = 0.21;
       material.useAlphaFresnel = true;

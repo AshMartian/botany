@@ -1,3 +1,4 @@
+import { hostTrees, type Arbor } from './ClimbingVines';
 import { forestFloor } from './ForestFloor';
 import { airlock } from './Airlock';
 import { fuseBuds, budAngles } from './Fusion';
@@ -88,6 +89,7 @@ export function mushroom(l: Layer, p: Vector3, size: number, a: number, color: s
     '#ceb794',
     6
   );
+  const first = l.count;
   const capRadius = size * (0.332 + 0.046 * Math.cos(phase));
   const n = size > 0.53 ? 20 : 12;
   for (const [i, [r, y]] of [
@@ -119,6 +121,7 @@ export function mushroom(l: Layer, p: Vector3, size: number, a: number, color: s
     }
     if (i) l.stitch(l.count - 2 * n, n);
   }
+  l.capFinish(first, q, capRadius, phase);
 }
 export function buildBed(root: TransformNode) {
   const mat = new Layer(),
@@ -212,6 +215,7 @@ export function floweringCohort(root: TransformNode, h: Habitat, walks: readonly
 export function buildForest(root: TransformNode, genes: Lineage, glass = false) {
   const rand = alea(root.name + '/grove');
   const trunkBases: Vector3[] = [];
+  const arbors: Arbor[] = [];
   const shape = alea(root.name + '/branch habit');
   // Approximate overhead occlusion once per canopy. Accumulate above
   // each metre cell, then sample the field on all four vertex batches.
@@ -295,12 +299,15 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
       const stalk = (t: number) =>
         polar(base, bend + twist * t, lean * h * t * (1 + 0.14 * Math.sin(8 * t)), h * t);
       const stations = [0, 0.035, 0.092, 0.17, 0.25, 0.34, 0.44, 0.55, 0.66, 0.78, 0.89, 1];
-      trunks.vein(
-        stations.map(stalk),
-        stations.map((t) => girth * (0.1 + 0.91 * (1 - t) ** 0.85 + 1.08 * Math.exp(-t * 36))),
-        bark,
-        9
-      );
+      const tree: Arbor = {
+        points: stations.map(stalk),
+        radii: stations.map(
+          (t) => girth * (0.1 + 0.91 * (1 - t) ** 0.85 + 1.08 * Math.exp(-t * 36))
+        ),
+        branches: [],
+      };
+      arbors.push(tree);
+      trunks.vein(tree.points, tree.radii, bark, 9);
       // Each buttress rises from the same curved trunk, then narrows into soil.
       for (let j = 0; j < 5; j++) {
         const yaw = bend + (tau * (j + shape() * 0.28)) / 5;
@@ -330,12 +337,9 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         });
         const elbow = branch[3],
           end = branch[6];
-        trunks.vein(
-          branch,
-          branch.map((_, k) => h * (0.003 + 0.016 * (1 - k / 6) ** 1.4)),
-          bark,
-          6
-        );
+        const radii = branch.map((_, k) => h * (0.003 + 0.016 * (1 - k / 6) ** 1.4));
+        tree.branches.push({ points: branch, radii });
+        trunks.vein(branch, radii, bark, 6);
         crown(end, 1.24 + rand() * 0.83, 15);
         const twig = polar(elbow, yaw - 1, 0.1 * h, 0.062 * h);
         trunks.vein(
@@ -489,7 +493,7 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
   }
   blooms.finish(flowers, root.name + '_bloom', 'tissue').metadata = { decorative: true };
   caps.finish(fungi, root.name + '_caps', 'tissue').metadata = { decorative: true };
-  return { trees, flowers, fungi, trunkBases };
+  return { trees, flowers, fungi, trunkBases, arbors };
 }
 
 // Mycelial cords are anchored to the soil, independently of the expanding
@@ -513,7 +517,7 @@ function rootFan(parent: TransformNode, seed: string) {
     });
     const diameter = 0.046 + rand() * 0.044;
     const color = i % 4 ? '#c6a574' : '#9c774e';
-    layer.vein(
+    layer.root(
       path,
       path.map((_, j) => 0.002 + diameter * (1 - j / 14) ** 1.7),
       color,
@@ -530,8 +534,8 @@ function rootFan(parent: TransformNode, seed: string) {
           ((0.008 - path[j].y) * k) / 5
         )
       );
-      layer.vein(twig, [0.024, 0.021, 0.015, 0.012, 0.008, 0.001], color, 4);
-      layer.vein(
+      layer.root(twig, [0.024, 0.021, 0.015, 0.012, 0.008, 0.001], color, 4);
+      layer.root(
         [twig[2], polar(twig[2], dir - 0.76, 0.17), polar(twig[2], dir - 0.95, 0.32)],
         [0.013, 0.009, 0.001],
         '#b89365',
@@ -572,7 +576,7 @@ function rhizoids(root: TransformNode, genes: Lineage) {
         y
       );
     });
-    fibers.vein(path, [0.002, 0.027, 0.052, 0.064, 0.059, 0.038, 0.024, 0.013, 0.001], bone, 6);
+    fibers.root(path, [0.002, 0.027, 0.052, 0.064, 0.059, 0.038, 0.024, 0.013, 0.001], bone, 6);
     for (let j = 0; j < 4; j++) {
       const start = path[2 + j];
       const angle = a + (j % 2 ? 1 : -1) * (0.43 + rand());
@@ -586,7 +590,7 @@ function rhizoids(root: TransformNode, genes: Lineage) {
           (0.009 - start.y) * (1 - (1 - t) ** 3)
         );
       });
-      fibers.vein(strand, [0.023, 0.029, 0.018, 0.013, 0.006, 0.001], j % 2 ? bone : '#90704e', 4);
+      fibers.root(strand, [0.023, 0.029, 0.018, 0.013, 0.006, 0.001], j % 2 ? bone : '#90704e', 4);
     }
     const sag = 0.03 + rand() ** 2 * 0.11;
     for (let k = 0; k <= 10; k++) {
@@ -748,6 +752,7 @@ export function buildLivingDome(root: TransformNode, genes = lineage(root.name))
   fan.setEnabled(false);
   const grove = child(root, 'grove', v(0, 0.11, 0));
   const forest = buildForest(grove, genes);
+  hostTrees.set(root, forest.arbors);
   function grow(
     progress: number,
     clock: number,

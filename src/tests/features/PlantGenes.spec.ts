@@ -54,3 +54,15 @@ it('gives natural offspring repeatable, small variations without changing the pa
   expect(validFlower(child)).toBe(true);
   expect(JSON.stringify(seed)).toBe(before);
 });
+
+it('names new seeds for visible traits, pigment and ancestry without renaming saved plants', () => {
+  const vine = wildPlant('iris', 3, 'vine'),
+    cap = wildPlant('iris', 1, 'mushroom');
+  const seed = crossFlower(vine, cap, { curl: 1, size: 1 });
+  expect(seed.name).toMatch(/^Spiral \w+ coil cap · [A-Z0-9]{1,4}$/);
+  expect(crossFlower(vine, cap, { curl: 1, size: 1 }).name).toBe(seed.name);
+  expect(crossFlower(vine, cap, { size: 0.7 }).name).toMatch(/^Dwarf /);
+  expect(crossFlower(vine, cap, { size: 1.4 }).name).toMatch(/^Giant /);
+  expect(crossFlower(vine, cap, { size: 1, curl: 0.52, petals: 12 }).name).toMatch(/^Plumed /);
+  expect(validFlower({ ...seed, name: 'Iris coil cap · J4KB' })).toBe(true);
+});

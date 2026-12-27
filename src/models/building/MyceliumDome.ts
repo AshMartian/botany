@@ -1,3 +1,4 @@
+import { hostTrees, type Arbor } from '../biology/ClimbingVines';
 import { type TransformNode, Vector3 } from '@babylonjs/core';
 import alea from 'alea';
 import { Layer } from '../biology/OrganicLayer';
@@ -208,6 +209,9 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     }
   }
   const shades = ['#bbc056', '#8ba14c', '#719d5c', '#b5c34a', '#c79a38'];
+  const arbors: Arbor[] = [];
+  hostTrees.set(root, arbors);
+  const aboveFloor = (p: Vector3) => v(p.x, p.y - 0.135, p.z);
   function tree(base: Vector3, h: number, r: number, branches: number) {
     const angle = random() * tau;
     const bark = barkShades[Math.floor(random() * barkShades.length)];
@@ -216,7 +220,14 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       b = lean(0.54),
       tip = lean(0.96);
     const w = h * 0.026;
-    wood.vein([base.add(v(0, -0.067, 0)), a, b, tip], [w * 1.55, w, w * 0.76, w * 0.28], bark, 8);
+    const trunk = [base.add(v(0, -0.067, 0)), a, b, tip];
+    const arbor: Arbor = {
+      points: trunk.map(aboveFloor),
+      radii: [w * 1.55, w, w * 0.76, w * 0.28],
+      branches: [],
+    };
+    arbors.push(arbor);
+    wood.vein(trunk, arbor.radii, bark, 8);
     // Flared roots and forked field threads return to the soil.
     for (let k = 0; k < 5; k++) {
       const yaw = angle + (tau * k) / 5;
@@ -237,7 +248,10 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
         k % 3 ? Vector3.Lerp(b, tip, (k % 4) * 0.048) : Vector3.Lerp(a, b, (k % 5) * 0.1);
       const elbow = offset(start, yaw + 0.14, r * 0.6, h * (k % 3 ? 0.08 : 0.19));
       const end = offset(elbow, yaw - 0.21, r * 0.43, h * (0.13 + 0.12 * random()));
-      wood.vein([start, elbow, end], [w * 0.6, w * 0.31, w * 0.087], bark);
+      const limb = [start, elbow, end],
+        radii = [w * 0.6, w * 0.31, w * 0.087];
+      arbor.branches.push({ points: limb.map(aboveFloor), radii });
+      wood.vein(limb, radii, bark);
       const split = offset(elbow, yaw + 1.24, r * 0.44, h * 0.098);
       wood.vein([elbow, split], [w * 0.35, w * 0.08], bark);
       crown(end, r * (0.62 + random() * 0.21), shades[(hue + k) % shades.length]);

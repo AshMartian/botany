@@ -90,12 +90,25 @@ function describe(seed: number, traits: Omit<FlowerGenes, 'seed' | 'name' | 'key
         .map((kind) => ({ tree: 'crown', mushroom: 'cap', flower: 'bloom', vine: 'coil' })[kind])
         .join(' ')
     : { spire: 'spire', vine: 'lace', fan: 'fan' }[traits.form];
+  // Keep the short seed suffix for siblings with the same visible traits.
+  const trait =
+    traits.size <= 0.83
+      ? 'Dwarf'
+      : traits.size >= 1.24
+        ? 'Giant'
+        : traits.curl >= 0.74
+          ? 'Spiral'
+          : traits.petals >= 10
+            ? 'Plumed'
+            : traits.curl < 0.26
+              ? 'Lance'
+              : '';
   const code = seed.toString(36);
   return {
     ...traits,
     seed,
     key: 'bloom-' + code,
-    name: pigment + ' ' + stem + ' · ' + code.slice(-4).toUpperCase(),
+    name: [trait, pigment, stem].filter(Boolean).join(' ') + ' · ' + code.slice(-4).toUpperCase(),
   };
 }
 export function wildFlower(domeId: string, index: number): FlowerGenes {
