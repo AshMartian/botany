@@ -123,7 +123,7 @@ function checkBeltClearance(
     throw Error('Move clear of the planned belt first.');
 }
 
-function payFactory(draft: ProductionDraft, cost: Record<string, number>) {
+export function payConstruction(draft: ProductionDraft, cost: Record<string, number>) {
   // Stage and spend on the same inventory draft so failed or concurrent
   // installs cannot leave a partial Storage withdrawal behind.
   const sources = useMaterialStore()
@@ -428,7 +428,7 @@ export const useProductionStore = defineStore('production', {
         if (!bayTypes.includes(kind)) throw Error('Choose an available machine.');
         const { cost, name } = bayCatalog[kind];
         const mount = checkPlacement(site, bays, index, pose, draft.production.units[id].expanded);
-        payFactory(draft, cost);
+        payConstruction(draft, cost);
         bays[index] = { kind, pose: mount, batches: 0, progress: 0, status: 'Ready' };
         return `${name} installed in bay ${index + 1}.`;
       });
@@ -458,7 +458,7 @@ export const useProductionStore = defineStore('production', {
           throw Error('Move clear of the side walls before expanding the floor.');
         const unit = draft.production.units[id];
         if (unit.expanded) throw Error('This factory is already expanded.');
-        payFactory(draft, EXPANSION_COST);
+        payConstruction(draft, EXPANSION_COST);
         unit.expanded = true;
         while (bays.length < EXPANDED_COUNT) bays.push(null);
         return 'Floor expanded. Eight machine slots available.';
@@ -472,7 +472,7 @@ export const useProductionStore = defineStore('production', {
         const error = beltError(bays, belts, from, to, item);
         if (error) throw Error(error);
         checkBeltClearance(site, bays, from, to);
-        payFactory(draft, BELT_COST);
+        payConstruction(draft, BELT_COST);
         belts.push({ from, to, item });
         return 'Belt connected.';
       });

@@ -1,8 +1,9 @@
 import type { BuildResourceCost } from './BuildObject';
 
-export const GRID = 5;
-export const CORE = 12;
-export const BAY = 4;
+import { BAY, cell, CORE, GRID, neighbour } from './FloorGrid';
+import { interiorIssue, cloneInterior, type Interior } from './InteriorLayout';
+export * from './FloorGrid';
+
 export const MAX_DECKS = 6;
 export const TRANSIT_Y = 5.4;
 // B1 belongs to a bored connection. Keep it outside the editable floors so it
@@ -24,21 +25,8 @@ export type Room = keyof typeof roomNames;
 export interface FloorPlan {
   floors: string[];
   link: 'bridge' | 'tube';
-}
-export const cell = (index: number) => ({
-  x: ((index % GRID) - 2) * BAY,
-  z: (Math.floor(index / GRID) - 2) * BAY,
-});
-// Sides follow Babylon's positive yaw convention, starting at the street.
-export function neighbour(i: number, side: number) {
-  const next = i + [GRID, 1, -GRID, -1][side];
-  if (
-    next < 0 ||
-    next >= GRID * GRID ||
-    (side % 2 && Math.floor(next / GRID) !== Math.floor(i / GRID))
-  )
-    return -1;
-  return next;
+  // Missing entries retain the procedural furniture and automatic partitions.
+  interiors?: Record<number, Interior>;
 }
 export function presetPlan(style = 'Court'): FloorPlan {
   const floors =
@@ -80,10 +68,28 @@ export function planIssue(plan: FloorPlan) {
     }
     if (linked.size !== used.length) return error + 'a path from every room to the lift.';
   }
+  if (plan.interiors !== undefined) {
+    if (!plan.interiors || typeof plan.interiors !== 'object' || Array.isArray(plan.interiors))
+      return 'Invalid interior data.';
+    for (const [key, interior] of Object.entries(plan.interiors)) {
+      if (!/^[0-5]$/.test(key) || !plan.floors[+key]) return 'Invalid interior floor.';
+      const issue = interiorIssue(plan.floors[+key], interior);
+      if (issue) return 'Floor ' + (+key + 1) + ' · ' + issue;
+    }
+  }
   return '';
 }
+/** History also stores incomplete drafts, including disconnected rooms. */
+export function snapshotPlan(plan: FloorPlan): FloorPlan {
+  const copy: FloorPlan = { link: plan.link, floors: [...plan.floors] };
+  if (plan.interiors)
+    copy.interiors = Object.fromEntries(
+      Object.entries(plan.interiors).map(([level, layout]) => [level, cloneInterior(layout)])
+    );
+  return copy;
+}
 export function copyPlan(plan?: FloorPlan): FloorPlan | undefined {
-  return plan && !planIssue(plan) ? { link: plan.link, floors: [...plan.floors] } : undefined;
+  return plan && !planIssue(plan) ? snapshotPlan(plan) : undefined;
 }
 export function planRadius(plan: FloorPlan) {
   return Math.max(
@@ -105,23 +111,4 @@ export function plotCost(base: BuildResourceCost, plan: FloorPlan) {
     Regolith: base.Regolith + extra * 3,
     Wire: base.Wire + extra,
   };
-}
-export function portCell(floor: string, side: number) {
-  let last = CORE;
-  for (;;) {
-    const next = neighbour(last, side);
-    if (next < 0) return last;
-    if (floor[next] !== '.') last = next;
-    else {
-      const beyond = neighbour(next, side);
-      return beyond >= 0 && floor[beyond] !== '.' ? beyond : last;
-    }
-  }
-}
-export function portDistance(floor: string, side: number) {
-  const p = cell(portCell(floor, side));
-  return Math.hypot(p.x, p.z) + BAY / 2;
-}
-export function sideFor(angle: number) {
-  return ((Math.round((angle * 2) / Math.PI) % 4) + 4) % 4;
 }

@@ -14,6 +14,7 @@ import {
   screeTransforms,
   outcropTransforms,
   OutcropField,
+  roadExclusions,
   type RockClearance,
 } from './Scree';
 import { bakeCavity, bakeAprons } from './Regolith';
@@ -23,7 +24,7 @@ import { computeTerrainSurfaceNormals, captureTerrainEdgeNormals } from './Terra
 import { TerrainChunkDTO } from './TerrainManager';
 import { createNoise2D } from 'simplex-noise';
 import alea from 'alea';
-import { watch, type WatchStopHandle } from 'vue';
+import { watch, toRaw, type WatchStopHandle } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { buildPolarMask, normalizePolarPoint, POLAR_CELL_SIZE } from './PolarBiome';
 import { useTerrainStore, SplatOverride } from '@/stores/terrainStore';
@@ -43,6 +44,7 @@ export default class TerrainChunk {
   private chipsEnabled = false;
   private outcrops: OutcropField | null = null;
   private rockExclusions?: readonly Pad[];
+  private roads?: readonly RockClearance[];
   private resourceCount = -1;
   private surfaceEdgeNormals: Float32Array | null = null;
   private splatMap: RawTexture | null = null;
@@ -529,11 +531,13 @@ export default class TerrainChunk {
     const instanced = !!this.scene.getEngine().getCaps().instancedArrays;
     const gravel = range > 0 && instanced;
     const chips = gravel && range > 32;
+    const roads = roadExclusions.get(toRaw(this.scene));
     if (
       gravel !== this.gravelEnabled ||
       chips !== this.chipsEnabled ||
       this.screeDirty ||
       this.rockExclusions !== sites ||
+      toRaw(this.roads) !== roads ||
       this.resourceCount !== count
     ) {
       const positions = this.getMutablePositions();
@@ -557,6 +561,23 @@ export default class TerrainChunk {
         this.biome?.updateTracks(sites, origin);
         bakeAprons(this.splatBuffer, this.splatResolution, this.size, clearances);
         this.splatMap.update(this.splatBuffer);
+      }
+      // Only remove obstructing gravel and basalt. Roads must not repaint
+      // the biome or create the vehicle tracks used for factory entrances.
+      this.roads = roads;
+      for (const site of roads ?? []) {
+        const x = site.x - origin.x,
+          z = site.z - origin.z;
+        if (
+          Math.abs(x - half) <= half + site.radius + 4 &&
+          Math.abs(z - half) <= half + site.radius + 4
+        )
+          clearances.push({
+            x,
+            z,
+            radius: site.radius,
+            bottom: site.bottom === undefined ? undefined : site.bottom - origin.y,
+          });
       }
       // Resource coordinates are chunk-local. Keep the approaches clear even
       // after mining, so rocks never pop up on a just-depleted deposit.

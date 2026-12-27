@@ -1,5 +1,6 @@
 <script lang="ts">
 const icons = {
+  road: 'M3 20 7 4m14 16L17 4M12 4v3m0 4v3m0 4v2M7 17v-5m-2 2 2-2 2 2m8-7v5m-2-2 2 2 2-2',
   info: 'M12 11v6m0-10v1m9 4a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z',
   manage:
     'M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M7 15h3l2-6 2 4h3',

@@ -30,7 +30,7 @@ function touches(p: { x: number; z: number }, radius: number, o: Obstacle) {
 
 // A single bounding box for an uphill approach would reserve its entire
 // altitude range, even where the road already clears a lower bridge.
-function envelopes(line: Link, road: boolean): Obstacle[] {
+export function envelopes(line: Link, road: boolean): Obstacle[] {
   const start = road ? (line.roadStart ?? 0) : 0;
   const end = road ? (line.roadEnd ?? line.length) : line.length;
   const ys = road ? line.road : (line.deck ?? [line.start.y, point(line, line.length).y]);
@@ -64,8 +64,6 @@ function row(line: Link, road: boolean, ground: Ground, barriers: Obstacle[]): P
   const sample = road ? roadPoint : point;
   const start = road ? (line.roadStart ?? 0) : 0;
   const end = road ? (line.roadEnd ?? line.length) : line.length;
-  const count = Math.max(1, Math.round((end - start) / BAY));
-  const spacing = (end - start) / count;
   const freight = !road && (line.a.blueprintId === FACTORY || line.b.blueprintId === FACTORY);
   // The belt runs down the centre between factory doors. Reserve its
   // shoulder even before an order has commissioned that conveyor.
@@ -82,20 +80,44 @@ function row(line: Link, road: boolean, ground: Ground, barriers: Obstacle[]): P
       : freight
         ? [1.12, -1.12, -2.2, -2.95]
         : [0, -1, 1, -2.2, -2.95];
+  return surveyPiers(
+    start,
+    end,
+    (d, side) => sample(line, d, side),
+    ground,
+    barriers,
+    sides,
+    road ? 0.72 : 0.35,
+    freight ? 0.64 : 0.83
+  );
+}
+
+/** Shared longitudinal and offset footing search for a walkway or a drivable deck. */
+export function surveyPiers(
+  start: number,
+  end: number,
+  sample: (d: number, side?: number) => { x: number; y: number; z: number },
+  ground: Ground,
+  barriers: Obstacle[],
+  sides: number[],
+  clearance: number,
+  radius: number
+) {
+  const count = Math.max(1, Math.round((end - start) / BAY));
+  const spacing = (end - start) / count;
   const piers: Pier[] = [];
   let last = start;
   function search(d: number, side: number) {
     if (d < start + 1.65 || d > end - 1.65 || d - last < 1.65 || d - last > MAX_OPENING) return;
-    const p = sample(line, d, side);
+    const p = sample(d, side);
     const y = ground(p.x, p.z);
-    if (y === undefined || !Number.isFinite(y) || p.y - y < (road ? 0.72 : 0.35)) return;
-    const radius = freight ? 0.64 : 0.83;
+    if (y === undefined || !Number.isFinite(y) || p.y - y < clearance) return;
     if (barriers.some((o) => o.top > y - 0.3 && o.bottom < p.y && touches(p, radius, o))) return;
     // Check the full cantilever and its diagonal, not just the footing.
     if (side) {
       if (p.y - y < 2.25) return;
       for (let i = 0; i < Math.abs(side); i += 0.35) {
-        const q = sample(line, d, Math.sign(side) * i);
+        const q = sample(d, Math.sign(side) * i);
         if (barriers.some((o) => o.top > p.y - 1.98 && o.bottom < p.y && touches(q, 0.43, o)))
           return;
       }
@@ -111,9 +133,9 @@ function row(line: Link, road: boolean, ground: Ground, barriers: Obstacle[]): P
   // when an occupied strip follows the route for several bays.
   for (let i = 0; i < count; i++) {
     const target = start + (i + 0.5) * spacing;
-    const p = sample(line, target);
+    const p = sample(target);
     const y = ground(p.x, p.z);
-    if (y !== undefined && p.y - y <= (road ? 0.72 : 0.35) && target - last <= MAX_OPENING) {
+    if (y !== undefined && p.y - y <= clearance && target - last <= MAX_OPENING) {
       last = target;
       continue;
     }
@@ -140,9 +162,9 @@ function row(line: Link, road: boolean, ground: Ground, barriers: Obstacle[]): P
     while (end - last > MAX_OPENING) {
       let bearing = false;
       for (let d = last + MAX_OPENING; d >= last + 1.65; d -= 0.25) {
-        const p = sample(line, d);
+        const p = sample(d);
         const y = ground(p.x, p.z);
-        if (y !== undefined && p.y - y <= (road ? 0.72 : 0.35)) {
+        if (y !== undefined && p.y - y <= clearance) {
           last = d;
           bearing = true;
           break;

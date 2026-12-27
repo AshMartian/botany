@@ -33,7 +33,7 @@ const rotation = (yaw = 0, pitch = 0, roll = 0) =>
 // Cache CPU buffers only. Hundreds of small fittings become one indexed mesh per
 // finish. No temporary Babylon nodes, shared material lifetime or picking proxies.
 const templates = new Map<string, Map<Surface, VertexData>>();
-class Parts {
+export class Parts {
   constructor(private readonly metricPanels: boolean) {}
   batches = new Map<Surface, VertexData[]>();
   add(data: VertexData, rgb: string, pos: XYZ, q: Quaternion, finish: Surface) {

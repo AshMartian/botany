@@ -7,6 +7,7 @@ import {
   type DockEnvelope,
   type GroundEnvironment,
 } from './GroundNavigation';
+import { roadAhead, roadLoaded, roadSurface, type DrivePoint } from './RoadDriving';
 import type { WorldPoint } from './Spatial';
 
 export interface CargoLoad {
@@ -19,7 +20,7 @@ export interface GroundMotion {
   position: WorldPoint;
   heading: number;
   odometer: number;
-  path: WorldPoint[];
+  path: DrivePoint[];
   waypoint: number;
   speed?: number;
   angularVelocity?: number;
@@ -95,6 +96,10 @@ export function brakeGroundMotion(
     parkGroundMotion(motion);
     return;
   }
+  if (motion.path[motion.waypoint]?.lane && motion.path[motion.waypoint - 1]?.lane) {
+    advanceGroundMotion(motion, seconds, { ...environment, profile: { ...ROVER_DRIVE, speed: 0 } });
+    return;
+  }
   const path = motion.path,
     waypoint = motion.waypoint;
   const local = environment.frame?.project(motion.position) ?? motion.position;
@@ -133,6 +138,8 @@ function stoppableSpeed(distance: number, initial: number, braking: number, dt: 
 export function validGroundMotionDynamics(motion: GroundMotion): boolean {
   const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value);
   if (
+    (Array.isArray(motion.path) &&
+      motion.path.some((p) => p?.lane !== undefined && p.lane !== true)) ||
     (motion.surfaceFrameVersion !== undefined && motion.surfaceFrameVersion !== 2) ||
     (motion.speed !== undefined &&
       (!finite(motion.speed) || motion.speed < 0 || motion.speed > ROVER_DRIVE.speed + 1e-6)) ||
@@ -205,18 +212,91 @@ export function validGroundMotionDynamics(motion: GroundMotion): boolean {
   );
 }
 
+/** Roll through intermediate samples without braking at every chord. Heading
+ * follows a short lookahead on the curve, with a bounded yaw acceleration.
+ * Only a genuine stop (exit, crossing, traffic) can force another pivot. */
+function roll(
+  motion: GroundMotion,
+  env: GroundEnvironment,
+  dt: number,
+  targetHeading: number,
+  clear: number
+) {
+  const speed = motion.speed ?? 0,
+    rate = motion.angularVelocity ?? 0;
+  const goal = Math.min(
+    (env.profile ?? ROVER_DRIVE).speed,
+    stoppableSpeed(clear, speed, ROVER_DRIVE.braking, dt)
+  );
+  const nextSpeed = approachValue(
+    speed,
+    goal,
+    (goal < speed ? ROVER_DRIVE.braking : ROVER_DRIVE.acceleration) * dt
+  );
+  let amount = Math.min(clear, ((speed + nextSpeed) / 2) * dt);
+  const error = headingDelta(motion.heading, targetHeading);
+  const desired =
+    Math.sign(error) *
+    Math.min(
+      ROVER_DRIVE.maxAngularSpeed,
+      stoppableSpeed(
+        Math.abs(error),
+        Math.max(0, rate * Math.sign(error)),
+        ROVER_DRIVE.angularAcceleration,
+        dt
+      )
+    );
+  const nextRate = approachValue(
+    rate,
+    goal === 0 ? 0 : desired,
+    ROVER_DRIVE.angularAcceleration * dt
+  );
+  const turn = ((rate + nextRate) / 2) * dt;
+  motion.heading += turn;
+  motion.angularVelocity = nextRate;
+  motion.turnOdometer = (motion.turnOdometer ?? 0) + Math.abs(turn) * ROVER_DRIVE.trackHalfWidth;
+  motion.speed = nextSpeed;
+  motion.driveState =
+    nextSpeed < speed ? 'braking' : nextSpeed > speed ? 'accelerating' : 'driving';
+  while (amount > 1e-9 && motion.path[motion.waypoint]?.lane) {
+    const to = motion.path[motion.waypoint];
+    const from = motion.position,
+      length = distance(from, to);
+    const travel = Math.min(amount, length);
+    const t = length > 1e-9 ? travel / length : 1;
+    const x = from.x + (to.x - from.x) * t,
+      z = from.z + (to.z - from.z) * t;
+    const y = roadSurface(env.roads, { x, z }, from.y + (to.y - from.y) * t, env.sample);
+    if (y === undefined) return false;
+    motion.position = { x, y, z };
+    motion.odometer += travel;
+    amount -= travel;
+    if (length - travel < 1e-6) {
+      if (!motion.path[motion.waypoint + 1]?.lane && speed > ROVER_DRIVE.braking * dt + 1e-8) break;
+      motion.waypoint++;
+      if (!motion.path[motion.waypoint]?.lane) {
+        motion.speed = 0;
+        motion.angularVelocity = 0;
+        motion.driveState = 'parked';
+        break;
+      }
+    }
+  }
+  return true;
+}
+
 /** Move only across freshly validated ground; reusable for later mobile jobs. */
 export function advanceGroundMotion(
   motion: GroundMotion,
   seconds: number,
   environment: GroundEnvironment
-): 'arrived' | 'driving' | 'blocked' {
+): 'arrived' | 'driving' | 'blocked' | 'unloaded' {
   if (environment.frame) {
     const frame = environment.frame;
     const local: GroundMotion = {
       ...motion,
       position: { ...frame.project(motion.position), y: motion.position.y },
-      path: motion.path.map((point) => ({ ...frame.project(point), y: point.y })),
+      path: motion.path.map((point) => ({ ...point, ...frame.project(point), y: point.y })),
     };
     const result = advanceGroundMotion(local, seconds, localGround(environment));
     Object.assign(motion, local, {
@@ -246,10 +326,21 @@ export function advanceGroundMotion(
     parkGroundMotion(motion);
     return 'arrived';
   }
+  // A new side street may have turned the old straight into an island
+  // between commits. Brake before the junction, then route again from this lane.
+  const replan =
+    (environment.profile ?? ROVER_DRIVE).speed > 0 &&
+    motion.path.some((p, i) => {
+      if (i < motion.waypoint || !p.lane) return false;
+      const deck = roadSurface(environment.roads, p, p.y, environment.sample);
+      return deck === undefined ? roadLoaded(environment, p) : Math.abs(deck - p.y) > 0.45;
+    });
+  if (replan) environment = { ...environment, profile: { ...ROVER_DRIVE, speed: 0 } };
   const trace: GroundMotionTrace = { duration, points: [pose(motion, 0)] };
   const steps = Math.ceil(duration / ROVER_DRIVE.integrationStep),
     dt = duration / steps;
-  let blocked = false;
+  let blocked = false,
+    unloaded = false;
   for (let i = 1; i <= steps; i++) {
     const routeTarget = motion.path[motion.waypoint];
     const stopping = (environment.profile ?? ROVER_DRIVE).speed <= 0 || !routeTarget;
@@ -278,16 +369,45 @@ export function advanceGroundMotion(
       trace.points.push(pose(motion, i * dt));
       continue;
     }
-    const desiredHeading = Math.atan2(
-      -(target.x - motion.position.x),
-      -(target.z - motion.position.z)
-    );
+    const lane = routeTarget?.lane && motion.path[motion.waypoint - 1]?.lane;
+    const road = lane
+      ? roadAhead(
+          environment,
+          motion.position,
+          motion.path,
+          motion.waypoint,
+          ROVER_DRIVE.radius + ROVER_DRIVE.clearance
+        )
+      : undefined;
+    if (
+      road &&
+      (!roadLoaded(environment, motion.position) ||
+        (road.issue === 'unloaded' && road.clear < 1e-6))
+    ) {
+      // Preserve the complete turn. There is no legal fresh lane entry
+      // halfway around an island if the colony streams out mid-trip.
+      unloaded = true;
+      break;
+    }
+    if (road?.issue && road.clear < 1e-6) {
+      if (road.issue === 'road') {
+        blocked = true;
+        break;
+      }
+      motion.speed = 0;
+      motion.angularVelocity = 0;
+      motion.driveState = 'blocked';
+      trace.points.push(pose(motion, i * dt));
+      continue;
+    }
+    const aim = road?.aim ?? target;
+    const desiredHeading = Math.atan2(-(aim.x - motion.position.x), -(aim.z - motion.position.z));
     const error = headingDelta(motion.heading, desiredHeading);
     if (
       (Math.abs(error) > 0.001 || Math.abs(motion.angularVelocity) > 1e-6) &&
       motion.speed < 1e-4
     ) {
-      if (!segmentClear(motion.position, motion.position, environment)) {
+      if (!road && !segmentClear(motion.position, motion.position, environment)) {
         blocked = true;
         break;
       }
@@ -321,6 +441,11 @@ export function advanceGroundMotion(
       motion.heading += turn;
       motion.turnOdometer += Math.abs(turn) * ROVER_DRIVE.trackHalfWidth;
       motion.driveState = 'turning';
+    } else if (road) {
+      if (!roll(motion, environment, dt, desiredHeading, road.clear)) {
+        blocked = true;
+        break;
+      }
     } else {
       if (
         Math.abs(error) <= 0.001 &&
@@ -366,8 +491,15 @@ export function advanceGroundMotion(
             : nextSpeed > 0
               ? 'driving'
               : 'parked';
-      if (routeTarget && aligned && amount >= length - 1e-6) {
-        motion.position = { ...target, y };
+      // Near the end of a ramp the remaining distance can be microscopic
+      // while the final fraction of braking still needs another substep.
+      if (
+        routeTarget &&
+        aligned &&
+        amount >= length - 1e-6 &&
+        oldSpeed <= ROVER_DRIVE.braking * dt + 1e-8
+      ) {
+        motion.position = { x: target.x, z: target.z, y: routeTarget.lane ? routeTarget.y : y };
         motion.speed = 0;
         motion.angularVelocity = 0;
         motion.waypoint++;
@@ -376,7 +508,7 @@ export function advanceGroundMotion(
     }
     trace.points.push(pose(motion, i * dt));
   }
-  if (blocked) {
+  if (blocked || unloaded) {
     motion.speed = 0;
     motion.angularVelocity = 0;
     motion.driveState = 'blocked';
@@ -384,6 +516,8 @@ export function advanceGroundMotion(
     trace.points.push(pose(motion, duration));
   }
   motion.stepTrace = trace;
+  if (unloaded) return 'unloaded';
+  if (replan && motion.speed < 1e-5 && Math.abs(motion.angularVelocity) < 1e-5) return 'blocked';
   return blocked
     ? 'blocked'
     : motion.waypoint >= motion.path.length && !motion.speed && !motion.angularVelocity
@@ -465,6 +599,10 @@ export function advanceHaulJob(
       motion.waypoint = 1;
     }
     const result = advanceGroundMotion(motion, seconds, context.environment);
+    if (result === 'unloaded') {
+      vehicle.status = 'Road terrain unloaded · cargo retained';
+      return 0;
+    }
     if (result === 'blocked') {
       motion.path = [];
       motion.waypoint = 0;
@@ -478,6 +616,11 @@ export function advanceHaulJob(
           ? 'Braking before'
           : 'Driving to';
     vehicle.status = `${action} ${delivering ? 'delivery' : 'pickup'}`;
+    if (motion.path[motion.waypoint]?.lane && motion.path[motion.waypoint - 1]?.lane)
+      vehicle.status =
+        motion.driveState === 'blocked'
+          ? 'Yielding to traffic · on road'
+          : vehicle.status + ' · on road';
     if (result === 'arrived') {
       motion.phase = delivering ? 'unloading' : 'loading';
       motion.dockSeconds = ROVER_DRIVE.dockSeconds;

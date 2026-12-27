@@ -1,5 +1,13 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useDialogFocus } from './useDialogFocus';
+import InteriorDesigner from './InteriorDesigner.vue';
+import {
+  adaptInterior,
+  cloneInterior,
+  type Interior,
+  type Kit,
+} from '@/models/building/InteriorLayout';
 import {
   area,
   CORE,
@@ -10,6 +18,7 @@ import {
   plotCost,
   presetPlan,
   roomNames,
+  snapshotPlan,
   type FloorPlan,
   type Room,
 } from '@/models/building/FloorPlan';
@@ -18,9 +27,14 @@ const props = defineProps<{ initial?: FloorPlan; placed: boolean; busy: boolean;
 const emit = defineEmits<{ apply: [plan: FloorPlan]; cancel: []; classic: [] }>();
 const plan = ref(copyPlan(props.initial) ?? presetPlan());
 const lastBay = ref(-1);
+const interior = ref(false);
+const editor = ref<InstanceType<typeof InteriorDesigner>>();
+const dialog = ref<HTMLElement | null>(null);
+const trap = useDialogFocus(ref(true), dialog);
 const level = ref(0),
   brush = ref<Room>('L');
-const history = ref<FloorPlan[]>([]);
+const history = ref<FloorPlan[]>([]),
+  future = ref<FloorPlan[]>([]);
 const floor = computed(() => plan.value.floors[level.value]);
 const price = computed(() => {
   const tower = BuildRegistry.getById('residential_tower_01');
@@ -44,15 +58,36 @@ const symbols: Record<string, string> = {
   '.': 'M4 13 14 3l7 7-10 10H8l-5-5Zm5-5 7 7m-5 5h10',
 };
 function remember() {
-  history.value.push({ link: plan.value.link, floors: [...plan.value.floors] });
+  history.value.push(snapshotPlan(plan.value));
+  future.value = [];
   if (history.value.length > 60) history.value.shift();
 }
-function undo() {
-  const old = history.value.pop();
-  if (old) {
-    plan.value = old;
+function undo(redo = false) {
+  if (props.busy) return;
+  const previous = (redo ? future.value : history.value).pop();
+  if (previous) {
+    (redo ? history.value : future.value).push(snapshotPlan(plan.value));
+    plan.value = previous;
     lastBay.value = -1;
-    level.value = Math.min(level.value, old.floors.length - 1);
+    // Keep the canvas focused across repeated keyboard undo/redo shortcuts.
+    editor.value?.reset();
+    level.value = Math.min(level.value, previous.floors.length - 1);
+  }
+}
+function key(e: KeyboardEvent) {
+  trap(e);
+  if (props.busy) return;
+  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyZ' || e.code === 'KeyY')) {
+    e.preventDefault();
+    undo(e.shiftKey || e.code === 'KeyY');
+  } else editor.value?.key(e);
+}
+function edit(layout: Interior, bay?: number, room?: Kit) {
+  remember();
+  const target = (plan.value.interiors ??= {});
+  target[level.value] = layout;
+  if (room && bay !== undefined) {
+    plan.value.floors[level.value] = floor.value.slice(0, bay) + room + floor.value.slice(bay + 1);
   }
 }
 function choose(style: string) {
@@ -65,10 +100,14 @@ function extend() {
   remember();
   plan.value.floors.push(plan.value.floors[plan.value.floors.length - 1]);
   level.value = plan.value.floors.length - 1;
+  const interiors = plan.value.interiors;
+  if (interiors?.[level.value - 1])
+    interiors[level.value] = cloneInterior(interiors[level.value - 1]);
 }
 function trim() {
   remember();
   plan.value.floors.pop();
+  if (plan.value.interiors) delete plan.value.interiors[plan.value.floors.length];
   level.value = Math.min(level.value, plan.value.floors.length - 1);
 }
 function locked(i: number) {
@@ -91,6 +130,8 @@ function paint(i: number) {
   for (let h = level.value; h < end; h++) {
     const row = floors[h];
     floors[h] = row.slice(0, i) + brush.value + row.slice(i + 1);
+    const interiors = plan.value.interiors;
+    if (interiors?.[h]) interiors[h] = adaptInterior(floors[h], interiors[h], i);
   }
 }
 function endStroke() {
@@ -184,12 +225,23 @@ function label(s: string) {
 </script>
 <template>
   <Teleport to="body">
-    <div class="veil" @pointerdown.stop @click.stop @wheel.stop>
-      <section class="studio" role="dialog" aria-modal="true" aria-label="Tower floor plan">
+    <div class="veil" @pointerdown.stop @click.stop @wheel.stop @keydown.stop="key">
+      <section
+        ref="dialog"
+        class="studio"
+        :class="{ expanded: interior }"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tower floor plan"
+      >
         <header>
           <div>
             <small>RESIDENTIAL TOWER &nbsp; / &nbsp; {{ area(plan) }} m²</small>
             <h2>Floor plan</h2>
+          </div>
+          <div class="tabs">
+            <button :aria-pressed="!interior" @click="interior = false">Rooms</button>
+            <button :aria-pressed="interior" @click="interior = true">Interiors</button>
           </div>
           <button
             :disabled="busy"
@@ -200,35 +252,64 @@ function label(s: string) {
             ×
           </button>
         </header>
-        <div class="workspace">
+        <div class="toolbar">
+          <button
+            v-for="(_, i) in plan.floors"
+            :key="i"
+            :aria-label="'Floor ' + (i + 1)"
+            :aria-pressed="level === i"
+            @click="level = i"
+          >
+            {{ i + 1 }}
+          </button>
+          <button
+            :disabled="plan.floors.length >= MAX_DECKS"
+            aria-label="Add floor"
+            title="Copy top floor"
+            @click="extend"
+          >
+            +
+          </button>
+          <button
+            :disabled="plan.floors.length <= 2"
+            aria-label="Remove top floor"
+            title="Remove top floor"
+            @click="trim"
+          >
+            −
+          </button>
+          <button
+            class="undo"
+            aria-label="Undo"
+            title="Undo (Ctrl Z)"
+            :disabled="!history.length || busy"
+            @click="undo()"
+          >
+            ↶
+          </button>
+          <button
+            class="undo"
+            aria-label="Redo"
+            title="Redo (Ctrl Shift Z)"
+            :disabled="!future.length || busy"
+            @click="undo(true)"
+          >
+            ↷
+          </button>
+        </div>
+
+        <InteriorDesigner
+          v-if="interior"
+          :key="level"
+          ref="editor"
+          :floor="floor"
+          :layout="plan.interiors?.[level]"
+          :busy="busy"
+          :colors="colors"
+          @edit="edit"
+        />
+        <div v-else class="workspace">
           <div class="canvas">
-            <div class="toolbar">
-              <button
-                v-for="(_, i) in plan.floors"
-                :key="i"
-                :aria-label="'Floor ' + (i + 1)"
-                :aria-pressed="level === i"
-                @click="level = i"
-              >
-                {{ i + 1 }}
-              </button>
-              <button
-                :disabled="plan.floors.length >= MAX_DECKS"
-                aria-label="Add floor"
-                title="Copy top floor"
-                @click="extend"
-              >
-                +
-              </button>
-              <button
-                :disabled="plan.floors.length <= 2"
-                aria-label="Remove top floor"
-                title="Remove top floor"
-                @click="trim"
-              >
-                −
-              </button>
-            </div>
             <div
               class="grid"
               @pointerdown.prevent="start"
@@ -250,14 +331,8 @@ function label(s: string) {
               </button>
             </div>
             <small class="axis"
-              >{{
-                level === 0
-                  ? '▼ STREET ENTRANCE'
-                  : level === 1
-                    ? '◆ TRANSIT FLOOR'
-                    : 'FLOOR ' + (level + 1)
-              }}
-              &nbsp; · &nbsp; 4 m BAYS</small
+              >{{ level === 0 ? '▼ STREET ENTRANCE' : 'FLOOR ' + (level + 1) }} &nbsp; · &nbsp; 4 m
+              BAYS</small
             >
           </div>
           <div class="options">
@@ -281,7 +356,7 @@ function label(s: string) {
                 <svg :style="{ color: colors[r] }" viewBox="0 0 24 24"><path :d="symbols[r]" /></svg
                 >{{ label(r) }}
               </button>
-              <button :disabled="!history.length" @click="undo">↶ &nbsp; Undo</button>
+              <button class="rooms-link" @click="interior = true">Furnish →</button>
             </div>
             <small>CONNECTION</small>
             <div class="row">
@@ -314,8 +389,7 @@ function label(s: string) {
               stroke. Keep a path from every room to the lift.
             </p>
             <p v-else>
-              Paint adjoining bays to make larger rooms. Different uses get sliding doors. The
-              centre lift connects every floor.
+              Drag to paint 4 m bays. Use Interiors to move partitions and furniture.
               {{
                 placed
                   ? 'The foundation is fixed.'
@@ -324,23 +398,26 @@ function label(s: string) {
             </p>
           </div>
         </div>
-        <div class="info" :class="{ alert: issue || error }" role="status">
-          {{
-            issue ||
-            error ||
-            (placed
-              ? 'Four berths · No additional materials'
-              : Object.entries(price)
-                  .map(([k, v]) => v + ' ' + k)
-                  .join('  ·  '))
-          }}
+        <div class="completion">
+          <div class="info" :class="{ alert: issue || error }" role="status">
+            {{
+              issue ||
+              error ||
+              (placed
+                ? 'Four berths · No additional materials'
+                : Object.entries(price)
+                    .map(([k, v]) => v + ' ' + k)
+                    .join('  ·  '))
+            }}
+          </div>
+          <footer>
+            <button v-if="!placed" :disabled="busy" @click="emit('classic')">
+              Use classic tower</button
+            ><button :disabled="busy || !!issue" class="save" @click="emit('apply', plan)">
+              {{ placed ? 'Save rooms' : 'Use floor plan' }} →
+            </button>
+          </footer>
         </div>
-        <footer>
-          <button v-if="!placed" :disabled="busy" @click="emit('classic')">Use classic tower</button
-          ><button :disabled="busy || !!issue" class="save" @click="emit('apply', plan)">
-            {{ placed ? 'Save rooms' : 'Use floor plan' }} →
-          </button>
-        </footer>
       </section>
     </div>
   </Teleport>
@@ -360,7 +437,7 @@ function label(s: string) {
 }
 .studio {
   background: linear-gradient(148deg, #142c3b, #0b1a26 70%);
-  width: min(660px, 96vw);
+  width: min(716px, 96vw);
   max-height: 95dvh;
   box-sizing: border-box;
   overflow: auto;
@@ -614,6 +691,165 @@ p,
   }
   .options {
     gap: 5px;
+  }
+}
+
+.studio.expanded {
+  width: min(890px, 96vw);
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  background: #091723;
+  padding: 4px;
+  border-radius: 10px;
+}
+.tabs button {
+  min-width: 88px;
+}
+.toolbar {
+  margin-bottom: 10px;
+  gap: 6px;
+}
+.toolbar button {
+  flex: 0 1 45px;
+  font-variant-numeric: tabular-nums;
+}
+.toolbar button.undo {
+  font-size: 18px;
+  padding: 3px;
+}
+.toolbar button.undo[aria-label='Undo'] {
+  margin-left: auto;
+}
+.grid {
+  margin-top: 0;
+}
+.tools .rooms-link {
+  color: #84e6ee;
+}
+@media (max-width: 590px) {
+  .tabs button {
+    min-width: 0;
+    padding: 5px 7px;
+    font-size: 12px;
+  }
+  .toolbar {
+    gap: 4px;
+  }
+  .toolbar button {
+    padding: 3px 4px;
+  }
+  .studio header {
+    padding-bottom: 7px;
+  }
+  h2 {
+    font-size: 18px;
+  }
+  header small {
+    display: none;
+  }
+  header .close {
+    padding: 3px 9px;
+  }
+}
+@media (max-height: 690px) {
+  .studio {
+    padding: 10px 14px;
+  }
+  .info {
+    margin-top: 7px;
+    padding: 7px 0;
+  }
+  header {
+    padding-bottom: 5px;
+  }
+}
+
+.completion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid #39505b;
+  margin-top: 13px;
+  padding-top: 12px;
+}
+.completion .info {
+  margin: 0;
+  padding: 0;
+  border: none;
+  flex: 1;
+}
+footer {
+  gap: 8px;
+  margin-left: auto;
+}
+@media (max-width: 590px) {
+  .completion {
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 7px;
+    padding-top: 6px;
+  }
+  .completion .info {
+    font-size: 11px;
+  }
+  .completion footer button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .completion:has(footer button + button) .info {
+    flex-basis: 100%;
+  }
+  .completion:has(footer button + button) footer {
+    width: 100%;
+  }
+  .studio.expanded {
+    padding: 10px;
+    max-height: 99dvh;
+  }
+}
+@media (max-height: 760px) {
+  .studio {
+    padding: 11px 15px;
+    max-height: 99dvh;
+  }
+  .completion {
+    margin-top: 7px;
+    padding-top: 7px;
+  }
+  header {
+    padding-bottom: 7px;
+  }
+}
+@media (max-height: 540px) and (min-width: 591px) {
+  .expanded {
+    position: relative;
+  }
+  .expanded header div:first-child {
+    display: none;
+  }
+  .expanded .toolbar {
+    position: absolute;
+    left: 210px;
+    right: 65px;
+    top: 15px;
+  }
+  .tabs button {
+    min-width: 0;
+  }
+  .expanded .tabs {
+    width: 165px;
+  }
+  .expanded .tabs button {
+    flex: 1;
+  }
+  .completion .info {
+    font-size: 11px;
+  }
+  .completion footer button {
+    font-size: 12px;
+    padding: 7px;
   }
 }
 </style>

@@ -59,14 +59,7 @@ export function screeTransforms(
       // dug ground free of props and avoid vertical cliffs.
       const chance = random();
       if (slope > 1.2 || chance > 0.64 + slope || splat[4 * (v * splatSize + u) + 1] > 50) continue;
-      if (
-        clearances.some(
-          (site) =>
-            (site.x - positions[i]) ** 2 + (site.z - positions[i + 2]) ** 2 <
-            (site.radius + radius * 1.5) ** 2
-        )
-      )
-        continue;
+      if (blocked(clearances, positions[i], y, positions[i + 2], radius * 1.5)) continue;
       if (colors) {
         // Reuse the random orientation so removing a chip cannot shift any later tints.
         const ice = frostAt(
@@ -132,12 +125,7 @@ export function screeTransforms(
           continue;
         const u = Math.round((x / (resolution - 1)) * (splatSize - 1)),
           v = Math.round((z / (resolution - 1)) * (splatSize - 1));
-        if (
-          splat[4 * (u + v * splatSize) + 1] > 50 ||
-          clearances.some(
-            (site) => (site.x - px) ** 2 + (site.z - pz) ** 2 < (site.radius + radius) ** 2
-          )
-        )
+        if (splat[4 * (u + v * splatSize) + 1] > 50 || blocked(clearances, px, y, pz, radius))
           continue;
         const sin = Math.sin(angle),
           cos = Math.cos(angle);
@@ -321,6 +309,20 @@ export interface RockClearance {
   x: number;
   z: number;
   radius: number;
+  /** Rocks can remain below a bridge if they clear the underside. */
+  bottom?: number;
+}
+
+// Keyed by scene so the streaming tick sees one stable snapshot between
+// construction edits, independent of production and vehicle updates.
+export const roadExclusions = new WeakMap<Scene, readonly RockClearance[]>();
+
+function blocked(sites: readonly RockClearance[], x: number, y: number, z: number, extent: number) {
+  return sites.some(
+    (site) =>
+      (site.bottom === undefined || y + extent >= site.bottom) &&
+      (site.x - x) ** 2 + (site.z - z) ** 2 < (site.radius + extent) ** 2
+  );
 }
 export interface Outcrop {
   x: number;
@@ -431,13 +433,7 @@ export function outcropTransforms(
       const reach = r * 1.35;
       const px = positions[i],
         pz = positions[i + 2];
-      if (
-        excavated(x, z, reach) ||
-        clearances.some(
-          (site) => (site.x - px) ** 2 + (site.z - pz) ** 2 < (site.radius + reach) ** 2
-        )
-      )
-        continue;
+      if (excavated(x, z, reach) || blocked(clearances, px, positions[i + 1], pz, reach)) continue;
       // Embed the skirt at an exact surface vertex. A partial tilt keeps beds
       // readable while following the local slope, even on steep escarpments.
       const reverse = roll < 0;

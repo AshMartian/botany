@@ -66,6 +66,19 @@ export class ConstructionView {
     this.pitch = top ? 1.4 : 0.92;
     this.update();
   }
+  frameRoads() {
+    this.frame(this.home, 68, true);
+    if (window.innerWidth <= 580 && window.innerHeight > window.innerWidth) {
+      // Keep the focus between the touch toolbar and the bottom inspector.
+      this.radius = Math.min(128, Math.max(85, (58 * window.innerHeight) / window.innerWidth));
+      const shift = this.radius * 0.065;
+      this.target = {
+        x: this.home.x - shift * Math.sin(this.yaw),
+        z: this.home.z - shift * Math.cos(this.yaw),
+      };
+      this.update();
+    }
+  }
   /** Reserve the desktop inspector's CSS width; keep world positions and native picking intact. */
   setViewport(width: number) {
     this.camera.viewport = new Viewport(0, 0, Math.min(1, Math.max(0.35, width)), 1);
@@ -77,7 +90,7 @@ export class ConstructionView {
     this.update();
   }
   zoom(factor: number) {
-    this.radius = Math.max(7, Math.min(100, this.radius * factor));
+    this.radius = Math.max(7, Math.min(136, this.radius * factor));
     this.update();
   }
   pan(dx: number, dy: number) {
@@ -116,6 +129,25 @@ export class ConstructionView {
   }
   private ray(x: number, y: number) {
     return this.scene.createPickingRay(x, y, Matrix.Identity(), this.camera);
+  }
+  /** Pick the visible deck, even when an underpass is closer to the ground hit. */
+  road(x: number, y: number) {
+    const hit = this.scene.pickWithRay(
+      this.ray(x, y),
+      (m) => m.isEnabled() && m.isVisible && m.metadata?.freightRoads && !m.metadata.preview
+    );
+    const p = hit?.pickedPoint;
+    return p && distance(p, this.home) <= 80 ? { x: p.x, z: p.z, y: p.y } : undefined;
+  }
+  /** Drag the handle at its own height. Projecting it down onto soil
+   * can jump several metres when the player orbits an elevated road. */
+  plane(x: number, y: number, height: number) {
+    const r = this.ray(x, y);
+    if (Math.abs(r.direction.y) < 1e-5) return;
+    const t = (height - r.origin.y) / r.direction.y;
+    if (t <= 0 || t > 180) return;
+    const p = r.origin.add(r.direction.scale(t));
+    if (distance(p, this.home) <= 80) return { x: p.x, z: p.z };
   }
   surface(x: number, y: number): Point2 | undefined {
     const hit = window.terrainManager?.raycastTerrainFast(this.ray(x, y), 180);

@@ -1,4 +1,11 @@
-import { type FloorPlan, copyPlan, planRadius, plotCost } from '@/models/building/FloorPlan';
+import {
+  type FloorPlan,
+  copyPlan,
+  planRadius,
+  plotCost,
+  portCell,
+  sideFor,
+} from '@/models/building/FloorPlan';
 import { nextDaughter } from '@/models/biology/Budding';
 import { DOME, validLineage, type Lineage } from '@/models/biology/Biosphere';
 import type { PolygonPad } from '@/models/building/PadPolygon';
@@ -7,6 +14,7 @@ import type { Point2 } from '@/models/machines/Spatial';
 import { defaultLayout, validLayout } from '@/services/CrewRoute';
 import {
   normalizeFoundation,
+  rotationYaw,
   foundationCost,
   foundationRadius,
   type FoundationFootprint,
@@ -247,6 +255,30 @@ export const useBuildingStore = defineStore('building', {
         outline(next) !== outline(site.floorPlan)
       )
         return false;
+      // A saved passage owns a specific landing. Repainting its room is fine,
+      // but moving the outer wall or removing the floor would orphan the link.
+      for (const route of useProductionStore().data.transitPlans ?? []) {
+        if (route.from !== id && route.to !== id) continue;
+        const departure = route.from === id;
+        const level = departure ? route.levelA : route.levelB;
+        const peer = this.placedBuildings.find((b) => b.id === (departure ? route.to : route.from));
+        if (!peer || level < 0 || !site.floorPlan.floors[level]) continue;
+        const heading = Math.atan2(
+          peer.position.x - site.position.x,
+          peer.position.z - site.position.z
+        );
+        const side = sideFor(heading - rotationYaw(site.rotation));
+        if (
+          !next.floors[level] ||
+          portCell(next.floors[level], side) !== portCell(site.floorPlan.floors[level], side)
+        ) {
+          this.placementError =
+            'Keep the floor ' +
+            (level + 1) +
+            ' landing or change its route in Passages & roads first.';
+          return false;
+        }
+      }
       this.isPlacementPending = true;
       try {
         const db = await getBuildingDb();

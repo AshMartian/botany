@@ -342,7 +342,7 @@ function clipsWing(line: Link, site: Site, side: number | undefined, level: numb
 // the longitudinal grade, so heights are compared only where the strips
 // actually overlap. A ramp can enter below a roof and still clear it at the
 // crossing. Using the whole route's min/max heights would reject this.
-function volume(box: Obstacle, rise = 0) {
+export function volume(box: Obstacle, rise = 0) {
   const c = Math.cos(box.yaw),
     s = Math.sin(box.yaw);
   const { halfX: x, halfZ: z, top, bottom } = box;
@@ -359,7 +359,7 @@ function volume(box: Obstacle, rise = 0) {
 }
 type Volume = ReturnType<typeof volume>;
 
-function overlaps(a: Volume, b: Volume, footprintOnly = false) {
+export function overlaps(a: Volume, b: Volume, footprintOnly = false) {
   const dx = a.center.x - b.center.x,
     dy = a.center.y - b.center.y,
     dz = a.center.z - b.center.z;
@@ -436,6 +436,9 @@ function conflict(network: Network, line: Link, pieces: Volume[]) {
   for (const piece of pieces) {
     for (const { id, box } of network.structures) {
       if (id === line.a.id || id === line.b.id) continue;
+      if (buried && id.startsWith('road:')) continue;
+      if (id.startsWith('road:') && overlaps(piece, box))
+        return 'Leave clearance above the freight road or choose a different height.';
       if (overlaps(piece, box, buried && !id.startsWith('utility:')))
         return buried
           ? 'B1 would undermine a building. Choose another tower.'
@@ -527,8 +530,15 @@ function manual(network: Network, plan: RoutePlan): Preview {
   return evaluate(network, a, b, plan);
 }
 
-function reserved(sites: Site[], ground: Ground, plans: RoutePlan[], utilities: SiteLine[]) {
+function reserved(
+  sites: Site[],
+  ground: Ground,
+  plans: RoutePlan[],
+  utilities: SiteLine[],
+  roads: Obstacle[]
+) {
   const barriers = obstacles(sites, utilities, ground);
+  barriers.push(...roads);
   const network: Network = {
     sites,
     ground,
@@ -550,10 +560,11 @@ export function planRoute(
   ground: Ground,
   plan: RoutePlan,
   plans: RoutePlan[] = [],
-  utilities: SiteLine[] = []
+  utilities: SiteLine[] = [],
+  roads: Obstacle[] = []
 ): Preview {
   const rest = plans.filter((p) => p && !connects(p, plan.from, plan.to));
-  return manual(reserved(sites, ground, rest, utilities), plan);
+  return manual(reserved(sites, ground, rest, utilities, roads), plan);
 }
 
 function levels(s: Site) {
@@ -590,10 +601,11 @@ export function districtRoutes(
   sites: Site[],
   ground: Ground,
   plans: RoutePlan[] = [],
-  utilities: SiteLine[] = []
+  utilities: SiteLine[] = [],
+  roads: Obstacle[] = []
 ) {
   const nodes = sites.filter(district).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const network = reserved(sites, ground, plans, utilities);
+  const network = reserved(sites, ground, plans, utilities, roads);
   const result = network.assigned;
   const component = new Map(nodes.map((n) => [n.id, n.id]));
   function merge(a: Site, b: Site) {

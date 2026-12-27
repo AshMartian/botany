@@ -8,6 +8,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import {
   district,
+  districtRoutes,
   lanes,
   planRoute,
   point,
@@ -15,6 +16,8 @@ import {
   type Pier,
   type RoutePlan,
 } from '@/services/DistrictRoutes';
+import { localRoads } from '@/services/RoadWorks';
+import { roadBarriers } from '@/services/RoadSurvey';
 import { boreTransit } from '@/services/TransitBore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -59,8 +62,20 @@ const saved = computed(() => planFor(target.value));
 const underground = computed(() => mode.value === 'basement');
 
 function load() {
-  const active = activeFor(target.value);
   const plan = saved.value;
+  // The map can open directly after placement, before the next scene
+  // rebuild. Resolve the same automatic floor pair the mesh will use.
+  const active =
+    activeFor(target.value) ??
+    (!plan && other.value
+      ? districtRoutes(
+          sites.value,
+          ground,
+          plans.value,
+          production.data.lines,
+          roadBarriers(localRoads(production.data.roads))
+        ).find((l) => connects({ from: l.a.id, to: l.b.id }, props.site.id, target.value))
+      : undefined);
   reversed.value = (plan?.from ?? active?.a.id ?? props.site.id) !== props.site.id;
   const a = plan?.levelA ?? active?.levelA ?? 1,
     b = plan?.levelB ?? active?.levelB ?? 1;
@@ -98,7 +113,14 @@ const refresh = ref(0);
 let retry: ReturnType<typeof setTimeout>;
 const preview = computed(() => {
   void refresh.value;
-  return planRoute(sites.value, ground, draft.value, plans.value, production.data.lines);
+  return planRoute(
+    sites.value,
+    ground,
+    draft.value,
+    plans.value,
+    production.data.lines,
+    roadBarriers(localRoads(production.data.roads))
+  );
 });
 watch(
   () => open.value && preview.value.error,
@@ -170,7 +192,14 @@ async function apply(reset = false) {
         state.transitPlans = rest;
         return 'Automatic routing restored.';
       }
-      const { link, error } = planRoute(sites.value, ground, plan, rest, state.lines);
+      const { link, error } = planRoute(
+        sites.value,
+        ground,
+        plan,
+        rest,
+        state.lines,
+        roadBarriers(localRoads(state.roads))
+      );
       if (!link) throw Error(error ?? 'Route unavailable.');
       if (plan.levelA === -1) boreTransit(state, link);
       state.transitPlans = [...rest, plan];

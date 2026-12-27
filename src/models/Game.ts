@@ -1,4 +1,5 @@
 import performanceService from '@/services/PerformanceService';
+import { startRoads } from '@/services/RoadWorks';
 import { startDistrictTransit } from '@/services/DistrictTransit';
 import { startCrew } from '@/services/CrewService';
 import { startLandings } from '@/services/LandingService';
@@ -138,6 +139,7 @@ export default class Game {
         startIrrigation(this.scene!);
         startLandings(this.scene!);
         startDistrictTransit(globalThis.scene);
+        startRoads(globalThis.scene);
         startCrew(globalThis.scene);
       });
 

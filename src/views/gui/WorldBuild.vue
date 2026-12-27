@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, type FloorPlan } from '@/models/building/FloorPlan';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
@@ -48,7 +49,8 @@ import MaterialSupplySummary from './MaterialSupplySummary.vue';
 import WorldStation from './WorldStation.vue';
 import WorldFlow from './WorldFlow.vue';
 
-type Mode = 'haul' | 'inspect' | 'structure' | 'rooms' | LineKind;
+const roads = ref<InstanceType<typeof RoadTools>>();
+type Mode = 'road' | 'haul' | 'inspect' | 'structure' | 'rooms' | LineKind;
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore(),
@@ -71,7 +73,9 @@ const selected = ref(entry.focusId),
   station = computed(() => find(selected.value));
 const mixing = ref(false),
   showSupply = ref(false);
-const locked = computed(() => buildings.isPlacementPending || plan.pending || mixing.value);
+const locked = computed(
+  () => buildings.isPlacementPending || plan.pending || mixing.value || !!roads.value?.busy
+);
 const message = ref(''),
   cameraMode = ref<'pan' | 'orbit' | 'pick'>('pick');
 const mode = ref<Mode>(entry.draft?.kind ?? 'inspect');
@@ -202,6 +206,7 @@ const invalid = computed(() =>
     : routing.value && !!a.value && !!b.value && !!quote.value.issue
 );
 const preview = computed(() => {
+  if (mode.value === 'road') return roads.value?.outline ?? [];
   if (drawing.value) {
     const points = corners.value.slice();
     if (points.length >= 3) points.push(points[0]);
@@ -236,12 +241,18 @@ function zoom(n: number) {
 function draw() {
   view?.draw(
     preview.value,
-    invalid.value ? '#ff5e55' : sizing.value || drawing.value ? '#68eeff' : tool.value.color
+    invalid.value || mode.value === 'road'
+      ? '#ff5e55'
+      : sizing.value || drawing.value
+        ? '#68eeff'
+        : tool.value.color
   );
 }
 watch([preview, invalid, tool], draw);
 const reach = computed(() => placementReach(design.value));
-watch([mode, reach], ([next, radius]) => view?.showReach(next === 'structure' ? radius : 0));
+watch([mode, reach], ([next, radius]) =>
+  view?.showReach(next === 'structure' ? radius : next === 'road' ? 80 : 0)
+);
 function project(p: Point2, h = 0, y?: number) {
   revision.value;
   return view?.project(p, h, y) ?? { display: 'none' };
@@ -356,6 +367,7 @@ function cancelPlacement() {
 function change(next: Mode, focus = '') {
   if (locked.value) return;
   if (mode.value === 'rooms' && next !== 'rooms') frame(station.value?.position, 22);
+  if (next === 'road' && mode.value === 'road') resize();
   cancelPlacement();
   drawing.value = false;
   corners.value = [];
@@ -418,7 +430,9 @@ const haulTip = computed(() => {
     Math.max(distance(home, start), distance(home, end), distance(start, end)) > ROVER_DRIVE.range
   )
     return 'Outside the ' + ROVER_DRIVE.range + ' m operating range. This order will wait.';
-  return 'Keep the ground loaded and both docks clear. The rover repeats while enabled.';
+  return production.data.roads?.edges.length
+    ? 'Haulers use connected roads automatically. Keep approaches and docks clear.'
+    : 'Use Roads for a faster route between docks. The hauler repeats while enabled.';
 });
 function haul() {
   if (locked.value) return;
@@ -588,6 +602,8 @@ watch(
   }
 );
 const guidance = computed(() => {
+  if (mode.value === 'road')
+    return 'Freight roads carry haulers in both directions. Add an arm to a junction or draw across a road for a roundabout. Raise the span to pass over it. Switch to Pan or hold Shift to move the view.';
   if (mode.value === 'haul') return haulIssue.value || haulTip.value;
   if (mode.value === 'rooms') return 'Drag one room onto another, or tap two rooms to swap.';
   if (mode.value === 'inspect' && !sites.value.length)
@@ -660,6 +676,8 @@ interface Gesture {
   line?: string;
   bend?: number;
   room?: number;
+  roadHandle?: string;
+  roadHeight?: number;
   corner?: number;
   originalCorner?: Point2;
   start?: Point2;
@@ -670,8 +688,14 @@ let gesture: Gesture | undefined;
 function target(e: PointerEvent) {
   return document
     .elementFromPoint(e.clientX, e.clientY)
-    ?.closest<HTMLElement>('[data-pin],[data-bend],[data-route],[data-room],[data-corner]')
-    ?.dataset;
+    ?.closest<HTMLElement>(
+      '[data-pin],[data-bend],[data-route],[data-room],[data-corner],[data-road-pin]'
+    )?.dataset;
+}
+function roadTarget(e: PointerEvent, g: Gesture) {
+  if (g.moved && g.roadHeight !== undefined) return view?.plane(e.clientX, e.clientY, g.roadHeight);
+  if (roads.value?.pickingSection) return view?.road(e.clientX, e.clientY) ?? ground(e);
+  return ground(e);
 }
 function ground(e: PointerEvent) {
   return view?.surface(e.clientX, e.clientY);
@@ -680,6 +704,7 @@ function down(e: PointerEvent) {
   if (locked.value || gesture || !view) return;
   const hit = target(e);
   const camera = e.button === 2 ? 'orbit' : e.shiftKey || e.button === 1 ? 'pan' : cameraMode.value;
+  if (mode.value === 'road' && camera === 'pick') roads.value?.record();
   const start = ground(e);
   const pin =
     hit?.pin ??
@@ -695,7 +720,10 @@ function down(e: PointerEvent) {
     originalCorner: hit?.corner !== undefined ? corners.value[Number(hit.corner)] : undefined,
     room: hit?.room !== undefined ? Number(hit.room) : undefined,
     bend: hit?.bend !== undefined ? Number(hit.bend) : undefined,
-    start,
+    start: hit?.roadPin !== undefined ? roads.value?.pins[Number(hit.roadPin)]?.point : start,
+    roadHeight: hit?.roadPin !== undefined ? roads.value?.pins[Number(hit.roadPin)]?.y : undefined,
+    roadHandle:
+      hit?.roadPin !== undefined ? roads.value?.pins[Number(hit.roadPin)]?.label : undefined,
     before: copy(draft.value),
     moved: false,
   };
@@ -721,8 +749,12 @@ function move(e: PointerEvent) {
     refresh();
     return;
   }
-  const p = ground(e);
+  const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
   if (!p) return;
+  if (mode.value === 'road') {
+    roads.value?.pick(p, g.start, g.roadHandle);
+    return;
+  }
   if (mode.value === 'structure') {
     if (drawing.value) {
       if (g.corner !== undefined) corners.value[g.corner] = mark(p);
@@ -776,6 +808,7 @@ function up(e: PointerEvent, cancel = false) {
   const size = sizing.value;
   sizing.value = undefined;
   if (cancel) {
+    if (mode.value === 'road' && g.camera === 'pick') roads.value?.restore();
     if (g.corner !== undefined && g.originalCorner) corners.value[g.corner] = g.originalCorner;
     draft.value = g.before;
     return;
@@ -789,7 +822,17 @@ function up(e: PointerEvent, cancel = false) {
     }
     return;
   }
-  const p = ground(e);
+  const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
+  if (mode.value === 'road') {
+    const node = hit?.roadPin !== undefined ? roads.value?.pins[Number(hit.roadPin)] : undefined;
+    if (!g.moved && (node?.label === 'A' || node?.label === 'B')) return;
+    roads.value?.pick(
+      g.moved ? p : (node?.point ?? p),
+      g.moved ? g.start : undefined,
+      g.roadHandle
+    );
+    return;
+  }
   if (mode.value === 'structure') {
     if (drawing.value) {
       if (g.corner !== undefined) {
@@ -821,12 +864,15 @@ function up(e: PointerEvent, cancel = false) {
   if (line) edit(line);
   else inspect(id);
 }
+watch(() => mode.value === 'road', resize, { flush: 'post' });
 function resize() {
+  const split = mode.value === 'road' && innerHeight <= 540 && innerWidth >= 700;
   view?.setViewport(
-    inspectorLayout?.matches && commandPanel.value
+    (inspectorLayout?.matches || split) && commandPanel.value
       ? (commandPanel.value.getBoundingClientRect().left - 12) / innerWidth
       : 1
   );
+  if (mode.value === 'road') view?.frameRoads();
   if (mode.value === 'rooms') frame(station.value?.position, 10, true);
   else refresh();
 }
@@ -838,6 +884,8 @@ function key(e: KeyboardEvent) {
   )
     return;
   if (planning.value) {
+    if (e.key !== 'Escape' && (e.target as HTMLElement)?.closest?.('.studio[role="dialog"]'))
+      return;
     e.stopImmediatePropagation();
     if (e.key === 'Escape' && !locked.value) planning.value = false;
     return;
@@ -846,6 +894,11 @@ function key(e: KeyboardEvent) {
   const input = (e.target as HTMLElement)?.closest?.('input,select,textarea');
   e.stopImmediatePropagation();
   if ((input && e.key !== 'Escape') || locked.value || e.repeat) return;
+  if (mode.value === 'road' && e.code === 'Backspace') {
+    e.preventDefault();
+    roads.value?.undo();
+    return;
+  }
   if (e.code === 'Escape' || e.code === 'KeyN') {
     e.preventDefault();
     finish();
@@ -891,6 +944,7 @@ onBeforeUnmount(() => {
 <template>
   <section
     class="world"
+    :class="{ freight: mode === 'road' }"
     data-testid="world-build-view"
     :style="{ '--accent': routing ? tool.color : '#79e4fb' }"
   >
@@ -905,6 +959,23 @@ onBeforeUnmount(() => {
       @pointercancel="up($event, true)"
       @lostpointercapture="up($event, true)"
     >
+      <template v-if="mode === 'road'">
+        <button
+          v-for="(marker, i) in roads?.pins"
+          :key="marker.point.id"
+          :data-road-pin="i"
+          class="pin handle road-pin"
+          :class="{
+            chosen: marker.label === 'A' || marker.label === 'B',
+            active: Number(marker.label) === (roads?.selected ?? -1) + 1,
+          }"
+          :style="project(marker.point, 0.18, marker.y)"
+          :aria-label="'Road point ' + marker.label + ' ' + (i + 1)"
+          @click="!$event.detail && roads?.pick(marker.point, undefined, marker.label)"
+        >
+          {{ marker.label }}
+        </button>
+      </template>
       <template v-if="drawing">
         <button
           v-for="(style, i) in cornerHandles"
@@ -995,6 +1066,9 @@ onBeforeUnmount(() => {
             <WorldBuildIcon name="terrain" />
             Terrain
           </button>
+          <button :aria-pressed="mode === 'road'" @click="change('road')">
+            <WorldBuildIcon name="road" /> Roads
+          </button>
           <button
             v-for="k in kinds"
             :key="k"
@@ -1024,7 +1098,11 @@ onBeforeUnmount(() => {
         <button @click="zoom(1.25)" aria-label="Zoom out" title="Zoom out">
           <WorldBuildIcon name="zoomOut" />
         </button>
-        <button @click="frame()" aria-label="Center on player" title="Center on player">
+        <button
+          @click="mode === 'road' ? resize() : frame()"
+          aria-label="Center on player"
+          title="Center on player"
+        >
           <WorldBuildIcon name="center" />
         </button>
         <button
@@ -1069,13 +1147,15 @@ onBeforeUnmount(() => {
         <strong>{{
           mode === 'rooms'
             ? 'Living quarters'
-            : mode === 'structure'
-              ? design.name
-              : routing
-                ? tool.name
-                : mode === 'haul'
-                  ? 'Rover route'
-                  : 'Manage'
+            : mode === 'road'
+              ? 'Freight roads'
+              : mode === 'structure'
+                ? design.name
+                : routing
+                  ? tool.name
+                  : mode === 'haul'
+                    ? 'Rover route'
+                    : 'Manage'
         }}</strong>
         <span v-if="message" class="command-message">{{ message }}</span>
         <InfoTooltip
@@ -1095,6 +1175,7 @@ onBeforeUnmount(() => {
           Back
         </button>
       </div>
+      <RoadTools v-if="mode === 'road'" ref="roads" :locked="locked" @mix="craft('mix_concrete')" />
       <template v-if="mode === 'inspect'">
         <WorldStation
           v-if="station"
@@ -1560,6 +1641,25 @@ footer :deep(.row + .row),
   padding: 5px;
   min-height: 44px;
 }
+.world .pin.road-pin {
+  width: 32px;
+  min-height: 32px;
+  justify-content: center;
+  font-size: 17px;
+  border-color: #81d9ee;
+  font-variant-numeric: tabular-nums;
+}
+.world .pin.road-pin.active {
+  background: #ffce83;
+  color: #162430;
+  border-color: #fff1c5;
+  font-weight: 700;
+}
+.world .pin.road-pin.chosen {
+  background: #71def4;
+  color: #071b24;
+  font-weight: 700;
+}
 .world .pin.room {
   font-size: 14px;
   min-height: 44px;
@@ -1623,7 +1723,7 @@ footer :deep(.row + .row),
   }
   header .row:first-child {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   header .row:last-child {
     flex-direction: column;
@@ -1820,6 +1920,61 @@ footer :deep(.row + .row),
   }
   .world:has(.command-panel.expanded) > .world-toolbar {
     visibility: hidden;
+  }
+}
+@media (min-width: 700px) and (max-height: 540px) {
+  .world.freight > footer.command-panel {
+    width: 320px;
+    top: 76px;
+    max-height: none;
+    bottom: 6px;
+    left: auto;
+    right: 6px;
+    transform: none;
+  }
+  .freight .dock-bar,
+  .freight .command-panel > .prompt {
+    display: none;
+  }
+  .freight .navigation {
+    top: auto;
+    bottom: 6px;
+    left: 6px;
+    right: auto;
+    width: max-content;
+    grid-template-columns: repeat(5, minmax(44px, auto));
+  }
+  .freight header {
+    max-width: calc(100% - 12px);
+    top: 6px;
+    gap: 7px;
+    padding: 5px;
+  }
+  .freight header .row {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+  .freight header .row button {
+    font-size: 12px;
+    gap: 2px;
+    padding-inline: 4px;
+  }
+  .freight header .row button :deep(.build-icon) {
+    width: 15px;
+  }
+  .freight :deep(.roads) {
+    padding: 6px 8px 0;
+    font-size: 12px;
+    gap: 5px;
+  }
+  .freight :deep(.tabs button) {
+    gap: 4px;
+    padding-inline: 3px;
+  }
+}
+@media (min-width: 700px) and (max-width: 750px) and (max-height: 540px) {
+  .freight header .row button {
+    flex-direction: column;
   }
 }
 </style>

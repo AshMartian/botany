@@ -52,7 +52,15 @@ export function advanceRoverService(
     phase: unit.cargo ? 'to-destination' : 'to-source',
     dockSeconds: ROVER_DRIVE.dockSeconds,
   });
-  if (!unit.service && unit.energyWh <= ROVER_BATTERY_WH * 0.25) {
+  // Finish the current carriageway before diverting for a routine top-up.
+  // Replacing a live route mid-circle can strand the truck on a turn with
+  // no legal drive off the deck. Empty-battery rescue remains available.
+  const onRoad = motion.path[motion.waypoint]?.lane && motion.path[motion.waypoint - 1]?.lane;
+  if (
+    !unit.service &&
+    unit.energyWh <= ROVER_BATTERY_WH * 0.25 &&
+    (!onRoad || unit.energyWh <= 0)
+  ) {
     const pad = pads
       .filter(
         (p) => p.enabled && groundDistance(p.position, context.home, context.environment) <= 80
@@ -76,7 +84,8 @@ export function advanceRoverService(
     }
     return false;
   }
-  const pad = pads.find((p) => p.id === unit.service!.padId);
+  const { padId } = unit.service;
+  const pad = pads.find((p) => p.id === padId);
   if (!pad) {
     delete unit.service;
     resetRoute(unit);
@@ -115,6 +124,10 @@ export function advanceRoverService(
     if (!rescue)
       unit.energyWh = Math.max(0, unit.energyWh - (wheelWork * 2000) / (3600 * ROVER_DRIVE.speed));
     wear(unit, wheelWork / 50);
+    if (result === 'unloaded') {
+      unit.status = 'Service route unloaded · cargo retained';
+      return true;
+    }
     if (result === 'blocked') {
       motion.path = [];
       motion.waypoint = 0;

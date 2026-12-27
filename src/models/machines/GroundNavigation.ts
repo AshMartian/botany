@@ -1,8 +1,13 @@
 import type { Point2, WorldPoint } from './Spatial';
+import { mapRoads, type RoadNetwork } from '../building/RoadNetwork';
+import { roadObstacles, roadSurface, roadTrip, type DrivePoint } from './RoadDriving';
 
 /** An engine-independent terrain/clearance contract, usable by other ground vehicles. */
 export interface GroundObstacle extends Point2 {
   id: string;
+  mobile?: boolean;
+  onLane?: boolean;
+  y?: number;
   radius: number;
 }
 export interface GroundAgentProfile {
@@ -13,6 +18,9 @@ export interface GroundAgentProfile {
 }
 export interface GroundEnvironment {
   frame?: GroundFrame;
+  roads?: RoadNetwork;
+  vehicleId?: string;
+  loaded?: (point: Point2) => boolean;
   profile?: GroundAgentProfile;
   sample: (point: Point2) => number | null;
   obstacles: readonly GroundObstacle[];
@@ -28,7 +36,7 @@ export interface DockEnvelope extends Point2 {
 }
 export interface GroundRoute {
   status: 'ready' | 'blocked' | 'unloaded';
-  points: WorldPoint[];
+  points: DrivePoint[];
   reason: string;
   length: number;
 }
@@ -55,6 +63,9 @@ export function localGround(environment: GroundEnvironment): GroundEnvironment {
   if (!frame) return environment;
   return {
     profile: environment.profile,
+    roads: environment.roads && mapRoads(environment.roads, frame.project),
+    vehicleId: environment.vehicleId,
+    loaded: environment.loaded && ((p) => environment.loaded?.(frame.unproject(p)) ?? false),
     obstacles: environment.obstacles.map((obstacle) => ({
       ...obstacle,
       ...frame.project(obstacle),
@@ -129,11 +140,11 @@ export function segmentClear(a: Point2, b: Point2, environment: GroundEnvironmen
       localGround(environment)
     );
   const profile = environment.profile ?? ROVER_DRIVE;
+  const blocked = (obstacle: GroundObstacle) =>
+    circleDistance(a, b, obstacle) < obstacle.radius + profile.radius + profile.clearance;
   if (
-    environment.obstacles.some(
-      (obstacle) =>
-        circleDistance(a, b, obstacle) < obstacle.radius + profile.radius + profile.clearance
-    )
+    environment.obstacles.some(blocked) ||
+    (environment.roads && roadObstacles(environment.roads).some(blocked))
   )
     return false;
   const length = distance(a, b),
@@ -221,7 +232,7 @@ export function planGroundRoute(
     );
     return {
       ...route,
-      points: route.points.map((point) => ({ ...frame.unproject(point), y: point.y })),
+      points: route.points.map((point) => ({ ...point, ...frame.unproject(point), y: point.y })),
     };
   }
   const startY = height(from, environment),
@@ -322,8 +333,37 @@ export function planDockRoute(
     );
     return {
       ...route,
-      points: route.points.map((point) => ({ ...frame.unproject(point), y: point.y })),
+      points: route.points.map((point) => ({ ...point, ...frame.unproject(point), y: point.y })),
     };
+  }
+  if (environment.roads?.edges.length) {
+    const access = {
+      ...environment,
+      roads: undefined,
+      obstacles: [...environment.obstacles, ...roadObstacles(environment.roads)],
+    };
+    // A truck passing the far exit now will have moved by arrival.
+    // The actuator sweeps each step again using live traffic positions.
+    const departure = { ...access, obstacles: access.obstacles.filter((o) => !o.onLane) };
+    const route = roadTrip(
+      from,
+      dock,
+      environment,
+      (p) => planGroundRoute(from, p, access),
+      (p) => planDockRoute(p, dock, departure)
+    );
+    if (route) return route;
+    const terrain = height(from, environment);
+    if (
+      roadSurface(environment.roads, from, from.y) !== undefined &&
+      (terrain === null || Math.abs(from.y - terrain) > 0.4)
+    )
+      return {
+        status: 'blocked',
+        points: [],
+        length: 0,
+        reason: 'No road exit · reconnect a ground approach',
+      };
   }
   const angle = Math.atan2(from.z - dock.z, from.x - dock.x),
     radius = dock.radius + (environment.profile ?? ROVER_DRIVE).radius + 0.4;

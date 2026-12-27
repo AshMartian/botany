@@ -1,8 +1,9 @@
-import { isOreItem } from '@/models/inventory/OreModels';
+import { toRaw } from 'vue';
+import { roadSurface } from '@/models/machines/RoadDriving';
+import { updateCargo } from '@/models/building/RoverCargo';
 import { Ray } from '@babylonjs/core';
 import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
-import { coatedMetal } from '@/models/scene/SurfaceMaterials';
-import { MeshBuilder, Quaternion, Scene, TransformNode, Vector3 } from '@babylonjs/core';
+import { type Mesh, Quaternion, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -40,6 +41,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
       const box = mesh.getBoundingInfo().boundingBox;
       obstacles.push({
         id: mesh.id,
+        y: box.centerWorld.y,
         x: box.centerWorld.x + origin.x,
         z: box.centerWorld.z + origin.z,
         radius: Math.hypot(box.extendSizeWorld.x, box.extendSizeWorld.z),
@@ -49,6 +51,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
     if (player)
       obstacles.push({
         id: 'player',
+        y: player.position.y,
         x: player.position.x + origin.x,
         z: player.position.z + origin.z,
         radius: 0.65,
@@ -56,7 +59,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
     for (const root of scene.transformNodes) {
       if (root.metadata?.resident && root.isEnabled()) {
         const p = root.getAbsolutePosition();
-        obstacles.push({ id: root.id, x: p.x + origin.x, z: p.z + origin.z, radius: 0.55 });
+        obstacles.push({ id: root.id, y: p.y, x: p.x + origin.x, z: p.z + origin.z, radius: 0.55 });
       }
     }
   }
@@ -64,6 +67,10 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
     engineOrigin: { x: origin.x, z: origin.z },
     ground: {
       obstacles,
+      roads: toRaw(useProductionStore().data.roads),
+      loaded: (point) =>
+        window.terrainManager?.sampleHeightAtEngine(point.x - origin.x, point.z - origin.z)?.y !==
+        undefined,
       sample: (point) => {
         const engine = WorldManager.toEngine(new Vector3(point.x, 0, point.z));
         const x = engine.x,
@@ -99,7 +106,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
 interface DisplayState {
   root: TransformNode;
   motion: RoverVisualMotion;
-  cargo: ReturnType<typeof MeshBuilder.CreateBox>;
+  cargo?: Mesh;
   frame?: string;
 }
 const started = new WeakSet<Scene>();
@@ -146,18 +153,8 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
       live.add(site.id);
       let display = displays.get(site.id);
       if (!display || display.root !== root) {
-        const cargo = MeshBuilder.CreateBox(
-          `cargo_${site.id}`,
-          { width: 1.35, height: 0.3, depth: 1.5 },
-          scene
-        );
-        cargo.parent = root;
-        cargo.position.set(0, 1.55, 0.3);
-        cargo.isPickable = false;
-        const material = coatedMetal(scene, `cargo_${site.id}`, '#b8783c');
-        cargo.material = material;
-        root.onDisposeObservable.addOnce(() => material.dispose());
-        display = { root, motion: createRoverVisual(target), cargo, frame: frame?.id };
+        display?.cargo?.dispose();
+        display = { root, motion: createRoverVisual(target), frame: frame?.id };
         displays.set(site.id, display);
       }
       if (display.frame !== frame?.id) {
@@ -166,7 +163,12 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
       }
       advanceRoverVisual(display.motion, target, dt);
       const visual = display.motion;
-      const pose = groundPose(visual.world, visual.heading, ground.sample);
+      // Solve suspension against the same deck as the powered drive. Choose
+      // by elevation so a rover below an overpass stays on its own surface.
+      const surface: typeof ground.sample = ground.roads?.edges.length
+        ? (p) => roadSurface(ground.roads, p, visual.world.y, ground.sample) ?? ground.sample(p)
+        : ground.sample;
+      const pose = groundPose(visual.world, visual.heading, surface);
       root.setEnabled(!!pose);
       if (!pose) continue;
       root.position.set(visual.world.x - planeOrigin.x, pose.y, visual.world.z - planeOrigin.z);
@@ -188,7 +190,7 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
           for (let i = 0; i < 2; i++) {
             mesh.computeWorldMatrix(true);
             const center = mesh.getAbsolutePosition();
-            const terrainY = ground.sample({
+            const terrainY = surface({
               x: center.x + planeOrigin.x,
               z: center.z + planeOrigin.z,
             });
@@ -202,13 +204,14 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
           mesh.metadata.roverSuspensionOffset = mesh.position.y - restY;
           mesh.metadata.roverSuspensionLimit = limit;
         }
-      display.cargo.setEnabled(!!unit.cargo && !isOreItem(unit.cargo.itemId));
-      if (unit.cargo) display.cargo.scaling.y = unit.cargo.quantity / 4;
+      display.cargo = updateCargo(root, site.id, display.cargo, unit.cargo);
       root.metadata = {
         ...root.metadata,
         isMobile: true,
         globalPosition: { ...motion.position },
         drivePhase: motion.phase,
+        onRoad:
+          roadSurface(ground.roads, visual.world, visual.world.y, ground.sample) !== undefined,
         renderedGlobalPosition: {
           ...(frame ? frame.unproject(visual.world) : visual.world),
           y: pose.y,
@@ -237,12 +240,13 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
     }
     for (const [id, display] of displays)
       if (!live.has(id)) {
-        display.cargo.dispose();
+        display.cargo?.dispose();
         displays.delete(id);
       }
   });
   const stop = () => {
     if (observer) scene.onBeforeRenderObservable.remove(observer);
+    for (const display of displays.values()) display.cargo?.dispose();
     displays.clear();
     started.delete(scene);
   };

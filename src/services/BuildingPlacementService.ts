@@ -1,3 +1,4 @@
+import { freightConflict } from './RoadWorks';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeOverlapIssue } from '@/models/biology/DomeSpacing';
 import { planRadius } from '@/models/building/FloorPlan';
@@ -675,6 +676,9 @@ export default class BuildingPlacementService {
       }
     }
     const placedBuildings = this.buildingStore.placedBuildings;
+    this.routeConflict = freightConflict(useProductionStore().data, this.currentBlueprint,
+      this.targetGhostPosition, this.currentRotationY, placedBuildings);
+    if (this.routeConflict) return false;
     const spore = this.currentBlueprint.id === DOME
       ? { position: this.targetGhostPosition, rotation: Quaternion.FromEulerAngles(0, this.currentRotationY, 0) }
       : undefined;

@@ -1,3 +1,4 @@
+import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
 import { validTransitPlans, type RoutePlan } from '@/models/building/TransitPlan';
 import type { FloorPlan } from '@/models/building/FloorPlan';
 import {
@@ -109,6 +110,7 @@ export interface ProductionState {
   version: 1;
   lines?: SiteLine[];
   transitPlans?: RoutePlan[];
+  roads?: RoadNetwork;
   excavation?: ExcavationState;
   ore?: OreState;
   units: Record<string, ProductionUnit>;
@@ -352,7 +354,10 @@ export function advanceProduction(
       if (unit.motion) {
         if (navigation) {
           const before = unit.motion.odometer + (unit.motion.turnOdometer ?? 0);
-          brakeGroundMotion(unit.motion, 1, navigation.ground);
+          brakeGroundMotion(unit.motion, 1, {
+            ...navigation.ground,
+            roads: state.roads ?? navigation.ground.roads,
+          });
           const work = unit.motion.odometer + (unit.motion.turnOdometer ?? 0) - before;
           unit.energyWh = Math.max(
             0,
@@ -505,13 +510,14 @@ export function advanceProduction(
       const obstacles = sites
         .filter((other) => other.id !== site.id)
         .map((other) => {
-          const point =
-            other.blueprintId === 'hauler_01'
-              ? (state.units[other.id]?.motion?.position ??
-                worldPosition(other, navigation.engineOrigin))
-              : worldPosition(other, navigation.engineOrigin);
+          const driving =
+            other.blueprintId === 'hauler_01' ? state.units[other.id]?.motion : undefined;
+          const point = driving?.position ?? worldPosition(other, navigation.engineOrigin);
           return {
             id: other.id,
+            mobile: other.blueprintId === 'hauler_01',
+            onLane: driving?.path[driving.waypoint]?.lane,
+            y: point.y,
             x: point.x,
             z: point.z,
             radius:
@@ -538,6 +544,8 @@ export function advanceProduction(
         itemId,
         environment: {
           ...navigation.ground,
+          roads: state.roads ?? navigation.ground.roads,
+          vehicleId: site.id,
           obstacles: [...obstacles, ...navigation.ground.obstacles],
           bounds: { center: home, radius: ROVER_DRIVE.range },
         },
@@ -748,6 +756,8 @@ export function restoreProduction(value: unknown): ProductionState {
       new Set(state.lines.map((l) => l.id)).size !== state.lines.length)
   )
     throw new Error('Invalid site plan.');
+  if (state.roads !== undefined && !validRoads(state.roads))
+    throw new Error('Invalid road network.');
   if (state.transitPlans !== undefined && !validTransitPlans(state.transitPlans))
     throw new Error('Invalid district route settings.');
   if (state.excavation !== undefined && !isExcavation(state.excavation))

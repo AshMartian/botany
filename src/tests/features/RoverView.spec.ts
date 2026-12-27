@@ -1,7 +1,8 @@
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { NullEngine, Scene, TransformNode, Vector3 } from '@babylonjs/core';
+import { updateCargo } from '@/models/building/RoverCargo';
 import WorldManager from '@/models/terrain/WorldManager';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
 import { startRovers } from '@/services/RoverService';
@@ -25,6 +26,43 @@ afterEach(() => {
   scene.dispose();
   engine.dispose();
   vi.restoreAllMocks();
+});
+it('seats every load inside the bed using one batch and releases replaced cargo', () => {
+  const root = new TransformNode('bed', scene);
+  let display: ReturnType<typeof updateCargo>;
+  for (const itemId of ['regolith', 'wire', 'iron']) {
+    let previousHeight = 0;
+    for (let quantity = 1; quantity <= 4; quantity++) {
+      const cargo = { itemId, quantity, remaining: 0 };
+      const before = display;
+      const mesh = required(updateCargo(root, 'carrier', before, cargo));
+      if (before) expect(before.isDisposed()).toBe(true);
+      display = mesh;
+      mesh.computeWorldMatrix(true);
+      const { minimumWorld: low, maximumWorld: high } = mesh.getBoundingInfo().boundingBox;
+      expect(low.y).toBeCloseTo(0.875);
+      expect(Math.max(Math.abs(low.x), high.x)).toBeLessThan(0.758);
+      expect(low.z).toBeGreaterThan(-0.639);
+      expect(high.z).toBeLessThan(1.235);
+      if (itemId === 'regolith') expect(high.y).toBeGreaterThan(previousHeight);
+      previousHeight = high.y;
+      expect(mesh.metadata.quantity).toBe(quantity);
+      expect(mesh.subMeshes).toHaveLength(1);
+      expect(mesh.getTotalIndices() / 3).toBeLessThan(8000);
+      expect(mesh.isPickable).toBe(false);
+      expect(root.getChildMeshes()).toHaveLength(1);
+      expect(scene.materials.filter((m) => m.name === 'cargo_carrier')).toHaveLength(1);
+      expect(updateCargo(root, 'carrier', display, cargo)).toBe(mesh);
+      updateCargo(root, 'carrier', display, undefined);
+      expect(mesh.isEnabled()).toBe(false);
+      updateCargo(root, 'carrier', display, cargo);
+      expect(mesh.isEnabled()).toBe(true);
+      updateCargo(root, 'carrier', display, { ...cargo, itemId: 'iron_ore' });
+      expect(mesh.isEnabled()).toBe(false);
+    }
+  }
+  root.dispose();
+  expect(scene.materials.some((m) => m.name === 'cargo_carrier')).toBe(false);
 });
 it('renders committed vehicle motion and restores the same world location after origin changes', async () => {
   const buildings = useBuildingStore(),
@@ -216,6 +254,7 @@ it.each([
   { heading: 1.6, terrain: 'plane' },
   { heading: 0, terrain: 'crest' },
   { heading: 0.7, terrain: 'crest' },
+  { heading: -Math.PI / 2, terrain: 'bridge' },
 ])(
   'keeps all six rendered wheels grounded on driveable $terrain at heading $heading',
   async ({ heading, terrain }) => {
@@ -237,7 +276,7 @@ it.each([
       progress: 0,
       motion: {
         version: 1,
-        position: { x: 1000, y: 0, z: 2000 },
+        position: { x: 1000, y: terrain === 'bridge' ? 4 : 0, z: 2000 },
         heading,
         odometer: 0,
         path: [],
@@ -246,16 +285,32 @@ it.each([
         dockSeconds: 0,
       },
     };
+    const roads =
+      terrain === 'bridge'
+        ? {
+            nodes: [
+              { x: 990, y: 2, z: 2002.1, id: 'w' },
+              { x: 1010, y: 6, z: 2002.1, id: 'e' },
+            ],
+            edges: [{ id: 'span', from: 'w', to: 'e', lift: 0, heights: [2, 6], piers: [] }],
+          }
+        : undefined;
     const sample = (p: { x: number; z: number }) =>
-      terrain === 'crest'
-        ? 0.06 * Math.cos(((p.z - 2000) * Math.PI) / 0.9)
-        : 0.1 * (p.x - 1000) + 0.2 * (p.z - 2000);
+      terrain === 'bridge'
+        ? 4 + 0.2 * (p.x - 1000)
+        : terrain === 'crest'
+          ? 0.06 * Math.cos(((p.z - 2000) * Math.PI) / 0.9)
+          : 0.1 * (p.x - 1000) + 0.2 * (p.z - 2000);
     startRovers(scene, () => ({
       engineOrigin: { x: 1000, z: 2000 },
-      ground: { sample, obstacles: [] },
+      ground: { sample: roads ? () => -7 : sample, obstacles: [], roads },
     }));
     scene.onBeforeRenderObservable.notifyObservers(scene);
     const root = required(scene.getTransformNodeByName('placed_slope-truck_root'));
+    if (roads) {
+      expect(root.metadata.onRoad).toBe(true);
+      expect(root.position.y).toBeCloseTo(4);
+    }
     const wheels = root.getChildMeshes().filter((m) => m.metadata?.roverWheel);
     expect(wheels).toHaveLength(6);
     for (const wheel of wheels) {
