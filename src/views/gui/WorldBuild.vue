@@ -2664,6 +2664,7 @@ footer :deep(.row + .row),
   color: #8ceaff;
 }
 .drone b {
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .flight-strip kbd {
@@ -2705,8 +2706,9 @@ footer :deep(.row + .row),
 @media (max-width: 580px) and (orientation: portrait) {
   .flight-strip {
     position: static;
-    gap: 10px;
-    padding: 4px 10px;
+    margin-left: 106px;
+    gap: 8px;
+    padding: 4px 8px;
     font-size: 11px;
   }
   .flight-strip .build-icon {

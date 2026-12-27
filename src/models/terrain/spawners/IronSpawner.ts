@@ -17,6 +17,7 @@ import {
   VertexBuffer,
 } from '@babylonjs/core';
 import type { ResourceNode } from '@/stores/terrainStore';
+import { surfaceResourceSize } from '../SurfaceResources';
 import { Spawner } from '../Spawner';
 import alea from 'alea';
 import { Iron } from '@/models/inventory/items/resources/Iron';
@@ -59,13 +60,6 @@ export class IronSpawner extends Spawner {
   private activeChipTimers: Set<number> = new Set();
   private meshesAwaitingPhysics: Array<{ mesh: Mesh; isLoose: boolean }> = [];
   private physicsCheckInterval: number | null = null;
-
-  // Configure probabilities and quantities
-  private PROBABILITY = {
-    LOOSE_IRON: 0.8, // 80% chance for loose iron pieces
-    DEPOSIT_MIN_QUANTITY: 30,
-    DEPOSIT_MAX_QUANTITY: 120,
-  };
 
   constructor(scene: Scene) {
     super(scene);
@@ -175,76 +169,6 @@ export class IronSpawner extends Spawner {
 
   getResourceType() {
     return 'iron';
-  }
-
-  calculateProbability(chunkX: number, chunkY: number, noiseValue: number): number {
-    // Base 50% chance, up to 40% based on noise value
-    return 0.5 + noiseValue * 0.7;
-  }
-
-  getMinimumCount(): number {
-    return 1; // At least 1 iron deposit per chunk
-  }
-
-  getMaximumCount(): number {
-    return 5; // Maximum 5 iron deposits per chunk
-  }
-
-  /**
-   * Create a single iron resource node
-   */
-  protected createResourceNode(
-    chunkX: number,
-    chunkY: number,
-    index: number,
-    width: number,
-    height: number,
-    seed: string,
-    noise3D: (x: number, y: number, z: number) => number
-  ): ResourceNode {
-    const rng = alea(`${seed}_${this.getResourceType()}_${index}`);
-
-    // Position within chunk - ensure edge padding
-    const padding = 10; // Keep resources away from chunk edges
-    const posX = padding + rng() * (width - padding * 2);
-    const posY = padding + rng() * (height - padding * 2);
-
-    // Iron deposits rise above the terrain
-
-    // Generate a value between 0-1 to determine loose vs deposit
-    const randomValue = rng();
-
-    // Determine quantity and whether it's a loose piece
-    // Use clearly defined probability constant
-    const isLoose = randomValue < this.PROBABILITY.LOOSE_IRON;
-
-    const posZ = isLoose ? 0 : 1; // Units above ground
-
-    const quantity = isLoose
-      ? 1 // Loose pieces always have quantity 1
-      : this.PROBABILITY.DEPOSIT_MIN_QUANTITY +
-        Math.floor(
-          rng() * (this.PROBABILITY.DEPOSIT_MAX_QUANTITY - this.PROBABILITY.DEPOSIT_MIN_QUANTITY)
-        );
-
-    // Create node ID
-    const nodeId = `${this.getResourceType()}_${chunkX}_${chunkY}_${index}`;
-
-    // console.log(
-    //   `Creating iron node: loose=${isLoose}, quantity=${quantity}, random=${randomValue}, threshold=${this.PROBABILITY.LOOSE_IRON}`
-    // );
-
-    // Create and return the resource node
-    return {
-      nodeId,
-      type: this.getResourceType(),
-      quantity,
-      x: posX,
-      y: posY,
-      z: posZ,
-      mined: false,
-      loose: isLoose,
-    };
   }
 
   /**
@@ -361,7 +285,7 @@ export class IronSpawner extends Spawner {
         }
       } else {
         // Create procedural mesh for deposits
-        const size = 0.5 + (node.quantity / 120) * 1.5;
+        const size = surfaceResourceSize(node);
         mesh = this.createProceduralIronMesh(`resource_${node.nodeId}`, size, node.nodeId, false);
 
         // Reuse one shared procedural PBRMaterial across all deposits

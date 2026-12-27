@@ -82,6 +82,7 @@ function enter() {
     );
     operator.value = { id: props.id };
     open.value = true;
+    window.miniMap?.hide();
     window.addEventListener('keydown', key, true);
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Tool unavailable';
@@ -89,6 +90,7 @@ function enter() {
 }
 function leave() {
   if (!open.value) return;
+  if (open.value && !buildings.worldBuild) window.miniMap?.show();
   window.removeEventListener('keydown', key, true);
   open.value = false;
   operator.value = undefined;
@@ -206,7 +208,7 @@ function key(e: KeyboardEvent) {
               stroke="#c9987660"
               stroke-dasharray="2 3"
             />
-            <g v-if="target && anchor" :transform="'scale(1 1)'">
+            <g v-if="target && anchor">
               <path
                 :d="
                   'M14 5 L' +
@@ -447,6 +449,7 @@ function key(e: KeyboardEvent) {
     gap: 10px;
   }
   .arm-aim label {
+    grid-template-columns: auto 1fr;
     min-width: 115px;
   }
   .arm-feed svg {

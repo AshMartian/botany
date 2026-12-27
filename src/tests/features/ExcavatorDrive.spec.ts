@@ -12,6 +12,8 @@ import {
   type TrackMotion,
 } from '@/models/machines/ExcavatorDrive';
 import { newProduction, unitFor } from '@/models/machines/Production';
+import { setQuarryOrder } from '@/models/machines/QuarryOrders';
+import { setManualFreight } from '@/models/machines/FreightOrders';
 import { newExcavation } from '@/models/terrain/ExcavationState';
 import { saveMovedExcavator, useBuildingStore } from '@/stores/buildingStore';
 
@@ -146,6 +148,7 @@ it('writes a single anchor after validation and never restores a removed or stal
   const db = await openDB('game-buildings'),
     store = 'placed-structures';
   await db.put(store, rig);
+  await db.put(store, { ...rig, id: 'replacement', replacesQuarryId: rig.id });
   const moved = {
     position: { ...rig.position, x: 11 },
     globalPosition: { ...rig.globalPosition, x: 2011 },
@@ -156,7 +159,27 @@ it('writes a single anchor after validation and never restores a removed or stal
     'Stop blocked'
   );
   expect(await db.get(store, rig.id)).toEqual(rig);
-  await save();
+  expect((await db.get(store, 'replacement')).replacesQuarryId).toBe(rig.id);
+  expect(await save()).toBe('replacement');
+  expect((await db.get(store, 'replacement')).replacesQuarryId).toBeUndefined();
+  const fresh = newProduction();
+  setManualFreight(unitFor(fresh, 'truck'), {
+    sourceId: rig.id,
+    destinationId: 'storage',
+    itemId: 'regolith',
+  });
+  setQuarryOrder(
+    fresh,
+    [
+      ...(await db.getAll(store)),
+      { ...rig, id: 'truck', blueprintId: 'hauler_01' },
+      { ...rig, id: 'storage', blueprintId: 'storage_depot_01' },
+    ],
+    rig.id,
+    ['truck'],
+    0
+  );
+  expect(fresh.quarries?.orders[0].sourceId).toBe(rig.id);
   expect(await db.get(store, rig.id)).toEqual({ ...rig, ...moved, anchorVersion: 2 });
   await expect(save()).rejects.toThrow('moved');
   await db.delete(store, rig.id);

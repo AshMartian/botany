@@ -1,3 +1,4 @@
+import { operator } from '@/models/machines/ToolControl';
 import type { Scene } from '@babylonjs/core';
 import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -31,7 +32,10 @@ export function startMachineActivity(scene: Scene) {
         previousCursor !== undefined && cursor !== undefined && cursor > previousCursor;
       oreCursors.set(site.id, cursor);
       const activity = machineActivity({
-        enabled: pilotedExcavator.value !== site.id && machines.isMachineEnabled(site.id),
+        enabled:
+          operator.value?.id !== site.id &&
+          pilotedExcavator.value !== site.id &&
+          machines.isMachineEnabled(site.id),
         powerFraction,
         condition: unit?.condition,
         canWork:

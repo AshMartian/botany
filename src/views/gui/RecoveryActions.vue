@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import type { RecoveryMode } from '@/models/machines/Recovery';
 import { useRecoveryStore } from '@/stores/recoveryStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -10,6 +11,7 @@ const recovery = useRecoveryStore(),
   production = useProductionStore();
 const choice = ref<RecoveryMode>();
 const error = ref('');
+const water = computed(() => useColonyStore().data.stored[props.buildingId] ?? 0);
 const parts = computed(() => recovery.quote(props.buildingId));
 const packIssue = computed(() => recovery.blocked(props.buildingId, 'pack'));
 const salvageIssue = computed(() => recovery.blocked(props.buildingId, 'salvage'));
@@ -59,6 +61,9 @@ async function confirm() {
     <p v-if="choice === 'salvage'">
       Permanently dismantle this structure? Half of each paid material, rounded down, stays here for
       pickup within 8 m. Earthworks are excluded.
+    </p>
+    <p v-if="choice && water > 0 && water < 1" class="issue">
+      Confirming drains {{ water.toFixed(2) }} L. There is less than one full bottle left.
     </p>
     <div v-if="choice" class="controls">
       <button type="button" :disabled="recovery.busy" @click="reset">Cancel</button>

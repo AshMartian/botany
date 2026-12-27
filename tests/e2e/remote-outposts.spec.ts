@@ -35,8 +35,8 @@ test('manage two colonies on the far side of Mars without streaming their meshes
     const { remoteHeight, warmRemoteTerrain } = await import('/src/services/' + api + '.ts');
     const origin = world.getGlobalPlayerPosition();
     const camps = [
-      { id: 'west', name: 'Chryse Stores', cx: 9, cz: 12 },
-      { id: 'east', name: 'Elysium Works', cx: 47, cz: 29 },
+      { id: 'west', name: 'Chryse Stores', cx: 98, cz: 12 },
+      { id: 'east', name: 'Elysium Works', cx: 108, cz: 53 },
     ];
     let speed = 0,
       running = false;
@@ -53,13 +53,20 @@ test('manage two colonies on the far side of Mars without streaming their meshes
     for (const { cx, cz, id, name } of camps) {
       const x = Math.floor((cx * 128 + 64) / 12) * 12 + 6,
         z = Math.floor((cz * 128 + 64) / 12) * 12 + 6;
-      if (Math.hypot(origin.x - x, origin.z - z) < 1500)
+      if (Math.hypot(origin.x - x, origin.z - z) < 7000)
         throw Error('Fixture conflicts with landing site');
-      const grid = Float32Array.from(
-        { length: 128 ** 2 },
-        (_, i) => (cx + (i % 128) * 0.015 + Math.floor(i / 128) * 0.009) / 512
-      );
-      await pin.pinTerrainBase(cx + '_' + cz, grid);
+      // Continue the fixture slope into neighbouring tiles. A lone synthetic
+      // tile against the real elevation map would create a cliff on arrival.
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const grid = Float32Array.from(
+            { length: 128 ** 2 },
+            (_, i) =>
+              (cx + (127 * dx + (i % 128)) * 0.015 + (127 * dz + Math.floor(i / 128)) * 0.009) / 512
+          );
+          await pin.pinTerrainBase(cx + dx + '_' + (cz + dz), grid);
+        }
+      }
       await warmRemoteTerrain(x, z);
       for (const [suffix, blueprintId, dx, dz] of [
         ['', 'excavator_01', 0, 0],
@@ -107,6 +114,36 @@ test('manage two colonies on the far side of Mars without streaming their meshes
         speed = n;
       },
       network: () => machine.openMachine('terr_a', 'terr_a'),
+      visit: async () => {
+        const next = buildings.placedBuildings.find((s: any) => s.replacesQuarryId === 'west');
+        const pos = world.getGlobalPlayerPosition();
+        pos.x = next.globalPosition.x - 12;
+        pos.z = next.globalPosition.z - 14;
+        return w.game.teleportToVirtualPosition(pos);
+      },
+      arrival: () => {
+        const next = buildings.placedBuildings.find((s: any) => s.replacesQuarryId === 'west');
+        const rig = w.scene.getTransformNodeByName('placed_' + next.id + '_root');
+        const here = world.getGlobalPlayerPosition();
+        const error = rig
+          ? Math.hypot(
+              here.x + rig.position.x - next.globalPosition.x,
+              here.z + rig.position.z - next.globalPosition.z
+            )
+          : null;
+        const surfaces = w.scene.meshes
+          .filter((m: any) => m.metadata?.volumetricTerrain && m.isEnabled() && m.isVisible)
+          .map((m: any) => m.name);
+        const y = w.terrainManager.sampleHeightAtEngine(
+          next.globalPosition.x - here.x,
+          next.globalPosition.z - here.z
+        )?.y;
+        return {
+          error,
+          surfaces,
+          difference: y === undefined ? null : Math.abs(next.globalPosition.y - y),
+        };
+      },
       state: () =>
         camps.map(({ cx, cz, id }) => {
           const p = production.data;
@@ -177,7 +214,44 @@ test('manage two colonies on the far side of Mars without streaming their meshes
   await board.locator('summary').click();
   await board.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath('delivery.jpg'), quality: 95 });
+  const mark = board.getByRole('button', { name: 'Mark rig' }).first();
+  await mark.click();
+  await expect(board.getByRole('button', { name: 'Marked' })).toBeVisible();
   await board.locator('button').first().click();
   await expect(page.getByTestId('quarry-panel')).toBeVisible();
+  await page.getByTestId('machine-close-button').click();
+  const prior = (await get())[1].remaining;
+  expect(await page.evaluate(() => (window as any).camps.visit())).toBe(true);
+  const inspect = () => page.evaluate(() => (window as any).camps.arrival());
+  await expect.poll(async () => (await inspect()).surfaces.length).toBeGreaterThan(0);
+  const arrival = await inspect();
+  console.log('After travel', arrival);
+  expect(arrival.error).toBeLessThan(0.01);
+  expect(arrival.difference).toBeLessThan(0.001);
+  expect((await get()).map((s: any) => s.loaded)).toEqual([true, false]);
+  await speed(5);
+  await expect.poll(async () => (await get())[1].remaining).toBeLessThan(prior);
+  await speed(0);
+  await expect(page.locator('.travel-waypoint')).toBeVisible();
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const hud = page.locator('.field .readout');
+    await expect(hud).toBeVisible();
+    const fits = await hud.evaluate((node) => {
+      const waypoint = node.querySelector('.travel-waypoint')?.getBoundingClientRect();
+      return (
+        !!waypoint &&
+        waypoint.top > node.getBoundingClientRect().bottom &&
+        waypoint.right <= innerWidth &&
+        waypoint.bottom <= innerHeight
+      );
+    });
+    expect(fits).toBe(true);
+  }
+  await page.getByRole('button', { name: 'Clear waypoint' }).tap({ timeout: 8000 });
+  await expect(page.locator('.travel-waypoint')).toBeHidden();
   expect(errors).toEqual([]);
 });

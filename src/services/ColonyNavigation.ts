@@ -17,6 +17,7 @@ export function colonyNavigation(
   if (activeOreFrame() === 'raster') {
     const floor = excavatedGround(state);
     const origin = nav.engineOrigin;
+    const obstacles = nav.ground.obstacles;
     const top = (x: number, z: number) =>
       window.terrainManager?.sampleHeightAtEngine(x - origin.x, z - origin.z)?.y ??
       remoteHeight(x, z);
@@ -30,7 +31,10 @@ export function colonyNavigation(
         return y === null ? null : floor(x, z, y);
       },
     };
-    nav.pinQuarry = ({ x, z }) => pinRemoteTerrain(x, z, 6);
+    nav.pinQuarry = async ({ x, z }) => {
+      await pinRemoteTerrain(x, z, 8);
+      nav.ground.obstacles = [...remoteObstacles(), ...obstacles];
+    };
   }
   if (excavation) {
     nav.operate = (site, ledger, shot) => excavation.operate(site, ledger, shot);

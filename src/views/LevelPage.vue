@@ -9,7 +9,6 @@
       ></canvas>
       <WorldBuild v-if="worldBuilding && !isLoading" />
       <TopBar v-show="!inspecting" />
-      <TravelWaypoint v-if="!isLoading && !worldBuilding" />
       <FieldSurvey v-if="!isLoading && !worldBuilding" />
       <MenuLevel />
       <PerformancePanel />
@@ -77,7 +76,6 @@ import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
-import TravelWaypoint from '@/views/gui/TravelWaypoint.vue';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import PerformancePanel from '@/views/gui/PerformancePanel.vue';
@@ -166,7 +164,6 @@ export default defineComponent({
     WorldBuild,
     MobileJoystick,
     TopBar,
-    TravelWaypoint,
     FieldSurvey,
     MenuLevel,
     PerformancePanel,

@@ -219,8 +219,19 @@ export async function saveMovedExcavator(
     throw new Error('Terr-C moved or was removed in another session. Reload the site.');
   const blocked = validate(sites);
   if (blocked) throw new Error(blocked);
+  // A paid handoff belongs to the old stop. Once freight has cleared and
+  // the source drives to a different stop, its next plan must start fresh.
+  const old = saved.globalPosition ?? saved.position;
+  const next = saved.globalPosition ? target.globalPosition : target.position;
+  const successor = sites.find((s) => s.replacesQuarryId === original.id);
+  const detach = successor && Math.hypot(old.x - next.x, old.z - next.z) > 0.01;
+  if (detach) {
+    delete successor.replacesQuarryId;
+    await tx.store.put(successor);
+  }
   await tx.store.put({ ...saved, ...target, anchorVersion: 2 });
   await tx.done;
+  return detach ? successor.id : undefined;
 }
 
 /** Recheck the saved fleet in the same transaction as the insert. Another tab may

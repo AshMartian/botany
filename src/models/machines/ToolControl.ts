@@ -52,23 +52,14 @@ export function toolTarget(anchor: WorldPoint, state: ProductionState, id: strin
   let index = 0;
   // Each shaft advances only into the next overlapping sphere. Recover the
   // face from committed solids after a save, heading change or machine swap.
-  const prefix =
-    'feed:' +
-    anchor.x +
-    ':' +
-    anchor.y +
-    ':' +
-    anchor.z +
-    ':' +
-    aim.heading +
-    ':' +
-    aim.pitch +
-    ':';
+  const collar = ['feed', anchor.x, anchor.y, anchor.z, aim.heading].join(':');
+  // All pitches share the same mouth four metres ahead of the rig.
+  const strokeKey = (n: number) => (n === 0 ? collar : [collar, aim.pitch, n].join(':'));
   if (!bucket) {
     const history = new Set(
       Object.values(state.excavation?.patches ?? {}).flatMap((p) => p.cuts.map((c) => c.id))
     );
-    while (history.has(prefix + index)) index++;
+    while (history.has(strokeKey(index))) index++;
     if (index > 16) return;
   }
   const distance = bucket ? aim.reach : 4 + 1.25 * index * Math.cos(down);
@@ -82,6 +73,6 @@ export function toolTarget(anchor: WorldPoint, state: ProductionState, id: strin
     center,
     radius: bucket ? 1.25 : 1.4,
     index,
-    strokeId: bucket ? undefined : prefix + index,
+    strokeId: bucket ? undefined : strokeKey(index),
   };
 }

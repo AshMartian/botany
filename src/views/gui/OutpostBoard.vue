@@ -5,6 +5,8 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useSupplyStore } from '@/stores/supplyStore';
 import { useMaterialStore } from '@/stores/materialStore';
+import { useNavigationStore } from '@/stores/navigationStore';
+import { stockSize, bufferCapacity } from '@/models/machines/Production';
 import { useQuestStore } from '@/stores/questStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 const production = useProductionStore(),
@@ -18,6 +20,10 @@ function distance(x: number, z: number) {
   const d = Math.hypot(x - from.x, z - from.z);
   return d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m';
 }
+const navigation = useNavigationStore();
+function marked(p: { x: number; z: number }) {
+  return navigation.waypoint?.x === p.x && navigation.waypoint.z === p.z;
+}
 const rows = computed(() => {
   const p = production.data;
   return (p.quarries?.orders ?? []).flatMap((o) => {
@@ -25,19 +31,30 @@ const rows = computed(() => {
     if (!s) return [];
     const next = p.quarryFreight?.some((h) => h.replacementId === s.id && h.phase !== 'delivered');
     const offline = !machines.isMachineEnabled(s.id) || machines.powerGridStats.efficiency <= 0;
+    const rig = p.units[s.id];
+    const blocked =
+      rig?.condition === 0
+        ? 'Repair rig'
+        : rig && stockSize(rig.stock) >= bufferCapacity(s.blueprintId)
+          ? 'Buffer full'
+          : rig?.status?.startsWith('Workface unavailable')
+            ? 'Workface blocked'
+            : '';
     const title = offline
       ? 'Paused'
-      : o.hold
-        ? 'Needs attention'
-        : next
-          ? 'Switching pickup'
-          : o.candidate
-            ? o.budget
-              ? 'Site reserved'
-              : 'Review site'
-            : s.critical
-              ? 'Scouting'
-              : 'Extracting';
+      : blocked
+        ? blocked
+        : o.hold
+          ? 'Needs attention'
+          : next
+            ? 'Switching pickup'
+            : o.candidate
+              ? o.budget
+                ? 'Site reserved'
+                : 'Review site'
+              : s.critical
+                ? 'Scouting'
+                : 'Extracting';
     const routes = o.routes.map((r) => {
       const driver = p.units[r.truckId];
       return {
@@ -57,7 +74,7 @@ const rows = computed(() => {
         routes,
         budget: o.budget,
         range: distance(s.position.x, s.position.z),
-        warning: offline || !!o.hold || (!o.budget && !!o.candidate),
+        warning: !!blocked || offline || !!o.hold || (!o.budget && !!o.candidate),
         name: colony.data.names[s.id] || routes[0]?.to || 'Terr-C',
       },
     ];
@@ -94,10 +111,19 @@ const rows = computed(() => {
           }}{{ d.load ? ' · ' + d.load + ' aboard' : '' }}</small
         >
       </div>
-      <button type="button" @click="quests.openTarget({ inspectId: r.s.id })">
-        {{ r.title === 'Review site' ? 'Review site' : 'Manage Terr-C' }}
-        <WorldBuildIcon name="console" />
-      </button>
+      <div class="actions">
+        <button type="button" @click="quests.openTarget({ inspectId: r.s.id })">
+          {{ r.title === 'Review site' ? 'Review site' : 'Manage Terr-C' }}
+          <WorldBuildIcon name="console" />
+        </button>
+        <button
+          type="button"
+          :aria-pressed="marked(r.s.position)"
+          @click="navigation.setWaypoint(marked(r.s.position) ? null : r.s.position)"
+        >
+          <WorldBuildIcon name="pin" />{{ marked(r.s.position) ? 'Marked' : 'Mark rig' }}
+        </button>
+      </div>
     </section>
   </details>
 </template>
@@ -201,6 +227,16 @@ button {
   border-radius: 7px;
   font: inherit;
   min-height: 42px;
+}
+.actions {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 2fr minmax(98px, 1fr);
+}
+button[aria-pressed='true'] {
+  background: #23574f;
+  color: #a5ffe9;
+  border-color: #8affda;
 }
 button:hover {
   background: #285566;

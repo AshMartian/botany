@@ -142,7 +142,31 @@ Open **Quarry replacement** on a Terr-C in the machine console or drone inspecto
 4. The **first delivery from the replacement** unlocks [automatic deployment](quarry-unlock.jpg) for the colony. Power a Service Depot within 80 m of the current rig. Set a limit of one to five purchases per plan and enable automatic spending. Each replacement uses only enabled Storage Zones within 300 m of its site. At the limit, scouting continues and spending requires approval again.
 5. **Ask before spending** keeps the plan and revokes future purchases. **Stop plan** also stops scouting and cancels pending pickup changes. Any completed purchase and already active route remain. Reassigning the excavator to a different vein or a directed tunnel cancels the plan.
 
-The colony works on loaded surface terrain while the simulation runs. Missing funds, power or a clear approach can hold a plan. Automatic plans retry after 20 active seconds. If a final cut invalidates a site you reviewed, scout again. Explicit tunnels, polar harvesting and water wells keep their existing controls.
+**Travel with a plan running.** Open Terr-A → Quarry network to see each active plan, remaining stock, spending permission, destination inventory and truck activity. Mark the rig for a return trip or select **Manage Terr-C** to review a location and change the spending limit. Missing power, funds or a clear approach hold the plan. Automatic orders retry after 20 active seconds. A final cut can invalidate a proposed site.
+
+Quarries and trucks work anywhere on the surface map while the simulation runs. The sim reads height grids, edits, deposits and the saved excavation solids without loading the district into the scene. An open quarry changes the haul route. A covered tunnel leaves the ground above it drivable. A missing grid takes time to read, so the vehicle or tool waits. Ordinary grid power is still shared. Storage range, dock access and service coverage are local. Closing the game stops the clock.
+
+### Running Terr-C yourself
+
+| Goal | How to do it |
+| --- | --- |
+| Move the same rig | Finish the freight handoff, clear assignments, disconnect lines and enable power. Open **Drive Terr-C** in the console or drone inspector. Steer with WASD, arrows or the touch controls. Space brakes, V changes view, E deploys on clear ground and Esc cancels. The rig keeps its identity, wear and stock. [Driving view](terr-c-drive.jpg) |
+| Dig by hand from the cab | Choose **Operate bucket & drill**. Use A/D for heading and W/S for reach. Tap **Scoop** or press Space. Each stroke needs five powered seconds. One item requires four cubic metres of regolith. Loose spoil stays with the workface. [Bucket view](terr-c-bucket.jpg) |
+| Bore into a hillside | Select **Borer**, choose a heading and set the down angle with W/S or the slider. **Advance drill** feeds the next overlapping cut. The mouth starts 4 m from the rig. Up to 16 advances of 1.25 m extend the shaft. Changing pitch starts a branch at the same mouth. A saved ore assignment uses the guided drill instead. **Resume auto** returns control to the saved order. [Drill view](terr-c-drill.jpg) |
+| Move a disconnected building | Empty storage and remove assignments. **Pack to move** leaves a kit at the site. Collect it within 8 m, then choose **Build / Place** in Inventory. The original bill, charge, wear and factory expansion travel with the kit. Pay only for new earthworks. Foundations, custom housing, rooted habitats and legacy factories stay on site. [Place a kit](packed-building.jpg) |
+| Recover components | **Dismantle** shows the parts before confirmation. Collect the cache within 8 m. Each material returns half its original paid quantity, rounded down. A kit and a salvage cache are mutually exclusive. [Review the quote](salvage-quote.jpg) |
+
+Direct driving and tool operation require the rig's local terrain. Use remote orders for work at distant sites. A work arm is a Terr-C attachment. The player stays at the surface while the cutter advances underground.
+
+### Two-colony travel test
+
+[Survey proposals](outpost-survey.jpg) · [After both deliveries](outpost-delivery.jpg) · [On arrival](outpost-visit.jpg) · [Raised inspection camera](outpost-quarry.jpg)
+
+The [browser scenario](../../tests/e2e/remote-outposts.spec.ts) stages two working districts on sloping saved grids, 9.1 km and 10.6 km from the player. Both start with the automation unlock, a one-rig budget, two units left and exactly one construction bill in local storage. It accelerates production seconds, closes the console, then checks both deliveries. After each colony pays for construction, its store receives the final two units from the old quarry and four from the replacement. On arrival in the first district, the test checks the rig’s position and elevation, the newly rendered cuts and the other district’s continued extraction. It also verifies that the waypoint sits below the objective at tablet and phone widths and can be cleared by touch.
+
+The [headless test](../../src/tests/features/RemoteQuarries.spec.ts) also restarts with an empty terrain cache. It advances both replacement deposits to their last two units and authorizes one more purchase only in the west. The east has supplies and still waits for review. A [separate ore run](../../src/tests/features/RemoteOreDelivery.spec.ts) reloads the truck in transit and accounts for all 48 units of one finite vein.
+
+The [drive](../../tests/e2e/excavator-drive.spec.ts), [arm](../../tests/e2e/work-arm.spec.ts) and [recovery](../../tests/e2e/packed-buildings.spec.ts) checks use player controls. The recovery test builds a truck, carries it through a reload, redeploys it and collects 2 Iron and 1 Wire once.
 
 ### What the tests establish
 

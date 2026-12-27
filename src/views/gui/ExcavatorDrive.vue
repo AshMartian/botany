@@ -81,6 +81,7 @@ function enter() {
     cab = enterExcavator(window.scene, site.value, input, (value) => {
       reading.value = value;
     });
+    window.miniMap?.hide();
     window.addEventListener('keydown', key, true);
     window.addEventListener('keyup', key, true);
     window.addEventListener('blur', stop);
@@ -90,6 +91,7 @@ function enter() {
   }
 }
 function leave() {
+  if (cab && !buildings.worldBuild) window.miniMap?.show();
   window.removeEventListener('keydown', key, true);
   window.removeEventListener('keyup', key, true);
   window.removeEventListener('blur', stop);

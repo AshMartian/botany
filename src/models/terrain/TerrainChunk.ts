@@ -47,6 +47,7 @@ export default class TerrainChunk {
   private outcrops: OutcropField | null = null;
   private rockExclusions?: readonly Pad[];
   private roads?: readonly RockClearance[];
+  private openings?: readonly RockClearance[];
   private resourceCount = -1;
   private surfaceEdgeNormals: Float32Array | null = null;
   private splatMap: RawTexture | null = null;
@@ -222,7 +223,9 @@ export default class TerrainChunk {
    */
   public commitStitchedPositions(positions: Float32Array): void {
     if (!this.mesh) return;
-    const rawIndices = this.mesh.getIndices();
+    // Excavation masks native triangles for drawing. Their vertices still
+    // supply lighting to the intact top of every new cut after a seam update.
+    const rawIndices = this.mesh.metadata?.volumeSourceIndices ?? this.mesh.getIndices();
     if (!rawIndices) return;
 
     syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
@@ -508,12 +511,16 @@ export default class TerrainChunk {
     const gravel = range > 0 && instanced;
     const chips = gravel && range > 32;
     const roads = roadExclusions.get(toRaw(this.scene));
+    const openings: readonly RockClearance[] | undefined = toRaw(
+      this.mesh.metadata?.excavationOpenings
+    );
     if (
       gravel !== this.gravelEnabled ||
       chips !== this.chipsEnabled ||
       this.screeDirty ||
       this.rockExclusions !== sites ||
       toRaw(this.roads) !== roads ||
+      toRaw(this.openings) !== openings ||
       this.resourceCount !== count
     ) {
       const positions = this.getMutablePositions();
@@ -540,6 +547,8 @@ export default class TerrainChunk {
       }
       // Only remove obstructing gravel and basalt. Roads must not repaint
       // the biome or create the vehicle tracks used for factory entrances.
+      this.openings = openings;
+      if (openings) clearances.push(...openings);
       this.roads = roads;
       for (const site of roads ?? []) {
         const x = site.x - origin.x,

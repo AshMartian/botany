@@ -11,7 +11,10 @@ function triangles(patch: SavedVolumePatch) {
   const mesh = geometry.get(signature) ?? buildVolumePatch(patch);
   geometry.delete(signature);
   geometry.set(signature, mesh);
-  if (geometry.size > 64) geometry.delete(geometry.keys().next().value!);
+  if (geometry.size > 64) {
+    const first = geometry.keys().next();
+    if (!first.done) geometry.delete(first.value);
+  }
   return mesh;
 }
 
@@ -58,8 +61,9 @@ export function excavatedGround(state: ProductionState) {
         for (let i = bin(o.x); i <= bin(o.x + width); i++)
           for (let j = bin(o.z); j <= bin(o.z + depth); j++) {
             const k = i + ':' + j;
-            if (!bins.has(k)) bins.set(k, []);
-            bins.get(k)!.push(patch);
+            const bin = bins.get(k);
+            if (bin) bin.push(patch);
+            else bins.set(k, [patch]);
           }
       }
     }

@@ -154,9 +154,10 @@ export const useRecoveryStore = defineStore('recovery', {
         return 'Use the remaining seeder water on plants, then clear the field first.';
       if (c.inlets[id] || Object.values(c.inlets).includes(id))
         return 'Set assigned water inlets to Automatic first.';
-      if ((c.stored[id] ?? 0) > 1e-8) return 'Bottle stored tank water first.';
-      if (c.flights[id]?.waiting || (c.aidState === 'reserved' && c.aidPadId === id) || c.mines[id])
-        return 'Finish the aid shipment or excavation first.';
+      if ((c.stored[id] ?? 0) >= 1) return 'Bottle stored tank water first.';
+      // Legacy survey cells are history. They have no running work order.
+      if (c.flights[id]?.waiting || (c.aidState === 'reserved' && c.aidPadId === id))
+        return 'Finish the aid shipment first.';
       if (
         Object.values(state.waterCredits ?? {}).some(
           (x) => x.tankId === id && x.status === 'pending' && !c.waterReceipts[x.id]

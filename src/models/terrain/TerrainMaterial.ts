@@ -111,7 +111,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
   }
 
   public getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
-    if (mesh.metadata?.volumetricTerrain) attributes.push('tbCutDepth', 'tbOreWeights');
+    if (mesh.metadata?.volumetricTerrain)
+      attributes.push('tbCutDepth', 'tbOreWeights', 'tbSurfacePosition');
   }
 
   public getUniforms() {
@@ -121,7 +122,6 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
         { name: 'tbChunkSize', size: 1, type: 'float' },
         { name: 'tbUvTileScale', size: 1, type: 'float' },
         { name: 'tbSplatSize', size: 1, type: 'float' },
-        { name: 'tbSectorOffset', size: 3, type: 'vec3' },
         { name: 'tbHorizon', size: 3, type: 'vec3' },
         { name: 'tbSun', size: 3, type: 'vec3' },
         { name: 'tbZenith', size: 4, type: 'vec4' },
@@ -131,7 +131,6 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
       ],
       vertex: `
         uniform float tbChunkSize;
-        uniform vec3 tbSectorOffset;
         uniform vec3 tbNoiseOffset;
       `,
       fragment: `
@@ -194,7 +193,6 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
       );
     }
     const offset = subMesh?.getMesh().metadata?.nativeTerrainOffset;
-    uniformBuffer.updateFloat3('tbSectorOffset', offset?.x ?? 0, offset?.y ?? 0, offset?.z ?? 0);
     const position = subMesh?.getMesh().getAbsolutePosition();
     const global = position ? engineToOre(position) : { x: 0, y: 0, z: 0 };
     uniformBuffer.updateFloat3(
@@ -231,13 +229,18 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           varying float vTerrainCutDepth;
           #ifdef TERRAIN_VOLUME
             attribute float tbCutDepth;
+            attribute vec3 tbSurfacePosition;
             attribute vec2 tbOreWeights;
             varying vec2 vTerrainOreWeights;
             varying vec3 vTerrainRockPosition;
           #endif
         `,
         CUSTOM_VERTEX_MAIN_END: `
-          vec3 tbNativePosition = positionUpdated + tbSectorOffset;
+          #ifdef TERRAIN_VOLUME
+          vec3 tbNativePosition=tbSurfacePosition;
+          #else
+          vec3 tbNativePosition=positionUpdated;
+          #endif
           tbMetres = tbNativePosition.xz;
           vTerrainHeight = tbNativePosition.y;
           vTerrainUV = clamp(tbNativePosition.xz / max(tbChunkSize, 1.0), 0.0, 1.0);

@@ -66,7 +66,14 @@ export const useQuarryStore = defineStore('quarries', {
         try {
           await navigation.pinQuarry?.(expected.candidate.position);
         } catch {
-          this.message = 'Could not save surveyed terrain. Check storage and retry.';
+          const message = 'Could not save surveyed terrain. Check storage and retry.';
+          this.message = message;
+          await production.transact(({ production: state }) => {
+            const active = orderFor(state, id);
+            if (active && JSON.stringify(active) === JSON.stringify(expected))
+              active.hold = message;
+            return '';
+          }, true);
           return false;
         }
         const result = await deployQuarry(

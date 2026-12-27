@@ -848,8 +848,14 @@ export const useProductionStore = defineStore('production', {
         ground = navigation?.(state);
         const driving = pilotedExcavator.value;
         if (ground && driving) ground = { ...ground, drivingId: driving };
-        if (ground && session && session === operator.value)
-          ground = { ...ground, control: { id: session.id, shot: session.shot } };
+        // The operator can aim or enter the cab while IndexedDB is opening.
+        // Hold the rig immediately, even if the next stroke arrived mid-tick.
+        const current = operator.value;
+        if (ground && current)
+          ground = {
+            ...ground,
+            control: { id: current.id, shot: session === current ? current.shot : undefined },
+          };
         const held = driving ?? operator.value?.id;
         const energy = sites.some((s) => s.factoryLayout === 1)
           ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)

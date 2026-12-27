@@ -2,12 +2,10 @@
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import { openDB, IDBPDatabase } from 'idb';
-import { createNoise2D, createNoise3D } from 'simplex-noise';
+import { surfaceResourceNodes } from '@/models/terrain/SurfaceResources';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
 import { validTerrainBase } from '@/models/terrain/TerrainSource';
-// Import all spawners dynamically
-import * as spawners from '@/models/terrain/spawners';
 
 // Database configuration
 const DB_NAME = 'game-terrain';
@@ -194,10 +192,6 @@ export const useTerrainStore = defineStore('terrain', {
       const width = 128;
       const height = 128;
 
-      // Create noise generators for resource placement
-      const noise2D = createNoise2D(alea(`${seed}_resources`));
-      const noise3D = createNoise3D(alea(`${seed}_deposits`));
-
       // Generate default properties for this chunk
       const defaultVertexProps = this.generateDefaultVertexProperties(seed);
 
@@ -208,46 +202,9 @@ export const useTerrainStore = defineStore('terrain', {
         height,
         defaultVertexData: defaultVertexProps,
         vertexData: [], // Will store overrides for specific vertices
-        resourceNodes: [],
+        resourceNodes: surfaceResourceNodes(x, y, width, defaultVertexProps),
         updatedAt: new Date().toISOString(),
       };
-
-      // Get all spawner classes (excluding the base Spawner class)
-      const spawnerClasses = Object.values(spawners).filter(
-        (spawner) => typeof spawner === 'function' && spawner.name !== 'Spawner'
-      );
-
-      // Use the global scene from globalThis
-      const scene = globalThis.scene;
-
-      if (!scene) {
-        console.warn('Scene not available, skipping resource generation');
-        return newChunk;
-      }
-
-      // Instantiate each spawner and use it to generate resources
-      for (const SpawnerClass of spawnerClasses) {
-        try {
-          const spawner = new SpawnerClass(scene);
-
-          // Let the spawner generate resource nodes for this chunk
-          const nodes = spawner.generateResourceNodes(x, y, width, height, seed, noise2D, noise3D);
-
-          // Process each node - let spawners affect the terrain if needed
-          for (const node of nodes) {
-            // Allow the spawner to apply effects to terrain vertices
-            spawner.applyResourceEffects(defaultVertexProps, node, width, height);
-
-            // Add the node to the chunk's resource nodes
-            newChunk.resourceNodes.push(node);
-          }
-
-          // Clean up the spawner when done
-          spawner.dispose();
-        } catch (error) {
-          console.error(`Error with spawner ${SpawnerClass.name}:`, error);
-        }
-      }
 
       // Save the chunk to state
       this.chunks[chunkId] = newChunk;

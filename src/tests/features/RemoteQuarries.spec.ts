@@ -1,3 +1,4 @@
+import { toRaw } from 'vue';
 import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
@@ -147,6 +148,44 @@ it('scouts, pays, cuts and reroutes independent colonies with no terrain meshes 
       expect(orderFor(data(), next!.id)?.budget).toBe(0);
       expect(groundDeposit(next!, data().groundSpent).left).toBeLessThan(360);
     }
+    // Advance both replacements to their last two units. The western district
+    // authorizes one more purchase. The eastern one remains in review mode.
+    const [west, east] = camps.map((c) => quarryReplacement(c.id)!);
+    await useProductionStore().transact(({ production: p }) => {
+      for (const rig of [west, east]) {
+        const cell = groundDeposit(rig, p.groundSpent, p.groundCapacity);
+        p.groundSpent[cell.key] = cell.capacity - 2;
+      }
+      unitFor(p, 'west-depot').stock.wire = 2;
+      unitFor(p, 'east-depot').stock.wire = 2;
+      unitFor(p, 'east-depot').stock.iron = 3;
+      return '';
+    });
+    expect(await useQuarryStore().configure(west.id, ['west-truck'], 1)).toBe(true);
+    for (let i = 0; i < 790; i++) {
+      await tick();
+      if (
+        quarryReplacement(west.id) &&
+        !data().quarryFreight?.length &&
+        orderFor(data(), east.id)?.candidate
+      )
+        break;
+    }
+    const third = quarryReplacement(west.id);
+    expect(third, JSON.stringify([data().quarries, data().units['west-truck']])).toBeDefined();
+    expect(data().units['west-truck'].sourceId).toBe(third!.id);
+    expect(
+      data().quarryFreight ?? [],
+      JSON.stringify([
+        data().units['west-truck'],
+        data().units[third!.id],
+        third!.globalPosition,
+        data().quarries,
+      ])
+    ).toHaveLength(0);
+    expect(quarryReplacement(east.id)).toBeUndefined();
+    expect(orderFor(data(), east.id)?.candidate, JSON.stringify(data().quarries)).toBeDefined();
+    expect(data().units['east-depot'].stock.iron).toBe(3);
     expect(scene.meshes).toHaveLength(0);
     expect(window.terrainManager).toBeUndefined();
     const cuts = JSON.stringify(data().excavation?.patches);
@@ -159,13 +198,10 @@ it('scouts, pays, cuts and reroutes independent colonies with no terrain meshes 
         .flatMap((p) => p.cuts)
         .find((c) => Math.hypot(c.center.x - x, c.center.z - z) < 9)!;
       const p = stroke.center;
-      const floor = colonyNavigation(
-        scene,
-        structuredClone(JSON.parse(JSON.stringify(data())))
-      ).ground.sample(p);
+      const floor = colonyNavigation(scene, toRaw(data())).ground.sample(p);
       expect(floor).not.toBeNull();
       expect(floor!).toBeLessThan(remoteHeight(p.x, p.z)! - 0.4);
-      expect(data().units[id + '-truck'].sourceId).toBe(quarryReplacement(id)?.id);
+      expect(data().units[id + '-truck'].sourceId).toBe(id === 'west' ? third!.id : east.id);
     }
   } finally {
     window.terrainManager = original;

@@ -269,7 +269,7 @@ export function enterExcavator(
           return '';
         }, true);
         if (!ready) throw new Error(production.message);
-        await saveMovedExcavator(
+        const detached = await saveMovedExcavator(
           original,
           target,
           (sites) =>
@@ -277,6 +277,8 @@ export function enterExcavator(
             deploymentIssue(target.globalPosition, groundAt(sites), toRaw(production.data)) ||
             null
         );
+        const successor = detached && buildings.placedBuildings.find((b) => b.id === detached);
+        if (successor) delete successor.replacesQuarryId;
         Object.assign(site, target, { anchorVersion: 2 });
       });
       close();

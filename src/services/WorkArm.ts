@@ -97,13 +97,13 @@ export function mountWorkArm(
     registerObjectShadow(m);
     return m;
   }
-  function rod(material: Material, r: number) {
+  function rod(material: Material, r: number, parent = pivot) {
     const m = MeshBuilder.CreateCylinder(
       'hydraulic',
       { diameter: r * 2, height: 1, tessellation: 12 },
       scene
     );
-    m.parent = pivot;
+    m.parent = parent;
     m.material = material;
     m.isPickable = false;
     registerObjectShadow(m);
@@ -151,8 +151,17 @@ export function mountWorkArm(
   box(shovel, ochre, 0, -0.89, -0.08, 1.66, 0.17, 0.86, 0.24);
   for (const s of [-1, 1]) box(shovel, ochre, s * 0.77, -0.5, -0.02, 0.13, 0.94, 0.76, -0.12);
   for (let i = -3; i <= 3; i++) box(shovel, steel, i * 0.22, -0.82, -0.59, 0.137, 0.17, 0.42, 0.22);
-  const shaft = rod(steel, 0.153);
-  const casing = rod(dark, 0.24);
+  const feed = new TransformNode('boring carriage', scene);
+  feed.parent = pivot;
+  const shaft = rod(steel, 0.153, feed);
+  const stem = rod(steel, 0.137, feed);
+  const housing = new TransformNode('drill housing', scene);
+  housing.parent = feed;
+  pin(housing, ochre, 0, 0, 0, 0.31, 0.58);
+  for (let i = 0; i < 4; i++)
+    box(housing, i % 2 ? gold : dark, 0, -0.29 - i * 0.13, 0, 0.55, 0.13, 0.51);
+
+  const casing = rod(dark, 0.24, feed);
   for (let i = 0; i < 7; i++)
     pin(drill, i % 2 ? dark : gold, 0, 0.15 * i, 0, 0.46 - 0.025 * i, 0.15).rotation.z = 0;
   for (let i = 0; i < 8; i++) {
@@ -168,12 +177,33 @@ export function mountWorkArm(
   ring.isPickable = false;
   ring.parent = pivot;
   const mount = new Vector3(0, 2.79, 0);
-  pin(pivot, dark, 0, 2.71, 0, 0.26, 0.58);
+  // The turret rises from the rear rotating base independently of the
+  // fixed extraction auger. The pin must stay seated throughout a full slew.
+  for (const [y, h, r, mat] of [
+    [1.6, 0.19, 0.43, dark],
+    [1.84, 0.32, 0.37, ochre],
+    [2.17, 0.6, 0.275, steel],
+    [2.55, 0.22, 0.32, dark],
+  ] as const) {
+    pin(pivot, mat, 0, y, 0, r, h).rotation.z = 0;
+  }
+  for (const side of [-1, 1]) {
+    box(pivot, ochre, side * 0.245, 2.58, 0, 0.105, 0.54, 0.4);
+    box(shovel, dark, side * 0.735, -0.88, -0.039, 0.15, 0.24, 0.86, 0.17);
+    box(first, dark, side * 0.21, 0.232, a * 0.46, 0.06, 0.072, a * 0.86);
+    box(second, dark, side * 0.21, 0.232, b * 0.52, 0.06, 0.072, b * 0.84);
+    for (const z of [a * 0.5, b * 0.38]) {
+      const parent = z === a * 0.5 ? first : second;
+      pin(parent, dark, side * 0.269, 0, z, 0.136, 0.16);
+      pin(parent, steel, side * 0.36, 0, z, 0.079, 0.047);
+    }
+  }
   let yaw = NaN,
     armReach = 0,
     plunge = 0,
     spin = 0,
     closed = false;
+  let tilt = 0;
   const start = scene.onBeforeRenderObservable.add(() => {
     if (closed) return;
     if (
@@ -199,6 +229,7 @@ export function mountWorkArm(
     pivot.rotation.y = yaw;
     plunge += (Number(cutting) - plunge) * blend;
     const desired = bucket ? reach : Math.min(4, reach);
+    tilt += (Number(overhead) - tilt) * blend;
     armReach = armReach ? armReach + (desired - armReach) * blend : desired;
     const wrist = new Vector3(0, bucket ? 1.35 - 1.05 * plunge : 1.95 - 0.53 * plunge, armReach);
     const dy = wrist.y - mount.y,
@@ -224,41 +255,49 @@ export function mountWorkArm(
     shovel.rotation.x = -0.5 + 0.92 * plunge;
     const face = new Vector3(0, t.y - origin.y + 0.53 + 0.37 * (1 - plunge), reach);
     drill.setEnabled(!bucket);
+    feed.setEnabled(!bucket);
     if (!bucket) {
-      shaft(wrist, face);
-      casing(wrist, Vector3.Lerp(wrist, face, 0.38));
+      // Feed an articulated extension through the collar, not through the
+      // intact roof above an inclined or deep horizontal bore.
+      const entry = new Vector3(0, Math.max(-0.47, face.y + 0.02), desired);
+      const tip = reach <= 4.01 ? face : entry;
+      housing.position.copyFrom(wrist);
+      shaft(wrist, tip);
+      casing(wrist, Vector3.Lerp(wrist, tip, 0.44));
+      stem(tip, reach <= 4.01 ? tip.add(new Vector3(0, 0.01, 0)) : face);
       drill.position.copyFrom(face);
       spin += dt * (cutting ? 8 : 0.65);
       drill.rotation.y = spin;
     }
+    const marker = bucket ? reach : desired;
+    const mx = pivot.position.x + Math.sin(yaw) * marker,
+      mz = pivot.position.z + Math.cos(yaw) * marker;
     ring.position.set(
       0,
       Math.max(
         0.07,
-        (window.terrainManager?.sampleHeightAtEngine(t.x - base.x, t.z - base.z)?.y ?? origin.y) -
-          origin.y +
-          0.09
+        (window.terrainManager?.sampleHeightAtEngine(mx, mz)?.y ?? origin.y) - origin.y + 0.09
       ),
-      reach
+      marker
     );
     ring.scaling.setAll(data.radius);
     signal.emissiveColor = Color3.FromHexString(cutting ? '#ffb354' : '#65ffe0');
     const engine = scene.getEngine(),
       portrait = engine.getRenderWidth() / engine.getRenderHeight() < 0.9;
-    const side = portrait ? 6.6 : 10,
-      behind = portrait ? 11 : 4.4;
+    const side = portrait ? 8.3 : 10.7,
+      behind = portrait ? 12.3 : 4.8;
     const focus = Math.min(3.2, armReach * 0.5);
     const x = pivot.position.x + Math.cos(yaw) * side - Math.sin(yaw) * behind,
       z = pivot.position.z - Math.sin(yaw) * side - Math.cos(yaw) * behind;
     const eye = Math.max(
-      origin.y + (overhead ? 17 : portrait ? 8.2 : 5.6),
+      origin.y + ((portrait ? 8.2 : 6.6) + tilt * 10),
       (window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? origin.y) + 1
     );
     cam.position.set(x, eye, z);
     cam.setTarget(
       new Vector3(
         pivot.position.x + Math.sin(yaw) * focus,
-        origin.y + (portrait ? 0.45 : 1.35),
+        origin.y + (portrait ? 1.17 : 1.72),
         pivot.position.z + Math.cos(yaw) * focus
       )
     );

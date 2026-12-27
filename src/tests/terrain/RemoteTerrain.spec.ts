@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { buildTerrainMeshBuffers, parseRaw16BitHeightmap } from '@/models/terrain/HeightmapParser';
 import { sampleGridHeightBilinear } from '@/models/terrain/TerrainHeightSampler';
+import { newProduction } from '@/models/machines/Production';
+import { quarryTerrainChecks } from '@/models/machines/QuarrySurvey';
 import {
   pinRemoteTerrain,
   remoteGrid,
@@ -146,6 +148,50 @@ it('keeps the approved live source over an older speculative read and retries a 
   setActivePinia(createPinia());
   await warmRemoteTerrain(x, z);
   expect(remoteHeight(x, z)).toBe(live);
+});
+
+it('excludes future boulders and vents from scouting before first visit, then honors mining', async () => {
+  const x = n + 64,
+    z = 38 * n + 64;
+  await warmRemoteTerrain(x, z);
+  const preview = remoteObstacles();
+  // Original seeded field for this chunk contains four loose pieces and three solid nodes.
+  expect(preview).toMatchObject([
+    { id: 'resource_iron_1_38_3', x: n + 17.764656762592494, z: 38 * n + 59.47735444456339 },
+    { id: 'resource_water_1_38_0', x: n + 71.74182144505903, z: 38 * n + 84.00050725461915 },
+    { id: 'resource_water_1_38_1', x: n + 54.82895180396736, z: 38 * n + 81.08463608520105 },
+  ]);
+  const survey = () =>
+    quarryTerrainChecks([], newProduction(), {
+      engineOrigin: { x: 15000, z: 6500 },
+      ground: { sample: (p) => remoteHeight(p.x, p.z), obstacles: remoteObstacles() },
+    });
+  const checks = survey();
+  for (const node of preview) expect(checks.clear(node, 2)).toBe(false);
+  expect(await useTerrainStore().loadPersistedChunk('1_38')).toBeNull();
+  await pinRemoteTerrain(x, z);
+  setActivePinia(createPinia());
+  await warmRemoteTerrain(x, z);
+  expect(remoteObstacles()).toEqual(preview);
+  const store = useTerrainStore();
+  const visited = await store.getOrCreateChunk(1, 38);
+  expect(visited.defaultVertexData.moisture).toBe(1);
+  expect(visited.resourceNodes.map((node) => node.quantity)).toEqual([1, 1, 1, 59, 1, 427, 352]);
+  expect(remoteObstacles()).toEqual(preview);
+  await store.mineResourceNode('1_38', 'iron_1_38_3');
+  expect(survey().clear(preview[0], 2)).toBe(true);
+  setActivePinia(createPinia());
+  await warmRemoteTerrain(x, z);
+  expect(remoteObstacles()).toEqual(preview.slice(1));
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps legacy water vents hidden on the polar surface even before visiting', async () => {
+  await warmRemoteTerrain(7 * n + 64, n + 64);
+  expect(remoteObstacles()).toHaveLength(0);
+  const visited = await useTerrainStore().getOrCreateChunk(7, 1);
+  expect(visited.resourceNodes.some((node) => node.type === 'water')).toBe(true);
+  expect(remoteObstacles()).toHaveLength(0);
 });
 
 it('pins the deterministic offline surface and recovers it without replacing it on reconnect', async () => {

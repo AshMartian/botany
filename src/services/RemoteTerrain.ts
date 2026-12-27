@@ -1,6 +1,7 @@
 import { getActivePinia, type Pinia } from 'pinia';
 import { toRaw } from 'vue';
-import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
+import { useTerrainStore, type ResourceNode, type TerrainChunkData } from '@/stores/terrainStore';
+import { surfaceResourceNodes, surfaceResourceSize } from '@/models/terrain/SurfaceResources';
 import { buildTerrainHeights } from '@/models/terrain/HeightmapParser';
 import { sampleGridHeightBilinear } from '@/models/terrain/TerrainHeightSampler';
 import { samplePolarBiome } from '@/models/terrain/PolarBiome';
@@ -38,6 +39,7 @@ interface Tile {
   heights: Float32Array;
   edges: Float32Array;
   saved?: TerrainChunkData;
+  preview?: ResourceNode[];
   revision?: number;
   used: number;
   pin?: Promise<void>;
@@ -190,6 +192,14 @@ class TerrainCache {
     }));
   }
 
+  resources(tile: Tile) {
+    const record = this.chunks[tile.key] ?? tile.saved;
+    // An initialized empty or exhausted field stays empty. Only a first visit
+    // will use seeded placement. Cache the prediction outside the save.
+    if (record && !record.resourcesPending) return record.resourceNodes;
+    return (tile.preview ??= surfaceResourceNodes(tile.x, tile.z, size));
+  }
+
   async prepare(x: number, z: number, pin: boolean) {
     if (!valid(x, z)) return;
     const key = `${x}_${z}`;
@@ -282,14 +292,14 @@ export function pinRemoteTerrain(x: number, z: number, radius = 0) {
   return prepare(x, z, radius, true);
 }
 
-/** Persisted solid deposits only. Live chunks already contribute their measured mesh bounds. */
+/** Include future surface deposits. Live chunks already contribute measured mesh bounds. */
 export function remoteObstacles(): GroundObstacle[] {
   const obstacles: GroundObstacle[] = [];
   const cache = session();
   if (!cache) return obstacles;
   for (const tile of cache.tiles.values()) {
     if (globalThis.window?.terrainManager?.loadedChunks?.has(tile.key)) continue;
-    for (const node of tile.saved?.resourceNodes ?? []) {
+    for (const node of cache.resources(tile)) {
       if (node.mined || node.loose || node.quantity <= 0) continue;
       const x = tile.x * size + node.x,
         z = tile.z * size + node.y;
@@ -297,11 +307,13 @@ export function remoteObstacles(): GroundObstacle[] {
       const y = sampleGridHeightBilinear(tile.heights, resolution, size, node.x, node.y, 1);
       if (y === null) continue;
       // Allow for the rotated bounds of the spawners' quantity-scaled boulders and vents.
-      const scale =
-        node.type === 'water'
-          ? 0.75 + Math.min(1, node.quantity / 500) * 0.55
-          : 0.5 + node.quantity / 80;
-      obstacles.push({ id: 'resource_' + node.nodeId, x, y, z, radius: 2.5 * scale });
+      obstacles.push({
+        id: 'resource_' + node.nodeId,
+        x,
+        y,
+        z,
+        radius: 2.5 * surfaceResourceSize(node),
+      });
     }
   }
   return obstacles;

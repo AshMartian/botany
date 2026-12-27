@@ -24,7 +24,6 @@ import {
   ORE_MIN_DRILL_DISTANCE,
   ORE_DRILL_RANGE,
 } from '@/models/terrain/OreCoordinates';
-import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import {
   Color3,
   Mesh,
@@ -125,6 +124,7 @@ export class ExcavationService {
           mesh.setIndices(indices);
           delete mesh.metadata?.volumeSourceIndices;
           delete mesh.metadata?.volumeFaceMap;
+          delete mesh.metadata?.excavationOpenings;
         }
       this.originals.clear();
       for (const entry of this.meshes.values()) entry.mesh.dispose();
@@ -149,6 +149,17 @@ export class ExcavationService {
     const patches: SavedVolumePatch[] = [];
     for (let cz = Math.floor((p.z - rz) / size); cz <= Math.floor((p.z + rz) / size); cz++) {
       for (let cx = Math.floor((p.x - rx) / size); cx <= Math.floor((p.x + rx) / size); cx++) {
+        // A brush centred inside an edge cell can overhang the raster.
+        // Out-of-world sectors contain no rock and will never stream in.
+        if (
+          remote &&
+          activeOreFrame() === 'raster' &&
+          (cx < 0 ||
+            cz < 0 ||
+            cx * size >= WorldManager.WORLD_WIDTH ||
+            cz * size >= WorldManager.WORLD_HEIGHT)
+        )
+          continue;
         const chunk = manager?.loadedChunks.get(manager.getChunkKey(cx, cz));
         const mesh = chunk?.getMesh();
         const positions = mesh?.isVisible ? chunk?.getMutablePositions() : undefined;
@@ -576,7 +587,13 @@ export class ExcavationService {
       .join('|');
     if (state === this.lastLedger && originKey === this.lastOrigin && chunks === this.lastChunks)
       return;
-    const signature = JSON.stringify(state);
+    // Distant work must not invalidate local geometry on every production tick.
+    const local = Object.values(state?.patches ?? {}).filter(
+      (p) =>
+        (p.frame ?? 'raster') === activeOreFrame() &&
+        manager.loadedChunks.has(manager.getChunkKey(p.chunkX, p.chunkZ))
+    );
+    const signature = JSON.stringify(local);
     if (
       signature === this.lastState &&
       originKey === this.lastOrigin &&
@@ -588,7 +605,7 @@ export class ExcavationService {
     const live = new Set<string>();
     const nativeTops = new Set<string>();
     const byMesh = new Map<Mesh, SavedVolumePatch[]>();
-    for (const patch of Object.values(state?.patches ?? {})) {
+    for (const patch of local) {
       if ((patch.frame ?? 'raster') !== activeOreFrame()) continue;
       const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
       const base = chunk?.getMesh();
@@ -625,6 +642,7 @@ export class ExcavationService {
         const normals: number[] = [];
         VertexData.ComputeNormals(data.positions, data.indices, normals);
         const cutDepth: number[] = [];
+        const surfaceNormals = base.getVerticesData('normal');
         // Intact top vertices retain the native terrain normal; column walls must
         // not darken the rectangular sector perimeter or produce starburst shading.
         for (let i = 0; i < data.positions.length; i += 3) {
@@ -652,9 +670,31 @@ export class ExcavationService {
             const dx = (((b - a) * (1 - v) + (d - c) * v) * (patch.nx - 1)) / patch.width;
             const dz = (((c - a) * (1 - u) + (d - b) * u) * (patch.nz - 1)) / patch.depth;
             const n = new Vector3(-dx, 1, -dz).normalize();
-            normals[i] = n.x;
-            normals[i + 1] = n.y;
-            normals[i + 2] = n.z;
+            // Native top vertices use smoothed, seam-stitched normals. Match
+            // their triangle interpolation, including new vertices at a cut rim.
+            const row = patch.resolution * 3,
+              start = ((patch.gridZ + iz) * patch.resolution + patch.gridX + ix) * 3;
+            for (let k = 0; k < 3; k++) {
+              const j = start + k;
+              // Imported or legacy grids may have skirt-facing rim normals.
+              if (
+                !surfaceNormals ||
+                j + row + 3 >= surfaceNormals.length ||
+                x + patch.gridX < 0.0001 ||
+                z + patch.gridZ < 0.0001 ||
+                x + patch.gridX > patch.resolution - 1.0001 ||
+                z + patch.gridZ > patch.resolution - 1.0001
+              ) {
+                normals[i + k] = k === 0 ? n.x : k === 1 ? n.y : n.z;
+                continue;
+              }
+              const a = surfaceNormals[j],
+                b = surfaceNormals[j + 3],
+                c = surfaceNormals[j + row],
+                d = surfaceNormals[j + row + 3];
+              normals[i + k] =
+                v >= u ? a + (d - c) * u + (c - a) * v : a + (b - a) * u + (d - b) * v;
+            }
           }
         }
         if (sealed) {
@@ -695,8 +735,19 @@ export class ExcavationService {
             z: patch.origin.z - patch.chunkZ * manager.getChunkSize(),
           },
         };
+        // One material can bind several adjacent sectors in the same draw
+        // list. Keep the per-sector texture coordinates on the vertices.
+        const native = data.positions.slice();
+        const offset = mesh.metadata.nativeTerrainOffset;
+        for (let i = 0; i < native.length; i += 3) {
+          native[i] += offset.x;
+          native[i + 1] += offset.y;
+          native[i + 2] += offset.z;
+        }
+        mesh.setVerticesData('tbSurfacePosition', native, false, 3);
         entry?.mesh.dispose();
-        if (!sealed) registerObjectShadow(mesh);
+        // Native terrain receives the sun shadow map but does not cast onto
+        // itself. Matching it prevents square self-shadows along the patch.
         entry = { mesh, signature: sig };
         this.meshes.set(patch.key, entry);
       }
@@ -750,7 +801,26 @@ export class ExcavationService {
         faceMap[i / 3] = indices.length / 3;
         indices.push(...tri);
       }
-      base.metadata = { ...base.metadata, volumeSourceIndices: original, volumeFaceMap: faceMap };
+      // Scatter is generated on the native height field. Only open cuts
+      // displace gravel and outcrops. A tunnel with cover leaves them alone.
+      const openings = new Map<string, { x: number; z: number; radius: number }>();
+      for (const patch of patches) {
+        const low = Math.min(...patch.heights);
+        for (const { id, axis, center, radius } of patch.cuts) {
+          if (axis || center.y + radius < low) continue;
+          openings.set(id, {
+            x: center.x - patch.chunkX * manager.getChunkSize(),
+            z: center.z - patch.chunkZ * manager.getChunkSize(),
+            radius,
+          });
+        }
+      }
+      base.metadata = {
+        ...base.metadata,
+        volumeSourceIndices: original,
+        volumeFaceMap: faceMap,
+        excavationOpenings: [...openings.values()],
+      };
       base.setIndices(indices);
     }
     for (const [mesh, indices] of this.originals)
@@ -759,6 +829,7 @@ export class ExcavationService {
         mesh.setIndices(indices);
         delete mesh.metadata?.volumeSourceIndices;
         delete mesh.metadata?.volumeFaceMap;
+        delete mesh.metadata?.excavationOpenings;
         this.originals.delete(mesh);
       }
     this.lastLedger = state;

@@ -118,6 +118,7 @@
         {{ inventory.polarMessage }}
       </div>
       <PlacementSurvey v-if="buildings.isPlacing" />
+      <TravelWaypoint />
     </div>
     <div
       v-for="mark in markers"
@@ -147,6 +148,7 @@ import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import TravelWaypoint from './TravelWaypoint.vue';
 import PlacementSurvey from './PlacementSurvey.vue';
 import { quarryReserve } from '@/models/machines/QuarrySurvey';
 import { useProductionStore } from '@/stores/productionStore';
@@ -620,7 +622,8 @@ onUnmounted(() => {
   color: #b2c9d8;
 }
 
-.field:has(.sky-monitor) {
+.field:has(.sky-monitor),
+.field:has(.travel-waypoint) {
   z-index: 100;
 }
 .sky-monitor {

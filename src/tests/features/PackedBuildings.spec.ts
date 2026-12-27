@@ -416,3 +416,22 @@ it('quotes parts for recorded crafted kits but never invents a legacy price', as
     Object.values(useProductionStore().data.recovery ?? {}).every((c) => c.phase === 'claimed')
   ).toBe(true);
 });
+
+it('allows recovery after an old survey, and warns before draining a sub-bottle remainder', async () => {
+  const c = useColonyStore().data,
+    r = useRecoveryStore();
+  await save(site('excavator_01'));
+  c.mines[id] = { x: 0, z: 0, cells: ['0,0'] };
+  expect(r.blocked(id, 'pack')).toBe('');
+  await save(site('water_tank_01'));
+  c.stored[id] = 1;
+  expect(r.blocked(id, 'pack')).toContain('Bottle');
+  c.stored[id] = 0.4;
+  const view = render(RecoveryActions, { props: { buildingId: id } });
+  await fireEvent.click(view.getByTestId('machine-action-pack'));
+  expect(view.getByText(/drains 0.40 L/)).toBeDefined();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  expect(c.stored[id]).toBe(0.4);
+  expect(await r.pack(id), r.message).toBe(true);
+  expect(useColonyStore().data.stored[id]).toBeUndefined();
+});
