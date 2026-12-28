@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 import { fundDesign } from './helpers/construction';
 
 // Explicitly funded layout fixture, not a fresh-save economy or device benchmark.
@@ -139,6 +140,103 @@ for (const screen of [
           );
         })
         .toBe(true);
+      // One UI-only synthetic event exercises real notification custody without
+      // granting items, XP, or changing any production/resource state.
+      const notice = await page.evaluate(async () => {
+        const path = '/src/stores/notificationStore.ts';
+        const notifications = (await import(path)).useNotificationStore();
+        const id = notifications.notify(
+          'info',
+          'Catalog integration notice',
+          'UI fixture only · no resource changes'
+        );
+        return { ...notifications.queue.find((entry: { id: number }) => entry.id === id) };
+      });
+      await page.waitForTimeout(220); // shared notice placement cadence is 180 ms
+      const placement = await page.evaluate(async (id) => {
+        const path = '/src/stores/notificationStore.ts';
+        const notifications = (await import(path)).useNotificationStore();
+        const panel = document.querySelector('.catalog-popover');
+        if (!panel) throw Error('Ingredient popup disappeared during notice placement');
+        const dialog = panel.getBoundingClientRect();
+        const visible = [...document.querySelectorAll('.game-notices article')]
+          .map((el) => {
+            const rect = el.getBoundingClientRect();
+            return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+          })
+          .filter((rect) => rect.width > 0 && rect.height > 0);
+        return {
+          event: { ...notifications.queue.find((entry: { id: number }) => entry.id === id) },
+          visible,
+          dialog: { x: dialog.x, y: dialog.y, width: dialog.width, height: dialog.height },
+        };
+      }, notice.id);
+      expect(placement.event).toEqual(notice);
+      for (const rectangle of placement.visible) {
+        expect(rectangle.x).toBeGreaterThanOrEqual(0);
+        expect(rectangle.y).toBeGreaterThanOrEqual(0);
+        expect(rectangle.x + rectangle.width).toBeLessThanOrEqual(screen.width);
+        expect(rectangle.y + rectangle.height).toBeLessThanOrEqual(screen.height);
+        const dialog = placement.dialog;
+        const area =
+          Math.max(
+            0,
+            Math.min(rectangle.x + rectangle.width, dialog.x + dialog.width) -
+              Math.max(rectangle.x, dialog.x)
+          ) *
+          Math.max(
+            0,
+            Math.min(rectangle.y + rectangle.height, dialog.y + dialog.height) -
+              Math.max(rectangle.y, dialog.y)
+          );
+        expect(area).toBeLessThanOrEqual(1);
+      }
+      const notificationEvidence = info.outputPath('notification-placement.json');
+      writeFileSync(notificationEvidence, JSON.stringify({ notice, ...placement }, null, 2));
+      await info.attach('notification-placement.json', {
+        path: notificationEvidence,
+        contentType: 'application/json',
+      });
+      const close = popover.getByRole('button', { name: 'Close Storage Zone', exact: true });
+      if (screen.touch) await close.tap();
+      else await close.click();
+      await expect(popover).toHaveCount(0);
+      const dismiss = page.getByRole('button', {
+        name: 'Dismiss Catalog integration notice',
+        exact: true,
+      });
+      await expect(dismiss).toBeVisible();
+      await expect(dismiss).toBeInViewport();
+      expect(
+        await page.evaluate(async (id) => {
+          const path = '/src/stores/notificationStore.ts';
+          return {
+            ...(await import(path))
+              .useNotificationStore()
+              .queue.find((entry: { id: number }) => entry.id === id),
+          };
+        }, notice.id)
+      ).toEqual(notice);
+      if (screen.touch) await dismiss.tap();
+      else await dismiss.click();
+      await expect
+        .poll(() =>
+          page.evaluate(async (id) => {
+            const path = '/src/stores/notificationStore.ts';
+            return (await import(path))
+              .useNotificationStore()
+              .queue.some((entry: { id: number }) => entry.id === id);
+          }, notice.id)
+        )
+        .toBe(false);
+      expect(await stock()).toEqual(before);
+      // Return through the same ordinary catalog/material controls after dismissal.
+      if (screen.touch) await tile.tap();
+      else await tile.click();
+      if (screen.touch) await ironRow.tap();
+      else await ironRow.click();
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+      await expect(popover.getByRole('heading', { name: 'Iron', exact: true })).toBeVisible();
       if (screen.touch) await back.tap();
       else await back.click();
       await expect(popover.getByTestId('resource-recipe-guide')).toHaveCount(0);
