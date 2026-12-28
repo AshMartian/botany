@@ -9,6 +9,7 @@ import {
   Ray,
   NullEngine,
   Scene,
+  StandardMaterial,
   TransformNode,
   Vector3,
   VertexData,
@@ -32,6 +33,7 @@ import {
   clearVolumeKernelCache,
 } from '@/models/terrain/VolumeKernel';
 import type { VolumePatch } from '@/models/terrain/VolumeTypes';
+import { buildTerrainMeshBuffers } from '@/models/terrain/HeightmapParser';
 import { OrePresentationService } from '@/services/OrePresentationService';
 import {
   createOreStorageContents,
@@ -173,7 +175,9 @@ it('tints actual CSG faces, grounds only known survey stakes, and preserves auth
   expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
   ground.setEnabled(true);
   service.refresh();
-  production.data.ore.deposits[d.id].spent = 48;
+  const ore = production.data.ore;
+  if (!ore) throw Error('Survey authority disappeared');
+  ore.deposits[d.id].spent = 48;
   service.refresh();
   expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
   expect(wall.getVerticesData('tbOreWeights')?.every((n) => n === 0)).toBe(true);
@@ -468,7 +472,9 @@ it('keeps a surveyed flag on the real CSG pit floor as the surface is augered do
   expect(stake.position.x).toBeCloseTo(-12);
   expect(stake.position.y).toBeCloseTo(5);
   expect(JSON.stringify(production.data)).toBe(before);
-  production.data.ore.deposits[d.id].spent = 48;
+  const ore = production.data.ore;
+  if (!ore) throw Error('Survey authority disappeared');
+  ore.deposits[d.id].spent = 48;
   service.refresh();
   expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
   service.dispose();
@@ -523,5 +529,59 @@ it('rejects ceilings and unloaded/hidden floors, then restores the flag when upw
   floor.computeWorldMatrix(true);
   service.refresh();
   expect(scene.getTransformNodeByName('ore-survey:' + d.id)?.position.y).toBeCloseTo(4);
+  service.dispose();
+});
+
+it('follows the pit floor through a masked native top instead of the saved uncut surface', () => {
+  const { d, service } = floorSurvey();
+  const buffers = buildTerrainMeshBuffers({
+    heightmapData: new Float32Array(9),
+    chunkX: 0,
+    chunkY: 0,
+    chunkSize: 8,
+    resolution: 3,
+    heightScale: 1,
+  });
+  for (let i = 0; i < buffers.positions.length; i += 3)
+    buffers.positions[i + 1] = i < 27 ? 10 : -22;
+  const original = Array.from(buffers.indices);
+  const topLength = 24;
+  const data = new VertexData();
+  data.positions = buffers.positions;
+  data.indices = original.slice(topLength);
+  const normals: number[] = [];
+  VertexData.ComputeNormals(data.positions, data.indices, normals);
+  data.normals = normals;
+  const native = new Mesh('masked-native-grid', scene);
+  data.applyToMesh(native);
+  native.material = new StandardMaterial('masked-native-material', scene);
+  const faceMap = new Int32Array(original.length / 3).fill(-1);
+  for (let face = topLength / 3; face < faceMap.length; face++)
+    faceMap[face] = face - topLength / 3;
+  native.metadata = {
+    isTerrainChunk: true,
+    volumeSourceIndices: original,
+    volumeFaceMap: faceMap,
+    terrainChunk: { getResolution: () => 3, getMutablePositions: () => buffers.positions },
+  };
+  native.computeWorldMatrix(true);
+  const patch: VolumePatch = {
+    key: 'pit-below-native-mask',
+    origin: { x: 0, y: -22, z: 0 },
+    width: 8,
+    depth: 8,
+    nx: 9,
+    nz: 9,
+    heights: Array(81).fill(10),
+    cuts: [],
+  };
+  terrainVolume(
+    previewVolumeCut(patch, { id: 'open', center: { x: 4, y: 9, z: 4 }, radius: 2 }).updatedPatch
+  );
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)?.position.y).toBeCloseTo(7);
+  expect(
+    scene.getTransformNodeByName('ore-survey:' + d.id)?.metadata.surveyFloorOffset
+  ).toBeCloseTo(3);
   service.dispose();
 });
