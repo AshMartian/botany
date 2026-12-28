@@ -1,0 +1,17 @@
+# Terr-A regolith collection regression — December 27, 2026
+
+The native-ground, empty-hand branch of `RegolithCollector` added an inventory item and XP without applying any terrain edit. A mocked capacity test explicitly required that incorrect native-ground behavior. Terr-C's backhoe tests did not exercise this separate Terr-A path.
+
+Empty-hand collection now quotes a real native Dig stroke through the existing shovel planner. A successful item requires an applicable native edit. The shared inventory queue checks current capacity, preserves the selected stack, and compensates payment if the quote becomes stale or protected before apply. Full packs, failed inventory commits, disposed targets, immutable excavation sectors and protected foundations yield no free scoop. Shovel/pickaxe strikes retain their rendered contact gate. Loose world piles remain pickups rather than new terrain cuts.
+
+This does not replace the excavation kernel, existing cave records, ore reserves, backhoe, terrain material or chart/map code. Native-top guards around existing volumetric excavation remain in force. Existing fields and saved edits retain their formats.
+
+## Regression coverage
+
+`src/tests/terrain/RegolithCollection.spec.ts` uses real Babylon native meshes, the actual collection/planning/inventory services and fake IndexedDB. Its twelve cases cover physical hand scoops, duplicate/cooldown input, persistent heights and inventory, both copies of a chunk seam, a full pack, protected/unloaded/volume targets, rejected inventory writes and retry, stale-quote compensation, real shovel/pickaxe service paths, changed selection during commit, old cave/ore/depletion integrity, and a pack that fills while waiting in the queue. The previous native-ground mock assertions were replaced by this coverage; four independent loose-pile capacity tests remain.
+
+`tests/e2e/regolith-collection.spec.ts` uses the mounted Terr-A and actual F/touch target actions for both empty hands and the shovel. An item counter alone cannot pass: each action must change native mesh vertices and lower a downward pick at the original contact. The test reads actual saved native-height records, reloads the game and compares rendered vertex heights, inventory and independent copies of the unrelated excavation/depletion ledgers. Geometry assertions exclude skirt bookkeeping vertices. The only fixtures are a deterministic RAW terrain input and one shovel; there are no mocked collection handlers, contact gates or resource output grants.
+
+The desktop/touch-emulated source checks, full unit/type/lint results, before/after images, failed baseline and publication identity are retained under `test-results/regolith-collection-20261227/` in the canonical checkout. These are correctness checks, not physical-iPad performance measurements. Publication uses the local-main ready-commit pipeline on HTTPS port 4175; other previews are untouched.
+
+Verified source gates: 1,687 unit tests pass with two existing opt-in skips; 26 focused tests pass, including the twelve new real-mesh cases. Types and scoped lint pass (lint retains warnings). Both final desktop/touch browser scenarios pass, each testing hand and shovel actions plus exact reload. The same browser test reproduces the public pre-fix build `d648374`: one collected item, zero changed terrain vertices and no lower collision hit. Its failed report remains separate from the fixed-source results. `acceptance.json` and `final-source-check.json` bind the final assertions to unchanged application source.

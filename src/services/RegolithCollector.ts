@@ -22,7 +22,7 @@ import TerrainModificationManager from '@/models/terrain/TerrainModificationMana
  */
 class RegolithCollector implements InteractionHandler {
   get icon() {
-    return this.mode ? 'terrain' as const : 'collect' as const;
+    return this.mode ? ('terrain' as const) : ('collect' as const);
   }
   private lastCollectionTime = 0;
   private grade?: number;
@@ -30,10 +30,10 @@ class RegolithCollector implements InteractionHandler {
     this.grade = undefined;
   }
   private plan(hit: PickingInfo) {
-    const mode = this.mode,
+    const mode = this.mode ?? 'Dig',
       mesh = hit.pickedMesh,
       point = hit.pickedPoint;
-    if (!mode || !mesh || !point) return;
+    if (!mesh || !point) return;
     const id = mesh.name.split('_').slice(-2).join('_');
     this.modificationManager.setScene(mesh.getScene());
     return this.modificationManager.planShovel(
@@ -61,7 +61,11 @@ class RegolithCollector implements InteractionHandler {
   private get mode() {
     const store = useInventoryStore();
     const tool = store.loadout?.hand?.id;
-    return tool === 'shovel' ? store.shovelMode : tool === 'pickaxe' && !useExcavationToolStore().oreOnly ? 'Dig' : null;
+    return tool === 'shovel'
+      ? store.shovelMode
+      : tool === 'pickaxe' && !useExcavationToolStore().oreOnly
+        ? 'Dig'
+        : null;
   }
   private get cooldownTime() {
     return 1000;
@@ -87,19 +91,19 @@ class RegolithCollector implements InteractionHandler {
     const held = useInventoryStore().loadout?.hand?.id;
     if (
       this.pending ||
-      held === 'auger' || held === 'scanner' || held === 'survey_controller' ||
+      held === 'auger' ||
+      held === 'scanner' ||
+      held === 'survey_controller' ||
       (held === 'pickaxe' && useExcavationToolStore().oreOnly) ||
       hit?.pickedMesh?.metadata?.volumetricTerrain
     )
       return false;
     // Check if the hit is valid
-    if (!hit || !hit.pickedMesh) return false;
+    if (!hit?.pickedPoint || !hit.pickedMesh || hit.pickedMesh.isDisposed()) return false;
 
-    // Check if the hit object is a terrain chunk
-    const meshName = hit.pickedMesh.name.toLowerCase();
-    if (!meshName.includes('terrain') && !meshName.includes('ground')) {
-      return false;
-    }
+    // Native heightfield collection must never award material from decorative
+    // ground, hidden cavity tops or an immutable saved volume.
+    if (!hit.pickedMesh.metadata?.isTerrainChunk) return false;
 
     const inventoryStore = useInventoryStore();
     if (!usePlayerStore().currentPlayerId) return false;
@@ -155,8 +159,16 @@ class RegolithCollector implements InteractionHandler {
         'F',
       ];
     }
+    const plan = hit && this.plan(hit);
+    if (!plan?.changed) return [plan ? 'No removable ground' : 'Protected or unloaded', 'F'];
     const label = this.scoop(hit).label;
-    return ['Collect ' + (label === 'regolith' ? 'Regolith' : label), 'F'];
+    const warning = rootWarning(
+      shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
+    );
+    return [
+      'Collect ' + (label === 'regolith' ? 'Regolith' : label) + (warning ? ' · ' + warning : ''),
+      'F',
+    ];
   }
 
   /**
@@ -187,63 +199,51 @@ class RegolithCollector implements InteractionHandler {
     try {
       const mode = this.mode;
       const scoop = this.scoop(hit).item;
-      if (mode) {
-        const plan = this.plan(hit);
-        if (!plan?.changed || toolReach(hit)) return;
-        const { cost } = plan;
-        if (cost > 0 && !hasRequiredResources(inventoryStore.items, { Regolith: cost })) return;
-        if (cost < 0 && !inventoryStore.hasSpaceForItem(scoop)) return;
-        if (key && mode === 'Flatten') this.grade ??= hitPoint.y;
-        const tool = inventoryStore.loadout.hand?.id;
+      // Empty-hand collection is also a physical Dig quote. It shares shovel
+      // support/seam guards and cannot award an item without lowering ground.
+      const plan = this.plan(hit);
+      if (!plan?.changed || (mode && toolReach(hit))) return;
+      const { cost } = plan;
+      if (cost > 0 && !hasRequiredResources(inventoryStore.items, { Regolith: cost })) return;
+      if (cost < 0 && !inventoryStore.hasSpaceForItem(scoop)) return;
+      if (key && mode === 'Flatten') this.grade ??= hitPoint.y;
+      const tool = inventoryStore.loadout.hand?.id;
+      const stack = inventoryStore.loadout.hand?.stackId;
+      const stillSelected = () =>
+        this.mode === mode &&
+        inventoryStore.loadout.hand?.id === tool &&
+        inventoryStore.loadout.hand?.stackId === stack &&
+        !mesh.isDisposed();
+      if (mode && !(await strike(hit, tool === 'pickaxe' ? 'Pick' : mode))) return;
+      if (!stillSelected()) return;
+      const done = await inventoryStore.withExclusiveAccess(playerId, async (commit) => {
+        if (!stillSelected() || (mode && toolReach(hit))) return false;
+        if (!cost) return plan.apply();
+        const finish = () => stillSelected() && plan.apply();
         if (
-          !(await strike(hit, tool === 'pickaxe' ? 'Pick' : mode)) ||
-          this.mode !== mode ||
-          inventoryStore.loadout.hand?.id !== tool ||
-          mesh.isDisposed()
+          cost < 0 &&
+          plan.lowered?.length &&
+          shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
         )
-          return;
-        const done = await inventoryStore.withExclusiveAccess(playerId, async (commit) => {
-          if (
-            this.mode !== mode ||
-            inventoryStore.loadout.hand?.id !== tool ||
-            mesh.isDisposed() ||
-            toolReach(hit)
-          )
-            return false;
-          if (!cost) return plan.apply();
-          const finish = () =>
-            this.mode === mode &&
-            inventoryStore.loadout.hand?.id === tool &&
-            !mesh.isDisposed() &&
-            plan.apply();
-          if (
-            cost < 0 &&
-            plan.lowered?.length &&
-            shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
-          )
-            return saveRootStroke(playerId, scoop.serialize(), plan.lowered, finish);
-          const before = inventoryStore.items;
-          const grant =
-            cost < 0
-              ? planInventoryAddition(before, scoop.serialize(), inventoryStore.maxInventorySize)
-              : null;
-          const next = grant
-            ? grant.added === 1
-              ? grant.items
-              : null
-            : planResourceConsumption(before, { Regolith: cost });
-          if (!next || !(await commit(next))) return false;
-          if (finish()) return true;
-          if (!(await commit(before))) throw Error('Could not reverse shovel payment');
-          return false;
-        });
-        if (!done) return;
-        if (cost < 0) useColonyStore().earn(1);
-        kickSoil(hit);
-      } else {
-        if ((await inventoryStore.addItem(playerId, scoop)) !== 1) return;
-        useColonyStore().earn(1);
-      }
+          return saveRootStroke(playerId, scoop.serialize(), plan.lowered, finish);
+        const before = inventoryStore.items;
+        const grant =
+          cost < 0
+            ? planInventoryAddition(before, scoop.serialize(), inventoryStore.maxInventorySize)
+            : null;
+        const next = grant
+          ? grant.added === 1
+            ? grant.items
+            : null
+          : planResourceConsumption(before, { Regolith: cost });
+        if (!next || !(await commit(next))) return false;
+        if (finish()) return true;
+        if (!(await commit(before))) throw Error('Could not reverse collection payment');
+        return false;
+      });
+      if (!done) return;
+      if (cost < 0) useColonyStore().earn(1);
+      kickSoil(hit);
       this.lastCollectionTime = Date.now();
     } catch (error) {
       console.warn('Regolith collection could not be saved; terrain left unchanged:', error);
@@ -251,7 +251,6 @@ class RegolithCollector implements InteractionHandler {
       this.pending = false;
     }
   }
-
 }
 
 export default new RegolithCollector();
