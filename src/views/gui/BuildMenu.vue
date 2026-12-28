@@ -177,9 +177,17 @@
         </div>
       </section>
 
-      <p v-if="activeTab !== 'plan'" class="journey-note">
-        Journey order · all plans remain available. Stages are guidance, not unlocks. Storage
-        funding reaches 300 m; Terr-D routes operate within 80 m.
+      <button
+        v-if="lesson?.ready && !lesson.tank && (buildingStore.searchQuery !== lesson.ready.recipe.name || buildingStore.craftBatches !== lesson.ready.batches)"
+        type="button"
+        class="lesson-next"
+        data-testid="quest-next-recipe"
+        @click="focusQuestRecipe(lesson.ready.recipe.id, lesson.ready.batches)"
+      >
+        <WorldBuildIcon name="build" /> Next · {{ lesson.task }} <WorldBuildIcon name="back" style="transform: rotate(180deg)" />
+      </button>
+      <p v-else-if="activeTab !== 'plan'" class="journey-note">
+        {{ lesson?.task || 'Suggested order · Storage within 300 m · Rover routes up to 80 m' }}
       </p>
       <button
         v-if="activeTab === 'craft'"
@@ -561,6 +569,7 @@ import { hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
+import { useQuestPlan, focusQuestRecipe } from './questPlan';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -585,12 +594,16 @@ watch(
   }
 );
 const guidance = useGuidanceStore();
+const { plan: lesson } = useQuestPlan(computed(() =>
+  buildingStore.isBuildModeActive && !buildingStore.worldBuild && buildingStore.activeTab === 'craft'
+    ? guidance.trackedObjective : undefined
+));
 
 function openQuestJournal() {
   if (buildingStore.isPlacementPending) return;
   if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
   buildingStore.exitBuildMode();
-  guidance.openJournal();
+  guidance.openJournal(guidance.trackedObjective?.id);
 }
 
 const {
@@ -1834,6 +1847,20 @@ onUnmounted(() => {
 </style>
 
 <style scoped>
+.lesson-next {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  margin:6px 12px;
+  padding:6px;
+  min-height:44px;
+  color:#bcf8ff;
+  background:#124057;
+  border:1px solid #5fcbe5;
+  border-radius:8px;
+  cursor:pointer;
+}
 .journey-group {
   grid-column: 1 / -1;
   margin: 8px 0 0;

@@ -2,17 +2,16 @@ import type { QuestObjective } from '@/stores/questStore';
 
 // One voluntary hint at a time. Leave every action (including purchases)
 // to the player and never take control of the cursor or the camera.
+const inlet = '[data-testid="irrigation"] button[aria-label="Water inlet"]';
+const route = '[aria-label="Hauler dispatch"] .actions button:not([aria-pressed]):enabled';
 const cues: Record<string, string> = {
-  enable: '[data-testid="status-power-toggle"]',
-  food: '.irrigation button[aria-label="Water inlet"]',
-  biology: '.irrigation button[aria-label="Water inlet"]',
+  enable: '[data-testid="building-inspector"] > footer button:enabled',
+  food: inlet,
+  biology: inlet,
   scanner: '.survey-journal > button',
   'mark-ore': '[data-testid^="ore-vein-"] button:enabled',
   dig: '[data-testid="excavator-resource-target"]',
   bottle: '[data-testid="water-bottle"]',
-  processing: '.processor-order [aria-label="Automatic recipe"]',
-  logistics: 'button[aria-label="Pickup buffer"]',
-  storage: '.storage-transfer button[aria-label="Resource"]',
   excavation: '[data-testid="excavator-resource-target"]',
   splice: '.bench-toggle[aria-expanded="false"], .seed-bench .splice',
 };
@@ -38,9 +37,18 @@ export function pointTo(selectors: string[]) {
     if (highlighted && !highlighted.isConnected) return stop?.();
     if (highlighted?.getClientRects().length) return;
     clear();
-    const node = Array.from(document.querySelectorAll<HTMLElement>(selectors[step])).find(
-      (el) => el.getClientRects().length
-    );
+    // A saved inspector tab or an already-expanded panel can put the
+    // player partway through a hint. Skip controls they have already opened.
+    let node: HTMLElement | undefined;
+    for (let i = selectors.length - 1; i >= step; i--) {
+      node = Array.from(document.querySelectorAll<HTMLElement>(selectors[i])).find(
+        (el) => el.getClientRects().length
+      );
+      if (node) {
+        step = i;
+        break;
+      }
+    }
     if (!node) {
       if (++tries > 175) stop?.();
       return;
@@ -48,7 +56,7 @@ export function pointTo(selectors: string[]) {
     highlighted = node;
     node.classList.add('quest-focus');
     requestAnimationFrame(() => {
-      if (highlighted === node) node.scrollIntoView({ block: 'center', inline: 'nearest' });
+      if (node && highlighted === node) node.scrollIntoView({ block: 'center', inline: 'nearest' });
     });
     node.addEventListener('click', advance, { once: true });
   }
@@ -70,10 +78,23 @@ export function pointToObjective(goal: QuestObjective) {
     return pointTo([
       '[data-quest="garden"]',
       '.seed-beds > summary',
-      '.flowers button[aria-label^="Harvest"]:enabled',
+      '.seed-beds[open] .flowers button[aria-label^="Harvest"]:enabled',
     ]);
   }
   const key = goal.cue ?? goal.id;
+  if (key === 'storage')
+    return pointTo([
+      '[data-testid="building-inspector"] [role="tab"][id$="-inventory"][aria-selected="false"]',
+      '[data-testid="storage-transfer"] [aria-label="Transfer item"]',
+      '[data-testid="storage-transfer"] [data-testid^="stock-pack-"]:enabled',
+    ]);
+  if (key === 'processing' || key === 'ore-refining')
+    return pointTo([
+      '[aria-label="Replicator tasks"] button:first-child[aria-pressed="false"]',
+      '[data-testid="station-inspector"] button[aria-label="Automatic recipe"]',
+    ]);
+  if (key === 'logistics' || key === 'ore-logistics')
+    return pointTo([route, '.world ' + route, '.haul-editor button[aria-label="Pickup"]']);
   const selector = cues[key] ?? (goal.cue ? '[data-quest="' + key + '"]' : '');
   pointTo(selector ? [selector] : []);
 }

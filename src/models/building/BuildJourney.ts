@@ -8,18 +8,18 @@ import {
 } from '../machines/MachineSDK';
 
 export const BUILD_STAGES = [
-  { label: 'Field base', hint: 'Gather loose feedstock and deploy Terr-B first.' },
+  { label: 'Field base', hint: 'Gather 3 Regolith and build a Replicator.' },
   {
     label: 'Power grid',
     hint: 'Refine surveyed ore and fabricate power components. Add generation as demand grows.',
   },
   {
     label: 'Water & storage',
-    hint: 'Survey finite buried ice or melt Water Ice. Storage is available early for funding and transfers.',
+    hint: 'Place a pump on buried ice and a tank within 18 m. Save 2 L before starting automation.',
   },
   {
     label: 'Resource automation',
-    hint: 'Power extraction and use funded rover routes to move real stock. Digging (6 kW), water (8 kW) and charging (5 kW) draw 19 kW together at full speed; add generation or stagger jobs.',
+    hint: 'Expand power before digging. Let Terr-C collect materials, then haul them with Terr-D.',
   },
   {
     label: 'Foundations & colony life',
@@ -37,7 +37,7 @@ export const BUILD_STAGES = [
 const stages = [
   ['replicator_01'],
   ['solar_array_01', 'wind_turbine_01', 'power_pylon_01'],
-  ['storage_depot_01', 'water_extractor_01', 'water_tank_01', 'pipe_joint_01'],
+  ['water_extractor_01', 'water_tank_01', 'storage_depot_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
   ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01'],
   [
@@ -53,19 +53,23 @@ const stages = [
     'residential_tower_01',
   ],
 ];
+const firstTools =
+  'After building Terr-B, gather 7 loose Iron + 4 Regolith. Craft Wire once, then assemble the Field Auger and craft a Portable Scanner.';
 const hints: Record<string, string> = {
-  replicator_01:
-    'First field base. Craft Wire and a mechanical Field Auger from 5 loose Iron + 2 Regolith; no starter water or silicon required.',
+  replicator_01: firstTools,
+  solar_array_01:
+    'Refine both ores. Craft Silicon Wafers, then two Photovoltaic Cells. Keep 2 Wire and 1 Iron for the array.',
   water_extractor_01:
-    'Survey a finite buried-ice site and supply power. Water Ice can also be harvested and melted in Terr-B.',
+    'Choose a blue patch with buried ice. Add a tank within 18 m to start pumping.',
+  water_tank_01:
+    'Place within 18 m of the extractor for an automatic hose. Wait for 2 L in the tank.',
   storage_depot_01:
-    'Build early if useful. Eligible storage can fund construction within 300 m; Terr-D operates on routes within 80 m.',
+    'Store 4 items, then run an automatic batch at Terr-B. Buildings use stock within 300 m. Terr-D hauls up to 80 m.',
   excavator_01:
-    'Needs external power and a surveyed ore assignment for ore. Keep the output buffer clear.',
+    'Add a second Solar Array first. Terr-B, the pump and Terr-C need 19 kW together. Assign a surveyed vein for ore.',
   hauler_01:
-    'Needs a battery charge, two buffer endpoints and a clear physical route. Storage funding reach is not rover range.',
-  rover_pad_01:
-    'Needs grid power for charging. Automatic repairs also consume manufactured Maintenance Kits.',
+    'Choose Terr-C for pickup and Storage for delivery. Select cargo, clear both docks and set the route.',
+  rover_pad_01: 'Supply grid power to charge Terr-D. Stock Maintenance Kits for automatic repairs.',
   industrial_factory_01:
     'Empty shell: install bays, connect wired power and load ingredients. Each motor and belt has its own demand; oxide electrolysis needs a 24 kW bay.',
   moxie_01:
@@ -111,12 +115,23 @@ export function portableRecipe(
   );
 }
 const recipeGroups = [
-  ['craft_wire', 'assemble_field_auger'],
+  ['craft_wire', 'assemble_field_auger', 'craft_scanner'],
   ['refine_iron_ore', 'refine_silica_ore'],
   ['craft_silicon_wafer', 'craft_solar_cell', 'craft_rotor_blade', 'craft_power_core'],
   ['melt_water_ice'],
   ['mix_concrete', 'mix_slag_concrete', 'craft_maintenance_kit'],
 ];
+const recipeHints: Record<string, string> = {
+  craft_wire: firstTools,
+  assemble_field_auger: 'Craft the scanner next. Mark a vein, then equip the auger to dig.',
+  craft_scanner:
+    'Equip the scanner in Hand. Aim at the ground and use Interact. Stay still during the scan.',
+  refine_iron_ore: 'Use Iron to make Wire. Reserve 1 Iron for the Solar Array.',
+  refine_silica_ore: 'Refine 8 Silica Ore for the 4 Silicon needed to make solar wafers.',
+  craft_silicon_wafer: 'Craft two batches for the 4 wafers needed to make two Photovoltaic Cells.',
+  craft_solar_cell: 'Make two cells, then open Structures and build the Solar Array.',
+  melt_water_ice: 'Melt harvested Water Ice. Dry regolith cannot produce water.',
+};
 export function recipeJourney(recipe: ICraftingRecipe) {
   if (portableRecipe(recipe))
     return {
@@ -147,12 +162,7 @@ export function recipeJourney(recipe: ICraftingRecipe) {
       'Construction components',
       'Tools & upgrades',
     ][group < 0 ? 5 : group],
-    hint:
-      group === 0
-        ? 'After Terr-B: 5 loose Iron + 2 Regolith fund Wire and the Field Auger.'
-        : group === 3
-          ? 'Use real Water Ice; ordinary dry regolith cannot produce water.'
-          : 'Craft real inputs in the required station. Stage numbers are guidance, not unlocks.',
+    hint: recipeHints[recipe.id] ?? 'Check the ingredients and required station before crafting.',
   };
 }
 export function orderRecipes<T extends ICraftingRecipe>(items: readonly T[]): T[] {

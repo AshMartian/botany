@@ -31,7 +31,7 @@ it('recognizes reordered construction, remembers completed lessons, and does not
   });
   quests.remember();
   expect(quests.objectives.find((q) => q.id === 'gather')?.complete).toBe(true);
-  expect(quests.next?.id).toBe('field-tools');
+  expect(quests.next?.id).toBe('first-wire');
   buildings.placedBuildings = [];
   expect(quests.objectives.find((q) => q.id === 'replicator')?.complete).toBe(true);
   setActivePinia(createPinia());
@@ -137,7 +137,7 @@ it('requires completed transfers and work for the new optional lessons, preservi
       phase: 'reserved',
     },
   };
-  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(33);
+  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(35);
   expect(quests.objectives.filter((q) => ids.includes(q.id)).every((q) => !q.complete)).toBe(true);
   p.data.waterCredits.credit.status = 'refunded';
   expect(quests.objectives.find((q) => q.id === 'utility-refill')?.complete).toBe(false);
@@ -225,8 +225,8 @@ it('switches guide targets between Terr-A, drone placement and an existing machi
 it('orders the core lessons around a water-free mechanical auger and real ore before power and ice', () => {
   const q = useQuestStore();
   expect(q.objectives.filter((row) => !row.optional).map((row) => row.id)).toEqual([
-    'gather', 'replicator', 'field-tools', 'ore-survey', 'ore-extraction', 'power', 'ice-access',
-    'excavation', 'storage', 'processing', 'logistics', 'water', 'food', 'housing', 'recreation', 'landing', 'services', 'arrival',
+    'gather', 'replicator', 'first-wire', 'field-tools', 'ore-survey', 'ore-extraction', 'power', 'ice-access',
+    'water', 'storage', 'processing', 'grid-reserve', 'excavation', 'logistics', 'food', 'housing', 'recreation', 'landing', 'services', 'arrival',
     'biology','lab','mycelium-study','take-mycelium_culture','plant-bed','soil-quality','spore-study',
     'take-dome_spore','plant-dome','canopy','forest-study','forest','pollinators','seeds','splice',
   ]);

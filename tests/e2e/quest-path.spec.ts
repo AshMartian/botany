@@ -135,7 +135,7 @@ test('use the guide to craft the first prospecting tools and find Equip', async 
   await cue.tap();
   await expect(drone.locator('[data-pin]').first()).toBeVisible();
   await drone.getByRole('button', { name: 'Done', exact: true }).tap();
-  await expect(field).toContainText('Prepare for ore');
+  await expect(field).toContainText('Craft your first Wire');
   for (const [name, id] of [
     ['Craft Wire', 'craft_wire'],
     ['Assemble Field Auger', 'assemble_field_auger'],
@@ -143,8 +143,7 @@ test('use the guide to craft the first prospecting tools and find Equip', async 
   ]) {
     await field.tap();
     await expect(guide).toContainText(name);
-    if (id === 'craft_wire') await guide.getByTestId('quest-ingredient').tap();
-    else await guide.getByRole('button', { name: 'Show craft recipe', exact: true }).tap();
+    await guide.getByRole('button', { name: 'Show craft recipe', exact: true }).tap();
     await expect(cue).toHaveAttribute('data-testid', 'craft-button-' + id);
     await expect(cue).toBeInViewport();
     await expect(cue).toBeEnabled();
@@ -164,4 +163,82 @@ test('use the guide to craft the first prospecting tools and find Equip', async 
       return (await import(c)).useColonyStore().data.xp;
     })
   ).toBe(5);
+});
+
+// Supply the mined ore, then use only the real journal and paid craft controls.
+test('follow the remaining solar recipes without reopening the journal', async ({ page }, info) => {
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().tap();
+  await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  await page.evaluate(async () => {
+    const path = '/src/stores/questStore.ts',
+      ip = '/src/stores/inventoryStore.ts',
+      pp = '/src/stores/playerStore.ts',
+      item = '/src/models/machines/Production.ts';
+    const q = (await import(path)).useQuestStore();
+    q.completed = [
+      'gather',
+      'replicator',
+      'first-wire',
+      'field-tools',
+      'ore-survey',
+      'ore-extraction',
+    ];
+    const i = (await import(ip)).useInventoryStore(),
+      player = (await import(pp)).usePlayerStore();
+    const { productionItem } = await import(item);
+    for (const [key, count] of [
+      ['iron_ore', 1],
+      ['wire', 1],
+    ])
+      await i.addItem(player.selfPlayerId, productionItem(key, count));
+  });
+  const field = page.getByTestId('tracked-quest');
+  await expect(field).toContainText('Build a Solar Array');
+  await field.tap();
+  const iron = page.getByTestId('gather-iron_ore');
+  await expect(iron).toContainText('Gather 9 Iron Ore');
+  await expect(page.getByTestId('gather-silica_ore')).toContainText('Gather 8 Silica Ore');
+  await iron.locator('summary').tap();
+  await expect(iron.locator('.gather-hint')).toContainText('Pack 1 · Storage 0');
+  await page.screenshot({ path: info.outputPath('ore-gather.png') });
+  await page.evaluate(async () => {
+    const ip = '/src/stores/inventoryStore.ts',
+      pp = '/src/stores/playerStore.ts',
+      item = '/src/models/machines/Production.ts';
+    const i = (await import(ip)).useInventoryStore(),
+      player = (await import(pp)).usePlayerStore();
+    const { productionItem } = await import(item);
+    await i.addItem(player.selfPlayerId, productionItem('iron_ore', 9));
+    await i.addItem(player.selfPlayerId, productionItem('silica_ore', 8));
+  });
+  await expect(iron).toHaveCount(0);
+  await expect(page.getByTestId('gather-silica_ore')).toHaveCount(0);
+  await expect(page.getByTestId('quest-ingredient')).toContainText('Refine Silica Ore × 4');
+  await page.screenshot({ path: info.outputPath('solar-guide.png') });
+  await page.getByTestId('quest-ingredient').tap();
+  for (const [i, recipe] of [
+    'refine_silica_ore',
+    'craft_silicon_wafer',
+    'refine_iron_ore',
+    'craft_wire',
+    'craft_solar_cell',
+  ].entries()) {
+    if (i) await page.getByTestId('quest-next-recipe').tap();
+    const action = page.getByTestId('craft-button-' + recipe);
+    await expect(action).toBeEnabled();
+    await expect(action).toHaveClass(/quest-focus/);
+    await action.tap();
+    await expect(action).not.toHaveClass(/quest-focus/);
+  }
+  await page.getByRole('button', { name: 'Close build menu' }).tap();
+  await field.tap();
+  const guide = page.getByTestId('quest-detail');
+  await expect(guide.getByTestId('quest-ingredient')).toHaveCount(0);
+  await expect(guide.getByLabel('Information about Photovoltaic Cell')).toContainText(
+    '2 / 2 available'
+  );
+  await guide.getByRole('button', { name: 'Open build menu' }).tap();
+  await expect(page.getByTestId('world-build-view')).toBeVisible();
 });

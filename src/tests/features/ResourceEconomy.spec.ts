@@ -158,14 +158,16 @@ it('gives the auger a non-circular bootstrap and funds the later extractor from 
 it('guides fresh players from field tools to ore, power and finite ice', () => {
   const quests = useQuestStore();
   const core = quests.objectives.filter((q) => !q.optional).map((q) => q.id);
-  expect(core.slice(0, 7)).toEqual([
+  expect(core.slice(0, 9)).toEqual([
     'gather',
     'replicator',
+    'first-wire',
     'field-tools',
     'ore-survey',
     'ore-extraction',
     'power',
     'ice-access',
+    'water',
   ]);
   const c = useColonyStore();
   c.data.spent['ice-cell'] = 1;

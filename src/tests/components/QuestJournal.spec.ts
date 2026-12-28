@@ -12,6 +12,7 @@ import { hubCardTarget } from '@/views/gui/hubNavigation';
 const mocks = vi.hoisted(() => ({
   quests: null as unknown as {
     objectives: QuestObjective[];
+    oreTargets: Record<string, { x: number; y: number; z: number }>;
     next: QuestObjective | undefined;
     warnings: string[];
     remember: ReturnType<typeof vi.fn>;
@@ -145,6 +146,7 @@ beforeEach(() => {
   mocks.stock = { Iron: 0, Regolith: 3 };
   mocks.origin = { x: 0, z: 0 };
   mocks.quests = reactive({
+    oreTargets: {},
     objectives: [
       {
         id: 'gather',

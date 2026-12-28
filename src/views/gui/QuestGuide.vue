@@ -13,13 +13,12 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { materialId, STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
-import { planConstruction, planCrafting } from '@/models/machines/Progression';
-import { productionItem, productionItemIds } from '@/models/machines/Production';
+import { useQuestPlan, focusQuestRecipe } from './questPlan';
+import { productionItem } from '@/models/machines/Production';
 import { duration } from '@/models/machines/SupplyRunway';
 import { worldPosition } from '@/models/machines/Spatial';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import { requestHubCard } from './hubNavigation';
-import { pointTo, pointToObjective } from './guideTarget';
+import { pointToObjective } from './guideTarget';
 import { activeOrder, journalOrder, questReward } from '@/models/QuestProgress';
 import QuestIcon from './QuestIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -108,34 +107,20 @@ const rows = computed(() => {
 function claimed(q:QuestObjective) {
   return guidance.submittedIds.includes(q.id) || !!colony.data.questAwards[q.id];
 }
-const target = computed(() => {
-  const goal = selected.value;
-  const recipe = goal?.recipeId ? CraftingRegistry.getById(goal.recipeId) : undefined;
-  if (recipe) return { id: recipe.id, name: recipe.name, description: recipe.description, resourceCost: recipe.inputs, recipe: true };
-  if (goal?.inspectId && buildings.placedBuildings.some(site => site.id === goal.inspectId)) return;
-  const blueprint = goal?.blueprintId ? BuildRegistry.getById(goal.blueprintId) : undefined;
-  return blueprint ? { ...blueprint, recipe: false } : undefined;
-});
+const { target, plan } = useQuestPlan(selected);
 const cost = computed(() => Object.entries(target.value?.resourceCost ?? {}));
-const funding = computed(() =>
-  target.value ? materials.accessSnapshot(target.value.resourceCost) : undefined
-);
-const plan = computed(() => {
-  const blueprint = target.value,
-    quote = funding.value;
-  if (!blueprint || !quote) return undefined;
-  const counts = Object.fromEntries(
-    productionItemIds().map((id) => [productionItem(id).name, quote.available[id] ?? 0])
-  );
-  return blueprint.recipe
-    ? planCrafting(blueprint.id, counts, {}, selected.value?.fundingMode)
-    : planConstruction(blueprint.id, counts, {}, selected.value?.fundingMode);
-});
+function openTank() {
+  const tank = plan.value?.tank;
+  if (!tank || !selected.value) return;
+  const bottle = { ...selected.value, inspectId: tank.id, section: 'utility-panel', cue: 'bottle' };
+  leaveJournal();
+  quests.openTarget(bottle);
+  pointToObjective(bottle);
+}
 const hasPlan = computed(
   () =>
     !!plan.value &&
     (plan.value.steps.length ||
-      Object.keys(plan.value.gather).length ||
       Object.keys(plan.value.collect).length)
 );
 const consoleAvailable = computed(
@@ -200,7 +185,7 @@ const questItemReferences: Record<string, string[]> = {
   polar: ['water_ice', 'frozen_co2'],
 };
 const relatedRecipes = computed(() =>
-  [...new Set([...(questRecipeReferences[selected.value?.id ?? ''] ?? []), ...(selected.value?.recipeId ? [selected.value.recipeId] : [])])].flatMap((id) => {
+  (questRecipeReferences[selected.value?.id ?? ''] ?? []).flatMap((id) => {
     const registered = CraftingRegistry.getById(id);
     return registered ? [registered] : [];
   })
@@ -258,13 +243,18 @@ function showRecipe(id: string, batches = 1) {
   useMachineStore().closeMachine();
   buildings.cancelPlacement();
   buildings.enterBuildMode();
-  buildings.craftBatches = Math.max(1, Math.min(100, batches));
-  buildings.activeTab = 'craft';
-  buildings.activeCategory = 'all';
-  buildings.showAffordableOnly = false;
-  buildings.searchQuery = CraftingRegistry.getById(id)?.name ?? '';
-  requestHubCard('craft', id);
-  pointTo(['[data-testid="craft-button-' + id + '"]']);
+  focusQuestRecipe(id, batches);
+}
+function revealHint(event: Event) {
+  const hint = event.currentTarget as HTMLDetailsElement;
+  if (hint.open) hint.scrollIntoView?.({ block: 'nearest' });
+}
+function markSupply(id: string, name: string) {
+  const vein = quests.oreTargets[id];
+  if (!vein || !selected.value) return;
+  useNavigationStore().setWaypoint(vein, name, selected.value.id);
+  guidance.setVisibility('waypoints', true);
+  leaveJournal();
 }
 function markDestination() {
   if (!selected.value || !destination.value) return;
@@ -390,16 +380,30 @@ defineExpose({ dismissInfo });
           <h4>Current colony warnings</h4>
           <p v-for="warning in quests.warnings" :key="warning" role="status">{{ warning }}</p>
         </section>
-        <div v-if="plan && !selected.complete && Object.keys(plan.gather).length" class="quest-gather">
-          Gather
-          <span v-for="(amount, name) in plan.gather" :key="name">
-            <ResourceItemIcon :item="String(name)" decorative /> {{ amount }} {{ name }}
-          </span>
+        <div v-if="!selected.complete && plan?.collections.length" class="quest-gather">
+          <details v-for="row in plan.collections" :key="row.id" :data-testid="'gather-' + row.id" @toggle="revealHint">
+            <summary>
+              <ResourceItemIcon :item="row.id" decorative />
+              <span>Gather {{ row.missing }} {{ row.name }}</span>
+              <small>{{ row.have }} / {{ row.total }}</small>
+              <span aria-hidden="true" class="expand">⌄</span>
+            </summary>
+            <div class="gather-hint">
+              <small>Pack {{ row.pack }} · Storage {{ row.storage }} within {{ STORAGE_ACCESS_RADIUS }} m</small>
+              <span>{{ row.hint }}</span>
+              <button v-if="quests.oreTargets[row.id]" type="button" @click="markSupply(row.id, row.name)">
+                <WorldBuildIcon name="pin"/>Mark {{ row.name }}
+              </button>
+            </div>
+          </details>
         </div>
         <div class="objective-actions">
-          <button v-if="plan?.steps.length && !selected.complete && !consoleAvailable && plan.steps[0].recipeId !== selected.recipeId"
-            type="button" data-testid="quest-ingredient" @click="showRecipe(plan.steps[0].recipeId, plan.steps[0].batches)">
-            <WorldBuildIcon name="build"/> {{ CraftingRegistry.getById(plan.steps[0].recipeId)?.name }} × {{ plan.steps[0].batches }}
+          <button v-if="plan?.tank && !selected.complete" class="next-step" data-testid="quest-bottle" @click="openTank">
+            <ResourceItemIcon item="water" decorative /> {{ plan.task }}
+          </button>
+          <button v-else-if="plan?.ready && !selected.complete && plan.ready.recipe.id !== selected.recipeId"
+            type="button" class="next-step" data-testid="quest-ingredient" @click="showRecipe(plan.ready.recipe.id, plan.ready.batches)">
+            <ResourceItemIcon :item="plan.ready.recipe.outputItemId" decorative /> {{ plan.task }}
           </button>
           <button
             type="button"
@@ -413,7 +417,7 @@ defineExpose({ dismissInfo });
             {{
               selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
             }}</button
-          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>Show craft recipe</button><button
+          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId && (!plan?.ready || plan.ready.recipe.id === selected.recipeId)" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>Show craft recipe</button><button
             v-if="destination"
             type="button"
             data-testid="quest-destination"
@@ -513,10 +517,10 @@ defineExpose({ dismissInfo });
           </p>
         </section>
         <section v-if="hasPlan && plan" class="quest-block" aria-label="Resource and recipe hints">
-          <details class="crafting-plan" :open="!compact">
+          <details class="crafting-plan" :open="!compact && plan.steps.length > 1">
           <summary>Crafting plan &amp; hints <span>{{ target?.name }}</span></summary>
           <p v-if="Object.keys(plan.collect).length">
-            Collect from buffers first:
+            Bottle from a tank:
             <button
               v-for="[name, quantity] in Object.entries(plan.collect)"
               :key="name"
@@ -527,24 +531,12 @@ defineExpose({ dismissInfo });
               {{ quantity }} {{ name }}
             </button>
           </p>
-          <p v-if="Object.keys(plan.gather).length">
-            Gather remaining:
-            <button
-              v-for="[name, quantity] in Object.entries(plan.gather)"
-              :key="name"
-              class="text-resource"
-              type="button"
-              @click="inspectItem(name, $event)"
-            >
-              {{ quantity }} {{ name }}
-            </button>
-          </p>
           <ol class="recipe-plan">
             <li v-for="step in plan.steps" :key="step.recipeId">
-              <span
-                >{{ CraftingRegistry.getById(step.recipeId)?.name }} ×
-                {{ step.batches }} batches</span
-              >
+              <span class="plan-step">
+                <ResourceItemIcon :item="CraftingRegistry.getById(step.recipeId)?.outputItemId ?? ''" decorative />
+                {{ CraftingRegistry.getById(step.recipeId)?.name }} × {{ step.batches }} {{ step.batches === 1 ? 'batch' : 'batches' }}
+              </span>
               <div>
                 <button
                   type="button"
@@ -1259,11 +1251,20 @@ button.claim {color:#93ffcd;background:#18443e;border-color:#4b9a83}
  .objective-actions button{font-size:12px;padding:5px}
  .mobile-browse{margin-bottom:8px}
 }
+.quest-gather { display:grid; align-items:start; grid-template-columns:repeat(auto-fit,minmax(min(100%,242px),1fr)); gap:6px; margin-block:10px }
+.quest-gather details { margin:0; padding:0; background:#0c2231; border:1px solid #416576; border-radius:8px }
+.quest-gather summary { display:flex; align-items:center; gap:7px; padding:4px 8px; min-height:44px; font-size:13px; color:#ffcf93 }
+.quest-gather summary::-webkit-details-marker { display:none }
+.quest-gather summary small { color:#d2e6ee; margin-left:auto; white-space:nowrap; font-variant-numeric:tabular-nums }
+.quest-gather .resource-item-icon { width:24px; height:24px }
+.quest-gather details[open] .expand { transform:rotate(180deg) }
+.gather-hint { display:grid; gap:6px; padding:0 10px 10px; color:#cde5ef; font-size:13px }
+.quest-intro .next-step { background:#15506a; border-color:#71deff }
+.next-step .resource-item-icon, .plan-step .resource-item-icon { width:24px; height:24px }
+.plan-step { display:inline-flex; align-items:center; gap:8px }
 </style>
 
 <style>
-.quest-gather, .quest-gather span { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:#ffc88a; }
-.quest-gather .resource-item-icon { width:20px; height:20px; }
 .quest-meter progress { accent-color: #5ae9d5; max-width: 42%; }
 .quest-focus {
   outline: 3px solid #ffce71 !important;

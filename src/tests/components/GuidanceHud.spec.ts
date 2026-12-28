@@ -1,3 +1,4 @@
+import { useMaterialStore } from '@/stores/materialStore';
 import '@/stores/terrainStore';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -141,7 +142,7 @@ it('shows only current title/progress and a separate quest-list icon on mobile',
 });
 it('updates the minimal mobile resource count without completing or paying for a quest', async () => {
   useAppStore().isMobile = true;
-  const buildings = useBuildingStore(), count = vi.spyOn(buildings, 'getResourceCount').mockReturnValue(2);
+  const count = vi.spyOn(useMaterialStore(), 'count').mockReturnValue(2);
   const view = render(GuidanceHud);
   expect(view.getByTestId('quest-progress').textContent).toBe('2 / 3 Regolith');
   expect(useGuidanceStore().submittedIds).toEqual([]);

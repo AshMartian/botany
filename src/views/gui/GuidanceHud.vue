@@ -50,7 +50,7 @@
       >
         <QuestIcon :id="objective.id"/>
         <span><strong>{{ objective.title }}</strong>
-          <small>{{objective.progress || objective.complete ? questProgress : guidance.trackedQuestId?'Tracked quest':'Current quest'}}</small>
+          <small>{{plan?.task || objective.progress || objective.complete ? questProgress : guidance.trackedQuestId?'Tracked quest':'Current quest'}}</small>
         </span>
       </button>
       <button v-if="questPoint" class="quest-pin" aria-label="Set quest waypoint" title="Mark this objective on the map" @click="markQuest">
@@ -90,6 +90,8 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { useMaterialStore } from '@/stores/materialStore';
+import { useQuestPlan } from './questPlan';
 import { waypointGuide } from '@/services/WaypointBeacon';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
@@ -113,6 +115,10 @@ const ready = computed(() => quests.objectives.filter(q => q.complete && !guidan
 const panel = ref<HTMLElement | null>(null),
   top = ref(68);
 const position = ref<MapPoint | null>(null);
+const materials = useMaterialStore();
+watch(() => position.value && materials.sources().map(site => site.id).join(','), area => {
+  quests.storageArea = area ?? '';
+});
 const gain = ref(0);
 let fade: ReturnType<typeof setTimeout>;
 watch(() => colony.lifetimeXP, (xp,previous) => {
@@ -138,8 +144,10 @@ const controls = computed(()=>[
  {kind:'entrances',id:'toggle-entrances',visible:guidance.entrancesVisible,icon:'home',hint:(guidance.entrancesVisible?'Hide':'Show')+' building entrance markers'},
 ] as const);
 const objective = computed(() => guidance.trackedObjective);
+const { plan } = useQuestPlan(objective);
 const questProgress = computed(() => {
   if (objective.value?.complete) return 'Complete';
+  if (plan.value?.task) return plan.value.task;
   const progress = objective.value?.progress;
   if (progress) return `${progress[0]} / ${progress[1]} ${progress[2]}`;
   return 'In progress';

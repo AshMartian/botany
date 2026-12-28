@@ -109,7 +109,10 @@ for (const profile of profiles) {
 
       await fundDesign(page, 'replicator_01');
       const before = await stock(page);
-      if (profile.touch) await page.getByRole('button', { name: 'Build', exact: true }).tap();
+      if (profile.touch) {
+        await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+        await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+      }
       else {
         await page.locator('#canvas').focus();
         await page.keyboard.press('b');
@@ -128,7 +131,7 @@ for (const profile of profiles) {
         'solar_array_01',
         'wind_turbine_01',
         'power_pylon_01',
-        'storage_depot_01',
+        'water_extractor_01',
       ]);
       expect(new Set(marketOrder).size).toBe(marketOrder.length);
       expect(marketOrder.indexOf('water_extractor_01')).toBeLessThan(
@@ -157,7 +160,7 @@ for (const profile of profiles) {
         await expect(quote.getByRole('button', { name: 'Show building details' })).toBeVisible();
       };
       await inspect('replicator_01');
-      await expect(quote).toContainText('5 loose Iron + 2 Regolith');
+      await expect(quote).toContainText('7 loose Iron + 4 Regolith');
       await expect(quote).toContainText('5 kW internal RTG');
       await collapse();
       await inspect('storage_depot_01');
@@ -199,10 +202,16 @@ for (const profile of profiles) {
           .locator('[data-testid^="recipe-card-"]')
           .evaluateAll((cards) =>
             cards
-              .slice(0, 4)
+              .slice(0, 5)
               .map((card) => (card.getAttribute('data-testid') ?? '').slice('recipe-card-'.length))
           )
-      ).toEqual(['craft_wire', 'assemble_field_auger', 'refine_iron_ore', 'refine_silica_ore']);
+      ).toEqual([
+        'craft_wire',
+        'assemble_field_auger',
+        'craft_scanner',
+        'refine_iron_ore',
+        'refine_silica_ore',
+      ]);
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toHaveCount(0);
       const search = hub.getByLabel('Search blueprints and recipes');
       await search.fill('solar array kit');

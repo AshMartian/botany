@@ -18,13 +18,17 @@ it('keeps every real blueprint exactly once and guides the base through power, w
   const before = (a: string, b: string) => expect(ids.indexOf(a)).toBeLessThan(ids.indexOf(b));
   before('replicator_01', 'solar_array_01');
   before('solar_array_01', 'water_extractor_01');
+  before('water_extractor_01', 'water_tank_01');
+  before('water_tank_01', 'storage_depot_01');
   before('storage_depot_01', 'excavator_01');
+  before('excavator_01', 'hauler_01');
   before('water_extractor_01', 'terrain_pad_01');
   before('rover_pad_01', 'terrain_pad_01');
   before('terrain_pad_01', 'industrial_factory_01');
   before('hydroponics_01', 'sabatier_01');
   expect(blueprintJourney('terrain_pad_01').hint).toMatch(/water.*not before/i);
-  expect(blueprintJourney('storage_depot_01').hint).toMatch(/early/);
+  expect(blueprintJourney('water_tank_01').hint).toMatch(/18 m.*2 L/);
+  expect(blueprintJourney('storage_depot_01').hint).toMatch(/automatic batch/);
 });
 
 it('preserves caller data, stable unknown availability and ordering across affordability ticks', () => {
@@ -58,14 +62,16 @@ it('reads generation, exact draw and Terr-B internal power from real catalogs', 
   expect(power('sabatier_01')).toBe('18 kW demand');
   expect(power('industrial_factory_01')).toMatch(/Variable/);
   expect(blueprintJourney('storage_depot_01').hint).toMatch(/300 m.*80 m/);
+  expect(blueprintJourney('excavator_01').hint).toMatch(/second Solar Array.*19 kW/);
 });
 
 it('orders mechanical bootstrap, ore, power components and real ice before wet fallback and optional kits', () => {
   const recipes = CraftingRegistry.getAllRecipes();
   const ordered = orderRecipes(recipes);
-  expect(ordered.map((r) => r.id).slice(0, 4)).toEqual([
+  expect(ordered.map((r) => r.id).slice(0, 5)).toEqual([
     'craft_wire',
     'assemble_field_auger',
+    'craft_scanner',
     'refine_iron_ore',
     'refine_silica_ore',
   ]);
@@ -80,5 +86,19 @@ it('orders mechanical bootstrap, ore, power components and real ice before wet f
   const wet = recipes.find((r) => r.id === 'refine_iron');
   if (!wet) throw Error('Missing wet recipe');
   expect(recipeJourney(wet).hint).toMatch(/15 Regolith.*1 Water/);
-  expect(recipeJourney(ordered[0]).hint).toMatch(/5 loose Iron.*2 Regolith/);
+  expect(index('craft_silicon_wafer')).toBeLessThan(index('craft_solar_cell'));
+});
+
+it('funds both starting tools from one batch of Wire before mining or pumping', () => {
+  const [wire, auger, scanner] = orderRecipes(CraftingRegistry.getAllRecipes());
+  const kit = [wire, auger, scanner];
+  const total = (name: string) => kit.reduce((n, recipe) => n + (recipe.inputs[name] ?? 0), 0);
+  expect(new Set(kit.flatMap((recipe) => Object.keys(recipe.inputs)))).toEqual(
+    new Set(['Iron', 'Regolith', 'Wire'])
+  );
+  expect(wire.outputQuantity - total('Wire')).toBe(1);
+  const cost = `${total('Iron')} loose Iron + ${total('Regolith')} Regolith`;
+  expect(blueprintJourney('replicator_01').hint).toContain(cost);
+  expect(recipeJourney(wire).hint).toContain(cost);
+  expect(recipeJourney(scanner).hint).toMatch(/Equip.*scan/i);
 });
