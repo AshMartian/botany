@@ -39,7 +39,11 @@ test('grid and anchored popover retain geometry, scrolling, Escape and focus', a
   }
   for (const corner of ['tl', 'tr', 'bl', 'br']) {
     await page.locator('.' + corner).click();
-    await geometry(corner);
+    const popup = await geometry(corner);
+    await page.keyboard.press('ArrowDown');
+    await expect(popup.getByRole('button', { name: 'Close Catalog details' })).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator('.' + corner)).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(page.locator('.' + corner)).toBeFocused();
     await expect(page.getByRole('dialog')).toHaveCount(0);

@@ -7,6 +7,8 @@ import type { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { ingredientId } from '@/models/machines/FactoryBays';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import CatalogGrid from './CatalogGrid.vue';
+import IconSelect from './IconSelect.vue';
+import { categoryIcons } from './StructureIcons';
 import CatalogPopover from './CatalogPopover.vue';
 import QuantityControl from './QuantityControl.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -64,11 +66,18 @@ const recipes = computed(() =>
   )
 );
 const check = (id: string) => buildings.canCraftRecipe(id, count.value);
-const categories = computed(() => [...new Set(recipes.value.map((r) => r.category))]);
+const categories = computed(() => [
+  { value: 'all', label: 'All recipes', icon: categoryIcons.all },
+  ...[...new Set(recipes.value.map((r) => r.category))].map((id) => ({
+    value: id,
+    label: id.charAt(0).toUpperCase() + id.slice(1),
+    icon: categoryIcons[id as keyof typeof categoryIcons] ?? ('build' as const),
+  })),
+]);
 const visible = computed(() =>
   recipes.value.filter(
     (r) =>
-      (kits.value || !portableRecipe(r)) &&
+      (kits.value || !!query.value.trim() || !portableRecipe(r)) &&
       (category.value === 'all' || category.value === r.category) &&
       (!budgetOnly.value || check(r.id).ok) &&
       (!query.value.trim() ||
@@ -212,12 +221,13 @@ onBeforeUnmount(() => {
       </button>
     </div>
     <div v-if="filters" class="filters">
-      <label
-        >Category<select v-model="category">
-          <option value="all">All</option>
-          <option v-for="id in categories" :key="id" :value="id">{{ id }}</option>
-        </select></label
-      ><label><input v-model="budgetOnly" type="checkbox" />In budget</label>
+      <IconSelect
+        label="Recipe category"
+        :model-value="category"
+        :options="categories"
+        @update:model-value="category = String($event)"
+      />
+      <label><input v-model="budgetOnly" type="checkbox" />In budget</label>
     </div>
     <CatalogGrid
       ><article
