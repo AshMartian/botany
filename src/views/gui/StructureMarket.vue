@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { orderBlueprints, blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
 import { materialId } from '@/models/machines/MaterialAccess';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -41,7 +42,7 @@ const quote = ref<HTMLElement>();
 const rack = ref<HTMLElement>();
 const available = computed(() => materials.accessSnapshot().available);
 const cards = computed(() =>
-  buildings.availableBlueprints.map((source) => {
+  orderBlueprints(buildings.availableBlueprints).map((source) => {
     const bp = buildings.configuredBlueprint(source);
     const cost = Object.entries(bp.resourceCost).map(([name, amount]) => ({
       name,
@@ -205,6 +206,9 @@ function clear() {
         </h2>
         <label class="stock"><input type="checkbox" v-model="availableOnly" /> In budget</label>
       </div>
+      <span class="journey-note"
+        >Journey order · all plans available. Prerequisites are guidance.</span
+      >
       <label class="search">
         <svg
           viewBox="0 0 24 24"
@@ -252,39 +256,50 @@ function clear() {
       </nav>
     </div>
     <div class="rack" ref="rack" :inert="expanded">
-      <CatalogCard
-        v-for="{ bp, funded, cost } in filtered"
-        :blueprint="bp"
-        @carry="carry(bp.id, $event)"
-        :key="bp.id"
-        class="model"
-        type="button"
-        :aria-label="bp.name"
-        :aria-pressed="funded && active?.bp.id === bp.id"
-        :aria-disabled="locked || !funded"
-        :class="{ unfunded: !funded }"
-        :aria-describedby="active?.bp.id === bp.id ? 'build-requirements' : undefined"
-        :data-testid="'blueprint-' + bp.id"
-        :disabled="locked"
-        @pointermove="hover($event, bp.id)"
-        @pointerdown="pointerDown"
-        @focus="choice = bp.id"
-        @click="select($event, bp.id)"
-      >
-        <small class="tier">T{{ bp.tier }}</small>
-        <WorldBuildIcon v-if="funded" class="funded" name="check" />
-        <span class="title">
-          {{ bp.name }}
-          <span v-if="active?.bp.id === bp.id && active.usingKit" class="card-cost"
-            >1 kit from pack</span
+      <template v-for="({ bp, funded, cost }, index) in filtered" :key="bp.id">
+        <h3
+          class="journey-group"
+          v-if="
+            !index ||
+            blueprintJourney(filtered[index - 1].bp.id).stage !== blueprintJourney(bp.id).stage
+          "
+        >
+          {{ blueprintJourney(bp.id).stage }} · {{ blueprintJourney(bp.id).label }}
+        </h3>
+        <CatalogCard
+          :blueprint="bp"
+          @carry="carry(bp.id, $event)"
+          class="model"
+          type="button"
+          :aria-label="bp.name"
+          :aria-pressed="funded && active?.bp.id === bp.id"
+          :aria-disabled="locked || !funded"
+          :class="{ unfunded: !funded }"
+          :aria-describedby="active?.bp.id === bp.id ? 'build-requirements' : undefined"
+          :data-testid="'blueprint-' + bp.id"
+          :disabled="locked"
+          @pointermove="hover($event, bp.id)"
+          @pointerdown="pointerDown"
+          @focus="choice = bp.id"
+          @click="select($event, bp.id)"
+        >
+          <small class="tier"
+            >{{ blueprintJourney(bp.id).stage }} · {{ blueprintJourney(bp.id).label }}</small
           >
-          <span v-else-if="active?.bp.id === bp.id" class="card-cost" aria-hidden="true">
-            <span v-for="row in cost" :key="row.name" :class="{ short: row.stock < row.amount }">
-              <ResourceItemIcon :item="row.name" decorative />{{ row.amount }}
+          <WorldBuildIcon v-if="funded" class="funded" name="check" />
+          <span class="title">
+            {{ bp.name }}
+            <span v-if="active?.bp.id === bp.id && active.usingKit" class="card-cost"
+              >1 kit from pack</span
+            >
+            <span v-else-if="active?.bp.id === bp.id" class="card-cost" aria-hidden="true">
+              <span v-for="row in cost" :key="row.name" :class="{ short: row.stock < row.amount }">
+                <ResourceItemIcon :item="row.name" decorative />{{ row.amount }}
+              </span>
             </span>
           </span>
-        </span>
-      </CatalogCard>
+        </CatalogCard>
+      </template>
       <div v-if="!filtered.length" class="empty">
         <span>No matching structures</span>
         <button @click="clear">Clear filters</button>
@@ -400,7 +415,10 @@ function clear() {
         @make="(id, count) => emit('make', id, count)"
         @survey="emit('survey')"
       />
-      <p v-else>{{ active.bp.description }}</p>
+      <p class="journey-hint">
+        {{ blueprintJourney(active.bp.id).hint }} {{ blueprintPower(active.bp) }}.
+      </p>
+      <p v-if="!supplying">{{ active.bp.description }}</p>
       <div v-if="active.usingKit" class="kit-quote">
         <b>1 kit from pack</b> Terrain fill depends on the site.
       </div>
@@ -679,6 +697,9 @@ function clear() {
 }
 .model .tier {
   left: 9px;
+  max-width: calc(100% - 36px);
+  text-align: left;
+  background: #102738e8;
   font: 600 10px/1.1 system-ui;
   letter-spacing: 0.06em;
 }
@@ -1056,5 +1077,23 @@ function clear() {
     opacity: 0;
     pointer-events: none;
   }
+}
+</style>
+
+<style scoped>
+.journey-group {
+  grid-column: 1 / -1;
+  padding-block: 8px 2px;
+}
+.journey-note {
+  display: block;
+  font-size: 11px;
+  color: #bdd4e0;
+}
+.market p.journey-hint {
+  display: block;
+  -webkit-line-clamp: unset;
+  min-height: 0;
+  overflow: visible;
 }
 </style>

@@ -1,0 +1,123 @@
+import '@/stores/terrainStore';
+import '@testing-library/jest-dom';
+import { beforeEach, afterEach, it, expect } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { render, fireEvent, cleanup } from '@testing-library/vue';
+import { nextTick } from 'vue';
+import BuildingInspector from '@/views/gui/BuildingInspector.vue';
+import WorldStation from '@/views/gui/WorldStation.vue';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { requestMachineSection, machineSectionTarget } from '@/views/gui/hubNavigation';
+const site = {
+  id: 'inspector-b',
+  blueprintId: 'replicator_01',
+  position: { x: 0, y: 0, z: 0 },
+  rotation: { x: 0, y: 0, z: 0, w: 1 },
+  placedByPlayerId: 'test',
+};
+beforeEach(() => {
+  setActivePinia(createPinia());
+  useProductionStore().ready = true;
+  useBuildingStore().placedBuildings = [site];
+  machineSectionTarget.value = null;
+});
+afterEach(cleanup);
+it('reuses one embedded order form, four explicit tabs and one common pause action', () => {
+  const view = render(BuildingInspector, { props: { site } });
+  expect(view.getAllByRole('tab')).toHaveLength(4);
+  expect(view.getAllByRole('button', { name: 'Save order' })).toHaveLength(1);
+  expect(view.getAllByRole('button', { name: 'Pause building' })).toHaveLength(1);
+  expect(view.queryByRole('button', { name: /Full console/ })).toBeNull();
+  expect(view.queryByRole('button', { name: 'Move items' })).toBeNull();
+  expect(useMachineStore().activeBuildingId).toBeNull();
+});
+it('retains an unsaved order and selected tab across background snapshots and host remounts', async () => {
+  const state = useBuildingInspectorStore().session(site.id),
+    p = useProductionStore();
+  const first = render(BuildingInspector, { props: { site } });
+  await fireEvent.update(first.getByRole('spinbutton', { name: 'Batches' }), '7');
+  await fireEvent.click(first.getByRole('tab', { name: 'Connections' }));
+  p.data = JSON.parse(JSON.stringify(p.data));
+  await nextTick();
+  expect(state.order.batches).toBe(7);
+  expect(state.tab).toBe('connections');
+  first.unmount();
+  const second = render(BuildingInspector, { props: { site } });
+  expect(second.getByRole('tab', { name: 'Connections' })).toHaveAttribute('aria-selected', 'true');
+  await fireEvent.click(second.getByRole('tab', { name: 'Operate' }));
+  expect(second.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+});
+it('uses roving keyboard tabs and consumes only matching legacy focus requests', async () => {
+  const view = render(BuildingInspector, { props: { site } });
+  const operate = view.getByRole('tab', { name: 'Operate' });
+  await fireEvent.keyDown(operate, { key: 'End' });
+  await nextTick();
+  expect(view.getByRole('tab', { name: 'Manage' })).toHaveFocus();
+  requestMachineSection('elsewhere', 'widget-crafting-station');
+  await nextTick();
+  expect(machineSectionTarget.value?.buildingId).toBe('elsewhere');
+  requestMachineSection(site.id, 'widget-crafting-station');
+  await nextTick();
+  await nextTick();
+  expect(useBuildingInspectorStore().session(site.id).operation).toBe('craft');
+  expect(machineSectionTarget.value).toBeNull();
+});
+it('preserves legacy external WorldStation header and isolates saved order drafts between sites', async () => {
+  const second = { ...site, id: 'inspector-b2' };
+  useBuildingStore().placedBuildings.push(second);
+  const view = render(WorldStation, { props: { site } });
+  expect(view.getByRole('button', { name: /Full console/ })).toBeVisible();
+  await fireEvent.update(view.getByRole('spinbutton', { name: 'Batches' }), '8');
+  await view.rerender({ site: second });
+  expect(view.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(1);
+  await view.rerender({ site });
+  expect(view.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(8);
+});
+
+it('mounts one hauler service controller and keeps charging priority stable across ticks', async () => {
+  const rover = { ...site, id: 'inspector-rover', blueprintId: 'hauler_01' };
+  const p = useProductionStore();
+  useBuildingStore().placedBuildings = [rover];
+  p.data.units[rover.id] = {
+    stock: {},
+    batches: 0,
+    progress: 0,
+    status: 'Charging',
+    energyWh: 70,
+    service: { padId: 'depot', phase: 'charging' },
+  };
+  const view = render(BuildingInspector, { props: { site: rover } });
+  expect(view.getAllByTestId('service-panel')).toHaveLength(1);
+  const service = view.getByTestId('service-panel');
+  expect(
+    service.compareDocumentPosition(view.getByTestId('station-inspector')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  delete p.data.units[rover.id].service;
+  p.data = JSON.parse(JSON.stringify(p.data));
+  await nextTick();
+  expect(view.getAllByTestId('service-panel')).toHaveLength(1);
+  expect(
+    service.compareDocumentPosition(view.getByTestId('station-inspector')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+});
+
+it('follows queue promotion for clean orders and preserves a hand-edited draft', async () => {
+  const p = useProductionStore();
+  p.data.units[site.id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 2, progress: 0 };
+  const view = render(WorldStation, { props: { site } });
+  const state = useBuildingInspectorStore().session(site.id);
+  p.data.units[site.id] = { stock: {}, recipeId: 'refine_silica_ore', batches: 4, progress: 0 };
+  await nextTick();
+  expect(state.order.recipe).toBe('refine_silica_ore');
+  expect(state.order.batches).toBe(4);
+  await fireEvent.update(view.getByRole('spinbutton', { name: 'Batches' }), '9');
+  p.data.units[site.id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 1, progress: 0 };
+  await nextTick();
+  expect(state.order.recipe).toBe('refine_silica_ore');
+  expect(state.order.batches).toBe(9);
+});

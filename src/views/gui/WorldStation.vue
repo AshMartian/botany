@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { initialRecipe, manualFeed, rememberRecipe } from './replicatorChoice';
 import RecipeRoutes from './RecipeRoutes.vue';
 import IconSelect from './IconSelect.vue';
@@ -35,7 +36,12 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
-const props = defineProps<{ site: PlacedBuildingData; initialBay?: number; feature?: 'recipe' | 'cargo' }>();
+const props = defineProps<{
+  site: PlacedBuildingData;
+  initialBay?: number;
+  feature?: 'recipe' | 'cargo';
+  embedded?: boolean;
+}>();
 const emit = defineEmits<{
   (e: 'connect', kind: LineKind, source: boolean, item?: string): void;
   (e: 'console'): void;
@@ -61,13 +67,17 @@ const moving = ref(false),
   itemId = ref('regolith'),
   amount = ref(1);
 const items = productionItemIds();
-const legacyRooms = computed(() => props.site.blueprintId === 'habitat_dome_01' && !props.site.floorPlan);
+const legacyRooms = computed(
+  () => props.site.blueprintId === 'habitat_dome_01' && !props.site.floorPlan
+);
 const atmosphere = computed(() => atmosphericProcess(props.site.blueprintId));
 const canMove = computed(() => !!atmosphere.value || port('belt', props.site.blueprintId, false));
 const options = computed(() =>
   props.site.blueprintId === 'rover_pad_01' ? ['maintenance_kit'] : items
 );
-const free = computed(() => Math.max(0, bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value)));
+const free = computed(() =>
+  Math.max(0, bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value))
+);
 const { carried, loadLimit, collectLimit, planDrop } = useStockTransferLimits(
   () => unit.value?.stock,
   () => free.value
@@ -89,7 +99,7 @@ function dropStock(item: string, shelf: 'pack' | 'here') {
   amount.value = quantity;
   return transfer(item, quantity, direction, true);
 }
-const collectable = computed(() => moving.value ? collectLimit(itemId.value) : 0);
+const collectable = computed(() => (moving.value ? collectLimit(itemId.value) : 0));
 const validAmount = computed(
   () => Number.isInteger(amount.value) && amount.value > 0 && production.ready && !pending.value
 );
@@ -108,22 +118,62 @@ function moveItems() {
   itemId.value =
     stock.value[0]?.[0] ?? options.value.find((id) => carried.value[id] > 0) ?? options.value[0];
 }
-const recipes = CraftingRegistry.getAllRecipes();
-const draftBaseline = ref({ recipe: '', batches: 0 });
-const recipe = ref(''),
-  batches = ref(1),
-  message = ref('');
+const recipes = computed(() =>
+  CraftingRegistry.getAllRecipes().filter(
+    (r) => !r.requiresFactory || props.site.blueprintId === 'industrial_factory_01'
+  )
+);
+const inspector = useBuildingInspectorStore();
+const orderDraft = computed(() => inspector.session(props.site.id).order);
+const recipe = computed({
+  get: () => orderDraft.value.recipe,
+  set: (value: string) => {
+    orderDraft.value.recipe = value;
+  },
+});
+const batches = computed({
+  get: () => orderDraft.value.batches,
+  set: (value: number) => {
+    orderDraft.value.batches = value;
+  },
+});
+const draftBaseline = computed({
+  get: () => ({
+    recipe: orderDraft.value.baselineRecipe,
+    batches: orderDraft.value.baselineBatches,
+  }),
+  set: (value: { recipe: string; batches: number }) => {
+    orderDraft.value.baselineRecipe = value.recipe;
+    orderDraft.value.baselineBatches = value.batches;
+  },
+});
+const message = ref('');
 watch(
   [() => props.site.id, () => production.ready],
   () => {
+    if (!production.ready || orderDraft.value.initialized) return;
     recipe.value = initialRecipe(props.site, unit.value);
-    moving.value = false;
-    if (props.feature === 'cargo') moveItems();
     batches.value = unit.value?.batches || 1;
-    message.value = '';
     draftBaseline.value = { recipe: unit.value?.recipeId ?? '', batches: unit.value?.batches ?? 0 };
+    orderDraft.value.initialized = true;
+    if (props.feature === 'cargo' && !props.embedded) moveItems();
   },
   { immediate: true }
+);
+// Follow a promoted live order only while the player's draft is still clean.
+watch(
+  () => unit.value?.recipeId,
+  (current, previous) => {
+    if (!current || current === previous || !orderDraft.value.initialized) return;
+    if (
+      recipe.value !== draftBaseline.value.recipe ||
+      batches.value !== draftBaseline.value.batches
+    )
+      return;
+    recipe.value = current;
+    batches.value = unit.value?.batches || 1;
+    draftBaseline.value = { recipe: current, batches: unit.value?.batches ?? 0 };
+  }
 );
 const order = computed(() => CraftingRegistry.getById(recipe.value));
 const inputs = computed(() =>
@@ -132,7 +182,12 @@ const inputs = computed(() =>
     return { item, q, have, load: Math.min(loadLimit(item), Math.max(0, q - have)) };
   })
 );
-async function transfer(item: string, q: number, direction: 'deposit' | 'withdraw', dropped = false) {
+async function transfer(
+  item: string,
+  q: number,
+  direction: 'deposit' | 'withdraw',
+  dropped = false
+) {
   if (pending.value || !production.ready) return;
   const id = props.site.id;
   pending.value = 'transfer';
@@ -140,9 +195,10 @@ async function transfer(item: string, q: number, direction: 'deposit' | 'withdra
   try {
     const ok = await production.transfer(id, item, q, direction);
     if (id === props.site.id)
-      message.value = ok && dropped
-        ? `${production.message} ${q} ${getItemDisplayName(item)}`
-        : production.message;
+      message.value =
+        ok && dropped
+          ? `${production.message} ${q} ${getItemDisplayName(item)}`
+          : production.message;
   } catch (error) {
     if (id === props.site.id)
       message.value = error instanceof Error ? error.message : 'Check saved stock before retrying.';
@@ -229,7 +285,7 @@ const pauseLabel = computed(
 </script>
 <template>
   <div class="station" :class="{ hauler, transferring: moving }" data-testid="station-inspector">
-    <header v-if="!feature" class="station-heading">
+    <header v-if="!feature && !embedded" class="station-heading">
       <div>
         <h2>{{ colony.data.names[site.id] || BuildRegistry.getById(site.blueprintId)?.name }}</h2>
         <small>{{
@@ -278,7 +334,12 @@ const pauseLabel = computed(
         @haul="emit('haul')"
         @fit="emit('fit')"
       />
-      <div v-if="!feature && !hauler && (!processor || moving) && (canMove || legacyRooms)" class="station-links">
+      <div
+        v-if="
+          !embedded && !feature && !hauler && (!processor || moving) && (canMove || legacyRooms)
+        "
+        class="station-links"
+      >
         <button v-if="legacyRooms" @click="emit('rooms')">
           <WorldBuildIcon name="rooms" />Arrange rooms
         </button>
@@ -361,7 +422,7 @@ const pauseLabel = computed(
             :running="running"
             :preview="!liveOrder"
           />
-          <div v-if="!feature" class="station-links">
+          <div v-if="!embedded && !feature" class="station-links">
             <button :aria-expanded="moving" @click="moveItems">
               <WorldBuildIcon name="transfer" />Move items
             </button>
@@ -435,7 +496,11 @@ const pauseLabel = computed(
             </div>
           </form>
         </template>
-        <details v-if="!feature && !hauler && !$slots.junction" class="station-ports" :open="!processor">
+        <details
+          v-if="!embedded && !feature && !hauler && !$slots.junction"
+          class="station-ports"
+          :open="!processor"
+        >
           <summary><WorldBuildIcon name="connect" />Connections</summary>
           <div class="station-links">
             <template v-for="k in kinds" :key="k">
@@ -448,7 +513,10 @@ const pauseLabel = computed(
             </template>
           </div>
         </details>
-        <details v-if="!feature && stock.length && port('belt', site.blueprintId, true)" class="station-ports">
+        <details
+          v-if="!embedded && !feature && stock.length && port('belt', site.blueprintId, true)"
+          class="station-ports"
+        >
           <summary><WorldBuildIcon name="belt" />Route stock · {{ stock.length }}</summary>
           <div class="station-links">
             <button
@@ -465,7 +533,7 @@ const pauseLabel = computed(
       <div v-if="!moving && message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer
-      v-if="!feature && site.blueprintId !== 'terrain_pad_01'"
+      v-if="!embedded && !feature && site.blueprintId !== 'terrain_pad_01'"
       class="station-controls"
       data-testid="station-controls"
     >

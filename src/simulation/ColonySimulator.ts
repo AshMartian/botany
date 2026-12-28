@@ -3,6 +3,7 @@ import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import {
   CraftingRegistry,
+  recipeOutputs,
   CraftableItemId,
   createCraftedItem,
 } from '@/models/building/CraftingRecipe';
@@ -158,7 +159,7 @@ export function auditLiveRegistries(): RegistryAuditReport {
   const machines = MachineRegistry.getAll();
 
   const blueprintIds = new Set(blueprints.map((b) => b.id));
-  const craftableOutputs = new Set(recipes.map((r) => r.outputItemId));
+  const craftableOutputs = new Set(recipes.flatMap((r) => Object.keys(recipeOutputs(r))));
   const baseGatherableNames = new Set([
     'regolith',
     'iron',
@@ -204,7 +205,7 @@ export function auditLiveRegistries(): RegistryAuditReport {
       const isBase = baseGatherableNames.has(normalized);
       const isCrafted = Array.from(craftableOutputs).some((out) => {
         try {
-          const item = createCraftedItem(out, 1);
+          const item = createCraftedItem(out as CraftableItemId, 1);
           return (
             item.name.trim().toLowerCase() === normalized ||
             item.id.trim().toLowerCase() === normalized
