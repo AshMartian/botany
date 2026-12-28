@@ -1,0 +1,37 @@
+# Excavator workface audit — December 27, 2026
+
+Implementation and release record for `codex/excavator-realism`, in the clean linked worktree `/home/ash/tt-excavator-realism`, started from local main `a851a7f`. Publication uses the local-main ready-commit pipeline on port 4175. The independent 4174 game and other previews are outside this release.
+
+## Audit and correction
+
+All 25 active linked worktrees were checked for their excavation service, ore work planner and machine model. A further 55 frozen source snapshots were compared; their seven controller variants all retain the old sphere-grid quarry pattern. The linked worktrees share the same quarry controller. The drone-earthworks branch is a separate leveling/construction system. Local branch history contains earlier drilling, saved tunnels and quarry work; no different articulated backhoe controller was found. The read-only comparison of 27 local branches is retained in `test-results/excavator-realism-20261227/branch-audit.json`; `final-worktree-audit.json` and `frozen-controller-audit.json` record the additional comparisons in that same canonical evidence directory.
+
+The old quarry used radius-1.4 m spheres on a 2 m square lattice. At a diagonal cell midpoint, the distance to each centre is √2 m, greater than 1.4 m. This leaves thin islands of solid rock. The callback could also perform several newly removing cuts in one update, and an incomplete output cycle retried every second.
+
+The new quarry uses short, overlapping bucket drags. Each powered five-second cycle can commit at most one new physical stroke; scanning already empty or protected candidates does not create more cuts in that cycle. A first pass penetrates 0.25 m. Subsequent benches step down 0.6 m, up to 6 m below the original surface, subject to the complete tool envelope's 9.75 m reach.
+
+The brush has a 0.9 m radius and a 1.6 m drag. Adjacent drags are 1.4 m apart along the travel direction and 1.5 m across it. Across a completed bench, the worst transverse/vertical corner distance is hypot(0.75, 0.3) ≈ 0.808 m, inside the 0.9 m radius. The bounded plan contains 132 candidates; unreachable ones are skipped. This avoids raising the existing per-sector cut limit or creating an unbounded excavation history.
+
+A tracked Terr-C now has a two-link boom/stick, curling bucket and telescoping hydraulics. Its presentation follows the powered work cycle and pauses when collection is paused, blocked, full or exhausted. Boring and ore orders retain the auger attachment. The auger is built only when used; the backhoe's rigid parts are batched and its four hydraulic pairs use two thin-instance batches. The existing model draw/triangle budgets are unchanged. Moving tool meshes are decorative rather than invisible collision barriers. Animation cannot grant stock or alter saved terrain.
+
+The work-order panel exposes quarry heading, explains the first pass and reach limit, and displays saved loose cubic metres. A completed bench asks for a new heading or relocation instead of pretending that the entire deposit is depleted.
+
+## Accounting and old saves
+
+The conversion remains four cubic metres of measured regolith per output item. Fractional rubble remains in its original deposit's bank and is processed before cutting more rock. Manual credit, old cut IDs, original topography, legacy work cursors, ore depletion and finite ground capacities are retained.
+
+The new bucket cursor has its own versioned address containing the rig, chart, anchor and heading. Changing a heading or relocating selects another workface; it does not refill a deposit. Optional work-phase/address/cycle fields are validated on restore. An older save keeps its already-paid partial cycle; changing an initialized order starts a complete new powered cycle. Reload retains partial work without restarting it.
+
+Quarry surface cuts use the existing cylindrical brush primitive. Native-top preservation now uses the cylinder's actual vertical extent, including its axis orientation, so a surface bucket is not mistaken for a sealed transit bore. Existing underground lift/tube regressions retain their original native tops, lighting and picking.
+
+The existing native triangle-normal transfer and shared cavity normals on local main are preserved. A deeper clear-light review also exposed stale per-sector shader addresses: the shared PBR material cached its effect and skipped ordinary plugin binding between consecutive sectors. The sector and global-noise offsets now bind on every draw through Babylon’s registered hard-bind callback, including frozen materials. Shadow casters, shadow bias and the intact-top material are unchanged. The image error fell from 7.795 to 0.085 mean RGB; removing cave casters alone left it at 7.748, ruling out the initial shadow hypothesis. The terrain review compares untouched CSG tops against the actual original native triangles under held lighting, with the existing mean-RGB bound of 2. Sector and native-chunk boundaries are reviewed at close and drone heights, including reload. The geometry fixtures hold a light haze of 0.002 so weather cannot conceal the seam; these are rendering checks, not a claim about natural weather or device performance.
+
+## Verification
+
+Evidence is retained in the canonical checkout under `test-results/excavator-realism-20261227/`. Final source checks are recorded in `release-gates.json` and `release-source-check.json`; publication is verified separately using the committing worktree’s `scripts/release/local/status.sh --wait` and HTTPS build identity. Failed rendering-budget checks, short sampling windows, incorrect console navigation, a pre-tick standby-status snapshot and the clear-light seam reproduction are retained rather than reclassified as passes.
+
+The final full unit suite passes 1,647 tests with two existing opt-in skips. All 47 focused physical, animation, material-binding and model-budget regressions pass, with those same two opt-in skips. TypeScript and scoped lint pass (lint retains warnings). The deeper saved bench passes close/overhead rendering and exact cave, ore and finite-reserve reload checks. All seven required browser scenarios are verified: desktop/touch powered work and exact paused reload, four sector/chunk material cases, and the deeper saved bench. The six-case final batch retains five passes and a transient standby-status comparison failure; `standby-recheck-results.json` passes after the driver waits for committed paused authority, without dropping any saved-unit fields. `source-acceptance.json` binds those results to the unchanged application source. All eight close/drone boundary image comparisons are below 0.424 mean RGB against the unchanged limit of 2.
+
+The focused physical bench stress run completed with 30 Regolith, 123.8136838 m³ removed and no more than 100 cuts in a sector. Its original 360-unit legacy capacity remained 360; inaccessible reserve was retained. The exact output varies with slopes, protected supports and ore-bearing rock. This is a real geometry/production integration fixture, not an elapsed-time game-performance result.
+
+Browser fixtures are explicitly engineering tests. The running-game case seeds only structures, then observes ordinary powered cuts, bucket motion, power-off and exact save/reload. The deeper saved-bench fixture renders the overlapping work pattern without claiming a paid progression run. Desktop and touch emulation do not certify physical iPad performance.

@@ -61,7 +61,7 @@ export function startIrrigation(scene: Scene) {
     void useRecoveryStore().reconcile();
     void production.tick(() => ({
       ...sceneGroundNavigation(scene),
-      excavate: (site, state) => excavation.automate(site, state),
+      excavate: (site, state) => excavation.automateWork(site, state),
       mineOre: (site, state) => excavation.mineOre(site, state),
     }));
     useQuestStore().remember();

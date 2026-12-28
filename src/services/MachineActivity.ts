@@ -1,3 +1,6 @@
+import { backhoeHeading, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
+import { activeOreFrame } from '@/models/terrain/OreCoordinates';
+import { excavationSitePoint } from './ExcavationRoots';
 import { conditionFactor } from '@/models/machines/ServiceJobs';
 import {
   bufferCapacity,
@@ -21,8 +24,28 @@ export function excavatorWorkEligible(
     stockSize(unit.stock) >= bufferCapacity(site.blueprintId)
   )
     return false;
-  if (!unit.oreDepositId)
-    return groundDeposit(site, production.groundSpent, production.groundCapacity).left >= 1;
+  if (!unit.oreDepositId) {
+    const key =
+      unit.excavationPlan?.mode === 'tunnel'
+        ? `tunnel-v1:${site.id}:${unit.excavationPlan.yaw}:${unit.excavationPlan.pitch}`
+        : backhoeWorkKey(
+            site.id,
+            excavationSitePoint(site),
+            activeOreFrame(),
+            backhoeHeading(site.rotation, unit.excavationPlan)
+          );
+    const sameWorkface = !unit.excavationWorkKey || unit.excavationWorkKey === key;
+    return (
+      !(
+        sameWorkface &&
+        (unit.excavationWorkState === 'complete' ||
+          unit.excavationWorkState === 'blocked' ||
+          /^(Bench complete|Backhoe paused|Tunnel workface complete|Boring paused)/.test(
+            unit.status ?? ''
+          ))
+      ) && groundDeposit(site, production.groundSpent, production.groundCapacity).left >= 1
+    );
+  }
   const deposit = production.ore?.deposits[unit.oreDepositId];
   if (!deposit || deposit.spent >= deposit.capacity) return false;
   const status = unit.status ?? '';
