@@ -58,3 +58,15 @@ export function resolveStructurePosition(
     }
   );
 }
+
+/** Shortest east/west route, expressed relative to the horizontal camera heading. */
+export function waypointBearing(player: MapPoint, target: MapPoint, forward: MapPoint) {
+  const width = WorldManager.WORLD_WIDTH;
+  const east = wrap(target.x - player.x + width / 2, width) - width / 2;
+  const south = target.z - player.z;
+  const distance = Math.hypot(east, south);
+  return {
+    distance,
+    radians: Math.atan2(east * forward.z - south * forward.x, east * forward.x + south * forward.z),
+  };
+}

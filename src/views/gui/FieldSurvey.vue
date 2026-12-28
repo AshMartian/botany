@@ -53,7 +53,7 @@
       </span>
       <span class="keys">
         <span><kbd>T</kbd> Operations</span>
-        <span><kbd>V</kbd> Ice</span>
+        <span v-if="inventory.loadout.hand?.id === 'scanner'"><kbd>R</kbd> Scan mode</span>
         <span><kbd>B</kbd> Build</span>
         <span><kbd>N</kbd> {{ buildings.isPlacing ? 'Drone' : 'Manage' }}</span>
       </span>
@@ -252,12 +252,13 @@ function projectMarkers() {
   const start = performanceService.begin();
   try {
     const origin = WorldManager.getGlobalPlayerPosition();
+    const terrain = window.terrainManager;
     const changed = cache.refresh(
       avatar.position,
       colony.range,
       origin,
       performance.now(),
-      (x, z) => window.terrainManager!.sampleHeightAtEngine(x, z),
+      (x, z) => terrain.sampleHeightAtEngine(x, z),
       colony.data.spent,
       colony.data.waterFrame ?? { version: 1, origin },
       colony.activeCore === 'Seismic'

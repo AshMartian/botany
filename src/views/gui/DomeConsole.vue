@@ -257,7 +257,7 @@ async function run(action: () => Promise<boolean>) {
     <div v-if="health > 0" class="dome-supplies">
       <button
         :disabled="pending || !enabled || !carried('soil')"
-        :aria-label="'Feed 1 soil, ' + carried('soil') + ' held'"
+        data-quest="feed-soil" :aria-label="'Feed 1 soil, ' + carried('soil') + ' held'"
         @click="run(() => production.transfer(id, 'soil', 1, 'deposit'))"
       >
         <ResourceItemIcon item="soil" decorative /><span
@@ -271,7 +271,7 @@ async function run(action: () => Promise<boolean>) {
       <button
         v-if="living"
         :disabled="pending || !enabled || !carried('water')"
-        :aria-label="'Feed 1 water, ' + carried('water') + ' held'"
+        data-quest="feed-water" :aria-label="'Feed 1 water, ' + carried('water') + ' held'"
         @click="run(() => production.transfer(id, 'water', 1, 'deposit'))"
       >
         <ResourceItemIcon item="water" decorative /><span
@@ -295,7 +295,7 @@ async function run(action: () => Promise<boolean>) {
       <button :aria-pressed="tab === 'grove'" @click="tab = 'grove'">
         <BiologyIcon name="tree" />Grove
       </button>
-      <button v-if="living" :aria-pressed="tab === 'garden'" @click="tab = 'garden'">
+      <button v-if="living" data-quest="garden" :aria-pressed="tab === 'garden'" @click="tab = 'garden'">
         <BiologyIcon name="garden" />Garden
       </button>
       <button v-if="living" :aria-pressed="tab === 'network'" @click="tab = 'network'">

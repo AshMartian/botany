@@ -168,7 +168,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await guideToggle.click();
   await expect(page.getByRole('dialog', { name: 'Quest journal', exact: true })).toBeVisible();
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
-  await expect(page.getByTestId('quest-guide')).toContainText('15 / 15');
+  await expect(page.getByTestId('quest-guide')).toContainText('33 / 33');
   await expect(page.getByTestId('quest-guide')).toContainText('Renew Regolith supply');
   await page.screenshot({
     path: path.join(evidence, `${testInfo.project.name}-next-objective.png`),

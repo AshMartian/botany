@@ -25,7 +25,7 @@
         <WorldBuildIcon v-else class="quest-icon" name="build" />
         <span class="current-quest-copy"><strong>{{ objective.title }}</strong><small data-testid="quest-progress">{{ questProgress }}</small></span>
       </button>
-      <span v-if="!app.isMobile"><b>Terr-A</b> · {{ colony.data.xp }} XP</span>
+      <span v-if="!app.isMobile"><b>Lv {{ colony.level }}</b> · {{ colony.lifetimeXP % 10 }}/10 XP</span>
       <button
         :class="{ 'journal-icon': app.isMobile }"
         data-testid="open-quest-journal"
@@ -80,11 +80,14 @@
               : 'CURRENT QUEST'
         }}</small>
         <strong>{{ objective.title }}</strong>
-        <span>Details &amp; requirements →</span>
+        <span>{{ objective.progress ? questProgress : "Details & requirements" }} →</span>
       </button>
       <button v-if="guidance.questsVisible && questPoint" class="quest-pin" @click="markQuest">
         Set quest waypoint
       </button>
+    </div>
+    <div v-if="gain" role="status" class="xp-rise">+{{ gain }} XP · Lv {{ colony.level }}</div>
+    <div v-if="!app.isMobile || navigation.waypointQuestId">
       <div
         v-if="guidance.waypointsVisible && navigation.waypoint"
         class="waypoint-row"
@@ -92,7 +95,10 @@
       >
         <button class="waypoint-open" @click="app.setMapOpen(true)">
           <span>◇ {{ navigation.waypointLabel || 'Waypoint' }}</span>
-          <strong>{{ waypointDistance }} units</strong>
+          <strong><svg viewBox="0 0 20 20" aria-hidden="true" :style="{transform:'rotate('+heading+'rad)'}">
+            <circle v-if="arrived" cx="10" cy="10" r="6" fill="currentColor"/>
+            <path v-else d="M10 1 18 18 10 14 2 18Z" fill="currentColor" />
+          </svg> {{ waypointDistance }} m</strong>
           <small>Open atlas →</small>
         </button>
         <button class="clear" aria-label="Clear waypoint" @click="navigation.setWaypoint(null)">
@@ -117,7 +123,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { worldPosition } from '@/models/machines/Spatial';
-import type { MapPoint } from '@/models/navigation/AtlasCoordinates';
+import { waypointBearing, type MapPoint } from '@/models/navigation/AtlasCoordinates';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { getBlueprintIcon } from '@/models/inventory/ItemIconRegistry';
@@ -133,6 +139,14 @@ const inventory = useInventoryStore(),
 const panel = ref<HTMLElement | null>(null),
   top = ref(68);
 const position = ref<MapPoint | null>(null);
+const heading = ref(0), arrived = ref(false), gain = ref(0);
+let fade: ReturnType<typeof setTimeout>;
+watch(() => colony.lifetimeXP, (xp,previous) => {
+  if (xp <= previous) return;
+  gain.value += xp - previous;
+  clearTimeout(fade);
+  fade = setTimeout(() => gain.value = 0, 2400);
+});
 const visible = computed(
   () =>
     !app.isWorldLoading &&
@@ -147,8 +161,8 @@ const visible = computed(
 const objective = computed(() => guidance.trackedObjective);
 const questProgress = computed(() => {
   if (objective.value?.complete) return 'Complete';
-  if (objective.value?.id === 'gather')
-    return `${Math.min(3, buildings.getResourceCount('Regolith'))} / 3 Regolith`;
+  const progress = objective.value?.progress;
+  if (progress) return `${progress[0]} / ${progress[1]} ${progress[2]}`;
   return 'In progress';
 });
 const questPoint = computed(() => {
@@ -162,9 +176,7 @@ const questPoint = computed(() => {
 });
 const waypointDistance = computed(() => {
   if (!position.value || !navigation.waypoint) return '—';
-  return Math.round(
-    Math.hypot(position.value.x - navigation.waypoint.x, position.value.z - navigation.waypoint.z)
-  ).toLocaleString();
+  return Math.round(waypointBearing(position.value, navigation.waypoint, {x:0,z:1}).distance).toLocaleString();
 });
 function openJournal() {
   if (!buildings.isPlacementPending) guidance.openJournal(undefined, 'list');
@@ -178,6 +190,12 @@ function markQuest() {
 }
 function refreshPosition() {
   const next = SharedPlayerState.getInstance().getVirtualPosition();
+  if (next && visible.value && navigation.waypoint && guidance.waypointsVisible) {
+    const forward = window.scene?.activeCamera?.getForwardRay?.().direction;
+    const bearing = waypointBearing(next, navigation.waypoint, forward ?? {x:0,z:1});
+    heading.value = bearing.radians;
+    arrived.value = bearing.distance < 2;
+  }
   if (next && (next.x !== position.value?.x || next.z !== position.value?.z))
     position.value = { x: next.x, z: next.z };
 }
@@ -255,13 +273,14 @@ onMounted(() => {
   window.visualViewport?.addEventListener('resize', queueMeasure);
   window.addEventListener('keydown', shortcut);
   refreshPosition();
-  timer = setInterval(refreshPosition, 500);
+  timer = setInterval(refreshPosition, 180);
   queueMeasure();
 });
 onBeforeUnmount(() => {
   observer?.disconnect();
   if (frame) cancelAnimationFrame(frame);
   clearInterval(timer);
+  clearTimeout(fade);
   window.removeEventListener('resize', queueMeasure);
   window.visualViewport?.removeEventListener('resize', queueMeasure);
   window.removeEventListener('keydown', shortcut);
@@ -416,6 +435,11 @@ kbd {
 .quest-pin {
   font-size: 11px;
 }
+.xp-rise { text-align:center; font-weight: bold; color:#83ffce; }
+.waypoint-open svg { width:16px; height:16px; vertical-align:middle; }
+.compact .waypoint-open { display:flex; align-items:center; justify-content:space-between; }
+.compact .waypoint-open strong { white-space:nowrap; }
+.compact .waypoint-open small { display:none; }
 .waypoint-row {
   display: flex;
   min-width: 0;

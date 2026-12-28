@@ -119,7 +119,7 @@ it('powers the first colony and depot with four arrays without billing rover tra
   expect(grid.efficiency).toBe(1);
 });
 
-it('requires completed transfers and work for the new optional lessons, preserving fifteen main goals', async () => {
+it('requires completed transfers and work for the new optional lessons, preserving main goals', async () => {
   const quests = useQuestStore(),
     p = useProductionStore(),
     c = (await import('@/stores/colonyStore')).useColonyStore();
@@ -137,7 +137,7 @@ it('requires completed transfers and work for the new optional lessons, preservi
       phase: 'reserved',
     },
   };
-  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(15);
+  expect(quests.objectives.filter((q) => !q.optional)).toHaveLength(33);
   expect(quests.objectives.filter((q) => ids.includes(q.id)).every((q) => !q.complete)).toBe(true);
   p.data.waterCredits.credit.status = 'refunded';
   expect(quests.objectives.find((q) => q.id === 'utility-refill')?.complete).toBe(false);
@@ -222,11 +222,13 @@ it('switches guide targets between Terr-A, drone placement and an existing machi
   expect(m.activeBuildingId).toBe('bench');
 });
 
-it('orders the fifteen core lessons around a water-free mechanical auger and real ore before power and ice', () => {
+it('orders the core lessons around a water-free mechanical auger and real ore before power and ice', () => {
   const q = useQuestStore();
   expect(q.objectives.filter((row) => !row.optional).map((row) => row.id)).toEqual([
     'gather', 'replicator', 'field-tools', 'ore-survey', 'ore-extraction', 'power', 'ice-access',
-    'excavation', 'storage', 'processing', 'logistics', 'water', 'food', 'services', 'arrival',
+    'excavation', 'storage', 'processing', 'logistics', 'water', 'food', 'housing', 'recreation', 'landing', 'services', 'arrival',
+    'biology','lab','mycelium-study','take-mycelium_culture','plant-bed','soil-quality','spore-study',
+    'take-dome_spore','plant-dome','canopy','forest-study','forest','pollinators','seeds','splice',
   ]);
   const tool = planCrafting('assemble_field_auger', {}, {}, 'field-bootstrap');
   expect(tool.gather).toEqual({ Iron: 5, Regolith: 2 });
