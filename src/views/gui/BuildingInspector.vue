@@ -380,12 +380,12 @@ svg {
 }
 nav {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 0.9fr);
   gap: 4px;
   padding: 4px 8px 8px;
   flex: none;
 }
-.building-inspector nav button {
+.building-inspector nav[role='tablist'] button[role='tab'] {
   padding-inline: 2px;
   display: flex;
   flex-direction: column;
@@ -458,7 +458,7 @@ footer span {
   .heading-actions {
     margin-left: auto;
   }
-  .building-inspector nav button {
+  .building-inspector nav[role='tablist'] button[role='tab'] {
     font-size: 11px;
   }
 }
@@ -469,7 +469,7 @@ footer span {
   h2 {
     font-size: 14px;
   }
-  .building-inspector nav button {
+  .building-inspector nav[role='tablist'] button[role='tab'] {
     flex-direction: row;
     font-size: 11px;
   }

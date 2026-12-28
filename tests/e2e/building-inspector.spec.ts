@@ -283,6 +283,19 @@ test.describe('native touch audit', () => {
           if (!(await disclosure.evaluate((el) => (el as HTMLDetailsElement).open)))
             await disclosure.locator('summary').tap();
         }
+        for (const label of await inspector.getByRole('tab').locator('span').all()) {
+          const dimensions = await label.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            return {
+              lines: range.getClientRects().length,
+              width: el.getBoundingClientRect().width,
+              available: el.parentElement!.clientWidth,
+            };
+          });
+          expect(dimensions.lines, 'primary tab label stays on one line').toBe(1);
+          expect(dimensions.width).toBeLessThanOrEqual(dimensions.available);
+        }
         const rows = await inspector.evaluate((root) => {
           const data = [];
           for (const el of root.querySelectorAll<HTMLElement>(
