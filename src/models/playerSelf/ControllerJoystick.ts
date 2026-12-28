@@ -64,10 +64,13 @@ export class CameraDrag {
       (e) => {
         if (document.pointerLockElement || isMovementBlocked()) return;
         const touch = e.pointerType === 'touch';
+        // Trackpads can lose a release to a native menu or pointer-lock transition.
+        // A fresh mouse press always starts from its current position.
+        if (!touch && this.pointer !== null && !this.touches.size) this.reset();
         if (this.pointer !== null && (!touch || !this.touches.size)) return;
         if (
           e.pointerType === 'mouse' &&
-          (e.button < 0 || e.button > 2 || (!mouse && e.button !== 0))
+          (e.button < 0 || e.button > 2 || (!mouse && e.button === 1))
         )
           return;
         e.preventDefault();
@@ -160,7 +163,7 @@ export class CameraDrag {
         !isGameplayInputBlocked();
       this.reset();
       if (click) {
-        if (touchTap) touchTap(e.clientX, e.clientY);
+        if (touchTap && (!desktop || button === 0)) touchTap(e.clientX, e.clientY);
         else if (desktop) mouse?.tap(button);
       }
     };

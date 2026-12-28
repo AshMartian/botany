@@ -1,12 +1,18 @@
 // Pointer-up can reflow or replace the source UI before its compatibility click.
-// This short-lived capture guard consumes only that handled touch; it dispatches nothing.
-type Handled = { x: number; y: number; order: number; timer: ReturnType<typeof setTimeout> };
+// This short-lived guard consumes only an explicitly handled pointer; it dispatches nothing.
+type Handled = {
+  x: number;
+  y: number;
+  pointerType: string;
+  order: number;
+  timer: ReturnType<typeof setTimeout>;
+};
 const handled = new Map<number, Handled>();
 let listening = false,
   order = 0,
   mouseOrder = 0;
 function pointerDown(event: PointerEvent) {
-  if (event.pointerType === 'touch') {
+  if (event.pointerType) {
     const previous = handled.get(event.pointerId);
     if (previous) {
       clearTimeout(previous.timer);
@@ -24,19 +30,21 @@ function click(event: MouseEvent) {
   ).sourceCapabilities;
   if (
     (pointer.pointerType === 'mouse' || pointer.pointerType === 'pen') &&
-    !capabilities?.firesTouchEvents
+    !capabilities?.firesTouchEvents &&
+    handled.get(pointer.pointerId)?.pointerType !== pointer.pointerType
   )
     return;
   let match =
-    pointer.pointerType === 'touch' && handled.has(pointer.pointerId)
+    pointer.pointerType && handled.get(pointer.pointerId)?.pointerType === pointer.pointerType
       ? pointer.pointerId
       : undefined;
-  if (!pointer.pointerType && capabilities?.firesTouchEvents !== false) {
+  if (!pointer.pointerType) {
     match = [...handled]
       .reverse()
       .find(
         ([, item]) =>
           item.order > mouseOrder &&
+          (capabilities?.firesTouchEvents !== false || item.pointerType !== 'touch') &&
           Math.hypot(event.clientX - item.x, event.clientY - item.y) <= 24
       )?.[0];
   }
@@ -57,11 +65,20 @@ function detachIfEmpty() {
   listening = false;
 }
 export function rememberHandledTouch(pointerId: number, x: number, y: number): void {
+  rememberHandledPointer(pointerId, x, y, 'touch');
+}
+export function rememberHandledPointer(
+  pointerId: number,
+  x: number,
+  y: number,
+  pointerType: string
+): void {
   const previous = handled.get(pointerId);
   if (previous) clearTimeout(previous.timer);
   const item: Handled = {
     x,
     y,
+    pointerType,
     order: ++order,
     timer: setTimeout(() => {
       handled.delete(pointerId);

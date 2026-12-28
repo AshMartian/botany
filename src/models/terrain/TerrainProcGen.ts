@@ -82,6 +82,23 @@ export default class TerrainProcGen {
         const verb = isLoose ? 'Collect' : 'Mine';
         return [`${verb} ${resourceType}`, 'F'];
       },
+      getActions: (hit) => {
+        const [text] = this.handler?.getInteractionText?.(hit) ?? [''];
+        const meta = hit?.pickedMesh?.metadata;
+        const bonus =
+          !meta?.isLoose &&
+          meta?.resourceType === 'iron' &&
+          this.inventoryStore.loadout.hand?.id === 'pickaxe';
+        return [
+          {
+            text,
+            key: 'F',
+            icon: 'collect',
+            resourceItemId: meta?.resourceType,
+            displayText: (meta?.isLoose ? 'Collect' : 'Mine') + (bonus ? ' ≤2' : ''),
+          },
+        ];
+      },
       onInteract: async (hit) => {
         const mesh = hit?.pickedMesh;
         if (!mesh?.metadata?.resourceId) return;

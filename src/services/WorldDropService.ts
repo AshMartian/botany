@@ -12,7 +12,7 @@ import {
 import { createOreModel, type OreItemId } from '@/models/inventory/OreModels';
 import { Regolith, IronOre, SilicaOre } from '@/models/inventory/items';
 import { useInventoryStore } from '@/stores/inventoryStore';
-import { usePlayerStore } from '@/stores/playerStore';
+import { usePlayerStore, type WorldAction } from '@/stores/playerStore';
 import crosshairService, { InteractionHandler } from '@/services/CrosshairService';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 
@@ -43,6 +43,21 @@ class WorldDropInteractionHandler implements InteractionHandler {
           ? 'Silica Ore'
           : 'Regolith';
     return [`Pick up ${name} (x${meta.quantity})`, 'F', this.priority];
+  }
+
+  public getActions(hit: PickingInfo | null): WorldAction[] {
+    const [text] = this.getInteractionText(hit);
+    const meta = hit?.pickedMesh?.metadata as GroundDropMetadata | undefined;
+    return [
+      {
+        text,
+        key: 'F',
+        icon: this.icon,
+        resourceItemId: meta?.itemType,
+        displayText: meta?.isWorldDrop ? 'Pick up' : text,
+        resourceDelta: meta?.quantity,
+      },
+    ];
   }
 
   public async onInteract(hit: PickingInfo | null): Promise<void> {

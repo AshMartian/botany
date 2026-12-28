@@ -1,0 +1,156 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { NullEngine, Scene, Color3 } from '@babylonjs/core';
+import { crosshairService } from '@/services/CrosshairService';
+import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useAppStore } from '@/stores/appStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import Controller from '@/models/playerSelf/Controller';
+
+let controller: Controller;
+let target: string;
+const run = vi.fn(),
+  endStroke = vi.fn();
+const publish = (disabled = false) =>
+  usePlayerStore().publishInteractions([
+    { key: 'F', text: 'Collect sample', priority: 99, targetId: target, disabled },
+  ]);
+beforeEach(async () => {
+  vi.useFakeTimers();
+  setActivePinia(createPinia());
+  const player = usePlayerStore();
+  player.setPlayerId('hold');
+  player.addPlayer('hold', Color3.White());
+  useAppStore().isMobile = true;
+  globalThis.scene = new Scene(new NullEngine());
+  controller = new Controller();
+  target = 'sample-a';
+  run.mockReset();
+  endStroke.mockReset();
+  await crosshairService.init();
+  crosshairService.registerInteractionHandler({
+    canInteract: () => true,
+    getActions: () => [{ text: 'Collect sample', targetId: target, icon: 'collect' }],
+    onInteract: run,
+    endStroke,
+  });
+  publish();
+});
+afterEach(() => {
+  controller.cleanup();
+  crosshairService.dispose();
+  globalThis.scene.getEngine().dispose();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('repeats a hardware key at the shared cooldown, not OS repeat, and releases through a text field', () => {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF' }));
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(actionFeedback.remainingMs).toBe(500);
+  vi.advanceTimersByTime(100);
+  expect(cooldownLabel()).toBe('0.4s');
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', code: 'KeyF', repeat: true }));
+  vi.advanceTimersByTime(399);
+  expect(run).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(1);
+  expect(run).toHaveBeenCalledTimes(2);
+  const field = document.createElement('input');
+  document.body.append(field);
+  field.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyF', bubbles: true }));
+  expect(endStroke).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(1000);
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(actionFeedback.remainingMs).toBe(0);
+  field.remove();
+});
+
+it('queues a still-held action pressed during cooldown, but never queues a released tap', () => {
+  crosshairService.interact('F');
+  crosshairService.beginHold('tap', 'F');
+  crosshairService.endHold('tap');
+  vi.advanceTimersByTime(500);
+  expect(run).toHaveBeenCalledTimes(1);
+  crosshairService.interact('F');
+  crosshairService.beginHold('held', 'F');
+  vi.advanceTimersByTime(500);
+  expect(run).toHaveBeenCalledTimes(3);
+  crosshairService.endHold('held');
+});
+
+it.each(['target', 'disabled', 'tool', 'mode', 'menu', 'blur'])(
+  'cancels a held action on %s changes',
+  (change) => {
+    crosshairService.beginHold('finger', 'F');
+    if (change === 'target') {
+      target = 'sample-b';
+      publish();
+    }
+    if (change === 'disabled') publish(true);
+    if (change === 'tool')
+      useInventoryStore().items.push({
+        id: 'shovel',
+        stackId: 'new-tool',
+        name: 'Shovel',
+        iconPath: '',
+        quantity: 1,
+        maxStackSize: 1,
+        stackable: false,
+        position: { type: 'hotbar', index: 0 },
+      });
+    if (change === 'mode') useInventoryStore().shovelMode = 'Raise';
+    if (change === 'menu') useAppStore().menuOpen = true;
+    if (change === 'blur') window.dispatchEvent(new Event('blur'));
+    vi.advanceTimersByTime(500);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(endStroke).toHaveBeenCalledTimes(1);
+    useAppStore().menuOpen = false;
+    publish();
+    vi.advanceTimersByTime(1500);
+    expect(run).toHaveBeenCalledTimes(1);
+  }
+);
+
+it('preserves the 675ms tool cadence and the continuous stroke until release', () => {
+  useInventoryStore().items.push({
+    id: 'shovel',
+    stackId: 'shovel',
+    name: 'Shovel',
+    iconPath: '',
+    quantity: 1,
+    maxStackSize: 1,
+    stackable: false,
+    position: { type: 'hotbar', index: 0 },
+  });
+  crosshairService.beginHold('finger', 'F');
+  vi.advanceTimersByTime(674);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(endStroke).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(run).toHaveBeenCalledTimes(2);
+  crosshairService.endHold('finger');
+  expect(endStroke).toHaveBeenCalledTimes(1);
+  vi.advanceTimersByTime(675);
+  expect(run).toHaveBeenCalledTimes(2);
+});
+
+it('cleans up a hold and feedback when its handler is removed or the scene disposes', () => {
+  const handler = {
+    canInteract: () => true,
+    getActions: () => [{ text: 'Only action', icon: 'info' as const }],
+    onInteract: run,
+    endStroke,
+  };
+  crosshairService.registerInteractionHandler(handler);
+  usePlayerStore().setInteraction('Only action', 'F', 100);
+  crosshairService.beginHold('finger', 'F');
+  crosshairService.unregisterInteractionHandler(handler);
+  vi.advanceTimersByTime(500);
+  expect(run).toHaveBeenCalledTimes(1);
+  crosshairService.dispose();
+  expect(actionFeedback.remainingMs).toBe(0);
+  vi.advanceTimersByTime(2000);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(actionFeedback.remainingMs).toBe(0);
+});

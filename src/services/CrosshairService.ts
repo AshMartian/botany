@@ -2,6 +2,7 @@ import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
+import { actionIdentity, clearActionFeedback, showActionFeedback } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { centerViewRay } from '@/models/scene/ViewRay';
@@ -20,6 +21,16 @@ import { BuildingPlacementInteractionHandler } from '@/services/interactionHandl
 
 const defaultKeys = ['F', 'E', 'Q'] as const;
 type OfferedAction = Omit<WorldAction, 'key'> & { key?: string };
+type HeldAction = {
+  key: string;
+  identity: string;
+  target: unknown;
+  tool: string | undefined;
+  mode: string;
+  toolAction: boolean;
+  icon?: ActionIcon;
+  handler?: InteractionHandler;
+};
 
 /** Natural loose resources and durable excavation overflow use separate metadata. */
 export function isTapPickup(mesh: AbstractMesh | null | undefined): boolean {
@@ -56,13 +67,15 @@ export function collectPrompt(prompts: Prompts, text: string, key: string, prior
 }
 
 function provide(prompts: Prompts, handler: InteractionHandler, hit: PickingInfo | null) {
+  const metadata = hit?.pickedMesh?.metadata;
+  const targetId = metadata?.station?.buildingId ?? metadata?.buildingId;
   if (handler.getActions) {
     const actions = handler.getActions(hit);
     for (let slot = 0; slot < actions.length; slot++) {
       const action = actions[slot];
       const key = action.key ?? defaultKeys[slot];
       if (key && action.text)
-        addPrompt(prompts, { ...action, key, priority: handler.priority ?? 0 });
+        addPrompt(prompts, { targetId, ...action, key, priority: handler.priority ?? 0 });
     }
     return;
   }
@@ -74,6 +87,7 @@ function provide(prompts: Prompts, handler: InteractionHandler, hit: PickingInfo
     key,
     priority: handler.priority ?? priority,
     icon: handler.icon ?? 'info',
+    targetId,
   });
 }
 
@@ -90,6 +104,7 @@ class CrosshairService {
     priority: 20,
     icon: 'info',
     canInteract: (hit) =>
+      !useSurveyToolStore().busy &&
       ['scanner', 'survey_controller'].includes(useInventoryStore().loadout.hand?.id ?? '') &&
       (!hit?.pickedMesh ||
         !!hit.pickedMesh.metadata?.isTerrainChunk ||
@@ -109,10 +124,10 @@ class CrosshairService {
   private baseMaxDistance = 5; // Base interaction distance when camera is at default zoom
   private maxDistance = this.baseMaxDistance;
   private interactionHandlers: InteractionHandler[] = [];
-  private held?: { handler: InteractionHandler; mode: string };
+  private heldActions = new Map<string, HeldAction>();
+  private coolingAction?: { action: Prompts[number]; target: unknown; tool?: string };
   public releaseTool = () => {
-    this.held?.handler.endStroke?.();
-    this.held = undefined;
+    for (const owner of this.heldActions.keys()) this.endHold(owner);
   };
   private currentHit: PickingInfo | null = null;
   private observer: Nullable<Observer<Scene>> = null;
@@ -142,6 +157,7 @@ class CrosshairService {
     // Set up the observer for continuous raycast
     this.observer = this.scene.onBeforeRenderObservable.add(() => {
       this.performCrosshairRaycast();
+      this.repeatHeldActions();
       if (!supported) return;
       let pads;
       try {
@@ -207,10 +223,9 @@ class CrosshairService {
     for (const handler of this.interactionHandlers) {
       if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract(null)) {
         glance.aim();
-        this.releaseTool();
         provide(prompts, handler, null);
-        playerStore.publishInteractions(prompts);
         this.currentHit = null;
+        this.publishPrompts(prompts);
         return;
       }
     }
@@ -233,8 +248,6 @@ class CrosshairService {
 
     const inventory = useInventoryStore();
     const tool = inventory.loadout?.hand?.id;
-    if (this.held && (tool !== 'shovel' || this.held.mode !== inventory.shovelMode))
-      this.releaseTool();
     // The boom plus a downward ray can exceed ordinary interaction reach.
     const range =
       tool === 'shovel' || tool === 'pickaxe' ? this.maxDistance + 2.5 : this.maxDistance;
@@ -336,16 +349,31 @@ class CrosshairService {
         const order = (key: string) => (key === 'F' ? 0 : key === 'E' ? 1 : 2);
         prompts.sort((a, b) => order(a.key) - order(b.key));
       }
-      playerStore.publishInteractions(prompts);
-      if (this.held && this.isInteractionReady && this.held.handler.canInteract(normalizedHit))
-        this.interact('F', this.held.handler);
+      this.publishPrompts(prompts);
     } else {
       const offered: Prompts = [];
       if (this.surveyHandler.canInteract(null)) provide(offered, this.surveyHandler, null);
-      playerStore.publishInteractions(offered);
       // No valid hit for non-placement interactions, or placement handler is active
       this.currentHit = null; // Clear current hit if no valid non-placement interaction target
+      this.publishPrompts(offered);
     }
+  }
+
+  private publishPrompts(prompts: Prompts): void {
+    const cooling = this.coolingAction;
+    // Keep the button and its feedback visible while an asynchronous strike is pending.
+    if (
+      cooling &&
+      !this.isInteractionReady &&
+      cooling.target === this.targetIdentity() &&
+      cooling.tool === useInventoryStore().loadout.hand?.stackId &&
+      !prompts.some((action) => action.key === cooling.action.key)
+    ) {
+      addPrompt(prompts, cooling.action);
+      const order = (key: string) => (key === 'F' ? 0 : key === 'E' ? 1 : 2);
+      prompts.sort((a, b) => order(a.key) - order(b.key));
+    }
+    usePlayerStore().publishInteractions(prompts);
   }
 
   /** The controller owns hardware keys. Keep machine remapping and held tool logic here. */
@@ -354,7 +382,87 @@ class CrosshairService {
     const action = useMachineGlanceStore().card
       ? useMachineControlsStore().lookup('key', key)
       : key;
-    if (action) this.interact(action, undefined, true);
+    if (action) this.beginHold('key:' + key.toUpperCase(), action);
+  }
+
+  public releaseKey(key: string): void {
+    this.endHold('key:' + key.toUpperCase());
+  }
+
+  private displayed(key: string) {
+    const requested = key.toUpperCase();
+    const offered = usePlayerStore().interactions;
+    return (
+      offered.find((a) => a.key.toUpperCase() === requested) ??
+      offered.find((a) => a.alias === requested)
+    );
+  }
+
+  private targetIdentity(): unknown {
+    const mesh = this.currentHit?.pickedMesh;
+    if (mesh?.metadata?.isTerrainChunk || mesh?.metadata?.volumetricTerrain) return 'terrain';
+    return mesh?.metadata?.buildingId ?? mesh?.metadata?.station?.buildingId ?? mesh?.uniqueId;
+  }
+
+  /** Each key or pointer owns its hold. Never carry a hold onto another target/tool. */
+  public beginHold(owner: string, key: string): boolean {
+    if (!this.isInitialized || isGameplayInputBlocked() || this.heldActions.has(owner))
+      return false;
+    const action = this.displayed(key);
+    if (!action || action.disabled) return false;
+    const inventory = useInventoryStore();
+    const held: HeldAction = {
+      key: action.key,
+      identity: actionIdentity(action),
+      target: this.targetIdentity(),
+      tool: inventory.loadout.hand?.stackId,
+      mode: inventory.shovelMode,
+      toolAction:
+        ['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
+        ['terrain', 'collect'].includes(action.icon ?? ''),
+      icon: action.icon,
+    };
+    this.heldActions.set(owner, held);
+    this.interact(action.key, held);
+    return true;
+  }
+
+  public endHold(owner: string): void {
+    const held = this.heldActions.get(owner);
+    this.heldActions.delete(owner);
+    if (held?.handler && ![...this.heldActions.values()].some((h) => h.handler === held.handler))
+      held.handler.endStroke?.();
+  }
+
+  private repeatHeldActions(): void {
+    if (!this.heldActions.size) return;
+    if (isGameplayInputBlocked() || document.hidden) return this.releaseTool();
+    const inventory = useInventoryStore();
+    for (const [owner, held] of this.heldActions) {
+      const action = this.displayed(held.key);
+      if (
+        action?.disabled ||
+        (action &&
+          (held.toolAction
+            ? action.icon !== held.icon
+            : actionIdentity(action) !== held.identity)) ||
+        this.targetIdentity() !== held.target ||
+        inventory.loadout.hand?.stackId !== held.tool ||
+        inventory.shovelMode !== held.mode
+      ) {
+        this.endHold(owner);
+      }
+    }
+    // The most recently pressed action wins the shared cooldown. No OS key-repeat dependency.
+    const latest = [...this.heldActions].pop();
+    if (
+      latest &&
+      this.isInteractionReady &&
+      this.displayed(latest[1].key) &&
+      (!latest[1].handler || latest[1].handler.canInteract(this.currentHit)) &&
+      !this.interact(latest[1].key, latest[1])
+    )
+      this.endHold(latest[0]);
   }
 
   /** A navigation arrival may collect the exact loose item originally tapped. */
@@ -373,17 +481,13 @@ class CrosshairService {
   }
 
   /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */
-  public interact(key = 'F', repeat?: InteractionHandler, keyboard = false): boolean {
+  public interact(key = 'F', held?: HeldAction): boolean {
     if (!this.isInitialized || !this.isInteractionReady || isGameplayInputBlocked()) return false;
-    const requested = key.toUpperCase();
-    const offered = usePlayerStore().interactions;
-    const displayed =
-      offered.find((action) => action.key.toUpperCase() === requested) ??
-      offered.find((action) => action.alias === requested);
+    const displayed = this.displayed(key);
     if (!displayed || displayed.disabled) return false;
     const pressedKey = displayed.key.toUpperCase();
     for (const handler of this.interactionHandlers) {
-      if (repeat && handler !== repeat) continue;
+      if (held?.handler && handler !== held.handler) continue;
       if (!handler.canInteract(this.currentHit)) continue;
       const fresh: Prompts = [];
       provide(fresh, handler, this.currentHit);
@@ -399,17 +503,26 @@ class CrosshairService {
         continue;
       const inv = useInventoryStore();
       const shovel = handler.endStroke && inv.loadout?.hand?.id === 'shovel';
-      if (keyboard && shovel) this.held = { handler, mode: inv.shovelMode };
-      handler.onInteract(this.currentHit, pressedKey);
-      if (!keyboard && !repeat) handler.endStroke?.();
+      if (held) held.handler = handler;
       this.isInteractionReady = false;
-      this.cooldownTimer = setTimeout(
-        () => {
-          this.isInteractionReady = true;
-          this.cooldownTimer = null;
-        },
-        shovel || inv.loadout?.hand?.id === 'pickaxe' ? 675 : this.interactionCooldown
-      );
+      this.coolingAction = {
+        action: displayed,
+        target: this.targetIdentity(),
+        tool: inv.loadout.hand?.stackId,
+      };
+      const duration =
+        shovel || inv.loadout?.hand?.id === 'pickaxe' ? 675 : this.interactionCooldown;
+      showActionFeedback(displayed, duration);
+      this.cooldownTimer = setTimeout(() => {
+        this.isInteractionReady = true;
+        this.cooldownTimer = null;
+        this.coolingAction = undefined;
+        clearActionFeedback();
+        this.repeatHeldActions();
+      }, duration);
+      handler.onInteract(this.currentHit, pressedKey);
+      if (!held) handler.endStroke?.();
+      if (isGameplayInputBlocked()) this.releaseTool();
       return true;
     }
     return false;
@@ -441,6 +554,8 @@ class CrosshairService {
    * @param handlerToRemove The interaction handler instance to remove
    */
   public unregisterInteractionHandler(handlerToRemove: InteractionHandler): void {
+    for (const [owner, held] of this.heldActions)
+      if (held.handler === handlerToRemove) this.endHold(owner);
     const initialLength = this.interactionHandlers.length;
     this.interactionHandlers = this.interactionHandlers.filter(
       (handler) => handler !== handlerToRemove
@@ -481,6 +596,8 @@ class CrosshairService {
     hideBrush();
     if (this.cooldownTimer) clearTimeout(this.cooldownTimer);
     this.cooldownTimer = null;
+    this.coolingAction = undefined;
+    clearActionFeedback();
     this.isInteractionReady = true;
     this.interactionHandlers = []; // Clear handlers
     this.currentHit = null;

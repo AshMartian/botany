@@ -160,7 +160,7 @@ export default class Controller {
 
   private keyUp = (event: KeyboardEvent) => {
     const code = gameplayCode(event);
-    if (code === 'KeyF') crosshairService.releaseTool();
+    if (/^Key[A-Z]$/.test(code)) crosshairService.releaseKey(code.slice(3));
     if (this.held.delete(code)) this.moveKey(code, false);
   };
 

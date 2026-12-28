@@ -83,6 +83,10 @@ export type ActionIcon =
 export interface WorldAction {
   key: string;
   text: string;
+  /** Compact visual caption; text remains the complete accessible action name. */
+  displayText?: string;
+  resourceItemId?: string;
+  resourceDelta?: number;
   icon: ActionIcon;
   targetId?: string;
   alias?: string;
@@ -354,6 +358,9 @@ export const usePlayerStore = defineStore('player', {
           const before = current[i];
           return (
             action.text === before.text &&
+            action.displayText === before.displayText &&
+            action.resourceItemId === before.resourceItemId &&
+            action.resourceDelta === before.resourceDelta &&
             action.key === before.key &&
             action.priority === before.priority &&
             action.icon === before.icon &&

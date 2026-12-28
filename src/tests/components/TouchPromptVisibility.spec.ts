@@ -25,7 +25,7 @@ beforeEach(() => {
   usePlayerStore().interactions = [{ key: 'F', text: 'Open habitat', priority: 1 }];
 });
 afterEach(() => vi.restoreAllMocks());
-it('keeps a single keyboard prompt in the desktop dock without a duplicate action button', async () => {
+it('keeps one desktop action with both its keyboard shortcut and mouse activation', async () => {
   useAppStore().isMobile = false;
   const view = renderHud(),
     act = vi.spyOn(crosshairService, 'interact').mockReturnValue(true);
@@ -33,9 +33,43 @@ it('keeps a single keyboard prompt in the desktop dock without a duplicate actio
   expect(dock.contains(view.getByRole('group', { name: 'Target actions' }))).toBe(true);
   expect(view.getAllByText('Open habitat')).toHaveLength(1);
   expect(view.getByText('F')).toBeTruthy();
-  expect(view.queryByRole('button', { name: 'Open habitat' })).toBeNull();
+  expect(view.getAllByRole('button', { name: 'Open habitat' })).toHaveLength(1);
   await fireEvent.click(view.getByText('Open habitat'));
-  expect(act).not.toHaveBeenCalled();
+  expect(act).toHaveBeenCalledExactlyOnceWith('F');
+});
+it('uses the inventory resource icon in a compact caption while preserving the complete accessible name', () => {
+  useAppStore().isMobile = true;
+  usePlayerStore().publishInteractions([
+    {
+      key: 'F',
+      text: 'Dig · +1 regolith',
+      displayText: 'Dig',
+      resourceItemId: 'regolith',
+      resourceDelta: 1,
+      priority: 1,
+    },
+  ]);
+  const view = renderHud(),
+    button = view.getByRole('button', { name: 'Dig · +1 regolith' });
+  expect(button.querySelector('.action-label > span:first-child')?.textContent).toBe('Dig');
+  expect(button.querySelector('.resource-quantity')?.textContent?.trim()).toBe('+1');
+  expect(button.querySelector('.resource-quantity')?.getAttribute('data-delta')).toBe('1');
+  const image = button.querySelector('img[data-item-id="regolith"]') as HTMLImageElement;
+  expect(image.getAttribute('src')).toBe('/resources/graphics/textures/items/regolith.jpg');
+  expect(image.getAttribute('alt')).toBe('');
+  usePlayerStore().publishInteractions([
+    {
+      key: 'F',
+      text: 'Dig · +1 regolith',
+      displayText: 'Collect',
+      resourceItemId: 'soil',
+      priority: 1,
+    },
+  ]);
+  expect(usePlayerStore().interactions[0]).toMatchObject({
+    displayText: 'Collect',
+    resourceItemId: 'soil',
+  });
 });
 it('keeps one interactive mobile action in the shared dock and dispatches the offered key once', async () => {
   useAppStore().isMobile = true;

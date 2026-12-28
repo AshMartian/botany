@@ -42,7 +42,11 @@ class RegolithCollector implements InteractionHandler {
       mode
     );
   }
-  private scoop(hit?: PickingInfo | null) {
+  private scoop(hit?: PickingInfo | null): {
+    item: Regolith | Soil;
+    label: string;
+    detail?: string;
+  } {
     const p = hit?.pickedPoint && WorldManager.toGlobal(hit.pickedPoint);
     const field = useProductionStore().data.biology;
     const sample = p && field && soilAt(field, p);
@@ -56,7 +60,8 @@ class RegolithCollector implements InteractionHandler {
           Math.round(p.y * 10) * 39.45
       ) * 43758.5453;
     const item = hash - Math.floor(hash) < sample.fraction ? new Soil() : new Regolith();
-    return { item, label: item.name + ' · soil quality ' + Math.round(sample.quality * 100) + '%' };
+    const detail = 'soil quality ' + Math.round(sample.quality * 100) + '%';
+    return { item, label: item.name + ' · ' + detail, detail };
   }
   private get mode() {
     const store = useInventoryStore();
@@ -125,6 +130,21 @@ class RegolithCollector implements InteractionHandler {
    * Get the interaction text to display
    */
   public getInteractionText(hit?: PickingInfo | null): [string, string?] {
+    return [this.describeAction(hit).text, 'F'];
+  }
+
+  public getActions(hit: PickingInfo | null) {
+    return [{ ...this.describeAction(hit), key: 'F', icon: this.icon }];
+  }
+
+  private describeAction(hit?: PickingInfo | null): {
+    text: string;
+    displayText?: string;
+    resourceItemId?: string;
+    resourceDelta?: number;
+    detail?: string;
+    disabled?: boolean;
+  } {
     const mode = this.mode;
     if (mode && hit) {
       const inv = useInventoryStore();
@@ -145,8 +165,9 @@ class RegolithCollector implements InteractionHandler {
         !issue && plan?.lowered?.length
           ? rootWarning(shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size)
           : '';
-      return [
-        issue ||
+      return {
+        text:
+          issue ||
           mode +
             (cost !== 0
               ? ' · ' +
@@ -156,19 +177,39 @@ class RegolithCollector implements InteractionHandler {
                 (cost < 0 ? scoop.label : 'regolith')
               : '') +
             (warning ? ' · ' + warning : ''),
-        'F',
-      ];
+        displayText: issue ? (issue === 'Need ' + cost + ' regolith' ? 'Need' : issue) : mode,
+        resourceItemId: issue
+          ? issue === 'Need ' + cost + ' regolith'
+            ? 'regolith'
+            : undefined
+          : cost
+            ? cost > 0
+              ? 'regolith'
+              : scoop.item.id
+            : undefined,
+        resourceDelta:
+          cost && (!issue || issue === 'Need ' + cost + ' regolith') ? -cost : undefined,
+        detail: !issue
+          ? [cost < 0 && scoop.detail, warning].filter(Boolean).join(' ') || undefined
+          : undefined,
+        disabled: !!issue,
+      };
     }
     const plan = hit && this.plan(hit);
-    if (!plan?.changed) return [plan ? 'No removable ground' : 'Protected or unloaded', 'F'];
-    const label = this.scoop(hit).label;
+    if (!plan?.changed) return { text: plan ? 'No removable ground' : 'Protected or unloaded' };
+    const scoop = this.scoop(hit),
+      label = scoop.label;
     const warning = rootWarning(
       shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
     );
-    return [
-      'Collect ' + (label === 'regolith' ? 'Regolith' : label) + (warning ? ' · ' + warning : ''),
-      'F',
-    ];
+    return {
+      text:
+        'Collect ' + (label === 'regolith' ? 'Regolith' : label) + (warning ? ' · ' + warning : ''),
+      displayText: 'Collect',
+      resourceItemId: scoop.item.id,
+      resourceDelta: 1,
+      detail: [scoop.detail, warning].filter(Boolean).join(' ') || undefined,
+    };
   }
 
   /**

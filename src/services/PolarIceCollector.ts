@@ -38,8 +38,19 @@ export class PolarIceCollector implements InteractionHandler {
     ];
   }
   getActions(hit: PickingInfo | null): import('@/stores/playerStore').WorldAction[] {
-    const [text, alias] = this.getInteractionText(hit);
-    return [{ text, key: 'E', alias, icon: this.icon }];
+    const surface = this.surface(hit);
+    const co2 = surface?.kind === 'frozen_co2';
+    const remaining = surface ? (co2 ? surface.co2 : surface.water).left : 0;
+    return [
+      {
+        text: surface?.kind ? `Harvest ${co2 ? 'Frozen CO₂' : 'Water Ice'} · ${remaining} kg` : '',
+        key: 'E',
+        alias: 'G',
+        icon: this.icon,
+        displayText: 'Harvest ' + remaining + ' kg',
+        resourceItemId: surface?.kind ?? undefined,
+      },
+    ];
   }
   async onInteract(hit: PickingInfo | null) {
     if (!this.canInteract(hit)) return;

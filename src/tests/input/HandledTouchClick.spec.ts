@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { rememberHandledTouch } from '@/views/gui/HandledTouchClick';
+import { rememberHandledTouch, rememberHandledPointer } from '@/views/gui/HandledTouchClick';
 import { TouchActionGesture } from '@/views/gui/TouchActionGesture';
 function touchClick(target: HTMLElement, id: number, type = 'touch', detail = 1) {
   const event = new MouseEvent('click', {
@@ -20,6 +20,22 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 describe('handled touch click capture', () => {
+  it('guards an explicitly handled mouse hold without consuming a fresh mouse press', () => {
+    const target = document.createElement('button'),
+      run = vi.fn();
+    document.body.append(target);
+    target.addEventListener('click', run);
+    rememberHandledPointer(970, 10, 10, 'mouse');
+    touchClick(target, 970, 'mouse');
+    expect(run).not.toHaveBeenCalled();
+    const down = Object.assign(new Event('pointerdown', { bubbles: true }), {
+      pointerId: 970,
+      pointerType: 'mouse',
+    });
+    target.dispatchEvent(down);
+    touchClick(target, 970, 'mouse');
+    expect(run).toHaveBeenCalledTimes(1);
+  });
   it('survives source removal and blocks only that finger in a different component', () => {
     const source = document.createElement('button'),
       dialogButton = document.createElement('button');

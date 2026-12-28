@@ -94,6 +94,27 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it('provides compact signed item captions for digging and an unaffordable raise without changing its quote', async () => {
+  const pack = useInventoryStore();
+  await pack.addItem(player, createCraftedItem('shovel'));
+  const shovel = pack.getItemById('shovel');
+  if (!shovel) throw Error('Expected owned shovel');
+  await pack.moveItem(player, shovel.stackId, { type: 'hotbar', index: 0 });
+  pack.activeHotbarSlot = 0;
+  const dig = collector.getActions(hit())[0];
+  expect(dig).toMatchObject({ resourceItemId: 'regolith' });
+  expect(dig.displayText).toBe('Dig');
+  expect(dig.resourceDelta).toBeGreaterThan(0);
+  expect(dig.text).toContain('regolith');
+  pack.shovelMode = 'Raise';
+  const raise = collector.getActions(hit())[0];
+  expect(raise.displayText).toBe('Need');
+  expect(raise.resourceDelta).toBeLessThan(0);
+  expect(raise.resourceItemId).toBe('regolith');
+  expect(quantity()).toBe(0);
+  expect(height()).toBe(10);
+});
+
 it('removes actual native ground for a bare-hand item, and repeated clicks cannot award an uncut extra item', async () => {
   const earn = vi.spyOn(useColonyStore(), 'earn');
   await Promise.all([collector.onInteract(hit()), collector.onInteract(hit())]);

@@ -29,6 +29,7 @@ async function start(page: Page, id: string) {
       survey,
       stores,
       scanCalls: 0,
+      scanTimes: [],
       events: [],
       terrain,
       before: terrain(),
@@ -53,7 +54,10 @@ async function start(page: Page, id: string) {
         !!survey.preview && operations.surveyTerrainReady(survey.preview);
     }
     survey.$onAction(({ name }: any) => {
-      if (name === 'scan') w.multiTouch.scanCalls++;
+      if (name === 'scan') {
+        w.multiTouch.scanCalls++;
+        w.multiTouch.scanTimes.push(performance.now());
+      }
     });
   }, id);
   await page.waitForFunction(() => {
@@ -70,7 +74,7 @@ async function start(page: Page, id: string) {
 }
 const input = (page: Page) => page.evaluate(() => (window as any).__GAME_DEBUG__.getInputState());
 
-test('four independent fingers steer, invoke real F once and pinch without world tap fallthrough', async ({
+test('four independent fingers steer, repeat real F only while held and pinch without world tap fallthrough', async ({
   page,
   context,
 }, info) => {
@@ -111,12 +115,11 @@ test('four independent fingers steer, invoke real F once and pinch without world
     .not.toBe(zoomBefore);
   expect((await input(page)).rotate).toEqual(rotateBefore);
   expect((await input(page)).front).toBe(true);
-  expect(await page.evaluate(() => (window as any).multiTouch.scanCalls)).toBe(0);
+  // Holdable actions start on press, independently of the moving thumb.
+  expect(await page.evaluate(() => (window as any).multiTouch.scanCalls)).toBeGreaterThanOrEqual(1);
   // CDP touchEnd lists the fingers being released, not the remaining fingers.
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [second] });
-  await expect
-    .poll(() => page.evaluate(() => (window as any).multiTouch.scanCalls), { timeout: 1500 })
-    .toBe(1);
+  const callsAtRelease = await page.evaluate(() => (window as any).multiTouch.scanCalls);
   expect((await input(page)).front).toBe(true);
   const releases = await page.evaluate(() =>
     (window as any).multiTouch.events.filter((e: any) => e.type === 'pointerup')
@@ -149,7 +152,10 @@ test('four independent fingers steer, invoke real F once and pinch without world
     body: JSON.stringify(outcome),
     contentType: 'application/json',
   });
-  expect(await page.evaluate(() => (window as any).multiTouch.scanCalls)).toBe(1);
+  expect(await page.evaluate(() => (window as any).multiTouch.scanCalls)).toBe(callsAtRelease);
+  const scanTimes: number[] = await page.evaluate(() => (window as any).multiTouch.scanTimes);
+  for (let i = 1; i < scanTimes.length; i++)
+    expect(scanTimes[i] - scanTimes[i - 1]).toBeGreaterThanOrEqual(490);
   expect(
     await page.evaluate(() => {
       const h = (window as any).multiTouch;

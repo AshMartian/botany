@@ -25,6 +25,33 @@ function click(target: EventTarget, detail = 1) {
   return { currentTarget: target, detail, preventDefault: vi.fn() } as unknown as MouseEvent;
 }
 describe('independent touch world actions', () => {
+  it('starts a held nonprimary pointer immediately, stops on movement and never executes again on release', () => {
+    const gesture = createGesture(),
+      target = document.createElement('button'),
+      start = vi.fn(),
+      stop = vi.fn(),
+      release = vi.fn();
+    gesture.hold(pointer(2, target), 'F', start, stop);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+    gesture.move(pointer(2, target, 25));
+    expect(stop).toHaveBeenCalledTimes(1);
+    gesture.end(pointer(2, target), 'F', release);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(release).not.toHaveBeenCalled();
+  });
+  it('ends a held pointer at window release even if its source has been removed', () => {
+    const gesture = createGesture(),
+      target = document.createElement('button'),
+      stop = vi.fn();
+    document.body.append(target);
+    gesture.hold(pointer(702, target), 'F', () => target.remove(), stop);
+    const up = Object.assign(new MouseEvent('pointerup'), { pointerId: 702, pointerType: 'touch' });
+    window.dispatchEvent(up);
+    expect(stop).toHaveBeenCalledTimes(1);
+    gesture.dispose();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
   it('activates a nonprimary action pointer once and suppresses its compatibility click', () => {
     const gesture = createGesture(),
       target = document.createElement('button'),

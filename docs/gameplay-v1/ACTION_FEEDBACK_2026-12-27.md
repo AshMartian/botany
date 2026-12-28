@@ -1,0 +1,23 @@
+# Action feedback, held input and compact resource captions
+
+Accepted world actions briefly glow and display the existing shared cooldown as a background fill. The fill animates continuously; its numeric label updates every 100 ms. Normal actions retain the 500 ms shared cooldown and shovel/pickaxe actions retain 675 ms. Handler busy, contact, range, resource and durable-payment checks remain authoritative. Rejected inputs do not start feedback. Reduced-motion users get a stepped fill and a shorter highlight.
+
+F/E/Q and remapped action keys, touch, mouse/pen action buttons, and focused button Space/Enter can be held. The latest held action retries at cooldown completion, independently of browser key repeat. Each physical key or pointer owns its release. Pointer movement cancels its hold; pointer-up is observed at the window even if an action opens a different UI. Menus, blur, hidden documents, tool/mode changes, removed handlers and changed targets release holds. A terrain tool keeps its intent while an asynchronous strike is pending or its resource quote changes, preserving the original Flatten stroke grade. A contextual command whose meaning changes requires a fresh press. A busy scanner waits for its current survey to finish before becoming eligible again.
+
+The tooltip stays mounted through a pending strike, so the executing button, glow and countdown do not disappear while terrain is being saved. The compatibility-click guard also covers explicitly handled mouse/pen holds; a newly opened control under the release point is not activated a second time. Ordinary mouse, keyboard and fresh pointer input remain independent.
+
+Tablet trackpad look accepts both primary and right-button drags. A right-button tap cannot issue tap-to-walk. A fresh press resets an abandoned mouse gesture, so a missing release or lock transition cannot poison the next drag. The real look surface stays usable when keyboard movement hides the touch thumbs.
+
+## Resource captions
+
+World actions can provide `displayText`, `resourceItemId` and a signed `resourceDelta`. Providers retain their complete action text for accessibility and gameplay validation. The HUD uses the same `ResourceItemIcon` and item definitions as the inventory, rather than guessing filenames or substituting words in rendered text. The resource icon occupies the caption; gains use a green signed badge at its upper-right corner and costs use an amber negative badge. A two-character value is circular; longer quantities can widen without clipping. The main caption contains no dot separator or resource-name line break.
+
+Shovel quotes, soil, unaffordable Raise, natural-resource mining, ore/Regolith drops and polar ice use this presentation. Exact deltas are shown only when the provider knows them; estimated mining output and remaining ice stock retain their original meaning. Root-risk warnings and soil quality remain secondary text. Images do not start native dragging or long-press context menus.
+
+## Verification
+
+Focused units cover cooldown cadence, 100 ms labels, held-key release through editable fields, cancellation and cleanup, independent touch pointers, legacy and modern compatibility clicks, trackpad recovery, resource metadata, terrain/contact safety and unchanged material accounting. Browser cases use isolated owned-tool fixtures: they exercise the actual rendered shovel-contact gate, terrain mutations and inventory awards, without claiming a paid crafting/progression run. Both touch and keyboard must produce multiple real scoops, then stop after an in-flight strike settles. Narrow portrait checks verify the real inventory icon loads and the caption stays on one line.
+
+Mixed-input browser checks observe actual camera direction after WASD, left/right clicks, drag-look and touch transitions. The four-finger regression verifies cooldown-spaced scan attempts while the action finger is held, continued joystick movement, pinch without rotation, and no further activation after release. Existing inventory dragging, empty hands, compact HUD geometry and UI-opening click protection remain part of the regression checks.
+
+Evidence is retained under `/tmp/action-feedback-qa/`. Earlier failing/interrupted probes are retained separately from final replays. The broad inventory/layout scripts can exceed their normal hardware-oriented deadlines under the bundled software renderer; private replay copies change only their timeout to 300 seconds and disable trace capture, preserving every assertion and screenshot. These are functional Chromium emulation checks, not physical iPad/Safari or performance measurements. Publication follows local main and the standard 4175 checks; the separate 4174 game is preserved.

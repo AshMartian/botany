@@ -3,6 +3,8 @@ import { commands, useMachineControlsStore } from '@/stores/machineControlsStore
 import { useBuildingStore } from '@/stores/buildingStore';
 import { computed } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import ActionFeedback from './ActionFeedback.vue';
+import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -34,6 +36,7 @@ const keys = computed(() =>
         id,
         icon: action.icon,
         label: id === 'F' && !glance.connection ? 'Console' : action.text,
+        action,
       },
     ];
   })
@@ -42,7 +45,13 @@ const keys = computed(() =>
 <template>
   <aside v-if="reading && residence" class="destination" data-testid="tower-destination">
     <span>{{ glance.name }}</span>
-    <span v-if="glance.near && keys.length">{{ keys[0].key }} · {{ keys[0].label }}</span>
+    <span v-if="glance.near && keys.length" class="glance-action">
+      <ActionFeedback :action="keys[0].action" />
+      {{ keys[0].key }} · {{ keys[0].label }}
+      <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
+        cooldownLabel()
+      }}</small>
+    </span>
     <span v-else>{{ residence.floors.length }} floors</span>
   </aside>
   <aside
@@ -80,9 +89,13 @@ const keys = computed(() =>
     <footer v-if="glance.span">Aim at the station for controls</footer>
     <footer v-else-if="!glance.near">Move closer to interact</footer>
     <footer v-else-if="keys.length">
-      <span v-for="command in keys" :key="command.id">
+      <span v-for="command in keys" :key="command.id" class="glance-action">
+        <ActionFeedback :action="command.action" />
         <WorldBuildIcon v-if="command.icon" :name="command.icon" />
-        <kbd v-if="command.key">{{ command.key }}</kbd>
+        <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
+          cooldownLabel()
+        }}</small>
+        <kbd v-else-if="command.key">{{ command.key }}</kbd>
         <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
           command.pad
         }}</kbd>
@@ -93,6 +106,21 @@ const keys = computed(() =>
   </aside>
 </template>
 <style scoped>
+.glance-action {
+  position: relative;
+  isolation: isolate;
+  border-radius: 5px;
+  padding: 4px;
+}
+.cooldown-countdown {
+  color: #caffec;
+  font: 650 11px system-ui;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.glance-action :deep(.action-feedback) {
+  z-index: -1;
+}
 .endpoints {
   color: #d4f5ff;
   margin: 4px 0;

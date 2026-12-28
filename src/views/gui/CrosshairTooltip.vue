@@ -20,36 +20,52 @@
         :site-id="action.targetId"
         pack-only
       />
-      <component
-        :is="app.isMobile ? 'button' : 'div'"
+      <button
         class="tooltip-content"
-        :class="{ 'touch-interact': app.isMobile, unavailable: action.disabled }"
-        :type="app.isMobile ? 'button' : undefined"
+        :class="{
+          'touch-interact': app.isMobile,
+          unavailable: action.disabled,
+          'resource-action': action.resourceItemId,
+        }"
+        type="button"
         :disabled="action.disabled"
         :aria-label="action.text"
         :aria-description="action.detail"
         :aria-keyshortcuts="shortcut(action.key) || undefined"
         @mousedown.prevent
-        @pointerdown="touchActions.start($event, actionToken(action))"
+        @contextmenu.prevent
+        @pointerdown="holdAction($event, action)"
         @pointermove="touchActions.move($event)"
         @pointerup="touchActions.end($event, actionToken(action), () => useAction(action))"
         @pointercancel="touchActions.cancel($event)"
         @lostpointercapture="touchActions.cancel($event)"
         @click="touchActions.click($event, () => useAction(action))"
+        @keydown="holdButtonKey($event, action)"
+        @keyup="releaseButtonKey($event)"
+        @blur="releaseButtonKeys"
       >
-        <WorldBuildIcon :name="action.icon || 'info'" />
+        <ActionFeedback :action="action" />
+        <WorldBuildIcon v-if="!action.resourceItemId" :name="action.icon || 'info'" />
         <span class="copy">
-          <span class="text">{{ action.text }}</span>
+          <ActionLabel class="text" :action="action" />
           <small v-if="action.detail">{{ action.detail }}</small>
         </span>
-        <kbd class="key" v-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
-      </component>
+        <span class="action-status">
+          <small v-if="feedback.remainingMs > 0" class="cooldown-countdown" aria-hidden="true">{{
+            cooldownLabel()
+          }}</small>
+          <kbd class="key" v-else-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+        </span>
+      </button>
     </template>
   </div>
 </template>
 
 <script lang="ts">
 import MachineGlance from './MachineGlance.vue';
+import ActionFeedback from './ActionFeedback.vue';
+import ActionLabel from './ActionLabel.vue';
+import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
 import WorksiteMaterials from './WorksiteMaterials.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { useAppStore } from '@/stores/appStore';
@@ -59,7 +75,7 @@ import { crosshairService } from '@/services/CrosshairService';
 import type { PlayerState } from '@/stores/playerStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { TouchActionGesture } from './TouchActionGesture';
-import { defineComponent, computed, onBeforeUnmount } from 'vue';
+import { defineComponent, computed, onBeforeUnmount, getCurrentInstance } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -67,7 +83,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 
 export default defineComponent({
   name: 'CrosshairTooltip',
-  components: { MachineGlance, WorldBuildIcon, WorksiteMaterials },
+  components: { MachineGlance, WorldBuildIcon, WorksiteMaterials, ActionFeedback, ActionLabel },
   props: {
     placement: { type: Boolean, default: false },
     docked: { type: Boolean, default: false },
@@ -102,9 +118,22 @@ export default defineComponent({
       });
     });
     const touchActions = new TouchActionGesture();
-    onBeforeUnmount(() => touchActions.dispose());
+    const owner = 'action-button:' + getCurrentInstance()?.uid + ':';
+    const buttonKeys = new Set<string>();
+    function releaseButtonKeys() {
+      for (const key of buttonKeys) crosshairService.endHold(owner + key);
+      buttonKeys.clear();
+    }
+    onBeforeUnmount(() => {
+      releaseButtonKeys();
+      touchActions.dispose();
+    });
     const actionToken = (action: PlayerState['interactions'][number]) =>
       JSON.stringify([action.key, action.targetId, action.text, !!action.disabled]);
+    const canUseAction = (action: PlayerState['interactions'][number]) =>
+      !isGameplayInputBlocked() &&
+      !action.disabled &&
+      interactions.value.some((current) => actionToken(current) === actionToken(action));
 
     return {
       app,
@@ -112,6 +141,32 @@ export default defineComponent({
       interactions,
       touchActions,
       actionToken,
+      feedback: actionFeedback,
+      cooldownLabel,
+      holdAction(event: PointerEvent, action: PlayerState['interactions'][number]) {
+        if (!canUseAction(action)) return;
+        const id = owner + event.pointerId;
+        touchActions.hold(
+          event,
+          actionToken(action),
+          () => crosshairService.beginHold(id, action.key),
+          () => crosshairService.endHold(id)
+        );
+      },
+      holdButtonKey(event: KeyboardEvent, action: PlayerState['interactions'][number]) {
+        if (![' ', 'Enter'].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat || !canUseAction(action)) return;
+        buttonKeys.add(event.key);
+        crosshairService.beginHold(owner + event.key, action.key);
+      },
+      releaseButtonKey(event: KeyboardEvent) {
+        if (!buttonKeys.delete(event.key)) return;
+        event.preventDefault();
+        crosshairService.endHold(owner + event.key);
+      },
+      releaseButtonKeys,
       blocked: computed(isGameplayInputBlocked),
       shortcut(key: string) {
         if (app.isMobile && !app.keyboardDetected) return '';
@@ -119,13 +174,7 @@ export default defineComponent({
         return glance.card && command ? controls.bindings.key[command] : key;
       },
       useAction(action: PlayerState['interactions'][number]) {
-        if (
-          app.isMobile &&
-          !isGameplayInputBlocked() &&
-          !action.disabled &&
-          interactions.value.some((current) => actionToken(current) === actionToken(action))
-        )
-          crosshairService.interact(action.key);
+        if (canUseAction(action)) crosshairService.interact(action.key);
       },
       working: computed(() =>
         ['pickaxe', 'shovel'].includes(useInventoryStore().loadout.hand?.id ?? '')
@@ -202,11 +251,47 @@ export default defineComponent({
     }
   }
   .tooltip-content {
+    position: relative;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    font: inherit;
+    padding: 4px;
+    min-height: 44px;
+    pointer-events: auto;
+    touch-action: none;
+    cursor: pointer;
+    user-select: none;
+    -webkit-touch-callout: none;
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr) auto;
+    &.resource-action {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
+    > .copy,
+    > .build-icon,
+    > .action-status {
+      z-index: 1;
+    }
+    .action-status {
+      min-width: 3.5ch;
+      text-align: right;
+    }
+    .cooldown-countdown {
+      color: #caffec;
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    &:focus-visible {
+      outline: 2px solid #a3f5ff;
+      outline-offset: -2px;
+    }
 
     &:last-child {
       margin-bottom: 0;
