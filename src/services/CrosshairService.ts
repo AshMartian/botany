@@ -1,4 +1,5 @@
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
+import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
 import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
@@ -119,6 +120,7 @@ class CrosshairService {
       ['scanner', 'survey_controller'].includes(useInventoryStore().loadout.hand?.id ?? '') &&
       (!hit?.pickedMesh ||
         !!hit.pickedMesh.metadata?.isTerrainChunk ||
+        !!hit.pickedMesh.metadata?.oreBeacon ||
         !!hit.pickedMesh.metadata?.volumetricTerrain),
     getInteractionText: () => [
       useInventoryStore().loadout.hand?.id === 'survey_controller'
@@ -218,6 +220,7 @@ class CrosshairService {
     hideBrush();
     const glance = useMachineGlanceStore();
     if (isGameplayInputBlocked()) {
+      resourceInspection.value = null;
       glance.aim();
       this.releaseTool();
       this.currentHit = null;
@@ -234,6 +237,7 @@ class CrosshairService {
     // Check before scene.pickWithRay so active building placement skips expensive terrain raycasts completely.
     for (const handler of this.interactionHandlers) {
       if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract(null)) {
+        resourceInspection.value = null;
         glance.aim();
         provide(prompts, handler, null);
         this.currentHit = null;
@@ -246,6 +250,7 @@ class CrosshairService {
     // Access the camera directly from globalThis with proper typing
     const camera = globalThis.camera?.babylonCamera;
     if (!globalThis.camera || !camera) {
+      resourceInspection.value = null;
       this.currentHit = null;
       playerStore.clearInteractions();
       glance.aim();
@@ -264,7 +269,7 @@ class CrosshairService {
     const range =
       tool === 'shovel' || tool === 'pickaxe' ? this.maxDistance + 2.5 : this.maxDistance;
     // A longer sight line shares the same occlusion test. Tool and action ranges stay unchanged.
-    const ray = centerViewRay(camera, Math.max(range, 22));
+    const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
     const arm = new PickingInfo();
     let hit = pickWorldRay(this.scene, ray, (mesh) => {
       // These meshes are visible to the reticle only. Keep ordinary geometry
@@ -313,6 +318,7 @@ class CrosshairService {
 
     // Never replace a nearer surface or an in-range interaction.
     if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
+    showResourceInspection(hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     if (link && hit) glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run);
@@ -613,6 +619,7 @@ class CrosshairService {
    * Clean up resources when no longer needed
    */
   public dispose(): void {
+    resourceInspection.value = null;
     this.generation++;
     clearResourceFeedback();
     if (this.isInitialized) {

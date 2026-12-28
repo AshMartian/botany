@@ -8,7 +8,10 @@ import {
 } from '../machines/MachineSDK';
 
 export const BUILD_STAGES = [
-  { label: 'Field base', hint: 'Gather loose feedstock and deploy Terr-B first.' },
+  {
+    label: 'Field base',
+    hint: 'Hand-craft a shovel from loose Iron, dig feedstock and deploy Terr-B.',
+  },
   {
     label: 'Power grid',
     hint: 'Refine surveyed ore and fabricate power components. Add generation as demand grows.',
@@ -55,7 +58,7 @@ const stages = [
 ];
 const hints: Record<string, string> = {
   replicator_01:
-    'First field base. Craft Wire and a mechanical Field Auger from 5 loose Iron + 2 Regolith; no starter water or silicon required.',
+    'Dig with a hand-crafted shovel first. Terr-B makes Wire and a Portable Scanner; the Field Auger is a level-3 upgrade.',
   water_extractor_01:
     'Survey a finite buried-ice site and supply power. Water Ice can also be harvested and melted in Terr-B.',
   storage_depot_01:
@@ -111,7 +114,7 @@ export function portableRecipe(
   );
 }
 const recipeGroups = [
-  ['craft_wire', 'assemble_field_auger'],
+  ['craft_shovel', 'craft_wire', 'craft_scanner'],
   ['refine_iron_ore', 'refine_silica_ore'],
   ['craft_silicon_wafer', 'craft_solar_cell', 'craft_rotor_blade', 'craft_power_core'],
   ['melt_water_ice'],
@@ -148,11 +151,13 @@ export function recipeJourney(recipe: ICraftingRecipe) {
       'Tools & upgrades',
     ][group < 0 ? 5 : group],
     hint:
-      group === 0
-        ? 'After Terr-B: 5 loose Iron + 2 Regolith fund Wire and the Field Auger.'
-        : group === 3
-          ? 'Use real Water Ice; ordinary dry regolith cannot produce water.'
-          : 'Craft real inputs in the required station. Stage numbers are guidance, not unlocks.',
+      recipe.outputItemId === 'auger'
+        ? 'Level 3 · Terr-B required. Keep the shovel for precise surface work; the auger opens deep veins and tunnels.'
+        : group === 0
+          ? 'Start with 2 loose Iron for a hand-crafted shovel. After Terr-B, craft Wire and a Portable Scanner.'
+          : group === 3
+            ? 'Use real Water Ice; ordinary dry regolith cannot produce water.'
+            : 'Craft real inputs in the required station. Stage numbers are guidance, not unlocks.',
   };
 }
 export function orderRecipes<T extends ICraftingRecipe>(items: readonly T[]): T[] {

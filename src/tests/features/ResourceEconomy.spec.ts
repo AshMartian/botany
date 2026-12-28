@@ -151,18 +151,19 @@ it('gives the auger a non-circular bootstrap and funds the later extractor from 
     Regolith: 2,
   });
   const tool = planCrafting('assemble_field_auger', {}, {}, 'field-bootstrap');
-  expect(tool.gather).toEqual({ Iron: 5, Regolith: 2 });
+  expect(tool.gather).toEqual({ Iron: 10, Regolith: 8 });
   expect(tool.steps.map((step) => step.recipeId)).toEqual(['craft_wire', 'assemble_field_auger']);
 });
 
 it('guides fresh players from field tools to ore, power and finite ice', () => {
   const quests = useQuestStore();
   const core = quests.objectives.filter((q) => !q.optional).map((q) => q.id);
-  expect(core.slice(0, 7)).toEqual([
+  expect(core.slice(0, 8)).toEqual([
+    'starter-shovel',
     'gather',
     'replicator',
-    'field-tools',
     'ore-survey',
+    'field-tools',
     'ore-extraction',
     'power',
     'ice-access',
@@ -227,20 +228,22 @@ it('pays for a first field tool and ore-funded solar materials without starter w
     placedByPlayerId: player,
   });
   // These are the finite loose materials collected before the first mining tool.
-  await inv.addItem(player, createCraftedItem('iron', 5));
-  await inv.addItem(player, createCraftedItem('regolith', 2));
+  await inv.addItem(player, createCraftedItem('iron', 10));
+  await inv.addItem(player, createCraftedItem('regolith', 8));
   expect(b.getResourceCount('Water')).toBe(0);
   expect(b.getResourceCount('Silicon')).toBe(0);
   expect((await b.craftRecipe('craft_wire')).success).toBe(true);
+  expect((await b.craftRecipe('assemble_field_auger')).success).toBe(false);
+  useColonyStore().earn(22);
   expect((await b.craftRecipe('assemble_field_auger')).success).toBe(true);
   expect(b.getResourceCount('Iron')).toBe(0);
   expect(b.getResourceCount('Regolith')).toBe(0);
-  expect(b.getResourceCount('Wire')).toBe(2);
+  expect(b.getResourceCount('Wire')).toBe(0);
   expect(inv.items.find((i) => i.id === 'auger')?.quantity).toBe(1);
   // Recoveries from surveyed veins are then inputs to the real payment path.
   await inv.addItem(player, createCraftedItem('iron_ore', 10));
   await inv.addItem(player, createCraftedItem('silica_ore', 8));
-  const plan = planConstruction('solar_array_01', { 'Iron Ore': 10, 'Silica Ore': 8, Wire: 2 });
+  const plan = planConstruction('solar_array_01', { 'Iron Ore': 10, 'Silica Ore': 8 });
   expect(plan.gather).toEqual({});
   for (const step of plan.steps)
     expect((await b.craftRecipe(step.recipeId, step.batches)).success).toBe(true);

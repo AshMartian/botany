@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 
 /** Session controls only. The excavation service owns durable terrain edits. */
 export const useExcavationToolStore = defineStore('excavation-tool', {
-  state: () => ({ oreOnly: false, radius: 1.5, status: '', ready: false }),
+  state: () => ({ oreOnly: false, radius: 0.75, status: '', ready: false }),
   getters: {
     enabled(): boolean {
       return this.ready && useInventoryStore().loadout?.hand?.id === 'auger';

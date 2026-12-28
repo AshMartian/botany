@@ -32,8 +32,8 @@ export const equipment = {
   auger: {
     name: 'Field Auger',
     slot: 'hand',
-    level: 1,
-    inputs: { Iron: 3, Silicon: 1, Wire: 1 },
+    level: 3,
+    inputs: { Iron: 4, Silicon: 2, Wire: 2 },
     description:
       'Select on the hotbar and press F to bore into ground, walls or ceilings. Adjust the radius below the minimap. Protect roots and foundations.',
   },
@@ -41,9 +41,9 @@ export const equipment = {
     name: 'Survey Shovel',
     slot: 'hand',
     level: 1,
-    inputs: { Iron: 2, Silicon: 1 },
+    inputs: { Iron: 2 },
     description:
-      'Choose Dig, Raise, Flatten or Smooth with R. Hold F to work. Raise spends 1 regolith. Flatten uses spare soil first.',
+      'Hand-craft from loose Iron before deploying Terr-B. Choose Dig, Raise, Flatten or Smooth with R. Hold F to work. Raise spends 1 regolith. Flatten uses spare soil first.',
   },
   nutrient_can: {
     name: 'Nutrient Can',

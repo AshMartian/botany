@@ -110,11 +110,24 @@ export const useQuestStore = defineStore('quests', {
       );
       const rows: QuestObjective[] = [
         {
+          id: 'starter-shovel',
+          title: 'Craft your first shovel',
+          progress: [Math.min(2, buildings.getResourceCount('Iron')), 2, 'Iron'],
+          detail:
+            'Pick up 2 loose Iron from the surface, then hand-craft a Survey Shovel. No Replicator, silicon or water needed. Select it on your hotbar to work the ground.',
+          recipeId: 'craft_shovel',
+          fundingMode: 'field-bootstrap',
+          complete:
+            this.completed.includes('gather') ||
+            has('replicator_01') ||
+            inventory.items.some((i) => i.quantity > 0 && (i.id === 'shovel' || i.id === 'auger')),
+        },
+        {
           id: 'gather',
           title: 'Gather your first feedstock',
           progress: [Math.min(3, buildings.getResourceCount('Regolith')), 3, 'Regolith'],
           detail:
-            'Aim at bare ground a few metres ahead. Use Interact three times to gather Regolith.',
+            'Equip your Survey Shovel, aim at bare ground a few metres ahead and hold Interact to dig 3 Regolith for Terr-B.',
           complete: buildings.getResourceCount('Regolith') >= 3 || has('replicator_01'),
         },
         {
@@ -139,9 +152,9 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'field-tools',
-          title: 'Prepare for ore prospecting',
+          title: 'Upgrade to the Field Auger',
           detail:
-            'Gather loose Iron and Regolith. Craft Wire first, then assemble the Field Auger at Terr-B.',
+            'Keep using the shovel and collecting loose Iron to reach colony level 3. Then assemble a Field Auger at Terr-B: 8 Iron, 3 Wire and 8 Regolith. It opens deep veins and tunnels; keep the shovel for precise surface work.',
           recipeId: 'assemble_field_auger',
           fundingMode: 'field-bootstrap',
           complete:
@@ -383,7 +396,7 @@ export const useQuestStore = defineStore('quests', {
               ? 'Scan for underground ore'
               : 'Equip the Portable Scanner',
           detail: !scanner
-            ? 'Craft Wire from loose Iron, then craft a Portable Scanner. The Field Auger extracts what the scanner finds.'
+            ? 'After shovel work, craft Wire from loose Iron and a Portable Scanner at Terr-B. Survey before investing in the level-3 Field Auger.'
             : 'Equip the scanner in Terr-A. Return to the surface and use Interact on the ground. Stand still during the scan. Try another patch if no veins appear.',
           recipeId: !scanner ? 'craft_scanner' : undefined,
           fundingMode: 'field-bootstrap',
@@ -515,10 +528,11 @@ export const useQuestStore = defineStore('quests', {
         });
       }
       const coreOrder = [
+        'starter-shovel',
         'gather',
         'replicator',
-        'field-tools',
         'ore-survey',
+        'field-tools',
         'ore-extraction',
         'power',
         'ice-access',

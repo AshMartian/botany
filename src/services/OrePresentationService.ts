@@ -48,7 +48,8 @@ function surveyStake(scene: Scene, deposit: OreDeposit) {
   for (const mesh of [base, pole, flag]) {
     mesh.parent = root;
     mesh.material = mesh === flag ? marker : metal;
-    mesh.isPickable = false;
+    mesh.isPickable = true;
+    mesh.metadata = { presentationOnly: true, oreBeacon: deposit.id };
     mesh.checkCollisions = false;
   }
   root.onDisposeObservable.addOnce(() => {

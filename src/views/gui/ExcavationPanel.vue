@@ -4,11 +4,12 @@
     <div>
       <strong>Field Auger</strong>
       <p v-if="!owned">
-        Craft at a Replicator with 3 iron, 1 wire and 2 regolith. Select it on the hotbar to dig
-        tunnels.
+        After shovel work, reach colony level 3. Assemble at a Replicator with 8 iron, 3 wire and 8
+        regolith. Select it on the hotbar to dig tunnels.
       </p>
       <p v-else>
-        Set the radius below the minimap. Aim at the ground, walls or ceiling and press F.
+        The default radius is 0.75 m. Adjust it below the minimap for deliberate larger cuts. Aim at
+        the ground, walls or ceiling and press F.
       </p>
     </div>
     <button v-if="owned" @click="equip">Equip</button>
