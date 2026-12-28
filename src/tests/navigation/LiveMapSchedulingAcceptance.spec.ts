@@ -28,7 +28,7 @@ function fixture() {
   return { source, state };
 }
 function create(source: LiveMapSource, options = {}) {
-  const adapter = new LiveMapTileAdapter({ source, useWorker: false, yieldControl: async () => {}, ...options });
+  const adapter = new LiveMapTileAdapter({ source, useWorker: false, yieldControl: async () => { /* Unit jobs yield deterministically. */ }, ...options });
   adapters.push(adapter); return adapter;
 }
 const request = { chart: 'raster' as const, x: 3, z: 30, lod: 0, pixels: 64 as const };

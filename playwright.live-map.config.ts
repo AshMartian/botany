@@ -14,8 +14,8 @@ export default defineConfig({
   // CDP CPU throttling is applied to the page by the test, not asserted to cover workers or GPU.
   projects: [
     { name: 'desktop-native', grep: /@view|@edit/, metadata: { pageCpuRate: 1, quality: 'balanced', finalStage: 'fine' }, use: { viewport: { width: 1280, height: 800 }, hasTouch: false } },
-    { name: 'phone-native', grep: /@view/, metadata: { pageCpuRate: 1, quality: 'low', finalStage: 'native' }, use: { viewport: { width: 393, height: 744 }, hasTouch: true, isMobile: true } },
+    { name: 'phone-native', grep: /@view/, metadata: { pageCpuRate: 1, quality: 'low', finalStage: 'native' }, use: { viewport: { width: 393, height: 744 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } },
     { name: 'desktop-page-cpu4.2', grep: /@view/, metadata: { pageCpuRate: 4.2, quality: 'low', finalStage: 'native' }, use: { viewport: { width: 1280, height: 800 }, hasTouch: false } },
-    { name: 'phone-page-cpu4.2', grep: /@view/, metadata: { pageCpuRate: 4.2, quality: 'low', finalStage: 'native' }, use: { viewport: { width: 393, height: 744 }, hasTouch: true, isMobile: true } },
+    { name: 'phone-page-cpu4.2', grep: /@view/, metadata: { pageCpuRate: 4.2, quality: 'low', finalStage: 'native' }, use: { viewport: { width: 393, height: 744 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true } },
   ],
 });

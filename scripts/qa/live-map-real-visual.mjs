@@ -75,13 +75,19 @@ try{
  await page.waitForTimeout(350);
  await page.screenshot({path:path.join(output,'real-surface-base.png')});
  const state=await surface.locator('canvas').evaluate(c=>{const s=c.liveMapSnapshot();return {view:s.view,diagnostics:s.diagnostics,tiles:s.tiles.map(t=>({key:t.key,coverage:t.coverage,heightMin:Math.min(...t.heights),heightMax:Math.max(...t.heights)}))}});
+ for(let i=0;i<6&&Number(await surface.getAttribute('data-detail-span'))>20;i++)await page.getByRole('button',{name:'Zoom in on surface'}).click();
+ await page.getByRole('button',{name:'Return to player',exact:true}).click();
+ await page.waitForFunction(()=>{const c=document.querySelector('.surface-survey canvas'),s=c?.liveMapSnapshot?.();return document.querySelector('.surface-survey')?.dataset.mapRefinement==='fine'&&s&&s.diagnostics.pending===0&&s.diagnostics.active===0&&s.diagnostics.queued===0},{},{timeout:60000});
+ await page.waitForTimeout(350);
+ await page.screenshot({path:path.join(output,'real-surface-close.png')});
+ const closeView=await surface.locator('canvas').evaluate(c=>{const s=c.liveMapSnapshot();return {view:s.view,diagnostics:s.diagnostics,tiles:s.tiles.map(t=>({key:t.key,bounds:t.bounds,width:t.width,height:t.height,coverage:t.coverage}))}});
  await page.mouse.move(globe.x+globe.width*.5,globe.y+globe.height*.5);
  for(let i=0;i<45&&await surface.isVisible();i++){await page.mouse.wheel(0,180);await page.waitForTimeout(50);}
  // Finish the trip to the whole planet, beyond the close-globe handoff boundary.
  for(let i=0;i<20;i++){await page.mouse.wheel(0,180);await page.waitForTimeout(50);}
  await auditGlobe('after-roundtrip');
  await page.screenshot({path:path.join(output,'real-globe-return.png')});
- await writeFile(path.join(output,'report.json'),JSON.stringify({scope:'Real source assets, seeded saved building calibrated to actual terrain. Uncalibrated visual audit; no device FPS claim.',url,fixture,renderer,state,globeAudits,errors,failures},null,2));
+ await writeFile(path.join(output,'report.json'),JSON.stringify({scope:'Real source assets, seeded saved building calibrated to actual terrain. Uncalibrated visual audit; no device FPS claim.',url,fixture,renderer,state,closeView,globeAudits,errors,failures},null,2));
  if(errors.length)throw Error(errors.join('\n'));
  console.log('Real-source visual captures completed',JSON.stringify({renderer,range:state.tiles.map(t=>t.heightMax-t.heightMin),errors:errors.length}));
 }finally{await context.close();await browser.close();}

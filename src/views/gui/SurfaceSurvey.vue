@@ -57,7 +57,7 @@
 </template>
 
 <script setup lang="ts">
-import {mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
+import {mapImageRect,mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
@@ -323,6 +323,8 @@ function drawMeasured(): void {
     const left = p.x - sizeX / 2,
       top = p.y - size / 2;
     if (left + sizeX < 0 || top + size < 0 || left > width || top > height) continue;
+    const imageRect = mapImageRect(left, top, sizeX, size);
+    if (imageRect.width <= 0 || imageRect.height <= 0) continue;
     imageryBounds = {
       left: Math.min(imageryBounds?.left ?? left, left),
       top: Math.min(imageryBounds?.top ?? top, top),
@@ -333,9 +335,9 @@ function drawMeasured(): void {
     const fade = tile.hasUnavailable ? 1 : Math.min(1, (performance.now() - (tile.acceptedAt ?? 0)) / 180);
     const opacity = tile.hasUnavailable ? 1 : detailOpacity;
     ctx.globalAlpha = opacity;
-    if (tile.previousImage && !tile.hasUnavailable) ctx.drawImage(tile.previousImage, left, top, sizeX, size);
+    if (tile.previousImage && !tile.hasUnavailable) ctx.drawImage(tile.previousImage, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
     ctx.globalAlpha = opacity * Math.max(0, fade);
-    ctx.drawImage(tile.image, left, top, sizeX, size);
+    ctx.drawImage(tile.image, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
     if (fade < 1) fading = true;
     else tile.previousImage = undefined;
   }

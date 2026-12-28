@@ -54,7 +54,8 @@ async function fingerprint(page: Page, info: TestInfo) {
     const extension = gl?.getExtension('WEBGL_debug_renderer_info');
     const renderer = gl && extension ? String(gl.getParameter(extension.UNMASKED_RENDERER_WEBGL)) : null;
     const software = !!renderer && /swiftshader|llvmpipe|lavapipe|software/i.test(renderer);
-    return { webgl: !!gl, renderer, backend: software ? 'software' : renderer && /NVIDIA|AMD|Intel|Apple|Adreno|Mali/i.test(renderer) ? 'hardware' : 'unknown', userAgent: navigator.userAgent };
+    return { webgl: !!gl, renderer, backend: software ? 'software' : renderer && /NVIDIA|AMD|Intel|Apple|Adreno|Mali/i.test(renderer) ? 'hardware' : 'unknown', userAgent: navigator.userAgent,
+      devicePixelRatio, viewport: { width: innerWidth, height: innerHeight }, canvasBacking: { width: canvas.width, height: canvas.height } };
   });
   const rate = Number(info.project.metadata.pageCpuRate), cdp = await page.context().newCDPSession(page);
   const version = await cdp.send('Browser.getVersion');
@@ -229,7 +230,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       if (aim?.reachable && await digPrompt.isVisible()) break;
       // Move the real look input into the shovel envelope, reversing a small step
       // if the ray passes too near the physical feet. A prompt alone is insufficient.
-      const dy = aim && aim.horizontal < .6 ? -8 : 8;
+      const dy = aim && aim.horizontal < .6 ? -4 : !aim || aim.horizontal > 2.5 ? 16 : 8;
       const locked = await page.evaluate(() => !!document.pointerLockElement);
       if (locked) { lockedY += dy; await page.mouse.move(viewport.width * .6, lockedY, {steps:2}); }
       else {
