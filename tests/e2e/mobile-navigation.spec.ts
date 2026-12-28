@@ -124,7 +124,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   await expect(page.locator('.risk')).toContainText('Below planning water level');
   await expect(page.locator('.surface-survey canvas')).toBeInViewport();
   await page.screenshot({ path: 'test-results/mobile-atlas-flood.png' });
-  await page.getByRole('button', { name: /Return/ }).tap();
+  await page.getByRole('button', { name: 'Close atlas' }).tap();
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.getByLabel('Movement joystick')).toBeVisible();
   await expect

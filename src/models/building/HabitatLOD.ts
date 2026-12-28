@@ -17,6 +17,7 @@ import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import { defaultLayout } from '@/services/CrewRoute';
 import { arrangeHabitat } from './HabitatInterior';
 import { createProceduralBuilding } from './ProceduralBuildingBuilder';
+import { addEntranceAnchor } from '@/models/navigation/EntranceMarkers';
 
 type Type = 'habitat_dome' | 'commons';
 interface Home {
@@ -175,6 +176,12 @@ class Habitats {
     shell.parent = root;
     shell.metadata = { glazedHabitat: true };
     root.metadata = { modelSource: 'procedural', habitatLOD: true };
+    addEntranceAnchor(
+      root,
+      prefix,
+      { x: 0, y: 0.36, z: 3.54 },
+      type === 'commons' ? 'Commons entrance' : 'Habitat entrance'
+    );
     const id = prefix.slice('placed_'.length);
     const home: Home = { root, type, shell, lastVisible: 0 };
     this.homes.set(id, home);

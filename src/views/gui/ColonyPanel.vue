@@ -11,7 +11,15 @@
     class="ops"
     data-testid="colony-ops"
   >
-    <QuestGuide v-if="id === 'terr_a'" />
+    <button
+      v-if="id === 'terr_a'"
+      type="button"
+      class="journal-shortcut"
+      :disabled="buildings.isPlacementPending"
+      @click="openQuestJournal"
+    >
+      Open quest journal
+    </button>
     <template v-if="type !== PAD">
       <header>
         Settlement · {{ d.settlers }} residents <strong>Capacity {{ support.capacity }}</strong>
@@ -59,8 +67,8 @@
         </button>
       </div>
       <p v-if="colony.activeCore !== 'Standard'">
-        Equipped · {{ colony.activeCore }} ·
-        {{ colony.mossRate }} L/min per bed · {{ colony.flightTime }} s per flight
+        Equipped · {{ colony.activeCore }} · {{ colony.mossRate }} L/min per bed ·
+        {{ colony.flightTime }} s per flight
       </p>
       <CrewRigs />
       <div class="tree">
@@ -107,12 +115,23 @@
         <div class="mine">
           <svg viewBox="-126 -126 252 252" aria-label="Legacy survey record">
             <defs>
-              <pattern id="rock" width="28" height="28" x="-14" y="-14" patternUnits="userSpaceOnUse">
+              <pattern
+                id="rock"
+                width="28"
+                height="28"
+                x="-14"
+                y="-14"
+                patternUnits="userSpaceOnUse"
+              >
                 <rect x="1" y="1" width="26" height="26" rx="3" fill="#2c3744" />
               </pattern>
             </defs>
             <rect x="-126" y="-126" width="252" height="252" fill="url(#rock)" />
-            <g v-for="cell in cells" :key="cell.key" :transform="'translate(' + cell.x + ' ' + cell.z + ')'">
+            <g
+              v-for="cell in cells"
+              :key="cell.key"
+              :transform="'translate(' + cell.x + ' ' + cell.z + ')'"
+            >
               <rect x="-14" y="-14" width="28" height="28" fill="#58848c" />
               <rect x="-11" y="-11" width="22" height="22" rx="3" fill="#173747" stroke="#91d8dc" />
               <path v-if="cell.key === '0,0'" d="M-7 -7H7V7H-7Z" fill="#f6b660" />
@@ -245,7 +264,7 @@
 </template>
 <script setup lang="ts">
 import { paints } from '@/models/common/character/Workshop';
-import QuestGuide from './QuestGuide.vue';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import HabitatPlan from './HabitatPlan.vue';
 import { defaultLayout, swapBay } from '@/services/CrewRoute';
 import ResidentRoster from './ResidentRoster.vue';
@@ -263,17 +282,19 @@ const colony = useColonyStore(),
   buildings = useBuildingStore();
 const id = computed(() => machine.activeBuildingId ?? ''),
   type = computed(() => machine.activeBlueprintId);
+function openQuestJournal() {
+  if (buildings.isPlacementPending) return;
+  machine.closeMachine();
+  useGuidanceStore().openJournal();
+  document.exitPointerLock?.();
+}
 const paidFlight = computed(() => useProductionStore().data.trades?.[id.value]);
 const layout = computed(() => d.layouts[id.value] ?? defaultLayout);
 function saveRooms(value: string) {
   colony.savePatch({ layouts: { ...d.layouts, [id.value]: value } });
 }
 function changeBay(slot: number, event: Event) {
-  saveRooms(swapBay(
-    layout.value,
-    slot,
-    Number((event.target as HTMLSelectElement).value)
-  ));
+  saveRooms(swapBay(layout.value, slot, Number((event.target as HTMLSelectElement).value)));
 }
 const owned = (key: string) => d.upgrades.includes(key as Skill);
 const mine = computed(() => d.mines[id.value]),

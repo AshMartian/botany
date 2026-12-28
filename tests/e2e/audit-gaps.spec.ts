@@ -156,7 +156,10 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   if (isMobile) await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   else await page.keyboard.press('KeyX');
   await openHub();
-  if (isMobile) await page.getByTestId('quest-guide-toggle').click();
+  await page.getByTestId('tab-build').click();
+  await page.getByTestId('quest-guide-toggle').click();
+  await expect(page.getByRole('dialog', { name: 'Quest journal', exact: true })).toBeVisible();
+  await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   const metrics = page.getByTestId('local-playtest');
   await metrics.getByText('Local playtest record', { exact: true }).click();
   await metrics

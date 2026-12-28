@@ -1,3 +1,4 @@
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import { PointerLook } from './PointerLook';
 import { crosshairService } from '@/services/CrosshairService';
 import { CameraDrag, isMovementBlocked } from './ControllerJoystick';
@@ -98,6 +99,7 @@ export default class Controller {
       app.isWorldLoading ||
       app.mapOpen ||
       app.menuOpen ||
+      useGuidanceStore().journalOpen ||
       usePerformanceStore().panelOpen ||
       buildings.worldBuild ||
       buildings.isBuildModeActive
