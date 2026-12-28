@@ -1,7 +1,8 @@
 import { summarize } from './protocol.mjs';
 
 export const LIVE_MAP_PROTOCOL = Object.freeze({
-  id: 'live-map-fixed-input-v1',
+  id: 'live-map-fixed-input-v2',
+  initialWaterMode: 'dry; both artifacts must open with inundation unchecked',
   repeats: 3,
   rates: [1, 4.2],
   phases: { 'cold-globe': 2000, 'zoom-in': 5000, dwell: 5000, pan: 4000, 'water-preview': 3000, 'zoom-roundtrip': 4000 },

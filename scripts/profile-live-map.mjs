@@ -23,6 +23,145 @@ import {
 } from './bench/live-map-report.mjs';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+// A foreground clock qualification, not a GPU/device calibration or an FPS target.
+export const LIVE_MAP_CLOCK_READINESS = Object.freeze({
+  sampleMs: 1200,
+  timeoutMs: 5000,
+  minIntervals: 12,
+  maxMedianMs: 100,
+  maxGapMs: LIVE_MAP_PROTOCOL.maxFrameGapMs,
+});
+const foreground = (state) =>
+  state?.hidden === false && state.visibilityState === 'visible' && state.focused === true;
+
+export function assessLiveMapClock(probe) {
+  const findings = [];
+  if (
+    !foreground(probe?.before) ||
+    !foreground(probe?.after) ||
+    probe?.foregroundLost !== false ||
+    !Array.isArray(probe?.transitions) ||
+    probe.transitions.some((state) => !foreground(state))
+  )
+    findings.push('Page was not continuously visible and focused');
+  const intervals = probe?.intervals;
+  if (
+    !Array.isArray(intervals) ||
+    intervals.length < LIVE_MAP_CLOCK_READINESS.minIntervals ||
+    intervals.some((ms) => !Number.isFinite(ms) || ms <= 0)
+  )
+    findings.push('Insufficient or invalid animation-frame samples');
+  else {
+    const ordered = [...intervals].sort((a, b) => a - b);
+    if (ordered[Math.floor(ordered.length / 2)] > LIVE_MAP_CLOCK_READINESS.maxMedianMs)
+      findings.push('Animation-frame clock is throttled');
+    if (ordered.at(-1) > LIVE_MAP_CLOCK_READINESS.maxGapMs)
+      findings.push('Animation-frame clock stalled during readiness');
+  }
+  if (
+    !Number.isFinite(probe?.elapsedMs) ||
+    probe.elapsedMs < LIVE_MAP_CLOCK_READINESS.sampleMs - 20 ||
+    !Number.isFinite(probe?.hostElapsedMs) ||
+    probe.hostElapsedMs > LIVE_MAP_CLOCK_READINESS.timeoutMs
+  )
+    findings.push('Frame-clock observation did not complete within its bounded window');
+  return { valid: findings.length === 0, findings };
+}
+
+export async function ensureLiveMapFrameClock(page) {
+  const began = performance.now();
+  let watchdog;
+  try {
+    // Bringing a tab forward does not establish that GNOME/compositor RAF is running.
+    const operation = (async () => {
+      await page.bringToFront();
+      return page.evaluate(
+        ({ sampleMs }) =>
+          new Promise((resolve) => {
+            const state = () => ({
+              at: performance.now(),
+              hidden: document.hidden,
+              visibilityState: document.visibilityState,
+              focused: document.hasFocus(),
+            });
+            const began = performance.now();
+            const probe = {
+              before: state(),
+              transitions: [],
+              intervals: [],
+              foregroundLost: false,
+            };
+            const changed = () => {
+              if (document.hidden || document.visibilityState !== 'visible' || !document.hasFocus())
+                probe.foregroundLost = true;
+              if (probe.transitions.length < 32) probe.transitions.push(state());
+            };
+            document.addEventListener('visibilitychange', changed);
+            window.addEventListener('focus', changed);
+            window.addEventListener('blur', changed);
+            let previous, raf;
+            const frame = (now) => {
+              if (previous !== undefined && probe.intervals.length < 512)
+                probe.intervals.push(now - previous);
+              previous = now;
+              raf = requestAnimationFrame(frame);
+            };
+            raf = requestAnimationFrame(frame);
+            setTimeout(() => {
+              cancelAnimationFrame(raf);
+              document.removeEventListener('visibilitychange', changed);
+              window.removeEventListener('focus', changed);
+              window.removeEventListener('blur', changed);
+              resolve({ ...probe, after: state(), elapsedMs: performance.now() - began });
+            }, sampleMs);
+          }),
+        LIVE_MAP_CLOCK_READINESS
+      );
+    })();
+    const probe = await Promise.race([
+      operation,
+      new Promise((_, reject) => {
+        watchdog = setTimeout(
+          () => reject(Error('Foreground frame-clock probe timed out')),
+          LIVE_MAP_CLOCK_READINESS.timeoutMs
+        );
+      }),
+    ]);
+    const evidence = {
+      ...probe,
+      hostElapsedMs: performance.now() - began,
+      limits: LIVE_MAP_CLOCK_READINESS,
+    };
+    Object.assign(evidence, assessLiveMapClock(evidence));
+    if (!evidence.valid) {
+      const error = Error(`Unusable foreground frame clock: ${evidence.findings.join('; ')}`);
+      error.diagnostics = evidence;
+      throw error;
+    }
+    return evidence;
+  } catch (error) {
+    if (!error.diagnostics)
+      error.diagnostics = {
+        valid: false,
+        findings: [error.message],
+        hostElapsedMs: performance.now() - began,
+        limits: LIVE_MAP_CLOCK_READINESS,
+      };
+    throw error;
+  } finally {
+    clearTimeout(watchdog);
+  }
+}
+
+export function assertLiveMapForegroundCapture(capture) {
+  if (
+    capture?.foregroundLost !== false ||
+    !Array.isArray(capture?.foreground) ||
+    !capture.foreground.length ||
+    capture.foreground.some((state) => !foreground(state))
+  )
+    throw Error('Measured page lost visibility or focus; trial is incomparable');
+}
 async function fingerprint(build) {
   const html = await readFile(path.join(build, 'index.html'), 'utf8');
   const entry = html.match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
@@ -37,6 +176,24 @@ async function fingerprint(build) {
 async function installProbe(page) {
   await page.evaluate(() => {
     const capture = { phase: '', phases: {}, frames: [], tasks: [], states: [], running: true };
+    const recordForeground = () => {
+      if (capture.foreground.length < 128)
+        capture.foreground.push({
+          at: performance.now(),
+          hidden: document.hidden,
+          visibilityState: document.visibilityState,
+          focused: document.hasFocus(),
+        });
+      if (document.hidden || document.visibilityState !== 'visible' || !document.hasFocus())
+        capture.foregroundLost = true;
+    };
+    capture.foreground = [];
+    capture.foregroundLost = false;
+    capture.recordForeground = recordForeground;
+    recordForeground();
+    document.addEventListener('visibilitychange', recordForeground);
+    window.addEventListener('focus', recordForeground);
+    window.addEventListener('blur', recordForeground);
     window.__LIVE_MAP_CAPTURE__ = capture;
     let previous = performance.now();
     const frame = (now) => {
@@ -105,7 +262,18 @@ async function finishProbe(page) {
     cancelAnimationFrame(c.raf);
     clearInterval(c.timer);
     c.observer.disconnect();
-    return { phases: c.phases, frames: c.frames, tasks: c.tasks, states: c.states };
+    c.recordForeground();
+    document.removeEventListener('visibilitychange', c.recordForeground);
+    window.removeEventListener('focus', c.recordForeground);
+    window.removeEventListener('blur', c.recordForeground);
+    return {
+      phases: c.phases,
+      frames: c.frames,
+      tasks: c.tasks,
+      states: c.states,
+      foreground: c.foreground,
+      foregroundLost: c.foregroundLost,
+    };
   });
 }
 async function trial(spec, artifact, assets, output) {
@@ -147,6 +315,8 @@ async function trial(spec, artifact, assets, output) {
     });
     row.renderer = await rendererInfo(app.page);
     if (row.renderer.kind !== 'hardware') throw Error('Hardware renderer was not verified');
+    row.frameClock = {};
+    row.frameClock.before = await ensureLiveMapFrameClock(app.page);
     row.before = await snapshot(app.page);
     await app.cdp.send('Performance.enable');
     const prior = await app.cdp.send('Performance.getMetrics');
@@ -155,6 +325,8 @@ async function trial(spec, artifact, assets, output) {
       async () => {
         await app.page.keyboard.press('m');
         await app.page.locator('.orbital-map').waitFor();
+        if (await app.page.getByRole('checkbox', { name: 'Show potential inundation' }).isChecked())
+          throw Error('Protocol v2 requires both artifacts to start dry; rebuild the matched control.');
       },
     ]);
     const globe = await app.page.locator('.planet-canvas').boundingBox();
@@ -197,6 +369,7 @@ async function trial(spec, artifact, assets, output) {
     );
     const slider = app.page.locator('#future-water');
     await runPhase(app.page, 'water-preview', LIVE_MAP_PROTOCOL.phases['water-preview'], [
+      () => app.page.getByRole('checkbox', { name: 'Show potential inundation' }).check(),
       () => slider.click(),
       ...Array.from({ length: 6 }, () => () => slider.press('ArrowRight')),
     ]);
@@ -208,6 +381,8 @@ async function trial(spec, artifact, assets, output) {
       Array.from({ length: 24 }, (_, i) => () => app.page.mouse.wheel(0, i < 12 ? 250 : -250))
     );
     row.capture = await finishProbe(app.page);
+    assertLiveMapForegroundCapture(row.capture);
+    row.frameClock.after = await ensureLiveMapFrameClock(app.page);
     row.metrics = summarizeLiveMapCapture(row.capture);
     const after = await app.cdp.send('Performance.getMetrics'),
       old = Object.fromEntries(prior.metrics.map((x) => [x.name, x.value]));

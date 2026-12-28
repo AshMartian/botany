@@ -96,6 +96,8 @@ function budgets(state: any) {
   expect(d.residentBytes).toBeLessThanOrEqual(d.maxBytes);
   expect(d.sourceBytes).toBeLessThanOrEqual(d.maxSourceBytes);
   expect(d.editBytes).toBeLessThanOrEqual(d.maxSourceBytes);
+  expect(Number.isFinite(d.editEntries)).toBe(true);
+  expect(d.editEntries).toBeLessThanOrEqual(d.maxEditEntries);
   expect(d.queued).toBeLessThanOrEqual(d.maxQueued); expect(d.active).toBeLessThanOrEqual(1);
   if (d.peakBatchBytes !== undefined) expect(d.peakBatchBytes).toBeLessThanOrEqual(d.maxBatchBytes);
   expect(state.tiles.length).toBeLessThanOrEqual(16);
@@ -245,8 +247,16 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
     await expect(digPrompt).toBeVisible();
     await page.keyboard.press('KeyF');
     await expect.poll(async () => JSON.stringify(await terrainRecords(page))).not.toBe(JSON.stringify(beforeRecords));
+    // Height commits before the normal150ms splat persistence batch. Observe
+    // both durable effects of the strike before freezing the reload comparison.
+    const priorSplats = beforeRecords.reduce((sum: number, row: any) => sum + row.splats.length, 0);
+    await expect.poll(async () => (await terrainRecords(page)).reduce((sum: number, row: any) => sum + row.splats.length, 0)).toBeGreaterThan(priorSplats);
     const durable = await terrainRecords(page);
     await openSurface(page); await expect(page.locator('.surface-survey')).toHaveAttribute('data-map-refinement', String(info.project.metadata.finalStage));
+    await page.waitForFunction(() => {
+      const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
+      return state && !state.view.stale && !state.diagnostics.pending && !state.diagnostics.active && !state.diagnostics.queued;
+    });
     const after = await snapshot(page, true); budgets(after);
     const changed = after.tiles.filter((tile: any) => { const old = before.tiles.find((row: any) => row.key === tile.key); return old && JSON.stringify(old.heights) !== JSON.stringify(tile.heights); });
     expect(changed.length, 'A normal shovel Dig must affect at least one matching native map tile').toBeGreaterThan(0);

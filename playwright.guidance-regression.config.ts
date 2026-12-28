@@ -9,8 +9,12 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop',
+      // This development-only demo route is absent from the app artifact.
+      grepInvert: /the habitat keeps camera drags separate from scrollable crew details/,
       testMatch: [
-        'viewport-drag.spec.ts', 'habitat-entry.spec.ts', 'mobile-navigation.spec.ts',
+        // The app artifact excludes demo routes. Keep habitat-entry.spec.ts in
+        // the development suite; verify saved mission entry here instead.
+        'viewport-drag.spec.ts', 'app-entry-preservation.spec.ts', 'mobile-navigation.spec.ts',
         'orbital-atlas.spec.ts', 'atlas-zoom.spec.ts',
       ],
       use: { viewport: { width: 1280, height: 800 } },

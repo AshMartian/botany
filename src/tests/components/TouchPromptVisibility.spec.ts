@@ -1,26 +1,96 @@
-import { beforeEach, expect, it } from 'vitest';
+import '@/stores/terrainStore';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { render } from '@testing-library/vue';
-import CrosshairTooltip from '@/views/gui/CrosshairTooltip.vue';
+import { fireEvent, render } from '@testing-library/vue';
+import { nextTick } from 'vue';
+import Crosshair from '@/views/gui/Crosshair.vue';
+import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import { useAppStore } from '@/stores/appStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
+import { crosshairService } from '@/services/CrosshairService';
 
-beforeEach(() => { setActivePinia(createPinia()); useAppStore().isWorldLoading = false; usePlayerStore().interactions = [{ key:'F',text:'Open habitat',priority:1 }]; });
-it('keeps the keyboard prompt on desktop', () => {
-  useAppStore().isMobile=false;
-  expect(render(CrosshairTooltip).getByText('Open habitat')).toBeTruthy();
+function renderHud() {
+  return render({
+    components: { Crosshair, GameplayActionDock },
+    template: '<Crosshair /><GameplayActionDock />',
+  });
+}
+beforeEach(() => {
+  localStorage.clear();
+  setActivePinia(createPinia());
+  useAppStore().isWorldLoading = false;
+  usePlayerStore().interactions = [{ key: 'F', text: 'Open habitat', priority: 1 }];
 });
-it('keeps one interactive touch sidebar without duplicating the central overlay', () => {
-  useAppStore().isMobile=true;
-  const view=render(CrosshairTooltip);
-  expect(view.getByRole('group', {name: 'Target actions'}).classList.contains('side')).toBe(true);
-  expect(view.getAllByRole('button', {name: 'Open habitat'})).toHaveLength(1);
-  expect(view.container.querySelector('.crosshair-tooltip:not(.side)')).toBeNull();
-  expect(usePlayerStore().interactions).toEqual([{ key:'F',text:'Open habitat',priority:1 }]);
+afterEach(() => vi.restoreAllMocks());
+it('keeps a single keyboard prompt in the desktop dock without a duplicate action button', async () => {
+  useAppStore().isMobile = false;
+  const view = renderHud(),
+    act = vi.spyOn(crosshairService, 'interact').mockReturnValue(true);
+  const dock = view.getByRole('group', { name: 'Tools and target actions' });
+  expect(dock.contains(view.getByRole('group', { name: 'Target actions' }))).toBe(true);
+  expect(view.getAllByText('Open habitat')).toHaveLength(1);
+  expect(view.getByText('F')).toBeTruthy();
+  expect(view.queryByRole('button', { name: 'Open habitat' })).toBeNull();
+  await fireEvent.click(view.getByText('Open habitat'));
+  expect(act).not.toHaveBeenCalled();
 });
-it('always retains explicit placement help on touch screens', () => {
-  useAppStore().isMobile=true;
-  const view=render(CrosshairTooltip,{props:{placement:true}});
-  expect(view.getByRole('status',{name:'Placement controls'})).toBeTruthy();
-  expect(view.getByText('Open habitat')).toBeTruthy();
+it('keeps one interactive mobile action in the shared dock and dispatches the offered key once', async () => {
+  useAppStore().isMobile = true;
+  const view = renderHud(),
+    act = vi.spyOn(crosshairService, 'interact').mockReturnValue(true);
+  const target = view.getByRole('group', { name: 'Target actions' });
+  expect(target.classList.contains('side')).toBe(true);
+  expect(target.classList.contains('docked')).toBe(true);
+  expect(view.getByRole('group', { name: 'Tools and target actions' }).contains(target)).toBe(true);
+  expect(view.getAllByRole('button', { name: 'Open habitat' })).toHaveLength(1);
+  expect(view.container.querySelectorAll('.crosshair-tooltip')).toHaveLength(1);
+  expect(view.container.querySelector('.crosshair-container .crosshair-tooltip')).toBeNull();
+  expect(view.queryByText('F')).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Open habitat' }));
+  expect(act).toHaveBeenCalledExactlyOnceWith('F');
+  expect(usePlayerStore().interactions).toEqual([{ key: 'F', text: 'Open habitat', priority: 1 }]);
+  expect(useInventoryStore().items).toEqual([]);
+});
+it('retains accessible placement reason and explicit safe controls on touch screens', async () => {
+  useAppStore().isMobile = true;
+  const building = useBuildingStore(),
+    players = usePlayerStore();
+  building.isPlacing = true;
+  building.canPlace = false;
+  building.placementError = 'Ground changed. Review the site support.';
+  players.interactions = [
+    { key: 'F', text: '(Cannot Place)', priority: 10, disabled: true },
+    { key: 'R', text: 'Rotate', priority: 10 },
+    { key: 'X', text: 'Cancel', priority: 10 },
+  ];
+  const before = JSON.stringify(players.interactions),
+    view = renderHud();
+  const act = vi.spyOn(crosshairService, 'interact').mockReturnValue(true);
+  expect(view.getByRole('alert').textContent).toContain('Ground changed');
+  expect(view.getAllByRole('status', { name: 'Placement controls' })).toHaveLength(1);
+  const place = view.getByRole('button', { name: '(Cannot Place)' }) as HTMLButtonElement;
+  expect(place.disabled).toBe(true);
+  await fireEvent.click(place);
+  expect(act).not.toHaveBeenCalled();
+  expect(view.getByRole('button', { name: 'Rotate' })).toBeTruthy();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  expect(act).toHaveBeenCalledExactlyOnceWith('X');
+  expect(building.canPlace).toBe(false);
+  expect(JSON.stringify(players.interactions)).toBe(before);
+  expect(useInventoryStore().items).toEqual([]);
+});
+it('does not expose a stale mobile action while the quest journal owns input', async () => {
+  useAppStore().isMobile = true;
+  const view = renderHud(),
+    guidance = useGuidanceStore();
+  guidance.openJournal();
+  await nextTick();
+  expect(view.queryByRole('group', { name: 'Target actions' })).toBeNull();
+  expect(view.queryByRole('button', { name: 'Open habitat' })).toBeNull();
+  guidance.closeJournal();
+  await nextTick();
+  expect(view.getAllByRole('button', { name: 'Open habitat' })).toHaveLength(1);
 });
