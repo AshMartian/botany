@@ -4386,6 +4386,7 @@ footer :deep(.row + .row),
   }
 }
 @media (orientation: portrait) and (max-width: 820px) {
+  #level .world.has-inspector:has(.building-inspector:not(.collapsed)) :deep(.flow-toggle),
   #level .world.has-inspector:has(.building-inspector:not(.collapsed)) > .navigation {
     visibility: hidden;
   }

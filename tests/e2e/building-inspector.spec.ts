@@ -305,6 +305,12 @@ test.describe('native touch audit', () => {
               width: r.width,
               height: r.height,
               hit: hit === el || (!!hit && el.contains(hit)),
+              unoccluded: [0.1, 0.5, 0.9].every((x) =>
+                [0.1, 0.5, 0.9].every((y) => {
+                  const h = document.elementFromPoint(r.x + r.width * x, r.y + r.height * y);
+                  return h === el || (!!h && el.contains(h));
+                })
+              ),
             });
           }
           return data;
@@ -318,6 +324,7 @@ test.describe('native touch audit', () => {
           expect(row.x + row.width, label).toBeLessThanOrEqual(profile.width + 0.5);
           expect(row.y + row.height, label).toBeLessThanOrEqual(profile.height + 0.5);
           expect(row.hit, label).toBe(true);
+          expect(row.unoccluded, label).toBe(true);
         }
         metrics.push({ profile, tab, rows });
       }
