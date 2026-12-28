@@ -140,17 +140,19 @@ async function fixture(
           hauled: 0,
         },
         buildings: any[] = [];
-      // Deliberately flat synthetic saved DEM; mesh detail remains enabled. Tests stay away from seams.
+      // A seam-consistent synthetic flat district; mesh detail remains enabled.
+      // The east/south/diagonal neighbors also own 0_0's terminal vertices during streaming.
       await put(
         'game-terrain',
         1,
         ['terrain-chunks'],
-        [
-          {
+        Array.from({ length: 4 }, (_, i) => {
+          const key = `${i % 2}_${Math.floor(i / 2)}`;
+          return {
             store: 'terrain-chunks',
-            key: '0_0',
+            key,
             value: {
-              chunkId: '0_0',
+              chunkId: key,
               width: 128,
               height: 128,
               baseGrid: new Float32Array(128 ** 2).fill(0.2),
@@ -168,8 +170,8 @@ async function fixture(
               },
               updatedAt: '2026-12-27T00:00:00.000Z',
             },
-          },
-        ]
+          };
+        })
       );
       const height = (x: number, z: number) =>
         Math.fround(0.2) * 512 + (Math.sin(x * 0.01) * Math.cos(z * 0.01) + 1) * 2.5;
@@ -222,8 +224,9 @@ async function fixture(
   );
   await info.attach('fixture.json', {
     body: JSON.stringify({
-      version: 'earthworks-save-v1',
-      evidence: 'pre-Play synthetic flat DEM and seeded paid saves; no earned-payment claim',
+      version: 'earthworks-save-v2',
+      evidence:
+        'pre-Play seam-consistent 2x2 flat DEM and seeded paid saves; no earned-payment claim',
       options,
     }),
     contentType: 'application/json',
