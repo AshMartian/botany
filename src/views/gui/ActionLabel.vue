@@ -30,7 +30,7 @@ watch(
 </script>
 <template>
   <span class="action-label" :class="{ 'resource-label': action.resourceItemId }">
-    <span>{{ action.displayText ?? action.text }}</span>
+    <span class="action-name">{{ action.displayText ?? action.text }}</span>
     <span v-if="action.resourceItemId" class="resource-token">
       <ResourceItemIcon
         :item="action.resourceItemId"
@@ -65,8 +65,10 @@ watch(
   gap: clamp(8px, 1.2vw, 18px);
   white-space: nowrap;
   max-width: 100%;
+  width: 100%;
+  justify-content: space-between;
 }
-.resource-label > span:first-child {
+.resource-label > .action-name {
   white-space: nowrap;
   min-width: 0;
   overflow: hidden;
@@ -128,10 +130,6 @@ watch(
   }
 }
 @media (min-width: 641px) {
-  .resource-label {
-    width: 100%;
-    justify-content: space-between;
-  }
   .resource-label :deep(.action-resource-icon) {
     width: 30px;
     height: 30px;
