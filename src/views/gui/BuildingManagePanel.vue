@@ -34,7 +34,10 @@ async function dismantle() {
       :key="site.id"
       :site-id="site.id"
       :fallback="BuildRegistry.getById(site.blueprintId)?.name || site.blueprintId"
-    /><BuildingSdkPanel :site="site" mode="power" /><ServicePanel :site-id="site.id" />
+    /><BuildingSdkPanel :site="site" mode="power" /><ServicePanel
+      v-if="site.blueprintId !== 'hauler_01'"
+      :site-id="site.id"
+    />
     <details>
       <summary>Recover and dismantle</summary>
       <p>
