@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UpcomingOrders from './UpcomingOrders.vue';
 import { computed, ref, onMounted, onBeforeUnmount } from 'vue';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import {
   recipeInputs,
   PRODUCTION_CYCLE_SECONDS,
@@ -37,6 +37,7 @@ onBeforeUnmount(() => {
   visibility?.disconnect();
 });
 const recipe = computed(() => CraftingRegistry.getById(props.recipeId));
+const outputs = computed(() => (recipe.value ? Object.entries(recipeOutputs(recipe.value)) : []));
 const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
 const progress = computed(() =>
   props.preview ? 0 : Math.min(PRODUCTION_CYCLE_SECONDS, Math.max(0, props.unit?.progress ?? 0))
@@ -52,7 +53,8 @@ const progress = computed(() =>
   >
     <figcaption>
       <span
-        >{{ preview ? 'Recipe preview' : unit?.queueSlot === -1 ? 'Paused' : 'Live cycle' }} · <b>{{ recipe?.name }}</b></span
+        >{{ preview ? 'Recipe preview' : unit?.queueSlot === -1 ? 'Paused' : 'Live cycle' }} ·
+        <b>{{ recipe?.name }}</b></span
       ><span v-if="!preview">{{ unit?.batches ?? 0 }} left</span>
     </figcaption>
     <div class="flow-grid">
@@ -93,14 +95,19 @@ const progress = computed(() =>
       <svg class="flow-link output-link" viewBox="0 0 24 24" aria-hidden="true">
         <path d="M0 12h21m-5-5 5 5-5 5" />
       </svg>
-      <div v-if="recipe" class="flow-item">
-        <ResourceItemIcon :item="recipe.outputItemId" decorative /><span
-          >{{ getItemDisplayName(recipe.outputItemId) }} × {{ recipe.outputQuantity }}</span
-        >
-        <strong>{{ unit?.stock[recipe.outputItemId] ?? 0 }}</strong
-        ><small>Output buffer</small>
+      <div class="flow-outputs">
+        <div v-for="[id, quantity] in outputs" :key="id" class="flow-item" :data-output="id">
+          <ResourceItemIcon :item="id" decorative /><span
+            >{{ getItemDisplayName(id) }} × {{ quantity }}</span
+          >
+          <strong>{{ unit?.stock[id] ?? 0 }}</strong
+          ><small>Output buffer</small>
+        </div>
       </div>
     </div>
+    <p v-if="outputs.length > 1" class="coproduct-hint">
+      All co-products need output space before a batch can finish.
+    </p>
     <UpcomingOrders v-if="!hideUpcoming" :jobs="unit?.upcoming" />
   </figure>
 </template>
@@ -109,6 +116,11 @@ const progress = computed(() =>
   margin: 0;
   padding: 14px 0;
   border-block: 1px solid #345361;
+}
+.coproduct-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: #abc6d0;
 }
 figcaption {
   display: flex;
@@ -129,7 +141,8 @@ figcaption b {
   padding-top: 14px;
   gap: 2px;
 }
-.flow-inputs {
+.flow-inputs,
+.flow-outputs {
   display: grid;
   gap: 12px;
 }

@@ -59,7 +59,7 @@ type Site = Pick<ProductionSite, 'id' | 'blueprintId' | 'factoryLayout'>;
 function bayDemand(b: NonNullable<ProductionUnit['bays']>[number]) {
   if (!b) return 0;
   return b.batches && !CraftingRegistry.getById(b.recipeId ?? '')?.retired
-    ? BAY_KW[b.kind]
+    ? (CraftingRegistry.getById(b.recipeId ?? '')?.batchPowerKw ?? BAY_KW[b.kind])
     : IDLE_KW;
 }
 export function motorDemand(unit?: ProductionUnit) {

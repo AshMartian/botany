@@ -18,7 +18,7 @@ import { BATTERY_KWH, BAY_KW, IDLE_KW } from '@/models/machines/FactoryEnergy';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import { computed, ref, watch } from 'vue';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
 import {
   bayCatalog,
@@ -112,10 +112,6 @@ const error = computed(() => placementError(bays.value, index.value, pose.value,
 const attached = computed(() =>
   belts.value.some((b) => b.from === index.value || b.to === index.value)
 );
-const outlets = computed(() => belts.value.filter((b) => b.from === index.value));
-const bufferOutput = computed(
-  () => !outlets.value.length || outlets.value.some((b) => b.to === -1)
-);
 function location(i: number) {
   const { x, z } = editing.value && i === index.value ? pose.value : machinePose(i, bays.value[i]);
   return (x < 0 ? 'West' : 'East') + ' · ' + (z > 1.8 ? 'entry' : z < -1.8 ? 'rear' : 'middle');
@@ -151,7 +147,7 @@ const recipeOptions = computed<IconSelectOption[]>(() =>
     value: r.id,
     label: r.name,
     item: r.outputItemId,
-    description: `${quantities(recipeInputs(r.id), true)} → ${r.outputQuantity} ${name(r.outputItemId)}${
+    description: `${quantities(recipeInputs(r.id), true)} → ${quantities(recipeOutputs(r), true)}${
       (r.level ?? 1) > colony.level
         ? ' · Requires level ' + r.level
         : !recipeFitsBelts(r, index.value, belts.value)
@@ -162,6 +158,19 @@ const recipeOptions = computed<IconSelectOption[]>(() =>
   }))
 );
 const recipe = computed(() => recipes.value.find((r) => r.id === recipeId.value));
+const outputs = computed(() =>
+  !recipe.value
+    ? []
+    : Object.entries(recipeOutputs(recipe.value)).map(([item, quantity]) => {
+        const outlets = belts.value.filter((b) => b.from === index.value && b.item === item);
+        return {
+          item,
+          quantity,
+          outlets,
+          buffered: !outlets.length || outlets.some((b) => b.to === -1),
+        };
+      })
+);
 const compatible = computed(
   () => !!recipe.value && recipeFitsBelts(recipe.value, index.value, belts.value)
 );
@@ -542,6 +551,9 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
             Stop order
           </button>
         </div>
+        <small v-if="recipe?.batchPowerKw" data-testid="factory-process-power">
+          {{ recipe.batchPowerKw }} kW while processing · wired factory required
+        </small>
         <small v-if="!active && validOrder && recipe" data-testid="factory-order-summary">
           Order total ·
           {{
@@ -550,8 +562,14 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               true
             )
           }}
-          → {{ recipe.outputQuantity * batches }} {{ name(recipe.outputItemId) }}. Each batch needs
-          {{ PRODUCTION_CYCLE_SECONDS }} powered seconds; missing inputs wait safely.
+          →
+          {{
+            quantities(
+              Object.fromEntries(outputs.map((o) => [o.item, o.quantity * batches])),
+              true
+            )
+          }}. Each batch needs {{ PRODUCTION_CYCLE_SECONDS }} powered seconds; missing inputs wait
+          safely.
         </small>
         <small class="short" v-if="recipe && !compatible"
           >Choose a recipe matching your belts or disconnect them in the floor editor.</small
@@ -596,37 +614,46 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               Feed →
             </button>
           </div>
-          <div class="flow output">
+          <small v-if="outputs.length > 1"
+            >All co-products need output space. Route or collect each output if the line
+            stops.</small
+          >
+          <div
+            v-for="output in outputs"
+            :key="output.item"
+            class="flow output"
+            :data-output="output.item"
+          >
             <span
-              ><ResourceItemIcon :item="recipe.outputItemId" decorative />{{
-                recipe.outputQuantity
-              }}
-              {{ name(recipe.outputItemId) }} ·
+              ><ResourceItemIcon :item="output.item" decorative />{{ output.quantity }}
+              {{ name(output.item) }} ·
               {{
-                outlets.length
+                output.outlets.length
                   ? '→ ' +
-                    outlets.map((b) => (b.to === -1 ? 'buffer' : 'bay ' + (b.to + 1))).join(', ')
-                  : (stock[recipe.outputItemId] ?? 0) + ' here'
+                    output.outlets
+                      .map((b) => (b.to === -1 ? 'buffer' : 'bay ' + (b.to + 1)))
+                      .join(', ')
+                  : (stock[output.item] ?? 0) + ' here'
               }}</span
             >
             <button
-              v-if="stock[recipe.outputItemId] && bufferOutput"
+              v-if="stock[output.item] && output.buffered"
               type="button"
-              :data-testid="'factory-collect-' + recipe.outputItemId"
-              :aria-label="'Collect ' + name(recipe.outputItemId) + ' to pack'"
+              :data-testid="'factory-collect-' + output.item"
+              :aria-label="'Collect ' + name(output.item) + ' to pack'"
               :disabled="pending"
-              @click="move(recipe.outputItemId, stock[recipe.outputItemId], 'withdraw')"
+              @click="move(output.item, stock[output.item], 'withdraw')"
             >
               <WorldBuildIcon name="collect" />
               Collect
             </button>
             <button
               type="button"
-              v-if="bufferOutput"
-              :data-testid="'factory-send-' + recipe.outputItemId"
-              :aria-label="'Send ' + name(recipe.outputItemId) + ' by conveyor'"
+              v-if="output.buffered"
+              :data-testid="'factory-send-' + output.item"
+              :aria-label="'Send ' + name(output.item) + ' by conveyor'"
               :disabled="pending"
-              @click="emit('route', recipe.outputItemId, false)"
+              @click="emit('route', output.item, false)"
             >
               <WorldBuildIcon name="belt" />
               Send →

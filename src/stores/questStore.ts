@@ -356,6 +356,32 @@ export const useQuestStore = defineStore('quests', {
             (production.data.completed.refine_silica_ore ?? 0) > 0,
         },
         {
+          id: 'atmospheric-oxygen',
+          title: 'Make oxygen from the atmosphere',
+          detail:
+            'Build a MOXIE Oxygen Plant and supply 8 kW. Each 60 powered seconds produces one Oxygen canister unit without water. Route the gas to storage; CO exhaust is vented and recorded. A placed model alone is not production.',
+          optional: true,
+          blueprintId: 'moxie_01',
+          inspectId: first('moxie_01'),
+          complete: sites.some(
+            (site) =>
+              site.blueprintId === 'moxie_01' && (units[site.id]?.atmosphere?.cycles ?? 0) > 0
+          ),
+        },
+        {
+          id: 'atmospheric-methane',
+          title: 'Produce methane and oxygen together',
+          detail:
+            'Power a Sabatier Methane Plant with 18 kW and deliver Water canisters. Every 60 powered seconds consumes 2 L net and atmospheric CO₂ to make one Methane plus two Oxygen units. Two litres are recycled internally, not exported. Leave room for both gases and pause if water reserves are low.',
+          optional: true,
+          blueprintId: 'sabatier_01',
+          inspectId: first('sabatier_01'),
+          complete: sites.some(
+            (site) =>
+              site.blueprintId === 'sabatier_01' && (units[site.id]?.atmosphere?.cycles ?? 0) > 0
+          ),
+        },
+        {
           id: 'polar',
           title: 'Automate a polar outpost',
           detail:
