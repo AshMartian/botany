@@ -71,14 +71,14 @@ function keepPopover() {
 function leavePopover() {
   keepPopover();
   if (!queueing.value && !pinned.value && !ingredientPending.value)
-    closeTimer = setTimeout(closePopover, 180);
+    closeTimer = setTimeout(() => closePopover(false), 180);
 }
-function closePopover() {
+function closePopover(suppressFocus = true) {
   if (ingredientPending.value) return;
   ingredient.value = undefined;
   supplying.value = false;
   keepPopover();
-  dismissed.value = choice.value;
+  dismissed.value = suppressFocus ? choice.value : '';
   popoverOpen.value = false;
   pinned.value = false;
 }
@@ -98,7 +98,7 @@ function outside(event: PointerEvent) {
     !popoverAnchor.value?.contains(event.target as Node) &&
     !document.getElementById('build-requirements')?.contains(event.target as Node)
   )
-    closePopover();
+    closePopover(false);
 }
 onMounted(() => document.addEventListener('pointerdown', outside, true));
 onBeforeUnmount(() => {
@@ -181,7 +181,7 @@ function carry(id: string, event: CatalogDrag) {
     lastScroll = rack.value?.scrollTop ?? 0;
     choice.value = id;
   }
-  closePopover();
+  closePopover(false);
   dragging.value = event.phase === 'move';
   pinned.value = dragging.value;
   emit('carry', id, event);
@@ -189,7 +189,7 @@ function carry(id: string, event: CatalogDrag) {
 function plan(id: string) {
   if (props.locked || queueing.value || ingredientPending.value) return;
   lastScroll = rack.value?.scrollTop ?? 0;
-  closePopover();
+  closePopover(false);
   emit('choose', id);
 }
 const touch = ref(window.matchMedia?.('(hover: none)').matches ?? false);
@@ -207,7 +207,7 @@ function pointerDown(event: PointerEvent) {
 watch([group, search, availableOnly], () => {
   if (ingredientPending.value) return;
   filtersOpen.value = false;
-  closePopover();
+  closePopover(false);
   if (rack.value) rack.value.scrollTop = 0;
   pinned.value = false;
   choice.value = filtered.value[0]?.bp.id ?? '';
@@ -216,7 +216,7 @@ watch(
   () => props.open,
   async (open) => {
     if (!open) {
-      closePopover();
+      closePopover(false);
       return;
     }
     filtersOpen.value = false;
