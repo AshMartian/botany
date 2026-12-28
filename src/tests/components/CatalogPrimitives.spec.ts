@@ -1,0 +1,125 @@
+import '@testing-library/jest-dom';
+import { afterEach, expect, it, vi } from 'vitest';
+import { render, cleanup, fireEvent } from '@testing-library/vue';
+import { h, ref, nextTick } from 'vue';
+import CatalogGrid from '@/views/gui/CatalogGrid.vue';
+import CatalogPopover from '@/views/gui/CatalogPopover.vue';
+afterEach(() => {
+  cleanup();
+  document.body.querySelectorAll('[data-anchor]').forEach((el) => el.remove());
+  vi.restoreAllMocks();
+});
+function anchor() {
+  const el = document.createElement('button');
+  el.dataset.anchor = 'true';
+  el.textContent = 'Resource tile';
+  document.body.append(el);
+  return el;
+}
+it('preserves ordinary tile content without introducing nested interaction roles', () => {
+  const view = render(CatalogGrid, {
+    slots: { default: () => h('button', { 'data-catalog-tile': '' }, 'Craft Wire') },
+  });
+  expect(view.getByRole('button', { name: 'Craft Wire' })).toBeVisible();
+  expect(view.queryByRole('grid')).toBeNull();
+});
+it('teleports an accessible nonmodal panel and returns focus while consuming Escape before parent handlers', async () => {
+  const target = anchor(),
+    open = ref(true),
+    parent = vi.fn();
+  window.addEventListener('keydown', parent);
+  const view = render({
+    setup: () => () =>
+      h(
+        CatalogPopover,
+        {
+          open: open.value,
+          anchor: target,
+          label: 'Solar Array',
+          onClose: () => {
+            open.value = false;
+          },
+        },
+        { default: () => h('button', 'Place structure') }
+      ),
+  });
+  await nextTick();
+  expect(document.body.querySelector('.catalog-popover')).toBeTruthy();
+  expect(await view.findByRole('dialog', { name: 'Solar Array' })).toHaveAttribute(
+    'aria-modal',
+    'false'
+  );
+  await fireEvent.keyDown(view.getByRole('button', { name: 'Close Solar Array' }), {
+    key: 'Escape',
+  });
+  await nextTick();
+  expect(parent).not.toHaveBeenCalled();
+  expect(target).toHaveFocus();
+  expect(view.queryByRole('dialog')).toBeNull();
+  window.removeEventListener('keydown', parent);
+});
+it('emits bridge events, closes from its button, and leaves Tab available to normal navigation', async () => {
+  const target = anchor(),
+    view = render(CatalogPopover, { props: { open: true, anchor: target, label: 'Iron' } });
+  await nextTick();
+  const panel = await view.findByRole('dialog');
+  await fireEvent.pointerEnter(panel);
+  await fireEvent.pointerLeave(panel);
+  expect(view.emitted().enter).toHaveLength(1);
+  expect(view.emitted().leave).toHaveLength(1);
+  const event = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  panel.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  await fireEvent.click(view.getByRole('button', { name: 'Close Iron' }));
+  expect(view.emitted().close).toHaveLength(1);
+  await nextTick();
+  expect(target).toHaveFocus();
+});
+it('removes Escape handling when closed or unmounted without closing the parent later', async () => {
+  const target = anchor(),
+    view = render(CatalogPopover, { props: { open: true, anchor: target, label: 'Wire' } });
+  await nextTick();
+  await view.rerender({ open: false });
+  await fireEvent.keyDown(window, { key: 'Escape' });
+  expect(view.emitted().close).toBeUndefined();
+  view.unmount();
+  const e = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  window.dispatchEvent(e);
+  expect(e.defaultPrevented).toBe(false);
+});
+
+it('keeps focus inside a saving dialog when dismissal is unavailable', async () => {
+  const target = anchor();
+  const view = render(CatalogPopover, {
+    props: { open: true, anchor: target, label: 'Saving ingredient', dismissible: false },
+    slots: { default: () => h('button', { 'data-testid': 'context' }, 'Current context') },
+  });
+  await nextTick();
+  const control = view.getByTestId('context');
+  control.focus();
+  expect(
+    ((await view.findByRole('button', { name: 'Close Saving ingredient' })) as HTMLButtonElement)
+      .disabled
+  ).toBe(true);
+  await fireEvent.keyDown(control, { key: 'Escape' });
+  expect(view.emitted().close).toBeUndefined();
+  expect(control).toHaveFocus();
+});
+
+it('suspends portal focus and Escape handling without unmounting an in-flight owner context', async () => {
+  const target = anchor();
+  const view = render(CatalogPopover, {
+    props: { open: true, anchor: target, label: 'Pending context' },
+    slots: { default: () => h('input', { 'data-testid': 'kept-input', value: 'kept draft' }) },
+  });
+  await view.findByRole('dialog');
+  await view.rerender({ suspended: true });
+  expect(view.getByTestId('kept-input')).toHaveValue('kept draft');
+  expect(view.queryByRole('dialog')).toBeNull();
+  const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  expect(view.emitted().close).toBeUndefined();
+  await view.rerender({ suspended: false });
+  expect(await view.findByRole('dialog')).toBeVisible();
+});

@@ -96,10 +96,8 @@ for (const screen of [
     ).toEqual(cameraBefore);
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await inspector.getByRole('button', { name: 'Craft', exact: true }).click();
-    const recipe = inspector.getByRole('combobox', { name: 'Craft recipe', exact: true });
-    await recipe.click();
-    await page.locator('[role=option][data-value="craft_wire"]').click();
-    await inspector.getByRole('button', { name: 'Craft to pack', exact: true }).click();
+    await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).click();
+    await inspector.getByTestId('craft-button-craft_wire').click();
     await expect
       .poll(() =>
         page.evaluate(async () => {
@@ -232,7 +230,8 @@ test.describe('native touch audit', () => {
     });
     let inspector = page.getByTestId('building-inspector');
     await inspector.getByRole('button', { name: 'Craft', exact: true }).tap();
-    await inspector.getByRole('button', { name: 'Craft to pack', exact: true }).tap();
+    await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).tap();
+    await inspector.getByTestId('craft-button-craft_wire').tap();
     await expect
       .poll(() =>
         page.evaluate(async () => {
@@ -287,15 +286,27 @@ test.describe('native touch audit', () => {
               )
             )
               continue;
+            // Hover-only actions are not visible targets. The selected tile's
+            // action is checked separately from its sibling details button.
+            const style = getComputedStyle(el);
+            if (Number(style.opacity) === 0 || style.pointerEvents === 'none') continue;
             el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-            const r = el.getBoundingClientRect(),
-              hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            const bounds = el.getBoundingClientRect();
+            // A recipe tile deliberately overlays its separate Craft action at
+            // bottom-right. Audit a full 44px details target at top-left, and
+            // audit the Craft target independently below; neither may be occluded.
+            const r = el.matches('.recipe-select')
+              ? { x: bounds.x + 2, y: bounds.y + 2, width: 44, height: 44 }
+              : bounds;
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
             data.push({
               text: (el.getAttribute('aria-label') || el.textContent || '').trim(),
               x: r.x,
               y: r.y,
               width: r.width,
               height: r.height,
+              fullWidth: bounds.width,
+              fullHeight: bounds.height,
               hit: hit === el || (!!hit && el.contains(hit)),
               unoccluded: [0.1, 0.5, 0.9].every((x) =>
                 [0.1, 0.5, 0.9].every((y) => {
@@ -311,6 +322,8 @@ test.describe('native touch audit', () => {
           const label = JSON.stringify(profile) + ' ' + tab + ' ' + row.text;
           expect(row.width, label).toBeGreaterThanOrEqual(43.9);
           expect(row.height, label).toBeGreaterThanOrEqual(43.9);
+          expect(row.fullWidth, label).toBeGreaterThanOrEqual(43.9);
+          expect(row.fullHeight, label).toBeGreaterThanOrEqual(43.9);
           expect(row.x, label).toBeGreaterThanOrEqual(-0.5);
           expect(row.y, label).toBeGreaterThanOrEqual(-0.5);
           expect(row.x + row.width, label).toBeLessThanOrEqual(profile.width + 0.5);

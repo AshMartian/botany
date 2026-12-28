@@ -17,6 +17,7 @@ const props = withDefaults(
     increments?: number[];
     disabled?: boolean;
     hint?: string;
+    compact?: boolean;
   }>(),
   { min: 0, step: 1, increments: () => [5, 10, 100], disabled: false }
 );
@@ -52,8 +53,13 @@ function isolate(event: KeyboardEvent) {
 <template>
   <div
     class="quantity-control"
-    :class="$attrs.class"
-    :style="$attrs.style"
+    :class="[$attrs.class, { compact }]"
+    :style="[
+      $attrs.style,
+      compact
+        ? { gridTemplateColumns: '44px minmax(44px,1fr) 44px' + jumps.map(() => ' 44px').join('') }
+        : {},
+    ]"
     @keydown="isolate"
     @keyup.stop
   >
@@ -112,6 +118,27 @@ function isolate(event: KeyboardEvent) {
   min-width: 0;
   flex: 1 1 170px;
   color: inherit;
+}
+.quantity-control.compact {
+  gap: 2px;
+  flex-basis: auto;
+}
+.quantity-control.compact .quantity-entry,
+.quantity-control.compact .quantity-jumps {
+  display: contents;
+}
+.quantity-control.compact > label,
+.quantity-control.compact > small {
+  grid-column: 1 / -1;
+}
+.quantity-control.compact :is(button, input) {
+  padding: 2px;
+  height: 44px;
+  min-width: 0;
+  font-size: 13px;
+}
+.quantity-control.compact input {
+  font-size: 16px;
 }
 .quantity-control label {
   font-size: 0.85rem;

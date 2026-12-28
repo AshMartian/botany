@@ -29,7 +29,11 @@ function makeRegolithStack(quantity: number, index = 0): InventoryItemWithPositi
 }
 
 function waterStack(quantity: number): InventoryItemWithPosition {
-  return { ...productionItem('water', quantity), stackId: 'water-stack', position: { type: 'inventory', index: 1 } };
+  return {
+    ...productionItem('water', quantity),
+    stackId: 'water-stack',
+    position: { type: 'inventory', index: 1 },
+  };
 }
 
 function renderBuildMenu(options?: {
@@ -139,7 +143,7 @@ describe('BuildMenu.vue', () => {
   });
 
   test('switches to Craft & Refine tab and crafts wet iron consuming 15 Regolith and 1 Water for 1 Iron', async () => {
-    const { getByTestId, getByText, buildingStore, inventoryStore } = renderBuildMenu({
+    const { getByTestId, getByText, getByRole, buildingStore, inventoryStore } = renderBuildMenu({
       isBuildModeActive: true,
       items: [makeRegolithStack(17)],
     });
@@ -148,7 +152,10 @@ describe('BuildMenu.vue', () => {
 
     expect(getByText('Wet Regolith Iron Recovery')).toBeInTheDocument();
     expect(getByText('Craft Pickaxe')).toBeInTheDocument();
-    expect(getByTestId('recipe-card-craft_pickaxe')).toHaveTextContent(/Requires Replicator/i);
+    await fireEvent.click(getByRole('button', { name: 'Craft Pickaxe details' }));
+    expect(await waitFor(() => getByRole('dialog', { name: 'Craft Pickaxe' }))).toHaveTextContent(
+      /Requires a placed Replicator/i
+    );
 
     const craftButton = getByTestId('craft-button-refine_iron');
     expect(craftButton).toBeDisabled();
@@ -175,15 +182,36 @@ describe('BuildMenu.vue', () => {
       items: [makeRegolithStack(75), waterStack(5)],
     });
     await fireEvent.click(getByTestId('tab-craft'));
-    await fireEvent.update(getByRole('spinbutton', { name: 'Craft batches' }), '5');
-    expect(getByTestId('recipe-card-refine_iron')).toHaveTextContent('Regolith: 75/75');
-    expect(getByTestId('recipe-card-refine_iron')).toHaveTextContent('Water: 5/5');
+    await fireEvent.update(getByRole('spinbutton', { name: 'Batches' }), '5');
+    await fireEvent.click(getByRole('button', { name: 'Wet Regolith Iron Recovery details' }));
+    const details = await waitFor(() =>
+      getByRole('dialog', { name: 'Wet Regolith Iron Recovery' })
+    );
+    expect(details).toHaveTextContent('75 available · 75 total');
+    expect(details).toHaveTextContent('5 available · 5 total');
     await fireEvent.click(getByTestId('craft-button-refine_iron'));
     await waitFor(() =>
       expect(inventoryStore.items.find((item) => item.id === 'iron')?.quantity).toBe(5)
     );
     expect(inventoryStore.items.some((item) => item.id === 'regolith')).toBe(false);
     expect(inventoryStore.items.some((item) => item.id === 'water')).toBe(false);
+  });
+
+  test('renders one shared compact craft catalog without a second filter or batch form', async () => {
+    const { getByTestId, getByRole, queryByRole, buildingStore } = renderBuildMenu();
+    await fireEvent.click(getByTestId('tab-craft'));
+    expect(getByRole('region', { name: 'Craft catalog' })).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-craft-owner]')).toHaveLength(1);
+    expect(document.querySelectorAll('input[type="number"]')).toHaveLength(1);
+    expect(queryByRole('region', { name: 'Filters' })).toBeNull();
+    expect(queryByRole('region', { name: 'Quest journal shortcut' })).toBeNull();
+    await fireEvent.update(getByRole('spinbutton', { name: 'Batches' }), '3');
+    expect(buildingStore.craftBatches).toBe(3);
+    await fireEvent.click(getByTestId('tab-build'));
+    await fireEvent.click(getByTestId('tab-craft'));
+    expect(getByRole('spinbutton', { name: 'Batches' })).toHaveValue(3);
+    expect(getByRole('button', { name: 'Build in 3D' })).toBeInTheDocument();
+    expect(getByRole('button', { name: 'Close build menu' })).toBeInTheDocument();
   });
 
   test('closes menu on Escape key and backdrop click', async () => {

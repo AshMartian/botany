@@ -167,6 +167,8 @@ test('use the guide to craft the first prospecting tools and find Equip', async 
 
 // Supply the mined ore, then use only the real journal and paid craft controls.
 test('follow the remaining solar recipes without reopening the journal', async ({ page }, info) => {
+  // Five paid recipe transitions plus gather/journal navigation are one functional journey.
+  test.setTimeout(180000);
   await page.goto('/?quality=low');
   await page.locator('.play .button').first().tap();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
@@ -232,6 +234,32 @@ test('follow the remaining solar recipes without reopening the journal', async (
     await action.tap();
     await expect(action).not.toHaveClass(/quest-focus/);
   }
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const path = '/src/stores/inventoryStore.ts';
+        const items = (await import(path)).useInventoryStore().items;
+        return Object.fromEntries(
+          ['iron_ore', 'silica_ore', 'iron', 'silicon', 'silicon_wafer', 'wire', 'solar_cell'].map(
+            (id) => [
+              id,
+              items
+                .filter((item: any) => item.id === id)
+                .reduce((n: number, item: any) => n + item.quantity, 0),
+            ]
+          )
+        );
+      })
+    )
+    .toEqual({
+      iron_ore: 0,
+      silica_ore: 0,
+      iron: 1,
+      silicon: 0,
+      silicon_wafer: 0,
+      wire: 3,
+      solar_cell: 2,
+    });
   await page.getByRole('button', { name: 'Close build menu' }).tap();
   await field.tap();
   const guide = page.getByTestId('quest-detail');

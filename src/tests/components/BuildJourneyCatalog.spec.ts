@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { render, fireEvent, cleanup } from '@testing-library/vue';
+import { render, fireEvent, cleanup, waitFor } from '@testing-library/vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { requestHubCard } from '@/views/gui/hubNavigation';
 import { nextTick } from 'vue';
@@ -59,12 +59,12 @@ it('keeps portable kits secondary while explicit search and the optional group r
     'craft_shovel',
     'craft_wire',
   ]);
-  await fireEvent.update(ui.getByLabelText('Search blueprints and recipes'), 'solar array kit');
+  await fireEvent.update(ui.getByLabelText('Search recipes'), 'solar array kit');
   expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy();
-  await fireEvent.update(ui.getByLabelText('Search blueprints and recipes'), '');
+  await fireEvent.update(ui.getByLabelText('Search recipes'), '');
   await fireEvent.click(ui.getByRole('button', { name: 'Show portable kits (optional)' }));
   await nextTick();
-  expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy();
+  await waitFor(() => expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy());
 });
 
 it('reveals a requested portable kit through existing hub navigation without changing recipes', async () => {
@@ -77,5 +77,5 @@ it('reveals a requested portable kit through existing hub navigation without cha
   requestHubCard('craft', 'craft_solar_array_kit');
   await nextTick();
   await nextTick();
-  expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy();
+  await waitFor(() => expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy());
 });
