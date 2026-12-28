@@ -270,3 +270,79 @@ test('follow the remaining solar recipes without reopening the journal', async (
   await guide.getByRole('button', { name: 'Open build menu' }).tap();
   await expect(page.getByTestId('world-build-view')).toBeVisible();
 });
+
+test('turn in storage, follow Orders from Quest journal and finish a real automatic batch', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().tap();
+  await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  // Start immediately after storage. The only inputs are two units of silica ore.
+  const site = await page.evaluate(async () => {
+    const base = '/src/stores/',
+      item = '/src/models/machines/Production.ts';
+    const q = (await import(base + 'questStore.ts')).useQuestStore(),
+      i = (await import(base + 'inventoryStore.ts')).useInventoryStore(),
+      player = (await import(base + 'playerStore.ts')).usePlayerStore(),
+      inspector = (await import(base + 'buildingInspectorStore.ts')).useBuildingInspectorStore(),
+      g = (await import(base + 'guidanceStore.ts')).useGuidanceStore();
+    const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 4);
+    inspector.session(id).operation = 'craft';
+    await i.addItem(player.selfPlayerId, (await import(item)).productionItem('silica_ore', 2));
+    q.completed = [
+      'gather',
+      'replicator',
+      'first-wire',
+      'field-tools',
+      'ore-survey',
+      'ore-extraction',
+      'power',
+      'ice-access',
+      'water',
+      'storage',
+    ];
+    g.openJournal('storage');
+    return id;
+  });
+  const detail = page.getByTestId('quest-detail');
+  await detail.getByTestId('quest-submit').tap();
+  const next = detail.getByTestId('quest-continue');
+  await expect(next).toContainText('Run your first automatic batch');
+  await next.tap();
+  await expect(detail.getByTestId('show-recipe-refine_silica_ore')).toHaveText('Open in Orders');
+  await page.screenshot({ path: info.outputPath('batch.png') });
+  await detail.getByRole('button', { name: /Open Orders.*Silica/ }).tap();
+  const inspector = page.getByTestId('building-inspector');
+  await expect(inspector.getByRole('button', { name: 'Orders', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(inspector.getByRole('combobox', { name: 'Automatic recipe' })).toContainText(
+    'Refine Silica Ore'
+  );
+  await expect(page.getByTestId('build-menu-overlay')).toHaveCount(0);
+  const state = () =>
+    page.evaluate(async (id) => {
+      const path = '/src/stores/productionStore.ts';
+      const p = (await import(path)).useProductionStore().data;
+      return {
+        batches: p.units[id]?.batches ?? 0,
+        silicon: p.units[id]?.stock.silicon ?? 0,
+        completed: p.completed.refine_silica_ore ?? 0,
+      };
+    }, site);
+  expect(await state()).toEqual({ batches: 0, silicon: 0, completed: 0 });
+  const cue = inspector.locator('.quest-focus');
+  await expect(cue).toHaveAccessibleName('Load 2 Silica Ore');
+  await cue.tap();
+  await expect(cue).toHaveAccessibleName('Save order');
+  await cue.tap();
+  await expect.poll(state).toMatchObject({ batches: 1, completed: 0 });
+  await inspector.getByRole('button', { name: 'Close building inspector' }).tap();
+  await expect.poll(state, { timeout: 60000 }).toEqual({ batches: 0, silicon: 1, completed: 1 });
+  await expect(page.getByTestId('tracked-quest')).toContainText('Make room for the excavator');
+  expect(errors).toEqual([]);
+});
