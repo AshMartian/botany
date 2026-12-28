@@ -139,23 +139,20 @@ it('stops motion in standby and keeps supplementary production prose behind a lo
   await fireEvent.click(view.getByRole('button', { name: 'Production order information' }));
   expect(view.getByRole('tooltip').textContent).toContain('Payment and output commit together');
 });
-it('dismisses full-console information before closing the console and uses item-class crafting images', async () => {
+it('dismisses inspector information before closing and uses item-class manual crafting images', async () => {
   const view = render(MachineMenu);
   await nextTick();
-  expect(view.queryByRole('tooltip')).toBeNull();
-  const button = view.getByRole('button', { name: 'Machine information' });
+  expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
+  const button = view.getByRole('button', { name: 'Order information' });
   await fireEvent.focus(button);
   expect(view.getByRole('tooltip')).toBeTruthy();
   await fireEvent.keyDown(button, { key: 'Escape', code: 'Escape' });
   expect(view.queryByRole('tooltip')).toBeNull();
   expect(useMachineStore().isOpen).toBe(true);
-  await fireEvent.click(view.getByRole('tab', { name: 'Craft' }));
-  expect(
-    view.container.querySelectorAll('[data-testid^="machine-recipe-"] img[data-item-id]').length
-  ).toBeGreaterThan(0);
-  for (const image of view.container.querySelectorAll(
-    '[data-testid^="machine-recipe-"] img[data-item-id]'
-  ))
+  await fireEvent.click(view.getByRole('button', { name: /^Craft$/ }));
+  const images = view.getByLabelText('Craft requirements').querySelectorAll('img[data-item-id]');
+  expect(images.length).toBeGreaterThan(0);
+  for (const image of images)
     expect(image.getAttribute('src')).toBe(
       productionItem(required(image.getAttribute('data-item-id'))).iconPath
     );
@@ -232,49 +229,40 @@ it('remembers explicit choices across views per unit, and yields to a new live o
   );
 });
 
-it('uses scoped shortcuts, preserves the automation draft and keeps new orders separate from live work', async () => {
+it('preserves the automatic draft while switching manual work and live queue through the same inspector', async () => {
   const p = useProductionStore();
-  const add = vi.spyOn(p, 'configureProcessor').mockResolvedValue(true);
+  const save = vi.spyOn(p, 'configureProcessor');
   const view = render(MachineMenu);
-  const key = (key: string) => fireEvent.keyDown(window, { key });
-  await fireEvent.update(view.getByLabelText('Batches'), '7');
-  await fireEvent.keyDown(view.getByLabelText('Batches'), { key: 'f' });
-  expect(view.getByRole('tab', { name: 'Automation' }).getAttribute('aria-selected')).toBe('true');
-  await key('f');
-  expect(view.getByRole('tab', { name: 'Craft' }).getAttribute('aria-selected')).toBe('true');
-  await key('r');
-  await fireEvent.update(view.getByLabelText('Bulk cycles'), '8');
-  await fireEvent.click(view.getByRole('button', { name: 'Queue Refine Silica Ore ×8' }));
-  expect(add).toHaveBeenCalledWith(site.id, 'refine_silica_ore', 8, 'append');
-  await key('e');
-  expect((view.getByLabelText('Batches') as HTMLInputElement).value).toBe('7');
-  expect(view.getByTestId('replicator-queue').title).toContain('Smelt Iron Ore');
-  await fireEvent.keyDown(view.getByLabelText('Batches'), { key: 'q' });
-  expect(view.getByRole('tab', { name: 'Automation' }).getAttribute('aria-selected')).toBe('true');
-  await key('q');
-  expect(view.getByRole('tab', { name: 'Queue' }).getAttribute('aria-selected')).toBe('true');
+  await fireEvent.update(view.getByRole('spinbutton', { name: 'Batches' }), '7');
+  await fireEvent.keyDown(view.getByRole('spinbutton', { name: 'Batches' }), { key: 'f' });
+  expect(view.getByRole('button', { name: /^Orders$/ }).getAttribute('aria-pressed')).toBe('true');
+  await fireEvent.keyDown(window, { key: 'f' });
+  expect(view.getByRole('combobox', { name: 'Craft recipe' })).toBeTruthy();
+  expect(save).not.toHaveBeenCalled();
+  await fireEvent.click(view.getByRole('button', { name: /^Queue$/ }));
   expect(view.getByLabelText('Production orders').textContent).toContain('Smelt Iron Ore');
-  expect(view.getByTestId('replicator-queue').textContent).toContain('ETA 31s');
-  await key('e');
-  expect((view.getByLabelText('Batches') as HTMLInputElement).value).toBe('7');
+  await fireEvent.keyDown(window, { key: 'e' });
+  expect((view.getByRole('spinbutton', { name: 'Batches' }) as HTMLInputElement).value).toBe('7');
   expect(p.data.units[site.id].progress).toBe(9);
+  expect(save).not.toHaveBeenCalled();
 });
 
-it('uses the configured machine keys for the same actions as the tabs', async () => {
+it('uses configured machine keys and accessible arrow navigation on the canonical building tabs', async () => {
   const { useMachineControlsStore } = await import('@/stores/machineControlsStore');
-  const controls = useMachineControlsStore();
-  controls.assign('key', 'F', 'J');
+  useMachineControlsStore().assign('key', 'F', 'J');
   const view = render(MachineMenu);
-  const craft = view.getByRole('tab', { name: 'Craft' });
+  const craft = view.getByRole('button', { name: /^Craft$/ });
   expect(craft.getAttribute('aria-keyshortcuts')).toBe('J');
   await fireEvent.keyDown(window, { key: 'f' });
-  expect(craft.getAttribute('aria-selected')).toBe('false');
+  expect(craft.getAttribute('aria-pressed')).toBe('false');
   await fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
-  expect(craft.getAttribute('aria-selected')).toBe('false');
+  expect(craft.getAttribute('aria-pressed')).toBe('false');
   await fireEvent.keyDown(window, { key: 'j' });
-  expect(craft.getAttribute('aria-selected')).toBe('true');
-  await fireEvent.keyDown(craft, { key: 'ArrowRight' });
-  expect(view.getByRole('tab', { name: 'Automation' }).getAttribute('aria-selected')).toBe('true');
+  expect(craft.getAttribute('aria-pressed')).toBe('true');
+  const operate = view.getByRole('tab', { name: 'Operate' });
+  await fireEvent.keyDown(operate, { key: 'ArrowRight' });
+  expect(view.getByRole('tab', { name: 'Inventory' }).getAttribute('aria-selected')).toBe('true');
+  expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
 });
 
 it('gives every catalog structure a primary task and a single safe management surface', async () => {
@@ -289,20 +277,23 @@ it('gives every catalog structure a primary task and a single safe management su
     machines.openMachine(id, blueprint.id);
     await nextTick();
     expect(
-      view
-        .getByTestId('machine-menu-overlay')
-        .querySelector('#machine-automation')
-        ?.getAttribute('aria-selected'),
+      view.getByRole('tab', { name: 'Operate' }).getAttribute('aria-selected'),
       blueprint.id
     ).toBe('true');
-    expect(view.queryByTestId('machine-action-dismantle'), blueprint.id).toBeNull();
+    expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
+    expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeNull();
     await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
     expect(view.getByLabelText('Building name'), blueprint.id).toBeTruthy();
-    expect(view.queryAllByTestId('status-power-toggle'), blueprint.id).toHaveLength(1);
+    expect(
+      view.getAllByRole('button', { name: /^(Pause|Resume) building$/ }),
+      blueprint.id
+    ).toHaveLength(1);
     expect(view.queryByTestId('machine-action-toggle-power'), blueprint.id).toBeNull();
-    expect(view.getByTestId('machine-action-dismantle'), blueprint.id).toBeTruthy();
+    await fireEvent.click(view.getByText('Recover and dismantle'));
+    expect(view.getByRole('button', { name: 'Dismantle building…' }), blueprint.id).toBeTruthy();
+    expect(view.queryByRole('button', { name: 'Confirm dismantling' })).toBeNull();
     await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
-    expect(view.queryByTestId('machine-action-dismantle'), blueprint.id).toBeNull();
+    expect(view.queryByRole('button', { name: 'Dismantle building…' }), blueprint.id).toBeNull();
   }
 }, 20000);
 

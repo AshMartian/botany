@@ -378,10 +378,29 @@ export const useMachineStore = defineStore('machine', {
       this.lastActionMessage = message;
       return message;
     },
-    async runMachineAction(actionId: string): Promise<string> {
-      const buildingId = this.activeBuildingId;
-      const blueprintId = this.activeBlueprintId;
-      const def = this.activeDefinition;
+    async runMachineAction(
+      actionId: string,
+      siteId?: string,
+      siteBlueprintId?: string
+    ): Promise<string> {
+      const explicit = siteId
+        ? useBuildingStore().placedBuildings.find(
+            (site) =>
+              site.id === siteId && (!siteBlueprintId || site.blueprintId === siteBlueprintId)
+          )
+        : undefined;
+      const buildingId = siteId ? explicit?.id : this.activeBuildingId;
+      const blueprintId = siteId ? explicit?.blueprintId : this.activeBlueprintId;
+      const bp = blueprintId ? BuildRegistry.getById(blueprintId) : undefined;
+      const def =
+        siteId && blueprintId
+          ? (MachineRegistry.get(blueprintId) ??
+            createFallbackMachineDefinition(blueprintId, {
+              title: bp?.name,
+              subtitle: bp?.description,
+              category: bp?.category,
+            }))
+          : this.activeDefinition;
 
       if (!buildingId || !blueprintId || !def) {
         const message = 'No active machine selected.';

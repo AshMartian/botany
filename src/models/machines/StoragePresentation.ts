@@ -8,7 +8,7 @@ export const STORAGE_GROUPS = [
 ] as const;
 export type StorageGroup = (typeof STORAGE_GROUPS)[number]['id'];
 export function storageGroup(itemId: string): StorageGroup {
-  if (['regolith', 'iron', 'silicon', 'iron_ore', 'silica_ore'].includes(itemId)) return 'minerals';
+  if (['regolith', 'iron', 'silicon', 'iron_ore', 'silica_ore', 'slag'].includes(itemId)) return 'minerals';
   if (['water', 'water_ice', 'frozen_co2', 'oxygen', 'hydrogen', 'methane'].includes(itemId))
     return 'volatiles';
   return 'components';

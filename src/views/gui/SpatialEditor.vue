@@ -15,6 +15,7 @@ const props = defineProps<{
   title: string;
   modelValue?: string;
   draggable?: boolean;
+  inspector?: boolean;
   backLabel?: string;
   clearRadius?: number;
   labels?: 'auto' | 'all' | 'none';
@@ -94,11 +95,18 @@ const frame = computed(() => {
   const h = innerHeight;
   const stack = width >= innerWidth - 2;
   const world = props.surface.parentElement;
-  const top =
-    (world?.querySelector('.world-toolbar header')?.getBoundingClientRect().bottom || 72) + 6;
-  const bottom = stack
-    ? (panel.value?.closest('footer')?.getBoundingClientRect().top || h * 0.48) - 6
-    : h - 72;
+  const footer = panel.value?.closest('footer');
+  const sideInspector = world?.classList.contains('has-inspector');
+  const top = Math.max(
+    (world?.querySelector('.world-toolbar header')?.getBoundingClientRect().bottom || 72) + 6,
+    stack && sideInspector && footer?.classList.contains('minimized')
+      ? footer.getBoundingClientRect().bottom + 6
+      : 0
+  );
+  // A collapsed side inspector leaves the scene below its header available.
+  // Only legacy bottom docks bound the scene by their top edge.
+  const bottom =
+    stack && !sideInspector ? (footer?.getBoundingClientRect().top || h * 0.48) - 6 : h - 72;
   const compact = width < 520;
   const height = compact || window.matchMedia?.('(pointer: coarse)').matches ? 44 : 32;
   const matrix = toRaw(window.scene)
@@ -269,15 +277,21 @@ function select(p: SpatialPoint, e: MouseEvent) {
       </button>
     </div>
   </Teleport>
-  <section ref="panel" class="editor" data-testid="spatial-editor" :aria-label="title">
-    <div class="bar">
+  <section
+    ref="panel"
+    class="editor"
+    :class="{ 'inspector-body': inspector }"
+    data-testid="spatial-editor"
+    :aria-label="title"
+  >
+    <div v-if="!inspector" class="bar">
       <button type="button" :aria-label="backLabel ?? 'Back to machine'" @click="$emit('back')">
         <WorldBuildIcon name="back" /></button
       ><strong>{{ title }}</strong
       ><slot name="actions" />
     </div>
-    <slot name="before" />
-    <div v-if="points.length" class="rows" :class="{ dense: points.length > 6 }">
+    <template v-if="!inspector"><slot name="before" /></template>
+    <div v-if="points.length && !inspector" class="rows" :class="{ dense: points.length > 6 }">
       <button
         v-for="p in points"
         :key="p.id"
@@ -368,6 +382,14 @@ function select(p: SpatialPoint, e: MouseEvent) {
   font-size: 14px;
   color: #e2f8ff;
   text-align: left;
+}
+.editor.inspector-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
 }
 .bar,
 .rows {
