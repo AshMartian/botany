@@ -1,6 +1,10 @@
 import { PRODUCTION_CYCLE_SECONDS } from './ProcessorQueue';
 import { validSplit, type Split } from './BranchFlow';
-import { CraftingRegistry, type ICraftingRecipe } from '@/models/building/CraftingRecipe';
+import {
+  recipeOutputs,
+  CraftingRegistry,
+  type ICraftingRecipe,
+} from '@/models/building/CraftingRecipe';
 
 import {
   defaultPose,
@@ -166,7 +170,7 @@ export function beltItems(bays: Slots, from: number, to: number): string[] {
     return [];
   const src = bays[from],
     dst = bays[to];
-  const outputs = src ? recipesFor(src).map((r) => r.outputItemId) : null;
+  const outputs = src ? recipesFor(src).flatMap((r) => Object.keys(recipeOutputs(r))) : null;
   const accepted = dst ? recipesFor(dst).flatMap(inputs) : null;
   return [
     ...new Set(outputs?.filter((id) => !accepted || accepted.includes(id)) ?? accepted ?? []),
@@ -180,7 +184,7 @@ export function recipeFitsBelts(
 ) {
   return belts.every(
     (b) =>
-      (b.from !== index || b.item === recipe.outputItemId) &&
+      (b.from !== index || Object.hasOwn(recipeOutputs(recipe), b.item)) &&
       (b.to !== index || inputs(recipe).includes(b.item))
   );
 }
@@ -228,8 +232,7 @@ function validCargo(bays: Slots, belt: FactoryBelt): boolean {
   return CraftingRegistry.getAllRecipes().some((recipe) =>
     source
       ? bayForRecipe(recipe.id) === source.kind &&
-        recipe.outputItemId === belt.item &&
-        recipe.outputQuantity >= cargo.quantity
+        (recipeOutputs(recipe)[belt.item] ?? 0) >= cargo.quantity
       : bayForRecipe(recipe.id) === target?.kind &&
         Object.entries(recipe.inputs).some(
           ([name, q]) => ingredientId(name) === belt.item && q >= cargo.quantity

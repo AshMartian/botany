@@ -1,10 +1,12 @@
+import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
+import { bayForRecipe, emptyBays } from '@/models/machines/FactoryBays';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { it, expect, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
 import { Quaternion, Vector3 } from '@babylonjs/core';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import { port, type SiteLine } from '@/models/building/SitePlan';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import { materialId } from '@/models/machines/MaterialAccess';
@@ -91,7 +93,59 @@ const site = (id: string, blueprintId: string, x = 0) => ({
   blueprintId,
   position: { x, y: 0, z: 0 },
 });
-it.each(recipes)('runs one automatic $name batch on both processors', (r) => {
+it.each(recipes)('runs $name on its supported powered processors', (r) => {
+  if (r.requiresFactory || r.poweredOnly) {
+    const state = newProduction(),
+      unit = unitFor(state, 'processor');
+    unit.stock = recipeInputs(r.id);
+    unit.recipeId = r.id;
+    unit.batches = 1;
+    advanceProduction(state, [site('processor', 'replicator_01')], () => 1, {});
+    expect(state.completed[r.id]).toBeUndefined();
+    expect(unit.stock).toEqual(recipeInputs(r.id));
+    expect(unit.status).toMatch(/powered industrial factory/);
+    delete unit.recipeId;
+    unit.batches = 0;
+    const bays = emptyBays();
+    bays[0] = { kind: bayForRecipe(r.id), recipeId: r.id, batches: 1, progress: 0 };
+    unit.bays = bays;
+    const factory = { ...site('processor', 'industrial_factory_01'), factoryLayout: 1 as const };
+    const solar = [0, 1, 2].map((i) => site('power' + i, 'solar_array_01'));
+    state.lines = solar.map((s) => ({
+      id: s.id,
+      from: s.id,
+      to: factory.id,
+      kind: 'wire' as const,
+      item: 'iron',
+      bends: [],
+      sections: 1,
+      reserve: 0,
+      fast: false,
+      paused: false,
+      progress: 0,
+    }));
+    for (let i = 0; i < PRODUCTION_CYCLE_SECONDS; i++) {
+      const energy = dispatchFactoryEnergy(state, [factory, ...solar], {});
+      advanceProduction(
+        state,
+        [factory, ...solar],
+        () => 1,
+        {},
+        undefined,
+        undefined,
+        r.level ?? 1,
+        energy.gridEfficiency,
+        energy
+      );
+    }
+    expect(state.completed[r.id]).toBe(1);
+    expect(bays[0]?.batches).toBe(0);
+    for (const [id, q] of Object.entries(recipeOutputs(r)))
+      expect(restoreProduction(JSON.parse(JSON.stringify(state))).units.processor.stock[id]).toBe(
+        q
+      );
+    return;
+  }
   for (const type of ['replicator_01', 'industrial_factory_01']) {
     const state = newProduction(),
       unit = unitFor(state, 'processor');

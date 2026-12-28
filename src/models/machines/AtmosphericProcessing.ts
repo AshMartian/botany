@@ -1,3 +1,4 @@
+import type { EmissionAmounts } from './EmissionLedger';
 import { bufferCapacity, storeOutput, usedCapacity } from './FactoryFlow';
 import type { ProductionUnit } from './Production';
 
@@ -63,7 +64,12 @@ export function validAtmosphericLedger(value: unknown): value is AtmosphericLedg
 /** One existing one-second production tick. Inputs and every co-product settle
  * together, only at completion. Neither blocked storage nor reload grants work.
  */
-export function advanceAtmosphere(unit: ProductionUnit, blueprintId: string, efficiency: number) {
+export function advanceAtmosphere(
+  unit: ProductionUnit,
+  blueprintId: string,
+  efficiency: number,
+  onComplete?: (event: EmissionAmounts) => void
+) {
   const process = atmosphericProcess(blueprintId);
   if (!process) return false;
   const rate = Math.max(0, Math.min(1, Number.isFinite(efficiency) ? efficiency : 0));
@@ -105,5 +111,6 @@ export function advanceAtmosphere(unit: ProductionUnit, blueprintId: string, eff
   ledger.waterRecycled += process.recycledWater;
   unit.progress = 0;
   unit.status = 'Cycle complete · outputs buffered';
+  onComplete?.({ co2Captured: process.co2, coVented: process.coVented });
   return true;
 }

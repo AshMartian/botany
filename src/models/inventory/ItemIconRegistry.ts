@@ -50,6 +50,14 @@ export interface ItemIconSpec {
 
 export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
   {
+    fileStem: 'slag',
+    fileExtension: 'svg',
+    displayName: 'Slag',
+    itemIds: ['slag'],
+    aliases: ['Slag'],
+    source: { kind: 'handcrafted' },
+  },
+  {
     fileStem: 'moxie',
     fileExtension: 'svg',
     displayName: 'MOXIE Oxygen Plant',

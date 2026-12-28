@@ -4,8 +4,9 @@ import { expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { openDB } from 'idb';
 import { NullEngine, Scene, Mesh, Vector3, Quaternion } from '@babylonjs/core';
+import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
 import WorldManager from '@/models/terrain/WorldManager';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import {
   bayForRecipe,
   emptyBays,
@@ -73,9 +74,48 @@ it.each(CraftingRegistry.getAllRecipes())(
       expect(unit.stock).toEqual(recipeInputs(recipe.id));
       expect(unit.bays?.[0]?.status).toMatch(/level/);
     }
-    run(state, PRODUCTION_CYCLE_SECONDS, undefined, 1, recipe.level);
+    if (recipe.poweredOnly) {
+      const sites = [
+        factory('a'),
+        ...['sun1', 'sun2', 'sun3'].map((id) => ({
+          id,
+          blueprintId: 'solar_array_01',
+          position: { x: 0, y: 0, z: 0 },
+        })),
+      ];
+      state.lines = sites
+        .slice(1)
+        .map((s) => ({
+          id: s.id,
+          from: s.id,
+          to: 'a',
+          kind: 'wire',
+          item: 'iron',
+          bends: [],
+          reserve: 0,
+          fast: false,
+          paused: false,
+          progress: 0,
+          sections: 1,
+        }));
+      for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++) {
+        const energy = dispatchFactoryEnergy(state, sites, {});
+        advanceProduction(
+          state,
+          sites,
+          () => 1,
+          {},
+          undefined,
+          undefined,
+          1,
+          energy.gridEfficiency,
+          energy
+        );
+      }
+    } else run(state, PRODUCTION_CYCLE_SECONDS, undefined, 1, recipe.level);
     expect(state.completed[recipe.id]).toBe(1);
-    expect(reload(state).units.a.stock[recipe.outputItemId]).toBe(recipe.outputQuantity);
+    for (const [id, quantity] of Object.entries(recipeOutputs(recipe)))
+      expect(reload(state).units.a.stock[id]).toBe(quantity);
   }
 );
 
