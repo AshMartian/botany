@@ -385,7 +385,7 @@ nav {
   padding: 4px 8px 8px;
   flex: none;
 }
-nav button {
+.building-inspector nav button {
   padding-inline: 2px;
   display: flex;
   flex-direction: column;
@@ -458,7 +458,7 @@ footer span {
   .heading-actions {
     margin-left: auto;
   }
-  nav button {
+  .building-inspector nav button {
     font-size: 11px;
   }
 }
@@ -469,7 +469,7 @@ footer span {
   h2 {
     font-size: 14px;
   }
-  nav button {
+  .building-inspector nav button {
     flex-direction: row;
     font-size: 11px;
   }

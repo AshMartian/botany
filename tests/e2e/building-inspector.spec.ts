@@ -328,6 +328,44 @@ test.describe('native touch audit', () => {
         }
         metrics.push({ profile, tab, rows });
       }
+      const tools = await world.locator('.world-toolbar').evaluate((root) =>
+        [...root.querySelectorAll<HTMLElement>('button')]
+          .filter(
+            (el) => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden'
+          )
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            return {
+              text: (el.getAttribute('aria-label') || el.textContent || '').trim(),
+              x: r.x,
+              y: r.y,
+              width: r.width,
+              height: r.height,
+              hit: [0.1, 0.5, 0.9].every((x) =>
+                [0.1, 0.5, 0.9].every((y) => {
+                  const h = document.elementFromPoint(r.x + r.width * x, r.y + r.height * y);
+                  return h === el || (!!h && el.contains(h));
+                })
+              ),
+            };
+          })
+      );
+      expect(tools).toHaveLength(10);
+      for (const row of tools) {
+        const label = JSON.stringify(profile) + ' world toolbar ' + row.text;
+        expect(row.width, label).toBeGreaterThanOrEqual(43.9);
+        expect(row.height, label).toBeGreaterThanOrEqual(43.9);
+        expect(row.x, label).toBeGreaterThanOrEqual(-0.5);
+        expect(row.y, label).toBeGreaterThanOrEqual(-0.5);
+        expect(row.x + row.width, label).toBeLessThanOrEqual(profile.width + 0.5);
+        expect(row.y + row.height, label).toBeLessThanOrEqual(profile.height + 0.5);
+        expect(row.hit, label).toBe(true);
+      }
+      metrics.push({
+        profile,
+        tab: 'World tools',
+        rows: tools.map((r) => ({ ...r, unoccluded: r.hit })),
+      });
       await page.screenshot({
         path: info.outputPath(`touch-${profile.width}x${profile.height}.png`),
       });

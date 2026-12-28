@@ -4345,7 +4345,7 @@ footer :deep(.row + .row),
 #level .world.has-inspector > footer.command-panel.command-panel {
   position: absolute;
   transform: none;
-  top: 68px;
+  top: max(68px, var(--panel-top, 68px));
   bottom: max(8px, env(safe-area-inset-bottom));
   right: max(8px, env(safe-area-inset-right));
   left: auto;
@@ -4382,7 +4382,7 @@ footer :deep(.row + .row),
 }
 @media (max-height: 460px) {
   #level .world.has-inspector > footer.command-panel.command-panel {
-    top: 56px;
+    top: max(56px, var(--panel-top, 56px));
   }
 }
 @media (orientation: portrait) and (max-width: 820px) {
