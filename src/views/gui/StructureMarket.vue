@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { orderBlueprints, blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
 import { materialId } from '@/models/machines/MaterialAccess';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -8,6 +8,8 @@ import { useProductionStore } from '@/stores/productionStore';
 import { categoryIcons } from './StructureIcons';
 import WorldSupply from './WorldSupply.vue';
 import CatalogCard from './CatalogCard.vue';
+import CatalogGrid from './CatalogGrid.vue';
+import CatalogPopover from './CatalogPopover.vue';
 import type { CatalogDrag } from './CatalogDrag';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -37,9 +39,50 @@ const choice = ref(props.current);
 const supplying = ref(false);
 const pinned = ref(false);
 const filtersOpen = ref(false);
-const expanded = ref(false);
 const quote = ref<HTMLElement>();
 const rack = ref<HTMLElement>();
+const popoverOpen = ref(false),
+  popoverAnchor = ref<HTMLElement | null>(null),
+  dismissed = ref('');
+let closeTimer: ReturnType<typeof setTimeout> | undefined;
+function keepPopover() {
+  clearTimeout(closeTimer);
+}
+function leavePopover() {
+  keepPopover();
+  if (!queueing.value && !pinned.value)
+    closeTimer = setTimeout(() => {
+      popoverOpen.value = false;
+      pinned.value = false;
+    }, 180);
+}
+function closePopover() {
+  keepPopover();
+  dismissed.value = choice.value;
+  popoverOpen.value = false;
+  pinned.value = false;
+}
+function inspectCard(id: string, event: Event, explicit = false) {
+  if (dismissed.value === id && !explicit) return;
+  if (explicit) dismissed.value = '';
+  keepPopover();
+  choice.value = id;
+  popoverAnchor.value = event.currentTarget as HTMLElement;
+  popoverOpen.value = true;
+}
+function outside(event: PointerEvent) {
+  if (
+    popoverOpen.value &&
+    !popoverAnchor.value?.contains(event.target as Node) &&
+    !document.getElementById('build-requirements')?.contains(event.target as Node)
+  )
+    popoverOpen.value = false;
+}
+onMounted(() => document.addEventListener('pointerdown', outside, true));
+onBeforeUnmount(() => {
+  keepPopover();
+  document.removeEventListener('pointerdown', outside, true);
+});
 const available = computed(() => materials.accessSnapshot().available);
 const cards = computed(() =>
   orderBlueprints(buildings.availableBlueprints).map((source) => {
@@ -71,15 +114,6 @@ const filtered = computed(() => {
 const active = computed(
   () => filtered.value.find(({ bp }) => bp.id === choice.value) ?? filtered.value[0]
 );
-const costStrip = computed(() => {
-  const design = active.value;
-  if (!design || design.usingKit) return [];
-  return design.funded
-    ? design.cost
-    : design.cost
-        .filter((row) => row.stock < row.amount)
-        .map((row) => ({ ...row, amount: row.amount - row.stock }));
-});
 const production = useProductionStore();
 const auto = ref(true);
 const queueing = ref(false),
@@ -94,7 +128,6 @@ watch(
   () => {
     supplying.value = false;
     queueError.value = '';
-    expanded.value = false;
     if (quote.value) quote.value.scrollTop = 0;
   }
 );
@@ -120,6 +153,7 @@ function carry(id: string, event: CatalogDrag) {
     lastScroll = rack.value?.scrollTop ?? 0;
     choice.value = id;
   }
+  popoverOpen.value = false;
   dragging.value = event.phase === 'move';
   pinned.value = dragging.value;
   emit('carry', id, event);
@@ -127,6 +161,7 @@ function carry(id: string, event: CatalogDrag) {
 function plan(id: string) {
   if (props.locked || queueing.value) return;
   lastScroll = rack.value?.scrollTop ?? 0;
+  popoverOpen.value = false;
   emit('choose', id);
 }
 const touch = ref(window.matchMedia?.('(hover: none)').matches ?? false);
@@ -134,7 +169,8 @@ function hover(event: PointerEvent, id: string) {
   // Reopening under a stationary cursor should keep the previous selection.
   if (event.pointerType !== 'mouse' || pinned.value || supplying.value || queueing.value) return;
   touch.value = false;
-  choice.value = id;
+  dismissed.value = '';
+  inspectCard(id, event);
 }
 function pointerDown(event: PointerEvent) {
   touchDown = event.pointerType === 'touch';
@@ -142,6 +178,7 @@ function pointerDown(event: PointerEvent) {
 }
 watch([group, search, availableOnly], () => {
   filtersOpen.value = false;
+  popoverOpen.value = false;
   if (rack.value) rack.value.scrollTop = 0;
   pinned.value = false;
   choice.value = filtered.value[0]?.bp.id ?? '';
@@ -149,25 +186,31 @@ watch([group, search, availableOnly], () => {
 watch(
   () => props.open,
   async (open) => {
-    if (!open) return;
+    if (!open) {
+      popoverOpen.value = false;
+      return;
+    }
     filtersOpen.value = false;
-    expanded.value = false;
     pinned.value = false;
     choice.value = props.current;
     await nextTick();
     if (rack.value) {
       rack.value.scrollTop = lastScroll;
-      rack.value.querySelector('[aria-describedby]')?.scrollIntoView?.({ block: 'nearest' });
+      rack.value
+        .querySelector<HTMLElement>(`[data-testid="blueprint-${choice.value}"]`)
+        ?.scrollIntoView?.({ block: 'nearest' });
     }
   }
 );
 onMounted(() => {
   if (props.current)
-    rack.value?.querySelector('[aria-describedby]')?.scrollIntoView?.({ block: 'nearest' });
+    rack.value
+      ?.querySelector<HTMLElement>(`[data-testid="blueprint-${choice.value}"]`)
+      ?.scrollIntoView?.({ block: 'nearest' });
 });
 function select(event: MouseEvent, id: string) {
   pinned.value = true;
-  choice.value = id;
+  inspectCard(id, event, true);
   // On touch the first tap inspects the cost. Mouse and keyboard already saw it on hover/focus.
   const inspect =
     (event as PointerEvent).pointerType === 'touch' || (event.detail > 0 && touchDown);
@@ -179,11 +222,6 @@ function confirm(id: string) {
   if (props.locked || !card?.funded || (!card.usingKit && !materials.canFund(card.bp.resourceCost)))
     return;
   plan(id);
-}
-function toggleDetails() {
-  expanded.value = !expanded.value;
-  filtersOpen.value = false;
-  if (quote.value) quote.value.scrollTop = 0;
 }
 function clear() {
   group.value = 'all';
@@ -199,7 +237,7 @@ function clear() {
     aria-label="Structure marketplace"
     data-testid="structure-market"
   >
-    <div class="browse" :class="{ filtersOpen }" :inert="expanded">
+    <div class="browse" :class="{ filtersOpen }">
       <div class="heading">
         <h2>
           <WorldBuildIcon name="structures" /> Structures <small>{{ filtered.length }}</small>
@@ -255,191 +293,247 @@ function clear() {
         </button>
       </nav>
     </div>
-    <div class="rack" ref="rack" :inert="expanded">
-      <template v-for="({ bp, funded, cost }, index) in filtered" :key="bp.id">
-        <h3
-          class="journey-group"
-          v-if="
-            !index ||
-            blueprintJourney(filtered[index - 1].bp.id).stage !== blueprintJourney(bp.id).stage
-          "
-        >
-          {{ blueprintJourney(bp.id).stage }} · {{ blueprintJourney(bp.id).label }}
-        </h3>
-        <CatalogCard
-          :blueprint="bp"
-          @carry="carry(bp.id, $event)"
-          class="model"
-          type="button"
-          :aria-label="bp.name"
-          :aria-pressed="funded && active?.bp.id === bp.id"
-          :aria-disabled="locked"
-          :class="{ unfunded: !funded }"
-          :aria-describedby="active?.bp.id === bp.id ? 'build-requirements' : undefined"
-          :data-testid="'blueprint-' + bp.id"
-          :disabled="locked"
-          @pointermove="hover($event, bp.id)"
-          @pointerdown="pointerDown"
-          @focus="choice = bp.id"
-          @click="select($event, bp.id)"
-        >
-          <small class="tier"
-            >{{ blueprintJourney(bp.id).stage }} · {{ blueprintJourney(bp.id).label }}</small
+    <div class="rack" ref="rack">
+      <CatalogGrid>
+        <template v-for="({ bp, funded }, index) in filtered" :key="bp.id">
+          <h3
+            class="journey-group"
+            v-if="
+              !index ||
+              blueprintJourney(filtered[index - 1].bp.id).stage !== blueprintJourney(bp.id).stage
+            "
           >
-          <WorldBuildIcon v-if="funded" class="funded" name="check" />
-          <span class="title">
-            {{ bp.name }}
-            <span v-if="active?.bp.id === bp.id && active.usingKit" class="card-cost"
-              >1 kit from pack</span
-            >
-            <span v-else-if="active?.bp.id === bp.id" class="card-cost" aria-hidden="true">
-              <span v-for="row in cost" :key="row.name" :class="{ short: row.stock < row.amount }">
-                <ResourceItemIcon :item="row.name" decorative />{{ row.amount }}
-              </span>
+            {{ blueprintJourney(bp.id).stage }} · {{ blueprintJourney(bp.id).label }}
+          </h3>
+          <CatalogCard
+            :blueprint="bp"
+            @carry="carry(bp.id, $event)"
+            class="model"
+            data-catalog-tile
+            type="button"
+            :aria-label="bp.name"
+            :aria-pressed="funded && active?.bp.id === bp.id"
+            :aria-disabled="locked"
+            :class="{ unfunded: !funded }"
+            :aria-describedby="
+              popoverOpen && active?.bp.id === bp.id ? 'build-requirements' : undefined
+            "
+            aria-haspopup="dialog"
+            :aria-expanded="popoverOpen && active?.bp.id === bp.id"
+            :data-testid="'blueprint-' + bp.id"
+            :disabled="locked"
+            @pointermove="hover($event, bp.id)"
+            @pointerdown="pointerDown"
+            @pointerleave="leavePopover"
+            @focus="inspectCard(bp.id, $event)"
+            @focusout="leavePopover"
+            @click="select($event, bp.id)"
+          >
+            <WorldBuildIcon v-if="funded" class="funded" name="check" />
+            <span class="title">
+              <span class="caption">{{ bp.name }}</span>
             </span>
-          </span>
-        </CatalogCard>
-      </template>
-      <div v-if="!filtered.length" class="empty">
-        <span>No matching structures</span>
-        <button @click="clear">Clear filters</button>
-      </div>
-    </div>
-    <section
-      class="quote"
-      ref="quote"
-      :class="{ expanded }"
-      v-if="active"
-      id="build-requirements"
-      data-testid="blueprint-cost"
-      :data-blueprint-id="active.bp.id"
-    >
-      <div class="heading">
-        <h3>{{ active.bp.name }}</h3>
-        <button
-          v-if="!active.funded"
-          type="button"
-          data-testid="plan-blueprint"
-          :disabled="locked || queueing"
-          @click="plan(active.bp.id)"
-        >
-          <WorldBuildIcon name="pin" />Plan in 3D
-        </button>
-        <span v-else-if="!touch" class="desktop-hint">Click or drag into 3D</span>
-        <button
-          v-else
-          class="preview"
-          type="button"
-          data-testid="preview-blueprint"
-          :disabled="locked"
-          @click="confirm(active.bp.id)"
-        >
-          Preview
-        </button>
-        <button
-          type="button"
-          class="expand"
-          :aria-expanded="expanded"
-          :aria-label="expanded ? 'Back to structures' : 'Show building details'"
-          @click="toggleDetails"
-        >
-          <WorldBuildIcon :name="expanded ? 'back' : 'info'" />
-          <span>{{ expanded ? 'Back' : 'Details' }}</span>
-        </button>
-      </div>
-      <div class="cost-strip" v-if="!expanded">
-        <template v-if="active.usingKit">1 kit from pack</template>
-        <template v-else-if="costStrip.length">
-          <b>{{ active.funded ? 'Cost' : 'Need' }}</b>
-          <span v-for="row in costStrip" :key="row.name" :class="{ short: !active.funded }">
-            <ResourceItemIcon :item="row.name" />{{ row.amount }}
-          </span>
+          </CatalogCard>
         </template>
-        <template v-else>No materials required</template>
-      </div>
-      <div v-if="supply" class="supply-actions" @pointerenter="pinned = false">
-        <button
-          type="button"
-          class="supply-toggle"
-          :aria-expanded="supplying"
-          @click="supplying = !supplying"
-        >
-          <WorldBuildIcon name="cargo" />{{ supplying ? 'Hide steps' : 'How to supply' }}
-        </button>
-        <label
-          v-if="supply.canHaul && !supply.request && !supply.issues.length && supply.planned.length"
-          class="auto"
-          title="Stage pack inputs in storage. Use connected belts and available Terr-D rovers."
-        >
-          <input type="checkbox" v-model="auto" />
-          <WorldBuildIcon :name="supply.rover ? 'rover' : 'belt'" />Auto haul
-        </label>
-        <button
-          v-if="
-            !supply.issues.length &&
-            (supply.planned.length || (supply.canHaul && !supply.request && auto))
-          "
-          type="button"
-          class="preview"
-          :disabled="locked || queueing"
-          :title="
-            supply.canHaul && auto
-              ? 'Stage ingredients in storage and haul to and from machines'
-              : 'Queue batches for manual loading'
-          "
-          @click="queue"
-        >
-          <WorldBuildIcon name="supply" />{{
-            supply.planned.length ? 'Queue missing materials' : 'Start hauling'
-          }}
-        </button>
-        <button
-          v-if="
-            supply.request ||
-            supply.sources.length ||
-            supply.collect.length ||
-            supply.steps.some((s) => s.stage !== 'planned')
-          "
-          type="button"
-          @click="emit('track', active.bp.id)"
-        >
-          <WorldBuildIcon name="center" />Track in 3D
-        </button>
-        <small v-if="queueError" role="alert">{{ queueError }}</small>
-        <small v-else-if="supply.issues.length">{{ supply.issues[0] }}</small>
-      </div>
-      <WorldSupply
-        v-if="!active.funded && supplying"
-        :cost="active.bp.resourceCost"
-        :locked="locked"
-        @make="(id, count) => emit('make', id, count)"
-        @survey="emit('survey')"
-      />
-      <p class="journey-hint">
-        {{ blueprintJourney(active.bp.id).hint }} {{ blueprintPower(active.bp) }}.
-      </p>
-      <p v-if="!supplying">{{ active.bp.description }}</p>
-      <div v-if="active.usingKit" class="kit-quote">
-        <b>1 kit from pack</b> Terrain fill depends on the site.
-      </div>
-      <template v-else>
-        <div class="cost-header"><b>Materials</b><span>Available / required</span></div>
-        <div class="bill">
-          <span
-            v-for="row in active.cost"
-            :key="row.name"
-            :class="{ short: row.stock < row.amount }"
-          >
-            <ResourceItemIcon :item="row.name" decorative />
-            <span>{{ row.name }}</span> <b>{{ row.stock }} / {{ row.amount }}</b>
-          </span>
-          <span v-if="!active.cost.length">No materials required</span>
+        <div v-if="!filtered.length" class="empty">
+          <span>No matching structures</span>
+          <button @click="clear">Clear filters</button>
         </div>
-      </template>
-    </section>
+      </CatalogGrid>
+    </div>
+    <CatalogPopover
+      id="build-requirements"
+      :open="popoverOpen && !!active && open"
+      :anchor="popoverAnchor"
+      :label="active?.bp.name ?? 'Structure details'"
+      @close="closePopover"
+      @enter="keepPopover"
+      @leave="leavePopover"
+    >
+      <section
+        class="structure-details"
+        ref="quote"
+        v-if="active"
+        data-testid="blueprint-cost"
+        :data-blueprint-id="active.bp.id"
+      >
+        <div class="heading">
+          <button
+            v-if="!active.funded"
+            type="button"
+            data-testid="plan-blueprint"
+            :disabled="locked || queueing"
+            @click="plan(active.bp.id)"
+          >
+            <WorldBuildIcon name="pin" />Plan in 3D
+          </button>
+          <button
+            v-else
+            type="button"
+            class="preview"
+            data-testid="preview-blueprint"
+            :disabled="locked"
+            @click="confirm(active.bp.id)"
+          >
+            <WorldBuildIcon name="pin" />Preview in 3D
+          </button>
+        </div>
+        <div v-if="supply" class="supply-actions">
+          <button
+            type="button"
+            class="supply-toggle"
+            :aria-expanded="supplying"
+            @click="supplying = !supplying"
+          >
+            <WorldBuildIcon name="cargo" />{{ supplying ? 'Hide steps' : 'How to supply' }}
+          </button>
+          <label
+            v-if="
+              supply.canHaul && !supply.request && !supply.issues.length && supply.planned.length
+            "
+            class="auto"
+            title="Stage pack inputs in storage. Use connected belts and available Terr-D rovers."
+          >
+            <input type="checkbox" v-model="auto" />
+            <WorldBuildIcon :name="supply.rover ? 'rover' : 'belt'" />Auto haul
+          </label>
+          <button
+            v-if="
+              !supply.issues.length &&
+              (supply.planned.length || (supply.canHaul && !supply.request && auto))
+            "
+            type="button"
+            class="preview"
+            :disabled="locked || queueing"
+            :title="
+              supply.canHaul && auto
+                ? 'Stage ingredients in storage and haul to and from machines'
+                : 'Queue batches for manual loading'
+            "
+            @click="queue"
+          >
+            <WorldBuildIcon name="supply" />{{
+              supply.planned.length ? 'Queue missing materials' : 'Start hauling'
+            }}
+          </button>
+          <button
+            v-if="
+              supply.request ||
+              supply.sources.length ||
+              supply.collect.length ||
+              supply.steps.some((s) => s.stage !== 'planned')
+            "
+            type="button"
+            @click="emit('track', active.bp.id)"
+          >
+            <WorldBuildIcon name="center" />Track in 3D
+          </button>
+          <small v-if="queueError" role="alert">{{ queueError }}</small>
+          <small v-else-if="supply.issues.length">{{ supply.issues[0] }}</small>
+        </div>
+        <WorldSupply
+          v-if="!active.funded && supplying"
+          :cost="active.bp.resourceCost"
+          :locked="locked"
+          @make="(id, count) => emit('make', id, count)"
+          @survey="emit('survey')"
+        />
+        <p class="journey-hint">
+          {{ blueprintJourney(active.bp.id).hint }} {{ blueprintPower(active.bp) }}.
+        </p>
+        <p v-if="!supplying">{{ active.bp.description }}</p>
+        <div v-if="active.usingKit" class="kit-quote">
+          <b>1 kit from pack</b> Terrain fill depends on the site.
+        </div>
+        <template v-else>
+          <div class="cost-header"><b>Materials</b><span>Available / required</span></div>
+          <div class="bill">
+            <span
+              v-for="row in active.cost"
+              :key="row.name"
+              :class="{ short: row.stock < row.amount }"
+            >
+              <ResourceItemIcon :item="row.name" decorative />
+              <span>{{ row.name }}</span> <b>{{ row.stock }} / {{ row.amount }}</b>
+            </span>
+            <span v-if="!active.cost.length">No materials required</span>
+          </div>
+        </template>
+      </section>
+    </CatalogPopover>
   </section>
 </template>
 <style scoped>
+.structure-details {
+  color: #e0f0f7;
+  font: 13px/1.4 system-ui;
+  min-width: 0;
+}
+.structure-details .heading {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.structure-details button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid #52778a;
+  border-radius: 6px;
+  background: #173747;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.structure-details button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.structure-details button :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.structure-details .preview {
+  background: #7cdded;
+  color: #08212e;
+}
+.structure-details p {
+  margin: 8px 0;
+}
+.structure-details .bill {
+  display: grid;
+  gap: 6px;
+}
+.structure-details .bill > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.structure-details .bill > span > span {
+  flex: 1;
+}
+.structure-details .bill .short {
+  color: #ffb986;
+}
+.structure-details .cost-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #acc7d6;
+  margin-bottom: 6px;
+}
+.structure-details .supply-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.structure-details label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .supply-actions:not(:empty) {
   display: flex;
   flex-wrap: wrap;
@@ -474,12 +568,12 @@ function clear() {
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(0, 1fr);
   color: #e5f4ff;
   background: #0b1c29;
   border-radius: inherit;
   overflow: hidden;
-  --gutter: 16px;
+  --gutter: 8px;
 }
 .heading,
 .stock,
@@ -606,8 +700,7 @@ function clear() {
   border-color: currentColor;
 }
 .market .rack {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: block;
   grid-auto-rows: max-content;
   align-content: start;
   overflow: auto;
@@ -653,10 +746,16 @@ function clear() {
   align-items: center;
   gap: 3px;
   box-sizing: border-box;
-  height: 54px;
-  padding: 3px 8px 6px;
-  font: 550 13px/1.2 system-ui;
+  height: 36px;
+  padding: 2px 4px;
+  font: 500 11px/1.2 system-ui;
   overflow-wrap: anywhere;
+}
+.model .caption {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .card-cost,
 .card-cost > span {
@@ -717,15 +816,6 @@ function clear() {
   padding: 28px 12px;
   color: #b6cfdd;
 }
-.quote {
-  box-sizing: border-box;
-  border-top: 1px solid #40677e;
-  background: #102738;
-  padding: 10px var(--gutter) 14px;
-  max-height: min(37dvh, 40cqh);
-  overflow: auto;
-  overscroll-behavior: contain;
-}
 .market button.preview {
   background: #80e5ff;
   color: #052232;
@@ -734,30 +824,6 @@ function clear() {
   font-weight: 650;
   min-width: 92px;
   min-height: 40px;
-}
-.quote .heading {
-  min-height: 44px;
-}
-.quote .heading button {
-  min-height: 44px;
-  flex: none;
-}
-.market .quote.expanded {
-  position: absolute;
-  inset: 0;
-  max-height: none;
-  z-index: 2;
-  padding-top: 0;
-}
-.market .quote.expanded .heading {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: inherit;
-  padding-block: 4px;
-}
-.market .quote.expanded p {
-  display: block;
 }
 .market button.expand,
 .market .browse button.filters {
@@ -828,12 +894,6 @@ function clear() {
 }
 /* One visible row of costs. Open Details for the full bill and supply controls. */
 @media (max-width: 820px), (pointer: coarse), (max-height: 600px) {
-  .market .quote:not(.expanded) > :not(.heading, .cost-strip) {
-    display: none;
-  }
-  .market .quote:not(.expanded) {
-    padding-block: 4px;
-  }
   .market .cost-strip {
     display: flex;
     align-items: center;
@@ -857,9 +917,6 @@ function clear() {
     width: 23px;
     height: 23px;
   }
-  .market .quote.expanded {
-    scroll-padding-top: 60px;
-  }
   @container (min-height: 281px) {
     /* The footer shows missing amounts. Keep the same items from appearing
        twice with different counts on a partially funded design. */
@@ -868,10 +925,6 @@ function clear() {
     }
   }
   @container (min-width: 300px) {
-    .market .quote button.expand {
-      width: auto;
-      padding-inline: 8px;
-    }
     .market button.expand span {
       display: inline;
     }
@@ -915,9 +968,6 @@ function clear() {
   .model .title {
     font-size: 12px;
     padding: 2px 6px 5px;
-  }
-  .market .quote {
-    padding-block: 6px 8px;
   }
   .market button.preview {
     min-height: 44px;
@@ -969,12 +1019,6 @@ function clear() {
   .market .bill {
     grid-template-columns: 1fr;
   }
-  .quote .heading {
-    gap: 4px;
-  }
-  .quote .heading button {
-    padding-inline: 6px;
-  }
   .market h3 {
     font-size: 14px;
   }
@@ -1008,9 +1052,6 @@ function clear() {
   .market .model :deep(.stage) {
     max-height: 84px;
   }
-  .market .quote {
-    padding-block: 4px;
-  }
 }
 @container (max-height: 360px) {
   .market .browse {
@@ -1034,12 +1075,6 @@ function clear() {
   .market .browse:not(.filtersOpen) :is(.heading, nav) {
     display: none;
   }
-  .market .quote:not(.expanded) h3 {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
   .market .model :deep(.stage) {
     max-height: 72px;
   }
@@ -1051,11 +1086,6 @@ function clear() {
 @container (max-height: 360px) and (min-width: 370px) {
   .market .rack {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-@container (max-height: 280px) {
-  .market .quote:not(.expanded) .cost-strip {
-    display: none;
   }
 }
 .market.dragging {
