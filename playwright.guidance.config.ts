@@ -15,6 +15,7 @@ export default defineConfig({
   outputDir: process.env.GUIDANCE_QA_OUTPUT || 'test-results/guidance/production',
   reporter: [['line'], ['json', { outputFile: `${process.env.GUIDANCE_QA_OUTPUT || 'test-results/guidance/production'}/report.json` }]],
   use: {
+    headless: false,
     baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure', video: 'retain-on-failure',
     launchOptions: {
       executablePath: process.env.SYSTEM_CHROMIUM || '/usr/bin/chromium-browser',
