@@ -48,17 +48,17 @@
         @blur="releaseButtonKeys"
       >
         <ActionFeedback :action="action" />
-        <WorldBuildIcon v-if="!action.resourceItemId" :name="action.icon || 'info'" />
-        <span class="copy">
-          <ActionLabel class="text" :action="action" />
-          <small v-if="action.detail">{{ action.detail }}</small>
-        </span>
-        <span class="action-status">
+        <span v-if="shortcut(action.key) || feedback.remainingMs > 0" class="action-status">
           <small v-if="feedback.remainingMs > 0" class="cooldown-countdown" aria-hidden="true">{{
             cooldownLabel()
           }}</small>
           <kbd class="key" v-else-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
         </span>
+        <span class="copy">
+          <ActionLabel class="text" :action="action" />
+          <small v-if="action.detail">{{ action.detail }}</small>
+        </span>
+        <WorldBuildIcon v-if="!action.resourceItemId" :name="action.icon || 'info'" />
       </button>
     </template>
     <div
@@ -66,8 +66,8 @@
       class="tooltip-content resource-action completed-resource-action"
       aria-label="Completed resource action"
     >
-      <span class="copy"><ActionLabel class="text" :action="completedOnly" /></span>
       <span class="action-status" aria-hidden="true">✓</span>
+      <span class="copy"><ActionLabel class="text" :action="completedOnly" /></span>
     </div>
     <span
       v-if="receiptAnnouncement"
@@ -315,11 +315,7 @@ export default defineComponent({
     cursor: pointer;
     user-select: none;
     -webkit-touch-callout: none;
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) auto;
-    &.resource-action {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
+    display: flex;
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
@@ -334,7 +330,8 @@ export default defineComponent({
       text-align: right;
       display: flex;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: center;
+      flex: none;
     }
     .cooldown-countdown {
       color: #caffec;
@@ -368,11 +365,13 @@ export default defineComponent({
       color: #91e7e4;
       width: 17px;
       height: 17px;
+      flex: none;
     }
     .copy {
       min-width: 0;
       display: grid;
       gap: 2px;
+      flex: 1;
     }
     small {
       color: #b8d5e4;
