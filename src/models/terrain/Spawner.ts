@@ -2,6 +2,7 @@ import { Vector3, Scene, Mesh, SceneLoader, AbstractMesh } from '@babylonjs/core
 import { ResourceNode, VertexProperties, useTerrainStore } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import alea from 'alea';
+import type { ReportResourceChange } from '@/services/ActionFeedback';
 
 /**
  * Base abstract Spawner class that all specific spawners will extend.
@@ -190,7 +191,8 @@ export abstract class Spawner {
     nodeId: string,
     playerId: string,
     mesh: AbstractMesh,
-    hitPoint?: Vector3
+    hitPoint?: Vector3,
+    report?: ReportResourceChange
   ): Promise<boolean> {
     if (!mesh.metadata) return false;
 
@@ -201,7 +203,7 @@ export abstract class Spawner {
     pendingNodes.add(node);
     try {
       // Handle the interaction based on the resource type
-      const success = await this.handleResourceInteraction(node, playerId, mesh, hitPoint);
+      const success = await this.handleResourceInteraction(node, playerId, mesh, hitPoint, report);
 
       if (success) {
         // Update the resource node state
@@ -236,7 +238,8 @@ export abstract class Spawner {
     node: ResourceNode,
     playerId: string,
     mesh: AbstractMesh,
-    hitPoint?: Vector3
+    hitPoint?: Vector3,
+    report?: ReportResourceChange
   ): Promise<boolean>;
 
   /**

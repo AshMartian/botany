@@ -1,5 +1,7 @@
 import { useColonyStore } from '@/stores/colonyStore';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
+import type { ReportResourceChange } from '@/services/ActionFeedback';
+import type { AbstractMesh } from '@babylonjs/core';
 import {
   Vector3,
   Scene,
@@ -237,7 +239,10 @@ export class WaterSpawner extends Spawner {
 
   protected async handleResourceInteraction(
     node: ResourceNode,
-    playerId: string
+    playerId: string,
+    _mesh?: AbstractMesh,
+    _hitPoint?: Vector3,
+    report?: ReportResourceChange
   ): Promise<boolean> {
     // Create water item (5-10 units per collection)
     const waterAmount = 5 + Math.floor(Math.random() * 6);
@@ -246,6 +251,7 @@ export class WaterSpawner extends Spawner {
     // Add to player inventory
     if ((await this.inventoryStore.addItem(playerId, water.serialize())) !== waterAmount)
       return false;
+    report?.([{ itemId: water.id, delta: waterAmount }]);
     useColonyStore().earn(1);
 
     return true;

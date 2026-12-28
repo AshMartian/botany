@@ -2,7 +2,14 @@ import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
-import { actionIdentity, clearActionFeedback, showActionFeedback } from './ActionFeedback';
+import {
+  actionIdentity,
+  clearActionFeedback,
+  showActionFeedback,
+  clearResourceFeedback,
+  completeResourceAction,
+  type ReportResourceChange,
+} from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { centerViewRay } from '@/models/scene/ViewRay';
@@ -48,7 +55,7 @@ export interface InteractionHandler {
   // Single-action providers can keep their existing label callback.
   getInteractionText?: (hit: PickingInfo | null) => [string, string?, number?];
   icon?: ActionIcon;
-  onInteract: (hit: PickingInfo | null, key?: string) => void;
+  onInteract: (hit: PickingInfo | null, key?: string, report?: ReportResourceChange) => void;
   endStroke?: () => void;
   priority?: number;
 }
@@ -68,7 +75,11 @@ export function collectPrompt(prompts: Prompts, text: string, key: string, prior
 
 function provide(prompts: Prompts, handler: InteractionHandler, hit: PickingInfo | null) {
   const metadata = hit?.pickedMesh?.metadata;
-  const targetId = metadata?.station?.buildingId ?? metadata?.buildingId;
+  const targetId =
+    metadata?.station?.buildingId ??
+    metadata?.buildingId ??
+    metadata?.dropId ??
+    metadata?.resourceId;
   if (handler.getActions) {
     const actions = handler.getActions(hit);
     for (let slot = 0; slot < actions.length; slot++) {
@@ -136,6 +147,7 @@ class CrosshairService {
   private isInteractionReady = true;
   private interactionCooldown = 500; // milliseconds
   private isInitialized = false;
+  private generation = 0;
   private cooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
@@ -401,7 +413,13 @@ class CrosshairService {
   private targetIdentity(): unknown {
     const mesh = this.currentHit?.pickedMesh;
     if (mesh?.metadata?.isTerrainChunk || mesh?.metadata?.volumetricTerrain) return 'terrain';
-    return mesh?.metadata?.buildingId ?? mesh?.metadata?.station?.buildingId ?? mesh?.uniqueId;
+    return (
+      mesh?.metadata?.buildingId ??
+      mesh?.metadata?.station?.buildingId ??
+      mesh?.metadata?.dropId ??
+      mesh?.metadata?.resourceId ??
+      mesh?.uniqueId
+    );
   }
 
   /** Each key or pointer owns its hold. Never carry a hold onto another target/tool. */
@@ -474,10 +492,21 @@ class CrosshairService {
       return false;
     for (const handler of this.interactionHandlers) {
       if (handler === this.surveyHandler || !handler.canInteract(hit)) continue;
-      handler.onInteract(hit, 'F');
+      const prompts: Prompts = [];
+      provide(prompts, handler, hit);
+      const action = prompts.find((a) => a.key === 'F');
+      handler.onInteract(hit, 'F', action ? this.resourceReporter(action) : undefined);
       return true;
     }
     return false;
+  }
+
+  private resourceReporter(action: Prompts[number]): ReportResourceChange {
+    const generation = this.generation;
+    return (changes) => {
+      if (this.isInitialized && generation === this.generation)
+        completeResourceAction({ ...action, icon: action.icon ?? 'info' }, changes);
+    };
   }
 
   /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */
@@ -520,7 +549,7 @@ class CrosshairService {
         clearActionFeedback();
         this.repeatHeldActions();
       }, duration);
-      handler.onInteract(this.currentHit, pressedKey);
+      handler.onInteract(this.currentHit, pressedKey, this.resourceReporter(displayed));
       if (!held) handler.endStroke?.();
       if (isGameplayInputBlocked()) this.releaseTool();
       return true;
@@ -584,6 +613,8 @@ class CrosshairService {
    * Clean up resources when no longer needed
    */
   public dispose(): void {
+    this.generation++;
+    clearResourceFeedback();
     if (this.isInitialized) {
       useMachineGlanceStore().aim();
       useMachineControlsStore().connected = false;

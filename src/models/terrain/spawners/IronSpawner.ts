@@ -2,6 +2,7 @@ import { registerDistancePickup } from '@/models/building/BuildingBounds';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { useColonyStore } from '@/stores/colonyStore';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
+import type { ReportResourceChange } from '@/services/ActionFeedback';
 import {
   AbstractMesh,
   Color4,
@@ -38,7 +39,7 @@ export function attachIronDistanceModel(pickup: Mesh, source: Mesh) {
   distant.receiveShadows = true;
   distant.isPickable = false;
   pickup.addLODLevel(24, distant);
-  registerDistancePickup(pickup,distant,source);
+  registerDistancePickup(pickup, distant, source);
   pickup.onDisposeObservable.addOnce(() => {
     pickup.removeLODLevel(distant);
     distant.dispose();
@@ -643,7 +644,8 @@ export class IronSpawner extends Spawner {
     node: ResourceNode,
     playerId: string,
     mesh: AbstractMesh,
-    hitPoint?: Vector3
+    hitPoint?: Vector3,
+    report?: ReportResourceChange
   ): Promise<boolean> {
     // For loose iron, collect the whole item
     if (node.loose) {
@@ -652,6 +654,7 @@ export class IronSpawner extends Spawner {
 
       // Add to player inventory
       if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== 1) return false;
+      report?.([{ itemId: iron.id, delta: 1 }]);
       useColonyStore().earn(1);
 
       // Mark as mined so it disappears
@@ -676,6 +679,7 @@ export class IronSpawner extends Spawner {
         // Add to player inventory
         if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== mineAmount)
           return false;
+        report?.([{ itemId: iron.id, delta: mineAmount }]);
         useColonyStore().earn(1);
 
         // Reduce the deposit quantity

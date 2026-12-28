@@ -7,7 +7,9 @@ test.beforeEach(async ({ context, baseURL }) => {
 });
 async function enter(page: Page, shovel = false) {
   await page.goto('/?quality=low');
-  await page.locator('.play .button').first().tap();
+  const play = page.locator('.play .button').first();
+  if (await page.evaluate(() => navigator.maxTouchPoints > 0)) await play.tap();
+  else await play.click();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
   if (shovel)
@@ -80,6 +82,41 @@ const regolith = (page: Page) =>
       .reduce((sum: number, i: any) => sum + i.quantity, 0);
   });
 
+async function observeCompletions(page: Page) {
+  await page.evaluate(() => {
+    const w = window as any,
+      seen = new Set<string>();
+    w.completedResources = [];
+    w.completionObserver = new MutationObserver(() => {
+      for (const badge of document.querySelectorAll<HTMLElement>(
+        '.resource-quantity[data-phase="completed"]'
+      )) {
+        const seq = badge.dataset.sequence;
+        if (!seq || seen.has(seq)) continue;
+        const id = badge.parentElement?.querySelector('img')?.dataset.itemId;
+        const inv = (
+          document.querySelector('#app') as any
+        ).__vue_app__.config.globalProperties.$pinia._s.get('inventory');
+        seen.add(seq);
+        w.completedResources.push({
+          sequence: seq,
+          itemId: id,
+          delta: Number(badge.dataset.delta),
+          quantity: inv.items
+            .filter((i: any) => i.id === id)
+            .reduce((n: number, i: any) => n + i.quantity, 0),
+        });
+      }
+    });
+    w.completionObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-phase', 'data-sequence'],
+    });
+  });
+}
+
 for (const input of ['touch', 'keyboard'] as const)
   test(`${input} hold repeats real shovel impacts, shows cooldown feedback and stops on release`, async ({
     page,
@@ -92,6 +129,7 @@ for (const input of ['touch', 'keyboard'] as const)
     await aimShovel(page);
     const action = page.getByRole('button', { name: /^Dig ·/ });
     await expect(action).toBeVisible();
+    await observeCompletions(page);
     await expect(action.locator('.action-label > span:first-child')).toHaveText('Dig');
     await expect(action.locator('.resource-quantity')).toHaveText(/^\+\d+$/);
     const icon = action.locator('.resource-item-icon[data-item-id="regolith"]');
@@ -124,6 +162,19 @@ for (const input of ['touch', 'keyboard'] as const)
     const settled = await regolith(page);
     await page.waitForTimeout(1200);
     expect(await regolith(page)).toBe(settled);
+    const completed = await page.evaluate(() => (window as any).completedResources);
+    expect(completed.length).toBeGreaterThanOrEqual(2);
+    let previous = before;
+    for (const receipt of completed) {
+      expect(receipt.itemId).toBe('regolith');
+      expect(receipt.delta).toBe(receipt.quantity - previous);
+      previous = receipt.quantity;
+    }
+    expect(previous).toBe(settled);
+    await info.attach('completed-resource-receipts', {
+      body: JSON.stringify(completed),
+      contentType: 'application/json',
+    });
     await expect(page.locator('.cooldown-countdown')).toHaveCount(0);
     for (const viewport of [
       { width: 375, height: 667 },
@@ -158,6 +209,68 @@ for (const input of ['touch', 'keyboard'] as const)
       contentType: 'application/json',
     });
   });
+
+test.describe('wide action rows', () => {
+  test.use({ isMobile: false, hasTouch: false, viewport: { width: 1280, height: 800 } });
+  test('completed Raise shows the actual cost and wide rows use their full width', async ({
+    page,
+  }, info) => {
+    await enter(page, true);
+    await aimShovel(page);
+    await page.evaluate(async () => {
+      const inv = (
+        document.querySelector('#app') as any
+      ).__vue_app__.config.globalProperties.$pinia._s.get('inventory');
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 5));
+    });
+    await page.keyboard.press('KeyR');
+    const action = page.getByRole('button', { name: /^Raise ·/ });
+    await expect(action).toBeVisible();
+    await observeCompletions(page);
+    const before = await regolith(page);
+    await page.keyboard.press('KeyF');
+    await expect.poll(() => regolith(page), { timeout: 15000 }).toBeLessThan(before);
+    await expect
+      .poll(() => page.evaluate(() => (window as any).completedResources.length))
+      .toBeGreaterThanOrEqual(1);
+    const receipts = await page.evaluate(() => (window as any).completedResources);
+    expect(receipts[0].delta).toBe((await regolith(page)) - before);
+    expect(receipts[0].delta).toBeLessThan(0);
+    await expect(action.locator('.resource-quantity')).toHaveClass(/cost/);
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await page.setViewportSize(viewport);
+      const geometry = await action.evaluate((button) => {
+        const b = button.getBoundingClientRect(),
+          p = button.parentElement!.getBoundingClientRect();
+        const text = button.querySelector('.action-label > span')!.getBoundingClientRect();
+        const icon = button.querySelector('.resource-item-icon')!.getBoundingClientRect();
+        const key = button.querySelector('.action-status')!.getBoundingClientRect();
+        const style = getComputedStyle(button),
+          ps = getComputedStyle(button.parentElement!);
+        return {
+          width: b.width,
+          available: p.width - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight) - 2,
+          textIconGap: icon.left - text.right,
+          keyGap: b.right - key.right,
+          padding: parseFloat(style.paddingRight),
+          iconKeyGap: key.left - icon.right,
+        };
+      });
+      expect(Math.abs(geometry.width - geometry.available)).toBeLessThan(3);
+      expect(geometry.textIconGap).toBeGreaterThanOrEqual(12);
+      expect(geometry.iconKeyGap).toBeGreaterThanOrEqual(12);
+      expect(geometry.keyGap).toBeLessThanOrEqual(geometry.padding + 2);
+      await info.attach('wide-row-' + viewport.width, {
+        body: JSON.stringify(geometry),
+        contentType: 'application/json',
+      });
+      await page.screenshot({ path: info.outputPath('wide-row-' + viewport.width + '.png') });
+    }
+  });
+});
 
 test('tablet trackpad rotates after WASD, left clicks, right clicks and touch changes', async ({
   page,

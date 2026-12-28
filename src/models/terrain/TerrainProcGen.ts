@@ -99,7 +99,7 @@ export default class TerrainProcGen {
           },
         ];
       },
-      onInteract: async (hit) => {
+      onInteract: async (hit, _key, report) => {
         const mesh = hit?.pickedMesh;
         if (!mesh?.metadata?.resourceId) return;
 
@@ -121,7 +121,13 @@ export default class TerrainProcGen {
               return;
           }
           // Use the spawner's interaction handler
-          spawner.interactWithResource(resourceId, playerId, mesh, hit?.pickedPoint ?? undefined);
+          await spawner.interactWithResource(
+            resourceId,
+            playerId,
+            mesh,
+            hit?.pickedPoint ?? undefined,
+            report
+          );
         }
       },
     };

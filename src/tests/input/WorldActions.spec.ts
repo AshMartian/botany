@@ -40,7 +40,7 @@ it('uses F, E and Q for ordered offers and checks disabled and stale targets bef
   expect(crosshair.interact('F')).toBe(false);
   expect(crosshair.interact('E')).toBe(false);
   crosshair.pressKey('Q');
-  expect(run).toHaveBeenCalledExactlyOnceWith(null, 'Q');
+  expect(run).toHaveBeenCalledExactlyOnceWith(null, 'Q', expect.any(Function));
 });
 
 it('does not let a lower priority terrain label displace a site action', () => {

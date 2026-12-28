@@ -1,4 +1,5 @@
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
+import type { ReportResourceChange } from './ActionFeedback';
 import {
   Color3,
   Mesh,
@@ -60,7 +61,11 @@ class WorldDropInteractionHandler implements InteractionHandler {
     ];
   }
 
-  public async onInteract(hit: PickingInfo | null): Promise<void> {
+  public async onInteract(
+    hit: PickingInfo | null,
+    _key?: string,
+    report?: ReportResourceChange
+  ): Promise<void> {
     const mesh = hit?.pickedMesh;
     const meta = mesh?.metadata as GroundDropMetadata | undefined;
     if (!mesh || !meta?.isWorldDrop || mesh.isDisposed() || this.pending.has(meta)) return;
@@ -70,6 +75,7 @@ class WorldDropInteractionHandler implements InteractionHandler {
     const playerId = playerStore.selfPlayerId || 'local_player';
 
     const root = mesh.getScene().getTransformNodeByName(meta.dropId) ?? mesh;
+    let gained = 0;
     this.pending.add(meta);
     try {
       while (meta.quantity > 0 && !root.isDisposed()) {
@@ -84,12 +90,14 @@ class WorldDropInteractionHandler implements InteractionHandler {
         if (accepted !== 1) break;
         // Account each durable grant immediately, including before any later failure.
         meta.quantity--;
+        gained++;
       }
       if (meta.quantity <= 0) root.dispose();
     } catch (error) {
       console.warn('Resource pickup could not be saved; remaining pile preserved:', error);
     } finally {
       this.pending.delete(meta);
+      if (gained) report?.([{ itemId: meta.itemType, delta: gained }]);
     }
   }
 }
