@@ -158,7 +158,7 @@
 
         <section v-if="circuit" class="sdk-panel irrigation" data-testid="irrigation">
           <div class="panel-header-row">
-            <span class="panel-label">Irrigation · {{ circuit.status }}</span>
+            <span class="panel-label">{{ isReplicator ? 'Water inlet' : 'Irrigation' }} · {{ circuit.status }}</span>
             <strong>{{ circuit.litresPerMinute.toFixed(2) }} L/min</strong>
           </div>
           <template v-if="activeBlueprintId === SEEDER">
@@ -191,12 +191,13 @@
             >{{ ice.left.toFixed(2) }} / {{ ice.capacity }} L in lens {{ ice.key }} ·
             {{ circuit.clients }} consumers</span
           >
+          <span v-else-if="isReplicator">Draws only for the active batch.</span>
           <span v-else>{{ circuit.clients }} consumers on network</span>
           <div v-if="dedicatedInlet" class="console-heading">
             <span>Dedicated pipe</span
             ><InfoTooltip
               label="Dedicated pipe information"
-              text="Edit or pause the dedicated pipe in Site Plan to restore automatic routing."
+              :text="isReplicator ? 'Pause the pipe to stop drawing water.' : 'Edit or pause the dedicated pipe in Site Plan to restore automatic routing.'"
             />
           </div>
           <IconSelect
@@ -210,7 +211,7 @@
           />
           <InfoTooltip
             label="Irrigation information"
-            :text="`Each span reaches ${HOSE_RANGE} m. Place junctions to extend a line or switch them off to isolate it.`"
+            :text="isReplicator ? `Pipe water up to ${lineTools.pipe.range} m from a tank, pump or junction.` : `Each span reaches ${HOSE_RANGE} m. Place junctions to extend a line or switch them off to isolate it.`"
           />
         </section>
         </div>
@@ -601,7 +602,8 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
-import { kinds, port } from '@/models/building/SitePlan';
+import { kinds, lineTools, port } from '@/models/building/SitePlan';
+import { waterInlet } from '@/models/machines/PipeMedia';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import UtilityPanel from './UtilityPanel.vue';
 import RobotWorkshop from './RobotWorkshop.vue';
@@ -792,11 +794,13 @@ const canRoute = computed(() =>
 const connected = computed(() =>
   plan.lines.filter((l) => l.from === activeBuildingId.value || l.to === activeBuildingId.value)
 );
-const dedicatedInlet = computed(
-  () =>
-    [SEEDER, FARM].includes(activeBlueprintId.value ?? '') &&
-    connected.value.some((l) => l.kind === 'pipe' && !l.paused && l.to === activeBuildingId.value)
-);
+const dedicatedInlet = computed(() => {
+  const id = activeBuildingId.value;
+  if (!id || (!isReplicator.value && ![SEEDER, FARM].includes(activeBlueprintId.value ?? '')))
+    return false;
+  const inlet = waterInlet(connected.value, id);
+  return !!inlet && !inlet.paused;
+});
 function worldFromMachine() {
   const id = activeBuildingId.value;
   machineStore.closeMachine();

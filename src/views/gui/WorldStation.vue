@@ -125,6 +125,14 @@ watch(
   },
   { immediate: true }
 );
+// Keep unsaved recipe edits when returning from a connection picker.
+defineExpose({
+  draftOrder: () => orderChanged.value ? { recipe: recipe.value, batches: batches.value } : undefined,
+  restoreOrder(draft: { recipe: string; batches: number }) {
+    recipe.value = draft.recipe;
+    batches.value = draft.batches;
+  },
+});
 const order = computed(() => CraftingRegistry.getById(recipe.value));
 const inputs = computed(() =>
   Object.entries(recipeInputs(recipe.value)).map(([item, q]) => {
@@ -372,6 +380,8 @@ const pauseLabel = computed(
             :loads="Object.fromEntries(inputs.map(({ item, load }) => [item, load]))"
             :disabled="!production.ready || !!pending"
             :draft="orderChanged"
+            :water-pipe="site.blueprintId === 'replicator_01' ? site.id : undefined"
+            @pipe="emit('connect', 'pipe', false, 'water')"
             @route="(item, inbound) => emit('connect', 'belt', !inbound, item)"
             @load="(item, quantity) => transfer(item, quantity, 'deposit')"
           />

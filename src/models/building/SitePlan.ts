@@ -28,7 +28,7 @@ export const lineTools = {
     range: 36,
     step: 9,
     guide:
-      'Start at a pump, tank or junction. Connect a water hub or choose a dedicated inlet for a garden or seeder. Automatic hoses reach 18 m.',
+      'Start at a pump, tank or junction. Pipe water to a Replicator, tank, garden or seeder. Replicators draw only for active orders.',
   },
   belt: {
     name: 'Conveyor',
@@ -77,7 +77,7 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
   if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
-    return [EXTRACTOR, TANK, PIPE].includes(id) || (!source && [FARM, SEEDER].includes(id));
+    return [EXTRACTOR, TANK, PIPE].includes(id) || (!source && [FARM, SEEDER, 'replicator_01'].includes(id));
   const def = MachineRegistry.get(id);
   return (
     id === pylon || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
@@ -214,7 +214,10 @@ export function quoteLine(
         (gasPipe(l) ? l.item : 'water') !== (gasPipe(line) ? line.item : 'water')
       )
         return 'Use a separate junction for each fluid.';
-      if (line.kind === 'pipe' && l.to === b.id && [SEEDER, FARM].includes(b.blueprintId))
+      if (
+        line.kind === 'pipe' && !gasPipe(line) && !gasPipe(l) &&
+        l.to === b.id && [SEEDER, FARM, 'replicator_01'].includes(b.blueprintId)
+      )
         return 'Edit the existing inlet for this building.';
       if (
         (l.from === a.id && l.to === b.id && (line.kind !== 'belt' || line.item === l.item)) ||

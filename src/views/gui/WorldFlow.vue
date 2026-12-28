@@ -123,6 +123,12 @@ function cycle(rows: Entry[]) {
   if (rows.length)
     pick(rows[(rows.findIndex((e) => e.id === focus.value) + 1) % rows.length].id, true);
 }
+defineExpose({
+  restoreLine(id: string) {
+    open.value = true;
+    pick(id);
+  },
+});
 function manage(e: Entry) {
   open.value = false;
   if (e.line) emit('edit', e.line);
@@ -260,6 +266,7 @@ const cards = computed(() => {
       :aria-pressed="focus === e.id"
       :title="e.signal.detail"
       @click="pick(e.id)"
+      @contextmenu.prevent="manage(e)"
     >
       <WorldBuildIcon :name="signalIcons[e.signal.state]" />
 

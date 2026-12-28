@@ -49,6 +49,7 @@ const plan = useSitePlanStore(),
   production = useProductionStore(),
   glance = useMachineGlanceStore();
 const selected = ref('');
+defineExpose({ selected });
 const id = computed(() => props.site.blueprintId);
 const unit = computed(() => production.data.units[props.site.id]);
 const enabled = computed(() => machines.isMachineEnabled(props.site.id));
@@ -136,7 +137,7 @@ const directions = computed(() => {
   const k = kind.value;
   if (!k) return [];
   // Farms and seeders have one inlet. Always offer editing it instead of starting an invalid duplicate.
-  if (k === 'pipe' && connected.value.length && !port(k, id.value, true, item.value)) return [];
+  if (k === 'pipe' && connected.value.some(l => !gasPipe(l)) && !port(k, id.value, true, item.value)) return [];
   return [false, true].filter((source) => port(k, id.value, source, item.value));
 });
 function endpoint(line: SiteLine) {

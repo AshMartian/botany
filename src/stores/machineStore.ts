@@ -12,7 +12,7 @@ import {
   previewEnergy,
   type FactoryAllocation,
 } from '@/models/machines/FactoryEnergy';
-import type { ProductionState } from '@/models/machines/Production';
+import { requestBatchWater, type ProductionState } from '@/models/machines/Production';
 import { useColonyStore } from './colonyStore';
 import { routeWater, EXTRACTOR } from '@/models/machines/Irrigation';
 import { defineStore } from 'pinia';
@@ -461,7 +461,22 @@ export function routeIrrigation(
   grid: number,
   siteEfficiency?: ReadonlyMap<string, number>
 ) {
-  const d = useColonyStore().data;
+  const colony = useColonyStore();
+  const d = colony.data;
+  const production = useProductionStore().data;
+  const demand = new Map<string, number>();
+  for (const line of lines) {
+    if (
+      line.kind !== 'pipe' ||
+      line.paused ||
+      production.recovery?.['building:' + line.to]?.phase === 'reserved'
+    )
+      continue;
+    demand.set(
+      line.to,
+      requestBatchWater(production.units[line.to], colony.level, d.pipedWater[line.to])
+    );
+  }
   return routeWater(
     useBuildingStore().placedBuildings,
     useMachineStore().disabledBuildingIds,
@@ -483,6 +498,7 @@ export function routeIrrigation(
       ),
     useColonyStore().mossRate,
     lines,
-    siteEfficiency
+    siteEfficiency,
+    demand
   );
 }

@@ -104,6 +104,7 @@ import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import {
   advanceProduction,
   bufferCapacity,
+  receiveBatchWater,
   newProduction,
   productionItem,
   productionItemIds,
@@ -1153,6 +1154,18 @@ export const useProductionStore = defineStore('production', {
           foot
         );
         advanceFieldScouts(draft.production, draft.items, useColonyStore(), foot);
+        const colony = useColonyStore();
+        if (!colony.inletSavePending)
+          for (const site of sites) {
+            if (
+              site.blueprintId !== 'replicator_01' ||
+              machines.disabledBuildingIds[site.id] ||
+              draft.production.recovery?.['building:' + site.id]?.phase === 'reserved'
+            )
+              continue;
+            const unit = draft.production.units[site.id];
+            if (unit) receiveBatchWater(unit, colony.level, colony.data.pipedWater[site.id]);
+          }
         advanceProduction(
           draft.production,
           sites,

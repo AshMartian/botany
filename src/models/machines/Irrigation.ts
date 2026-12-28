@@ -90,9 +90,10 @@ export function routeWater(
   tankReservations: Quantities = {},
   mossRate = 2,
   lines: readonly SiteLine[] = [],
-  siteEfficiency?: ReadonlyMap<string, number>
+  siteEfficiency?: ReadonlyMap<string, number>,
+  batchDemand: ReadonlyMap<string, number> = new Map()
 ) {
-  // Paid runs take precedence over automatic hoses. Pausing returns to auto.
+  // Paid runs take precedence over automatic hoses. Only gardens and seeders fall back to auto.
   const gasHubs = new Set(lines.filter((l) => gasPipe(l)).flatMap((l) => [l.from, l.to]));
   const pipes = lines.filter((l) => l.kind === 'pipe' && !gasPipe(l) && !l.paused);
   const spansById = new Set(
@@ -101,8 +102,10 @@ export function routeWater(
   const dedicated = new Map(pipes.map((l) => [l.to, l.from]));
   const circuits = new Map<string, Circuit>();
   const eligible = sites
-    .filter(
-      (s) => [EXTRACTOR, PIPE, TANK, SEEDER, FARM].includes(s.blueprintId) && !gasHubs.has(s.id)
+    .filter((s) =>
+      s.blueprintId === 'replicator_01'
+        ? dedicated.has(s.id)
+        : [EXTRACTOR, PIPE, TANK, SEEDER, FARM].includes(s.blueprintId) && !gasHubs.has(s.id)
     )
     .sort((a, b) => a.id.localeCompare(b.id));
   const hubs: Site[] = [],
@@ -119,7 +122,13 @@ export function routeWater(
     };
     circuits.set(s.id, c);
     if (disabled[s.id]) continue;
-    if (s.blueprintId === SEEDER || s.blueprintId === FARM) {
+    // An explicit liquid inlet is independent of a machine's gas ports.
+    // Never attach an automatic hose to a processor or a paused inlet.
+    if (s.blueprintId === 'replicator_01') {
+      c.status = 'Selected inlet offline';
+      if ((batchDemand.get(s.id) ?? 0) > 0) beds.push(s);
+      else c.status = 'No water requested';
+    } else if (s.blueprintId === SEEDER || s.blueprintId === FARM) {
       c.status = 'No pump in range';
       if (s.blueprintId === SEEDER && (s.irrigatedLitres ?? 0) >= MATURE_LITRES)
         c.status = 'Mature · flow stopped';
@@ -185,9 +194,11 @@ export function routeWater(
     const clients = group.filter((s) => get(s).source);
     const stock = sum(tanks, (t) => stored[t.id] ?? 0);
     const need = (s: Site) =>
-      s.blueprintId === FARM
-        ? power(s) / 60
-        : Math.min(MATURE_LITRES - (s.irrigatedLitres ?? 0), (mossRate * power(s)) / 60);
+      s.blueprintId === 'replicator_01'
+        ? Math.min(0.1, batchDemand.get(s.id) ?? 0)
+        : s.blueprintId === FARM
+          ? power(s) / 60
+          : Math.min(MATURE_LITRES - (s.irrigatedLitres ?? 0), (mossRate * power(s)) / 60);
     const demand = sum(clients, need);
     let output = 0,
       served = 0;
@@ -290,25 +301,27 @@ export function routeWater(
       const ratio = c.source ? c.litresPerMinute / (need(s) * 60 || 1) : served / (demand || 1);
       if (s.blueprintId === PIPE) c.litresPerMinute = Math.max(output, served) * 60;
       c.status =
-        power(s) <= 0
-          ? 'No power'
-          : s.blueprintId === EXTRACTOR && surveySite(s, spent, context).left <= 0
-            ? 'Dry lens'
-            : c.storedDelta > 1e-9
-              ? 'Filling'
-              : c.storedDelta < -1e-9
-                ? 'Discharging'
-                : !demand
-                  ? c.litresPerMinute > 1e-8
-                    ? 'Supplying storage'
-                    : 'Idle'
-                  : !ratio
-                    ? 'No water'
-                    : ratio < 1 - 1e-8
-                      ? 'Supply limited'
-                      : power(s) < 1
-                        ? 'Limited by power'
-                        : 'Irrigating';
+        s.blueprintId === 'replicator_01' && c.litresPerMinute > 0
+          ? 'Supplying batch'
+          : power(s) <= 0
+            ? 'No power'
+            : s.blueprintId === EXTRACTOR && surveySite(s, spent, context).left <= 0
+              ? 'Dry lens'
+              : c.storedDelta > 1e-9
+                ? 'Filling'
+                : c.storedDelta < -1e-9
+                  ? 'Discharging'
+                  : !demand
+                    ? c.litresPerMinute > 1e-8
+                      ? 'Supplying storage'
+                      : 'Idle'
+                    : !ratio
+                      ? 'No water'
+                      : ratio < 1 - 1e-8
+                        ? 'Supply limited'
+                        : power(s) < 1
+                          ? 'Limited by power'
+                          : 'Irrigating';
     }
   }
   return circuits;

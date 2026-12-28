@@ -8,7 +8,7 @@ const options = [
     value: 'water',
     item: 'water',
     label: 'Water · H₂O',
-    description: 'Pumps, tanks, gardens and seeders',
+    description: 'Pumps, tanks, Replicators, gardens and seeders',
   },
   ...Object.entries(gases).map(([item, g]) => ({
     value: item,

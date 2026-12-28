@@ -164,6 +164,20 @@ export function readRoute(
           : 'Water is moving back toward the first port.',
         flow > 0 ? l.to : l.from
       );
+    if (
+      dest.blueprintId === 'replicator_01' &&
+      circuits.get(l.to)?.status === 'No water requested'
+    ) {
+      const unit = data.units[l.to];
+      if (unit && usedCapacity(unit) >= bufferCapacity(dest.blueprintId))
+        return blocked('Buffer full', 'Collect output to make room for water.', l.to);
+      return reading(
+        'ready',
+        'No water requested',
+        'The inlet draws only what the active batch needs.',
+        l.to
+      );
+    }
     for (const id of [l.from, l.to]) {
       const c = circuits.get(id);
       if (c && /Dry|No |offline/.test(c.status))
@@ -327,7 +341,7 @@ export function automationFlow({
       !isModular(s)
     )
       return power();
-    if (c) {
+    if (c && type !== 'replicator_01') {
       const storage =
         type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L · ' : '';
       if (/No |offline|Dry/.test(c.status))
@@ -492,14 +506,15 @@ export function automationFlow({
           }
           if (short <= 0) continue;
           const delivery = incomingFreight(data, disabled, id, resource);
+          const waterInput = type === 'replicator_01' && resource === 'water';
+          const supplies = (l: SiteLine) =>
+            l.to === id &&
+            ((l.kind === 'belt' && l.item === resource) ||
+              (waterInput && l.kind === 'pipe' && !gasPipe(l)));
           const feed =
-            lines.find(
-              (l) =>
-                l.kind === 'belt' &&
-                l.to === id &&
-                l.item === resource &&
-                lineReadings.get(l.id)?.state === 'running'
-            ) ?? lines.find((l) => l.kind === 'belt' && l.to === id && l.item === resource);
+            lines.find((l) => supplies(l) && lineReadings.get(l.id)?.state === 'running') ??
+            lines.find(supplies);
+          const via = feed?.kind === 'pipe' ? 'Water pipe' : 'Feed conveyor';
           const route = feed && lineReadings.get(feed.id);
           if (used >= capacity)
             return blocked('Input buffer full', 'Clear space for ' + item(resource) + '.');
@@ -514,7 +529,7 @@ export function automationFlow({
             return reading(
               'ready',
               'Incoming ' + item(resource),
-              recipe.name + ' · Feed conveyor · ' + route.label,
+              recipe.name + ' · ' + via + ' · ' + route.label,
               feed?.id
             );
           return {
@@ -523,8 +538,10 @@ export function automationFlow({
               recipe.name +
                 ' · ' +
                 (route
-                  ? 'Feed conveyor · ' + route.label
-                  : 'Load from your pack or connect a feed conveyor.'),
+                  ? via + ' · ' + route.label
+                  : waterInput
+                    ? 'Pipe from a tank or extractor, or load bottled water.'
+                    : 'Load from your pack or connect a feed conveyor.'),
               feed?.id
             ),
             need: { itemId: resource, quantity: short },

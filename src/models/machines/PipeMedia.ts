@@ -18,3 +18,11 @@ export const gasPorts = [
   'moxie_01',
   'sabatier_01',
 ];
+
+/** Water is also the default medium of older pipe saves. */
+export function waterInlet<T extends { kind: string; item: string; to: string }>(
+  lines: readonly T[] | undefined,
+  destination: string
+) {
+  return lines?.find((line) => line.kind === 'pipe' && line.to === destination && !gasPipe(line));
+}

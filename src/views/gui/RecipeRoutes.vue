@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useMachineStore } from '@/stores/machineStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { waterInlet } from '@/models/machines/PipeMedia';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { recipeInputs } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
@@ -12,8 +15,23 @@ const props = defineProps<{
   loads?: Record<string, number>;
   disabled?: boolean;
   draft?: boolean;
+  waterPipe?: string;
 }>();
-defineEmits<{ route: [item: string, inbound: boolean]; load: [item: string, quantity: number] }>();
+defineEmits<{
+  pipe: [];
+  route: [item: string, inbound: boolean];
+  load: [item: string, quantity: number];
+}>();
+const inlet = computed(() => {
+  if (!props.waterPipe) return;
+  const line = waterInlet(useProductionStore().data.lines, props.waterPipe);
+  if (!line) return;
+  if (line.paused) return 'Paused';
+  const c = useMachineStore().irrigation.get(props.waterPipe);
+  return c?.litresPerMinute
+    ? Number(c.litresPerMinute.toFixed(2)) + ' L/min'
+    : (c?.status ?? 'Connected');
+});
 const recipe = computed(() => CraftingRegistry.getById(props.recipeId));
 const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
 </script>
@@ -28,22 +46,34 @@ const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
       <span>{{ draft ? 'Draft routing' : 'Routing' }}</span
       ><InfoTooltip
         label="Routing information"
-        text="Save the batch order before connecting conveyors. Feed selects an input; Send selects the output. These controls open the existing route editor without moving inventory."
+        text="Feed brings items by conveyor. Send routes output. Save a batch order to start production. A water pipe supplies only what the active recipe needs."
       />
     </header>
     <div v-for="[item, quantity] in inputs" :key="item" class="route-row" :data-resource="item">
       <div class="route-resource">
         <ResourceItemIcon :item="item" decorative /><span
           ><b>{{ getItemDisplayName(item) }}</b
-          ><small>{{ stock?.[item] ?? 0 }} / {{ quantity }} buffered</small></span
+          ><small>{{ stock?.[item] ?? 0 }} / {{ quantity }} buffered</small>
+          <small v-if="item === 'water' && inlet">{{ inlet }}</small></span
         >
       </div>
+      <button
+        v-if="waterPipe && item === 'water'"
+        type="button"
+        class="pipe-in"
+        :aria-label="inlet ? 'Edit pipe to Replicator' : 'Pipe water to Replicator'"
+        @click="$emit('pipe')"
+      >
+        <WorldBuildIcon name="pipe" />{{ inlet ? 'Edit pipe' : 'Pipe' }}
+      </button>
       <button
         type="button"
         :aria-label="`Feed ${stock?.[item] ?? 0} / ${quantity} ${getItemDisplayName(item)}`"
         @click="$emit('route', item, true)"
       >
-        <WorldBuildIcon name="load" />Feed
+        <WorldBuildIcon :name="waterPipe && item === 'water' ? 'belt' : 'load'" />{{
+          waterPipe && item === 'water' ? 'Belt' : 'Feed'
+        }}
       </button>
       <button
         v-if="(loads?.[item] ?? 0) > 0"
@@ -137,6 +167,24 @@ small {
   font: 12px system-ui;
   cursor: pointer;
   white-space: nowrap;
+}
+.route-row:has(.pipe-in) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.route-row:has(.pipe-in):has(button:nth-of-type(3)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.route-row:has(.pipe-in) button {
+  padding-inline: 3px;
+  gap: 3px;
+  white-space: normal;
+}
+.route-row:has(.pipe-in) .route-resource {
+  grid-column: 1 / -1;
+}
+.route-row .pipe-in {
+  color: #79e4fb;
+  border-color: #55afbf;
 }
 .route-row button:disabled {
   opacity: 0.45;

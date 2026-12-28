@@ -136,6 +136,8 @@ export interface ProductionNavigation {
   ) => { itemId?: OreItemId; status: string };
 }
 export interface ProductionUnit extends ServiceVehicle, FreightOrder {
+  /** Whole litres already credited from the colony's cumulative inlet meter. */
+  receivedWater?: number;
   atmosphere?: AtmosphericLedger;
   upcoming?: SupplyOrder[];
   queueSlot?: number;
@@ -247,6 +249,30 @@ export function groundDeposit(
     (Object.hasOwn(spent, key) ? LEGACY_REGOLITH_CELL_CAPACITY : REGOLITH_CELL_CAPACITY);
   return { key, capacity, left: Math.max(0, capacity - (spent[key] ?? 0)) };
 }
+// Physical water lives in the colony save. Only whole litres become buffer
+// items. Subtract both stored items and any water still crossing the save boundary.
+export function batchWaterNeed(unit: ProductionUnit | undefined, level: number) {
+  if (!unit?.recipeId || !unit.batches || unit.queueSlot === -1) return 0;
+  const recipe = CraftingRegistry.getById(unit.recipeId);
+  if (!recipe || recipe.retired || (recipe.level ?? 1) > level) return 0;
+  const missing = (recipe.inputs.Water ?? 0) - (unit.stock.water ?? 0);
+  return Math.max(0, Math.min(missing, bufferCapacity('replicator_01') - usedCapacity(unit)));
+}
+
+export function requestBatchWater(unit: ProductionUnit | undefined, level: number, meter = 0) {
+  const pending = Math.max(0, meter - (unit?.receivedWater ?? 0));
+  const need = batchWaterNeed(unit, level) - pending;
+  return need > 1e-8 ? need : 0;
+}
+
+export function receiveBatchWater(unit: ProductionUnit, level: number, meter = 0) {
+  const received = unit.receivedWater ?? 0;
+  const quantity = Math.min(Math.floor(meter + 1e-8) - received, batchWaterNeed(unit, level));
+  if (quantity <= 0) return;
+  unit.stock.water = (unit.stock.water ?? 0) + quantity;
+  unit.receivedWater = received + quantity;
+}
+
 // Shared by legacy processors and industrial lines. A bay reserves its
 // inputs in the tick-local snapshot. Real stock changes only on completion.
 function advanceOrder(
@@ -1002,6 +1028,8 @@ export function restoreProduction(value: unknown): ProductionState {
       !record(unit.stock) ||
       !amount(unit.progress) ||
       !validUpcoming(unit.upcoming) ||
+      (unit.receivedWater !== undefined &&
+        (!Number.isSafeInteger(unit.receivedWater) || unit.receivedWater < 0)) ||
       !validQueueSlot(unit) ||
       (!!unit.upcoming?.length && (!unit.batches || !unit.recipeId || !!unit.bays)) ||
       !Number.isInteger(unit.batches) ||

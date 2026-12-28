@@ -365,6 +365,8 @@
           :recipe-id="selectedRecipe.id"
           :stock="unit?.stock"
           :draft="selectedRecipe.id !== unit?.recipeId"
+          :water-pipe="replicator ? site.id : undefined"
+          @pipe="routeItem('water', true, 'pipe')"
           @route="routeItem"
         />
       </form>
@@ -386,6 +388,7 @@
 import { initialRecipe, manualFeed, rememberRecipe } from './replicatorChoice';
 import ProductionFlow from './ProductionFlow.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
+import { waterInlet } from '@/models/machines/PipeMedia';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -557,11 +560,13 @@ const running = computed(
     unit.value?.status === 'Processing' &&
     (unit.value?.batches ?? 0) > 0
 );
-function routeItem(item: string, inbound: boolean) {
+function routeItem(item: string, inbound: boolean, kind: 'belt' | 'pipe' = 'belt') {
   const id = site.value?.id;
   if (!id) return;
+  const inlet = kind === 'pipe' && waterInlet(production.data.lines, id);
+  if (inlet) return buildings.enterWorldBuild(id, inlet, inlet.id);
   buildings.enterWorldBuild(id, {
-    kind: 'belt',
+    kind,
     from: inbound ? '' : id,
     to: inbound ? id : '',
     item,

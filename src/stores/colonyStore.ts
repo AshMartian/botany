@@ -71,6 +71,7 @@ export function initial() {
   return {
     spent: {} as Quantities,
     waterProduced: {} as Quantities,
+    pipedWater: {} as Quantities,
     gardenReceipts: {} as Quantities,
     waterReceipts: {} as Record<string, boolean>,
     waterOutbox: {} as Record<string, WaterOutbox>,
@@ -213,6 +214,7 @@ function load(): ReturnType<typeof initial> {
         (o.xp === undefined || finite(o.xp, 0, 24))
       );
     });
+    restored.pipedWater = entries(saved.pipedWater, (value): value is number => finite(value));
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
@@ -318,6 +320,7 @@ export const useColonyStore = defineStore('colony', {
   state: () => ({
     data: load(),
     scan: false,
+    inletSavePending: false,
     busy: false,
     message: '',
     aim: null as null | { x: number; z: number },
@@ -438,6 +441,7 @@ export const useColonyStore = defineStore('colony', {
       delete d.mines[id];
       delete d.names[id];
       delete d.stored[id];
+      delete d.pipedWater[id];
       delete d.gardenReceipts[id];
       delete d.inlets[id];
       for (const [consumer, source] of Object.entries(d.inlets))
@@ -601,6 +605,9 @@ export const useColonyStore = defineStore('colony', {
             !d.disabled[s.id]
         )
         .map((s) => s.id);
+      // Publish the inlet meter to production only after the matching tank
+      // withdrawal / ice debit has been written to the same durable snapshot.
+      const pipedWater = d.pipedWater;
       const farms: number[] = [];
       const pads: string[] = [];
       for (const s of sites) {
@@ -612,6 +619,8 @@ export const useColonyStore = defineStore('colony', {
             d.food = Math.min(pantry, d.food + gardenFood(bed));
         }
         const c = routes.get(s.id);
+        if (s.blueprintId === 'replicator_01' && c?.litresPerMinute && c.source)
+          pipedWater[s.id] = (pipedWater[s.id] ?? 0) + c.litresPerMinute / 60;
         if (c?.drawn) {
           const k = c.depositKey ?? this.surveyWater(s.position).key;
           d.spent[k] = (d.spent[k] ?? 0) + c.drawn;
@@ -772,6 +781,7 @@ export const useColonyStore = defineStore('colony', {
               return previous ? Object.assign(previous, next) : next;
             })
           : residents;
+        this.inletSavePending = false;
         Object.assign(d, {
           shortage,
           shortageReasons: essential,
@@ -780,6 +790,7 @@ export const useColonyStore = defineStore('colony', {
           evacuationNotice: notice,
         });
       } catch {
+        this.inletSavePending = true;
         this.message =
           'Colony save failed. Evacuation clock paused; free browser storage and retry.';
       }

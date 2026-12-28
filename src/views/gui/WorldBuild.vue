@@ -3,7 +3,7 @@ import FlowGlyph from './FlowGlyph.vue';
 import LineEndpoints from './LineEndpoints.vue';
 import LineMaterials from './LineMaterials.vue';
 import PipeFluid from './PipeFluid.vue';
-import { gases, gasPipe } from '@/models/machines/PipeMedia';
+import { gases, gasPipe, waterInlet } from '@/models/machines/PipeMedia';
 import { junctionBlueprint, junctionQuote, tapPoint } from '@/models/building/UtilityJunction';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import IconSelect from './IconSelect.vue';
@@ -73,6 +73,7 @@ import { droneGlow } from '@/services/DroneHighlight';
 import { layoutLabels,type Marker } from '@/services/DroneLabels';
 import WorldStation from './WorldStation.vue';
 import WorldFlow from './WorldFlow.vue';
+import { requestMachineSection } from './hubNavigation';
 
 const roads = ref<InstanceType<typeof RoadTools>>();
 type Mode = 'road' | 'haul' | 'inspect' | 'structure' | LineKind;
@@ -850,8 +851,71 @@ function cancelPlacement() {
   buildings.worldAim = null;
   sizing.value = undefined;
 }
+// Switching between pipe, wire and belt keeps the original return target.
+type RouteOrigin = {
+  mode: Mode;
+  site: string;
+  market: boolean;
+  tracked: string;
+  spatial: typeof spatialMode.value;
+  feature?: string;
+  flowLine?: string;
+  expanded: boolean;
+  scroll: number;
+  aim: Point2 | null;
+  shape: typeof pad.value;
+  order?: { recipe: string; batches: number };
+};
+const featureEditor = ref<InstanceType<typeof StructurePlan>>();
+const flowEditor = ref<InstanceType<typeof WorldFlow>>();
+function editFromFlow(line: SiteLine) {
+  edit(line);
+  if (routeOrigin) routeOrigin.flowLine = line.id;
+}
+const stationEditor = ref<InstanceType<typeof WorldStation>>();
+let routeOrigin: RouteOrigin | undefined;
+function backFromRoute() {
+  if (locked.value || planningRun.value) return;
+  const origin = routeOrigin;
+  routeOrigin = undefined;
+  if (origin?.tracked) return trackSupply(origin.tracked);
+  if (!origin && entry?.draft && entry.focusId && (entry.editId === undefined || (entry.draft.kind === 'pipe' && entry.draft.to === entry.focusId && !gasPipe(entry.draft))) && find(entry.focusId)) {
+    requestMachineSection(entry.focusId, 'recipe-routes');
+    return consoleFor(entry.focusId);
+  }
+  if (origin?.mode === 'structure') {
+    change('structure');
+    if (origin.market) openMarket();
+    else {
+      const aim = origin.aim;
+      if (aim) void nextTick(() => position(aim, isPad.value ? origin.shape : undefined));
+    }
+  } else if (origin?.mode === 'road') change('road');
+  else {
+    const id = origin?.site ?? entry?.focusId ?? '';
+    inspect(find(id) ? id : '');
+    if (station.value && origin?.spatial) openSpatial(origin.spatial);
+    if (origin?.mode === 'haul' && station.value) haul();
+  }
+  dockExpanded.value = origin?.expanded ?? false;
+  void nextTick(() => {
+    if (origin?.feature && featureEditor.value) featureEditor.value.selected = origin.feature;
+    if (origin?.flowLine) flowEditor.value?.restoreLine(origin.flowLine);
+    if (origin?.order) stationEditor.value?.restoreOrder?.(origin.order);
+    commandPanel.value?.scrollTo(0, origin?.scroll ?? 0);
+  });
+}
 function change(next: Mode, focus = '') {
   if (locked.value) return;
+  if (!kinds.includes(next as LineKind)) routeOrigin = undefined;
+  else if (!routing.value) {
+    routeOrigin = {
+      mode: mode.value, site: selected.value, market: marketOpen.value,
+      tracked: tracking.value, spatial: spatialMode.value, expanded: dockExpanded.value,
+      scroll: commandPanel.value?.scrollTop ?? 0, aim: buildings.worldAim, shape: pad.value,
+      feature: featureEditor.value?.selected, order: stationEditor.value?.draftOrder?.(),
+    };
+  }
   illuminate();
   litSite.value=undefined;
   tracking.value='';
@@ -963,6 +1027,10 @@ function inspect(id = '') {
 }
 function connect(kind: LineKind, source: boolean, item?: string) {
   const id = selected.value;
+  if (kind === 'pipe' && !source && (!item || item === 'water') && station.value?.blueprintId === 'replicator_01') {
+    const inlet = waterInlet(plan.lines, id);
+    if (inlet) return edit(inlet);
+  }
   change(kind);
   if (source) draft.value.from = id;
   else draft.value.to = id;
@@ -1256,6 +1324,10 @@ async function queueRun(){
 async function save() {
   if (!canRouteNow.value || ghostEnds.value || !funded.value) return;
   if (await plan.commitLine(draft.value, editId.value)) {
+    if (routeOrigin?.site && routeOrigin.mode === 'inspect' && !branch.value) {
+      backFromRoute();
+      return;
+    }
     inspect(
       branch.value?.hub ??
         (plan.lines.filter((l) => l.from === draft.value.from && l.kind === draft.value.kind)
@@ -1493,7 +1565,7 @@ const guidance = computed(() => {
         station.value.factoryLayout === 1
           ? 'Select a bay, install a machine and queue a recipe. Connect power and feed its buffer.'
           : 'Save an order, then load ingredients or connect a feed conveyor.',
-      replicator_01: 'Load one batch from your pack or use Feed to connect a conveyor.',
+      replicator_01: 'Load items, feed a conveyor or pipe water from a tank.',
     };
     return (
       tips[station.value.blueprintId] ||
@@ -1548,6 +1620,8 @@ const guidance = computed(() => {
 });
 interface Gesture {
   pointer: number;
+  secondary: boolean;
+  started: number;
   x: number;
   y: number;
   camera: 'pan' | 'orbit' | 'pick';
@@ -1601,6 +1675,8 @@ function down(e: PointerEvent) {
       : undefined);
   gesture = {
     pointer: e.pointerId,
+    secondary: e.button === 2,
+    started: e.timeStamp,
     x: e.clientX,
     y: e.clientY,
     camera,
@@ -1723,6 +1799,18 @@ function up(e: PointerEvent, cancel = false) {
   hover.value = undefined;
   const size = sizing.value;
   sizing.value = undefined;
+  // The secondary button is also pan. Wait until release so a drag
+  // never discards a route or places an endpoint.
+  const held = e.pointerType === 'touch' && e.timeStamp - g.started >= 550;
+  if ((g.secondary || held) && !g.moved && view &&
+      Math.hypot(e.clientX - g.x, e.clientY - g.y) < 5) {
+    const hit = view.pick(e.clientX, e.clientY);
+    const site = g.pin ?? hit.site;
+    if (site && find(site)) return inspect(site);
+    const line = layoutLines.value.find(l => l.id === (g.line ?? hit.line));
+    if (line) return edit(line);
+    if (g.secondary) return;
+  }
   if (g.camera !== 'pick' || !view || floorOpen.value) return;
   const hit = target(e);
   const p = mode.value === 'road' ? roadTarget(e, g) : ground(e);
@@ -1842,6 +1930,11 @@ function key(e: KeyboardEvent) {
   const input = (e.target as HTMLElement)?.closest?.('input,select,textarea,[contenteditable]');
   e.stopImmediatePropagation();
   if ((input && e.key !== 'Escape') || locked.value || controls?.keyDown(e) || e.repeat) return;
+  if (routing.value && e.key === 'Escape') {
+    e.preventDefault();
+    backFromRoute();
+    return;
+  }
   if (mode.value === 'road' && e.code === 'Backspace') {
     e.preventDefault();
     roads.value?.undo();
@@ -2179,7 +2272,7 @@ onBeforeUnmount(() => {
       </button>
       <InfoTooltip
         label="Camera controls"
-        text="Pan with WASD, arrows or right drag. Middle drag to orbit. Scroll to zoom. On touch, move two fingers together, pinch or twist."
+        text="Pan with WASD, arrows or right drag. Right-click or hold a building to inspect it. Middle drag to orbit. Scroll to zoom. On touch, move two fingers together, pinch or twist."
       />
     </aside>
     <div v-if="mode === 'structure'" v-show="marketOpen && !flying && !buildings.isBuildModeActive" class="market-frame">
@@ -2233,6 +2326,10 @@ onBeforeUnmount(() => {
         class="row prompt"
         role="status"
       >
+        <button v-if="routing" type="button" class="route-back" :disabled="locked || planningRun"
+          aria-label="Back from connection" title="Cancel editing and go back (Esc)" @click="backFromRoute">
+          <WorldBuildIcon name="back" />
+        </button>
         <strong>{{
           mode === 'road'
               ? 'Freight roads'
@@ -2287,7 +2384,7 @@ onBeforeUnmount(() => {
         <ResidentPlan ref="residentPlan" v-else-if="spatialMode==='resident' && station && view && surfaceElement && !planning"
           :key="station.id" :site="station" :view="view" :revision="revision" :surface="surfaceElement"
           @back="leaveSpatial()" @design="openPlan"/>
-        <StructurePlan v-else-if="spatialMode==='features' && station && view && surfaceElement"
+        <StructurePlan ref="featureEditor" v-else-if="spatialMode==='features' && station && view && surfaceElement"
           :key="station.id" :site="station" :view="view" :revision="revision" :surface="surfaceElement"
           @back="leaveSpatial()" @console="consoleFor()" @connect="connect" @edit="edit" @haul="haul" @fit="leaveSpatial();fitRoute()"/>
         <FactoryRouting v-else-if="spatialMode==='factory' && station && view && surfaceElement"
@@ -2295,6 +2392,7 @@ onBeforeUnmount(() => {
           :focus="entry.focusId===station.id?entry.floorBelt:undefined" @back="leaveSpatial"/>
         <WorldStation
           v-else-if="station"
+          ref="stationEditor"
           :site="station"
           :initial-bay="initialBay"
           @connect="connect"
@@ -2516,8 +2614,8 @@ onBeforeUnmount(() => {
             <button v-if="draft.bends.length" aria-label="Undo bend" title="Undo bend" @click="draft.bends.pop()">
               <WorldBuildIcon name="undo" />
             </button>
-            <button v-if="draft.from || draft.to || saved" @click="change(draft.kind)"
-              :aria-label="saved ? 'Cancel edit' : 'Reset'" :title="saved ? 'Cancel edit' : 'Reset'">
+            <button v-if="!saved && (draft.from || draft.to)" @click="change(draft.kind)"
+              aria-label="Reset" title="Reset">
               <WorldBuildIcon :name="saved ? 'cancel' : 'reset'" />
             </button>
           </div>
@@ -2650,6 +2748,7 @@ onBeforeUnmount(() => {
       @apply="usePlan"
     />
     <WorldFlow
+      ref="flowEditor"
       v-if="mode === 'inspect' && !floorOpen && !tracking"
       :revision="revision"
       :sites="sites"
@@ -2658,7 +2757,7 @@ onBeforeUnmount(() => {
       @frame="frame"
       @visibility="flowOpen = $event"
       @manage="manageFromFlow"
-      @edit="edit"
+      @edit="editFromFlow"
     />
   </section>
 </template>
@@ -3115,6 +3214,19 @@ footer :deep(.row + .row),
 .command-panel .outline-error {
   color: #ffbc91;
   flex-basis: 100%;
+}
+@media (orientation: landscape) {
+  .command-panel > .prompt:has(.route-back) {
+    position: sticky;
+    top: 0;
+    background: #0c202c;
+    z-index: 5;
+  }
+}
+.command-panel > .prompt > .route-back {
+  flex: 0 0 44px;
+  padding: 0;
+  color: var(--accent);
 }
 .command-panel > .prompt {
   margin: 0;
