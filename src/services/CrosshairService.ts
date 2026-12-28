@@ -8,7 +8,7 @@ import { centerViewRay } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import performanceService from '@/services/PerformanceService';
 // src/services/CrosshairService.ts
-import { Scene, PickingInfo, Observer, Nullable } from '@babylonjs/core';
+import { Scene, PickingInfo, Observer, Nullable, type AbstractMesh } from '@babylonjs/core';
 import {
   usePlayerStore,
   type PlayerState,
@@ -20,6 +20,16 @@ import { BuildingPlacementInteractionHandler } from '@/services/interactionHandl
 
 const defaultKeys = ['F', 'E', 'Q'] as const;
 type OfferedAction = Omit<WorldAction, 'key'> & { key?: string };
+
+/** Natural loose resources and durable excavation overflow use separate metadata. */
+export function isTapPickup(mesh: AbstractMesh | null | undefined): boolean {
+  return (
+    !!mesh &&
+    !mesh.isDisposed() &&
+    (mesh.metadata?.isWorldDrop === true ||
+      (mesh.metadata?.isResource === true && mesh.metadata?.isLoose === true))
+  );
+}
 
 export interface InteractionHandler {
   canInteract: (hit: PickingInfo | null) => boolean;
@@ -350,14 +360,7 @@ class CrosshairService {
   /** A navigation arrival may collect the exact loose item originally tapped. */
   public pickupTapped(hit: PickingInfo): boolean {
     const mesh = hit.pickedMesh;
-    if (
-      !mesh ||
-      mesh.isDisposed() ||
-      !mesh.metadata?.isResource ||
-      !mesh.metadata?.isLoose ||
-      isGameplayInputBlocked()
-    )
-      return false;
+    if (!isTapPickup(mesh) || isGameplayInputBlocked()) return false;
     const foot = this.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
     if (!foot || !hit.pickedPoint || foot.position.subtract(hit.pickedPoint).length() > 3.5)
       return false;
