@@ -1,0 +1,5 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>*{box-sizing:border-box}body{margin:0;background:#0b1e29;color:#e4f2f8;font:14px system-ui}main{width:calc(100% - 16px);max-width:600px;margin:8px auto}button{font:inherit}</style></head><body><div id="app"></div><script type="module">
+import '/src/stores/terrainStore.ts';import{createApp,h}from'vue';import{createPinia,setActivePinia}from'pinia';import WorksiteRecipe from'/src/views/gui/WorksiteRecipe.vue';import{useProductionStore}from'/src/stores/productionStore.ts';import{useMaterialStore}from'/src/stores/materialStore.ts';
+const pinia=createPinia();setActivePinia(pinia);useMaterialStore().useStorage=false;useProductionStore().data.worksites={site:{building:{id:'site',blueprintId:'solar_array_01',placedByPlayerId:'fixture',position:{x:0,y:0,z:0},rotation:{x:0,y:0,z:0,w:1}},fill:0,required:{solar_cell:2},delivered:{}}};
+createApp({setup:()=>()=>h('main',{role:'dialog','aria-labelledby':'site-recipe-title'},[h(WorksiteRecipe,{target:{siteId:'site',item:'solar_cell',packOnly:true}})])}).use(pinia).mount('#app');
+</script></body></html>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -12,6 +12,8 @@ import type { WorksiteTarget } from './hubNavigation';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import QuantityControl from './QuantityControl.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import ResourceRecipeGuide from './ResourceRecipeGuide.vue';
+import { ingredientId } from '@/models/machines/FactoryBays';
 
 const props = defineProps<{ target: WorksiteTarget }>();
 const emit = defineEmits<{ close: [] }>();
@@ -52,12 +54,27 @@ const recipe = computed(() => recipes.value.find((r) => r.id === selected.value)
 const batches = ref(1);
 const busy = ref(false);
 const message = ref('');
+const ingredient = ref<{ item: string; amount: number } | null>(null);
+const ingredientBusy = ref(false);
+let ingredientTrigger: HTMLButtonElement | null = null;
+function inspectIngredient(name: string, amount: number, event: Event) {
+  if (busy.value) return;
+  const row = (event.currentTarget as HTMLElement).closest('tr');
+  ingredientTrigger = row?.querySelector('button') ?? null;
+  ingredient.value = { item: ingredientId(name), amount: Math.max(1, amount) };
+}
+async function returnFromIngredient() {
+  ingredient.value = null;
+  await nextTick();
+  ingredientTrigger?.focus();
+}
 watch(
   [recipe, shortage],
   () => {
-    if (recipe.value && shortage.value) batches.value = recommended(recipe.value.outputQuantity);
+    if (!ingredient.value && recipe.value && shortage.value)
+      batches.value = recommended(recipe.value.outputQuantity);
   },
-  { immediate: true }
+  { immediate: true, flush: 'sync' }
 );
 const valid = computed(
   () => Number.isInteger(batches.value) && batches.value >= 1 && batches.value <= 100
@@ -101,91 +118,119 @@ async function craft() {
         <small>{{ shortage ? shortage + ' short for this build' : 'No more needed' }}</small>
         <h2 id="site-recipe-title">{{ title }}</h2>
       </div>
-      <button type="button" aria-label="Close recipe" @click="emit('close')">
+      <button
+        type="button"
+        aria-label="Close recipe"
+        :disabled="busy || ingredientBusy"
+        @click="emit('close')"
+      >
         <WorldBuildIcon name="cancel" />
       </button>
     </header>
-    <template v-if="!shortage"
-      ><p role="status">This site no longer needs you to make this item.</p></template
-    >
-    <template v-else-if="recipe">
-      <div :data-testid="'recipe-card-' + recipe.id">
-        <div v-if="recipes.length > 1" class="routes" aria-label="Recipe choices">
-          <button
-            v-for="r in recipes"
-            :key="r.id"
-            :aria-pressed="selected === r.id"
-            :disabled="busy"
-            @click="
-              selected = r.id;
-              message = '';
-            "
+    <ResourceRecipeGuide
+      v-if="ingredient"
+      :item="ingredient.item"
+      :amount="ingredient.amount"
+      :return-label="title"
+      @back="returnFromIngredient"
+      @pending="ingredientBusy = $event"
+    />
+    <div v-show="!ingredient">
+      <template v-if="!shortage"
+        ><p role="status">This site no longer needs you to make this item.</p></template
+      >
+      <template v-else-if="recipe">
+        <div :data-testid="'recipe-card-' + recipe.id">
+          <div v-if="recipes.length > 1" class="routes" aria-label="Recipe choices">
+            <button
+              v-for="r in recipes"
+              :key="r.id"
+              :aria-pressed="selected === r.id"
+              :disabled="busy"
+              @click="
+                selected = r.id;
+                message = '';
+              "
+            >
+              {{ r.name }}
+            </button>
+          </div>
+          <strong v-else>{{ recipe.name }}</strong>
+          <div class="amount">
+            <QuantityControl
+              v-model="batches"
+              label="Craft batches"
+              :min="1"
+              :max="100"
+              :increments="[]"
+              :disabled="busy"
+            />
+            <div class="yield" aria-live="polite" v-if="output">
+              <strong>Makes {{ output }}</strong>
+              <small v-if="output > shortage">{{ output - shortage }} extra in pack</small>
+              <small v-else-if="output < shortage">{{ shortage - output }} still needed</small>
+              <small v-else>Exact quantity</small>
+            </div>
+          </div>
+          <table v-if="valid" aria-label="Recipe ingredients">
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th>Need</th>
+                <th>Have</th>
+                <th>Missing</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                v-for="i in ingredients"
+                :key="i.name"
+                @click="inspectIngredient(i.name, i.missing || i.need, $event)"
+              >
+                <th scope="row">
+                  <button
+                    type="button"
+                    :aria-label="'How to make ' + i.name"
+                    :disabled="busy"
+                    @click.stop="inspectIngredient(i.name, i.missing || i.need, $event)"
+                  >
+                    <ResourceItemIcon :item="i.name" decorative />{{ i.name }}
+                  </button>
+                </th>
+                <td>{{ i.need }}</td>
+                <td>{{ i.have }}</td>
+                <td :class="{ short: i.missing }">{{ i.missing || 'Ready' }}</td>
+              </tr>
+            </tbody>
+          </table>
+          <small>{{
+            materials.useStorage
+              ? 'Have includes pack and nearby storage.'
+              : 'Using your pack only.'
+          }}</small>
+          <p
+            role="status"
+            v-if="message || (!permission?.ok && permission?.reason !== 'Insufficient resources.')"
           >
-            {{ r.name }}
+            {{ message || permission?.reason }}
+          </p>
+          <button
+            class="craft"
+            :data-testid="'craft-button-' + recipe.id"
+            :disabled="busy || !permission?.ok || !valid"
+            @click="craft"
+          >
+            <WorldBuildIcon name="build" />{{
+              busy ? 'Crafting…' : 'Craft ' + title + ' × ' + (output || '–')
+            }}
           </button>
         </div>
-        <strong v-else>{{ recipe.name }}</strong>
-        <div class="amount">
-          <QuantityControl
-            v-model="batches"
-            label="Craft batches"
-            :min="1"
-            :max="100"
-            :increments="[]"
-            :disabled="busy"
-          />
-          <div class="yield" aria-live="polite" v-if="output">
-            <strong>Makes {{ output }}</strong>
-            <small v-if="output > shortage">{{ output - shortage }} extra in pack</small>
-            <small v-else-if="output < shortage">{{ shortage - output }} still needed</small>
-            <small v-else>Exact quantity</small>
-          </div>
-        </div>
-        <table v-if="valid" aria-label="Recipe ingredients">
-          <thead>
-            <tr>
-              <th>Ingredient</th>
-              <th>Need</th>
-              <th>Have</th>
-              <th>Missing</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="i in ingredients" :key="i.name">
-              <th scope="row">
-                <span><ResourceItemIcon :item="i.name" decorative />{{ i.name }}</span>
-              </th>
-              <td>{{ i.need }}</td>
-              <td>{{ i.have }}</td>
-              <td :class="{ short: i.missing }">{{ i.missing || 'Ready' }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <small>{{
-          materials.useStorage ? 'Have includes pack and nearby storage.' : 'Using your pack only.'
-        }}</small>
-        <p
-          role="status"
-          v-if="message || (!permission?.ok && permission?.reason !== 'Insufficient resources.')"
-        >
-          {{ message || permission?.reason }}
-        </p>
-        <button
-          class="craft"
-          :data-testid="'craft-button-' + recipe.id"
-          :disabled="busy || !permission?.ok || !valid"
-          @click="craft"
-        >
-          <WorldBuildIcon name="build" />{{
-            busy ? 'Crafting…' : 'Craft ' + title + ' × ' + (output || '–')
-          }}
-        </button>
-      </div>
-    </template>
-    <template v-else>
-      <strong>Where to find {{ title }}</strong>
-      <p>{{ gatheringAdvice(title) }}</p>
-    </template>
+      </template>
+      <template v-else>
+        <strong>Where to find {{ title }}</strong>
+        <p>{{ gatheringAdvice(title) }}</p>
+      </template>
+    </div>
   </section>
 </template>
 
@@ -304,6 +349,17 @@ th span {
 .site-craft th img {
   width: 26px;
   height: 26px;
+}
+.site-craft tbody th button {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  justify-content: flex-start;
+  width: 100%;
+}
+.site-craft tbody tr {
+  cursor: pointer;
 }
 .site-craft .craft {
   margin-top: 16px;
