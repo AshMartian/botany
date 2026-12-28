@@ -13,7 +13,7 @@ The Terr-A inventory, workshop and discoveries share navigation and retain their
 
 Tap a visible building to walk to it and open that exact machine on arrival. Taps use their screen position rather than the aiming reticle. Machine bounds fill gaps between visible articulated parts while respecting nearer occluders. Arrival checks both horizontal and vertical reach.
 
-Tap ground to walk there. Tap a loose resource to approach and collect that item. Other entities remain walk destinations until they have a supported default interaction. Fixed mineral deposits require an explicit mining action.
+Tap ground to walk there. Tap a loose resource, including excavated overflow, to approach and collect that item. Other entities remain walk destinations until they have a supported default interaction. Fixed mineral deposits require an explicit mining action.
 
 Dragging moves the camera. The joystick, keyboard movement, jump, Stop walking, menus and loss of focus cancel walking. Routes use existing ground navigation, ordinary player movement and collision, with a maximum destination distance of 80 m. Blocked or unloaded routes report a status rather than teleporting the player.
 

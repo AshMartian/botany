@@ -4,6 +4,84 @@ test.use({
   hasTouch: true,
   viewport: { width: 1024, height: 768 },
 });
+
+test('touching an overflow ore pile walks to it and collects only that pile with a shovel equipped', async ({
+  page,
+}) => {
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().tap();
+  await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+  await page.locator('#loading_overlay').waitFor({ state: 'hidden' });
+  await page.evaluate(async () => {
+    const w = window as any,
+      s = w.scene;
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const inventory = stores.get('inventory');
+    await inventory.addItem(inventory.currentPlayerId, inventory.createItemFromId('shovel'));
+    await inventory.equipItem(inventory.currentPlayerId, inventory.getItemById('shovel').stackId);
+    const modulePath = '/src/services/WorldDropService.ts';
+    const drops = (await import(/* @vite-ignore */ modulePath)).default;
+    const foot = s.meshes.find((m: any) => m.name.startsWith('playerFoot_'));
+    const p = foot.position.clone();
+    p.x += 4;
+    p.z += 6;
+    const root = drops.spawnOreDrop(s, p, 'iron_ore', 3);
+    const terrain = () =>
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(stores.get('terrain').chunks)
+            .filter(([, c]: any) => c.vertexData.length)
+            .map(([id, c]: any) => [id, c.vertexData])
+        )
+      );
+    w.oreTap = {
+      inventory,
+      root,
+      foot,
+      terrain,
+      before: terrain(),
+      x: foot.position.x,
+      z: foot.position.z,
+    };
+  });
+  await page.waitForTimeout(750);
+  const point = await page.evaluate(() => {
+    const s = (window as any).scene;
+    const mesh = (window as any).oreTap.root.getChildMeshes()[0];
+    mesh.computeWorldMatrix(true);
+    const center = mesh.getBoundingInfo().boundingBox.centerWorld;
+    const V = center.constructor,
+      M = s.getTransformMatrix().constructor;
+    const p = V.Project(
+      center,
+      M.Identity(),
+      s.getTransformMatrix(),
+      s.activeCamera.viewport.toGlobal(innerWidth, innerHeight)
+    );
+    const hit = s.pick(p.x, p.y);
+    return { x: p.x, y: p.y, drop: hit?.pickedMesh?.metadata?.isWorldDrop === true };
+  });
+  expect(point.drop).toBe(true);
+  await page.touchscreen.tap(point.x, point.y);
+  await expect
+    .poll(
+      () => page.evaluate(() => (window as any).oreTap.inventory.getItemById('iron_ore')?.quantity),
+      { timeout: 30000 }
+    )
+    .toBe(3);
+  expect(
+    await page.evaluate(() => {
+      const t = (window as any).oreTap;
+      return {
+        disposed: t.root.isDisposed(),
+        terrain: t.terrain() === t.before,
+        held: t.inventory.loadout.hand?.id,
+        walked: Math.hypot(t.foot.position.x - t.x, t.foot.position.z - t.z) > 0.5,
+      };
+    })
+  ).toEqual({ disposed: true, terrain: true, held: 'shovel', walked: true });
+});
 test('touching an off-center replicator walks there and opens that exact building without a shovel stroke', async ({
   page,
 }, info) => {

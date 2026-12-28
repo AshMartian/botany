@@ -22,7 +22,7 @@ import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sceneGroundNavigation } from './RoverService';
 import { obstacles } from './DistrictObstacles';
-import { crosshairService } from './CrosshairService';
+import { crosshairService, isTapPickup } from './CrosshairService';
 
 type Point = { x: number; y: number; z: number };
 export interface TapTarget {
@@ -257,7 +257,7 @@ export class TapNavigation {
           .map((o) => Math.hypot(o.x - center.x, o.z - center.z) + o.radius)
       );
       route = planDockRoute(from, { x: center.x, z: center.z, radius }, env);
-    } else if (target.mesh?.metadata?.isResource && target.mesh.metadata.isLoose) {
+    } else if (isTapPickup(target.mesh)) {
       route = planDockRoute(from, { x: to.x, z: to.z, radius: 0.3 }, env);
     } else route = planGroundRoute(from, to, env);
     if (route.status !== 'ready') {
@@ -341,13 +341,7 @@ export class TapNavigation {
     this.cancel('Arrived.');
     if (!target || !foot) return;
     if (!target.buildingId) {
-      if (
-        target.hit &&
-        target.mesh?.metadata?.isResource &&
-        target.mesh.metadata.isLoose &&
-        !target.mesh.isDisposed()
-      )
-        crosshairService.pickupTapped(target.hit);
+      if (target.hit && isTapPickup(target.mesh)) crosshairService.pickupTapped(target.hit);
       return;
     }
     const site = useBuildingStore().placedBuildings.find(

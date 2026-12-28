@@ -4,12 +4,19 @@ import { setActivePinia, createPinia } from 'pinia';
 import { render } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import Crosshair from '@/views/gui/Crosshair.vue';
+import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { productionItem } from '@/models/machines/Production';
 const reason =
   'Choose untouched terrain for earthworks; existing foundation modules remain supported.';
+function renderHud() {
+  return render({
+    components: { Crosshair, GameplayActionDock },
+    template: '<Crosshair /><GameplayActionDock />',
+  });
+}
 beforeEach(() => {
   setActivePinia(createPinia());
   const b = useBuildingStore();
@@ -25,7 +32,7 @@ beforeEach(() => {
 });
 it('keeps the authoritative reason and controls separate without changing placement or inventory', () => {
   const b = useBuildingStore(),
-    view = render(Crosshair);
+    view = renderHud();
   expect(view.getByRole('alert').textContent).toContain(reason);
   expect(view.getByRole('alert').textContent).toContain('outside Terr-C’s active excavation area');
   expect(view.getByRole('status', { name: 'Placement controls' }).textContent).toContain(
@@ -41,7 +48,7 @@ it('uses the placement layout while holding a tool and restores the tool prompt 
   pack.items = [
     { ...productionItem('pickaxe', 1), stackId: 'tool', position: { type: 'hotbar', index: 0 } },
   ];
-  const view = render(Crosshair);
+  const view = renderHud();
   expect(
     view.getByRole('status', { name: 'Placement controls' }).classList.contains('working')
   ).toBe(false);
