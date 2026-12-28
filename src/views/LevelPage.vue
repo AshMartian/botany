@@ -35,6 +35,8 @@
   </div>
 </template>
 
+<style src="./gui/WorldBuildMobile.css"></style>
+
 <style scoped>
 #canvas {
   display: block;
