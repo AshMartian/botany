@@ -13,6 +13,13 @@
       <MapButton />
       <button
         class="mission-menu-button"
+        aria-label="Open quest journal"
+        @click="guidance.openJournal()"
+      >
+        Quests <kbd>J</kbd>
+      </button>
+      <button
+        class="mission-menu-button"
         aria-label="Open performance panel"
         @click="performance.panelOpen = true"
       >
@@ -29,9 +36,11 @@ import { usePerformanceStore } from '@/stores/performanceStore';
 import { ref } from 'vue';
 import { Settings } from '@/models/storage/Settings';
 import { useAppStore } from '@/stores/appStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import TouchDock from './TouchDock.vue';
 import MapButton from './MapButton.vue';
 const app = useAppStore();
+const guidance = useGuidanceStore();
 const performance = usePerformanceStore();
 const showFps = ref(Settings.getValueByName('show_fps'));
 </script>

@@ -4,7 +4,7 @@
     <div>
       <strong>Field Auger</strong>
       <p v-if="!owned">
-        Craft at a Replicator with 3 iron, 1 silicon and 1 wire. Select it on the hotbar to dig
+        Craft at a Replicator with 3 iron, 1 wire and 2 regolith. Select it on the hotbar to dig
         tunnels.
       </p>
       <p v-else>

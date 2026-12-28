@@ -1,3 +1,4 @@
+import { TERRAIN_BIOME_GLSL } from './TerrainSurfaceStyle';
 import { marsSky } from '../scene/MarsSky';
 import { sunDirection } from '../scene/SunShadows';
 import { engineToOre } from './OreCoordinates';
@@ -436,13 +437,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           tb_normHeight += tb_drift * 0.09;
 
           // Procedural Mars biome weights driven by slope and elevation
-          float tb_rockyW = smoothstep(0.22, 0.55, tb_slope);
-          float tb_steepW = smoothstep(0.08, 0.28, tb_slope) * (1.0 - tb_rockyW);
-          float tb_snowW = smoothstep(0.72, 0.94, tb_normHeight) * (1.0 - tb_rockyW);
-          float tb_grit = smoothstep(0.045, 0.30, tb_drift + (tb_grain.b - 0.5) * 0.28
-            + (tb_normHeight - 0.42) * 0.25 + tb_slope);
-          float tb_bumpyW = (0.1 + 0.82 * tb_grit) * max(0.0, 1.0 - tb_snowW - tb_rockyW - tb_steepW);
-          float tb_flatW = max(0.0, 1.0 - (tb_snowW + tb_rockyW + tb_steepW + tb_bumpyW));
+          ${TERRAIN_BIOME_GLSL}
 
           float tb_totalBase = max(tb_snowW + tb_rockyW + tb_steepW + tb_bumpyW + tb_flatW, 0.0001);
           vec3 tb_blendedBase = (

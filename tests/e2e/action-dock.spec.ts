@@ -57,7 +57,7 @@ test('portrait tools flow above thumb actions while landscape follows the map', 
           const menu = document.querySelector('.touch-hud-handle')!.getBoundingClientRect();
           const jump = document.querySelector('.touch-jump')!.getBoundingClientRect();
           const thumbs = document.querySelector('.touch-actions')!.getBoundingClientRect();
-          const quest = document.querySelector('.field .readout')!.getBoundingClientRect();
+          const quest = document.querySelector('.guidance-hud')!.getBoundingClientRect();
           const overlaps = (r: DOMRect) =>
             d.left < r.right && d.right > r.left && d.top < r.bottom && d.bottom > r.top;
           const style = getComputedStyle(document.body);

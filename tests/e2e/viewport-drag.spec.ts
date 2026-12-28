@@ -68,7 +68,14 @@ test.describe('touch viewport', () => {
     await page.mouse.up();
     await expect.poll(() => yaw(page)).not.toBe(beforeMouse);
     await stationaryPage(page);
+    // Hybrid tablets hide the stick during real mouse input and restore it on touch.
+    await expect(page.getByLabel('Movement joystick')).toBeHidden();
+    if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press('Escape');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 60, y: 234, id: 7 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 90, y: 215, id: 7 }] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(page.getByLabel('Movement joystick')).toBeVisible();
+    await stationaryPage(page);
   });
   test('the habitat keeps camera drags separate from scrollable crew details', async ({
     page,

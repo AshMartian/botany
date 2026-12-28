@@ -291,7 +291,9 @@ export const useBuildingStore = defineStore('building', {
     worldAim: null,
     isBuildModeActive: false,
     availableBlueprints: BuildRegistry.getAllBlueprints(),
-    availableRecipes: CraftingRegistry.getAllRecipes(),
+    availableRecipes: CraftingRegistry.getAllRecipes().filter(
+      (r) => !r.poweredOnly && !r.requiresFactory
+    ),
     placedBuildings: [],
     selectedBlueprintId: null,
     placingFromInventoryStackId: null,
@@ -591,6 +593,9 @@ export const useBuildingStore = defineStore('building', {
     },
 
     canCraftRecipe(recipeId: string, batches = 1): { ok: boolean; reason?: string } {
+      const selected = CraftingRegistry.getById(recipeId);
+      if (selected?.poweredOnly || selected?.requiresFactory)
+        return { ok: false, reason: 'Requires a powered industrial factory bay.' };
       const retired = CraftingRegistry.getById(recipeId)?.retired;
       if (retired) return { ok: false, reason: retired };
       if (!Number.isInteger(batches) || batches < 1 || batches > 100)

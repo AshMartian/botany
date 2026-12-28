@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import UpcomingOrders from './UpcomingOrders.vue';
 import { starterNames, starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -17,8 +18,8 @@ import {
 import { BATTERY_KWH, BAY_KW, IDLE_KW } from '@/models/machines/FactoryEnergy';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import { computed, ref, watch } from 'vue';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
 import {
   bayCatalog,
@@ -41,7 +42,9 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
 
-const props = defineProps<{ siteId: string; initialBay?: number }>();
+const props = defineProps<{ siteId: string; initialBay?: number; inspectorDraft?: boolean }>();
+const inspector = useBuildingInspectorStore();
+const retained = props.inspectorDraft ? inspector.session(props.siteId).factory : undefined;
 const emit = defineEmits<{ route: [item: string, inbound: boolean] }>();
 const production = useProductionStore(),
   materials = useMaterialStore(),
@@ -57,8 +60,8 @@ const belts = computed(() => unit.value?.belts ?? []);
 const meter = computed(() => unit.value?.meter);
 const entry = useBuildingStore().worldBuild;
 const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
-const editing = ref(!!focusBelt);
-const starter = ref<FactoryStarter>('ore');
+const editing = ref(retained?.editing ?? !!focusBelt);
+const starter = ref<FactoryStarter>(retained?.starter ?? 'ore');
 const line = computed(() => starterLine(starter.value, expanded.value));
 const quantities = (record: Record<string, number>, byId = false) =>
   Object.entries(record)
@@ -99,22 +102,19 @@ const custom = computed(() =>
   })
 );
 const index = ref(
-    props.initialBay ??
+    retained?.index ??
+      props.initialBay ??
       (focused ? Math.max(0, focused.to, focused.to === -1 ? focused.from : 0) : 0)
   ),
-  choice = ref<BayKind>('mill'),
-  recipeId = ref(''),
-  batches = ref(1);
+  choice = ref<BayKind>(retained?.kind ?? 'mill'),
+  recipeId = ref(retained?.recipe ?? ''),
+  batches = ref(retained?.batches ?? 1);
 const selected = computed(() => bays.value[index.value]);
-const draft = ref<MachinePose>();
+const draft = ref<MachinePose>(retained?.pose ? { ...retained.pose } : undefined);
 const pose = computed(() => draft.value ?? machinePose(index.value, selected.value));
 const error = computed(() => placementError(bays.value, index.value, pose.value, expanded.value));
 const attached = computed(() =>
   belts.value.some((b) => b.from === index.value || b.to === index.value)
-);
-const outlets = computed(() => belts.value.filter((b) => b.from === index.value));
-const bufferOutput = computed(
-  () => !outlets.value.length || outlets.value.some((b) => b.to === -1)
 );
 function location(i: number) {
   const { x, z } = editing.value && i === index.value ? pose.value : machinePose(i, bays.value[i]);
@@ -151,7 +151,7 @@ const recipeOptions = computed<IconSelectOption[]>(() =>
     value: r.id,
     label: r.name,
     item: r.outputItemId,
-    description: `${quantities(recipeInputs(r.id), true)} → ${r.outputQuantity} ${name(r.outputItemId)}${
+    description: `${quantities(recipeInputs(r.id), true)} → ${quantities(recipeOutputs(r), true)}${
       (r.level ?? 1) > colony.level
         ? ' · Requires level ' + r.level
         : !recipeFitsBelts(r, index.value, belts.value)
@@ -162,6 +162,19 @@ const recipeOptions = computed<IconSelectOption[]>(() =>
   }))
 );
 const recipe = computed(() => recipes.value.find((r) => r.id === recipeId.value));
+const outputs = computed(() =>
+  !recipe.value
+    ? []
+    : Object.entries(recipeOutputs(recipe.value)).map(([item, quantity]) => {
+        const outlets = belts.value.filter((b) => b.from === index.value && b.item === item);
+        return {
+          item,
+          quantity,
+          outlets,
+          buffered: !outlets.length || outlets.some((b) => b.to === -1),
+        };
+      })
+);
 const compatible = computed(
   () => !!recipe.value && recipeFitsBelts(recipe.value, index.value, belts.value)
 );
@@ -207,9 +220,21 @@ const inputs = computed(() => {
 });
 
 // Track stable values, since simulation commits replace state on every tick.
+let mounting = true;
 watch(
   [index, () => selected.value?.kind, () => selected.value?.recipeId],
   () => {
+    if (mounting) {
+      mounting = false;
+      if (
+        retained &&
+        retained.baselineKind === selected.value?.kind &&
+        retained.baselineRecipe === (selected.value?.recipeId ?? '')
+      )
+        return;
+      // A different live machine/order invalidates a retained local pose/order draft.
+      if (retained) draft.value = undefined;
+    }
     const options = recipes.value.filter((r) => recipeFitsBelts(r, index.value, belts.value));
     recipeId.value =
       selected.value?.recipeId ||
@@ -222,6 +247,27 @@ watch(
   },
   { immediate: true }
 );
+// Shared inspector hosts opt in; standalone consoles retain their local-only drafts.
+function retainDraft() {
+  if (!props.inspectorDraft) return;
+  inspector.session(props.siteId).factory = {
+    index: index.value,
+    kind: choice.value,
+    recipe: recipeId.value,
+    batches: batches.value,
+    editing: editing.value,
+    starter: starter.value,
+    pose: draft.value ? { ...draft.value } : undefined,
+    baselineKind: selected.value?.kind,
+    baselineRecipe: selected.value?.recipeId ?? '',
+  };
+}
+watch([index, choice, recipeId, batches, editing, starter, draft], retainDraft, {
+  deep: true,
+  immediate: true,
+});
+onBeforeUnmount(retainDraft);
+
 function select(i: number) {
   if (i !== index.value) draft.value = undefined;
   index.value = i;
@@ -542,6 +588,9 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
             Stop order
           </button>
         </div>
+        <small v-if="recipe?.batchPowerKw" data-testid="factory-process-power">
+          {{ recipe.batchPowerKw }} kW while processing · wired factory required
+        </small>
         <small v-if="!active && validOrder && recipe" data-testid="factory-order-summary">
           Order total ·
           {{
@@ -550,8 +599,14 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               true
             )
           }}
-          → {{ recipe.outputQuantity * batches }} {{ name(recipe.outputItemId) }}. Each batch needs
-          {{ PRODUCTION_CYCLE_SECONDS }} powered seconds; missing inputs wait safely.
+          →
+          {{
+            quantities(
+              Object.fromEntries(outputs.map((o) => [o.item, o.quantity * batches])),
+              true
+            )
+          }}. Each batch needs {{ PRODUCTION_CYCLE_SECONDS }} powered seconds; missing inputs wait
+          safely.
         </small>
         <small class="short" v-if="recipe && !compatible"
           >Choose a recipe matching your belts or disconnect them in the floor editor.</small
@@ -596,37 +651,46 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               Feed →
             </button>
           </div>
-          <div class="flow output">
+          <small v-if="outputs.length > 1"
+            >All co-products need output space. Route or collect each output if the line
+            stops.</small
+          >
+          <div
+            v-for="output in outputs"
+            :key="output.item"
+            class="flow output"
+            :data-output="output.item"
+          >
             <span
-              ><ResourceItemIcon :item="recipe.outputItemId" decorative />{{
-                recipe.outputQuantity
-              }}
-              {{ name(recipe.outputItemId) }} ·
+              ><ResourceItemIcon :item="output.item" decorative />{{ output.quantity }}
+              {{ name(output.item) }} ·
               {{
-                outlets.length
+                output.outlets.length
                   ? '→ ' +
-                    outlets.map((b) => (b.to === -1 ? 'buffer' : 'bay ' + (b.to + 1))).join(', ')
-                  : (stock[recipe.outputItemId] ?? 0) + ' here'
+                    output.outlets
+                      .map((b) => (b.to === -1 ? 'buffer' : 'bay ' + (b.to + 1)))
+                      .join(', ')
+                  : (stock[output.item] ?? 0) + ' here'
               }}</span
             >
             <button
-              v-if="stock[recipe.outputItemId] && bufferOutput"
+              v-if="stock[output.item] && output.buffered"
               type="button"
-              :data-testid="'factory-collect-' + recipe.outputItemId"
-              :aria-label="'Collect ' + name(recipe.outputItemId) + ' to pack'"
+              :data-testid="'factory-collect-' + output.item"
+              :aria-label="'Collect ' + name(output.item) + ' to pack'"
               :disabled="pending"
-              @click="move(recipe.outputItemId, stock[recipe.outputItemId], 'withdraw')"
+              @click="move(output.item, stock[output.item], 'withdraw')"
             >
               <WorldBuildIcon name="collect" />
               Collect
             </button>
             <button
               type="button"
-              v-if="bufferOutput"
-              :data-testid="'factory-send-' + recipe.outputItemId"
-              :aria-label="'Send ' + name(recipe.outputItemId) + ' by conveyor'"
+              v-if="output.buffered"
+              :data-testid="'factory-send-' + output.item"
+              :aria-label="'Send ' + name(output.item) + ' by conveyor'"
               :disabled="pending"
-              @click="emit('route', recipe.outputItemId, false)"
+              @click="emit('route', output.item, false)"
             >
               <WorldBuildIcon name="belt" />
               Send →

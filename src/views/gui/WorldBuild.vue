@@ -32,8 +32,16 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import ResidentPlan from './ResidentPlan.vue';
 import ConstructionQueue from './ConstructionQueue.vue';
-import {progressOf,queueOf,workAt,orderId,allLines,planningSites,type Worksite} from '@/models/machines/Worksite';
-import type {CatalogDrag} from './CatalogDrag';
+import {
+  progressOf,
+  queueOf,
+  workAt,
+  orderId,
+  allLines,
+  planningSites,
+  type Worksite,
+} from '@/models/machines/Worksite';
+import type { CatalogDrag } from './CatalogDrag';
 import StructurePlan from './StructurePlan.vue';
 import { supportsStructurePlan } from './structureFeatures';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -70,8 +78,9 @@ import { forkKey, sameFork } from '@/models/machines/BranchFlow';
 import JunctionPorts from './JunctionPorts.vue';
 import FactoryRouting from './FactoryRouting.vue';
 import { droneGlow } from '@/services/DroneHighlight';
-import { layoutLabels,type Marker } from '@/services/DroneLabels';
-import WorldStation from './WorldStation.vue';
+import { layoutLabels, type Marker } from '@/services/DroneLabels';
+import BuildingInspector from './BuildingInspector.vue';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import WorldFlow from './WorldFlow.vue';
 
 const roads = ref<InstanceType<typeof RoadTools>>();
@@ -82,9 +91,10 @@ const buildings = useBuildingStore(),
   materials = useMaterialStore(),
   plan = useSitePlanStore(),
   colony = useColonyStore();
+const inspector = useBuildingInspectorStore();
 const dockExpanded = ref(false);
 const flowOpen = ref(false);
-const residentPlan=ref<InstanceType<typeof ResidentPlan>>();
+const residentPlan = ref<InstanceType<typeof ResidentPlan>>();
 const spatialMode = ref<'factory' | 'resident' | 'features'>();
 const floorOpen = computed(() => !!spatialMode.value),
   initialBay = ref<number>();
@@ -103,6 +113,7 @@ function openSpatial(kind: 'factory' | 'resident' | 'features') {
   illuminate();
   cameraMode.value = 'pick';
   dockExpanded.value = minimized.value = false;
+  inspector.session(station.value.id).expanded = false;
   spatialMode.value = kind;
   void nextTick(() => {
     resize();
@@ -118,7 +129,9 @@ function leaveSpatial(index?: number) {
 const commandPanel = ref<HTMLElement>();
 const surfaceElement = ref<HTMLElement>();
 const minimized = ref(false);
-const inspectorLayout = window.matchMedia?.('(orientation: landscape), (pointer: fine) and (min-width: 821px)');
+const inspectorLayout = window.matchMedia?.(
+  '(orientation: landscape), (pointer: fine) and (min-width: 821px)'
+);
 const entry = buildings.worldBuild;
 if (!entry) throw new Error('Cannot start the camera outside build mode.');
 const origin = WorldManager.getGlobalPlayerPosition(),
@@ -128,8 +141,12 @@ const sites = computed(() =>
   buildings.placedBuildings.filter((s) => distance(home, s.position) <= 80)
 );
 // Pins, menus and the material quote resolve the same live or unfinished site.
-const routeSites = computed(() => planningSites(production.data, buildings.placedBuildings, origin));
-const visibleSites = computed(() => routeSites.value.filter(s => distance(home,s.position)<=80));
+const routeSites = computed(() =>
+  planningSites(production.data, buildings.placedBuildings, origin)
+);
+const visibleSites = computed(() =>
+  routeSites.value.filter((s) => distance(home, s.position) <= 80)
+);
 const find = (id: string) => visibleSites.value.find((s) => s.id === id);
 const selected = ref(entry.focusId),
   station = computed(() => find(selected.value));
@@ -143,7 +160,9 @@ const message = ref(''),
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
 let widePreview = false;
 const marketOpen = ref(!!entry.marketplace);
-const mode = ref<Mode>(entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect'));
+const mode = ref<Mode>(
+  entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
+);
 const blueprint = ref(entry.blueprintId ?? 'replicator_01'),
   padId = 'terrain_pad_01';
 const pad = computed(() =>
@@ -225,8 +244,11 @@ const pickingPorts = computed(() => routing.value || mode.value === 'haul');
 const tool = computed(() => lineTools[draft.value.kind]);
 const a = computed(() => find(draft.value.from)),
   b = computed(() => find(draft.value.to));
-const layoutLines=computed(()=>allLines(production.data));
-const ghostEnds=computed(()=>!!(production.data.worksites?.[draft.value.from]||production.data.worksites?.[draft.value.to]));
+const layoutLines = computed(() => allLines(production.data));
+const ghostEnds = computed(
+  () =>
+    !!(production.data.worksites?.[draft.value.from] || production.data.worksites?.[draft.value.to])
+);
 const quote = computed(() =>
   quoteLine(draft.value, routeSites.value, layoutLines.value, editId.value)
 );
@@ -236,9 +258,16 @@ const planningRun = ref(false);
 watch(showSupply, async (open) => {
   if (!open || !routing.value) return;
   await nextTick();
-  commandPanel.value?.querySelector('.supply-help')?.scrollIntoView({block:'start'});
+  commandPanel.value?.querySelector('.supply-help')?.scrollIntoView({ block: 'start' });
 });
-const canRouteNow = computed(() => endsChosen.value && !locked.value && !planningRun.value && production.ready && !quote.value.issue);
+const canRouteNow = computed(
+  () =>
+    endsChosen.value &&
+    !locked.value &&
+    !planningRun.value &&
+    production.ready &&
+    !quote.value.issue
+);
 const glance = useMachineGlanceStore();
 const lineState = computed(() => glance.network.lines.get(editId.value));
 const measure = computed(() =>
@@ -483,37 +512,60 @@ function focusHub() {
 }
 watch(closeHub, () => focusHub(), { flush: 'post' });
 const tracking = ref('');
-const orders=computed(()=>queueOf(production.data).filter(o=>'line' in o?find(o.line.from)&&find(o.line.to):find(o.building.id)));
-const priority=computed(()=>new Map(orders.value.map((o,i)=>[orderId(o),i+1])));
+const orders = computed(() =>
+  queueOf(production.data).filter((o) =>
+    'line' in o ? find(o.line.from) && find(o.line.to) : find(o.building.id)
+  )
+);
+const priority = computed(() => new Map(orders.value.map((o, i) => [orderId(o), i + 1])));
 const queuePanel = ref<InstanceType<typeof ConstructionQueue>>();
 const tracker = ref<InstanceType<typeof SupplyTracker>>();
 const litSite = ref<string>();
-function plannedPortName(id:string) {
-  const rank=priority.value.get(id);
-  return (rank?'#'+rank+' ':'')+name(id);
+function plannedPortName(id: string) {
+  const rank = priority.value.get(id);
+  return (rank ? '#' + rank + ' ' : '') + name(id);
 }
 function siteLabel(w: Worksite) {
   return (
-    (orders.value.length>1?'#'+priority.value.get(w.building.id)+' ':'')+(BuildRegistry.getById(w.building.blueprintId)?.name ?? 'Site') +
+    (orders.value.length > 1 ? '#' + priority.value.get(w.building.id) + ' ' : '') +
+    (BuildRegistry.getById(w.building.blueprintId)?.name ?? 'Site') +
     ' · ' +
     Math.floor(progressOf(w).fraction * 100) +
     '%'
   );
 }
 // Wait for the save lock to release before navigating to the completed building.
-watch([tracking, locked, () => workAt(production.data,tracking.value)], ([id, busy, site]) => {
+watch([tracking, locked, () => workAt(production.data, tracking.value)], ([id, busy, site]) => {
   if (!id.startsWith('site_') || busy || site) return;
   const complete = buildings.placedBuildings.some((b) => b.id === id);
   inspect(complete ? id : '');
-  message.value = complete ? 'Construction complete' : plan.lines.some(l=>l.id===id)?'Connection complete':'Site removed';
+  message.value = complete
+    ? 'Construction complete'
+    : plan.lines.some((l) => l.id === id)
+      ? 'Connection complete'
+      : 'Site removed';
 });
 const tracked = computed(() => {
   if (!tracking.value) return;
-  const work=workAt(production.data,tracking.value);
-  const line=work&&'line' in work?work.line:undefined;
-  const source=buildings.availableBlueprints.find(b=>b.id===(work&&'building' in work?work.building.blueprintId:tracking.value));
-  const bp=line?{name:lineTools[line.kind].name+' · '+plannedPortName(line.from)+' → '+plannedPortName(line.to),resourceCost:{} as Record<string,number>}:source?buildings.configuredBlueprint(source):undefined;
-  if(!bp)return;
+  const work = workAt(production.data, tracking.value);
+  const line = work && 'line' in work ? work.line : undefined;
+  const source = buildings.availableBlueprints.find(
+    (b) => b.id === (work && 'building' in work ? work.building.blueprintId : tracking.value)
+  );
+  const bp = line
+    ? {
+        name:
+          lineTools[line.kind].name +
+          ' · ' +
+          plannedPortName(line.from) +
+          ' → ' +
+          plannedPortName(line.to),
+        resourceCost: {} as Record<string, number>,
+      }
+    : source
+      ? buildings.configuredBlueprint(source)
+      : undefined;
+  if (!bp) return;
   const report = work ? production.worksitePlan(work) : production.supplyPlan(bp.resourceCost);
   const labels = new Map<string, string>();
   for (const s of report.steps)
@@ -545,12 +597,12 @@ const tracked = computed(() => {
     for (const id of report.stores) if (!labels.has(id)) labels.set(id, name(id) ?? 'Storage');
   const working = new Set(report.steps.filter((s) => s.status === 'Processing').map((s) => s.id));
   if (work && 'building' in work) labels.set(tracking.value, siteLabel(work));
-  if(line){
-    for(const id of [line.from,line.to]){
-      const w=production.data.worksites?.[id];
-      labels.set(id,w?siteLabel(w):name(id)??'Port');
+  if (line) {
+    for (const id of [line.from, line.to]) {
+      const w = production.data.worksites?.[id];
+      labels.set(id, w ? siteLabel(w) : (name(id) ?? 'Port'));
     }
-    labels.set(tracking.value,bp.name);
+    labels.set(tracking.value, bp.name);
   }
   return { bp, report, labels, routes, working, work };
 });
@@ -560,11 +612,11 @@ function lightSite(id?: string, reveal = false) {
   if (id === litSite.value) return;
   litSite.value = id;
   illuminate(id);
-  if (id && reveal) (tracked.value?tracker.value:queuePanel.value)?.reveal(id);
+  if (id && reveal) (tracked.value ? tracker.value : queuePanel.value)?.reveal(id);
 }
 function supplyName(id: string) {
-  const link=production.data.lineSites?.[id]?.line;
-  if(link)return lineTools[link.kind].name+' at '+name(link.to);
+  const link = production.data.lineSites?.[id]?.line;
+  if (link) return lineTools[link.kind].name + ' at ' + name(link.to);
   if (production.data.worksites?.[id]) return plannedPortName(id) + ' site';
   const site = find(id);
   const type = site && BuildRegistry.getById(site.blueprintId)?.name;
@@ -624,21 +676,28 @@ function lineOptions(first: boolean) {
   const d = draft.value;
   const other = first ? d.to : d.from;
   return (saved.value ? sites.value : visibleSites.value)
-    .filter(s => s.id !== other && branchPort(s.id) && port(d.kind,s.blueprintId,first,d.item))
-    .map(s => ({
+    .filter((s) => s.id !== other && branchPort(s.id) && port(d.kind, s.blueprintId, first, d.item))
+    .map((s) => ({
       value: s.id,
-      label: production.data.worksites?.[s.id] ? siteLabel(production.data.worksites[s.id]) : name(s.id) || 'Port',
+      label: production.data.worksites?.[s.id]
+        ? siteLabel(production.data.worksites[s.id])
+        : name(s.id) || 'Port',
       image: getBlueprintIcon(s.blueprintId),
-      description: Math.round(distance(home,s.position))+' m away',
+      description: Math.round(distance(home, s.position)) + ' m away',
     }));
 }
-const sources = computed(()=>lineOptions(true));
-const destinations = computed(()=>lineOptions(false));
-const nextPorts = computed(()=>new Set((a.value ? destinations.value : sources.value).map(option=>option.value)));
+const sources = computed(() => lineOptions(true));
+const destinations = computed(() => lineOptions(false));
+const nextPorts = computed(
+  () => new Set((a.value ? destinations.value : sources.value).map((option) => option.value))
+);
 const pins = computed(() =>
   floorOpen.value
     ? []
-    : (mode.value === 'inspect'||routing.value&&!saved.value ? visibleSites.value : sites.value)
+    : (mode.value === 'inspect' || (routing.value && !saved.value)
+        ? visibleSites.value
+        : sites.value
+      )
         .filter(
           (s) =>
             (mode.value === 'inspect' &&
@@ -646,9 +705,7 @@ const pins = computed(() =>
               (!tracked.value || tracked.value.labels.has(s.id))) ||
             (mode.value === 'haul' && port('belt', s.blueprintId, false)) ||
             (routing.value &&
-              (draft.value.from === s.id ||
-                draft.value.to === s.id ||
-                nextPorts.value.has(s.id)))
+              (draft.value.from === s.id || draft.value.to === s.id || nextPorts.value.has(s.id)))
         )
         .map((s) => ({
           id: s.id,
@@ -679,12 +736,7 @@ const suggestions = {
   belt: ['storage_depot_01', 'replicator_01'],
 };
 const suggestion = computed(() => {
-  if (
-    !routing.value ||
-    (a.value && b.value) ||
-    nextPorts.value.size
-  )
-    return;
+  if (!routing.value || (a.value && b.value) || nextPorts.value.size) return;
   return BuildRegistry.getById(
     (gasPipe(draft.value)
       ? ['industrial_factory_01', 'storage_depot_01']
@@ -758,8 +810,9 @@ const routeArrow = computed(() => {
   for (const point of path.slice(1)) {
     const next = view.screenPoint(point, 0.55);
     if (previous && next) {
-      const dx = next.x - previous.x, dy = next.y - previous.y;
-      const length = Math.hypot(dx,dy);
+      const dx = next.x - previous.x,
+        dy = next.y - previous.y;
+      const length = Math.hypot(dx, dy);
       if (length > longest) {
         longest = length;
         arrow = {
@@ -776,7 +829,7 @@ const routeArrow = computed(() => {
 const linePins = computed(() =>
   !floorOpen.value && mode.value === 'inspect'
     ? layoutLines.value.flatMap((l) => {
-        if (tracked.value && tracking.value!==l.id && !tracked.value.routes.has(l.id)) return [];
+        if (tracked.value && tracking.value !== l.id && !tracked.value.routes.has(l.id)) return [];
         const first = find(l.from),
           last = find(l.to);
         if (!first || !last || closeHub.value === l.from || closeHub.value === l.to) return [];
@@ -853,10 +906,10 @@ function cancelPlacement() {
 function change(next: Mode, focus = '') {
   if (locked.value) return;
   illuminate();
-  litSite.value=undefined;
-  tracking.value='';
-  if(floorOpen.value)leaveSpatial();
-  initialBay.value=undefined;
+  litSite.value = undefined;
+  tracking.value = '';
+  if (floorOpen.value) leaveSpatial();
+  initialBay.value = undefined;
   marketOpen.value = false;
   if (next === 'road' && mode.value === 'road') resize();
   cancelPlacement();
@@ -939,7 +992,8 @@ watch(
 );
 function selectPort(first: boolean, id: string, reframe = true) {
   if (locked.value || planningRun.value) return;
-  if (id && !(first ? sources.value : destinations.value).some(option=>option.value===id)) return;
+  if (id && !(first ? sources.value : destinations.value).some((option) => option.value === id))
+    return;
   const d = draft.value;
   if (first) {
     if (d.from !== id) d.bends = [];
@@ -957,9 +1011,13 @@ function selectPort(first: boolean, id: string, reframe = true) {
   } else fitConnections();
 }
 function inspect(id = '') {
-  if(id&&workAt(production.data,id)){trackSupply(id);return;}
+  if (id && workAt(production.data, id)) {
+    trackSupply(id);
+    return;
+  }
   change('inspect', id);
-  if(id) void nextTick(()=>commandPanel.value?.scrollTo(0,0));
+  if (id) inspector.activate(id);
+  if (id) void nextTick(() => commandPanel.value?.scrollTo(0, 0));
 }
 function connect(kind: LineKind, source: boolean, item?: string) {
   const id = selected.value;
@@ -970,7 +1028,10 @@ function connect(kind: LineKind, source: boolean, item?: string) {
   if (find(id)?.blueprintId === 'rover_pad_01') draft.value.item = 'maintenance_kit';
 }
 function edit(l: SiteLine) {
-  if(production.data.lineSites?.[l.id]){trackSupply(l.id);return;}
+  if (production.data.lineSites?.[l.id]) {
+    trackSupply(l.id);
+    return;
+  }
   change(l.kind);
   editId.value = l.id;
   draft.value = copy(l);
@@ -1016,14 +1077,30 @@ function trail(points: WorldPoint[]) {
   }
   return drawing.includes('L') ? drawing : '';
 }
-const queueDrives=computed(()=>mode.value==='inspect' && !station.value && orders.value.length ? sites.value.flatMap(s=>{
-  const u=production.data.units[s.id],motion=u?.motion;
-  if(s.blueprintId!=='hauler_01'||!motion||(!u.buildHaul&&!priority.value.has(u.destinationId??'')))return [];
-  return [{kind:'rover' as const,id:s.id,active:!!motion.path[motion.waypoint] && motion.phase.startsWith('to-')}];
-}):[]);
+const queueDrives = computed(() =>
+  mode.value === 'inspect' && !station.value && orders.value.length
+    ? sites.value.flatMap((s) => {
+        const u = production.data.units[s.id],
+          motion = u?.motion;
+        if (
+          s.blueprintId !== 'hauler_01' ||
+          !motion ||
+          (!u.buildHaul && !priority.value.has(u.destinationId ?? ''))
+        )
+          return [];
+        return [
+          {
+            kind: 'rover' as const,
+            id: s.id,
+            active: !!motion.path[motion.waypoint] && motion.phase.startsWith('to-'),
+          },
+        ];
+      })
+    : []
+);
 const supplyTrails = computed(
   () =>
-    (tracked.value?.report.routes??queueDrives.value).flatMap((r) => {
+    (tracked.value?.report.routes ?? queueDrives.value).flatMap((r) => {
       if (r.kind !== 'rover' || !r.active) return [];
       const truck = find(r.id),
         m = production.data.units[r.id]?.motion;
@@ -1236,22 +1313,29 @@ function chooseSite(id: string) {
     return;
   }
   if (nextPorts.value.has(id)) selectPort(!a.value, id, false);
-  else message.value = a.value ? 'Choose a highlighted destination.' : 'Choose a highlighted supply.';
+  else
+    message.value = a.value ? 'Choose a highlighted destination.' : 'Choose a highlighted supply.';
 }
-watch([draft, () => materials.useStorage],
+watch(
+  [draft, () => materials.useStorage],
   () => {
     if (routing.value) {
       showSupply.value = false;
       message.value = '';
     }
-  }, { deep: true });
-async function queueRun(){
-  if(!canRouteNow.value || saved.value)return;
-  planningRun.value=true;
-  try{
-    const id=await production.planRun(draft.value);
-    if(id)trackSupply(id);else message.value=production.message;
-  }finally{planningRun.value=false;}
+  },
+  { deep: true }
+);
+async function queueRun() {
+  if (!canRouteNow.value || saved.value) return;
+  planningRun.value = true;
+  try {
+    const id = await production.planRun(draft.value);
+    if (id) trackSupply(id);
+    else message.value = production.message;
+  } finally {
+    planningRun.value = false;
+  }
 }
 async function save() {
   if (!canRouteNow.value || ghostEnds.value || !funded.value) return;
@@ -1277,8 +1361,15 @@ function finish() {
 }
 function consoleFor(id = selected.value) {
   const site = find(id);
+  if (site && !workAt(production.data, id)) {
+    spatialMode.value = undefined;
+    inspect(id);
+    inspector.session(id).expanded = true;
+    expandInspector(true);
+    return;
+  }
   finish();
-  machines.openMachine(site?.id ?? 'terr_a', site?.blueprintId ?? 'terr_a');
+  machines.openMachine('terr_a', 'terr_a');
 }
 function catalog() {
   if (locked.value) return;
@@ -1311,7 +1402,7 @@ async function position(p: Point2, shape?: FoundationFootprint) {
     ? (tapPoint(fitting.value.line, buildings.placedBuildings, p)?.point ?? null)
     : p;
   buildings.canPlace = false;
-  buildings.canPlan=false;
+  buildings.canPlan = false;
 }
 const planning = ref(false);
 const remodeling = computed(() => mode.value === 'inspect');
@@ -1365,8 +1456,8 @@ function openMarket() {
   minimized.value = dockExpanded.value = false;
   resetControls();
 }
-let carryVersion=0;
-let carryingDesign='';
+let carryVersion = 0;
+let carryingDesign = '';
 async function carryStructure(id: string, event: CatalogDrag) {
   if (!view || locked.value || !marketOpen.value) return;
   const version = ++carryVersion;
@@ -1403,7 +1494,10 @@ async function carryStructure(id: string, event: CatalogDrag) {
 }
 function chooseBlueprint(id: string) {
   if (locked.value) return;
-  const resuming = marketOpen.value && mode.value === 'structure' && id === blueprint.value &&
+  const resuming =
+    marketOpen.value &&
+    mode.value === 'structure' &&
+    id === blueprint.value &&
     (buildings.isPlacing || drawing.value);
   marketOpen.value = false;
   surfaceElement.value?.focus({ preventScroll: true });
@@ -1419,8 +1513,11 @@ function chooseBlueprint(id: string) {
         if (fromBuild && buildings.worldAim && !view?.userAdjusted) {
           const p = buildings.worldAim as Point2;
           const large = (design.value.footprintRadius ?? 0) >= 6;
-          if(large || widePreview) {
-            const center = innerHeight > innerWidth || !large ? {x:(home.x+p.x)/2, z:(home.z+p.z)/2} : p;
+          if (large || widePreview) {
+            const center =
+              innerHeight > innerWidth || !large
+                ? { x: (home.x + p.x) / 2, z: (home.z + p.z) / 2 }
+                : p;
             view?.frameDesign(center, large ? (innerHeight > innerWidth ? 28 : 44) : 21, refresh);
           }
           widePreview = large;
@@ -1444,7 +1541,15 @@ function toggleShape() {
 watch(
   () => (buildings.isPlacementPending ? -1 : buildings.placedBuildings.length),
   (n, before) => {
-    if (!staking && n > 0 && n > before && !buildings.isPlacing && mode.value === 'structure' && !buildings.placedBuildings[n-1]?.id.startsWith('site_') && !production.data.worksites?.[tracking.value]) {
+    if (
+      !staking &&
+      n > 0 &&
+      n > before &&
+      !buildings.isPlacing &&
+      mode.value === 'structure' &&
+      !buildings.placedBuildings[n - 1]?.id.startsWith('site_') &&
+      !production.data.worksites?.[tracking.value]
+    ) {
       const site = buildings.placedBuildings[n - 1];
       void nextTick(() => {
         if (buildings.worldBuild && !buildings.isPlacing) {
@@ -1475,20 +1580,21 @@ const guidance = computed(() => {
   if (mode.value === 'road')
     return 'Freight roads carry haulers in both directions. Add an arm to a junction or draw across a road for a roundabout. Raise the span to pass over it. Switch to Pan or hold Shift to move the view.';
   if (mode.value === 'haul') return haulIssue.value || haulTip.value;
-  if (mode.value === 'inspect' && orders.value.length && !station.value) return 'Select a blueprint to check deliveries.';
+  if (mode.value === 'inspect' && orders.value.length && !station.value)
+    return 'Select a blueprint to check deliveries.';
   if (mode.value === 'inspect' && !sites.value.length)
     return 'Start with Structures. Select a blueprint, then tap the ground inside the ring.';
   if (mode.value === 'inspect' && station.value) {
     const tips: Record<string, string> = {
       excavator_01:
-        'Power Terr-C and empty its output for regolith collection. For ore, survey with Terr-A, then assign a vein 6–24 m away in Full console.',
+        'Power Terr-C and empty its output for regolith collection. For ore, survey with Terr-A, then assign a vein 6–24 m away in Operate.',
       hauler_01: 'Haul up to four items per trip. Keep docks clear and use Terr-H to recharge.',
       rover_pad_01:
         'Connect power for rover charging. Supply Maintenance Kits for repairs; charging takes priority.',
       storage_depot_01: `Stock here can supply building within ${STORAGE_ACCESS_RADIUS} m when storage access is enabled. Only eligible local stock counts.`,
       polar_harvester_01:
         'Power Terr-E on exposed polar deposits. Use separate cargo routes for Frozen CO₂ and Water Ice.',
-      water_tank_01: 'Open Full console to bottle water or refill the tank.',
+      water_tank_01: 'Use Inventory to bottle water or refill the tank.',
       industrial_factory_01:
         station.value.factoryLayout === 1
           ? 'Select a bay, install a machine and queue a recipe. Connect power and feed its buffer.'
@@ -1519,12 +1625,16 @@ const guidance = computed(() => {
     if (distance(home, buildings.worldAim) > reach.value)
       return 'Move the preview inside the dashed ' + reach.value + ' m ring.';
     if (plannable.value && !buildings.canPlan)
-      return activePlacement()?.routeConflict || 'Move to clear ground away from your suit and other structures.';
+      return (
+        activePlacement()?.routeConflict ||
+        'Move to clear ground away from your suit and other structures.'
+      );
     if (plannable.value && !materials.canFund(cost.value))
       return 'Place a blueprint. Deliver supplies by hand or with Terr-D.';
     if (isPad.value && materials.count('Concrete') < (cost.value.Concrete ?? 0))
       return 'Mix concrete here or supply it from storage.';
-    if (!materials.canFund(cost.value)) return 'Move the preview on the ground. Supply missing materials to build.';
+    if (!materials.canFund(cost.value))
+      return 'Move the preview on the ground. Supply missing materials to build.';
     if (!buildings.canPlace)
       return (
         activePlacement()?.routeConflict ||
@@ -1538,12 +1648,19 @@ const guidance = computed(() => {
     return branch.value.merge
       ? 'Choose another supply to feed this junction.'
       : 'Choose a new destination. Tap the ground to add bends.';
-  if (suggestion.value) return a.value ? 'Add a compatible destination.' : 'Add a compatible supply.';
-  if (!a.value) return b.value ? 'Tap a supply for this destination.' : 'Tap a supply or drag to a destination.';
+  if (suggestion.value)
+    return a.value ? 'Add a compatible destination.' : 'Add a compatible supply.';
+  if (!a.value)
+    return b.value
+      ? 'Tap a supply for this destination.'
+      : 'Tap a supply or drag to a destination.';
   if (!b.value) return 'Tap a destination. Tap ground for bends.';
   if (quote.value.issue) return quote.value.issue;
   if (ghostEnds.value) return 'Plan now. Delivery starts when both buildings are ready.';
-  if (!funded.value) return saved.value ? 'Supply the missing parts to save.' : 'Plan now or supply the missing parts.';
+  if (!funded.value)
+    return saved.value
+      ? 'Supply the missing parts to save.'
+      : 'Plan now or supply the missing parts.';
   return 'Ready. Tap ground to add a bend.';
 });
 interface Gesture {
@@ -1567,9 +1684,8 @@ let gesture: Gesture | undefined;
 function target(e: PointerEvent) {
   return document
     .elementFromPoint(e.clientX, e.clientY)
-    ?.closest<HTMLElement>(
-      '[data-pin],[data-bend],[data-route],[data-corner],[data-road-pin]'
-    )?.dataset;
+    ?.closest<HTMLElement>('[data-pin],[data-bend],[data-route],[data-corner],[data-road-pin]')
+    ?.dataset;
 }
 function roadTarget(e: PointerEvent, g: Gesture) {
   if (g.moved && g.roadHeight !== undefined) return view?.plane(e.clientX, e.clientY, g.roadHeight);
@@ -1591,14 +1707,20 @@ function down(e: PointerEvent) {
   if (gesture) return;
   const hit = target(e);
   view.finishFlight();
-  const camera = e.button === 1 ? 'orbit' : e.shiftKey || e.button === 2 || (marketOpen.value && cameraMode.value !== 'orbit') ? 'pan' : cameraMode.value;
+  const camera =
+    e.button === 1
+      ? 'orbit'
+      : e.shiftKey || e.button === 2 || (marketOpen.value && cameraMode.value !== 'orbit')
+        ? 'pan'
+        : cameraMode.value;
   if (mode.value === 'road' && camera === 'pick') roads.value?.record();
   const start = ground(e);
-  const pin = floorOpen.value ? undefined :
-    hit?.pin ??
-    (camera === 'pick' && (pickingPorts.value || (mode.value === 'inspect' && !hit?.route))
-      ? view.pick(e.clientX, e.clientY).site
-      : undefined);
+  const pin = floorOpen.value
+    ? undefined
+    : (hit?.pin ??
+      (camera === 'pick' && (pickingPorts.value || (mode.value === 'inspect' && !hit?.route))
+        ? view.pick(e.clientX, e.clientY).site
+        : undefined));
   gesture = {
     pointer: e.pointerId,
     x: e.clientX,
@@ -1626,7 +1748,12 @@ function relative(p: Point2, origin: Point2) {
 function move(e: PointerEvent) {
   if (controls?.touchMove(e)) return;
   const g = gesture;
-  if (!g && (tracked.value || (mode.value==='inspect' && !station.value && orders.value.length)) && view && e.pointerType === 'mouse') {
+  if (
+    !g &&
+    (tracked.value || (mode.value === 'inspect' && !station.value && orders.value.length)) &&
+    view &&
+    e.pointerType === 'mouse'
+  ) {
     const hit = target(e);
     const mesh = hit?.pin || hit?.route ? undefined : view.pick(e.clientX, e.clientY);
     lightSite(hit?.pin ?? hit?.route ?? mesh?.line ?? mesh?.site, true);
@@ -1784,8 +1911,48 @@ function up(e: PointerEvent, cancel = false) {
   if (line) edit(line);
   else inspect(id);
 }
+const sharedInspector = computed(
+  () => mode.value === 'inspect' && !!station.value && !tracked.value && !spatialMode.value
+);
+const featureInspector = computed(
+  () =>
+    mode.value === 'inspect' &&
+    !!station.value &&
+    !tracked.value &&
+    spatialMode.value === 'features'
+);
+const inspectorSession = computed(() =>
+  station.value ? inspector.session(station.value.id) : undefined
+);
+function expandInspector(expanded: boolean) {
+  dockExpanded.value = expanded;
+  minimized.value = false;
+  void nextTick(resize);
+}
+function closeInspector() {
+  inspector.close();
+  inspect();
+  void nextTick(resize);
+}
+watch(
+  () => station.value?.id,
+  (id) => {
+    if (id) {
+      inspector.activate(id);
+      dockExpanded.value = inspector.session(id).expanded;
+    }
+    void nextTick(resize);
+  },
+  { immediate: true }
+);
+watch(
+  () => [inspectorSession.value?.collapsed, inspectorSession.value?.expanded],
+  () => void nextTick(resize)
+);
 // The optical centre follows the visible inspector. Keep the canvas full bleed.
 function workingWidth() {
+  if ((sharedInspector.value || featureInspector.value) && inspectorSession.value?.collapsed)
+    return 1;
   const panel = flowOpen.value
     ? surfaceElement.value?.parentElement?.querySelector<HTMLElement>('.flow-dock')
     : commandPanel.value;
@@ -1800,31 +1967,40 @@ async function manageFromFlow(id: string) {
   if (selected.value === id && haulEnds.value.length === 2) fitRoute();
 }
 function resize() {
-  if (inspectorLayout?.matches) {
+  if (inspectorLayout?.matches && !sharedInspector.value) {
     dockExpanded.value = minimized.value = false;
   }
   view?.setViewport(workingWidth());
   if (floorOpen.value && station.value) {
-    const site=station.value;
-    const size=spatialMode.value==='factory'?16:residentSite.value?
-      (site.floorPlan ? planRadius(site.floorPlan)*3 : 10):
-      Math.max(11,(BuildRegistry.getById(site.blueprintId)?.footprintRadius??3)*3.5);
-    view?.frameStructure(pinPosition(site),rotationYaw(site.rotation),size);
+    const site = station.value;
+    const size =
+      spatialMode.value === 'factory'
+        ? 16
+        : residentSite.value
+          ? site.floorPlan
+            ? planRadius(site.floorPlan) * 3
+            : 10
+          : Math.max(11, (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 3) * 3.5);
+    view?.frameStructure(pinPosition(site), rotationYaw(site.rotation), size);
   }
   if (mode.value === 'road') view?.frameRoads();
   refresh();
 }
 function key(e: KeyboardEvent) {
-  if (buildings.isBuildModeActive) return;
-  if (e.code==='Escape' && document.querySelector('.catalog-card.carrying'))return;
+  if (buildings.isBuildModeActive || e.defaultPrevented) return;
+  if (e.code === 'Escape' && document.querySelector('.catalog-card.carrying')) return;
   // Let automation controls receive their own key events before the world capture handler.
   const target = e.target as HTMLElement | null;
+  if (target?.closest?.('.building-inspector') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
   if (
     target?.closest?.('.icon-select-popup') ||
-    (picker && (e.key !== 'Escape' || picker.querySelector('[role="combobox"]')?.getAttribute('aria-expanded') === 'true')) ||
+    (picker &&
+      (e.key !== 'Escape' ||
+        picker.querySelector('[role="combobox"]')?.getAttribute('aria-expanded') === 'true')) ||
     (target?.closest?.('.quantity-control') && e.key !== 'Escape')
-  ) return;
+  )
+    return;
   // The inspector's information layer consumes Escape before the world-level close action.
   if (
     (e.code === 'Escape' || e.key === 'Escape') &&
@@ -1847,7 +2023,10 @@ function key(e: KeyboardEvent) {
     roads.value?.undo();
     return;
   }
-  if (floorOpen.value && e.code==='Escape'){if(!residentPlan.value?.cancel?.())leaveSpatial();return;}
+  if (floorOpen.value && e.code === 'Escape') {
+    if (!residentPlan.value?.cancel?.()) leaveSpatial();
+    return;
+  }
   if (marketOpen.value && e.code === 'Escape' && (buildings.isPlacing || drawing.value)) {
     e.preventDefault();
     chooseBlueprint(blueprint.value);
@@ -1918,7 +2097,15 @@ onBeforeUnmount(() => {
   <section
     class="world"
     :inert="buildings.isBuildModeActive"
-    :class="{ spatial: floorOpen, balancing: floorOpen || mode==='inspect'&&forks.length>0, marketplace:marketOpen, crafting: buildings.isBuildModeActive, freight: mode === 'road', constructing: mode === 'structure' }"
+    :class="{
+      'has-inspector': sharedInspector || featureInspector,
+      spatial: floorOpen,
+      balancing: floorOpen || (mode === 'inspect' && forks.length > 0),
+      marketplace: marketOpen,
+      crafting: buildings.isBuildModeActive,
+      freight: mode === 'road',
+      constructing: mode === 'structure',
+    }"
     data-testid="world-build-view"
     :data-ground-width="trailWidth"
     :data-camera="flying ? 'launching' : 'drone'"
@@ -1944,7 +2131,7 @@ onBeforeUnmount(() => {
         v-if="footprint"
         aria-hidden="true"
         class="footprint"
-        :class="{ valid: buildings.canPlace || buildings.canPlan && plannable }"
+        :class="{ valid: buildings.canPlace || (buildings.canPlan && plannable) }"
         :style="{ width: trailWidth }"
         data-testid="world-footprint"
       >
@@ -1959,7 +2146,8 @@ onBeforeUnmount(() => {
         <g :transform="footprint.label">
           <rect x="-59" y="-12" width="118" height="24" rx="6" fill="#081723" />
           <text text-anchor="middle" y="4" fill="currentColor">
-            {{ buildings.canPlace ? 'Ready' : buildings.canPlan && plannable?'Plan':'Preview' }} · {{ footprint.distance }} m
+            {{ buildings.canPlace ? 'Ready' : buildings.canPlan && plannable ? 'Plan' : 'Preview' }}
+            · {{ footprint.distance }} m
           </text>
         </g>
       </svg>
@@ -1987,8 +2175,14 @@ onBeforeUnmount(() => {
           stroke-width="2.5"
         />
       </svg>
-      <svg v-if="routeArrow" class="direction" :style="routeArrow" viewBox="0 0 32 24"
-        aria-hidden="true" data-testid="line-direction">
+      <svg
+        v-if="routeArrow"
+        class="direction"
+        :style="routeArrow"
+        viewBox="0 0 32 24"
+        aria-hidden="true"
+        data-testid="line-direction"
+      >
         <path d="M7 6l7 6-7 6m10-12 7 6-7 6" stroke="#081b24" stroke-width="7" />
         <path d="M7 6l7 6-7 6m10-12 7 6-7 6" stroke="var(--accent)" stroke-width="3" />
       </svg>
@@ -2023,29 +2217,47 @@ onBeforeUnmount(() => {
           {{ i + 1 }}
         </button>
       </template>
-      <svg v-if="!flowOpen && supplyTrails.length" class="leaders" :style="{width:trailWidth}" aria-hidden="true">
-        <path v-for="r of supplyTrails" :key="r.id" :d="r.path" fill="none" stroke="#86fbd9" :stroke-width="litSite===r.id?5:3" stroke-dasharray="8 5" class="supply-trail"/>
+      <svg
+        v-if="!flowOpen && supplyTrails.length"
+        class="leaders"
+        :style="{ width: trailWidth }"
+        aria-hidden="true"
+      >
+        <path
+          v-for="r of supplyTrails"
+          :key="r.id"
+          :d="r.path"
+          fill="none"
+          stroke="#86fbd9"
+          :stroke-width="litSite === r.id ? 5 : 3"
+          stroke-dasharray="8 5"
+          class="supply-trail"
+        />
       </svg>
       <svg class="leaders" aria-hidden="true" v-if="!flowOpen && callouts.size">
-        <g v-for="[id,c] in callouts" :key="id">
-          <line :x1="c.anchor.x" :y1="c.anchor.y" :x2="c.end.x" :y2="c.end.y"/>
-          <circle :cx="c.anchor.x" :cy="c.anchor.y" r="3"/>
+        <g v-for="[id, c] in callouts" :key="id">
+          <line :x1="c.anchor.x" :y1="c.anchor.y" :x2="c.end.x" :y2="c.end.y" />
+          <circle :cx="c.anchor.x" :cy="c.anchor.y" r="3" />
         </g>
       </svg>
       <button
         v-for="pin in pins"
         :key="pin.id"
-        :data-pin="pin.id" :data-worksite="pin.work?.building.id"
+        :data-pin="pin.id"
+        :data-worksite="pin.work?.building.id"
         :aria-label="pin.label"
         :title="pin.label"
         :style="callouts.get(pin.id)?.style ?? pin.style"
-        @mouseenter="lightSite(pin.id,true)" @mouseleave="lightSite()" @focus="lightSite(pin.id,true)" @blur="lightSite()"
+        @mouseenter="lightSite(pin.id, true)"
+        @mouseleave="lightSite()"
+        @focus="lightSite(pin.id, true)"
+        @blur="lightSite()"
         class="pin"
         :class="{
-          lit: litSite===pin.id,
+          lit: litSite === pin.id,
           branching: !!branch,
           vehicle: pin.mobile,
-          compact: (haulOrder && !pin.mobile) || (forks.length && pin.id===selected),
+          compact: (haulOrder && !pin.mobile) || (forks.length && pin.id === selected),
           hauling: haulOrder && pin.mobile,
           pickup: pin.stop === 'A',
           delivery: pin.stop === 'B',
@@ -2054,10 +2266,24 @@ onBeforeUnmount(() => {
         }"
         @click="!$event.detail && chooseSite(pin.id)"
       >
-        <WorldBuildIcon v-if="pin.work" name="build"/>
-        <FlowGlyph v-else-if="tracked?.routes.has(pin.id)" :style="supplyTrails.find(r=>r.id===pin.id)?.angle" :kind="tracked.routes.get(pin.id)?.blocked?'blocked':tracked.routes.get(pin.id)?.active?'go':'idle'"/>
-        <FlowGlyph v-else-if="queueDrives.some(r=>r.id===pin.id && r.active)" kind="go" :style="supplyTrails.find(r=>r.id===pin.id)?.angle"/>
-        <FlowGlyph v-else-if="tracked?.working.has(pin.id)" kind="work"/>
+        <WorldBuildIcon v-if="pin.work" name="build" />
+        <FlowGlyph
+          v-else-if="tracked?.routes.has(pin.id)"
+          :style="supplyTrails.find((r) => r.id === pin.id)?.angle"
+          :kind="
+            tracked.routes.get(pin.id)?.blocked
+              ? 'blocked'
+              : tracked.routes.get(pin.id)?.active
+                ? 'go'
+                : 'idle'
+          "
+        />
+        <FlowGlyph
+          v-else-if="queueDrives.some((r) => r.id === pin.id && r.active)"
+          kind="go"
+          :style="supplyTrails.find((r) => r.id === pin.id)?.angle"
+        />
+        <FlowGlyph v-else-if="tracked?.working.has(pin.id)" kind="work" />
         <b v-else-if="pin.stop">{{ pin.stop }}</b>
         <WorldBuildIcon v-else-if="!pickingPorts" :name="pin.mobile ? 'robot' : 'pin'" />
         <b v-else>{{ draft.from === pin.id ? 'A' : draft.to === pin.id ? 'B' : '+' }}</b
@@ -2066,20 +2292,49 @@ onBeforeUnmount(() => {
       <button
         v-for="item in linePins"
         :key="item.id"
-        :data-route="item.id" :data-planned-run="item.planned?.line.id"
+        :data-route="item.id"
+        :data-planned-run="item.planned?.line.id"
         class="pin run"
-        @mouseenter="lightSite(item.id,true)" @mouseleave="lightSite()" @focus="lightSite(item.id,true)" @blur="lightSite()" :class="{lit:litSite===item.id}"
-        :style="{ ...(callouts.get(item.id)?.style ?? item.style), '--accent': gasPipe(item.line)?gases[item.line.item].color:lineTools[item.line.kind].color }"
+        @mouseenter="lightSite(item.id, true)"
+        @mouseleave="lightSite()"
+        @focus="lightSite(item.id, true)"
+        @blur="lightSite()"
+        :class="{ lit: litSite === item.id }"
+        :style="{
+          ...(callouts.get(item.id)?.style ?? item.style),
+          '--accent': gasPipe(item.line)
+            ? gases[item.line.item].color
+            : lineTools[item.line.kind].color,
+        }"
         @click="!$event.detail && edit(item.line)"
       >
-        <template v-if="item.planned"><WorldBuildIcon :name="item.line.kind"/>#{{priority.get(item.id)}} {{lineTools[item.line.kind].name}} · {{Math.floor(progressOf(item.planned).fraction*100)}}%</template>
-        <template v-else-if="tracked"><FlowGlyph :style="item.angle" :kind="tracked.routes.get(item.id)?.blocked?'blocked':tracked.routes.get(item.id)?.active?'go':'idle'"/>{{getItemDisplayName(item.line.item)}}</template>
-        <template v-else><WorldBuildIcon :name="item.line.paused ? 'pause' : item.line.kind" />
-        {{
-          rates[item.id] ||
-          (gasPipe(item.line) ? gases[item.line.item].symbol : lineTools[item.line.kind].name)
-        }}
-        {{ item.line.paused ? 'Ⅱ' : glance.network.lines.get(item.line.id)?.reverse ? '←' : '→' }}</template>
+        <template v-if="item.planned"
+          ><WorldBuildIcon :name="item.line.kind" />#{{ priority.get(item.id) }}
+          {{ lineTools[item.line.kind].name }} ·
+          {{ Math.floor(progressOf(item.planned).fraction * 100) }}%</template
+        >
+        <template v-else-if="tracked"
+          ><FlowGlyph
+            :style="item.angle"
+            :kind="
+              tracked.routes.get(item.id)?.blocked
+                ? 'blocked'
+                : tracked.routes.get(item.id)?.active
+                  ? 'go'
+                  : 'idle'
+            "
+          />{{ getItemDisplayName(item.line.item) }}</template
+        >
+        <template v-else
+          ><WorldBuildIcon :name="item.line.paused ? 'pause' : item.line.kind" />
+          {{
+            rates[item.id] ||
+            (gasPipe(item.line) ? gases[item.line.item].symbol : lineTools[item.line.kind].name)
+          }}
+          {{
+            item.line.paused ? 'Ⅱ' : glance.network.lines.get(item.line.id)?.reverse ? '←' : '→'
+          }}</template
+        >
       </button>
       <template v-if="routing">
         <button
@@ -2182,19 +2437,35 @@ onBeforeUnmount(() => {
         text="Pan with WASD, arrows or right drag. Middle drag to orbit. Scroll to zoom. On touch, move two fingers together, pinch or twist."
       />
     </aside>
-    <div v-if="mode === 'structure'" v-show="marketOpen && !flying && !buildings.isBuildModeActive" class="market-frame">
-      <StructureMarket @carry="carryStructure" @track="trackSupply" :current="blueprint" :open="marketOpen" :locked="locked" @choose="chooseBlueprint" @make="craft" @survey="consoleFor('')"/>
+    <div
+      v-if="mode === 'structure'"
+      v-show="marketOpen && !flying && !buildings.isBuildModeActive"
+      class="market-frame"
+    >
+      <StructureMarket
+        @carry="carryStructure"
+        @track="trackSupply"
+        :current="blueprint"
+        :open="marketOpen"
+        :locked="locked"
+        @choose="chooseBlueprint"
+        @make="craft"
+        @survey="consoleFor('')"
+      />
     </div>
     <footer
       :inert="marketOpen"
       class="glass command-panel"
       ref="commandPanel"
-      :class="{ expanded: dockExpanded, minimized }"
+      :class="{
+        expanded: sharedInspector || featureInspector ? inspectorSession?.expanded : dockExpanded,
+        minimized: sharedInspector || featureInspector ? inspectorSession?.collapsed : minimized,
+      }"
       role="complementary"
       aria-label="Site inspector"
       data-testid="command-panel"
     >
-      <div class="dock-bar">
+      <div v-if="!sharedInspector && !featureInspector" class="dock-bar">
         <button
           type="button"
           :aria-expanded="!minimized"
@@ -2205,7 +2476,13 @@ onBeforeUnmount(() => {
           "
         >
           <WorldBuildIcon :name="minimized ? 'menu' : 'back'" />
-          {{ mode === 'inspect' ? 'Inspector' : mode === 'structure' && minimized ? design.name : 'Site tools' }}
+          {{
+            mode === 'inspect'
+              ? 'Inspector'
+              : mode === 'structure' && minimized
+                ? design.name
+                : 'Site tools'
+          }}
         </button>
         <button
           type="button"
@@ -2229,28 +2506,26 @@ onBeforeUnmount(() => {
         {{ message }}
       </div>
       <div
-        v-else-if="!tracking && (mode !== 'inspect' || !station || message || cameraMode !== 'pick')"
+        v-else-if="
+          !tracking && (mode !== 'inspect' || !station || message || cameraMode !== 'pick')
+        "
         class="row prompt"
         role="status"
       >
         <strong>{{
           mode === 'road'
-              ? 'Freight roads'
-              : mode === 'structure'
-                ? design.name
-                : routing
-                  ? tool.name
-                  : mode === 'haul'
-                    ? 'Rover route'
-                    : 'Manage'
+            ? 'Freight roads'
+            : mode === 'structure'
+              ? design.name
+              : routing
+                ? tool.name
+                : mode === 'haul'
+                  ? 'Rover route'
+                  : 'Manage'
         }}</strong>
         <span v-if="message" class="command-message">{{ message }}</span>
         <span
-          v-else-if="
-            routing ||
-            mode === 'structure' ||
-            (mode === 'inspect' && !sites.length)
-          "
+          v-else-if="routing || mode === 'structure' || (mode === 'inspect' && !sites.length)"
           class="next-step"
           data-testid="next-build-step"
           >{{ guidance }}</span
@@ -2261,7 +2536,11 @@ onBeforeUnmount(() => {
             cameraMode !== 'pick'
               ? 'Drag the scene. Select the camera tool again to finish.'
               : routing
-                ? guidance + ' ' + (gasPipe(draft) ? 'One gas per junction. Make gas in an ore mill or Replicator. Connect storage or a factory.' : tool.guide)
+                ? guidance +
+                  ' ' +
+                  (gasPipe(draft)
+                    ? 'One gas per junction. Make gas in an ore mill or Replicator. Connect storage or a factory.'
+                    : tool.guide)
                 : guidance
           "
         />
@@ -2276,53 +2555,128 @@ onBeforeUnmount(() => {
       </div>
       <RoadTools v-if="mode === 'road'" ref="roads" :locked="locked" @mix="craft('mix_concrete')" />
       <template v-if="mode === 'inspect'">
-        <ConstructionQueue ref="queuePanel" v-if="orders.length && !station && (!tracking||tracked?.work)" :orders="orders" :name="name" :active="tracking" :lit="litSite" @light="lightSite" @choose="trackSupply"/>
-        <SupplyTracker v-if="tracked" :key="tracking" :work="tracked.work" ref="tracker" :title="tracked.bp.name" :cost="tracked.bp.resourceCost"
-          :report="tracked.report" :site-name="supplyName" :highlight="litSite"
-          @light="lightSite" @route="manageSupplyRoute" @center="focusSupply" @manage="inspect" @back="returnSupply" @place="chooseBlueprint(tracking)">
+        <ConstructionQueue
+          ref="queuePanel"
+          v-if="orders.length && !station && (!tracking || tracked?.work)"
+          :orders="orders"
+          :name="name"
+          :active="tracking"
+          :lit="litSite"
+          @light="lightSite"
+          @choose="trackSupply"
+        />
+        <SupplyTracker
+          v-if="tracked"
+          :key="tracking"
+          :work="tracked.work"
+          ref="tracker"
+          :title="tracked.bp.name"
+          :cost="tracked.bp.resourceCost"
+          :report="tracked.report"
+          :site-name="supplyName"
+          :highlight="litSite"
+          @light="lightSite"
+          @route="manageSupplyRoute"
+          @center="focusSupply"
+          @manage="inspect"
+          @back="returnSupply"
+          @place="chooseBlueprint(tracking)"
+        >
           <div class="row" v-if="tracked.work && 'line' in tracked.work">
-            <button v-for="id in [tracked.work.line.from,tracked.work.line.to]" :key="id" @click="inspect(id)"><WorldBuildIcon name="pin"/>{{plannedPortName(id)}}</button>
+            <button
+              v-for="id in [tracked.work.line.from, tracked.work.line.to]"
+              :key="id"
+              @click="inspect(id)"
+            >
+              <WorldBuildIcon name="pin" />{{ plannedPortName(id) }}
+            </button>
           </div>
         </SupplyTracker>
-        <ResidentPlan ref="residentPlan" v-else-if="spatialMode==='resident' && station && view && surfaceElement && !planning"
-          :key="station.id" :site="station" :view="view" :revision="revision" :surface="surfaceElement"
-          @back="leaveSpatial()" @design="openPlan"/>
-        <StructurePlan v-else-if="spatialMode==='features' && station && view && surfaceElement"
-          :key="station.id" :site="station" :view="view" :revision="revision" :surface="surfaceElement"
-          @back="leaveSpatial()" @console="consoleFor()" @connect="connect" @edit="edit" @haul="haul" @fit="leaveSpatial();fitRoute()"/>
-        <FactoryRouting v-else-if="spatialMode==='factory' && station && view && surfaceElement"
-          :id="station.id" :view="view" :revision="revision" :surface="surfaceElement"
-          :focus="entry.focusId===station.id?entry.floorBelt:undefined" @back="leaveSpatial"/>
-        <WorldStation
+        <ResidentPlan
+          ref="residentPlan"
+          v-else-if="spatialMode === 'resident' && station && view && surfaceElement && !planning"
+          :key="station.id"
+          :site="station"
+          :view="view"
+          :revision="revision"
+          :surface="surfaceElement"
+          @back="leaveSpatial()"
+          @design="openPlan"
+        />
+        <StructurePlan
+          v-else-if="spatialMode === 'features' && station && view && surfaceElement"
+          :key="station.id"
+          :site="station"
+          :view="view"
+          :revision="revision"
+          :surface="surfaceElement"
+          @back="leaveSpatial()"
+          @console="consoleFor()"
+          @connect="connect"
+          @edit="edit"
+          @haul="haul"
+          @fit="
+            leaveSpatial();
+            fitRoute();
+          "
+        />
+        <FactoryRouting
+          v-else-if="spatialMode === 'factory' && station && view && surfaceElement"
+          :id="station.id"
+          :view="view"
+          :revision="revision"
+          :surface="surfaceElement"
+          :focus="entry.focusId === station.id ? entry.floorBelt : undefined"
+          @back="leaveSpatial"
+        />
+        <BuildingInspector
           v-else-if="station"
           :site="station"
           :initial-bay="initialBay"
           @connect="connect"
-          @console="consoleFor()"
+          spatial
+          @close="closeInspector"
+          @expand="expandInspector"
           @rooms="openSpatial('resident')"
           @haul="haul"
           @fit="fitRoute"
         >
-          <template #ratios>
-            <button v-if="residentSite && station.floorPlan" data-testid="open-resident-plan" class="primary" @click="openSpatial('resident')">
-              <WorldBuildIcon name="rooms"/>Arrange rooms
+          <template #spatial>
+            <button
+              v-if="residentSite && station.floorPlan"
+              data-testid="open-resident-plan"
+              class="primary"
+              @click="openSpatial('resident')"
+            >
+              <WorldBuildIcon name="rooms" />Arrange rooms
             </button>
-            <button v-else-if="!residentSite && supportsStructurePlan(station)" data-testid="open-structure-plan" class="primary" @click="openSpatial('features')">
-              <WorldBuildIcon name="manage"/>Configure in 3D
+            <button
+              v-else-if="!residentSite && supportsStructurePlan(station)"
+              data-testid="open-structure-plan"
+              class="primary"
+              @click="openSpatial('features')"
+            >
+              <WorldBuildIcon name="manage" />Configure in 3D
             </button>
-            <button v-if="station.factoryLayout===1" class="primary" data-testid="open-factory-routing"
-              :disabled="!production.data.units[station.id]?.bays?.some(Boolean)" @click="openSpatial('factory')">
-              <WorldBuildIcon name="belt"/>Route belts in 3D
+            <button
+              v-if="station.factoryLayout === 1"
+              class="primary"
+              data-testid="open-factory-routing"
+              :disabled="!production.data.units[station.id]?.bays?.some(Boolean)"
+              @click="openSpatial('factory')"
+            >
+              <WorldBuildIcon name="belt" />Route belts in 3D
             </button>
+          </template>
+          <template #connections>
             <BranchControls
               v-for="group in forks"
               :lines="group"
               :key="group.map((l) => l.id).join()"
               @rates="showRates"
             />
-          </template>
-          <template v-if="hubKind" #junction>
             <JunctionPorts
+              v-if="hubKind"
               :hub="station.id"
               :kind="hubKind"
               :key="station.id"
@@ -2330,7 +2684,7 @@ onBeforeUnmount(() => {
               @branch="continueBranch(hubKind, station.id, $event)"
             />
           </template>
-        </WorldStation>
+        </BuildingInspector>
         <div v-else class="row">
           <FactoryPowerSummary />
         </div>
@@ -2345,10 +2699,42 @@ onBeforeUnmount(() => {
           >
             {{ from ? 'A' : 'B' }}
           </button>
-          <IconSelect :model-value="from ? draft.from : draft.to" :label="from ? 'Pickup' : 'Delivery'" :placeholder="from ? 'Choose pickup' : 'Choose delivery'" @change="value => setStop(from, String(value))" :options="stops.map(stop => ({value:stop.id,label:colony.data.names[stop.id] || BuildRegistry.getById(stop.blueprintId)?.name || stop.id,image:getBlueprintIcon(stop.blueprintId),description:`${Math.round(stop.position.x)}, ${Math.round(stop.position.z)} · ${production.data.units[stop.id]?.stock[draft.item] ?? 0} ${getItemDisplayName(draft.item)}`,disabled:stop.id === (from ? draft.to : draft.from)}))" />
+          <IconSelect
+            :model-value="from ? draft.from : draft.to"
+            :label="from ? 'Pickup' : 'Delivery'"
+            :placeholder="from ? 'Choose pickup' : 'Choose delivery'"
+            @change="(value) => setStop(from, String(value))"
+            :options="
+              stops.map((stop) => ({
+                value: stop.id,
+                label:
+                  colony.data.names[stop.id] ||
+                  BuildRegistry.getById(stop.blueprintId)?.name ||
+                  stop.id,
+                image: getBlueprintIcon(stop.blueprintId),
+                description: `${Math.round(stop.position.x)}, ${Math.round(stop.position.z)} · ${production.data.units[stop.id]?.stock[draft.item] ?? 0} ${getItemDisplayName(draft.item)}`,
+                disabled: stop.id === (from ? draft.to : draft.from),
+              }))
+            "
+          />
         </div>
         <div class="haul-row">
-          <IconSelect class="haul-cargo" v-model="draft.item" label="Rover cargo" :disabled="delivery?.blueprintId === 'rover_pad_01'" :options="items.map(item => ({value:item,label:getItemDisplayName(item),item,description:pickup ? `${production.data.units[pickup.id]?.stock[item] ?? 0} at pickup` : 'Choose a pickup to see stock'}))" />
+          <IconSelect
+            class="haul-cargo"
+            v-model="draft.item"
+            label="Rover cargo"
+            :disabled="delivery?.blueprintId === 'rover_pad_01'"
+            :options="
+              items.map((item) => ({
+                value: item,
+                label: getItemDisplayName(item),
+                item,
+                description: pickup
+                  ? `${production.data.units[pickup.id]?.stock[item] ?? 0} at pickup`
+                  : 'Choose a pickup to see stock',
+              }))
+            "
+          />
         </div>
         <div class="haul-breakdown">
           <span v-if="pickup">{{ pickupStock }} at pickup</span>
@@ -2391,12 +2777,24 @@ onBeforeUnmount(() => {
           <button :disabled="locked" @click="edit(fitting.line)">Cancel fitting</button>
         </div>
         <div v-else class="row designs">
-          <div v-if="!marketOpen" class="selected-design" data-testid="selected-structure" :data-blueprint-id="blueprint">
-            <button class="market-back" type="button" data-testid="back-to-market" aria-label="Back to marketplace" :disabled="locked" @click="openMarket">
-              <WorldBuildIcon name="back"/> Marketplace
+          <div
+            v-if="!marketOpen"
+            class="selected-design"
+            data-testid="selected-structure"
+            :data-blueprint-id="blueprint"
+          >
+            <button
+              class="market-back"
+              type="button"
+              data-testid="back-to-market"
+              aria-label="Back to marketplace"
+              :disabled="locked"
+              @click="openMarket"
+            >
+              <WorldBuildIcon name="back" /> Marketplace
             </button>
-            <span class="chosen-model"><BlueprintTurntable :blueprint="design"/></span>
-            <b>{{design.name}}</b>
+            <span class="chosen-model"><BlueprintTurntable :blueprint="design" /></span>
+            <b>{{ design.name }}</b>
           </div>
           <span class="kit" v-if="buildings.placingFromInventoryStackId"
             >Using 1 kit from your pack</span
@@ -2496,47 +2894,107 @@ onBeforeUnmount(() => {
           </div>
         </section>
         <div class="line-editor">
-          <LineEndpoints :draft="draft" :sources="sources" :destinations="destinations" :fixed="branch?.hub"
-            :locked="locked || planningRun" @pick="selectPort" @highlight="lightSite"/>
+          <LineEndpoints
+            :draft="draft"
+            :sources="sources"
+            :destinations="destinations"
+            :fixed="branch?.hub"
+            :locked="locked || planningRun"
+            @pick="selectPort"
+            @highlight="lightSite"
+          />
           <button v-if="suggestion" @click="placeEndpoint(suggestion.id)">
             <WorldBuildIcon name="place" />Place {{ suggestion.name }}
           </button>
           <PipeFluid v-if="draft.kind === 'pipe' && !branch" :draft="draft" />
-          <IconSelect v-if="mode === 'belt'" v-model="draft.item" label="Cargo"
-            :disabled="b?.blueprintId==='rover_pad_01'"
-            :options="items.map(item => ({value:item,label:getItemDisplayName(item),item}))" />
+          <IconSelect
+            v-if="mode === 'belt'"
+            v-model="draft.item"
+            label="Cargo"
+            :disabled="b?.blueprintId === 'rover_pad_01'"
+            :options="items.map((item) => ({ value: item, label: getItemDisplayName(item), item }))"
+          />
           <div class="line-tools">
-            <button v-if="mode === 'belt'" class="settings-toggle" aria-label="Belt settings"
-              :aria-expanded="beltSettings" @click="beltSettings=!beltSettings">
-              <WorldBuildIcon name="settings"/>{{draft.fast ? 30 : 15}}/min
+            <button
+              v-if="mode === 'belt'"
+              class="settings-toggle"
+              aria-label="Belt settings"
+              :aria-expanded="beltSettings"
+              @click="beltSettings = !beltSettings"
+            >
+              <WorldBuildIcon name="settings" />{{ draft.fast ? 30 : 15 }}/min
             </button>
-            <span data-testid="line-length" :class="{exceeds: quote.length > tool.range}">
-              <WorldBuildIcon name="route" />{{ endsChosen ? quote.length.toFixed(1) + ' / ' : 'Up to ' }}{{ tool.range }} m
+            <span data-testid="line-length" :class="{ exceeds: quote.length > tool.range }">
+              <WorldBuildIcon name="route" />{{
+                endsChosen ? quote.length.toFixed(1) + ' / ' : 'Up to '
+              }}{{ tool.range }} m
             </span>
-            <button v-if="draft.bends.length" aria-label="Undo bend" title="Undo bend" @click="draft.bends.pop()">
+            <button
+              v-if="draft.bends.length"
+              aria-label="Undo bend"
+              title="Undo bend"
+              @click="draft.bends.pop()"
+            >
               <WorldBuildIcon name="undo" />
             </button>
-            <button v-if="draft.from || draft.to || saved" @click="change(draft.kind)"
-              :aria-label="saved ? 'Cancel edit' : 'Reset'" :title="saved ? 'Cancel edit' : 'Reset'">
+            <button
+              v-if="draft.from || draft.to || saved"
+              @click="change(draft.kind)"
+              :aria-label="saved ? 'Cancel edit' : 'Reset'"
+              :title="saved ? 'Cancel edit' : 'Reset'"
+            >
               <WorldBuildIcon :name="saved ? 'cancel' : 'reset'" />
             </button>
           </div>
           <div v-if="mode === 'belt' && beltSettings" class="belt-tuning">
-            <QuantityControl v-model="draft.reserve" label="Keep at A" :min="0" :max="240" :increments="[5,10,100]" hint="Leave this many items at the source" />
-            <IconSelect v-model="draft.fast" label="Rate" :options="[{value:false,label:'15/min · 1 kW',icon:'belt'},{value:true,label:'30/min · 2 kW',icon:'belt'}]" />
+            <QuantityControl
+              v-model="draft.reserve"
+              label="Keep at A"
+              :min="0"
+              :max="240"
+              :increments="[5, 10, 100]"
+              hint="Leave this many items at the source"
+            />
+            <IconSelect
+              v-model="draft.fast"
+              label="Rate"
+              :options="[
+                { value: false, label: '15/min · 1 kW', icon: 'belt' },
+                { value: true, label: '30/min · 2 kW', icon: 'belt' },
+              ]"
+            />
           </div>
           <LineMaterials v-if="endsChosen" :cost="cost">
-            <button v-if="!funded" class="supply-help" :aria-expanded="showSupply" @click="showSupply = !showSupply">
+            <button
+              v-if="!funded"
+              class="supply-help"
+              :aria-expanded="showSupply"
+              @click="showSupply = !showSupply"
+            >
               <WorldBuildIcon name="supply" />{{ showSupply ? 'Hide steps' : 'How to supply' }}
             </button>
           </LineMaterials>
           <div v-if="endsChosen" class="line-actions">
-            <button v-if="!saved" data-testid="plan-run" @click="queueRun" :class="{primary:ghostEnds||!funded}" :disabled="!canRouteNow" :title="'Queue a '+tool.name+' blueprint'">
-              <WorldBuildIcon name="outline"/>Plan {{tool.name.toLowerCase()}}
+            <button
+              v-if="!saved"
+              data-testid="plan-run"
+              @click="queueRun"
+              :class="{ primary: ghostEnds || !funded }"
+              :disabled="!canRouteNow"
+              :title="'Queue a ' + tool.name + ' blueprint'"
+            >
+              <WorldBuildIcon name="outline" />Plan {{ tool.name.toLowerCase() }}
             </button>
-            <button v-if="!ghostEnds" :class="{primary:funded}" data-testid="world-connect"
-              @click="save" :disabled="!canRouteNow || !funded">
-              <WorldBuildIcon :name="saved ? 'save' : 'connect'" />{{ saved ? 'Save changes' : 'Connect' }}
+            <button
+              v-if="!ghostEnds"
+              :class="{ primary: funded }"
+              data-testid="world-connect"
+              @click="save"
+              :disabled="!canRouteNow || !funded"
+            >
+              <WorldBuildIcon :name="saved ? 'save' : 'connect'" />{{
+                saved ? 'Save changes' : 'Connect'
+              }}
             </button>
           </div>
         </div>
@@ -2609,7 +3067,11 @@ onBeforeUnmount(() => {
           Rotate
         </button>
         <button
-          v-if="!fitting && canPlaceOnFoot(blueprint) && (materials.canFund(cost)||buildings.placingFromInventoryStackId)"
+          v-if="
+            !fitting &&
+            canPlaceOnFoot(blueprint) &&
+            (materials.canFund(cost) || buildings.placingFromInventoryStackId)
+          "
           :disabled="
             locked ||
             (!buildings.placingFromInventoryStackId && !materials.canFund(design.resourceCost))
@@ -2620,8 +3082,18 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="helmet" />On foot
         </button>
-        <button v-if="plannable" data-testid="world-plan" :class="{primary:!materials.canFund(cost)}" aria-label="Place blueprint" title="Mark site, queue missing batches and dispatch available Terr-D rovers" :disabled="locked || !buildings.canPlan || !!sizing" @click="stakeSite">
-          <WorldBuildIcon name="outline"/><span v-if="!materials.canFund(cost)">Place blueprint</span>
+        <button
+          v-if="plannable"
+          data-testid="world-plan"
+          :class="{ primary: !materials.canFund(cost) }"
+          aria-label="Place blueprint"
+          title="Mark site, queue missing batches and dispatch available Terr-D rovers"
+          :disabled="locked || !buildings.canPlan || !!sizing"
+          @click="stakeSite"
+        >
+          <WorldBuildIcon name="outline" /><span v-if="!materials.canFund(cost)"
+            >Place blueprint</span
+          >
         </button>
         <button
           class="primary"
@@ -2634,7 +3106,11 @@ onBeforeUnmount(() => {
           {{ fitting ? 'Install fitting' : 'Build' }}
         </button>
       </div>
-      <button v-if="mode === 'inspect' && !floorOpen && station?.floorPlan" @click="openPlan" :disabled="locked">
+      <button
+        v-if="mode === 'inspect' && !floorOpen && station?.floorPlan"
+        @click="openPlan"
+        :disabled="locked"
+      >
         Edit floor plan
       </button>
     </footer>
@@ -2663,8 +3139,16 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
-@media(prefers-reduced-motion:no-preference){.supply-trail{animation:supply-drive .8s linear infinite}}
-@keyframes supply-drive{to{stroke-dashoffset:-26}}
+@media (prefers-reduced-motion: no-preference) {
+  .supply-trail {
+    animation: supply-drive 0.8s linear infinite;
+  }
+}
+@keyframes supply-drive {
+  to {
+    stroke-dashoffset: -26;
+  }
+}
 .junction-tools {
   display: grid;
   gap: 8px;
@@ -3142,10 +3626,23 @@ footer :deep(.row + .row),
   justify-content: space-between;
   gap: 8px;
 }
-.world .pin[data-planned-run]{border-style:dashed;color:#beefff}
-.world .pin[data-worksite]{border-color:#5ce7fe;color:#adf6ff}
-.command-panel .construction-actions > button[data-testid="world-plan"]{min-width:44px;flex:0 0 auto}
-.command-panel .construction-actions > button[data-testid="world-place"]:disabled{background:#102432;color:#7995a0;border-color:#2d495b}
+.world .pin[data-planned-run] {
+  border-style: dashed;
+  color: #beefff;
+}
+.world .pin[data-worksite] {
+  border-color: #5ce7fe;
+  color: #adf6ff;
+}
+.command-panel .construction-actions > button[data-testid='world-plan'] {
+  min-width: 44px;
+  flex: 0 0 auto;
+}
+.command-panel .construction-actions > button[data-testid='world-place']:disabled {
+  background: #102432;
+  color: #7995a0;
+  border-color: #2d495b;
+}
 .command-panel > .construction-actions > button {
   flex: 1;
 }
@@ -3173,7 +3670,8 @@ footer :deep(.row + .row),
 .command-panel :deep(button[aria-label='Resume production']) {
   min-width: 44px;
 }
-@media (orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 820px) {
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
   .world > footer.command-panel {
     top: auto;
     left: 50%;
@@ -3203,7 +3701,8 @@ footer :deep(.row + .row),
     max-width: calc(100% - 10px);
   }
 }
-@media (orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 820px) {
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
   .dispatch-note {
     padding: 2px 12px;
   }
@@ -3274,23 +3773,81 @@ footer :deep(.row + .row),
   color: #c2f3f7;
   text-align: left;
 }
-.direction {position:absolute;pointer-events:none;width:32px;height:24px;fill:none;stroke-linecap:round;stroke-linejoin:round}
-.line-editor {display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:10px 12px}
-.line-editor :deep(.select-label) {font-size:12px}
-.line-editor :deep(.select-trigger) {padding:4px 8px;min-height:44px}
-.line-editor :deep(.resource-item-icon) {width:30px;height:30px}
-.line-editor :deep(.select-copy small) {display:none}
-.line-tools, .line-tools span, .line-actions {display:flex;align-items:center;gap:6px}
-.line-tools span {margin-right:auto;color:#b9d5df;font-size:13px;font-variant-numeric:tabular-nums}
-.line-tools .exceeds {color:#ffc090}
-.line-tools button {width:44px}
-.line-actions {flex-wrap:wrap}
-.line-actions button {flex:1 1 auto}
-.line-editor button.supply-help {font-size:12px;padding:0 6px}
-.line-tools button.settings-toggle {order:1;width:auto;padding-inline:9px;font-size:13px}
-.line-tools button[aria-expanded=true] {border-color:var(--accent);color:var(--accent)}
-.belt-tuning {padding-bottom:8px;border-bottom:1px solid #345361}
-.belt-tuning :deep(.quantity-control){margin-bottom:8px}
+.direction {
+  position: absolute;
+  pointer-events: none;
+  width: 32px;
+  height: 24px;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.line-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin: 10px 12px;
+}
+.line-editor :deep(.select-label) {
+  font-size: 12px;
+}
+.line-editor :deep(.select-trigger) {
+  padding: 4px 8px;
+  min-height: 44px;
+}
+.line-editor :deep(.resource-item-icon) {
+  width: 30px;
+  height: 30px;
+}
+.line-editor :deep(.select-copy small) {
+  display: none;
+}
+.line-tools,
+.line-tools span,
+.line-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.line-tools span {
+  margin-right: auto;
+  color: #b9d5df;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.line-tools .exceeds {
+  color: #ffc090;
+}
+.line-tools button {
+  width: 44px;
+}
+.line-actions {
+  flex-wrap: wrap;
+}
+.line-actions button {
+  flex: 1 1 auto;
+}
+.line-editor button.supply-help {
+  font-size: 12px;
+  padding: 0 6px;
+}
+.line-tools button.settings-toggle {
+  order: 1;
+  width: auto;
+  padding-inline: 9px;
+  font-size: 13px;
+}
+.line-tools button[aria-expanded='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.belt-tuning {
+  padding-bottom: 8px;
+  border-bottom: 1px solid #345361;
+}
+.belt-tuning :deep(.quantity-control) {
+  margin-bottom: 8px;
+}
 .designs .habitat-draft {
   width: 100%;
 }
@@ -3310,12 +3867,23 @@ footer :deep(.row + .row),
     padding-inline: 6px;
   }
 }
-.surface:focus { outline: none; }
-.world.crafting > :not(.surface) { visibility: hidden; }
-.world.crafting { pointer-events: none; }
-.world.crafting .surface { pointer-events: none; }
-@media (orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 820px) {
-  .world.freight > footer.command-panel:not(.expanded) { max-height: 38dvh; }
+.surface:focus {
+  outline: none;
+}
+.world.crafting > :not(.surface) {
+  visibility: hidden;
+}
+.world.crafting {
+  pointer-events: none;
+}
+.world.crafting .surface {
+  pointer-events: none;
+}
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
+  .world.freight > footer.command-panel:not(.expanded) {
+    max-height: 38dvh;
+  }
 }
 .footprint {
   position: absolute;
@@ -3329,7 +3897,8 @@ footer :deep(.row + .row),
 .footprint.valid {
   color: #76ffdc;
 }
-@media (orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 820px) {
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
   .world.constructing > footer.command-panel:not(.expanded) {
     max-height: 36dvh;
   }
@@ -3365,11 +3934,19 @@ footer :deep(.row + .row),
     visibility: hidden;
   }
 }
-@media (pointer:coarse),(max-width:820px) {
- .world.balancing .command-panel:not(.expanded) :deep(.station-controls) { position:static }
- .world.balancing .command-panel:not(.expanded) :deep(.station-body) { padding:5px 10px }
- .world.balancing .command-panel:not(.expanded) :deep(.station-heading) { padding:2px 12px }
- .world.balancing .command-panel:not(.expanded) :deep(.station-heading small) { display:none }
+@media (pointer: coarse), (max-width: 820px) {
+  .world.balancing .command-panel:not(.expanded) :deep(.station-controls) {
+    position: static;
+  }
+  .world.balancing .command-panel:not(.expanded) :deep(.station-body) {
+    padding: 5px 10px;
+  }
+  .world.balancing .command-panel:not(.expanded) :deep(.station-heading) {
+    padding: 2px 12px;
+  }
+  .world.balancing .command-panel:not(.expanded) :deep(.station-heading small) {
+    display: none;
+  }
 }
 /* A sticky action row can hide most of the live chart on a short phone. */
 @media (max-height: 460px) {
@@ -3422,7 +3999,8 @@ footer :deep(.row + .row),
 .world:has(.command-panel.expanded) > .navigation {
   visibility: hidden;
 }
-@media (orientation: portrait) and (pointer: coarse), (orientation: portrait) and (max-width: 820px) {
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
   .world > .navigation {
     bottom: max(4px, env(safe-area-inset-bottom));
     left: 50%;
@@ -3448,78 +4026,223 @@ footer :deep(.row + .row),
     display: none;
   }
 }
-@media (prefers-reduced-motion:no-preference) {
-  .world.marketplace .market-frame {animation: reveal-market 160ms ease-out}
+@media (prefers-reduced-motion: no-preference) {
+  .world.marketplace .market-frame {
+    animation: reveal-market 160ms ease-out;
+  }
 }
 @keyframes reveal-market {
-  from {opacity:0;transform:translateY(8px)}
-  to {opacity:1;transform:translateY(0)}
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 .market-frame {
-  position:absolute;right:max(14px,env(safe-area-inset-right));bottom:14px;top:94px;
-  width:clamp(440px,44vw,680px);border:1px solid #4b6e81;
-  border-radius:14px;box-shadow:0 16px 45px #0005;overflow:hidden;
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: 14px;
+  top: 94px;
+  width: clamp(440px, 44vw, 680px);
+  border: 1px solid #4b6e81;
+  border-radius: 14px;
+  box-shadow: 0 16px 45px #0005;
+  overflow: hidden;
 }
-.world.marketplace .command-panel {visibility:hidden;pointer-events:none}
-@media (min-width:581px) and (max-width:1070px), (min-width:581px) and (max-height:600px) {
+.world.marketplace .command-panel {
+  visibility: hidden;
+  pointer-events: none;
+}
+@media (min-width: 581px) and (max-width: 1070px), (min-width: 581px) and (max-height: 600px) {
   .world .world-toolbar > header {
-    top:6px; width:min(900px,calc(100% - 12px));max-width:none;
-    display:grid; grid-template-columns:repeat(10,minmax(0,1fr));gap:3px;padding:5px;
+    top: 6px;
+    width: min(900px, calc(100% - 12px));
+    max-width: none;
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    gap: 3px;
+    padding: 5px;
   }
-  .world .world-toolbar > header .row {display:contents}
+  .world .world-toolbar > header .row {
+    display: contents;
+  }
   .world .world-toolbar > header .row button {
-    flex-direction:column; gap:2px; min-width:0; width:100%;font-size:clamp(10px,1.52vw,12px);padding:2px 0;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    width: 100%;
+    font-size: clamp(10px, 1.52vw, 12px);
+    padding: 2px 0;
   }
-  .world .world-toolbar > header .row button .build-icon {width:17px;height:17px}
+  .world .world-toolbar > header .row button .build-icon {
+    width: 17px;
+    height: 17px;
+  }
 }
-.world.marketplace .surface {cursor:grab}
-.world.marketplace .surface:active {cursor:grabbing}
-.world.marketplace .navigation {top:auto;right:auto;height:fit-content;max-width:calc(100% - 490px)}
-.world.marketplace .flight-strip .mouse-help {display:none}
-.world.constructing .command-panel > .prompt strong {display:none}
-.world .selected-design {display:flex;align-items:center;gap:8px;width:100%}
-.world .selected-design b {text-align:left;font-size:14px;line-height:1.15}
-.world .selected-design .market-back {padding-inline:7px;border:0;background:#18384c;color:#9ee8ff;font-size:13px;}
-.world .selected-design .market-back:hover {background:#26566c;color:#fff}
-.chosen-model {display:block;flex:0 0 82px;height:62px;background:radial-gradient(ellipse at center,#244656,#142d3d);border-radius:8px}
-@media(max-width:1100px) {
-  .world.marketplace .market-frame {width:405px}
-  .world.marketplace .navigation {max-width:calc(100% - 450px)}
+.world.marketplace .surface {
+  cursor: grab;
 }
-@media(max-width:820px), (pointer:coarse) {
-  .world.marketplace .market-frame {width:min(calc(100% - 16px),640px);right:8px;top:130px;bottom:8px}
-  .world.marketplace .navigation,.world.marketplace .flight-strip {display:none}
-  .world .selected-design .market-back {font-size:12px}
-  .world .chosen-model {height:50px;flex-basis:64px}
-  .world .selected-design b {font-size:13px}
+.world.marketplace .surface:active {
+  cursor: grabbing;
 }
-@media(max-height:600px) and (min-width:650px) {
-  .world.marketplace .market-frame {top:82px;width:calc(100% - 16px);right:8px;bottom:8px}
-  .world.marketplace .navigation,.world.marketplace .flight-strip {display:none}
+.world.marketplace .navigation {
+  top: auto;
+  right: auto;
+  height: fit-content;
+  max-width: calc(100% - 490px);
+}
+.world.marketplace .flight-strip .mouse-help {
+  display: none;
+}
+.world.constructing .command-panel > .prompt strong {
+  display: none;
+}
+.world .selected-design {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.world .selected-design b {
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.15;
+}
+.world .selected-design .market-back {
+  padding-inline: 7px;
+  border: 0;
+  background: #18384c;
+  color: #9ee8ff;
+  font-size: 13px;
+}
+.world .selected-design .market-back:hover {
+  background: #26566c;
+  color: #fff;
+}
+.chosen-model {
+  display: block;
+  flex: 0 0 82px;
+  height: 62px;
+  background: radial-gradient(ellipse at center, #244656, #142d3d);
+  border-radius: 8px;
+}
+@media (max-width: 1100px) {
+  .world.marketplace .market-frame {
+    width: 405px;
+  }
+  .world.marketplace .navigation {
+    max-width: calc(100% - 450px);
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .world.marketplace .market-frame {
+    width: min(calc(100% - 16px), 640px);
+    right: 8px;
+    top: 130px;
+    bottom: 8px;
+  }
+  .world.marketplace .navigation,
+  .world.marketplace .flight-strip {
+    display: none;
+  }
+  .world .selected-design .market-back {
+    font-size: 12px;
+  }
+  .world .chosen-model {
+    height: 50px;
+    flex-basis: 64px;
+  }
+  .world .selected-design b {
+    font-size: 13px;
+  }
+}
+@media (max-height: 600px) and (min-width: 650px) {
+  .world.marketplace .market-frame {
+    top: 82px;
+    width: calc(100% - 16px);
+    right: 8px;
+    bottom: 8px;
+  }
+  .world.marketplace .navigation,
+  .world.marketplace .flight-strip {
+    display: none;
+  }
 }
 </style>
 
 <style scoped>
-.world .surface .pin.lit {outline:2px solid #72ffda;background:#135469;color:#e0ffff;}
-.haul-cargo { grid-column: 1 / -1; }
-
+.world .surface .pin.lit {
+  outline: 2px solid #72ffda;
+  background: #135469;
+  color: #e0ffff;
+}
+.haul-cargo {
+  grid-column: 1 / -1;
+}
 </style>
 
 <style scoped>
-
 /* Short landscape phones need the full ground height for a visible fitting. */
-@media (min-width:700px) and (max-height:540px) {
-  .world .world-toolbar header {top:6px;gap:8px;padding:4px}
-  .world .world-toolbar header .row {flex-wrap:nowrap;gap:3px}
-  .world .world-toolbar header .row button {font-size:0;padding:0;gap:0;width:46px}
-  .world .world-toolbar header .row button .build-icon {width:18px;height:18px}
-  .world.balancing .command-panel:not(.expanded) :deep(.station-body){padding:4px 6px}
+@media (min-width: 700px) and (max-height: 540px) {
+  .world .world-toolbar header {
+    top: 6px;
+    gap: 8px;
+    padding: 4px;
+  }
+  .world .world-toolbar header .row {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
+  .world .world-toolbar header .row button {
+    font-size: 0;
+    padding: 0;
+    gap: 0;
+    width: 46px;
+  }
+  .world .world-toolbar header .row button .build-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .world.balancing .command-panel:not(.expanded) :deep(.station-body) {
+    padding: 4px 6px;
+  }
 }
-.leaders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;stroke:#c4f5ff;fill:#60e6f3;filter:drop-shadow(0 1px 1px #001523)}
-.leaders circle{stroke:#0a2b37}
-.world .pin[data-pin]:not(.hauling),.world .pin[data-route]{transform:translate(-50%,-50%);min-height:30px;padding:3px 6px;gap:4px;border-radius:6px}
-.world .pin[data-pin]:hover,.world .pin[data-route]:hover{box-shadow:0 0 0 2px #78f4df;z-index:3}
-@media(pointer:coarse){.world .pin[data-pin]:not(.hauling),.world .pin[data-route]{min-height:44px;min-width:44px}}
+.leaders {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  stroke: #c4f5ff;
+  fill: #60e6f3;
+  filter: drop-shadow(0 1px 1px #001523);
+}
+.leaders circle {
+  stroke: #0a2b37;
+}
+.world .pin[data-pin]:not(.hauling),
+.world .pin[data-route] {
+  transform: translate(-50%, -50%);
+  min-height: 30px;
+  padding: 3px 6px;
+  gap: 4px;
+  border-radius: 6px;
+}
+.world .pin[data-pin]:hover,
+.world .pin[data-route]:hover {
+  box-shadow: 0 0 0 2px #78f4df;
+  z-index: 3;
+}
+@media (pointer: coarse) {
+  .world .pin[data-pin]:not(.hauling),
+  .world .pin[data-route] {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
 
 /* Match the camera split across every landscape tool, irrespective of input device. */
 @media (orientation: landscape) {
@@ -3527,7 +4250,9 @@ footer :deep(.row + .row),
     --panel-width: min(48vw, clamp(280px, 38vw, 396px));
     --panel-inset: max(8px, env(safe-area-inset-right));
   }
-  .world.marketplace { --panel-width: min(48vw, 510px); }
+  .world.marketplace {
+    --panel-width: min(48vw, 510px);
+  }
   .world > footer.command-panel,
   .world.marketplace > .market-frame {
     inset: var(--panel-top) var(--panel-inset) max(8px, env(safe-area-inset-bottom)) auto;
@@ -3540,48 +4265,138 @@ footer :deep(.row + .row),
     overflow-y: auto;
     scroll-padding-block: 8px 74px;
   }
-  .world .command-panel :deep(input[type='number']) {font-size:16px}
+  .world .command-panel :deep(input[type='number']) {
+    font-size: 16px;
+  }
   .world > .navigation {
     left: max(6px, env(safe-area-inset-left));
     transform: none;
-    top:auto;
-    right:auto;
-    bottom:max(6px,env(safe-area-inset-bottom));
-    max-width:calc(100% - var(--panel-width) - var(--panel-inset) - 18px);
-    box-sizing:border-box;
-    overflow-x:auto;
+    top: auto;
+    right: auto;
+    bottom: max(6px, env(safe-area-inset-bottom));
+    max-width: calc(100% - var(--panel-width) - var(--panel-inset) - 18px);
+    box-sizing: border-box;
+    overflow-x: auto;
   }
-  .world.constructing .command-panel > .construction-actions {padding:8px;gap:5px}
-  .world.constructing .command-panel > .construction-actions button {padding-inline:5px;font-size:13px}
-  .world.constructing .command-panel .selected-design {flex-wrap:wrap}
-  .world.constructing .command-panel .selected-design b {flex:1;min-width:94px}
-  .world.constructing .command-panel .market-back {font-size:12px}
-  .world.constructing .command-panel .chosen-model {flex-basis:52px}
+  .world.constructing .command-panel > .construction-actions {
+    padding: 8px;
+    gap: 5px;
+  }
+  .world.constructing .command-panel > .construction-actions button {
+    padding-inline: 5px;
+    font-size: 13px;
+  }
+  .world.constructing .command-panel .selected-design {
+    flex-wrap: wrap;
+  }
+  .world.constructing .command-panel .selected-design b {
+    flex: 1;
+    min-width: 94px;
+  }
+  .world.constructing .command-panel .market-back {
+    font-size: 12px;
+  }
+  .world.constructing .command-panel .chosen-model {
+    flex-basis: 52px;
+  }
 }
-@media (orientation:landscape) and (max-width:760px) {
-  .world > .navigation .drone {display:none}
+@media (orientation: landscape) and (max-width: 760px) {
+  .world > .navigation .drone {
+    display: none;
+  }
 }
-@media (orientation:landscape) and (max-height:600px) {
-  .world {--panel-top: max(68px, calc(env(safe-area-inset-top) + 60px))}
-  .world .command-panel > .row:not(.prompt) {margin:8px}
+@media (orientation: landscape) and (max-height: 600px) {
+  .world {
+    --panel-top: max(68px, calc(env(safe-area-inset-top) + 60px));
+  }
+  .world .command-panel > .row:not(.prompt) {
+    margin: 8px;
+  }
 }
-@media (orientation:landscape) and (max-width:580px) {
+@media (orientation: landscape) and (max-width: 580px) {
   .world .world-toolbar > header {
-    width:calc(100% - 8px);
-    max-width:none;
-    overflow-x:auto;
-    top: max(4px,env(safe-area-inset-top));
-    padding:4px;
-    gap:3px;
+    width: calc(100% - 8px);
+    max-width: none;
+    overflow-x: auto;
+    top: max(4px, env(safe-area-inset-top));
+    padding: 4px;
+    gap: 3px;
   }
-  .world .world-toolbar > header .row {flex-wrap:nowrap;gap:3px}
+  .world .world-toolbar > header .row {
+    flex-wrap: nowrap;
+    gap: 3px;
+  }
   .world .world-toolbar > header .row button {
-    font-size:0; flex:0 0 44px; gap:0; padding:0; min-width:44px;
+    font-size: 0;
+    flex: 0 0 44px;
+    gap: 0;
+    padding: 0;
+    min-width: 44px;
   }
 }
-@media (orientation:portrait) {
+@media (orientation: portrait) {
   .world.constructing > footer.command-panel:not(.expanded):not(.minimized) {
     max-height: min(52dvh, max(207px, calc(36dvh - 54px)));
   }
+}
+</style>
+
+<style scoped>
+#level .world.has-inspector > footer.command-panel.command-panel {
+  position: absolute;
+  transform: none;
+  top: max(68px, var(--panel-top, 68px));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  right: max(8px, env(safe-area-inset-right));
+  left: auto;
+  width: min(440px, calc(100vw - 16px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+#level .world.has-inspector > footer.command-panel.command-panel.expanded {
+  width: min(640px, calc(100vw - 16px));
+}
+#level .world.has-inspector > footer.command-panel.command-panel.minimized {
+  bottom: auto;
+  max-height: none;
+  height: auto;
+}
+#level .world.has-inspector > footer.command-panel.command-panel.minimized > :not(.dock-bar) {
+  visibility: visible;
+}
+#level .world.has-inspector > footer.command-panel.command-panel :deep(.building-inspector) {
+  flex: 1;
+  min-height: 0;
+}
+#level .world.has-inspector > footer.command-panel.command-panel :deep(.inspector-content) {
+  overflow: auto;
+}
+#level .world.has-inspector > footer.command-panel.command-panel :deep(.station-body) {
+  overflow: visible;
+  max-height: none;
+}
+@media (max-height: 460px) {
+  #level .world.has-inspector > footer.command-panel.command-panel {
+    top: max(56px, var(--panel-top, 56px));
+  }
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  #level .world.has-inspector:has(.building-inspector:not(.collapsed)) :deep(.flow-toggle),
+  #level .world.has-inspector:has(.building-inspector:not(.collapsed)) > .navigation {
+    visibility: hidden;
+  }
+}
+#level .world.has-inspector :deep(.quantity-entry input[type='number']) {
+  width: 100%;
+}
+#level .world.has-inspector > footer.command-panel > :deep(.editor) {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
 }
 </style>

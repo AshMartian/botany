@@ -81,7 +81,10 @@ const app = useAppStore();
   .gameplay-action-dock {
     width: clamp(118px, 40vw, 200px);
   }
-  :global(body:has(.gameplay-action-dock .tool-overlay) .field .readout) {
+  :global(
+    body:has(.gameplay-action-dock .tool-overlay, .gameplay-action-dock .crosshair-tooltip)
+      .guidance-hud
+  ) {
     max-width: calc(100vw - clamp(118px, 40vw, 200px) - 44px);
   }
 }
@@ -93,15 +96,18 @@ const app = useAppStore();
   :global(body:has(.touch-stop) .gameplay-action-dock) {
     --dock-bottom-space: 144px;
   }
-  :global(body:has(.gameplay-action-dock .tool-overlay) .field .readout) {
+  :global(
+    body:has(.gameplay-action-dock .tool-overlay, .gameplay-action-dock .crosshair-tooltip)
+      .guidance-hud
+  ) {
     max-width: calc(100vw - min(250px, 34vw) - 44px);
   }
 }
-:global(body:has(.touch-navigation) .field .readout.readout) {
+:global(body:has(.touch-navigation) :is(.guidance-hud.guidance-hud, .field .readout.readout)) {
   max-width: calc(100vw - clamp(156px, 40vw, 220px) - 44px);
 }
 @media (orientation: landscape) and (max-height: 540px) {
-  :global(body:has(.touch-navigation) .field .readout.readout) {
+  :global(body:has(.touch-navigation) :is(.guidance-hud.guidance-hud, .field .readout.readout)) {
     max-width: calc(100vw - min(420px, 48vw) - 44px);
   }
 }

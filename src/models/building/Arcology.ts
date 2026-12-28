@@ -17,6 +17,7 @@ import { toRaw } from 'vue';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { trackEquipment, trackFactoryRoom } from './FactoryVisibility';
 import { MachineParts } from './MachineParts';
+import { addEntranceAnchor } from '@/models/navigation/EntranceMarkers';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { FactoryBay } from '@/models/machines/FactoryBays';
 import {
@@ -714,6 +715,12 @@ export function buildArcology(
   const tower = type === 'residential_tower';
   const m = kit?.palette ?? finishes(root, prefix);
   const front = tower ? 4.05 : 5.4;
+  addEntranceAnchor(
+    root,
+    prefix,
+    { x: 0, y: 0, z: front },
+    tower ? 'Tower airlock' : 'Factory airlock'
+  );
   const panels: TransformNode[] = [];
   for (const side of [-1, 1]) {
     const panel = new TransformNode(prefix + '_airlock_' + side, root.getScene());

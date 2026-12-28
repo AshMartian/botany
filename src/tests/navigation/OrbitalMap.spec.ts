@@ -8,10 +8,15 @@ import { useTerrainStore } from '@/stores/terrainStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import WorldManager from '@/models/terrain/WorldManager';
+import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 
 const renderer = vi.hoisted(() => ({
   select: null as null | ((point: { x: number; z: number }, id?: string) => void),
   dispose: vi.fn(),
+  focus: vi.fn(),
+  cancelOrbitGesture: vi.fn(),
+  setSites: vi.fn(),
 }));
 vi.mock('@/models/navigation/PlanetRenderer', () => ({
   default: class {
@@ -24,11 +29,24 @@ vi.mock('@/models/navigation/PlanetRenderer', () => ({
     getGroundView() {
       return { point: { x: 0, z: 0 }, span: 768 };
     }
-    focus() {}
-    setDestination() {}
-    setSites() {}
-    setWaterLevel() {}
-    setVisible() {}
+    focus(point: { x: number; z: number }) {
+      renderer.focus(point);
+    }
+    cancelOrbitGesture() {
+      renderer.cancelOrbitGesture();
+    }
+    setDestination() {
+      /* Renderer stub. */
+    }
+    setSites(...args: unknown[]) {
+      renderer.setSites(...args);
+    }
+    setWaterLevel() {
+      /* Renderer stub. */
+    }
+    setVisible() {
+      /* Renderer stub. */
+    }
     dispose() {
       renderer.dispose();
     }
@@ -46,6 +64,14 @@ describe('atlas destination and travel flow', () => {
     vi.spyOn(useTerrainStore(), 'loadAtlasPatches').mockResolvedValue();
     window.game = { teleportToVirtualPosition: vi.fn().mockResolvedValue(false) };
     useAppStore().setMapOpen(true);
+  });
+  it('opens on dry terrain and labels a deliberately enabled future-water scenario', async () => {
+    const view = render(OrbitalMap);
+    const preview = view.getByRole('checkbox', { name: 'Show potential inundation' });
+    expect((preview as HTMLInputElement).checked).toBe(false);
+    await fireEvent.click(preview);
+    expect((preview as HTMLInputElement).checked).toBe(true);
+    expect(view.getByText('MARS / FUTURE SEA-LEVEL PREVIEW')).toBeTruthy();
   });
   it('selects anchored structures and persists a waypoint without teleporting', async () => {
     useBuildingStore().placedBuildings.push({
@@ -75,6 +101,42 @@ describe('atlas destination and travel flow', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Transfer failed');
     expect(useAppStore().mapOpen).toBe(true);
   });
+  it('forwards the saved waypoint independently from destination selection and honors its visibility', async () => {
+    useNavigationStore().setWaypoint({ x: 700, z: 4700 });
+    render(OrbitalMap);
+    expect(renderer.setSites.mock.lastCall?.[3]).toEqual({ x: 700, z: 4700 });
+    renderer.select?.({ x: 900, z: 4800 });
+    expect(useNavigationStore().waypoint).toEqual({ x: 700, z: 4700 });
+    useGuidanceStore().waypointsVisible = false;
+    await Promise.resolve();
+    expect(renderer.setSites.mock.lastCall?.[3]).toBeNull();
+    expect(renderer.setSites.mock.lastCall?.[1]).toBeTruthy();
+    expect(useNavigationStore().waypoint).toEqual({ x: 700, z: 4700 });
+  });
+  it('returns to the current body without snapping to a nearby site or replacing its waypoint', async () => {
+    const player = vi.spyOn(SharedPlayerState.getInstance(), 'getVirtualPosition');
+    player.mockReturnValue(new Vector3(500, 0, 4608));
+    useNavigationStore().setWaypoint({ x: 700, z: 4700 });
+    useBuildingStore().placedBuildings.push({
+      id: 'nearby',
+      blueprintId: 'habitat_dome_01',
+      position: { x: 0, y: 0, z: 0 },
+      globalPosition: { x: 1004, y: 0, z: 4608 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      placedByPlayerId: 'test',
+    });
+    try {
+      render(OrbitalMap);
+      player.mockReturnValue(new Vector3(1000, 0, 4608));
+      await fireEvent.click(screen.getByRole('button', { name: 'Return to player' }));
+      expect(renderer.focus).toHaveBeenLastCalledWith({ x: 1000, z: 4608 });
+      expect(renderer.cancelOrbitGesture).toHaveBeenCalled();
+      expect(useNavigationStore().waypoint).toEqual({ x: 700, z: 4700 });
+      expect(window.game?.teleportToVirtualPosition).not.toHaveBeenCalled();
+    } finally {
+      player.mockRestore();
+    }
+  });
   it('reports the actual transfer rejection while retaining the destination for retry', async () => {
     const failure = new Error('Pre-spawner transfer failure');
     vi.mocked(window.game!.teleportToVirtualPosition).mockRejectedValue(failure);
@@ -98,9 +160,17 @@ describe('atlas destination and travel flow', () => {
   });
   it('restores the atlas lifecycle on keyboard close and disposal', async () => {
     const view = render(OrbitalMap);
+    const canvas = view.container.querySelector('canvas.planet-canvas')!;
+    const descriptor = Object.getOwnPropertyDescriptor(canvas, 'atlasView');
+    expect(descriptor?.get).toBeTypeOf('function');
+    expect(descriptor?.set).toBeUndefined();
+    const cameraSnapshot = Reflect.get(canvas, 'atlasView');
+    cameraSnapshot.point.x = 999;
+    expect(Reflect.get(canvas, 'atlasView').point.x).toBe(0);
     await fireEvent.keyDown(document, { code: 'Escape', key: 'Escape' });
     expect(useAppStore().mapOpen).toBe(false);
     view.unmount();
+    expect(Object.hasOwn(canvas, 'atlasView')).toBe(false);
     expect(renderer.dispose).toHaveBeenCalled();
   });
 });

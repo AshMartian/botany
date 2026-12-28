@@ -1,7 +1,7 @@
 <template>
   <div
     v-if="isBuildModeActive"
-    class="build-menu-overlay"
+    class="build-menu-overlay creation-dock"
     :class="{ 'in-drone': buildingStore.worldBuild, 'site-recipe': worksiteTarget }"
     data-testid="build-menu-overlay"
     @click.self="closeMenu"
@@ -30,8 +30,12 @@
       <header class="hub-header">
         <div class="hub-title-row">
           <div class="hub-title-group">
-            <span v-if="!buildingStore.worldBuild" class="hub-eyebrow">ARES COLONY FABRICATION NETWORK</span>
-            <h2 id="build-menu-title">{{ buildingStore.worldBuild ? 'Craft & refine' : 'Colony Build & Craft Hub' }}</h2>
+            <span v-if="!buildingStore.worldBuild" class="hub-eyebrow"
+              >ARES COLONY FABRICATION NETWORK</span
+            >
+            <h2 id="build-menu-title">
+              {{ buildingStore.worldBuild ? 'Craft & refine' : 'Colony Build & Craft Hub' }}
+            </h2>
           </div>
           <button
             type="button"
@@ -98,12 +102,19 @@
         <FactoryPowerSummary v-if="!buildingStore.worldBuild" />
       </header>
 
-      <details v-if="activeTab !== 'plan' && !buildingStore.worldBuild" class="quest-in-hub" :open="!app.isMobile">
-        <summary data-testid="quest-guide-toggle">
-          Mission guide · {{ quests.next?.title || 'First colony established' }}
-        </summary>
-        <QuestGuide />
-      </details>
+      <section
+        v-if="activeTab !== 'plan' && !buildingStore.worldBuild"
+        class="quest-in-hub"
+        aria-label="Quest journal shortcut"
+      >
+        <button
+          data-testid="quest-guide-toggle"
+          :disabled="buildingStore.isPlacementPending"
+          @click="openQuestJournal"
+        >
+          Quest journal · {{ guidance.trackedObjective?.title || 'Review colony milestones' }}
+        </button>
+      </section>
 
       <!-- Toolbar -->
       <section v-if="activeTab !== 'plan'" class="hub-toolbar" aria-label="Filters">
@@ -166,6 +177,19 @@
         </div>
       </section>
 
+      <p v-if="activeTab !== 'plan'" class="journey-note">
+        Journey order · all plans remain available. Stages are guidance, not unlocks. Storage
+        funding reaches 300 m; Terr-D routes operate within 80 m.
+      </p>
+      <button
+        v-if="activeTab === 'craft'"
+        type="button"
+        class="kits-toggle"
+        :aria-expanded="showPortableKits"
+        @click="showPortableKits = !showPortableKits"
+      >
+        {{ showPortableKits ? 'Hide portable kits' : 'Show portable kits (optional)' }}
+      </button>
       <!-- Inline Feedback Toast -->
       <div
         v-if="feedbackToast"
@@ -191,165 +215,180 @@
         <!-- Build Structures Tab -->
         <SitePlanner v-if="activeTab === 'plan'" />
         <div v-else-if="activeTab === 'build'" class="card-grid" data-testid="build-grid">
-          <article
-            v-for="blueprint in filteredBlueprints"
-            :key="blueprint.id"
-            class="hub-card"
-            :class="{
-              unaffordable: !materials.canFund(blueprint.resourceCost) || materials.pending,
-            }"
-            :data-testid="`blueprint-card-${blueprint.id}`"
-          >
-            <div class="card-top">
-              <div class="card-header-with-icon">
-                <div class="card-icon-frame">
-                  <BlueprintTurntable :blueprint="blueprint" />
-                </div>
-                <div class="card-header-copy">
-                  <div class="card-title-row">
-                    <h3 class="card-title">{{ blueprint.name }}</h3>
-                    <div class="card-badges">
-                      <span class="badge tier-badge">Tier T{{ blueprint.tier }}</span>
-                      <span class="badge category-badge">{{
-                        getCategoryLabel(blueprint.category)
-                      }}</span>
-                    </div>
-                  </div>
-                  <p class="card-desc">{{ blueprint.description }}</p>
-                </div>
-              </div>
-
-              <div v-if="getBlueprintTags(blueprint).length > 0" class="tag-list">
-                <span
-                  v-for="tag in getBlueprintTags(blueprint)"
-                  :key="tag"
-                  class="tag-chip"
-                  :class="{ 'effect-tag': tag === 'Paints Moss' }"
-                >
-                  {{ tag }}
-                </span>
-              </div>
-            </div>
-
-            <fieldset
-              v-if="blueprint.id === 'terrain_pad_01'"
-              class="foundation-controls"
-              data-testid="foundation-controls"
+          <template v-for="(blueprint, index) in filteredBlueprints" :key="blueprint.id">
+            <h3
+              class="journey-group"
+              v-if="
+                !index ||
+                blueprintJourney(filteredBlueprints[index - 1].id).stage !==
+                  blueprintJourney(blueprint.id).stage
+              "
             >
-              <legend>Foundation footprint</legend>
-              <button class="world-launch" type="button" @click="buildingStore.drawPadInWorld()">
-                <WorldBuildIcon name="polygon" />
-                Draw polygon in 3D
-              </button>
-              <FoundationPlan
-                :shape="padDraft"
-                @change="buildingStore.configureFoundation($event)"
-              />
-              <label
-                >Shape
-                <select
-                  :value="padDraft.shape"
-                  @change="configurePad('shape', $event)"
-                  aria-label="Foundation shape"
-                >
-                  <option value="round">Round / oval</option>
-                  <option value="rectangle">Rectangle</option>
-                </select>
-              </label>
-              <div class="foundation-dimensions">
-                <label
-                  >Width (m)<input
-                    type="number"
-                    min="4"
-                    max="18"
-                    step="1"
-                    :value="padDraft.width"
-                    @change="configurePad('width', $event)"
-                    aria-label="Foundation width"
-                /></label>
-                <label
-                  >Depth (m)<input
-                    type="number"
-                    min="4"
-                    max="18"
-                    step="1"
-                    :value="padDraft.depth"
-                    @change="configurePad('depth', $event)"
-                    aria-label="Foundation depth"
-                /></label>
-              </div>
-              <p>
-                {{ foundationArea(padDraft).toFixed(1) }} m² · 4–18 m per side. Mix 3 Regolith and 1
-                Water into 4 Concrete in Craft or the 3D view. Each Concrete covers 16 m². Fill is
-                extra.
-              </p>
-            </fieldset>
-            <details v-if="blueprint.id === 'habitat_dome_01'" class="room-options">
-              <summary>Arrange living quarters</summary>
-              <HabitatPlan
-                :layout="buildingStore.habitatDraft"
-                @change="buildingStore.habitatDraft = $event"
-              />
-            </details>
-            <p v-if="blueprint.id === 'industrial_factory_01'" class="card-desc">
-              Connect a generator with Wire to charge the 0.25 kWh battery. Mills draw 5 kW, presses
-              6 kW, assemblers 8 kW and internal belts 0.5 kW each.
-            </p>
-            <p v-if="blueprint.id === 'replicator_01'" class="card-desc">
-              After placement, open the console to schedule batches. Use Conveyor in the drone view
-              to connect supply and delivery.
-            </p>
-            <div class="card-bottom">
-              <div class="resource-pills">
-                <template
-                  v-if="blueprint.resourceCost && Object.keys(blueprint.resourceCost).length > 0"
-                >
+              {{ blueprintJourney(blueprint.id).stage }} ·
+              {{ blueprintJourney(blueprint.id).label }}
+            </h3>
+            <article
+              class="hub-card"
+              :class="{
+                unaffordable: !materials.canFund(blueprint.resourceCost) || materials.pending,
+              }"
+              :data-testid="`blueprint-card-${blueprint.id}`"
+            >
+              <div class="card-top">
+                <div class="card-header-with-icon">
+                  <div class="card-icon-frame">
+                    <BlueprintTurntable :blueprint="blueprint" />
+                  </div>
+                  <div class="card-header-copy">
+                    <div class="card-title-row">
+                      <h3 class="card-title">{{ blueprint.name }}</h3>
+                      <div class="card-badges">
+                        <span class="badge tier-badge">Tier T{{ blueprint.tier }}</span>
+                        <span class="badge category-badge">{{
+                          getCategoryLabel(blueprint.category)
+                        }}</span>
+                      </div>
+                    </div>
+                    <p class="journey-hint">
+                      <b
+                        >{{ blueprintJourney(blueprint.id).stage }} ·
+                        {{ blueprintJourney(blueprint.id).label }}</b
+                      >
+                      — {{ blueprintJourney(blueprint.id).hint }} {{ blueprintPower(blueprint) }}.
+                    </p>
+                    <p class="card-desc">{{ blueprint.description }}</p>
+                  </div>
+                </div>
+
+                <div v-if="getBlueprintTags(blueprint).length > 0" class="tag-list">
                   <span
-                    v-for="(required, resource) in blueprint.resourceCost"
-                    :key="resource"
-                    class="resource-pill"
-                    :class="getResourceStatusClass(String(resource), required)"
+                    v-for="tag in getBlueprintTags(blueprint)"
+                    :key="tag"
+                    class="tag-chip"
+                    :class="{ 'effect-tag': tag === 'Paints Moss' }"
                   >
-                    <img
-                      :src="getItemIconByName(String(resource))"
-                      :alt="String(resource)"
-                      class="pill-icon"
-                    />
-                    <span>
-                      {{ resource }}: {{ materials.count(String(resource)) }}/{{ required }}
-                    </span>
+                    {{ tag }}
                   </span>
-                </template>
-                <span v-else class="resource-pill no-cost">No cost</span>
+                </div>
               </div>
 
-              <div class="place-actions">
-                <button
-                  type="button"
-                  class="action-button place-button"
-                  :disabled="
-                    materials.pending ||
-                    !materials.canFund(blueprint.resourceCost)
-                  "
-                  :data-testid="`place-button-${blueprint.id}`"
-                  @click="selectBlueprint(blueprint.id)"
-                >
-                  <WorldBuildIcon name="place" />
-                  {{ canPlaceOnFoot(blueprint.id) ? 'Place on foot' : 'Preview in 3D' }}
+              <fieldset
+                v-if="blueprint.id === 'terrain_pad_01'"
+                class="foundation-controls"
+                data-testid="foundation-controls"
+              >
+                <legend>Foundation footprint</legend>
+                <button class="world-launch" type="button" @click="buildingStore.drawPadInWorld()">
+                  <WorldBuildIcon name="polygon" />
+                  Draw polygon in 3D
                 </button>
-                <button
-                  v-if="!canPlaceOnFoot(blueprint.id)"
-                  type="button"
-                  class="action-button foot-button"
-                  :disabled="!materials.canFund(blueprint.resourceCost) || materials.pending"
-                  :data-testid="`foot-button-${blueprint.id}`"
-                  @click="buildingStore.selectBlueprintToBuild(blueprint.id)"
-                >
-                  On foot
-                </button>
+                <FoundationPlan
+                  :shape="padDraft"
+                  @change="buildingStore.configureFoundation($event)"
+                />
+                <label
+                  >Shape
+                  <select
+                    :value="padDraft.shape"
+                    @change="configurePad('shape', $event)"
+                    aria-label="Foundation shape"
+                  >
+                    <option value="round">Round / oval</option>
+                    <option value="rectangle">Rectangle</option>
+                  </select>
+                </label>
+                <div class="foundation-dimensions">
+                  <label
+                    >Width (m)<input
+                      type="number"
+                      min="4"
+                      max="18"
+                      step="1"
+                      :value="padDraft.width"
+                      @change="configurePad('width', $event)"
+                      aria-label="Foundation width"
+                  /></label>
+                  <label
+                    >Depth (m)<input
+                      type="number"
+                      min="4"
+                      max="18"
+                      step="1"
+                      :value="padDraft.depth"
+                      @change="configurePad('depth', $event)"
+                      aria-label="Foundation depth"
+                  /></label>
+                </div>
+                <p>
+                  {{ foundationArea(padDraft).toFixed(1) }} m² · 4–18 m per side. Mix 3 Regolith and
+                  1 Water into 4 Concrete in Craft or the 3D view. Each Concrete covers 16 m². Fill
+                  is extra.
+                </p>
+              </fieldset>
+              <details v-if="blueprint.id === 'habitat_dome_01'" class="room-options">
+                <summary>Arrange living quarters</summary>
+                <HabitatPlan
+                  :layout="buildingStore.habitatDraft"
+                  @change="buildingStore.habitatDraft = $event"
+                />
+              </details>
+              <p v-if="blueprint.id === 'industrial_factory_01'" class="card-desc">
+                Connect a generator with Wire to charge the 0.25 kWh battery. Mills draw 5 kW,
+                presses 6 kW, assemblers 8 kW and internal belts 0.5 kW each.
+              </p>
+              <p v-if="blueprint.id === 'replicator_01'" class="card-desc">
+                After placement, open the console to schedule batches. Use Conveyor in the drone
+                view to connect supply and delivery.
+              </p>
+              <div class="card-bottom">
+                <div class="resource-pills">
+                  <template
+                    v-if="blueprint.resourceCost && Object.keys(blueprint.resourceCost).length > 0"
+                  >
+                    <span
+                      v-for="(required, resource) in blueprint.resourceCost"
+                      :key="resource"
+                      class="resource-pill"
+                      :class="getResourceStatusClass(String(resource), required)"
+                    >
+                      <img
+                        :src="getItemIconByName(String(resource))"
+                        :alt="String(resource)"
+                        class="pill-icon"
+                      />
+                      <span>
+                        {{ resource }}: {{ materials.count(String(resource)) }}/{{ required }}
+                      </span>
+                    </span>
+                  </template>
+                  <span v-else class="resource-pill no-cost">No cost</span>
+                </div>
+
+                <div class="place-actions">
+                  <button
+                    type="button"
+                    class="action-button place-button"
+                    :disabled="materials.pending || !materials.canFund(blueprint.resourceCost)"
+                    :data-testid="`place-button-${blueprint.id}`"
+                    @click="selectBlueprint(blueprint.id)"
+                  >
+                    <WorldBuildIcon name="place" />
+                    {{ canPlaceOnFoot(blueprint.id) ? 'Place on foot' : 'Preview in 3D' }}
+                  </button>
+                  <button
+                    v-if="!canPlaceOnFoot(blueprint.id)"
+                    type="button"
+                    class="action-button foot-button"
+                    :disabled="!materials.canFund(blueprint.resourceCost) || materials.pending"
+                    :data-testid="`foot-button-${blueprint.id}`"
+                    @click="buildingStore.selectBlueprintToBuild(blueprint.id)"
+                  >
+                    On foot
+                  </button>
+                </div>
               </div>
-            </div>
-          </article>
+            </article>
+          </template>
 
           <div v-if="filteredBlueprints.length === 0" class="empty-state">
             <p>No blueprints match the current filters.</p>
@@ -358,104 +397,120 @@
 
         <!-- Craft & Refine Tab -->
         <div v-else class="card-grid" data-testid="craft-grid">
-          <article
-            v-for="recipe in filteredRecipes"
-            :key="recipe.id"
-            class="hub-card"
-            :class="{
-              unaffordable: !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).ok,
-            }"
-            :data-testid="`recipe-card-${recipe.id}`"
-          >
-            <div class="card-top">
-              <div class="card-header-with-icon">
-                <div class="card-icon-frame">
-                  <img
-                    :src="getItemIconById(recipe.outputItemId)"
-                    :alt="recipe.name"
-                    class="card-icon-img"
-                  />
-                </div>
-                <div class="card-header-copy">
-                  <div class="card-title-row">
-                    <h3 class="card-title">{{ recipe.name }}</h3>
-                    <div class="card-badges">
-                      <span class="badge output-badge">
-                        +{{ recipe.outputQuantity * buildingStore.craftBatches }}
-                        {{ formatOutputLabel(recipe.outputItemId) }}
-                      </span>
-                      <span class="badge tier-badge">Tier T{{ recipe.tier }}</span>
-                    </div>
+          <template v-for="(recipe, index) in filteredRecipes" :key="recipe.id">
+            <h3
+              class="journey-group"
+              v-if="
+                !index ||
+                recipeJourney(filteredRecipes[index - 1]).stage !== recipeJourney(recipe).stage
+              "
+            >
+              {{ recipeJourney(recipe).label }}
+            </h3>
+            <article
+              class="hub-card"
+              :class="{
+                unaffordable: !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches)
+                  .ok,
+              }"
+              :data-testid="`recipe-card-${recipe.id}`"
+            >
+              <div class="card-top">
+                <div class="card-header-with-icon">
+                  <div class="card-icon-frame">
+                    <img
+                      :src="getItemIconById(recipe.outputItemId)"
+                      :alt="recipe.name"
+                      class="card-icon-img"
+                    />
                   </div>
-                  <p class="card-desc">{{ recipe.description }}</p>
+                  <div class="card-header-copy">
+                    <div class="card-title-row">
+                      <h3 class="card-title">{{ recipe.name }}</h3>
+                      <div class="card-badges">
+                        <span class="badge output-badge">
+                          +{{ recipe.outputQuantity * buildingStore.craftBatches }}
+                          {{ formatOutputLabel(recipe.outputItemId) }}
+                        </span>
+                        <span class="badge tier-badge">Tier T{{ recipe.tier }}</span>
+                      </div>
+                    </div>
+                    <p class="journey-hint">
+                      <b>{{ recipeJourney(recipe).label }}</b> — {{ recipeJourney(recipe).hint }}
+                    </p>
+                    <p class="card-desc">{{ recipe.description }}</p>
+                  </div>
+                </div>
+
+                <div v-if="recipe.requiresBuildingId" class="requirement-row">
+                  <span
+                    v-if="buildingStore.hasPlacedBuilding(recipe.requiresBuildingId)"
+                    class="requirement-badge met"
+                  >
+                    &#10003; {{ getBlueprintName(recipe.requiresBuildingId) }} Ready
+                  </span>
+                  <span v-else class="requirement-badge missing">
+                    &#9888; Requires {{ getBlueprintName(recipe.requiresBuildingId) }}
+                  </span>
+                </div>
+
+                <div v-if="recipe.tags && recipe.tags.length > 0" class="tag-list">
+                  <span v-for="tag in recipe.tags" :key="tag" class="tag-chip">
+                    {{ tag }}
+                  </span>
                 </div>
               </div>
 
-              <div v-if="recipe.requiresBuildingId" class="requirement-row">
-                <span
-                  v-if="buildingStore.hasPlacedBuilding(recipe.requiresBuildingId)"
-                  class="requirement-badge met"
-                >
-                  &#10003; {{ getBlueprintName(recipe.requiresBuildingId) }} Ready
-                </span>
-                <span v-else class="requirement-badge missing">
-                  &#9888; Requires {{ getBlueprintName(recipe.requiresBuildingId) }}
-                </span>
-              </div>
-
-              <div v-if="recipe.tags && recipe.tags.length > 0" class="tag-list">
-                <span v-for="tag in recipe.tags" :key="tag" class="tag-chip">
-                  {{ tag }}
-                </span>
-              </div>
-            </div>
-
-            <div class="card-bottom">
-              <div class="resource-pills">
-                <span
-                  v-for="(required, resource) in recipe.inputs"
-                  :key="resource"
-                  class="resource-pill"
-                  :class="
-                    getResourceStatusClass(String(resource), required * buildingStore.craftBatches)
-                  "
-                >
-                  <img
-                    :src="getItemIconByName(String(resource))"
-                    :alt="String(resource)"
-                    class="pill-icon"
-                  />
-                  <span>
-                    {{ resource }}: {{ materials.count(String(resource)) }}/{{
-                      required * buildingStore.craftBatches
-                    }}
+              <div class="card-bottom">
+                <div class="resource-pills">
+                  <span
+                    v-for="(required, resource) in recipe.inputs"
+                    :key="resource"
+                    class="resource-pill"
+                    :class="
+                      getResourceStatusClass(
+                        String(resource),
+                        required * buildingStore.craftBatches
+                      )
+                    "
+                  >
+                    <img
+                      :src="getItemIconByName(String(resource))"
+                      :alt="String(resource)"
+                      class="pill-icon"
+                    />
+                    <span>
+                      {{ resource }}: {{ materials.count(String(resource)) }}/{{
+                        required * buildingStore.craftBatches
+                      }}
+                    </span>
                   </span>
-                </span>
-              </div>
+                </div>
 
-              <button
-                type="button"
-                class="action-button craft-button"
-                :disabled="
-                  !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).ok ||
-                  !!craftingRecipeId
-                "
-                :title="
-                  buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).reason ||
-                  `Craft ${recipe.name}`
-                "
-                :data-testid="`craft-button-${recipe.id}`"
-                @click="handleCraft(recipe.id)"
-              >
-                <WorldBuildIcon name="build" />
-                {{
-                  craftingRecipeId === recipe.id
-                    ? 'Crafting...'
-                    : `Craft ×${buildingStore.craftBatches}`
-                }}
-              </button>
-            </div>
-          </article>
+                <button
+                  type="button"
+                  class="action-button craft-button"
+                  :disabled="
+                    !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).ok ||
+                    !!craftingRecipeId
+                  "
+                  :title="
+                    buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).reason ||
+                    `Craft ${recipe.name}`
+                  "
+                  :data-testid="`craft-button-${recipe.id}`"
+                  @click="handleCraft(recipe.id)"
+                >
+                  <WorldBuildIcon name="build" />
+                  {{
+                    craftingRecipeId === recipe.id
+                      ? 'Crafting...'
+                      : `Craft ×${buildingStore.craftBatches}`
+                  }}
+                </button>
+              </div>
+            </article>
+          </template>
 
           <div v-if="filteredRecipes.length === 0" class="empty-state">
             <p>No recipes match the current filters.</p>
@@ -480,6 +535,14 @@
 </template>
 
 <script setup lang="ts">
+import {
+  orderBlueprints,
+  orderRecipes,
+  blueprintJourney,
+  blueprintPower,
+  recipeJourney,
+  portableRecipe,
+} from '@/models/building/BuildJourney';
 import QuantityControl from './QuantityControl.vue';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -498,9 +561,7 @@ import { hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
-import QuestGuide from './QuestGuide.vue';
-import { useAppStore } from '@/stores/appStore';
-import { useQuestStore } from '@/stores/questStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
@@ -523,8 +584,14 @@ watch(
     if (!open && buildingStore.activeTab === 'plan') buildingStore.activeTab = 'build';
   }
 );
-const app = useAppStore(),
-  quests = useQuestStore();
+const guidance = useGuidanceStore();
+
+function openQuestJournal() {
+  if (buildingStore.isPlacementPending) return;
+  if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
+  buildingStore.exitBuildMode();
+  guidance.openJournal();
+}
 
 const {
   isBuildModeActive,
@@ -537,6 +604,7 @@ const {
 } = storeToRefs(buildingStore);
 
 const materials = useMaterialStore();
+const showPortableKits = ref(false);
 const craftingRecipeId = ref<string | null>(null);
 const feedbackToast = ref<{ type: 'success' | 'error'; message: string } | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -572,6 +640,7 @@ watch(
   [hubCardTarget, isBuildModeActive],
   async ([target, open]) => {
     if (!target || !open) return;
+    if (target.kind !== 'build') showPortableKits.value = true;
     await nextTick();
     if (hubCardTarget.value !== target || !isBuildModeActive.value) return;
     const prefix = target.kind === 'build' ? 'blueprint-card-' : 'recipe-card-';
@@ -606,7 +675,7 @@ const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
 
 const filteredBlueprints = computed<IBuildObject[]>(() => {
   const query = normalizedQuery.value;
-  return availableBlueprints.value
+  return orderBlueprints(availableBlueprints.value)
     .map((bp) => buildingStore.configuredBlueprint(bp))
     .filter((bp) => {
       if (activeCategory.value !== 'all' && bp.category !== activeCategory.value) {
@@ -640,7 +709,8 @@ const filteredBlueprints = computed<IBuildObject[]>(() => {
 
 const filteredRecipes = computed<ICraftingRecipe[]>(() => {
   const query = normalizedQuery.value;
-  return availableRecipes.value.filter((recipe) => {
+  return orderRecipes(availableRecipes.value).filter((recipe) => {
+    if (portableRecipe(recipe) && !showPortableKits.value && !query) return false;
     if (activeCategory.value !== 'all' && recipe.category !== activeCategory.value) {
       return false;
     }
@@ -728,7 +798,9 @@ function returnToWorld() {
 const closeMenu = () => {
   if (buildingStore.worldBuild) {
     buildingStore.isBuildModeActive = false;
-    void nextTick(() => document.querySelector<HTMLElement>('.world .surface')?.focus({preventScroll: true}));
+    void nextTick(() =>
+      document.querySelector<HTMLElement>('.world .surface')?.focus({ preventScroll: true })
+    );
     return;
   }
   buildingStore.exitBuildMode();
@@ -811,14 +883,17 @@ onUnmounted(() => {
   overflow-y: auto;
   flex-shrink: 0;
 }
-.quest-in-hub > summary {
+.quest-in-hub > button {
   cursor: pointer;
-  padding: 8px 0;
+  min-height: 44px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #4b7284;
+  border-radius: 6px;
+  background: #163b49;
   color: #bedee4;
   font-size: 13px;
-}
-.quest-in-hub[open] > summary {
-  margin-bottom: 8px;
+  text-align: left;
 }
 .build-menu-overlay {
   position: fixed;
@@ -1183,7 +1258,7 @@ onUnmounted(() => {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
 }
 
-[data-testid="build-grid"] .hub-card.unaffordable {
+[data-testid='build-grid'] .hub-card.unaffordable {
   filter: saturate(0);
 }
 
@@ -1653,51 +1728,94 @@ onUnmounted(() => {
   outline: 2px solid #72c9eb;
   outline-offset: 3px;
 }
-.build-menu-overlay.in-drone {
+.build-menu-overlay.creation-dock {
+  box-sizing: border-box;
   z-index: 151;
-  padding: 10px;
+  padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right))
+    max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left));
   justify-content: flex-end;
   backdrop-filter: none;
-  background: linear-gradient(90deg,transparent 35%, #06111b66);
+  background: linear-gradient(90deg, transparent 35%, #06111b66);
 }
-.in-drone .build-menu-container {
+.creation-dock .build-menu-container {
+  box-sizing: border-box;
   display: block;
-  width: min(480px,100%);
+  width: min(440px, 100%);
   height: 100%;
-  max-height: calc(100dvh - 20px);
+  max-height: calc(
+    100dvh - max(6px, env(safe-area-inset-top)) - max(6px, env(safe-area-inset-bottom))
+  );
   overflow-y: auto;
   overscroll-behavior: contain;
   background: #0c202c;
   border-color: #46687c;
   scrollbar-width: thin;
 }
-.in-drone .hub-header {
+.creation-dock .hub-header {
   position: sticky;
   top: 0;
   z-index: 3;
   padding: 12px 12px 0;
   background: #0a1b27;
 }
-.in-drone .hub-title-row { gap: 6px; align-items: center; margin-bottom: 10px; }
-.in-drone .hub-title-group h2 { font: 600 15px system-ui; margin: 0; }
-.in-drone .mode-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
-.in-drone .mode-tab { padding: 6px 9px; font-size: 13px; }
-.in-drone .card-grid { grid-template-columns: 1fr; }
-.in-drone .hub-toolbar, .in-drone .toolbar-controls {
-  display: flex; flex-wrap: wrap; gap: 10px;
+.creation-dock .hub-title-row {
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 10px;
 }
-.in-drone .category-pills { flex-wrap: wrap; }
-.in-drone .hub-toolbar, .in-drone .hub-content { padding: 14px; }
-.in-drone .hub-content { overflow: visible; }
-.in-drone .world-launch { margin: 0 0 0 auto; min-height: 44px; }
-.in-drone .tab-count, .in-drone .hub-footer, .in-drone .close-button kbd { display:none; }
+.creation-dock .hub-title-group h2 {
+  font: 600 15px system-ui;
+  margin: 0;
+}
+.creation-dock .mode-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.creation-dock .mode-tab {
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.creation-dock .card-grid {
+  grid-template-columns: 1fr;
+}
+.creation-dock .hub-toolbar,
+.creation-dock .toolbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.creation-dock .category-pills {
+  flex-wrap: wrap;
+}
+.creation-dock .hub-toolbar,
+.creation-dock .hub-content {
+  padding: 14px;
+}
+.creation-dock .hub-content {
+  overflow: visible;
+}
+.creation-dock .world-launch {
+  margin: 0 0 0 auto;
+  min-height: 44px;
+}
+.creation-dock .tab-count,
+.creation-dock .hub-footer,
+.creation-dock .close-button kbd {
+  display: none;
+}
 @media (max-width: 440px) {
-  .in-drone .hub-title-group { position:absolute; clip-path:inset(50%); }
-  .in-drone .world-launch { margin: 0; }
+  .creation-dock .hub-title-group {
+    position: static;
+    clip-path: none;
+  }
+  .creation-dock .world-launch {
+    margin: 0;
+  }
 }
 .build-menu-overlay.site-recipe {
   z-index: 155;
-  justify-content: center;
+  justify-content: flex-end;
   align-items: center;
   background: #03131e72;
   backdrop-filter: none;
@@ -1712,5 +1830,61 @@ onUnmounted(() => {
   color: #e5f6ff;
   border-color: #456677;
   background: #0b1e2a;
+}
+</style>
+
+<style scoped>
+.journey-group {
+  grid-column: 1 / -1;
+  margin: 8px 0 0;
+  color: #ccecff;
+  font-size: 15px;
+}
+.journey-note,
+.journey-hint {
+  font-size: 12px;
+  color: #bdd4e0;
+  line-height: 1.4;
+  margin: 6px 12px;
+}
+.journey-hint {
+  margin-inline: 0;
+}
+.kits-toggle {
+  min-height: 44px;
+  margin-inline: 12px;
+}
+</style>
+
+<style scoped>
+.creation-dock .card-header-with-icon {
+  flex-wrap: wrap;
+}
+.creation-dock .card-header-copy {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.creation-dock .toolbar-controls {
+  width: 100%;
+  min-width: 0;
+}
+.creation-dock .search-wrapper {
+  width: 100%;
+  flex: 1 1 100%;
+}
+.creation-dock .hub-title-row {
+  flex-wrap: wrap;
+}
+.creation-dock .close-button,
+.creation-dock .category-pill,
+.creation-dock .action-button,
+.creation-dock .mode-tab {
+  min-height: 44px;
+}
+.creation-dock .hub-eyebrow {
+  display: none;
+}
+.creation-dock .hub-footer {
+  display: none;
 }
 </style>

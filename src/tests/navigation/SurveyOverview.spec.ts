@@ -1,4 +1,10 @@
 import { expect, test, vi } from 'vitest';
+vi.mock('@/models/navigation/LiveMapTileAdapter', () => ({
+  getLiveMapTileAdapter: () => ({
+    subscribe: () => () => undefined,
+    overview: () => Promise.reject(new Error('No overview source in seam-only test')),
+  }),
+}));
 import { SurveyOverview } from '@/models/navigation/SurveyOverview';
 
 test('polar fallback bounds repeated world images while preserving the longitude seam', () => {

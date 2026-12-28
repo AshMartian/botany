@@ -12,6 +12,8 @@ import { useAppStore } from '@/stores/appStore';
 import { newOreState, type OreItemId } from '@/models/terrain/UndergroundOre';
 import type { SupplySource } from '@/models/machines/SupplyRunway';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
+import GuidanceHud from '@/views/gui/GuidanceHud.vue';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 const source = (id: string, blueprintId: string, kind: string, extra = {}): SupplySource => ({
   id,
   blueprintId,
@@ -76,7 +78,7 @@ it('prioritizes essential replacement over an earlier ore replacement and an unc
   expect(q.next?.id).toBe('replace:water');
   c.data.shortage.active = false;
   expect(q.next?.id).toBe('service');
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(15);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(33);
 });
 it('offers existing water and food goals as transient recovery guidance after their lessons were remembered', () => {
   const c = useColonyStore(),
@@ -90,7 +92,7 @@ it('offers existing water and food goals as transient recovery guidance after th
   q.remember();
   expect(q.completed).toEqual(['water', 'food']);
   expect(q.objectives.find((row) => row.id === 'food')?.complete).toBe(true);
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(15);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(33);
   c.data.shortage.active = false;
   expect(q.next?.id).toBe('gather');
 });
@@ -136,24 +138,32 @@ it.each<OreItemId>(['iron_ore', 'silica_ore'])(
     expect(complete()).toBe(false);
   }
 );
-it('replaces ordinary Next text with live shortage reasons and countdown, then returns to the normal HUD', async () => {
-  const c = useColonyStore();
-  useAppStore().isWorldLoading = false;
-  const view = render(FieldSurvey);
+it('keeps live shortage reasons/countdown in the composite HUD without duplicating ordinary quest guidance', async () => {
+  const c = useColonyStore(), app = useAppStore(), guidance = useGuidanceStore();
+  app.isWorldLoading = false;
+  app.isPlayerSpawned = true;
+  const view = render({ components: { GuidanceHud, FieldSurvey }, template: '<GuidanceHud /><FieldSurvey />' });
+  expect(view.getAllByTestId('guidance-hud')).toHaveLength(1);
   expect(view.queryByTestId('essential-shortage-alert')).toBeNull();
-  expect(view.container.textContent).toContain('Next:');
+  expect(view.getByTestId('guidance-hud').textContent).toContain('Gather your first feedstock');
+  expect((view.queryByTestId('field-survey')?.textContent ?? '')).not.toContain('Next:');
   c.data.shortage = { active: true, remaining: 21, elapsed: 39, evacuated: 0 };
   c.data.shortageReasons = ['Drinking water', 'Food'];
   await nextTick();
   expect(view.getByRole('alert').textContent).toContain('Drinking water · Food unavailable');
   expect(view.getByRole('alert').textContent).toContain('Evacuation in 00:21');
-  expect(view.getByRole('alert').textContent).toContain('B for guide');
-  expect(view.container.textContent).not.toContain('Next:');
+  expect((view.queryByTestId('field-survey')?.textContent ?? '')).not.toContain('Next:');
+  // Presentation hiding cannot suppress a live essential-services emergency.
+  guidance.setVisibility('quests', false);
+  guidance.setVisibility('waypoints', false);
+  guidance.setVisibility('entrances', false);
   c.data.shortage.remaining = 1;
   await nextTick();
   expect(view.getByRole('alert').textContent).toContain('00:01');
   c.data.shortage.active = false;
+  guidance.setVisibility('quests', true);
   await nextTick();
   expect(view.queryByRole('alert')).toBeNull();
-  expect(view.container.textContent).toContain('Next:');
+  expect(view.getByTestId('guidance-hud').textContent).toContain('Gather your first feedstock');
+  expect((view.queryByTestId('field-survey')?.textContent ?? '')).not.toContain('Next:');
 });

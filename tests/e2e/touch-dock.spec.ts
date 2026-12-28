@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 674 } });
 
-test('phone navigation collapses to a map/menu handle and retains seven reachable shortcuts', async ({
+test('phone navigation collapses to a map/menu handle and retains eight reachable shortcuts', async ({
   page,
 }, info) => {
   await page.goto('/?quality=low');
@@ -21,7 +21,7 @@ test('phone navigation collapses to a map/menu handle and retains seven reachabl
     await expect(dock).toHaveCount(0);
     await expect(handle.getByRole('button')).toHaveCount(2);
     await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
-    await expect(dock.getByRole('button')).toHaveCount(7);
+    await expect(dock.getByRole('button')).toHaveCount(8);
     for (const r of await dock
       .getByRole('button')
       .evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().toJSON()))) {

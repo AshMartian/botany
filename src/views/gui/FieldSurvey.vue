@@ -39,8 +39,7 @@
       </button>
       <small v-if="!app.isMobile">PgUp / PgDn</small>
     </div>
-    <div class="readout">
-      <span class="status"><b>Terr-A</b> · {{ colony.data.xp }} XP</span>
+    <div v-if="readoutVisible" class="readout">
       <span
         v-if="colony.data.shortage.active"
         class="shortage-alert"
@@ -50,18 +49,11 @@
         <strong
           >{{ colony.data.shortageReasons.join(' · ') || 'Essential services' }} unavailable</strong
         >
-        <span
-          >Evacuation in {{ shortageCountdown }} ·
-          {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
-        >
+        <span>Evacuation in {{ shortageCountdown }} · Open Quests for recovery details</span>
       </span>
-      <span v-else-if="quests.next" class="next-objective"
-        >Next: {{ quests.next.title }} ·
-        {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
-      >
       <span class="keys">
         <span><kbd>T</kbd> Operations</span>
-        <span><kbd>V</kbd> Ice</span>
+        <span v-if="inventory.loadout.hand?.id === 'scanner'"><kbd>R</kbd> Scan mode</span>
         <span><kbd>B</kbd> Build</span>
         <span><kbd>N</kbd> {{ buildings.isPlacing ? 'Drone' : 'Manage' }}</span>
       </span>
@@ -120,7 +112,7 @@ import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
 import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
-import { useQuestStore } from '@/stores/questStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useMachineStore } from '@/stores/machineStore';
@@ -134,7 +126,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
 const production = useProductionStore();
-const quests = useQuestStore();
+const guidance = useGuidanceStore();
 const colony = useColonyStore(),
   machine = useMachineStore(),
   buildings = useBuildingStore(),
@@ -147,7 +139,8 @@ const visible = computed(
     !buildings.isBuildModeActive &&
     !inventory.isOpen &&
     !app.mapOpen &&
-    !app.isWorldLoading
+    !app.isWorldLoading &&
+    !guidance.journalOpen
 );
 const field = ref<HTMLElement | null>(null);
 const shortageCountdown = computed(() => {
@@ -165,6 +158,14 @@ const polar = computed(() => {
 // Paid scans and saved signals are presented by SurveyField and SurveyJournal.
 // Placement support previews do not reveal an unpaid water grid.
 const scanning = computed(() => false);
+const readoutVisible = computed(
+  () =>
+    colony.data.shortage.active ||
+    !!inventory.polarMessage ||
+    !!polar.value.water.capacity ||
+    !!polar.value.co2.capacity ||
+    buildings.isPlacing
+);
 const ice = computed(() => {
   // A transfer can change the global origin while the local avatar remains at zero.
   globalFoot.value;
@@ -251,12 +252,13 @@ function projectMarkers() {
   const start = performanceService.begin();
   try {
     const origin = WorldManager.getGlobalPlayerPosition();
+    const terrain = window.terrainManager;
     const changed = cache.refresh(
       avatar.position,
       colony.range,
       origin,
       performance.now(),
-      (x, z) => window.terrainManager!.sampleHeightAtEngine(x, z),
+      (x, z) => terrain.sampleHeightAtEngine(x, z),
       colony.data.spent,
       colony.data.waterFrame ?? { version: 1, origin },
       colony.activeCore === 'Seismic'
@@ -601,7 +603,8 @@ onUnmounted(() => {
 }
 .readout {
   z-index: 1;
-  bottom: 16%;
+  top: calc(var(--guidance-bottom, 76px) + 8px);
+  bottom: auto;
   left: 18px;
   border-left: 3px solid #8acfd7;
   max-width: min(360px, calc(100vw - 36px));
@@ -649,7 +652,7 @@ b,
 @media (pointer: coarse), (max-width: 540px) {
   .readout {
     bottom: auto;
-    top: calc(8px + env(safe-area-inset-top));
+    top: calc(66px + env(safe-area-inset-top));
     left: max(12px, env(safe-area-inset-left));
     max-width: min(62%, 285px);
     font-size: 11px;

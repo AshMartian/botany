@@ -15,6 +15,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { useQuestStore } from '@/stores/questStore';
 import OreSurveyPanel from '@/views/gui/OreSurveyPanel.vue';
 import ExcavatorWorkPanel from '@/views/gui/ExcavatorWorkPanel.vue';
@@ -125,7 +127,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   p.data.ore = newOreState();
   p.data.ore.deposits[deposit().id] = deposit();
   const lesson = (id: string) => q.objectives.find((row) => row.id === id)?.complete;
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(15);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(33);
   expect(q.objectives.filter((row) => row.chapter === 'deep-resources')).toHaveLength(4);
   expect(
     q.objectives
@@ -169,6 +171,9 @@ it('directs new surveys to crafted equipped equipment while retaining saved reco
   p.data.ore = newOreState();
   p.data.ore.deposits[deposit().id] = deposit();
   const survey = vi.spyOn(p, 'surveyOre');
+  const before = JSON.stringify(p.data),
+    beforeItems = JSON.stringify(inventory.items),
+    beforeXp = useColonyStore().data.xp;
   const view = render(OreSurveyPanel);
   expect(view.queryByTestId('ore-survey-button')).toBeNull();
   expect(view.getByRole('list', { name: 'Known underground ore veins' })).toBeTruthy();
@@ -176,6 +181,10 @@ it('directs new surveys to crafted equipped equipment while retaining saved reco
   expect(useBuildingStore().activeTab).toBe('craft');
   expect(useBuildingStore().searchQuery).toBe('Portable Scanner');
   expect(survey).not.toHaveBeenCalled();
+  expect(JSON.stringify(p.data)).toBe(before);
+  expect(JSON.stringify(inventory.items)).toBe(beforeItems);
+  expect(useColonyStore().data.xp).toBe(beforeXp);
+  // This owned-tool unit fixture exercises Equip wiring; it is not a crafted grant.
   inventory.items = [
     {
       ...new Tool('scanner').serialize(),
@@ -189,6 +198,8 @@ it('directs new surveys to crafted equipped equipment while retaining saved reco
   await fireEvent.click(view.getByRole('button', { name: 'Equip Portable Scanner' }));
   expect(equip).toHaveBeenCalledOnce();
   expect(survey).not.toHaveBeenCalled();
+  expect(JSON.stringify(p.data)).toBe(before);
+  expect(useColonyStore().data.xp).toBe(beforeXp);
   expect(view.getAllByRole('button', { name: 'Mark surface waypoint' })).toHaveLength(1);
 });
 it('marks a projected surface address and keeps loading, exhausted and other-region records explicit', async () => {
@@ -265,19 +276,65 @@ it('assigns ore with own-flight controls, reports a full/depleted buffer, then r
   expect(view.getByLabelText('Excavation pattern')).toBeTruthy();
   expect(p.data.units.c.stock).toEqual({ iron_ore: 32 });
 });
-it('routes the optional chapter to the exact survey task and real recipe card without stacking dialogs', async () => {
-  const view = render(OrePipelineGuide),
-    m = useMachineStore(),
-    b = useBuildingStore();
-  const surveyAction = view.getByTestId('ore-lesson-ore-survey').querySelector('button');
-  if (!surveyAction) throw Error('Survey lesson action missing');
-  await fireEvent.click(surveyAction);
-  expect(m.activeBuildingId).toBe('terr_a');
-  expect(machineSectionTarget.value).toEqual({ buildingId: 'terr_a', section: 'ore-survey-panel' });
-  await fireEvent.click(view.getByRole('button', { name: 'Show Iron Ore recipe' }));
+it('summarizes real ore milestones and opens the canonical journal without a duplicate checklist or recipe payment', async () => {
+  const m = useMachineStore(),
+    b = useBuildingStore(),
+    p = useProductionStore(),
+    g = useGuidanceStore();
+  p.ready = true;
+  p.data.ore = newOreState();
+  m.openMachine('terr_a', 'terr_a');
+  const before = JSON.stringify(p.data),
+    view = render(OrePipelineGuide);
+  const beforeItems = JSON.stringify(useInventoryStore().items),
+    beforeXp = useColonyStore().data.xp;
+  g.journalView = 'list';
+  expect(view.getByTestId('ore-pipeline-progress').textContent).toBe('0 / 4');
+  expect(view.container.querySelector('[data-testid^="ore-lesson-"]')).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Open ore quests' }));
   expect(m.isOpen).toBe(false);
-  expect(b.isBuildModeActive).toBe(true);
-  expect(b.activeTab).toBe('craft');
+  expect(g.journalOpen).toBe(true);
+  expect(g.selectedQuestId).toBe('ore-survey');
+  expect(g.journalView).toBe('detail');
+  expect(g.submittedIds).toEqual([]);
+  expect(JSON.stringify(p.data)).toBe(before);
+  expect(useQuestStore().objectives.find((row) => row.id === 'ore-extraction')?.complete).toBe(
+    false
+  );
+  p.data.ore.deposits[deposit().id] = deposit();
+  await nextTick();
+  expect(view.getByTestId('ore-pipeline-progress').textContent).toBe('1 / 4');
+  expect(useQuestStore().objectives.find((row) => row.id === 'ore-extraction')?.complete).toBe(
+    false
+  );
+  const afterSurvey = JSON.stringify(p.data);
+  await fireEvent.click(view.getByRole('button', { name: 'Ore refining recipes' }));
+  expect(g.selectedQuestId).toBe('ore-refining');
+  expect(g.journalView).toBe('detail');
+  expect(b.isBuildModeActive).toBe(false);
+  expect(JSON.stringify(p.data)).toBe(afterSurvey);
+  expect(g.submittedIds).toEqual([]);
+  expect(JSON.stringify(useInventoryStore().items)).toBe(beforeItems);
+  expect(useColonyStore().data.xp).toBe(beforeXp);
+});
+it('opens the same journal from Terr-A colony controls after closing its machine console', async () => {
+  const ColonyPanel = (await import('@/views/gui/ColonyPanel.vue')).default;
+  const m = useMachineStore(),
+    p = useProductionStore(),
+    g = useGuidanceStore();
+  m.openMachine('terr_a', 'terr_a');
+  const before = JSON.stringify(p.data);
+  const view = render(ColonyPanel, {
+    global: {
+      stubs: { HabitatPlan: true, ResidentRoster: true, RobotWorkshop: true, CrewRigs: true },
+    },
+  });
+  expect(view.queryByTestId('quest-guide')).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Open quest journal' }));
+  expect(m.isOpen).toBe(false);
+  expect(g.journalOpen).toBe(true);
+  expect(g.submittedIds).toEqual([]);
+  expect(JSON.stringify(p.data)).toBe(before);
 });
 it('keeps assigned ore production separate from an exhausted local-regolith ledger and exposes access work', async () => {
   const ProductionPanel = (await import('@/views/gui/ProductionPanel.vue')).default;

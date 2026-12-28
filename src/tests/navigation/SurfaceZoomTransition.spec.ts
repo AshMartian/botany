@@ -1,19 +1,56 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
 import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
+import { useAppStore } from '@/stores/appStore';
+const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>() }));
+vi.mock('@/models/navigation/LiveMapTileAdapter', () => ({
+  getLiveMapTileAdapter: () => ({
+    subscribe: () => () => undefined,
+    peek: () => undefined,
+    diagnostics: () => ({}),
+    overview: () => Promise.reject(new Error('No global source in geometry test')),
+    request: liveTiles.request,
+  }),
+}));
 function context2d() {
   return new Proxy(
     {},
     {
-      get: (_target, key) => (key === 'measureText' ? () => ({ width: 10 }) : () => undefined),
+      get: (_target, key) =>
+        key === 'measureText'
+          ? () => ({ width: 10 })
+          : key === 'createImageData'
+            ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
+            : () => undefined,
       set: () => true,
     }
   );
 }
 beforeEach(() => {
   setActivePinia(createPinia());
+  liveTiles.request.mockReset();
+  liveTiles.request.mockImplementation(
+    (r: { chart: string; lod: number; x: number; z: number; pixels: number }) =>
+      Promise.resolve({
+        ...r,
+        key: `${r.lod}:${r.x}:${r.z}:${r.pixels}`,
+        width: r.pixels,
+        height: r.pixels,
+        bounds: {
+          x: r.x * 128 * 2 ** r.lod,
+          z: r.z * 128 * 2 ** r.lod,
+          width: 128 * 2 ** r.lod,
+          height: 128 * 2 ** r.lod,
+        },
+        rgba: new Uint8ClampedArray(r.pixels * r.pixels * 4),
+        heights: new Float32Array(r.pixels * r.pixels),
+        coverage: { native: 1, overview: 0, missing: 0 },
+        revision: 1,
+        waterMode: 'none',
+      })
+  );
   vi.spyOn(useTerrainStore(), 'loadPersistedChunk').mockResolvedValue(null);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
     context2d() as CanvasRenderingContext2D
@@ -180,17 +217,23 @@ test('panning streams new tiles before release and keeps completed neighboring t
   const fetcher = vi.mocked(fetch);
   const view = setup();
   await vi.advanceTimersByTimeAsync(0);
-  expect(images).toHaveLength(11);
+  expect(liveTiles.request).toHaveBeenCalledTimes(9);
+  expect(
+    liveTiles.request.mock.calls.every(([request]) => request.pixels === 64 && request.lod >= 2)
+  ).toBe(true);
   images.forEach((image) => image.onload?.());
   await vi.advanceTimersByTimeAsync(0);
-  expect(fetcher).toHaveBeenCalledTimes(9);
+  expect(fetcher).not.toHaveBeenCalled();
   const canvas = view.getByLabelText(/Surface survey/);
   Object.assign(canvas, { setPointerCapture: () => undefined });
   pointer(canvas, 'pointerdown', {});
   pointer(canvas, 'pointermove', { clientX: 300 });
   await vi.advanceTimersByTimeAsync(130);
-  expect(images).toHaveLength(14);
-  expect(fetcher).toHaveBeenCalledTimes(12);
+  await vi.advanceTimersByTimeAsync(260);
+  expect(
+    liveTiles.request.mock.calls.some(([request]) => request.pixels === 128 && request.lod === 0)
+  ).toBe(true);
+  expect(fetcher).not.toHaveBeenCalled();
   pointer(canvas, 'pointercancel', {});
   view.unmount();
 });
@@ -209,8 +252,86 @@ test('a globe-scale survey preserves its entry footprint and delays detailed til
   await fireEvent.click(view.getByLabelText('Zoom in on surface'));
   await Promise.resolve();
   await Promise.resolve();
-  expect(fetch).toHaveBeenCalledTimes(9);
+  expect(liveTiles.request).toHaveBeenCalledTimes(9);
+  expect(liveTiles.request.mock.calls.every(([request]) => request.pixels === 64)).toBe(true);
   expect(view.container.querySelector('.surface-survey')?.getAttribute('data-detail-span')).toBe(
     '540'
   );
+});
+
+test('reports refinement from the visible base rather than an offscreen finished neighbour', async () => {
+  vi.useFakeTimers();
+  const make = liveTiles.request.getMockImplementation()!;
+  let finish: ((tile: unknown) => void) | undefined;
+  liveTiles.request.mockImplementation((r) => {
+    if (r.lod === -2 && r.x === 25 && r.z === 145 && r.pixels === 256)
+      return new Promise(resolve => { finish = resolve; });
+    return make(r);
+  });
+  const view=render(SurfaceSurvey,{props:{focus:{x:804,z:4644},selected:{x:804,z:4644},sites:[],level:0,water:false,patches:false,structures:false,initialSpan:32,entrySpan:128}});
+  await vi.advanceTimersByTimeAsync(800);
+  const surface=view.container.querySelector('.surface-survey')!;
+  expect(surface.getAttribute('data-map-refinement')).not.toBe('fine');
+  const nativeRequests=liveTiles.request.mock.calls.map(([r])=>r).filter(r=>r.lod===-2&&r.pixels===256);
+  expect(nativeRequests[0]).toMatchObject({x:25,z:145});
+  expect(finish).toBeTypeOf('function');
+  finish!(await make({chart:'raster',lod:-2,x:25,z:145,pixels:256}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(surface.getAttribute('data-map-refinement')).toBe('fine');
+  expect(surface.getAttribute('data-center-x')).toBe('804');
+  expect(surface.getAttribute('data-center-z')).toBe('4644');
+  view.unmount();
+});
+test.each([{ mobile: false, pixels: 256 }, { mobile: true, pixels: 128 }])('uses bounded close subtiles with the existing dwell and pixel cap: $pixels', async ({ mobile, pixels }) => {
+  vi.useFakeTimers(); useAppStore().isMobile = mobile;
+  const view = setup({ initialSpan: 16, entrySpan: 128 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(liveTiles.request.mock.calls.every(([r]) => r.lod >= 2 && r.pixels === 64)).toBe(true);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(liveTiles.request.mock.calls.some(([r]) => r.lod === -4 && r.pixels === 128)).toBe(true);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(liveTiles.request.mock.calls.some(([r]) => r.lod === -4 && r.pixels === pixels)).toBe(true);
+  expect(liveTiles.request.mock.calls.every(([r]) => r.pixels <= pixels)).toBe(true);
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapDiagnostics: () => any };
+  const diagnostics = canvas.liveMapDiagnostics();
+  expect(diagnostics.tileCount).toBeLessThanOrEqual(16);
+  expect(diagnostics.visibleTileCount).toBeLessThanOrEqual(9);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-lod')).toBe('-4');
+  view.unmount();
+});
+
+test('accepts fully unavailable native tops and paints them opaquely without an old-roof fade', async () => {
+  const alphas: number[] = [], state: Record<string, unknown> = { globalAlpha: 1 };
+  const ctx = new Proxy(state, {
+    get: (target, key) => key === 'drawImage' ? () => alphas.push(Number(target.globalAlpha))
+      : key === 'measureText' ? () => ({ width: 10 })
+      : key === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
+      : Reflect.get(target, key) ?? (() => undefined),
+    set: (target, key, value) => Reflect.set(target, key, value),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  liveTiles.request.mockImplementation((r: any) => Promise.resolve({ ...r,
+    key: `${r.lod}:${r.x}:${r.z}:${r.pixels}`, width: r.pixels, height: r.pixels,
+    bounds: { x: r.x * 128 * 2 ** r.lod, z: r.z * 128 * 2 ** r.lod, width: 128 * 2 ** r.lod, height: 128 * 2 ** r.lod },
+    rgba: new Uint8ClampedArray(r.pixels * r.pixels * 4).fill(255), heights: new Float32Array(r.pixels * r.pixels).fill(NaN),
+    unavailable: new Uint8Array(r.pixels * r.pixels).fill(1), coverage: { native: 0, overview: 0, missing: r.pixels * r.pixels }, revision: 2, waterMode: 'none',
+  }));
+  const view = setup({ initialSpan: 128, entrySpan: 128 });
+  await view.rerender({ globeAvailable: true, selected: { x: 800, z: 4608 } });
+  const surface = view.container.querySelector('.surface-survey');
+  await waitFor(() => expect(surface?.getAttribute('data-map-unavailable')).toBe('true'));
+  expect(surface?.getAttribute('data-map-native')).toBe('0');
+  expect(Number(surface?.getAttribute('data-map-missing'))).toBeGreaterThan(0);
+  expect(view.getByRole('status').textContent).toContain('cave floor not mapped');
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapDiagnostics: () => any; liveMapSnapshot: () => any };
+  const diagnostics = canvas.liveMapDiagnostics(), snapshot = canvas.liveMapSnapshot();
+  expect(snapshot.tiles.length).toBeGreaterThan(0);
+  expect(diagnostics.canvasCount).toBe(snapshot.tiles.length);
+  expect(diagnostics.retainedBytes).toBe(snapshot.tiles.reduce((sum: number, tile: any) => sum + tile.width * tile.height * 9, 0));
+  alphas.length = 0;
+  await fireEvent.click(view.getByLabelText('Zoom in on surface'));
+  await waitFor(() => expect(alphas.length).toBeGreaterThan(0));
+  expect(alphas.every(alpha => alpha === 1)).toBe(true);
+  expect((view.emitted('height') as unknown[][] | undefined)?.some(row => row[1] === null && row[2] === 'surface unavailable; cave floor not mapped')).toBe(true);
+  view.unmount();
 });

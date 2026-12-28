@@ -80,8 +80,9 @@ export function loadInlets(
 
 // Keep the single-line staging slot even during a power cut. At a fork
 // prefer powered, hungry receivers over machines that already have a batch.
-export function outputPaths(unit: ProductionUnit, index: number) {
-  const all = unit.belts?.filter((b) => b.from === index) ?? [];
+export function outputPaths(unit: ProductionUnit, index: number, item?: string) {
+  const all =
+    unit.belts?.filter((b) => b.from === index && (item === undefined || b.item === item)) ?? [];
   if (!all.length) return;
   const empty = all.filter((b) => !b.cargo && acceptsLoad(b));
   if (all.length === 1) return empty;

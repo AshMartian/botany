@@ -165,9 +165,10 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   }
   await page.getByTestId('tab-build').click();
   const guideToggle = page.getByTestId('quest-guide-toggle');
-  if (!(await guideToggle.evaluate((e) => (e.parentElement as HTMLDetailsElement).open)))
-    await guideToggle.click();
-  await expect(page.getByTestId('quest-guide')).toContainText('11 / 11');
+  await guideToggle.click();
+  await expect(page.getByRole('dialog', { name: 'Quest journal', exact: true })).toBeVisible();
+  await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
+  await expect(page.getByTestId('quest-guide')).toContainText('33 / 33');
   await expect(page.getByTestId('quest-guide')).toContainText('Renew Regolith supply');
   await page.screenshot({
     path: path.join(evidence, `${testInfo.project.name}-next-objective.png`),
@@ -179,6 +180,12 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await page.screenshot({
     path: path.join(evidence, `${testInfo.project.name}-expanded-guide.png`),
   });
+  await page.getByRole('button', { name: 'Close quest journal' }).click();
+  if (isMobile) {
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByTestId('craft-guide').click();
+  } else { await page.locator('#canvas').focus(); await page.keyboard.press('Shift+KeyB'); }
+  await page.getByTestId('tab-build').click();
   expect(await page.locator('.hub-content').evaluate((e) => e.clientHeight)).toBeGreaterThan(140);
   await fit(page.getByTestId('place-button-moss_seeder_01'));
   const buildOverflow = await page
@@ -395,12 +402,19 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   const openTerrA = async () => {
     await page.evaluate(() => (window as any).__GAME_DEBUG__.openMachineMenu('terr_a', 'terr_a'));
     await expect(page.getByTestId('machine-menu-overlay')).toBeVisible();
+    await page.getByRole('button', { name: 'Open quest journal', exact: true }).click();
+    await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
+    await expect(page.getByRole('dialog', { name: 'Quest journal', exact: true })).toBeVisible();
   };
   await openTerrA();
   const terrGuide = page.getByTestId('quest-guide');
-  const funding = terrGuide.locator('details > summary').filter({ hasText: 'How to fund' }).first();
-  if (!(await funding.evaluate((e) => (e.parentElement as HTMLDetailsElement).open)))
-    await funding.click();
+  const selectQuest = async (id: string) => {
+    const browse = terrGuide.getByRole('button', { name: '← Browse all quests' });
+    if (await browse.isVisible()) await browse.click();
+    await terrGuide.getByRole('button', { name: 'All quests', exact: true }).click();
+    await terrGuide.getByTestId(`quest-row-${id}`).click();
+  };
+  await selectQuest('processing');
   await terrGuide.getByTestId('show-recipe-refine_iron').click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(1);
@@ -411,16 +425,8 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await page.getByRole('button', { name: 'Close build menu' }).click();
 
   await openTerrA();
-  const checklist = terrGuide
-    .locator('summary')
-    .filter({ hasText: 'Progression checklist and optional projects' });
-  if (!(await checklist.evaluate((e) => (e.parentElement as HTMLDetailsElement).open)))
-    await checklist.click();
-  await terrGuide
-    .locator('li')
-    .filter({ hasText: 'Run your first automatic batch' })
-    .getByRole('button', { name: 'Inspect', exact: true })
-    .click();
+  await selectQuest('processing');
+  await terrGuide.getByRole('button', { name: 'Open machine console', exact: true }).click();
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(1);
   const processorHeading = page.getByTestId('production-panel').locator('h3');
@@ -430,7 +436,8 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await expect(page.getByRole('combobox', { name: 'Automatic recipe', exact: true })).toBeFocused();
 
   await openTerrA();
-  await terrGuide.getByRole('button', { name: 'Preview in 3D', exact: true }).first().click();
+  await selectQuest('excavation');
+  await terrGuide.getByRole('button', { name: 'Preview in 3D', exact: true }).click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const drone = page.getByTestId('world-build-view');

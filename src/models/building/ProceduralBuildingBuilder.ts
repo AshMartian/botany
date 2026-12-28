@@ -8,6 +8,7 @@ import { MachineParts, batchStaticParts, type Point } from './MachineParts';
 import { buildIndustrial, buildWheels } from './IndustrialModels';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { furnishHabitat } from './HabitatInterior';
+import { addEntranceAnchor } from '@/models/navigation/EntranceMarkers';
 import {
   Color3,
   Mesh,
@@ -433,6 +434,12 @@ function buildHabitatDome(
   const lintel = 2.445;
   const opening = 0.82;
   const p = new MachineParts(root);
+  addEntranceAnchor(
+    root,
+    prefix,
+    { x: 0, y: 0.36, z: 3.54 },
+    commons ? 'Commons entrance' : 'Habitat entrance'
+  );
   const tube = (part: string, material: PBRMaterial, path: Vector3[], radius: number) => {
     const mesh = MeshBuilder.CreateTube(
       prefix + '_' + part,

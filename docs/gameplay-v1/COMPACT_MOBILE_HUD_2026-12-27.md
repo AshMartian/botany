@@ -1,6 +1,6 @@
 # Compact mobile HUD · 27 December 2026
 
-The touch HUD now keeps a labelled Map/Menu handle at the top right. The closed handle is 108px wide, with two touch targets of at least 44px. Its Menu button reveals seven labelled navigation actions: Atlas, Pack, Build, Terr-A, Scan, Perf and Mission. Opening an interface closes this drawer. Escape closes the drawer and returns focus to its button.
+The touch HUD now keeps a labelled Map/Menu handle at the top right. The closed handle is 108px wide, with two touch targets of at least 44px. Its Menu button reveals eight labelled navigation actions: Atlas, Quests, Pack, Build, Terr-A, Scan, Perf and Mission. Opening an interface closes this drawer. Escape closes the drawer and returns focus to its button.
 
 Phones start with the local minimap collapsed. Map reveals a 72px local preview with a Navigate caption; tapping the preview opens navigation. Tablets whose shortest viewport dimension is at least 600px start with the local map visible. The player can still hide it. The full orbital atlas remains a labelled navigation action.
 

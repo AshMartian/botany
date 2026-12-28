@@ -23,3 +23,7 @@ The layout matrix uses 390×844, 375×667, 768×1024, 1024×768 and 844×390 wit
 Screenshots are emitted under `/tmp/mobile-portrait-layout-final/compact-mobile-hud-compact-b6b16-tions-and-clear-thumb-space/`, including `390x844-settings.png`, `375x667-settings.png`, `768x1024-settings.png` and `844x390-settings.png`. Readable input traces, survey outcome and UI-opening proof are preserved under `/tmp/mobile-portrait-final-traces/`; the complete four-case JSON report is `/tmp/mobile-portrait-input-replay.json`. These are emitted by `tests/e2e/portrait-multitouch.spec.ts`. QA images and caches are not committed.
 
 This report describes the source candidate. Production publication and actual-host follow-up belong to the normal local-main release process. Chromium touch emulation is not physical Safari validation or a calibrated performance result. The separate 4174 game is unchanged.
+
+## Combined-main preservation
+
+The candidate retains the live terrain-map worker, refinement, markers and footprint code, and the incoming FieldSurvey implementation. The compact drawer includes the current Quests entry. Guidance measures the compact handle rather than the expanded right drawer, so left-side guidance remains clear of the movement thumb. Eleven affected browser cases passed after integration, covering input/layout, the quest journal and persistence, map markers/waypoints and worker rendering/cache behavior.

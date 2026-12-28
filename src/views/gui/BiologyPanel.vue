@@ -112,7 +112,7 @@ function collect(item: (typeof samples)[number]) {
           <button
             v-if="work >= studies[i].work"
             :disabled="!station || pending"
-            @click="collect(sample)"
+            :data-quest="sample" @click="collect(sample)"
           >
             {{ stored(sample) ? 'Collect' : 'Grow' }} {{ i ? 'dome spore' : 'mycelium culture' }}
             {{ stored(sample) ? '× ' + stored(sample) : '· 1 soil' }}
@@ -154,11 +154,11 @@ function collect(item: (typeof samples)[number]) {
       <div class="bio-actions">
         <button
           :disabled="pending || !carried('regolith')"
-          @click="transfer('regolith', 'deposit')"
+          data-quest="regolith" @click="transfer('regolith', 'deposit')"
         >
           Load 1 regolith
         </button>
-        <button :disabled="pending || !stored('soil')" @click="transfer('soil', 'withdraw')">
+        <button :disabled="pending || !stored('soil')" data-quest="soil" @click="transfer('soil', 'withdraw')">
           Take 1 soil
         </button>
       </div>
@@ -182,10 +182,10 @@ function collect(item: (typeof samples)[number]) {
       </p>
       <small>Soil queued {{ stored('soil') }} · Water queued {{ stored('water') }}</small>
       <div class="bio-actions">
-        <button :disabled="pending || !carried('soil')" @click="transfer('soil', 'deposit')">
+        <button :disabled="pending || !carried('soil')" @click="transfer('soil', 'deposit')" data-quest="feed-soil">
           Feed 1 soil · {{ carried('soil') }} held
         </button>
-        <button :disabled="pending || !carried('water')" @click="transfer('water', 'deposit')">
+        <button :disabled="pending || !carried('water')" data-quest="feed-water" @click="transfer('water', 'deposit')">
           Feed 1 water · {{ carried('water') }} held
         </button>
       </div>

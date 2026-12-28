@@ -138,6 +138,7 @@ export function spliceSeeds(
   child.name = existing?.genes.name ?? named(name, original);
   const remaining = draft.items.filter((i) => i.stackId !== aStackId && i.stackId !== bStackId);
   draft.items = addSeeds(remaining, child, 1);
+  bio.spliced = true;
   discover(bio, a);
   discover(bio, b);
   if (existing) return child.name + ' seed added · Already catalogued.';

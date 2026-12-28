@@ -1,14 +1,12 @@
 import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { MeshBuilder, NullEngine, PickingInfo, Scene, Vector3 } from '@babylonjs/core';
+import { NullEngine, PickingInfo, Scene, Vector3 } from '@babylonjs/core';
 const state = vi.hoisted(() => ({
   capacity: 0,
   accepted: 0,
   gate: null as Promise<void> | null,
   handlers: [] as any[],
   add: vi.fn(),
-  modify: vi.fn(),
-  earn: vi.fn(),
 }));
 vi.mock('@/stores/inventoryStore', () => ({
   useInventoryStore: () => ({
@@ -19,19 +17,12 @@ vi.mock('@/stores/inventoryStore', () => ({
 vi.mock('@/stores/playerStore', () => ({
   usePlayerStore: () => ({ currentPlayerId: 'grant', selfPlayerId: 'grant' }),
 }));
-vi.mock('@/stores/colonyStore', () => ({ useColonyStore: () => ({ earn: state.earn }) }));
 vi.mock('@/services/CrosshairService', () => ({
   default: {
     registerInteractionHandler: (handler: any) => state.handlers.push(handler),
   },
 }));
-vi.mock('@/models/terrain/TerrainModificationManager', () => ({
-  default: {
-    getInstance: () => ({ setScene: vi.fn(), modifyTerrainAtPoint: state.modify }),
-  },
-}));
 import WorldDropService from '@/services/WorldDropService';
-import collector from '@/services/RegolithCollector';
 let engine: NullEngine;
 let scene: Scene;
 beforeEach(() => {
@@ -41,8 +32,6 @@ beforeEach(() => {
   state.capacity = 0;
   state.accepted = 0;
   state.gate = null;
-  state.modify.mockClear();
-  state.earn.mockClear();
   state.add.mockReset();
   state.add.mockImplementation(async () => {
     await state.gate;
@@ -105,17 +94,6 @@ test('failed pickup leaves the whole pile available', async () => {
   expect(drop.mesh.isDisposed()).toBe(false);
   expect(drop.mesh.metadata.quantity).toBe(2);
 });
-test('harvest with a rejected grant leaves terrain and earnings unchanged', async () => {
-  state.capacity = 1;
-  state.add.mockResolvedValue(0);
-  const terrain = MeshBuilder.CreateGround('terrain_chunk_0_0', {}, scene);
-  terrain.metadata = { isTerrainChunk: true };
-  await collector.onInteract(hit(terrain));
-  expect(state.add).toHaveBeenCalledOnce();
-  expect(state.modify).not.toHaveBeenCalled();
-  expect(state.earn).not.toHaveBeenCalled();
-});
-
 test('pickup rejection preserves its pile and permits a later retry', async () => {
   state.capacity = 1;
   state.add.mockRejectedValueOnce(new Error('storage closed'));
@@ -128,21 +106,5 @@ test('pickup rejection preserves its pile and permits a later retry', async () =
   expect(drop.mesh.isDisposed()).toBe(true);
 });
 
-test('loose collection earns once after a successful grant without reshaping terrain', async () => {
-  state.capacity = 2;
-  let release!: () => void;
-  state.gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  const terrain = MeshBuilder.CreateGround('terrain_chunk_0_0', {}, scene);
-  terrain.metadata = { isTerrainChunk: true };
-  const first = collector.onInteract(hit(terrain));
-  const second = collector.onInteract(hit(terrain));
-  expect(state.add).toHaveBeenCalledOnce();
-  expect(state.modify).not.toHaveBeenCalled();
-  release();
-  await Promise.all([first, second]);
-  expect(state.accepted).toBe(1);
-  expect(state.modify).not.toHaveBeenCalled();
-  expect(state.earn).toHaveBeenCalledExactlyOnceWith(1);
-});
+// Native collection must deform terrain; real mesh/IndexedDB regression coverage
+// lives in src/tests/terrain/RegolithCollection.spec.ts. Loose piles stay separate.

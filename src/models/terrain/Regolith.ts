@@ -7,7 +7,7 @@ export const REGOLITH_SIZE = 256;
  * Seamless packed texture. RG encodes surface gradients, B the grain colour and
  * A dielectric roughness. The same relief drives all three, once per scene.
  */
-export function generateRegolith(seed = 'mars-regolith-v1'): Uint8Array {
+function* regolithSteps(seed: string): Generator<void, Uint8Array> {
   const rng = alea(seed);
   const n = REGOLITH_SIZE;
   const heights = new Float32Array(n * n);
@@ -17,12 +17,14 @@ export function generateRegolith(seed = 'mars-regolith-v1'): Uint8Array {
   // in the terrain shader adds directional ripples on level dry sand.
   const drift = periodicNoise(alea(seed + '/drift'), 9);
   const grain = periodicNoise(alea(seed + '/grain'), 35);
-  for (let y = 0; y < n; y++)
+  for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const u = x / n,
         v = y / n;
       heights[y * n + x] = (rng() - 0.5) * 0.23 + 0.19 * drift(u, v) + 0.18 * grain(u, v);
     }
+    if ((y & 3) === 3) yield;
+  }
   // Wind-scoured gravel and darker contact rings, in pixel units.
   for (let i = 0; i < 1400; i++) {
     const cx = Math.floor(rng() * n),
@@ -35,9 +37,10 @@ export function generateRegolith(seed = 'mars-regolith-v1'): Uint8Array {
         const d = (x / rx) ** 2 + (y / ry) ** 2;
         if (d < 1.6) heights[wrap(cx + x, cy + y)] += d < 1 ? (1 - d) * rx * 0.38 : -0.15;
       }
+    if ((i & 31) === 31) yield;
   }
   const byte = (v: number) => Math.round(Math.max(0, Math.min(255, v)));
-  for (let y = 0; y < n; y++)
+  for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const i = y * n + x;
       data[4 * i] = byte(127.5 + (heights[wrap(x - 1, y)] - heights[wrap(x + 1, y)]) * 91);
@@ -45,7 +48,36 @@ export function generateRegolith(seed = 'mars-regolith-v1'): Uint8Array {
       data[4 * i + 2] = byte(128 + heights[i] * 125);
       data[4 * i + 3] = byte(232 - heights[i] * 63 + (rng() - 0.5) * 24);
     }
+    if ((y & 7) === 7) yield;
+  }
   return data;
+}
+
+/** Synchronous scene initialization retains exactly the original seeded bytes. */
+export function generateRegolith(seed = 'mars-regolith-v1'): Uint8Array {
+  const steps = regolithSteps(seed);
+  let next = steps.next();
+  while (!next.done) next = steps.next();
+  return next.value;
+}
+
+/** Same bake in bounded batches for a worker or the cancellable main-thread map fallback. */
+export async function generateRegolithAsync(
+  yieldControl: () => Promise<void>,
+  cancelled: () => boolean = () => false,
+  seed = 'mars-regolith-v1'
+): Promise<Uint8Array> {
+  const steps = regolithSteps(seed);
+  try {
+    for (;;) {
+      if (cancelled()) throw new DOMException('Map work cancelled', 'AbortError');
+      const next = steps.next();
+      if (next.done) return next.value;
+      await yieldControl();
+    }
+  } finally {
+    steps.return(new Uint8Array());
+  }
 }
 
 /**

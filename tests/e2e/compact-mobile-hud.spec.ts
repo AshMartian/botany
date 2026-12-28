@@ -88,7 +88,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
               stop = rect('.touch-stop'),
               move = rect('#controller_box_move'),
               belt = rect('.hotbar-container:not(.inventory-mode)'),
-              quest = rect('.field .readout'),
+              quest = rect('.guidance-hud'),
               handle = rect('.touch-hud-handle');
             const overlaps = (a: DOMRect, b: DOMRect) =>
               a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
@@ -109,6 +109,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
                 ![jump, stop, move].some((r) => overlaps(dock, r)) &&
                 ![jump, stop, move].some((r) => overlaps(belt, r)),
               clearReadout: !overlaps(dock, quest) && (!nav || !overlaps(nav, quest)),
+              clearGuidanceThumbs: ![jump, stop, move].some((r) => overlaps(quest, r)),
               inBounds:
                 dock.left >= 0 &&
                 dock.right <= innerWidth &&
@@ -135,6 +136,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
           flowing: true,
           clearThumbs: true,
           clearReadout: true,
+          clearGuidanceThumbs: true,
           inBounds: true,
           touchTargets: true,
           compact: true,
@@ -197,6 +199,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
   await expect(page.getByRole('button', { name: 'Open navigation', exact: true })).toBeFocused();
   for (const [label, store, property] of [
     ['Open mission menu', 'app', 'menuOpen'],
+    ['Open quest journal', 'guidance', 'journalOpen'],
     ['Open orbital atlas', 'app', 'mapOpen'],
     ['Open performance panel', 'performance', 'panelOpen'],
     ['Inventory', 'inventory', 'isOpen'],
@@ -213,6 +216,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
     await expect(page.locator('.touch-navigation')).toHaveCount(0);
     await page.evaluate(() => {
       const s = (window as any).mobileHud.stores;
+      s.get('guidance').closeJournal();
       s.get('app').setMenuOpen(false);
       s.get('app').setMapOpen(false);
       s.get('performance').panelOpen = false;

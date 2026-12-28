@@ -37,6 +37,12 @@
       <button aria-label="Open orbital atlas" @click="activate(() => app.setMapOpen(true))">
         <WorldBuildIcon name="orbit" />Atlas
       </button>
+      <button
+        aria-label="Open quest journal"
+        @click="activate(() => guidance.openJournal(undefined, 'list'))"
+      >
+        <WorldBuildIcon name="plan" />Quests
+      </button>
       <button aria-label="Inventory" @click="activate(() => inventory.toggleInventory())">
         <WorldBuildIcon name="pack" />Pack
       </button>
@@ -74,10 +80,12 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
 
 const app = useAppStore(),
+  guidance = useGuidanceStore(),
   performance = usePerformanceStore(),
   inventory = useInventoryStore(),
   buildings = useBuildingStore(),
