@@ -78,7 +78,7 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
     expect(turbine?.proceduralPreset).toBe('wind_turbine');
     expect(turbine?.powerOutputKw).toBe(18);
     expect(turbine?.footprintRadius).toBe(2.0);
-    expect(turbine?.resourceCost).toEqual({ 'Rotor Blade': 3, 'Power Core': 1, Wire: 2 });
+    expect(turbine?.resourceCost).toEqual({ 'Rotor Blade': 3, Alternator: 1, Wire: 2 });
 
     const pylon = BuildRegistry.getById('power_pylon_01');
     expect(pylon?.proceduralPreset).toBe('power_pylon');
@@ -164,33 +164,20 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
   });
 
   test('executes full multi-step Wind Turbine Kit chain and places from inventory consuming 1 kit (not raw resources)', async () => {
-    // Need:
-    // - 2x craft_rotor_blade: 4 Iron + 4 Regolith -> 4 Rotor Blade (3 needed, 1 leftover)
-    // - 2x craft_wire: 4 Iron -> 6 Wire (3 for Power Core + 2 for Turbine Kit = 5 needed, 1 leftover)
-    // - 1x craft_silicon_wafer: 2 Silicon -> 2 Silicon Wafer (1 for Power Core, 1 leftover)
-    // - 1x craft_power_core: 2 Iron + 3 Wire + 1 Silicon Wafer -> 1 Power Core
-    // - 1x craft_wind_turbine_kit: 3 Rotor Blade + 1 Power Core + 2 Wire -> 1 Wind Turbine Kit
-    // Plus add extra raw Iron/Wire/Rotor Blade/Power Core later to prove kit placement doesn't consume raw resources!
+    // Terr-B owns the mechanical assembly. The wind route needs no silicon or water.
+    buildingStore.placedBuildings.push({ id: 'bench', blueprintId: 'replicator_01', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: 'player-craft-1' });
     await inventoryStore.addItem('player-craft-1', createCraftedItem('regolith', 4));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 5));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 5));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('silicon', 2));
-
-    expect((await buildingStore.craftRecipe('craft_rotor_blade')).success).toBe(true);
-    expect((await buildingStore.craftRecipe('craft_rotor_blade')).success).toBe(true);
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 8));
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('aluminium', 4));
+    expect((await buildingStore.craftRecipe('craft_rotor_blade', 2)).success).toBe(true);
     expect(buildingStore.getResourceCount('Rotor Blade')).toBe(4);
-
-    expect((await buildingStore.craftRecipe('craft_wire')).success).toBe(true);
-    expect((await buildingStore.craftRecipe('craft_wire')).success).toBe(true);
+    expect((await buildingStore.craftRecipe('craft_wire', 2)).success).toBe(true);
     expect(buildingStore.getResourceCount('Wire')).toBe(6);
-
-    expect((await buildingStore.craftRecipe('craft_silicon_wafer')).success).toBe(true);
-    expect(buildingStore.getResourceCount('Silicon Wafer')).toBe(2);
-
-    expect((await buildingStore.craftRecipe('craft_power_core')).success).toBe(true);
-    expect(buildingStore.getResourceCount('Power Core')).toBe(1);
-    expect(buildingStore.getResourceCount('Wire')).toBe(3);
-    expect(buildingStore.getResourceCount('Silicon Wafer')).toBe(1);
+    expect((await buildingStore.craftRecipe('craft_alternator')).success).toBe(true);
+    expect(buildingStore.getResourceCount('Alternator')).toBe(1);
+    expect(buildingStore.getResourceCount('Wire')).toBe(4);
+    expect(buildingStore.getResourceCount('Silicon')).toBe(0);
+    expect(buildingStore.getResourceCount('Water')).toBe(0);
 
     const turbineKitResult = await buildingStore.craftRecipe('craft_wind_turbine_kit');
     expect(turbineKitResult.success).toBe(true);
@@ -202,11 +189,11 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
 
     // Add spare raw materials that match wind_turbine_01.resourceCost to verify they stay untouched
     await inventoryStore.addItem('player-craft-1', createCraftedItem('rotor_blade', 3));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('power_core', 1));
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('alternator', 1));
     await inventoryStore.addItem('player-craft-1', createCraftedItem('wire', 2));
 
     const rotorCountBefore = buildingStore.getResourceCount('Rotor Blade');
-    const coreCountBefore = buildingStore.getResourceCount('Power Core');
+    const alternatorCountBefore = buildingStore.getResourceCount('Alternator');
     const wireCountBefore = buildingStore.getResourceCount('Wire');
 
     // Start placement from inventory
@@ -236,13 +223,13 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
 
     // Raw blueprint resources were NOT consumed
     expect(buildingStore.getResourceCount('Rotor Blade')).toBe(rotorCountBefore);
-    expect(buildingStore.getResourceCount('Power Core')).toBe(coreCountBefore);
+    expect(buildingStore.getResourceCount('Alternator')).toBe(alternatorCountBefore);
     expect(buildingStore.getResourceCount('Wire')).toBe(wireCountBefore);
 
     // Building persisted in placedBuildings
-    expect(buildingStore.placedBuildings).toHaveLength(1);
-    expect(buildingStore.placedBuildings[0].blueprintId).toBe('wind_turbine_01');
-    expect(buildingStore.placedBuildings[0].position).toEqual({ x: 15, y: 2, z: -8 });
+    expect(buildingStore.placedBuildings).toHaveLength(2);
+    expect(buildingStore.placedBuildings[1].blueprintId).toBe('wind_turbine_01');
+    expect(buildingStore.placedBuildings[1].position).toEqual({ x: 15, y: 2, z: -8 });
   });
 
   test('inventory kit placement decrements stack > 1 and consumes earthworks fill Regolith without raw blueprint materials', async () => {
