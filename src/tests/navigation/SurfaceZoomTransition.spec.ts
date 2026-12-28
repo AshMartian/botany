@@ -400,3 +400,43 @@ test('accepts fully unavailable native tops and paints them opaquely without an 
   expect((view.emitted('height') as unknown[][] | undefined)?.some(row => row[1] === null && row[2] === 'surface unavailable; cave floor not mapped')).toBe(true);
   view.unmount();
 });
+test('aggressive near-to-far zoom retains complete dense viewport and admits required replacement tiles',async()=>{
+ vi.useFakeTimers();const view=setup({initialSpan:16,entrySpan:128});
+ await vi.advanceTimersByTimeAsync(1200);
+ for(let i=0;i<3;i++){await fireEvent.click(view.getByLabelText('Zoom out on surface'));await vi.advanceTimersByTimeAsync(1200);}
+ const surface=view.container.querySelector('.surface-survey');
+ const c=view.getByLabelText(/Surface survey/) as HTMLCanvasElement&{liveMapDiagnostics:()=>any};
+ expect(surface?.getAttribute('data-map-refinement')).toBe('fine');
+ expect(c.liveMapDiagnostics().tileCount).toBeLessThanOrEqual(16);
+ view.unmount();
+});
+test('invalidated retained fine images are not drawn over a refreshed coarser unavailable top',async()=>{
+ const state:Record<string,unknown>={globalAlpha:1};
+ const ctx=new Proxy(state,{get:(target,key)=>key==='createImageData'?(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}):key==='measureText'?()=>({width:10}):Reflect.get(target,key)??(()=>undefined),set:(target,key,value)=>Reflect.set(target,key,value)});
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+ vi.useFakeTimers();const view=setup({initialSpan:32,entrySpan:128});await vi.advanceTimersByTimeAsync(1200);
+ const make=liveTiles.request.getMockImplementation();
+ if(!make)throw Error('Missing tile fixture');
+ liveTiles.request.mockImplementation((r:any,signal:AbortSignal)=>r.lod<=-3?new Promise(()=>undefined):Promise.resolve(make(r,signal)).then((tile:any)=>({...tile,unavailable:new Uint8Array(tile.width*tile.height).fill(1),coverage:{native:0,overview:0,missing:1}})));
+ liveTiles.listener?.({chart:'raster',rect:{x:0,z:0,width:18432,height:9216},revision:2});
+ await fireEvent.click(view.getByLabelText('Zoom out on surface'));await vi.advanceTimersByTimeAsync(1200);
+ const c=view.getByLabelText(/Surface survey/) as HTMLCanvasElement&{liveMapDiagnostics:()=>any};
+ await vi.advanceTimersByTimeAsync(64);
+ const d=c.liveMapDiagnostics();expect(d.renderedTiles.length).toBeGreaterThan(0);
+ expect(d.renderedTiles.every((row:any)=>!row.stale&&row.role==='current')).toBe(true);
+ expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-unavailable')).toBe('true');
+ view.unmount();
+});
+test('credits a complete denser retained viewport while all newly requested coarser tiles remain pending',async()=>{
+ vi.useFakeTimers();
+ const view=render(SurfaceSurvey,{props:{focus:{x:816,z:4624},selected:{x:816,z:4624},sites:[],level:0,water:false,patches:false,structures:false,initialSpan:50,entrySpan:128}});
+ await vi.advanceTimersByTimeAsync(1200);
+ const make=liveTiles.request.getMockImplementation();if(!make)throw Error('Missing tile fixture');
+ liveTiles.request.mockImplementation((r:any,signal:AbortSignal)=>r.lod===-1?new Promise(()=>undefined):make(r,signal));
+ await fireEvent.click(view.getByLabelText('Zoom out on surface'));await vi.advanceTimersByTimeAsync(1200);
+ const surface=view.container.querySelector('.surface-survey');
+ expect(surface?.getAttribute('data-map-lod')).toBe('-1');
+ expect(surface?.getAttribute('data-map-refinement')).toBe('fine');
+ expect(Number(surface?.getAttribute('data-map-native'))).toBeGreaterThan(0);
+ view.unmount();
+});
