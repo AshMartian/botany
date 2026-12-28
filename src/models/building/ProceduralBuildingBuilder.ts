@@ -1,3 +1,4 @@
+import { buildBackhoe, deferAuger } from './BackhoeRig';
 import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
 import type { Lineage } from '../biology/Biosphere';
 import { buildArcology } from './Arcology';
@@ -899,55 +900,58 @@ export function createProceduralBuilding(
       break;
     case 'excavator':
       buildIndustrial(root, namePrefix, preset);
+      buildBackhoe(root, namePrefix, palette.hull, palette.darkMetal);
       {
         const auger = new TransformNode(namePrefix + '_auger_drive', scene);
         auger.parent = root;
         auger.position.set(0, 0.7, 1.45);
         auger.metadata = { machineMechanism: 'excavation-auger' };
-        attach(
-          MeshBuilder.CreateCylinder(
-            namePrefix + '_drill',
-            { diameter: 0.7, height: 1.3, tessellation: 24 },
-            scene
-          ),
-          auger,
-          palette.darkMetal
-        );
-        // One continuous screw flight. Teeth meet the edge at 1.25-turn intervals.
-        const pathArray = [0.335, 0.466].map((radius) =>
-          Array.from({ length: 81 }, (_, step) => {
-            const angle = (step * Math.PI) / 8;
-            return new Vector3(
-              Math.sin(angle) * radius,
-              -0.4 + step * 0.0125,
-              Math.cos(angle) * radius
-            );
-          })
-        );
-        attach(
-          MeshBuilder.CreateRibbon(
-            namePrefix + '_flight',
-            { pathArray, sideOrientation: Mesh.DOUBLESIDE },
-            scene
-          ),
-          auger,
-          palette.hull
-        );
-        for (const [i, y] of [0.3, 0.55, 0.8, 1.05].entries()) {
-          // Offset cutting teeth make angular movement legible from any side.
-          const angle = (i * Math.PI) / 2;
-          const tooth = attach(
-            MeshBuilder.CreateBox(
-              namePrefix + '_cutting_tooth_' + i,
-              { width: 0.16, height: 0.14, depth: 0.24 },
+        deferAuger(auger, () => {
+          attach(
+            MeshBuilder.CreateCylinder(
+              namePrefix + '_drill',
+              { diameter: 0.7, height: 1.3, tessellation: 24 },
               scene
             ),
             auger,
-            palette.accentMetal,
-            new Vector3(Math.sin(angle) * 0.39, y - 0.7, Math.cos(angle) * 0.39)
+            palette.darkMetal
           );
-          tooth.rotation.y = angle;
-        }
+          // One continuous screw flight. Teeth meet the edge at 1.25-turn intervals.
+          const pathArray = [0.335, 0.466].map((radius) =>
+            Array.from({ length: 81 }, (_, step) => {
+              const angle = (step * Math.PI) / 8;
+              return new Vector3(
+                Math.sin(angle) * radius,
+                -0.4 + step * 0.0125,
+                Math.cos(angle) * radius
+              );
+            })
+          );
+          attach(
+            MeshBuilder.CreateRibbon(
+              namePrefix + '_flight',
+              { pathArray, sideOrientation: Mesh.DOUBLESIDE },
+              scene
+            ),
+            auger,
+            palette.hull
+          );
+          for (const [i, y] of [0.3, 0.55, 0.8, 1.05].entries()) {
+            // Offset cutting teeth make angular movement legible from any side.
+            const angle = (i * Math.PI) / 2;
+            const tooth = attach(
+              MeshBuilder.CreateBox(
+                namePrefix + '_cutting_tooth_' + i,
+                { width: 0.16, height: 0.14, depth: 0.24 },
+                scene
+              ),
+              auger,
+              palette.accentMetal,
+              new Vector3(Math.sin(angle) * 0.39, y - 0.7, Math.cos(angle) * 0.39)
+            );
+            tooth.rotation.y = angle;
+          }
+        });
       }
       break;
     case 'hauler':
