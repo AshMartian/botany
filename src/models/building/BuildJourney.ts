@@ -19,7 +19,7 @@ export const BUILD_STAGES = [
   },
   {
     label: 'Resource automation',
-    hint: 'Power extraction and use funded rover routes to move real stock.',
+    hint: 'Power extraction and use funded rover routes to move real stock. Digging (6 kW), water (8 kW) and charging (5 kW) draw 19 kW together at full speed; add generation or stagger jobs.',
   },
   {
     label: 'Foundations & colony life',

@@ -1951,6 +1951,8 @@ watch(
 );
 // The optical centre follows the visible inspector. Keep the canvas full bleed.
 function workingWidth() {
+  if ((sharedInspector.value || featureInspector.value) && inspectorSession.value?.collapsed)
+    return 1;
   const panel = flowOpen.value
     ? surfaceElement.value?.parentElement?.querySelector<HTMLElement>('.flow-dock')
     : commandPanel.value;

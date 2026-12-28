@@ -370,7 +370,11 @@ svg {
   height: 20px;
   flex: none;
 }
-.heading-actions button {
+.building-inspector .heading-actions > button {
+  min-width: 44px;
+  width: 44px;
+  min-height: 44px;
+  flex: 0 0 44px;
   display: grid;
   place-items: center;
 }
