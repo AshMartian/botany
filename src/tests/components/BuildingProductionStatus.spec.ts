@@ -3,6 +3,7 @@ import '@testing-library/jest-dom';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { render, cleanup, fireEvent } from '@testing-library/vue';
+import { nextTick } from 'vue';
 import BuildingProductionStatus from '@/views/gui/BuildingProductionStatus.vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useTransitStore } from '@/stores/transitStore';
@@ -60,4 +61,20 @@ it('dispatches all retained flight actions against the explicit selected factory
   expect(fuel).toHaveBeenCalledWith(base.id);
   expect(gas).toHaveBeenCalledWith(base.id);
   expect(toggle).toHaveBeenCalledWith(base.id);
+});
+
+it('distinguishes the saved ore cycle from the new bucket-stroke cycle without changing work', async () => {
+  const p = useProductionStore(),
+    u = unitFor(p.data, base.id);
+  u.progress = 2;
+  const view = render(BuildingProductionStatus, { props: { site: base } });
+  expect(view.getByTestId('building-extraction-status')).toHaveTextContent(
+    '2.0 / 5 powered seconds'
+  );
+  p.data.units[base.id].oreDepositId = 'saved-ore-target';
+  await nextTick();
+  expect(view.getByTestId('building-extraction-status')).toHaveTextContent(
+    '2.0 / 10 powered seconds'
+  );
+  expect(u.progress).toBe(2);
 });

@@ -55,10 +55,12 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
     >
     <p v-else>
       {{ ground.left }} / {{ ground.capacity }} regolith remaining in this shared 12 m cell.
-      Fractional rubble stays saved: 4 m³ yields one regolith. A completed bench can need a new heading or relocation before the cell is depleted.
+      Fractional rubble stays saved: 4 m³ yields one regolith. A completed bench can need a new
+      heading or relocation before the cell is depleted.
     </p>
     <p>
-      Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} / {{ BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW. Full output
+      Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} /
+      {{ unit?.oreDepositId ? 10 : BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW. Full output
       pauses work.
     </p>
   </section>
