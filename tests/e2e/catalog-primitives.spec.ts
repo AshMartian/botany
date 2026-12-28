@@ -47,6 +47,13 @@ test('grid and anchored popover retain geometry, scrolling, Escape and focus', a
   await page.locator('.center').evaluate((el) => ((el as HTMLElement).style.zIndex = '2'));
   await page.getByRole('button', { name: 'Tall details' }).click();
   const panel = await geometry('Tall');
+  const a = await page.getByRole('button', { name: 'Tall details' }).boundingBox(),
+    pbox = await panel.boundingBox();
+  if (!a || !pbox) throw Error('Missing anchor or panel bounds');
+  const overlap =
+    Math.max(0, Math.min(a.x + a.width, pbox.x + pbox.width) - Math.max(a.x, pbox.x)) *
+    Math.max(0, Math.min(a.y + a.height, pbox.y + pbox.height) - Math.max(a.y, pbox.y));
+  expect(overlap, 'popover must leave midviewport anchor/action uncovered').toBe(0);
   const body = panel.locator('.catalog-popover-body');
   expect(await body.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   if (page.viewportSize()!.width === 1280)
@@ -70,4 +77,45 @@ test('grid and anchored popover retain geometry, scrolling, Escape and focus', a
     .toBeLessThanOrEqual(304);
   await geometry('after live resize');
   writeFileSync(info.outputPath('geometry.json'), JSON.stringify(records, null, 2));
+});
+
+test('shared crafting tile selection reveals information while leaving the paid action uncovered', async ({
+  page,
+}, info) => {
+  await page.goto('/tests/fixtures/craft-catalog.html');
+  const tile = page.getByTestId('recipe-card-craft_wire'),
+    select = tile.getByRole('button', { name: 'Craft Wire details' });
+  await expect(select).toBeVisible();
+  await select.scrollIntoViewIfNeeded();
+  if (info.project.use.hasTouch) await select.tap();
+  else await select.click();
+  const popup = page.getByRole('dialog', { name: 'Craft Wire' }),
+    action = page.getByTestId('craft-button-craft_wire');
+  await expect(popup).toBeVisible();
+  await expect(action).toBeEnabled();
+  const box = await popup.boundingBox(),
+    a = await select.boundingBox(),
+    button = await action.boundingBox();
+  if (!box || !a || !button) throw Error('Missing craft presentation bounds');
+  expect(
+    Math.max(0, Math.min(box.x + box.width, a.x + a.width) - Math.max(box.x, a.x)) *
+      Math.max(0, Math.min(box.y + box.height, a.y + a.height) - Math.max(box.y, a.y))
+  ).toBe(0);
+  expect(button.width).toBeGreaterThanOrEqual(44);
+  expect(button.height).toBeGreaterThanOrEqual(44);
+  expect(
+    await action.evaluate((el) => {
+      const r = el.getBoundingClientRect(),
+        hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return !!hit && (hit === el || el.contains(hit));
+    })
+  ).toBe(true);
+  expect(await action.evaluate((el) => el.parentElement?.tagName)).toBe('ARTICLE');
+  await page.screenshot({ path: info.outputPath('shared-craft.png') });
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await expect(select).toBeFocused();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
+  ).toBeLessThanOrEqual(1);
 });
