@@ -1,0 +1,234 @@
+<script setup lang="ts">
+import { getCurrentInstance, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+const props = defineProps<{
+  open: boolean;
+  anchor: HTMLElement | null;
+  label: string;
+  id?: string;
+}>();
+const emit = defineEmits<{ close: []; enter: []; leave: [] }>();
+const generatedId = `catalog-popover-${getCurrentInstance()?.uid ?? 'panel'}`;
+const panel = ref<HTMLElement>();
+const layout = ref({
+  left: '8px',
+  top: '8px',
+  width: '360px',
+  maxHeight: 'calc(100dvh - 16px)',
+  visibility: 'hidden' as 'hidden' | 'visible',
+});
+const placement = ref('bottom');
+let frame = 0,
+  observer: ResizeObserver | undefined,
+  epoch = 0;
+function viewport() {
+  const v = window.visualViewport;
+  return {
+    left: v?.offsetLeft ?? 0,
+    top: v?.offsetTop ?? 0,
+    width: v?.width ?? innerWidth,
+    height: v?.height ?? innerHeight,
+  };
+}
+const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(value, Math.max(min, max)));
+async function place() {
+  const version = epoch;
+  if (!props.open || !props.anchor?.isConnected || !panel.value) return;
+  const v = viewport(),
+    left = v.left + 8,
+    top = v.top + 8,
+    right = v.left + v.width - 8,
+    bottom = v.top + v.height - 8;
+  layout.value.width = Math.max(0, Math.min(360, v.width - 16)) + 'px';
+  layout.value.maxHeight = Math.max(0, v.height - 16) + 'px';
+  await nextTick();
+  if (version !== epoch || !props.open || !panel.value || !props.anchor?.isConnected) return;
+  const a = props.anchor.getBoundingClientRect(),
+    p = panel.value.getBoundingClientRect();
+  const candidates = [
+    { side: 'bottom', x: clamp(a.left, left, right - p.width), y: a.bottom + 8 },
+    { side: 'top', x: clamp(a.left, left, right - p.width), y: a.top - p.height - 8 },
+    { side: 'right', x: a.right + 8, y: clamp(a.top, top, bottom - p.height) },
+    { side: 'left', x: a.left - p.width - 8, y: clamp(a.top, top, bottom - p.height) },
+  ];
+  const fits = candidates.find(
+    (c) => c.x >= left && c.y >= top && c.x + p.width <= right && c.y + p.height <= bottom
+  );
+  const chosen = fits ?? candidates[0];
+  placement.value = fits?.side ?? 'clamped';
+  layout.value = {
+    ...layout.value,
+    left: clamp(chosen.x, left, right - p.width) + 'px',
+    top: clamp(chosen.y, top, bottom - p.height) + 'px',
+    visibility: 'visible',
+  };
+}
+function schedule() {
+  if (frame || !props.open) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    void place();
+  });
+}
+function close() {
+  const anchor = props.anchor;
+  emit('close');
+  void nextTick(() => {
+    if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+  });
+}
+function escape(event: KeyboardEvent) {
+  if (!props.open || event.key !== 'Escape') return;
+  event.preventDefault();
+  event.stopPropagation();
+  event.stopImmediatePropagation();
+  close();
+}
+function focusLeave(event: FocusEvent) {
+  if (!panel.value?.contains(event.relatedTarget as Node | null)) emit('leave');
+}
+function stop() {
+  epoch++;
+  cancelAnimationFrame(frame);
+  frame = 0;
+  observer?.disconnect();
+  observer = undefined;
+  window.removeEventListener('keydown', escape, true);
+  window.removeEventListener('resize', schedule);
+  window.removeEventListener('scroll', schedule, true);
+  window.visualViewport?.removeEventListener('resize', schedule);
+  window.visualViewport?.removeEventListener('scroll', schedule);
+}
+watch(
+  [() => props.open, () => props.anchor],
+  async () => {
+    stop();
+    const version = epoch;
+    if (!props.open) return;
+    layout.value.visibility = 'hidden';
+    await nextTick();
+    if (version !== epoch || !props.open) return;
+    window.addEventListener('keydown', escape, true);
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, true);
+    window.visualViewport?.addEventListener('resize', schedule);
+    window.visualViewport?.addEventListener('scroll', schedule);
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(schedule);
+      if (panel.value) observer.observe(panel.value);
+      if (props.anchor) observer.observe(props.anchor);
+    }
+    await place();
+  },
+  { immediate: true, flush: 'post' }
+);
+onBeforeUnmount(stop);
+</script>
+<template>
+  <Teleport to="body"
+    ><section
+      v-if="open"
+      :id="id || generatedId"
+      ref="panel"
+      class="catalog-popover"
+      :style="layout"
+      :data-placement="placement"
+      role="dialog"
+      aria-modal="false"
+      :aria-labelledby="(id || generatedId) + '-title'"
+      @pointerenter="emit('enter')"
+      @pointerleave="emit('leave')"
+      @focusin="emit('enter')"
+      @focusout="focusLeave"
+    >
+      <header>
+        <h3 :id="(id || generatedId) + '-title'">{{ label }}</h3>
+        <button type="button" :aria-label="'Close ' + label" @click="close">
+          <WorldBuildIcon name="cancel" />
+        </button>
+      </header>
+      <div class="catalog-popover-body"><slot /></div></section
+  ></Teleport>
+</template>
+<style scoped>
+.catalog-popover {
+  position: fixed;
+  z-index: 1800;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  box-sizing: border-box;
+  border: 1px solid #547a8c;
+  border-radius: 10px;
+  background: #0d2331;
+  color: #e5f3fa;
+  box-shadow: 0 10px 30px #0008;
+  font: 14px/1.45 system-ui;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  letter-spacing: normal;
+  text-transform: none;
+}
+header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  flex: none;
+  border-bottom: 1px solid #36596b;
+}
+h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 2px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #4d7688;
+  border-radius: 6px;
+  color: inherit;
+  background: #183a4c;
+  cursor: pointer;
+}
+.catalog-popover header > button :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+button:focus-visible {
+  outline: 2px solid #99ece6;
+  outline-offset: 2px;
+}
+.catalog-popover-body {
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  min-width: 0;
+  scroll-padding-block: 8px;
+}
+.catalog-popover-body :deep(button),
+.catalog-popover-body :deep(summary) {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
+}
+.catalog-popover-body :deep(input:not([type='checkbox'])),
+.catalog-popover-body :deep(select) {
+  max-width: 100%;
+  min-height: 44px;
+  font-size: 16px;
+}
+</style>
