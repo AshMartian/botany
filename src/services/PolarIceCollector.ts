@@ -1,4 +1,5 @@
 import type { PickingInfo } from '@babylonjs/core';
+import type { ReportResourceChange } from './ActionFeedback';
 import type { InteractionHandler } from './CrosshairService';
 import WorldManager from '@/models/terrain/WorldManager';
 import { polarSurfaceAt } from '@/models/terrain/PolarBiome';
@@ -49,10 +50,11 @@ export class PolarIceCollector implements InteractionHandler {
         icon: this.icon,
         displayText: 'Harvest ' + remaining + ' kg',
         resourceItemId: surface?.kind ?? undefined,
+        resourceIntent: 'Harvest',
       },
     ];
   }
-  async onInteract(hit: PickingInfo | null) {
+  async onInteract(hit: PickingInfo | null, _key?: string, report?: ReportResourceChange) {
     if (!this.canInteract(hit)) return;
     const surface = this.surface(hit)!;
     this.pending = true;
@@ -70,6 +72,7 @@ export class PolarIceCollector implements InteractionHandler {
           : result.reason === 'empty'
             ? 'Accessible surface stock exhausted.'
             : 'Harvest was not saved. Check storage and retry.';
+      if (result.added && surface.kind) report?.([{ itemId: surface.kind, delta: result.added }]);
     } finally {
       this.pending = false;
     }

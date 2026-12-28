@@ -87,6 +87,8 @@ export interface WorldAction {
   displayText?: string;
   resourceItemId?: string;
   resourceDelta?: number;
+  /** Stable resource operation, including temporarily unavailable captions. */
+  resourceIntent?: string;
   icon: ActionIcon;
   targetId?: string;
   alias?: string;
@@ -361,6 +363,7 @@ export const usePlayerStore = defineStore('player', {
             action.displayText === before.displayText &&
             action.resourceItemId === before.resourceItemId &&
             action.resourceDelta === before.resourceDelta &&
+            action.resourceIntent === before.resourceIntent &&
             action.key === before.key &&
             action.priority === before.priority &&
             action.icon === before.icon &&

@@ -195,17 +195,40 @@ it('does not grant free material from a protected foundation, unloaded target or
 
 it('a rejected inventory commit leaves geometry untouched and permits a later retry', async () => {
   const pack = useInventoryStore();
+  const report = vi.fn();
   vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce(async (_id, operation) =>
     operation(async () => false)
   );
   const earn = vi.spyOn(useColonyStore(), 'earn');
-  await collector.onInteract(hit());
+  await collector.onInteract(hit(), 'F', report);
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
   expect(earn).not.toHaveBeenCalled();
-  await collector.onInteract(hit());
+  expect(report).not.toHaveBeenCalled();
+  await collector.onInteract(hit(), 'F', report);
   expect(height()).toBeLessThan(10);
   expect(quantity()).toBe(1);
+  expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: 'regolith', delta: 1 }]);
+});
+
+it('reports only the committed Regolith debit after a real Raise quote applies', async () => {
+  const pack = useInventoryStore(),
+    report = vi.fn();
+  await pack.addItem(player, createCraftedItem('shovel'));
+  const shovel = pack.getItemById('shovel');
+  const material = pack.createItemFromId('regolith', 5);
+  if (!shovel || !material) throw Error('Expected owned shovel and fill material');
+  await pack.equipItem(player, shovel.stackId);
+  await pack.addItem(player, material);
+  pack.shovelMode = 'Raise';
+  const quote = collector.getActions(hit())[0];
+  expect(quote.resourceDelta).toBeLessThan(0);
+  const before = quantity();
+  await collector.onInteract(hit(), 'F', report);
+  expect(quantity()).toBe(before + (quote.resourceDelta ?? 0));
+  expect(report).toHaveBeenCalledExactlyOnceWith([
+    { itemId: 'regolith', delta: quote.resourceDelta },
+  ]);
 });
 
 it('refunds a granted scoop if its native quote becomes protected before apply', async () => {

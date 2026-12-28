@@ -65,16 +65,13 @@
         class="waypoint-row"
         data-testid="guidance-waypoint"
       >
-        <button class="waypoint-open" @click="app.setMapOpen(true)">
-          <span>◇ {{ navigation.waypointLabel || 'Waypoint' }}</span>
-          <strong><svg viewBox="0 0 20 20" aria-hidden="true" :style="{transform:'rotate('+heading+'rad)'}">
-            <circle v-if="arrived" cx="10" cy="10" r="6" fill="currentColor"/>
-            <path v-else d="M10 1 18 18 10 14 2 18Z" fill="currentColor" />
-          </svg> {{ waypointDistance }} m</strong>
-          <small>Open atlas →</small>
+        <button class="waypoint-open" title="Open atlas" @click="app.setMapOpen(true)">
+          <WorldBuildIcon name="pin"/>
+          <span>{{ navigation.waypointLabel || 'Waypoint' }}</span>
+          <strong>{{ waypointDistance }} m</strong>
         </button>
         <button class="clear" aria-label="Clear waypoint" @click="navigation.setWaypoint(null)">
-          ×
+          <WorldBuildIcon name="cancel"/>
         </button>
       </div>
     </div>
@@ -93,6 +90,7 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { waypointGuide } from '@/services/WaypointBeacon';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { worldPosition } from '@/models/machines/Spatial';
@@ -115,7 +113,7 @@ const ready = computed(() => quests.objectives.filter(q => q.complete && !guidan
 const panel = ref<HTMLElement | null>(null),
   top = ref(68);
 const position = ref<MapPoint | null>(null);
-const heading = ref(0), arrived = ref(false), gain = ref(0);
+const gain = ref(0);
 let fade: ReturnType<typeof setTimeout>;
 watch(() => colony.lifetimeXP, (xp,previous) => {
   if (xp <= previous) return;
@@ -171,14 +169,23 @@ function markQuest() {
     guidance.setVisibility('waypoints', true);
   }
 }
+const beaconTarget = computed(() => visible.value && guidance.waypointsVisible ? navigation.waypoint : null);
+const beaconSite = computed(() => {
+  const target = beaconTarget.value;
+  if (!target) return;
+  const origin = colony.waterContext().engineOrigin;
+  return buildings.placedBuildings.find(site => {
+    const point = worldPosition(site, origin);
+    return Math.hypot(point.x - target.x, point.z - target.z) < 0.5;
+  })?.id;
+});
+watch([beaconTarget, beaconSite], ([target, site], _, cleanup) => {
+  const scene = window.scene;
+  if (target && scene?.activeCamera && !scene.isDisposed)
+    cleanup(waypointGuide(scene, target, site));
+}, { immediate: true });
 function refreshPosition() {
   const next = SharedPlayerState.getInstance().getVirtualPosition();
-  if (next && visible.value && navigation.waypoint && guidance.waypointsVisible) {
-    const forward = window.scene?.activeCamera?.getForwardRay?.().direction;
-    const bearing = waypointBearing(next, navigation.waypoint, forward ?? {x:0,z:1});
-    heading.value = bearing.radians;
-    arrived.value = bearing.distance < 2;
-  }
   if (next && (next.x !== position.value?.x || next.z !== position.value?.z))
     position.value = { x: next.x, z: next.z };
 }
@@ -400,37 +407,30 @@ kbd {
   font-size: 11px;
 }
 .xp-rise { text-align:center; font-weight: bold; color:#83ffce; }
-.waypoint-open svg { width:16px; height:16px; vertical-align:middle; }
-.compact .waypoint-open { display:flex; align-items:center; justify-content:space-between; }
-.compact .waypoint-open strong { white-space:nowrap; }
-.compact .waypoint-open small { display:none; }
 .waypoint-row {
-  display: flex;
-  min-width: 0;
-  gap: 4px;
+  display:flex;
+  gap:4px;
+  padding:0 6px 6px;
 }
 .waypoint-open {
-  flex: 1;
-  min-width: 0;
-  display: grid;
-  gap: 2px;
-  text-align: left;
-  overflow-wrap: anywhere;
+  flex:1;
+  min-width:0;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding:5px 8px;
+  text-align:left;
+  color:#ffda85;
 }
 .waypoint-open span {
-  font-size: 11px;
+  color:#e7f5fd;
+  font-size:12px;
+  overflow:hidden;
+  white-space:nowrap;
+  text-overflow:ellipsis;
 }
-.waypoint-open strong {
-  color: #f2d699;
-}
-.waypoint-open small {
-  color: #a4c2cd;
-  font-size: 10px;
-}
-.clear {
-  flex: 0 0 44px;
-  font-size: 20px;
-}
+.waypoint-open strong {margin-left:auto; white-space:nowrap}
+.clear { display:grid; place-items:center; flex:0 0 44px }
 @media (pointer: coarse), (max-width: 700px) {
   .guidance-hud {
     width: min(340px, calc(100vw - 108px));
@@ -444,7 +444,6 @@ kbd {
     padding: 0 6px 6px;
   }
   .quest-summary span,
-  .waypoint-open small,
   .quest-pin {
     display: none;
   }
@@ -467,8 +466,7 @@ kbd {
   .guidance-hud {
     width: min(720px, calc(100vw - 108px));
   }
-  .quest-pin,
-  .waypoint-open small {
+  .quest-pin {
     display: none;
   }
   .quest-summary strong {

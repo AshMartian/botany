@@ -232,6 +232,7 @@ it('renders raw ore drops and serializes pickup across all rock submeshes withou
   const handler = (crosshair as any).interactionHandlers.find((h: any) => h.canInteract(first));
   expect(handler.getInteractionText(first)[0]).toBe('Pick up Silica Ore (x2)');
   const credits: string[] = [];
+  const report = vi.fn();
   const grant = vi
     .spyOn(useInventoryStore(), 'addItem')
     .mockImplementation(async (_player, item) => {
@@ -240,9 +241,37 @@ it('renders raw ore drops and serializes pickup across all rock submeshes withou
       return 1;
     });
   try {
-    await Promise.all([handler.onInteract(first), handler.onInteract(second)]);
+    await Promise.all([
+      handler.onInteract(first, 'F', report),
+      handler.onInteract(second, 'F', report),
+    ]);
     expect(credits).toEqual(['silica_ore', 'silica_ore']);
+    expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: 'silica_ore', delta: 2 }]);
     expect(root.isDisposed()).toBe(true);
+  } finally {
+    grant.mockRestore();
+  }
+});
+
+it('reports only the accepted part of a loose ore pickup, preserving the unaccepted remainder', async () => {
+  const { default: WorldDropService } = await import('@/services/WorldDropService');
+  const { default: crosshair } = await import('@/services/CrosshairService');
+  const root = WorldDropService.spawnOreDrop(scene, Vector3.Zero(), 'iron_ore', 5);
+  if (!root) throw Error('Expected a loose ore fixture');
+  const mesh = root.getChildMeshes()[0],
+    hit = { pickedMesh: mesh } as any;
+  const handler = (crosshair as any).interactionHandlers.find((h: any) => h.canInteract(hit));
+  const report = vi.fn();
+  const grant = vi
+    .spyOn(useInventoryStore(), 'addItem')
+    .mockResolvedValueOnce(1)
+    .mockResolvedValueOnce(1)
+    .mockResolvedValue(0);
+  try {
+    await handler.onInteract(hit, 'F', report);
+    expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: 'iron_ore', delta: 2 }]);
+    expect(mesh.metadata.quantity).toBe(3);
+    expect(root.isDisposed()).toBe(false);
   } finally {
     grant.mockRestore();
   }

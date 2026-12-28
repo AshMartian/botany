@@ -8,6 +8,7 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useTerrainStore, type ResourceNode } from '@/stores/terrainStore';
 import { IronSpawner } from '@/models/terrain/spawners/IronSpawner';
 import { WaterSpawner } from '@/models/terrain/spawners/WaterSpawner';
+import type { ReportResourceChange } from '@/services/ActionFeedback';
 
 const { fault, saved } = vi.hoisted(() => ({
   fault: { inventory: false },
@@ -94,16 +95,19 @@ function fixture(spec: (typeof cases)[number]) {
   return {
     node,
     mesh,
-    collect: () => spawner.interactWithResource(node.nodeId, 'resource-collector', mesh),
+    collect: (report?: ReportResourceChange) =>
+      spawner.interactWithResource(node.nodeId, 'resource-collector', mesh, undefined, report),
   };
 }
 for (const spec of cases) {
   for (const failure of ['full inventory', 'storage failure'] as const) {
     test(`${spec.title}: ${failure} preserves the resource and grants no XP`, async () => {
       const { node, mesh, collect } = fixture(spec);
+      const report = vi.fn();
       if (failure === 'full inventory') useInventoryStore().maxInventorySize = 0;
       else fault.inventory = true;
-      expect(await collect()).toBe(false);
+      expect(await collect(report)).toBe(false);
+      expect(report).not.toHaveBeenCalled();
       expect(node.mined).toBe(false);
       expect(node.quantity).toBe(spec.units);
       expect(mesh.isDisposed()).toBe(false);
@@ -113,7 +117,9 @@ for (const spec of cases) {
   }
   test(`${spec.title}: a durable grant consumes the resource and awards its XP`, async () => {
     const { mesh, collect } = fixture(spec);
-    expect(await collect()).toBe(true);
+    const report = vi.fn();
+    expect(await collect(report)).toBe(true);
+    expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: spec.type, delta: spec.units }]);
     expect((await useTerrainStore().getResourceNode('0_0', `${spec.type}_0_0_1`))?.mined).toBe(
       true
     );
@@ -147,11 +153,13 @@ test('water collection with room for only part of the grant preserves inventory 
 test('selected pickaxe depletes only accepted iron, including a partial last strike', async () => {
   const inventory = useInventoryStore();
   const { node, collect } = fixture(cases[1]);
+  const report = vi.fn();
   node.quantity = 5;
   const id = 'resource-collector';
   await inventory.addItem(id, createCraftedItem('pickaxe'));
   await inventory.equipItem(id, inventory.items[0].stackId);
-  expect(await Promise.all([collect(), collect()])).toEqual([true, false]);
+  expect(await Promise.all([collect(report), collect(report)])).toEqual([true, false]);
+  expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: 'iron', delta: 2 }]);
   expect(inventory.getItemById('iron')?.quantity).toBe(2);
   expect((await useTerrainStore().getResourceNode('0_0', node.nodeId))?.quantity).toBe(3);
   inventory.setActiveHotbarSlot(2);
@@ -163,4 +171,8 @@ test('selected pickaxe depletes only accepted iron, including a partial last str
   await collect();
   expect(inventory.getItemById('iron')?.quantity).toBe(5);
   expect((await useTerrainStore().getResourceNode('0_0', node.nodeId))?.quantity).toBe(1);
+  report.mockClear();
+  inventory.maxInventorySize = 2;
+  await collect(report);
+  expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: 'iron', delta: 1 }]);
 });

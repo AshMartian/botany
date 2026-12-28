@@ -1,4 +1,5 @@
 import { soilAt } from '@/models/biology/Biosphere';
+import type { ReportResourceChange } from './ActionFeedback';
 import { rootWarning } from '@/models/biology/RootNetwork';
 import { saveRootStroke, shovelRootVolumes } from './ExcavationRoots';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -134,7 +135,14 @@ class RegolithCollector implements InteractionHandler {
   }
 
   public getActions(hit: PickingInfo | null) {
-    return [{ ...this.describeAction(hit), key: 'F', icon: this.icon }];
+    return [
+      {
+        ...this.describeAction(hit),
+        key: 'F',
+        icon: this.icon,
+        resourceIntent: this.mode ?? 'Collect',
+      },
+    ];
   }
 
   private describeAction(hit?: PickingInfo | null): {
@@ -215,7 +223,11 @@ class RegolithCollector implements InteractionHandler {
   /**
    * Handle the actual interaction when triggered
    */
-  public async onInteract(hit: PickingInfo | null, key?: string): Promise<void> {
+  public async onInteract(
+    hit: PickingInfo | null,
+    key?: string,
+    report?: ReportResourceChange
+  ): Promise<void> {
     // Handle null hit case
     if (!hit) {
       console.warn('RegolithCollector: onInteract called with null hit.');
@@ -283,6 +295,8 @@ class RegolithCollector implements InteractionHandler {
         return false;
       });
       if (!done) return;
+      if (cost)
+        report?.([{ itemId: cost < 0 ? scoop.id : 'regolith', delta: cost < 0 ? 1 : -cost }]);
       if (cost < 0) useColonyStore().earn(1);
       kickSoil(hit);
       this.lastCollectionTime = Date.now();

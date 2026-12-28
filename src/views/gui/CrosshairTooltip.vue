@@ -1,7 +1,10 @@
 <template>
   <MachineGlance v-if="!placement && glance.card" />
   <div
-    v-if="interactions.length && (app.isMobile ? !blocked : placement || !glance.card)"
+    v-if="
+      (interactions.length || completedOnly) &&
+      (app.isMobile ? !blocked : placement || !glance.card)
+    "
     class="crosshair-tooltip"
     :class="{
       side: app.isMobile,
@@ -58,6 +61,21 @@
         </span>
       </button>
     </template>
+    <div
+      v-if="completedOnly"
+      class="tooltip-content resource-action completed-resource-action"
+      aria-label="Completed resource action"
+    >
+      <span class="copy"><ActionLabel class="text" :action="completedOnly" /></span>
+      <span class="action-status" aria-hidden="true">✓</span>
+    </div>
+    <span
+      v-if="receiptAnnouncement"
+      :key="resourceReceipt.sequence"
+      class="completion-announcement"
+      role="status"
+      >{{ receiptAnnouncement }}</span
+    >
   </div>
 </template>
 
@@ -65,7 +83,13 @@
 import MachineGlance from './MachineGlance.vue';
 import ActionFeedback from './ActionFeedback.vue';
 import ActionLabel from './ActionLabel.vue';
-import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
+import {
+  actionFeedback,
+  cooldownLabel,
+  resourceReceipt,
+  resourceFeedbackKey,
+} from '@/services/ActionFeedback';
+import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import WorksiteMaterials from './WorksiteMaterials.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { useAppStore } from '@/stores/appStore';
@@ -134,6 +158,22 @@ export default defineComponent({
       !isGameplayInputBlocked() &&
       !action.disabled &&
       interactions.value.some((current) => actionToken(current) === actionToken(action));
+    const completedOnly = computed(() => {
+      const receipt = resourceReceipt.action;
+      if (
+        !receipt ||
+        isGameplayInputBlocked() ||
+        buildings.isPlacing ||
+        interactions.value.some((a) => resourceFeedbackKey(a) === resourceFeedbackKey(receipt))
+      )
+        return null;
+      return {
+        ...receipt,
+        resourceIntent: receipt.resourceIntent ?? receipt.displayText ?? receipt.text,
+        displayText: (receipt.resourceDelta ?? 0) > 0 ? 'Gained' : 'Spent',
+        text: `${(receipt.resourceDelta ?? 0) > 0 ? 'Gained' : 'Consumed'} ${Math.abs(receipt.resourceDelta ?? 0)} ${getItemDisplayName(receipt.resourceItemId ?? '')}`,
+      };
+    });
 
     return {
       app,
@@ -143,6 +183,14 @@ export default defineComponent({
       actionToken,
       feedback: actionFeedback,
       cooldownLabel,
+      resourceReceipt,
+      completedOnly,
+      receiptAnnouncement: computed(() => {
+        const receipt = resourceReceipt.action;
+        return receipt?.resourceDelta
+          ? `${receipt.resourceDelta > 0 ? 'Gained' : 'Consumed'} ${Math.abs(receipt.resourceDelta)} ${getItemDisplayName(receipt.resourceItemId ?? '')}`
+          : '';
+      }),
       holdAction(event: PointerEvent, action: PlayerState['interactions'][number]) {
         if (!canUseAction(action)) return;
         const id = owner + event.pointerId;
@@ -251,6 +299,8 @@ export default defineComponent({
     }
   }
   .tooltip-content {
+    width: 100%;
+    box-sizing: border-box;
     position: relative;
     border: 0;
     border-radius: 8px;
@@ -279,8 +329,12 @@ export default defineComponent({
       z-index: 1;
     }
     .action-status {
-      min-width: 3.5ch;
+      width: 30px;
+      min-width: 30px;
       text-align: right;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
     }
     .cooldown-countdown {
       color: #caffec;
@@ -422,6 +476,29 @@ export default defineComponent({
     bottom: calc(68px + env(safe-area-inset-bottom));
     right: calc(80px + env(safe-area-inset-right));
     max-width: min(200px, 34vw);
+  }
+}
+.completed-resource-action {
+  pointer-events: none !important;
+  color: #caffdf;
+}
+.completion-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (min-width: 641px) {
+  .crosshair-tooltip .tooltip-content {
+    min-height: 54px;
+    padding: 8px 12px;
+    gap: 14px;
+  }
+  .crosshair-tooltip .tooltip-content .action-status {
+    width: 36px;
+    min-width: 36px;
   }
 }
 </style>
