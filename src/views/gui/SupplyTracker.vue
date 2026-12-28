@@ -11,6 +11,7 @@ import FlowGlyph from './FlowGlyph.vue';
 import { computed, ref } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
 import WorksiteMaterials from './WorksiteMaterials.vue';
+import WorksiteReplan from './WorksiteReplan.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -44,9 +45,11 @@ const ready = computed(() => !props.work && materials.canFund(props.cost));
 const receipt = computed(() => props.work && progressOf(props.work));
 const inventory = useInventoryStore();
 const delivery = computed(() =>
-  props.work ? worksiteDelivery(props.work, production.data, inventory.items, materials.sources()) : []
+  props.work
+    ? worksiteDelivery(props.work, production.data, inventory.items, materials.sources())
+    : []
 );
-const canDeliver = computed(() => delivery.value.some(row => row.send > 0));
+const canDeliver = computed(() => delivery.value.some((row) => row.send > 0));
 const removing = ref(false);
 const workId = computed(() => (props.work ? orderId(props.work) : ''));
 const notice = computed(() => {
@@ -134,6 +137,15 @@ async function run(fn: () => Promise<boolean>) {
         <small v-if="notice" role="status"
           ><FlowGlyph :kind="receipt.complete ? 'work' : 'idle'" /> {{ notice }}</small
         >
+        <WorksiteReplan
+          v-if="
+            !('line' in work) &&
+            !work.sealing &&
+            production.siteMessages[workId] === 'Ground changed · replan site'
+          "
+          :id="workId"
+          :title="title"
+        />
         <div v-if="!work.sealing" class="actions">
           <button
             v-if="canDeliver"
@@ -545,7 +557,9 @@ article {
   border-color: #63d6af;
 }
 @container (max-width: 420px) {
-  .delivered-label { display: none; }
+  .delivered-label {
+    display: none;
+  }
 }
 @container (min-width: 570px) {
   .work-order:has(.delivery-preview) {
@@ -558,7 +572,8 @@ article {
     padding-right: 12px;
     border-right: 1px solid #bcecff28;
   }
-  .work-order .actions, .work-order small {
+  .work-order .actions,
+  .work-order small {
     grid-column: 2;
     justify-content: flex-end;
     text-align: right;
