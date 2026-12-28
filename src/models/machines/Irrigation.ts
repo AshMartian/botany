@@ -181,7 +181,9 @@ export function routeWater(
       groups.get(root(source))!.push(bed);
     }
   }
-  const power = (s: Site) => siteEfficiency?.get(s.id) ?? efficiency;
+  // Passive plumbing still carries stored water when the grid is offline.
+  const power = (s: Site) =>
+    s.blueprintId === TANK || s.blueprintId === PIPE ? 1 : (siteEfficiency?.get(s.id) ?? efficiency);
   const valves = new Map(
     pipes.filter((l) => l.split).map((l) => [JSON.stringify([l.from, l.to]), l])
   );

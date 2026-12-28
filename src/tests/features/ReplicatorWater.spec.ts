@@ -59,7 +59,7 @@ it('separates dedicated water from gas, avoids auto hoses and honors closed valv
     routeWater(
       [tank, rep],
       {},
-      1,
+      0,
       {},
       { tank: 1 },
       1,
@@ -81,6 +81,7 @@ it('separates dedicated water from gas, avoids auto hoses and honors closed valv
   }
   const routes = feed([pipe, { ...pipe, id: 'gas', item: 'oxygen', from: 'gas' }]);
   expect(waterSpans(routes)('tank', 'rep')).toBeCloseTo(6);
+  expect(routes.get('tank')?.status).toBe('Discharging');
   expect(routes.get('tank')?.storedDelta).toBeCloseTo(-0.1);
   const data = newProduction();
   data.units.rep = processor();
@@ -91,9 +92,10 @@ it('separates dedicated water from gas, avoids auto hoses and honors closed valv
     circuits: routes,
     stored: { tank: 1 },
     disabled: {},
-    efficiency: 1,
+    efficiency: 0,
     level: 1,
   });
+  expect(flow.machines.get('tank')).toMatchObject({ label: '6 L/min', state: 'running' });
   expect(flow.machines.get('rep')).toMatchObject({ label: 'Incoming Water', follow: 'inlet' });
   expect(flow.lines.get('inlet')).toMatchObject({ label: '6 L/min', state: 'running' });
 });
