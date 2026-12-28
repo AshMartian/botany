@@ -27,6 +27,14 @@ for (const screen of [
       );
       await expect(page.locator('#loading_overlay')).toBeHidden();
       await fundDesign(page, 'replicator_01');
+      // Funding this layout fixture completes the gather objective. Dismiss its
+      // ordinary notice before collecting unobscured catalog captures.
+      const fixtureNotice = page.getByRole('button', {
+        name: 'Dismiss Quest complete',
+        exact: true,
+      });
+      await expect(fixtureNotice).toBeVisible();
+      await fixtureNotice.click();
       const stock = () =>
         page.evaluate(async () => {
           const bp = '/src/stores/buildingStore.ts',
@@ -111,6 +119,26 @@ for (const screen of [
       await page.screenshot({ path: info.outputPath(`ingredient-guide-${screen.name}.png`) });
       expect(await stock()).toEqual(before);
       const back = popover.getByRole('button', { name: 'Back to Storage Zone', exact: true });
+      // Do not let Playwright's action scrolling hide a clipped initial Back button.
+      await expect
+        .poll(async () => {
+          const button = await back.boundingBox(),
+            body = await popover.locator('.catalog-popover-body').boundingBox();
+          if (!button || !body) return false;
+          return (
+            button.x >= body.x &&
+            button.y >= body.y &&
+            button.x + button.width <= body.x + body.width + 1 &&
+            button.y + button.height <= body.y + body.height + 1 &&
+            (await back.evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return el.contains(
+                document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+              );
+            }))
+          );
+        })
+        .toBe(true);
       if (screen.touch) await back.tap();
       else await back.click();
       await expect(popover.getByTestId('resource-recipe-guide')).toHaveCount(0);
