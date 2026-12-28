@@ -15,11 +15,12 @@ export function finishHubCard(target: HubCardTarget) {
 export interface MachineSectionTarget {
   buildingId: string;
   section: string;
+  orderRecipe?: string;
 }
 /** Focus a task after a console transition without opening another dialog. */
 export const machineSectionTarget = shallowRef<MachineSectionTarget | null>(null);
-export function requestMachineSection(buildingId: string, section: string) {
-  machineSectionTarget.value = { buildingId, section };
+export function requestMachineSection(buildingId: string, section: string, orderRecipe?: string) {
+  machineSectionTarget.value = { buildingId, section, orderRecipe };
 }
 export function finishMachineSection(target: MachineSectionTarget) {
   if (machineSectionTarget.value === target) machineSectionTarget.value = null;

@@ -191,3 +191,36 @@ it('uses stored starter samples for planting without asking for a second trip to
   useMaterialStore().useStorage = false;
   expect(samples()).toEqual([false, false]);
 });
+
+it('distinguishes stored ore, manual loading, a saved cycle and a different order', () => {
+  const p = useProductionStore().data,
+    q = useQuestStore();
+  const goal = () => q.objectives.find((row) => row.id === 'processing');
+  build('replicator_01', 'first');
+  build('replicator_01', 'second');
+  build('storage_depot_01', 'storage');
+  unitFor(p, 'storage').stock.silica_ore = 2;
+  expect(goal()?.detail).toContain('Take 2 Silica Ore from Storage');
+  unitFor(p, 'first');
+  unitFor(p, 'second');
+  const { first, second } = p.units;
+  first.recipeId = 'craft_wire';
+  first.batches = 8;
+  second.stock.silica_ore = 2;
+  expect(goal()).toMatchObject({
+    inspectId: 'second',
+    orderRecipe: 'refine_silica_ore',
+    complete: false,
+  });
+  expect(goal()?.detail).toContain('Inputs ready');
+  Object.assign(second, { recipeId: 'refine_silica_ore', batches: 1, progress: 7.4 });
+  expect(goal()?.progress).toEqual([7, 20, 'powered seconds']);
+  second.queueSlot = -1;
+  expect(goal()?.section).toBe('queue');
+  useColonyStore().data.disabled.second = true;
+  expect(goal()).toMatchObject({ inspectId: 'first', section: 'queue' });
+  useColonyStore().data.disabled.first = true;
+  expect(goal()?.cue).toBe('enable');
+  expect(first.batches).toBe(8);
+  expect(second.batches).toBe(1);
+});

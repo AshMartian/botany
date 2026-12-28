@@ -19,7 +19,7 @@ import { duration } from '@/models/machines/SupplyRunway';
 import { worldPosition } from '@/models/machines/Spatial';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import { pointToObjective } from './guideTarget';
-import { activeOrder, journalOrder, questReward } from '@/models/QuestProgress';
+import { activeOrder, automaticRecipes, journalOrder, questReward } from '@/models/QuestProgress';
 import QuestIcon from './QuestIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -170,11 +170,8 @@ const visibility = computed(() => [
 ]);
 // References explain existing quest text; only questStore decides completion.
 const questRecipeReferences: Record<string, string[]> = {
-  processing: ['refine_iron_ore', 'refine_silica_ore', 'refine_iron', 'refine_silicon'],
   service: ['craft_maintenance_kit'],
-  'service-parts': ['craft_maintenance_kit'],
   'utility-refill': ['melt_water_ice'],
-  'ore-refining': ['refine_iron_ore', 'refine_silica_ore'],
   polar: ['melt_water_ice', 'cryogenic_wafers'],
 };
 const questItemReferences: Record<string, string[]> = {
@@ -184,8 +181,28 @@ const questItemReferences: Record<string, string[]> = {
   'ore-logistics': ['iron_ore', 'silica_ore'],
   polar: ['water_ice', 'frozen_co2'],
 };
+const orders = computed(() => automaticRecipes[selected.value?.id ?? '']);
+const suggestedRecipe = computed(() => selected.value?.orderRecipe && CraftingRegistry.getById(selected.value.orderRecipe));
+const nextLesson = computed(() => {
+  const row = selected.value;
+  if (!row?.complete || !claimed(row) || recovery.value) return;
+  const next = guidance.trackedObjective ?? quests.next;
+  return next && !next.complete && next.id !== row.id ? next : undefined;
+});
+async function continueLesson() {
+  const next = nextLesson.value;
+  if (!next) return;
+  search.value = '';
+  filter.value = 'all';
+  await nextTick();
+  await choose(next);
+  questList.value?.querySelector('[aria-current="true"]')?.scrollIntoView?.({block:'nearest'});
+}
+function opensOrder(id: string) {
+  return !!orders.value?.includes(id) && consoleAvailable.value;
+}
 const relatedRecipes = computed(() =>
-  (questRecipeReferences[selected.value?.id ?? ''] ?? []).flatMap((id) => {
+  (orders.value && target.value && !consoleAvailable.value ? [] : orders.value ?? questRecipeReferences[selected.value?.id ?? ''] ?? []).flatMap((id) => {
     const registered = CraftingRegistry.getById(id);
     return registered ? [registered] : [];
   })
@@ -223,11 +240,13 @@ function leaveJournal() {
   guidance.closeJournal();
   document.exitPointerLock?.();
 }
-function openConsole() {
-  if (!selected.value) return;
+function openConsole(orderRecipe?: string) {
+  const row = selected.value;
+  if (!row) return;
+  const goal = orderRecipe ? { ...row, orderRecipe, section:'production-panel' } : row;
   leaveJournal();
-  quests.openTarget(selected.value);
-  pointToObjective(selected.value);
+  quests.openTarget(goal);
+  pointToObjective(goal);
 }
 function showBlueprint() {
   if (!target.value || target.value.recipe || buildings.isPlacementPending) return;
@@ -238,6 +257,7 @@ function showBlueprint() {
   if (selected.value) pointToObjective({ ...selected.value, inspectId: undefined });
 }
 function showRecipe(id: string, batches = 1) {
+  if (opensOrder(id)) return openConsole(id);
   playtest.note('recipe-hint', id);
   leaveJournal();
   useMachineStore().closeMachine();
@@ -413,17 +433,23 @@ defineExpose({ dismissInfo });
           >
             <WorldBuildIcon name="center"/> {{ guidance.trackedQuestId === selected.id ? 'Stop tracking' : 'Track quest' }}</button
           ><button v-else-if="!claimed(selected)" class="claim" type="button" data-testid="quest-submit" @click="submit(selected)"><WorldBuildIcon name="collect"/>Turn in · +{{questReward(selected)}} XP</button>
-          <button v-if="consoleAvailable && !selected.recipeId" type="button" @click="openConsole"><WorldBuildIcon name="console"/>
+          <button v-if="nextLesson" class="next-step" data-testid="quest-continue" type="button" @click="continueLesson">
+            <QuestIcon :id="nextLesson.id"/>Next · {{ nextLesson.title }}
+          </button>
+          <button v-if="consoleAvailable && !selected.recipeId" type="button" @click="openConsole()"><WorldBuildIcon name="console"/>
+            <template v-if="orders && selected.section === 'queue'">Open Queue</template>
+            <template v-else-if="orders && selected.cue !== 'enable'">Open Orders<template v-if="suggestedRecipe && !selected.complete"> · {{suggestedRecipe.name}}</template></template>
+            <template v-else>
             {{
               selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
-            }}</button
+            }}</template></button
           ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId && (!plan?.ready || plan.ready.recipe.id === selected.recipeId)" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>Show craft recipe</button><button
             v-if="destination"
             type="button"
             data-testid="quest-destination"
             @click="markDestination"
           >
-            <WorldBuildIcon name="pin"/>Mark destination
+            <WorldBuildIcon name="pin"/>{{(selected.id === 'excavation' || orders) && selected.waypoint ? 'Mark ore vein' : 'Mark destination'}}
           </button>
         </div>
         </section>
@@ -507,7 +533,7 @@ defineExpose({ dismissInfo });
                 :data-testid="`show-recipe-${reference.id}`"
                 @click="showRecipe(reference.id)"
               >
-                Show recipe
+                {{ opensOrder(reference.id) ? 'Open in Orders' : 'Show recipe' }}
               </button>
             </div>
           </article>
@@ -603,7 +629,7 @@ defineExpose({ dismissInfo });
                 ><span aria-hidden="true">→</span
                 ><span>{{ source.outputQuantity }} {{ item.name }}</span>
               </div>
-              <button type="button" @click="showRecipe(source.id)">Show recipe</button>
+              <button type="button" @click="showRecipe(source.id)">{{ opensOrder(source.id) ? 'Open in Orders' : 'Show recipe' }}</button>
             </article></template
           ><template v-else-if="recipe"
             ><p>{{ recipe.description }}</p>
@@ -628,7 +654,7 @@ defineExpose({ dismissInfo });
                 {{ productionItem(recipe.outputItemId).name }}
               </button>
             </div>
-            <button type="button" @click="showRecipe(recipe.id)">Show recipe</button></template
+            <button type="button" @click="showRecipe(recipe.id)">{{ opensOrder(recipe.id) ? 'Open in Orders' : 'Show recipe' }}</button></template
           >
         </section>
         <p

@@ -1,5 +1,12 @@
 import type { QuestObjective } from '@/stores/questStore';
 
+// Only a completed machine cycle can satisfy these lessons.
+export const automaticRecipes: Partial<Record<string, readonly string[]>> = {
+  processing: ['refine_iron_ore', 'refine_silica_ore', 'refine_iron', 'refine_silicon'],
+  'ore-refining': ['refine_iron_ore', 'refine_silica_ore'],
+  'service-parts': ['craft_maintenance_kit'],
+};
+
 const projects: Record<string, string> = {
   service: 'logistics',
   'utility-refill': 'water',
