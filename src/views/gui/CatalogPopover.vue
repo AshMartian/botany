@@ -132,6 +132,9 @@ function escape(event: KeyboardEvent) {
   event.stopImmediatePropagation();
   close();
 }
+function pointerLeave() {
+  if (!panel.value?.contains(document.activeElement)) emit('leave');
+}
 function focusLeave(event: FocusEvent) {
   if (!panel.value?.contains(event.relatedTarget as Node | null)) emit('leave');
 }
@@ -189,7 +192,7 @@ onBeforeUnmount(stop);
       aria-modal="false"
       :aria-labelledby="(id || generatedId) + '-title'"
       @pointerenter="emit('enter')"
-      @pointerleave="emit('leave')"
+      @pointerleave="pointerLeave"
       @focusin="emit('enter')"
       @focusout="focusLeave"
       @keydown="panelKey"
