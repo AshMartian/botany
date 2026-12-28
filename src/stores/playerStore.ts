@@ -95,6 +95,8 @@ export interface WorldAction {
   detail?: string;
   delivery?: DeliveryRow[];
   disabled?: boolean;
+  /** Provider-owned work deadline; survives the ordinary input debounce. */
+  cooldown?: { readyAt: number; durationMs: number; pending?: boolean };
 }
 
 // Store state
@@ -371,7 +373,8 @@ export const usePlayerStore = defineStore('player', {
             action.alias === before.alias &&
             action.detail === before.detail &&
             isEqual(action.delivery, before.delivery) &&
-            action.disabled === before.disabled
+            action.disabled === before.disabled &&
+            isEqual(action.cooldown, before.cooldown)
           );
         })
       )

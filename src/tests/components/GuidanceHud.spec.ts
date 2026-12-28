@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { render, fireEvent } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import GuidanceHud from '@/views/gui/GuidanceHud.vue';
+import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -13,6 +14,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
+  // These guidance fixtures begin after the starter tool lesson.
+  useQuestStore().completed = ['starter-shovel'];
   vi.stubGlobal('scene', undefined);
   vi.stubGlobal(
     'ResizeObserver',

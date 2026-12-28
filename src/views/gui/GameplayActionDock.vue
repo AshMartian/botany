@@ -6,6 +6,7 @@
     aria-label="Tools and target actions"
   >
     <ToolSettingsOverlay />
+    <ResourceInspection />
     <CrosshairTooltip docked :placement="!!buildings.placementError" />
   </div>
 </template>
@@ -13,6 +14,7 @@
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
+import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();
@@ -41,6 +43,30 @@ const app = useAppStore();
 .gameplay-action-dock > :deep(*) {
   flex-shrink: 0;
 }
+.gameplay-action-dock > :deep(.tool-overlay) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow: hidden;
+}
+.gameplay-action-dock :deep(.tool-title) {
+  flex: none;
+}
+.gameplay-action-dock :deep(.tool-overlay .settings) {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.gameplay-action-dock > :deep(.resource-inspection) {
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
 :global(body:has(.touch-stop) .gameplay-action-dock) {
   --dock-bottom-space: 195px;
 }
@@ -50,22 +76,6 @@ const app = useAppStore();
     overflow: hidden;
     bottom: var(--touch-actions-clearance, calc(144px + env(safe-area-inset-bottom)));
     max-height: max(44px, calc(100dvh - var(--dock-top) - var(--touch-actions-clearance, 144px)));
-  }
-  .portrait-actions > :deep(.tool-overlay) {
-    display: flex;
-    flex-direction: column;
-    flex: 0 1 auto;
-    min-height: 44px;
-    overflow: hidden;
-  }
-  .portrait-actions :deep(.tool-title) {
-    flex: none;
-  }
-  .portrait-actions :deep(.tool-overlay .settings) {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
   }
   .portrait-actions > :deep(.crosshair-tooltip) {
     flex: none;

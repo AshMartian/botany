@@ -127,7 +127,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   p.data.ore = newOreState();
   p.data.ore.deposits[deposit().id] = deposit();
   const lesson = (id: string) => q.objectives.find((row) => row.id === id)?.complete;
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(35);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(36);
   expect(q.objectives.filter((row) => row.chapter === 'deep-resources')).toHaveLength(4);
   expect(
     q.objectives
@@ -160,7 +160,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   expect(
     q.objectives.filter((row) => row.chapter === 'deep-resources').every((row) => row.complete)
   ).toBe(true);
-  expect(q.next?.id).toBe('gather');
+  expect(q.next?.id).toBe('starter-shovel');
 });
 it('directs new surveys to crafted equipped equipment while retaining saved records during background commits', async () => {
   const p = useProductionStore(),

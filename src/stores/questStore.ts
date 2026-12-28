@@ -126,11 +126,24 @@ export const useQuestStore = defineStore('quests', {
       );
       const rows: QuestObjective[] = [
         {
+          id: 'starter-shovel',
+          title: 'Craft your first shovel',
+          progress: [Math.min(2, buildings.getResourceCount('Iron')), 2, 'Iron'],
+          detail:
+            'Pick up 2 loose Iron from the surface, then hand-craft a Survey Shovel. No Replicator, silicon or water needed. Select it on your hotbar to work the ground.',
+          recipeId: 'craft_shovel',
+          fundingMode: 'field-bootstrap',
+          complete:
+            this.completed.includes('gather') ||
+            has('replicator_01') ||
+            inventory.items.some((i) => i.quantity > 0 && (i.id === 'shovel' || i.id === 'auger')),
+        },
+        {
           id: 'gather',
           title: 'Gather your first feedstock',
           progress: [Math.min(3, regolith), 3, 'Regolith'],
           detail:
-            'Aim at bare ground a few metres ahead. Use Interact three times to gather Regolith.',
+            'Equip your Survey Shovel, aim at bare ground a few metres ahead and hold Interact to dig 3 Regolith for Terr-B.',
           complete: regolith >= 3 || has('replicator_01'),
         },
         {
@@ -166,9 +179,9 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'field-tools',
-          title: 'Assemble a Field Auger',
+          title: 'Upgrade to the Field Auger',
           detail:
-            'Use 3 loose Iron, 1 Wire and 2 Regolith. The mechanical auger digs ore without water or electronics.',
+            'Keep using the shovel and collecting loose Iron to reach colony level 3. Then assemble a Field Auger at Terr-B: 8 Iron, 3 Wire and 8 Regolith. It opens deep veins and tunnels; keep the shovel for precise surface work.',
           recipeId: 'assemble_field_auger',
           fundingMode: 'field-bootstrap',
           complete:
@@ -185,10 +198,11 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'power',
-          title: 'Build a Solar Array',
+          title: 'Build your first wind generator',
           detail:
-            'Mine Iron Ore and Silica Ore with the auger. Refine them, then make wafers, Wire and two cells. Build the array directly from the parts.',
-          blueprintId: 'solar_array_01',
+            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at Terr-B. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Its 18 kW powers Terr-C without silicon or water. Photovoltaic panels are a later silicon-based option.',
+          blueprintId: 'wind_turbine_01',
+          fundingMode: 'field-bootstrap',
           complete: generation > 0,
         },
         {
@@ -437,7 +451,7 @@ export const useQuestStore = defineStore('quests', {
               ? 'Scan for underground ore'
               : 'Equip the Portable Scanner',
           detail: !scanner
-            ? 'Use 2 loose Iron, 1 Wire and 2 Regolith to make a scanner. It finds the veins your auger can dig.'
+            ? 'After shovel work, craft Wire from loose Iron and a Portable Scanner at Terr-B. Survey before investing in the level-3 Field Auger.'
             : 'Equip the scanner in Terr-A. Return to the surface and use Interact on the ground. Stand still during the scan. Try another patch if no veins appear.',
           recipeId: !scanner ? 'craft_scanner' : undefined,
           fundingMode: 'field-bootstrap',
@@ -569,13 +583,18 @@ export const useQuestStore = defineStore('quests', {
         });
       }
       const coreOrder = [
+        'starter-shovel',
+        'starter-shovel',
         'gather',
         'replicator',
         'first-wire',
-        'field-tools',
-        'ore-survey',
-        'ore-extraction',
         'power',
+        'ore-survey',
+        'field-tools',
+        'ore-extraction',
+        'ore-survey',
+        'field-tools',
+        'ore-extraction',
         'ice-access',
         'water',
         'storage',

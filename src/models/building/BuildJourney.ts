@@ -8,10 +8,10 @@ import {
 } from '../machines/MachineSDK';
 
 export const BUILD_STAGES = [
-  { label: 'Field base', hint: 'Gather 3 Regolith and build a Replicator.' },
+  { label: 'Field base', hint: 'Hand-craft a shovel, dig 3 Regolith and build a Replicator.' },
   {
     label: 'Power grid',
-    hint: 'Refine surveyed ore and fabricate power components. Add generation as demand grows.',
+    hint: 'Start with silicon-free wind: surface aluminium or regolith recovery, Wire, Rotor Blades and an Alternator. Add silicon-based PV later.',
   },
   {
     label: 'Water & storage',
@@ -36,7 +36,7 @@ export const BUILD_STAGES = [
 ] as const;
 const stages = [
   ['replicator_01'],
-  ['solar_array_01', 'wind_turbine_01', 'power_pylon_01'],
+  ['wind_turbine_01', 'solar_array_01', 'power_pylon_01'],
   ['water_extractor_01', 'water_tank_01', 'storage_depot_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
   ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01'],
@@ -54,9 +54,11 @@ const stages = [
   ],
 ];
 const firstTools =
-  'After building Terr-B, gather 7 loose Iron + 4 Regolith. Craft Wire once, then assemble the Field Auger and craft a Portable Scanner.';
+  'Hand-craft a Survey Shovel from 2 loose Iron. After Terr-B, craft Wire and a Portable Scanner; the Field Auger unlocks at level 3.';
 const hints: Record<string, string> = {
   replicator_01: firstTools,
+  wind_turbine_01:
+    'First external power: 4 Aluminium + 2 Wire make an Alternator at Terr-B. Blades and wiring use loose Iron and Regolith; no silicon or powered Terr-C needed.',
   solar_array_01:
     'Refine both ores. Craft Silicon Wafers, then two Photovoltaic Cells. Keep 2 Wire and 1 Iron for the array.',
   water_extractor_01:
@@ -115,15 +117,30 @@ export function portableRecipe(
   );
 }
 const recipeGroups = [
-  ['craft_wire', 'assemble_field_auger', 'craft_scanner'],
+  ['craft_shovel', 'craft_wire', 'craft_scanner'],
   ['refine_iron_ore', 'refine_silica_ore'],
-  ['craft_silicon_wafer', 'craft_solar_cell', 'craft_rotor_blade', 'craft_power_core'],
+  [
+    'recover_aluminium',
+    'craft_alternator',
+    'craft_rotor_blade',
+    'craft_silicon_wafer',
+    'craft_solar_cell',
+    'craft_power_core',
+  ],
   ['melt_water_ice'],
   ['mix_concrete', 'mix_slag_concrete', 'craft_maintenance_kit'],
 ];
 const recipeHints: Record<string, string> = {
   craft_wire: firstTools,
-  assemble_field_auger: 'Craft the scanner next. Mark a vein, then equip the auger to dig.',
+  craft_shovel: firstTools,
+  assemble_field_auger:
+    'Level 3 · Terr-B required. Use the shovel for precise surface work; bore toward a surveyed vein for deep ore.',
+  craft_auger:
+    'Level 3 · Electronic auger build at Terr-B. Keep the shovel for precise surface work.',
+  recover_aluminium:
+    '8 Regolith makes 1 Aluminium at Terr-B without water or an external grid. Surface aluminium saves digging.',
+  craft_alternator:
+    '4 Aluminium + 2 Wire at Terr-B. Wind power uses this instead of a silicon-based Power Core.',
   craft_scanner:
     'Equip the scanner in Hand. Aim at the ground and use Interact. Stay still during the scan.',
   refine_iron_ore: 'Use Iron to make Wire. Reserve 1 Iron for the Solar Array.',

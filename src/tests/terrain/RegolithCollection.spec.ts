@@ -77,6 +77,8 @@ beforeEach(async () => {
   player = `scoop-${time}`;
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
+  await useInventoryStore().addItem(player, createCraftedItem('shovel'));
+  await useInventoryStore().equipItem(player, useInventoryStore().getItemById('shovel')!.stackId);
   const db = await openDB('game-terrain', 1, {
     upgrade(db) {
       db.createObjectStore('terrain-chunks');
@@ -92,6 +94,17 @@ afterEach(async () => {
   scene.dispose();
   engine.dispose();
   vi.restoreAllMocks();
+});
+
+it('does not excavate or grant XP with empty hands or a non-digging tool', async () => {
+  const pack = useInventoryStore();
+  pack.activeHotbarSlot = -1;
+  const earn = vi.spyOn(useColonyStore(), 'earn');
+  expect(collector.canInteract(hit())).toBe(false);
+  await collector.onInteract(hit());
+  expect(height()).toBe(10);
+  expect(quantity()).toBe(0);
+  expect(earn).not.toHaveBeenCalled();
 });
 
 it('provides compact signed item captions for digging and an unaffordable raise without changing its quote', async () => {
@@ -115,15 +128,12 @@ it('provides compact signed item captions for digging and an unaffordable raise 
   expect(height()).toBe(10);
 });
 
-it('removes actual native ground for a bare-hand item, and repeated clicks cannot award an uncut extra item', async () => {
+it('removes actual native ground with an owned shovel, and concurrent clicks cannot award an uncut extra item', async () => {
   const earn = vi.spyOn(useColonyStore(), 'earn');
   await Promise.all([collector.onInteract(hit()), collector.onInteract(hit())]);
   expect(height()).toBeCloseTo(9.62);
   expect(quantity()).toBe(1);
   expect(earn).toHaveBeenCalledExactlyOnceWith(1);
-  await collector.onInteract(hit());
-  expect(height()).toBeCloseTo(9.62);
-  expect(quantity()).toBe(1);
   time += 1100;
   await collector.onInteract(hit());
   expect(height()).toBeCloseTo(9.24);
@@ -275,18 +285,18 @@ it.each(['shovel', 'pickaxe'] as const)(
   }
 );
 
-it('refunds a hand scoop when its selected input changes while the inventory commit is pending', async () => {
+it('refunds a shovel stroke when its selected input changes while the inventory commit is pending', async () => {
   const pack = useInventoryStore();
   await pack.addItem(player, createCraftedItem('shovel'));
   const shovel = pack.getItemById('shovel')!;
   await pack.moveItem(player, shovel.stackId, { type: 'hotbar', index: 1 });
-  pack.activeHotbarSlot = -1;
+  pack.activeHotbarSlot = 1;
   const exclusive = pack.withExclusiveAccess.bind(pack);
   vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce((id, operation) =>
     exclusive(id, (commit) =>
       operation(async (items) => {
         const saved = await commit(items);
-        if (saved && items.some((i) => i.id === 'regolith')) pack.activeHotbarSlot = 1;
+        if (saved && items.some((i) => i.id === 'regolith')) pack.activeHotbarSlot = -1;
         return saved;
       })
     )
@@ -294,7 +304,7 @@ it('refunds a hand scoop when its selected input changes while the inventory com
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
-  expect(pack.loadout.hand?.id).toBe('shovel');
+  expect(pack.loadout.hand).toBeUndefined();
 });
 
 it('retains existing cave sources, fractional credit and ore/depletion while refusing their immutable native top', async () => {
