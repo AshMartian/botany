@@ -7,8 +7,11 @@ async function open(page: Page, touch = false) {
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
   await fundDesign(page, 'replicator_01');
-  if (touch) await page.getByRole('button', { name: 'Build', exact: true }).tap();
-  else {
+  if (touch) {
+    await page.getByTestId('tracked-quest').tap();
+    await page.getByRole('button', { name: 'Open build menu', exact: true }).tap();
+    await page.getByTestId('back-to-market').tap();
+  } else {
     await page.locator('#canvas').focus();
     await page.keyboard.press('b');
   }
@@ -42,7 +45,7 @@ test('drag a structure onto the terrain or cancel without spending materials', a
   const drag = async (id: string) => {
     const card = market.getByTestId('blueprint-' + id);
     await card.hover();
-    await expect(market.getByTestId('blueprint-cost')).toHaveAttribute('data-blueprint-id', id);
+    await expect(page.getByTestId('blueprint-cost')).toHaveAttribute('data-blueprint-id', id);
     await page.mouse.down();
     await page.mouse.move(360, 370, { steps: 5 });
     await expect(card).toHaveClass(/carrying/);
@@ -61,7 +64,7 @@ test('drag a structure onto the terrain or cancel without spending materials', a
     await page.getByTestId('back-to-market').click();
   }
   await market.getByTestId('blueprint-industrial_factory_01').focus();
-  await market.getByRole('button', { name: 'Plan in 3D' }).click();
+  await page.getByRole('button', { name: 'Plan in 3D' }).click();
   await assertPreview(page, 'industrial_factory_01');
   expect(await stock(page)).toEqual(before);
 });
@@ -73,7 +76,7 @@ test.describe('touch catalog', () => {
     await page.setViewportSize({ width: 906, height: 568 });
     await open(page, true);
     const market = page.getByTestId('structure-market');
-    const quote = market.getByTestId('blueprint-cost');
+    const quote = page.getByTestId('blueprint-cost');
     const rack = market.locator('.rack');
     const factory = market.getByTestId('blueprint-industrial_factory_01');
     for (const [width, height] of [
@@ -99,16 +102,16 @@ test.describe('touch catalog', () => {
       await expect(quote).toHaveAttribute('data-blueprint-id', 'industrial_factory_01');
       await quote.getByTestId('plan-blueprint').tap({ trial: true });
       await page.screenshot({ path: info.outputPath('market-' + width + '.png') });
-      await quote.getByRole('button', { name: 'Show building details' }).tap();
       await quote.getByRole('button', { name: 'How to supply' }).tap();
       await expect(quote).toContainText('Power Core');
       await expect
         .poll(() => quote.evaluate((el) => el.scrollWidth - el.clientWidth))
         .toBeLessThanOrEqual(1);
-      await quote.getByRole('button', { name: 'Back to structures' }).tap();
+      await page.getByRole('button', { name: 'Close Industrial Factory', exact: true }).tap();
       await market.getByTestId('blueprint-replicator_01').tap();
       await expect(quote.getByTestId('preview-blueprint')).toBeInViewport();
       expect(await quote.evaluate((el) => el.scrollTop)).toEqual(0);
+      await page.getByRole('button', { name: 'Close Replicator', exact: true }).tap();
     }
   });
   test('drag a design using the grip over the collapsed touch catalog', async ({ page }) => {
