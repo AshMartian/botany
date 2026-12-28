@@ -208,6 +208,7 @@ export class LiveMapExecutor {
             ...accumulator!.tile,
             rgba: accumulator!.tile.rgba.slice(),
             heights: accumulator!.tile.heights.slice(),
+            unavailable: accumulator!.tile.unavailable?.slice(),
           };
       this.retained = accumulator;
       this.retainedKey = job.key;

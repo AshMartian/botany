@@ -161,6 +161,18 @@ it('publishes loaded mesh/revision transitions before synchronous subscriber ree
   result.sync();
   expect(changes).toHaveLength(3);
 });
+it('invalidates top-face removal/restoration without requiring a position or normal revision change', () => {
+  const mesh: any = { metadata: { terrainNormalRevision: 1, volumeFaceMap: new Int32Array([0, 1]), volumeSourceIndices: [0, 1, 3, 0, 3, 2] } };
+  window.terrainManager = { loadedChunks: new Map([['0_0', { getMesh: () => mesh }]]) } as any;
+  const { result, changes } = source(); result.subscribe(() => result.sync());
+  mesh.metadata.volumeFaceMap = new Int32Array([0, -1]); result.sync();
+  expect(changes).toHaveLength(1);
+  mesh.metadata.volumeSourceIndices = [...mesh.metadata.volumeSourceIndices]; result.sync();
+  expect(changes).toHaveLength(2);
+  delete mesh.metadata.volumeFaceMap; delete mesh.metadata.volumeSourceIndices; result.sync();
+  expect(changes).toHaveLength(3);
+  expect(mesh.metadata.terrainNormalRevision).toBe(1);
+});
 it('prioritizes a loaded record under a small budget without repeated unretained-grid churn', () => {
   fixture.terrain.chunks['0_0'] = chunk();
   fixture.terrain.chunks['1_0'] = chunk();

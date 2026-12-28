@@ -36,6 +36,8 @@ export interface LiveMapTile {
   revision: number;
   rgba: Uint8ClampedArray;
   heights: Float32Array;
+  /** Explicit absent/unverified native tops. Heights stay NaN; never a cave-floor estimate. */
+  unavailable?: Uint8Array;
   coverage: { native: number; overview: number; missing: number };
   waterMode: 'none' | 'sea-preview';
 }
@@ -52,6 +54,8 @@ export interface LiveMapNativeTile {
   resolution: number;
   /** Snapshot of native gameplay grid, main vertices first; never transfer authority buffers. */
   positions?: Float32Array;
+  /** Two bits per grid cell: original first/second top triangle is still present. */
+  surfaceMask?: Uint8Array;
   /** RAW decode and grid construction occur in the raster worker. */
   raw?: ArrayBuffer;
   baseGrid?: Float32Array;

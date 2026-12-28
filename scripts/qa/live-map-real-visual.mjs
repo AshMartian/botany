@@ -1,6 +1,7 @@
 import {chromium} from '@playwright/test';
 import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
+async function main(){
 const [url,output]=process.argv.slice(2);
 if(!url||!output?.startsWith('/mnt/sammy/code/.codex-terraform-qa-20261227/'))throw Error('Explicit frozen production URL and external output required.');
 await mkdir(output,{recursive:true});
@@ -37,6 +38,8 @@ try{
  const drone=page.getByTestId('world-build-view');await drone.waitFor();
  await drone.getByRole('button',{name:'Manage',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('[data-testid=world-build-view]')?.getAttribute('data-camera')==='drone');
+ for(let i=0;i<3;i++)await drone.getByRole('button',{name:'Zoom out',exact:true}).click();
+ await page.waitForTimeout(350);
  await page.screenshot({path:path.join(output,'real-3d-base.png')});
  await drone.getByRole('button',{name:'Done',exact:true}).click();
  await page.getByRole('button',{name:'Open orbital atlas'}).click();
@@ -49,6 +52,9 @@ try{
  for(let i=0;i<20&&Number(await surface.getAttribute('data-detail-span'))>96;i++)await page.getByRole('button',{name:'Zoom in on surface'}).click();
  await page.getByRole('checkbox',{name:'Show potential inundation'}).uncheck();
  await page.waitForFunction(()=>{const s=document.querySelector('.surface-survey');return s?.dataset.mapRefinement==='fine'&&Number(s?.dataset.mapNative)>0},{},{timeout:60000});
+ await page.waitForFunction(()=>{const c=document.querySelector('.surface-survey canvas'),d=c?.liveMapSnapshot?.().diagnostics;return d&&d.pending===0&&d.active===0&&d.queued===0},{},{timeout:60000});
+ // Refinement acceptance precedes its180ms visual crossfade. Audit settled pixels.
+ await page.waitForTimeout(350);
  await page.screenshot({path:path.join(output,'real-surface-base.png')});
  const state=await surface.locator('canvas').evaluate(c=>{const s=c.liveMapSnapshot();return {view:s.view,diagnostics:s.diagnostics,tiles:s.tiles.map(t=>({key:t.key,coverage:t.coverage,heightMin:Math.min(...t.heights),heightMax:Math.max(...t.heights)}))}});
  await page.mouse.move(globe.x+globe.width*.5,globe.y+globe.height*.5);
@@ -58,3 +64,5 @@ try{
  if(errors.length)throw Error(errors.join('\n'));
  console.log('Real-source visual captures completed',JSON.stringify({renderer,range:state.tiles.map(t=>t.heightMax-t.heightMin),errors:errors.length}));
 }finally{await context.close();await browser.close();}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

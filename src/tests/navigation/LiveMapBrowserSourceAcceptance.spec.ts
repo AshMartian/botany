@@ -98,6 +98,17 @@ it('returns a detached presentation snapshot of the live grid without allowing c
   expect(authority[1]).toBe(42); expect(authority.byteLength).toBe(128 * 128 * 3 * 4);
   expect(fixture.modes).toEqual([]);
 });
+it('copies removed-top coverage alongside the live grid without changing or detaching authority metadata', async () => {
+  const positions = new Float32Array([0, 10, 0, 128, 10, 0, 0, 10, 128, 128, 10, 128]);
+  const faces = new Int32Array([0, -1]), indices = [0, 1, 3, 0, 3, 2];
+  const mesh = { metadata: { volumeFaceMap: faces, volumeSourceIndices: indices }, getTotalIndices: () => 3 };
+  window.terrainManager = { loadedChunks: new Map([['0_0', { getMutablePositions: () => positions, getResolution: () => 2, isFullyReady: () => true, getMesh: () => mesh }]]) } as any;
+  const tile = await create().native('raster', 0, 0, new AbortController().signal);
+  expect(tile?.surfaceMask).toEqual(new Uint8Array([1]));
+  if (!tile?.surfaceMask || !tile.positions) throw Error('Expected detached native coverage');
+  tile.surfaceMask[0] = 0; tile.positions[1] = 999;
+  expect(faces).toEqual(new Int32Array([0, -1])); expect(indices).toEqual([0, 1, 3, 0, 3, 2]); expect(positions[1]).toBe(10);
+});
 
 
 it.each([0, 575])('invalidates the full canonical pole stock row%s in geographic and native cap views without changing stocks', async (row) => {

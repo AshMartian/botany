@@ -84,6 +84,7 @@ export class LiveMapTileAdapter {
   private editCache = new Map<string, { edits: readonly LiveMapEditPatch[]; bytes: number }>();
   private editEpoch = 0;
   private editBytes = 0;
+  private readonly maxEditEntries = 32;
   private overviewBytes = 0;
   private pending = new Map<string, Pending>();
   private queue: Pending[] = [];
@@ -338,7 +339,7 @@ export class LiveMapTileAdapter {
           editEntry = { edits, bytes };
           this.editCache.set(editKey, editEntry);
           this.editBytes += bytes;
-          while (this.editBytes > this.maxSourceBytes && this.editCache.size) {
+          while ((this.editBytes > this.maxSourceBytes || this.editCache.size > this.maxEditEntries) && this.editCache.size) {
             const [key, entry] = this.editCache.entries().next().value!;
             this.editCache.delete(key);
             this.editBytes -= entry.bytes;
@@ -363,6 +364,7 @@ export class LiveMapTileAdapter {
                 (tile?.positions?.byteLength ?? 0) +
                 (tile?.raw?.byteLength ?? 0) +
                 (tile?.baseGrid?.byteLength ?? 0) +
+                (tile?.surfaceMask?.byteLength ?? 0) +
                 128,
             };
             this.nativeCache.set(key, entry);
@@ -386,7 +388,7 @@ export class LiveMapTileAdapter {
         this.globalKey = task.descriptor.key;
         this.globalDirty.clear();
       }
-      const bytes = tile.rgba.byteLength + tile.heights.byteLength;
+      const bytes = tile.rgba.byteLength + tile.heights.byteLength + (tile.unavailable?.byteLength ?? 0);
       if (bytes <= this.maxBytes) {
         this.cache.set(tile.key, { tile, bytes, descriptor: task.descriptor });
         this.cacheBytes += bytes;
@@ -533,6 +535,8 @@ export class LiveMapTileAdapter {
       sourceBytes: this.sourceBytes,
       overviewBytes: this.overviewBytes,
       editBytes: this.editBytes,
+      editEntries: this.editCache.size,
+      maxEditEntries: this.maxEditEntries,
       polarBytes: this.polarBytes,
       batchBytes: this.batchBytes,
       peakBatchBytes: this.peakBatchBytes,

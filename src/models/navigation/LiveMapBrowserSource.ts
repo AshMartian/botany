@@ -12,6 +12,7 @@ import type {
   LiveMapSource,
 } from './LiveMapTypes';
 import { liveMapAbort } from './LiveMapRaster';
+import { nativeSurfaceMask } from './LiveMapSurfaceCoverage';
 
 function address(key: string): { chart: TerrainChart; x: number; z: number } | null {
   const cap = /^cap-aeqd-v1:(north|south):(-?\d+)_(-?\d+)$/.exec(key),
@@ -192,7 +193,7 @@ export class LiveMapBrowserSource implements LiveMapSource {
   private snapshotBytes = 0;
   private snapshotFallbacks = 0;
   private readonly maxSnapshotBytes: number;
-  private loaded = new Map<string, { mesh: unknown; revision: number }>();
+  private loaded = new Map<string, { mesh: unknown; revision: number; faces: unknown; indices: unknown }>();
   private unwatch: () => void;
   private unaction: () => void;
   private unwatchPolar: () => void;
@@ -377,12 +378,13 @@ export class LiveMapBrowserSource implements LiveMapSource {
     for (const [key, chunk] of window.terrainManager?.loadedChunks ?? []) {
       const id = `${chart}:${key}`,
         mesh = chunk.getMesh(),
-        revision = mesh?.metadata?.terrainNormalRevision ?? 0;
+        revision = mesh?.metadata?.terrainNormalRevision ?? 0,
+        faces = mesh?.metadata?.volumeFaceMap, indices = mesh?.metadata?.volumeSourceIndices;
       present.add(id);
       const old = this.loaded.get(id);
-      if (!old || old.mesh !== mesh || old.revision !== revision) {
+      if (!old || old.mesh !== mesh || old.revision !== revision || old.faces !== faces || old.indices !== indices) {
         const [x, z] = key.split('_').map(Number);
-        this.loaded.set(id, { mesh, revision });
+        this.loaded.set(id, { mesh, revision, faces, indices });
         this.changed(chart, x, z);
       }
     }
@@ -451,13 +453,15 @@ export class LiveMapBrowserSource implements LiveMapSource {
     if (chart === getMapRuntimeFrame().chart) {
       const chunk = window.terrainManager?.loadedChunks.get(`${x}_${z}`),
         positions = chunk?.getMutablePositions();
-      if (chunk && positions && chunk.isFullyReady())
+      const metadata = chunk?.getMesh()?.metadata;
+      if (chunk && chunk.isFullyReady() && (positions || metadata?.volumeFaceMap || metadata?.volumeSourceIndices))
         return {
           chart,
           x,
           z,
           resolution: chunk.getResolution(),
-          positions: positions.slice(),
+          positions: positions?.slice(),
+          surfaceMask: positions ? nativeSurfaceMask(chunk.getResolution(), metadata?.volumeSourceIndices, metadata?.volumeFaceMap, chunk.getMesh()?.getTotalIndices?.()) : new Uint8Array((chunk.getResolution() - 1) ** 2),
           source: 'live',
         };
     }

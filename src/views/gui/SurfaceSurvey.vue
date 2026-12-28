@@ -15,6 +15,7 @@
     :data-map-native="mapDiagnostics.native"
     :data-map-overview="mapDiagnostics.overview"
     :data-map-missing="mapDiagnostics.missing"
+    :data-map-unavailable="mapDiagnostics.unavailable"
     :data-map-keys="mapDiagnostics.keys"
     :data-map-lod="visibleLod"
     :data-map-water="water ? 'sea-preview' : 'none'"
@@ -50,6 +51,7 @@
       >
       <span v-if="player"> · White: player</span
       ><span v-if="waypoint"> · Gold: saved waypoint</span>
+      <span v-if="mapDiagnostics.unavailable"> · Dark: surface unavailable; cave floor not mapped</span>
     </p>
   </div>
 </template>
@@ -165,6 +167,7 @@ interface LoadedTile {
   lod: number;
   image?: HTMLCanvasElement;
   previousImage?: HTMLCanvasElement;
+  hasUnavailable?: boolean;
   acceptedAt?: number;
   data?: LiveMapTile;
   controller?: AbortController;
@@ -198,7 +201,7 @@ const refinement = new MapDwellRefinement((stage, pixels) => {
 }, maxPixels);
 const adapter = getLiveMapTileAdapter();
 const visibleLod = ref(0);
-const mapDiagnostics = ref({ revision: 0, native: 0, overview: 0, missing: 0, keys: '', stale: 0 });
+const mapDiagnostics = ref({ revision: 0, native: 0, overview: 0, missing: 0, unavailable: false, keys: '', stale: 0 });
 const overviewState = ref('loading');
 const tileBounds = (tile: LoadedTile) => {const size=128*2**tile.lod;return {x:tile.x*size,z:tile.z*size,width:size,height:size};};
 const viewAspect = () => (canvas.value?.height ?? 1)/Math.max(1,canvas.value?.width ?? 1);
@@ -227,6 +230,7 @@ function updateDiagnostics() {
     native: ready.reduce((sum,tile)=>sum+tile.coverage.native,0),
     overview: ready.reduce((sum,tile)=>sum+tile.coverage.overview,0),
     missing: ready.reduce((sum,tile)=>sum+tile.coverage.missing,0),
+    unavailable: required.some(tile=>tile.hasUnavailable),
     keys: ready.map(tile=>tile.key).join(','),
     stale: required.filter(tile=>tile.stale).length,
   };
@@ -299,14 +303,15 @@ function drawMeasured(): void {
   const coarse = overview.getDiagnostics();
   overviewState.value = coarse.error ? 'stale-error' : coarse.stale ? 'loading' : 'current';
   if (coarse.error && detailSpan.value > 768)
-    status.value = `Coarse overview retained · refresh incomplete: ${coarse.error}`;
+    status.value = 'Surface retained · update incomplete';
   const detailOpacity = Math.max(0, Math.min(1, (768 - detailSpan.value) / 512));
   let imageryBounds: { left: number; top: number; right: number; bottom: number } | null = null;
   ctx.globalAlpha = detailOpacity;
   let fading = false;
+  let explicitUnavailable = false;
   for (const tile of [...tiles.values()].sort((a, b) => b.lod - a.lod)) {
-    if (!detailOpacity) break;
-    if (!tile.image) continue;
+    if (!detailOpacity && !tile.hasUnavailable) continue;
+    if (!tile.image || !inView(tile)) continue;
     const tileSize = 128 * 2 ** tile.lod;
     const p = screen(
       { x: tile.x * tileSize + tileSize / 2, z: tile.z * tileSize + tileSize / 2 },
@@ -324,17 +329,19 @@ function drawMeasured(): void {
       right: Math.max(imageryBounds?.right ?? left + sizeX, left + sizeX),
       bottom: Math.max(imageryBounds?.bottom ?? top + size, top + size),
     };
-    const fade = Math.min(1, (performance.now() - (tile.acceptedAt ?? 0)) / 180);
-    ctx.globalAlpha = detailOpacity;
-    if (tile.previousImage) ctx.drawImage(tile.previousImage, left, top, sizeX, size);
-    ctx.globalAlpha = detailOpacity * Math.max(0, fade);
+    explicitUnavailable ||= !!tile.hasUnavailable;
+    const fade = tile.hasUnavailable ? 1 : Math.min(1, (performance.now() - (tile.acceptedAt ?? 0)) / 180);
+    const opacity = tile.hasUnavailable ? 1 : detailOpacity;
+    ctx.globalAlpha = opacity;
+    if (tile.previousImage && !tile.hasUnavailable) ctx.drawImage(tile.previousImage, left, top, sizeX, size);
+    ctx.globalAlpha = opacity * Math.max(0, fade);
     ctx.drawImage(tile.image, left, top, sizeX, size);
     if (fade < 1) fading = true;
     else tile.previousImage = undefined;
   }
   if (fading) draw();
   const detailedCoverage = hasDetailedCoverage(width, height);
-  if (props.globeAvailable && imageryBounds && !detailedCoverage) {
+  if (props.globeAvailable && imageryBounds && !detailedCoverage && !explicitUnavailable) {
     // Feather the outer streamed sheet, never the shared edges between tiles.
     // Keep structures/labels/selection outside this imagery-only mask.
     const { left, top, right, bottom } = imageryBounds;
@@ -522,7 +529,7 @@ function reportHeight(): void {
       'height',
       props.selected,
       Number.isFinite(value) ? value : null,
-      data.coverage.native
+      data.unavailable?.[z * width + x] ? 'surface unavailable; cave floor not mapped' : data.coverage.native
         ? 'native terrain samples'
         : data.coverage.overview
           ? 'coarse elevation overview'
@@ -571,7 +578,8 @@ function loadTile(tile: LoadedTile): Promise<void> {
     )
     .then((data) => {
       if (controller.signal.aborted || tile.controller !== controller) return;
-      if (!data.coverage.native && !data.coverage.overview) return;
+      const hasUnavailable = !!data.unavailable?.some(value=>value!==0);
+      if (!data.coverage.native && !data.coverage.overview && !hasUnavailable) return;
       const bitmap = document.createElement('canvas');
       bitmap.width = data.width;
       bitmap.height = data.height;
@@ -580,7 +588,8 @@ function loadTile(tile: LoadedTile): Promise<void> {
       const pixels = ctx.createImageData(data.width, data.height);
       pixels.data.set(data.rgba);
       ctx.putImageData(pixels, 0, 0);
-      tile.previousImage = tile.image;
+      tile.hasUnavailable = hasUnavailable;
+      tile.previousImage = hasUnavailable ? undefined : tile.image;
       tile.image = bitmap;
       tile.data = data;
       tile.acceptedAt = performance.now();
@@ -630,7 +639,7 @@ function load(): Promise<void> {
 function loadStage(): Promise<void> {
   if (!props.active) return Promise.resolve();
   if (detailSpan.value > 768) {
-    status.value = 'Procedural elevation overview · zoom closer for native edited terrain';
+    status.value = 'Surface ready · zoom closer for detail';
     tileKey = '';
     draw();
     return Promise.resolve();
@@ -652,7 +661,7 @@ function loadStage(): Promise<void> {
   }
   tileKey = key;
   const currentRevision = ++revision;
-  status.value = 'Loading procedural surface tiles';
+  status.value = 'Loading surface detail';
   const visible = new Set<string>(),
     jobs: Promise<void>[] = [];
   const ordered = Array.from({length:9},(_,i)=>({x:wrap(chunk.x+(i%3)-1,Math.ceil(WorldManager.WORLD_WIDTH/size)),z:chunk.z+Math.floor(i/3)-1,lod})).filter(tile=>tile.z>=0&&tile.z<Math.ceil(WorldManager.WORLD_HEIGHT/size));
@@ -678,7 +687,7 @@ function loadStage(): Promise<void> {
     if (revision !== currentRevision || !props.active) return;
     const ready = [...visible].filter((id) => tiles.get(id)?.image).length;
     const stale = [...visible].filter((id) => tiles.get(id)?.stale).length;
-    status.value = `${ready}/${visible.size} procedural tiles · ${stale ? `${stale} retained or incomplete refreshes` : 'native edits with labelled coarse fallback'}`;
+    status.value = mapDiagnostics.value.unavailable ? 'Surface partly unavailable' : stale ? 'Surface retained · update incomplete' : ready === visible.size ? 'Surface ready' : 'Refining surface';
     updateDiagnostics();
     draw();
   });
@@ -952,7 +961,7 @@ onMounted(() => {
       maxVisibleTiles: 9,
       maxTiles: MAX_CACHE_TILES,
       retainedBytes: [...tiles.values()].reduce(
-        (sum, row) => sum + (row.data ? row.data.rgba.byteLength + row.data.heights.byteLength : 0),
+        (sum, row) => sum + (row.data ? row.data.rgba.byteLength + row.data.heights.byteLength + (row.data.unavailable?.byteLength ?? 0) : 0),
         0
       ),
       canvasCount: [...tiles.values()].reduce(
@@ -990,6 +999,7 @@ onMounted(() => {
                 error: tile.error ?? '',
                 heights: tile.data.heights.slice(),
                 rgba: tile.data.rgba.slice(),
+                unavailable: tile.data.unavailable?.slice(),
               },
             ]
           : []

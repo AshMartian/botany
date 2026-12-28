@@ -1,4 +1,5 @@
 import { mapRasterRows } from './MapRasterRows';
+import { nativeSurfaceAvailable } from './LiveMapSurfaceCoverage';
 import {
   prepareTerrainStyle,
   sampleTerrainStyle,
@@ -134,7 +135,9 @@ export async function renderLiveMap(
     splats.set(key, new Map(patch.splats.map((s) => [s.idx, s])));
   }
   const native = new Map<string, { positions: Float32Array; resolution: number }>();
+  const surfaces = new Map<string, { mask: Uint8Array; resolution: number }>();
   for (const tile of job.native) {
+    if (tile.surfaceMask) surfaces.set(address(tile.chart, tile.x, tile.z), { mask: tile.surfaceMask, resolution: tile.resolution });
     let positions = tile.positions,
       resolution = tile.resolution;
     if (!positions && tile.baseGrid)
@@ -227,7 +230,7 @@ export async function renderLiveMap(
   const sample = (
     outputX: number,
     outputZ: number
-  ): { height: number | null; detailed: boolean; moss: number; dug: number } => {
+  ): { height: number | null; detailed: boolean; moss: number; dug: number; unavailable?: boolean } => {
     const geographic = job.geographic
       ? normalizeGeographic({ x: outputX, z: outputZ })
       : unprojectTerrain({ x: outputX, z: outputZ }, job.chart);
@@ -244,6 +247,9 @@ export async function renderLiveMap(
       localZ = p.z - tz * 128,
       tile = native.get(key),
       patch = patches.get(key);
+    const surface = surfaces.get(key);
+    if (surface && !nativeSurfaceAvailable(surface.mask, surface.resolution, localX, localZ))
+      return { height: null, detailed: false, moss: 0, dug: 0, unavailable: true };
     let height = tile
       ? sampleHeight(tile.positions, tile.resolution, 128, localX, localZ)
       : base(chart, p.x, p.z);
@@ -312,6 +318,7 @@ export async function renderLiveMap(
   };
   const dx = job.bounds.width / job.width,
     dz = job.bounds.height / job.height;
+  let unavailable: Uint8Array | undefined;
   await mapRasterRows(job.bounds,job.width,job.height,(x,z)=>sample(x,z),(col,row,height,moss,dug,detailed,left,right,top,bottom)=>{
       const x=job.bounds.x+(col+.5)*dx,z=job.bounds.z+(row+.5)*dz,i=row*job.width+col;
       heights[i]=height;
@@ -324,7 +331,12 @@ export async function renderLiveMap(
       const preview=job.seaLevel!==undefined&&height<=job.seaLevel;
       for(let c=0;c<3;c++)rgba[i*4+c]=preview?color[c]*light*.35+[35,148,207][c]*.65:color[c]*light;
       rgba[i*4+3]=255;
-  },yieldControl,cancelled);
+  },yieldControl,cancelled,(col,row)=>{
+    unavailable ??= new Uint8Array(job.width*job.height);
+    const i=row*job.width+col;unavailable[i]=1;
+    // Opaque unknown surface, never an old roof or a fabricated cave floor.
+    rgba.set([28,36,44,255],i*4);
+  });
   coverage.missing=job.width*job.height-coverage.native-coverage.overview;
   if (cancelled()) throw liveMapAbort();
   return {
@@ -339,6 +351,7 @@ export async function renderLiveMap(
     revision: job.revision,
     rgba,
     heights,
+    unavailable,
     coverage,
     waterMode: job.seaLevel === undefined ? 'none' : 'sea-preview',
   };

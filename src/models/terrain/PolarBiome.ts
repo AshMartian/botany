@@ -128,6 +128,7 @@ export function filteredDustMantle(point: PolarPoint, footprint = 1): number {
   }
   const macro = 1 - smooth(8, 52, footprint),
     detail = 1 - smooth(2, 10, footprint);
+  if (macro === 0 && detail === 0) return 0.5;
   let value = 0;
   // Fixed four-tap footprint and octave attenuation prevent the9m mantle from aliasing at16m/pixel.
   for (const [ox, oz] of dustTaps) {

@@ -16,6 +16,7 @@ const reply = (id: number, tile: LiveMapTile) =>
   scope.postMessage({ id, tile, style: terrainStyleDiagnostics() }, [
     tile.rgba.buffer,
     tile.heights.buffer,
+    ...(tile.unavailable ? [tile.unavailable.buffer] : []),
   ]);
 let lastStyle = '';
 const yieldWorker = async () => {
@@ -59,6 +60,7 @@ scope.onmessage = (event) => {
         ...accumulator.tile,
         rgba: accumulator.tile.rgba.slice(),
         heights: accumulator.tile.heights.slice(),
+        unavailable: accumulator.tile.unavailable?.slice(),
       };
       reply(id, tile);
       return;

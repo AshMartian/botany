@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
 import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
 const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>() }));
@@ -279,5 +279,41 @@ test('reports refinement from the visible base rather than an offscreen finished
   expect(surface.getAttribute('data-map-refinement')).toBe('fine');
   expect(surface.getAttribute('data-center-x')).toBe('800');
   expect(surface.getAttribute('data-center-z')).toBe('4640');
+  view.unmount();
+});
+
+test('accepts fully unavailable native tops and paints them opaquely without an old-roof fade', async () => {
+  const alphas: number[] = [], state: Record<string, unknown> = { globalAlpha: 1 };
+  const ctx = new Proxy(state, {
+    get: (target, key) => key === 'drawImage' ? () => alphas.push(Number(target.globalAlpha))
+      : key === 'measureText' ? () => ({ width: 10 })
+      : key === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) })
+      : Reflect.get(target, key) ?? (() => undefined),
+    set: (target, key, value) => Reflect.set(target, key, value),
+  });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  liveTiles.request.mockImplementation((r: any) => Promise.resolve({ ...r,
+    key: `${r.lod}:${r.x}:${r.z}:${r.pixels}`, width: r.pixels, height: r.pixels,
+    bounds: { x: r.x * 128 * 2 ** r.lod, z: r.z * 128 * 2 ** r.lod, width: 128 * 2 ** r.lod, height: 128 * 2 ** r.lod },
+    rgba: new Uint8ClampedArray(r.pixels * r.pixels * 4).fill(255), heights: new Float32Array(r.pixels * r.pixels).fill(NaN),
+    unavailable: new Uint8Array(r.pixels * r.pixels).fill(1), coverage: { native: 0, overview: 0, missing: r.pixels * r.pixels }, revision: 2, waterMode: 'none',
+  }));
+  const view = setup({ initialSpan: 128, entrySpan: 128 });
+  await view.rerender({ globeAvailable: true, selected: { x: 800, z: 4608 } });
+  const surface = view.container.querySelector('.surface-survey');
+  await waitFor(() => expect(surface?.getAttribute('data-map-unavailable')).toBe('true'));
+  expect(surface?.getAttribute('data-map-native')).toBe('0');
+  expect(Number(surface?.getAttribute('data-map-missing'))).toBeGreaterThan(0);
+  expect(view.getByRole('status').textContent).toContain('cave floor not mapped');
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapDiagnostics: () => any; liveMapSnapshot: () => any };
+  const diagnostics = canvas.liveMapDiagnostics(), snapshot = canvas.liveMapSnapshot();
+  expect(snapshot.tiles.length).toBeGreaterThan(0);
+  expect(diagnostics.canvasCount).toBe(snapshot.tiles.length);
+  expect(diagnostics.retainedBytes).toBe(snapshot.tiles.reduce((sum: number, tile: any) => sum + tile.width * tile.height * 9, 0));
+  alphas.length = 0;
+  await fireEvent.click(view.getByLabelText('Zoom in on surface'));
+  await waitFor(() => expect(alphas.length).toBeGreaterThan(0));
+  expect(alphas.every(alpha => alpha === 1)).toBe(true);
+  expect((view.emitted('height') as unknown[][] | undefined)?.some(row => row[1] === null && row[2] === 'surface unavailable; cave floor not mapped')).toBe(true);
   view.unmount();
 });

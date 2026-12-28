@@ -120,8 +120,12 @@ async function inventorySnapshot(page: Page) {
 }
 async function focusGameplay(page: Page) {
   const viewport = page.viewportSize()!;
-  // Ordinary pointer input on the unobstructed world/look area, not a DOM focus override.
-  await page.mouse.click(viewport.width * .6, viewport.height * .52);
+  // Right-drag is ordinary look input. A primary world click can now legitimately
+  // open the habitat under the pointer, especially in a short landscape viewport.
+  await page.mouse.move(viewport.width * .6, viewport.height * .52);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(viewport.width * .6 + 4, viewport.height * .52, { steps: 2 });
+  await page.mouse.up({ button: 'right' });
 }
 async function heldMovementOpensJournal(page: Page) {
   const joystick = page.getByLabel('Movement joystick', { exact: true });

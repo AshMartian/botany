@@ -248,6 +248,7 @@ interface GlobeTerrainTile {
   revision: number;
   acceptedAt: number;
   ready: boolean;
+  hasUnavailable?: boolean;
 }
 export default class PlanetRenderer {
   private engine: Engine;
@@ -496,7 +497,7 @@ export default class PlanetRenderer {
     if (
       this.disposed ||
       entry.controller.signal.aborted ||
-      (!data.coverage.native && !data.coverage.overview)
+      (!data.coverage.native && !data.coverage.overview && !data.unavailable?.some(Boolean))
     )
       return;
     if (entry.texture.getSize().width !== data.width)
@@ -509,6 +510,8 @@ export default class PlanetRenderer {
     entry.revision = data.revision;
     entry.acceptedAt = performance.now();
     entry.ready = true;
+    entry.hasUnavailable = !!data.unavailable?.some(Boolean);
+    if (entry.hasUnavailable) entry.material.alpha = 1;
     entry.mesh.setEnabled(true);
     entry.mesh.metadata = {
       terrainSource: 'procedural-elevation',
@@ -516,13 +519,14 @@ export default class PlanetRenderer {
       revision: data.revision,
       coverage: { ...data.coverage },
       waterMode: data.waterMode,
+      surfaceUnavailable: entry.hasUnavailable,
     };
   }
   private streamTerrain(): void {
     if (this.disposed || !this.visible) return;
     const now = performance.now();
     for (const entry of this.terrainTiles.values())
-      if (entry.ready) entry.material.alpha = Math.min(1, (now - entry.acceptedAt) / 180);
+      if (entry.ready) entry.material.alpha = entry.hasUnavailable ? 1 : Math.min(1, (now - entry.acceptedAt) / 180);
     if (now - this.lastTerrainStream < 200) return;
     this.lastTerrainStream = now;
     const view = this.getGroundView();

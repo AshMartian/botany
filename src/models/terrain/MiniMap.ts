@@ -31,6 +31,7 @@ interface ProceduralMiniTile {
   data?: LiveMapTile;
   acceptedAt: number;
   fine: boolean;
+  hasUnavailable?: boolean;
 }
 export default class MiniMap {
   private scene: BabylonScene;
@@ -419,7 +420,8 @@ export default class MiniMap {
     fine: boolean
   ): void {
     if (this.disposed || tile.controller?.signal.aborted || (!fine && tile.fine)) return;
-    if (!data.coverage.native && !data.coverage.overview) return;
+    const hasUnavailable = !!data.unavailable?.some(Boolean);
+    if (!data.coverage.native && !data.coverage.overview && !hasUnavailable) return;
     const bitmap = this.tileBitmap(data);
     if (!bitmap) return;
     const cropped = document.createElement('canvas');
@@ -438,12 +440,14 @@ export default class MiniMap {
       128
     );
     tile.previous?.dispose();
-    tile.previous = tile.image;
+    if (hasUnavailable) tile.image?.dispose();
+    tile.previous = hasUnavailable ? undefined : tile.image;
     tile.image = this.canvasImage(cropped);
     tile.image.alpha = tile.previous ? 0 : 1;
     tile.acceptedAt = performance.now();
     tile.frame.addControl(tile.image);
     tile.data = data;
+    tile.hasUnavailable = hasUnavailable;
     tile.fine = fine;
     const visible = [...this.proceduralTiles.values()].filter((row) =>
       this.mapGrid.children.includes(row.frame)
@@ -465,6 +469,7 @@ export default class MiniMap {
         { native: 0, overview: 0, missing: 0 }
       ),
       waterMode: 'none',
+      surfaceUnavailable: visible.some(row => row.hasUnavailable),
     };
   }
   private updateMapTiles(centerChunkX: number, centerChunkZ: number): void {
@@ -601,7 +606,7 @@ export default class MiniMap {
       tileCount: entries.length,
       maxTiles: 18,
       retainedBytes: entries.reduce(
-        (sum, row) => sum + (row.data ? row.data.rgba.byteLength + row.data.heights.byteLength : 0),
+        (sum, row) => sum + (row.data ? row.data.rgba.byteLength + row.data.heights.byteLength + (row.data.unavailable?.byteLength ?? 0) : 0),
         0
       ),
       canvasCount:
