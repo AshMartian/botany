@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import UpcomingOrders from './UpcomingOrders.vue';
 import { starterNames, starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -17,7 +18,7 @@ import {
 import { BATTERY_KWH, BAY_KW, IDLE_KW } from '@/models/machines/FactoryEnergy';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
 import {
@@ -41,7 +42,9 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
 
-const props = defineProps<{ siteId: string; initialBay?: number }>();
+const props = defineProps<{ siteId: string; initialBay?: number; inspectorDraft?: boolean }>();
+const inspector = useBuildingInspectorStore();
+const retained = props.inspectorDraft ? inspector.session(props.siteId).factory : undefined;
 const emit = defineEmits<{ route: [item: string, inbound: boolean] }>();
 const production = useProductionStore(),
   materials = useMaterialStore(),
@@ -57,8 +60,8 @@ const belts = computed(() => unit.value?.belts ?? []);
 const meter = computed(() => unit.value?.meter);
 const entry = useBuildingStore().worldBuild;
 const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
-const editing = ref(!!focusBelt);
-const starter = ref<FactoryStarter>('ore');
+const editing = ref(retained?.editing ?? !!focusBelt);
+const starter = ref<FactoryStarter>(retained?.starter ?? 'ore');
 const line = computed(() => starterLine(starter.value, expanded.value));
 const quantities = (record: Record<string, number>, byId = false) =>
   Object.entries(record)
@@ -99,14 +102,15 @@ const custom = computed(() =>
   })
 );
 const index = ref(
-    props.initialBay ??
+    retained?.index ??
+      props.initialBay ??
       (focused ? Math.max(0, focused.to, focused.to === -1 ? focused.from : 0) : 0)
   ),
-  choice = ref<BayKind>('mill'),
-  recipeId = ref(''),
-  batches = ref(1);
+  choice = ref<BayKind>(retained?.kind ?? 'mill'),
+  recipeId = ref(retained?.recipe ?? ''),
+  batches = ref(retained?.batches ?? 1);
 const selected = computed(() => bays.value[index.value]);
-const draft = ref<MachinePose>();
+const draft = ref<MachinePose>(retained?.pose ? { ...retained.pose } : undefined);
 const pose = computed(() => draft.value ?? machinePose(index.value, selected.value));
 const error = computed(() => placementError(bays.value, index.value, pose.value, expanded.value));
 const attached = computed(() =>
@@ -216,9 +220,21 @@ const inputs = computed(() => {
 });
 
 // Track stable values, since simulation commits replace state on every tick.
+let mounting = true;
 watch(
   [index, () => selected.value?.kind, () => selected.value?.recipeId],
   () => {
+    if (mounting) {
+      mounting = false;
+      if (
+        retained &&
+        retained.baselineKind === selected.value?.kind &&
+        retained.baselineRecipe === (selected.value?.recipeId ?? '')
+      )
+        return;
+      // A different live machine/order invalidates a retained local pose/order draft.
+      if (retained) draft.value = undefined;
+    }
     const options = recipes.value.filter((r) => recipeFitsBelts(r, index.value, belts.value));
     recipeId.value =
       selected.value?.recipeId ||
@@ -231,6 +247,27 @@ watch(
   },
   { immediate: true }
 );
+// Shared inspector hosts opt in; standalone consoles retain their local-only drafts.
+function retainDraft() {
+  if (!props.inspectorDraft) return;
+  inspector.session(props.siteId).factory = {
+    index: index.value,
+    kind: choice.value,
+    recipe: recipeId.value,
+    batches: batches.value,
+    editing: editing.value,
+    starter: starter.value,
+    pose: draft.value ? { ...draft.value } : undefined,
+    baselineKind: selected.value?.kind,
+    baselineRecipe: selected.value?.recipeId ?? '',
+  };
+}
+watch([index, choice, recipeId, batches, editing, starter, draft], retainDraft, {
+  deep: true,
+  immediate: true,
+});
+onBeforeUnmount(retainDraft);
+
 function select(i: number) {
   if (i !== index.value) draft.value = undefined;
   index.value = i;
