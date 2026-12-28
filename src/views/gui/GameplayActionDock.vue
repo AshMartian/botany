@@ -6,6 +6,7 @@
     aria-label="Tools and target actions"
   >
     <ToolSettingsOverlay />
+    <ResourceInspection />
     <CrosshairTooltip docked :placement="!!buildings.placementError" />
   </div>
 </template>
@@ -13,6 +14,7 @@
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
+import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();

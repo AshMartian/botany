@@ -78,7 +78,7 @@ it('prioritizes essential replacement over an earlier ore replacement and an unc
   expect(q.next?.id).toBe('replace:water');
   c.data.shortage.active = false;
   expect(q.next?.id).toBe('service');
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(33);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(34);
 });
 it('offers existing water and food goals as transient recovery guidance after their lessons were remembered', () => {
   const c = useColonyStore(),
@@ -92,9 +92,9 @@ it('offers existing water and food goals as transient recovery guidance after th
   q.remember();
   expect(q.completed).toEqual(['water', 'food']);
   expect(q.objectives.find((row) => row.id === 'food')?.complete).toBe(true);
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(33);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(34);
   c.data.shortage.active = false;
-  expect(q.next?.id).toBe('gather');
+  expect(q.next?.id).toBe('starter-shovel');
 });
 it.each<OreItemId>(['iron_ore', 'silica_ore'])(
   'requires recovered %s rather than overburden or a different ore for replacement completion',
@@ -145,7 +145,7 @@ it('keeps live shortage reasons/countdown in the composite HUD without duplicati
   const view = render({ components: { GuidanceHud, FieldSurvey }, template: '<GuidanceHud /><FieldSurvey />' });
   expect(view.getAllByTestId('guidance-hud')).toHaveLength(1);
   expect(view.queryByTestId('essential-shortage-alert')).toBeNull();
-  expect(view.getByTestId('guidance-hud').textContent).toContain('Gather your first feedstock');
+  expect(view.getByTestId('guidance-hud').textContent).toContain('Craft your first shovel');
   expect((view.queryByTestId('field-survey')?.textContent ?? '')).not.toContain('Next:');
   c.data.shortage = { active: true, remaining: 21, elapsed: 39, evacuated: 0 };
   c.data.shortageReasons = ['Drinking water', 'Food'];
@@ -164,6 +164,6 @@ it('keeps live shortage reasons/countdown in the composite HUD without duplicati
   guidance.setVisibility('quests', true);
   await nextTick();
   expect(view.queryByRole('alert')).toBeNull();
-  expect(view.getByTestId('guidance-hud').textContent).toContain('Gather your first feedstock');
+  expect(view.getByTestId('guidance-hud').textContent).toContain('Craft your first shovel');
   expect((view.queryByTestId('field-survey')?.textContent ?? '')).not.toContain('Next:');
 });

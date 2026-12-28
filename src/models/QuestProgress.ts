@@ -50,6 +50,7 @@ export function activeOrder(
 export function questReward(q: QuestObjective) {
   if (q.optional) return 5;
   switch (q.id) {
+    case 'starter-shovel':
     case 'gather':
     case 'replicator':
     case 'field-tools':

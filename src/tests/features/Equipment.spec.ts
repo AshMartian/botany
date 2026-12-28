@@ -135,3 +135,30 @@ it('puts a held tool away with a full inventory and keeps its quick slot', async
   inv.setActiveHotbarSlot(-1);
   expect(inv.activeHotbarItem).toBeUndefined();
 });
+
+it('hand-crafts a starter shovel from two loose iron without a station, silicon, water or regolith', async () => {
+  const buildings = useBuildingStore();
+  await give('iron', 2);
+  expect(buildings.placedBuildings).toHaveLength(0);
+  expect((await buildings.craftRecipe('craft_shovel')).success).toBe(true);
+  expect(useInventoryStore().items.map((i) => [i.id, i.quantity])).toEqual([['shovel', 1]]);
+});
+it.each(['assemble_field_auger', 'craft_auger'])('gates %s at level three for hand and automatic orders while preserving owned legacy tools', async (id) => {
+  const buildings = useBuildingStore(), colony = useColonyStore(), pack = useInventoryStore();
+  buildings.placedBuildings.push(site('replicator_01'));
+  for (const [input, amount] of Object.entries(recipeInputs(id))) await give(input as CraftableItemId, amount);
+  colony.data.xp = levelStart(3) - 1;
+  const before = JSON.stringify(pack.items);
+  expect(await buildings.craftRecipe(id)).toMatchObject({ success: false });
+  expect(JSON.stringify(pack.items)).toBe(before);
+  const state = newProduction(), stock = recipeInputs(id);
+  state.units.station = { recipeId: id, stock: { ...stock }, progress: 0, batches: 1 };
+  for (let i = 0; i < 25; i++) advanceProduction(state, [site('replicator_01')], () => 1, {}, undefined, 60, 2);
+  expect(state.units.station.stock).toEqual(stock);
+  expect(state.units.station.batches).toBe(1);
+  colony.data.xp = levelStart(3);
+  expect((await buildings.craftRecipe(id)).success).toBe(true);
+  colony.data.xp = 0;
+  expect(await pack.equipItem(player, pack.getItemById('auger')!.stackId)).toBe(true);
+  expect(pack.loadout.hand?.id).toBe('auger');
+});

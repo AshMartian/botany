@@ -64,10 +64,10 @@ it('orders mechanical bootstrap, ore, power components and real ice before wet f
   const recipes = CraftingRegistry.getAllRecipes();
   const ordered = orderRecipes(recipes);
   expect(ordered.map((r) => r.id).slice(0, 4)).toEqual([
+    'craft_shovel',
     'craft_wire',
-    'assemble_field_auger',
+    'craft_scanner',
     'refine_iron_ore',
-    'refine_silica_ore',
   ]);
   expect(ordered).toHaveLength(recipes.length);
   const index = (id: string) => ordered.findIndex((r) => r.id === id);
@@ -80,5 +80,5 @@ it('orders mechanical bootstrap, ore, power components and real ice before wet f
   const wet = recipes.find((r) => r.id === 'refine_iron');
   if (!wet) throw Error('Missing wet recipe');
   expect(recipeJourney(wet).hint).toMatch(/15 Regolith.*1 Water/);
-  expect(recipeJourney(ordered[0]).hint).toMatch(/5 loose Iron.*2 Regolith/);
+  expect(recipeJourney(ordered[0]).hint).toMatch(/2 loose Iron.*hand-crafted shovel/);
 });

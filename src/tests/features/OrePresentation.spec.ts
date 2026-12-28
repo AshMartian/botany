@@ -138,6 +138,7 @@ it('tints actual CSG faces, grounds only known survey stakes, and preserves auth
   expect(ground.getVerticesData('tbOreWeights')).toBeNull();
   const stake = scene.getTransformNodeByName('ore-survey:' + d.id)!;
   expect(stake.position.y).toBeCloseTo(10);
+  expect(stake.getChildMeshes().every((m) => m.isPickable && m.metadata?.oreBeacon === d.id)).toBe(true);
   expect(scene.getTransformNodeByName('ore-survey:inactive-chart')).toBeNull();
   WorldManager.setGlobalPlayerPosition(origin.add(new Vector3(16, 0, 0)));
   ground.position.x = -16;

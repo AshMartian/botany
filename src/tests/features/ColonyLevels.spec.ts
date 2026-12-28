@@ -64,7 +64,7 @@ it('turns in once even if the preferences are lost and never credits a failed wr
 });
 it('lists open objectives by activation, then recent completions, then future goals', () => {
   const q = useQuestStore();
-  q.completed = ['replicator', 'water'];
+  q.completed = ['starter-shovel', 'replicator', 'water'];
   q.remember();
   const active = activeIds(q.objectives, q.next);
   expect(active).toContain('gather');
