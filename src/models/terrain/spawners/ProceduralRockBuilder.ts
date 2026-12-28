@@ -488,7 +488,7 @@ export function createProceduralIceVentMesh(
 /**
  * Computes a tangent-space normal map RGBA buffer from a scalar heightfield using Sobel gradients.
  */
-function buildNormalMapFromHeightfield(
+export function buildNormalMapFromHeightfield(
   heights: Float32Array,
   size: number,
   strength: number
@@ -679,7 +679,7 @@ export function generateIceVentTextureBuffers(
   return { size, albedo, metallicRoughness, normal };
 }
 
-function createTiledRawTexture(
+export function createTiledRawTexture(
   data: Uint8Array,
   size: number,
   scene: Scene,
