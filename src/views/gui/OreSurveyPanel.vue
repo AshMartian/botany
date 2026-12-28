@@ -4,27 +4,16 @@
     data-testid="ore-survey-panel"
     aria-labelledby="ore-survey-title"
   >
-    <h3 id="ore-survey-title" tabindex="-1">Terr-A · Underground ore survey</h3>
+    <h3 id="ore-survey-title" tabindex="-1">Terr-A · Saved discoveries</h3>
     <p>
-      Scan loaded ground within {{ ORE_SURVEY_RANGE }} m for finite Iron Ore and Silica Ore veins.
+      Review recorded Iron Ore and Silica Ore veins. New scans require an equipped Portable Scanner.
       Mark a surface site, recover raw ore, then refine it in Terr-B.
     </p>
     <p v-if="!production.ready">Loading saved ore records…</p>
     <button v-if="!production.ready" type="button" :disabled="!!pending" @click="run('load')">
       {{ pending === 'load' ? 'Loading saved survey…' : 'Retry saved survey' }}
     </button>
-    <button
-      v-else
-      ref="surveyButton"
-      type="button"
-      :disabled="!!pending"
-      data-testid="ore-survey-button"
-      @click="run('survey')"
-    >
-      {{
-        pending === 'survey' ? 'Surveying loaded ground…' : `Survey within ${ORE_SURVEY_RANGE} m`
-      }}
-    </button>
+    <SurveyJournal />
     <p class="survey-feedback" role="status" aria-live="polite" data-testid="ore-survey-status">
       {{ feedback }}
     </p>
@@ -79,13 +68,10 @@
   </MachineJobPanel>
 </template>
 <script setup lang="ts">
+import SurveyJournal from './SurveyJournal.vue';
 import { computed, nextTick, ref } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
-import {
-  ORE_SURVEY_RANGE,
-  ORE_MIN_DRILL_DISTANCE,
-  ORE_DRILL_RANGE,
-} from '@/models/terrain/OreCoordinates';
+import { ORE_MIN_DRILL_DISTANCE, ORE_DRILL_RANGE } from '@/models/terrain/OreCoordinates';
 import { getItemIconById } from '@/models/inventory/ItemIconRegistry';
 import {
   oreItemName,

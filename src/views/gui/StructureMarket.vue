@@ -71,6 +71,15 @@ const filtered = computed(() => {
 const active = computed(
   () => filtered.value.find(({ bp }) => bp.id === choice.value) ?? filtered.value[0]
 );
+const costStrip = computed(() => {
+  const design = active.value;
+  if (!design || design.usingKit) return [];
+  return design.funded
+    ? design.cost
+    : design.cost
+        .filter((row) => row.stock < row.amount)
+        .map((row) => ({ ...row, amount: row.amount - row.stock }));
+});
 const production = useProductionStore();
 const auto = ref(true);
 const queueing = ref(false),
@@ -171,6 +180,11 @@ function confirm(id: string) {
     return;
   plan(id);
 }
+function toggleDetails() {
+  expanded.value = !expanded.value;
+  filtersOpen.value = false;
+  if (quote.value) quote.value.scrollTop = 0;
+}
 function clear() {
   group.value = 'all';
   availableOnly.value = false;
@@ -209,7 +223,7 @@ function clear() {
         <input
           type="search"
           aria-label="Search structures"
-          placeholder="Find a structure or material"
+          :placeholder="touch ? 'Search' : 'Find a structure or material'"
           v-model="search"
         />
       </label>
@@ -327,13 +341,21 @@ function clear() {
           class="expand"
           :aria-expanded="expanded"
           :aria-label="expanded ? 'Back to structures' : 'Show building details'"
-          @click="
-            expanded = !expanded;
-            filtersOpen = false;
-          "
+          @click="toggleDetails"
         >
-          <WorldBuildIcon :name="expanded ? 'zoomOut' : 'zoomIn'" />
+          <WorldBuildIcon :name="expanded ? 'back' : 'info'" />
+          <span>{{ expanded ? 'Back' : 'Details' }}</span>
         </button>
+      </div>
+      <div class="cost-strip" v-if="!expanded">
+        <template v-if="active.usingKit">1 kit from pack</template>
+        <template v-else-if="costStrip.length">
+          <b>{{ active.funded ? 'Cost' : 'Need' }}</b>
+          <span v-for="row in costStrip" :key="row.name" :class="{ short: !active.funded }">
+            <ResourceItemIcon :item="row.name" />{{ row.amount }}
+          </span>
+        </template>
+        <template v-else>No materials required</template>
       </div>
       <div v-if="supply" class="supply-actions" @pointerenter="pinned = false">
         <button
@@ -800,6 +822,61 @@ function clear() {
 .bill .short b {
   color: #ffc198;
 }
+.market button.expand span,
+.cost-strip {
+  display: none;
+}
+/* One visible row of costs. Open Details for the full bill and supply controls. */
+@media (max-width: 820px), (pointer: coarse), (max-height: 600px) {
+  .market .quote:not(.expanded) > :not(.heading, .cost-strip) {
+    display: none;
+  }
+  .market .quote:not(.expanded) {
+    padding-block: 4px;
+  }
+  .market .cost-strip {
+    display: flex;
+    align-items: center;
+    gap: 4px 12px;
+    flex-wrap: wrap;
+    padding-block: 3px;
+    color: #a1d7e8;
+    font: 600 13px/1.2 system-ui;
+    font-variant-numeric: tabular-nums;
+  }
+  .cost-strip > span {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: #8be4bd;
+  }
+  .cost-strip .short {
+    color: #ffc198;
+  }
+  .cost-strip .resource-item-icon {
+    width: 23px;
+    height: 23px;
+  }
+  .market .quote.expanded {
+    scroll-padding-top: 60px;
+  }
+  @container (min-height: 281px) {
+    /* The footer shows missing amounts. Keep the same items from appearing
+       twice with different counts on a partially funded design. */
+    .market .model .card-cost {
+      display: none;
+    }
+  }
+  @container (min-width: 300px) {
+    .market .quote button.expand {
+      width: auto;
+      padding-inline: 8px;
+    }
+    .market button.expand span {
+      display: inline;
+    }
+  }
+}
 @media (max-width: 1100px) {
   .market {
     --gutter: 12px;
@@ -902,7 +979,7 @@ function clear() {
     font-size: 14px;
   }
 }
-@container (max-height: 560px) {
+@container (max-height: 560px) or (max-width: 420px) {
   .market h2 {
     display: none;
   }
@@ -957,13 +1034,6 @@ function clear() {
   .market .browse:not(.filtersOpen) :is(.heading, nav) {
     display: none;
   }
-  .market .quote:not(.expanded) {
-    max-height: 53px;
-    overflow: hidden;
-  }
-  .market .quote:not(.expanded) > :not(.heading) {
-    display: none;
-  }
   .market .quote:not(.expanded) h3 {
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -976,6 +1046,16 @@ function clear() {
   .market .model .title {
     height: 44px;
     padding-inline: 2px;
+  }
+}
+@container (max-height: 360px) and (min-width: 370px) {
+  .market .rack {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container (max-height: 280px) {
+  .market .quote:not(.expanded) .cost-strip {
+    display: none;
   }
 }
 .market.dragging {

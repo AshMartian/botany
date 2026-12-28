@@ -1,47 +1,46 @@
 <template>
   <MachineGlance v-if="!placement && glance.card" />
-  <Teleport to="body" :disabled="!app.isMobile">
-    <div
-      v-if="interactions.length && (app.isMobile ? !blocked : placement || !glance.card)"
-      class="crosshair-tooltip"
-      :class="{
-        side: app.isMobile,
-        supplies: interactions.some((a) => a.delivery?.length),
-        working: working && !placement,
-        placement,
-      }"
-      :role="placement ? 'status' : 'group'"
-      :aria-label="placement ? 'Placement controls' : 'Target actions'"
-    >
-      <template v-for="action in interactions" :key="(action.targetId || '') + ':' + action.key">
-        <WorksiteMaterials
-          v-if="action.delivery?.length"
-          :rows="action.delivery"
-          :site-id="action.targetId"
-          pack-only
-        />
-        <component
-          :is="app.isMobile ? 'button' : 'div'"
-          class="tooltip-content"
-          :class="{ 'touch-interact': app.isMobile, unavailable: action.disabled }"
-          :type="app.isMobile ? 'button' : undefined"
-          :disabled="action.disabled"
-          :aria-label="action.text"
-          :aria-description="action.detail"
-          :aria-keyshortcuts="shortcut(action.key) || undefined"
-          @mousedown.prevent
-          @click="useAction(action)"
-        >
-          <WorldBuildIcon :name="action.icon || 'info'" />
-          <span class="copy">
-            <span class="text">{{ action.text }}</span>
-            <small v-if="action.detail">{{ action.detail }}</small>
-          </span>
-          <kbd class="key" v-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
-        </component>
-      </template>
-    </div>
-  </Teleport>
+  <div
+    v-if="interactions.length && (app.isMobile ? !blocked : placement || !glance.card)"
+    class="crosshair-tooltip"
+    :class="{
+      side: app.isMobile,
+      docked,
+      supplies: interactions.some((a) => a.delivery?.length),
+      working: working && !placement,
+      placement,
+    }"
+    :role="placement ? 'status' : 'group'"
+    :aria-label="placement ? 'Placement controls' : 'Target actions'"
+  >
+    <template v-for="action in interactions" :key="(action.targetId || '') + ':' + action.key">
+      <WorksiteMaterials
+        v-if="action.delivery?.length"
+        :rows="action.delivery"
+        :site-id="action.targetId"
+        pack-only
+      />
+      <component
+        :is="app.isMobile ? 'button' : 'div'"
+        class="tooltip-content"
+        :class="{ 'touch-interact': app.isMobile, unavailable: action.disabled }"
+        :type="app.isMobile ? 'button' : undefined"
+        :disabled="action.disabled"
+        :aria-label="action.text"
+        :aria-description="action.detail"
+        :aria-keyshortcuts="shortcut(action.key) || undefined"
+        @mousedown.prevent
+        @click="useAction(action)"
+      >
+        <WorldBuildIcon :name="action.icon || 'info'" />
+        <span class="copy">
+          <span class="text">{{ action.text }}</span>
+          <small v-if="action.detail">{{ action.detail }}</small>
+        </span>
+        <kbd class="key" v-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+      </component>
+    </template>
+  </div>
 </template>
 
 <script lang="ts">
@@ -63,7 +62,10 @@ import { useBuildingStore } from '@/stores/buildingStore';
 export default defineComponent({
   name: 'CrosshairTooltip',
   components: { MachineGlance, WorldBuildIcon, WorksiteMaterials },
-  props: { placement: { type: Boolean, default: false } },
+  props: {
+    placement: { type: Boolean, default: false },
+    docked: { type: Boolean, default: false },
+  },
 
   setup() {
     const app = useAppStore(),
@@ -140,7 +142,7 @@ export default defineComponent({
   transition: opacity 0.3s ease;
 
   // The player is slightly right of the reticle in the shoulder camera.
-  &:not(.working):not(.placement):not(.side) {
+  &:not(.working):not(.placement):not(.side):not(.docked) {
     left: auto;
     right: calc(50% + clamp(52px, 8vw, 122px));
     max-width: min(340px, calc(42vw - 24px - env(safe-area-inset-left)));
@@ -163,7 +165,7 @@ export default defineComponent({
       margin-bottom: 0;
     }
   }
-  &.working:not(.side) {
+  &.working:not(.side):not(.docked) {
     right: auto;
     left: 50%;
     width: max-content;
@@ -316,5 +318,20 @@ export default defineComponent({
     right: calc(80px + env(safe-area-inset-right));
     max-width: min(200px, 34vw);
   }
+}
+</style>
+
+<style scoped>
+.crosshair-tooltip.docked,
+.crosshair-tooltip.docked.supplies,
+.crosshair-tooltip.docked.placement {
+  position: static;
+  inset: auto;
+  transform: none;
+  width: 100%;
+  max-width: 100%;
+  max-height: none;
+  pointer-events: auto;
+  flex: none;
 }
 </style>

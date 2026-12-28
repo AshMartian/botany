@@ -1,4 +1,4 @@
-import {chargeSurveyAtStations,advanceFieldScouts} from '@/services/SurveyOperations';
+import { chargeSurveyAtStations, advanceFieldScouts } from '@/services/SurveyOperations';
 import { editProcessorOrder, type QueueEdit } from '@/models/machines/ProcessorQueue';
 import { extendConstructionNetwork } from '@/models/machines/ConstructionNetwork';
 import { v4 as makeRunId } from 'uuid';
@@ -45,14 +45,8 @@ import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import { useMaterialStore } from './materialStore';
-import { candidatesNear, discoverOre, newOreState } from '@/models/terrain/UndergroundOre';
 import {
-  activeOreFrame,
-  engineToOre,
-  orePointToEngine,
-  oreGeographicAddress,
   oreToEngine,
-  ORE_SURVEY_RANGE,
   ORE_MIN_DRILL_DISTANCE,
   ORE_DRILL_RANGE,
 } from '@/models/terrain/OreCoordinates';
@@ -236,36 +230,9 @@ export const useProductionStore = defineStore('production', {
       return this.ready;
     },
     async surveyOre(): Promise<boolean> {
-      if (!this.ready) {
-        this.message = 'The resource save is still loading.';
-        return false;
-      }
-      return this.transact(({ production }) => {
-        const foot = globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
-        if (!foot || !window.terrainManager)
-          throw new Error('Enter the surface and wait for terrain before surveying.');
-        const center = engineToOre(foot.position);
-        const candidates = candidatesNear(
-          { x: center.x, y: center.y, z: center.z },
-          ORE_SURVEY_RANGE,
-          (x, z) => {
-            const p = orePointToEngine({ x, y: 0, z });
-            return window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? null;
-          },
-          activeOreFrame()
-        ).map((deposit) => ({
-          ...deposit,
-          geographicCenter: oreGeographicAddress(deposit.center),
-        }));
-        if (!candidates.length)
-          throw new Error('Terrain is still loading. Move onto loaded ground and survey again.');
-        const before = Object.keys(production.ore?.deposits ?? {}).length;
-        production.ore = discoverOre(production.ore ?? newOreState(), candidates);
-        const found = Object.keys(production.ore.deposits).length - before;
-        return found
-          ? `Survey saved · ${found} underground deposits discovered. No material collected.`
-          : 'Survey saved · known reserves and depletion retained. Move to fresh terrain for new veins.';
-      });
+      this.message =
+        'Equip a Portable Scanner and press F in the field. Saved veins remain available here.';
+      return false;
     },
     async assignOre(id: string, depositId: string | null): Promise<boolean> {
       return this.transact(({ production }) => {
@@ -1177,14 +1144,22 @@ export const useProductionStore = defineStore('production', {
             ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
             : undefined;
         const efficiency = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
-        const basePower=productionPower(machines.disabledBuildingIds, efficiency, energy);
-        const foot=globalThis.scene?.getMeshByName('playerFoot_'+usePlayerStore().selfPlayerId)?.position??null;
-        const charge=chargeSurveyAtStations(draft.production,draft.items,sites,basePower,foot);
-        advanceFieldScouts(draft.production,draft.items,useColonyStore(),foot);
+        const basePower = productionPower(machines.disabledBuildingIds, efficiency, energy);
+        const foot =
+          globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)
+            ?.position ?? null;
+        const charge = chargeSurveyAtStations(
+          draft.production,
+          draft.items,
+          sites,
+          basePower,
+          foot
+        );
+        advanceFieldScouts(draft.production, draft.items, useColonyStore(), foot);
         advanceProduction(
           draft.production,
           sites,
-          site=>Math.max(0,basePower(site)-(charge.get(site.id)??0)/5),
+          (site) => Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
           draft.polarSpent,
           navigation?.(),
           useColonyStore().flightTime,

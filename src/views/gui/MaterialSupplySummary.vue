@@ -103,8 +103,13 @@ function sourceName(id: string) {
         :aria-controls="contentId"
         @click="expanded = !expanded"
       >
-        <WorldBuildIcon name="supply" />{{ expanded ? 'Hide supply details' : 'Supply details' }} ·
-        {{ snapshot.sources.length }} zones
+        <WorldBuildIcon name="supply" />{{ expanded ? 'Hide supply details' : 'Supply details' }}
+        <span class="zone-count">· {{ snapshot.sources.length }} zones</span>
+        <span v-if="!expanded && rows.length" class="mini-bill">
+          <span v-for="row in rows" :key="row.name" :class="{ short: row.missing }">
+            <ResourceItemIcon :item="row.name" />{{ row.needed - row.missing }}/{{ row.needed }}
+          </span>
+        </span>
       </button>
     </div>
     <div v-show="!compact || expanded" :id="contentId">
@@ -149,6 +154,9 @@ function sourceName(id: string) {
   </section>
 </template>
 <style scoped>
+.mini-bill {
+  display: none;
+}
 .material-summary {
   min-width: 0;
   max-width: 100%;

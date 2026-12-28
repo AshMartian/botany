@@ -15,13 +15,21 @@
       @pointerdown.once="looked = true"
       aria-label="Drag to look around"
     >
-      <span v-if="app.touchControls && !looked && !player.interactions.length">Drag to look</span>
+      <span v-if="app.touchControls && !looked && !player.interactions.length"
+        >Tap to walk · Drag to look</span
+      >
     </div>
+    <span v-if="navigation?.state.status" class="tap-walk-status" role="status">{{
+      navigation.state.status
+    }}</span>
     <div v-show="app.touchControls" class="touch-movement">
       <div id="controller_box_move" ref="moveArea" aria-label="Movement joystick"></div>
       <span v-if="!moved">Push farther to run</span>
     </div>
     <div v-show="app.touchControls" class="touch-actions">
+      <button v-if="navigation?.state.active" class="touch-stop" @click="navigation?.cancel()">
+        Stop walking
+      </button>
       <button
         class="touch-jump"
         aria-label="Jump"
@@ -48,12 +56,12 @@
   </div>
 </template>
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue';
+import { computed, ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue';
 import nipplejs, { type JoystickManager } from 'nipplejs';
 import ControllerJoystick, { isMovementBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useAppStore } from '@/stores/appStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { tapGameplayMouse } from '@/models/playerSelf/Controller';
+import { tapNavigation, type TapNavigation } from '@/services/TapNavigation';
 import { useMachineStore } from '@/stores/machineStore';
 const app = useAppStore();
 const player = usePlayerStore();
@@ -64,6 +72,7 @@ const moved = ref(false),
 const moveArea = ref<HTMLElement | null>(null),
   lookArea = ref<HTMLElement | null>(null);
 let controller: ControllerJoystick | null = null;
+const navigation = shallowRef<TapNavigation | null>(null);
 let joystick: JoystickManager | null = null;
 function createStick(): void {
   joystick?.destroy();
@@ -93,7 +102,13 @@ watch(
   { flush: 'post' }
 );
 onMounted(() => {
-  controller = new ControllerJoystick(lookArea.value, tapGameplayMouse);
+  if (window.scene) navigation.value = tapNavigation(window.scene);
+  controller = new ControllerJoystick(
+    lookArea.value,
+    undefined,
+    (x, y) => navigation.value?.tap(x, y),
+    () => navigation.value?.cancel()
+  );
   createStick();
   window.addEventListener('resize', resize);
 });
@@ -213,5 +228,18 @@ button:disabled {
     left: calc(min(42vw, 500px) + 18px);
     bottom: 8px;
   }
+}
+.tap-walk-status {
+  position: absolute;
+  left: 50%;
+  bottom: 130px;
+  transform: translateX(-50%);
+  max-width: 65%;
+  padding: 5px 9px;
+  background: #102c3bd9;
+  border-radius: 7px;
+  font-size: 12px;
+  pointer-events: none;
+  text-align: center;
 }
 </style>
