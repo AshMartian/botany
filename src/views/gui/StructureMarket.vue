@@ -273,7 +273,7 @@ function clear() {
           type="button"
           :aria-label="bp.name"
           :aria-pressed="funded && active?.bp.id === bp.id"
-          :aria-disabled="locked || !funded"
+          :aria-disabled="locked"
           :class="{ unfunded: !funded }"
           :aria-describedby="active?.bp.id === bp.id ? 'build-requirements' : undefined"
           :data-testid="'blueprint-' + bp.id"
