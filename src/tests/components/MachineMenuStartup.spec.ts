@@ -7,6 +7,8 @@ import MachineMenu from '@/views/gui/MachineMenu.vue';
 import { nextTick } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
+import { within } from '@testing-library/vue';
 import { useProductionStore } from '@/stores/productionStore';
 
 beforeEach(() => {
@@ -50,22 +52,27 @@ it.each([false, true])(
     await nextTick();
     await nextTick();
     const firstPanel = () => {
-      const service = view.getByTestId('service-panel');
-      const productionPanel = view.getByTestId('production-panel');
+      const operation = within(view.getByRole('tabpanel', { name: 'Operate' }));
+      const service = operation.getByTestId('service-panel');
+      const productionPanel = operation.getByTestId('station-inspector');
       expect(service).toBeVisible();
       expect(productionPanel).toBeVisible();
       return service.compareDocumentPosition(productionPanel) & Node.DOCUMENT_POSITION_FOLLOWING
-        ? 'service-panel' : 'production-panel';
+        ? 'service-panel'
+        : 'production-panel';
     };
-    expect(view.getByRole('tab', { name: 'Dispatch' })).toHaveAttribute('aria-selected', 'true');
+    expect(view.getByRole('tab', { name: 'Operate' })).toHaveAttribute('aria-selected', 'true');
     expect(firstPanel()).toBe('service-panel');
-    expect(view.getByTestId('service-panel').textContent).toContain('Docked for charging');
+    expect(
+      within(view.getByRole('tabpanel', { name: 'Operate' })).getByTestId('service-panel')
+        .textContent
+    ).toContain('Docked for charging');
     const unit = production.data.units['charging-truck'];
     delete unit.service;
     unit.energyWh = 200;
     await nextTick();
     expect(firstPanel()).toBe('service-panel');
-    expect(view.getByRole('tab', { name: 'Dispatch' })).toHaveAttribute('aria-selected', 'true');
+    expect(view.getByRole('tab', { name: 'Operate' })).toHaveAttribute('aria-selected', 'true');
     await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
     production.data = JSON.parse(JSON.stringify(production.data));
     await nextTick();
@@ -75,7 +82,19 @@ it.each([false, true])(
     machines.openMachine('charging-truck', 'hauler_01');
     await nextTick();
     await nextTick();
-    expect(firstPanel()).toBe('production-panel');
-    expect(view.getByRole('tab', { name: 'Dispatch' })).toHaveAttribute('aria-selected', 'true');
+    expect(view.getByRole('tab', { name: 'Manage' })).toHaveAttribute('aria-selected', 'true');
+    expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
+    const draft = useBuildingInspectorStore().session('charging-truck').inventory;
+    Object.assign(draft, { item: 'iron', quantity: 7, source: 'withdraw' });
+    machines.closeMachine();
+    await nextTick();
+    machines.openMachine('charging-truck', 'hauler_01');
+    await nextTick();
+    expect(useBuildingInspectorStore().session('charging-truck').inventory).toEqual({
+      item: 'iron',
+      quantity: 7,
+      source: 'withdraw',
+    });
+    expect(view.getByRole('tab', { name: 'Manage' })).toHaveAttribute('aria-selected', 'true');
   }
 );

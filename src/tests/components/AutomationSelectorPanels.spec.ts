@@ -168,6 +168,7 @@ it('water inlet commits only chosen sources and preserves automatic routing when
   const view = render(MachineMenu, {
     global: { stubs: { ProductionPanel: true, UtilityPanel: true, ColonyPanel: true } },
   });
+  await fireEvent.click(view.getByRole('tab', { name: 'Connections' }));
   const control = view.getByRole('combobox', { name: 'Water inlet' });
   await fireEvent.click(control);
   await fireEvent.keyDown(control, { key: 'Escape' });
@@ -181,7 +182,7 @@ it('water inlet commits only chosen sources and preserves automatic routing when
   expect(save).toHaveBeenCalledTimes(2);
 });
 
-it('keeps unavailable saved inlets explicit without changing the saved routing choice', () => {
+it('keeps unavailable saved inlets explicit without changing the saved routing choice', async () => {
   const buildings = useBuildingStore(),
     colony = useColonyStore();
   buildings.placedBuildings = [site('farm', 'hydroponics_01', 0)];
@@ -191,6 +192,7 @@ it('keeps unavailable saved inlets explicit without changing the saved routing c
   const view = render(MachineMenu, {
     global: { stubs: { ProductionPanel: true, UtilityPanel: true, ColonyPanel: true } },
   });
+  await fireEvent.click(view.getByRole('tab', { name: 'Connections' }));
   expect(view.getByRole('combobox', { name: 'Water inlet' }).textContent).toContain(
     'Saved inlet unavailable'
   );
