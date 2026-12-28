@@ -481,6 +481,23 @@ test('real camera pan guides the physical body, and Follow off stops it without 
   await fixture(page, info);
   await openTerrain(page);
   const toggle = page.getByTestId('drone-follow-toggle');
+  const layout = await toggle.evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    return {
+      left: box.left,
+      right: box.right,
+      width: box.width,
+      height: box.height,
+      clientWidth: button.clientWidth,
+      scrollWidth: button.scrollWidth,
+      viewport: innerWidth,
+    };
+  });
+  expect(layout.left).toBeGreaterThanOrEqual(0);
+  expect(layout.right).toBeLessThanOrEqual(layout.viewport);
+  expect(layout.width).toBeGreaterThanOrEqual(44);
+  expect(layout.height).toBeGreaterThanOrEqual(44);
+  expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth);
   if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click();
   const minimize = page.getByRole('button', { name: 'Minimize site tools', exact: true });
   if (await minimize.isVisible()) await minimize.click();
@@ -575,6 +592,10 @@ test('selected Ground changed worksite requotes explicitly without erasing paid 
   await openTerrain(page);
   const initial = await state(page),
     old = initial.production.worksites[SITE];
+  await page
+    .getByTestId('world-build-view')
+    .getByRole('button', { name: 'Manage', exact: true })
+    .click();
   await page.getByTestId('world-build-view').locator(`[data-worksite="${SITE}"]`).click();
   const tracker = page.getByTestId('supply-tracker');
   await expect(tracker).toBeVisible();

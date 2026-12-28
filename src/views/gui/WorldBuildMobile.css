@@ -354,6 +354,31 @@
   }
 }
 
+/* Follow retains its full label and status without horizontal dock clipping. */
+@media (max-width: 540px) {
+  #level .world > .navigation:has(.drone-follow) {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(44px, 1fr));
+    width: calc(100% - 10px);
+    overflow: visible;
+  }
+  #level .world > .navigation:has(.drone-follow) .drone {
+    display: none;
+  }
+  #level .world > .navigation button.drone-follow {
+    grid-column: span 2;
+    width: 100%;
+  }
+  #level .world > .navigation .follow-status {
+    grid-column: span 4;
+    max-width: none;
+    font-size: 11px;
+  }
+  #level .world:has(.navigation .drone-follow) > .command-panel:not(.expanded) {
+    bottom: calc(106px + env(safe-area-inset-bottom));
+  }
+}
+
 /* Tighten spacing before shrinking type. Preserve finger-size hit areas and
    leave text inputs large enough to avoid iOS focus zoom. */
 @media (max-width: 420px), (max-height: 460px) and (orientation: landscape) {

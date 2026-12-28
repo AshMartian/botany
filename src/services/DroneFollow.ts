@@ -30,7 +30,11 @@ export const droneFollowBudget = (low: boolean) => ({
   travel: low ? 12 : 20,
   milliseconds: low ? 2.5 : 3,
 });
-class RouteBudgetReached extends Error {}
+class RouteBudgetReached extends Error {
+  constructor(readonly reason: 'capacity' | 'deadline' = 'capacity') {
+    super('Walking route budget reached');
+  }
+}
 const stopped = (): Forward => ({
   front: false,
   back: false,
@@ -63,6 +67,8 @@ export class DroneFollow {
   private latched = false;
   private latchFocus?: Point2;
   private disposed = false;
+  private deadlineRetries = 0;
+  private retryAt = 0;
   private listeners = new AbortController();
   private diagnostic = {
     plans: 0,
@@ -74,7 +80,7 @@ export class DroneFollow {
     nodeLimit: 0,
   };
   get diagnostics() {
-    return { ...this.diagnostic };
+    return { ...this.diagnostic, deadlineRetries: this.deadlineRetries, retryAt: this.retryAt };
   }
 
   constructor(private readonly scene: Scene) {
@@ -103,6 +109,8 @@ export class DroneFollow {
       this.latched = false;
       this.latchFocus = undefined;
       this.progress = undefined;
+      this.deadlineRetries = 0;
+      this.retryAt = 0;
       if (!this.input) this.plannedAt = -Infinity;
     }
     this.input = { ...input, focus: { ...input.focus } };
@@ -195,7 +203,8 @@ export class DroneFollow {
     );
     const start = performance.now();
     const guard = () => {
-      if (performance.now() - start >= limits.milliseconds) throw new RouteBudgetReached();
+      if (performance.now() - start >= limits.milliseconds)
+        throw new RouteBudgetReached('deadline');
     };
     this.diagnostic = {
       plans: this.diagnostic.plans + 1,
@@ -211,7 +220,12 @@ export class DroneFollow {
     } catch (error) {
       if (!(error instanceof RouteBudgetReached)) throw error;
       this.diagnostic.exhausted = true;
-      this.block('Walking route budget reached. Robot stopped; move the camera closer.');
+      if (error.reason === 'deadline' && this.deadlineRetries < 3) {
+        this.deadlineRetries++;
+        this.retryAt = performance.now() + this.deadlineRetries * 1000;
+        this.progress = undefined;
+        this.halt('blocked', 'Walking route budget reached. Robot stopped; retrying a safe plan.');
+      } else this.block('Walking route budget reached. Robot stopped; move the camera closer.');
       return false;
     } finally {
       this.diagnostic.cpuMs = Math.max(0, performance.now() - start);
@@ -305,6 +319,8 @@ export class DroneFollow {
       this.stop('Robot following paused.');
       return;
     }
+    if (now < this.retryAt) return;
+    this.retryAt = 0;
     const store = usePlayerStore();
     const player = store.selfPlayer;
     const body = player && this.scene.getMeshById('playerFoot_' + player.id);

@@ -2225,7 +2225,7 @@ onBeforeUnmount(() => {
         label="Camera controls"
         text="Pan with WASD, arrows or right drag. Middle drag to orbit. Scroll to zoom. On touch, move two fingers together, pinch or twist."
       />
-      <button v-if="naturalTerrain || mode === 'structure'" :aria-pressed="!followPaused" :disabled="locked" @click="followPaused = !followPaused" title="Terr-A walks toward the drone focus when it leaves the work ring" data-testid="drone-follow-toggle"><WorldBuildIcon name="robot" />{{ followPaused ? 'Follow off' : 'Follow on' }}</button>
+      <button v-if="naturalTerrain || mode === 'structure'" class="drone-follow" :aria-pressed="!followPaused" :disabled="locked" @click="followPaused = !followPaused" title="Terr-A walks toward the drone focus when it leaves the work ring" data-testid="drone-follow-toggle"><WorldBuildIcon name="robot" /><span>{{ followPaused ? 'Follow off' : 'Follow on' }}</span></button>
       <span v-if="followStatus.message" class="follow-status" role="status" data-testid="drone-follow-status">{{ followStatus.message }}</span>
     </aside>
     <div v-if="mode === 'structure'" v-show="marketOpen && !flying && !buildings.isBuildModeActive" class="market-frame">
@@ -3457,6 +3457,15 @@ footer :deep(.row + .row),
 .world .navigation :deep(button[aria-pressed='true']) {
   background-color: #215267;
   color: #98f4ff;
+}
+.world .navigation button.drone-follow {
+  display: flex;
+  justify-content: center;
+  flex: 0 0 96px;
+  width: 96px;
+  gap: 4px;
+  white-space: nowrap;
+  font-size: 12px;
 }
 .world .navigation :deep(.build-icon) {
   width: 17px;

@@ -233,3 +233,43 @@ test('CPU deadline exhausts safely, without retries every frame or an unhandled 
   frames(50);
   expect(follow.diagnostics.plans).toBe(plans);
 });
+test('retries a transient CPU deadline after bounded backoff and walks only a freshly verified route', () => {
+  useAppStore().isMobile = true;
+  let cost = 0;
+  vi.mocked(performance.now).mockImplementation(() => now + (cost += 0.5));
+  frames(1);
+  expect(follow.status.state).toBe('blocked');
+  expect(follow.diagnostics.deadlineRetries).toBe(1);
+  expect(usePlayerStore().selfPlayer?.move.forward.isMoving).toBe(false);
+  const stopped = foot.position.clone(),
+    plans = follow.diagnostics.plans;
+  frames(20);
+  expect(follow.diagnostics.plans).toBe(plans);
+  expect(foot.position.equals(stopped)).toBe(true);
+  vi.mocked(performance.now).mockImplementation(() => now);
+  now += 1100;
+  frames(120);
+  expect(follow.diagnostics.plans).toBeGreaterThan(plans);
+  expect(follow.diagnostics.samples).toBeLessThanOrEqual(384);
+  expect(follow.diagnostics.nodeLimit).toBe(80);
+  expect(foot.position.x).toBeGreaterThan(stopped.x + 0.25);
+});
+test('repeated CPU deadline retries have a finite cap until the user changes the camera goal', () => {
+  let cost = 0;
+  vi.mocked(performance.now).mockImplementation(() => now + (cost += 0.5));
+  for (let i = 0; i < 12; i++) {
+    now += 2000;
+    frames(1);
+  }
+  expect(follow.diagnostics.deadlineRetries).toBe(3);
+  expect(follow.diagnostics.plans).toBe(4);
+  expect(follow.status.state).toBe('blocked');
+  expect(usePlayerStore().selfPlayer?.move.forward.isMoving).toBe(false);
+  now += 20000;
+  frames(20);
+  expect(follow.diagnostics.plans).toBe(4);
+  vi.mocked(performance.now).mockImplementation(() => now);
+  frames(120, { ...input, focus: { x: 22, z: 0 } });
+  expect(follow.diagnostics.deadlineRetries).toBe(0);
+  expect(foot.position.x).toBeGreaterThan(0.25);
+});
