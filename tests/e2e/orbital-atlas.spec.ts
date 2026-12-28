@@ -82,7 +82,7 @@ test('atlas selects structures, previews flooding, saves waypoints and restores 
   await page.screenshot({ path: 'test-results/atlas-surface.png' });
   await page.keyboard.press('Escape');
   await expect(atlas).not.toBeVisible();
-  await expect(page.locator('.travel-waypoint')).toBeVisible();
+  await expect(page.getByTestId('guidance-hud').getByTestId('guidance-waypoint')).toBeVisible();
   await page.keyboard.press('m');
   await expect(atlas).toBeVisible();
   await page.keyboard.press('m');

@@ -63,11 +63,18 @@ test('first Replicator uses the real model, stays grounded after reload and runs
     await page.keyboard.press('Shift+KeyB');
   }
   await page.getByTestId('tab-build').click();
-  if (isMobile) await page.getByTestId('quest-guide-toggle').click();
+  await page.getByTestId('quest-guide-toggle').click();
+  await expect(page.getByRole('dialog', { name: 'Quest journal', exact: true })).toBeVisible();
+  await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   await expect(page.getByTestId('quest-guide')).toContainText('Deploy Terr-B');
   await page.screenshot({ path: testInfo.outputPath('progression-guide.png') });
+  await page.getByRole('button', { name: 'Close quest journal' }).click();
   if (isMobile) {
-    await page.getByTestId('quest-guide-toggle').click();
+    await page.getByRole('button', { name: 'Build', exact: true }).click();
+    await page.getByTestId('craft-guide').click();
+  } else { await page.locator('#canvas').focus(); await page.keyboard.press('Shift+KeyB'); }
+  await page.getByTestId('tab-build').click();
+  if (isMobile) {
     const contentHeight = await page
       .locator('.hub-content')
       .evaluate((element) => element.clientHeight);

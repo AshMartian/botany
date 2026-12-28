@@ -1,0 +1,303 @@
+#!/usr/bin/env node
+// Fixed input host comparison. Never an iPad/GPU emulator or an accepted-baseline promotion.
+import path from 'node:path';
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
+import { chromium } from '@playwright/test';
+import { serveBuild } from './bench/server.mjs';
+import {
+  initializeContext,
+  fixtureAssets,
+  rendererInfo,
+  HARDWARE_FLAGS,
+} from './bench/browser.mjs';
+import { setupScenario } from './bench/scenarios.mjs';
+import { calibrateTrial, verifyTrial } from './bench/trial-calibration.mjs';
+import {
+  LIVE_MAP_PROTOCOL,
+  planLiveMapTrials,
+  summarizeLiveMapCapture,
+  liveMapComparison,
+} from './bench/live-map-report.mjs';
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+async function fingerprint(build) {
+  const html = await readFile(path.join(build, 'index.html'), 'utf8');
+  const entry = html.match(/<script[^>]+src="([^"]+\.js)"/)?.[1];
+  if (!entry) throw Error('Production entry missing');
+  const bytes = await readFile(path.join(build, entry.replace(/^\//, '')));
+  return {
+    directory: path.resolve(build),
+    entry,
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  };
+}
+async function installProbe(page) {
+  await page.evaluate(() => {
+    const capture = { phase: '', phases: {}, frames: [], tasks: [], states: [], running: true };
+    window.__LIVE_MAP_CAPTURE__ = capture;
+    let previous = performance.now();
+    const frame = (now) => {
+      if (!capture.running) return;
+      if (previous && capture.phase)
+        capture.frames.push({ phase: capture.phase, ms: now - previous, at: now });
+      previous = now;
+      capture.raf = requestAnimationFrame(frame);
+    };
+    capture.raf = requestAnimationFrame(frame);
+    capture.observer = new PerformanceObserver((list) =>
+      capture.tasks.push(...list.getEntries().map((e) => ({ at: e.startTime, ms: e.duration })))
+    );
+    capture.observer.observe({ type: 'longtask' });
+    capture.timer = setInterval(() => {
+      const survey = document.querySelector('.surface-survey');
+      const canvas = survey?.querySelector('canvas');
+      const globe = document.querySelector('.planet-canvas');
+      const getter =
+        survey?.liveMapDiagnostics ?? canvas?.liveMapDiagnostics ?? globe?.liveMapDiagnostics;
+      capture.states.push({
+        at: performance.now(),
+        phase: capture.phase,
+        dataset: survey ? { ...survey.dataset } : null,
+        diagnostics: typeof getter === 'function' ? getter() : (getter ?? null),
+      });
+    }, 250);
+  });
+}
+async function runPhase(page, name, duration, actions = []) {
+  await page.evaluate((name) => {
+    const c = window.__LIVE_MAP_CAPTURE__;
+    c.phase = name;
+    c.phases[name] = { start: performance.now(), inputs: [] };
+  }, name);
+  const began = performance.now();
+  for (const [index, action] of actions.entries()) {
+    const due = began + index * ((duration * 0.8) / Math.max(1, actions.length));
+    await pause(due - performance.now());
+    const started = performance.now();
+    await action();
+    await page.evaluate(
+      ({ name, index, lateMs, dispatchMs }) =>
+        window.__LIVE_MAP_CAPTURE__.phases[name].inputs.push({ index, lateMs, dispatchMs }),
+      { name, index, lateMs: started - due, dispatchMs: performance.now() - started }
+    );
+  }
+  await pause(began + duration - performance.now());
+  await page.evaluate((name) => {
+    const c = window.__LIVE_MAP_CAPTURE__;
+    c.phases[name].end = performance.now();
+    c.phase = '';
+  }, name);
+}
+async function snapshot(page) {
+  return page.evaluate(() => ({
+    position: window.__GAME_DEBUG__?.getState()?.geographicPosition,
+    waypoint: localStorage.getItem('terraform-navigation-v1'),
+    visible: !document.hidden,
+  }));
+}
+async function finishProbe(page) {
+  return page.evaluate(() => {
+    const c = window.__LIVE_MAP_CAPTURE__;
+    c.running = false;
+    cancelAnimationFrame(c.raf);
+    clearInterval(c.timer);
+    c.observer.disconnect();
+    return { phases: c.phases, frames: c.frames, tasks: c.tasks, states: c.states };
+  });
+}
+async function trial(spec, artifact, assets, output) {
+  const row = {
+    ...spec,
+    artifactInfo: artifact,
+    complete: false,
+    quietConfirmed: process.env.LIVE_MAP_QUIET_CONFIRMED === '1',
+    startedAt: new Date().toISOString(),
+    throttleScope: {
+      page: spec.rate,
+      worker: 'not normalized; page throttle does not establish worker rate',
+      gpu: 'actual hardware; no GPU slowdown emulation',
+    },
+  };
+  const server = await serveBuild(artifact.directory);
+  let browser, context;
+  try {
+    browser = await chromium.launch({
+      executablePath:
+        process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || '/usr/bin/chromium-browser',
+      headless: false,
+      args: [...HARDWARE_FLAGS, '--ignore-gpu-blocklist'],
+    });
+    row.reference = await calibrateTrial(browser, 'desktop');
+    const app = await initializeContext(browser, spec.profile, {
+      seed: 42,
+      url: server.url,
+      assets,
+    });
+    context = app.context;
+    await app.cdp.send('Emulation.setCPUThrottlingRate', { rate: spec.rate });
+    await setupScenario(app.page, {
+      scenarioId: spec.scenario,
+      seed: 42,
+      url: server.url,
+      quality: 'low',
+      isolatedContext: true,
+    });
+    row.renderer = await rendererInfo(app.page);
+    if (row.renderer.kind !== 'hardware') throw Error('Hardware renderer was not verified');
+    row.before = await snapshot(app.page);
+    await app.cdp.send('Performance.enable');
+    const prior = await app.cdp.send('Performance.getMetrics');
+    await installProbe(app.page);
+    await runPhase(app.page, 'cold-globe', LIVE_MAP_PROTOCOL.phases['cold-globe'], [
+      async () => {
+        await app.page.keyboard.press('m');
+        await app.page.locator('.orbital-map').waitFor();
+      },
+    ]);
+    const globe = await app.page.locator('.planet-canvas').boundingBox();
+    await app.page.mouse.move(globe.x + globe.width / 2, globe.y + globe.height / 2);
+    await runPhase(
+      app.page,
+      'zoom-in',
+      LIVE_MAP_PROTOCOL.phases['zoom-in'],
+      Array.from({ length: 30 }, () => () => app.page.mouse.wheel(0, -200))
+    );
+    await app.page.locator('.surface-survey').waitFor({ timeout: 15000 });
+    await runPhase(app.page, 'dwell', LIVE_MAP_PROTOCOL.phases.dwell);
+    const box = await app.page.locator('.surface-survey canvas').boundingBox();
+    const pan = async (direction) => {
+      const x = box.x + box.width / 2,
+        y = box.y + box.height * 0.55;
+      if (spec.profile.hasTouch) {
+        await app.cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x, y, id: 1 }],
+        });
+        for (let i = 1; i <= 8; i++)
+          await app.cdp.send('Input.dispatchTouchEvent', {
+            type: 'touchMove',
+            touchPoints: [{ x: x + (direction * box.width * 0.22 * i) / 8, y, id: 1 }],
+          });
+        await app.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        await app.page.mouse.move(x, y);
+        await app.page.mouse.down();
+        await app.page.mouse.move(x + direction * box.width * 0.22, y, { steps: 8 });
+        await app.page.mouse.up();
+      }
+    };
+    await runPhase(
+      app.page,
+      'pan',
+      LIVE_MAP_PROTOCOL.phases.pan,
+      Array.from({ length: 8 }, (_, i) => () => pan(i % 2 ? 1 : -1))
+    );
+    const slider = app.page.locator('#future-water');
+    await runPhase(app.page, 'water-preview', LIVE_MAP_PROTOCOL.phases['water-preview'], [
+      () => slider.click(),
+      ...Array.from({ length: 6 }, () => () => slider.press('ArrowRight')),
+    ]);
+    await app.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await runPhase(
+      app.page,
+      'zoom-roundtrip',
+      LIVE_MAP_PROTOCOL.phases['zoom-roundtrip'],
+      Array.from({ length: 24 }, (_, i) => () => app.page.mouse.wheel(0, i < 12 ? 250 : -250))
+    );
+    row.capture = await finishProbe(app.page);
+    row.metrics = summarizeLiveMapCapture(row.capture);
+    const after = await app.cdp.send('Performance.getMetrics'),
+      old = Object.fromEntries(prior.metrics.map((x) => [x.name, x.value]));
+    row.browserMetrics = Object.fromEntries(
+      after.metrics
+        .filter((x) => /Duration|HeapUsedSize/.test(x.name))
+        .map((x) => [x.name, { value: x.value, delta: x.value - (old[x.name] ?? 0) }])
+    );
+    row.after = await snapshot(app.page);
+    row.errors = [...app.errors];
+    row.network = {
+      requests: app.network.requests,
+      terrainRequests: app.network.terrainRequests,
+      failed: app.network.failed,
+      denied: app.network.denied,
+    };
+    const a = row.before.position,
+      b = row.after.position;
+    if (
+      !a ||
+      !b ||
+      Math.hypot(a.x - b.x, a.z - b.z) > 1e-5 ||
+      JSON.stringify(JSON.parse(row.before.waypoint || '{}').waypoint ?? null) !==
+        JSON.stringify(JSON.parse(row.after.waypoint || '{}').waypoint ?? null)
+    )
+      throw Error('Map inputs changed geographic player position or saved waypoint');
+    if (!row.after.visible) throw Error('Measured tab became hidden');
+    await context.close();
+    context = null;
+    row.verification = await verifyTrial(browser, row.reference);
+    row.complete = true;
+  } catch (error) {
+    row.error = { name: error.name, message: error.message, diagnostics: error.diagnostics };
+  } finally {
+    await context?.close();
+    await browser?.close();
+    await server.close();
+    row.finishedAt = new Date().toISOString();
+    await writeFile(path.join(output, spec.id + '.json'), JSON.stringify(row, null, 2) + '\n', {
+      flag: 'wx',
+    });
+  }
+  return row;
+}
+export async function main(args = process.argv.slice(2)) {
+  const [control, candidate, folder] = args;
+  if (!control || !candidate || !folder)
+    throw Error('Usage: profile-live-map.mjs CONTROL_BUILD CANDIDATE_BUILD OUTPUT_DIRECTORY');
+  const output = path.resolve(folder);
+  await mkdir(output, { recursive: true });
+  const repeats = Number(process.env.LIVE_MAP_REPEATS || 3),
+    planned = planLiveMapTrials(repeats);
+  const artifacts = {
+      control: await fingerprint(control),
+      candidate: await fingerprint(candidate),
+    },
+    assets = await fixtureAssets();
+  const report = {
+    protocol: LIVE_MAP_PROTOCOL,
+    artifacts,
+    fixtureManifest: assets.manifest,
+    planned,
+    trials: [],
+    startedAt: new Date().toISOString(),
+    scope:
+      'Fixed page-CPU host comparison; workers/GPU are not normalized to a mobile device. No device certification or baseline promotion.',
+  };
+  await writeFile(path.join(output, 'plan.json'), JSON.stringify(report, null, 2) + '\n', {
+    flag: 'wx',
+  });
+  for (const spec of planned) {
+    console.log('START', spec.id);
+    report.trials.push(await trial(spec, artifacts[spec.artifact], assets, output));
+    console.log(
+      'END',
+      spec.id,
+      report.trials.at(-1).complete ? 'complete' : report.trials.at(-1).error?.message
+    );
+  }
+  report.comparison = liveMapComparison(report.trials, { repeats, planned });
+  report.finishedAt = new Date().toISOString();
+  await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n', {
+    flag: 'wx',
+  });
+  console.log(JSON.stringify(report.comparison, null, 2));
+  if (!report.comparison.comparable) process.exitCode = 2;
+  else if (!report.comparison.performancePass) process.exitCode = 1;
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url))
+  main().catch((error) => {
+    console.error(error.stack ?? error);
+    process.exitCode = 1;
+  });
