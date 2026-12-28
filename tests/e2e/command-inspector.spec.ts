@@ -136,9 +136,9 @@ test('desktop inspector uses real item icons and standby, collection and supply 
   expect(after.stock).toEqual(before.stock);
   // Tooltip is outside the scrolling inspector and Escape must not close the world view.
   await station.getByRole('button', { name: 'Station information', exact: true }).focus();
-  await expect(page.getByRole('tooltip')).toBeVisible();
+  await expect(page.getByRole('tooltip', { name: /Molecular fabricator/i })).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await expect(page.getByRole('tooltip', { name: /Molecular fabricator/i })).toHaveCount(0);
   await expect(panel).toBeVisible();
   await station.getByRole('button', { name: 'Collect 2 Iron', exact: true }).click();
   await expect(station.getByRole('button', { name: 'Collect 0 Iron', exact: true })).toBeDisabled();
@@ -283,8 +283,8 @@ test.describe('touch command dock', () => {
         .getByRole('button', { name: 'Station information', exact: true })
         .scrollIntoViewIfNeeded();
       await panel.getByRole('button', { name: 'Station information', exact: true }).tap();
-      await expect(page.getByRole('tooltip')).toBeVisible();
-      const tooltip = await inspectorBounds(page.getByRole('tooltip'));
+      await expect(page.getByRole('tooltip', { name: /Molecular fabricator/i })).toBeVisible();
+      const tooltip = await inspectorBounds(page.getByRole('tooltip', { name: /Molecular fabricator/i }));
       expect(tooltip.x).toBeGreaterThanOrEqual(0);
       expect(tooltip.x + tooltip.width).toBeLessThanOrEqual(width);
       expect(tooltip.y + tooltip.height).toBeLessThanOrEqual(height);
