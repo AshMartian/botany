@@ -109,8 +109,11 @@ for (const profile of profiles) {
 
       await fundDesign(page, 'replicator_01');
       const before = await stock(page);
-      if (profile.touch) await page.getByRole('button', { name: 'Build', exact: true }).tap();
-      else {
+      if (profile.touch) {
+        await page.getByTestId('tracked-quest').tap();
+        await page.getByRole('button', { name: 'Open build menu', exact: true }).tap();
+        await page.getByTestId('back-to-market').tap();
+      } else {
         await page.locator('#canvas').focus();
         await page.keyboard.press('b');
       }
@@ -140,21 +143,18 @@ for (const profile of profiles) {
       expect(marketOrder.indexOf('industrial_factory_01')).toBeGreaterThan(
         marketOrder.indexOf('terrain_pad_01')
       );
-      const quote = market.getByTestId('blueprint-cost');
+      const quote = page.getByTestId('blueprint-cost');
       const inspect = async (id: string) => {
         const card = market.getByTestId('blueprint-' + id);
         await card.scrollIntoViewIfNeeded();
         if (profile.touch) await card.tap();
         else await card.hover();
         await expect(quote).toHaveAttribute('data-blueprint-id', id);
-        const expand = quote.getByRole('button', { name: 'Show building details' });
-        if (await expand.isVisible()) await expand[profile.touch ? 'tap' : 'click']();
-        await expect(quote.getByRole('button', { name: 'Back to structures' })).toBeVisible();
+        await expect(page.locator('.catalog-popover')).toBeVisible();
       };
       const collapse = async () => {
-        const back = quote.getByRole('button', { name: 'Back to structures' });
-        if (await back.isVisible()) await back[profile.touch ? 'tap' : 'click']();
-        await expect(quote.getByRole('button', { name: 'Show building details' })).toBeVisible();
+        await page.locator('.catalog-popover > header button')[profile.touch ? 'tap' : 'click']();
+        await expect(quote).toHaveCount(0);
       };
       await inspect('replicator_01');
       await expect(quote).toContainText('5 loose Iron + 2 Regolith');
@@ -204,7 +204,7 @@ for (const profile of profiles) {
           )
       ).toEqual(['craft_wire', 'assemble_field_auger', 'refine_iron_ore', 'refine_silica_ore']);
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toHaveCount(0);
-      const search = hub.getByLabel('Search blueprints and recipes');
+      const search = hub.getByLabel('Search recipes');
       await search.fill('solar array kit');
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toBeVisible();
       await search.fill('');
