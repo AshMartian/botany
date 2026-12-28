@@ -29,7 +29,7 @@
           :item="getItemAtPosition('hotbar', slotIndex - 1)!"
           :slot-number="slotIndex"
           :show-slot-number="true"
-          :removable="true"
+          :removable="inInventory"
           :slot-id="'hotbar-' + (slotIndex - 1)"
           :is-hotbar-item="true"
           @remove="removeItemFromSlot(slotIndex - 1)"
