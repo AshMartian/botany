@@ -1,0 +1,432 @@
+/* The arrow has an accessible Back to marketplace label at every size. */
+#level .world .selected-design .market-back {
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  font-size: 0;
+  gap: 0;
+}
+
+/* Share toolbar bounds between the map, catalogue and right inspector.
+   The drone measures the sidebar after layout to centre its camera. */
+@media (pointer: coarse), (max-width: 820px) {
+  #level .world {
+    --tool-top: max(5px, env(safe-area-inset-top));
+    --panel-top: calc(var(--tool-top) + 60px);
+    --editor-gap: 5px;
+    --build-left: max(5px, env(safe-area-inset-left));
+    --build-right: max(5px, env(safe-area-inset-right));
+  }
+  #level .world .world-toolbar {
+    display: contents;
+  }
+  #level .world .world-toolbar > header {
+    position: absolute;
+    inset: var(--tool-top) var(--build-right) auto var(--build-left);
+    transform: none;
+    display: grid;
+    grid-template-columns: repeat(10, minmax(0, 1fr));
+    padding: 4px;
+    gap: 3px;
+    max-width: 1000px;
+    margin-inline: auto;
+    width: auto;
+  }
+  #level .world .world-toolbar .row {
+    display: contents;
+  }
+  #level .world .world-toolbar .row button {
+    flex-direction: column;
+    gap: 2px;
+    height: 44px;
+    width: 100%;
+    padding: 0;
+    font: 500 clamp(10px, 1.4vw, 12px) / 1.1 system-ui;
+    white-space: nowrap;
+  }
+  #level .world .world-toolbar .build-icon {
+    height: 17px;
+    width: 17px;
+  }
+  #level .world > .ice-key {
+    top: var(--panel-top);
+    left: var(--build-left);
+  }
+  #level .world > .command-panel {
+    scroll-padding-block: 56px 96px;
+    overflow-x: hidden;
+  }
+  #level .world .command-panel > :is(.row, .material-summary, .world-supply) {
+    margin: var(--editor-gap) 9px;
+  }
+  #level .world .command-panel > .prompt {
+    flex-wrap: nowrap;
+    margin: 0;
+    padding: 2px 8px;
+    font-size: 12px;
+  }
+  #level .world .selected-design {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+  }
+  #level .world .selected-design .chosen-model {
+    flex: 0 0 46px;
+    height: 44px;
+  }
+  #level .world .selected-design b {
+    min-width: 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  #level .world .command-panel > .construction-actions {
+    gap: 5px;
+    row-gap: var(--editor-gap);
+    padding: var(--editor-gap) 6px;
+  }
+  #level .world .construction-actions > button {
+    padding: 3px 5px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  #level .world .command-panel > .row:has(> label > input[type='checkbox']) {
+    justify-content: space-between;
+    gap: 4px;
+    font-size: 12px;
+  }
+  #level .world .command-panel > .row > label:has(input[type='checkbox']) {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  #level .world .command-panel > .row > label input[type='checkbox'] {
+    width: 18px;
+    height: 18px;
+    min-height: 0;
+    margin: 0 6px 0 0;
+  }
+  /* The info button opens this same guidance. Keep alerts, camera controls
+     and blockers visible whenever they are the only explanation. */
+  #level
+    .world.constructing
+    .command-panel:has(.selected-design:only-child):has(
+      .construction-actions > .primary:enabled,
+      #placement-reason
+    )
+    > .prompt:has(.next-step):not(:has(> button)) {
+    float: right;
+    border: 0;
+    padding: var(--editor-gap) 5px 0 0;
+    & .next-step {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+}
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
+  #level .world > .command-panel,
+  #level .world.marketplace .market-frame {
+    left: var(--build-left);
+    right: var(--build-right);
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+  #level .world.marketplace .market-frame {
+    top: var(--panel-top);
+    bottom: max(6px, env(safe-area-inset-bottom));
+  }
+  #level .world > .navigation {
+    max-width: calc(100% - 10px);
+    box-sizing: border-box;
+  }
+  #level .world > .command-panel:not(.expanded):not(.minimized) {
+    bottom: calc(58px + env(safe-area-inset-bottom));
+    max-height: min(46dvh, calc(100dvh - var(--panel-top) - 164px - env(safe-area-inset-bottom)));
+  }
+  #level .world > .command-panel.expanded {
+    bottom: max(5px, env(safe-area-inset-bottom));
+    max-height: calc(100dvh - var(--tool-top) - max(5px, env(safe-area-inset-bottom)));
+  }
+}
+@media (orientation: landscape) and (pointer: coarse),
+  (orientation: landscape) and (max-width: 820px) {
+  #level .world:not(.marketplace) {
+    --panel-width: min(48vw, clamp(280px, 43vw, 440px));
+  }
+  #level .world > .navigation {
+    left: var(--build-left);
+    max-width: calc(100% - var(--panel-width) - var(--build-left) - var(--panel-inset) - 6px);
+  }
+  #level .world:has(.command-panel.expanded) > .navigation {
+    visibility: visible;
+  }
+}
+@media (max-width: 689px), (pointer: coarse) and (max-height: 460px) {
+  #level .world .world-toolbar .row button {
+    font-size: 0;
+    gap: 0;
+  }
+  #level .world .world-toolbar .build-icon {
+    width: 20px;
+    height: 20px;
+  }
+}
+@media (max-width: 509px) {
+  #level .world {
+    --panel-top: calc(var(--tool-top) + 107px);
+  }
+  #level .world .world-toolbar > header {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  #level .world .world-toolbar .row button {
+    font-size: clamp(10px, 3vw, 12px);
+    gap: 2px;
+  }
+}
+@media (max-width: 369px) {
+  #level .world .selected-design .chosen-model {
+    display: none;
+  }
+}
+
+/* Share one row with the dock controls. For shapes, plans and blockers
+   keep the instructions here and leave the editing rows free to wrap. */
+@media (orientation: portrait) and (pointer: coarse),
+  (orientation: portrait) and (max-width: 820px) {
+  #level
+    .world.constructing
+    .command-panel:not(.minimized):has(.selected-design):has(.prompt .next-step):not(
+      :has(.prompt > button)
+    ) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 92px;
+    grid-auto-rows: max-content;
+    align-content: start;
+    & > * {
+      grid-column: 1/-1;
+      min-width: 0;
+    }
+    & > :is(.prompt, .dock-bar) {
+      grid-row: 1;
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      background: #0a1b27;
+      margin: 0;
+      border-bottom: 1px solid #345361;
+      padding-block: min(3px, var(--editor-gap));
+    }
+    & > .prompt {
+      grid-column: 1;
+      line-height: 1.2;
+      padding-inline: 6px 0;
+    }
+    & > .dock-bar {
+      grid-column: -2;
+      gap: 0;
+      padding-inline: 0;
+    }
+    & > .dock-bar button {
+      font-size: 0;
+      width: 44px;
+      gap: 0;
+    }
+    &:has(.selected-design:only-child):has(
+        .construction-actions > .primary:enabled,
+        #placement-reason
+      ) {
+      grid-template-columns: minmax(0, 1fr) 44px 92px;
+      & > .designs {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        margin: 0;
+        padding: min(3px, var(--editor-gap)) 0 min(3px, var(--editor-gap)) 5px;
+        border-bottom: 1px solid #345361;
+        background: #0a1b27;
+        grid-area: 1 / 1;
+      }
+      & > .prompt {
+        grid-column: 2;
+        padding-inline: 0;
+        justify-content: center;
+      }
+    }
+  }
+}
+
+/* Put the two supply controls together above the item rows. Allocation
+   and source details remain available on expansion. */
+@media (pointer: coarse), (max-width: 820px) {
+  #level .world .material-summary:has(.supply-overview) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px;
+    gap: 5px;
+    & > * {
+      grid-column: 1/-1;
+      min-width: 0;
+    }
+    & > .supply-heading {
+      grid-column: 2;
+      grid-row: 1;
+    }
+    & > .supply-heading > span:first-child {
+      display: none;
+    }
+    & .supply-overview {
+      display: contents;
+    }
+    & .supply-toggle {
+      grid-column: 1;
+      grid-row: 1;
+    }
+    & .supply-material,
+    & .supply-flow {
+      grid-column: 1/-1;
+    }
+    & .supply-material {
+      gap: 3px;
+    }
+    & .resource-heading {
+      min-height: 28px;
+    }
+    & .resource-heading img {
+      width: 24px;
+      height: 24px;
+    }
+    & .supply-material:has(.short) .resource-heading > span {
+      color: #ffb5a4;
+    }
+    & .supply-material:has(.funded) .resource-heading > span {
+      color: #91dbb8;
+    }
+    & .funding-meter {
+      height: 4px;
+    }
+    &:has(.supply-toggle[aria-expanded='false']) :is(.allocated, .supply-flow, .supply-quantities) {
+      display: none;
+    }
+  }
+  #level .world .command-panel > .row:has(> label > input[type='checkbox']) > button {
+    padding-inline: 6px;
+  }
+  #level .world .drone {
+    white-space: nowrap;
+  }
+}
+@media (orientation: landscape) and (max-width: 720px), (max-width: 360px) {
+  #level .world .construction-actions > button {
+    flex-direction: column;
+    gap: 2px;
+    line-height: 1.05;
+    font-size: 11px;
+    white-space: nowrap;
+  }
+  #level .world .construction-actions .build-icon {
+    height: 17px;
+    width: 17px;
+  }
+  #level .world .command-panel > .row:has(> label > input[type='checkbox']) {
+    font-size: 11px;
+    margin-inline: 6px;
+  }
+  #level .world .command-panel > .row:has(> label > input[type='checkbox']) > button .build-icon {
+    display: none;
+  }
+}
+
+@media (max-height: 640px) and (orientation: portrait),
+  (max-height: 370px) and (orientation: landscape) {
+  #level .world {
+    --editor-gap: 1px;
+  }
+  #level .world .command-panel > .survey {
+    margin: 2px 8px;
+    gap: 0;
+  }
+  #level .world .command-panel .supply-toggle {
+    font-size: 12px;
+  }
+}
+
+/* Tighten spacing before shrinking type. Preserve finger-size hit areas and
+   leave text inputs large enough to avoid iOS focus zoom. */
+@media (max-width: 420px), (max-height: 460px) and (orientation: landscape) {
+  #level .world .command-panel {
+    font-size: 12px;
+  }
+  #level
+    .world
+    .command-panel
+    :where(.row, .dock-bar, .line-actions, .station-controls)
+    button:not(.market-back),
+  #level .world .market .heading button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 3px 6px;
+    gap: 4px;
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  #level .world .command-panel > .row {
+    gap: 4px;
+    margin-inline: 6px;
+  }
+  #level .world .command-panel > .dock-bar {
+    padding: 2px 5px;
+    gap: 3px;
+  }
+  #level .world .selected-design b,
+  #level .world .market .heading h3 {
+    font-size: 13px;
+  }
+  #level .world .command-panel > .prompt {
+    margin: 0;
+  }
+  #level .world .market .cost-strip {
+    padding-block: 1px;
+    gap: 3px 8px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 795px) and (orientation: portrait),
+  (max-height: 445px) and (orientation: landscape) {
+  #level .world .material-summary:has(.mini-bill) {
+    & :is(.supply-material, .zone-count) {
+      display: none;
+    }
+    & .supply-toggle {
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px;
+      font-size: 12px;
+    }
+    & .supply-toggle > .build-icon {
+      display: none;
+    }
+    & .mini-bill,
+    & .mini-bill span {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      color: #91dbb8;
+    }
+    & .mini-bill {
+      flex-wrap: wrap;
+      justify-content: center;
+      column-gap: 8px;
+    }
+    & .mini-bill img {
+      width: 21px;
+      height: 21px;
+    }
+    & .mini-bill .short {
+      color: #ffb5a4;
+    }
+  }
+}

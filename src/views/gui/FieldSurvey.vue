@@ -49,10 +49,7 @@
         <strong
           >{{ colony.data.shortageReasons.join(' · ') || 'Essential services' }} unavailable</strong
         >
-        <span
-          >Evacuation in {{ shortageCountdown }} ·
-          Open Quests for recovery details</span
-        >
+        <span>Evacuation in {{ shortageCountdown }} · Open Quests for recovery details</span>
       </span>
       <span class="keys">
         <span><kbd>T</kbd> Operations</span>
@@ -114,7 +111,7 @@ import { Matrix, Vector3, Viewport } from '@babylonjs/core';
 import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
 import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
-import {useSurveyToolStore} from '@/stores/surveyToolStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -128,7 +125,6 @@ import { usePlayerStore } from '@/stores/playerStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
-import { EXTRACTOR } from '@/models/machines/Irrigation';
 const production = useProductionStore();
 const guidance = useGuidanceStore();
 const colony = useColonyStore(),
@@ -159,10 +155,17 @@ const polar = computed(() => {
   const point = aim ? WorldManager.toGlobal(new Vector3(aim.x, 0, aim.z)) : globalFoot.value;
   return polarSurfaceAt(point, inventory.polarSpent);
 });
-const scanning = computed(
-  () => visible.value && (buildings.isPlacing && buildings.selectedBlueprintId === EXTRACTOR)
+// Paid scans and saved signals are presented by SurveyField and SurveyJournal.
+// Placement support previews do not reveal an unpaid water grid.
+const scanning = computed(() => false);
+const readoutVisible = computed(
+  () =>
+    colony.data.shortage.active ||
+    !!inventory.polarMessage ||
+    !!polar.value.water.capacity ||
+    !!polar.value.co2.capacity ||
+    buildings.isPlacing
 );
-const readoutVisible = computed(() => colony.data.shortage.active || scanning.value || !!inventory.polarMessage || !!polar.value.water.capacity || !!polar.value.co2.capacity || buildings.isPlacing);
 const ice = computed(() => {
   // A transfer can change the global origin while the local avatar remains at zero.
   globalFoot.value;

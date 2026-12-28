@@ -7,12 +7,16 @@ import { nextTick } from 'vue';
 import { knownOreRows, oreTargetHint } from '@/models/machines/OreSurveyPresentation';
 import { storagePresentation } from '@/models/machines/StoragePresentation';
 import { newOreState, type OreDeposit } from '@/models/terrain/UndergroundOre';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
+import { Tool } from '@/models/inventory/Tool';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { useQuestStore } from '@/stores/questStore';
 import OreSurveyPanel from '@/views/gui/OreSurveyPanel.vue';
 import ExcavatorWorkPanel from '@/views/gui/ExcavatorWorkPanel.vue';
@@ -125,7 +129,11 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   const lesson = (id: string) => q.objectives.find((row) => row.id === id)?.complete;
   expect(q.objectives.filter((row) => !row.optional)).toHaveLength(15);
   expect(q.objectives.filter((row) => row.chapter === 'deep-resources')).toHaveLength(4);
-  expect(q.objectives.filter((row) => row.chapter === 'deep-resources' && row.optional).map((row) => row.id)).toEqual(['ore-logistics', 'ore-refining']);
+  expect(
+    q.objectives
+      .filter((row) => row.chapter === 'deep-resources' && row.optional)
+      .map((row) => row.id)
+  ).toEqual(['ore-logistics', 'ore-refining']);
   expect(lesson('ore-survey')).toBe(true);
   expect(lesson('ore-extraction')).toBe(false);
   p.data.ore.loose[deposit().id] = 4;
@@ -154,35 +162,45 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   ).toBe(true);
   expect(q.next?.id).toBe('gather');
 });
-it('allows a survey during a background commit, locks only its own request and retains the result', async () => {
-  const p = useProductionStore();
+it('directs new surveys to crafted equipped equipment while retaining saved records during background commits', async () => {
+  const p = useProductionStore(),
+    inventory = useInventoryStore(),
+    tool = useSurveyToolStore();
   p.ready = true;
   p.pending = 1;
-  let finish: (() => void) | undefined;
-  const completion = new Promise<void>((resolve) => {
-    finish = resolve;
-  });
-  const survey = vi.spyOn(p, 'surveyOre').mockImplementation(async () => {
-    await completion;
-    p.message = 'Two finite veins recorded.';
-    return true;
-  });
-  const view = render(OreSurveyPanel),
-    button = view.getByTestId('ore-survey-button') as HTMLButtonElement;
-  expect(button.disabled).toBe(false);
-  await fireEvent.click(button);
-  expect(survey).toHaveBeenCalledOnce();
-  expect(button.disabled).toBe(true);
-  if (!finish) throw Error('Missing survey completion');
-  finish();
-  await completion;
+  p.data.ore = newOreState();
+  p.data.ore.deposits[deposit().id] = deposit();
+  const survey = vi.spyOn(p, 'surveyOre');
+  const before = JSON.stringify(p.data),
+    beforeItems = JSON.stringify(inventory.items),
+    beforeXp = useColonyStore().data.xp;
+  const view = render(OreSurveyPanel);
+  expect(view.queryByTestId('ore-survey-button')).toBeNull();
+  expect(view.getByRole('list', { name: 'Known underground ore veins' })).toBeTruthy();
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Portable Scanner' }));
+  expect(useBuildingStore().activeTab).toBe('craft');
+  expect(useBuildingStore().searchQuery).toBe('Portable Scanner');
+  expect(survey).not.toHaveBeenCalled();
+  expect(JSON.stringify(p.data)).toBe(before);
+  expect(JSON.stringify(inventory.items)).toBe(beforeItems);
+  expect(useColonyStore().data.xp).toBe(beforeXp);
+  // This owned-tool unit fixture exercises Equip wiring; it is not a crafted grant.
+  inventory.items = [
+    {
+      ...new Tool('scanner').serialize(),
+      stackId: 'owned-scanner',
+      position: { type: 'inventory', index: 0 },
+    },
+  ];
+  const equip = vi.spyOn(tool, 'equipScanner').mockResolvedValue();
   await nextTick();
-  await nextTick();
-  expect(button.disabled).toBe(false);
-  expect(view.getByTestId('ore-survey-status').textContent).toContain('Two finite veins');
-  p.message = '';
-  await nextTick();
-  expect(view.getByTestId('ore-survey-status').textContent).toContain('Two finite veins');
+  expect(view.queryByRole('button', { name: 'Craft Portable Scanner' })).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Equip Portable Scanner' }));
+  expect(equip).toHaveBeenCalledOnce();
+  expect(survey).not.toHaveBeenCalled();
+  expect(JSON.stringify(p.data)).toBe(before);
+  expect(useColonyStore().data.xp).toBe(beforeXp);
+  expect(view.getAllByRole('button', { name: 'Mark surface waypoint' })).toHaveLength(1);
 });
 it('marks a projected surface address and keeps loading, exhausted and other-region records explicit', async () => {
   const p = useProductionStore();
@@ -190,6 +208,8 @@ it('marks a projected surface address and keeps loading, exhausted and other-reg
   const view = render(OreSurveyPanel);
   expect(view.getByRole('button', { name: 'Retry saved survey' })).toBeTruthy();
   expect(view.queryByTestId('ore-survey-button')).toBeNull();
+  expect(view.queryByRole('list', { name: 'Known underground ore veins' })).toBeNull();
+  expect(view.getByText('Loading saved ore records…')).toBeTruthy();
   p.data.ore = newOreState();
   p.data.ore.deposits = {
     depleted: deposit({ id: 'depleted', spent: 48 }),
@@ -266,12 +286,16 @@ it('summarizes real ore milestones and opens the canonical journal without a dup
   m.openMachine('terr_a', 'terr_a');
   const before = JSON.stringify(p.data),
     view = render(OrePipelineGuide);
+  const beforeItems = JSON.stringify(useInventoryStore().items),
+    beforeXp = useColonyStore().data.xp;
+  g.journalView = 'list';
   expect(view.getByTestId('ore-pipeline-progress').textContent).toBe('0 / 4');
   expect(view.container.querySelector('[data-testid^="ore-lesson-"]')).toBeNull();
   await fireEvent.click(view.getByRole('button', { name: 'Open ore quests' }));
   expect(m.isOpen).toBe(false);
   expect(g.journalOpen).toBe(true);
   expect(g.selectedQuestId).toBe('ore-survey');
+  expect(g.journalView).toBe('detail');
   expect(g.submittedIds).toEqual([]);
   expect(JSON.stringify(p.data)).toBe(before);
   expect(useQuestStore().objectives.find((row) => row.id === 'ore-extraction')?.complete).toBe(
@@ -286,9 +310,12 @@ it('summarizes real ore milestones and opens the canonical journal without a dup
   const afterSurvey = JSON.stringify(p.data);
   await fireEvent.click(view.getByRole('button', { name: 'Ore refining recipes' }));
   expect(g.selectedQuestId).toBe('ore-refining');
+  expect(g.journalView).toBe('detail');
   expect(b.isBuildModeActive).toBe(false);
   expect(JSON.stringify(p.data)).toBe(afterSurvey);
   expect(g.submittedIds).toEqual([]);
+  expect(JSON.stringify(useInventoryStore().items)).toBe(beforeItems);
+  expect(useColonyStore().data.xp).toBe(beforeXp);
 });
 it('opens the same journal from Terr-A colony controls after closing its machine console', async () => {
   const ColonyPanel = (await import('@/views/gui/ColonyPanel.vue')).default;
@@ -341,7 +368,9 @@ it('keeps assigned ore production separate from an exhausted local-regolith ledg
   expect(view.getByTestId('ore-production-reserve').textContent).toContain('48 / 48 raw units');
   expect(view.getByTestId('ore-access-progress').textContent).toContain('3 /');
   expect(view.container.textContent).toContain('6.00 m³ exposed');
-  expect(view.getByRole('combobox', { name: 'Resource' }).getAttribute('data-value')).toBe('iron_ore');
+  expect(view.getByRole('combobox', { name: 'Resource' }).getAttribute('data-value')).toBe(
+    'iron_ore'
+  );
   expect(view.container.textContent).not.toContain('regolith remaining');
 });
 it('queues rover route and cargo recovery through background commits while preserving the live cargo guard', async () => {

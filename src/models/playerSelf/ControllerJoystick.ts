@@ -36,7 +36,8 @@ export class CameraDrag {
 
   constructor(
     private area: HTMLElement,
-    mouse?: { start: (button: number) => void; tap: (button: number) => void }
+    mouse?: { start: (button: number) => void; tap: (button: number) => void },
+    touchTap?: (x: number, y: number) => void
   ) {
     const options = { passive: false, signal: this.listeners.signal };
     let button = 0,
@@ -85,7 +86,7 @@ export class CameraDrag {
         dy = e.clientY - this.lastY;
       // A tap tolerates small jitter. Once a drag begins, returning to its
       // origin must never turn it back into a click.
-      if (desktop && !dragging && dx * dx + dy * dy < 16) return;
+      if (!dragging && dx * dx + dy * dy < (desktop ? 16 : 64)) return;
       dragging = true;
       e.preventDefault();
       this.lastX = e.clientX;
@@ -103,15 +104,17 @@ export class CameraDrag {
       if (e.pointerId !== this.pointer) return;
       const click =
         e.type === 'pointerup' &&
-        desktop &&
         e.button === button &&
         !dragging &&
-        (e.clientX - this.lastX) ** 2 + (e.clientY - this.lastY) ** 2 < 16 &&
+        (e.clientX - this.lastX) ** 2 + (e.clientY - this.lastY) ** 2 < (desktop ? 16 : 64) &&
         e.target === area &&
         !document.pointerLockElement &&
         !isGameplayInputBlocked();
       this.reset();
-      if (click) mouse?.tap(button);
+      if (click) {
+        if (touchTap) touchTap(e.clientX, e.clientY);
+        else if (desktop) mouse?.tap(button);
+      }
     };
     // The mobile look area also accepts synthetic, non-bubbling touch events.
     const surface = mouse ? window : area;
@@ -153,7 +156,9 @@ export default class ControllerJoystick {
 
   constructor(
     lookArea: HTMLElement | null = document.getElementById('controller_look'),
-    tap?: (button: number) => void
+    tap?: (button: number) => void,
+    touchTap?: (x: number, y: number) => void,
+    private manual?: () => void
   ) {
     if (lookArea)
       this.look = new CameraDrag(
@@ -163,7 +168,8 @@ export default class ControllerJoystick {
               start: () => document.getElementById('canvas')?.focus({ preventScroll: true }),
               tap,
             }
-          : undefined
+          : undefined,
+        touchTap
       );
     const options = { signal: this.listeners.signal };
     window.addEventListener('blur', () => this.reset(), options);
@@ -186,6 +192,7 @@ export default class ControllerJoystick {
       this.moveEnd();
       return;
     }
+    this.manual?.();
     const player = usePlayerStore();
     if (!player.selfPlayerId) return;
     const direction = this.getDirection(data.angle?.degree ?? 0);
@@ -212,6 +219,7 @@ export default class ControllerJoystick {
   }
 
   jump(held: boolean): void {
+    if (held) this.manual?.();
     const player = usePlayerStore();
     if (player.selfPlayerId) player.setJump(player.selfPlayerId, held && !isMovementBlocked());
   }
@@ -241,6 +249,7 @@ export default class ControllerJoystick {
   }
 
   reset(): void {
+    this.manual?.();
     this.look?.reset();
     this.moveEnd();
     this.jump(false);

@@ -29,11 +29,14 @@
       <!-- Add our new components -->
       <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
       <Inventory />
+      <GameplayActionDock v-if="!isLoading && !inspecting && !journalOpen" />
       <Crosshair v-show="!inspecting && !journalOpen" />
       <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
     </div>
   </div>
 </template>
+
+<style src="./gui/WorldBuildMobile.css"></style>
 
 <style scoped>
 #canvas {
@@ -65,8 +68,14 @@
   animation: fade-hint 6s both;
 }
 @keyframes fade-hint {
-  0%, 80% { opacity: 1; }
-  100% { opacity: 0; visibility: hidden; }
+  0%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 #level {
@@ -106,6 +115,7 @@
 import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
+import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
 import GuidanceHud from '@/views/gui/GuidanceHud.vue';
 import QuestJournal from '@/views/gui/QuestJournal.vue';
@@ -211,6 +221,7 @@ export default defineComponent({
     GuidanceHud,
     QuestJournal,
     FieldSurvey,
+    GameplayActionDock,
     MenuLevel,
     PerformancePanel,
     OrbitalMap,
