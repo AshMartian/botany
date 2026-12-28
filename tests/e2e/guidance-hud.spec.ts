@@ -415,3 +415,30 @@ test('@map actual entrance/waypoint GUI alignment and normal-input return to pla
   await expect(page.getByTestId('guidance-hud')).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+// A 100% content-box panel plus its border previously extended a compact screen
+// by two pixels. Exercise the real dialog in both normal and expanded states.
+test('@hud journal border stays within viewport', async ({ page }) => {
+  await page.goto('/?quality=low');
+  await play(page);
+  await page.getByTestId('open-quest-journal').click();
+  const journal = page.getByRole('dialog', { name: 'Quest journal', exact: true });
+  for (const expanded of [false, true]) {
+    if (expanded) {
+      const expand = journal.getByRole('button', { name: 'Expand quest journal', exact: true });
+      if (!(await expand.isVisible())) break;
+      await expand.click();
+    }
+    await expect(journal).toBeVisible();
+    const bounds = await journal.boundingBox();
+    const viewport = page.viewportSize()!;
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds!.y).toBeGreaterThanOrEqual(-0.5);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width + 0.5);
+    expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height + 0.5);
+    await actionable(journal.getByRole('button', { name: 'Close quest journal' }));
+  }
+  await journal.getByRole('button', { name: 'Close quest journal' }).click();
+  await expect(journal).toBeHidden();
+});

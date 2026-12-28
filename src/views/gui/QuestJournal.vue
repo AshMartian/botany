@@ -128,6 +128,7 @@ function keydown(event: KeyboardEvent) {
   font-weight: 400;
 }
 .quest-journal-dialog {
+  box-sizing: border-box;
   width: min(1080px, 100%);
   height: min(850px, calc(100dvh - 36px));
   min-width: 0;
