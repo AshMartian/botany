@@ -1,6 +1,12 @@
 <template>
+  <aside v-if="isOpen && activeBlueprintId !== 'terr_a'" ref="buildingDrawer" class="building-drawer" :class="{expanded:buildingSession?.expanded,collapsed:buildingSession?.collapsed}" aria-label="Building inspector" data-testid="machine-building-inspector">
+    <BuildingInspector v-if="inspectedSite" :site="inspectedSite" @close="closeMenu" @connect="connectBuilding" @rooms="worldFromMachine" @haul="worldFromMachine" @fit="worldFromMachine" @spatial="worldFromMachine">
+      <template #spatial><button class="inspect-in-world" @click="worldFromMachine"><WorldBuildIcon name="manage"/>Manage in 3D</button></template>
+    </BuildingInspector>
+    <div v-else class="missing-building" role="status">This building is no longer available.<button @click="closeMenu">Close inspector</button></div>
+  </aside>
   <div
-    v-if="isOpen && activeDefinition"
+    v-else-if="isOpen && activeDefinition"
     class="machine-menu-overlay"
     data-testid="machine-menu-overlay"
     :class="{ inspecting: machineStore.workshop }"
@@ -601,6 +607,9 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
+import BuildingInspector from './BuildingInspector.vue';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
+import type { LineKind } from '@/models/building/SitePlan';
 import { kinds, port } from '@/models/building/SitePlan';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import UtilityPanel from './UtilityPanel.vue';
@@ -699,6 +708,17 @@ const {
   powerGridStats,
   lastActionMessage,
 } = storeToRefs(machineStore);
+const inspector = useBuildingInspectorStore();
+const inspectedSite = computed(() => buildingStore.placedBuildings.find(s => s.id === activeBuildingId.value));
+const buildingSession = computed(() => inspectedSite.value ? inspector.session(inspectedSite.value.id) : null);
+const buildingDrawer = ref<HTMLElement | null>(null);
+useDialogFocus(computed(() => isOpen.value && activeBlueprintId.value !== 'terr_a'), buildingDrawer);
+watch([isOpen, activeBuildingId], ([open, id]) => {if(open && id && activeBlueprintId.value !== 'terr_a') inspector.activate(id);});
+function connectBuilding(kind: LineKind, source: boolean, item = 'regolith') {
+ const site=inspectedSite.value;if(!site)return;
+ machineStore.closeMachine();buildingStore.enterWorldBuild(site.id,{kind,from:source?site.id:'',to:source?'':site.id,item,bends:[],reserve:0,fast:false});
+}
+
 
 const colony = useColonyStore();
 const production = useProductionStore();
@@ -827,13 +847,14 @@ const dialogRef = ref<HTMLElement | null>(null);
 // Do not move a live form when a maintenance threshold changes mid-visit.
 const serviceFirst = ref(urgentService.value);
 const trapDialogFocus = useDialogFocus(
-  computed(() => isOpen.value && !machineStore.workshop),
+  computed(() => isOpen.value && activeBlueprintId.value === 'terr_a' && !machineStore.workshop),
   dialogRef
 );
 
 watch(
   [isOpen, activeBuildingId, machineSectionTarget, () => !!machineStore.workshop, () => terra.tab],
   async ([open, id, requested, editing, section], [wasOpen, oldId, , wasEditing, oldSection]) => {
+    if(activeBlueprintId.value !== 'terr_a') return;
     const taskRequest = requested?.buildingId === id ? requested : null;
     if (!open || (wasOpen && id === oldId && editing === wasEditing && section === oldSection && !taskRequest)) return;
     if (taskRequest && hasTabs.value) {
@@ -1143,6 +1164,7 @@ const handleBatchCraft = async (recipe: ICraftingRecipe, maxCycles = 5) => {
 const closeMenu = () => {
   localFeedback.value = null;
   terra.captureVisibleState();
+  inspector.close();
   machineStore.closeMachine();
   document.getElementById('canvas')?.focus();
 };
@@ -1157,7 +1179,7 @@ const handleKeyDown = (event: KeyboardEvent) => {
       return;
     }
   }
-  if (code === 'Escape' && isOpen.value) {
+  if (code === 'Escape' && isOpen.value && !event.defaultPrevented) {
     event.preventDefault();
     closeMenu();
   }
@@ -2352,4 +2374,10 @@ onUnmounted(() => {
 .discovery-preview canvas {width:100%;height:245px;object-fit:contain}
 .discovery-preview button {color:#a7e6e1;border:1px solid #416775;border-radius:6px;background:#173b4a;padding:9px;cursor:pointer}
 @media (max-width:640px) {.discovery-layout {grid-template-columns:1fr}.discovery-preview {display:none}.terr-tabs {gap:3px}.terr-tabs button {font-size:11px;padding:3px}.terr-tabs svg {display:none}}
+</style>
+
+<style scoped>
+.building-drawer {position:fixed;z-index:260;right:max(8px,env(safe-area-inset-right));top:max(8px,env(safe-area-inset-top));bottom:max(8px,env(safe-area-inset-bottom));width:min(440px,calc(100vw - 16px));min-width:0;pointer-events:auto;}
+.building-drawer.expanded {width:min(640px,calc(100vw - 16px));}.building-drawer.collapsed {bottom:auto;}
+.inspect-in-world,.missing-building button {min-height:44px;min-width:44px;display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:8px 12px;}.inspect-in-world svg {width:20px;height:20px;}.missing-building {background:#102331;color:#e3f0f7;padding:16px;border-radius:10px;}
 </style>

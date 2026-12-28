@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, toRaw } from 'vue';
+import { computed, ref, toRaw, watch } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { forkKey } from '@/models/machines/BranchFlow';
 import { gasPipe, gases, isGas } from '@/models/machines/PipeMedia';
@@ -17,14 +17,8 @@ import { useProductionStore } from '@/stores/productionStore';
 import { structureFeatures, pipeMedia, approach } from './structureFeatures';
 import SpatialEditor from './SpatialEditor.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-import WorldStation from './WorldStation.vue';
-import HaulerDispatch from './HaulerDispatch.vue';
-import ServicePanel from './ServicePanel.vue';
-import TradePanel from './TradePanel.vue';
-import ExcavatorWorkPanel from './ExcavatorWorkPanel.vue';
-import UtilityPanel from './UtilityPanel.vue';
-import BiologyPanel from './BiologyPanel.vue';
-import TransitDesigner from './TransitDesigner.vue';
+import BuildingInspector from './BuildingInspector.vue';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import BranchControls from './BranchControls.vue';
 import IconSelect from './IconSelect.vue';
 
@@ -49,6 +43,17 @@ const plan = useSitePlanStore(),
   production = useProductionStore(),
   glance = useMachineGlanceStore();
 const selected = ref('');
+const inspector = useBuildingInspectorStore();
+watch(selected, (feature) => {
+  if (!feature || kinds.includes(feature as LineKind)) return;
+  const tab =
+    feature === 'cargo' || feature === 'water'
+      ? 'inventory'
+      : (feature === 'service' && props.site.blueprintId !== 'hauler_01') || feature === 'transit'
+        ? 'manage'
+        : 'operate';
+  inspector.activate(props.site.id, tab);
+});
 const id = computed(() => props.site.blueprintId);
 const unit = computed(() => production.data.units[props.site.id]);
 const enabled = computed(() => machines.isMachineEnabled(props.site.id));
@@ -183,6 +188,7 @@ async function toggle(line: SiteLine) {
   >
     <template #actions>
       <button
+        v-if="kind"
         class="tool"
         type="button"
         :aria-label="enabled ? 'Pause station' : 'Resume station'"
@@ -194,8 +200,8 @@ async function toggle(line: SiteLine) {
       <button
         class="tool"
         type="button"
-        aria-label="Full console"
-        title="Full console"
+        aria-label="Expand building inspector"
+        title="Expand building inspector"
         @click="emit('console')"
       >
         <WorldBuildIcon name="console" />
@@ -205,28 +211,16 @@ async function toggle(line: SiteLine) {
       ><small class="state">{{ status }}</small></template
     >
     <div class="feature" data-testid="structure-plan" :data-feature="selected">
-      <KeepAlive>
-        <WorldStation
-          v-if="selected === 'recipe' || selected === 'cargo'"
-          :key="selected"
-          :site="site"
-          :feature="selected"
-          @connect="(k, source, resource) => emit('connect', k, source, resource)"
-          @console="emit('console')"
-        />
-      </KeepAlive>
-      <HaulerDispatch
-        v-if="selected === 'dispatch'"
-        :id="site.id"
+      <BuildingInspector
+        v-if="!kind"
+        :site="site"
+        spatial
+        @close="emit('back')"
+        @expand="emit('console')"
+        @connect="(k, source, resource) => emit('connect', k, source, resource)"
         @haul="emit('haul')"
         @fit="emit('fit')"
       />
-      <TradePanel v-else-if="selected === 'trade'" :site-id="site.id" />
-      <ExcavatorWorkPanel v-else-if="selected === 'excavate'" :site-id="site.id" />
-      <UtilityPanel v-else-if="selected === 'water'" :site-id="site.id" />
-      <ServicePanel v-else-if="selected === 'service'" :site-id="site.id" />
-      <BiologyPanel v-else-if="selected === 'biology'" :id="site.id" />
-      <TransitDesigner v-else-if="selected === 'transit'" :site="site" />
       <div v-else-if="kind" class="ports">
         <IconSelect
           v-if="choices.length > 1"
