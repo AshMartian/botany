@@ -61,8 +61,9 @@ for (const profile of profiles) {
       page,
     }, info) => {
       test.setTimeout(240_000);
+      page.setDefaultTimeout(20_000);
       const errors: string[] = [];
-      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('pageerror', (e) => errors.push(e.stack || e.message));
       await page.goto('/?quality=low');
       await page.locator('.play .button').first().click();
       await page.waitForFunction(
@@ -71,6 +72,41 @@ for (const profile of profiles) {
         { timeout: 90_000 }
       );
       await expect(page.locator('#loading_overlay')).toBeHidden();
+      if (process.env.BUILDING_QA_SHADER_DIAGNOSTIC === '1')
+        await page.evaluate(() => {
+          const main = (window as any).scene.getEngine(),
+            proto = main.constructor.prototype;
+          const data: any[] = [];
+          (window as any).__catalogShaderTrace = data;
+          const state = (engine: any) => ({
+            main: engine === main,
+            disposed: engine.isDisposed,
+            scenes: engine.scenes.map((s: any) => ({ id: s.uid, disposed: s.isDisposed })),
+            virtual: engine._virtualScenes?.map((s: any) => ({
+              id: s.uid,
+              disposed: s.isDisposed,
+              meshes: s.meshes.length,
+            })),
+          });
+          const bind = proto.bindSamplers;
+          proto.bindSamplers = function (effect: any) {
+            if (!effect.getPipelineContext() && data.length < 50)
+              data.push({
+                op: 'null-pipeline',
+                time: performance.now(),
+                engine: state(this),
+                effect: { name: effect.name, disposed: effect.isDisposed },
+              });
+            return bind.call(this, effect);
+          };
+          const dispose = proto.dispose;
+          proto.dispose = function (...args: any[]) {
+            if (data.length < 50)
+              data.push({ op: 'dispose-engine', time: performance.now(), engine: state(this) });
+            return dispose.apply(this, args);
+          };
+        });
+
       await fundDesign(page, 'replicator_01');
       const before = await stock(page);
       if (profile.touch) await page.getByRole('button', { name: 'Build', exact: true }).tap();
@@ -112,11 +148,13 @@ for (const profile of profiles) {
         else await card.hover();
         await expect(quote).toHaveAttribute('data-blueprint-id', id);
         const expand = quote.getByRole('button', { name: 'Show building details' });
-        if (await expand.isVisible()) await expand.click();
+        if (await expand.isVisible()) await expand[profile.touch ? 'tap' : 'click']();
+        await expect(quote.getByRole('button', { name: 'Back to structures' })).toBeVisible();
       };
       const collapse = async () => {
         const back = quote.getByRole('button', { name: 'Back to structures' });
-        if (await back.isVisible()) await back.click();
+        if (await back.isVisible()) await back[profile.touch ? 'tap' : 'click']();
+        await expect(quote.getByRole('button', { name: 'Show building details' })).toBeVisible();
       };
       await inspect('replicator_01');
       await expect(quote).toContainText('5 loose Iron + 2 Regolith');
@@ -131,10 +169,10 @@ for (const profile of profiles) {
       await expect(market.getByTestId('blueprint-moxie_01')).toBeVisible();
       await market.getByLabel('Search structures').fill('');
       await page.screenshot({ path: info.outputPath('journey-market.png') });
-      await world.getByTestId('craft-guide').click();
+      await world.getByTestId('craft-guide')[profile.touch ? 'tap' : 'click']();
       const hub = page.getByTestId('build-menu-overlay');
       await expect(hub).toBeVisible();
-      await hub.getByTestId('tab-build').click();
+      await hub.getByTestId('tab-build')[profile.touch ? 'tap' : 'click']();
       const dialog = hub.getByRole('dialog');
       await rightDock(dialog, profile.viewport.width, profile.viewport.height);
       const hubOrder = await hub
@@ -155,7 +193,7 @@ for (const profile of profiles) {
       );
       await target(hub.getByTestId('place-button-replicator_01'));
       await page.screenshot({ path: info.outputPath('journey-build-dock.png') });
-      await hub.getByTestId('tab-craft').click();
+      await hub.getByTestId('tab-craft')[profile.touch ? 'tap' : 'click']();
       expect(
         await hub
           .locator('[data-testid^="recipe-card-"]')
@@ -172,12 +210,19 @@ for (const profile of profiles) {
       await search.fill('');
       const kits = hub.getByRole('button', { name: 'Show portable kits (optional)', exact: true });
       await target(kits);
-      await kits.click();
+      await kits[profile.touch ? 'tap' : 'click']();
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toBeVisible();
       await hub.getByTestId('recipe-card-craft_solar_array_kit').scrollIntoViewIfNeeded();
       await rightDock(dialog, profile.viewport.width, profile.viewport.height);
       await page.screenshot({ path: info.outputPath('journey-craft-kits.png') });
       expect(await stock(page)).toEqual(before);
+      if (process.env.BUILDING_QA_SHADER_DIAGNOSTIC === '1') {
+        const fs = await import('node:fs');
+        fs.writeFileSync(
+          info.outputPath('shader-diagnostic.json'),
+          JSON.stringify(await page.evaluate(() => (window as any).__catalogShaderTrace), null, 2)
+        );
+      }
       expect(errors).toEqual([]);
     });
   });
