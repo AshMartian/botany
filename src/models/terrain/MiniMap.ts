@@ -1,3 +1,4 @@
+import { watch } from 'vue';
 import { Scene as BabylonScene } from '@babylonjs/core';
 import { useAppStore } from '@/stores/appStore';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
@@ -13,6 +14,8 @@ export default class MiniMap {
   private playerMarker: Rectangle;
   private mapGrid: Grid;
   private mapSize: number;
+  private enabled = true;
+  private refreshVisibility: () => void = () => undefined;
   private lastChunkX = -1;
   private lastChunkZ = -1;
   private lastUpdateTime = 0;
@@ -20,7 +23,8 @@ export default class MiniMap {
 
   constructor(scene: BabylonScene) {
     this.scene = scene;
-    const mobile = useAppStore().isMobile;
+    const app = useAppStore();
+    const mobile = app.isMobile;
     this.mapSize = mobile ? 72 : 152;
 
     // Create fullscreen UI
@@ -52,29 +56,44 @@ export default class MiniMap {
       const style = bar && getComputedStyle(bar);
       const insetTop = mobile ? (style ? parseFloat(style.paddingTop) : 8) : 10;
       const right = mobile ? (style ? parseFloat(style.paddingRight) : 12) : 10;
-      const menu = mobile
-        ? document.querySelector('.touch-dock')?.getBoundingClientRect()
+      const handle = mobile
+        ? document.querySelector('.touch-hud-handle')?.getBoundingClientRect()
         : undefined;
-      const { top, bottom } = hudMapLayout(
+      const drawer =
+        mobile && app.touchNavigationOpen
+          ? document.querySelector('.touch-navigation')?.getBoundingClientRect()
+          : undefined;
+      const visible =
+        this.enabled && (!mobile || (app.miniMapExpanded && !app.touchNavigationOpen));
+      this.mapContainer.isVisible = visible;
+      const layout = hudMapLayout(
         canvas?.clientWidth ?? innerWidth,
         this.mapSize,
         { top: insetTop, right },
-        menu
+        handle
       );
+      const top = mobile && handle ? handle.bottom + 8 : layout.top;
+      const bottom = mobile
+        ? (drawer?.bottom ?? (visible ? top + this.mapSize : (handle?.bottom ?? insetTop)))
+        : layout.bottom;
       this.mapContainer.top = top + 'px';
       this.mapContainer.left = -right + 'px';
-      // Babylon's position getters include render scaling. Share the original
-      // CSS pixels with the shared tool and action dock in the DOM.
+      // Share CSS pixels with the flowing tool/action dock, including collapsed map/menu states.
       document.body.style.setProperty('--minimap-bottom', bottom + 'px');
       document.body.style.setProperty('--minimap-right', right + 'px');
     };
+    this.refreshVisibility = align;
     align();
+    const stopLayoutWatch = watch(() => [app.miniMapExpanded, app.touchNavigationOpen], align, {
+      flush: 'post',
+    });
     const resize = engine.onResizeObservable.add(align);
     const menu = document.querySelector('.touch-dock');
     const menuResize =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(align) : undefined;
     if (menu) menuResize?.observe(menu);
     scene.onDisposeObservable.addOnce(() => {
+      stopLayoutWatch();
       menuResize?.disconnect();
       engine.onResizeObservable.remove(resize);
       document.body.style.removeProperty('--minimap-bottom');
@@ -108,6 +127,10 @@ export default class MiniMap {
       // Babylon GUI can retain the pointer's last free position while the
       // browser routes locked clicks to the centre reticle.
       if (document.pointerLockElement) return;
+      if (mobile) {
+        app.touchNavigationOpen = true;
+        return;
+      }
       if (window.globalMap) {
         // We'll add an open() method to GlobalMap
         if (typeof window.globalMap.open === 'function') {
@@ -233,10 +256,12 @@ export default class MiniMap {
   }
 
   public show(): void {
-    this.mapContainer.isVisible = true;
+    this.enabled = true;
+    this.refreshVisibility();
   }
 
   public hide(): void {
-    this.mapContainer.isVisible = false;
+    this.enabled = false;
+    this.refreshVisibility();
   }
 }

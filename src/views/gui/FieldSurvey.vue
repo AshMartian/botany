@@ -119,7 +119,7 @@ import { Matrix, Vector3, Viewport } from '@babylonjs/core';
 import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
 import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
-import {useSurveyToolStore} from '@/stores/surveyToolStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -649,7 +649,7 @@ b,
 @media (pointer: coarse), (max-width: 540px) {
   .readout {
     bottom: auto;
-    top: calc(66px + env(safe-area-inset-top));
+    top: calc(8px + env(safe-area-inset-top));
     left: max(12px, env(safe-area-inset-left));
     max-width: min(62%, 285px);
     font-size: 11px;

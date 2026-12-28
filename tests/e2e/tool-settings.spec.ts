@@ -10,14 +10,11 @@ async function start(page: Page) {
 async function expectBelowMap(page: Page) {
   await expect
     .poll(() =>
-      page.locator('.tool-overlay').evaluate((el) => {
+      page.locator('.gameplay-action-dock').evaluate((el) => {
         const panel = el.getBoundingClientRect();
-        const map = (window as any).miniMap.mapContainer;
-        // Compare rendered bounds, accounting for Babylon render scaling at low quality.
-        const bounds = map._currentMeasure;
-        const texture = map.host.getSize();
-        const bottom = ((bounds.top + bounds.height) * innerHeight) / texture.height;
-        const right = ((bounds.left + bounds.width) * innerWidth) / texture.width;
+        const style = getComputedStyle(document.body);
+        const bottom = parseFloat(style.getPropertyValue('--minimap-bottom'));
+        const right = innerWidth - parseFloat(style.getPropertyValue('--minimap-right'));
         return (
           panel.left > innerWidth / 2 &&
           Math.abs(panel.right - right) < 3 &&
@@ -107,6 +104,7 @@ test.describe('touch tool controls', () => {
       await inv.equipItem(inv.currentPlayerId, inv.getItemById('shovel').stackId);
     });
     const panel = page.locator('.tool-overlay');
+    await panel.locator('.tool-title').tap();
     for (const [width, height, mode] of [
       [390, 844, 'Smooth'],
       [844, 390, 'Raise'],
@@ -119,7 +117,7 @@ test.describe('touch tool controls', () => {
       await expect(button).toHaveAttribute('aria-pressed', 'true');
       await expect
         .poll(() =>
-          panel.evaluate((el) => {
+          page.locator('.gameplay-action-dock').evaluate((el) => {
             const r = el.getBoundingClientRect();
             return [
               ...document.querySelectorAll(

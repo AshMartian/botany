@@ -1,7 +1,9 @@
 import { expect, test } from '@playwright/test';
 
 test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
-test('tool controls and target actions flow below a menu-aware minimap', async ({ page }, info) => {
+test('tool controls and target actions flow below compact map and navigation', async ({
+  page,
+}, info) => {
   test.setTimeout(150000);
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -52,7 +54,7 @@ test('tool controls and target actions flow below a menu-aware minimap', async (
           const t = tool.getBoundingClientRect(),
             a = actions.getBoundingClientRect(),
             d = dock.getBoundingClientRect();
-          const menu = document.querySelector('.touch-dock')!.getBoundingClientRect();
+          const menu = document.querySelector('.touch-hud-handle')!.getBoundingClientRect();
           const jump = document.querySelector('.touch-jump')!.getBoundingClientRect();
           const quest = document.querySelector('.field .readout')!.getBoundingClientRect();
           const overlaps = (r: DOMRect) =>
@@ -66,7 +68,9 @@ test('tool controls and target actions flow below a menu-aware minimap', async (
             top: mapBottom - 72,
             bottom: mapBottom,
           };
+          const app = (window as any).hudCheck.stores.get('app');
           const mapMeetsMenu =
+            app.miniMapExpanded &&
             map.left < menu.right &&
             map.right > menu.left &&
             map.top < menu.bottom &&
@@ -79,7 +83,7 @@ test('tool controls and target actions flow below a menu-aware minimap', async (
             mapMeetsMenu,
             clearThumb: !overlaps(jump),
             clearQuest: !overlaps(quest),
-            mapUsesTopSpace: innerWidth < 700 || map.top < 20,
+            compactHandle: menu.width <= 110 && menu.height >= 44,
           };
         })
       )
@@ -91,7 +95,7 @@ test('tool controls and target actions flow below a menu-aware minimap', async (
         mapMeetsMenu: false,
         clearThumb: true,
         clearQuest: true,
-        mapUsesTopSpace: true,
+        compactHandle: true,
       });
     await page.getByRole('button', { name: 'Deposit from pack' }).scrollIntoViewIfNeeded();
     await expect(page.getByRole('button', { name: 'Deposit from pack' })).toBeInViewport();

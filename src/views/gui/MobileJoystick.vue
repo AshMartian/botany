@@ -208,7 +208,7 @@ button:disabled {
 }
 @media (orientation: landscape) and (max-height: 540px) {
   .touch-movement {
-    bottom: calc(68px + env(safe-area-inset-bottom));
+    bottom: calc(12px + env(safe-area-inset-bottom));
     width: 124px;
     height: 124px;
   }
@@ -217,10 +217,9 @@ button:disabled {
     height: 115px;
   }
   .touch-actions {
-    bottom: calc(68px + env(safe-area-inset-bottom));
-    flex-direction: row;
-    max-width: 65%;
-    align-items: center;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    max-width: 130px;
+    align-items: flex-end;
   }
 }
 @media (min-width: 641px), (orientation: landscape) {

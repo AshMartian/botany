@@ -26,7 +26,7 @@ test('tablet switches between touch and hardware without losing the look gesture
   await expect(stick).toBeHidden();
   await expect(page.locator('.touch-actions')).toBeHidden();
   await expect(page.locator('.crosshair-tooltip')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole('button', { name: 'Open mission menu' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open navigation' })).toBeVisible();
   await page.touchscreen.tap(470, 290);
   await expect(stick).toBeVisible();
   await expect(jump).toBeVisible();

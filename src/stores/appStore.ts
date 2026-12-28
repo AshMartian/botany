@@ -16,6 +16,8 @@ export interface AppState {
   keyboardDetected: boolean;
   menuOpen: boolean;
   mapOpen: boolean;
+  touchNavigationOpen: boolean;
+  miniMapExpanded: boolean;
 }
 
 export const useAppStore = defineStore('app', {
@@ -38,6 +40,8 @@ export const useAppStore = defineStore('app', {
     })(),
     menuOpen: false,
     mapOpen: false,
+    touchNavigationOpen: false,
+    miniMapExpanded: Math.min(window.innerWidth, window.innerHeight) >= 600,
   }),
 
   actions: {

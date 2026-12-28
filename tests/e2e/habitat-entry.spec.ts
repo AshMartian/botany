@@ -20,7 +20,7 @@ test('inspect a shift then enter the saved mission without importing demo reside
   await expect.poll(() => page.evaluate((key) => localStorage.getItem(key), key)).toBe(original);
   await page.screenshot({ path: info.outputPath('crew.png') });
   await page.getByRole('link', { name: /play mission/i }).tap();
-  await expect(page.getByRole('navigation', { name: 'Touch shortcuts' })).toBeVisible({
+  await expect(page.getByRole('button', { name: 'Open navigation', exact: true })).toBeVisible({
     timeout: 60000,
   });
   await expect(page.locator('#loading_overlay')).toBeHidden({ timeout: 60000 });

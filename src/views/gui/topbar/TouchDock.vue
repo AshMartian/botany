@@ -1,48 +1,79 @@
 <template>
-  <nav v-show="!blocked" class="touch-dock" aria-label="Touch shortcuts">
-    <button aria-label="Open mission menu" @click="app.setMenuOpen(true)">
-      <WorldBuildIcon name="menu" />
-      Menu
-    </button>
-    <button aria-label="Open orbital atlas" @click="app.setMapOpen(true)">
-      <WorldBuildIcon name="orbit" />
-      Atlas
-    </button>
+  <div v-show="!blocked" class="touch-dock no_focus_game" @keydown.esc.stop="closeNavigation">
+    <div class="touch-hud-handle" aria-label="Map and navigation">
+      <button
+        :aria-label="app.miniMapExpanded ? 'Hide local map' : 'Show local map'"
+        :aria-pressed="app.miniMapExpanded"
+        @click="toggleMap"
+      >
+        <WorldBuildIcon name="plan" />
+        Map
+      </button>
+      <button
+        ref="navigationButton"
+        aria-label="Open navigation"
+        aria-controls="touch-navigation"
+        :aria-expanded="app.touchNavigationOpen"
+        @click="app.touchNavigationOpen = !app.touchNavigationOpen"
+      >
+        <WorldBuildIcon :name="app.touchNavigationOpen ? 'cancel' : 'menu'" />
+        {{ app.touchNavigationOpen ? 'Close' : 'Menu' }}
+      </button>
+    </div>
     <button
-      aria-label="Open performance panel"
-      :class="{ recording: performance.recording }"
-      @click="performance.panelOpen = true"
+      v-if="app.miniMapExpanded && !app.touchNavigationOpen"
+      class="local-map-button"
+      aria-label="Local map · Open navigation"
+      @click="app.touchNavigationOpen = true"
     >
-      <WorldBuildIcon name="performance" />
-      {{ performance.recording ? 'REC' : 'Perf' }}
+      <span class="map-caption">Navigate ›</span>
     </button>
-    <button aria-label="Inventory" @click="inventory.toggleInventory()">
-      <WorldBuildIcon name="pack" />
-      Pack
-    </button>
-    <button @click="buildings.openConstruction()">
-      <WorldBuildIcon name="structures" />
-      {{ buildings.isPlacing ? 'Drone' : 'Build' }}
-    </button>
-    <button @click="machine.openWorkshop()">
-      <WorldBuildIcon name="robot" />
-      Terr-A
-    </button>
-    <button aria-label="Equip scanner" :aria-pressed="inventory.loadout.hand?.id === 'scanner'" @click="survey.equipScanner()">
-      <WorldBuildIcon name="ice" />
-      Scan
-    </button>
-  </nav>
+    <nav
+      v-if="app.touchNavigationOpen"
+      id="touch-navigation"
+      class="touch-navigation"
+      aria-label="Touch shortcuts"
+    >
+      <button aria-label="Open orbital atlas" @click="activate(() => app.setMapOpen(true))">
+        <WorldBuildIcon name="orbit" />Atlas
+      </button>
+      <button aria-label="Inventory" @click="activate(() => inventory.toggleInventory())">
+        <WorldBuildIcon name="pack" />Pack
+      </button>
+      <button aria-label="Open construction" @click="activate(() => buildings.openConstruction())">
+        <WorldBuildIcon name="structures" />{{ buildings.isPlacing ? 'Drone' : 'Build' }}
+      </button>
+      <button aria-label="Open Terr-A workshop" @click="activate(() => machine.openWorkshop())">
+        <WorldBuildIcon name="robot" />Terr-A
+      </button>
+      <button
+        aria-label="Equip scanner"
+        :aria-pressed="inventory.loadout.hand?.id === 'scanner'"
+        @click="activate(() => survey.equipScanner())"
+      >
+        <WorldBuildIcon name="ice" />Scan
+      </button>
+      <button
+        aria-label="Open performance panel"
+        :class="{ recording: performance.recording }"
+        @click="activate(() => (performance.panelOpen = true))"
+      >
+        <WorldBuildIcon name="performance" />{{ performance.recording ? 'REC' : 'Perf' }}
+      </button>
+      <button aria-label="Open mission menu" @click="activate(() => app.setMenuOpen(true))">
+        <WorldBuildIcon name="menu" />Mission
+      </button>
+    </nav>
+  </div>
 </template>
 <script setup lang="ts">
 import WorldBuildIcon from '../WorldBuildIcon.vue';
-import { computed } from 'vue';
+import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
-import {useSurveyToolStore} from '@/stores/surveyToolStore';
-import { useColonyStore } from '@/stores/colonyStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useAppStore } from '@/stores/appStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
 
@@ -51,51 +82,116 @@ const app = useAppStore(),
   inventory = useInventoryStore(),
   buildings = useBuildingStore(),
   machine = useMachineStore(),
-  colony = useColonyStore(), survey=useSurveyToolStore();
+  survey = useSurveyToolStore();
 const blocked = computed(isGameplayInputBlocked);
+const navigationButton = ref<HTMLButtonElement>();
+function closeNavigation() {
+  app.touchNavigationOpen = false;
+  navigationButton.value?.focus({ preventScroll: true });
+}
+function escapeNavigation(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !app.touchNavigationOpen) return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeNavigation();
+}
+onMounted(() => window.addEventListener('keydown', escapeNavigation, true));
+onBeforeUnmount(() => window.removeEventListener('keydown', escapeNavigation, true));
+function toggleMap() {
+  app.miniMapExpanded = !app.miniMapExpanded;
+  app.touchNavigationOpen = false;
+}
+function activate(action: () => unknown) {
+  app.touchNavigationOpen = false;
+  action();
+}
+watch(blocked, (value) => {
+  if (value) app.touchNavigationOpen = false;
+});
 </script>
 <style scoped>
 .touch-dock {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(44px, 1fr));
-  width: min(100%, 420px);
-  background: #091b29e8;
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+.touch-hud-handle,
+.touch-navigation {
+  background: #091b29ed;
   border: 1px solid #aedffb50;
   box-sizing: border-box;
   box-shadow: 0 3px 14px #06101c38;
-  border-radius: 16px;
+  border-radius: 14px;
+}
+.touch-hud-handle {
+  display: flex;
+  width: 108px;
+  overflow: hidden;
 }
 button {
   border: 0;
-  padding: 0;
+  padding: 4px;
   display: grid;
   place-content: center;
   justify-items: center;
   gap: 2px;
-  height: 50px;
+  min-width: 44px;
+  min-height: 44px;
   font:
     500 11px/1.2 system-ui,
     sans-serif;
   color: #e5f6ff;
   background: transparent;
-  border-radius: 14px;
+  border-radius: 12px;
   letter-spacing: normal;
-  position: relative;
+  pointer-events: auto;
+  touch-action: manipulation;
 }
-button:nth-child(4)::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 20%;
-  height: 60%;
-  border-left: 1px solid #aedffb42;
+.touch-hud-handle button {
+  flex: 1;
+}
+.touch-hud-handle button + button {
+  border-left: 1px solid #aedffb32;
+}
+.touch-navigation {
+  width: clamp(156px, 40vw, 220px);
+  padding: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  animation: reveal-navigation 140ms ease-out;
+}
+.touch-navigation button {
+  min-height: 48px;
+}
+.local-map-button {
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  position: relative;
+  background: transparent;
+  justify-content: stretch;
+  align-content: end;
+  border-radius: 12px;
+}
+.map-caption {
+  width: 100%;
+  box-sizing: border-box;
+  background: #091b29d9;
+  color: #e5f6ff;
+  font-size: 10px;
+  padding: 3px 2px;
+  border-radius: 0 0 11px 11px;
 }
 button:focus-visible {
   outline: 2px solid #a3f5ff;
   outline-offset: -2px;
 }
 button:active,
-button[aria-pressed='true'] {
+button[aria-pressed='true'],
+button[aria-expanded='true'] {
   color: #071e29;
   background: #95edff;
 }
@@ -110,7 +206,8 @@ svg {
   color: #9de8f8;
 }
 button:active svg,
-button[aria-pressed='true'] svg {
+button[aria-pressed='true'] svg,
+button[aria-expanded='true'] svg {
   color: inherit;
 }
 .recording {
@@ -118,5 +215,26 @@ button[aria-pressed='true'] svg {
 }
 .recording svg {
   color: inherit;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .touch-navigation {
+    width: min(420px, 48vw);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@keyframes reveal-navigation {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .touch-navigation {
+    animation: none;
+  }
 }
 </style>

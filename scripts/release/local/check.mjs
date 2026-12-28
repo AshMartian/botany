@@ -28,7 +28,9 @@ try {
   if (!(await page.evaluate(() => !!navigator.serviceWorker.controller))) await page.reload();
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10000 });
   await play.tap();
-  await page.getByRole('complementary').waitFor({ timeout: 60000 });
+  await page.getByTestId('field-survey').waitFor({ timeout: 60000 });
+  const navigation = page.getByRole('button', { name: 'Open navigation', exact: true });
+  if (await navigation.isVisible()) await navigation.tap();
   await page.getByRole('button', { name: 'Open performance panel' }).tap();
   await page.getByRole('button', { name: 'Start capture' }).waitFor();
   assert.deepEqual(errors, []);

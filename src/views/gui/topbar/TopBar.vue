@@ -74,12 +74,12 @@ const showFps = ref(Settings.getValueByName('show_fps'));
   padding: calc(8px + env(safe-area-inset-top))
     max(clamp(5px, 50vw - 155px, 12px), env(safe-area-inset-right)) 0
     max(clamp(5px, 50vw - 155px, 12px), env(safe-area-inset-left));
-  justify-content: center;
+  justify-content: flex-end;
 }
 .touch #fps_counter {
   position: absolute;
-  top: calc(66px + env(safe-area-inset-top));
-  right: calc(80px + max(12px, env(safe-area-inset-right)));
+  top: calc(8px + env(safe-area-inset-top));
+  right: calc(120px + max(12px, env(safe-area-inset-right)));
   border-radius: 10px;
 }
 </style>

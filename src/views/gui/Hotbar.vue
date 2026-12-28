@@ -446,6 +446,11 @@ export default defineComponent({
     box-shadow: inset 0 0 0 1px #95edff;
   }
 }
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  .hotbar-container:not(.inventory-mode) {
+    max-width: calc(100% - 304px);
+  }
+}
 .hands-slot {
   flex: none;
   position: relative;

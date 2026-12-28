@@ -1,4 +1,4 @@
-import {fundDesign} from './helpers/construction';
+import { fundDesign } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -55,18 +55,20 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   await expect.poll(async () => (await inputState()).jump).toBe(false);
   console.log('Touch move/look/jump cancellation passed');
   await page.screenshot({ path: 'test-results/mobile-gameplay-audited.png', timeout: 15000 });
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
   await page.getByRole('button', { name: 'Inventory', exact: true }).tap();
   await expect(page.getByLabel('Gameplay touch controls')).not.toBeVisible();
   const inventory = await page.locator('.inventory-panel').boundingBox();
   expect(inventory!.x).toBeGreaterThanOrEqual(0);
   expect(inventory!.x + inventory!.width).toBeLessThanOrEqual(390);
   await page.getByRole('button', { name: 'Close inventory' }).tap();
-  await page.getByRole('button', { name: 'Build', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
   const market = page.getByTestId('structure-market');
   const selection = page.getByTestId('selected-structure');
   await expect(market).toBeVisible();
   await expect(selection).toBeHidden();
-  await fundDesign(page,'replicator_01');
+  await fundDesign(page, 'replicator_01');
   await market.getByTestId('blueprint-replicator_01').tap();
   // A real tap reveals the price. The confirmation starts the placement preview.
   await expect(selection).toBeHidden();
@@ -85,7 +87,8 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
       .evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
   ).toBe(true);
   await page.getByRole('button', { name: 'Close build menu' }).tap();
-  await page.getByRole('button', { name: 'Terr-A', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open Terr-A workshop', exact: true }).tap();
   await expect(page.getByRole('button', { name: 'Close machine console' })).toBeInViewport();
   expect(
     await page
@@ -94,6 +97,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   ).toBe(true);
   await page.getByRole('button', { name: 'Close machine console' }).tap();
   console.log('Inventory, building and operations layouts passed');
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
   await page.getByRole('button', { name: 'Open orbital atlas' }).tap();
   await expect(page.getByRole('dialog', { name: 'Mars orbital atlas' })).toBeVisible();
   console.log('Atlas opened');
@@ -139,6 +143,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
     )
     .toBeLessThan(0.01);
   await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeInViewport();
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
   await expect(page.getByRole('button', { name: 'Open orbital atlas' })).toBeInViewport();
   await page.screenshot({ path: 'test-results/mobile-landscape-audited.png' });
   expect(errors).toEqual([]);
