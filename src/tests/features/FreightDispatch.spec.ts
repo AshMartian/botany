@@ -11,7 +11,8 @@ import {
   unitFor,
   type ProductionSite,
 } from '@/models/machines/Production';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
+import { emptyBays, bayForRecipe } from '@/models/machines/FactoryBays';
 import { advanceFactoryBelts } from '@/models/machines/FactoryFlow';
 import { newTrade } from '@/models/machines/Trade';
 import type { SiteLine } from '@/models/building/SitePlan';
@@ -106,7 +107,13 @@ it('matches modular bays, subtracts belt loads and received stock, and never byp
   processor.factoryLayout = 1;
   delete mill.recipeId;
   mill.bays = [
-    { kind: 'mill', recipeId: 'refine_iron_ore', batches: 3, progress: 0, received: { iron_ore: 1 } },
+    {
+      kind: 'mill',
+      recipeId: 'refine_iron_ore',
+      batches: 3,
+      progress: 0,
+      received: { iron_ore: 1 },
+    },
   ];
   mill.belts = [{ from: -1, to: 0, item: 'iron_ore', cargo: { quantity: 2, progress: 0.5 } }];
   mill.stock.iron_ore = 2;
@@ -262,13 +269,36 @@ it('maps every recipe ingredient to a real producer and only ships unlocked reci
   const recipes = CraftingRegistry.getAllRecipes();
   for (const recipe of recipes) {
     for (const [itemId, quantity] of Object.entries(recipeInputs(recipe.id))) {
-      const { mill, drill, unit, plan } = colony();
+      const { mill, drill, processor, unit, plan } = colony();
       mill.recipeId = recipe.id;
+      if (recipe.requiresFactory) {
+        processor.factoryLayout = 1;
+        mill.bays = emptyBays();
+        mill.bays[0] = {
+          kind: bayForRecipe(recipe.id),
+          recipeId: recipe.id,
+          batches: 1,
+          progress: 0,
+        };
+        mill.batches = 0;
+      }
       unit('drill').stock = { [itemId]: Math.max(10, quantity) };
-      const source = recipes.find((r) => r.outputItemId === itemId);
+      const source = recipes.find((r) => recipeOutputs(r)[itemId]);
       if (source) {
         drill.blueprintId = 'replicator_01';
         unit('drill').recipeId = source.id;
+        if (source.requiresFactory) {
+          drill.blueprintId = 'industrial_factory_01';
+          drill.factoryLayout = 1;
+          const producer = unit('drill');
+          producer.bays = emptyBays();
+          producer.bays[0] = {
+            kind: bayForRecipe(source.id),
+            recipeId: source.id,
+            batches: 0,
+            progress: 0,
+          };
+        }
       } else if (itemId === 'water_ice' || itemId === 'frozen_co2') {
         drill.blueprintId = 'polar_harvester_01';
       }

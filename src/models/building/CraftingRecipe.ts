@@ -34,6 +34,7 @@ export type CraftableItemId =
   | 'iron'
   | 'iron_ore'
   | 'silica_ore'
+  | 'slag'
   | 'silicon'
   | 'oxygen'
   | 'hydrogen'
@@ -71,11 +72,40 @@ export interface ICraftingRecipe {
   tags: string[];
   /** Retained for save/layout validation only; cannot be crafted or processed. */
   retired?: string;
+  byproducts?: Record<string, number>;
+  poweredOnly?: boolean;
+  requiresFactory?: boolean;
+  batchPowerKw?: number;
+}
+
+/** All products settle together; keys are canonical inventory IDs. */
+export function recipeOutputs(recipe: ICraftingRecipe): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const [name, quantity] of [
+    [recipe.outputItemId, recipe.outputQuantity],
+    ...Object.entries(recipe.byproducts ?? {}),
+  ] as [string, number][]) {
+    const id = name.toLowerCase().replace(/ /g, '_');
+    if (!Number.isSafeInteger(quantity) || quantity <= 0)
+      throw Error('Invalid recipe output quantity.');
+    result[id] = (result[id] ?? 0) + quantity;
+  }
+  return result;
 }
 
 export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): IInventoryItem {
   const safeQuantity = Math.max(1, Math.floor(quantity));
   switch (outputItemId) {
+    case 'slag':
+      return {
+        id: 'slag',
+        name: 'Slag',
+        quantity: safeQuantity,
+        iconPath: '/resources/graphics/textures/items/slag.svg',
+        maxStackSize: 30,
+        stackable: true,
+        consumable: false,
+      };
     case 'concrete':
       return new Concrete(safeQuantity).serialize();
     case 'iron_ore':
@@ -444,6 +474,31 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputQuantity: 1,
     tags: ['Gas', 'Fuel'],
   },
+  {
+    id: 'mix_slag_concrete', name: 'Mix Slag Concrete',
+    description: 'Reuse oxide-electrolysis slag as aggregate with water for concrete.',
+    category: 'terrain', tier: 2, inputs: { Slag: 3, Water: 1 },
+    outputItemId: 'concrete', outputQuantity: 4, tags: ['Construction', 'Foundation', 'Recycling'],
+  },
+  ...(['iron', 'silica'] as const).map(
+    (ore): ICraftingRecipe => ({
+      id: `electrolyze_${ore}_oxide`,
+      name: ore === 'iron' ? 'Iron Oxide Electrolysis' : 'Silica Oxide Electrolysis',
+      description:
+        'Powered industrial oxide electrolysis separates metal, oxygen and slag. Game-scaled process units; ordinary smelting does not recover oxygen.',
+      category: 'colony',
+      tier: 2,
+      inputs: { [ore === 'iron' ? 'Iron Ore' : 'Silica Ore']: 2 },
+      outputItemId: ore === 'iron' ? 'iron' : 'silicon',
+      outputQuantity: 1,
+      byproducts: { oxygen: 1, slag: 1 },
+      poweredOnly: true,
+      requiresFactory: true,
+      requiresBuildingId: 'industrial_factory_01',
+      batchPowerKw: 24,
+      tags: ['Refining', 'Industrial Electrolysis', 'Coproduct'],
+    })
+  ),
 ];
 
 export const CraftingRegistry = new CraftingRegistryStore();

@@ -1,6 +1,34 @@
 <template>
+  <aside
+    v-if="isOpen && activeBlueprintId !== 'terr_a'"
+    ref="buildingDrawer"
+    class="building-drawer"
+    :class="{ expanded: buildingSession?.expanded, collapsed: buildingSession?.collapsed }"
+    aria-label="Building inspector"
+    data-testid="machine-building-inspector"
+  >
+    <BuildingInspector
+      v-if="inspectedSite"
+      :site="inspectedSite"
+      @close="closeMenu"
+      @connect="connectBuilding"
+      @rooms="worldFromMachine"
+      @haul="worldFromMachine"
+      @fit="worldFromMachine"
+      @spatial="worldFromMachine"
+    >
+      <template #spatial
+        ><button class="inspect-in-world" @click="worldFromMachine">
+          <WorldBuildIcon name="manage" />Manage in 3D
+        </button></template
+      >
+    </BuildingInspector>
+    <div v-else class="missing-building" role="status">
+      This building is no longer available.<button @click="closeMenu">Close inspector</button>
+    </div>
+  </aside>
   <div
-    v-if="isOpen && activeDefinition"
+    v-else-if="isOpen && activeDefinition"
     class="machine-menu-overlay"
     data-testid="machine-menu-overlay"
     :class="{ inspecting: machineStore.workshop }"
@@ -8,7 +36,8 @@
   >
     <div
       ref="dialogRef"
-      class="machine-menu-container" :class="{ tabbed: hasTabs }"
+      class="machine-menu-container"
+      :class="{ tabbed: hasTabs }"
       @keydown="trapDialogFocus"
       role="dialog"
       :aria-modal="!machineStore.workshop"
@@ -52,20 +81,37 @@
               <span>{{ activeBlueprintId === 'terr_a' ? 'Return to field' : 'Close' }}</span>
               <kbd>[Esc]</kbd>
             </button>
-            <InfoTooltip v-if="activeBlueprintId !== 'terr_a'" label="Machine information" :text="activeDefinition.subtitle" />
+            <InfoTooltip
+              v-if="activeBlueprintId !== 'terr_a'"
+              label="Machine information"
+              :text="activeDefinition.subtitle"
+            />
           </div>
         </div>
       </header>
-      <MachineTabs v-if="hasTabs && activeBuildingId" :key="activeBuildingId"
-        :site-id="activeBuildingId" :blueprint="activeDefinition.blueprintId"
-        v-model="mode" :queue="isReplicator ? queue : undefined" />
+      <MachineTabs
+        v-if="hasTabs && activeBuildingId"
+        :key="activeBuildingId"
+        :site-id="activeBuildingId"
+        :blueprint="activeDefinition.blueprintId"
+        v-model="mode"
+        :queue="isReplicator ? queue : undefined"
+      />
       <nav v-if="activeBlueprintId === 'terr_a'" class="terr-tabs" aria-label="Terr-A sections">
         <button @click="terra.openEquipment()">Equipment</button>
         <button :aria-pressed="!!machineStore.workshop" @click="terra.openWorkshop()">
           <WorldBuildIcon name="robot" /> Robot workshop
         </button>
-        <button :aria-pressed="!machineStore.workshop && terra.tab === 'discoveries'" @click="terra.openDiscoveries()">Discoveries</button>
-        <button :aria-pressed="!machineStore.workshop && terra.tab !== 'discoveries'" @click="terra.openColony()">
+        <button
+          :aria-pressed="!machineStore.workshop && terra.tab === 'discoveries'"
+          @click="terra.openDiscoveries()"
+        >
+          Discoveries
+        </button>
+        <button
+          :aria-pressed="!machineStore.workshop && terra.tab !== 'discoveries'"
+          @click="terra.openColony()"
+        >
           <WorldBuildIcon name="structures" /> Colony
         </button>
       </nav>
@@ -93,490 +139,561 @@
 
       <!-- Dynamic SDK Widgets -->
       <div class="console-workspace">
-      <div ref="inventoryDock" class="inventory-dock" />
-      <main v-if="machineStore.workshop" class="machine-content" @scroll.passive="terra.workshopScroll = $event.target.scrollTop">
-        <section class="ops" data-testid="colony-ops">
-          <RobotWorkshop />
-        </section>
-      </main>
-      <main v-else-if="activeBlueprintId === 'terr_a' && terra.tab === 'discoveries'" class="machine-content discoveries-content" @scroll.passive="terra.discoveriesScroll = $event.target.scrollTop">
-        <section class="discovery-layout">
-          <aside class="discovery-preview"><EquipmentPreview /><button @click="terra.openEquipment()">Manage equipment</button></aside>
-          <OreSurveyPanel />
-        </section>
-      </main>
-      <main v-else class="machine-content" :id="hasTabs ? 'machine-panel' : undefined"
-        :role="hasTabs ? 'tabpanel' : undefined" :aria-labelledby="hasTabs ? 'machine-' + mode : undefined">
-        <ReplicatorQueue v-if="isReplicator && activeBuildingId && mode === 'queue'"
-          :site-id="activeBuildingId" :queue="queue" @switch="mode = $event" />
-        <MachineIdentity v-if="mode === 'manage' && activeBuildingId" :key="activeBuildingId"
-          :site-id="activeBuildingId" :fallback="activeDefinition.title" />
-        <div v-show="automation" class="operation-sections">
-        <ServicePanel v-if="serviceFirst" />
-        <ExcavationPanel
-          v-if="(activeBlueprintId === 'terr_a' || activeBlueprintId === 'terrain_pad_01')"
-        />
-        <OreSurveyPanel v-if="activeBlueprintId === 'terr_a'" />
-        <BiologyPanel v-if="activeBuildingId" :key="activeBuildingId" :id="activeBuildingId" />
-        <ProductionPanel :shared-queue="isReplicator" />
-        <ExcavatorWorkPanel v-if="activeBlueprintId === 'excavator_01'" />
-        </div>
-        <div v-if="automation || mode === 'manage'" class="machine-links">
-        <button
-          v-if="activeBuildingId"
-          class="craft-button"
-          type="button"
-          data-testid="world-from-machine"
-          @click="worldFromMachine"
+        <div ref="inventoryDock" class="inventory-dock" />
+        <main
+          v-if="machineStore.workshop"
+          class="machine-content"
+          @scroll.passive="terra.workshopScroll = $event.target.scrollTop"
         >
-          <WorldBuildIcon name="manage" />
-          Manage in 3D
-        </button>
-        <button
-          v-if="canRoute"
-          type="button"
-          class="craft-button"
-          data-testid="plan-from-machine"
-          @click="planFromMachine"
+          <section class="ops" data-testid="colony-ops">
+            <RobotWorkshop />
+          </section>
+        </main>
+        <main
+          v-else-if="activeBlueprintId === 'terr_a' && terra.tab === 'discoveries'"
+          class="machine-content discoveries-content"
+          @scroll.passive="terra.discoveriesScroll = $event.target.scrollTop"
         >
-          <WorldBuildIcon name="plan" />
-          Site Plan · Connect or edit {{ connected.length ? '(' + connected.length + ')' : '' }}
-        </button>
-        </div>
-        <div v-show="automation" class="operation-sections">
-        <UtilityPanel
-          v-if="
-            machineStore.activeBuildingId === 'terr_a' ||
-            machineStore.activeBlueprintId === 'water_tank_01' ||
-            machineStore.activeBlueprintId === 'water_extractor_01'
-          "
-        />
-        <RecoveryPanel v-if="activeBuildingId === 'terr_a'" />
-        <ColonyPanel />
-        <TradePanel />
-        <ServicePanel v-if="!serviceFirst" />
-
-        <section v-if="circuit" class="sdk-panel irrigation" data-testid="irrigation">
-          <div class="panel-header-row">
-            <span class="panel-label">Irrigation · {{ circuit.status }}</span>
-            <strong>{{ circuit.litresPerMinute.toFixed(2) }} L/min</strong>
-          </div>
-          <template v-if="activeBlueprintId === SEEDER">
-            <button
-              v-if="inventory.loadout.hand?.id === 'nutrient_can' && litres < MATURE_LITRES"
-              class="craft-button"
-              :disabled="!isActiveMachinePowered || !inventory.getItemById('water') || feeding"
-              @click="feedMoss"
-            >
-              <WorldBuildIcon name="leaf" />
-              {{
-                !isActiveMachinePowered
-                  ? 'Power required'
-                  : !inventory.getItemById('water')
-                    ? 'Needs 1 water in inventory'
-                    : 'Apply nutrients · 1 water'
-              }}
-            </button>
-            <progress aria-label="Moss growth" :value="litres" :max="MATURE_LITRES" />
-            <span
-              >{{ Math.floor((litres / MATURE_LITRES) * 100) }}% grown · {{ litres.toFixed(2) }} /
-              {{ MATURE_LITRES }} L delivered</span
-            >
-          </template>
-          <span v-else-if="activeBlueprintId === TANK"
-            >{{ (colony.data.stored[activeBuildingId || ''] || 0).toFixed(2) }} / {{ CAPACITY }} L
-            stored</span
-          >
-          <span v-else-if="ice"
-            >{{ ice.left.toFixed(2) }} / {{ ice.capacity }} L in lens {{ ice.key }} ·
-            {{ circuit.clients }} consumers</span
-          >
-          <span v-else>{{ circuit.clients }} consumers on network</span>
-          <div v-if="dedicatedInlet" class="console-heading">
-            <span>Dedicated pipe</span
-            ><InfoTooltip
-              label="Dedicated pipe information"
-              text="Edit or pause the dedicated pipe in Site Plan to restore automatic routing."
+          <section class="discovery-layout">
+            <aside class="discovery-preview">
+              <EquipmentPreview /><button @click="terra.openEquipment()">Manage equipment</button>
+            </aside>
+            <OreSurveyPanel />
+          </section>
+        </main>
+        <main
+          v-else
+          class="machine-content"
+          :id="hasTabs ? 'machine-panel' : undefined"
+          :role="hasTabs ? 'tabpanel' : undefined"
+          :aria-labelledby="hasTabs ? 'machine-' + mode : undefined"
+        >
+          <ReplicatorQueue
+            v-if="isReplicator && activeBuildingId && mode === 'queue'"
+            :site-id="activeBuildingId"
+            :queue="queue"
+            @switch="mode = $event"
+          />
+          <MachineIdentity
+            v-if="mode === 'manage' && activeBuildingId"
+            :key="activeBuildingId"
+            :site-id="activeBuildingId"
+            :fallback="activeDefinition.title"
+          />
+          <div v-show="automation" class="operation-sections">
+            <ServicePanel v-if="serviceFirst" />
+            <ExcavationPanel
+              v-if="activeBlueprintId === 'terr_a' || activeBlueprintId === 'terrain_pad_01'"
             />
+            <OreSurveyPanel v-if="activeBlueprintId === 'terr_a'" />
+            <BiologyPanel v-if="activeBuildingId" :key="activeBuildingId" :id="activeBuildingId" />
+            <ProductionPanel :shared-queue="isReplicator" />
+            <ExcavatorWorkPanel v-if="activeBlueprintId === 'excavator_01'" />
           </div>
-          <IconSelect
-            v-else-if="
-              activeBuildingId && (activeBlueprintId === SEEDER || activeBlueprintId === FARM)
-            "
-            v-model="selectedInlet"
-            label="Water inlet"
-            :options="inletOptions"
-            @change="colony.save()"
-          />
-          <InfoTooltip
-            label="Irrigation information"
-            :text="`Each span reaches ${HOSE_RANGE} m. Place junctions to extend a line or switch them off to isolate it.`"
-          />
-        </section>
-        </div>
-        <template
-          v-for="(widget, index) in visibleWidgets"
-          :key="`${widget.type}-${index}`"
-        >
-          <!-- Widget: Status Banner -->
-          <section
-            v-if="widget.type === 'status-banner'"
-            class="sdk-panel status-banner-panel"
-            data-testid="widget-status-banner"
-          >
-            <div class="status-info">
-              <span class="panel-label">{{ widget.title || 'Machine Status' }}</span>
-              <div class="status-meta-row">
-                <span
-                  class="status-badge"
-                  :class="machineStatusVariant"
-                  data-testid="machine-status-badge"
-                >
-                  <span class="status-dot" />
-                  {{ machineStatusLabel }}
-                </span>
-                <span v-if="activeBuildingId" class="instance-chip">
-                  {{ colony.data.names[activeBuildingId] || activeBuildingId }}
-                </span>
-              </div>
-            </div>
+          <div v-if="automation || mode === 'manage'" class="machine-links">
             <button
+              v-if="activeBuildingId"
+              class="craft-button"
               type="button"
-              class="power-toggle-button"
-              :class="{ enabled: isActiveMachineEnabled }"
-              data-testid="status-power-toggle"
-              :disabled="!!busyActionId"
-              @click="handleAction('toggle-power')"
+              data-testid="world-from-machine"
+              @click="worldFromMachine"
             >
-              <WorldBuildIcon name="power" />
-              {{ isActiveMachineEnabled ? 'Power Off' : 'Power On' }}
+              <WorldBuildIcon name="manage" />
+              Manage in 3D
             </button>
-          </section>
-
-          <!-- Widget: Power Grid Panel -->
-          <details
-            v-else-if="widget.type === 'power-grid-panel'"
-            :open="mode !== 'manage'"
-            class="sdk-panel power-grid-panel"
-            data-testid="widget-power-grid-panel"
-          >
-            <summary class="panel-header-row">
-              <span class="panel-label">Colony Power Grid</span>
-              <div class="power-pills-group">
-                <span class="machine-power-pill" :class="machinePowerPillClass">
-                  {{ machinePowerSummary }}
-                </span>
-                <span
-                  v-if="machineInternalPowerKw > 0"
-                  class="machine-power-pill aux-rtg"
-                  data-testid="machine-aux-rtg-pill"
-                >
-                  Built-in {{ machineInternalPowerKw }} kW Aux RTG
-                </span>
-              </div>
-            </summary>
-            <div class="power-metrics-grid">
-              <div class="power-metric">
-                <span class="metric-label">Generation</span>
-                <span class="metric-value positive" data-testid="grid-total-generation">
-                  {{ powerGridStats.totalGenerationKw }} kW
-                </span>
-                <span class="metric-sub">{{ powerGridStats.generatorCount }} active gen</span>
-              </div>
-
-              <div class="power-metric">
-                <span class="metric-label">Demand</span>
-                <span class="metric-value demand" data-testid="grid-total-demand">
-                  {{ powerGridStats.totalDemandKw }} kW
-                </span>
-                <span class="metric-sub">{{ powerGridStats.consumerCount }} active load</span>
-              </div>
-
-              <div class="power-metric">
-                <span class="metric-label">Net Grid</span>
-                <span
-                  class="metric-value"
-                  :class="powerGridStats.netPowerKw >= 0 ? 'positive' : 'negative'"
-                  data-testid="grid-net-power"
-                >
-                  {{ formattedNetPower }}
-                </span>
-                <span class="metric-sub">
-                  {{ powerGridStats.netPowerKw >= 0 ? 'Surplus' : 'Deficit' }}
-                </span>
-              </div>
-
-              <div class="power-metric">
-                <span class="metric-label">Efficiency</span>
-                <span class="metric-value" :class="efficiencyClass" data-testid="grid-efficiency">
-                  {{ efficiencyPercent }}%
-                </span>
-                <span class="metric-sub">{{ efficiencyLabel }}</span>
-              </div>
-            </div>
-
-            <div class="power-bar-wrapper">
-              <div class="power-bar-labels">
-                <span>Grid Supply vs Demand</span>
-                <span
-                  >{{ powerGridStats.totalGenerationKw }} /
-                  {{ powerGridStats.totalDemandKw }} kW</span
-                >
-              </div>
-              <div
-                class="power-bar-track"
-                role="progressbar"
-                aria-label="Colony grid efficiency"
-                :aria-valuenow="efficiencyPercent"
-                aria-valuemin="0"
-                aria-valuemax="100"
-              >
-                <div
-                  class="power-bar-fill"
-                  :class="efficiencyClass"
-                  :style="{ width: `${efficiencyPercent}%` }"
-                />
-              </div>
-            </div>
-          </details>
-
-          <!-- Widget: Crafting Station -->
-          <section
-            v-else-if="widget.type === 'crafting-station'"
-            class="sdk-panel crafting-station-panel"
-            data-testid="widget-crafting-station"
-          >
-            <div class="panel-header-row">
-              <span class="panel-label">Fabrication &amp; Refining</span>
-              <span class="station-power-chip" :class="stationPowerChipClass">
-                {{ stationPowerChipLabel }}
-              </span>
-            </div>
-
-            <div v-if="!isActiveMachinePowered" class="station-warning">
-              {{ isActiveMachineEnabled ? 'Connect power to craft now.' : 'Standby · power on in Manage.' }}
-            </div>
-
-            <div
-              v-else-if="activePowerMode === 'auxiliary'"
-              class="station-aux-banner"
-              data-testid="station-aux-banner"
+            <button
+              v-if="canRoute"
+              type="button"
+              class="craft-button"
+              data-testid="plan-from-machine"
+              @click="planFromMachine"
             >
-              Internal power · {{ machineInternalPowerKw }} kW
-            </div>
+              <WorldBuildIcon name="plan" />
+              Site Plan · Connect or edit {{ connected.length ? '(' + connected.length + ')' : '' }}
+            </button>
+          </div>
+          <div v-show="automation" class="operation-sections">
+            <UtilityPanel
+              v-if="
+                machineStore.activeBuildingId === 'terr_a' ||
+                machineStore.activeBlueprintId === 'water_tank_01' ||
+                machineStore.activeBlueprintId === 'water_extractor_01'
+              "
+            />
+            <RecoveryPanel v-if="activeBuildingId === 'terr_a'" />
+            <ColonyPanel />
+            <TradePanel />
+            <ServicePanel v-if="!serviceFirst" />
 
-            <div class="craft-sources">
-              <span><WorldBuildIcon name="pack" />Craft from pack{{ materials.useStorage ? ' + storage within ' + STORAGE_ACCESS_RADIUS + ' m' : '' }}</span>
-              <span><WorldBuildIcon name="cargo" />Queued jobs use the buffer</span>
-            </div>
-            <QuantityControl v-if="mode === 'bulk'" v-model="bulkCount" label="Bulk cycles"
-              :min="1" :max="100" :increments="[5,10,100]" class="bulk-count" />
-            <div class="recipe-grid">
-              <article
-                v-for="recipe in getStationRecipes(widget)"
-                :key="recipe.id"
-                class="recipe-card"
-                :class="{
-                  unaffordable:
-                    !isActiveMachinePowered || !buildingStore.canCraftRecipe(recipe.id, cycles).ok,
-                }"
-                :data-testid="`machine-recipe-${recipe.id}`"
-              >
-                <div class="recipe-top">
-                  <div class="recipe-header-with-icon">
-                    <div class="recipe-icon-frame">
-                      <ResourceItemIcon
-                        :item="recipe.outputItemId"
-                        decorative
-                        class="recipe-icon-img"
-                      />
-                    </div>
-                    <div class="recipe-header-copy">
-                      <div class="recipe-title-row">
-                        <h4>{{ recipe.name }}</h4>
-                        <span class="output-badge">
-                          +{{ recipe.outputQuantity * cycles }} {{ formatOutputLabel(recipe.outputItemId) }}
-                        </span>
-                      </div>
-                      <InfoTooltip
-                        v-if="recipe.description"
-                        :label="recipe.name + ' information'"
-                        :text="recipe.description"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div class="recipe-bottom">
-                  <div class="resource-pills">
-                    <span
-                      v-for="(required, resource) in recipe.inputs"
-                      :key="resource"
-                      class="resource-pill"
-                      :class="getResourceStatusClass(String(resource), required * cycles)"
-                    >
-                      <ResourceItemIcon :item="String(resource)" decorative class="pill-icon" />
-                      <span>
-                        {{ resource }}: {{ materials.count(String(resource)) }}/{{ required * cycles }}
-                      </span>
-                    </span>
-                  </div>
-
-                  <div class="craft-actions">
-                    <button
-                      type="button"
-                      class="craft-button"
-                      :disabled="
-                        !isActiveMachinePowered ||
-                        !buildingStore.canCraftRecipe(recipe.id, cycles).ok ||
-                        craftingRecipeId !== null
-                      "
-                      :title="
-                        !isActiveMachinePowered
-                          ? 'Machine requires power to craft.'
-                          : buildingStore.canCraftRecipe(recipe.id, cycles).reason || `Craft ${recipe.name}`
-                      "
-                      :data-testid="`machine-craft-button-${recipe.id}`"
-                      @click="handleCraft(recipe.id)"
-                    >
-                      <WorldBuildIcon name="build" />
-                      {{ craftingRecipeId === recipe.id ? 'Working…' : mode === 'bulk' ? 'Craft ×' + cycles : 'Craft' }}
-                    </button>
-
-                    <button
-                      type="button"
-                      v-if="mode !== 'bulk'"
-                      class="craft-batch-button"
-                      :class="{ boosted: isActiveMachineGridBoosted }"
-                      :disabled="
-                        !isActiveMachinePowered ||
-                        !buildingStore.canCraftRecipe(recipe.id, cycles).ok ||
-                        craftingRecipeId !== null
-                      "
-                      :title="getBatchCraftTooltip(recipe)"
-                      :data-testid="`machine-craft-batch-${recipe.id}`"
-                      @click="handleBatchCraft(recipe, 5)"
-                    >
-                      <WorldBuildIcon name="assembler" />
-                      ×5
-                    </button>
-                    <button v-if="isReplicator" type="button" class="craft-batch-button"
-                      :aria-label="'Queue ' + recipe.name + ' ×' + cycles"
-                      :disabled="!production.ready || !!craftingRecipeId || !cycles || (recipe.level ?? 1) > colony.level || queueFull"
-                      title="Add timed batches to the machine buffer queue"
-                      @click="enqueue(recipe)">
-                      <WorldBuildIcon name="add"/> {{ queueFull ? 'Full' : mode === 'bulk' ? 'Queue ×' + cycles : 'Queue' }}
-                    </button>
-                  </div>
-                </div>
-              </article>
-
-              <div v-if="getStationRecipes(widget).length === 0" class="empty-recipes">
-                No recipes configured for this fabrication unit.
+            <section v-if="circuit" class="sdk-panel irrigation" data-testid="irrigation">
+              <div class="panel-header-row">
+                <span class="panel-label">Irrigation · {{ circuit.status }}</span>
+                <strong>{{ circuit.litresPerMinute.toFixed(2) }} L/min</strong>
               </div>
-            </div>
-          </section>
-
-          <!-- Widget: Action Buttons -->
-          <section
-            v-else-if="widget.type === 'action-buttons'"
-            class="sdk-panel action-buttons-panel"
-            data-testid="widget-action-buttons"
-          >
-            <div class="panel-header-row">
-              <span class="panel-label">{{ mode === 'manage' ? 'Dismantling' : 'Unit controls' }}</span>
-            </div>
-
-            <div class="actions-list">
-              <div v-for="action in widget.actions" :key="action.id" class="action-row">
-                <div class="action-copy">
-                  <span class="action-name">{{ getActionLabel(action.id, action.label) }}</span>
-                  <InfoTooltip
-                    v-if="action.description"
-                    :label="getActionLabel(action.id, action.label) + ' information'"
-                    :text="action.description"
-                  />
-                  <small
-                    v-if="action.id === 'dismantle'"
-                    class="salvage-quote"
-                    data-testid="salvage-quote"
-                    >{{ salvagePreview }}</small
-                  >
-                </div>
-                <button v-if="action.id === 'dismantle' && confirmingRemoval" class="sdk-action-button" @click="confirmingRemoval=false">Keep</button>
+              <template v-if="activeBlueprintId === SEEDER">
                 <button
-                  type="button"
-                  class="sdk-action-button"
-                  :class="action.variant || 'secondary'"
-                  :disabled="busyActionId === action.id"
-                  :data-testid="`machine-action-${action.id}`"
-                  @click="action.id === 'dismantle' && !confirmingRemoval ? confirmingRemoval=true : handleAction(action.id)"
+                  v-if="inventory.loadout.hand?.id === 'nutrient_can' && litres < MATURE_LITRES"
+                  class="craft-button"
+                  :disabled="!isActiveMachinePowered || !inventory.getItemById('water') || feeding"
+                  @click="feedMoss"
                 >
-                  <WorldBuildIcon
-                    :name="
-                      action.id === 'dismantle'
-                        ? 'remove'
-                        : action.id === 'toggle-power'
-                          ? 'power'
-                          : 'build'
-                    "
-                  />
+                  <WorldBuildIcon name="leaf" />
                   {{
-                    busyActionId === action.id
-                      ? 'Working...'
-                      : confirmingRemoval && action.id === 'dismantle' ? 'Confirm dismantle' : getActionLabel(action.id, action.label)
+                    !isActiveMachinePowered
+                      ? 'Power required'
+                      : !inventory.getItemById('water')
+                        ? 'Needs 1 water in inventory'
+                        : 'Apply nutrients · 1 water'
                   }}
                 </button>
-              </div>
-            </div>
-          </section>
-
-          <!-- Widget: Automation Ports -->
-          <details
-            v-else-if="widget.type === 'automation-ports'"
-            :open="mode !== 'manage'" class="sdk-panel automation-ports-panel"
-            data-testid="widget-automation-ports"
-          >
-            <summary class="panel-header-row">
-              <span class="panel-label">Automation I/O Ports</span>
-              <span class="ports-count-chip">
-                {{ activeDefinition.ports.length }}
-                {{ activeDefinition.ports.length === 1 ? 'Port' : 'Ports' }}
-              </span>
-            </summary>
-
-            <div class="ports-grid">
-              <div
-                v-for="port in activeDefinition.ports"
-                :key="port.id"
-                class="port-card"
-                :data-testid="`machine-port-${port.id}`"
+                <progress aria-label="Moss growth" :value="litres" :max="MATURE_LITRES" />
+                <span
+                  >{{ Math.floor((litres / MATURE_LITRES) * 100) }}% grown ·
+                  {{ litres.toFixed(2) }} / {{ MATURE_LITRES }} L delivered</span
+                >
+              </template>
+              <span v-else-if="activeBlueprintId === TANK"
+                >{{ (colony.data.stored[activeBuildingId || ''] || 0).toFixed(2) }} /
+                {{ CAPACITY }} L stored</span
               >
-                <div class="port-top">
-                  <span class="port-type-badge" :class="`port-${port.type}`">
-                    {{ port.type.toUpperCase() }}
+              <span v-else-if="ice"
+                >{{ ice.left.toFixed(2) }} / {{ ice.capacity }} L in lens {{ ice.key }} ·
+                {{ circuit.clients }} consumers</span
+              >
+              <span v-else>{{ circuit.clients }} consumers on network</span>
+              <div v-if="dedicatedInlet" class="console-heading">
+                <span>Dedicated pipe</span
+                ><InfoTooltip
+                  label="Dedicated pipe information"
+                  text="Edit or pause the dedicated pipe in Site Plan to restore automatic routing."
+                />
+              </div>
+              <IconSelect
+                v-else-if="
+                  activeBuildingId && (activeBlueprintId === SEEDER || activeBlueprintId === FARM)
+                "
+                v-model="selectedInlet"
+                label="Water inlet"
+                :options="inletOptions"
+                @change="colony.save()"
+              />
+              <InfoTooltip
+                label="Irrigation information"
+                :text="`Each span reaches ${HOSE_RANGE} m. Place junctions to extend a line or switch them off to isolate it.`"
+              />
+            </section>
+          </div>
+          <template v-for="(widget, index) in visibleWidgets" :key="`${widget.type}-${index}`">
+            <!-- Widget: Status Banner -->
+            <section
+              v-if="widget.type === 'status-banner'"
+              class="sdk-panel status-banner-panel"
+              data-testid="widget-status-banner"
+            >
+              <div class="status-info">
+                <span class="panel-label">{{ widget.title || 'Machine Status' }}</span>
+                <div class="status-meta-row">
+                  <span
+                    class="status-badge"
+                    :class="machineStatusVariant"
+                    data-testid="machine-status-badge"
+                  >
+                    <span class="status-dot" />
+                    {{ machineStatusLabel }}
                   </span>
-                  <span class="port-direction-badge" :class="`dir-${port.direction}`">
-                    {{ formatPortDirection(port.direction) }}
+                  <span v-if="activeBuildingId" class="instance-chip">
+                    {{ colony.data.names[activeBuildingId] || activeBuildingId }}
                   </span>
-                </div>
-                <div class="port-label">{{ port.label }}</div>
-                <div class="port-meta">
-                  <code class="port-id">{{ port.id }}</code>
-                  <span v-if="port.maxRate" class="port-rate">{{ port.maxRate }}</span>
                 </div>
               </div>
-            </div>
+              <button
+                type="button"
+                class="power-toggle-button"
+                :class="{ enabled: isActiveMachineEnabled }"
+                data-testid="status-power-toggle"
+                :disabled="!!busyActionId"
+                @click="handleAction('toggle-power')"
+              >
+                <WorldBuildIcon name="power" />
+                {{ isActiveMachineEnabled ? 'Power Off' : 'Power On' }}
+              </button>
+            </section>
 
-            <InfoTooltip
-              label="Automation ports information"
-              text="Use Site Plan to draw wires, pipes and conveyors. Automatic water hoses reach 18 m. Configure buffers and Terr-D routes in the production panel."
-            />
-          </details>
-        </template>
-        <RecoveryPanel v-if="mode === 'manage'" />
-      </main>
+            <!-- Widget: Power Grid Panel -->
+            <details
+              v-else-if="widget.type === 'power-grid-panel'"
+              :open="mode !== 'manage'"
+              class="sdk-panel power-grid-panel"
+              data-testid="widget-power-grid-panel"
+            >
+              <summary class="panel-header-row">
+                <span class="panel-label">Colony Power Grid</span>
+                <div class="power-pills-group">
+                  <span class="machine-power-pill" :class="machinePowerPillClass">
+                    {{ machinePowerSummary }}
+                  </span>
+                  <span
+                    v-if="machineInternalPowerKw > 0"
+                    class="machine-power-pill aux-rtg"
+                    data-testid="machine-aux-rtg-pill"
+                  >
+                    Built-in {{ machineInternalPowerKw }} kW Aux RTG
+                  </span>
+                </div>
+              </summary>
+              <div class="power-metrics-grid">
+                <div class="power-metric">
+                  <span class="metric-label">Generation</span>
+                  <span class="metric-value positive" data-testid="grid-total-generation">
+                    {{ powerGridStats.totalGenerationKw }} kW
+                  </span>
+                  <span class="metric-sub">{{ powerGridStats.generatorCount }} active gen</span>
+                </div>
 
+                <div class="power-metric">
+                  <span class="metric-label">Demand</span>
+                  <span class="metric-value demand" data-testid="grid-total-demand">
+                    {{ powerGridStats.totalDemandKw }} kW
+                  </span>
+                  <span class="metric-sub">{{ powerGridStats.consumerCount }} active load</span>
+                </div>
+
+                <div class="power-metric">
+                  <span class="metric-label">Net Grid</span>
+                  <span
+                    class="metric-value"
+                    :class="powerGridStats.netPowerKw >= 0 ? 'positive' : 'negative'"
+                    data-testid="grid-net-power"
+                  >
+                    {{ formattedNetPower }}
+                  </span>
+                  <span class="metric-sub">
+                    {{ powerGridStats.netPowerKw >= 0 ? 'Surplus' : 'Deficit' }}
+                  </span>
+                </div>
+
+                <div class="power-metric">
+                  <span class="metric-label">Efficiency</span>
+                  <span class="metric-value" :class="efficiencyClass" data-testid="grid-efficiency">
+                    {{ efficiencyPercent }}%
+                  </span>
+                  <span class="metric-sub">{{ efficiencyLabel }}</span>
+                </div>
+              </div>
+
+              <div class="power-bar-wrapper">
+                <div class="power-bar-labels">
+                  <span>Grid Supply vs Demand</span>
+                  <span
+                    >{{ powerGridStats.totalGenerationKw }} /
+                    {{ powerGridStats.totalDemandKw }} kW</span
+                  >
+                </div>
+                <div
+                  class="power-bar-track"
+                  role="progressbar"
+                  aria-label="Colony grid efficiency"
+                  :aria-valuenow="efficiencyPercent"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                >
+                  <div
+                    class="power-bar-fill"
+                    :class="efficiencyClass"
+                    :style="{ width: `${efficiencyPercent}%` }"
+                  />
+                </div>
+              </div>
+            </details>
+
+            <!-- Widget: Crafting Station -->
+            <section
+              v-else-if="widget.type === 'crafting-station'"
+              class="sdk-panel crafting-station-panel"
+              data-testid="widget-crafting-station"
+            >
+              <div class="panel-header-row">
+                <span class="panel-label">Fabrication &amp; Refining</span>
+                <span class="station-power-chip" :class="stationPowerChipClass">
+                  {{ stationPowerChipLabel }}
+                </span>
+              </div>
+
+              <div v-if="!isActiveMachinePowered" class="station-warning">
+                {{
+                  isActiveMachineEnabled
+                    ? 'Connect power to craft now.'
+                    : 'Standby · power on in Manage.'
+                }}
+              </div>
+
+              <div
+                v-else-if="activePowerMode === 'auxiliary'"
+                class="station-aux-banner"
+                data-testid="station-aux-banner"
+              >
+                Internal power · {{ machineInternalPowerKw }} kW
+              </div>
+
+              <div class="craft-sources">
+                <span
+                  ><WorldBuildIcon name="pack" />Craft from pack{{
+                    materials.useStorage ? ' + storage within ' + STORAGE_ACCESS_RADIUS + ' m' : ''
+                  }}</span
+                >
+                <span><WorldBuildIcon name="cargo" />Queued jobs use the buffer</span>
+              </div>
+              <QuantityControl
+                v-if="mode === 'bulk'"
+                v-model="bulkCount"
+                label="Bulk cycles"
+                :min="1"
+                :max="100"
+                :increments="[5, 10, 100]"
+                class="bulk-count"
+              />
+              <div class="recipe-grid">
+                <article
+                  v-for="recipe in getStationRecipes(widget)"
+                  :key="recipe.id"
+                  class="recipe-card"
+                  :class="{
+                    unaffordable:
+                      !isActiveMachinePowered ||
+                      !buildingStore.canCraftRecipe(recipe.id, cycles).ok,
+                  }"
+                  :data-testid="`machine-recipe-${recipe.id}`"
+                >
+                  <div class="recipe-top">
+                    <div class="recipe-header-with-icon">
+                      <div class="recipe-icon-frame">
+                        <ResourceItemIcon
+                          :item="recipe.outputItemId"
+                          decorative
+                          class="recipe-icon-img"
+                        />
+                      </div>
+                      <div class="recipe-header-copy">
+                        <div class="recipe-title-row">
+                          <h4>{{ recipe.name }}</h4>
+                          <span class="output-badge">
+                            +{{ recipe.outputQuantity * cycles }}
+                            {{ formatOutputLabel(recipe.outputItemId) }}
+                          </span>
+                        </div>
+                        <InfoTooltip
+                          v-if="recipe.description"
+                          :label="recipe.name + ' information'"
+                          :text="recipe.description"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="recipe-bottom">
+                    <div class="resource-pills">
+                      <span
+                        v-for="(required, resource) in recipe.inputs"
+                        :key="resource"
+                        class="resource-pill"
+                        :class="getResourceStatusClass(String(resource), required * cycles)"
+                      >
+                        <ResourceItemIcon :item="String(resource)" decorative class="pill-icon" />
+                        <span>
+                          {{ resource }}: {{ materials.count(String(resource)) }}/{{
+                            required * cycles
+                          }}
+                        </span>
+                      </span>
+                    </div>
+
+                    <div class="craft-actions">
+                      <button
+                        type="button"
+                        class="craft-button"
+                        :disabled="
+                          !isActiveMachinePowered ||
+                          !buildingStore.canCraftRecipe(recipe.id, cycles).ok ||
+                          craftingRecipeId !== null
+                        "
+                        :title="
+                          !isActiveMachinePowered
+                            ? 'Machine requires power to craft.'
+                            : buildingStore.canCraftRecipe(recipe.id, cycles).reason ||
+                              `Craft ${recipe.name}`
+                        "
+                        :data-testid="`machine-craft-button-${recipe.id}`"
+                        @click="handleCraft(recipe.id)"
+                      >
+                        <WorldBuildIcon name="build" />
+                        {{
+                          craftingRecipeId === recipe.id
+                            ? 'Working…'
+                            : mode === 'bulk'
+                              ? 'Craft ×' + cycles
+                              : 'Craft'
+                        }}
+                      </button>
+
+                      <button
+                        type="button"
+                        v-if="mode !== 'bulk'"
+                        class="craft-batch-button"
+                        :class="{ boosted: isActiveMachineGridBoosted }"
+                        :disabled="
+                          !isActiveMachinePowered ||
+                          !buildingStore.canCraftRecipe(recipe.id, cycles).ok ||
+                          craftingRecipeId !== null
+                        "
+                        :title="getBatchCraftTooltip(recipe)"
+                        :data-testid="`machine-craft-batch-${recipe.id}`"
+                        @click="handleBatchCraft(recipe, 5)"
+                      >
+                        <WorldBuildIcon name="assembler" />
+                        ×5
+                      </button>
+                      <button
+                        v-if="isReplicator"
+                        type="button"
+                        class="craft-batch-button"
+                        :aria-label="'Queue ' + recipe.name + ' ×' + cycles"
+                        :disabled="
+                          !production.ready ||
+                          !!craftingRecipeId ||
+                          !cycles ||
+                          (recipe.level ?? 1) > colony.level ||
+                          queueFull
+                        "
+                        title="Add timed batches to the machine buffer queue"
+                        @click="enqueue(recipe)"
+                      >
+                        <WorldBuildIcon name="add" />
+                        {{ queueFull ? 'Full' : mode === 'bulk' ? 'Queue ×' + cycles : 'Queue' }}
+                      </button>
+                    </div>
+                  </div>
+                </article>
+
+                <div v-if="getStationRecipes(widget).length === 0" class="empty-recipes">
+                  No recipes configured for this fabrication unit.
+                </div>
+              </div>
+            </section>
+
+            <!-- Widget: Action Buttons -->
+            <section
+              v-else-if="widget.type === 'action-buttons'"
+              class="sdk-panel action-buttons-panel"
+              data-testid="widget-action-buttons"
+            >
+              <div class="panel-header-row">
+                <span class="panel-label">{{
+                  mode === 'manage' ? 'Dismantling' : 'Unit controls'
+                }}</span>
+              </div>
+
+              <div class="actions-list">
+                <div v-for="action in widget.actions" :key="action.id" class="action-row">
+                  <div class="action-copy">
+                    <span class="action-name">{{ getActionLabel(action.id, action.label) }}</span>
+                    <InfoTooltip
+                      v-if="action.description"
+                      :label="getActionLabel(action.id, action.label) + ' information'"
+                      :text="action.description"
+                    />
+                    <small
+                      v-if="action.id === 'dismantle'"
+                      class="salvage-quote"
+                      data-testid="salvage-quote"
+                      >{{ salvagePreview }}</small
+                    >
+                  </div>
+                  <button
+                    v-if="action.id === 'dismantle' && confirmingRemoval"
+                    class="sdk-action-button"
+                    @click="confirmingRemoval = false"
+                  >
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    class="sdk-action-button"
+                    :class="action.variant || 'secondary'"
+                    :disabled="busyActionId === action.id"
+                    :data-testid="`machine-action-${action.id}`"
+                    @click="
+                      action.id === 'dismantle' && !confirmingRemoval
+                        ? (confirmingRemoval = true)
+                        : handleAction(action.id)
+                    "
+                  >
+                    <WorldBuildIcon
+                      :name="
+                        action.id === 'dismantle'
+                          ? 'remove'
+                          : action.id === 'toggle-power'
+                            ? 'power'
+                            : 'build'
+                      "
+                    />
+                    {{
+                      busyActionId === action.id
+                        ? 'Working...'
+                        : confirmingRemoval && action.id === 'dismantle'
+                          ? 'Confirm dismantle'
+                          : getActionLabel(action.id, action.label)
+                    }}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Widget: Automation Ports -->
+            <details
+              v-else-if="widget.type === 'automation-ports'"
+              :open="mode !== 'manage'"
+              class="sdk-panel automation-ports-panel"
+              data-testid="widget-automation-ports"
+            >
+              <summary class="panel-header-row">
+                <span class="panel-label">Automation I/O Ports</span>
+                <span class="ports-count-chip">
+                  {{ activeDefinition.ports.length }}
+                  {{ activeDefinition.ports.length === 1 ? 'Port' : 'Ports' }}
+                </span>
+              </summary>
+
+              <div class="ports-grid">
+                <div
+                  v-for="port in activeDefinition.ports"
+                  :key="port.id"
+                  class="port-card"
+                  :data-testid="`machine-port-${port.id}`"
+                >
+                  <div class="port-top">
+                    <span class="port-type-badge" :class="`port-${port.type}`">
+                      {{ port.type.toUpperCase() }}
+                    </span>
+                    <span class="port-direction-badge" :class="`dir-${port.direction}`">
+                      {{ formatPortDirection(port.direction) }}
+                    </span>
+                  </div>
+                  <div class="port-label">{{ port.label }}</div>
+                  <div class="port-meta">
+                    <code class="port-id">{{ port.id }}</code>
+                    <span v-if="port.maxRate" class="port-rate">{{ port.maxRate }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <InfoTooltip
+                label="Automation ports information"
+                text="Use Site Plan to draw wires, pipes and conveyors. Automatic water hoses reach 18 m. Configure buffers and Terr-D routes in the production panel."
+              />
+            </details>
+          </template>
+          <RecoveryPanel v-if="mode === 'manage'" />
+        </main>
       </div>
       <!-- Footer -->
       <footer v-if="!machineStore.workshop && !hasTabs" class="machine-footer">
@@ -601,6 +718,9 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
+import BuildingInspector from './BuildingInspector.vue';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
+import type { LineKind } from '@/models/building/SitePlan';
 import { kinds, port } from '@/models/building/SitePlan';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import UtilityPanel from './UtilityPanel.vue';
@@ -699,6 +819,35 @@ const {
   powerGridStats,
   lastActionMessage,
 } = storeToRefs(machineStore);
+const inspector = useBuildingInspectorStore();
+const inspectedSite = computed(() =>
+  buildingStore.placedBuildings.find((s) => s.id === activeBuildingId.value)
+);
+const buildingSession = computed(() =>
+  inspectedSite.value ? inspector.session(inspectedSite.value.id) : null
+);
+const buildingDrawer = ref<HTMLElement | null>(null);
+useDialogFocus(
+  computed(() => isOpen.value && activeBlueprintId.value !== 'terr_a'),
+  buildingDrawer
+);
+watch([isOpen, activeBuildingId], ([open, id]) => {
+  if (open && id && activeBlueprintId.value !== 'terr_a') inspector.activate(id);
+});
+function connectBuilding(kind: LineKind, source: boolean, item = 'regolith') {
+  const site = inspectedSite.value;
+  if (!site) return;
+  machineStore.closeMachine();
+  buildingStore.enterWorldBuild(site.id, {
+    kind,
+    from: source ? site.id : '',
+    to: source ? '' : site.id,
+    item,
+    bends: [],
+    reserve: 0,
+    fast: false,
+  });
+}
 
 const colony = useColonyStore();
 const production = useProductionStore();
@@ -708,31 +857,49 @@ const mode = ref<ConsoleMode>('automation');
 const confirmingRemoval = ref(false);
 const queue = computed(() => {
   const id = activeBuildingId.value ?? '';
-  return describeQueue(production.data.units[id], machineStore.isMachineEnabled(id),
-    machineStore.powerDispatch?.siteEfficiency?.get(id) ?? 1, colony.level);
+  return describeQueue(
+    production.data.units[id],
+    machineStore.isMachineEnabled(id),
+    machineStore.powerDispatch?.siteEfficiency?.get(id) ?? 1,
+    colony.level
+  );
 });
 const bulkCount = ref(5);
-const cycles = computed(() => mode.value !== 'bulk' ? 1 :
-  Number.isInteger(bulkCount.value) && bulkCount.value >= 1 && bulkCount.value <= 100 ? bulkCount.value : 0);
+const cycles = computed(() =>
+  mode.value !== 'bulk'
+    ? 1
+    : Number.isInteger(bulkCount.value) && bulkCount.value >= 1 && bulkCount.value <= 100
+      ? bulkCount.value
+      : 0
+);
 const automation = computed(() => mode.value === 'automation');
-const inventoryDock = provideInventoryDock(() => hasTabs.value && automation.value && !machineStore.workshop);
-const visibleWidgets = computed(() => consoleWidgets(
-  activeDefinition.value?.widgets ?? [], mode.value, activeBlueprintId.value ?? ''
-));
-const queueFull = computed(() =>
-  (production.data.units[activeBuildingId.value ?? '']?.upcoming?.length ?? 0) >= MAX_UPCOMING_ORDERS);
+const inventoryDock = provideInventoryDock(
+  () => hasTabs.value && automation.value && !machineStore.workshop
+);
+const visibleWidgets = computed(() =>
+  consoleWidgets(activeDefinition.value?.widgets ?? [], mode.value, activeBlueprintId.value ?? '')
+);
+const queueFull = computed(
+  () =>
+    (production.data.units[activeBuildingId.value ?? '']?.upcoming?.length ?? 0) >=
+    MAX_UPCOMING_ORDERS
+);
 watch(activeBuildingId, () => {
   confirmingRemoval.value = false;
   mode.value = 'automation';
   bulkCount.value = 5;
   localFeedback.value = null;
 });
-watch(mode, () => {
-  confirmingRemoval.value = false;
-  localFeedback.value = null;
-  const content = dialogRef.value?.querySelector<HTMLElement>('.machine-content');
-  if (content) content.scrollTop = 0;
-}, { flush: 'post' });
+watch(
+  mode,
+  () => {
+    confirmingRemoval.value = false;
+    localFeedback.value = null;
+    const content = dialogRef.value?.querySelector<HTMLElement>('.machine-content');
+    if (content) content.scrollTop = 0;
+  },
+  { flush: 'post' }
+);
 const inlets = computed(() => {
   const current = buildingStore.placedBuildings.find((s) => s.id === activeBuildingId.value);
   if (!current) return [];
@@ -827,18 +994,29 @@ const dialogRef = ref<HTMLElement | null>(null);
 // Do not move a live form when a maintenance threshold changes mid-visit.
 const serviceFirst = ref(urgentService.value);
 const trapDialogFocus = useDialogFocus(
-  computed(() => isOpen.value && !machineStore.workshop),
+  computed(() => isOpen.value && activeBlueprintId.value === 'terr_a' && !machineStore.workshop),
   dialogRef
 );
 
 watch(
   [isOpen, activeBuildingId, machineSectionTarget, () => !!machineStore.workshop, () => terra.tab],
   async ([open, id, requested, editing, section], [wasOpen, oldId, , wasEditing, oldSection]) => {
+    if (activeBlueprintId.value !== 'terr_a') return;
     const taskRequest = requested?.buildingId === id ? requested : null;
-    if (!open || (wasOpen && id === oldId && editing === wasEditing && section === oldSection && !taskRequest)) return;
+    if (
+      !open ||
+      (wasOpen && id === oldId && editing === wasEditing && section === oldSection && !taskRequest)
+    )
+      return;
     if (taskRequest && hasTabs.value) {
-      mode.value = isReplicator.value && taskRequest.section === 'widget-crafting-station' ? 'craft'
-        : ['widget-status-banner', 'machine-action-dismantle', 'recovery-panel'].includes(taskRequest.section) ? 'manage' : 'automation';
+      mode.value =
+        isReplicator.value && taskRequest.section === 'widget-crafting-station'
+          ? 'craft'
+          : ['widget-status-banner', 'machine-action-dismantle', 'recovery-panel'].includes(
+                taskRequest.section
+              )
+            ? 'manage'
+            : 'automation';
     }
     if (!wasOpen || id !== oldId) serviceFirst.value = urgentService.value;
     await nextTick();
@@ -857,8 +1035,12 @@ watch(
         return;
       }
     }
-    if (content) content.scrollTop = editing ? terra.workshopScroll :
-      activeBlueprintId.value === 'terr_a' && terra.tab === 'discoveries' ? terra.discoveriesScroll : 0;
+    if (content)
+      content.scrollTop = editing
+        ? terra.workshopScroll
+        : activeBlueprintId.value === 'terr_a' && terra.tab === 'discoveries'
+          ? terra.discoveriesScroll
+          : 0;
     if (wasOpen) {
       const task =
         content?.querySelector<HTMLElement>(':scope > [data-testid] h3') ??
@@ -1143,13 +1325,19 @@ const handleBatchCraft = async (recipe: ICraftingRecipe, maxCycles = 5) => {
 const closeMenu = () => {
   localFeedback.value = null;
   terra.captureVisibleState();
+  inspector.close();
   machineStore.closeMachine();
   document.getElementById('canvas')?.focus();
 };
 
 const handleKeyDown = (event: KeyboardEvent) => {
   const code = gameplayCode(event);
-  if (isOpen.value && activeBlueprintId.value === 'terr_a' && !event.repeat && acceptsShortcut(event)) {
+  if (
+    isOpen.value &&
+    activeBlueprintId.value === 'terr_a' &&
+    !event.repeat &&
+    acceptsShortcut(event)
+  ) {
     if (code === 'KeyI' || code === 'KeyT') {
       event.preventDefault();
       if (code === 'KeyI') terra.openEquipment();
@@ -1157,7 +1345,7 @@ const handleKeyDown = (event: KeyboardEvent) => {
       return;
     }
   }
-  if (code === 'Escape' && isOpen.value) {
+  if (code === 'Escape' && isOpen.value && !event.defaultPrevented) {
     event.preventDefault();
     closeMenu();
   }
@@ -1659,46 +1847,158 @@ onUnmounted(() => {
   line-height: 1.45;
 }
 
-.machine-links {display:flex; flex-wrap:wrap; gap:8px}
-.machine-links .craft-button {flex:1 1 180px; min-height:44px; margin:0}
-.tabbed details.sdk-panel {padding:6px 14px}
-.tabbed details.sdk-panel > summary {min-height:44px;cursor:pointer;margin:0}
-.tabbed details.sdk-panel > summary::after {content:"";width:8px;height:8px;border-right:2px solid #a2e4ff;border-bottom:2px solid #a2e4ff;transform:rotate(45deg);margin:0 6px 5px;flex:none}
-.tabbed details[open].sdk-panel > summary::after {transform:rotate(225deg);margin-bottom:-5px}
-.tabbed .sdk-action-button,.tabbed .power-toggle-button {min-height:44px}
-.tabbed .action-row {flex-wrap:wrap}
-.tabbed .action-copy {flex:1 1 220px}
-.tabbed .status-banner-panel {flex-wrap:wrap;gap:10px}
-.tabbed .status-info {min-width:0}
-.tabbed .instance-chip {overflow-wrap:anywhere;white-space:normal}
-.console-workspace {display:flex; flex:1 1 auto; min-height:0; overflow:hidden}
-.inventory-dock {display:none}
-.inventory-dock:has([data-shelf]) {display:flex; flex-direction:column; width:clamp(190px, 26%, 270px); box-sizing:border-box; padding:14px 0 14px 14px; flex:none; min-height:0}
-.inventory-dock:has([data-shelf]) + .machine-content {padding:14px; gap:10px}
-.machine-menu-container:has(.inventory-dock [data-shelf]) {width:min(1090px,96vw)}
-.operation-sections {display: contents}
-.operation-sections > * {flex-shrink:0;min-width:0;max-width:100%;box-sizing:border-box}
-.machine-menu-container.tabbed {height:min(100dvh, 920px)}
-.tabbed .machine-header {padding-block: 10px}
-.tabbed .machine-eyebrow {display:none}
-.tabbed .station-aux-banner {background:none;border:0;padding:0;margin-bottom:4px}
-.craft-sources, .craft-sources span {display:flex;align-items:center;gap:6px}
-.craft-sources {flex-wrap:wrap;justify-content:space-between;margin-bottom:12px;font-size:13px;color:#b3d7ea}
-.craft-sources .build-icon {width:16px;color:#91e0ec}
-@media (max-height:450px), (max-width:365px) {
-  .tabbed .machine-header {padding:4px 10px}
-  .tabbed .machine-header-icon {display:none}
-  .tabbed .machine-header h2 {font-size:15px}
-  .tabbed .machine-title-row {align-items:center}
-  .tabbed .feedback-banner {margin:0;max-height:44px;overflow:auto;padding:5px}
-  .tabbed .machine-content {padding:6px}
+.machine-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.machine-links .craft-button {
+  flex: 1 1 180px;
+  min-height: 44px;
+  margin: 0;
+}
+.tabbed details.sdk-panel {
+  padding: 6px 14px;
+}
+.tabbed details.sdk-panel > summary {
+  min-height: 44px;
+  cursor: pointer;
+  margin: 0;
+}
+.tabbed details.sdk-panel > summary::after {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid #a2e4ff;
+  border-bottom: 2px solid #a2e4ff;
+  transform: rotate(45deg);
+  margin: 0 6px 5px;
+  flex: none;
+}
+.tabbed details[open].sdk-panel > summary::after {
+  transform: rotate(225deg);
+  margin-bottom: -5px;
+}
+.tabbed .sdk-action-button,
+.tabbed .power-toggle-button {
+  min-height: 44px;
+}
+.tabbed .action-row {
+  flex-wrap: wrap;
+}
+.tabbed .action-copy {
+  flex: 1 1 220px;
+}
+.tabbed .status-banner-panel {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.tabbed .status-info {
+  min-width: 0;
+}
+.tabbed .instance-chip {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.console-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+.inventory-dock {
+  display: none;
+}
+.inventory-dock:has([data-shelf]) {
+  display: flex;
+  flex-direction: column;
+  width: clamp(190px, 26%, 270px);
+  box-sizing: border-box;
+  padding: 14px 0 14px 14px;
+  flex: none;
+  min-height: 0;
+}
+.inventory-dock:has([data-shelf]) + .machine-content {
+  padding: 14px;
+  gap: 10px;
+}
+.machine-menu-container:has(.inventory-dock [data-shelf]) {
+  width: min(1090px, 96vw);
+}
+.operation-sections {
+  display: contents;
+}
+.operation-sections > * {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.machine-menu-container.tabbed {
+  height: min(100dvh, 920px);
+}
+.tabbed .machine-header {
+  padding-block: 10px;
+}
+.tabbed .machine-eyebrow {
+  display: none;
+}
+.tabbed .station-aux-banner {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin-bottom: 4px;
+}
+.craft-sources,
+.craft-sources span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.craft-sources {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: #b3d7ea;
+}
+.craft-sources .build-icon {
+  width: 16px;
+  color: #91e0ec;
+}
+@media (max-height: 450px), (max-width: 365px) {
+  .tabbed .machine-header {
+    padding: 4px 10px;
+  }
+  .tabbed .machine-header-icon {
+    display: none;
+  }
+  .tabbed .machine-header h2 {
+    font-size: 15px;
+  }
+  .tabbed .machine-title-row {
+    align-items: center;
+  }
+  .tabbed .feedback-banner {
+    margin: 0;
+    max-height: 44px;
+    overflow: auto;
+    padding: 5px;
+  }
+  .tabbed .machine-content {
+    padding: 6px;
+  }
 }
 .bulk-count {
   max-width: 380px;
   margin: 12px auto;
 }
-.craft-actions { flex-wrap: wrap; }
-.craft-actions .craft-batch-button { min-height: 44px; }
+.craft-actions {
+  flex-wrap: wrap;
+}
+.craft-actions .craft-batch-button {
+  min-height: 44px;
+}
 .recipe-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2338,18 +2638,132 @@ onUnmounted(() => {
     padding: 8px;
   }
 }
-.terr-tabs { display:flex; padding:4px 12px; flex-shrink:0; gap:6px; background:#0e1c2c }
-.terr-tabs button { flex:1; display:flex; justify-content:center; align-items:center; gap:6px; border:1px solid transparent; font:600 14px system-ui; color:#b3c9d6; border-radius:7px; background:none; cursor:pointer; min-height:38px }
-.terr-tabs button[aria-pressed=true] { color:#99f6e7; border-color:#376876; background:#183e4a }
-.terr-tabs button:hover { background:#254057 }
-.terr-tabs svg { width:19px; flex:none }
-@media (max-height:560px), (max-width:640px) {
-  .terr-tabs {padding:2px 6px}
-  .terr-tabs button {font-size:12px; min-height:34px;white-space:nowrap}
+.terr-tabs {
+  display: flex;
+  padding: 4px 12px;
+  flex-shrink: 0;
+  gap: 6px;
+  background: #0e1c2c;
 }
-.discovery-layout {display:grid;grid-template-columns:170px minmax(0,1fr);gap:18px;align-items:start}
-.discovery-preview {position:sticky;top:0;display:grid;gap:10px;background:#102b3b;border-radius:10px;padding:8px}
-.discovery-preview canvas {width:100%;height:245px;object-fit:contain}
-.discovery-preview button {color:#a7e6e1;border:1px solid #416775;border-radius:6px;background:#173b4a;padding:9px;cursor:pointer}
-@media (max-width:640px) {.discovery-layout {grid-template-columns:1fr}.discovery-preview {display:none}.terr-tabs {gap:3px}.terr-tabs button {font-size:11px;padding:3px}.terr-tabs svg {display:none}}
+.terr-tabs button {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid transparent;
+  font: 600 14px system-ui;
+  color: #b3c9d6;
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+  min-height: 38px;
+}
+.terr-tabs button[aria-pressed='true'] {
+  color: #99f6e7;
+  border-color: #376876;
+  background: #183e4a;
+}
+.terr-tabs button:hover {
+  background: #254057;
+}
+.terr-tabs svg {
+  width: 19px;
+  flex: none;
+}
+@media (max-height: 560px), (max-width: 640px) {
+  .terr-tabs {
+    padding: 2px 6px;
+  }
+  .terr-tabs button {
+    font-size: 12px;
+    min-height: 34px;
+    white-space: nowrap;
+  }
+}
+.discovery-layout {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.discovery-preview {
+  position: sticky;
+  top: 0;
+  display: grid;
+  gap: 10px;
+  background: #102b3b;
+  border-radius: 10px;
+  padding: 8px;
+}
+.discovery-preview canvas {
+  width: 100%;
+  height: 245px;
+  object-fit: contain;
+}
+.discovery-preview button {
+  color: #a7e6e1;
+  border: 1px solid #416775;
+  border-radius: 6px;
+  background: #173b4a;
+  padding: 9px;
+  cursor: pointer;
+}
+@media (max-width: 640px) {
+  .discovery-layout {
+    grid-template-columns: 1fr;
+  }
+  .discovery-preview {
+    display: none;
+  }
+  .terr-tabs {
+    gap: 3px;
+  }
+  .terr-tabs button {
+    font-size: 11px;
+    padding: 3px;
+  }
+  .terr-tabs svg {
+    display: none;
+  }
+}
+</style>
+
+<style scoped>
+.building-drawer {
+  position: fixed;
+  z-index: 260;
+  right: max(8px, env(safe-area-inset-right));
+  top: max(8px, env(safe-area-inset-top));
+  bottom: max(8px, env(safe-area-inset-bottom));
+  width: min(440px, calc(100vw - 16px));
+  min-width: 0;
+  pointer-events: auto;
+}
+.building-drawer.expanded {
+  width: min(640px, calc(100vw - 16px));
+}
+.building-drawer.collapsed {
+  bottom: auto;
+}
+.inspect-in-world,
+.missing-building button {
+  min-height: 44px;
+  min-width: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
+}
+.inspect-in-world svg {
+  width: 20px;
+  height: 20px;
+}
+.missing-building {
+  background: #102331;
+  color: #e3f0f7;
+  padding: 16px;
+  border-radius: 10px;
+}
 </style>

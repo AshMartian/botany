@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { recipeInputs } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -15,6 +15,7 @@ const props = defineProps<{
 }>();
 defineEmits<{ route: [item: string, inbound: boolean]; load: [item: string, quantity: number] }>();
 const recipe = computed(() => CraftingRegistry.getById(props.recipeId));
+const outputs = computed(() => (recipe.value ? Object.entries(recipeOutputs(recipe.value)) : []));
 const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
 </script>
 <template>
@@ -28,7 +29,7 @@ const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
       <span>{{ draft ? 'Draft routing' : 'Routing' }}</span
       ><InfoTooltip
         label="Routing information"
-        text="Save the batch order before connecting conveyors. Feed selects an input; Send selects the output. These controls open the existing route editor without moving inventory."
+        text="Save the batch order before connecting conveyors. Feed selects an input; Send selects one output. Route every co-product to keep the line moving. These controls open the existing route editor without moving inventory."
       />
     </header>
     <div v-for="[item, quantity] in inputs" :key="item" class="route-row" :data-resource="item">
@@ -55,17 +56,22 @@ const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
         Load {{ loads![item] }}
       </button>
     </div>
-    <div class="route-row output" :data-resource="recipe.outputItemId">
+    <div
+      v-for="[item, quantity] in outputs"
+      :key="item"
+      class="route-row output"
+      :data-resource="item"
+    >
       <div class="route-resource">
-        <ResourceItemIcon :item="recipe.outputItemId" decorative /><span
-          ><b>{{ getItemDisplayName(recipe.outputItemId) }}</b
-          ><small>{{ recipe.outputQuantity }} / batch</small></span
+        <ResourceItemIcon :item="item" decorative /><span
+          ><b>{{ getItemDisplayName(item) }}</b
+          ><small>{{ quantity }} / batch</small></span
         >
       </div>
       <button
         type="button"
-        :aria-label="`Send ${recipe.outputQuantity} ${getItemDisplayName(recipe.outputItemId)}`"
-        @click="$emit('route', recipe.outputItemId, false)"
+        :aria-label="`Send ${quantity} ${getItemDisplayName(item)}`"
+        @click="$emit('route', item, false)"
       >
         <WorldBuildIcon name="belt" />Send
       </button>

@@ -1,0 +1,79 @@
+import type { BayKind } from '@/models/machines/FactoryBays';
+import type { FactoryStarter } from '@/models/machines/FactoryStarters';
+import type { MachinePose } from '@/models/building/FactoryLayout';
+import { defineStore } from 'pinia';
+import { usePlayerStore } from './playerStore';
+
+export type BuildingInspectorTab = 'operate' | 'inventory' | 'connections' | 'manage';
+export type BuildingOperationMode = 'orders' | 'craft' | 'queue';
+export interface InventoryInspectorDraft {
+  item: string;
+  quantity: number;
+  source: 'deposit' | 'withdraw';
+}
+export interface CraftInspectorDraft {
+  recipe: string;
+  batches: number;
+}
+export interface FactoryInspectorDraft {
+  index: number;
+  kind: BayKind;
+  recipe: string;
+  batches: number;
+  editing: boolean;
+  starter: FactoryStarter;
+  pose?: MachinePose;
+  baselineKind?: BayKind;
+  baselineRecipe: string;
+}
+export interface BuildingInspectorSession {
+  factory?: FactoryInspectorDraft;
+  tab: BuildingInspectorTab;
+  expanded: boolean;
+  collapsed: boolean;
+  operation: BuildingOperationMode;
+  inventory: InventoryInspectorDraft;
+  craft: CraftInspectorDraft;
+  order: {
+    recipe: string;
+    batches: number;
+    baselineRecipe: string;
+    baselineBatches: number;
+    initialized: boolean;
+  };
+  scroll: Record<BuildingInspectorTab, number>;
+}
+function freshSession(): BuildingInspectorSession {
+  return {
+    tab: 'operate',
+    expanded: false,
+    collapsed: false,
+    operation: 'orders',
+    inventory: { item: 'regolith', quantity: 1, source: 'deposit' },
+    craft: { recipe: 'craft_wire', batches: 1 },
+    order: { recipe: '', batches: 1, baselineRecipe: '', baselineBatches: 0, initialized: false },
+    scroll: { operate: 0, inventory: 0, connections: 0, manage: 0 },
+  };
+}
+/** Ephemeral UI state only. Tabs and drafts never save orders or move stock. */
+export const useBuildingInspectorStore = defineStore('building-inspector', {
+  state: () => ({
+    activeId: null as string | null,
+    sessions: {} as Record<string, BuildingInspectorSession>,
+  }),
+  actions: {
+    session(siteId: string): BuildingInspectorSession {
+      const key = JSON.stringify([usePlayerStore().selfPlayerId ?? 'local_player', siteId]);
+      return (this.sessions[key] ??= freshSession());
+    },
+    activate(siteId: string, tab?: BuildingInspectorTab) {
+      this.activeId = siteId;
+      const state = this.session(siteId);
+      if (tab) state.tab = tab;
+      state.collapsed = false;
+    },
+    close() {
+      this.activeId = null;
+    },
+  },
+});

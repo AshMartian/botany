@@ -2,7 +2,7 @@ import { processorOrders, scheduleOrders } from './ProcessorQueue';
 import { workAt, outstanding } from './Worksite';
 import { polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { acceptsLoad } from './FactoryJunctions';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import {
   MAX_UPCOMING_ORDERS,
   bayCatalog,
@@ -131,9 +131,11 @@ export function constructionSupply(
         target.weight += job.batches;
         const item = recipe.outputItemId,
           amount = recipe.outputQuantity * job.batches;
-        const paths = u.belts?.filter((b) => b.from === index) ?? [];
-        const dedicated = paths.length && !paths.some((b) => b.to === -1);
-        add(dedicated ? routed : projected, item, amount);
+        for (const [output, quantity] of Object.entries(recipeOutputs(recipe))) {
+          const paths = u.belts?.filter((b) => b.from === index && b.item === output) ?? [];
+          const dedicated = paths.length && !paths.some((b) => b.to === -1);
+          add(dedicated ? routed : projected, output, quantity * job.batches);
+        }
         const load: Stock = {};
         const inputs: Stock = {};
         const missing: string[] = [];
@@ -226,13 +228,17 @@ export function constructionSupply(
     }
   }
   const relevant = new Set(Object.keys(needs).filter((id) => (available[id] ?? 0) < needs[id]));
+  const touches = (step: SupplyStep) => {
+    const recipe = CraftingRegistry.getById(step.recipeId);
+    return !!recipe && Object.keys(recipeOutputs(recipe)).some((id) => relevant.has(id));
+  };
   // Follow existing orders before expanding new work. Only their related shared
   // inputs need replenishing; a remote/unrelated order must not enlarge this bill.
   let expanded = true;
   while (expanded) {
     expanded = false;
     for (const step of steps)
-      if (relevant.has(step.item))
+      if (touches(step))
         for (const id of Object.keys(recipeInputs(step.recipeId)))
           if (!relevant.has(id)) {
             relevant.add(id);
@@ -241,7 +247,7 @@ export function constructionSupply(
   }
   const debt: Stock = {};
   for (const step of steps)
-    if (relevant.has(step.item))
+    if (touches(step))
       for (const [id, amount] of Object.entries(sharedInputs.get(step) ?? {}))
         add(debt, id, amount);
   // Account for outstanding orders that will consume the same material.
@@ -345,7 +351,7 @@ export function constructionSupply(
   while (changed) {
     changed = false;
     for (const s of steps)
-      if (relevant.has(s.item))
+      if (touches(s))
         for (const id of Object.keys(recipeInputs(s.recipeId))) {
           if (!relevant.has(id)) {
             relevant.add(id);
@@ -355,8 +361,8 @@ export function constructionSupply(
   }
   const related = steps.filter(
     (s, i) =>
-      relevant.has(s.item) ||
-      steps.slice(i + 1).some((n) => n.id === s.id && n.index === s.index && relevant.has(n.item))
+      touches(s) ||
+      steps.slice(i + 1).some((n) => n.id === s.id && n.index === s.index && touches(n))
   );
   for (const [id, missing] of directInput)
     for (const [item, amount] of Object.entries(missing)) {

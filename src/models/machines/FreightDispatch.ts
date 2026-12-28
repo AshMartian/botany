@@ -2,7 +2,7 @@ import { atmosphericProcess } from './AtmosphericProcessing';
 import { constructionPorts, workAt, queueOf, orderId } from './Worksite';
 import { buildInput, buildReserve, type BuildFreight } from './BuildFreight';
 import { acceptsLoad } from './FactoryJunctions';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { ingredientId } from './FactoryBays';
 import { isModular, type FactoryAllocation } from './FactoryEnergy';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
@@ -94,7 +94,7 @@ function orders(state: ProductionState, sites: ProductionSite[], options: Freigh
       if (!recipe || recipe.retired) continue;
       const outlets = unit.belts?.filter((belt) => belt.from === index);
       if (!outlets?.length || outlets.some((b) => b.to === -1))
-        outputs.add(key(site.id, recipe.outputItemId));
+        for (const item of Object.keys(recipeOutputs(recipe))) outputs.add(key(site.id, item));
       if (!order.batches) continue;
       const bay = unit.bays?.[index];
       const active =
@@ -107,7 +107,14 @@ function orders(state: ProductionState, sites: ProductionSite[], options: Freigh
         // Completion removes the inputs before adding outputs. A recipe
         // such as wire still needs a spare slot after its inputs arrive.
         const consumed = Object.values(recipe.inputs).reduce((sum, q) => sum + q, 0);
-        add(outputSpace, site.id, Math.max(0, recipe.outputQuantity - consumed));
+        add(
+          outputSpace,
+          site.id,
+          Math.max(
+            0,
+            Object.values(recipeOutputs(recipe)).reduce((sum, q) => sum + q, 0) - consumed
+          )
+        );
       }
       for (const [name, amount] of Object.entries(recipe.inputs)) {
         const item = ingredientId(name);

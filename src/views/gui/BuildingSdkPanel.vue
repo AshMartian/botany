@@ -1,0 +1,135 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { PlacedBuildingData } from '@/stores/buildingStore';
+import { definitionForSite } from '@/models/machines/BuildingCapabilities';
+import {
+  getMachineDemandKw,
+  getMachineGenerationKw,
+  getMachineInternalPowerKw,
+} from '@/models/machines/MachineSDK';
+import { surveySite } from '@/models/machines/Irrigation';
+import { useColonyStore } from '@/stores/colonyStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { useProductionStore } from '@/stores/productionStore';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+const props = withDefaults(
+  defineProps<{ site: PlacedBuildingData; mode?: 'overview' | 'actions' | 'power' }>(),
+  { mode: 'overview' }
+);
+const machines = useMachineStore(),
+  production = useProductionStore(),
+  colony = useColonyStore();
+const def = computed(() => definitionForSite(props.site));
+const actions = computed(() =>
+  def.value.widgets
+    .flatMap((w) => (w.type === 'action-buttons' ? w.actions : []))
+    .filter((a) => !['toggle-power', 'dismantle'].includes(a.id))
+);
+const pending = ref(false),
+  message = ref('');
+const water = computed(() =>
+  props.site.blueprintId === 'water_extractor_01'
+    ? surveySite(props.site, colony.data.spent, colony.waterContext())
+    : undefined
+);
+async function act(id: string) {
+  if (pending.value) return;
+  const site = props.site;
+  pending.value = true;
+  try {
+    const result = await machines.runMachineAction(id, site.id, site.blueprintId);
+    if (props.site.id === site.id) message.value = result;
+  } finally {
+    pending.value = false;
+  }
+}
+</script>
+<template>
+  <section class="building-sdk" data-testid="building-sdk-panel">
+    <template v-if="mode !== 'actions'">
+      <p v-if="mode === 'overview'">{{ def.subtitle }}</p>
+      <dl aria-label="Station power">
+        <div v-if="getMachineGenerationKw(def)">
+          <dt>Generation</dt>
+          <dd>{{ getMachineGenerationKw(def) }} kW</dd>
+        </div>
+        <div v-if="getMachineDemandKw(def)">
+          <dt>Demand</dt>
+          <dd>{{ getMachineDemandKw(def) }} kW</dd>
+        </div>
+        <div v-if="getMachineInternalPowerKw(def)">
+          <dt>Internal supply</dt>
+          <dd>{{ getMachineInternalPowerKw(def) }} kW</dd>
+        </div>
+        <div>
+          <dt>Power source</dt>
+          <dd>{{ machines.getMachinePowerMode(site.id, site.blueprintId) }}</dd>
+        </div>
+      </dl>
+      <p v-if="water" data-testid="inspector-water-reserve">
+        Buried ice · {{ water.left.toFixed(1) }} / {{ water.capacity }} L. Extraction requires
+        power; depleted lenses do not refill.
+      </p>
+      <p v-if="mode === 'overview' && production.data.units[site.id]?.status" role="status">
+        {{ production.data.units[site.id]?.status }}
+      </p>
+    </template>
+    <template v-if="mode !== 'power'">
+      <div v-if="actions.length" class="sdk-actions">
+        <button
+          v-for="action in actions"
+          :key="action.id"
+          type="button"
+          :disabled="pending"
+          :title="action.description"
+          @click="act(action.id)"
+        >
+          <WorldBuildIcon name="play" />{{ action.label }}
+        </button>
+      </div>
+      <p v-if="message" role="status">{{ message }}</p>
+    </template>
+  </section>
+</template>
+<style scoped>
+.building-sdk {
+  min-width: 0;
+  display: grid;
+  gap: 10px;
+}
+.building-sdk p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dl {
+  margin: 0;
+  display: grid;
+  gap: 5px;
+}
+dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+dt {
+  color: #adc9d5;
+}
+dd {
+  margin: 0;
+}
+.sdk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+button {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+</style>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/vue';
 import { MeshBuilder, NullEngine, Scene, TransformNode } from '@babylonjs/core';
-import { markRaw } from 'vue';
+import { markRaw, nextTick } from 'vue';
 import SpatialEditor from '@/views/gui/SpatialEditor.vue';
 
 let surface: HTMLElement;
@@ -128,5 +128,45 @@ it('emits a single drop from label to room without a second click', async () => 
   } finally {
     if (originalPick) Object.defineProperty(document, 'elementFromPoint', originalPick);
     else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+});
+
+it('keeps phone scene handles reachable below a collapsed right inspector instead of treating it as a bottom dock', async () => {
+  vi.stubGlobal('innerWidth', 344);
+  vi.stubGlobal('innerHeight', 740);
+  const world = document.createElement('div'),
+    footer = document.createElement('footer');
+  world.className = 'world has-inspector';
+  footer.className = 'command-panel minimized';
+  document.body.append(world);
+  world.append(surface, footer);
+  vi.spyOn(footer, 'getBoundingClientRect').mockReturnValue({
+    x: 8,
+    y: 68,
+    left: 8,
+    top: 68,
+    right: 336,
+    bottom: 150,
+    width: 328,
+    height: 82,
+    toJSON: () => ({}),
+  });
+  const ui = render(SpatialEditor, {
+    container: footer,
+    props: {
+      ...args(),
+      inspector: true,
+      labels: 'all',
+      view: { viewportWidth: 344, screenPoint: () => ({ x: 172, y: 350 }) },
+    },
+  });
+  await nextTick();
+  try {
+    expect(surface.querySelector('[data-spatial-point="a"]')).not.toBeNull();
+    await fireEvent.click(label('a'));
+    expect(ui.emitted().select).toEqual([['a']]);
+  } finally {
+    ui.unmount();
+    world.remove();
   }
 });
