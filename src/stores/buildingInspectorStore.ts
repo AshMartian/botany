@@ -1,3 +1,6 @@
+import type { BayKind } from '@/models/machines/FactoryBays';
+import type { FactoryStarter } from '@/models/machines/FactoryStarters';
+import type { MachinePose } from '@/models/building/FactoryLayout';
 import { defineStore } from 'pinia';
 import { usePlayerStore } from './playerStore';
 
@@ -12,7 +15,19 @@ export interface CraftInspectorDraft {
   recipe: string;
   batches: number;
 }
+export interface FactoryInspectorDraft {
+  index: number;
+  kind: BayKind;
+  recipe: string;
+  batches: number;
+  editing: boolean;
+  starter: FactoryStarter;
+  pose?: MachinePose;
+  baselineKind?: BayKind;
+  baselineRecipe: string;
+}
 export interface BuildingInspectorSession {
+  factory?: FactoryInspectorDraft;
   tab: BuildingInspectorTab;
   expanded: boolean;
   collapsed: boolean;

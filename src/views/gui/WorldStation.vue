@@ -355,6 +355,7 @@ const pauseLabel = computed(
         :key="site.id"
         :site-id="site.id"
         :initial-bay="initialBay"
+        :inspector-draft="embedded"
         @route="(item, inbound) => emit('connect', 'belt', !inbound, item)"
       />
       <StorageTransfer
