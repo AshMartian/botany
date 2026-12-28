@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { NullEngine, PBRMaterial, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
+import { NullEngine, PBRMaterial, Quaternion, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { createBuildingModel } from '@/models/building/BuildingModel';
@@ -12,6 +12,13 @@ import {
   MachineRegistry,
 } from '@/models/machines/MachineSDK';
 import { planConstruction } from '@/models/machines/Progression';
+import { obstacles } from '@/services/DistrictObstacles';
+import type { PlacedBuildingData } from '@/stores/buildingStore';
+
+function required<T>(value: T | null | undefined): T {
+  if (value === undefined || value === null) throw Error('Required catalog or mesh data missing.');
+  return value;
+}
 
 let engine: NullEngine;
 let scene: Scene;
@@ -28,8 +35,8 @@ afterEach(() => {
 it.each(PROCESS_PLANT_IDS)(
   'registers %s as paid standalone process infrastructure with external power',
   (id) => {
-    const blueprint = BuildRegistry.getById(id)!;
-    const machine = MachineRegistry.get(id)!;
+    const blueprint = required(BuildRegistry.getById(id));
+    const machine = required(MachineRegistry.get(id));
     expect(blueprint.proceduralPreset).toBe(id.replace('_01', ''));
     expect(blueprint.category).toBe('colony');
     expect(blueprint.tier).toBe(2);
@@ -80,7 +87,7 @@ it.each(PROCESS_PLANT_IDS)(
     expect(plan.gather['Silica Ore']).toBeGreaterThan(0);
     expect(plan.gather.Water).toBeUndefined();
     for (const step of plan.steps) {
-      const recipe = CraftingRegistry.getById(step.recipeId)!;
+      const recipe = required(CraftingRegistry.getById(step.recipeId));
       expect(recipe.retired).toBeUndefined();
       expect(recipe.level ?? 1).toBe(1);
       expect(
@@ -102,10 +109,10 @@ it.each(['moxie', 'sabatier'] as const)(
     let top = -Infinity;
     let radius = 0;
     for (const mesh of meshes) {
-      const positions = mesh.getVerticesData(VertexBuffer.PositionKind)!;
-      const normals = mesh.getVerticesData(VertexBuffer.NormalKind)!;
-      const uv = mesh.getVerticesData(VertexBuffer.UVKind)!;
-      const indices = mesh.getIndices()!;
+      const positions = required(mesh.getVerticesData(VertexBuffer.PositionKind));
+      const normals = required(mesh.getVerticesData(VertexBuffer.NormalKind));
+      const uv = required(mesh.getVerticesData(VertexBuffer.UVKind));
+      const indices = required(mesh.getIndices());
       expect(mesh.material).toBeInstanceOf(PBRMaterial);
       expect(positions.length).toBeGreaterThan(0);
       expect(positions.every(Number.isFinite)).toBe(true);
@@ -130,7 +137,9 @@ it.each(['moxie', 'sabatier'] as const)(
     expect(bottom).toBeCloseTo(0, 6);
     expect(top).toBeGreaterThan(2);
     expect(top).toBeLessThan(3);
-    expect(radius).toBeLessThanOrEqual(BuildRegistry.getById(preset + '_01')!.footprintRadius!);
+    expect(radius).toBeLessThanOrEqual(
+      required(required(BuildRegistry.getById(preset + '_01')).footprintRadius)
+    );
     expect(triangles).toBeGreaterThan(400);
     expect(triangles).toBeLessThan(4500);
     root.dispose(false, true);
@@ -151,7 +160,7 @@ it('retains distinct geometry for the SOXE box and the reactor/electrolyzer skid
 it.each(PROCESS_PLANT_IDS)(
   'grounds %s on the same model path for preview and restored placements',
   async (id) => {
-    const blueprint = BuildRegistry.getById(id)!;
+    const blueprint = required(BuildRegistry.getById(id));
     for (const prefix of ['preview_', 'placed_']) {
       const root = await createBuildingModel(blueprint, prefix + id, scene);
       root.position.set(7, 38, -5);
@@ -167,5 +176,56 @@ it.each(PROCESS_PLANT_IDS)(
       root.dispose(false, false);
     }
     expect(scene.meshes.length).toBe(0);
+  }
+);
+
+it.each(PROCESS_PLANT_IDS)(
+  'covers all %s model vertices with a rotated static collision body',
+  async (id) => {
+    const blueprint = required(BuildRegistry.getById(id));
+    for (const yaw of [0, 0.73, Math.PI / 2]) {
+      const site: PlacedBuildingData = {
+        id: 'process-plant',
+        blueprintId: id,
+        position: { x: 17, y: 14, z: -6 },
+        rotation: Quaternion.FromEulerAngles(0, yaw, 0),
+        placedByPlayerId: 'model-audit',
+      };
+      const boxes = obstacles([site]);
+      expect(boxes).toHaveLength(1);
+      const body = boxes[0];
+      expect(body.id).toBe(site.id);
+      expect(body.yaw).toBeCloseTo(yaw);
+      expect(body.bottom).toBe(14);
+      const root = await createBuildingModel(blueprint, 'placed_' + id, scene);
+      root.position.copyFromFloats(site.position.x, site.position.y, site.position.z);
+      root.rotationQuaternion = site.rotation as Quaternion;
+      let maxX = 0,
+        maxZ = 0,
+        top = 0;
+      for (const mesh of root.getChildMeshes()) {
+        const positions = required(mesh.getVerticesData(VertexBuffer.PositionKind));
+        const matrix = mesh.computeWorldMatrix(true);
+        for (let i = 0; i < positions.length; i += 3) {
+          const v = Vector3.TransformCoordinates(Vector3.FromArray(positions, i), matrix);
+          const dx = v.x - body.x,
+            dz = v.z - body.z;
+          const x = Math.abs(dx * Math.cos(body.yaw) - dz * Math.sin(body.yaw));
+          const z = Math.abs(dx * Math.sin(body.yaw) + dz * Math.cos(body.yaw));
+          maxX = Math.max(maxX, x);
+          maxZ = Math.max(maxZ, z);
+          top = Math.max(top, v.y);
+          expect(x).toBeLessThanOrEqual(body.halfX);
+          expect(z).toBeLessThanOrEqual(body.halfZ);
+          expect(v.y).toBeGreaterThanOrEqual(body.bottom - 1e-5);
+          expect(v.y).toBeLessThanOrEqual(body.top);
+        }
+      }
+      // Conservative centimetre rounding, rather than the oversized placement circle.
+      expect(body.halfX - maxX).toBeLessThan(0.02);
+      expect(body.halfZ - maxZ).toBeLessThan(0.02);
+      expect(body.top - top).toBeLessThan(0.02);
+      root.dispose(false, false);
+    }
   }
 );

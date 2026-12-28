@@ -1,0 +1,165 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import type { PlacedBuildingData } from '@/stores/buildingStore';
+import { BACKHOE_CYCLE_SECONDS } from '@/models/terrain/BackhoeWorkPlan';
+import { groundDeposit } from '@/models/machines/Production';
+import { polarSurfaceAt } from '@/models/terrain/PolarBiome';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { useTransitStore } from '@/stores/transitStore';
+import ResourceItemIcon from './ResourceItemIcon.vue';
+const props = defineProps<{ site: PlacedBuildingData }>();
+const production = useProductionStore(),
+  pack = useInventoryStore(),
+  transit = useTransitStore();
+const unit = computed(() => production.data.units[props.site.id]);
+const ground = computed(() =>
+  groundDeposit(props.site, production.data.groundSpent, production.data.groundCapacity)
+);
+const polar = computed(() =>
+  polarSurfaceAt(props.site.globalPosition || props.site.position, pack.polarSpent)
+);
+const ore = computed(() =>
+  unit.value?.oreDepositId ? production.data.ore?.deposits[unit.value.oreDepositId] : undefined
+);
+const pending = ref(false),
+  message = ref('');
+async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
+  if (pending.value || !production.ready) return;
+  const id = props.site.id;
+  pending.value = true;
+  try {
+    await transit[action](id);
+    if (id === props.site.id) message.value = production.message;
+  } finally {
+    pending.value = false;
+  }
+}
+</script>
+<template>
+  <section
+    v-if="site.blueprintId === 'excavator_01'"
+    data-testid="building-extraction-status"
+    aria-label="Finite collection reserve"
+  >
+    <template v-if="unit?.oreDepositId"
+      ><p v-if="ore">
+        {{ ore.itemId === 'iron_ore' ? 'Iron Ore' : 'Silica Ore' }} ·
+        {{ Math.max(0, ore.capacity - ore.spent) }} / {{ ore.capacity }} raw units remaining
+      </p>
+      <p v-else>Saved ore target unavailable. Choose another collection target.</p>
+      <p>
+        {{ (production.data.ore?.loose[unit.oreDepositId] ?? 0).toFixed(2) }} m³ exposed ore-rich
+        rock · 2 m³ per raw unit
+      </p></template
+    >
+    <p v-else>
+      {{ ground.left }} / {{ ground.capacity }} regolith remaining in this shared 12 m cell.
+      Fractional rubble stays saved: 4 m³ yields one regolith. A completed bench can need a new
+      heading or relocation before the cell is depleted.
+    </p>
+    <p>
+      Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} /
+      {{ unit?.oreDepositId ? 10 : BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW. Full output
+      pauses work.
+    </p>
+  </section>
+  <section
+    v-else-if="site.blueprintId === 'polar_harvester_01'"
+    data-testid="building-polar-status"
+    aria-label="Finite polar reserve"
+  >
+    <p><ResourceItemIcon item="frozen_co2" decorative />{{ polar.co2.left }} kg Frozen CO₂</p>
+    <p><ResourceItemIcon item="water_ice" decorative />{{ polar.water.left }} kg Water Ice</p>
+    <p>
+      1 kg / 10 powered seconds · 6 kW. Frozen CO₂ cover is removed before underlying water ice.
+      Shares finite stock with hand harvesting.
+    </p>
+  </section>
+  <section v-else-if="site.blueprintId === 'rover_pad_01'" data-testid="building-depot-status">
+    <h3>Charging and maintenance</h3>
+    <p>
+      5 kW service demand · 18 m range. Load Maintenance Kits in Inventory. Charging takes priority.
+    </p>
+    <p>
+      Repair target: {{ unit?.maintenanceTarget || 'No repair waiting' }} ·
+      {{ (unit?.maintenanceProgress ?? 0).toFixed(1) }} / 20 powered seconds
+    </p>
+    <p>One Maintenance Kit repairs 25 condition. Keep dock approaches clear.</p>
+  </section>
+  <section v-else-if="site.blueprintId === 'industrial_factory_01'" data-testid="flight-deck">
+    <h3>District drones · {{ transit.fuel }} / 96 flights</h3>
+    <p>
+      {{ production.data.flightDeck?.flights ?? 0 }} launches ·
+      {{
+        transit.enabled
+          ? transit.fuel
+            ? 'Dispatch active'
+            : 'Awaiting fuel'
+          : production.data.flightDeck?.dispatch
+            ? 'Waiting for power'
+            : 'Departures paused'
+      }}
+    </p>
+    <p>
+      One Frozen CO₂ plus 2 Water from your pack supplies 8 flight charges. Stored gases can also
+      fund flights. Each launch spends one charge.
+    </p>
+    <div class="actions">
+      <button :disabled="pending || !production.ready" @click="flight('refuel')">
+        Produce methalox</button
+      ><button :disabled="pending || !production.ready" @click="flight('refuelGas')">
+        Use stored gases · 1 Methane + 2 Oxygen</button
+      ><button :disabled="pending || !production.ready" @click="flight('toggle')">
+        {{ production.data.flightDeck?.dispatch ? 'Pause flights' : 'Enable flights' }}
+      </button>
+    </div>
+    <p v-if="message" role="status">{{ message }}</p>
+  </section>
+</template>
+<style scoped>
+section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin-block: 12px;
+  padding: 10px;
+  border: 1px solid #35596b;
+  border-radius: 8px;
+}
+h3,
+p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+h3 {
+  font-size: 14px;
+}
+p {
+  color: #bfd5df;
+  font-size: 13px;
+}
+p:has(img) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+img {
+  width: 28px;
+  height: 28px;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+button {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+  padding: 8px;
+  white-space: normal;
+  font: inherit;
+}
+</style>

@@ -229,7 +229,6 @@ class Gallery {
     HTMLCanvasElement,
     { blueprint: ExhibitSource; item?: Exhibit; width: number; height: number }
   >();
-  private timer = 0;
   private frame = 0;
   private resize =
     typeof ResizeObserver === 'undefined'
@@ -299,7 +298,6 @@ class Gallery {
     if (pending) this.request();
   };
   add(card: HTMLCanvasElement, blueprint: ExhibitSource) {
-    clearTimeout(this.timer);
     if (card.dataset.preview !== 'ready') card.dataset.preview = 'loading';
     const entry = { blueprint, width: card.width, height: card.height };
     this.cards.set(card, entry);
@@ -314,12 +312,10 @@ class Gallery {
       if (this.cards.size) return;
       cancelAnimationFrame(this.frame);
       this.frame = 0;
-      this.timer = window.setTimeout(() => {
-        this.resize?.disconnect();
-        this.still.removeEventListener('change', this.request);
-        this.engine.dispose();
-        gallery = undefined;
-      }, 500);
+      // Keep the shared context alive for the gallery lifetime. A fixed idle
+      // delay cannot establish that Babylon's asynchronous shaders have drained.
+      // All exhibits and observers are released; request() schedules no empty work.
+      this.resize?.disconnect();
     };
   }
 }

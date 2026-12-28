@@ -1,3 +1,4 @@
+import { recordEmission, validEmissions, type EmissionLedger } from './EmissionLedger';
 import { BACKHOE_CYCLE_SECONDS, backhoeOrderStamp } from '@/models/terrain/BackhoeWorkPlan';
 import {
   advanceAtmosphere,
@@ -77,6 +78,7 @@ import { advanceTrade, validTrade, type TradeOrder } from './Trade';
 import { validWaterCredit, type WaterCredit } from './UtilityTransfers';
 import {
   CraftingRegistry,
+  recipeOutputs,
   createCraftedItem,
   type CraftableItemId,
 } from '@/models/building/CraftingRecipe';
@@ -172,6 +174,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
 import { validSurveyEquipment, type SurveyEquipmentState } from '../terrain/SurveyEquipment';
 
 export interface ProductionState {
+  emissions?: EmissionLedger;
   surveyEquipment?: SurveyEquipmentState;
   buildFreight?: BuildFreight[];
   lineSites?: Record<string, LineSite>;
@@ -219,7 +222,7 @@ export function productionItemIds(): string[] {
     'dome_spore',
     'iron_ore',
     'silica_ore',
-    ...new Set(CraftingRegistry.getAllRecipes().map((r) => r.outputItemId)),
+    ...new Set(CraftingRegistry.getAllRecipes().flatMap((r) => Object.keys(recipeOutputs(r)))),
     'water_ice',
     'frozen_co2',
   ];
@@ -269,7 +272,8 @@ function advanceOrder(
   capacity: number,
   colonyLevel: number,
   efficiency: number,
-  index?: number
+  index?: number,
+  factoryPowered = false
 ) {
   if (!order.recipeId || !order.batches) {
     order.status = 'Select recipe and batches';
@@ -286,6 +290,10 @@ function advanceOrder(
   }
   if (recipe.retired) {
     order.status = recipe.retired;
+    return;
+  }
+  if ((recipe.poweredOnly || recipe.requiresFactory) && !factoryPowered) {
+    order.status = 'Requires a powered industrial factory bay';
     return;
   }
   if (recipe.level && colonyLevel < recipe.level) {
@@ -307,13 +315,17 @@ function advanceOrder(
       return;
     }
   }
-  const output = index === undefined ? undefined : outputPaths(unit, index);
-  if (output && !output.length) {
+  const outputs = Object.entries(recipeOutputs(recipe)).map(([id, quantity]) => ({
+    id,
+    quantity,
+    paths: index === undefined ? undefined : outputPaths(unit, index, id),
+  }));
+  if (outputs.some((o) => o.paths && !o.paths.length)) {
     order.status = 'Waiting for output belt';
     return;
   }
   const removed = inputs.reduce((sum, q) => sum + q.quantity, 0);
-  if (usedCapacity(unit) - removed + recipe.outputQuantity > capacity) {
+  if (usedCapacity(unit) - removed + outputs.reduce((n, o) => n + o.quantity, 0) > capacity) {
     order.status = 'Output buffer full';
     return;
   }
@@ -328,15 +340,12 @@ function advanceOrder(
       if (!order.received[id]) delete order.received[id];
     } else unit.stock[id] -= quantity;
   }
-  if (output) {
-    for (const [belt, quantity] of allocateLoads(
-      output,
-      'split',
-      recipe.outputQuantity,
-      () => recipe.outputQuantity
-    ))
-      belt.cargo = { quantity, progress: 0 };
-  } else storeOutput(unit, recipe.outputItemId, recipe.outputQuantity);
+  for (const { id, quantity, paths } of outputs) {
+    if (paths) {
+      for (const [belt, count] of allocateLoads(paths, 'split', quantity, () => quantity))
+        belt.cargo = { quantity: count, progress: 0 };
+    } else storeOutput(unit, id, quantity);
+  }
   wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   order.batches--;
@@ -455,7 +464,12 @@ export function advanceProduction(
       for (const bay of unit.bays ?? []) if (bay?.batches) bay.status = unit.status;
       continue;
     }
-    if (advanceAtmosphere(unit, site.blueprintId, efficiency)) continue;
+    if (
+      advanceAtmosphere(unit, site.blueprintId, efficiency, (event) =>
+        recordEmission(state, site, event)
+      )
+    )
+      continue;
     if (site.blueprintId === 'rover_pad_01') {
       const center = worldPosition(site, origin);
       const targets = sites
@@ -543,7 +557,10 @@ export function advanceProduction(
             bufferCapacity(site.blueprintId),
             colonyLevel,
             efficiency,
-            index
+            index,
+            site.blueprintId === 'industrial_factory_01' &&
+              site.factoryLayout === 1 &&
+              !!energy?.bay(site.id, index)
           );
           if (bay.batches) queued++;
           if (bay.status === 'Processing') running++;
@@ -924,6 +941,10 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid district route settings.');
   if (state.excavation !== undefined && !isExcavation(state.excavation))
     throw new Error('Invalid excavation save. Terrain and stock retained for recovery.');
+  if (state.emissions !== undefined && !validEmissions(state.emissions))
+    throw new Error(
+      'Invalid species emissions ledger. Climate and resource records retained for recovery.'
+    );
   const deck = state.flightDeck;
   if (
     deck !== undefined &&

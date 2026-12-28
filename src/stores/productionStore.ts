@@ -895,6 +895,9 @@ export const useProductionStore = defineStore('production', {
         const site: ProductionSite = this.site(id);
         if (site.factoryLayout === 1 || production.units[id]?.bays)
           throw Error('Choose a factory bay to place this order.');
+        const selected = CraftingRegistry.getById(recipeId);
+        if (batches && (selected?.poweredOnly || selected?.requiresFactory))
+          throw Error('Requires a powered industrial factory bay.');
         const retired = CraftingRegistry.getById(recipeId)?.retired;
         if (batches && retired) throw Error(retired);
         const level = CraftingRegistry.getById(recipeId)?.level;

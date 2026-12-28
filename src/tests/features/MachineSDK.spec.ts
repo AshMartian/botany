@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
-import {openDB} from 'idb';
+import { openDB } from 'idb';
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/vue';
+import { render, fireEvent, waitFor, screen, within } from '@testing-library/vue';
 import '@testing-library/jest-dom';
 import { createPinia, setActivePinia } from 'pinia';
 import { PickingInfo } from '@babylonjs/core';
@@ -21,16 +21,23 @@ import { createCraftedItem } from '@/models/building/CraftingRecipe';
 import { MachineInteractionHandler } from '@/services/interactionHandlers/MachineInteractionHandler';
 import MachineMenu from '@/views/gui/MachineMenu.vue';
 import { nextTick } from 'vue';
+import { productionItem } from '@/models/machines/Production';
 
-async function consoleTab(mode: 'manage' | 'craft') {
+async function consoleTab(mode: 'manage' | 'craft' | 'connections') {
   await nextTick();
-  const tab = document.getElementById('machine-' + mode);
-  if (!tab) throw Error('Missing console tab ' + mode);
-  await fireEvent.click(tab);
+  await fireEvent.click(
+    screen.getByRole('tab', {
+      name: mode === 'craft' ? 'Operate' : mode === 'manage' ? 'Manage' : 'Connections',
+    })
+  );
+  if (mode === 'craft') await fireEvent.click(screen.getByRole('button', { name: /^Craft$/ }));
 }
-
-
-
+async function chooseManual(id: string) {
+  await fireEvent.click(screen.getByRole('combobox', { name: 'Craft recipe' }));
+  const option = screen.getAllByRole('option').find((el) => el.getAttribute('data-value') === id);
+  if (!option) throw Error('Missing real manual recipe ' + id);
+  await fireEvent.click(option);
+}
 
 function makePlacedBuilding(id: string, blueprintId: string): PlacedBuildingData {
   return {
@@ -42,9 +49,15 @@ function makePlacedBuilding(id: string, blueprintId: string): PlacedBuildingData
   };
 }
 
-beforeEach(async()=>{
- localStorage.clear();setActivePinia(createPinia());usePlayerStore().setPlayerId('player-alpha');await useInventoryStore().initializeInventory('player-alpha');
- const db=await openDB('game-inventory');await db.delete('player-inventories','terraform-production-v1');await db.put('player-inventories',[],'player-alpha');db.close();
+beforeEach(async () => {
+  localStorage.clear();
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('player-alpha');
+  await useInventoryStore().initializeInventory('player-alpha');
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  await db.put('player-inventories', [], 'player-alpha');
+  db.close();
 });
 describe('MachineRegistry & Declarative Machine SDK', () => {
   const customBlueprintId = 'drone_logistics_hub_01';
@@ -276,248 +289,128 @@ describe('MachineMenu.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
-
-  test('dynamically renders Replicator power stats, crafting recipes, and automation ports', async () => {
+  async function open(blueprints: string[], stock: Record<string, number>) {
     const pinia = createPinia();
     setActivePinia(pinia);
-
-    const playerStore = usePlayerStore();
-    playerStore.setPlayerId('player-alpha');
-
-    const inventoryStore = useInventoryStore();
-    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 18));
-    await inventoryStore.addItem('player-alpha', createCraftedItem('water', 1));
-
-    const buildingStore = useBuildingStore();
-    buildingStore.placedBuildings.push(
-      makePlacedBuilding('solar_1', 'solar_array_01'),
-      makePlacedBuilding('wind_1', 'wind_turbine_01'),
-      makePlacedBuilding('rep_1', 'replicator_01')
+    usePlayerStore().setPlayerId('player-alpha');
+    const inventory = useInventoryStore();
+    await inventory.initializeInventory('player-alpha');
+    for (const [id, q] of Object.entries(stock))
+      await inventory.addItem('player-alpha', productionItem(id, q));
+    const buildings = useBuildingStore();
+    buildings.placedBuildings = blueprints.map((id, i) =>
+      makePlacedBuilding(
+        id === 'replicator_01' ? 'rep_1' : id === 'water_extractor_01' ? 'water_1' : 'source_' + i,
+        id
+      )
     );
-
-    const machineStore = useMachineStore();
-
-    const { queryByTestId, getByTestId, getByText } = render(MachineMenu, {
-      global: {
-        plugins: [pinia],
-      },
-    });
-
-    // Closed initially
-    expect(queryByTestId('machine-menu-overlay')).not.toBeInTheDocument();
-
-    // Open Replicator console
-    machineStore.openMachine('rep_1', 'replicator_01');
-
-    await waitFor(() => {
-      expect(getByTestId('machine-menu-overlay')).toBeInTheDocument();
-    });
-
-    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
+    const machines = useMachineStore(),
+      view = render(MachineMenu, { global: { plugins: [pinia] } });
+    expect(view.queryByTestId('machine-building-inspector')).not.toBeInTheDocument();
+    machines.openMachine('rep_1', 'replicator_01');
+    await nextTick();
+    expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
+    return { view, buildings, machines };
+  }
+  test('renders canonical inspector power, real recipe payment, and existing automation capabilities', async () => {
+    const { view, buildings, machines } = await open(
+      ['solar_array_01', 'wind_turbine_01', 'replicator_01'],
+      { regolith: 18, water: 1 }
+    );
     await consoleTab('manage');
-    // Header & status banner
-    expect(getByText('Replicator Fabrication Console')).toBeInTheDocument();
-    expect(getByTestId('machine-status-badge')).toHaveTextContent('ONLINE');
-
-    // Power grid stats: Solar (12) + Wind (18) = 30 kW gen vs Replicator (5 kW) demand
-    expect(getByTestId('widget-power-grid-panel')).toHaveTextContent('Draws 5 kW');
-    expect(getByTestId('grid-total-generation')).toHaveTextContent('30 kW');
-    expect(getByTestId('grid-total-demand')).toHaveTextContent('5 kW');
-    expect(getByTestId('grid-net-power')).toHaveTextContent('+25 kW');
-    expect(getByTestId('grid-efficiency')).toHaveTextContent('100%');
-
-    await consoleTab('craft');
-    // Embedded crafting station renders Replicator + basic refining recipes
-    expect(getByTestId('widget-crafting-station')).toBeInTheDocument();
-    expect(getByTestId('machine-recipe-craft_pickaxe')).toBeInTheDocument();
-    expect(getByTestId('machine-recipe-refine_iron')).toBeInTheDocument();
-
-    // Craft Refine Iron directly inside Replicator menu
-    const craftIronButton = getByTestId('machine-craft-button-refine_iron');
-    expect(craftIronButton).not.toBeDisabled();
-    await fireEvent.click(craftIronButton);
-
-    await waitFor(() => {
-      expect(buildingStore.getResourceCount('Regolith')).toBe(3);
-      expect(buildingStore.getResourceCount('Water')).toBe(0);
-      expect(buildingStore.getResourceCount('Iron')).toBe(1);
-      expect(getByTestId('machine-feedback-banner')).toHaveTextContent(/Crafted 1x Iron/i);
+    expect(view.getByRole('heading', { name: 'Replicator' })).toBeInTheDocument();
+    expect(
+      within(view.getByRole('tabpanel', { name: 'Manage' })).getByLabelText('Station power')
+    ).toHaveTextContent('Demand5 kW');
+    expect(machines.powerGridStats).toMatchObject({
+      totalGenerationKw: 30,
+      totalDemandKw: 5,
+      netPowerKw: 25,
+      efficiency: 1,
     });
-
-    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
-    // Automation ports panel renders all declared Replicator I/O ports
-    expect(getByTestId('widget-automation-ports')).toBeInTheDocument();
-    expect(getByTestId('machine-port-powerIn')).toHaveTextContent('Power Input');
-    expect(getByTestId('machine-port-itemIn')).toHaveTextContent('Feedstock Hopper');
-    expect(getByTestId('machine-port-itemOut')).toHaveTextContent('Fabricated Output');
-    expect(getByTestId('machine-port-dataBus')).toHaveTextContent('Blueprint Telemetry');
-
-    // Escape closes modal
+    await consoleTab('craft');
+    await chooseManual('refine_iron');
+    expect(view.getByRole('button', { name: 'Craft to pack' })).not.toBeDisabled();
+    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    await waitFor(() => expect(buildings.getResourceCount('Iron')).toBe(1));
+    expect(buildings.getResourceCount('Regolith')).toBe(3);
+    expect(buildings.getResourceCount('Water')).toBe(0);
+    await waitFor(() => expect(view.getByText(/Crafted 1x Iron/)).toBeInTheDocument());
+    await consoleTab('connections');
+    for (const name of ['Power in', 'Conveyor in', 'Conveyor out'])
+      expect(view.getByRole('button', { name })).toBeInTheDocument();
+    expect(MachineRegistry.get('replicator_01')?.ports.map((port) => port.id)).toEqual(
+      expect.arrayContaining(['powerIn', 'itemIn', 'itemOut', 'dataBus'])
+    );
     await fireEvent.keyDown(window, { key: 'Escape' });
-    expect(machineStore.isOpen).toBe(false);
-
-    // Backdrop click also closes modal
-    machineStore.openMachine('rep_1', 'replicator_01');
-    await waitFor(() => {
-      expect(getByTestId('machine-menu-overlay')).toBeInTheDocument();
-    });
-    await fireEvent.click(getByTestId('machine-menu-overlay'));
-    expect(machineStore.isOpen).toBe(false);
+    expect(machines.isOpen).toBe(false);
+    machines.openMachine('rep_1', 'replicator_01');
+    await nextTick();
+    expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
+    await fireEvent.click(view.getByRole('button', { name: 'Close building inspector' }));
+    expect(machines.isOpen).toBe(false);
   });
-
-  test('bootstraps lone Replicator on internal Auxiliary RTG without leaking power to Water Extractor', async () => {
-    const pinia = createPinia();
-    setActivePinia(pinia);
-
-    const playerStore = usePlayerStore();
-    playerStore.setPlayerId('player-alpha');
-
-    const inventoryStore = useInventoryStore();
-    await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 18));
-    await inventoryStore.addItem('player-alpha', createCraftedItem('water', 1));
-    await inventoryStore.addItem('player-alpha', createCraftedItem('iron', 4));
-
-    const buildingStore = useBuildingStore();
-    buildingStore.placedBuildings.push(
-      makePlacedBuilding('rep_1', 'replicator_01'),
-      makePlacedBuilding('water_1', 'water_extractor_01')
-    );
-
-    const machineStore = useMachineStore();
-
-    // Lone Replicator runs on its internal 5 kW Auxiliary RTG cell
-    expect(machineStore.getMachinePowerMode('rep_1')).toBe('auxiliary');
-    expect(machineStore.isMachinePowered('rep_1')).toBe(true);
-    expect(machineStore.isMachineGridBoosted('rep_1')).toBe(false);
-
-    // Internal RTG does NOT export power to other colony structures
-    expect(machineStore.getMachinePowerMode('water_1')).toBe('unpowered');
-    expect(machineStore.isMachinePowered('water_1')).toBe(false);
-    expect(machineStore.isMachineGridBoosted('water_1')).toBe(false);
-
-    const { getByTestId, queryByTestId } = render(MachineMenu, {
-      global: {
-        plugins: [pinia],
-      },
+  test('bootstraps paid manual work on the auxiliary RTG without exporting its power to the water extractor', async () => {
+    const { view, buildings, machines } = await open(['replicator_01', 'water_extractor_01'], {
+      regolith: 18,
+      water: 1,
+      iron: 4,
     });
-
-    // Open Replicator console in auxiliary bootstrap mode
-    machineStore.openMachine('rep_1', 'replicator_01');
-    await waitFor(() => {
-      expect(getByTestId('machine-menu-overlay')).toBeInTheDocument();
-    });
-
-    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
+    expect(machines.getMachinePowerMode('rep_1')).toBe('auxiliary');
+    expect(machines.isMachinePowered('rep_1')).toBe(true);
+    expect(machines.isMachineGridBoosted('rep_1')).toBe(false);
+    expect(machines.getMachinePowerMode('water_1')).toBe('unpowered');
+    expect(machines.isMachinePowered('water_1')).toBe(false);
+    expect(machines.isMachineGridBoosted('water_1')).toBe(false);
     await consoleTab('manage');
-    expect(getByTestId('machine-status-badge')).toHaveTextContent('AUX POWER');
-    expect(getByTestId('widget-power-grid-panel')).toHaveTextContent('Draws 5 kW');
-    expect(getByTestId('machine-aux-rtg-pill')).toHaveTextContent('Built-in 5 kW Aux RTG');
-    await consoleTab('craft');
-    expect(getByTestId('widget-crafting-station')).toHaveTextContent('Aux RTG (5 kW)');
-    expect(getByTestId('station-aux-banner')).toBeInTheDocument();
-    expect(getByTestId('machine-recipe-craft_solar_cell')).toHaveTextContent('Photovoltaic Cell');
-    expect(getByTestId('machine-recipe-craft_wind_turbine_kit')).toHaveTextContent(
-      'Wind Turbine Kit'
+    const power = within(view.getByRole('tabpanel', { name: 'Manage' })).getByLabelText(
+      'Station power'
     );
-
-    // Batch controls are also available on internal power.
-    const batchIronBtn = getByTestId('machine-craft-batch-refine_iron');
-    expect(batchIronBtn).not.toBeDisabled();
-    expect(batchIronBtn).toHaveAttribute('title', 'Batch fabricate up to 5 cycles of Wet Regolith Iron Recovery');
-
-    // Single crafting still works on Aux RTG so players can bootstrap Solar Arrays / Wind Turbines
-    const craftIronBtn = getByTestId('machine-craft-button-refine_iron');
-    expect(craftIronBtn).not.toBeDisabled();
-    await fireEvent.click(craftIronBtn);
-
-    await waitFor(() => {
-      expect(buildingStore.getResourceCount('Regolith')).toBe(3);
-      expect(buildingStore.getResourceCount('Water')).toBe(0);
-      expect(buildingStore.getResourceCount('Iron')).toBe(5);
-      expect(getByTestId('machine-feedback-banner')).toHaveTextContent(/Crafted 1x Iron/i);
-      expect(getByTestId('machine-craft-button-craft_wire')).not.toBeDisabled();
-    });
-
-    const craftWireBtn = getByTestId('machine-craft-button-craft_wire');
-    await fireEvent.click(craftWireBtn);
-
-    await waitFor(() => {
-      expect(buildingStore.getResourceCount('Iron')).toBe(3);
-      expect(buildingStore.getResourceCount('Wire')).toBe(3);
-      expect(getByTestId('machine-feedback-banner')).toHaveTextContent(/Crafted 3x Wire/i);
-    });
-
-    // Switching to Water Extractor shows NO POWER badge
-    machineStore.openMachine('water_1', 'water_extractor_01');
-    await Promise.resolve();
-    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
-    await waitFor(() => {
-      expect(getByTestId('machine-status-badge')).toHaveTextContent('NO POWER');
-    });
-    expect(queryByTestId('machine-aux-rtg-pill')).not.toBeInTheDocument();
+    expect(power).toHaveTextContent('Internal supply5 kW');
+    expect(power).toHaveTextContent('auxiliary');
+    await consoleTab('craft');
+    await fireEvent.click(view.getByRole('combobox', { name: 'Craft recipe' }));
+    for (const id of ['craft_solar_cell', 'craft_wind_turbine_kit'])
+      expect(view.getAllByRole('option').some((el) => el.getAttribute('data-value') === id)).toBe(
+        true
+      );
+    const option = view
+      .getAllByRole('option')
+      .find((el) => el.getAttribute('data-value') === 'refine_iron');
+    if (!option) throw Error('Missing wet refining');
+    await fireEvent.click(option);
+    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    await waitFor(() => expect(buildings.getResourceCount('Iron')).toBe(5));
+    expect(buildings.getResourceCount('Regolith')).toBe(3);
+    expect(buildings.getResourceCount('Water')).toBe(0);
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Saving craft…' })).toBeNull());
+    await chooseManual('craft_wire');
+    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    await waitFor(() => expect(buildings.getResourceCount('Wire')).toBe(3));
+    expect(buildings.getResourceCount('Iron')).toBe(3);
+    machines.openMachine('water_1', 'water_extractor_01');
+    await nextTick();
+    await consoleTab('manage');
+    expect(
+      within(view.getByRole('tabpanel', { name: 'Manage' })).getByLabelText('Station power')
+    ).toHaveTextContent('unpowered');
   });
-
-  test('shares atomic batch crafting across auxiliary and external power modes', async () => {
-    const pinia = createPinia();
-    setActivePinia(pinia);
-
-    const playerStore = usePlayerStore();
-    playerStore.setPlayerId('player-alpha');
-
-    const inventoryStore = useInventoryStore();
-    // 6 Iron -> enough for 3 cycles of craft_wire (2 Iron -> 3 Wire each = 9 Wire)
-    await inventoryStore.addItem('player-alpha', createCraftedItem('iron', 6));
-
-    const buildingStore = useBuildingStore();
-    buildingStore.placedBuildings.push(makePlacedBuilding('rep_1', 'replicator_01'));
-
-    const machineStore = useMachineStore();
-    machineStore.openMachine('rep_1', 'replicator_01');
-
-    const { getByTestId, queryByTestId } = render(MachineMenu, {
-      global: {
-        plugins: [pinia],
-      },
-    });
-
-    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
-    await consoleTab('manage');
-    await waitFor(() => {
-      expect(getByTestId('machine-status-badge')).toHaveTextContent('AUX POWER');
-    });
+  test('shares atomic explicit batch crafting across auxiliary and external power modes', async () => {
+    const { view, buildings, machines } = await open(['replicator_01'], { iron: 6 });
     await consoleTab('craft');
-    expect(getByTestId('machine-craft-batch-craft_wire')).not.toBeDisabled();
-
-    await fireEvent.keyDown(window, { key: 'm', code: 'KeyM' });
-    // Deploy a Solar Array (12 kW) -> transitions Replicator to healthy external grid
-    buildingStore.placedBuildings.push(makePlacedBuilding('solar_1', 'solar_array_01'));
-
-    expect(machineStore.getMachinePowerMode('rep_1')).toBe('grid');
-    expect(machineStore.isMachinePowered('rep_1')).toBe(true);
-    expect(machineStore.isMachineGridBoosted('rep_1')).toBe(true);
-
-    await waitFor(() => {
-      expect(getByTestId('machine-status-badge')).toHaveTextContent('ONLINE');
-    });
-    await consoleTab('craft');
-    await waitFor(() => {
-      expect(queryByTestId('station-aux-banner')).not.toBeInTheDocument();
-      expect(getByTestId('widget-crafting-station')).toHaveTextContent('Power Nominal');
-    });
-
-    // Click ×5 batch button -> crafts all 3 affordable cycles (9x Wire)
-    const batchWireBtn = getByTestId('machine-craft-batch-craft_wire');
-    expect(batchWireBtn).not.toBeDisabled();
-    const craft = vi.spyOn(buildingStore, 'craftRecipe');
-    await fireEvent.click(batchWireBtn);
-
-    await waitFor(() => {
-      expect(buildingStore.getResourceCount('Iron')).toBe(0);
-      expect(buildingStore.getResourceCount('Wire')).toBe(9);
-      expect(getByTestId('machine-feedback-banner')).toHaveTextContent(/Batch fabricated 9x Wire/i);
-      expect(craft).toHaveBeenCalledOnce();
-      expect(craft).toHaveBeenCalledWith('craft_wire', 3);
-    });
+    await chooseManual('craft_wire');
+    await fireEvent.update(view.getByRole('spinbutton', { name: 'Craft batches' }), '3');
+    expect(view.getByRole('button', { name: 'Craft to pack' })).not.toBeDisabled();
+    buildings.placedBuildings.push(makePlacedBuilding('solar_1', 'solar_array_01'));
+    expect(machines.getMachinePowerMode('rep_1')).toBe('grid');
+    expect(machines.isMachinePowered('rep_1')).toBe(true);
+    expect(machines.isMachineGridBoosted('rep_1')).toBe(true);
+    const craft = vi.spyOn(buildings, 'craftRecipe');
+    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    await waitFor(() => expect(buildings.getResourceCount('Wire')).toBe(9));
+    expect(buildings.getResourceCount('Iron')).toBe(0);
+    expect(craft).toHaveBeenCalledOnce();
+    expect(craft).toHaveBeenCalledWith('craft_wire', 3);
   });
 });
 
@@ -537,7 +430,7 @@ test('machine grant context reports failure when inventory rejects a durable gra
         : 'Transfer rejected',
   });
   const inventory = useInventoryStore();
-  const add = vi.spyOn(inventory,'addItem').mockResolvedValue(0);
+  const add = vi.spyOn(inventory, 'addItem').mockResolvedValue(0);
   try {
     const machines = useMachineStore();
     machines.openMachine('fixture', blueprintId);
@@ -565,7 +458,9 @@ test('a rejected canister grant keeps the finite ice supply and XP unchanged', a
   const ice = survey({ x: 0, z: 0 }, colony.data.spent);
   const spentBefore = colony.data.spent[ice.key] ?? 0;
   const xpBefore = colony.data.xp;
-  const add = vi.spyOn(useInventoryStore(),'productionTransaction').mockResolvedValue({success:false,message:'Transfer not saved: storage unavailable.'});
+  const add = vi
+    .spyOn(useInventoryStore(), 'productionTransaction')
+    .mockResolvedValue({ success: false, message: 'Transfer not saved: storage unavailable.' });
   try {
     const machines = useMachineStore();
     machines.openMachine('pump', 'water_extractor_01');
