@@ -76,3 +76,48 @@ it('preserves legacy external WorldStation header and isolates saved order draft
   await view.rerender({ site });
   expect(view.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(8);
 });
+
+it('mounts one hauler service controller and keeps charging priority stable across ticks', async () => {
+  const rover = { ...site, id: 'inspector-rover', blueprintId: 'hauler_01' };
+  const p = useProductionStore();
+  useBuildingStore().placedBuildings = [rover];
+  p.data.units[rover.id] = {
+    stock: {},
+    batches: 0,
+    progress: 0,
+    status: 'Charging',
+    energyWh: 70,
+    service: { padId: 'depot', phase: 'charging' },
+  };
+  const view = render(BuildingInspector, { props: { site: rover } });
+  expect(view.getAllByTestId('service-panel')).toHaveLength(1);
+  const service = view.getByTestId('service-panel');
+  expect(
+    service.compareDocumentPosition(view.getByTestId('station-inspector')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+  delete p.data.units[rover.id].service;
+  p.data = JSON.parse(JSON.stringify(p.data));
+  await nextTick();
+  expect(view.getAllByTestId('service-panel')).toHaveLength(1);
+  expect(
+    service.compareDocumentPosition(view.getByTestId('station-inspector')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+});
+
+it('follows queue promotion for clean orders and preserves a hand-edited draft', async () => {
+  const p = useProductionStore();
+  p.data.units[site.id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 2, progress: 0 };
+  const view = render(WorldStation, { props: { site } });
+  const state = useBuildingInspectorStore().session(site.id);
+  p.data.units[site.id] = { stock: {}, recipeId: 'refine_silica_ore', batches: 4, progress: 0 };
+  await nextTick();
+  expect(state.order.recipe).toBe('refine_silica_ore');
+  expect(state.order.batches).toBe(4);
+  await fireEvent.update(view.getByRole('spinbutton', { name: 'Batches' }), '9');
+  p.data.units[site.id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 1, progress: 0 };
+  await nextTick();
+  expect(state.order.recipe).toBe('refine_silica_ore');
+  expect(state.order.batches).toBe(9);
+});

@@ -8,6 +8,7 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { inspectorCapabilities } from '@/models/machines/BuildingCapabilities';
 import { describeQueue } from './replicatorQueue';
+import BuildingProductionStatus from './BuildingProductionStatus.vue';
 import WorldStation from './WorldStation.vue';
 import BuildingCraftPanel from './BuildingCraftPanel.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
@@ -54,7 +55,10 @@ const queue = computed(() =>
       </button>
     </nav>
     <div v-show="!caps.replicator || state.operation === 'orders'">
-      <ServicePanel v-if="serviceFirst" :site-id="site.id" /><WorldStation
+      <BuildingProductionStatus :site="site" /><ServicePanel
+        v-if="serviceFirst"
+        :site-id="site.id"
+      /><WorldStation
         :site="site"
         :initial-bay="initialBay"
         embedded

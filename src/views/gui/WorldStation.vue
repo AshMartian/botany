@@ -160,6 +160,21 @@ watch(
   },
   { immediate: true }
 );
+// Follow a promoted live order only while the player's draft is still clean.
+watch(
+  () => unit.value?.recipeId,
+  (current, previous) => {
+    if (!current || current === previous || !orderDraft.value.initialized) return;
+    if (
+      recipe.value !== draftBaseline.value.recipe ||
+      batches.value !== draftBaseline.value.batches
+    )
+      return;
+    recipe.value = current;
+    batches.value = unit.value?.batches || 1;
+    draftBaseline.value = { recipe: current, batches: unit.value?.batches ?? 0 };
+  }
+);
 const order = computed(() => CraftingRegistry.getById(recipe.value));
 const inputs = computed(() =>
   Object.entries(recipeInputs(recipe.value)).map(([item, q]) => {
