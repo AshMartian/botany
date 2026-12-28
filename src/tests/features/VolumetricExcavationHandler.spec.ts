@@ -103,7 +103,14 @@ describe('manual excavation interaction safeguards', () => {
     ).toBe(3);
     production.data = JSON.parse(JSON.stringify(production.data));
     const reloaded = new VolumetricExcavationHandler();
-    expect(reloaded.getInteractionText()[0]).toMatch(/3s/);
+    expect(reloaded.getInteractionText()[0]).toBe('Bore');
+    expect(reloaded.getActions(hit())[0]).toMatchObject({
+      text: 'Bore',
+      disabled: true,
+      icon: 'auger',
+      cooldown: { readyAt: 10003000, durationMs: 3000 },
+    });
+    expect(reloaded.canInteract(hit())).toBe(true);
     await reloaded.onInteract(hit());
     expect(transact).toHaveBeenCalledTimes(1);
     expect(fake.cut).toHaveBeenCalledTimes(1);
