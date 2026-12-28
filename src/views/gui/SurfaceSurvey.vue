@@ -4,6 +4,24 @@
     :class="{ 'has-globe': globeAvailable }"
     :data-detail-span="span / latitudeScale"
     :data-span="span"
+    :data-center-x="center.x"
+    :data-center-z="center.z"
+    :data-player-x="player?.x"
+    :data-player-z="player?.z"
+    :data-waypoint-x="waypoint?.x"
+    :data-waypoint-z="waypoint?.z"
+    data-map-source="procedural-elevation"
+    :data-map-revision="mapDiagnostics.revision"
+    :data-map-native="mapDiagnostics.native"
+    :data-map-overview="mapDiagnostics.overview"
+    :data-map-missing="mapDiagnostics.missing"
+    :data-map-keys="mapDiagnostics.keys"
+    :data-map-lod="visibleLod"
+    :data-map-water="water ? 'sea-preview' : 'none'"
+    :data-map-stale="mapDiagnostics.stale"
+    :data-map-overview-state="overviewState"
+    :data-map-refinement="acceptedRefinementStage"
+    :data-map-requested-refinement="refinementStage"
   >
     <canvas
       @touchmove.capture.prevent
@@ -28,24 +46,28 @@
     </div>
     <p class="survey-status" role="status">
       {{ status }} · Cyan: structures · Green: moss · Ochre: excavation<span v-if="water">
-        · Blue: potential inundation</span
+        · Blue: sea-level planning preview (not actual water)</span
       >
+      <span v-if="player"> · White: player</span
+      ><span v-if="waypoint"> · Gold: saved waypoint</span>
     </p>
   </div>
 </template>
 
 <script setup lang="ts">
+import {mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
+import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
-import { clampPoint, chunkAt, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
-import {
-  buildSurveyPositions,
-  sampleSurvey,
-  type SurveyTile,
-} from '@/models/navigation/SurveyTile';
-import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
+import { clampPoint, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
+import { getLiveMapTileAdapter, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
-import { SurveyOverview } from '@/models/navigation/SurveyOverview';
+import {
+  SurveyOverview,
+  MapDwellRefinement,
+  cachedMapRefinementPixels,
+  type MapRefinementStage,
+} from '@/models/navigation/SurveyOverview';
 import {
   latitudeScale as scaleAtLatitude,
   atlasViewCenter,
@@ -57,12 +79,16 @@ interface Site {
   name: string;
   radius: number;
   yaw: number;
+  footprint?: MapPoint[];
 }
 const props = withDefaults(
   defineProps<{
     focus: MapPoint;
     selected: MapPoint;
+    player?: MapPoint | null;
+    waypoint?: MapPoint | null;
     sites: Site[];
+    entrances?: { id: string; point: MapPoint; label: string }[];
     level: number;
     water: boolean;
     patches: boolean;
@@ -75,7 +101,15 @@ const props = withDefaults(
     globeAvailable?: boolean;
     projectedPick?: (x: number, y: number) => { point: MapPoint; siteId?: string } | null;
   }>(),
-  { active: true, initialSpan: 256, zoomOutEnabled: true, globeAvailable: false }
+  {
+    active: true,
+    initialSpan: 256,
+    zoomOutEnabled: true,
+    globeAvailable: false,
+    player: null,
+    waypoint: null,
+    entrances: () => [],
+  }
 );
 const emit = defineEmits<{
   (event: 'select', point: MapPoint, siteId?: string): void;
@@ -125,19 +159,83 @@ const panSpeed = 2;
 const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches ?? false;
 let tileKey = '';
 let revision = 0;
-interface LoadedTile extends SurveyTile {
-  image?: HTMLImageElement | HTMLCanvasElement;
-  requestImage?: HTMLImageElement;
-  edits: TerrainChunkData | null;
-  flood?: HTMLCanvasElement;
-  floodLevel?: number;
+interface LoadedTile {
+  x: number;
+  z: number;
+  lod: number;
+  image?: HTMLCanvasElement;
+  previousImage?: HTMLCanvasElement;
+  acceptedAt?: number;
+  data?: LiveMapTile;
   controller?: AbortController;
   loading?: Promise<void>;
   attempted?: boolean;
+  stale?: boolean;
+  error?: string;
+  requestedPixels?: number;
 }
 const tiles = new Map<string, LoadedTile>();
+let visibleTileKeys = new Set<string>();
 const MAX_CACHE_TILES = 16;
-const terrain = useTerrainStore();
+const maxPixels =
+  usePerformanceStore().quality === 'low' ||
+  window.matchMedia?.('(pointer: coarse)')?.matches ||
+  window.innerWidth < 701
+    ? 128
+    : 256;
+const refinementStage = ref<MapRefinementStage>('coarse');
+const acceptedRefinementStage = ref('loading');
+let refinementPixels: 64 | 128 | 256 = 64;
+let firstPaintAt = 0;
+const refinement = new MapDwellRefinement((stage, pixels) => {
+  refinementStage.value = stage;
+  refinementPixels = pixels;
+  tileKey = '';
+  tiles.forEach((tile) => {
+    if (tile.loading) tile.controller?.abort();
+  });
+  void loadStage();
+}, maxPixels);
+const adapter = getLiveMapTileAdapter();
+const visibleLod = ref(0);
+const mapDiagnostics = ref({ revision: 0, native: 0, overview: 0, missing: 0, keys: '', stale: 0 });
+const overviewState = ref('loading');
+const tileBounds = (tile: LoadedTile) => {const size=128*2**tile.lod;return {x:tile.x*size,z:tile.z*size,width:size,height:size};};
+const viewAspect = () => (canvas.value?.height ?? 1)/Math.max(1,canvas.value?.width ?? 1);
+const inView = (tile:LoadedTile) => mapTileInView(tileBounds(tile),center.value,span.value,viewAspect(),latitudeScale.value);
+let dirtyRefreshFrame = 0;
+const unsubscribeTiles = adapter.subscribe((change) => {
+  if (change.chart !== 'raster') return;
+  const halo={x:change.rect.x-2,z:change.rect.z-2,width:change.rect.width+4,height:change.rect.height+4};
+  let visibleChanged=false;
+  for (const tile of tiles.values()) {
+    if (!mapTilesOverlap(tileBounds(tile),halo)) continue;
+    tile.attempted=false;tile.stale=true;tile.controller?.abort();
+    if (visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) visibleChanged=true;
+  }
+  if (visibleChanged) {
+    tileKey='';
+    if (!dirtyRefreshFrame) dirtyRefreshFrame=requestAnimationFrame(()=>{dirtyRefreshFrame=0;void loadStage();});
+  }
+  updateDiagnostics();
+});
+function updateDiagnostics() {
+  const required=[...visibleTileKeys].flatMap(id=>{const tile=tiles.get(id);return tile&&inView(tile)?[tile]:[];});
+  const ready=required.flatMap(tile=>tile.data?[tile.data]:[]);
+  mapDiagnostics.value = {
+    revision: Math.max(0, ...ready.map(tile=>tile.revision)),
+    native: ready.reduce((sum,tile)=>sum+tile.coverage.native,0),
+    overview: ready.reduce((sum,tile)=>sum+tile.coverage.overview,0),
+    missing: ready.reduce((sum,tile)=>sum+tile.coverage.missing,0),
+    keys: ready.map(tile=>tile.key).join(','),
+    stale: required.filter(tile=>tile.stale).length,
+  };
+  if(required.length && required.every(tile=>tile.data&&tile.image&&!tile.stale)) {
+    const width=Math.min(...ready.map(tile=>tile.width));
+    const native=ready.every(tile=>tile.coverage.native>0 && !tile.coverage.overview && !tile.coverage.missing);
+    acceptedRefinementStage.value=native&&width>=256?'fine':native&&width>=128?'native':'coarse';
+  } else acceptedRefinementStage.value=[...tiles.values()].some(tile=>tile.image&&inView(tile))?'coarse':'loading';
+}
 
 function screen(point: MapPoint, width: number, height: number): { x: number; y: number } {
   let dx = point.x - center.value.x;
@@ -196,17 +294,29 @@ function drawMeasured(): void {
       height,
       water: props.water,
       level: props.level,
+      patches: props.patches,
     });
+  const coarse = overview.getDiagnostics();
+  overviewState.value = coarse.error ? 'stale-error' : coarse.stale ? 'loading' : 'current';
+  if (coarse.error && detailSpan.value > 768)
+    status.value = `Coarse overview retained · refresh incomplete: ${coarse.error}`;
   const detailOpacity = Math.max(0, Math.min(1, (768 - detailSpan.value) / 512));
   let imageryBounds: { left: number; top: number; right: number; bottom: number } | null = null;
   ctx.globalAlpha = detailOpacity;
-  for (const tile of tiles.values()) {
+  let fading = false;
+  for (const tile of [...tiles.values()].sort((a, b) => b.lod - a.lod)) {
     if (!detailOpacity) break;
-    const p = screen({ x: tile.x * 128 + 64, z: tile.z * 128 + 64 }, width, height);
-    const size = (128 / span.value) * width;
-    const sizeX = size * latitudeScale.value;
-    const left = p.x - sizeX / 2;
-    const top = p.y - size / 2;
+    if (!tile.image) continue;
+    const tileSize = 128 * 2 ** tile.lod;
+    const p = screen(
+      { x: tile.x * tileSize + tileSize / 2, z: tile.z * tileSize + tileSize / 2 },
+      width,
+      height
+    );
+    const size = (tileSize / span.value) * width,
+      sizeX = size * latitudeScale.value;
+    const left = p.x - sizeX / 2,
+      top = p.y - size / 2;
     if (left + sizeX < 0 || top + size < 0 || left > width || top > height) continue;
     imageryBounds = {
       left: Math.min(imageryBounds?.left ?? left, left),
@@ -214,81 +324,15 @@ function drawMeasured(): void {
       right: Math.max(imageryBounds?.right ?? left + sizeX, left + sizeX),
       bottom: Math.max(imageryBounds?.bottom ?? top + size, top + size),
     };
-    ctx.fillStyle = '#513a30';
-    ctx.fillRect(left, top, sizeX, size);
-    if (
-      tile.image &&
-      (tile.image instanceof HTMLCanvasElement || (tile.image.complete && tile.image.naturalWidth))
-    )
-      ctx.drawImage(tile.image, left, top, sizeX, size);
-    if (props.water && tile.positions) {
-      if (!tile.flood || tile.floodLevel !== props.level) {
-        const overlay = document.createElement('canvas');
-        overlay.width = 64;
-        overlay.height = 64;
-        const overlayContext = overlay.getContext('2d');
-        if (overlayContext) {
-          const image = overlayContext.createImageData(64, 64);
-          for (let z = 0; z < 64; z++)
-            for (let x = 0; x < 64; x++) {
-              const h = sampleSurvey(
-                tile,
-                tile.x * 128 + (x + 0.5) * 2,
-                tile.z * 128 + (z + 0.5) * 2
-              );
-              if (h !== null && h <= props.level) {
-                const i = (z * 64 + x) * 4;
-                image.data[i] = 35;
-                image.data[i + 1] = 148;
-                image.data[i + 2] = 207;
-                image.data[i + 3] = 153;
-              }
-            }
-          overlayContext.putImageData(image, 0, 0);
-        }
-        tile.flood = overlay;
-        tile.floodLevel = props.level;
-      }
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(tile.flood, left, top, sizeX, size);
-      ctx.imageSmoothingEnabled = true;
-    }
-    if (props.patches)
-      for (const texel of tile.edits?.splatOverrides ?? []) {
-        if (texel.idx < 0 || texel.idx >= 4096) continue;
-        const x = texel.idx % 64;
-        const z = Math.floor(texel.idx / 64);
-        if (texel.g > 0) {
-          ctx.fillStyle = `rgba(221, 170, 94, ${(texel.g / 255) * 0.8})`;
-          ctx.fillRect(
-            left + (x * sizeX) / 64,
-            top + (z * size) / 64,
-            sizeX / 64 + 0.5,
-            size / 64 + 0.5
-          );
-        }
-        if (texel.r > 0) {
-          ctx.fillStyle = `rgba(65, 223, 137, ${(texel.r / 255) * 0.85})`;
-          ctx.fillRect(
-            left + (x * sizeX) / 64,
-            top + (z * size) / 64,
-            sizeX / 64 + 0.5,
-            size / 64 + 0.5
-          );
-        }
-      }
-    ctx.strokeStyle = 'rgba(225, 236, 243, .20)';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(left, top, sizeX, size);
-    ctx.fillStyle = '#e6d1b6';
-    ctx.font = '11px monospace';
-    if (detailSpan.value <= 384)
-      ctx.fillText(
-        `PATCH ${tile.x}:${tile.z}${tile.positions ? '' : ' · HEIGHT UNKNOWN'}`,
-        left + 8,
-        top + 18
-      );
+    const fade = Math.min(1, (performance.now() - (tile.acceptedAt ?? 0)) / 180);
+    ctx.globalAlpha = detailOpacity;
+    if (tile.previousImage) ctx.drawImage(tile.previousImage, left, top, sizeX, size);
+    ctx.globalAlpha = detailOpacity * Math.max(0, fade);
+    ctx.drawImage(tile.image, left, top, sizeX, size);
+    if (fade < 1) fading = true;
+    else tile.previousImage = undefined;
   }
+  if (fading) draw();
   const detailedCoverage = hasDetailedCoverage(width, height);
   if (props.globeAvailable && imageryBounds && !detailedCoverage) {
     // Feather the outer streamed sheet, never the shared edges between tiles.
@@ -327,15 +371,27 @@ function drawMeasured(): void {
       if (p.x < -30 || p.x > width + 30 || p.y < -30 || p.y > height + 30) continue;
       const size = Math.max(5, ((site.radius * 2) / span.value) * width);
       const sizeX = Math.max(5, size * latitudeScale.value);
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(site.yaw);
       ctx.fillStyle = 'rgba(130, 222, 248, .65)';
       ctx.strokeStyle = '#c4f6ff';
       ctx.lineWidth = 1.5;
-      ctx.fillRect(-sizeX / 2, -size / 2, sizeX, size);
-      ctx.strokeRect(-sizeX / 2, -size / 2, sizeX, size);
-      ctx.restore();
+      if (site.footprint && site.footprint.length >= 3) {
+        ctx.beginPath();
+        site.footprint.forEach((point, index) => {
+          const vertex = screen(point, width, height);
+          if (index) ctx.lineTo(vertex.x, vertex.y);
+          else ctx.moveTo(vertex.x, vertex.y);
+        });
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(site.yaw);
+        ctx.fillRect(-sizeX / 2, -size / 2, sizeX, size);
+        ctx.strokeRect(-sizeX / 2, -size / 2, sizeX, size);
+        ctx.restore();
+      }
       if (span.value <= 100)
         labels.push({
           name: site.name,
@@ -382,6 +438,43 @@ function drawMeasured(): void {
   ctx.arc(selected.x, selected.y, 10, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
+  // Body and persisted guidance are independent of destination selection and imagery opacity.
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = '#071522';
+  ctx.lineWidth = 2.5;
+  for (const door of props.entrances) {
+    const p = screen(door.point, width, height);
+    if (p.x < -8 || p.y < -8 || p.x > width + 8 || p.y > height + 8) continue;
+    ctx.fillStyle = '#84ebff';
+    ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+    ctx.strokeRect(p.x - 3, p.y - 3, 6, 6);
+  }
+  if (props.waypoint) {
+    const p = screen(props.waypoint, width, height);
+    if (p.x >= -8 && p.x <= width + 8 && p.y >= -8 && p.y <= height + 8) {
+      ctx.fillStyle = '#ffcf72';
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - 7);
+      ctx.lineTo(p.x + 7, p.y);
+      ctx.lineTo(p.x, p.y + 7);
+      ctx.lineTo(p.x - 7, p.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  if (props.player) {
+    const p = screen(props.player, width, height);
+    if (p.x >= -6 && p.x <= width + 6 && p.y >= -6 && p.y <= height + 6) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
   emit('viewchange', {
     point: { ...center.value },
     span: span.value,
@@ -389,37 +482,57 @@ function drawMeasured(): void {
   });
   reportHeight();
   if (!painted) {
+    firstPaintAt = performance.now();
     painted = true;
     emit('ready');
   }
 }
 function hasDetailedCoverage(width: number, height: number): boolean {
-  const halfX = span.value / latitudeScale.value / 2;
-  const halfZ = (span.value * height) / width / 2;
+  const lod = visibleLod.value,
+    size = 128 * 2 ** lod;
+  const halfX = span.value / latitudeScale.value / 2,
+    halfZ = (span.value * height) / width / 2;
   if (center.value.z - halfZ < 0 || center.value.z + halfZ >= WorldManager.WORLD_HEIGHT)
     return false;
-  const x0 = Math.floor((center.value.x - halfX) / 128),
-    x1 = Math.floor((center.value.x + halfX) / 128);
-  const z0 = Math.floor((center.value.z - halfZ) / 128),
-    z1 = Math.floor((center.value.z + halfZ) / 128);
+  const x0 = Math.floor((center.value.x - halfX) / size),
+    x1 = Math.floor((center.value.x + halfX) / size);
+  const z0 = Math.floor((center.value.z - halfZ) / size),
+    z1 = Math.floor((center.value.z + halfZ) / size);
   if ((x1 - x0 + 1) * (z1 - z0 + 1) > MAX_CACHE_TILES) return false;
   for (let z = z0; z <= z1; z++)
     for (let x = x0; x <= x1; x++) {
-      const tile = tiles.get(`${wrap(x, 144)}_${z}`);
-      if (!tile?.image || !tile.positions) return false;
+      const tile = tiles.get(`${lod}:${wrap(x, Math.ceil(WorldManager.WORLD_WIDTH / size))}_${z}`);
+      if (!tile?.image || !tile.data || tile.data.coverage.missing) return false;
     }
   return true;
 }
 function reportHeight(): void {
-  const chunk = chunkAt(props.selected);
-  const tile = tiles.get(chunk.id);
-  emit(
-    'height',
-    props.selected,
-    tile ? sampleSurvey(tile, props.selected.x, props.selected.z) : null,
-    tile?.source ?? 'unavailable'
-  );
+  const candidates = [...tiles.values()].filter((tile) => tile.data).sort((a, b) => a.lod - b.lod);
+  for (const tile of candidates) {
+    const data = tile.data;
+    if (!data) continue;
+    const { bounds, width, height, heights } = data;
+    const px = wrap(props.selected.x - bounds.x, WorldManager.WORLD_WIDTH),
+      pz = props.selected.z - bounds.z;
+    if (px < 0 || px >= bounds.width || pz < 0 || pz >= bounds.height) continue;
+    const x = Math.max(0, Math.min(width - 1, Math.round((px / bounds.width) * width - 0.5)));
+    const z = Math.max(0, Math.min(height - 1, Math.round((pz / bounds.height) * height - 0.5)));
+    const value = heights[z * width + x];
+    emit(
+      'height',
+      props.selected,
+      Number.isFinite(value) ? value : null,
+      data.coverage.native
+        ? 'native terrain samples'
+        : data.coverage.overview
+          ? 'coarse elevation overview'
+          : 'unavailable'
+    );
+    return;
+  }
+  emit('height', props.selected, null, 'unavailable');
 }
+
 function resize(): void {
   if (!canvas.value) return;
   canvas.value.width = Math.max(1, canvas.value.clientWidth);
@@ -428,146 +541,150 @@ function resize(): void {
 }
 function discardTile(tile: LoadedTile): void {
   tile.controller?.abort();
-  if (tile.requestImage) tile.requestImage.src = '';
 }
 function loadTile(tile: LoadedTile): Promise<void> {
+  if (tile.data && !tile.stale && tile.data.width >= refinementPixels) return Promise.resolve();
   if (tile.loading && !tile.controller?.signal.aborted) return tile.loading;
-  if (tile.attempted && !tile.controller?.signal.aborted) return Promise.resolve();
-  const request = new AbortController();
-  tile.controller = request;
-  const { signal } = request;
-  let finishImage: () => void;
-  const imageReady = new Promise<void>((resolve) => {
-    finishImage = resolve;
-  });
-  const image = new Image();
-  tile.requestImage = image;
-  const finish = () => {
-    finishImage();
-    if (!signal.aborted) draw();
-  };
-  image.onload = () => {
-    if (signal.aborted) return finish();
-    // Keep decoded cached imagery bounded even if the remote source is enormous.
-    const bitmap = document.createElement('canvas');
-    const scale = Math.min(1, 512 / image.naturalWidth, 512 / image.naturalHeight);
-    bitmap.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    bitmap.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = bitmap.getContext('2d');
-    if (context) {
-      context.drawImage(image, 0, 0, bitmap.width, bitmap.height);
+  if (
+    tile.attempted &&
+    tile.requestedPixels === refinementPixels &&
+    !tile.controller?.signal.aborted
+  )
+    return Promise.resolve();
+  const controller = new AbortController();
+  tile.controller = controller;
+  tile.requestedPixels = refinementPixels;
+  tile.stale = true;
+  tile.error = '';
+  const pending = adapter
+    .request(
+      {
+        chart: 'raster',
+        x: tile.x,
+        z: tile.z,
+        lod: tile.lod,
+        pixels: refinementPixels,
+        paint: props.patches,
+        ...(props.water ? { seaLevel: props.level } : {}),
+      },
+      controller.signal
+    )
+    .then((data) => {
+      if (controller.signal.aborted || tile.controller !== controller) return;
+      if (!data.coverage.native && !data.coverage.overview) return;
+      const bitmap = document.createElement('canvas');
+      bitmap.width = data.width;
+      bitmap.height = data.height;
+      const ctx = bitmap.getContext('2d');
+      if (!ctx) return;
+      const pixels = ctx.createImageData(data.width, data.height);
+      pixels.data.set(data.rgba);
+      ctx.putImageData(pixels, 0, 0);
+      tile.previousImage = tile.image;
       tile.image = bitmap;
-      image.onload = null;
-      image.onerror = null;
-      image.src = '';
-      tile.requestImage = undefined;
-    } else tile.image = image;
-    finish();
-  };
-  image.onerror = finish;
-  signal.addEventListener(
-    'abort',
-    () => {
-      if (tile.requestImage === image) {
-        image.src = '';
-        tile.requestImage = undefined;
+      tile.data = data;
+      tile.acceptedAt = performance.now();
+      tile.stale = false;
+      updateDiagnostics();
+      draw();
+    })
+    .catch((error) => {
+      if (!controller.signal.aborted && tile.controller === controller) {
+        tile.error = error instanceof Error ? error.message : 'Tile refresh incomplete';
+        tile.stale = true;
+        updateDiagnostics();
+        draw();
       }
-      finishImage();
-    },
-    { once: true }
-  );
-  image.src = `https://ashmartian.com/mars/patch_${tile.z}_${tile.x}_color.jpg`;
-  const heightReady = (async () => {
-    tile.edits = await terrain.loadPersistedChunk(`${tile.x}_${tile.z}`);
-    if (signal.aborted) return;
-    const live = window.terrainManager?.loadedChunks.get(`${tile.x}_${tile.z}`);
-    const positions = live?.getMutablePositions();
-    if (positions && live) {
-      tile.positions = positions.slice();
-      tile.resolution = live.getResolution();
-      tile.source = 'live terrain';
-    } else {
-      try {
-        const response = await fetch(`https://ashmartian.com/mars/patch_${tile.z}_${tile.x}.raw`, {
-          signal,
-        });
-        if (!response.ok) throw new Error('Heightmap unavailable');
-        const grid = buildSurveyPositions(await response.arrayBuffer(), tile.x, tile.z, tile.edits);
-        if (signal.aborted) return;
-        if (grid.resolution !== 128) throw new Error('Unverified terrain resolution');
-        tile.positions = grid.positions;
-        tile.resolution = grid.resolution;
-        tile.source = 'heightmap';
-      } catch {
-        /* Unknown height remains unknown. */
+    })
+    .finally(() => {
+      if (tile.controller === controller) {
+        tile.loading = undefined;
+        tile.attempted = !controller.signal.aborted;
       }
-    }
-    if (!signal.aborted) draw();
-  })();
-  const timeout = window.setTimeout(() => request.abort(), 8000);
-  const pending = Promise.allSettled([heightReady, imageReady]).then(() => {
-    window.clearTimeout(timeout);
-    if (tile.controller === request) {
-      tile.loading = undefined;
-      tile.attempted = !signal.aborted;
-    }
-  });
+    });
   tile.loading = pending;
   return pending;
 }
 function load(): Promise<void> {
   if (!props.active) return Promise.resolve();
+  const key = `${center.value.x.toFixed(2)}:${center.value.z.toFixed(2)}:${span.value.toFixed(2)}:${props.patches}:${props.water ? props.level : 'none'}`;
+  const ratio = (canvas.value?.height ?? 1) / Math.max(1, canvas.value?.width ?? 1);
+  const lod = Math.max(
+    0,
+    Math.min(8, Math.ceil(Math.log2(Math.max(detailSpan.value, span.value * ratio) / 256)))
+  );
+  const size = 128 * 2 ** lod,
+    cx = Math.floor(center.value.x / size),
+    cz = Math.floor(center.value.z / size);
+  const requests = Array.from({ length: 9 }, (_, i) => ({
+    chart: 'raster' as const,
+    x: wrap(cx + (i % 3) - 1, Math.ceil(WorldManager.WORLD_WIDTH / size)),
+    z: cz + Math.floor(i / 3) - 1,
+    lod,
+    paint: props.patches,
+    ...(props.water ? { seaLevel: props.level } : {}),
+  })).filter((r) => r.z >= 0 && r.z * size < WorldManager.WORLD_HEIGHT);
+  refinement.move(key, cachedMapRefinementPixels(adapter, requests, maxPixels));
+  return pendingLoad;
+}
+function loadStage(): Promise<void> {
+  if (!props.active) return Promise.resolve();
   if (detailSpan.value > 768) {
-    status.value = 'Planetary overview · zoom closer for chunk imagery and edited elevation';
+    status.value = 'Procedural elevation overview · zoom closer for native edited terrain';
     tileKey = '';
     draw();
     return Promise.resolve();
   }
-  const chunk = chunkAt(center.value);
-  if (tileKey === chunk.id) {
+  const heightRatio = (canvas.value?.height ?? 1) / Math.max(1, canvas.value?.width ?? 1);
+  const nativeLod = Math.max(
+    0,
+    Math.min(8, Math.ceil(Math.log2(Math.max(detailSpan.value, span.value * heightRatio) / 256)))
+  );
+  const requestedLod = refinementStage.value === 'coarse' ? Math.max(2, nativeLod) : nativeLod;
+  const lod = requestedLod;
+  visibleLod.value = requestedLod;
+  const size = 128 * 2 ** lod;
+  const chunk = { x: Math.floor(center.value.x / size), z: Math.floor(center.value.z / size) };
+  const key = `${lod}:${refinementPixels}:${chunk.x}_${chunk.z}:${props.patches}:${props.water ? props.level : 'none'}`;
+  if (tileKey === key) {
     draw();
     return pendingLoad;
   }
-  tileKey = chunk.id;
+  tileKey = key;
   const currentRevision = ++revision;
-  status.value = 'Loading surface survey';
-  const visible = new Set<string>();
-  const jobs: Promise<void>[] = [];
-  for (let dz = -1; dz <= 1; dz++)
-    for (let dx = -1; dx <= 1; dx++) {
-      const x = wrap(chunk.x + dx, 144),
-        z = chunk.z + dz;
-      if (z < 0 || z >= 72) continue;
-      const key = `${x}_${z}`;
-      visible.add(key);
-      const tile = tiles.get(key) ?? {
-        x,
-        z,
-        positions: null,
-        resolution: 128,
-        source: 'unavailable',
-        edits: null,
-      };
-      tiles.delete(key);
-      tiles.set(key, tile);
-      jobs.push(loadTile(tile));
-    }
-  for (const [key, tile] of tiles) {
+  status.value = 'Loading procedural surface tiles';
+  const visible = new Set<string>(),
+    jobs: Promise<void>[] = [];
+  const ordered = Array.from({length:9},(_,i)=>({x:wrap(chunk.x+(i%3)-1,Math.ceil(WorldManager.WORLD_WIDTH/size)),z:chunk.z+Math.floor(i/3)-1,lod})).filter(tile=>tile.z>=0&&tile.z<Math.ceil(WorldManager.WORLD_HEIGHT/size));
+  ordered.sort((a,b)=>mapTilePriority(tileBounds(a),center.value,span.value,viewAspect(),latitudeScale.value)-mapTilePriority(tileBounds(b),center.value,span.value,viewAspect(),latitudeScale.value));
+  for(const entry of ordered) {
+    const id=`${lod}:${entry.x}_${entry.z}`;
+    visible.add(id);
+    const tile=tiles.get(id)??entry;
+    tiles.delete(id);tiles.set(id,tile);jobs.push(loadTile(tile));
+  }
+  visibleTileKeys = visible;
+  updateDiagnostics();
+  // Existing coarser imagery stays in the cache and remains visible during refinement.
+  for (const [id, tile] of tiles) {
     if (tiles.size <= MAX_CACHE_TILES) break;
-    if (!visible.has(key)) {
+    if (!visible.has(id)) {
       discardTile(tile);
-      tiles.delete(key);
+      tiles.delete(id);
     }
   }
   draw();
   pendingLoad = Promise.allSettled(jobs).then(() => {
     if (revision !== currentRevision || !props.active) return;
-    const known = [...visible].filter((key) => tiles.get(key)?.positions).length;
-    status.value = `${known}/${visible.size} elevation tiles available; imagery may be unavailable`;
+    const ready = [...visible].filter((id) => tiles.get(id)?.image).length;
+    const stale = [...visible].filter((id) => tiles.get(id)?.stale).length;
+    status.value = `${ready}/${visible.size} procedural tiles · ${stale ? `${stale} retained or incomplete refreshes` : 'native edits with labelled coarse fallback'}`;
+    updateDiagnostics();
     draw();
   });
   return pendingLoad;
 }
+
 function stream(): void {
   if (streamTimer !== null) return;
   streamTimer = setTimeout(() => {
@@ -739,8 +856,32 @@ watch(
   }
 );
 watch(
-  () => [props.selected, props.level, props.water, props.patches, props.structures, props.sites],
+  () => [
+    props.selected,
+    props.player,
+    props.waypoint,
+    props.entrances,
+    props.level,
+    props.water,
+    props.patches,
+    props.structures,
+    props.sites,
+  ],
   draw
+);
+watch(
+  () => [props.patches, props.water, props.level],
+  () => {
+    tileKey = '';
+    refinement.cancel();
+    for (const tile of tiles.values()) {
+      tile.stale = true;
+      tile.attempted = false;
+      tile.controller?.abort();
+    }
+    void load();
+    draw();
+  }
 );
 function prepareView(point: MapPoint, requestedSpan?: number): Promise<void> {
   stopCoast();
@@ -768,6 +909,7 @@ function setViewSpan(requested: number): void {
   draw();
 }
 defineExpose({
+  getLiveMapDiagnostics: () => ({ ...mapDiagnostics.value, lod: visibleLod.value }),
   getViewCenter: () => ({ ...center.value }),
   getSpan: () => span.value,
   setViewSpan,
@@ -786,6 +928,7 @@ watch(
       pinch = null;
       drag = null;
       revision++;
+      refinement.cancel();
       stopCoast();
       if (streamTimer !== null) clearTimeout(streamTimer);
       streamTimer = null;
@@ -796,6 +939,63 @@ watch(
 );
 onMounted(() => {
   if (!canvas.value) return;
+  Object.defineProperty(canvas.value, 'liveMapDiagnostics', {
+    configurable: true,
+    value: () => ({
+      ...mapDiagnostics.value,
+      refinementStage: acceptedRefinementStage.value,
+      requestedRefinementStage: refinementStage.value,
+      pixelCap: maxPixels,
+      firstPaintAt,
+      tileCount: tiles.size,
+      visibleTileCount: visibleTileKeys.size,
+      maxVisibleTiles: 9,
+      maxTiles: MAX_CACHE_TILES,
+      retainedBytes: [...tiles.values()].reduce(
+        (sum, row) => sum + (row.data ? row.data.rgba.byteLength + row.data.heights.byteLength : 0),
+        0
+      ),
+      canvasCount: [...tiles.values()].reduce(
+        (sum, row) => sum + Number(!!row.image) + Number(!!row.previousImage),
+        0
+      ),
+      canvasBytes: [...tiles.values()].reduce(
+        (sum, row) =>
+          sum +
+          (row.image ? row.image.width * row.image.height * 4 : 0) +
+          (row.previousImage ? row.previousImage.width * row.previousImage.height * 4 : 0),
+        0
+      ),
+      diagnostics: adapter.diagnostics(),
+      overview: overview.getDiagnostics(),
+    }),
+  });
+  Object.defineProperty(canvas.value, 'liveMapSnapshot', {
+    configurable: true,
+    value: () => ({
+      diagnostics: adapter.diagnostics(),
+      overview: overview.getDiagnostics(),
+      view: { ...mapDiagnostics.value, lod: visibleLod.value },
+      tiles: [...tiles.values()].flatMap((tile) =>
+        tile.data
+          ? [
+              {
+                key: tile.data.key,
+                bounds: { ...tile.data.bounds },
+                width: tile.data.width,
+                height: tile.data.height,
+                revision: tile.data.revision,
+                coverage: { ...tile.data.coverage },
+                stale: !!tile.stale,
+                error: tile.error ?? '',
+                heights: tile.data.heights.slice(),
+                rgba: tile.data.rgba.slice(),
+              },
+            ]
+          : []
+      ),
+    }),
+  });
   if (!props.globeAvailable) void overview.load();
   observer = new ResizeObserver(resize);
   observer.observe(canvas.value);
@@ -803,13 +1003,22 @@ onMounted(() => {
   void load();
 });
 onBeforeUnmount(() => {
+  unsubscribeTiles();
+  if (dirtyRefreshFrame) cancelAnimationFrame(dirtyRefreshFrame);
+  dirtyRefreshFrame=0;
+  refinement.cancel();
+  if (canvas.value) {
+    Reflect.deleteProperty(canvas.value, 'liveMapSnapshot');
+    Reflect.deleteProperty(canvas.value, 'liveMapDiagnostics');
+  }
   revision++;
   cancelDraw();
   stopCoast();
   if (streamTimer !== null) clearTimeout(streamTimer);
-  observer.disconnect();
+  observer?.disconnect();
   tiles.forEach(discardTile);
   tiles.clear();
+  visibleTileKeys.clear();
   overview.dispose();
 });
 </script>

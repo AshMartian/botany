@@ -14,9 +14,18 @@
         <span class="eyebrow">TERRAFORM TOGETHER / NAVIGATION</span>
         <h1 id="atlas-title">Mars <span>orbital atlas</span></h1>
       </div>
-      <button ref="closeButton" class="close-atlas" @click="close">
-        Return <kbd>M / Esc</kbd>
-      </button>
+      <div class="atlas-header-actions">
+        <button
+          data-testid="atlas-return-player"
+          :disabled="transitioning || preparingSurvey || transferring"
+          @click="focusPlayer"
+        >
+          Return to player
+        </button>
+        <button ref="closeButton" class="close-atlas" aria-label="Close atlas" @click="close">
+          Return <kbd>M / Esc</kbd>
+        </button>
+      </div>
     </header>
     <div class="atlas-body">
       <main
@@ -59,7 +68,10 @@
           :initial-span="entrySpan"
           :focus="surveyFocus"
           :selected="selected"
+          :player="playerPoint"
+          :waypoint="guidance.waypointsVisible ? navigation.waypoint : null"
           :sites="sites"
+          :entrances="entrances"
           :level="seaLevel"
           :water="water"
           :patches="patches"
@@ -76,7 +88,7 @@
           <p>One planet. Every place you build.</p>
           <small
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
-            survey loads chunk imagery and saved terrain edits.</small
+            survey refines from elevation data, live terrain and saved edits.</small
           >
         </div>
         <div v-if="renderError" class="render-error" role="alert">
@@ -202,7 +214,7 @@
       ><span>{{
         mode === 'planet'
           ? 'Select a place, then inspect or travel'
-          : 'Survey uses existing chunk imagery · footprints are schematic'
+          : 'Procedural elevation · saved terrain edits · real foundation outlines'
       }}</span>
     </footer>
   </section>
@@ -227,17 +239,29 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
 import { useNavigationStore } from '@/stores/navigationStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import { entranceMarkers } from '@/models/navigation/EntranceMarkers';
+import { mapStructureFootprint } from '@/models/navigation/MapStructureGeometry';
+import { getMapRuntimeFrame } from '@/models/navigation/MapRuntimeFrame';
 import SurfaceSurvey from './SurfaceSurvey.vue';
 
 const app = useAppStore();
 const buildings = useBuildingStore();
 const terrain = useTerrainStore();
 const navigation = useNavigationStore();
+const guidance = useGuidanceStore();
 const origin = WorldManager.getGlobalPlayerPosition();
-const playerPoint = SharedPlayerState.getInstance().getVirtualPosition() ?? origin;
-const selected = ref<MapPoint>(clampPoint(navigation.waypoint ?? playerPoint));
+function currentPlayerPoint(): MapPoint {
+  return clampPoint(
+    SharedPlayerState.getInstance().getVirtualPosition() ?? WorldManager.getGlobalPlayerPosition()
+  );
+}
+const playerPoint = ref<MapPoint>(currentPlayerPoint());
+const entrances = ref<{ id: string; point: MapPoint; label: string }[]>([]);
+const selected = ref<MapPoint>(clampPoint(navigation.waypoint ?? playerPoint.value));
+let playerUpdate: ReturnType<typeof setInterval> | null = null;
 const surveyFocus = ref<MapPoint>({ ...selected.value });
 const selectedSiteId = ref<string | null>(null);
 const mode = ref<'planet' | 'surface'>('planet');
@@ -364,6 +388,13 @@ const sites = computed(() =>
       name: blueprint?.name ?? building.blueprintId,
       position: clampPoint(resolveStructurePosition(building, origin)),
       radius: blueprint?.footprintRadius ?? 2.2,
+      footprint: mapStructureFootprint(
+        clampPoint(resolveStructurePosition(building, origin)),
+        building.foundationFootprint ?? blueprint?.foundationFootprint,
+        blueprint?.footprintRadius ?? 2.2,
+        building.rotation,
+        getMapRuntimeFrame().chart
+      ),
       yaw: Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x)),
       estimated: !building.globalPosition,
     };
@@ -430,9 +461,28 @@ function cycleSite(direction: number): void {
   chooseSite(sites.value[(index + direction + count) % count]);
 }
 function focusPlayer(): void {
-  select(playerPoint);
-  renderer?.focus(playerPoint);
-  surveyFocus.value = { ...playerPoint };
+  if (transitioning.value || preparingSurvey.value || transferring.value) return;
+  const point = currentPlayerPoint();
+  playerPoint.value = point;
+  zoomInput.cancel();
+  zoomPointers.clear();
+  pinching = false;
+  pinchDistance = 0;
+  pendingZoomReturn = false;
+  surfaceSurvey.value?.cancelGesture?.();
+  renderer?.cancelOrbitGesture?.();
+  // Locating the body bypasses destination snap; nearby buildings must not move the centre.
+  selected.value = { ...point };
+  selectedSiteId.value = null;
+  height.value = null;
+  acceptRisk.value = false;
+  transferError.value = '';
+  renderer?.setDestination(point);
+  if (mode.value === 'surface')
+    renderer?.setGroundView(point, surfaceSurvey.value?.getSpan() ?? entrySpan.value);
+  else renderer?.focus(point);
+  surveyFocus.value = { ...point };
+  updateSites();
 }
 function cancelTransitionWork(): void {
   transitionTarget = null;
@@ -613,6 +663,7 @@ async function transfer(): Promise<void> {
   }
 }
 function updateSites(): void {
+  refreshEntrances();
   const moss = patches.value
     ? Object.values(terrain.chunks)
         .filter((chunk) => chunk.splatOverrides?.some((texel) => texel.r > 0))
@@ -621,7 +672,29 @@ function updateSites(): void {
           return { x: x * 128 + 64, z: z * 128 + 64 };
         })
     : [];
-  renderer?.setSites(structures.value ? sites.value : [], playerPoint, moss);
+  const point = currentPlayerPoint();
+  if (point.x !== playerPoint.value.x || point.z !== playerPoint.value.z) playerPoint.value = point;
+  renderer?.setSites(
+    structures.value ? sites.value : [],
+    point,
+    moss,
+    guidance.waypointsVisible ? navigation.waypoint : null
+  );
+  renderer?.setEntrances?.(entrances.value);
+}
+let entranceSignature = '';
+function refreshEntrances(): boolean {
+  const targets =
+    guidance.entrancesVisible && window.scene
+      ? entranceMarkers(window.scene)
+          .targets()
+          .map(({ id, point, label }) => ({ id, point, label }))
+      : [];
+  const signature = JSON.stringify(targets);
+  if (signature === entranceSignature) return false;
+  entranceSignature = signature;
+  entrances.value = targets;
+  return true;
 }
 function key(event: KeyboardEvent): void {
   const code = gameplayCode(event);
@@ -648,6 +721,10 @@ function key(event: KeyboardEvent): void {
   }
 }
 watch([sites, structures, patches], updateSites);
+watch(
+  [() => navigation.waypoint, () => guidance.waypointsVisible, () => guidance.entrancesVisible],
+  updateSites
+);
 watch(mode, (value) => {
   performanceService.setScope(value === 'planet' ? 'globe' : 'survey');
   performanceService.setSurveyBackdrop(
@@ -663,9 +740,25 @@ onMounted(async () => {
   performanceService.setScope('globe');
   closeButton.value?.focus();
   document.addEventListener('keydown', key, true);
+  playerUpdate = setInterval(() => {
+    const point = currentPlayerPoint();
+    if (point.x !== playerPoint.value.x || point.z !== playerPoint.value.z) updateSites();
+    else if (refreshEntrances()) renderer?.setEntrances?.(entrances.value);
+  }, 250);
   try {
     if (!planetCanvas.value) return;
     renderer = new PlanetRenderer(planetCanvas.value, select, zoomIntoSurface, true);
+    Object.defineProperty(planetCanvas.value, 'atlasView', {
+      configurable: true,
+      get: () => {
+        const view = renderer?.getGroundView();
+        return view ? { point: { ...view.point }, span: view.span } : null;
+      },
+    });
+    Object.defineProperty(planetCanvas.value, 'liveMapDiagnostics', {
+      configurable: true,
+      get: () => renderer?.getLiveMapDiagnostics() ?? null,
+    });
     rendererReady.value = true;
     renderer.focus(selected.value);
     renderer.setDestination(selected.value);
@@ -678,6 +771,7 @@ onMounted(async () => {
   if (!disposed) updateSites();
 });
 onBeforeUnmount(() => {
+  if (playerUpdate !== null) clearInterval(playerUpdate);
   zoomInput.dispose();
   zoomPointers.clear();
   performanceService.setScope('surface');
@@ -686,6 +780,10 @@ onBeforeUnmount(() => {
   transitionSerial++;
   cancelTransitionWork();
   document.removeEventListener('keydown', key, true);
+  if (planetCanvas.value) {
+    Reflect.deleteProperty(planetCanvas.value, 'atlasView');
+    Reflect.deleteProperty(planetCanvas.value, 'liveMapDiagnostics');
+  }
   renderer?.dispose();
   void nextTick(() => previousFocus?.isConnected && previousFocus.focus());
 });
@@ -720,6 +818,12 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #263441;
   background: #0c1724;
 }
+.atlas-header-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-shrink: 0;
+}
 .eyebrow,
 .section-label {
   font: 10px/1.5 monospace;
@@ -738,6 +842,9 @@ h1 span {
 }
 button {
   cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  box-sizing: border-box;
   border: 1px solid #354858;
   border-radius: 5px;
   padding: 9px 12px;
@@ -1019,6 +1126,22 @@ input[type='range'] {
   }
 }
 @media (max-width: 540px) {
+  .atlas-header {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .atlas-header h1 {
+    font-size: 18px;
+  }
+  .atlas-header-actions {
+    flex: 1;
+    justify-content: flex-end;
+  }
+  .atlas-header-actions button {
+    font-size: 12px;
+    padding: 8px;
+  }
   .atlas-body {
     flex-direction: column;
     overflow: hidden;

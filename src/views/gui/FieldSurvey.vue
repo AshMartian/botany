@@ -39,8 +39,7 @@
       </button>
       <small v-if="!app.isMobile">PgUp / PgDn</small>
     </div>
-    <div class="readout">
-      <span class="status"><b>Terr-A</b> · {{ colony.data.xp }} XP</span>
+    <div v-if="readoutVisible" class="readout">
       <span
         v-if="colony.data.shortage.active"
         class="shortage-alert"
@@ -52,13 +51,9 @@
         >
         <span
           >Evacuation in {{ shortageCountdown }} ·
-          {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
+          Open Quests for recovery details</span
         >
       </span>
-      <span v-else-if="quests.next" class="next-objective"
-        >Next: {{ quests.next.title }} ·
-        {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
-      >
       <span class="keys">
         <span><kbd>T</kbd> Operations</span>
         <span><kbd>V</kbd> Ice</span>
@@ -120,7 +115,7 @@ import type { AbstractMesh, Scene, Observer } from '@babylonjs/core';
 import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
 import {useSurveyToolStore} from '@/stores/surveyToolStore';
-import { useQuestStore } from '@/stores/questStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useMachineStore } from '@/stores/machineStore';
@@ -135,7 +130,7 @@ import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
 import { EXTRACTOR } from '@/models/machines/Irrigation';
 const production = useProductionStore();
-const quests = useQuestStore();
+const guidance = useGuidanceStore();
 const colony = useColonyStore(),
   machine = useMachineStore(),
   buildings = useBuildingStore(),
@@ -148,7 +143,8 @@ const visible = computed(
     !buildings.isBuildModeActive &&
     !inventory.isOpen &&
     !app.mapOpen &&
-    !app.isWorldLoading
+    !app.isWorldLoading &&
+    !guidance.journalOpen
 );
 const field = ref<HTMLElement | null>(null);
 const shortageCountdown = computed(() => {
@@ -166,6 +162,7 @@ const polar = computed(() => {
 const scanning = computed(
   () => visible.value && (buildings.isPlacing && buildings.selectedBlueprintId === EXTRACTOR)
 );
+const readoutVisible = computed(() => colony.data.shortage.active || scanning.value || !!inventory.polarMessage || !!polar.value.water.capacity || !!polar.value.co2.capacity || buildings.isPlacing);
 const ice = computed(() => {
   // A transfer can change the global origin while the local avatar remains at zero.
   globalFoot.value;
@@ -602,7 +599,8 @@ onUnmounted(() => {
 }
 .readout {
   z-index: 1;
-  bottom: 16%;
+  top: calc(var(--guidance-bottom, 76px) + 8px);
+  bottom: auto;
   left: 18px;
   border-left: 3px solid #8acfd7;
   max-width: min(360px, calc(100vw - 36px));

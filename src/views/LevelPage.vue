@@ -11,9 +11,10 @@
         Drag any mouse button to look · Left click to use the crosshair
       </div>
       <WorldBuild v-if="worldBuilding && !isLoading" />
-      <TopBar v-show="!inspecting" />
-      <TravelWaypoint v-if="!isLoading && !worldBuilding" />
+      <TopBar v-show="!inspecting && !journalOpen" />
+      <GuidanceHud v-if="!isLoading && !worldBuilding" />
       <FieldSurvey v-if="!isLoading && !worldBuilding" />
+      <QuestJournal />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -26,9 +27,9 @@
       <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding"></MobileJoystick>
 
       <!-- Add our new components -->
-      <Hotbar v-show="!inspecting && !inventoryOpen" :inInventory="false" />
+      <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
       <Inventory />
-      <Crosshair v-show="!inspecting" />
+      <Crosshair v-show="!inspecting && !journalOpen" />
       <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
     </div>
   </div>
@@ -106,7 +107,9 @@ import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
-import TravelWaypoint from '@/views/gui/TravelWaypoint.vue';
+import GuidanceHud from '@/views/gui/GuidanceHud.vue';
+import QuestJournal from '@/views/gui/QuestJournal.vue';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import PerformancePanel from '@/views/gui/PerformancePanel.vue';
@@ -168,6 +171,9 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    journalOpen() {
+      return useGuidanceStore().journalOpen;
+    },
     inventoryOpen() {
       return useInventoryStore().isOpen;
     },
@@ -202,7 +208,8 @@ export default defineComponent({
     WorldBuild,
     MobileJoystick,
     TopBar,
-    TravelWaypoint,
+    GuidanceHud,
+    QuestJournal,
     FieldSurvey,
     MenuLevel,
     PerformancePanel,

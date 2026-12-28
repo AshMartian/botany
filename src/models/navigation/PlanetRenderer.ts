@@ -1,3 +1,4 @@
+import { QUALITY_PRESETS } from '@/models/performance/QualityProfiles';
 import {
   Engine,
   Scene,
@@ -6,6 +7,8 @@ import {
   ArcRotateCameraMouseWheelInput,
   Camera,
   Vector3,
+  Matrix,
+  Quaternion,
   Color3,
   Color4,
   Mesh,
@@ -16,9 +19,17 @@ import {
   DirectionalLight,
   VertexData,
   PointerEventTypes,
-  ShaderMaterial,
+  DynamicTexture,
   type AbstractEngine,
 } from '@babylonjs/core';
+import { getLiveMapTileAdapter, type LiveMapTile } from './LiveMapTileAdapter';
+import {
+  SurveyOverview,
+  MapDwellRefinement,
+  cachedMapRefinementPixels,
+  type MapRefinementStage,
+} from './SurveyOverview';
+import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
 import WorldManager from '@/models/terrain/WorldManager';
 import { bindQuality } from '@/models/performance/ApplyQuality';
@@ -32,9 +43,69 @@ import {
   type AtlasView,
 } from './AtlasViewScale';
 
+// Both layers fit below the closest supported camera (radius +1e-5).
+// Distinct float32-representable offsets keep markers above the terrain shell.
+export const ATLAS_TILE_RADIUS = GLOBE_RADIUS + 0.000001;
+export const ATLAS_MARKER_RADIUS = GLOBE_RADIUS + 0.000002;
+
 export interface PlanetSite {
   id: string;
   position: MapPoint;
+  footprint?: MapPoint[];
+}
+
+export interface PlanetMarkerBatch {
+  mesh: Mesh;
+  points: Vector3[];
+  matrices: Float32Array;
+}
+/** A category is one mesh/material, including thousands of independently pickable sites. */
+export function createPlanetMarkerBatch(
+  scene: Scene,
+  name: string,
+  color: string,
+  sites: readonly PlanetSite[],
+  pickable = true
+): PlanetMarkerBatch {
+  const mesh = MeshBuilder.CreateSphere(name, { diameter: 1, segments: 8 }, scene);
+  const material = new StandardMaterial(name + '-material', scene);
+  material.emissiveColor = Color3.FromHexString(color);
+  material.disableLighting = true;
+  mesh.material = material;
+  mesh.isPickable = pickable;
+  mesh.thinInstanceEnablePicking = pickable;
+  const points = sites.map((site) => {
+    const p = toGlobe(site.position, ATLAS_MARKER_RADIUS);
+    return new Vector3(p.x, p.y, p.z);
+  });
+  const matrices = new Float32Array(points.length * 16),
+    matrix = new Matrix(),
+    scale = new Vector3(0.008, 0.008, 0.008);
+  points.forEach((point, index) => {
+    Matrix.ComposeToRef(scale, Quaternion.Identity(), point, matrix);
+    matrix.copyToArray(matrices, index * 16);
+  });
+  if (points.length) mesh.thinInstanceSetBuffer('matrix', matrices, 16, false);
+  else mesh.setEnabled(false);
+  mesh.metadata = {
+    atlasSiteIds: sites.map((site) => site.id),
+    atlasSitePoints: sites.map((site) => ({ ...site.position })),
+    markerCategory: name,
+  };
+  return { mesh, points, matrices };
+}
+export function resolvePlanetSitePick(pick: {
+  pickedMesh: Mesh | null;
+  thinInstanceIndex?: number;
+}): { point: MapPoint; siteId: string } | null {
+  const metadata = pick.pickedMesh?.metadata as {
+    atlasSiteIds?: string[];
+    atlasSitePoints?: MapPoint[];
+  } | null;
+  const index = pick.thinInstanceIndex ?? -1;
+  const siteId = metadata?.atlasSiteIds?.[index],
+    point = metadata?.atlasSitePoints?.[index];
+  return siteId && point ? { siteId, point: { ...point } } : null;
 }
 
 export function createAtlasScene(engine: AbstractEngine): Scene {
@@ -169,15 +240,54 @@ export function observeSurfaceZoom(
 }
 
 /** Own scene and engine: map lighting/input never touches the live world. */
+interface GlobeTerrainTile {
+  mesh: Mesh;
+  material: StandardMaterial;
+  texture: DynamicTexture;
+  controller: AbortController;
+  revision: number;
+  acceptedAt: number;
+  ready: boolean;
+}
 export default class PlanetRenderer {
   private engine: Engine;
   private scene: Scene;
   private camera: ArcRotateCamera;
   private globe: Mesh;
   private sites: Mesh[] = [];
+  private markerBatches = new Map<string, PlanetMarkerBatch>();
+  private markerSignatures = new Map<string, string>();
+  private footprints: Mesh | null = null;
   private destination: Mesh;
-  private waterMaterial: ShaderMaterial;
-  private waterMesh: Mesh;
+  private terrainTexture: DynamicTexture;
+  private overview: SurveyOverview;
+  private readonly tileAdapter = getLiveMapTileAdapter();
+  private terrainTiles = new Map<string, GlobeTerrainTile>();
+  private unsubscribeTerrain: () => void = () => undefined;
+  private terrainDirty = true;
+  private lastTerrainStream = 0;
+  private terrainView = '';
+  private paintVisible = true;
+  private planningWater = false;
+  private planningLevel = 256;
+  private disposed = false;
+  private refinementStage: MapRefinementStage = 'coarse';
+  private refinementPixels: 64 | 128 | 256 = 64;
+  private refinementView = '';
+  private readonly maxPixels =
+    usePerformanceStore().quality === 'low' ||
+    window.matchMedia?.('(pointer: coarse)')?.matches ||
+    window.innerWidth < 701
+      ? 128
+      : 256;
+  private readonly refinement = new MapDwellRefinement((stage, pixels) => {
+    this.refinementStage = stage;
+    this.refinementPixels = pixels;
+    this.terrainDirty = true;
+    this.lastTerrainStream = 0;
+    for (const entry of this.terrainTiles.values()) entry.controller.abort();
+  }, this.maxPixels);
+
   private resize = () => this.engine.resize();
   private resizeObserver: ResizeObserver;
   private render = () => this.scene.render();
@@ -193,7 +303,11 @@ export default class PlanetRenderer {
     private readonly detail: (view?: AtlasView) => boolean | void,
     externalZoom = false
   ) {
-    this.engine = new Engine(canvas, true, { stencil: true });
+    // Start at the selected pixel budget: avoid allocating a full-resolution back buffer
+    // only to resize it immediately in bindQuality. Further resizes follow CSS quality.
+    const scale = QUALITY_PRESETS[usePerformanceStore().quality].renderScale;
+    this.engine = new Engine(canvas, true, { stencil: true, limitDeviceRatio: 1 / scale, loseContextOnDispose: true }, true);
+    this.engine.adaptToDeviceRatio = false;
     this.scene = createAtlasScene(this.engine);
     performanceService.attach(this.scene, 'globe');
     bindQuality(this.scene);
@@ -231,61 +345,46 @@ export default class PlanetRenderer {
     sun.diffuse = Color3.FromHexString('#ffe4d0');
     this.globe = MeshBuilder.CreateSphere('atlasMars', { diameter: 5, segments: 96 }, this.scene);
     const material = new StandardMaterial('atlasMarsMaterial', this.scene);
-    material.diffuseTexture = new Texture(
-      '/resources/images/mars/mars_2k_color.jpg',
+    this.terrainTexture = new DynamicTexture(
+      'atlas-procedural-overview',
+      { width: 1152, height: 576 },
       this.scene,
       false,
-      false
+      Texture.BILINEAR_SAMPLINGMODE
     );
-    material.specularColor = new Color3(0.06, 0.04, 0.03);
-    material.emissiveColor = new Color3(0.045, 0.025, 0.02);
+    material.emissiveTexture = this.terrainTexture;
+    material.emissiveColor = Color3.White();
+    material.diffuseColor = Color3.Black();
+    material.disableLighting = true;
+    material.specularColor = Color3.Black();
     this.globe.material = material;
-    // This uses the original 16-bit patch values, never the display JPEG's brightness.
-    this.waterMesh = MeshBuilder.CreateSphere(
-      'atlasWaterScenario',
-      { diameter: GLOBE_RADIUS * 2, segments: 96 },
-      this.scene
-    );
-    this.waterMesh.isPickable = false;
-    this.waterMaterial = new ShaderMaterial(
-      'atlasWaterMask',
-      this.scene,
-      {
-        vertexSource:
-          'precision highp float; attribute vec3 position; attribute vec2 uv; uniform mat4 worldViewProjection; varying vec2 vUV; void main(void) { vUV = uv; gl_Position = worldViewProjection * vec4(position, 1.0); }',
-        fragmentSource:
-          'precision highp float; varying vec2 vUV; uniform sampler2D heights; uniform float level; void main(void) { vec2 encoded = texture2D(heights, vUV).rg; float height = (encoded.r * 65280.0 + encoded.g * 255.0) / 65535.0; if (height > level) discard; gl_FragColor = vec4(0.10, 0.48, 0.69, 0.58); }',
-      },
-      {
-        attributes: ['position', 'uv'],
-        uniforms: ['worldViewProjection', 'level'],
-        samplers: ['heights'],
-        needAlphaBlending: true,
-      }
-    );
-    this.waterMaterial.setTexture(
-      'heights',
-      new Texture(
-        '/resources/images/mars/mars-height-overview.png',
-        this.scene,
-        true,
-        false,
-        Texture.NEAREST_SAMPLINGMODE
-      )
-    );
-    this.waterMaterial.zOffset = -1;
-    this.waterMaterial.setFloat('level', 0.5);
-    this.waterMesh.material = this.waterMaterial;
+    this.globe.metadata = {
+      terrainSource: 'procedural-elevation',
+      waterMode: 'none',
+      overviewState: 'loading',
+    };
+    this.overview = new SurveyOverview(() => this.refreshOverview());
+    this.unsubscribeTerrain = this.tileAdapter.subscribe(() => {
+      this.terrainDirty = true;
+      this.refinement.cancel();
+      this.refinementView = '';
+      this.lastTerrainStream = 0;
+    });
+    this.refreshOverview();
     this.createStars();
     this.destination = this.marker('destination', 0.045, '#ffd48a');
     this.destination.setEnabled(false);
     this.scene.onPointerObservable.add((info) => {
       if (info.type === PointerEventTypes.POINTERTAP && info.event.button === 0) {
         const pick = info.pickInfo;
-        if (pick?.pickedMesh?.metadata?.siteId) {
-          const marker = pick.pickedMesh;
-          select(fromGlobe(marker.position), marker.metadata.siteId);
-        } else if (pick?.pickedMesh === this.globe && pick.pickedPoint) {
+        const site = pick
+          ? resolvePlanetSitePick({
+              pickedMesh: pick.pickedMesh as Mesh | null,
+              thinInstanceIndex: pick.thinInstanceIndex,
+            })
+          : null;
+        if (site) select(site.point, site.siteId);
+        else if (pick?.pickedMesh === this.globe && pick.pickedPoint) {
           select(fromGlobe(pick.pickedPoint));
         }
       }
@@ -299,11 +398,221 @@ export default class PlanetRenderer {
       }
     });
     this.stopZoom = observeSurfaceZoom(this.camera, detail, () => this.interactive);
-    this.scene.onBeforeCameraRenderObservable.add(() => this.scaleMarkers());
+    this.scene.onBeforeCameraRenderObservable.add(() => {
+      this.scaleMarkers();
+      this.streamTerrain();
+    });
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(canvas);
     window.addEventListener('resize', this.resize);
     this.engine.runRenderLoop(this.render);
+  }
+
+  private refreshOverview(): void {
+    if (this.disposed) return;
+    const context = this.terrainTexture.getContext() as CanvasRenderingContext2D;
+    context.clearRect(0, 0, 1152, 576);
+    this.overview.draw(context, {
+      center: { x: WorldManager.WORLD_WIDTH / 2, z: WorldManager.WORLD_HEIGHT / 2 },
+      span: WorldManager.WORLD_WIDTH,
+      latitudeScale: 1,
+      width: 1152,
+      height: 576,
+      patches: this.paintVisible,
+      water: this.planningWater,
+      level: this.planningLevel,
+    });
+    this.terrainTexture.update(false);
+    this.globe.metadata = {
+      ...this.globe.metadata,
+      ...this.overview.getDiagnostics(),
+      waterMode: this.planningWater ? 'sea-preview' : 'none',
+    };
+  }
+  private terrainPatch(x: number, z: number, lod: number): GlobeTerrainTile {
+    const size = 128 * 2 ** lod,
+      segments = Math.max(8, Math.min(32, Math.ceil(size / 64))),
+      positions: number[] = [],
+      normals: number[] = [],
+      uvs: number[] = [],
+      indices: number[] = [];
+    for (let row = 0; row <= segments; row++)
+      for (let col = 0; col <= segments; col++) {
+        const p = toGlobe(
+          {
+            x: (x + col / segments) * size,
+            z: Math.min(WorldManager.WORLD_HEIGHT, (z + row / segments) * size),
+          },
+          ATLAS_TILE_RADIUS
+        );
+        positions.push(p.x, p.y, p.z);
+        normals.push(p.x / GLOBE_RADIUS, p.y / GLOBE_RADIUS, p.z / GLOBE_RADIUS);
+        uvs.push(col / segments, row / segments);
+      }
+    for (let row = 0; row < segments; row++)
+      for (let col = 0; col < segments; col++) {
+        const i = row * (segments + 1) + col;
+        indices.push(i, i + segments + 1, i + 1, i + 1, i + segments + 1, i + segments + 2);
+      }
+    const mesh = new Mesh(`atlas-terrain-${lod}-${x}-${z}`, this.scene);
+    const data = new VertexData();
+    data.positions = positions;
+    data.normals = normals;
+    data.uvs = uvs;
+    data.indices = indices;
+    data.applyToMesh(mesh);
+    mesh.isPickable = false;
+    mesh.setEnabled(false);
+    const texture = new DynamicTexture(
+      `atlas-tile-${lod}-${x}-${z}`,
+      128,
+      this.scene,
+      false,
+      Texture.BILINEAR_SAMPLINGMODE
+    );
+    texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE;
+    texture.hasAlpha = true;
+    const material = new StandardMaterial(`atlas-tile-material-${lod}-${x}-${z}`, this.scene);
+    material.emissiveTexture = texture;
+    material.emissiveColor = Color3.White();
+    material.diffuseColor = Color3.Black();
+    material.disableLighting = true;
+    material.backFaceCulling = false;
+    material.alpha = 0;
+    material.useAlphaFromDiffuseTexture = true;
+    material.diffuseTexture = texture;
+    mesh.material = material;
+    return {
+      mesh,
+      material,
+      texture,
+      controller: new AbortController(),
+      revision: -1,
+      acceptedAt: 0,
+      ready: false,
+    };
+  }
+  private acceptTerrain(entry: GlobeTerrainTile, data: LiveMapTile): void {
+    if (
+      this.disposed ||
+      entry.controller.signal.aborted ||
+      (!data.coverage.native && !data.coverage.overview)
+    )
+      return;
+    if (entry.texture.getSize().width !== data.width)
+      entry.texture.scaleTo(data.width, data.height);
+    const context = entry.texture.getContext() as CanvasRenderingContext2D;
+    const pixels = context.createImageData(data.width, data.height);
+    pixels.data.set(data.rgba);
+    context.putImageData(pixels, 0, 0);
+    entry.texture.update(false);
+    entry.revision = data.revision;
+    entry.acceptedAt = performance.now();
+    entry.ready = true;
+    entry.mesh.setEnabled(true);
+    entry.mesh.metadata = {
+      terrainSource: 'procedural-elevation',
+      key: data.key,
+      revision: data.revision,
+      coverage: { ...data.coverage },
+      waterMode: data.waterMode,
+    };
+  }
+  private streamTerrain(): void {
+    if (this.disposed || !this.visible) return;
+    const now = performance.now();
+    for (const entry of this.terrainTiles.values())
+      if (entry.ready) entry.material.alpha = Math.min(1, (now - entry.acceptedAt) / 180);
+    if (now - this.lastTerrainStream < 200) return;
+    this.lastTerrainStream = now;
+    const view = this.getGroundView();
+    if (view.span > 4096) return;
+    const nativeLod = Math.max(0, Math.min(4, Math.ceil(Math.log2(view.span / 256))));
+    const refinementView = `${view.point.x.toFixed(2)}:${view.point.z.toFixed(2)}:${view.span.toFixed(2)}:${this.paintVisible}:${this.planningWater ? this.planningLevel : 'none'}`;
+    if (refinementView !== this.refinementView) {
+      this.refinementView = refinementView;
+      const size = 128 * 2 ** nativeLod,
+        cx = Math.floor(view.point.x / size),
+        cz = Math.floor(view.point.z / size);
+      const requests = Array.from({ length: 9 }, (_, i) => ({
+        chart: 'raster' as const,
+        x:
+          (((cx + (i % 3) - 1) % (WorldManager.WORLD_WIDTH / size)) +
+            WorldManager.WORLD_WIDTH / size) %
+          (WorldManager.WORLD_WIDTH / size),
+        z: cz + Math.floor(i / 3) - 1,
+        lod: nativeLod,
+        paint: this.paintVisible,
+        ...(this.planningWater ? { seaLevel: this.planningLevel } : {}),
+      })).filter((r) => r.z >= 0 && r.z * size < WorldManager.WORLD_HEIGHT);
+      this.refinement.move(
+        refinementView,
+        cachedMapRefinementPixels(this.tileAdapter, requests, this.maxPixels)
+      );
+    }
+    const lod = this.refinementStage === 'coarse' ? Math.max(2, nativeLod) : nativeLod;
+    const size = 128 * 2 ** lod,
+      cx = Math.floor(view.point.x / size),
+      cz = Math.floor(view.point.z / size);
+    const viewKey = `${lod}:${this.refinementPixels}:${cx}:${cz}:${this.paintVisible}:${this.planningWater ? this.planningLevel : 'none'}`;
+    if (!this.terrainDirty && this.terrainView === viewKey) return;
+    this.terrainView = viewKey;
+    const visible = new Set<string>();
+    for (let dz = -1; dz <= 1; dz++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const columns = WorldManager.WORLD_WIDTH / size;
+        const x = (((cx + dx) % columns) + columns) % columns,
+          z = cz + dz;
+        if (z < 0 || z * size >= WorldManager.WORLD_HEIGHT) continue;
+        const key = `${lod}:${x}:${z}`;
+        visible.add(key);
+        const entry = this.terrainTiles.get(key) ?? this.terrainPatch(x, z, lod);
+        this.terrainTiles.delete(key);
+        this.terrainTiles.set(key, entry);
+        if (!this.terrainDirty && entry.ready) continue;
+        entry.controller.abort();
+        entry.controller = new AbortController();
+        const controller = entry.controller;
+        void this.tileAdapter
+          .request(
+            {
+              chart: 'raster',
+              x,
+              z,
+              lod,
+              pixels: this.refinementPixels,
+              paint: this.paintVisible,
+              ...(this.planningWater ? { seaLevel: this.planningLevel } : {}),
+            },
+            controller.signal
+          )
+          .then((data) => {
+            if (entry.controller === controller && !controller.signal.aborted)
+              this.acceptTerrain(entry, data);
+          })
+          .catch((error) => {
+            if (!controller.signal.aborted && !this.disposed)
+              entry.mesh.metadata = {
+                ...entry.mesh.metadata,
+                stale: true,
+                error: error instanceof Error ? error.message : 'Tile unavailable',
+              };
+          });
+      }
+    this.terrainDirty = false;
+    for (const [key, entry] of this.terrainTiles) {
+      if (!visible.has(key)) {
+        entry.controller.abort();
+        entry.mesh.dispose(false, true);
+        this.terrainTiles.delete(key);
+      }
+    }
+  }
+  setTerrainPaintVisible(visible: boolean): void {
+    if (this.paintVisible === visible) return;
+    this.paintVisible = visible;
+    this.terrainDirty = true;
+    this.refreshOverview();
   }
 
   private marker(name: string, size: number, color: string): Mesh {
@@ -350,29 +659,85 @@ export default class PlanetRenderer {
     stars.isPickable = false;
   }
 
-  setSites(sites: PlanetSite[], player: MapPoint | null, patches: MapPoint[]): void {
+  private updateMarkerBatch(
+    name: string,
+    color: string,
+    sites: PlanetSite[],
+    pickable = false
+  ): boolean {
+    const signature = sites
+      .map(
+        (site) =>
+          `${site.id}:${site.position.x}:${site.position.z}:${site.footprint?.map((p) => `${p.x}/${p.z}`).join(',') ?? ''}`
+      )
+      .join('|');
+    if (this.markerSignatures.get(name) === signature) return false;
+    this.markerSignatures.set(name, signature);
+    this.markerBatches.get(name)?.mesh.dispose(false, true);
+    this.markerBatches.set(name, createPlanetMarkerBatch(this.scene, name, color, sites, pickable));
+    return true;
+  }
+  setSites(
+    sites: PlanetSite[],
+    player: MapPoint | null,
+    patches: MapPoint[],
+    waypoint: MapPoint | null = null
+  ): void {
+    const changed = this.updateMarkerBatch('atlas-base-sites', '#8ce8ff', sites, true);
+    this.updateMarkerBatch(
+      'atlas-painted-patches',
+      '#67dd9d',
+      patches.map((position, index) => ({ id: String(index), position }))
+    );
+    if (changed) {
+      this.footprints?.dispose(false, true);
+      this.footprints = null;
+      const lines = sites
+        .filter((site) => site.footprint && site.footprint.length >= 3)
+        .map((site) => {
+          const polygon = site.footprint ?? [];
+          return [...polygon, polygon[0]].map((point) => {
+            const p = toGlobe(point, ATLAS_MARKER_RADIUS);
+            return new Vector3(p.x, p.y, p.z);
+          });
+        });
+      if (lines.length) {
+        const outlines = MeshBuilder.CreateLineSystem(
+          'atlas-building-footprints',
+          { lines },
+          this.scene
+        );
+        outlines.color = Color3.FromHexString('#c4f6ff');
+        outlines.isPickable = false;
+        this.footprints = outlines;
+      }
+    }
     this.sites.forEach((mesh) => {
       this.markerDiameters.delete(mesh);
       mesh.dispose(false, true);
     });
-    this.sites = sites.map((site) => {
-      const mesh = this.marker(`site-${site.id}`, 0.035, '#8ce8ff');
-      mesh.position.copyFromFloats(...this.xyz(toGlobe(site.position, GLOBE_RADIUS + 0.0000001)));
-      mesh.metadata = { siteId: site.id };
-      return mesh;
-    });
-    if (player) {
-      const mesh = this.marker('atlasPlayer', 0.05, '#ffffff');
-      mesh.position.copyFromFloats(...this.xyz(toGlobe(player, GLOBE_RADIUS + 0.0000001)));
+    this.sites = [];
+    for (const [name, point, size, color] of [
+      ['atlasPlayer', player, 0.05, '#ffffff'],
+      ['atlasWaypoint', waypoint, 0.055, '#ffcf72'],
+    ] as const) {
+      if (!point) continue;
+      const mesh = this.marker(name, size, color);
+      mesh.position.copyFromFloats(...this.xyz(toGlobe(point, ATLAS_MARKER_RADIUS)));
       mesh.isPickable = false;
+      mesh.metadata = {
+        navigationMarker: name === 'atlasPlayer' ? 'player' : 'waypoint',
+        point: { ...point },
+      };
       this.sites.push(mesh);
     }
-    for (const patch of patches) {
-      const mesh = this.marker('atlasMoss', 0.028, '#67dd9d');
-      mesh.position.copyFromFloats(...this.xyz(toGlobe(patch, GLOBE_RADIUS + 0.0000001)));
-      mesh.isPickable = false;
-      this.sites.push(mesh);
-    }
+  }
+  setEntrances(entrances: { id: string; point: MapPoint; label?: string }[]): void {
+    this.updateMarkerBatch(
+      'atlas-real-entrances',
+      '#84ebff',
+      entrances.map((door) => ({ id: door.id, position: door.point }))
+    );
   }
 
   private xyz(point: { x: number; y: number; z: number }): [number, number, number] {
@@ -381,12 +746,16 @@ export default class PlanetRenderer {
   setDestination(point: MapPoint): void {
     this.destination.setEnabled(true);
     this.destination.isPickable = false;
-    this.destination.position.copyFromFloats(...this.xyz(toGlobe(point, GLOBE_RADIUS + 0.0000001)));
+    this.destination.position.copyFromFloats(...this.xyz(toGlobe(point, ATLAS_MARKER_RADIUS)));
   }
   setWaterLevel(level: number, visible: boolean): void {
-    this.waterMaterial.setFloat('level', level / 512);
-    this.waterMesh.setEnabled(visible);
+    if (this.planningLevel === level && this.planningWater === visible) return;
+    this.planningLevel = level;
+    this.planningWater = visible;
+    this.terrainDirty = true;
+    this.refreshOverview();
   }
+
   setVisible(visible: boolean): void {
     if (this.visible === visible) return;
     this.visible = visible;
@@ -476,16 +845,16 @@ export default class PlanetRenderer {
     const pick = this.scene.pick(
       xNorm * this.engine.getRenderWidth() * scale,
       yNorm * this.engine.getRenderHeight() * scale,
-      (mesh) => mesh === this.globe || !!mesh.metadata?.siteId,
+      (mesh) => mesh === this.globe || !!mesh.metadata?.atlasSiteIds,
       false,
       this.camera
     );
     if (!pick?.hit || !pick.pickedPoint) return null;
-    const siteId = pick.pickedMesh?.metadata?.siteId as string | undefined;
-    return {
-      point: fromGlobe(siteId && pick.pickedMesh ? pick.pickedMesh.position : pick.pickedPoint),
-      ...(siteId ? { siteId } : {}),
-    };
+    const site = resolvePlanetSitePick({
+      pickedMesh: pick.pickedMesh as Mesh | null,
+      thinInstanceIndex: pick.thinInstanceIndex,
+    });
+    return site ?? { point: fromGlobe(pick.pickedPoint) };
   }
   private scaleMarkers(): void {
     this.camera.getViewMatrix(true);
@@ -494,6 +863,24 @@ export default class PlanetRenderer {
       this.engine.getRenderingCanvas()?.clientHeight ||
       this.engine.getRenderHeight() * this.engine.getHardwareScalingLevel();
     const forward = this.camera.getForwardRay().direction;
+    const matrix = new Matrix(),
+      scale = new Vector3(),
+      rotation = Quaternion.Identity();
+    for (const batch of this.markerBatches.values()) {
+      if (!batch.points.length || batch.mesh.isDisposed()) continue;
+      batch.points.forEach((point, index) => {
+        const depth =
+          (point.x - this.camera.position.x) * forward.x +
+          (point.y - this.camera.position.y) * forward.y +
+          (point.z - this.camera.position.z) * forward.z;
+        const diameter =
+          (2 * Math.max(0.0000001, depth) * Math.tan(verticalFov / 2) * 9) / Math.max(1, height);
+        scale.setAll(diameter);
+        Matrix.ComposeToRef(scale, rotation, point, matrix);
+        matrix.copyToArray(batch.matrices, index * 16);
+      });
+      batch.mesh.thinInstanceBufferUpdated('matrix');
+    }
     for (const [mesh, baseDiameter] of this.markerDiameters) {
       if (mesh.isDisposed() || !mesh.isEnabled()) continue;
       const depth = Vector3.Dot(mesh.position.subtract(this.camera.position), forward);
@@ -508,7 +895,41 @@ export default class PlanetRenderer {
     this.camera.alpha = Math.atan2(p.z, p.x);
     this.camera.beta = (center.z / WorldManager.WORLD_HEIGHT) * Math.PI;
   }
+  getLiveMapDiagnostics() {
+    const sizes = [...this.terrainTiles.values()].map((entry) => entry.texture.getSize());
+    return {
+      refinementStage: this.refinementStage,
+      pixelCap: this.maxPixels,
+      tileCount: this.terrainTiles.size,
+      maxTiles: 9,
+      gpuTextures: this.terrainTiles.size + 1,
+      gpuTextureBytes: sizes.reduce(
+        (sum, size) => sum + size.width * size.height * 4,
+        1152 * 576 * 4
+      ),
+      markerBatchCount: this.markerBatches.size,
+      markerInstanceCount: [...this.markerBatches.values()].reduce(
+        (sum, batch) => sum + batch.points.length,
+        0
+      ),
+      footprintDrawCalls: Number(!!this.footprints),
+      retainedRGBAHeightBytes: 0,
+      overview: this.overview.getDiagnostics(),
+      diagnostics: this.tileAdapter.diagnostics(),
+    };
+  }
   dispose(): void {
+    this.refinement.cancel();
+    this.disposed = true;
+    this.unsubscribeTerrain();
+    this.overview.dispose();
+    for (const entry of this.terrainTiles.values()) {
+      entry.controller.abort();
+      entry.mesh.dispose(false, true);
+    }
+    this.terrainTiles.clear();
+    this.markerBatches.clear();
+    this.markerSignatures.clear();
     this.altitudeZoom.dispose();
     this.stopZoom();
     window.removeEventListener('resize', this.resize);

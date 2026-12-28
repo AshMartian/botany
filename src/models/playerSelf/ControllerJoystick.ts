@@ -4,6 +4,7 @@ import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import type { JoystickManagerOptions } from 'nipplejs';
 
 export function isGameplayInputBlocked(): boolean {
@@ -16,6 +17,7 @@ export function isMovementBlocked(): boolean {
   return (
     app.mapOpen ||
     app.menuOpen ||
+    useGuidanceStore().journalOpen ||
     usePerformanceStore().panelOpen ||
     app.isWorldLoading ||
     useInventoryStore().isOpen ||

@@ -70,7 +70,8 @@ test('atlas selects structures, previews flooding, saves waypoints and restores 
   await page.getByLabel('Zoom in on surface').click();
   await page.getByLabel('Zoom in on surface').click();
   await page.screenshot({ path: 'test-results/atlas-surface-detail.png' });
-  await page.getByLabel('Planning level').fill('512');
+  await page.getByLabel('Planning level').focus();
+  await page.getByLabel('Planning level').press('End');
   await expect(page.locator('.risk')).toContainText('Below planning water level');
   await expect(
     page.getByRole('button', { name: 'Prototype transfer to destination' })
@@ -82,7 +83,7 @@ test('atlas selects structures, previews flooding, saves waypoints and restores 
   await page.screenshot({ path: 'test-results/atlas-surface.png' });
   await page.keyboard.press('Escape');
   await expect(atlas).not.toBeVisible();
-  await expect(page.locator('.travel-waypoint')).toBeVisible();
+  await expect(page.getByTestId('guidance-hud').getByTestId('guidance-waypoint')).toBeVisible();
   await page.keyboard.press('m');
   await expect(atlas).toBeVisible();
   await page.keyboard.press('m');
