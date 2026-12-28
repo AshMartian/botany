@@ -212,14 +212,11 @@ test('expanded guidance, catalog and machine controls remain reachable without c
     await page.locator('.category-pills').evaluate((e) => e.scrollWidth - e.clientWidth)
   ).toBeLessThanOrEqual(1);
   const dialog = page.getByRole('dialog', { name: 'Colony Build & Craft Hub' });
-  await dialog.evaluate((root) => {
-    const items = [
-      ...root.querySelectorAll<HTMLElement>(
-        'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],summary'
-      ),
-    ].filter((e) => e.getClientRects().length);
-    items[items.length - 1].focus();
-  });
+  // Exercise both edges using the real focus order. Closed details can
+  // report layout boxes for their controls even though they cannot take focus.
+  await page.getByTestId('world-build').focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.locator('summary').last()).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('world-build')).toBeFocused();
   await page.keyboard.press('Tab');

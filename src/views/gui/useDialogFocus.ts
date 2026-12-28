@@ -5,7 +5,19 @@ function controls(root: HTMLElement): HTMLElement[] {
     root.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]:not([tabindex="-1"])'
     )
-  ).filter((e) => e.getClientRects().length > 0 && !e.closest('[inert]'));
+  ).filter((e) => {
+    if (!e.getClientRects().length || e.closest('[inert]')) return false;
+    // Chromium retains layout boxes inside collapsed <details>. Only the
+    // summary is reachable, including when accordions are nested.
+    for (
+      let parent = e.parentElement?.closest('details:not([open])');
+      parent;
+      parent = parent.parentElement?.closest('details:not([open])')
+    ) {
+      if (!parent.querySelector(':scope > summary')?.contains(e)) return false;
+    }
+    return true;
+  });
 }
 /** Shared keyboard behavior for the two gameplay dialogs; workshop inspection stays nonmodal. */
 export function useDialogFocus(open: Readonly<Ref<boolean>>, root: Ref<HTMLElement | null>) {

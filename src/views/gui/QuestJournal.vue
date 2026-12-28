@@ -267,4 +267,16 @@ function keydown(event: KeyboardEvent) {
 .quest-journal-header button{background:transparent;border-color:transparent;min-width:44px;min-height:44px;font-size:14px}
 .quest-journal-header button[aria-pressed=true]{color:#96ecff;background:#163e51;border-color:#4a8ca2}
 @media(max-width:500px),(max-height:460px){.quest-journal-header{padding:4px}.quest-journal-header button{font-size:12px;padding:4px;gap:4px}.journal-header-actions{gap:1px}}
+
+/* The journal is teleported next to the game notice stack. Leave the
+   bottom edge of the dialog clear as each visible card appears or expires. */
+@media (min-width:701px) {
+  :global(body:has(.game-notices article) .quest-journal-dialog) {
+    --reserve: 56px;
+    margin-bottom: var(--reserve);
+    max-height: calc(100dvh - 36px - var(--reserve) - env(safe-area-inset-bottom));
+  }
+  :global(body:has(.game-notices article:nth-child(2)) .quest-journal-dialog) {--reserve:112px}
+  :global(body:has(.game-notices article:nth-child(3)) .quest-journal-dialog) {--reserve:168px}
+}
 </style>

@@ -99,12 +99,18 @@ function position() {
     h = window.innerHeight;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom));
   // Use the visible strip of world above a portrait journal sheet.
-  const journal = document.querySelector('.quest-journal-dialog')?.getBoundingClientRect();
-  const room = journal && window.innerWidth <= 700 ? journal.top - margin : 0;
-  if (room >= 56) {
-    slots.value = Math.min(3, Math.floor(room / 56));
+  const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
+  if (journal) {
+    const room = window.innerWidth <= 700 ? journal.getBoundingClientRect().top - margin : 0;
     el.style.left = (window.innerWidth - w) / 2 + 'px';
-    el.style.bottom = h - room - margin + 'px';
+    if (room >= 56) {
+      slots.value = Math.min(3, Math.floor(room / 56));
+      el.style.bottom = h - room - margin + 'px';
+    } else {
+      // Leave the journal footer and all of its hit targets unobstructed.
+      slots.value = Math.min(3, Math.max(1, Math.floor(h / 260)));
+      el.style.bottom = '0px';
+    }
     return;
   }
   // Prefer the lowest open space. In a side inspector the left lane
@@ -127,8 +133,7 @@ function position() {
       Math.min(3, notices.queue.length, b.capacity) -
         Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
-  const limit = journal ? Math.max(1, Math.floor(h / 260)) : 3;
-  slots.value = Math.min(limit, Math.max(1, best.capacity));
+  slots.value = Math.max(1, best.capacity);
   el.style.left = best.left + 'px';
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';
 }
