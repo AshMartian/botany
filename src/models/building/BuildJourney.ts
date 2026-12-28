@@ -11,7 +11,7 @@ export const BUILD_STAGES = [
   { label: 'Field base', hint: 'Gather loose feedstock and deploy Terr-B first.' },
   {
     label: 'Power grid',
-    hint: 'Refine surveyed ore and fabricate power components. Add generation as demand grows.',
+    hint: 'Start with silicon-free wind: surface aluminium or regolith recovery, Wire, Rotor Blades and an Alternator. Add silicon-based PV later.',
   },
   {
     label: 'Water & storage',
@@ -36,7 +36,7 @@ export const BUILD_STAGES = [
 ] as const;
 const stages = [
   ['replicator_01'],
-  ['solar_array_01', 'wind_turbine_01', 'power_pylon_01'],
+  ['wind_turbine_01', 'solar_array_01', 'power_pylon_01'],
   ['storage_depot_01', 'water_extractor_01', 'water_tank_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
   ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01'],
@@ -56,6 +56,10 @@ const stages = [
 const hints: Record<string, string> = {
   replicator_01:
     'First field base. Craft Wire and a mechanical Field Auger from 5 loose Iron + 2 Regolith; no starter water or silicon required.',
+  wind_turbine_01:
+    'First external power. Craft an Alternator from 4 Aluminium + 2 Wire at Terr-B; rotor blades and wiring require loose Iron and Regolith. No silicon, water or powered Terr-C needed.',
+  solar_array_01:
+    'Photovoltaic panels require silicon wafers. Wind turbines provide a silicon-free first grid.',
   water_extractor_01:
     'Survey a finite buried-ice site and supply power. Water Ice can also be harvested and melted in Terr-B.',
   storage_depot_01:
@@ -113,7 +117,7 @@ export function portableRecipe(
 const recipeGroups = [
   ['craft_wire', 'assemble_field_auger'],
   ['refine_iron_ore', 'refine_silica_ore'],
-  ['craft_silicon_wafer', 'craft_solar_cell', 'craft_rotor_blade', 'craft_power_core'],
+  ['recover_aluminium', 'craft_alternator', 'craft_rotor_blade', 'craft_silicon_wafer', 'craft_solar_cell', 'craft_power_core'],
   ['melt_water_ice'],
   ['mix_concrete', 'mix_slag_concrete', 'craft_maintenance_kit'],
 ];
@@ -148,7 +152,11 @@ export function recipeJourney(recipe: ICraftingRecipe) {
       'Tools & upgrades',
     ][group < 0 ? 5 : group],
     hint:
-      group === 0
+      recipe.id === 'recover_aluminium'
+        ? '8 Regolith -> 1 Aluminium at Terr-B. No water, silicon or external grid needed. Collect surface aluminium to save digging.'
+        : recipe.id === 'craft_alternator'
+          ? '4 Aluminium + 2 Wire at Terr-B. Use in wind turbines instead of a silicon-based Power Core.'
+          : group === 0
         ? 'After Terr-B: 5 loose Iron + 2 Regolith fund Wire and the Field Auger.'
         : group === 3
           ? 'Use real Water Ice; ordinary dry regolith cannot produce water.'

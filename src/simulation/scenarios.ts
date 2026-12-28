@@ -70,8 +70,8 @@ const bootstrapToFirstSettler: SimScenario = {
     await expectOk(sim, sim.gather('iron', 4), 'gather iron for rotor blades');
     await expectOk(sim, sim.gather('regolith', 6), 'gather regolith for rotor blades');
     await expectOk(sim, sim.craft('craft_rotor_blade', 2), 'craft rotor_blade');
-    await expectOk(sim, sim.gather('iron', 2), 'gather iron for power core');
-    await expectOk(sim, sim.craft('craft_power_core', 1), 'craft power_core');
+    await expectOk(sim, sim.gather('aluminium', 4), 'gather aluminium for alternator');
+    await expectOk(sim, sim.craft('craft_alternator', 1), 'craft alternator');
     await expectOk(sim, sim.gather('iron', 2), 'gather iron for pickaxe');
     await expectOk(sim, sim.craft('craft_pickaxe', 1), 'craft pickaxe');
 
@@ -99,11 +99,12 @@ const bootstrapToFirstSettler: SimScenario = {
     }
 
     // Pay for the second turbine through the same live recipes as the first.
-    // The first build leaves one blade plus enough wire/wafers for this power core.
+    // The first build leaves one blade plus enough wire for a second mechanical alternator.
     await expectOk(sim, sim.gather('iron', 4), 'gather iron for second turbine');
     await expectOk(sim, sim.gather('regolith', 2), 'gather regolith for second turbine');
     await expectOk(sim, sim.craft('craft_rotor_blade', 1), 'craft second turbine blades');
-    await expectOk(sim, sim.craft('craft_power_core', 1), 'craft second turbine power core');
+    await expectOk(sim, sim.gather('aluminium', 4), 'gather aluminium for second alternator');
+    await expectOk(sim, sim.craft('craft_alternator', 1), 'craft second turbine alternator');
     await expectOk(
       sim,
       sim.build('wind_turbine_01', { x: -22, z: 0 }),
