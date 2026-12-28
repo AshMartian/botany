@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { useMachineControlsStore } from '@/stores/machineControlsStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { LineKind, SiteLine } from '@/models/building/SitePlan';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -103,6 +106,43 @@ watch(
   { immediate: true }
 );
 const root = ref<HTMLElement>();
+const controls = useMachineControlsStore(),
+  buildings = useBuildingStore();
+function shortcut(event: KeyboardEvent) {
+  if (
+    event.repeat ||
+    event.shiftKey ||
+    !acceptsShortcut(event) ||
+    buildings.isBuildModeActive ||
+    !root.value?.isConnected ||
+    root.value.closest('[inert]') ||
+    (event.target instanceof Element && event.target.closest('[role=listbox],.icon-select-popup'))
+  )
+    return;
+  const code = gameplayCode(event),
+    binding = controls.bindings.key;
+  let operation: 'orders' | 'craft' | 'queue' | undefined, tab: BuildingInspectorTab | undefined;
+  if (code === 'KeyM') tab = 'manage';
+  else if (binding.E && code === 'Key' + binding.E) {
+    tab = 'operate';
+    operation = 'orders';
+  } else if (caps.value.replicator && binding.F && code === 'Key' + binding.F) {
+    tab = 'operate';
+    operation = 'craft';
+  } else if (caps.value.replicator && binding.Power && code === 'Key' + binding.Power) {
+    tab = 'operate';
+    operation = 'queue';
+  }
+  if (!tab) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  session.value.collapsed = false;
+  select(tab);
+  if (operation) session.value.operation = operation;
+  void nextTick(() => document.getElementById(tabId(tab!))?.focus({ preventScroll: true }));
+}
+onMounted(() => window.addEventListener('keydown', shortcut, true));
+onBeforeUnmount(() => window.removeEventListener('keydown', shortcut, true));
 watch(
   [() => props.site.id, machineSectionTarget],
   async ([id, request]) => {
@@ -186,6 +226,9 @@ watch(
         :id="tabId(tab.id)"
         :aria-controls="tabId(tab.id) + '-panel'"
         :aria-selected="session.tab === tab.id"
+        :aria-keyshortcuts="
+          tab.id === 'manage' ? 'M' : tab.id === 'operate' ? controls.bindings.key.E : undefined
+        "
         :tabindex="session.tab === tab.id ? 0 : -1"
         @click="select(tab.id)"
       >

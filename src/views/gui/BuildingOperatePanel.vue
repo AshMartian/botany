@@ -7,6 +7,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { inspectorCapabilities } from '@/models/machines/BuildingCapabilities';
+import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { describeQueue } from './replicatorQueue';
 import WorldStation from './WorldStation.vue';
 import BuildingCraftPanel from './BuildingCraftPanel.vue';
@@ -32,6 +33,7 @@ const caps = computed(() => inspectorCapabilities(props.site));
 const serviceFirst = ref(
   props.site.blueprintId === 'hauler_01' && !!p.data.units[props.site.id]?.service
 );
+const controls = useMachineControlsStore();
 const queue = computed(() =>
   describeQueue(
     p.data.units[props.site.id],
@@ -48,6 +50,10 @@ const queue = computed(() =>
         v-for="mode in ['orders', 'craft', 'queue'] as const"
         :key="mode"
         :aria-pressed="state.operation === mode"
+        :aria-keyshortcuts="
+          controls.bindings.key[mode === 'craft' ? 'F' : mode === 'queue' ? 'Power' : 'E'] ||
+          undefined
+        "
         @click="state.operation = mode"
       >
         {{ mode === 'orders' ? 'Orders' : mode === 'craft' ? 'Craft' : 'Queue' }}
