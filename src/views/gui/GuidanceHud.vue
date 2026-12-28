@@ -58,7 +58,6 @@
       </button>
       </div>
     </div>
-    <div v-if="gain" role="status" class="xp-rise">+{{ gain }} XP · Lv {{ colony.level }}</div>
     <div v-if="!app.isMobile || navigation.waypointQuestId">
       <div
         v-if="guidance.waypointsVisible && navigation.waypoint"
@@ -118,14 +117,6 @@ const position = ref<MapPoint | null>(null);
 const materials = useMaterialStore();
 watch(() => position.value && materials.sources().map(site => site.id).join(','), area => {
   quests.storageArea = area ?? '';
-});
-const gain = ref(0);
-let fade: ReturnType<typeof setTimeout>;
-watch(() => colony.lifetimeXP, (xp,previous) => {
-  if (xp <= previous) return;
-  gain.value += xp - previous;
-  clearTimeout(fade);
-  fade = setTimeout(() => gain.value = 0, 2400);
 });
 const visible = computed(
   () =>
@@ -278,7 +269,6 @@ onBeforeUnmount(() => {
   observer?.disconnect();
   if (frame) cancelAnimationFrame(frame);
   clearInterval(timer);
-  clearTimeout(fade);
   window.removeEventListener('resize', queueMeasure);
   window.visualViewport?.removeEventListener('resize', queueMeasure);
   window.removeEventListener('keydown', shortcut);
@@ -414,7 +404,6 @@ kbd {
 .quest-pin {
   font-size: 11px;
 }
-.xp-rise { text-align:center; font-weight: bold; color:#83ffce; }
 .waypoint-row {
   display:flex;
   gap:4px;
