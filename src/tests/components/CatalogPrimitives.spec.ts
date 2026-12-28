@@ -105,3 +105,21 @@ it('keeps focus inside a saving dialog when dismissal is unavailable', async () 
   expect(view.emitted().close).toBeUndefined();
   expect(control).toHaveFocus();
 });
+
+it('suspends portal focus and Escape handling without unmounting an in-flight owner context', async () => {
+  const target = anchor();
+  const view = render(CatalogPopover, {
+    props: { open: true, anchor: target, label: 'Pending context' },
+    slots: { default: () => h('input', { 'data-testid': 'kept-input', value: 'kept draft' }) },
+  });
+  await view.findByRole('dialog');
+  await view.rerender({ suspended: true });
+  expect(view.getByTestId('kept-input')).toHaveValue('kept draft');
+  expect(view.queryByRole('dialog')).toBeNull();
+  const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  expect(view.emitted().close).toBeUndefined();
+  await view.rerender({ suspended: false });
+  expect(await view.findByRole('dialog')).toBeVisible();
+});

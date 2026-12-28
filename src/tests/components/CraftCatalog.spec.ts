@@ -143,3 +143,33 @@ it('opens prerequisites inside the same catalog dialog and returns to the parent
   expect(view.getByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent('8 total');
   expect(craft).not.toHaveBeenCalled();
 });
+
+it('suspends a hidden owner during nested saving and releases its portal only after settlement', async () => {
+  const store = useBuildingStore();
+  vi.spyOn(store, 'canCraftRecipe').mockReturnValue({ ok: true });
+  let finish!: (value: { success: boolean; message: string }) => void;
+  const craft = vi.spyOn(store, 'craftRecipe').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const view = render(CraftCatalog);
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  await fireEvent.click(await view.findByRole('button', { name: 'How to make Iron' }));
+  await fireEvent.click(view.getByTestId(/^ingredient-craft-/));
+  await view.rerender({ enabled: false });
+  await nextTick();
+  expect(view.getByTestId('resource-recipe-guide')).toBeInTheDocument();
+  expect(view.queryByRole('dialog')).toBeNull();
+  const event = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true });
+  window.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(false);
+  finish({ success: true, message: 'Saved.' });
+  await waitFor(() => expect(view.queryByTestId('resource-recipe-guide')).toBeNull());
+  await view.rerender({ enabled: true });
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect(await view.findByRole('dialog', { name: 'Craft Wire' })).toBeVisible();
+  expect(view.getByTestId('craft-button-craft_wire')).toBeEnabled();
+  expect(craft).toHaveBeenCalledTimes(1);
+});
