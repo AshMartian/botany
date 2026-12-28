@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch, onMounted } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { ingredientId } from '@/models/machines/FactoryBays';
@@ -25,6 +25,7 @@ const stack = ref<Step[]>([]),
   message = ref(''),
   notice = ref('');
 const heading = ref<HTMLElement>();
+const root = ref<HTMLElement>();
 watch(saving, (value) => emit('pending', value), { flush: 'sync' });
 defineExpose({ pending: saving });
 const current = computed(() => stack.value[stack.value.length - 1]);
@@ -118,8 +119,19 @@ function choose(id: string) {
 }
 async function focusHeading() {
   await nextTick();
-  heading.value?.focus();
+  heading.value?.focus({ preventScroll: true });
+  // Replacing an ingredient view must not inherit the previous quote's scroll offset.
+  for (let parent = root.value?.parentElement; parent; parent = parent.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(parent).overflowY)) {
+      parent.scrollTop +=
+        (root.value?.getBoundingClientRect().top ?? 0) - parent.getBoundingClientRect().top;
+      break;
+    }
+  }
 }
+onMounted(() => {
+  void focusHeading();
+});
 function navigate(item: string, amount: number) {
   if (saving.value) return;
   if (stack.value.some((s) => s.item === ingredientId(item))) {
@@ -176,6 +188,7 @@ async function craft() {
 </script>
 <template>
   <section
+    ref="root"
     class="resource-guide"
     data-testid="resource-recipe-guide"
     aria-label="Ingredient recipe guide"
