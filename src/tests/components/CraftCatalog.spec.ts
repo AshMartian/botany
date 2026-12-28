@@ -129,3 +129,17 @@ it('keeps level and real full-pack guards visible without changing recipe costs'
   );
   expect(view.getByTestId('craft-button-' + scout.id)).toBeDisabled();
 });
+
+it('opens prerequisites inside the same catalog dialog and returns to the parent batch context', async () => {
+  const craft = vi.spyOn(useBuildingStore(), 'craftRecipe');
+  const view = render(CraftCatalog, { props: { batches: 4 } });
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  await fireEvent.click(await view.findByRole('button', { name: 'How to make Iron' }));
+  expect(view.getAllByRole('dialog')).toHaveLength(1);
+  expect(view.getByRole('heading', { name: 'Iron' })).toBeVisible();
+  await fireEvent.click(view.getByRole('button', { name: 'Back to Craft Wire' }));
+  expect(view.getByRole('button', { name: 'How to make Iron' })).toHaveFocus();
+  expect(view.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(4);
+  expect(view.getByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent('8 total');
+  expect(craft).not.toHaveBeenCalled();
+});

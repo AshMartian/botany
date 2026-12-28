@@ -6,6 +6,7 @@ const props = defineProps<{
   anchor: HTMLElement | null;
   label: string;
   id?: string;
+  dismissible?: boolean;
 }>();
 const emit = defineEmits<{ close: []; enter: []; leave: [] }>();
 const generatedId = `catalog-popover-${getCurrentInstance()?.uid ?? 'panel'}`;
@@ -94,6 +95,7 @@ function schedule() {
   });
 }
 function close() {
+  if (props.dismissible === false) return;
   const anchor = props.anchor;
   emit('close');
   void nextTick(() => {
@@ -126,7 +128,7 @@ function panelKey(event: KeyboardEvent) {
   }
 }
 function escape(event: KeyboardEvent) {
-  if (!props.open || event.key !== 'Escape') return;
+  if (!props.open || event.key !== 'Escape' || document.querySelector('.icon-select-popup')) return;
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
@@ -199,7 +201,12 @@ onBeforeUnmount(stop);
     >
       <header>
         <h3 :id="(id || generatedId) + '-title'">{{ label }}</h3>
-        <button type="button" :aria-label="'Close ' + label" @click="close">
+        <button
+          type="button"
+          :disabled="dismissible === false"
+          :aria-label="'Close ' + label"
+          @click="close"
+        >
           <WorldBuildIcon name="cancel" />
         </button>
       </header>

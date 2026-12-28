@@ -7,6 +7,7 @@ import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { categoryIcons } from './StructureIcons';
 import WorldSupply from './WorldSupply.vue';
+import ResourceRecipeGuide from './ResourceRecipeGuide.vue';
 import CatalogCard from './CatalogCard.vue';
 import CatalogGrid from './CatalogGrid.vue';
 import CatalogPopover from './CatalogPopover.vue';
@@ -36,6 +37,25 @@ const search = ref('');
 const availableOnly = ref(false);
 // A shortfall blocks construction but leaves planning and supply actions available.
 const choice = ref(props.current);
+const ingredient = ref<{ item: string; amount: number }>();
+const ingredientPending = ref(false);
+let ingredientName = '';
+function showIngredient(name: string, amount: number) {
+  pinned.value = true;
+  ingredientName = name;
+  ingredient.value = { item: materialId(name), amount };
+}
+async function returnToStructure() {
+  ingredient.value = undefined;
+  await nextTick();
+  [
+    ...(document
+      .getElementById('build-requirements')
+      ?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+  ]
+    .find((button) => button.getAttribute('aria-label') === 'How to make ' + ingredientName)
+    ?.focus();
+}
 const supplying = ref(false);
 const pinned = ref(false);
 const filtersOpen = ref(false);
@@ -50,19 +70,22 @@ function keepPopover() {
 }
 function leavePopover() {
   keepPopover();
-  if (!queueing.value && !pinned.value)
+  if (!queueing.value && !pinned.value && !ingredientPending.value)
     closeTimer = setTimeout(() => {
       popoverOpen.value = false;
       pinned.value = false;
     }, 180);
 }
 function closePopover() {
+  if (ingredientPending.value) return;
+  ingredient.value = undefined;
   keepPopover();
   dismissed.value = choice.value;
   popoverOpen.value = false;
   pinned.value = false;
 }
 function inspectCard(id: string, event: Event, explicit = false) {
+  if (ingredientPending.value) return;
   if (dismissed.value === id && !explicit) return;
   if (explicit) dismissed.value = '';
   keepPopover();
@@ -73,10 +96,11 @@ function inspectCard(id: string, event: Event, explicit = false) {
 function outside(event: PointerEvent) {
   if (
     popoverOpen.value &&
+    !ingredientPending.value &&
     !popoverAnchor.value?.contains(event.target as Node) &&
     !document.getElementById('build-requirements')?.contains(event.target as Node)
   )
-    popoverOpen.value = false;
+    closePopover();
 }
 onMounted(() => document.addEventListener('pointerdown', outside, true));
 onBeforeUnmount(() => {
@@ -112,7 +136,7 @@ const filtered = computed(() => {
   );
 });
 const active = computed(
-  () => filtered.value.find(({ bp }) => bp.id === choice.value) ?? filtered.value[0]
+  () => cards.value.find(({ bp }) => bp.id === choice.value) ?? filtered.value[0]
 );
 const production = useProductionStore();
 const auto = ref(true);
@@ -126,6 +150,8 @@ const supply = computed(() =>
 watch(
   () => active.value?.bp.id,
   () => {
+    if (ingredientPending.value) return;
+    ingredient.value = undefined;
     supplying.value = false;
     queueError.value = '';
     if (quote.value) quote.value.scrollTop = 0;
@@ -148,7 +174,11 @@ let lastScroll = 0;
 let touchDown = false;
 const dragging = ref(false);
 function carry(id: string, event: CatalogDrag) {
-  if (!dragging.value && (props.locked || queueing.value || event.phase !== 'move')) return;
+  if (
+    !dragging.value &&
+    (props.locked || ingredientPending.value || queueing.value || event.phase !== 'move')
+  )
+    return;
   if (!dragging.value) {
     lastScroll = rack.value?.scrollTop ?? 0;
     choice.value = id;
@@ -159,7 +189,7 @@ function carry(id: string, event: CatalogDrag) {
   emit('carry', id, event);
 }
 function plan(id: string) {
-  if (props.locked || queueing.value) return;
+  if (props.locked || queueing.value || ingredientPending.value) return;
   lastScroll = rack.value?.scrollTop ?? 0;
   popoverOpen.value = false;
   emit('choose', id);
@@ -177,6 +207,7 @@ function pointerDown(event: PointerEvent) {
   touch.value = touchDown;
 }
 watch([group, search, availableOnly], () => {
+  if (ingredientPending.value) return;
   filtersOpen.value = false;
   popoverOpen.value = false;
   if (rack.value) rack.value.scrollTop = 0;
@@ -219,7 +250,12 @@ function select(event: MouseEvent, id: string) {
 }
 function confirm(id: string) {
   const card = filtered.value.find((c) => c.bp.id === id);
-  if (props.locked || !card?.funded || (!card.usingKit && !materials.canFund(card.bp.resourceCost)))
+  if (
+    props.locked ||
+    ingredientPending.value ||
+    !card?.funded ||
+    (!card.usingKit && !materials.canFund(card.bp.resourceCost))
+  )
     return;
   plan(id);
 }
@@ -242,7 +278,10 @@ function clear() {
         <h2>
           <WorldBuildIcon name="structures" /> Structures <small>{{ filtered.length }}</small>
         </h2>
-        <label class="stock"><input type="checkbox" v-model="availableOnly" /> In budget</label>
+        <label class="stock"
+          ><input type="checkbox" v-model="availableOnly" :disabled="ingredientPending" /> In
+          budget</label
+        >
       </div>
       <span class="journey-note"
         >Journey order · all plans available. Prerequisites are guidance.</span
@@ -263,6 +302,7 @@ function clear() {
           aria-label="Search structures"
           :placeholder="touch ? 'Search' : 'Find a structure or material'"
           v-model="search"
+          :disabled="ingredientPending"
         />
       </label>
       <button v-if="group !== 'all' || availableOnly" class="reset" type="button" @click="clear">
@@ -270,6 +310,7 @@ function clear() {
       </button>
       <button
         class="filters"
+        :disabled="ingredientPending"
         type="button"
         aria-label="Structure filters"
         :aria-expanded="filtersOpen"
@@ -284,6 +325,7 @@ function clear() {
           :key="id"
           :aria-label="'Filter by ' + label"
           :aria-pressed="group === id"
+          :disabled="ingredientPending"
           @click="
             group = id;
             filtersOpen = false;
@@ -321,7 +363,7 @@ function clear() {
             aria-haspopup="dialog"
             :aria-expanded="popoverOpen && active?.bp.id === bp.id"
             :data-testid="'blueprint-' + bp.id"
-            :disabled="locked"
+            :disabled="locked || ingredientPending"
             @pointermove="hover($event, bp.id)"
             @pointerdown="pointerDown"
             @pointerleave="leavePopover"
@@ -344,16 +386,26 @@ function clear() {
     <CatalogPopover
       id="build-requirements"
       :open="popoverOpen && !!active && open"
+      :dismissible="!ingredientPending && !queueing"
       :anchor="popoverAnchor"
       :label="active?.bp.name ?? 'Structure details'"
       @close="closePopover"
       @enter="keepPopover"
       @leave="leavePopover"
     >
+      <ResourceRecipeGuide
+        v-if="ingredient"
+        :item="ingredient.item"
+        :amount="ingredient.amount"
+        :return-label="active?.bp.name ?? 'Structure'"
+        :enabled="!locked"
+        @back="returnToStructure"
+        @pending="ingredientPending = $event"
+      />
       <section
         class="structure-details"
         ref="quote"
-        v-if="active"
+        v-else-if="active"
         data-testid="blueprint-cost"
         :data-blueprint-id="active.bp.id"
       >
@@ -448,14 +500,17 @@ function clear() {
         <template v-else>
           <div class="cost-header"><b>Materials</b><span>Available / required</span></div>
           <div class="bill">
-            <span
+            <button
               v-for="row in active.cost"
               :key="row.name"
+              type="button"
+              :aria-label="'How to make ' + row.name"
               :class="{ short: row.stock < row.amount }"
+              @click="showIngredient(row.name, Math.max(1, row.amount - row.stock))"
             >
               <ResourceItemIcon :item="row.name" decorative />
               <span>{{ row.name }}</span> <b>{{ row.stock }} / {{ row.amount }}</b>
-            </span>
+            </button>
             <span v-if="!active.cost.length">No materials required</span>
           </div>
         </template>
@@ -474,7 +529,7 @@ function clear() {
   flex-wrap: wrap;
   gap: 4px;
 }
-.structure-details button {
+.structure-details :deep(button) {
   min-width: 44px;
   min-height: 44px;
   padding: 4px 8px;
@@ -504,13 +559,17 @@ function clear() {
   display: grid;
   gap: 6px;
 }
-.structure-details .bill > span {
+.structure-details .bill > button {
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  background: #17374780;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.structure-details .bill > span > span {
+.structure-details .bill > button > span {
   flex: 1;
 }
 .structure-details .bill .short {

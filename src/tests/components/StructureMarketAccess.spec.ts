@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { render, fireEvent, cleanup } from '@testing-library/vue';
+import { render, fireEvent, cleanup, waitFor } from '@testing-library/vue';
 import { createPinia, setActivePinia } from 'pinia';
 import StructureMarket from '@/views/gui/StructureMarket.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
+import { productionItem } from '@/models/machines/Production';
 vi.mock('@/views/gui/BlueprintTurntable.vue', () => ({ default: { template: '<span />' } }));
 vi.mock('idb', () => ({
   openDB: vi
@@ -65,4 +66,43 @@ it('still disables cards and planning while the catalog is locked', async () => 
   card.click();
   expect(ui.queryByTestId('blueprint-cost')).toBeNull();
   expect(ui.emitted().choose).toBeUndefined();
+});
+
+it('retains the same material guide through a pending craft and stock-dependent budget changes', async () => {
+  const b = useBuildingStore(),
+    inv = useInventoryStore();
+  inv.items = [productionItem('iron', 2), productionItem('regolith', 2)];
+  vi.spyOn(b, 'canCraftRecipe').mockReturnValue({ ok: true });
+  let finish!: (value: { success: boolean; message: string }) => void;
+  const craft = vi.spyOn(b, 'craftRecipe').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const view = render(StructureMarket, {
+    props: { current: 'storage_depot_01', open: true, locked: false },
+  });
+  await fireEvent.click(view.getByRole('checkbox', { name: 'In budget' }));
+  await fireEvent.focus(view.getByTestId('blueprint-storage_depot_01'));
+  await fireEvent.click(await view.findByRole('button', { name: 'How to make Iron' }));
+  expect(view.getAllByRole('dialog')).toHaveLength(1);
+  await fireEvent.click(view.getByTestId(/^ingredient-craft-/));
+  expect((view.getByRole('checkbox', { name: 'In budget' }) as HTMLInputElement).disabled).toBe(
+    true
+  );
+  inv.items = [];
+  expect(await view.findByRole('heading', { name: 'Iron' })).toBeTruthy();
+  finish({ success: true, message: 'Saved ingredient.' });
+  await waitFor(() =>
+    expect((view.getByRole('checkbox', { name: 'In budget' }) as HTMLInputElement).disabled).toBe(
+      false
+    )
+  );
+  await fireEvent.click(view.getByRole('button', { name: 'Back to Storage Zone' }));
+  expect(view.getByTestId('blueprint-cost').getAttribute('data-blueprint-id')).toBe(
+    'storage_depot_01'
+  );
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('How to make Iron');
+  expect(craft).toHaveBeenCalledTimes(1);
 });

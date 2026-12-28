@@ -87,3 +87,20 @@ it('removes Escape handling when closed or unmounted without closing the parent 
   window.dispatchEvent(e);
   expect(e.defaultPrevented).toBe(false);
 });
+
+it('keeps focus inside a saving dialog when dismissal is unavailable', async () => {
+  const target = anchor();
+  const view = render(CatalogPopover, {
+    props: { open: true, anchor: target, label: 'Saving ingredient', dismissible: false },
+    slots: { default: () => h('button', { 'data-testid': 'context' }, 'Current context') },
+  });
+  await nextTick();
+  const control = view.getByTestId('context');
+  control.focus();
+  expect(
+    (view.getByRole('button', { name: 'Close Saving ingredient' }) as HTMLButtonElement).disabled
+  ).toBe(true);
+  await fireEvent.keyDown(control, { key: 'Escape' });
+  expect(view.emitted().close).toBeUndefined();
+  expect(control).toHaveFocus();
+});
