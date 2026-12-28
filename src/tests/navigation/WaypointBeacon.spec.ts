@@ -28,6 +28,7 @@ beforeEach(() => {
   camera = new FreeCamera('view', new Vector3(0, 2, -5), scene);
   const player = MeshBuilder.CreateBox('playerFoot_test', {}, scene);
   player.position.y = 1;
+  player.ellipsoid.y = 0.89;
   vi.spyOn(SharedPlayerState.getInstance(), 'findPlayerMesh').mockReturnValue(player);
   vi.stubGlobal('terrainManager', { sampleHeightAtEngine: sample });
   WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 100));
@@ -59,6 +60,29 @@ it('turns with the camera while keeping the pin facing the player at a fixed loc
   scene.render();
   expect(scene.meshes.filter((m) => m.name.startsWith('waypoint-'))).toHaveLength(0);
   expect(scene.materials.filter((m) => m.name.startsWith('waypoint-'))).toHaveLength(0);
+});
+
+it('aims through the pin on screen, including below the arrow and up on a roof', () => {
+  // Project the actual tip and center, including their depth, into the camera plane.
+  function screen(point: Vector3) {
+    const view = Vector3.TransformCoordinates(point, camera.getViewMatrix());
+    return new Vector3(view.x / view.z, view.y / view.z, 0);
+  }
+  const clear = waypointGuide(scene, { x: 98, z: 105 });
+  for (const height of [0, 4]) {
+    sample.mockReturnValueOnce({ y: height });
+    scene.render();
+    const arrow = marker('arrow');
+    const center = screen(arrow.position);
+    const tip = screen(
+      Vector3.TransformCoordinates(new Vector3(0, 0.61, 0), arrow.getWorldMatrix())
+    );
+    const aim = tip.subtract(center).normalize();
+    const expected = screen(marker('pin').position).subtract(center).normalize();
+    expect(Math.sign(aim.y)).toBe(height === 0 ? -1 : 1);
+    expect(Vector3.Dot(aim, expected)).toBeGreaterThan(0.999);
+  }
+  clear();
 });
 
 it('keeps a heading across the seam, then shows only the pin on arrival after a rebase', () => {

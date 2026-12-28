@@ -144,7 +144,8 @@ export function waypointGuide(scene: Scene, target: MapPoint, siteId?: string) {
   const up = new Vector3(),
     forward = new Vector3(),
     pivot = new Vector3(),
-    viewHead = new Vector3();
+    viewHead = new Vector3(),
+    viewPin = new Vector3();
   const tilt = new Quaternion(),
     turn = new Quaternion();
   const arrowRotation = Quaternion.Identity(),
@@ -187,6 +188,38 @@ export function waypointGuide(scene: Scene, target: MapPoint, siteId?: string) {
     const yaw = Math.atan2(forward.x, forward.z);
     const pitch = -Math.asin(Math.min(1, Math.max(-1, forward.y)));
     const span = 2 * Math.tan(camera.fov / 2);
+    // Resolve the nearest equivalent longitude, including after a rebase.
+    const azimuth = yaw + bearing.radians;
+    const x = anchor?.x ?? foot.position.x + Math.sin(azimuth) * bearing.distance;
+    const z = anchor?.z ?? foot.position.z + Math.cos(azimuth) * bearing.distance;
+    const ground = anchor ? anchor.y + roof : window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
+    const loaded =
+      ground !== undefined && Number.isFinite(ground) && bearing.distance < camera.maxZ;
+    pin.setEnabled(loaded);
+    base.setEnabled(loaded);
+    Quaternion.RotationYawPitchRollToRef(yaw, pitch, 0, tilt);
+    if (loaded && ground !== undefined) {
+      base.position.set(x, ground + 0.06, z);
+      const size = Math.max(
+        0.36,
+        Math.min(6, Vector3.Distance(camera.globalPosition, base.position) * span * 0.068)
+      );
+      const rise = (anchor ? 0.36 : 1.06) + size * (0.93 + 0.085 * Math.sin(phase));
+      base.scaling.set(
+        Math.min(1.6, 0.68 + size * 0.4),
+        rise - size * 0.63,
+        Math.min(1.6, 0.68 + size * 0.4)
+      );
+      pin.position.set(x, base.position.y + rise, z);
+      pin.scaling.setAll(size);
+      Quaternion.RotationYawPitchRollToRef(
+        0.18 * Math.sin(phase * 0.7),
+        0,
+        0.05 * Math.sin(phase * 0.8),
+        turn
+      );
+      tilt.multiplyToRef(turn, pinRotation);
+    }
     // The player collider ends at the helmet. Lift along camera up so steep views
     // don't superimpose the pointer on the player's back.
     pivot.copyFrom(foot.position);
@@ -199,42 +232,23 @@ export function waypointGuide(scene: Scene, target: MapPoint, siteId?: string) {
       const rise = Math.min(size * 0.51, viewHead.z * span * 0.43 - viewHead.y);
       up.scaleToRef(rise, arrow.position);
       arrow.position.addInPlace(pivot);
-      // A shallow tilt keeps the compass readable even at a level horizon.
-      Quaternion.RotationYawPitchRollToRef(yaw, pitch + 0.44, 0, tilt);
-      Quaternion.RotationYawPitchRollToRef(0, 0, -bearing.radians, turn);
+      // Perspective divides by depth. Compare the two projected centers so
+      // a marker ahead but below the helmet actually points the arrow down.
+      // A point behind the camera would project backwards, so keep its bearing.
+      let angle = bearing.radians;
+      if (loaded) {
+        Vector3.TransformCoordinatesToRef(pin.position, camera.getViewMatrix(), viewPin);
+        if (viewPin.z > camera.minZ) {
+          const dx = viewPin.x / viewPin.z - viewHead.x / viewHead.z;
+          const dy = viewPin.y / viewPin.z - (viewHead.y + rise) / viewHead.z;
+          angle = Math.atan2(dx, dy);
+          // Let the pin take over when the two markers coincide.
+          if (Math.hypot(dx, dy) < span * 0.05) arrow.setEnabled(false);
+        }
+      }
+      Quaternion.RotationYawPitchRollToRef(0, 0, -angle, turn);
       tilt.multiplyToRef(turn, arrowRotation);
     }
-    // Resolve the nearest equivalent longitude, including after a rebase.
-    const azimuth = yaw + bearing.radians;
-    const x = anchor?.x ?? foot.position.x + Math.sin(azimuth) * bearing.distance;
-    const z = anchor?.z ?? foot.position.z + Math.cos(azimuth) * bearing.distance;
-    const ground = anchor ? anchor.y + roof : window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
-    const loaded =
-      ground !== undefined && Number.isFinite(ground) && bearing.distance < camera.maxZ;
-    pin.setEnabled(loaded);
-    base.setEnabled(loaded);
-    if (!loaded || ground === undefined) return;
-    base.position.set(x, ground + 0.06, z);
-    const size = Math.max(
-      0.36,
-      Math.min(6, Vector3.Distance(camera.globalPosition, base.position) * span * 0.068)
-    );
-    const rise = (anchor ? 0.36 : 1.06) + size * (0.93 + 0.085 * Math.sin(phase));
-    base.scaling.set(
-      Math.min(1.6, 0.68 + size * 0.4),
-      rise - size * 0.63,
-      Math.min(1.6, 0.68 + size * 0.4)
-    );
-    pin.position.set(x, base.position.y + rise, z);
-    pin.scaling.setAll(size);
-    Quaternion.RotationYawPitchRollToRef(yaw, pitch, 0, tilt);
-    Quaternion.RotationYawPitchRollToRef(
-      0.18 * Math.sin(phase * 0.7),
-      0,
-      0.05 * Math.sin(phase * 0.8),
-      turn
-    );
-    tilt.multiplyToRef(turn, pinRotation);
   });
   return () => {
     scene.onBeforeRenderObservable.remove(render);

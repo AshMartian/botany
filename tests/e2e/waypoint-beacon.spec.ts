@@ -79,6 +79,28 @@ test('3D waypoint follows a near and distant destination, hides and clears witho
 
   const near = await markGround(page, 5, -2);
   await expect.poll(() => inspect(page, near)).toEqual(visible);
+  // Regression: a compass pointed into the sky for this low, forward-left pin.
+  const aim = await page.evaluate(() => {
+    const scene = window.scene;
+    const arrow = scene.getMeshByName('waypoint-arrow');
+    const pin = scene.getMeshByName('waypoint-pin');
+    const camera = scene.activeCamera;
+    if (!arrow || !pin || !camera) throw new Error('Missing waypoint');
+    const screen = (p: typeof camera.globalPosition) => {
+      const v = p.clone();
+      p.applyRotationQuaternionToRef(camera.absoluteRotation.conjugate(), v);
+      return [v.x / v.z, v.y / v.z];
+    };
+    const origin = camera.globalPosition;
+    const center = screen(arrow.position.subtract(origin));
+    const end = screen(pin.position.subtract(origin));
+    const tip = screen(
+      arrow.position.add(arrow.getDirection(camera.upVector).scale(0.61)).subtract(origin)
+    );
+    const angle = ([x, y]: number[]) => Math.atan2(y - center[1], x - center[0]);
+    return Math.cos(angle(end) - angle(tip));
+  });
+  expect(aim).toBeGreaterThan(0.995);
   await page.screenshot({ path: info.outputPath('waypoint-near.png') });
   const behind = await markGround(page, -9, 4);
   await expect.poll(() => inspect(page, behind)).toMatchObject({ arrow: true, overHead: true });
