@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 
 test.beforeEach(async ({ context, baseURL }) => {
-  await installBenchmarkNetwork(context, { url: baseURL!, assets: await fixtureAssets() });
+  if (!baseURL) throw Error('Scanner story needs a configured game URL');
+  await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
 });
 async function enter(page: Page) {
   await page.goto('/?quality=low');
@@ -14,14 +15,78 @@ async function enter(page: Page) {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
       .$pinia._s;
     w.shovelQA = {
+      phases: [],
+      actions: [],
       stores,
       inv: stores.get('inventory'),
       building: stores.get('building'),
       colony: stores.get('colony'),
       production: stores.get('production'),
     };
+    const watched = new Set([
+      'withExclusiveAccess',
+      'addItem',
+      'equipItem',
+      'craftRecipe',
+      'confirmPlacement',
+      'transact',
+      'commitProductionDraft',
+    ]);
+    const record = (entry: object) => {
+      w.shovelQA.actions.push({ ...entry, at: performance.now() });
+      if (w.shovelQA.actions.length > 100) w.shovelQA.actions.shift();
+    };
+    for (const key of ['inventory', 'building', 'production'])
+      stores.get(key).$onAction(({ name, after, onError }: any) => {
+        if (!watched.has(name)) return;
+        const id = key + ':' + name + ':' + performance.now();
+        record({ id, status: 'start' });
+        after(() => record({ id, status: 'done' }));
+        onError((error: Error) => record({ id, status: 'error', error: error.message }));
+      });
   });
 }
+async function phase<T>(page: Page, name: string, operation: () => Promise<T>): Promise<T> {
+  return test.step(
+    name,
+    async () => {
+      await page.evaluate(
+        (name) => (window as any).shovelQA.phases.push({ name, at: performance.now() }),
+        name
+      );
+      return operation();
+    },
+    { timeout: 25000 }
+  );
+}
+test.afterEach(async ({ page }, info) => {
+  const diagnostics = await page
+    .evaluate(() => {
+      const w = window as any,
+        q = w.shovelQA;
+      return (
+        q && {
+          phases: q.phases,
+          actions: q.actions,
+          items: q.inv.items,
+          hand: q.inv.loadout.hand,
+          placement: {
+            active: q.building.isPlacing,
+            pending: q.building.isPlacementPending,
+            error: q.building.placementError,
+          },
+          survey: q.stores.get('survey-tool')?.$state,
+          aim: q.flagAim,
+          pointerLocked: !!document.pointerLockElement,
+        }
+      );
+    })
+    .catch(() => null);
+  await info.attach('scanner-story-diagnostics', {
+    body: JSON.stringify(diagnostics, null, 2),
+    contentType: 'application/json',
+  });
+});
 async function aim(page: Page) {
   return page.evaluate(() => {
     const w = window as any,
@@ -139,7 +204,10 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
   // A shovel has physical reach. Turn to fresh ground rather than strike below its envelope.
   await page.evaluate(() => {
     const head = (window as any).scene.meshes.find((m: any) => m.name.startsWith('playerHead_'));
-    head.rotation.y += 0.9;
+    const foot = (window as any).scene.getMeshByName(
+      'playerFoot_' + (window as any).shovelQA.inv.currentPlayerId
+    );
+    foot.rotation.y += 0.9;
     head.rotation.x = 0.65;
   });
   await page.waitForTimeout(400);
@@ -151,31 +219,50 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
     await page.keyboard.up('KeyF');
   }
   await page.screenshot({ path: info.outputPath('starter-shovel.png') });
-  const paid = await page.evaluate(async () => {
-    const w = window as any,
-      { inv, building, stores } = w.shovelQA;
-    const foot = w.scene.getMeshByName('playerFoot_' + inv.currentPlayerId);
-    const position = foot.position.clone();
-    position.x -= 8;
-    position.y = w.terrainManager.sampleHeightAtEngine(position.x, position.z).y;
-    const rotation = w.camera.babylonCamera.absoluteRotation.clone();
-    rotation.set(0, 0, 0, 1);
-    const before = building.getResourceCount('Regolith');
-    building.selectBlueprintToBuild('replicator_01');
-    building.setPlacementStatus(true);
-    const placed = await building.confirmPlacement(position, rotation);
-    if (!placed) throw Error('Paid Terr-B placement failed');
-    const debit = before - building.getResourceCount('Regolith');
-    // More loose starter feedstock, not a granted scanner/discovery/charge.
-    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('iron', 4));
-    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 2));
-    const wire = await building.craftRecipe('craft_wire');
-    const scanner = await building.craftRecipe('craft_scanner');
-    if (!wire.success || !scanner.success) throw Error('Paid scanner craft failed');
-    await inv.equipItem(inv.currentPlayerId, inv.getItemById('scanner').stackId);
-    return { debit, placed, next: stores.get('quests').next?.id };
-  });
+  const paid = await phase(page, 'Place Terr-B with collected Regolith', () =>
+    page.evaluate(async () => {
+      const w = window as any,
+        { inv, building, stores } = w.shovelQA;
+      const foot = w.scene.getMeshByName('playerFoot_' + inv.currentPlayerId);
+      const position = foot.position.clone();
+      position.x -= 8;
+      position.y = w.terrainManager.sampleHeightAtEngine(position.x, position.z).y;
+      const rotation = w.camera.babylonCamera.absoluteRotation.clone();
+      rotation.set(0, 0, 0, 1);
+      const before = building.getResourceCount('Regolith');
+      building.selectBlueprintToBuild('replicator_01');
+      building.setPlacementStatus(true);
+      const placed = await building.confirmPlacement(position, rotation);
+      return {
+        debit: before - building.getResourceCount('Regolith'),
+        placed,
+        next: stores.get('quests').next?.id,
+      };
+    })
+  );
   expect(paid).toMatchObject({ debit: 3, placed: true, next: 'ore-survey' });
+  await phase(page, 'Stage loose scanner feedstock', () =>
+    page.evaluate(async () => {
+      const { inv } = (window as any).shovelQA;
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('iron', 4));
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 2));
+    })
+  );
+  const wire = await phase(page, 'Craft paid Wire', () =>
+    page.evaluate(() => (window as any).shovelQA.building.craftRecipe('craft_wire'))
+  );
+  expect(wire.success, wire.message).toBe(true);
+  const scanner = await phase(page, 'Craft paid Portable Scanner', () =>
+    page.evaluate(() => (window as any).shovelQA.building.craftRecipe('craft_scanner'))
+  );
+  expect(scanner.success, scanner.message).toBe(true);
+  const equipped = await phase(page, 'Equip the owned scanner', () =>
+    page.evaluate(() => {
+      const { inv } = (window as any).shovelQA;
+      return inv.equipItem(inv.currentPlayerId, inv.getItemById('scanner').stackId);
+    })
+  );
+  expect(equipped).toBe(true);
   await page.waitForTimeout(800);
   await page.locator('#canvas').focus();
   await page.keyboard.press('KeyF');
@@ -197,15 +284,31 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
   expect(survey.charge).toBe(7);
   expect(survey.deposits).toBeGreaterThan(0);
   expect(survey.waters).toBeGreaterThan(0);
+  const mobile = await page.evaluate(() => (window as any).shovelQA.stores.get('app').isMobile);
+  if (mobile) {
+    // Return from the keyboard/trackpad driver to actual touch controls before auditing portrait.
+    await page.evaluate(() => document.exitPointerLock());
+    await page.locator('.tool-title').tap();
+    await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeVisible();
+  }
   const readout = page.getByTestId('resource-inspection');
   await expect(readout).toContainText('Subsurface water');
   await expect(readout).toContainText('L remaining');
-  await page.screenshot({ path: info.outputPath('water-inspection-desktop.png') });
+  await page.screenshot({
+    path: info.outputPath(mobile ? 'water-inspection-touch.png' : 'water-inspection-desktop.png'),
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(readout).toBeVisible();
   const bounds = await readout.boundingBox();
-  expect(bounds!.x).toBeGreaterThanOrEqual(0);
-  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+  if (!bounds) throw Error('Expected visible resource readout');
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
+  if (mobile) {
+    const dock = await page.locator('.gameplay-action-dock').boundingBox();
+    const jump = await page.getByRole('button', { name: 'Jump', exact: true }).boundingBox();
+    if (!dock || !jump) throw Error('Expected touch controls and action dock');
+    expect(dock.y + dock.height).toBeLessThanOrEqual(jump.y - 4);
+  }
   await page.screenshot({ path: info.outputPath('water-inspection-portrait.png') });
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => {
@@ -229,11 +332,29 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
         { flag } = w.shovelQA,
         cam = w.camera.babylonCamera;
       const head = w.scene.meshes.find((m: any) => m.name.startsWith('playerHead_'));
-      const point = flag.position.clone();
-      point.y += 0.76;
+      const fabric = flag.getChildMeshes().find((m: any) => m.name.endsWith('_survey_flag'));
+      fabric.computeWorldMatrix(true);
+      const point = fabric.getBoundingInfo().boundingBox.centerWorld.clone();
       const delta = point.subtract(cam.globalPosition);
-      head.rotation.y = Math.atan2(delta.x, delta.z);
+      const foot = w.scene.getMeshByName('playerFoot_' + w.shovelQA.inv.currentPlayerId);
+      foot.rotation.y = Math.atan2(delta.x, delta.z);
       head.rotation.x = -Math.atan2(delta.y, Math.hypot(delta.x, delta.z));
+      const hit = w.scene.pickWithRay(
+        cam.getForwardRay(48),
+        (m: any) => m.isPickable && !m.name.startsWith('ghost_')
+      );
+      w.shovelQA.flagAim = {
+        target: point.asArray(),
+        camera: cam.globalPosition.asArray(),
+        hit: hit?.pickedMesh?.name,
+        point: hit?.pickedPoint?.asArray(),
+        metadata: {
+          oreBeacon: hit?.pickedMesh?.metadata?.oreBeacon,
+          isTerrainChunk: hit?.pickedMesh?.metadata?.isTerrainChunk,
+        },
+        desired: [head.rotation.x, foot.rotation.y],
+        actual: [cam.rotation.x, cam.rotation.y],
+      };
     });
     await page.waitForTimeout(200);
     if ((await readout.allTextContents()).join(' ').includes('survey flag')) break;
