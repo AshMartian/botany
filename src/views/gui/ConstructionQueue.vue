@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import WorksiteReplan from './WorksiteReplan.vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { deliveryView } from '@/models/machines/BuildFreight';
@@ -74,6 +75,7 @@ const rows = computed(() =>
       kind: line?.kind ?? ('build' as const),
       text,
       blocked: !!(route?.blocked || issue),
+      replan: !line && issue === 'Ground changed · replan site',
       moving: !!route?.active && !waiting,
       percent: Math.floor(stats.fraction * 100),
     };
@@ -133,6 +135,7 @@ async function move(i: number, by: number) {
           ></span
         ><strong>{{ r.percent }}%</strong>
       </button>
+      <WorksiteReplan v-if="r.replan" class="replan" :id="r.id" :title="r.title || r.id" />
       <template v-if="rows.length > 1">
         <button
           :aria-label="'Move up ' + r.title"
@@ -203,6 +206,14 @@ small {
   gap: 2px;
   background: #102a3a;
   overflow: hidden;
+}
+.job {
+  flex-wrap: wrap;
+}
+.replan {
+  flex: 1 1 100%;
+  border-top: 1px solid #315364;
+  font-size: 12px;
 }
 .job.active,
 .job.hot {

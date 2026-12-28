@@ -1,3 +1,4 @@
+import { withBulkTerrainBarrier } from './TerrainWriteBarrier';
 import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
@@ -64,13 +65,41 @@ export default class TerrainModificationManager {
   public setScene(scene: BabylonScene): void {
     this.scene = scene;
   }
+  /** New bulk work uses existing support rules, without the legacy planner's paid re-plan path. */
+  public bulkProtection(): (x: number, z: number) => boolean {
+    return this.protectedSurface(undefined, true, true);
+  }
+  public async withBulkLocks<T>(
+    ids: readonly string[],
+    operation: () => Promise<T>,
+    writerIds: readonly string[] = ids
+  ): Promise<T> {
+    if (
+      this.isProcessing ||
+      ids.some(
+        (id) =>
+          this.modificationLocks.get(id) ||
+          this.pendingUpdates.get(id)?.size ||
+          this.updateTimers.has(id) ||
+          !this.findChunkMesh(id)
+      )
+    )
+      throw Error('Terrain work is still loading or another edit is pending.');
+    for (const id of ids) this.modificationLocks.set(id, true);
+    try {
+      return await withBulkTerrainBarrier(writerIds, operation);
+    } finally {
+      for (const id of ids) this.modificationLocks.set(id, false);
+    }
+  }
 
   /** Leave one vertex-spacing of support around placed structures so adjacent
    * scoops and placement blend skirts cannot undermine their foundations.
    */
   private protectedSurface(
     ignoreCenter?: { x: number; z: number },
-    dig = false
+    dig = false,
+    useGlobalAnchors = false
   ): (x: number, z: number) => boolean {
     const margin = this.chunkSize / (this.resolution - 1);
     const excavation = useProductionStore().data.excavation;
@@ -83,7 +112,13 @@ export default class TerrainModificationManager {
             Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) > 0.001)
       )
       .map((site) => ({
-        ...site.position,
+        ...(useGlobalAnchors && site.globalPosition
+          ? {
+              x: site.globalPosition.x - WorldManager.getGlobalPlayerPosition().x,
+              y: site.globalPosition.y,
+              z: site.globalPosition.z - WorldManager.getGlobalPlayerPosition().z,
+            }
+          : site.position),
         footprint: site.foundationFootprint,
         yaw: rotationYaw(site.rotation),
         radius:

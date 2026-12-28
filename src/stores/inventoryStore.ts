@@ -1,5 +1,10 @@
 import { shovelModes, type ShovelMode } from '@/models/terrain/ShovelBrush';
 import {
+  EARTHWORK_LEDGER_KEY,
+  restoreEarthworkLedger,
+  type EarthworkLedger,
+} from '@/models/machines/EarthworkLedger';
+import {
   CONSTRUCTION_PAYMENTS_KEY,
   restoreConstructionPayments,
   type ConstructionPayments,
@@ -104,6 +109,7 @@ export function planInventoryAddition(
 }
 
 export interface ProductionDraft {
+  earthworks?: EarthworkLedger;
   production: ProductionState;
   items: InventoryItemWithPosition[];
   polarSpent: Record<string, number>;
@@ -349,7 +355,8 @@ export const useInventoryStore = defineStore('inventory', {
     async commitProductionDraft(
       playerId: string,
       operation: (draft: ProductionDraft) => string,
-      includeConstruction = false
+      includeConstruction = false,
+      includeEarthworks = false
     ): Promise<ProductionCommitResult> {
       const resolved = this.resolvePlayerId(playerId);
       if (!resolved.ok || !resolved.playerId)
@@ -361,14 +368,16 @@ export const useInventoryStore = defineStore('inventory', {
         void tx.done.catch(() => undefined);
         const inventories = tx.objectStore(STORE_NAME),
           ledger = tx.objectStore(POLAR_STORE);
-        const [saved, savedProduction, records, constructionPayments] = await Promise.all([
-          inventories.get(resolved.playerId),
-          inventories.get('terraform-production-v1'),
-          ledger.getAll(),
-          includeConstruction
-            ? inventories.get(CONSTRUCTION_PAYMENTS_KEY)
-            : Promise.resolve(undefined),
-        ]);
+        const [saved, savedProduction, records, constructionPayments, earthworks] =
+          await Promise.all([
+            inventories.get(resolved.playerId),
+            inventories.get('terraform-production-v1'),
+            ledger.getAll(),
+            includeConstruction
+              ? inventories.get(CONSTRUCTION_PAYMENTS_KEY)
+              : Promise.resolve(undefined),
+            includeEarthworks ? inventories.get(EARTHWORK_LEDGER_KEY) : Promise.resolve(undefined),
+          ]);
         if (saved !== undefined && !Array.isArray(saved))
           throw new Error('Invalid saved inventory.');
         const polarSpent: Record<string, number> = {};
@@ -383,6 +392,7 @@ export const useInventoryStore = defineStore('inventory', {
           polarSpent[record.key] = record.spent;
         }
         const draft: ProductionDraft = {
+          ...(includeEarthworks ? { earthworks: restoreEarthworkLedger(earthworks) } : {}),
           production: restoreProduction(savedProduction),
           items: toPlainInventoryItems(saved ?? this.items),
           polarSpent: { ...polarSpent },
@@ -402,6 +412,8 @@ export const useInventoryStore = defineStore('inventory', {
             restoreConstructionPayments(draft.constructionPayments),
             CONSTRUCTION_PAYMENTS_KEY
           );
+        if (includeEarthworks)
+          await inventories.put(restoreEarthworkLedger(draft.earthworks), EARTHWORK_LEDGER_KEY);
         for (const [key, spent] of Object.entries(draft.polarSpent)) {
           if (
             !key.startsWith('polar-v1:') ||
@@ -444,6 +456,21 @@ export const useInventoryStore = defineStore('inventory', {
     },
 
     /** Read only inside exclusive construction access, before opening an edit transaction. */
+    async readEarthworks(): Promise<EarthworkLedger> {
+      const db = await getInventoryDB();
+      return restoreEarthworkLedger(await db.get(STORE_NAME, EARTHWORK_LEDGER_KEY));
+    },
+    /** One queue slot covers reserve, external terrain persistence, and final settlement. */
+    async withExclusiveEarthworkAccess<T>(
+      playerId: string,
+      operation: (
+        commit: (edit: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>
+      ) => Promise<T>
+    ): Promise<T> {
+      return enqueueInventory(this, () =>
+        operation((edit) => this.commitProductionDraft(playerId, edit, false, true))
+      );
+    },
     async readConstructionPayments(): Promise<ConstructionPayments> {
       const db = await getInventoryDB();
       return restoreConstructionPayments(await db.get(STORE_NAME, CONSTRUCTION_PAYMENTS_KEY));

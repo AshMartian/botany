@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import FlowGlyph from './FlowGlyph.vue';
+import TerrainEarthworksPanel from './TerrainEarthworksPanel.vue';
+import { DroneFollow } from '@/services/DroneFollow';
+import { bulkOutlineIssue } from '@/models/terrain/BulkEarthworksOutline';
+import { reactive } from 'vue';
 import LineEndpoints from './LineEndpoints.vue';
 import LineMaterials from './LineMaterials.vue';
 import PipeFluid from './PipeFluid.vue';
@@ -75,7 +79,7 @@ import WorldStation from './WorldStation.vue';
 import WorldFlow from './WorldFlow.vue';
 
 const roads = ref<InstanceType<typeof RoadTools>>();
-type Mode = 'road' | 'haul' | 'inspect' | 'structure' | LineKind;
+type Mode = 'earthwork' | 'road' | 'haul' | 'inspect' | 'structure' | LineKind;
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore(),
@@ -123,7 +127,7 @@ const entry = buildings.worldBuild;
 if (!entry) throw new Error('Cannot start the camera outside build mode.');
 const origin = WorldManager.getGlobalPlayerPosition(),
   center = materials.center();
-const home = { x: center.x - origin.x, y: center.y, z: center.z - origin.z };
+const home = reactive({ x: center.x - origin.x, y: center.y, z: center.z - origin.z });
 const sites = computed(() =>
   buildings.placedBuildings.filter((s) => distance(home, s.position) <= 80)
 );
@@ -135,8 +139,11 @@ const selected = ref(entry.focusId),
   station = computed(() => find(selected.value));
 const mixing = ref(false),
   showSupply = ref(false);
+const earthworkBusy = ref(false);
+const followPaused = ref(false);
+const followStatus = ref({ state: 'idle', message: '', remaining: 0 });
 const locked = computed(
-  () => buildings.isPlacementPending || plan.pending || mixing.value || !!roads.value?.busy
+  () => buildings.isPlacementPending || plan.pending || mixing.value || earthworkBusy.value || !!roads.value?.busy
 );
 const message = ref(''),
   cameraMode = ref<'pan' | 'orbit' | 'pick'>('pick');
@@ -152,9 +159,10 @@ const pad = computed(() =>
 const drawing = ref(false);
 const corners = ref<Point2[]>([]);
 const snapPoints = ref(false);
-const outlineError = computed(() => outlineIssue(corners.value));
+const naturalTerrain = computed(() => mode.value === 'earthwork');
+const outlineError = computed(() => naturalTerrain.value ? bulkOutlineIssue(corners.value) : outlineIssue(corners.value));
 const outline = computed(() =>
-  drawing.value && !outlineError.value ? outlinePlan(corners.value) : undefined
+  drawing.value && !naturalTerrain.value && !outlineError.value ? outlinePlan(corners.value) : undefined
 );
 const isPad = computed(() => mode.value === 'structure' && blueprint.value === padId);
 const cornerHandles = computed(() => corners.value.map((p) => project(p, 0.38)));
@@ -173,7 +181,18 @@ function drawPad() {
   corners.value = vertices;
   drawing.value = true;
 }
+function openEarthworks() {
+  if (locked.value) return;
+  change('earthwork');
+  drawing.value = true;
+  view?.showReach(14);
+  refresh();
+}
 function closeOutline() {
+  if (naturalTerrain.value) {
+    if (!locked.value && !outlineError.value) drawing.value = false;
+    return;
+  }
   if (locked.value || !outline.value || !buildings.worldBuild) return;
   const { center, shape } = outline.value;
   drawing.value = false;
@@ -183,7 +202,7 @@ function closeOutline() {
 }
 function tapCorner(i: number) {
   if (locked.value) return;
-  if (i === 0 && outline.value) closeOutline();
+  if (i === 0 && (outline.value || (naturalTerrain.value && !outlineError.value))) closeOutline();
   else corners.value.splice(i, 1);
 }
 async function craft(recipe: string, batches = 1) {
@@ -382,7 +401,7 @@ const invalid = computed(() =>
 );
 const preview = computed(() => {
   if (mode.value === 'road') return roads.value?.outline ?? [];
-  if (drawing.value) {
+  if (drawing.value || naturalTerrain.value) {
     const points = corners.value.slice();
     if (points.length >= 3) points.push(points[0]);
     return points;
@@ -407,6 +426,8 @@ const preview = computed(() => {
 });
 let view: ConstructionView | undefined;
 let controls: DroneControls | undefined;
+let follower: DroneFollow | undefined;
+watch(locked, busy => { if (busy) follower?.stop('Robot paused while work is being saved.'); }, {flush:'sync'});
 const altitude = ref(0);
 const flying = ref(false);
 const revision = ref(0);
@@ -436,7 +457,7 @@ function draw() {
 watch([preview, invalid, tool], draw);
 const reach = computed(() => placementReach(design.value));
 watch([mode, reach, marketOpen], ([next, radius, browsing]) =>
-  view?.showReach(browsing ? 0 : next === 'structure' ? radius : next === 'road' ? 80 : 0)
+  view?.showReach(browsing ? 0 : next === 'earthwork' ? 14 : next === 'structure' ? radius : next === 'road' ? 80 : 0)
 );
 function project(p: Point2, h = 0, y?: number) {
   revision.value;
@@ -852,6 +873,8 @@ function cancelPlacement() {
 }
 function change(next: Mode, focus = '') {
   if (locked.value) return;
+  view?.resetUserAdjustment();
+  follower?.stop('');
   illuminate();
   litSite.value=undefined;
   tracking.value='';
@@ -1472,6 +1495,7 @@ watch(
   }
 );
 const guidance = computed(() => {
+  if (naturalTerrain.value) return 'Draw an area inside Terr-A’s 14 m work ring. Close the outline, review cut and fill, then apply. Pan beyond reach to guide Terr-A over. Concrete pads are a separate option.';
   if (mode.value === 'road')
     return 'Freight roads carry haulers in both directions. Add an arm to a junction or draw across a road for a roundabout. Raise the span to pass over it. Switch to Pan or hold Shift to move the view.';
   if (mode.value === 'haul') return haulIssue.value || haulTip.value;
@@ -1651,7 +1675,7 @@ function move(e: PointerEvent) {
     roads.value?.pick(p, g.start, g.roadHandle);
     return;
   }
-  if (mode.value === 'structure') {
+  if (mode.value === 'structure' || naturalTerrain.value) {
     if (drawing.value) {
       if (g.corner !== undefined) corners.value[g.corner] = mark(p);
       return;
@@ -1736,7 +1760,7 @@ function up(e: PointerEvent, cancel = false) {
     );
     return;
   }
-  if (mode.value === 'structure') {
+  if (mode.value === 'structure' || naturalTerrain.value) {
     if (drawing.value) {
       if (g.corner !== undefined) {
         if (!g.moved) tapCorner(g.corner);
@@ -1746,6 +1770,7 @@ function up(e: PointerEvent, cancel = false) {
       else corners.value.push(mark(p));
       return;
     }
+    if (naturalTerrain.value) return;
     if (size) void position(size.point, size.shape);
     else if (p) void position(p);
     else message.value = 'Choose loaded terrain within reach.';
@@ -1867,11 +1892,27 @@ function key(e: KeyboardEvent) {
 let roverTimer: number;
 onMounted(() => {
   roverTimer = window.setInterval(() => {
+    const actual = materials.center();
+    const nowOrigin = WorldManager.getGlobalPlayerPosition();
+    const x = actual.x - nowOrigin.x, z = actual.z - nowOrigin.z;
+    if (Math.hypot(x - home.x, z - home.z) > 0.02 || Math.abs(actual.y - home.y) > 0.02) {
+      Object.assign(home, {x, y: actual.y, z});
+      view?.setHome(home);
+      refresh();
+    }
+    if (view && follower) {
+      followStatus.value = {...follower.update({focus: view.focus, reach: naturalTerrain.value ? 14 : reach.value, enabled: (naturalTerrain.value || mode.value === 'structure') && !marketOpen.value && !floorOpen.value && !buildings.isBuildModeActive && !locked.value && !gesture, userAdjusted: view.userAdjusted, paused: followPaused.value})};
+    }
     if (mode.value === 'inspect' && sites.value.some((s) => s.blueprintId === 'hauler_01'))
       roverTick.value++;
   }, 100);
   surfaceElement.value?.focus({ preventScroll: true });
   view = new ConstructionView(window.scene, home);
+  follower = new DroneFollow(window.scene);
+  if (surfaceElement.value) Object.defineProperty(surfaceElement.value, 'earthworkView', {configurable:true,value:{
+    project:(point:Point2) => { const projected=view?.project(point,0.05); return projected ? {...projected} : null; },
+    snapshot:()=>({home:{...home},focus:view?.focus,reach:naturalTerrain.value?14:reach.value,follow:{...followStatus.value},diagnostics:follower?.diagnostics,mode:mode.value,drawnPoints:corners.value.map(p=>({...p}))})
+  }});
   window.miniMap?.hide();
   view.setViewport(workingWidth());
   if (a.value && b.value) {
@@ -1909,6 +1950,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', resetControls);
   if (controls) window.removeEventListener('keyup', controls.keyUp, true);
   controls?.reset();
+  if (surfaceElement.value) Reflect.deleteProperty(surfaceElement.value, 'earthworkView');
+  follower?.dispose();
+  follower = undefined;
   view?.dispose(true, () => window.miniMap?.show());
   view = undefined;
   if (buildings.worldBuild) buildings.exitWorldBuild();
@@ -2014,10 +2058,10 @@ onBeforeUnmount(() => {
           v-for="(style, i) in cornerHandles"
           :key="i"
           class="pin handle corner"
-          :class="{ chosen: i === 0 && !!outline }"
+          :class="{ chosen: i === 0 && (!!outline || (naturalTerrain && !outlineError)) }"
           :data-corner="i"
           :style="style"
-          :aria-label="i === 0 && outline ? 'Close at first corner' : 'Remove corner ' + (i + 1)"
+          :aria-label="i === 0 && (outline || (naturalTerrain && !outlineError)) ? 'Close at first corner' : 'Remove corner ' + (i + 1)"
           @click="!$event.detail && tapCorner(i)"
         >
           {{ i + 1 }}
@@ -2110,8 +2154,8 @@ onBeforeUnmount(() => {
             Structures
           </button>
           <button
-            :aria-pressed="!marketOpen && mode === 'structure' && blueprint === padId"
-            @click="chooseBlueprint(padId)"
+            :aria-pressed="naturalTerrain || (!marketOpen && mode === 'structure' && blueprint === padId)"
+            @click="openEarthworks"
           >
             <WorldBuildIcon name="terrain" />
             Terrain
@@ -2181,6 +2225,8 @@ onBeforeUnmount(() => {
         label="Camera controls"
         text="Pan with WASD, arrows or right drag. Middle drag to orbit. Scroll to zoom. On touch, move two fingers together, pinch or twist."
       />
+      <button v-if="naturalTerrain || mode === 'structure'" :aria-pressed="!followPaused" :disabled="locked" @click="followPaused = !followPaused" title="Terr-A walks toward the drone focus when it leaves the work ring" data-testid="drone-follow-toggle"><WorldBuildIcon name="robot" />{{ followPaused ? 'Follow off' : 'Follow on' }}</button>
+      <span v-if="followStatus.message" class="follow-status" role="status" data-testid="drone-follow-status">{{ followStatus.message }}</span>
     </aside>
     <div v-if="mode === 'structure'" v-show="marketOpen && !flying && !buildings.isBuildModeActive" class="market-frame">
       <StructureMarket @carry="carryStructure" @track="trackSupply" :current="blueprint" :open="marketOpen" :locked="locked" @choose="chooseBlueprint" @make="craft" @survey="consoleFor('')"/>
@@ -2234,7 +2280,9 @@ onBeforeUnmount(() => {
         role="status"
       >
         <strong>{{
-          mode === 'road'
+          naturalTerrain
+              ? 'Regolith earthworks'
+              : mode === 'road'
               ? 'Freight roads'
               : mode === 'structure'
                 ? design.name
@@ -2248,7 +2296,7 @@ onBeforeUnmount(() => {
         <span
           v-else-if="
             routing ||
-            mode === 'structure' ||
+            mode === 'structure' || naturalTerrain ||
             (mode === 'inspect' && !sites.length)
           "
           class="next-step"
@@ -2274,6 +2322,11 @@ onBeforeUnmount(() => {
           Back
         </button>
       </div>
+      <section v-if="naturalTerrain || isPad" class="terrain-material" aria-label="Terrain material">
+        <button :aria-pressed="naturalTerrain" :disabled="locked" @click="openEarthworks"><WorldBuildIcon name="terrain" />Regolith</button>
+        <button :aria-pressed="isPad" :disabled="locked" @click="chooseBlueprint(padId)"><WorldBuildIcon name="shapes" />Concrete pad</button>
+      </section>
+      <TerrainEarthworksPanel v-if="naturalTerrain" :points="corners" :player="home" :drawing="drawing" :outline-issue="outlineError" :snap="snapPoints" @update:snap="snapPoints = $event" @close="closeOutline" @edit="drawing = true" @reset="corners = []; drawing = true" @undo="corners.pop()" @busy="earthworkBusy = $event" @applied="refresh" />
       <RoadTools v-if="mode === 'road'" ref="roads" :locked="locked" @mix="craft('mix_concrete')" />
       <template v-if="mode === 'inspect'">
         <ConstructionQueue ref="queuePanel" v-if="orders.length && !station && (!tracking||tracked?.work)" :orders="orders" :name="name" :active="tracking" :lit="litSite" @light="lightSite" @choose="trackSupply"/>
@@ -3584,4 +3637,8 @@ footer :deep(.row + .row),
     max-height: min(52dvh, max(207px, calc(36dvh - 54px)));
   }
 }
+</style>
+
+<style scoped>
+.terrain-material{display:flex;gap:8px;padding:8px 0;border-bottom:1px solid #8ddce53b}.terrain-material button{flex:1;min-height:44px}.terrain-material button[aria-pressed="true"]{background:#256074;color:#eaffff}.follow-status{max-width:180px;font:12px/1.4 system-ui;white-space:normal}@media(max-width:540px){.follow-status{max-width:100px;font-size:11px}}
 </style>

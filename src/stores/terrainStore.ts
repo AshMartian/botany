@@ -1,3 +1,4 @@
+import { trackTerrainWrite } from '@/models/terrain/TerrainWriteBarrier';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
@@ -78,34 +79,91 @@ function getTerrainDB(): Promise<IDBPDatabase> {
 }
 
 // Helper functions for IndexedDB operations
-async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
+interface TerrainWriteIntent {
+  vertices?: { x: number; y: number; properties: Partial<VertexProperties> }[];
+  splats?: SplatOverride[];
+  resource?: { id: string; properties: Partial<ResourceNode> };
+  baseGrid?: Float32Array;
+}
+/** All ordinary writers merge explicit field deltas against the latest durable record in one transaction.
+ * A paint/resource write queued around a bulk CAS can never put an older height/base snapshot back. */
+async function saveToIndexedDB(
+  chunkId: string,
+  chunkData: TerrainChunkData,
+  intent?: TerrainWriteIntent
+): Promise<TerrainChunkData> {
+  const raw = toRaw(chunkData);
+  const patch = intent
+    ? {
+        vertices: intent.vertices?.map((v) => ({
+          x: v.x,
+          y: v.y,
+          properties: { ...toRaw(v.properties) },
+        })),
+        splats: intent.splats?.map((v) => ({ ...toRaw(v) })),
+        resource: intent.resource
+          ? { id: intent.resource.id, properties: { ...toRaw(intent.resource.properties) } }
+          : undefined,
+        baseGrid: intent.baseGrid?.slice(),
+      }
+    : undefined;
+  const template: TerrainChunkData = {
+    chunkId,
+    width: raw.width,
+    height: raw.height,
+    defaultVertexData: { ...toRaw(raw.defaultVertexData) },
+    vertexData: [],
+    resourceNodes: raw.resourceNodes.map((n) => ({ ...toRaw(n) })),
+    updatedAt: raw.updatedAt,
+  };
+  const db = await getTerrainDB(),
+    tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
   try {
-    const db = await getTerrainDB();
-    const rawChunk = toRaw(chunkData);
-
-    // Create a clean, plain-object serializable copy (stripped of Vue reactive proxies) for IndexedDB
-    const cleanData: TerrainChunkData = {
-      chunkId: rawChunk.chunkId,
-      width: rawChunk.width,
-      height: rawChunk.height,
-      defaultVertexData: { ...toRaw(rawChunk.defaultVertexData) },
-      vertexData: (rawChunk.vertexData || []).map((v) => ({ ...toRaw(v) })),
-      resourceNodes: (rawChunk.resourceNodes || []).map((r) => ({ ...toRaw(r) })),
-      updatedAt: rawChunk.updatedAt,
-    };
-
-    if (rawChunk.baseGrid) cleanData.baseGrid = rawChunk.baseGrid;
-
-    if (rawChunk.splatOverrides && rawChunk.splatOverrides.length > 0) {
-      cleanData.splatOverrides = rawChunk.splatOverrides.map((s) => {
-        const rawS = toRaw(s);
-        return { idx: rawS.idx, r: rawS.r, g: rawS.g };
-      });
+    const current = (await tx.store.get(chunkId)) as TerrainChunkData | undefined;
+    const next: TerrainChunkData = current ?? template;
+    if (!patch && current) {
+      await tx.done;
+      return current;
     }
-
-    await db.put(STORE_NAME, cleanData, chunkId);
-  } catch (e) {
-    console.error('Failed to save terrain chunk to IndexedDB:', e);
+    if (patch?.vertices) {
+      const map = new Map(next.vertexData.map((v) => [v.x + ',' + v.y, v]));
+      const defaults = { ...next.defaultVertexData } as Partial<VertexProperties>;
+      delete defaults.height; // Soil deltas cannot create an implicit absolute-height override.
+      for (const v of patch.vertices) {
+        const key = v.x + ',' + v.y;
+        map.set(key, {
+          ...defaults,
+          ...map.get(key),
+          x: v.x,
+          y: v.y,
+          ...v.properties,
+        });
+      }
+      next.vertexData = [...map.values()];
+    }
+    if (patch?.splats) {
+      const map = new Map((next.splatOverrides ?? []).map((v) => [v.idx, v]));
+      for (const v of patch.splats) map.set(v.idx, v);
+      next.splatOverrides = [...map.values()];
+    }
+    if (patch?.resource) {
+      const node = next.resourceNodes.find((n) => n.nodeId === patch.resource!.id);
+      if (node) Object.assign(node, patch.resource.properties);
+    }
+    if (patch?.baseGrid && !next.baseGrid) next.baseGrid = patch.baseGrid;
+    next.updatedAt = new Date().toISOString();
+    await tx.store.put(next, chunkId);
+    await tx.done;
+    return next;
+  } catch (error) {
+    try {
+      tx.abort();
+    } catch {
+      /*Already ended.*/
+    }
+    await tx.done.catch(() => undefined);
+    throw error;
   }
 }
 
@@ -150,8 +208,16 @@ export const useTerrainStore = defineStore('terrain', {
         const db = await getTerrainDB();
         let cursor = await db.transaction(STORE_NAME).store.openCursor();
         while (cursor) {
+          // Bulk-work idempotency markers are not terrain data.
+          if (typeof cursor.key !== 'string' || !/^\d+_\d+$/.test(cursor.key)) {
+            cursor = await cursor.continue();
+            continue;
+          }
           const data = cursor.value as TerrainChunkData;
-          if (data.splatOverrides?.some((texel) => texel.r > 0 || texel.g > 0) && !this.chunks[data.chunkId]) {
+          if (
+            data.splatOverrides?.some((texel) => texel.r > 0 || texel.g > 0) &&
+            !this.chunks[data.chunkId]
+          ) {
             this.chunks[data.chunkId] = data;
           }
           cursor = await cursor.continue();
@@ -264,19 +330,23 @@ export const useTerrainStore = defineStore('terrain', {
      * Mark a resource node as mined
      */
     async mineResourceNode(chunkId: string, nodeId: string): Promise<void> {
-      const chunk = this.chunks[chunkId];
-      if (!chunk) return;
+      return trackTerrainWrite(chunkId, async () => {
+        const chunk = this.chunks[chunkId];
+        if (!chunk) return;
 
-      const nodeIndex = chunk.resourceNodes.findIndex((node) => node.nodeId === nodeId);
-      if (nodeIndex === -1) return;
+        const nodeIndex = chunk.resourceNodes.findIndex((node) => node.nodeId === nodeId);
+        if (nodeIndex === -1) return;
 
-      // Update the node
-      chunk.resourceNodes[nodeIndex].mined = true;
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
+        // Update the node
+        chunk.resourceNodes[nodeIndex].mined = true;
+        chunk.updatedAt = new Date().toISOString();
+        this.lastUpdated = chunk.updatedAt;
 
-      // Save to IndexedDB
-      await saveToIndexedDB(chunkId, chunk);
+        // Save to IndexedDB
+        this.chunks[chunkId] = await saveToIndexedDB(chunkId, chunk, {
+          resource: { id: nodeId, properties: { mined: true } },
+        });
+      });
     },
 
     /**
@@ -287,46 +357,52 @@ export const useTerrainStore = defineStore('terrain', {
       nodeId: string,
       updates: Partial<ResourceNode>
     ): Promise<void> {
-      const chunk = this.chunks[chunkId];
-      if (!chunk) return;
+      return trackTerrainWrite(chunkId, async () => {
+        const chunk = this.chunks[chunkId];
+        if (!chunk) return;
 
-      const nodeIndex = chunk.resourceNodes.findIndex((node) => node.nodeId === nodeId);
-      if (nodeIndex === -1) return;
+        const nodeIndex = chunk.resourceNodes.findIndex((node) => node.nodeId === nodeId);
+        if (nodeIndex === -1) return;
 
-      // Update the node
-      chunk.resourceNodes[nodeIndex] = {
-        ...chunk.resourceNodes[nodeIndex],
-        ...updates,
-      };
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
+        // Update the node
+        chunk.resourceNodes[nodeIndex] = {
+          ...chunk.resourceNodes[nodeIndex],
+          ...updates,
+        };
+        chunk.updatedAt = new Date().toISOString();
+        this.lastUpdated = chunk.updatedAt;
 
-      // Save to IndexedDB
-      await saveToIndexedDB(chunkId, chunk);
+        // Save to IndexedDB
+        this.chunks[chunkId] = await saveToIndexedDB(chunkId, chunk, {
+          resource: { id: nodeId, properties: updates },
+        });
+      });
     },
 
     /**
      * Get an existing chunk or create a new one if it doesn't exist
      */
     async getOrCreateChunk(chunkX: number, chunkY: number): Promise<TerrainChunkData> {
-      const chunkId = `${chunkX}_${chunkY}`;
+      return trackTerrainWrite(chunkX + '_' + chunkY, async () => {
+        const chunkId = `${chunkX}_${chunkY}`;
 
-      // Check memory cache first
-      if (this.chunks[chunkId]) {
+        // Check memory cache first
+        if (this.chunks[chunkId]) {
+          return this.chunks[chunkId];
+        }
+
+        // Try loading from IndexedDB
+        const loadedChunk = await loadFromIndexedDB(chunkId);
+        if (loadedChunk) {
+          this.chunks[chunkId] = loadedChunk;
+          return loadedChunk;
+        }
+
+        // Generate new chunk if not found
+        const newChunk = await this.generateNewChunk(chunkX, chunkY);
+        this.chunks[chunkId] = await saveToIndexedDB(chunkId, newChunk);
         return this.chunks[chunkId];
-      }
-
-      // Try loading from IndexedDB
-      const loadedChunk = await loadFromIndexedDB(chunkId);
-      if (loadedChunk) {
-        this.chunks[chunkId] = loadedChunk;
-        return loadedChunk;
-      }
-
-      // Generate new chunk if not found
-      const newChunk = await this.generateNewChunk(chunkX, chunkY);
-      await saveToIndexedDB(chunkId, newChunk);
-      return newChunk;
+      });
     },
 
     /**
@@ -338,59 +414,63 @@ export const useTerrainStore = defineStore('terrain', {
       y: number,
       properties: Partial<VertexProperties>
     ): Promise<void> {
-      let chunk = this.chunks[chunkId];
-      if (!chunk) {
-        // Try to load from IndexedDB first
-        const loadedChunk = await loadFromIndexedDB(chunkId);
-        if (loadedChunk) {
-          this.chunks[chunkId] = loadedChunk;
-          chunk = loadedChunk;
-        } else {
-          console.warn(`Cannot update vertex data: Chunk ${chunkId} not found`);
-          return;
+      return trackTerrainWrite(chunkId, async () => {
+        let chunk = this.chunks[chunkId];
+        if (!chunk) {
+          // Try to load from IndexedDB first
+          const loadedChunk = await loadFromIndexedDB(chunkId);
+          if (loadedChunk) {
+            this.chunks[chunkId] = loadedChunk;
+            chunk = loadedChunk;
+          } else {
+            console.warn(`Cannot update vertex data: Chunk ${chunkId} not found`);
+            return;
+          }
         }
-      }
 
-      // Find existing vertex data or create new
-      const vertexIndex = chunk.vertexData.findIndex((v) => v.x === x && v.y === y);
+        // Find existing vertex data or create new
+        const vertexIndex = chunk.vertexData.findIndex((v) => v.x === x && v.y === y);
 
-      if (vertexIndex === -1) {
-        // Create new vertex data with default properties
-        const newVertex = {
-          x,
-          y,
-          ...chunk.defaultVertexData,
-          ...properties,
-        };
-        chunk.vertexData.push(newVertex);
-        console.log(`Created new vertex data at (${x},${y}) in chunk ${chunkId}`, properties);
-      } else {
-        // Update existing vertex data
-        chunk.vertexData[vertexIndex] = {
-          ...chunk.vertexData[vertexIndex],
-          ...properties,
-        };
-        console.log(`Updated vertex data at (${x},${y}) in chunk ${chunkId}`, properties);
-      }
+        if (vertexIndex === -1) {
+          // Create new vertex data with default properties
+          const newVertex = {
+            x,
+            y,
+            ...chunk.defaultVertexData,
+            ...properties,
+          };
+          chunk.vertexData.push(newVertex);
+          console.log(`Created new vertex data at (${x},${y}) in chunk ${chunkId}`, properties);
+        } else {
+          // Update existing vertex data
+          chunk.vertexData[vertexIndex] = {
+            ...chunk.vertexData[vertexIndex],
+            ...properties,
+          };
+          console.log(`Updated vertex data at (${x},${y}) in chunk ${chunkId}`, properties);
+        }
 
-      // Update timestamp
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
+        // Update timestamp
+        chunk.updatedAt = new Date().toISOString();
+        this.lastUpdated = chunk.updatedAt;
 
-      // Immediately save to IndexedDB to prevent data loss
-      await saveToIndexedDB(chunkId, chunk);
+        // Immediately save to IndexedDB to prevent data loss
+        this.chunks[chunkId] = await saveToIndexedDB(chunkId, chunk, {
+          vertices: [{ x, y, properties }],
+        });
 
-      // CRITICAL: Send an event to notify about this vertex update
-      // This enables the TerrainChunk to immediately update the mesh
-      const updateEvent = new CustomEvent('terrain-vertex-modified', {
-        detail: {
-          chunkId,
-          x,
-          y,
-          properties,
-        },
+        // CRITICAL: Send an event to notify about this vertex update
+        // This enables the TerrainChunk to immediately update the mesh
+        const updateEvent = new CustomEvent('terrain-vertex-modified', {
+          detail: {
+            chunkId,
+            x,
+            y,
+            properties,
+          },
+        });
+        window.dispatchEvent(updateEvent);
       });
-      window.dispatchEvent(updateEvent);
     },
 
     /**
@@ -419,105 +499,112 @@ export const useTerrainStore = defineStore('terrain', {
       updates: Array<{ x: number; y: number; properties: Partial<VertexProperties> }>,
       baseGrid?: Float32Array
     ): Promise<void> {
-      if (updates.length === 0) return;
+      return trackTerrainWrite(chunkId, async () => {
+        if (updates.length === 0) return;
 
-      let chunk = await this.loadPersistedChunk(chunkId);
-      if (!chunk) {
-        chunk = {
-          chunkId,
-          width: 128,
-          height: 128,
-          defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
-          vertexData: [],
-          resourceNodes: [],
-          updatedAt: new Date().toISOString(),
-        };
-        this.chunks[chunkId] = chunk;
-      }
-
-      // Once a site is graded, preserve its exact base elevations across
-      // network outages and changes between procedural and raster terrain.
-      if (baseGrid && chunk.baseGrid !== baseGrid) chunk.baseGrid = baseGrid;
-
-      // Build O(1) lookup index for existing vertex overrides
-      const indexByCoord = new Map<string, number>();
-      for (let i = 0; i < chunk.vertexData.length; i++) {
-        const v = chunk.vertexData[i];
-        indexByCoord.set(`${v.x}_${v.y}`, i);
-      }
-
-      for (const { x, y, properties } of updates) {
-        const key = `${x}_${y}`;
-        const existingIdx = indexByCoord.get(key);
-        if (existingIdx === undefined) {
-          indexByCoord.set(key, chunk.vertexData.length);
-          chunk.vertexData.push({
-            x,
-            y,
-            ...chunk.defaultVertexData,
-            ...properties,
-          });
-        } else {
-          chunk.vertexData[existingIdx] = {
-            ...chunk.vertexData[existingIdx],
-            ...properties,
+        let chunk = await this.loadPersistedChunk(chunkId);
+        if (!chunk) {
+          chunk = {
+            chunkId,
+            width: 128,
+            height: 128,
+            defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
+            vertexData: [],
+            resourceNodes: [],
+            updatedAt: new Date().toISOString(),
           };
+          this.chunks[chunkId] = chunk;
         }
-      }
 
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-      await saveToIndexedDB(chunkId, chunk);
+        // Once a site is graded, preserve its exact base elevations across
+        // network outages and changes between procedural and raster terrain.
+        if (baseGrid && chunk.baseGrid !== baseGrid) chunk.baseGrid = baseGrid;
+
+        // Build O(1) lookup index for existing vertex overrides
+        const indexByCoord = new Map<string, number>();
+        for (let i = 0; i < chunk.vertexData.length; i++) {
+          const v = chunk.vertexData[i];
+          indexByCoord.set(`${v.x}_${v.y}`, i);
+        }
+
+        for (const { x, y, properties } of updates) {
+          const key = `${x}_${y}`;
+          const existingIdx = indexByCoord.get(key);
+          if (existingIdx === undefined) {
+            indexByCoord.set(key, chunk.vertexData.length);
+            chunk.vertexData.push({
+              x,
+              y,
+              ...chunk.defaultVertexData,
+              ...properties,
+            });
+          } else {
+            chunk.vertexData[existingIdx] = {
+              ...chunk.vertexData[existingIdx],
+              ...properties,
+            };
+          }
+        }
+
+        chunk.updatedAt = new Date().toISOString();
+        this.lastUpdated = chunk.updatedAt;
+        this.chunks[chunkId] = await saveToIndexedDB(chunkId, chunk, {
+          vertices: updates,
+          baseGrid,
+        });
+      });
     },
 
     /**
      * Merge painted splat texel overrides (moss R / dug G) into a chunk and persist to IndexedDB.
      */
     async updateSplatBatch(chunkId: string, overrides: SplatOverride[]): Promise<void> {
-      if (overrides.length === 0) return;
+      return trackTerrainWrite(chunkId, async () => {
+        if (overrides.length === 0) return;
 
-      let chunk = await this.loadPersistedChunk(chunkId);
-      if (!chunk) {
-        chunk = {
-          chunkId,
-          width: 128,
-          height: 128,
-          defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
-          vertexData: [],
-          resourceNodes: [],
-          splatOverrides: [],
-          updatedAt: new Date().toISOString(),
-        };
-        this.chunks[chunkId] = chunk;
-      }
-
-      if (!chunk.splatOverrides) {
-        chunk.splatOverrides = [];
-      }
-
-      const indexByTexel = new Map<number, number>();
-      for (let i = 0; i < chunk.splatOverrides.length; i++) {
-        indexByTexel.set(chunk.splatOverrides[i].idx, i);
-      }
-
-      for (const override of overrides) {
-        const existingIdx = indexByTexel.get(override.idx);
-        const cleanEntry: SplatOverride = {
-          idx: override.idx,
-          r: override.r,
-          g: override.g,
-        };
-        if (existingIdx === undefined) {
-          indexByTexel.set(override.idx, chunk.splatOverrides.length);
-          chunk.splatOverrides.push(cleanEntry);
-        } else {
-          chunk.splatOverrides[existingIdx] = cleanEntry;
+        let chunk = await this.loadPersistedChunk(chunkId);
+        if (!chunk) {
+          chunk = {
+            chunkId,
+            width: 128,
+            height: 128,
+            defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
+            vertexData: [],
+            resourceNodes: [],
+            splatOverrides: [],
+            updatedAt: new Date().toISOString(),
+          };
+          this.chunks[chunkId] = chunk;
         }
-      }
 
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-      await saveToIndexedDB(chunkId, chunk);
+        if (!chunk.splatOverrides) {
+          chunk.splatOverrides = [];
+        }
+
+        const indexByTexel = new Map<number, number>();
+        for (let i = 0; i < chunk.splatOverrides.length; i++) {
+          indexByTexel.set(chunk.splatOverrides[i].idx, i);
+        }
+
+        for (const override of overrides) {
+          const existingIdx = indexByTexel.get(override.idx);
+          const cleanEntry: SplatOverride = {
+            idx: override.idx,
+            r: override.r,
+            g: override.g,
+          };
+          if (existingIdx === undefined) {
+            indexByTexel.set(override.idx, chunk.splatOverrides.length);
+            chunk.splatOverrides.push(cleanEntry);
+          } else {
+            chunk.splatOverrides[existingIdx] = cleanEntry;
+          }
+        }
+
+        chunk.updatedAt = new Date().toISOString();
+        this.lastUpdated = chunk.updatedAt;
+        this.chunks[chunkId] = await saveToIndexedDB(chunkId, chunk, { splats: overrides });
+      });
     },
 
     /**
@@ -538,14 +625,16 @@ export const useTerrainStore = defineStore('terrain', {
      * Clear chunk data (useful for testing or resetting areas)
      */
     async clearChunkData(chunkId: string): Promise<void> {
-      delete this.chunks[chunkId];
+      return trackTerrainWrite(chunkId, async () => {
+        delete this.chunks[chunkId];
 
-      try {
-        const db = await getTerrainDB();
-        await db.delete(STORE_NAME, chunkId);
-      } catch (error) {
-        console.error('Failed to clear chunk data from IndexedDB:', error);
-      }
+        try {
+          const db = await getTerrainDB();
+          await db.delete(STORE_NAME, chunkId);
+        } catch (error) {
+          console.error('Failed to clear chunk data from IndexedDB:', error);
+        }
+      });
     },
 
     /**

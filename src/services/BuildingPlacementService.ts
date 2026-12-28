@@ -1,4 +1,10 @@
-import { allLines, localBuilding, workRadius, type Worksite } from '@/models/machines/Worksite';
+import {
+  allLines,
+  localBuilding,
+  workRadius,
+  replanWorksiteFill,
+  type Worksite,
+} from '@/models/machines/Worksite';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { runClearance } from '@/models/building/RunPath';
 import { junctionBlueprint, tapPoint } from '@/models/building/UtilityJunction';
@@ -61,6 +67,31 @@ let currentPlacementServiceInstance: BuildingPlacementService | null = null;
 
 export function activePlacement() {
   return currentPlacementServiceInstance;
+}
+
+/** Safe UI/API entry point; a closed mission has no active terrain authority. */
+export async function replanSiteEarthworks(id: string, expectedFill?: number): Promise<string> {
+  const placement = activePlacement();
+  if (!placement) return 'Enter the site mission before replanning earthworks.';
+  return placement.replanSite(id, expectedFill);
+}
+
+export interface SiteEarthworksQuote {
+  fill: number;
+  maxFill: number;
+  additional: number;
+  issue: string;
+}
+export async function quoteSiteEarthworks(id: string): Promise<SiteEarthworksQuote> {
+  const placement = activePlacement();
+  return placement
+    ? placement.quoteSiteReplan(id)
+    : {
+        fill: 0,
+        maxFill: 0,
+        additional: 0,
+        issue: 'Enter the site mission before replanning earthworks.',
+      };
 }
 
 const MAX_CAMERA_RAY_DISTANCE = 35;
@@ -983,10 +1014,39 @@ export default class BuildingPlacementService {
     );
   }
 
-  public async finishSite(site: Worksite): Promise<string> {
+  public async quoteSiteReplan(id: string): Promise<SiteEarthworksQuote> {
+    const site = useProductionStore().data.worksites?.[id];
+    if (!site || site.sealing)
+      return { fill: 0, maxFill: 0, additional: 0, issue: 'Site changed or is already finishing.' };
+    let fill = site.fill;
+    const issue = await this.finishSite(site, true, (value) => {
+      fill = value;
+    });
+    return {
+      fill,
+      maxFill: Math.max(site.fill, fill),
+      additional: Math.max(0, fill - site.fill),
+      issue,
+    };
+  }
+
+  public async replanSite(id: string, expectedFill?: number): Promise<string> {
+    const production = useProductionStore();
+    const site = production.data.worksites?.[id];
+    if (!site || site.sealing) return 'Site changed or is already finishing.';
+    return this.finishSite(site, true, undefined, expectedFill);
+  }
+
+  public async finishSite(
+    site: Worksite,
+    replan = false,
+    preview?: (fill: number) => void,
+    expectedFill?: number
+  ): Promise<string> {
     const b = localBuilding(site, WorldManager.getGlobalPlayerPosition());
     const previous = this.buildingStore.placedBuildings.find((p) => p.id === b.id);
     if (previous) {
+      if (replan) return 'Site is already complete.';
       await this.buildingStore.saveFinishedSite(previous, undefined, 0);
       return '';
     }
@@ -1028,6 +1088,7 @@ export default class BuildingPlacementService {
       this.buildingStore.placementError = error;
     }
     if (b.foundationId) {
+      if (replan) return 'This site uses an existing foundation; no extra ground fill is required.';
       await this.buildingStore.saveFinishedSite(b, undefined, 0);
       return '';
     }
@@ -1043,6 +1104,45 @@ export default class BuildingPlacementService {
       radius + 2.5,
       shape
     );
+    if (!Number.isSafeInteger(quote.regolithNeeded) || quote.regolithNeeded < 0)
+      return 'Invalid earthworks quote.';
+    if (preview) {
+      preview(quote.regolithNeeded);
+      return '';
+    }
+    if (replan) {
+      if (expectedFill !== undefined && expectedFill !== quote.regolithNeeded)
+        return 'Ground changed again. Requote earthworks before confirming.';
+      const production = useProductionStore();
+      const before = JSON.stringify({
+        building: site.building,
+        required: site.required,
+        fill: site.fill,
+      });
+      const saved = await production.transact(({ production: state }) => {
+        const current = state.worksites?.[b.id];
+        if (
+          !current ||
+          current.sealing ||
+          JSON.stringify({
+            building: current.building,
+            required: current.required,
+            fill: current.fill,
+          }) !== before
+        )
+          throw Error('Site changed. Requote it again.');
+        const extra = replanWorksiteFill(current, quote.regolithNeeded);
+        return extra
+          ? `Earthworks requoted: ${extra} additional Regolith required.`
+          : 'Existing fill reservation retained.';
+      }, true);
+      if (!saved) return production.message;
+      // This uses outstanding quantities, so delivered material and incoming cargo
+      // cannot be charged again. Failure leaves the durable updated bill recoverable.
+      if (!(await production.supplyWorksite(b.id))) return production.message;
+      delete production.siteMessages[b.id];
+      return '';
+    }
     if (quote.regolithNeeded > site.fill) return 'Ground changed · replan site';
     await this.buildingStore.saveFinishedSite(
       b,

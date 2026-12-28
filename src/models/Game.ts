@@ -1,3 +1,5 @@
+import { getEarthworkService } from '@/services/EarthworkService';
+import { useProductionStore } from '@/stores/productionStore';
 import performanceService from '@/services/PerformanceService';
 import { startRoads } from '@/services/RoadWorks';
 import { startDistrictTransit } from '@/services/DistrictTransit';
@@ -135,6 +137,13 @@ export default class Game {
       await this.initializeGameComponents(spawnPosition, async () => {
         const buildingStore = useBuildingStore();
         await buildingsReady;
+        const production = useProductionStore();
+        if (!production.ready) await production.load();
+        if (production.ready) {
+          const recovery = await getEarthworkService().recover(playerId);
+          if (!recovery.ok) production.message = recovery.message;
+        }
+
         await BuildingSpawnService.spawnPlacedBuildings(this.scene!, buildingStore);
         startIrrigation(this.scene!);
         startLandings(this.scene!);
@@ -533,6 +542,7 @@ export default class Game {
   }
 
   public cleanup(): void {
+    getEarthworkService().discardPreview();
     console.log('🧹 Cleaning up game instance for HMR...');
 
     if (this.positionSaveInterval) {

@@ -30,6 +30,19 @@ export interface Worksite extends Bill {
   layout?: string;
   sealing?: boolean;
 }
+/** Explicit positive-difference requote. Existing receipts and freight remain authoritative. */
+export function replanWorksiteFill(site: Worksite, fill: number): number {
+  if (site.sealing) throw Error('Site is already finishing.');
+  if (!Number.isSafeInteger(fill) || fill < 0 || !Number.isSafeInteger(site.fill) || site.fill < 0)
+    throw Error('Invalid earthworks quote.');
+  const extra = Math.max(0, fill - site.fill);
+  if (!extra) return 0;
+  const required = (site.required.regolith ?? 0) + extra;
+  if (!Number.isSafeInteger(required)) throw Error('Earthworks quote is too large.');
+  site.required.regolith = required;
+  site.fill = fill;
+  return extra;
+}
 export function workRadius(b: PlacedBuildingData) {
   return b.floorPlan
     ? planRadius(b.floorPlan)

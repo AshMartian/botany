@@ -98,11 +98,16 @@ export class ConstructionView {
   private yaw = 0;
   private radius = 30;
   private manual = false;
+  resetUserAdjustment() {
+    this.manual = false;
+  }
   get userAdjusted() {
     return this.manual;
   }
   private preview?: Mesh;
   private boundary?: Mesh;
+  private reachRadius = 0;
+  private reachHome?: Point2;
   private material: StandardMaterial;
   private groundY: number;
   constructor(
@@ -129,6 +134,18 @@ export class ConstructionView {
     this.groundY = home.y;
     scene.activeCamera = this.camera;
     this.update();
+  }
+  /** A copied engine-space camera aim; callers cannot move the camera through this snapshot. */
+  get focus(): Point2 {
+    return { ...this.target };
+  }
+  /** Move the work origin with the physical robot while retaining the user camera aim. */
+  setHome(home: Point2 & { y: number }) {
+    if (![home.x, home.y, home.z].every(Number.isFinite)) return;
+    const moved =
+      !this.reachHome || Math.hypot(this.reachHome.x - home.x, this.reachHome.z - home.z) > 0.5;
+    this.home = { ...home };
+    if (moved && this.reachRadius) this.showReach(this.reachRadius);
   }
   get flying() {
     return !!this.flight;
@@ -303,14 +320,14 @@ export class ConstructionView {
     this.update();
   }
   frameFactory(point: Point2, yaw: number) {
-    this.frameStructure(point,yaw,16);
+    this.frameStructure(point, yaw, 16);
   }
   frameStructure(point: Point2, yaw: number, size: number) {
     const h = window.innerHeight;
     const stacked = this.width > 0.99;
     this.pitch = 1.34;
     this.yaw = yaw;
-    this.radius = size * Math.max(stacked ? 29/16 : 1, (1.125 * h) / this.viewportWidth);
+    this.radius = size * Math.max(stacked ? 29 / 16 : 1, (1.125 * h) / this.viewportWidth);
     const offset = this.radius * (stacked ? 0.17 : 0);
     this.target = { x: point.x - offset * Math.sin(yaw), z: point.z - offset * Math.cos(yaw) };
     this.update();
@@ -465,6 +482,8 @@ export class ConstructionView {
     };
   }
   showReach(radius: number) {
+    this.reachRadius = radius;
+    this.reachHome = { x: this.home.x, z: this.home.z };
     this.boundary?.dispose();
     this.boundary = undefined;
     if (!radius) return;
