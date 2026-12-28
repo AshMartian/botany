@@ -15,11 +15,13 @@ import {
 } from './bench/browser.mjs';
 import { setupScenario } from './bench/scenarios.mjs';
 import { calibrateTrial, verifyTrial } from './bench/trial-calibration.mjs';
+import { acquireBenchmarkHostLock, HostQuietMonitor } from './bench/host-quiet.mjs';
 import {
   LIVE_MAP_PROTOCOL,
   planLiveMapTrials,
   summarizeLiveMapCapture,
   liveMapComparison,
+  liveMapWaterPreviewActions,
 } from './bench/live-map-report.mjs';
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
@@ -276,13 +278,79 @@ async function finishProbe(page) {
     };
   });
 }
-async function trial(spec, artifact, assets, output) {
+const cleanupDeadline = async (operation, timeoutMs) => {
+  let timer;
+  try {
+    return await Promise.race([
+      operation(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Cleanup deadline')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
+/** Cleanup is part of trial validity, and only touches handles owned by this runner. */
+export async function closeLiveMapTrial(
+  { row, context, browser, hostGuard, onBrowser },
+  timeoutMs = 5000
+) {
+  const cleanup = {
+    contextClosed: !context,
+    browserClosed: !browser,
+    processesClosed: false,
+    processesClosedAt: null,
+  };
+  if (context)
+    try {
+      await cleanupDeadline(() => context.close(), timeoutMs);
+      cleanup.contextClosed = true;
+    } catch {
+      hostGuard.fail('CONTEXT_CLEANUP_FAILED');
+    }
+  if (browser)
+    try {
+      await cleanupDeadline(() => browser.close(), timeoutMs);
+      if (typeof browser.isConnected !== 'function' || browser.isConnected())
+        throw Error('Browser remains connected');
+      cleanup.browserClosed = true;
+    } catch {
+      hostGuard.fail('BROWSER_CLEANUP_FAILED');
+    }
+  try {
+    const closure = await hostGuard.verifyTrialClosed();
+    cleanup.processesClosed = closure.closed === true;
+    cleanup.processesClosedAt = closure.time;
+  } catch {
+    hostGuard.fail('PROCESS_CLOSURE_UNVERIFIED');
+  }
+  const closed = cleanup.contextClosed && cleanup.browserClosed && cleanup.processesClosed;
+  if (row) {
+    row.cleanupAttempts = [...(row.cleanupAttempts ?? []), cleanup];
+    row.cleanup = cleanup;
+    if (!closed) {
+      row.complete = false;
+      if (!row.error)
+        row.error = {
+          name: 'CleanupError',
+          message: 'Trial cleanup could not be verified',
+          diagnostics: cleanup,
+        };
+    }
+  }
+  if (closed) onBrowser(null);
+  else hostGuard.fail('TRIAL_CLEANUP_FAILED');
+  return closed;
+}
+async function trial(spec, artifact, assets, output, hostGuard, onBrowser) {
   const row = {
     ...spec,
     artifactInfo: artifact,
     complete: false,
     quietConfirmed: process.env.LIVE_MAP_QUIET_CONFIRMED === '1',
     startedAt: new Date().toISOString(),
+    hostWindow: { start: hostGuard.time() },
     throttleScope: {
       page: spec.rate,
       worker: 'not normalized; page throttle does not establish worker rate',
@@ -298,6 +366,7 @@ async function trial(spec, artifact, assets, output) {
       headless: false,
       args: [...HARDWARE_FLAGS, '--ignore-gpu-blocklist'],
     });
+    onBrowser(browser);
     row.reference = await calibrateTrial(browser, 'desktop');
     const app = await initializeContext(browser, spec.profile, {
       seed: 42,
@@ -326,7 +395,9 @@ async function trial(spec, artifact, assets, output) {
         await app.page.keyboard.press('m');
         await app.page.locator('.orbital-map').waitFor();
         if (await app.page.getByRole('checkbox', { name: 'Show potential inundation' }).isChecked())
-          throw Error('Protocol v2 requires both artifacts to start dry; rebuild the matched control.');
+          throw Error(
+            'Protocol v2 requires both artifacts to start dry; rebuild the matched control.'
+          );
       },
     ]);
     const globe = await app.page.locator('.planet-canvas').boundingBox();
@@ -368,11 +439,15 @@ async function trial(spec, artifact, assets, output) {
       Array.from({ length: 8 }, (_, i) => () => pan(i % 2 ? 1 : -1))
     );
     const slider = app.page.locator('#future-water');
-    await runPhase(app.page, 'water-preview', LIVE_MAP_PROTOCOL.phases['water-preview'], [
-      () => app.page.getByRole('checkbox', { name: 'Show potential inundation' }).check(),
-      () => slider.click(),
-      ...Array.from({ length: 6 }, () => () => slider.press('ArrowRight')),
-    ]);
+    await runPhase(
+      app.page,
+      'water-preview',
+      LIVE_MAP_PROTOCOL.phases['water-preview'],
+      liveMapWaterPreviewActions(
+        app.page.getByRole('checkbox', { name: 'Show potential inundation' }),
+        slider
+      )
+    );
     await app.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await runPhase(
       app.page,
@@ -417,10 +492,17 @@ async function trial(spec, artifact, assets, output) {
   } catch (error) {
     row.error = { name: error.name, message: error.message, diagnostics: error.diagnostics };
   } finally {
-    await context?.close();
-    await browser?.close();
-    await server.close();
+    await closeLiveMapTrial({ row, context, browser, hostGuard, onBrowser });
+    try {
+      await server.close();
+      row.cleanup.serverClosed = true;
+    } catch {
+      row.complete = false;
+      row.cleanup.serverClosed = false;
+      hostGuard.fail('SERVER_CLEANUP_FAILED');
+    }
     row.finishedAt = new Date().toISOString();
+    row.hostWindow.end = hostGuard.time();
     await writeFile(path.join(output, spec.id + '.json'), JSON.stringify(row, null, 2) + '\n', {
       flag: 'wx',
     });
@@ -435,34 +517,83 @@ export async function main(args = process.argv.slice(2)) {
   await mkdir(output, { recursive: true });
   const repeats = Number(process.env.LIVE_MAP_REPEATS || 3),
     planned = planLiveMapTrials(repeats);
-  const artifacts = {
-      control: await fingerprint(control),
-      candidate: await fingerprint(candidate),
-    },
-    assets = await fixtureAssets();
-  const report = {
-    protocol: LIVE_MAP_PROTOCOL,
-    artifacts,
-    fixtureManifest: assets.manifest,
-    planned,
-    trials: [],
-    startedAt: new Date().toISOString(),
-    scope:
-      'Fixed page-CPU host comparison; workers/GPU are not normalized to a mobile device. No device certification or baseline promotion.',
+  const releaseLock = await acquireBenchmarkHostLock();
+  let report,
+    hostGuard,
+    activeBrowser,
+    interrupted = false;
+  const interrupt = () => {
+    interrupted = true;
+    hostGuard?.fail('INTERRUPTED');
+    void activeBrowser?.close().catch(() => undefined);
   };
-  await writeFile(path.join(output, 'plan.json'), JSON.stringify(report, null, 2) + '\n', {
-    flag: 'wx',
-  });
-  for (const spec of planned) {
-    console.log('START', spec.id);
-    report.trials.push(await trial(spec, artifacts[spec.artifact], assets, output));
-    console.log(
-      'END',
-      spec.id,
-      report.trials.at(-1).complete ? 'complete' : report.trials.at(-1).error?.message
-    );
+  const onBrowser = (browser) => {
+    activeBrowser = browser;
+    if (interrupted) void browser?.close().catch(() => undefined);
+  };
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', interrupt);
+  try {
+    const artifacts = {
+        control: await fingerprint(control),
+        candidate: await fingerprint(candidate),
+      },
+      assets = await fixtureAssets();
+    report = {
+      protocol: LIVE_MAP_PROTOCOL,
+      artifacts,
+      fixtureManifest: assets.manifest,
+      planned,
+      trials: [],
+      startedAt: new Date().toISOString(),
+      scope:
+        'Fixed page-CPU host comparison; workers/GPU are not normalized to a mobile device. No device certification or baseline promotion.',
+    };
+    await writeFile(path.join(output, 'plan.json'), JSON.stringify(report, null, 2) + '\n', {
+      flag: 'wx',
+    });
+    hostGuard = new HostQuietMonitor();
+    await hostGuard.start();
+    if (interrupted) hostGuard.fail('INTERRUPTED');
+    for (const spec of planned) {
+      if (!hostGuard.valid) break;
+      console.log('START', spec.id);
+      report.trials.push(
+        await trial(spec, artifacts[spec.artifact], assets, output, hostGuard, onBrowser)
+      );
+      console.log(
+        'END',
+        spec.id,
+        report.trials.at(-1).complete ? 'complete' : report.trials.at(-1).error?.message
+      );
+    }
+  } finally {
+    let proof;
+    try {
+      if (activeBrowser)
+        await closeLiveMapTrial({
+          row: report?.trials.at(-1),
+          browser: activeBrowser,
+          hostGuard,
+          onBrowser,
+        });
+      proof = hostGuard ? await hostGuard.finish() : null;
+    } catch {
+      proof = { schema: 'host-quiet-v1', valid: false, findings: ['MONITOR_FINALIZATION_FAILED'] };
+    } finally {
+      const released = await releaseLock();
+      process.removeListener('SIGINT', interrupt);
+      process.removeListener('SIGTERM', interrupt);
+      if (interrupted)
+        proof = { ...proof, valid: false, findings: [...(proof?.findings ?? []), 'INTERRUPTED'] };
+      if (report) report.hostQuiet = { ...proof, lock: { acquired: true, released } };
+    }
   }
-  report.comparison = liveMapComparison(report.trials, { repeats, planned });
+  report.comparison = liveMapComparison(report.trials, {
+    repeats,
+    planned,
+    hostQuiet: report.hostQuiet,
+  });
   report.finishedAt = new Date().toISOString();
   await writeFile(path.join(output, 'report.json'), JSON.stringify(report, null, 2) + '\n', {
     flag: 'wx',

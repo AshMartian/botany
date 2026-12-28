@@ -1,11 +1,19 @@
 import { summarize } from './protocol.mjs';
+import { validHostQuietEvidence } from './host-quiet.mjs';
 
 export const LIVE_MAP_PROTOCOL = Object.freeze({
   id: 'live-map-fixed-input-v2',
   initialWaterMode: 'dry; both artifacts must open with inundation unchecked',
   repeats: 3,
   rates: [1, 4.2],
-  phases: { 'cold-globe': 2000, 'zoom-in': 5000, dwell: 5000, pan: 4000, 'water-preview': 3000, 'zoom-roundtrip': 4000 },
+  phases: {
+    'cold-globe': 2000,
+    'zoom-in': 5000,
+    dwell: 5000,
+    pan: 4000,
+    'water-preview': 3000,
+    'zoom-roundtrip': 4000,
+  },
   profiles: [
     {
       id: 'desktop',
@@ -79,21 +87,155 @@ export function summarizeLiveMapCapture(capture) {
     })
   );
 }
+const canonical = (value) =>
+  JSON.stringify(value, (_key, item) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+      : item
+  );
+export const LIVE_MAP_PHASE_INPUT_COUNTS = Object.freeze({
+  'cold-globe': 1,
+  'zoom-in': 30,
+  dwell: 0,
+  pan: 8,
+  'water-preview': 8,
+  'zoom-roundtrip': 24,
+});
+/** Shared with the actual runner; no browser imports or authority hooks. */
+export function liveMapWaterPreviewActions(checkbox, slider) {
+  return [
+    () => checkbox.check(),
+    () => slider.click(),
+    ...Array.from({ length: 6 }, () => () => slider.press('ArrowRight')),
+  ];
+}
+const closeNumber = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 0.01;
+function validCaptureWindow(row) {
+  try {
+    const window = row.hostWindow,
+      capture = row.capture;
+    const names = Object.keys(LIVE_MAP_PROTOCOL.phases);
+    const minimum = Object.values(LIVE_MAP_PROTOCOL.phases).reduce((sum, ms) => sum + ms, 0);
+    if (
+      !window ||
+      ![window.start, window.end].every(Number.isFinite) ||
+      window.end - window.start < minimum ||
+      !capture?.phases ||
+      canonical(Object.keys(capture.phases).sort()) !== canonical([...names].sort()) ||
+      !Array.isArray(capture.frames)
+    )
+      return false;
+    let previousEnd = -Infinity,
+      firstStart;
+    const recomputed = summarizeLiveMapCapture({ ...capture, tasks: capture.tasks ?? [] });
+    for (const name of names) {
+      const phase = capture.phases[name],
+        metric = row.metrics?.[name];
+      if (
+        !phase ||
+        ![phase.start, phase.end].every(Number.isFinite) ||
+        phase.start < 0 ||
+        phase.end <= phase.start ||
+        phase.start < previousEnd ||
+        !Array.isArray(phase.inputs) ||
+        phase.inputs.length !== LIVE_MAP_PHASE_INPUT_COUNTS[name] ||
+        phase.inputs.some(
+          (input, index) =>
+            input?.index !== index ||
+            !Number.isFinite(input.lateMs) ||
+            !Number.isFinite(input.dispatchMs) ||
+            input.dispatchMs < 0
+        ) ||
+        !closeNumber(phase.end - phase.start, metric?.durationMs)
+      )
+        return false;
+      if (firstStart === undefined) firstStart = phase.start;
+      previousEnd = phase.end;
+      const frames = capture.frames.filter((frame) => frame.phase === name);
+      let at = -Infinity,
+        sum = 0,
+        maximum = 0;
+      for (const frame of frames) {
+        if (
+          ![frame.ms, frame.at].every(Number.isFinite) ||
+          frame.ms <= 0 ||
+          frame.at < 0 ||
+          (frame.at < phase.start && (at !== -Infinity || phase.start - frame.at > frame.ms)) ||
+          frame.at > phase.end ||
+          frame.at <= at ||
+          (at !== -Infinity && !closeNumber(frame.at - at, frame.ms))
+        )
+          return false;
+        at = frame.at;
+        sum += frame.ms;
+        maximum = Math.max(maximum, frame.ms);
+      }
+      if (
+        !frames.length ||
+        Math.abs(sum - (phase.end - phase.start)) > 2 * maximum + 1 ||
+        !['count', 'p95', 'max'].every((key) =>
+          closeNumber(metric?.frameMs?.[key], recomputed[name].frameMs?.[key])
+        )
+      )
+        return false;
+    }
+    return (
+      capture.frames.every((frame) => names.includes(frame.phase)) &&
+      previousEnd - firstStart <= window.end - window.start + 1
+    );
+  } catch {
+    return false;
+  }
+}
 
 export function liveMapComparison(
   trials,
-  { repeats = 3, planned = planLiveMapTrials(repeats) } = {}
+  { repeats = 3, planned = planLiveMapTrials(repeats), hostQuiet } = {}
 ) {
   const findings = [];
+  const canonicalPlan = planLiveMapTrials(repeats);
+  if (canonical(planned) !== canonical(canonicalPlan))
+    findings.push('Declared plan differs from canonical fixed-input plan');
+  if (
+    !validHostQuietEvidence(
+      hostQuiet,
+      trials.map((row) => row?.hostWindow)
+    )
+  )
+    findings.push('Missing or invalid continuous host-quiet evidence; pair is not comparable');
   if (repeats < 3) findings.push('Fewer than three repeats: smoke only');
   const expected = new Set(planned.map((row) => row.id));
   if (
     trials.length !== planned.length ||
     new Set(trials.map((row) => row.id)).size !== planned.length ||
-    trials.some((row) => !expected.has(row.id))
+    trials.some((row) => !expected.has(row?.id))
   )
     findings.push('Missing or duplicate planned trials');
-  for (const row of trials) {
+  let previousWindowEnd = -Infinity;
+  for (const [index, row] of trials.entries()) {
+    if (!row || typeof row !== 'object') {
+      findings.push('Malformed trial row');
+      continue;
+    }
+    const expectedRow = canonicalPlan[index];
+    if (
+      !expectedRow ||
+      !['id', 'artifact', 'profile', 'scenario', 'rate', 'repeat'].every(
+        (key) => canonical(row[key]) === canonical(expectedRow[key])
+      )
+    )
+      findings.push(`${row.id}: trial fields or order do not match the planned workload`);
+    if (!validCaptureWindow(row) || row.hostWindow?.start < previousWindowEnd)
+      findings.push(`${row.id}: invalid, overlapping or inconsistent capture/window evidence`);
+    previousWindowEnd = row.hostWindow?.end ?? Infinity;
+    if (
+      row.cleanup?.contextClosed !== true ||
+      row.cleanup?.browserClosed !== true ||
+      row.cleanup?.processesClosed !== true ||
+      row.cleanup?.serverClosed !== true ||
+      row.cleanup.processesClosedAt !== hostQuiet?.closures?.[index]?.time
+    )
+      findings.push(`${row.id}: trial cleanup/process closure was not verified`);
     if (
       !row.complete ||
       row.error ||
@@ -133,15 +275,15 @@ export function liveMapComparison(
   for (const { profile, rate, scenario } of liveMapCases()) {
     const control = trials.filter(
       (row) =>
-        row.artifact === 'control' &&
-        row.profile.id === profile.id &&
+        row?.artifact === 'control' &&
+        row.profile?.id === profile.id &&
         row.rate === rate &&
         row.scenario === scenario
     );
     const candidate = trials.filter(
       (row) =>
-        row.artifact === 'candidate' &&
-        row.profile.id === profile.id &&
+        row?.artifact === 'candidate' &&
+        row.profile?.id === profile.id &&
         row.rate === rate &&
         row.scenario === scenario
     );
