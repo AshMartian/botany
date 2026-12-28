@@ -84,7 +84,9 @@
           @viewchange="surveyViewChanged"
         />
         <div v-if="mode === 'planet'" class="planet-caption">
-          <span class="eyebrow">MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span>
+          <span class="eyebrow"
+            >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
+          >
           <p>One planet. Every place you build.</p>
           <small
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
@@ -759,12 +761,16 @@ onMounted(async () => {
       configurable: true,
       get: () => renderer?.getLiveMapDiagnostics() ?? null,
     });
+    const readiness = renderer.ready;
+    if (readiness && (await readiness) === false) return;
+    if (disposed) return;
     rendererReady.value = true;
     renderer.focus(selected.value);
     renderer.setDestination(selected.value);
     renderer.setWaterLevel(seaLevel.value, water.value);
     updateSites();
   } catch {
+    if (disposed) return;
     renderError.value = 'The 3D globe could not start on this device.';
   }
   await terrain.loadAtlasPatches();
