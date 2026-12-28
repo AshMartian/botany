@@ -1,0 +1,131 @@
+import '@/stores/terrainStore';
+import '@testing-library/jest-dom';
+import { beforeEach, afterEach, it, expect, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { render, fireEvent, cleanup, waitFor } from '@testing-library/vue';
+import { h, ref, nextTick } from 'vue';
+import CraftCatalog from '@/views/gui/CraftCatalog.vue';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
+import { productionItem } from '@/models/machines/Production';
+const bsite = {
+  id: 'craft-b',
+  blueprintId: 'replicator_01',
+  position: { x: 0, y: 0, z: 0 },
+  rotation: { x: 0, y: 0, z: 0, w: 1 },
+  placedByPlayerId: 'test',
+};
+beforeEach(() => {
+  setActivePinia(createPinia());
+  useBuildingStore().placedBuildings = [bsite];
+  const inv = useInventoryStore();
+  inv.items = planInventoryAddition([], productionItem('iron', 10), inv.maxInventorySize).items;
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+it('uses ordered paid recipes, hides optional kits and excludes nonmanual/retired recipes', async () => {
+  const view = render(CraftCatalog);
+  expect(view.queryByTestId('recipe-card-extract_water')).toBeNull();
+  expect(view.queryByTestId('recipe-card-electrolyze_iron_oxide')).toBeNull();
+  expect(view.queryByTestId('recipe-card-craft_replicator_kit')).toBeNull();
+  const b = useBuildingStore();
+  const kit = b.availableRecipes.find((r) => r.tags.includes('Kit'));
+  if (!kit) throw Error('Actual optional kit missing');
+  await fireEvent.click(view.getByRole('button', { name: 'Show portable kits (optional)' }));
+  expect(view.getByTestId('recipe-card-' + kit.id)).toBeVisible();
+});
+it('shows details on tile selection without crafting and uses one authoritative paid action', async () => {
+  const store = useBuildingStore();
+  let finish!: (value: { success: boolean; message: string }) => void;
+  const craft = vi.spyOn(store, 'craftRecipe').mockImplementation(
+    () =>
+      new Promise((r) => {
+        finish = r;
+      })
+  );
+  const view = render(CraftCatalog, { props: { batches: 2 } });
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect(craft).not.toHaveBeenCalled();
+  expect(await view.findByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent('4 total');
+  const action = view.getByTestId('craft-button-craft_wire');
+  await fireEvent.click(action);
+  await fireEvent.click(action);
+  expect(craft).toHaveBeenCalledTimes(1);
+  expect(craft).toHaveBeenCalledWith('craft_wire', 2);
+  expect(action).toBeDisabled();
+  expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Saving craft…');
+  finish({ success: true, message: 'Crafted 6 Wire.' });
+  await waitFor(() =>
+    expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Crafted 6 Wire.')
+  );
+});
+it('retains controlled recipe, batches and search across background renders and exposes reveal for hidden kits', async () => {
+  const selected = ref('craft_wire'),
+    batches = ref(3),
+    search = ref('wire');
+  const panel = ref<InstanceType<typeof CraftCatalog>>();
+  const view = render({
+    setup: () => () =>
+      h(CraftCatalog, {
+        ref: panel,
+        selected: selected.value,
+        batches: batches.value,
+        search: search.value,
+        'onUpdate:selected': (v: string) => {
+          selected.value = v;
+        },
+        'onUpdate:batches': (v: number) => {
+          batches.value = v;
+        },
+        'onUpdate:search': (v: string) => {
+          search.value = v;
+        },
+      }),
+  });
+  await fireEvent.click(view.getByRole('button', { name: 'Increase Batches by 5' }));
+  expect(batches.value).toBe(8);
+  useBuildingStore().availableRecipes = [...useBuildingStore().availableRecipes];
+  await nextTick();
+  expect(selected.value).toBe('craft_wire');
+  expect(view.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(8);
+  const kit = useBuildingStore().availableRecipes.find((r) => r.tags.includes('Kit'));
+  if (!kit || !panel.value) throw Error('Fixture kit/controller unavailable');
+  await panel.value.reveal(kit.id);
+  expect(search.value).toBe('');
+  expect(selected.value).toBe(kit.id);
+  expect(view.getByTestId('recipe-card-' + kit.id)).toBeVisible();
+});
+it('keeps actual resource and enabled guards and never crafts merely by tapping a tile', async () => {
+  const store = useBuildingStore(),
+    inv = useInventoryStore();
+  inv.items = [];
+  const craft = vi
+    .spyOn(store, 'craftRecipe')
+    .mockResolvedValue({ success: true, message: 'Unexpected' });
+  const view = render(CraftCatalog, { props: { enabled: false } });
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect(view.getByTestId('craft-button-craft_wire')).toBeDisabled();
+  await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
+  expect(craft).not.toHaveBeenCalled();
+});
+
+it('keeps level and real full-pack guards visible without changing recipe costs', async () => {
+  const inv = useInventoryStore();
+  inv.maxInventorySize = 1;
+  const view = render(CraftCatalog);
+  expect(view.getByTestId('craft-button-craft_wire')).toBeDisabled();
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect(await view.findByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent(
+    'Inventory is full.'
+  );
+  await fireEvent.click(view.getByRole('button', { name: 'Close Craft Wire' }));
+  const scout = useBuildingStore().availableRecipes.find((r) => r.id === 'craft_survey_scout');
+  if (!scout) throw Error('Actual scout recipe missing');
+  await fireEvent.click(view.getByRole('button', { name: scout.name + ' details' }));
+  expect(await view.findByRole('dialog', { name: scout.name })).toHaveTextContent(
+    'Requires colony level 2.'
+  );
+  expect(view.getByTestId('craft-button-' + scout.id)).toBeDisabled();
+});
