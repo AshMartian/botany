@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { getCurrentInstance, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{
-  open: boolean;
-  anchor: HTMLElement | null;
-  label: string;
-  id?: string;
-  dismissible?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    open: boolean;
+    anchor: HTMLElement | null;
+    label: string;
+    id?: string;
+    dismissible?: boolean;
+  }>(),
+  { dismissible: true }
+);
 const emit = defineEmits<{ close: []; enter: []; leave: [] }>();
 const generatedId = `catalog-popover-${getCurrentInstance()?.uid ?? 'panel'}`;
 const panel = ref<HTMLElement>();

@@ -98,7 +98,8 @@ it('keeps focus inside a saving dialog when dismissal is unavailable', async () 
   const control = view.getByTestId('context');
   control.focus();
   expect(
-    (view.getByRole('button', { name: 'Close Saving ingredient' }) as HTMLButtonElement).disabled
+    ((await view.findByRole('button', { name: 'Close Saving ingredient' })) as HTMLButtonElement)
+      .disabled
   ).toBe(true);
   await fireEvent.keyDown(control, { key: 'Escape' });
   expect(view.emitted().close).toBeUndefined();

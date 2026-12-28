@@ -3,7 +3,7 @@ import { render, fireEvent, cleanup, waitFor } from '@testing-library/vue';
 import { createPinia, setActivePinia } from 'pinia';
 import StructureMarket from '@/views/gui/StructureMarket.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
-import { useInventoryStore } from '@/stores/inventoryStore';
+import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { productionItem } from '@/models/machines/Production';
@@ -71,7 +71,11 @@ it('still disables cards and planning while the catalog is locked', async () => 
 it('retains the same material guide through a pending craft and stock-dependent budget changes', async () => {
   const b = useBuildingStore(),
     inv = useInventoryStore();
-  inv.items = [productionItem('iron', 2), productionItem('regolith', 2)];
+  inv.items = planInventoryAddition(
+    planInventoryAddition([], productionItem('iron', 2), inv.maxInventorySize).items,
+    productionItem('regolith', 2),
+    inv.maxInventorySize
+  ).items;
   vi.spyOn(b, 'canCraftRecipe').mockReturnValue({ ok: true });
   let finish!: (value: { success: boolean; message: string }) => void;
   const craft = vi.spyOn(b, 'craftRecipe').mockImplementation(

@@ -71,14 +71,12 @@ function keepPopover() {
 function leavePopover() {
   keepPopover();
   if (!queueing.value && !pinned.value && !ingredientPending.value)
-    closeTimer = setTimeout(() => {
-      popoverOpen.value = false;
-      pinned.value = false;
-    }, 180);
+    closeTimer = setTimeout(closePopover, 180);
 }
 function closePopover() {
   if (ingredientPending.value) return;
   ingredient.value = undefined;
+  supplying.value = false;
   keepPopover();
   dismissed.value = choice.value;
   popoverOpen.value = false;
@@ -284,7 +282,7 @@ function clear() {
         >
       </div>
       <span class="journey-note"
-        >Journey order · all plans available. Prerequisites are guidance.</span
+        >Journey order · all plans available. Storage 300 m · Terr-D 80 m.</span
       >
       <label class="search">
         <svg
