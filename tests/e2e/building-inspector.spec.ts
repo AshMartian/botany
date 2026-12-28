@@ -96,10 +96,8 @@ for (const screen of [
     ).toEqual(cameraBefore);
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await inspector.getByRole('button', { name: 'Craft', exact: true }).click();
-    const recipe = inspector.getByRole('combobox', { name: 'Craft recipe', exact: true });
-    await recipe.click();
-    await page.locator('[role=option][data-value="craft_wire"]').click();
-    await inspector.getByRole('button', { name: 'Craft to pack', exact: true }).click();
+    await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).click();
+    await inspector.getByTestId('craft-button-craft_wire').click();
     await expect
       .poll(() =>
         page.evaluate(async () => {
@@ -232,7 +230,8 @@ test.describe('native touch audit', () => {
     });
     let inspector = page.getByTestId('building-inspector');
     await inspector.getByRole('button', { name: 'Craft', exact: true }).tap();
-    await inspector.getByRole('button', { name: 'Craft to pack', exact: true }).tap();
+    await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).tap();
+    await inspector.getByTestId('craft-button-craft_wire').tap();
     await expect
       .poll(() =>
         page.evaluate(async () => {

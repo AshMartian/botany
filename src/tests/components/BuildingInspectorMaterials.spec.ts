@@ -122,8 +122,11 @@ it('crafts a paid manual batch into the pack using the existing inventory transa
   useBuildingStore().placedBuildings = [target];
   await carry('iron', 2);
   const view = render(BuildingCraftPanel, { props: { site: target } });
-  expect(view.getByLabelText('Craft requirements').textContent).toContain('2 needed');
-  await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect((await view.findByRole('dialog', { name: 'Craft Wire' })).textContent).toContain(
+    '2 total'
+  );
+  await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
   await waitFor(() =>
     expect(useInventoryStore().items.find((i) => i.id === 'wire')?.quantity).toBe(3)
   );
@@ -139,9 +142,7 @@ it('retains the manual recipe and batches through stock commits and host reopeni
   await nextTick();
   first.unmount();
   const second = render(BuildingCraftPanel, { props: { site: target } });
-  expect(
-    (second.getByRole('spinbutton', { name: 'Craft batches' }) as HTMLInputElement).value
-  ).toBe('2');
+  expect((second.getByRole('spinbutton', { name: 'Batches' }) as HTMLInputElement).value).toBe('2');
   expect(draft.recipe).toBe('craft_wire');
   expect(craft).not.toHaveBeenCalled();
 });
@@ -159,7 +160,7 @@ it('guards pending manual requests and exposes no manual crafting on other machi
       })
   );
   const view = render(BuildingCraftPanel, { props: { site: target } });
-  await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+  await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
   expect((view.getByRole('button', { name: 'Saving craft…' }) as HTMLButtonElement).disabled).toBe(
     true
   );
@@ -168,7 +169,7 @@ it('guards pending manual requests and exposes no manual crafting on other machi
   await nextTick();
   view.unmount();
   const other = render(BuildingCraftPanel, { props: { site: site('industrial_factory_01') } });
-  expect(other.queryByRole('button', { name: 'Craft to pack' })).toBeNull();
+  expect(other.queryByTestId('craft-button-craft_wire')).toBeNull();
 });
 
 it('uses the existing pack-space guard before charging manual recipe inputs', async () => {
@@ -178,10 +179,11 @@ it('uses the existing pack-space guard before charging manual recipe inputs', as
   await carry('iron', 4);
   const craft = vi.spyOn(useBuildingStore(), 'craftRecipe');
   const view = render(BuildingCraftPanel, { props: { site: target } });
-  expect((view.getByRole('button', { name: 'Craft to pack' }) as HTMLButtonElement).disabled).toBe(
-    true
+  expect((view.getByTestId('craft-button-craft_wire') as HTMLButtonElement).disabled).toBe(true);
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  expect((await view.findByRole('dialog', { name: 'Craft Wire' })).textContent).toContain(
+    'Inventory is full.'
   );
-  expect(view.getByText('Inventory is full.')).toBeTruthy();
   expect(craft).not.toHaveBeenCalled();
   expect(useInventoryStore().items[0].quantity).toBe(4);
 });

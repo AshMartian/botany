@@ -2,7 +2,11 @@
   <div
     v-if="isBuildModeActive"
     class="build-menu-overlay creation-dock"
-    :class="{ 'in-drone': buildingStore.worldBuild, 'site-recipe': worksiteTarget }"
+    :class="{
+      'in-drone': buildingStore.worldBuild,
+      'site-recipe': worksiteTarget,
+      'crafting-catalog': activeTab === 'craft',
+    }"
     data-testid="build-menu-overlay"
     @click.self="closeMenu"
   >
@@ -30,21 +34,23 @@
       <header class="hub-header">
         <div class="hub-title-row">
           <div class="hub-title-group">
-            <span v-if="!buildingStore.worldBuild" class="hub-eyebrow"
+            <span v-if="!buildingStore.worldBuild && activeTab !== 'craft'" class="hub-eyebrow"
               >ARES COLONY FABRICATION NETWORK</span
             >
             <h2 id="build-menu-title">
-              {{ buildingStore.worldBuild ? 'Craft & refine' : 'Colony Build & Craft Hub' }}
+              {{ activeTab === 'craft' ? 'Craft' : 'Colony Build & Craft Hub' }}
             </h2>
           </div>
           <button
             type="button"
             class="world-launch"
+            :aria-label="buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D'"
+            :title="buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D'"
             data-testid="world-build"
             @click="returnToWorld"
           >
             <WorldBuildIcon name="manage" />
-            {{ buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D' }}
+            <span>{{ buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D' }}</span>
           </button>
           <button
             type="button"
@@ -99,11 +105,11 @@
             Site Plan
           </button>
         </div>
-        <FactoryPowerSummary v-if="!buildingStore.worldBuild" />
+        <FactoryPowerSummary v-if="!buildingStore.worldBuild && activeTab === 'build'" />
       </header>
 
       <section
-        v-if="activeTab !== 'plan' && !buildingStore.worldBuild"
+        v-if="activeTab === 'build' && !buildingStore.worldBuild"
         class="quest-in-hub"
         aria-label="Quest journal shortcut"
       >
@@ -117,7 +123,7 @@
       </section>
 
       <!-- Toolbar -->
-      <section v-if="activeTab !== 'plan'" class="hub-toolbar" aria-label="Filters">
+      <section v-if="activeTab === 'build'" class="hub-toolbar" aria-label="Filters">
         <div class="category-pills" role="group" aria-label="Categories">
           <button
             type="button"
@@ -157,15 +163,6 @@
             />
           </div>
 
-          <QuantityControl
-            v-if="activeTab === 'craft'"
-            class="batch-picker"
-            v-model="buildingStore.craftBatches"
-            label="Craft batches"
-            :min="1"
-            :max="100"
-            :increments="[5, 10, 100]"
-          />
           <label class="affordable-toggle"
             ><input v-model="materials.useStorage" type="checkbox" />Use Storage Zones within
             {{ STORAGE_ACCESS_RADIUS }} m</label
@@ -177,19 +174,10 @@
         </div>
       </section>
 
-      <p v-if="activeTab !== 'plan'" class="journey-note">
+      <p v-if="activeTab === 'build'" class="journey-note">
         Journey order · all plans remain available. Stages are guidance, not unlocks. Storage
         funding reaches 300 m; Terr-D routes operate within 80 m.
       </p>
-      <button
-        v-if="activeTab === 'craft'"
-        type="button"
-        class="kits-toggle"
-        :aria-expanded="showPortableKits"
-        @click="showPortableKits = !showPortableKits"
-      >
-        {{ showPortableKits ? 'Hide portable kits' : 'Show portable kits (optional)' }}
-      </button>
       <!-- Inline Feedback Toast -->
       <div
         v-if="feedbackToast"
@@ -395,131 +383,18 @@
           </div>
         </div>
 
-        <!-- Craft & Refine Tab -->
-        <div v-else class="card-grid" data-testid="craft-grid">
-          <template v-for="(recipe, index) in filteredRecipes" :key="recipe.id">
-            <h3
-              class="journey-group"
-              v-if="
-                !index ||
-                recipeJourney(filteredRecipes[index - 1]).stage !== recipeJourney(recipe).stage
-              "
-            >
-              {{ recipeJourney(recipe).label }}
-            </h3>
-            <article
-              class="hub-card"
-              :class="{
-                unaffordable: !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches)
-                  .ok,
-              }"
-              :data-testid="`recipe-card-${recipe.id}`"
-            >
-              <div class="card-top">
-                <div class="card-header-with-icon">
-                  <div class="card-icon-frame">
-                    <img
-                      :src="getItemIconById(recipe.outputItemId)"
-                      :alt="recipe.name"
-                      class="card-icon-img"
-                    />
-                  </div>
-                  <div class="card-header-copy">
-                    <div class="card-title-row">
-                      <h3 class="card-title">{{ recipe.name }}</h3>
-                      <div class="card-badges">
-                        <span class="badge output-badge">
-                          +{{ recipe.outputQuantity * buildingStore.craftBatches }}
-                          {{ formatOutputLabel(recipe.outputItemId) }}
-                        </span>
-                        <span class="badge tier-badge">Tier T{{ recipe.tier }}</span>
-                      </div>
-                    </div>
-                    <p class="journey-hint">
-                      <b>{{ recipeJourney(recipe).label }}</b> — {{ recipeJourney(recipe).hint }}
-                    </p>
-                    <p class="card-desc">{{ recipe.description }}</p>
-                  </div>
-                </div>
-
-                <div v-if="recipe.requiresBuildingId" class="requirement-row">
-                  <span
-                    v-if="buildingStore.hasPlacedBuilding(recipe.requiresBuildingId)"
-                    class="requirement-badge met"
-                  >
-                    &#10003; {{ getBlueprintName(recipe.requiresBuildingId) }} Ready
-                  </span>
-                  <span v-else class="requirement-badge missing">
-                    &#9888; Requires {{ getBlueprintName(recipe.requiresBuildingId) }}
-                  </span>
-                </div>
-
-                <div v-if="recipe.tags && recipe.tags.length > 0" class="tag-list">
-                  <span v-for="tag in recipe.tags" :key="tag" class="tag-chip">
-                    {{ tag }}
-                  </span>
-                </div>
-              </div>
-
-              <div class="card-bottom">
-                <div class="resource-pills">
-                  <span
-                    v-for="(required, resource) in recipe.inputs"
-                    :key="resource"
-                    class="resource-pill"
-                    :class="
-                      getResourceStatusClass(
-                        String(resource),
-                        required * buildingStore.craftBatches
-                      )
-                    "
-                  >
-                    <img
-                      :src="getItemIconByName(String(resource))"
-                      :alt="String(resource)"
-                      class="pill-icon"
-                    />
-                    <span>
-                      {{ resource }}: {{ materials.count(String(resource)) }}/{{
-                        required * buildingStore.craftBatches
-                      }}
-                    </span>
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  class="action-button craft-button"
-                  :disabled="
-                    !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).ok ||
-                    !!craftingRecipeId
-                  "
-                  :title="
-                    buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).reason ||
-                    `Craft ${recipe.name}`
-                  "
-                  :data-testid="`craft-button-${recipe.id}`"
-                  @click="handleCraft(recipe.id)"
-                >
-                  <WorldBuildIcon name="build" />
-                  {{
-                    craftingRecipeId === recipe.id
-                      ? 'Crafting...'
-                      : `Craft ×${buildingStore.craftBatches}`
-                  }}
-                </button>
-              </div>
-            </article>
-          </template>
-
-          <div v-if="filteredRecipes.length === 0" class="empty-state">
-            <p>No recipes match the current filters.</p>
-          </div>
-        </div>
+        <CraftCatalog
+          v-else
+          ref="craftCatalog"
+          v-model:selected="hubCraft.recipe"
+          v-model:batches="buildingStore.craftBatches"
+          v-model:search="searchQuery"
+          owner="hub"
+        />
       </main>
 
       <!-- Footer -->
-      <footer v-if="activeTab !== 'plan'" class="hub-footer">
+      <footer v-if="activeTab === 'build'" class="hub-footer">
         <span>[B] Drone</span>
         <span class="sep">&bull;</span>
         <span>[Shift+B] Catalog</span>
@@ -535,15 +410,9 @@
 </template>
 
 <script setup lang="ts">
-import {
-  orderBlueprints,
-  orderRecipes,
-  blueprintJourney,
-  blueprintPower,
-  recipeJourney,
-  portableRecipe,
-} from '@/models/building/BuildJourney';
-import QuantityControl from './QuantityControl.vue';
+import { orderBlueprints, blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
+import CraftCatalog from './CraftCatalog.vue';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import SitePlanner from './SitePlanner.vue';
@@ -568,12 +437,7 @@ import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 import { categoryIcons } from './StructureIcons';
 import { BUILD_CATEGORIES } from '@/models/building/BuildRegistry';
 import { BuildCategory, IBuildObject } from '@/models/building/BuildObject';
-import { ICraftingRecipe } from '@/models/building/CraftingRecipe';
-import {
-  getItemDisplayName,
-  getItemIconById,
-  getItemIconByName,
-} from '@/models/inventory/ItemIconRegistry';
+import { getItemIconByName } from '@/models/inventory/ItemIconRegistry';
 
 const buildingStore = useBuildingStore();
 const plan = useSitePlanStore();
@@ -604,8 +468,9 @@ const {
 } = storeToRefs(buildingStore);
 
 const materials = useMaterialStore();
-const showPortableKits = ref(false);
-const craftingRecipeId = ref<string | null>(null);
+const craftCatalog = ref<InstanceType<typeof CraftCatalog> | null>(null);
+const inspector = useBuildingInspectorStore();
+const hubCraft = computed(() => inspector.session('__craft_hub__').craft);
 const feedbackToast = ref<{ type: 'success' | 'error'; message: string } | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -617,15 +482,6 @@ const getCategoryLabel = (category: BuildCategory): string => {
   return categoryLabelMap.get(category) ?? category;
 };
 
-const getBlueprintName = (blueprintId: string): string => {
-  const match = availableBlueprints.value.find((bp) => bp.id === blueprintId);
-  return match?.name ?? blueprintId;
-};
-
-const formatOutputLabel = (outputItemId: string): string => {
-  return getItemDisplayName(outputItemId);
-};
-
 const getBlueprintTags = (blueprint: IBuildObject): string[] => {
   const tags = [...(blueprint.tags ?? [])];
   if (blueprint.onPlacedEffect?.type === 'paint_moss' && !tags.includes('Paints Moss')) {
@@ -635,19 +491,28 @@ const getBlueprintTags = (blueprint: IBuildObject): string[] => {
 };
 
 const dialogRef = ref<HTMLElement | null>(null);
-const trapDialogFocus = useDialogFocus(isBuildModeActive, dialogRef);
+const dialogFocus = useDialogFocus(isBuildModeActive, dialogRef);
+function trapDialogFocus(event: KeyboardEvent) {
+  // Details are rendered in a portal but remain part of this catalog interaction.
+  if ((event.target as HTMLElement)?.closest?.('.catalog-popover')) return;
+  dialogFocus(event);
+}
 watch(
   [hubCardTarget, isBuildModeActive],
   async ([target, open]) => {
     if (!target || !open) return;
-    if (target.kind !== 'build') showPortableKits.value = true;
+    if (target.kind !== 'build') activeTab.value = 'craft';
     await nextTick();
     if (hubCardTarget.value !== target || !isBuildModeActive.value) return;
+    if (target.kind !== 'build') {
+      await craftCatalog.value?.reveal(target.id);
+      if (hubCardTarget.value !== target || !isBuildModeActive.value) return;
+    }
     const prefix = target.kind === 'build' ? 'blueprint-card-' : 'recipe-card-';
     const card = Array.from(
       dialogRef.value?.querySelectorAll<HTMLElement>('[data-testid]') ?? []
     ).find((element) => element.dataset.testid === prefix + target.id);
-    if (card) {
+    if (card && target.kind === 'build') {
       card.tabIndex = -1;
       card.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'auto' });
       card.focus({ preventScroll: true });
@@ -707,43 +572,6 @@ const filteredBlueprints = computed<IBuildObject[]>(() => {
     });
 });
 
-const filteredRecipes = computed<ICraftingRecipe[]>(() => {
-  const query = normalizedQuery.value;
-  return orderRecipes(availableRecipes.value).filter((recipe) => {
-    if (portableRecipe(recipe) && !showPortableKits.value && !query) return false;
-    if (activeCategory.value !== 'all' && recipe.category !== activeCategory.value) {
-      return false;
-    }
-
-    if (
-      showAffordableOnly.value &&
-      !buildingStore.canCraftRecipe(recipe.id, buildingStore.craftBatches).ok
-    ) {
-      return false;
-    }
-
-    if (query) {
-      const searchable = [
-        recipe.name,
-        recipe.description,
-        recipe.category,
-        getCategoryLabel(recipe.category),
-        recipe.outputItemId,
-        ...(recipe.tags ?? []),
-        ...Object.keys(recipe.inputs ?? {}),
-      ]
-        .join(' ')
-        .toLowerCase();
-
-      if (!searchable.includes(query)) {
-        return false;
-      }
-    }
-
-    return true;
-  });
-});
-
 const showFeedback = (type: 'success' | 'error', message: string) => {
   feedbackToast.value = { type, message };
   if (toastTimer) {
@@ -774,17 +602,6 @@ const selectBlueprint = (blueprintId: string) => {
   }
 };
 
-const handleCraft = async (recipeId: string) => {
-  if (craftingRecipeId.value) return;
-  craftingRecipeId.value = recipeId;
-  try {
-    const result = await buildingStore.craftRecipe(recipeId, buildingStore.craftBatches);
-    showFeedback(result.success ? 'success' : 'error', result.message);
-  } finally {
-    craftingRecipeId.value = null;
-  }
-};
-
 // Crafting is a temporary drawer while flying. Returning keeps the draft,
 // held kit and camera, whereas opening the full catalog ends the drone session.
 function openCatalog() {
@@ -809,6 +626,7 @@ const closeMenu = () => {
 
 const handleKeyPress = (event: KeyboardEvent) => {
   if (!isBuildModeActive.value || event.defaultPrevented || event.repeat) return;
+  if ((event.target as HTMLElement)?.closest?.('.catalog-popover')) return;
   if (event.key === 'Escape') {
     event.preventDefault();
     closeMenu();
@@ -1313,42 +1131,11 @@ onUnmounted(() => {
   color: #fdba74;
 }
 
-.output-badge {
-  background: rgba(34, 197, 94, 0.18);
-  border: 1px solid rgba(74, 222, 128, 0.4);
-  color: #86efac;
-}
-
 .card-desc {
   margin: 0;
   font-size: 0.86rem;
   line-height: 1.45;
   color: #94a3b8;
-}
-
-.requirement-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.requirement-badge {
-  font-size: 0.76rem;
-  font-weight: 600;
-  padding: 3px 9px;
-  border-radius: 6px;
-}
-
-.requirement-badge.met {
-  background: rgba(22, 101, 52, 0.35);
-  border: 1px solid rgba(74, 222, 128, 0.45);
-  color: #86efac;
-}
-
-.requirement-badge.missing {
-  background: rgba(146, 64, 14, 0.35);
-  border: 1px solid rgba(251, 191, 36, 0.5);
-  color: #fde68a;
 }
 
 .tag-list {
@@ -1501,16 +1288,6 @@ onUnmounted(() => {
   background: linear-gradient(135deg, #f97316, #fb923c);
 }
 
-.craft-button {
-  background: linear-gradient(135deg, #0284c7, #0ea5e9);
-  color: #ffffff;
-  border-color: rgba(125, 211, 252, 0.4);
-}
-
-.craft-button:hover:not(:disabled) {
-  background: linear-gradient(135deg, #0ea5e9, #38bdf8);
-}
-
 .action-button:disabled {
   background: rgba(51, 65, 85, 0.6);
   border-color: rgba(148, 163, 184, 0.2);
@@ -1618,10 +1395,6 @@ onUnmounted(() => {
 .mode-tab,
 .search-input,
 .affordable-toggle,
-.batch-picker {
-  min-height: 44px;
-  box-sizing: border-box;
-}
 .affordable-toggle {
   min-width: 0;
   max-width: 100%;
@@ -1850,10 +1623,6 @@ onUnmounted(() => {
 .journey-hint {
   margin-inline: 0;
 }
-.kits-toggle {
-  min-height: 44px;
-  margin-inline: 12px;
-}
 </style>
 
 <style scoped>
@@ -1886,5 +1655,63 @@ onUnmounted(() => {
 }
 .creation-dock .hub-footer {
   display: none;
+}
+/* The shared recipe catalog owns its filters, batch row and details. */
+.crafting-catalog .hub-header {
+  padding: 8px 8px 0;
+}
+.crafting-catalog .hub-title-row {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.crafting-catalog .hub-title-group {
+  min-width: 0;
+  flex: 1;
+}
+.crafting-catalog .hub-header h2 {
+  font-size: 18px;
+  letter-spacing: 0;
+}
+.crafting-catalog .world-launch,
+.crafting-catalog .close-button {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.crafting-catalog .world-launch span,
+.crafting-catalog .close-button span,
+.crafting-catalog .close-button kbd {
+  display: none;
+}
+.crafting-catalog .hub-title-row :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.crafting-catalog .mode-tabs {
+  gap: 2px;
+}
+.crafting-catalog .mode-tab {
+  min-height: 44px;
+  gap: 4px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.crafting-catalog .mode-tab :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.crafting-catalog .tab-count {
+  display: none;
+}
+.crafting-catalog .hub-content {
+  padding: 8px;
+  min-height: 0;
 }
 </style>
