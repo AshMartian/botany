@@ -290,6 +290,32 @@ const cost = computed(() => {
 });
 const fitting = ref<{ line: SiteLine; merge: boolean }>();
 const branch = ref<{ hub: string; merge: boolean }>();
+// UI-only navigation: leaving an unfinished line never commits its quote or stock.
+interface ConnectionScreen {
+  mode: Mode;
+  selected: string;
+  draft: LineDraft;
+  editId: string;
+  spatial?: 'factory' | 'resident' | 'features';
+  bay?: number;
+  branch?: { hub: string; merge: boolean };
+  tracking?: string;
+  machine?: boolean;
+}
+const connectionHistory = ref<ConnectionScreen[]>(
+  entry.draft && entry.focusId
+    ? [
+        {
+          mode: 'inspect',
+          selected: entry.focusId,
+          draft: copy(entry.draft),
+          editId: '',
+          machine: inspector.takeConnectionSource(entry.focusId),
+        },
+      ]
+    : []
+);
+
 const fittingQuote = computed(() => {
   const tap = fitting.value,
     pos = buildings.worldAim;
@@ -361,7 +387,7 @@ const hubKind = computed(() =>
 function continueBranch(kind: LineKind, hub: string, merge: boolean) {
   if (locked.value) return;
   const fluid = plan.lines.find((l) => l.kind === kind && (l.from === hub || l.to === hub));
-  change(kind);
+  if (!openConnection(kind)) return;
   if (fluid && gasPipe(fluid)) draft.value.item = fluid.item;
   branch.value = { hub, merge };
   if (merge) draft.value.to = hub;
@@ -905,6 +931,7 @@ function cancelPlacement() {
 }
 function change(next: Mode, focus = '') {
   if (locked.value) return;
+  connectionHistory.value = [];
   illuminate();
   litSite.value = undefined;
   tracking.value = '';
@@ -931,6 +958,61 @@ function change(next: Mode, focus = '') {
   cameraMode.value = 'pick';
   if (kinds.includes(next as LineKind)) draft.value = fresh(next as LineKind);
   beltSettings.value = false;
+}
+function openConnection(kind: LineKind) {
+  if (locked.value) return false;
+  const previous: ConnectionScreen = {
+    mode: mode.value,
+    selected: selected.value,
+    draft: copy(draft.value),
+    editId: editId.value,
+    spatial: spatialMode.value,
+    bay: initialBay.value,
+    branch: branch.value ? { ...branch.value } : undefined,
+    tracking: tracking.value,
+  };
+  const history = [...connectionHistory.value, previous];
+  change(kind);
+  connectionHistory.value = history;
+  return true;
+}
+function backFromConnection() {
+  if (locked.value) return;
+  const history = [...connectionHistory.value];
+  const previous = history.pop();
+  if (!previous) return inspect();
+  if (previous.machine) {
+    const site = buildings.placedBuildings.find((s) => s.id === previous.selected);
+    finish();
+    if (site) machines.openMachine(site.id, site.blueprintId);
+    return;
+  }
+  change(previous.mode, previous.selected);
+  connectionHistory.value = history;
+  draft.value = copy(previous.draft);
+  editId.value = previous.editId;
+  branch.value = previous.branch;
+  initialBay.value = previous.bay;
+  beltSettings.value = !!draft.value.fast || !!draft.value.reserve;
+  if (previous.tracking) trackSupply(previous.tracking);
+  else if (previous.spatial && station.value) openSpatial(previous.spatial);
+  void nextTick(() => {
+    resize();
+    commandPanel.value
+      ?.querySelector<HTMLElement>('[role=tab][aria-selected=true],button')
+      ?.focus({ preventScroll: true });
+  });
+}
+function configureIn3D() {
+  if (!station.value) return;
+  if (residentSite.value && station.value.floorPlan) openSpatial('resident');
+  else if (supportsStructurePlan(station.value)) {
+    openSpatial('features');
+    // The semantic action exposes scene handles without separate size controls.
+    void nextTick(() => {
+      if (station.value) inspector.session(station.value.id).collapsed = true;
+    });
+  }
 }
 // Keep both ends on screen before a drag begins. Never move the camera
 // under a held pointer. Distant districts remain available in the selectors.
@@ -1021,7 +1103,7 @@ function inspect(id = '') {
 }
 function connect(kind: LineKind, source: boolean, item?: string) {
   const id = selected.value;
-  change(kind);
+  if (!openConnection(kind)) return;
   if (source) draft.value.from = id;
   else draft.value.to = id;
   if (item) draft.value.item = item;
@@ -1032,7 +1114,7 @@ function edit(l: SiteLine) {
     trackSupply(l.id);
     return;
   }
-  change(l.kind);
+  if (!openConnection(l.kind)) return;
   editId.value = l.id;
   draft.value = copy(l);
   beltSettings.value = !!l.reserve || !!l.fast;
@@ -2023,6 +2105,11 @@ function key(e: KeyboardEvent) {
     roads.value?.undo();
     return;
   }
+  if (routing.value && e.code === 'Escape') {
+    e.preventDefault();
+    backFromConnection();
+    return;
+  }
   if (floorOpen.value && e.code === 'Escape') {
     if (!residentPlan.value?.cancel?.()) leaveSpatial();
     return;
@@ -2465,7 +2552,7 @@ onBeforeUnmount(() => {
       aria-label="Site inspector"
       data-testid="command-panel"
     >
-      <div v-if="!sharedInspector && !featureInspector" class="dock-bar">
+      <div v-if="!sharedInspector && !featureInspector && !routing" class="dock-bar">
         <button
           type="button"
           :aria-expanded="!minimized"
@@ -2512,6 +2599,18 @@ onBeforeUnmount(() => {
         class="row prompt"
         role="status"
       >
+        <button
+          v-if="routing"
+          type="button"
+          class="connection-back"
+          data-testid="connection-back"
+          aria-label="Back to previous screen"
+          title="Back to previous screen"
+          :disabled="locked"
+          @click="backFromConnection"
+        >
+          <WorldBuildIcon name="back" />
+        </button>
         <strong>{{
           mode === 'road'
             ? 'Freight roads'
@@ -2635,6 +2734,13 @@ onBeforeUnmount(() => {
           :initial-bay="initialBay"
           @connect="connect"
           spatial
+          :can-configure="
+            !!(
+              (residentSite && station.floorPlan) ||
+              (!residentSite && supportsStructurePlan(station))
+            )
+          "
+          @configure="configureIn3D"
           @close="closeInspector"
           @expand="expandInspector"
           @rooms="openSpatial('resident')"
@@ -2642,22 +2748,6 @@ onBeforeUnmount(() => {
           @fit="fitRoute"
         >
           <template #spatial>
-            <button
-              v-if="residentSite && station.floorPlan"
-              data-testid="open-resident-plan"
-              class="primary"
-              @click="openSpatial('resident')"
-            >
-              <WorldBuildIcon name="rooms" />Arrange rooms
-            </button>
-            <button
-              v-else-if="!residentSite && supportsStructurePlan(station)"
-              data-testid="open-structure-plan"
-              class="primary"
-              @click="openSpatial('features')"
-            >
-              <WorldBuildIcon name="manage" />Configure in 3D
-            </button>
             <button
               v-if="station.factoryLayout === 1"
               class="primary"
@@ -3659,6 +3749,19 @@ footer :deep(.row + .row),
 .command-panel :deep(summary:focus-visible) {
   outline: 2px solid #79e4fb;
   outline-offset: 2px;
+}
+.connection-back {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.connection-back :deep(svg) {
+  width: 16px;
+  height: 16px;
 }
 .command-panel :deep(button.primary) {
   background: #79e4fb;

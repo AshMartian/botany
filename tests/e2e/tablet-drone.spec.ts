@@ -38,7 +38,7 @@ test('tablet drone keeps the building, station labels, flow and placement action
     debug.openMachineMenu(id, 'replicator_01');
     return id;
   });
-  await page.getByTestId('world-from-machine').tap();
+  await page.getByTestId('machine-building-inspector').getByRole('button', {name:'Configure in 3D',exact:true}).tap();
   const world = page.getByTestId('world-build-view');
   const button = (name: string) => world.getByRole('button', { name, exact: true });
   const shot = async (name: string) => page.screenshot({ path: info.outputPath(name + '.png') });
@@ -75,7 +75,7 @@ test('tablet drone keeps the building, station labels, flow and placement action
   await expect(world.locator('.surface > .leaders')).toHaveCount(0);
   await check('.navigation button,.flow-dock button,.flow-card');
   await button('Manage station').tap();
-  await world.getByTestId('open-structure-plan').tap();
+  await world.getByRole('button', {name:'Configure in 3D',exact:true}).tap();
   const markers = world.locator('[data-spatial-point]');
   await expect(markers).toHaveCount(6);
   await shot('station');

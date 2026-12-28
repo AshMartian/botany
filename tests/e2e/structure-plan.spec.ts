@@ -30,8 +30,8 @@ test('drone features link storage and a processor on desktop and mobile', async 
     debug.openMachineMenu(source, 'storage_depot_01');
     return destination;
   });
-  await page.getByTestId('world-from-machine').click();
-  const open = page.getByTestId('open-structure-plan');
+  await page.getByTestId('machine-building-inspector').getByRole('button', {name:'Configure in 3D',exact:true}).click();
+  const open = page.getByTestId('world-build-view').getByRole('button', {name:'Configure in 3D',exact:true});
   const marker = (id: string) => page.locator('[data-spatial-point="' + id + '"]');
   const row = (id: string) => page.locator('[data-spatial-row="' + id + '"]');
   const pin = page.locator('[data-pin="' + destination + '"]');
