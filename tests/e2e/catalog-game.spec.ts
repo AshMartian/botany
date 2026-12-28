@@ -95,6 +95,31 @@ for (const screen of [
         await page.keyboard.press('Shift+Tab');
         await expect(tile).toBeFocused();
       }
+      // Follow an actual missing construction input without opening a second dialog.
+      const ironRow = popover.getByRole('button', { name: 'How to make Iron', exact: true });
+      if (screen.touch) await ironRow.tap();
+      else await ironRow.click();
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+      await expect(popover.getByTestId('resource-recipe-guide')).toBeVisible();
+      await expect(popover.getByRole('heading', { name: 'Iron', exact: true })).toBeVisible();
+      await expect(
+        popover.getByRole('spinbutton', { name: 'Ingredient batches', exact: true })
+      ).toHaveValue('2');
+      await expect
+        .poll(() => popover.evaluate((el) => el.scrollWidth - el.clientWidth))
+        .toBeLessThanOrEqual(1);
+      await page.screenshot({ path: info.outputPath(`ingredient-guide-${screen.name}.png`) });
+      expect(await stock()).toEqual(before);
+      const back = popover.getByRole('button', { name: 'Back to Storage Zone', exact: true });
+      if (screen.touch) await back.tap();
+      else await back.click();
+      await expect(popover.getByTestId('resource-recipe-guide')).toHaveCount(0);
+      await expect(page.getByTestId('blueprint-cost')).toHaveAttribute(
+        'data-blueprint-id',
+        'storage_depot_01'
+      );
+      await expect(ironRow).toBeFocused();
+      expect(await stock()).toEqual(before);
       await popover.getByRole('button', { name: 'How to supply' }).click();
       await expect(popover).toContainText('Iron');
       await page.screenshot({ path: info.outputPath(`structure-popover-${screen.name}.png`) });
@@ -109,6 +134,22 @@ for (const screen of [
       await expect(tile).toBeFocused();
       await expect(market).toBeVisible();
       expect(await stock()).toEqual(before);
+      if (!screen.touch) {
+        // A pinned inspection can be dismissed normally and must not disable later hover.
+        await tile.click();
+        await expect(popover).toBeVisible();
+        await page.mouse.click(100, 400);
+        await expect(popover).toHaveCount(0);
+        const other = market.getByTestId('blueprint-water_extractor_01');
+        await other.scrollIntoViewIfNeeded();
+        await other.hover();
+        await expect(
+          page.getByRole('dialog', { name: 'Water Extractor', exact: true })
+        ).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(other).toBeFocused();
+        expect(await stock()).toEqual(before);
+      }
       const funded = market.getByTestId('blueprint-replicator_01');
       await funded.scrollIntoViewIfNeeded();
       if (screen.touch) {
