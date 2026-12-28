@@ -171,10 +171,11 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'power',
-          title: 'Fund the power grid',
+          title: 'Build your first wind generator',
           detail:
-            'Recover Iron Ore and Silica Ore with the Field Auger, refine them in Terr-B, then make components for a Solar Array. Two ore make one refined material without water. Wet regolith recovery is an expensive fallback. The first array covers Terr-B and one Terr-C.',
-          blueprintId: 'solar_array_01',
+            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at Terr-B. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Its 18 kW powers Terr-C without silicon or water. Photovoltaic panels are a later silicon-based option.',
+          blueprintId: 'wind_turbine_01',
+          fundingMode: 'field-bootstrap',
           complete: generation > 0,
         },
         {
@@ -531,10 +532,10 @@ export const useQuestStore = defineStore('quests', {
         'starter-shovel',
         'gather',
         'replicator',
+        'power',
         'ore-survey',
         'field-tools',
         'ore-extraction',
-        'power',
         'ice-access',
         'excavation',
         'storage',

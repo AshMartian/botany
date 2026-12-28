@@ -27,7 +27,7 @@ export const equipment = {
     slot: 'hand',
     level: 1,
     inputs: { Iron: 2, Regolith: 2 },
-    description: 'A sturdy pickaxe. Mine up to 2 iron per strike at fixed deposits with F.',
+    description: 'A sturdy pickaxe. Mine up to 2 Iron or Aluminium per strike at fixed surface deposits with F.',
   },
   auger: {
     name: 'Field Auger',

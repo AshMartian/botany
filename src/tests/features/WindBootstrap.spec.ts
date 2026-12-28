@@ -6,6 +6,7 @@ import { Quaternion, Vector3 } from '@babylonjs/core';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useQuestStore } from '@/stores/questStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { Aluminium, Alternator } from '@/models/inventory/items';
 import { CraftingRegistry, createCraftedItem } from '@/models/building/CraftingRecipe';
@@ -162,4 +163,19 @@ it('retains an old wind kit order and its advanced Power Core, waiting for a pai
   expect(restored.units.old.stock.power_core).toBe(1);
   expect(restored.units.old.stock.alternator).toBe(0);
   expect(restored.units.old.stock.wind_turbine_kit).toBe(1);
+});
+
+it('guides the first external grid to wind before underground tools, with no silicon shopping step', () => {
+  const q = useQuestStore();
+  q.completed = ['starter-shovel', 'gather', 'replicator'];
+  expect(q.next).toMatchObject({
+    id: 'power',
+    blueprintId: 'wind_turbine_01',
+    fundingMode: 'field-bootstrap',
+  });
+  const next = q.next;
+  if (!next) throw Error('Expected first power lesson');
+  const plan = planConstruction('wind_turbine_01', {}, {}, next.fundingMode);
+  expect(plan.gather).toEqual({ Iron: 8, Aluminium: 4, Regolith: 4 });
+  expect(plan.steps.some((s) => s.recipeId === 'craft_power_core')).toBe(false);
 });

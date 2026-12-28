@@ -145,7 +145,7 @@ it('defaults construction to deposits instead of demanding bulk wet regolith', (
   ).toBe(false);
 });
 
-it('gives the auger a non-circular bootstrap and funds the later extractor from ore', () => {
+it('gives the later auger a water-free assembly path and funds the later extractor from ore', () => {
   expect(planConstruction('water_extractor_01', {}).gather).toEqual({
     'Iron Ore': 6,
     Regolith: 2,
@@ -162,10 +162,10 @@ it('guides fresh players from field tools to ore, power and finite ice', () => {
     'starter-shovel',
     'gather',
     'replicator',
+    'power',
     'ore-survey',
     'field-tools',
     'ore-extraction',
-    'power',
     'ice-access',
   ]);
   const c = useColonyStore();
@@ -217,7 +217,7 @@ it('physically hauls both wet-process ingredients and never creates an unpaid ou
   expect(state.units.truck.motion?.odometer).toBeGreaterThan(0);
 });
 
-it('pays for a first field tool and ore-funded solar materials without starter water or silicon', async () => {
+it('pays for a later auger and ore-funded solar materials without starter water or silicon', async () => {
   const inv = useInventoryStore(),
     player = usePlayerStore().selfPlayerId!,
     b = useBuildingStore();

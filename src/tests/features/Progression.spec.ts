@@ -31,7 +31,7 @@ it('recognizes reordered construction, remembers completed lessons, and does not
   });
   quests.remember();
   expect(quests.objectives.find((q) => q.id === 'gather')?.complete).toBe(true);
-  expect(quests.next?.id).toBe('ore-survey');
+  expect(quests.next?.id).toBe('power');
   buildings.placedBuildings = [];
   expect(quests.objectives.find((q) => q.id === 'replicator')?.complete).toBe(true);
   setActivePinia(createPinia());
@@ -222,10 +222,10 @@ it('switches guide targets between Terr-A, drone placement and an existing machi
   expect(m.activeBuildingId).toBe('bench');
 });
 
-it('orders the core lessons around a water-free mechanical auger and real ore before power and ice', () => {
+it('orders shovel and silicon-free wind before deep surveying and advanced auger work', () => {
   const q = useQuestStore();
   expect(q.objectives.filter((row) => !row.optional).map((row) => row.id)).toEqual([
-    'starter-shovel', 'gather', 'replicator', 'ore-survey', 'field-tools', 'ore-extraction', 'power', 'ice-access',
+    'starter-shovel', 'gather', 'replicator', 'power', 'ore-survey', 'field-tools', 'ore-extraction', 'ice-access',
     'excavation', 'storage', 'processing', 'logistics', 'water', 'food', 'housing', 'recreation', 'landing', 'services', 'arrival',
     'biology','lab','mycelium-study','take-mycelium_culture','plant-bed','soil-quality','spore-study',
     'take-dome_spore','plant-dome','canopy','forest-study','forest','pollinators','seeds','splice',

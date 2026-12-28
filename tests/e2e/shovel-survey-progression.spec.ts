@@ -240,7 +240,7 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
       };
     })
   );
-  expect(paid).toMatchObject({ debit: 3, placed: true, next: 'ore-survey' });
+  expect(paid).toMatchObject({ debit: 3, placed: true, next: 'power' });
   await phase(page, 'Stage loose scanner feedstock', () =>
     page.evaluate(async () => {
       const { inv } = (window as any).shovelQA;
@@ -289,14 +289,29 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
     // Return from the keyboard/trackpad driver to actual touch controls before auditing portrait.
     await page.evaluate(() => document.exitPointerLock());
     await page.locator('.tool-title').tap();
+    if ((await page.locator('.tool-title').getAttribute('aria-expanded')) === 'false')
+      await page.locator('.tool-title').tap();
     await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeVisible();
   }
   const readout = page.getByTestId('resource-inspection');
+  async function visibleAction() {
+    const dock = await page.locator('.gameplay-action-dock').boundingBox();
+    const actions = await page.locator('.crosshair-tooltip.docked').boundingBox();
+    if (!dock || !actions) throw Error('Expected action dock and scanner action');
+    expect(actions.y).toBeGreaterThanOrEqual(dock.y);
+    expect(actions.y + actions.height).toBeLessThanOrEqual(dock.y + dock.height + 1);
+  }
+  await visibleAction();
   await expect(readout).toContainText('Subsurface water');
   await expect(readout).toContainText('L remaining');
   await page.screenshot({
     path: info.outputPath(mobile ? 'water-inspection-touch.png' : 'water-inspection-desktop.png'),
   });
+  if (!mobile) {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await visibleAction();
+    await page.screenshot({ path: info.outputPath('scanner-dock-720.png') });
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(readout).toBeVisible();
   const bounds = await readout.boundingBox();
@@ -309,7 +324,13 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
     if (!dock || !jump) throw Error('Expected touch controls and action dock');
     expect(dock.y + dock.height).toBeLessThanOrEqual(jump.y - 4);
   }
+  await visibleAction();
   await page.screenshot({ path: info.outputPath('water-inspection-portrait.png') });
+  if (mobile) {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await visibleAction();
+    await page.screenshot({ path: info.outputPath('water-inspection-landscape.png') });
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.evaluate(() => {
     const w = window as any;

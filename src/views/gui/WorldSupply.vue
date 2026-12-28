@@ -25,7 +25,10 @@ const plan = computed(() => {
   const stock = materialCounts(inventory.items, production.data, materials.sources());
   return planMaterials(
     props.cost,
-    Object.fromEntries(names.map(({ id, name }) => [name, stock[id] ?? 0]))
+    Object.fromEntries(names.map(({ id, name }) => [name, stock[id] ?? 0])),
+    {},
+    // Alternator-based wind construction is the silicon-free first grid.
+    props.cost.Alternator ? 'field-bootstrap' : 'deposits'
   );
 });
 const steps = computed(() =>

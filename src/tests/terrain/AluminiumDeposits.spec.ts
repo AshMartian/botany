@@ -217,7 +217,8 @@ it('keeps the old resource list retryable when the append cannot be saved', asyn
   const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
     throw Error('disk full');
   });
-  await expect(terrain.getOrCreateChunk(7, 2)).rejects.toThrow('Could not save aluminium');
+  const preserved = await terrain.getOrCreateChunk(7, 2);
+  expect(JSON.stringify(preserved.resourceNodes)).toBe(before);
   expect(JSON.stringify(terrain.chunks['7_2'].resourceNodes)).toBe(before);
   expect(terrain.chunks['7_2'].aluminiumVersion).toBeUndefined();
   fail.mockRestore();

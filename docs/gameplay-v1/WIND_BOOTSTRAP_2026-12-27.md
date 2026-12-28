@@ -6,7 +6,9 @@ Aluminium is a normal inventory metal (`aluminium`) and Alternator a normal comp
 
 At Terr-B, **8 Regolith -> 1 Aluminium** provides a slower gathering fallback; automatic processing uses the existing 20-powered-second batch and internal RTG, with no water, silicon, external grid or Terr-C requirement. Surface aluminium is the preferred gathering route. Planning recommends gathering it unless the regolith fallback is already funded. Loose Iron can fund blades and wire through field-bootstrap planning.
 
-A complete first grid can be paid from 8 Iron, 4 Aluminium and 4 Regolith, leaving one spare blade and two wire. The regolith-only aluminium alternative replaces those four Aluminium with 32 additional Regolith. Those spare wires, 3 further Iron and 2 further Regolith fund Terr-C. Terr-B itself costs 3 Regolith. Thus 11 Iron and 41 Regolith pay Terr-B, wind and Terr-C from an empty colony without any silicon or water. The wind output remains 18 kW and Terr-C demand remains 6 kW.
+A complete first grid can be paid from 8 Iron, 4 Aluminium and 4 Regolith, leaving one spare blade and two wire. The regolith-only aluminium alternative replaces those four Aluminium with 32 additional Regolith. The starter Survey Shovel costs another 2 loose Iron and is retained. Those spare wires, 3 further Iron and 2 further Regolith fund Terr-C. Terr-B itself costs 3 Regolith. Thus 11 Iron and 41 Regolith pay Terr-B, wind and Terr-C from an empty colony without any silicon or water. The wind output remains 18 kW and Terr-C demand remains 6 kW.
+
+The quest path puts wind power immediately after Terr-B, before the scanner, advanced auger and deep-ore recovery. Its crafting guide uses loose surface feedstock rather than planning a silicon-dependent ore loop. Any existing generation still satisfies the power lesson.
 
 Existing Aluminium-independent saves, Power Cores, placed generators and portable kit IDs are retained. A saved automatic wind-kit order now waits for its new Alternator input; its old Power Core remains in the buffer and is never silently converted or consumed by the new wind recipe.
 

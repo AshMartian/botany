@@ -159,7 +159,10 @@ export const useTerrainStore = defineStore('terrain', {
         let cursor = await db.transaction(STORE_NAME).store.openCursor();
         while (cursor) {
           const data = cursor.value as TerrainChunkData;
-          if (data.splatOverrides?.some((texel) => texel.r > 0 || texel.g > 0) && !this.chunks[data.chunkId]) {
+          if (
+            data.splatOverrides?.some((texel) => texel.r > 0 || texel.g > 0) &&
+            !this.chunks[data.chunkId]
+          ) {
             this.chunks[data.chunkId] = data;
           }
           cursor = await cursor.continue();
@@ -380,7 +383,11 @@ export const useTerrainStore = defineStore('terrain', {
         } catch (error) {
           chunk.resourceNodes = before;
           delete chunk.aluminiumVersion;
-          throw error;
+          console.warn(
+            'Surface aluminium was not saved; keeping existing resources available.',
+            error
+          );
+          return chunk;
         } finally {
           spawner.dispose();
         }

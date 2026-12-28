@@ -338,7 +338,7 @@ class CrosshairService {
           hit.pickedMesh?.metadata?.isTerrainChunk &&
           hit.distance <= range) ||
         (tool === 'pickaxe' &&
-          hit.pickedMesh?.metadata?.resourceType === 'iron' &&
+          ['iron', 'aluminium'].includes(hit.pickedMesh?.metadata?.resourceType) &&
           !hit.pickedMesh?.metadata?.isLoose &&
           hit.distance <= range))
     ) {
