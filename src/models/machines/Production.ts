@@ -1,4 +1,5 @@
 import { recordEmission, validEmissions, type EmissionLedger } from './EmissionLedger';
+import { BACKHOE_CYCLE_SECONDS, backhoeOrderStamp } from '@/models/terrain/BackhoeWorkPlan';
 import {
   advanceAtmosphere,
   validAtmosphericLedger,
@@ -127,11 +128,19 @@ export interface ProductionSite {
   foundationId?: string;
   rotation?: { x: number; y: number; z: number; w: number };
 }
+export interface ExcavationWorkResult {
+  itemReady: boolean;
+  worked: boolean;
+  status: string;
+  phase?: 'working' | 'blocked' | 'complete';
+  key?: string;
+}
+
 export interface ProductionNavigation {
   engineOrigin: Point2;
   ground: GroundEnvironment;
   /** Runtime terrain work is committed with the output; pure simulations can omit it. */
-  excavate?: (site: ProductionSite, state: ProductionState) => boolean;
+  excavate?: (site: ProductionSite, state: ProductionState) => boolean | ExcavationWorkResult;
   mineOre?: (
     site: ProductionSite,
     state: ProductionState
@@ -153,6 +162,9 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   progress: number;
   status?: string;
   excavationPlan?: { mode: 'quarry' | 'tunnel'; yaw: number; pitch: number };
+  excavationWorkState?: 'working' | 'blocked' | 'complete';
+  excavationWorkKey?: string;
+  excavationOrderStamp?: string;
   excavationCursor?: number;
   oreDepositId?: string;
   oreCursor?: number;
@@ -794,13 +806,40 @@ export function advanceProduction(
         unit.progress = 0;
         continue;
       }
+      if (kind === 'regolith' && navigation?.excavate) {
+        const stamp = backhoeOrderStamp(site, unit.excavationPlan);
+        if (unit.excavationOrderStamp !== stamp) {
+          // Older saves keep their already-paid partial cycle. A changed order
+          // after initialization starts a new cycle instead of cutting immediately.
+          if (unit.excavationOrderStamp !== undefined) unit.progress = 0;
+          unit.excavationOrderStamp = stamp;
+          unit.excavationWorkState = 'working';
+        }
+      }
       unit.progress += efficiency;
-      unit.status = `Collecting ${kind}`;
-      if (unit.progress + 1e-9 < (kind === 'regolith' ? 5 : 10)) continue;
-      if (kind === 'regolith' && navigation?.excavate && !navigation.excavate(site, state)) {
-        unit.status = 'Workface unavailable · clear supports or relocate';
-        unit.progress = 5;
-        continue;
+      if (
+        kind !== 'regolith' ||
+        !unit.excavationWorkState ||
+        unit.excavationWorkState === 'working'
+      )
+        unit.status = `Collecting ${kind}`;
+      if (unit.progress + 1e-9 < (kind === 'regolith' ? BACKHOE_CYCLE_SECONDS : 10)) continue;
+      if (kind === 'regolith' && navigation?.excavate) {
+        const work = navigation.excavate(site, state);
+        if (typeof work === 'object') {
+          // One complete powered bucket cycle, even when its rock is still fractional.
+          // A cut cannot trigger twelve more cuts on the following one-second tick.
+          unit.progress = 0;
+          unit.status = work.status;
+          unit.excavationWorkKey = work.key;
+          unit.excavationWorkState =
+            work.phase ?? (work.worked || work.itemReady ? 'working' : 'blocked');
+          if (!work.itemReady) continue;
+        } else if (!work) {
+          unit.status = 'Workface unavailable · clear supports or relocate';
+          unit.progress = 5;
+          continue;
+        }
       }
       const output =
         kind === 'regolith' && splitGround(state.biology, worldPosition(site, origin), 1).soil
@@ -992,6 +1031,21 @@ export function restoreProduction(value: unknown): ProductionState {
         unit.excavationPlan.pitch > 60)
     )
       throw new Error('Invalid excavation work order.');
+    if (
+      unit.excavationWorkState !== undefined &&
+      !['working', 'blocked', 'complete'].includes(unit.excavationWorkState)
+    )
+      throw new Error('Invalid excavation work phase.');
+    if (
+      unit.excavationWorkKey !== undefined &&
+      (typeof unit.excavationWorkKey !== 'string' || unit.excavationWorkKey.length > 256)
+    )
+      throw new Error('Invalid excavation work address.');
+    if (
+      unit.excavationOrderStamp !== undefined &&
+      (typeof unit.excavationOrderStamp !== 'string' || unit.excavationOrderStamp.length > 512)
+    )
+      throw new Error('Invalid excavation cycle stamp.');
     if (
       unit.excavationCursor !== undefined &&
       (!Number.isSafeInteger(unit.excavationCursor) ||

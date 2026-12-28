@@ -1,3 +1,13 @@
+import { Vector3 } from '@babylonjs/core';
+import { getBackhoeRig, poseBackhoe, ensureAuger } from '@/models/building/BackhoeRig';
+import {
+  BACKHOE_CYCLE_SECONDS,
+  backhoeStroke,
+  backhoeWorkKey,
+  backhoeHeading,
+} from '@/models/terrain/BackhoeWorkPlan';
+import { activeOreFrame, orePointToEngine } from '@/models/terrain/OreCoordinates';
+import { excavationSitePoint } from './ExcavationRoots';
 import { toRaw } from 'vue';
 import type { Scene } from '@babylonjs/core';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -15,6 +25,10 @@ export function startMachineActivity(scene: Scene) {
     buildings = useBuildingStore(),
     machines = useMachineStore();
   const oreCursors = new Map<string, number | undefined>();
+  const clocks = new Map<
+    string,
+    { progress: number; elapsed: number; key: string; from: Vector3 }
+  >();
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
     const data = toRaw(production.data);
@@ -36,6 +50,96 @@ export function startMachineActivity(scene: Scene) {
         condition: unit?.condition,
         canWork: production.ready && excavatorWorkEligible(site, data, oreCursorAdvanced),
       });
+      const attachment = scene.getTransformNodeByName(`placed_${site.id}_backhoe`);
+      const rig = attachment && getBackhoeRig(attachment);
+      const boring = !!unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel';
+      if (boring) ensureAuger(drive);
+      if (rig) {
+        rig.root.setEnabled(!boring);
+        rig.root.metadata = {
+          ...rig.root.metadata,
+          mechanismActivity: activity.state,
+          mechanismRate: activity.rate,
+        };
+        drive.setEnabled(boring);
+        if (!boring && activity.rate > 0 && unit) {
+          const source = excavationSitePoint(site),
+            key = backhoeWorkKey(
+              site.id,
+              source,
+              activeOreFrame(),
+              backhoeHeading(site.rotation, unit.excavationPlan)
+            ),
+            index = data.excavation?.autoOrdinal[key] ?? 0;
+          const probe = backhoeStroke(
+            source,
+            backhoeHeading(site.rotation, unit.excavationPlan),
+            index,
+            source.y
+          );
+          if (probe) {
+            const point = orePointToEngine(probe.center),
+              top = window.terrainManager?.sampleHeightAtEngine(point.x, point.z)?.y;
+            const stroke =
+              top === undefined
+                ? undefined
+                : backhoeStroke(
+                    source,
+                    backhoeHeading(site.rotation, unit.excavationPlan),
+                    index,
+                    top
+                  );
+            if (stroke?.reachable) {
+              let clock = clocks.get(site.id);
+              if (!clock || clock.progress !== unit.progress || clock.key !== key) {
+                const old = rig.root.metadata.target;
+                clock = {
+                  progress: unit.progress,
+                  elapsed: 0,
+                  key,
+                  from: new Vector3(old.x, old.y, old.z),
+                };
+                clocks.set(site.id, clock);
+              }
+              clock.elapsed = Math.min(
+                1,
+                clock.elapsed +
+                  Math.min(0.1, scene.getEngine().getDeltaTime() / 1000) * activity.rate
+              );
+              const phase = Math.min(
+                0.999,
+                (unit.progress + clock.elapsed) / BACKHOE_CYCLE_SECONDS
+              );
+              const lower = Math.min(1, Math.max(0, (phase - 0.2) / 0.2)),
+                pull = Math.min(1, Math.max(0, (phase - 0.4) / 0.6));
+              const target = orePointToEngine({
+                x: stroke.center.x + stroke.axis.x * (1 - 2 * pull),
+                y: stroke.center.y + (1 - lower) * 1.8,
+                z: stroke.center.z + stroke.axis.z * (1 - 2 * pull),
+              });
+              const parent = rig.root.parent as import('@babylonjs/core').TransformNode;
+              parent.computeWorldMatrix(true);
+              let localTarget = Vector3.TransformCoordinates(
+                target,
+                parent.getWorldMatrix().clone().invert()
+              );
+              if (phase < 0.2) {
+                const t = phase / 0.2,
+                  eased = t * t * (3 - 2 * t);
+                localTarget = Vector3.Lerp(clock.from, localTarget, eased);
+                localTarget.y += Math.sin(Math.PI * t);
+              }
+              poseBackhoe(rig, localTarget, pull);
+              rig.root.metadata = {
+                ...rig.root.metadata,
+                mechanismActivity: activity.state,
+                mechanismPhase: phase,
+                stroke: index,
+              };
+            }
+          }
+        }
+      }
       drive.rotation.y = advanceMechanismPhase(
         drive.rotation.y,
         activity.rate,
@@ -48,12 +152,17 @@ export function startMachineActivity(scene: Scene) {
         mechanismPhase: drive.rotation.y,
       };
     }
-    for (const id of oreCursors.keys()) if (!live.has(id)) oreCursors.delete(id);
+    for (const id of oreCursors.keys())
+      if (!live.has(id)) {
+        oreCursors.delete(id);
+        clocks.delete(id);
+      }
   });
   const stop = () => {
     if (observer) scene.onBeforeRenderObservable.remove(observer);
     started.delete(scene);
     oreCursors.clear();
+    clocks.clear();
   };
   scene.onDisposeObservable.addOnce(stop);
   return stop;

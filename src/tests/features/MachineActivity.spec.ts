@@ -1,3 +1,4 @@
+import { ensureAuger } from '@/models/building/BackhoeRig';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -126,6 +127,8 @@ it('animates the actual C mechanism only while collection is eligible, without c
   const drive = scene.getTransformNodeByName('placed_collector_auger_drive');
   if (!drive) throw Error('Authored excavator mechanism is missing');
   expect(drive.metadata.machineMechanism).toBe('excavation-auger');
+  expect(drive.getChildMeshes()).toHaveLength(0);
+  ensureAuger(drive);
   expect(drive.getChildMeshes().filter((m) => m.name.includes('cutting_tooth'))).toHaveLength(4);
   // Rotating teeth must clear the fixed chassis/boom and remain inside C's 2m footprint.
   const teeth = drive.getChildMeshes().filter((m) => m.name.includes('cutting_tooth'));
@@ -150,6 +153,8 @@ it('animates the actual C mechanism only while collection is eligible, without c
   for (let i = 0; i < 60; i++) scene.onBeforeRenderObservable.notifyObservers(scene);
   expect(drive.rotation.y).toBeCloseTo(Math.PI * 0.96, 8);
   expect(drive.metadata.mechanismActivity).toBe('active');
+  expect(drive.isEnabled()).toBe(false);
+  expect(scene.getTransformNodeByName('placed_collector_backhoe')?.isEnabled()).toBe(true);
   expect(authoritative()).toBe(before);
   const stopped = drive.rotation.y;
   machines.disabledBuildingIds.collector = true;
@@ -224,6 +229,9 @@ it('drives the authored ore auger over depleted regolith and idles on full reser
   scene.onBeforeRenderObservable.notifyObservers(scene);
   expect(drive.metadata.mechanismActivity).toBe('active');
   expect(drive.rotation.y).toBeGreaterThan(0);
+  expect(drive.isEnabled()).toBe(true);
+  expect(drive.getChildMeshes().filter((m) => m.name.includes('cutting_tooth'))).toHaveLength(4);
+  expect(scene.getTransformNodeByName('placed_collector_backhoe')?.isEnabled()).toBe(false);
   expect(JSON.stringify(production.data)).toBe(before);
   expect(production.data.units.collector.produced).toBeUndefined();
   let phase = drive.rotation.y;

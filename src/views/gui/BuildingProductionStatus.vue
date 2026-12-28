@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
+import { BACKHOE_CYCLE_SECONDS } from '@/models/terrain/BackhoeWorkPlan';
 import { groundDeposit } from '@/models/machines/Production';
 import { polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -54,10 +55,10 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
     >
     <p v-else>
       {{ ground.left }} / {{ ground.capacity }} regolith remaining in this shared 12 m cell.
-      Depletion requires a fresh collection site.
+      Fractional rubble stays saved: 4 m³ yields one regolith. A completed bench can need a new heading or relocation before the cell is depleted.
     </p>
     <p>
-      Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} / 5 powered seconds · 6 kW. Full output
+      Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} / {{ BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW. Full output
       pauses work.
     </p>
   </section>

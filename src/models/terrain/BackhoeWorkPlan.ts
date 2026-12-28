@@ -1,0 +1,99 @@
+import type { VolumePoint } from './VolumeTypes';
+
+export const BACKHOE_RADIUS = 0.9;
+export const BACKHOE_HALF_DRAG = 0.8;
+export const BACKHOE_DEPTH = 6;
+export const BACKHOE_REACH = 9.75;
+export const BACKHOE_STROKES_PER_LAYER = 12;
+export const BACKHOE_LAYERS = 11;
+export const BACKHOE_STROKES = BACKHOE_STROKES_PER_LAYER * BACKHOE_LAYERS;
+export const BACKHOE_CYCLE_SECONDS = 5;
+
+export interface BackhoeStroke {
+  center: VolumePoint;
+  axis: VolumePoint;
+  radius: number;
+  depth: number;
+  reachable: boolean;
+}
+
+/** A new work cursor never replaces legacy cut IDs, depletion or loose-rock credit. */
+export function backhoeWorkKey(id: string, source: VolumePoint, frame = 'raster', yaw = 0): string {
+  return `bucket-v1:${frame}:${id}:${source.x.toFixed(3)}:${source.z.toFixed(3)}:${(((yaw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).toFixed(3)}`;
+}
+
+export function backhoeYaw(rotation?: { x: number; y: number; z: number; w: number }): number {
+  if (!rotation) return 0;
+  const { x, y, z, w } = rotation;
+  return Math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + z * z));
+}
+
+/** Short dragged buckets, not a lattice of large spherical craters.
+ * Across a completed bench the worst transverse gap is hypot(.75,.3) < .9 m.
+ * Longitudinal strokes overlap by .2 m. No diagonal islands are left between cuts.
+ */
+export function backhoeStroke(
+  source: VolumePoint,
+  yaw: number,
+  ordinal: number,
+  surfaceHeight: number
+): BackhoeStroke | undefined {
+  if (!Number.isSafeInteger(ordinal) || ordinal < 0 || ordinal >= BACKHOE_STROKES) return;
+  if (![source.x, source.y, source.z, yaw, surfaceHeight].every(Number.isFinite)) return;
+  const cell = ordinal % BACKHOE_STROKES_PER_LAYER,
+    row = Math.floor(cell / 3),
+    column = row % 2 ? 2 - (cell % 3) : cell % 3,
+    x = (row - 1.5) * 1.5,
+    z = 4.2 + column * 1.4,
+    depth = Math.min(BACKHOE_DEPTH, 0.25 + Math.floor(ordinal / 12) * 0.6),
+    sin = Math.sin(yaw),
+    cos = Math.cos(yaw);
+  const center = {
+    x: source.x + cos * x + sin * z,
+    y: surfaceHeight + BACKHOE_RADIUS - depth,
+    z: source.z - sin * x + cos * z,
+  };
+  const axis = { x: sin * BACKHOE_HALF_DRAG, y: 0, z: cos * BACKHOE_HALF_DRAG };
+  // Include the complete bucket envelope, not only its centre, in the reach test.
+  const distance = Math.hypot(center.x - source.x, center.y - source.y - 1.2, center.z - source.z);
+  return {
+    center,
+    axis,
+    radius: BACKHOE_RADIUS,
+    depth,
+    reachable: distance + BACKHOE_HALF_DRAG + BACKHOE_RADIUS <= BACKHOE_REACH,
+  };
+}
+
+/** The turntable can face a saved work heading independently of the tracks. */
+export function backhoeHeading(
+  rotation?: { x: number; y: number; z: number; w: number },
+  plan?: { mode: string; yaw: number }
+): number {
+  return plan?.mode === 'quarry' ? (plan.yaw * Math.PI) / 180 : backhoeYaw(rotation);
+}
+
+/** Stable through reload/rebase; changed headings and anchors start a full powered cycle. */
+export function backhoeOrderStamp(
+  site: {
+    position: VolumePoint;
+    globalPosition?: VolumePoint;
+    rotation?: { x: number; y: number; z: number; w: number };
+  },
+  plan?: { mode: string; yaw: number; pitch: number }
+): string {
+  const p = site.globalPosition ?? site.position;
+  return JSON.stringify([
+    p.x.toFixed(3),
+    p.y.toFixed(3),
+    p.z.toFixed(3),
+    backhoeHeading(site.rotation, plan).toFixed(5),
+    plan?.mode ?? 'quarry',
+    plan?.mode === 'tunnel' ? plan.pitch : 0,
+  ]);
+}
+
+/** Existing finite-deposit bank address; the bucket profile never changes this key. */
+export function rubbleWorkKey(p: { x: number; z: number }, frame = 'raster'): string {
+  return `${frame === 'raster' ? '' : `cap-aeqd-v1:${frame}:`}${Math.floor(p.x / 12)}:${Math.floor(p.z / 12)}`;
+}

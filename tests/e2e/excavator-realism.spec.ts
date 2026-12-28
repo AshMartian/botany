@@ -1,0 +1,209 @@
+import { test, expect } from '@playwright/test';
+import fs from 'node:fs';
+import { ready } from './helpers/excavatorReview';
+
+// Engineering fixture, not a paid economy playthrough: only the rigs are seeded.
+// Work, power cadence, physical cuts, fractional credits and reload use the live runtime.
+test('backhoe executes separate shallow powered strokes, pauses and restores its exact work', async ({
+  page,
+}, info) => {
+  test.setTimeout(420000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const raw = Buffer.alloc(128 * 128 * 2);
+  for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+    route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+  );
+  await page.goto('/?quality=' + (info.project.name.includes('low') ? 'low' : 'balanced'));
+  await page.getByRole('button', { name: /^play/i }).first().click();
+  await ready(page);
+  const id = await page.evaluate(() => {
+    const debug = (window as any).__GAME_DEBUG__;
+    debug.placeBuildingNearPlayer('wind_turbine_01', -12, -5);
+    debug.placeBuildingNearPlayer('wind_turbine_01', 12, -5);
+    return debug.placeBuildingNearPlayer('excavator_01', 0, 4) as string;
+  });
+  await page.waitForFunction(
+    (id) => !!window.scene.getTransformNodeByName(`placed_${id}_backhoe`),
+    id
+  );
+  const camera = await page.evaluate(async (id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s,
+      sites = stores.get('building').placedBuildings,
+      m = window.terrainManager!,
+      a = m.debugStatus().playerChunk,
+      native = m.loadedChunks.get(m.getChunkKey(a.x, a.y))!.getMesh()!,
+      origin = { x: a.x * 128 - native.position.x, z: a.y * 128 - native.position.z };
+    for (const site of sites) {
+      site.anchorVersion = 2;
+      site.globalPosition = {
+        x: site.position.x + origin.x,
+        y: site.position.y,
+        z: site.position.z + origin.z,
+      };
+    }
+    // Persist the explicitly seeded engineering structures, without paying/claiming a build.
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open('game-buildings', 1);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('placed-structures', 'readwrite');
+      for (const site of sites)
+        tx.objectStore('placed-structures').put(JSON.parse(JSON.stringify(site)));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+    const site = sites.find((s: any) => s.id === id),
+      scene = window.scene,
+      V = scene.activeCamera!.position.constructor as any;
+    const camera = new (scene.activeCamera!.constructor as any)(
+      'bucket-review',
+      new V(site.position.x - 12, site.position.y + 8, site.position.z + 14),
+      scene
+    );
+    camera.setTarget(new V(site.position.x, site.position.y + 1, site.position.z + 4));
+    camera.minZ = 0.1;
+    scene.activeCamera = camera;
+    return { source: JSON.parse(JSON.stringify(site.position)), origin };
+  }, id);
+  const began = Date.now(),
+    samples: any[] = [];
+  for (let i = 0; i < 180; i++) {
+    samples.push(
+      await page.evaluate((id) => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+            .$pinia._s,
+          production = stores.get('production'),
+          p = production.data;
+        const cuts = [
+          ...new Map(
+            Object.values(p.excavation?.patches ?? {})
+              .flatMap((p: any) => p.cuts)
+              .map((c: any) => [c.id, c])
+          ).values(),
+        ] as any[];
+        const rig = window.scene.getTransformNodeByName(`placed_${id}_backhoe`)!,
+          boom = window.scene.getTransformNodeByName(`placed_${id}_boom`)!;
+        return {
+          at: Date.now(),
+          cuts: cuts
+            .filter((c) => c.id.includes('bucket-v1'))
+            .map((c) => ({ id: c.id, radius: c.radius, axis: c.axis })),
+          volume: p.excavation?.removedVolume ?? 0,
+          bank: Object.values(p.excavation?.autoRemainder ?? {}).reduce(
+            (n: number, v: any) => n + v,
+            0
+          ),
+          stock: p.units[id]?.stock,
+          progress: p.units[id]?.progress,
+          busy: production.busy,
+          power: stores.get('machine').powerGridStats.efficiency,
+          stamp: p.units[id]?.excavationOrderStamp,
+          phase: rig.metadata?.mechanismPhase,
+          activity: rig.metadata?.mechanismActivity,
+          boom: boom.rotation.x,
+          visible: rig.isEnabled(),
+        };
+      }, id)
+    );
+    if (i === 30) await page.screenshot({ path: info.outputPath('bucket-working.png') });
+    const initial = samples[0].cuts.length;
+    if (samples.at(-1).cuts.length - initial >= 4) break;
+    await page.waitForTimeout(500);
+  }
+  fs.writeFileSync(
+    info.outputPath('runtime-observation.json'),
+    JSON.stringify({ camera, began, samples }, null, 2)
+  );
+  const events = samples.filter((s, i) => i > 0 && s.cuts.length > samples[i - 1].cuts.length);
+  expect(events.length).toBeGreaterThanOrEqual(4);
+  for (let i = 1; i < events.length; i++)
+    expect(events[i].at - events[i - 1].at).toBeGreaterThanOrEqual(4000);
+  for (let i = 1; i < samples.length; i++)
+    expect(samples[i].cuts.length - samples[i - 1].cuts.length).toBeLessThanOrEqual(1);
+  expect(new Set(samples.map((s) => s.boom.toFixed(3))).size).toBeGreaterThan(10);
+  expect(samples.every((s) => s.visible)).toBe(true);
+  for (const cut of samples.at(-1).cuts) {
+    expect(cut.radius).toBe(0.9);
+    expect(Math.hypot(cut.axis.x, cut.axis.y, cut.axis.z)).toBeCloseTo(0.8);
+  }
+  await page.evaluate(
+    (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
+    id
+  );
+  const manage = page.getByRole('tab', { name: 'Manage', exact: true });
+  if (info.project.use.hasTouch) await manage.tap();
+  else await manage.click();
+  const power = page.getByTestId('status-power-toggle');
+  await expect(power).toHaveText(/Power Off/);
+  if (info.project.use.hasTouch) await power.tap();
+  else await power.click();
+  await expect(power).toHaveText(/Power On/);
+  await page.keyboard.press('Escape');
+  // Standby is committed on the production tick, not when the toggle repaints.
+  // Wait for that quiescent authority instead of comparing a transient status.
+  await page.waitForFunction((id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s,
+      production = stores.get('production');
+    return (
+      !production.busy &&
+      stores.get('machine').disabledBuildingIds[id] === true &&
+      production.data.units[id]?.status === 'Paused · standby or no power'
+    );
+  }, id);
+  const snapshot = () =>
+    page.evaluate((id) => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s,
+        p = stores.get('production').data;
+      return JSON.parse(
+        JSON.stringify({
+          excavation: p.excavation,
+          ore: p.ore,
+          spent: p.groundSpent,
+          capacity: p.groundCapacity,
+          unit: p.units[id],
+          inventory: stores.get('inventory').items,
+          disabled: stores.get('machine').disabledBuildingIds[id],
+        })
+      );
+    }, id);
+  const before = await snapshot();
+  const paused = await page.evaluate(
+    (id) => window.scene.getTransformNodeByName(`placed_${id}_boom`)!.rotation.x,
+    id
+  );
+  await page.waitForTimeout(1200);
+  expect(
+    await page.evaluate(
+      (id) => window.scene.getTransformNodeByName(`placed_${id}_boom`)!.rotation.x,
+      id
+    )
+  ).toBe(paused);
+  await page.reload();
+  await page.getByRole('button', { name: /^play/i }).first().click();
+  await ready(page);
+  expect(await snapshot()).toEqual(before);
+  expect(errors).toEqual([]);
+  fs.writeFileSync(
+    info.outputPath('runtime.json'),
+    JSON.stringify(
+      {
+        camera,
+        elapsed: Date.now() - began,
+        samples,
+        events: events.map((e) => ({ at: e.at, cuts: e.cuts.length })),
+        before,
+        errors,
+      },
+      null,
+      2
+    )
+  );
+});

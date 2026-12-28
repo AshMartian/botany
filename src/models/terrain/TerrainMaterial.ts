@@ -92,7 +92,10 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     splatMap: RawTexture,
     polarMap: RawTexture
   ) {
-    super(material, 'TerrainBiome', 200, new TerrainBiomeDefines(), true, true);
+    super(material, 'TerrainBiome', 200, new TerrainBiomeDefines(), true, false);
+    // Adjacent native/CSG meshes share this material and its cached effect.
+    // Register before enabling so Babylon calls the per-draw binding path.
+    this.registerForExtraEvents = true;
     this.textures = textures;
     this.splatMap = splatMap;
     this.polarMap = polarMap;
@@ -162,6 +165,25 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
     );
   }
 
+  /** Mesh addresses must update even when PBR reuses a cached material/effect. */
+  public hardBindForSubMesh(
+    uniformBuffer: UniformBuffer,
+    _scene?: Scene,
+    _engine?: AbstractEngine,
+    subMesh?: SubMesh
+  ): void {
+    const offset = subMesh?.getMesh().metadata?.nativeTerrainOffset;
+    uniformBuffer.updateFloat3('tbSectorOffset', offset?.x ?? 0, offset?.y ?? 0, offset?.z ?? 0);
+    const position = subMesh?.getMesh().getAbsolutePosition();
+    const global = position ? engineToOre(position) : { x: 0, y: 0, z: 0 };
+    uniformBuffer.updateFloat3(
+      'tbNoiseOffset',
+      global.x - (offset?.x ?? 0),
+      global.y - (offset?.y ?? 0),
+      global.z - (offset?.z ?? 0)
+    );
+  }
+
   public bindForSubMesh(
     uniformBuffer: UniformBuffer,
     _scene?: Scene,
@@ -194,16 +216,6 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
         bay?.[3] ?? 0
       );
     }
-    const offset = subMesh?.getMesh().metadata?.nativeTerrainOffset;
-    uniformBuffer.updateFloat3('tbSectorOffset', offset?.x ?? 0, offset?.y ?? 0, offset?.z ?? 0);
-    const position = subMesh?.getMesh().getAbsolutePosition();
-    const global = position ? engineToOre(position) : { x: 0, y: 0, z: 0 };
-    uniformBuffer.updateFloat3(
-      'tbNoiseOffset',
-      global.x - (offset?.x ?? 0),
-      global.y - (offset?.y ?? 0),
-      global.z - (offset?.z ?? 0)
-    );
     uniformBuffer.updateFloat('tbHeightScale', this.heightScale);
     uniformBuffer.updateFloat('tbChunkSize', this.chunkSize);
     uniformBuffer.updateFloat('tbUvTileScale', this.uvTileScale);
@@ -537,7 +549,8 @@ export default class TerrainMaterial {
   // Share the resident snow and fissure maps with the cap outcrops.
   static polarStone(scene: Scene, co2: boolean) {
     const tiles = sceneTextureCache.get(scene);
-    if (tiles) return { color: tiles.snowTex, detail: co2 ? tiles.co2IceDetail : tiles.waterIceDetail };
+    if (tiles)
+      return { color: tiles.snowTex, detail: co2 ? tiles.co2IceDetail : tiles.waterIceDetail };
   }
 
   private static getOrCreateTextures(scene: Scene): TerrainTextureSet {
@@ -561,7 +574,13 @@ export default class TerrainMaterial {
       flatTex: loadTex(BIOME_TEXTURE_PATHS.flatTex),
       steepTex: loadTex(BIOME_TEXTURE_PATHS.steepTex),
       jointMap: RawTexture.CreateRGBATexture(
-        weatheredRock(), ROCK_SIZE, ROCK_SIZE, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE
+        weatheredRock(),
+        ROCK_SIZE,
+        ROCK_SIZE,
+        scene,
+        true,
+        false,
+        Texture.TRILINEAR_SAMPLINGMODE
       ),
       rockyTex: loadTex(BIOME_TEXTURE_PATHS.rockyTex),
       snowTex: loadTex(BIOME_TEXTURE_PATHS.snowTex),
