@@ -33,10 +33,8 @@ async function consoleTab(mode: 'manage' | 'craft' | 'connections') {
   if (mode === 'craft') await fireEvent.click(screen.getByRole('button', { name: /^Craft$/ }));
 }
 async function chooseManual(id: string) {
-  await fireEvent.click(screen.getByRole('combobox', { name: 'Craft recipe' }));
-  const option = screen.getAllByRole('option').find((el) => el.getAttribute('data-value') === id);
-  if (!option) throw Error('Missing real manual recipe ' + id);
-  await fireEvent.click(option);
+  const card = screen.getByTestId('recipe-card-' + id);
+  await fireEvent.click(within(card).getByRole('button', { name: / details$/ }));
 }
 
 function makePlacedBuilding(id: string, blueprintId: string): PlacedBuildingData {
@@ -330,8 +328,8 @@ describe('MachineMenu.vue', () => {
     });
     await consoleTab('craft');
     await chooseManual('refine_iron');
-    expect(view.getByRole('button', { name: 'Craft to pack' })).not.toBeDisabled();
-    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    expect(view.getByTestId('craft-button-refine_iron')).not.toBeDisabled();
+    await fireEvent.click(view.getByTestId('craft-button-refine_iron'));
     await waitFor(() => expect(buildings.getResourceCount('Iron')).toBe(1));
     expect(buildings.getResourceCount('Regolith')).toBe(3);
     expect(buildings.getResourceCount('Water')).toBe(0);
@@ -369,23 +367,17 @@ describe('MachineMenu.vue', () => {
     expect(power).toHaveTextContent('Internal supply5 kW');
     expect(power).toHaveTextContent('auxiliary');
     await consoleTab('craft');
-    await fireEvent.click(view.getByRole('combobox', { name: 'Craft recipe' }));
+    await fireEvent.click(view.getByRole('button', { name: 'Show portable kits (optional)' }));
     for (const id of ['craft_solar_cell', 'craft_wind_turbine_kit'])
-      expect(view.getAllByRole('option').some((el) => el.getAttribute('data-value') === id)).toBe(
-        true
-      );
-    const option = view
-      .getAllByRole('option')
-      .find((el) => el.getAttribute('data-value') === 'refine_iron');
-    if (!option) throw Error('Missing wet refining');
-    await fireEvent.click(option);
-    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+      expect(view.getByTestId('recipe-card-' + id)).toBeInTheDocument();
+    await chooseManual('refine_iron');
+    await fireEvent.click(view.getByTestId('craft-button-refine_iron'));
     await waitFor(() => expect(buildings.getResourceCount('Iron')).toBe(5));
     expect(buildings.getResourceCount('Regolith')).toBe(3);
     expect(buildings.getResourceCount('Water')).toBe(0);
     await waitFor(() => expect(view.queryByRole('button', { name: 'Saving craft…' })).toBeNull());
     await chooseManual('craft_wire');
-    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
     await waitFor(() => expect(buildings.getResourceCount('Wire')).toBe(3));
     expect(buildings.getResourceCount('Iron')).toBe(3);
     machines.openMachine('water_1', 'water_extractor_01');
@@ -399,14 +391,14 @@ describe('MachineMenu.vue', () => {
     const { view, buildings, machines } = await open(['replicator_01'], { iron: 6 });
     await consoleTab('craft');
     await chooseManual('craft_wire');
-    await fireEvent.update(view.getByRole('spinbutton', { name: 'Craft batches' }), '3');
-    expect(view.getByRole('button', { name: 'Craft to pack' })).not.toBeDisabled();
+    await fireEvent.update(view.getByRole('spinbutton', { name: 'Batches' }), '3');
+    expect(view.getByTestId('craft-button-craft_wire')).not.toBeDisabled();
     buildings.placedBuildings.push(makePlacedBuilding('solar_1', 'solar_array_01'));
     expect(machines.getMachinePowerMode('rep_1')).toBe('grid');
     expect(machines.isMachinePowered('rep_1')).toBe(true);
     expect(machines.isMachineGridBoosted('rep_1')).toBe(true);
     const craft = vi.spyOn(buildings, 'craftRecipe');
-    await fireEvent.click(view.getByRole('button', { name: 'Craft to pack' }));
+    await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
     await waitFor(() => expect(buildings.getResourceCount('Wire')).toBe(9));
     expect(buildings.getResourceCount('Iron')).toBe(0);
     expect(craft).toHaveBeenCalledOnce();

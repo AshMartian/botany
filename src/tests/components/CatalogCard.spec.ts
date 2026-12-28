@@ -107,7 +107,8 @@ it('leaves shortage details accessible and lets the player plan without queueing
     ['industrial_factory_01', { phase: 'move', x: 40, y: 60 }],
     ['industrial_factory_01', { phase: 'drop', x: 20, y: 50 }],
   ]);
-  await fireEvent.click(ui.getByRole('button', { name: 'Plan in 3D' }));
+  await fireEvent.focus(card);
+  await fireEvent.click(await ui.findByRole('button', { name: 'Plan in 3D' }));
   expect(ui.emitted().choose).toEqual([['industrial_factory_01']]);
   expect(queue).not.toHaveBeenCalled();
 });

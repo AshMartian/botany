@@ -150,7 +150,9 @@ it('dismisses inspector information before closing and uses item-class manual cr
   expect(view.queryByRole('tooltip')).toBeNull();
   expect(useMachineStore().isOpen).toBe(true);
   await fireEvent.click(view.getByRole('button', { name: /^Craft$/ }));
-  const images = view.getByLabelText('Craft requirements').querySelectorAll('img[data-item-id]');
+  const images = view
+    .getByRole('region', { name: 'Craft catalog' })
+    .querySelectorAll('img[data-item-id]');
   expect(images.length).toBeGreaterThan(0);
   for (const image of images)
     expect(image.getAttribute('src')).toBe(
@@ -237,7 +239,7 @@ it('preserves the automatic draft while switching manual work and live queue thr
   await fireEvent.keyDown(view.getByRole('spinbutton', { name: 'Batches' }), { key: 'f' });
   expect(view.getByRole('button', { name: /^Orders$/ }).getAttribute('aria-pressed')).toBe('true');
   await fireEvent.keyDown(window, { key: 'f' });
-  expect(view.getByRole('combobox', { name: 'Craft recipe' })).toBeTruthy();
+  expect(view.getByRole('region', { name: 'Craft catalog' })).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
   await fireEvent.click(view.getByRole('button', { name: /^Queue$/ }));
   expect(view.getByLabelText('Production orders').textContent).toContain('Smelt Iron Ore');
