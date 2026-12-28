@@ -50,7 +50,7 @@ it('teaches advanced gas production without replacing main goals or rewarding me
     p = useProductionStore(),
     q = useQuestStore();
   b.placedBuildings = [site('o', 'moxie_01'), site('m', 'sabatier_01')];
-  expect(q.objectives.filter((x) => !x.optional)).toHaveLength(33);
+  expect(q.objectives.filter((x) => !x.optional)).toHaveLength(35);
   for (const id of ['atmospheric-oxygen', 'atmospheric-methane'])
     expect(q.objectives.find((x) => x.id === id)).toMatchObject({
       optional: true,

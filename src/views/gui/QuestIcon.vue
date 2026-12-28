@@ -11,11 +11,14 @@ const items: Record<string, string> = {
 };
 const symbol = computed(() => {
   const id = props.id;
+  if (id === 'first-wire') return 'wire';
+  if (id === 'grid-reserve') return 'power';
   if (id === 'borer-workshop') return 'power';
   if (id === 'borer-auto') return 'survey';
   if (id === 'borer-freight') return 'rover';
   if (/^borer-|^ore-|excavation|field-tools/.test(id))
     return id === 'ore-survey' ? 'survey' : 'auger';
+
   if (/water|ice-access|polar|refill/.test(id)) return 'ice';
   if (/^replace:|service|recycling/.test(id)) return 'build';
   if (/housing|recreation/.test(id)) return 'home';

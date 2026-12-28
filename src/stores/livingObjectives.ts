@@ -4,6 +4,7 @@ import { useInventoryStore } from './inventoryStore';
 import { useBuildingStore } from './buildingStore';
 import { useProductionStore } from './productionStore';
 import { useColonyStore } from './colonyStore';
+import { useMaterialStore } from './materialStore';
 import { useMachineStore } from './machineStore';
 import type { QuestObjective } from './questStore';
 
@@ -57,22 +58,78 @@ export function livingObjectives(): QuestObjective[] {
     progress: [Math.min(research, end), end, 'research'],
     complete: research >= end || spliced,
   });
+  // Both feeding and replacing a lost starter use the same Soil supply chain.
+  // Follow the next actionable transfer, including a loaded cycle in progress.
+  const recyclers = enabled(COMPOSTER);
+  const ready = recyclers.find((s) => units[s.id]?.stock.soil);
+  const reclaim = (): Pick<
+    QuestObjective,
+    'detail' | 'inspectId' | 'section' | 'cue' | 'blueprintId'
+  > => {
+    if (ready)
+      return {
+        inspectId: ready.id,
+        section: 'biology-panel',
+        cue: 'soil',
+        detail: 'Take 1 Soil from the Soil Reclaimer.',
+      };
+    const recycler = recyclers.find((s) => units[s.id]?.stock.regolith) ?? recyclers[0];
+    if (!recycler) {
+      const paused = sites.find((s) => s.blueprintId === COMPOSTER && crew.disabled[s.id]);
+      return paused
+        ? {
+            inspectId: paused.id,
+            section: 'widget-status-banner',
+            cue: 'enable',
+            detail: 'Resume the Soil Reclaimer to make Soil.',
+          }
+        : {
+            blueprintId: COMPOSTER,
+            detail:
+              'Build a Soil Reclaimer. Reserve 2 kW to turn Regolith and habitat waste into Soil.',
+          };
+    }
+    const loaded = !!units[recycler.id]?.stock.regolith;
+    return {
+      inspectId: recycler.id,
+      section: 'biology-panel',
+      cue: !loaded && has('regolith') ? 'regolith' : undefined,
+      detail: !loaded
+        ? has('regolith')
+          ? 'Load 1 Regolith into the Soil Reclaimer.'
+          : 'Gather 1 Regolith for the Soil Reclaimer.'
+        : !powered
+          ? 'Restore full power for the Soil Reclaimer.'
+          : (bio?.waste ?? 0) < 1
+            ? 'Wait for habitat waste. Each housed, fed resident supplies 1 every 24 seconds.'
+            : 'Take 1 Soil after 8 powered seconds.',
+    };
+  };
   const sample = (
     item: 'mycelium_culture' | 'dome_spore',
     name: string,
     learned: boolean
   ): QuestObjective => {
     const holder = labs.find((s) => units[s.id]?.stock[item]);
+    const stocked = labs.find((s) => units[s.id]?.stock.soil);
+    const complete = learned || spliced || useMaterialStore().count(item) > 0;
+    const unlocked = research >= (item === 'mycelium_culture' ? culture : spore);
+    const needsSoil = !complete && unlocked && lab && !holder && !stocked && !has('soil');
     return {
       id: 'take-' + item,
       title: 'Collect the ' + name,
-      inspectId: holder?.id ?? lab,
-      section: 'biology-panel',
-      cue: item,
-      detail: holder
-        ? 'Collect the free starter in the Research Center. Keep a pack slot open.'
-        : 'Grow a replacement in the lab with 1 Soil. Load Regolith into a Soil Reclaimer to make Soil.',
-      complete: has(item) || learned || spliced,
+      ...(needsSoil
+        ? reclaim()
+        : {
+            inspectId: holder?.id ?? stocked?.id ?? lab,
+            section: 'biology-panel',
+            cue: item,
+            detail:
+              holder || !unlocked
+                ? 'Collect the free starter in the Research Center. Keep a pack slot open.'
+                : labIssue || 'Grow a replacement in the Research Center with 1 Soil.',
+          }),
+      complete,
     };
   };
   const bed = enabled(MAT).sort(
@@ -87,42 +144,30 @@ export function livingObjectives(): QuestObjective[] {
   )[0]?.id;
   const dome = bio?.beds[best];
   const harvest = domes.find((s) => bio?.beds[s.id]?.flowers?.some((f) => f.growth === 1))?.id;
-  const reclaimed = enabled(COMPOSTER).find((s) => units[s.id]?.stock.soil)?.id;
-  const feed = (id: string) => {
+  const feed = (id?: string): Partial<QuestObjective> => {
+    if (!id) return {};
     const stock = units[id]?.stock;
     if ((bio?.beds[id]?.nutrients ?? 0) > 0 || stock?.soil || stock?.water) return {};
     if (has('soil') || has('water'))
       return {
         cue: has('soil') ? 'feed-soil' : 'feed-water',
-        detail: 'Feed 1 Soil (90 s) or 1 bottled Water (36 s). Keep nutrients above zero.',
+        detail: has('soil')
+          ? 'Feed 1 Soil for 90 nutrients.'
+          : 'Feed 1 bottled Water for 36 nutrients.',
       };
-    if (reclaimed)
-      return {
-        inspectId: reclaimed,
-        cue: 'soil',
-        detail: 'Take 1 Soil from the reclaimer, then feed it to the planting.',
-      };
-    const recycler = enabled(COMPOSTER)[0]?.id;
-    if (recycler)
-      return {
-        inspectId: recycler,
-        cue: 'regolith',
-        detail: 'Load 1 Regolith. Resident waste and 8 powered seconds produce 1 Soil.',
-      };
-    const tank = enabled('water_tank_01').find((s) => (crew.stored[s.id] ?? 0) > 2 * crew.settlers);
-    if (tank)
+    if (ready) return reclaim();
+    const tanks = enabled('water_tank_01');
+    const stored = (id: string) => crew.stored[id] ?? 0;
+    const tank = tanks.find((s) => stored(s.id) >= 1);
+    const litres = tanks.reduce((total, s) => total + stored(s.id), 0);
+    if (tank && litres >= 2 * crew.settlers + 1)
       return {
         inspectId: tank.id,
         section: 'utility-panel',
         cue: 'bottle',
-        detail: 'Bottle 1 L from the tank for the planting. Keep 2 L per resident in reserve.',
+        detail: 'Bottle 1 L for the planting. Keep 2 L per resident in reserve.',
       };
-    return {
-      inspectId: undefined,
-      section: undefined,
-      blueprintId: COMPOSTER,
-      detail: 'Build a Soil Reclaimer. It combines Regolith and resident waste for plant food.',
-    };
+    return { inspectId: undefined, section: undefined, cue: undefined, ...reclaim() };
   };
   const pastBed = research > culture || quality >= 0.35 || spliced;
   const pastDome = (research > spore && (!!best || (research >= moths && packets >= 2))) || spliced;
@@ -135,7 +180,7 @@ export function livingObjectives(): QuestObjective[] {
       title: 'Open a Biological Research Center',
       detail: paused
         ? 'Turn the center back on to resume research.'
-        : 'Build the center and cover its 5 kW draw. A housed resident starts work automatically.',
+        : 'Bottle 4 L from a tank, keeping 2 L per resident. Craft 2 Silicon Wafers in one batch. The center needs 5 kW and a rested resident.',
       inspectId: paused?.id,
       section: 'widget-status-banner',
       cue: 'enable',
@@ -216,7 +261,7 @@ export function livingObjectives(): QuestObjective[] {
       title: 'Harvest two seed packets',
       inspectId: harvest ?? best,
       section: 'biology-panel',
-      cue: 'harvest',
+      cue: harvest ? 'harvest' : undefined,
       detail:
         'Choose Garden → Flower beds. Harvest a mature flower with two free pack slots. Keep feeding the dome while it grows.',
       ...(!harvest ? feed(best) : {}),
@@ -231,7 +276,7 @@ export function livingObjectives(): QuestObjective[] {
       cue: 'splice',
       detail:
         labIssue ||
-        'Choose two different packets in the Seed workbench. Splice seeds consumes both and puts the child in your pack. New species earn Bio XP.',
+        'Open the Seed workbench and choose Splice seeds. Both packets from one harvest work. They become one new seed in your pack.',
       complete: spliced,
     },
   ];

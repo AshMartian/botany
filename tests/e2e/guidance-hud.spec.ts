@@ -301,7 +301,7 @@ test('@hud shared guidance, journal navigation and persisted independent visibil
   await expect(page.getByTestId(`recipe-card-${recipeId}`)).toBeVisible();
   expect(await inventorySnapshot(page), 'Showing a recipe does not craft or grant resources').toBe(before);
   await page.getByRole('button', { name: 'Close build menu' }).click();
-  await expect(hud.getByTestId('tracked-quest')).toContainText('Fund the power grid');
+  await expect(hud.getByTestId('tracked-quest')).toContainText('Build a Solar Array');
   await setGuidanceVisibility(page, 'toggle-waypoints', false);
   await setGuidanceVisibility(page, 'toggle-quest-hud', false);
   const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('terraform-guidance-v1')!));
@@ -315,7 +315,7 @@ test('@hud shared guidance, journal navigation and persisted independent visibil
     expect(await page.evaluate(() => localStorage.getItem('terraform-navigation-v1'))).toBe(savedWaypoint);
     await preferences.getByRole('checkbox', { name: 'Quest tracker', exact: true }).check();
     await preferences.getByRole('button', { name: 'Close quest journal' }).click();
-    await expect(hud.getByTestId('tracked-quest')).toContainText('Fund the power grid');
+    await expect(hud.getByTestId('tracked-quest')).toContainText('Build a Solar Array');
   }
   expect(errors).toEqual([]);
 });

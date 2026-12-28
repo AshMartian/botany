@@ -156,3 +156,31 @@ describe('TBM-1 cutting and guidance', () => {
     expect(validBorer(rig)).toBe(false);
   });
 });
+
+it('protects an open quarry and offers a nearby clear compass bearing without committing a launch', async () => {
+  const { launchPoint } = await import('@/services/BorerCut');
+  const { atlasBearing } = await import('@/models/machines/Borer');
+  const { newExcavation } = await import('@/models/terrain/ExcavationState');
+  const { area } = mine(),
+    origin = { x: 0, y: 0, z: 0 };
+  area.excavation = newExcavation();
+  area.excavation.patches.face = {
+    key: 'face',
+    chunkX: 0,
+    chunkZ: 0,
+    gridX: 0,
+    gridZ: 0,
+    resolution: 1,
+    origin,
+    width: 12,
+    depth: 12,
+    nx: 1,
+    nz: 1,
+    heights: [0, 0, 0, 0],
+    cuts: [{ id: 'bench', center: { x: 0, y: 0, z: 6 }, radius: 0.9 }],
+  };
+  const test = (yaw: number) => launchPoint(origin, yaw, area, { supports: () => [] }, () => 0);
+  expect(() => test(0)).toThrow(/Open cut at entrance .*150°.*Kit retained/);
+  expect(test(atlasBearing(150)).x).toBeCloseTo(3);
+  expect(area.excavation.patches.face.cuts).toHaveLength(1);
+});

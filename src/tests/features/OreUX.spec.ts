@@ -127,7 +127,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   p.data.ore = newOreState();
   p.data.ore.deposits[deposit().id] = deposit();
   const lesson = (id: string) => q.objectives.find((row) => row.id === id)?.complete;
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(33);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(35);
   expect(q.objectives.filter((row) => row.chapter === 'deep-resources')).toHaveLength(4);
   expect(
     q.objectives
@@ -426,4 +426,18 @@ it('queues rover route and cargo recovery through background commits while prese
   expect(recovery.disabled).toBe(false);
   await fireEvent.click(recovery);
   expect(recover).toHaveBeenCalledWith('d', 'iron_ore', 4, 'withdraw');
+});
+
+it('points gathering steps only at discovered, unspent veins of the requested ore in this region', () => {
+  const p = useProductionStore(),
+    q = useQuestStore();
+  p.data.ore = newOreState();
+  p.data.ore.deposits = {
+    depleted: deposit({ id: 'depleted', spent: 48 }),
+    away: deposit({ id: 'away', frame: 'north' }),
+    silica: deposit({ id: 'silica', itemId: 'silica_ore' }),
+  };
+  expect(q.oreTargets).toEqual({ silica_ore: { x: 320, y: -8, z: 640 } });
+  p.data.ore.deposits.silica.spent = 48;
+  expect(q.oreTargets).toEqual({});
 });

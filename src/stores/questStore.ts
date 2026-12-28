@@ -1,3 +1,5 @@
+import { useTerraUiStore } from './terraUiStore';
+import { useMaterialStore } from './materialStore';
 import { activeOrder } from '@/models/QuestProgress';
 import { borerObjectives } from './borerObjectives';
 import { livingObjectives } from './livingObjectives';
@@ -66,9 +68,21 @@ function roverNeedsDepot(): boolean {
   );
 }
 export const useQuestStore = defineStore('quests', {
-  state: () => ({ completed: restore(), activated: restore(KEY + '-active') }),
+  state: () => ({ completed: restore(), activated: restore(KEY + '-active'), storageArea: '' }),
   getters: {
+    oreTargets() {
+      const targets: Partial<Record<string, WorldPoint>> = {};
+      const frame = activeOreFrame();
+      for (const vein of Object.values(useProductionStore().data.ore?.deposits ?? {})) {
+        if (vein.spent < vein.capacity && (vein.frame ?? 'raster') === frame)
+          targets[vein.itemId] ??= oreGeographicPoint(vein);
+      }
+      return targets;
+    },
     objectives(): QuestObjective[] {
+      // The player's position lives in Babylon. Refresh stock when the set of reachable zones changes.
+      void this.storageArea;
+      const regolith = useMaterialStore().count('Regolith');
       const buildings = useBuildingStore(),
         machines = useMachineStore(),
         colony = useColonyStore(),
@@ -96,9 +110,11 @@ export const useQuestStore = defineStore('quests', {
       );
       const generation = machines.powerGridStats.totalGenerationKw;
       const inventory = useInventoryStore();
-      const vein = Object.values(production.data.ore?.deposits ?? {}).find(
-        (d) => d.spent < d.capacity && (d.frame ?? 'raster') === activeOreFrame()
-      );
+      const vein = Object.values(this.oreTargets)[0];
+      const pump = first('water_extractor_01');
+      const tank = first('water_tank_01');
+      const digger = first('excavator_01');
+      const spare = machines.powerGridStats.netPowerKw;
       const scanner = inventory.items.some((i) => i.id === 'scanner');
       const powerShort = machines.powerGridStats.efficiency < 1;
       const living = livingObjectives();
@@ -114,36 +130,47 @@ export const useQuestStore = defineStore('quests', {
         {
           id: 'gather',
           title: 'Gather your first feedstock',
-          progress: [Math.min(3, buildings.getResourceCount('Regolith')), 3, 'Regolith'],
+          progress: [Math.min(3, regolith), 3, 'Regolith'],
           detail:
             'Aim at bare ground a few metres ahead. Use Interact three times to gather Regolith.',
-          complete: buildings.getResourceCount('Regolith') >= 3 || has('replicator_01'),
+          complete: regolith >= 3 || has('replicator_01'),
         },
         {
           id: 'replicator',
           title: 'Deploy Terr-B',
           detail:
-            'Build a Replicator for 3 regolith. Its internal RTG powers your first batches before you have a grid.',
+            'Open the build menu, tap clear ground, then choose Build. The Replicator costs 3 Regolith and has its own starter power.',
           blueprintId: 'replicator_01',
           complete: has('replicator_01'),
         },
         {
-          id: 'ice-access',
-          title: 'Secure water from real ice',
+          id: 'first-wire',
+          title: 'Craft your first Wire',
           detail:
-            'Refine 6 Iron Ore into 3 Iron and collect 2 Regolith for a Water Extractor. Check Buried ice in the preview and place it over a fresh lens. Connect power for pumping or its 1 L canister. The 8 kW extractor is a real finite water source; pause Terr-C and unused machines if generation is tight. Alternatively melt harvested Water Ice in Terr-B. Ordinary dry regolith cannot supply water.',
-          blueprintId: 'water_extractor_01',
-          inspectId: first('water_extractor_01'),
+            'Chip loose Iron from surface rocks. In Craft, turn 2 Iron into 3 Wire. Keep one Wire for each tool.',
+          recipeId: 'craft_wire',
+          fundingMode: 'field-bootstrap',
           complete:
-            buildings.getResourceCount('Water') > 0 ||
-            tankLitres > 0 ||
-            Object.values(data.spent).some((q) => q > 0),
+            useMaterialStore().count('Wire') > 0 ||
+            scanner ||
+            buildings.getResourceCount('Field Auger') > 0 ||
+            this.completed.includes('field-tools') ||
+            !!production.data.completed.craft_wire,
+        },
+        {
+          id: 'ice-access',
+          title: 'Place a Water Extractor',
+          detail:
+            'Choose a blue ice patch near your base. Check the litres in the preview and leave room for a tank within 18 m.',
+          blueprintId: 'water_extractor_01',
+          inspectId: pump,
+          complete: !!pump || tankLitres > 0 || Object.values(data.spent).some((q) => q > 0),
         },
         {
           id: 'field-tools',
-          title: 'Prepare for ore prospecting',
+          title: 'Assemble a Field Auger',
           detail:
-            'Gather loose Iron and Regolith. Craft Wire first, then assemble the Field Auger at Terr-B.',
+            'Use 3 loose Iron, 1 Wire and 2 Regolith. The mechanical auger digs ore without water or electronics.',
           recipeId: 'assemble_field_auger',
           fundingMode: 'field-bootstrap',
           complete:
@@ -160,28 +187,25 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'power',
-          title: 'Fund the power grid',
+          title: 'Build a Solar Array',
           detail:
-            'Recover Iron Ore and Silica Ore with the Field Auger, refine them in Terr-B, then make components for a Solar Array. Two ore make one refined material without water. Wet regolith recovery is an expensive fallback. The first array covers Terr-B and one Terr-C.',
+            'Mine Iron Ore and Silica Ore with the auger. Refine them, then make wafers, Wire and two cells. Build the array directly from the parts.',
           blueprintId: 'solar_array_01',
           complete: generation > 0,
         },
         {
           id: 'excavation',
-          title: 'Automate resource collection',
-          detail:
-            'Build and power Terr-C. Assign a surveyed ore vein for raw metals, or quarry finite regolith for construction aggregate and backup recovery. Collect or haul its output; a placed model alone does not complete this goal.',
+          title: digger ? 'Start the first excavation' : 'Build a Terr-C Excavator',
+          detail: digger
+            ? 'Choose a surveyed vein or start a Regolith quarry. Keep Terr-C powered until the first load reaches its buffer.'
+            : 'Place Terr-C 6–24 m beside a surveyed vein. Leave a clear approach for a rover. Terr-C needs 6 kW.',
           blueprintId: 'excavator_01',
-          inspectId: first('excavator_01'),
+          inspectId: digger,
           complete:
             sites.some(
               (s) =>
                 s.blueprintId === 'excavator_01' &&
-                ((units[s.id]?.stock.regolith ?? 0) +
-                  (units[s.id]?.stock.iron_ore ?? 0) +
-                  (units[s.id]?.stock.silica_ore ?? 0) >
-                  0 ||
-                  Object.values(units[s.id]?.produced ?? {}).some((q) => q > 0))
+                Object.values(units[s.id]?.produced ?? {}).some((q) => q > 0)
             ) || Object.values(production.data.groundSpent).some((q) => q > 0),
         },
         {
@@ -189,7 +213,9 @@ export const useQuestStore = defineStore('quests', {
           title: first('storage_depot_01')
             ? 'Load four items into base storage'
             : 'Establish a base storage zone',
-          detail: `Build a Storage Zone on clear ground outside Terr-C’s work area, then load at least 4 items. Construction uses enabled Storage Zones within ${STORAGE_ACCESS_RADIUS} m directly; crafting still stages inputs. Item storage is separate from water tanks. Collect other buffers through their console or route them with Terr-D.`,
+          detail: first('storage_depot_01')
+            ? 'Select a stack in your pack and deposit 4 items. Stored supplies can fund nearby builds.'
+            : `Place a Storage Zone on clear ground. Builds within ${STORAGE_ACCESS_RADIUS} m can draw from it.`,
           blueprintId: 'storage_depot_01',
           inspectId: first('storage_depot_01'),
           progress: [Math.min(4, stored), 4, 'items'],
@@ -198,8 +224,10 @@ export const useQuestStore = defineStore('quests', {
         {
           id: 'processing',
           title: 'Run your first automatic batch',
-          detail:
-            'Inspect Terr-B, load 2 Iron Ore or 2 Silica Ore and save a one-batch refining order. Observe 1 Iron or Silicon after 20 powered seconds. Wet regolith recovery instead consumes 15 Regolith and 1 L Water per output. Collect the result or route it to storage.',
+          detail: first('replicator_01')
+            ? 'Open Orders. Choose Smelt Iron Ore, set one batch, load 2 Iron Ore and save. Collect 1 Iron after 20 powered seconds.'
+            : 'Rebuild the Replicator to run an automatic refining order.',
+          blueprintId: 'replicator_01',
           inspectId: first('replicator_01'),
           complete: ['refine_iron_ore', 'refine_silica_ore', 'refine_iron', 'refine_silicon'].some(
             (id) => (production.data.completed[id] ?? 0) > 0
@@ -208,8 +236,9 @@ export const useQuestStore = defineStore('quests', {
         {
           id: 'logistics',
           title: 'Connect the resource pipeline',
-          detail:
-            'Build Terr-D on open ground. Choose Terr-C for pickup, Storage for delivery and an item in Terr-C’s buffer. Enable autopilot. Keep both docks clear and add a Service Depot for charging.',
+          detail: first('hauler_01')
+            ? 'Set route from Terr-C to Storage. Choose an item Terr-C has collected and keep both docks clear.'
+            : 'Craft a Power Core, then build Terr-D near Terr-C and Storage. Leave both docks clear.',
           blueprintId: 'hauler_01',
           inspectId: first('hauler_01'),
           progress: [Math.min(4, production.data.hauled), 4, 'delivered'],
@@ -217,20 +246,42 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'water',
-          title: 'Bank a water reserve',
+          title:
+            !pump && !tankLitres
+              ? 'Place a Water Extractor'
+              : !tank
+                ? 'Build a Water Tank'
+                : 'Store 2 L of water',
           detail:
-            'Find a fresh ice lens with the extractor preview. Build a powered extractor and connect a tank within 18 m (junctions extend the line). Store at least 2 L.',
-          blueprintId: has('water_extractor_01') ? 'water_tank_01' : 'water_extractor_01',
-          inspectId: has('water_extractor_01') ? first('water_tank_01') : undefined,
+            !pump && !tankLitres
+              ? 'Place an extractor over blue ice near the tank. The pump needs 8 kW.'
+              : !tank
+                ? 'Place a tank within 18 m of the extractor. The hose connects automatically.'
+                : 'Keep the pump and tank on. Check their link and ice supply if the level stays flat. At full power, 2 L takes 20 seconds.',
+          blueprintId: !pump && !tankLitres ? 'water_extractor_01' : 'water_tank_01',
+          inspectId: pump || tankLitres ? tank : undefined,
           section: 'utility-panel',
           progress: [Math.min(2, Math.floor(tankLitres * 10) / 10), 2, 'L'],
           complete: tankLitres >= 2,
         },
         {
+          id: 'grid-reserve',
+          title: 'Make room for the excavator',
+          detail:
+            'Add a second Solar Array for 24 kW total. Or pause unused equipment to leave 6 kW free for Terr-C.',
+          blueprintId: 'solar_array_01',
+          progress: [Math.min(6, Math.max(0, Math.floor(spare * 10) / 10)), 6, 'kW free'],
+          complete:
+            this.completed.includes('excavation') ||
+            (!!digger && spare >= 0 && machines.isMachinePowered(digger, 'excavator_01')) ||
+            (spare >= 6 && (this.completed.includes('water') || tankLitres >= 2)),
+        },
+        {
           id: 'food',
           title: 'Grow the first ration',
-          detail:
-            'Add power and an irrigated Hydroponic Garden. Observe at least one food ration in the colony pantry. It uses 1 L/min and 4 kW. The tank console can bottle utility water for construction; keep a drinking reserve for arrivals.',
+          detail: has('hydroponics_01')
+            ? 'Check the water inlet and supply 4 kW. The garden uses 1 L per minute. Wait for the first ration.'
+            : 'Bottle 1 L at a Water Tank. Place the garden within 18 m of the tank and keep 4 kW free.',
           blueprintId: 'hydroponics_01',
           inspectId: first('hydroponics_01'),
           complete: data.food >= 1,
@@ -238,7 +289,8 @@ export const useQuestStore = defineStore('quests', {
         {
           id: 'housing',
           title: 'Give residents a home',
-          detail: 'Place a Habitat Dome or a Residential Tower. Enable it to provide four beds.',
+          detail:
+            'Place a Habitat Dome for four beds. Budget 10 kW for the dome and another 9 kW for recreation and landing.',
           blueprintId: 'habitat_dome_01',
           complete: support.homes > 0 || arrived,
         },
@@ -270,10 +322,12 @@ export const useQuestStore = defineStore('quests', {
           blueprintId: powerShort ? 'solar_array_01' : undefined,
           inspectId: powerShort
             ? undefined
-            : (first(
-                !reserve ? (tankLitres < 2 ? 'water_tank_01' : 'hydroponics_01') : 'landing_pad_01'
-              ) ?? 'terr_a'),
-          section: 'colony-ops',
+            : reserve
+              ? 'terr_a'
+              : tankLitres < 2
+                ? tank
+                : first('hydroponics_01'),
+          section: reserve ? 'colony-ops' : tankLitres < 2 ? 'utility-panel' : 'irrigation',
           progress: [Math.min(1, support.capacity), 1, 'capacity'],
           complete: support.capacity >= 1 || arrived,
         },
@@ -282,7 +336,7 @@ export const useQuestStore = defineStore('quests', {
           title: 'Welcome the first resident',
           detail:
             'Keep capacity at one or higher for 30 simulation seconds. A resident will land and take a bed automatically.',
-          inspectId: first('landing_pad_01'),
+          inspectId: 'terr_a',
           section: 'colony-ops',
           progress: [data.arrival, 30, 'seconds'],
           complete: arrived,
@@ -385,7 +439,7 @@ export const useQuestStore = defineStore('quests', {
               ? 'Scan for underground ore'
               : 'Equip the Portable Scanner',
           detail: !scanner
-            ? 'Craft Wire from loose Iron, then craft a Portable Scanner. The Field Auger extracts what the scanner finds.'
+            ? 'Use 2 loose Iron, 1 Wire and 2 Regolith to make a scanner. It finds the veins your auger can dig.'
             : 'Equip the scanner in Terr-A. Return to the surface and use Interact on the ground. Stand still during the scan. Try another patch if no veins appear.',
           recipeId: !scanner ? 'craft_scanner' : undefined,
           fundingMode: 'field-bootstrap',
@@ -397,10 +451,10 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'ore-extraction',
-          waypoint: vein ? oreGeographicPoint(vein) : undefined,
+          waypoint: vein,
           title: 'Recover raw underground ore',
           detail:
-            'Mark a vein, equip the Field Auger in your hotbar and dig toward the marker. Or assign a powered Terr-C. Place Terr-C 6–24 m beside the surface marker, with the vein within 24 m vertically. A cut without a recovered raw unit does not complete this step.',
+            'Mark a vein in the survey. Equip the Field Auger in Hand and dig toward the marker until ore enters your pack. Find both Iron Ore and Silica Ore for solar power.',
           chapter: 'deep-resources',
           inspectId: first('excavator_01') ?? 'terr_a',
           section: first('excavator_01') ? 'excavator-work-panel' : 'ore-survey-panel',
@@ -520,16 +574,18 @@ export const useQuestStore = defineStore('quests', {
       const coreOrder = [
         'gather',
         'replicator',
+        'first-wire',
         'field-tools',
         'ore-survey',
         'ore-extraction',
         'power',
         'ice-access',
-        'excavation',
+        'water',
         'storage',
         'processing',
+        'grid-reserve',
+        'excavation',
         'logistics',
-        'water',
         'food',
         'housing',
         'recreation',
@@ -674,7 +730,7 @@ export const useQuestStore = defineStore('quests', {
       if (buildings.isPlacementPending) return;
       if (buildings.worldBuild) buildings.exitWorldBuild();
       const sections: Record<string, string> = {
-        storage: 'storage-transfer',
+        storage: 'inventory',
         processing: 'production-panel',
         logistics: 'production-panel',
         excavation: 'excavator-work-panel',
@@ -691,6 +747,8 @@ export const useQuestStore = defineStore('quests', {
       if (objective.inspectId === 'terr_a') {
         buildings.exitBuildMode();
         useMachineStore().openMachine('terr_a', 'terr_a');
+        if (section === 'colony-ops') useTerraUiStore().openColony();
+        else if (section === 'ore-survey-panel') useTerraUiStore().openDiscoveries();
       } else if (objective.inspectId) {
         const site = buildings.placedBuildings.find((site) => site.id === objective.inspectId);
         if (!site) return;

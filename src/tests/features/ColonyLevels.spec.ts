@@ -130,6 +130,9 @@ it('reopens at the oldest active goal or the tracked goal, while explicit links 
   const q = useQuestStore(),
     g = useGuidanceStore();
   q.completed = ['replicator'];
+  expect(activeIds(q.objectives, q.next)).not.toContain('recycling');
+  q.completed.push('storage');
+  expect(activeIds(q.objectives, q.next)).toContain('recycling');
   q.activated = ['recycling', 'gather'];
   g.openJournal('splice');
   g.closeJournal();

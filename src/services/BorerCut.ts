@@ -1,5 +1,7 @@
 import {
   BoreTerrainUnavailable,
+  forward,
+  atlasBearing,
   BORE_HEIGHT,
   BORE_RADIUS,
   BORE_STEP,
@@ -7,7 +9,7 @@ import {
 } from '@/models/machines/Borer';
 import type { ProductionState } from '@/models/machines/Production';
 import { activeOreFrame, orePointToEngine } from '@/models/terrain/OreCoordinates';
-import { brushHitsColumn } from '@/models/terrain/ExcavationSupport';
+import { brushHitsColumn, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
 import { rubbleWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { cutRoots } from '@/models/biology/RootNetwork';
 import type { ExcavationService } from './ExcavationService';
@@ -22,6 +24,48 @@ export function boreSurface(p: WorldPoint) {
     throw new BoreTerrainUnavailable('Move closer to load the tunnel terrain.');
   return surface;
 }
+// Only offer alternatives on failed installation. Never redirect a paid
+// launch or mutate terrain while probing a nearby bearing.
+export function launchPoint(
+  center: WorldPoint,
+  heading: number,
+  state: ProductionState,
+  excavation: Pick<ExcavationService, 'supports'>,
+  surface = boreSurface
+) {
+  const inspect = (yaw: number) => {
+    const dir = forward(yaw, 0);
+    const start = { x: center.x + dir.x * 6, y: center.y, z: center.z + dir.z * 6 };
+    start.y = surface(start);
+    const approach = { id: 'portal', center: start, radius: BORE_RADIUS };
+    if (excavation.supports(undefined, start).some((c) => brushHitsColumn(approach, c)))
+      return 'Entrance blocked';
+    if (
+      intersectsExcavationSupport(state.excavation, [
+        { ...start, radius: 1.3, top: start.y + 1, bottom: start.y - 0.25 },
+      ])
+    )
+      return 'Open cut at entrance';
+    return start;
+  };
+  const start = inspect(heading);
+  if (typeof start !== 'string') return start;
+  for (let angle = 10; angle <= 90; angle += 10) {
+    for (const candidate of [heading + angle, heading - angle]) {
+      try {
+        if (typeof inspect(candidate) === 'string') continue;
+      } catch (error) {
+        if (error instanceof BoreTerrainUnavailable) continue;
+        throw error;
+      }
+      throw Error(
+        `${start} · try a launch heading of ${Math.round(atlasBearing(candidate)) % 360}°. Kit retained.`
+      );
+    }
+  }
+  throw Error(start + ' · rotate the heading or choose another dock. Kit retained.');
+}
+
 /** Cut to the face of the rotating head. Overlap successive cylinders at bends.
  * The floor follows the grade while leaving a central channel between the tracks. */
 export function physicalBore(excavation: ExcavationService, state: ProductionState): BoreCut {

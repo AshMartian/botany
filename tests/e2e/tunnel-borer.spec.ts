@@ -114,6 +114,9 @@ test('drive a graded mine heading, hand over to guidance and ship a physical loa
     colony.save();
     if (
       !(await p.transact((d: any) => {
+        // Keep the active surface quarry behind the dock until installation.
+        // Otherwise its first bench can reach the future entrance while browsing.
+        unitFor(d.production, id).excavationPlan = { mode: 'quarry', yaw: 180, pitch: 0 };
         d.production.ore = discoverOre(newOreState(), found);
         d.production.lines = generators.map((from) => ({
           id: from,
@@ -308,6 +311,7 @@ test('drive a graded mine heading, hand over to guidance and ship a physical loa
     await page.keyboard.press('Space');
     const lower = await state();
     console.log('Downhill', lower);
+    if (lower.depth === undefined) throw Error('Missing borer at downhill checkpoint');
     expect(lower.depth).toBeLessThan(-0.4);
     expect(lower.heading).toBeGreaterThan(340);
     for (let i = 0; i < 14; i++) await page.keyboard.press('r');

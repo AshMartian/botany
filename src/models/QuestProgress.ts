@@ -5,13 +5,13 @@ const projects: Record<string, string> = {
   'utility-refill': 'water',
   'paid-trade': 'landing',
   'service-parts': 'processing',
-  recycling: 'replicator',
-  foundation: 'power',
-  'ore-logistics': 'ore-extraction',
-  'ore-refining': 'ore-extraction',
-  'atmospheric-oxygen': 'power',
-  'atmospheric-methane': 'water',
-  polar: 'ice-access',
+  recycling: 'storage',
+  foundation: 'water',
+  'ore-logistics': 'logistics',
+  'ore-refining': 'processing',
+  'atmospheric-oxygen': 'arrival',
+  'atmospheric-methane': 'arrival',
+  polar: 'logistics',
 };
 
 // A suggested path, never a restriction on building or completing goals early.
@@ -30,12 +30,7 @@ export function activeIds(rows: QuestObjective[], next?: QuestObjective) {
             (q.optional &&
               (q.chapter === 'tunnel-boring'
                 ? q === tunnelJob && tunnelReady
-                : q.id.startsWith('replace:') || done.has(projects[q.id]) || !!q.inspectId)) ||
-            (!q.optional &&
-              !!q.progress &&
-              q.progress[0] > 0 &&
-              !q.id.endsWith('-study') &&
-              q.id !== 'pollinators')))
+                : q.id.startsWith('replace:') || done.has(projects[q.id])))))
     )
     .map((q) => q.id);
 }
@@ -57,9 +52,11 @@ export function questReward(q: QuestObjective) {
   switch (q.id) {
     case 'gather':
     case 'replicator':
+    case 'first-wire':
     case 'field-tools':
     case 'ore-survey':
       return 2;
+    case 'grid-reserve':
     case 'power':
     case 'ore-extraction':
     case 'ice-access':

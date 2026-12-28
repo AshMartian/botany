@@ -12,19 +12,16 @@ import { BORER_LEVEL, BORER_KIT, borerParts } from '@/models/machines/BorerCraft
 import {
   BORE_TRAINING,
   BORE_RANGE,
-  BORE_RADIUS,
   advanceBorer,
   aimForStroke,
   veinAim,
   newBorer,
-  forward,
   type BorerState,
 } from '@/models/machines/Borer';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
-import { boreSurface, physicalBore } from '@/services/BorerCut';
+import { boreSurface, physicalBore, launchPoint } from '@/services/BorerCut';
 import { excavationService, type ExcavationService } from '@/services/ExcavationService';
 import type { OreDeposit } from '@/models/terrain/UndergroundOre';
-import { brushHitsColumn } from '@/models/terrain/ExcavationSupport';
 
 function rigOf(s: ProductionState, id: string) {
   const rig = s.units[id]?.borer;
@@ -101,29 +98,9 @@ export const useBorerStore = defineStore('borer', {
         const machines = useMachineStore();
         if (!machines.isMachineEnabled(id) || machines.powerGridStats.efficiency <= 0)
           throw Error('Power the Terr-C dock first.');
-        const center = excavationSitePoint(site),
-          dir = forward(heading, 0);
-        const start = { x: center.x + dir.x * 6, y: center.y, z: center.z + dir.z * 6 };
-        start.y = boreSurface(start);
         const ex = excavationService(window.scene);
         if (!ex) throw Error('Load the site first.');
-        const approach = { id: 'portal', center: start, radius: BORE_RADIUS };
-        if (ex.supports(undefined, start).some((c) => brushHitsColumn(approach, c)))
-          throw Error('Entrance blocked · rotate the heading.');
-        for (const patch of Object.values(draft.production.excavation?.patches ?? {})) {
-          if (
-            (patch.frame ?? 'raster') === 'raster' &&
-            patch.cuts.some((c) =>
-              brushHitsColumn(c, {
-                ...start,
-                radius: 1.3,
-                top: start.y + 1,
-                bottom: start.y - 0.25,
-              })
-            )
-          )
-            throw Error('Open cut at entrance · rotate the heading.');
-        }
+        const start = launchPoint(excavationSitePoint(site), heading, draft.production, ex);
         const rig = newBorer(start, heading, targetId || undefined);
         if (targetId) checkTarget(draft.production, rig, targetId);
         draft.items = consumeItems(draft.items, { [borerParts[BORER_KIT].name]: 1 });
