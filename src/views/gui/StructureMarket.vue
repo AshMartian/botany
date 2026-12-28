@@ -181,7 +181,7 @@ function carry(id: string, event: CatalogDrag) {
     lastScroll = rack.value?.scrollTop ?? 0;
     choice.value = id;
   }
-  popoverOpen.value = false;
+  closePopover();
   dragging.value = event.phase === 'move';
   pinned.value = dragging.value;
   emit('carry', id, event);
@@ -189,7 +189,7 @@ function carry(id: string, event: CatalogDrag) {
 function plan(id: string) {
   if (props.locked || queueing.value || ingredientPending.value) return;
   lastScroll = rack.value?.scrollTop ?? 0;
-  popoverOpen.value = false;
+  closePopover();
   emit('choose', id);
 }
 const touch = ref(window.matchMedia?.('(hover: none)').matches ?? false);
@@ -207,7 +207,7 @@ function pointerDown(event: PointerEvent) {
 watch([group, search, availableOnly], () => {
   if (ingredientPending.value) return;
   filtersOpen.value = false;
-  popoverOpen.value = false;
+  closePopover();
   if (rack.value) rack.value.scrollTop = 0;
   pinned.value = false;
   choice.value = filtered.value[0]?.bp.id ?? '';
@@ -216,7 +216,7 @@ watch(
   () => props.open,
   async (open) => {
     if (!open) {
-      popoverOpen.value = false;
+      closePopover();
       return;
     }
     filtersOpen.value = false;
