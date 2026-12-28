@@ -4,8 +4,10 @@ import { excavationRoots } from '../ExcavationRoots';
 import WorldManager from '@/models/terrain/WorldManager';
 import { PickingInfo } from '@babylonjs/core';
 import type { InteractionHandler } from '../CrosshairService';
+import type { ReportResourceChange, ResourceChange } from '../ActionFeedback';
 import { excavationService } from '../ExcavationService';
 import { engineToOre } from '@/models/terrain/OreCoordinates';
+import { ORE_VOLUME_PER_UNIT } from '@/models/terrain/UndergroundOre';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
@@ -16,21 +18,40 @@ export class VolumetricExcavationHandler implements InteractionHandler {
   readonly icon = 'auger';
   priority = 25;
   private pending = false;
+  private cooling?: { readyAt: number; durationMs: number };
   canInteract(hit: PickingInfo | null): boolean {
     const tool = useExcavationToolStore();
     return (
-      !this.pending &&
       !!hit?.pickedPoint &&
       !!hit.pickedMesh &&
       tool.enabled &&
       (!!hit.pickedMesh.metadata?.isTerrainChunk || !!hit.pickedMesh.metadata?.volumetricTerrain)
     );
   }
+  getActions(_hit?: PickingInfo | null) {
+    const readyAt = useProductionStore().data.excavation?.manualReadyAt ?? 0;
+    const remainingMs = Math.max(0, readyAt - Date.now());
+    // Older saves retain the authoritative deadline. Latch its remaining span
+    // once so a readout refreshed every frame cannot restart the progress fill.
+    if (remainingMs > 0 && this.cooling?.readyAt !== readyAt)
+      this.cooling = { readyAt, durationMs: remainingMs };
+    const pending = this.pending || !useProductionStore().ready;
+    return [
+      {
+        text: 'Bore',
+        displayText: 'Bore',
+        icon: this.icon,
+        resourceIntent: 'auger',
+        disabled: pending || remainingMs > 0,
+        cooldown: pending
+          ? { readyAt: 0, durationMs: 0, pending: true }
+          : remainingMs > 0
+            ? this.cooling
+            : undefined,
+      },
+    ];
+  }
   getInteractionText(hit?: PickingInfo | null): [string, string] {
-    const wait = Math.ceil(
-      ((useProductionStore().data.excavation?.manualReadyAt ?? 0) - Date.now()) / 1000
-    );
-    if (wait > 0) return [`Auger cooling · ${wait}s`, 'F'];
     const bio = useProductionStore().data.biology;
     const radius = useExcavationToolStore().radius;
     const quality = hit?.pickedPoint && soilAt(bio, WorldManager.toGlobal(hit.pickedPoint)).quality;
@@ -38,13 +59,14 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       hit?.pickedPoint &&
       rootWarning(excavationRoots(bio, engineToOre(hit.pickedPoint), radius).length);
     const label = quality ? ' · soil quality ' + Math.round(quality * 100) + '%' : '';
-    return [
-      `Excavate · ${(radius * 2).toFixed(1)} m diameter` + (warning ? ' · ' + warning : label),
-      'F',
-    ];
+    return ['Bore' + (warning ? ' · ' + warning : label), 'F'];
   }
-  async onInteract(hit: PickingInfo | null): Promise<void> {
-    if (!this.canInteract(hit) || !hit?.pickedPoint) return;
+  async onInteract(
+    hit: PickingInfo | null,
+    _key?: string,
+    report?: ReportResourceChange
+  ): Promise<void> {
+    if (this.pending || !this.canInteract(hit) || !hit?.pickedPoint) return;
     const tool = useExcavationToolStore(),
       production = useProductionStore();
     const service = excavationService(globalThis.scene);
@@ -62,14 +84,26 @@ export class VolumetricExcavationHandler implements InteractionHandler {
     if ((production.data.excavation?.manualReadyAt ?? 0) > Date.now()) return;
     this.pending = true;
     let earned = 0;
+    let accepted: ResourceChange[] = [];
+    let cooling: { readyAt: number; durationMs: number } | undefined;
     try {
       const success = await production.transact((draft) => {
         if ((draft.production.excavation?.manualReadyAt ?? 0) > Date.now())
           throw new Error('The auger is cooling.');
         // A queued save may outlive a hotbar switch or an inventory transfer.
-        if (!stack || !tool.enabled || inventory.loadout.hand?.stackId !== stack ||
-          !draft.items.some(i => i.stackId === stack && i.id === 'auger' && i.quantity === 1 &&
-            i.position.type === 'hotbar' && i.position.index === inventory.activeHotbarSlot))
+        if (
+          !stack ||
+          !tool.enabled ||
+          inventory.loadout.hand?.stackId !== stack ||
+          !draft.items.some(
+            (i) =>
+              i.stackId === stack &&
+              i.id === 'auger' &&
+              i.quantity === 1 &&
+              i.position.type === 'hotbar' &&
+              i.position.index === inventory.activeHotbarSlot
+          )
+        )
           throw new Error('Select the Field Auger to excavate.');
         const result = service.cut(draft.production, center, radius, true);
         if (result.removedVolume <= 1e-6)
@@ -92,11 +126,16 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         const work =
           result.regolithVolume / 4 +
           Object.values(result.removedRegions).reduce((sum, n) => sum + n, 0) / 2;
-        result.state.manualReadyAt = Date.now() + Math.max(1000, work * 1000);
+        const durationMs = Math.max(1000, work * 1000);
+        result.state.manualReadyAt = Date.now() + durationMs;
+        cooling = { readyAt: result.state.manualReadyAt, durationMs };
         draft.production.excavation = result.state;
         draft.production.ore = result.ore;
         const wounded = cutRoots(draft.production.biology, result.rootVolumes);
         earned = Object.values(grants).reduce((sum, n) => sum + n, 0);
+        accepted = Object.entries(grants)
+          .filter(([, n]) => n > 0)
+          .map(([itemId, delta]) => ({ itemId, delta }));
         const summary = Object.entries(grants)
           .filter(([, n]) => n > 0)
           .map(([id, n]) => `${n} ${productionItem(id).name}`)
@@ -104,10 +143,26 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         const outcome = wounded
           ? 'Roots damaged. Feed the affected domes to restore them.'
           : 'Discoveries and reserves saved.';
-        return `${result.removedVolume.toFixed(1)} m³ removed · ${summary || 'fractional material saved'} · ${outcome}`;
+        const fractionalOre = Object.entries(result.removedRegions)
+          .filter(
+            ([id, volume]) =>
+              volume > 1e-6 && result.ore.deposits[id]?.spent < result.ore.deposits[id]?.capacity
+          )
+          .map(([id]) => {
+            const deposit = result.ore.deposits[id];
+            const credit = result.ore.loose[id] ?? 0;
+            return credit > 1e-6
+              ? `${credit.toFixed(1)} / ${ORE_VOLUME_PER_UNIT} m³ toward ${productionItem(deposit.itemId).name}`
+              : '';
+          })
+          .filter(Boolean)
+          .join(', ');
+        return `${result.removedVolume.toFixed(1)} m³ removed · ${summary || 'fractional material saved'}${fractionalOre ? ' · ' + fractionalOre : ''} · ${outcome}`;
       });
       tool.status = production.message;
       if (success) {
+        this.cooling = cooling;
+        if (accepted.length) report?.(accepted);
         if (earned > 0) useColonyStore().earn(earned);
       }
     } finally {
