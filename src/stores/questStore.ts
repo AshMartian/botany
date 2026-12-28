@@ -1,3 +1,4 @@
+import { activeOrder } from '@/models/QuestProgress';
 import { livingObjectives } from './livingObjectives';
 import { useInventoryStore } from './inventoryStore';
 import { activeOreFrame, oreGeographicPoint } from '@/models/terrain/OreCoordinates';
@@ -31,9 +32,9 @@ export interface QuestObjective {
   section?: string;
   cue?: string;
 }
-function restore(): string[] {
+function restore(key = KEY): string[] {
   try {
-    const ids = JSON.parse(localStorage.getItem(KEY) || '[]');
+    const ids = JSON.parse(localStorage.getItem(key) || '[]');
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : [];
   } catch {
     return [];
@@ -63,7 +64,7 @@ function roverNeedsDepot(): boolean {
   );
 }
 export const useQuestStore = defineStore('quests', {
-  state: () => ({ completed: restore() }),
+  state: () => ({ completed: restore(), activated: restore(KEY + '-active') }),
   getters: {
     objectives(): QuestObjective[] {
       const buildings = useBuildingStore(),
@@ -642,6 +643,15 @@ export const useQuestStore = defineStore('quests', {
   },
   actions: {
     remember() {
+      const ordered = activeOrder(this.objectives, this.next, this.activated);
+      if (ordered.join() !== this.activated.join()) {
+        this.activated = ordered;
+        try {
+          localStorage.setItem(KEY + '-active', JSON.stringify(ordered));
+        } catch {
+          // Session order remains available.
+        }
+      }
       const completed = [
         ...new Set([
           ...this.completed,

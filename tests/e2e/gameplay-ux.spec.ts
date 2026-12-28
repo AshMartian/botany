@@ -212,14 +212,11 @@ test('expanded guidance, catalog and machine controls remain reachable without c
     await page.locator('.category-pills').evaluate((e) => e.scrollWidth - e.clientWidth)
   ).toBeLessThanOrEqual(1);
   const dialog = page.getByRole('dialog', { name: 'Colony Build & Craft Hub' });
-  await dialog.evaluate((root) => {
-    const items = [
-      ...root.querySelectorAll<HTMLElement>(
-        'button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],summary'
-      ),
-    ].filter((e) => e.getClientRects().length);
-    items[items.length - 1].focus();
-  });
+  // Exercise both edges using the real focus order. Closed details can
+  // report layout boxes for their controls even though they cannot take focus.
+  await page.getByTestId('world-build').focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(dialog.locator('summary').last()).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByTestId('world-build')).toBeFocused();
   await page.keyboard.press('Tab');
@@ -437,7 +434,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
 
   await openTerrA();
   await selectQuest('excavation');
-  await terrGuide.getByRole('button', { name: 'Preview in 3D', exact: true }).click();
+  await terrGuide.getByRole('button', { name: 'Open build menu', exact: true }).click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const drone = page.getByTestId('world-build-view');

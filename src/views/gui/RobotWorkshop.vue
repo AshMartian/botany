@@ -232,7 +232,7 @@
       </div>
     </Teleport>
     <p class="module-effect" role="note">
-      Level {{ store.level }} · {{ store.lifetimeXP % 10 }} / 10 XP ·
+      Level {{ store.level }} · {{ store.progress.current }} / {{ store.progress.required }} XP ·
       <strong>{{ store.activeCore }}</strong>
       <template v-if="store.activeCore === 'Seismic'">
         · 20% less drill energy · {{ store.drillCost }} kJ per tunnel. Scans four extra cells,

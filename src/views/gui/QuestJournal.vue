@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
+import ColonyProgress from './ColonyProgress.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 import QuestGuide from './QuestGuide.vue';
 import { useDialogFocus } from './useDialogFocus';
 const guidance = useGuidanceStore();
@@ -96,18 +98,20 @@ function keydown(event: KeyboardEvent) {
         @contextmenu.prevent
       >
         <header class="quest-journal-header">
-          <div>
-            <p>ARES COLONY · MISSION CONTROL</p>
-            <h2 id="quest-journal-title">Quest journal</h2>
-          </div>
+          <h2 id="quest-journal-title">{{ guidance.journalPage==='progress'?'Colony progress':'Quest journal' }}</h2>
+          <nav aria-label="Journal pages">
+            <button type="button" :aria-pressed="guidance.journalPage==='quests'" @click="guidance.journalPage='quests'"><WorldBuildIcon name="supply"/>Quests</button>
+            <button type="button" :aria-pressed="guidance.journalPage==='progress'" @click="guidance.journalPage='progress'"><WorldBuildIcon name="star"/>Progress</button>
+          </nav>
           <div class="journal-header-actions">
-          <button class="expand-journal" type="button" :aria-expanded="expanded" :aria-label="expanded ? 'Reduce quest journal height' : 'Expand quest journal'" @click="expanded = !expanded">{{ expanded ? 'Less' : 'Expand' }}</button>
+          <button class="expand-journal" type="button" :aria-expanded="expanded" :aria-label="expanded ? 'Reduce quest journal height' : 'Expand quest journal'" @click="expanded = !expanded"><WorldBuildIcon :name="expanded?'zoomOut':'zoomIn'"/></button>
           <button type="button" aria-label="Close quest journal" @click="guidance.closeJournal()">
-            <span>Close</span><span aria-hidden="true">×</span>
+            <WorldBuildIcon name="cancel"/>
           </button>
           </div>
         </header>
-        <QuestGuide />
+        <ColonyProgress v-if="guidance.journalPage==='progress'" />
+        <QuestGuide v-else />
       </section>
     </div>
   </Teleport>
@@ -244,7 +248,8 @@ function keydown(event: KeyboardEvent) {
 .expand-journal { display:none !important; }
 @media (max-width:700px), (max-height:460px) and (pointer:coarse) {
   .quest-journal-overlay { align-items:end; padding:0; }
-  .quest-journal-dialog { width:100%; height:78dvh; max-height:calc(100dvh - 8px); border-radius:16px 16px 0 0; border-bottom:0; }
+  .quest-journal-dialog { width:100%; height:min(92dvh, max(540px, 78dvh)); max-height:calc(100dvh - 8px); border-radius:16px 16px 0 0; border-bottom:0; }
+  .quest-journal-dialog:not(.expanded) {max-height:calc(100dvh - 76px - env(safe-area-inset-bottom))}
   .quest-journal-dialog.expanded { height:calc(100dvh - 8px); }
   .quest-journal-header { min-height:44px; padding:0 10px; gap:6px; }
   .quest-journal-header p { display:none; }
@@ -255,5 +260,23 @@ function keydown(event: KeyboardEvent) {
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .quest-journal-dialog { background:#102533f2; }
+}
+#quest-journal-title{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.quest-journal-header {padding:7px 14px;gap:4px;background:#0a2131}
+.quest-journal-header nav{display:flex;gap:4px}
+.quest-journal-header button{background:transparent;border-color:transparent;min-width:44px;min-height:44px;font-size:14px}
+.quest-journal-header button[aria-pressed=true]{color:#96ecff;background:#163e51;border-color:#4a8ca2}
+@media(max-width:500px),(max-height:460px){.quest-journal-header{padding:4px}.quest-journal-header button{font-size:12px;padding:4px;gap:4px}.journal-header-actions{gap:1px}}
+
+/* The journal is teleported next to the game notice stack. Leave the
+   bottom edge of the dialog clear as each visible card appears or expires. */
+@media (min-width:701px) {
+  :global(body:has(.game-notices article) .quest-journal-dialog) {
+    --reserve: 56px;
+    margin-bottom: var(--reserve);
+    max-height: calc(100dvh - 36px - var(--reserve) - env(safe-area-inset-bottom));
+  }
+  :global(body:has(.game-notices article:nth-child(2)) .quest-journal-dialog) {--reserve:112px}
+  :global(body:has(.game-notices article:nth-child(3)) .quest-journal-dialog) {--reserve:168px}
 }
 </style>

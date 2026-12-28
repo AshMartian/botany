@@ -127,7 +127,7 @@ test('use the guide to craft the first prospecting tools and find Equip', async 
     cue = page.locator('.quest-focus');
   await expect(field).toContainText('Deploy Terr-B');
   await field.tap();
-  await guide.getByRole('button', { name: 'Preview in 3D' }).tap();
+  await guide.getByRole('button', { name: 'Open build menu' }).tap();
   const drone = page.getByTestId('world-build-view');
   await expect(drone).toBeVisible();
   await page.touchscreen.tap(200, 255);

@@ -1,3 +1,4 @@
+import { levelProgress, legacyLevelCredit } from '@/models/ColonyLevels';
 import { assignVisits } from '@/services/DomeVisits';
 import {
   LAB,
@@ -79,6 +80,8 @@ export function initial() {
     stored: {} as Quantities,
     inlets: {} as Record<string, string>,
     xp: 0,
+    levelCredit: 0,
+    questAwards: {} as Quantities,
     deliveryRecords: {} as Quantities,
     upgrades: [] as Skill[],
     ...factoryBody(),
@@ -140,7 +143,7 @@ function lifetimeXP(data: ReturnType<typeof initial>) {
   return data.xp + data.upgrades.reduce((sum, k) => sum + skills[k].cost, 0);
 }
 function colonyLevel(data: ReturnType<typeof initial>) {
-  return 1 + Math.floor(lifetimeXP(data) / 10);
+  return levelProgress(lifetimeXP(data) + data.levelCredit).level;
 }
 function availableParts(d: ReturnType<typeof initial>) {
   return equipment(colonyLevel(d), d.dug || Object.keys(d.mines).length > 0, d.green, d.landed);
@@ -268,6 +271,8 @@ function load(): ReturnType<typeof initial> {
       );
     });
     const colony = restored as ReturnType<typeof initial>;
+    colony.questAwards = entries(saved.questAwards, (q): q is number => finite(q,1) && Number.isSafeInteger(q));
+    if (saved.levelCredit === undefined) colony.levelCredit = legacyLevelCredit(lifetimeXP(colony));
     Object.assign(colony, fittedFrame(colony, availableParts(colony)));
     return colony;
   } catch {
@@ -327,6 +332,7 @@ export const useColonyStore = defineStore('colony', {
   getters: {
     lifetimeXP: ({ data }) => lifetimeXP(data),
     level: ({ data }) => colonyLevel(data),
+    progress: ({data}) => levelProgress(lifetimeXP(data)+data.levelCredit),
     equipment: ({ data }) => availableParts(data),
     range: (state) => (state.data.upgrades.includes('prospecting') ? 2 : 1),
     activeCore(): string {

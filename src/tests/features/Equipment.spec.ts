@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { levelStart } from '@/models/ColonyLevels';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -48,8 +49,12 @@ it.each(gearIds)('crafts %s through paid orders and recognizes the resulting sta
   const level = equipment[id].level;
   for (const [input, amount] of Object.entries(recipeInputs(recipe.id)))
     await give(input as CraftableItemId, amount);
-  if (level > 1) expect((await buildings.craftRecipe(recipe.id)).success).toBe(false);
-  colony.data.xp = (level - 1) * 10;
+  if (level > 1) {
+    colony.data.xp = levelStart(level) - 1;
+    expect((await buildings.craftRecipe(recipe.id)).success).toBe(false);
+  }
+  colony.data.xp = levelStart(level);
+  expect(colony.level).toBe(level);
   expect(await buildings.craftRecipe(recipe.id)).toMatchObject({ success: true });
   expect(inventory.items).toHaveLength(1);
   expect(inventory.items[0]).toMatchObject({ id, quantity: 1, stackable: false });

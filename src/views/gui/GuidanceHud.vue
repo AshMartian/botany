@@ -25,66 +25,38 @@
         <WorldBuildIcon v-else class="quest-icon" name="build" />
         <span class="current-quest-copy"><strong>{{ objective.title }}</strong><small data-testid="quest-progress">{{ questProgress }}</small></span>
       </button>
-      <span v-if="!app.isMobile"><b>Lv {{ colony.level }}</b> · {{ colony.lifetimeXP % 10 }}/10 XP</span>
-      <button
-        :class="{ 'journal-icon': app.isMobile }"
-        data-testid="open-quest-journal"
-        :aria-label="app.isMobile ? 'Open quest list' : 'Open quest journal'"
-        @click="openJournal"
-      >
-        <svg v-if="app.isMobile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5C9 3 5 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-2-1-6-1-9 1Zm0 0v15" /></svg>
-        <template v-else>Quests <kbd>J</kbd></template>
+      <button v-if="!app.isMobile" class="level" aria-label="Open colony progress" title="Levels, achievements and unlocks" @click="guidance.openProgress()">
+        <WorldBuildIcon name="star"/><b>Lv {{ colony.level }}</b>
+      </button>
+      <template v-if="!app.isMobile">
+        <button v-for="control in controls" :key="control.kind" :data-testid="control.id" class="visibility"
+          :aria-label="control.hint" :title="control.hint" :aria-pressed="control.visible"
+          @click="guidance.setVisibility(control.kind,!control.visible)">
+          <WorldBuildIcon :name="control.icon"/>
+        </button>
+      </template>
+      <button class="journal-icon" data-testid="open-quest-journal"
+        :aria-label="app.isMobile ? 'Open quest list' : 'Open quest journal'" :title="ready ? ready+' ready to turn in (J)' : 'Quest journal (J)'" @click="openJournal">
+        <WorldBuildIcon name="supply"/><kbd v-if="!app.isMobile">J</kbd><span class="ready" v-if="ready">{{ready}}</span>
       </button>
     </header>
-    <div v-if="!app.isMobile" id="guidance-controls" class="guidance-body">
-      <div class="visibility-controls" aria-label="Guidance visibility">
-        <button
-          data-testid="toggle-quest-hud"
-          :aria-label="guidance.questsVisible ? 'Hide quests' : 'Show quests'"
-          :aria-pressed="guidance.questsVisible"
-          @click="guidance.setVisibility('quests', !guidance.questsVisible)"
-        >
-          <small>{{ guidance.questsVisible ? 'Hide' : 'Show' }}</small
-          >Quests
-        </button>
-        <button
-          data-testid="toggle-waypoints"
-          :aria-label="guidance.waypointsVisible ? 'Hide waypoints' : 'Show waypoints'"
-          :aria-pressed="guidance.waypointsVisible"
-          @click="guidance.setVisibility('waypoints', !guidance.waypointsVisible)"
-        >
-          <small>{{ guidance.waypointsVisible ? 'Hide' : 'Show' }}</small
-          >Pins
-        </button>
-        <button
-          data-testid="toggle-entrances"
-          :aria-label="guidance.entrancesVisible ? 'Hide door markers' : 'Show door markers'"
-          :aria-pressed="guidance.entrancesVisible"
-          @click="guidance.setVisibility('entrances', !guidance.entrancesVisible)"
-        >
-          <small>{{ guidance.entrancesVisible ? 'Hide' : 'Show' }}</small
-          >Doors
-        </button>
-      </div>
+    <div v-if="!app.isMobile && guidance.questsVisible && objective" id="guidance-controls" class="guidance-body">
+      <div class="summary-row">
       <button
         v-if="guidance.questsVisible && objective"
         class="quest-summary"
         data-testid="tracked-quest"
         @click="openCurrentQuest"
       >
-        <small>{{
-          objective.complete
-            ? 'MILESTONE COMPLETE'
-            : guidance.trackedQuestId
-              ? 'TRACKED QUEST'
-              : 'CURRENT QUEST'
-        }}</small>
-        <strong>{{ objective.title }}</strong>
-        <span>{{ objective.progress ? questProgress : "Details & requirements" }} →</span>
+        <QuestIcon :id="objective.id"/>
+        <span><strong>{{ objective.title }}</strong>
+          <small>{{objective.progress || objective.complete ? questProgress : guidance.trackedQuestId?'Tracked quest':'Current quest'}}</small>
+        </span>
       </button>
-      <button v-if="guidance.questsVisible && questPoint" class="quest-pin" @click="markQuest">
-        Set quest waypoint
+      <button v-if="questPoint" class="quest-pin" aria-label="Set quest waypoint" title="Mark this objective on the map" @click="markQuest">
+        <WorldBuildIcon name="pin"/>
       </button>
+      </div>
     </div>
     <div v-if="gain" role="status" class="xp-rise">+{{ gain }} XP · Lv {{ colony.level }}</div>
     <div v-if="!app.isMobile || navigation.waypointQuestId">
@@ -107,6 +79,7 @@
       </div>
     </div>
   </aside>
+  <ExperienceBar v-if="visible && !buildings.isPlacing" />
 </template>
 
 <script setup lang="ts">
@@ -124,6 +97,8 @@ import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import { worldPosition } from '@/models/machines/Spatial';
 import { waypointBearing, type MapPoint } from '@/models/navigation/AtlasCoordinates';
+import ExperienceBar from './ExperienceBar.vue';
+import QuestIcon from './QuestIcon.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { getBlueprintIcon } from '@/models/inventory/ItemIconRegistry';
@@ -136,6 +111,7 @@ const app = useAppStore(),
   colony = useColonyStore();
 const inventory = useInventoryStore(),
   machine = useMachineStore();
+const ready = computed(() => quests.objectives.filter(q => q.complete && !guidance.submittedIds.includes(q.id) && !colony.data.questAwards[q.id]).length);
 const panel = ref<HTMLElement | null>(null),
   top = ref(68);
 const position = ref<MapPoint | null>(null);
@@ -158,6 +134,11 @@ const visible = computed(
     !inventory.isOpen &&
     !machine.isOpen
 );
+const controls = computed(()=>[
+ {kind:'quests',id:'toggle-quest-hud',visible:guidance.questsVisible,icon:'manage',hint:(guidance.questsVisible?'Hide':'Show')+' the current quest tracker'},
+ {kind:'waypoints',id:'toggle-waypoints',visible:guidance.waypointsVisible,icon:'pin',hint:(guidance.waypointsVisible?'Hide':'Show')+' the waypoint marker and distance'},
+ {kind:'entrances',id:'toggle-entrances',visible:guidance.entrancesVisible,icon:'home',hint:(guidance.entrancesVisible?'Hide':'Show')+' building entrance markers'},
+] as const);
 const objective = computed(() => guidance.trackedObjective);
 const questProgress = computed(() => {
   if (objective.value?.complete) return 'Complete';
@@ -185,8 +166,10 @@ function openCurrentQuest() {
   if (!buildings.isPlacementPending && objective.value) guidance.openJournal(objective.value.id, 'detail');
 }
 function markQuest() {
-  if (questPoint.value && objective.value)
+  if (questPoint.value && objective.value) {
     navigation.setWaypoint(questPoint.value, objective.value.title, objective.value.id);
+    guidance.setVisibility('waypoints', true);
+  }
 }
 function refreshPosition() {
   const next = SharedPlayerState.getInstance().getVirtualPosition();
@@ -237,7 +220,7 @@ function shortcut(event: KeyboardEvent) {
     guidance.closeJournal();
     event.preventDefault();
   } else if (visible.value) {
-    openJournal();
+    if (!buildings.isPlacementPending) guidance.openJournal();
     event.preventDefault();
   }
 }
@@ -390,25 +373,6 @@ kbd {
   display: grid;
   gap: 6px;
 }
-.visibility-controls {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(44px, 1fr));
-  gap: 4px;
-}
-.visibility-controls button {
-  font-size: 11px;
-  display: grid;
-  place-content: center;
-  padding: 3px;
-}
-.visibility-controls button[aria-pressed='false'] {
-  color: #aac0ca;
-  background: #102631;
-}
-.visibility-controls small {
-  font-size: 9px;
-  color: #a4c1cb;
-}
 .quest-summary {
   display: grid;
   gap: 3px;
@@ -503,12 +467,7 @@ kbd {
   .guidance-hud {
     width: min(720px, calc(100vw - 108px));
   }
-  .guidance-body {
-    grid-template-columns: minmax(132px, 1fr) minmax(150px, 1.4fr) minmax(130px, 1fr);
-    align-items: start;
-  }
   .quest-pin,
-  .quest-summary span,
   .waypoint-open small {
     display: none;
   }
@@ -516,4 +475,17 @@ kbd {
     -webkit-line-clamp: 1;
   }
 }
+header {gap:3px;padding:3px 5px}
+header button {display:inline-flex;gap:4px;align-items:center;justify-content:center;padding:4px;background:transparent;border:1px solid transparent;color:#98e4fc}
+header button:hover {background:#214b5d}
+header .visibility[aria-pressed=false] {color:#8096a0;position:relative}
+header .visibility[aria-pressed=false]::after {content:"";width:23px;height:2px;background:currentColor;position:absolute;transform:rotate(-45deg)}
+header .level {white-space:nowrap;min-width:60px}
+header .ready {position:absolute;top:-2px;right:0;min-width:16px;border-radius:10px;background:#98f2bc;color:#0b2832;font:700 10px/16px system-ui}
+header .journal-icon {position:relative;padding:4px;flex-basis:48px}
+.summary-row,.quest-summary{display:flex;align-items:center;gap:6px}
+.quest-summary {padding:5px 7px;flex:1;min-width:0}
+.quest-summary span {display:grid;gap:2px;color:#e3f5ff}
+.quest-summary small {font-size:11px;letter-spacing:0;color:#a4d6e6}
+.quest-pin {padding:4px}
 </style>
