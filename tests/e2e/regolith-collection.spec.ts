@@ -86,6 +86,8 @@ test('Terr-A hand and shovel collection both change picked ground and survive re
         .tap();
     else await page.keyboard.press('KeyF');
     await expect.poll(() => count(page), { timeout: 15000 }).toBe(before.count + 1);
+    await expect(page.getByTestId('xp-flare').last()).toHaveText('+1 XP');
+    await expect(page.getByTestId('resource-flare').last().locator('[data-item-id="regolith"]')).toBeVisible();
     const after = await measure(page, tool);
     fs.writeFileSync(
       info.outputPath(`${tool}-physical.json`),
