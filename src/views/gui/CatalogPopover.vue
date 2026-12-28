@@ -41,26 +41,47 @@ async function place() {
     right = v.left + v.width - 8,
     bottom = v.top + v.height - 8;
   layout.value.width = Math.max(0, Math.min(360, v.width - 16)) + 'px';
-  layout.value.maxHeight = Math.max(0, v.height - 16) + 'px';
   await nextTick();
   if (version !== epoch || !props.open || !panel.value || !props.anchor?.isConnected) return;
   const a = props.anchor.getBoundingClientRect(),
-    p = panel.value.getBoundingClientRect();
+    rect = panel.value.getBoundingClientRect();
+  const naturalHeight =
+    (panel.value.querySelector('header')?.getBoundingClientRect().height ?? 0) +
+    (panel.value.querySelector('.catalog-popover-body')?.scrollHeight ?? 0) +
+    2;
+  let maxHeight = Math.max(0, v.height - 16),
+    height = Math.min(naturalHeight, maxHeight);
+  const width = rect.width;
   const candidates = [
-    { side: 'bottom', x: clamp(a.left, left, right - p.width), y: a.bottom + 8 },
-    { side: 'top', x: clamp(a.left, left, right - p.width), y: a.top - p.height - 8 },
-    { side: 'right', x: a.right + 8, y: clamp(a.top, top, bottom - p.height) },
-    { side: 'left', x: a.left - p.width - 8, y: clamp(a.top, top, bottom - p.height) },
+    { side: 'bottom', x: clamp(a.left, left, right - width), y: a.bottom + 8 },
+    { side: 'top', x: clamp(a.left, left, right - width), y: a.top - height - 8 },
+    { side: 'right', x: a.right + 8, y: clamp(a.top, top, bottom - height) },
+    { side: 'left', x: a.left - width - 8, y: clamp(a.top, top, bottom - height) },
   ];
   const fits = candidates.find(
-    (c) => c.x >= left && c.y >= top && c.x + p.width <= right && c.y + p.height <= bottom
+    (c) => c.x >= left && c.y >= top && c.x + width <= right && c.y + height <= bottom
   );
-  const chosen = fits ?? candidates[0];
-  placement.value = fits?.side ?? 'clamped';
+  let chosen = fits ?? candidates[0];
+  if (!fits) {
+    const above = Math.max(0, a.top - top - 8),
+      below = Math.max(0, bottom - a.bottom - 8);
+    const room = Math.min(Math.max(above, below), maxHeight);
+    if (room >= 64) {
+      maxHeight = Math.floor(room);
+      height = Math.min(naturalHeight, maxHeight);
+      chosen = {
+        side: above > below ? 'top' : 'bottom',
+        x: clamp(a.left, left, right - width),
+        y: above > below ? a.top - height - 8 : a.bottom + 8,
+      };
+    }
+  }
+  placement.value = fits?.side ?? (maxHeight < v.height - 16 ? chosen.side : 'clamped');
   layout.value = {
     ...layout.value,
-    left: clamp(chosen.x, left, right - p.width) + 'px',
-    top: clamp(chosen.y, top, bottom - p.height) + 'px',
+    maxHeight: maxHeight + 'px',
+    left: clamp(chosen.x, left, right - width) + 'px',
+    top: clamp(chosen.y, top, bottom - height) + 'px',
     visibility: 'visible',
   };
 }
