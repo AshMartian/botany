@@ -17,6 +17,10 @@ const nextLesson = computed(
   () => lessons.value.find((lesson) => !lesson.complete) ?? lessons.value[0]
 );
 const refining = computed(() => lessons.value.find((lesson) => lesson.id === 'ore-refining'));
+const borerJob = computed(() => {
+  const jobs = quests.objectives.filter((lesson) => lesson.chapter === 'tunnel-boring');
+  return jobs.find((lesson) => !lesson.complete) ?? jobs.at(-1);
+});
 function openOreQuests(id = nextLesson.value?.id) {
   if (!id || buildings.isPlacementPending) return;
   machines.closeMachine();
@@ -53,6 +57,15 @@ function openOreQuests(id = nextLesson.value?.id) {
         @click="openOreQuests(refining.id)"
       >
         Ore refining recipes
+      </button>
+      <button
+        v-if="borerJob"
+        type="button"
+        data-testid="open-borer-quests"
+        :disabled="buildings.isPlacementPending"
+        @click="openOreQuests(borerJob.id)"
+      >
+        TBM-1 quests
       </button>
     </div>
   </section>

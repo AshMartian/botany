@@ -8,6 +8,7 @@ import { useQuestStore } from '@/stores/questStore';
 import { availableUnlocks } from '@/models/ColonyUnlocks';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
+const props = defineProps<{ defer?: boolean }>();
 const notices = useNotificationStore(),
   colony = useColonyStore(),
   quests = useQuestStore();
@@ -70,7 +71,9 @@ watch(unlocked, (current, previous) => {
 
 const stack = ref<HTMLElement>();
 const slots = ref(3);
-const shown = computed(() => notices.queue.slice(0, slots.value));
+// Keep recording achievements in the cab. Give them a full display
+// interval when the player returns to the walking HUD.
+const shown = computed(() => (props.defer ? [] : notices.queue.slice(0, slots.value)));
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 // Start each clock when a slot becomes available, including on small screens.
 onBeforeUnmount(() => {
@@ -87,7 +90,7 @@ watch(
         );
     }
     for (const [id, timer] of timers) {
-      if (!notices.queue.some((item) => item.id === id)) {
+      if (props.defer || !notices.queue.some((item) => item.id === id)) {
         clearTimeout(timer);
         timers.delete(id);
       }
@@ -106,7 +109,7 @@ function position() {
   ).filter((r) => r.width && r.height);
   const w = el.offsetWidth,
     h = window.innerHeight;
-  const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom));
+  const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
   // Use the visible strip of world above a portrait journal sheet.
   const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
   if (journal) {
@@ -147,7 +150,7 @@ function position() {
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';
 }
 watch(
-  () => notices.queue.length > 0,
+  () => !props.defer && notices.queue.length > 0,
   (active, _, cleanup) => {
     if (!active) return;
     position();

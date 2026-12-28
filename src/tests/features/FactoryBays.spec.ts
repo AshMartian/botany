@@ -69,7 +69,7 @@ it.each(CraftingRegistry.getAllRecipes())(
     const state = newProduction();
     const unit = install(state, 'a', line(recipe.id));
     unit.stock = recipeInputs(recipe.id);
-    if ((recipe.level ?? 1) > 1) {
+    if (!recipe.poweredOnly && (recipe.level ?? 1) > 1) {
       run(state, 20);
       expect(unit.stock).toEqual(recipeInputs(recipe.id));
       expect(unit.bays?.[0]?.status).toMatch(/level/);
@@ -98,7 +98,7 @@ it.each(CraftingRegistry.getAllRecipes())(
           progress: 0,
           sections: 1,
         }));
-      for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++) {
+      const tick = (level: number) => {
         const energy = dispatchFactoryEnergy(state, sites, {});
         advanceProduction(
           state,
@@ -107,11 +107,19 @@ it.each(CraftingRegistry.getAllRecipes())(
           {},
           undefined,
           undefined,
-          1,
+          level,
           energy.gridEfficiency,
           energy
         );
+      };
+      const level = recipe.level ?? 1;
+      if (level > 1) {
+        for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++) tick(level - 1);
+        expect(unit.bays?.[0]?.status).toMatch(/level/);
+        expect(unit.stock).toEqual(recipeInputs(recipe.id));
+        expect(unit.bays?.[0]?.progress).toBe(0);
       }
+      for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++) tick(level);
     } else run(state, PRODUCTION_CYCLE_SECONDS, undefined, 1, recipe.level);
     expect(state.completed[recipe.id]).toBe(1);
     for (const [id, quantity] of Object.entries(recipeOutputs(recipe)))

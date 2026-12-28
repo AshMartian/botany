@@ -1,3 +1,4 @@
+import { useBorerStore } from '@/stores/borerStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { usePlayerStore, type Forward } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
@@ -20,6 +21,7 @@ export function isMovementBlocked(): boolean {
     useGuidanceStore().journalOpen ||
     usePerformanceStore().panelOpen ||
     app.isWorldLoading ||
+    !!useBorerStore().activeId ||
     useInventoryStore().isOpen ||
     !!useBuildingStore().worldBuild ||
     useBuildingStore().isBuildModeActive ||

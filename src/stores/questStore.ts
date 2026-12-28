@@ -1,4 +1,5 @@
 import { activeOrder } from '@/models/QuestProgress';
+import { borerObjectives } from './borerObjectives';
 import { livingObjectives } from './livingObjectives';
 import { useInventoryStore } from './inventoryStore';
 import { activeOreFrame, oreGeographicPoint } from '@/models/terrain/OreCoordinates';
@@ -22,8 +23,9 @@ export interface QuestObjective {
   detail: string;
   complete: boolean;
   optional?: boolean;
-  chapter?: 'deep-resources';
+  chapter?: 'deep-resources' | 'tunnel-boring';
   recipeId?: string;
+  recipeBatches?: number;
   fundingMode?: PlanningMode;
   blueprintId?: string;
   inspectId?: string;
@@ -436,6 +438,7 @@ export const useQuestStore = defineStore('quests', {
             (production.data.completed.refine_iron_ore ?? 0) > 0 &&
             (production.data.completed.refine_silica_ore ?? 0) > 0,
         },
+        ...borerObjectives(sites, production.data, colony.level),
         {
           id: 'atmospheric-oxygen',
           title: 'Make oxygen from the atmosphere',
@@ -679,7 +682,12 @@ export const useQuestStore = defineStore('quests', {
         food: 'irrigation',
       };
       const section = objective.section ?? sections[objective.id];
-      if (section && objective.inspectId) requestMachineSection(objective.inspectId, section);
+      if (section && objective.inspectId) {
+        const recipe = section === 'factory-bays' && objective.recipeId
+          ? { id: objective.recipeId, batches: objective.recipeBatches ?? 1 }
+          : undefined;
+        requestMachineSection(objective.inspectId, section, recipe);
+      }
       if (objective.inspectId === 'terr_a') {
         buildings.exitBuildMode();
         useMachineStore().openMachine('terr_a', 'terr_a');

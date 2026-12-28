@@ -125,6 +125,7 @@ export class ExcavationService {
           mesh.setIndices(indices);
           delete mesh.metadata?.volumeSourceIndices;
           delete mesh.metadata?.volumeFaceMap;
+          delete mesh.metadata?.screeCuts;
         }
       this.originals.clear();
       for (const entry of this.meshes.values()) entry.mesh.dispose();
@@ -755,6 +756,22 @@ export class ExcavationService {
       cavityMeshes[i].setVerticesData('normal', cavitySurfaces[i].normals, true);
     for (const [base, patches] of byMesh) {
       if (!this.originals.has(base)) this.originals.set(base, Array.from(base.getIndices() ?? []));
+      // A new stroke can hollow out more ground within an already replaced
+      // sector. Refresh rock support independently of the native index buffer.
+      // One brush can appear in several sectors on either side of a seam.
+      const cuts = new Map<string, VolumeBrush>();
+      for (const patch of patches)
+        if (!nativeTops.has(patch.key)) for (const cut of patch.cuts) cuts.set(cut.id, cut);
+      const previous: readonly VolumeBrush[] | undefined = base.metadata?.screeCuts;
+      if ((previous?.length ?? 0) !== cuts.size || previous?.some((c) => !cuts.has(c.id))) {
+        base.metadata ??= {};
+        base.metadata.screeCuts = Array.from(cuts.values(), ({ id, center, radius, axis }) => ({
+          id,
+          radius,
+          axis,
+          center: orePointToEngine(center).subtractInPlace(base.position),
+        }));
+      }
       const original = this.originals.get(base)!;
       const footprint = patches
         .map((p) => [p.resolution, p.gridX, p.gridZ, p.nx, p.nz, +nativeTops.has(p.key)].join(','))
@@ -813,6 +830,7 @@ export class ExcavationService {
         mesh.setIndices(indices);
         delete mesh.metadata?.volumeSourceIndices;
         delete mesh.metadata?.volumeFaceMap;
+        delete mesh.metadata?.screeCuts;
         this.cutFootprints.delete(mesh);
         this.originals.delete(mesh);
       }

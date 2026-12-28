@@ -9,6 +9,8 @@ import {
   type Scene,
 } from '@babylonjs/core';
 import alea from 'alea';
+import { brushHitsColumn } from './ExcavationSupport';
+import type { VolumeBrush } from './VolumeTypes';
 import { samplePolarBiome } from './PolarBiome';
 import TerrainMaterial from './TerrainMaterial';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
@@ -400,6 +402,8 @@ export interface RockClearance {
   radius: number;
   /** Rocks can remain below a bridge if they clear the underside. */
   bottom?: number;
+  /** Local excavation under a potential surface rock. */
+  cut?: VolumeBrush;
   /** Built footprints alone accumulate a rim of disturbed regolith. */
   apron?: boolean;
   bay?: number;
@@ -413,7 +417,9 @@ function blocked(sites: readonly RockClearance[], x: number, y: number, z: numbe
   return sites.some(
     (site) =>
       (site.bottom === undefined || y + extent >= site.bottom) &&
-      (site.x - x) ** 2 + (site.z - z) ** 2 < (site.radius + extent) ** 2
+      (site.x - x) ** 2 + (site.z - z) ** 2 < (site.radius + extent) ** 2 &&
+      (!site.cut ||
+        brushHitsColumn(site.cut, { x, z, radius: extent, bottom: y - 0.08, top: y + 0.08 }))
   );
 }
 export interface Outcrop {

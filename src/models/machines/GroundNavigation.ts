@@ -322,14 +322,17 @@ export function planGroundRoute(
 export function planDockRoute(
   from: WorldPoint,
   dock: DockEnvelope,
-  environment: GroundEnvironment
+  environment: GroundEnvironment,
+  /** A tunnel entrance has a single drive-through point instead of a ring of parking slots. */
+  exact = false
 ): GroundRoute {
   if (environment.frame) {
     const frame = environment.frame;
     const route = planDockRoute(
       { ...frame.project(from), y: from.y },
       { ...dock, ...frame.project(dock) },
-      localGround(environment)
+      localGround(environment),
+      exact
     );
     return {
       ...route,
@@ -350,7 +353,7 @@ export function planDockRoute(
       dock,
       environment,
       (p) => planGroundRoute(from, p, access),
-      (p) => planDockRoute(p, dock, departure)
+      (p) => planDockRoute(p, dock, departure, exact)
     );
     if (route) return route;
     const terrain = height(from, environment);
@@ -365,6 +368,7 @@ export function planDockRoute(
         reason: 'No road exit · reconnect a ground approach',
       };
   }
+  if (exact) return planGroundRoute(from, { x: dock.x, y: 0, z: dock.z }, environment);
   const angle = Math.atan2(from.z - dock.z, from.x - dock.x),
     radius = dock.radius + (environment.profile ?? ROVER_DRIVE).radius + 0.4;
   const candidates = Array.from({ length: 12 }, (_, i) => {

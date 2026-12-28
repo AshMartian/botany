@@ -11,11 +11,24 @@ import { roadAhead, roadLoaded, roadSurface, type DrivePoint } from './RoadDrivi
 import type { WorldPoint } from './Spatial';
 
 export interface CargoLoad {
+  /** Origin of the physical underground load, retained until it reaches storage. */
+  borerId?: string;
   itemId: string;
   quantity: number;
   /** Retained only to read old timer-based saves. */ remaining: number;
 }
+export interface BoreRun {
+  sourceId: string;
+  /** Arc length from the entry along the saved drill floor, in metres. */
+  distance: number;
+  pitch: number;
+  returning: boolean;
+  idle: number;
+}
 export interface GroundMotion {
+  bore?: BoreRun;
+  /** Total distance driven in reverse. Wheel phase subtracts it twice from the odometer. */
+  reverseTravel?: number;
   surfaceFrameVersion?: 2;
   position: WorldPoint;
   heading: number;
@@ -29,6 +42,8 @@ export interface GroundMotion {
   stepTrace?: GroundMotionTrace;
 }
 export interface GroundMotionPose {
+  borePitch?: number;
+  reverseTravel?: number;
   time: number;
   position: WorldPoint;
   heading: number;
@@ -79,7 +94,7 @@ function approach(motion: HaulMotion, phase: HaulMotion['phase']) {
 
 export const headingDelta = (from: number, to: number) =>
   Math.atan2(Math.sin(to - from), Math.cos(to - from));
-const approachValue = (value: number, target: number, amount: number) =>
+export const approachValue = (value: number, target: number, amount: number) =>
   value + Math.max(-amount, Math.min(amount, target - value));
 export function parkGroundMotion(motion: GroundMotion): void {
   motion.speed = 0;
@@ -115,9 +130,11 @@ export function brakeGroundMotion(
   motion.path = path;
   motion.waypoint = waypoint;
 }
-function pose(motion: GroundMotion, time: number): GroundMotionPose {
+export function pose(motion: GroundMotion, time: number): GroundMotionPose {
   return {
     time,
+    ...(motion.bore && { borePitch: motion.bore.pitch }),
+    ...(motion.reverseTravel && { reverseTravel: motion.reverseTravel }),
     position: { ...motion.position },
     heading: motion.heading,
     speed: motion.speed ?? 0,
@@ -126,7 +143,12 @@ function pose(motion: GroundMotion, time: number): GroundMotionPose {
     turnOdometer: motion.turnOdometer ?? 0,
   };
 }
-function stoppableSpeed(distance: number, initial: number, braking: number, dt: number): number {
+export function stoppableSpeed(
+  distance: number,
+  initial: number,
+  braking: number,
+  dt: number
+): number {
   const term = braking * dt;
   return Math.max(
     0,
@@ -141,6 +163,10 @@ export function validGroundMotionDynamics(motion: GroundMotion): boolean {
   if (
     (Array.isArray(motion.path) &&
       motion.path.some((p) => p?.lane !== undefined && p.lane !== true)) ||
+    (motion.reverseTravel !== undefined &&
+      (!finite(motion.reverseTravel) ||
+        motion.reverseTravel < 0 ||
+        motion.reverseTravel > motion.odometer + 1e-6)) ||
     (motion.surfaceFrameVersion !== undefined && motion.surfaceFrameVersion !== 2) ||
     (motion.speed !== undefined &&
       (!finite(motion.speed) || motion.speed < 0 || motion.speed > ROVER_DRIVE.speed + 1e-6)) ||
@@ -183,6 +209,12 @@ export function validGroundMotionDynamics(motion: GroundMotion): boolean {
         point.odometer,
         point.turnOdometer,
       ].every(finite) ||
+      (point.borePitch !== undefined &&
+        (!finite(point.borePitch) || Math.abs(point.borePitch) > Math.PI / 2)) ||
+      (point.reverseTravel !== undefined &&
+        (!finite(point.reverseTravel) ||
+          point.reverseTravel < 0 ||
+          point.reverseTravel > point.odometer + 1e-6)) ||
       point.time < 0 ||
       point.time > trace.duration + 1e-6 ||
       point.speed < 0 ||
@@ -209,6 +241,7 @@ export function validGroundMotionDynamics(motion: GroundMotion): boolean {
     Math.abs(last.speed - (motion.speed ?? 0)) <= 1e-6 &&
     Math.abs(last.angularVelocity - (motion.angularVelocity ?? 0)) <= 1e-6 &&
     Math.abs(last.odometer - motion.odometer) <= 1e-6 &&
+    Math.abs((last.reverseTravel ?? 0) - (motion.reverseTravel ?? 0)) <= 1e-6 &&
     Math.abs(last.turnOdometer - (motion.turnOdometer ?? 0)) <= 1e-6
   );
 }

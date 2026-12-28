@@ -1,4 +1,5 @@
 import { marsPatch } from './MarsPatch';
+import type { VolumeBrush } from './VolumeTypes';
 import {
   Mesh,
   Vector3,
@@ -48,6 +49,7 @@ export default class TerrainChunk {
   private outcrops: OutcropField | null = null;
   private rockExclusions?: readonly Pad[];
   private roads?: readonly RockClearance[];
+  private screeCuts?: readonly VolumeBrush[];
   private resourceCount = -1;
   private surfaceEdgeNormals: Float32Array | null = null;
   private splatMap: RawTexture | null = null;
@@ -560,12 +562,14 @@ export default class TerrainChunk {
     const gravel = range > 0 && instanced;
     const chips = gravel && range > 32;
     const roads = roadExclusions.get(toRaw(this.scene));
+    const cuts: readonly VolumeBrush[] | undefined = toRaw(this.mesh.metadata?.screeCuts);
     if (
       gravel !== this.gravelEnabled ||
       chips !== this.chipsEnabled ||
       this.screeDirty ||
       this.rockExclusions !== sites ||
       toRaw(this.roads) !== roads ||
+      toRaw(this.screeCuts) !== cuts ||
       this.resourceCount !== count
     ) {
       const positions = this.getMutablePositions();
@@ -606,6 +610,14 @@ export default class TerrainChunk {
             radius: site.radius,
             bottom: site.bottom === undefined ? undefined : site.bottom - origin.y,
           });
+      }
+      this.screeCuts = cuts;
+      for (const cut of cuts ?? []) {
+        const { x, z } = cut.center;
+        // Cheap conservative horizontal bounds reject distant rocks before
+        // testing the actual axis and elevation of the cut.
+        const radius = cut.radius + (cut.axis ? Math.hypot(cut.axis.x, cut.axis.z) : 0);
+        clearances.push({ x, z, radius, cut });
       }
       // Resource coordinates are chunk-local. Keep the approaches clear even
       // after mining, so rocks never pop up on a just-depleted deposit.

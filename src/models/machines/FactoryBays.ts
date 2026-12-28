@@ -121,6 +121,7 @@ export function bayForRecipe(recipeId: string): BayKind {
       return 'mill';
     case 'wire':
     case 'silicon_wafer':
+    case 'cutter_disc':
     case 'rotor_blade':
       return 'press';
     default:

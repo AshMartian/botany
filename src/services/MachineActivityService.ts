@@ -45,17 +45,20 @@ export function startMachineActivity(scene: Scene) {
         previousCursor !== undefined && cursor !== undefined && cursor > previousCursor;
       oreCursors.set(site.id, cursor);
       const activity = machineActivity({
-        enabled: machines.isMachineEnabled(site.id),
+        enabled: !unit?.borer && machines.isMachineEnabled(site.id),
         powerFraction: machines.powerGridStats.efficiency,
         condition: unit?.condition,
         canWork: production.ready && excavatorWorkEligible(site, data, oreCursorAdvanced),
       });
       const attachment = scene.getTransformNodeByName(`placed_${site.id}_backhoe`);
       const rig = attachment && getBackhoeRig(attachment);
-      const boring = !!unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel';
+      // The TBM service cradle replaces both surface attachments at the dock.
+      // Keep the saved work order so recovering the kit restores the correct tool.
+      const boring =
+        !unit?.borer && (!!unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel');
       if (boring) ensureAuger(drive);
       if (rig) {
-        rig.root.setEnabled(!boring);
+        rig.root.setEnabled(!boring && !unit?.borer);
         rig.root.metadata = {
           ...rig.root.metadata,
           mechanismActivity: activity.state,
