@@ -80,6 +80,7 @@ import { equipment, gearId } from '@/models/inventory/Equipment';
 import { getItemIconById } from '@/models/inventory/ItemIconRegistry';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
+import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useTerraUiStore } from '@/stores/terraUiStore';
@@ -94,10 +95,11 @@ const panel = computed(() =>
     ? toolSettings[id.value]?.()
     : undefined
 );
-const expanded = ref(true);
+const app = useAppStore();
+const expanded = ref(!app.isMobile);
 const locked = ref(false);
 watch(id, () => {
-  expanded.value = true;
+  expanded.value = !app.isMobile;
 });
 function releaseSlider() {
   document.getElementById('canvas')?.focus({ preventScroll: true });
@@ -329,6 +331,16 @@ small {
   }
   .choices button {
     font-size: 11px;
+  }
+}
+/* Keep compact landscape overrides from shrinking touch controls below a thumb target. */
+@media (pointer: coarse) {
+  .tool-overlay button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .tool-overlay input {
+    min-height: 44px;
   }
 }
 </style>
