@@ -64,7 +64,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { clampPoint, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
 import { getLiveMapTileAdapter, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
-import { retainedSurfacePixels, surfaceRetentionEvictions } from '@/models/navigation/SurfaceTileRetention';
+import { retainedSurfacePixels, surfaceRetentionEvictions, surfaceViewportCovered } from '@/models/navigation/SurfaceTileRetention';
 import {
   SurveyOverview,
   MapDwellRefinement,
@@ -228,7 +228,8 @@ const unsubscribeTiles = adapter.subscribe((change) => {
 });
 function updateDiagnostics() {
   const required=[...visibleTileKeys].flatMap(id=>{const tile=tiles.get(id);return tile&&inView(tile)?[tile]:[];});
-  const ready=required.flatMap(tile=>tile.data?[tile.data]:[]);
+  const valid=[...tiles.values()].filter(tile=>tile.image&&tile.data&&!tile.stale&&!tile.invalidated&&inView(tile));
+  const ready=valid.flatMap(tile=>tile.data?[tile.data]:[]);
   mapDiagnostics.value = {
     revision: Math.max(0, ...ready.map(tile=>tile.revision)),
     native: ready.reduce((sum,tile)=>sum+tile.coverage.native,0),
@@ -238,11 +239,8 @@ function updateDiagnostics() {
     keys: ready.map(tile=>tile.key).join(','),
     stale: required.filter(tile=>tile.stale).length,
   };
-  if(required.length && required.every(tile=>tile.data&&tile.image&&!tile.stale)) {
-    const width=Math.min(...ready.map(tile=>tile.width));
-    const native=ready.every(tile=>tile.coverage.native>0 && !tile.coverage.overview && !tile.coverage.missing);
-    acceptedRefinementStage.value=native&&width>=256?'fine':native&&width>=128?'native':'coarse';
-  } else acceptedRefinementStage.value=[...tiles.values()].some(tile=>tile.image&&inView(tile))?'coarse':'loading';
+  const baseDensity=1/(128*2**visibleLod.value);
+  acceptedRefinementStage.value=maxPixels===256&&viewportCovered(256*baseDensity)?'fine':viewportCovered(128*baseDensity)?'native':valid.length?'coarse':'loading';
 }
 
 function screen(point: MapPoint, width: number, height: number): { x: number; y: number } {
@@ -317,7 +315,7 @@ function drawMeasured(): void {
   renderedView = {center:{...center.value},span:span.value,at:performance.now()};
   for (const tile of [...tiles.values()].sort((a, b) => b.lod - a.lod)) {
     if (!detailOpacity && !tile.hasUnavailable) continue;
-    if (!tile.image || !inView(tile)) continue;
+    if (!tile.image || tile.invalidated || !inView(tile)) continue;
     const tileSize = 128 * 2 ** tile.lod;
     const p = screen(
       { x: tile.x * tileSize + tileSize / 2, z: tile.z * tileSize + tileSize / 2 },
@@ -342,7 +340,7 @@ function drawMeasured(): void {
     const opacity = tile.hasUnavailable ? 1 : detailOpacity;
     ctx.globalAlpha = opacity;
     const record = (image:HTMLCanvasElement,role:string,alpha:number) => {if(alpha>0) renderedTiles.push({key:(role === 'previous' ? tile.previousKey : tile.data?.key) ?? `${tile.lod}:${tile.x}_${tile.z}`,revision:(role === 'previous' ? tile.previousRevision : tile.data?.revision) ?? 0,bounds:tileBounds(tile),width:image.width,height:image.height,stale:role === 'previous' ? !!tile.previousStale : !!tile.stale,opacity:alpha,role,pixelDensity:image.width/tileSize});};
-    if (tile.previousImage && !tile.hasUnavailable) {ctx.drawImage(tile.previousImage, imageRect.left, imageRect.top, imageRect.width, imageRect.height);record(tile.previousImage,'previous',opacity);}
+    if (tile.previousImage && !tile.previousStale && !tile.hasUnavailable) {ctx.drawImage(tile.previousImage, imageRect.left, imageRect.top, imageRect.width, imageRect.height);record(tile.previousImage,'previous',opacity);}
     ctx.globalAlpha = opacity * Math.max(0, fade);
     ctx.drawImage(tile.image, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
     record(tile.image,'current',ctx.globalAlpha);
@@ -350,7 +348,7 @@ function drawMeasured(): void {
     else tile.previousImage = undefined;
   }
   if (fading) draw();
-  const detailedCoverage = hasDetailedCoverage(width, height);
+  const detailedCoverage = hasDetailedCoverage();
   if (props.globeAvailable && imageryBounds && !detailedCoverage && !explicitUnavailable) {
     // Feather the outer streamed sheet, never the shared edges between tiles.
     // Keep structures/labels/selection outside this imagery-only mask.
@@ -504,27 +502,17 @@ function drawMeasured(): void {
     emit('ready');
   }
 }
-function hasDetailedCoverage(width: number, height: number): boolean {
-  const lod = visibleLod.value,
-    size = 128 * 2 ** lod;
-  const halfX = span.value / latitudeScale.value / 2,
-    halfZ = (span.value * height) / width / 2;
-  if (center.value.z - halfZ < 0 || center.value.z + halfZ >= WorldManager.WORLD_HEIGHT)
-    return false;
-  const x0 = Math.floor((center.value.x - halfX) / size),
-    x1 = Math.floor((center.value.x + halfX) / size);
-  const z0 = Math.floor((center.value.z - halfZ) / size),
-    z1 = Math.floor((center.value.z + halfZ) / size);
-  if ((x1 - x0 + 1) * (z1 - z0 + 1) > MAX_CACHE_TILES) return false;
-  for (let z = z0; z <= z1; z++)
-    for (let x = x0; x <= x1; x++) {
-      const tile = tiles.get(`${lod}:${wrap(x, Math.ceil(WorldManager.WORLD_WIDTH / size))}_${z}`);
-      if (!tile?.image || !tile.data || tile.data.coverage.missing) return false;
-    }
-  return true;
+function viewportCovered(density:number):boolean {
+ const width=canvas.value?.width??0,height=canvas.value?.height??0;
+ const halfX=span.value/latitudeScale.value/2,halfZ=span.value*height/width/2;
+ return surfaceViewportCovered([...tiles.values()].map(tile=>({bounds:tileBounds(tile),density:(tile.data?.width??0)/(128*2**tile.lod),valid:!!tile.image&&!!tile.data&&!tile.stale&&!tile.invalidated&&tile.data.coverage.native>0&&!tile.data.coverage.overview&&!tile.data.coverage.missing})),{x:center.value.x-halfX,z:center.value.z-halfZ,width:halfX*2,height:halfZ*2},density,WorldManager.WORLD_WIDTH);
 }
+function hasDetailedCoverage():boolean {
+ return viewportCovered(128/(128*2**visibleLod.value));
+}
+
 function reportHeight(): void {
-  const candidates = [...tiles.values()].filter((tile) => tile.data).sort((a, b) => a.lod - b.lod);
+  const candidates = [...tiles.values()].filter((tile) => tile.data && !tile.invalidated && !tile.stale).sort((a, b) => a.lod - b.lod);
   for (const tile of candidates) {
     const data = tile.data;
     if (!data) continue;
@@ -694,10 +682,10 @@ function loadStage(): Promise<void> {
     tiles.delete(id);tiles.set(id,tile);jobs.push(loadTile(tile));
   }
   visibleTileKeys = visible;
-  updateDiagnostics();
   // Existing coarser imagery stays in the cache and remains visible during refinement.
   const evict = surfaceRetentionEvictions([...tiles].map(([id,tile])=>({id,inView:inView(tile),required:visible.has(id),density:(tile.data?.width ?? tile.requestedPixels ?? 0)/(128*2**tile.lod)})),MAX_CACHE_TILES);
   for (const id of evict) {const tile=tiles.get(id);if(tile) discardTile(tile);tiles.delete(id);}
+  updateDiagnostics();
   draw();
   pendingLoad = Promise.allSettled(jobs).then(() => {
     if (revision !== currentRevision || !props.active) return;
