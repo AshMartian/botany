@@ -18,7 +18,7 @@ Aim at a construction hologram to see one action list. Tap **Open build menu** (
 
 The icons show only materials still needed after deliveries and incoming freight. **Need** is the remaining quantity, **Pack** is what you carry and **Send** is the amount the next deposit can transfer. A dash means none. The inspector's **Deliver now** can also use eligible storage and shows **Depot** when it contributes.
 
-Tap a highlighted material icon to see the recipe and missing ingredients. The quantity starts at the shortest whole-batch order that covers the shortfall, up to 100 batches per craft. Raw materials show gathering advice. Crafting adds the output to your pack. A separate deposit still confirms the transfer.
+Tap a highlighted material icon to see the recipe and missing ingredients. The quantity starts at the shortest whole-batch order that covers the shortfall, up to 100 batches per craft. Raw materials show gathering advice. Click an ingredient row to follow its own recipe in the same dialog; Back returns to the previous material without resetting its quantity. Crafting adds the output to your pack. A separate deposit still confirms the transfer.
 
 ## Working agreement
 
