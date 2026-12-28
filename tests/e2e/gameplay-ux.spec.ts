@@ -437,7 +437,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
 
   await openTerrA();
   await selectQuest('excavation');
-  await terrGuide.getByRole('button', { name: 'Preview in 3D', exact: true }).click();
+  await terrGuide.getByRole('button', { name: 'Open build menu', exact: true }).click();
   await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const drone = page.getByTestId('world-build-view');

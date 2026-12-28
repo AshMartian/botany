@@ -1,4 +1,8 @@
+import { useColonyStore } from './colonyStore';
+import { activeOrder, questReward } from '@/models/QuestProgress';
 import { defineStore } from 'pinia';
+import { watch } from 'vue';
+import { useNavigationStore } from './navigationStore';
 import { useQuestStore, type QuestObjective } from './questStore';
 
 export const GUIDANCE_STORAGE_KEY = 'terraform-guidance-v1';
@@ -37,6 +41,7 @@ export const useGuidanceStore = defineStore('guidance', {
   state: () => ({
     ...restore(),
     journalOpen: false,
+    journalPage: 'quests' as 'quests' | 'progress',
     journalView: 'detail' as 'detail' | 'list',
     selectedQuestId: null as string | null,
     storageMessage: '',
@@ -44,7 +49,10 @@ export const useGuidanceStore = defineStore('guidance', {
   getters: {
     trackedObjective(): QuestObjective | undefined {
       const quests = useQuestStore();
-      return quests.objectives.find((row) => row.id === this.trackedQuestId) ?? quests.next;
+      return (
+        quests.objectives.find((row) => row.id === this.trackedQuestId && !row.complete) ??
+        quests.next
+      );
     },
     selectedObjective(): QuestObjective | undefined {
       return (
@@ -74,21 +82,60 @@ export const useGuidanceStore = defineStore('guidance', {
       }
     },
     openJournal(id?: string, view: 'detail' | 'list' = 'detail') {
-      const rows = useQuestStore().objectives;
+      const quests = useQuestStore(),
+        rows = quests.objectives;
+      const [oldest] = activeOrder(rows, quests.next, quests.activated);
       const selected =
         rows.find((row) => row.id === id) ??
-        rows.find((row) => row.id === this.selectedQuestId) ??
-        this.trackedObjective ??
+        rows.find((row) => row.id === this.trackedQuestId && !row.complete) ??
+        rows.find((row) => row.id === oldest) ??
+        rows.find((row) => row.id === quests.completed?.at(-1)) ??
         rows[0];
       this.selectedQuestId = selected?.id ?? null;
+      this.journalPage = 'quests';
       this.journalView = view;
       this.journalOpen = true;
+    },
+    openProgress() {
+      this.openJournal();
+      this.journalPage = 'progress';
     },
     closeJournal() {
       this.journalOpen = false;
     },
+    // Mount once alongside the game-wide event feed. Completion happens before
+    // turn-in, including while drone mode has unmounted the walking HUD.
+    watchCompletedTracking() {
+      const quests = useQuestStore(),
+        colony = useColonyStore();
+      return watch(
+        () => {
+          const id = this.trackedQuestId;
+          if (!id) return null;
+          const done =
+            this.submittedIds.includes(id) ||
+            Object.hasOwn(colony.data.questAwards, id) ||
+            quests.completed.includes(id) ||
+            quests.objectives.some((row) => row.id === id && row.complete);
+          return done ? id : null;
+        },
+        (id) => {
+          if (!id) return;
+          this.releaseTracking(id);
+          this.persist();
+        },
+        { immediate: true }
+      );
+    },
+    releaseTracking(id: string) {
+      if (this.trackedQuestId !== id) return;
+      this.trackedQuestId = null;
+      const navigation = useNavigationStore();
+      if (navigation.waypointQuestId === id) navigation.setWaypoint(null);
+    },
     track(id: string | null): boolean {
-      if (id !== null && !useQuestStore().objectives.some((row) => row.id === id)) return false;
+      if (id !== null && !useQuestStore().objectives.some((row) => row.id === id && !row.complete))
+        return false;
       this.trackedQuestId = id;
       this.persist();
       return true;
@@ -103,12 +150,23 @@ export const useGuidanceStore = defineStore('guidance', {
     },
     submit(id: string): boolean {
       const quests = useQuestStore();
+      const row = quests.objectives.find((q) => q.id === id && q.complete);
+      if (!row || this.submittedIds.includes(id)) return false;
+      const colony = useColonyStore();
+      const award = questReward(row);
+      // Save the receipt and XP together, even if preferences cannot be written.
+      if (colony.data.questAwards[id]) return false;
       if (
-        this.submittedIds.includes(id) ||
-        !quests.objectives.some((row) => row.id === id && row.complete)
-      )
+        !colony.savePatch({
+          xp: colony.data.xp + award,
+          questAwards: { ...colony.data.questAwards, [id]: award },
+        })
+      ) {
+        this.storageMessage = 'Could not save XP. Free browser storage and try again.';
         return false;
+      }
       quests.remember();
+      this.releaseTracking(id);
       this.submittedIds.push(id);
       this.persist();
       return true;

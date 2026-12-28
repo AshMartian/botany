@@ -15,6 +15,7 @@
       <GuidanceHud v-if="!isLoading && !worldBuilding" />
       <FieldSurvey v-if="!isLoading && !worldBuilding" />
       <QuestJournal />
+      <GameNotifications v-if="!isLoading" />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -118,6 +119,7 @@ import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
 import GuidanceHud from '@/views/gui/GuidanceHud.vue';
+import GameNotifications from '@/views/gui/GameNotifications.vue';
 import QuestJournal from '@/views/gui/QuestJournal.vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
@@ -220,6 +222,7 @@ export default defineComponent({
     TopBar,
     GuidanceHud,
     QuestJournal,
+    GameNotifications,
     FieldSurvey,
     GameplayActionDock,
     MenuLevel,

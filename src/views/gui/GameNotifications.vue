@@ -1,0 +1,288 @@
+<script setup lang="ts">
+import { computed, ref, watch, onBeforeUnmount } from 'vue';
+import { useGuidanceStore } from '@/stores/guidanceStore';
+import { vNoticeDismiss } from './noticeDismiss';
+import { useNotificationStore } from '@/stores/notificationStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { useQuestStore } from '@/stores/questStore';
+import { availableUnlocks } from '@/models/ColonyUnlocks';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+
+const notices = useNotificationStore(),
+  colony = useColonyStore(),
+  quests = useQuestStore();
+useGuidanceStore().watchCompletedTracking();
+const icons = {
+  quest: 'check',
+  achievement: 'star',
+  level: 'star',
+  unlock: 'suit',
+  info: 'info',
+} as const;
+
+function summarize(names: string[]) {
+  const first = names.slice(0, 2).join(' · ');
+  return names.length > 2 ? first + ' +' + (names.length - 2) : first;
+}
+
+// Establish a baseline after loading. Reopening a menu or reloading the game
+// must not replay historical events. Watch live goals even in drone mode.
+const completed = computed(() => quests.objectives.filter((q) => q.complete).map((q) => q.id));
+watch(completed, (_, previous) => {
+  const earned = quests.objectives.filter((q) => q.complete && !previous.includes(q.id));
+  if (!earned.length) return;
+  quests.remember();
+  for (const optional of [false, true]) {
+    const names = earned.filter((q) => !!q.optional === optional).map((q) => q.title);
+    if (names.length)
+      notices.notify(
+        optional ? 'achievement' : 'quest',
+        optional ? 'Achievement earned' : 'Quest complete',
+        summarize(names)
+      );
+  }
+});
+watch(
+  () => colony.level,
+  (level, previous) => {
+    if (level > previous) notices.notify('level', 'Level up', 'Level ' + level);
+  }
+);
+const unlocked = computed(() =>
+  availableUnlocks(
+    colony.level,
+    new Set(Object.values(colony.equipment).flatMap((group) => Object.values(group)))
+  )
+);
+watch(unlocked, (current, previous) => {
+  const names = [...current].filter((name) => !previous.has(name));
+  if (names.length) notices.notify('unlock', 'Unlocked', summarize(names));
+});
+
+const stack = ref<HTMLElement>();
+const slots = ref(3);
+const shown = computed(() => notices.queue.slice(0, slots.value));
+const timers = new Map<number, ReturnType<typeof setTimeout>>();
+// Start each clock when a slot becomes available, including on small screens.
+onBeforeUnmount(() => {
+  for (const timer of timers.values()) clearTimeout(timer);
+});
+watch(
+  shown,
+  (items) => {
+    for (const item of items) {
+      if (!timers.has(item.id))
+        timers.set(
+          item.id,
+          setTimeout(() => notices.dismiss(item.id), 10000)
+        );
+    }
+    for (const [id, timer] of timers) {
+      if (!notices.queue.some((item) => item.id === id)) {
+        clearTimeout(timer);
+        timers.delete(id);
+      }
+    }
+  },
+  { immediate: true, flush: 'post' }
+);
+
+const obstacles =
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar, .world .market-frame, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock';
+function position() {
+  const el = stack.value;
+  if (!el) return;
+  const rects = Array.from(document.querySelectorAll(obstacles), (node) =>
+    node.getBoundingClientRect()
+  ).filter((r) => r.width && r.height);
+  const w = el.offsetWidth,
+    h = window.innerHeight;
+  const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom));
+  // Use the visible strip of world above a portrait journal sheet.
+  const journal = document.querySelector('.quest-journal-dialog')?.getBoundingClientRect();
+  const room = journal && window.innerWidth <= 700 ? journal.top - margin : 0;
+  if (room >= 56) {
+    slots.value = Math.min(3, Math.floor(room / 56));
+    el.style.left = (window.innerWidth - w) / 2 + 'px';
+    el.style.bottom = h - room - margin + 'px';
+    return;
+  }
+  // Prefer the lowest open space. In a side inspector the left lane
+  // generally has more room than the centre of the viewport.
+  const candidates = [(window.innerWidth - w) / 2, 10].map((left) => {
+    const blocks = rects.filter((r) => r.left < left + w + 6 && r.right > left - 6);
+    let bottom = margin;
+    for (const r of blocks.sort((a, b) => b.bottom - a.bottom)) {
+      if (r.bottom > h - bottom - 54 && r.top < h - bottom) bottom = h - r.top + 8;
+    }
+    const top = Math.max(
+      4,
+      ...blocks.filter((r) => r.bottom <= h - bottom).map((r) => r.bottom + 6)
+    );
+    const capacity = Math.min(3, Math.floor((h - bottom - top + 6) / 56));
+    return { left, bottom, capacity };
+  });
+  const best = candidates.sort(
+    (a, b) =>
+      Math.min(3, notices.queue.length, b.capacity) -
+        Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
+  )[0];
+  const limit = journal ? Math.max(1, Math.floor(h / 260)) : 3;
+  slots.value = Math.min(limit, Math.max(1, best.capacity));
+  el.style.left = best.left + 'px';
+  el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';
+}
+watch(
+  () => notices.queue.length > 0,
+  (active, _, cleanup) => {
+    if (!active) return;
+    position();
+    // Drone controls also move when panels open without resizing the viewport.
+    const interval = setInterval(position, 180);
+    window.addEventListener('resize', position);
+    cleanup(() => {
+      clearInterval(interval);
+      window.removeEventListener('resize', position);
+    });
+  },
+  { immediate: true, flush: 'post' }
+);
+</script>
+<template>
+  <Teleport to="body">
+    <div
+      ref="stack"
+      class="game-notices no_focus_game"
+      aria-live="polite"
+      aria-relevant="additions"
+      data-testid="notifications"
+    >
+      <article
+        v-for="n in shown"
+        :key="n.id"
+        :class="n.kind"
+        :data-notice="n.kind"
+        v-notice-dismiss="() => notices.dismiss(n.id)"
+        @contextmenu.prevent.stop
+      >
+        <WorldBuildIcon :name="icons[n.kind]" />
+        <div>
+          <strong>{{ n.title }}</strong
+          ><span :title="n.detail">{{ n.detail }}</span>
+        </div>
+        <button
+          type="button"
+          :aria-label="'Dismiss ' + n.title"
+          title="Dismiss"
+          @pointerdown.stop
+          @mousedown.stop
+          @touchstart.stop
+          @click.stop="notices.dismiss(n.id)"
+        >
+          <WorldBuildIcon name="cancel" />
+        </button>
+      </article>
+    </div>
+  </Teleport>
+</template>
+<style scoped>
+.game-notices {
+  position: fixed;
+  z-index: 100000;
+  pointer-events: none;
+  display: grid;
+  gap: 6px;
+  width: min(318px, calc(100vw - 20px));
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  font:
+    13px/1.25 system-ui,
+    sans-serif;
+}
+article {
+  pointer-events: auto;
+  touch-action: pan-y;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  --accent: #7ddfff;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) 44px;
+  gap: 5px;
+  align-items: center;
+  height: 50px;
+  background: #0b2131f5;
+  color: var(--accent);
+  padding-left: 11px;
+  border: 1px solid #45748a;
+  border-left: 3px solid;
+  border-radius: 9px;
+  box-shadow: 0 3px 10px #00152155;
+  animation: expire 10s linear both;
+}
+.quest {
+  --accent: #88edbb;
+}
+.level {
+  --accent: #ffd183;
+}
+.achievement {
+  --accent: #e0b4ff;
+}
+strong,
+span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+strong {
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  line-height: 15px;
+  color: #edfaff;
+  font-weight: 550;
+}
+button {
+  pointer-events: auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  background: transparent;
+  color: #cde3ed;
+  height: 44px;
+  width: 44px;
+  padding: 0;
+  touch-action: manipulation;
+}
+button:is(:hover, :focus-visible) {
+  background: #295469;
+  color: white;
+}
+@keyframes expire {
+  0%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  article {
+    animation: none;
+  }
+}
+</style>

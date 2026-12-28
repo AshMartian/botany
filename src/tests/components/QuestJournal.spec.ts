@@ -45,7 +45,7 @@ vi.mock('@/stores/machineStore', () => ({
   useMachineStore: () => ({ closeMachine: mocks.closeMachine }),
 }));
 vi.mock('@/stores/colonyStore', () => ({
-  useColonyStore: () => ({ waterContext: () => ({ engineOrigin: mocks.origin }) }),
+  useColonyStore: () => ({ data: { xp:0,questAwards:{} }, savePatch:()=>true, waterContext: () => ({ engineOrigin: mocks.origin }) }),
 }));
 vi.mock('@/stores/navigationStore', () => ({
   useNavigationStore: () => ({ setWaypoint: mocks.setWaypoint }),
@@ -255,7 +255,7 @@ it('keeps compact crafting plans folded and height expansion changes presentatio
     expect(view.getByRole('button', { name: 'Reduce quest journal height' }).getAttribute('aria-expanded')).toBe('true');
     await fireEvent.click(view.getByRole('button', { name: 'Reduce quest journal height' }));
     expect(view.getByTestId('quest-journal').classList.contains('expanded')).toBe(false);
-    expect((view.getByTestId('quest-submit') as HTMLButtonElement).disabled).toBe(true);
+    expect(view.queryByTestId('quest-submit')).toBeNull();
     expect(JSON.stringify(mocks.stock)).toBe(before);
   } finally { vi.unstubAllGlobals(); }
 });
@@ -350,16 +350,16 @@ it.each(['recipe', 'console'])(
 it('lists all live main, optional, deep-resource and replacement quests with searchable milestone views', async () => {
   const view = open();
   const list = within(view.getByRole('navigation', { name: 'Quest list' }));
-  expect(list.getAllByRole('button')).toHaveLength(5);
+  expect(list.getAllByTestId(/^quest-row-/)).toHaveLength(5);
   await fireEvent.click(view.getByRole('button', { name: 'Optional quests' }));
-  expect(list.getAllByRole('button')).toHaveLength(2);
+  expect(list.getAllByTestId(/^quest-row-/)).toHaveLength(2);
   expect(list.getByRole('button', { name: 'Survey underground ore' })).toBeTruthy();
   await fireEvent.click(view.getByRole('button', { name: 'Milestones' }));
-  expect(list.getAllByRole('button')).toHaveLength(2);
+  expect(list.getAllByTestId(/^quest-row-/)).toHaveLength(2);
   expect(list.queryByRole('button', { name: 'Fund the power grid' })).toBeNull();
   await fireEvent.click(view.getByRole('button', { name: 'All quests' }));
   await fireEvent.update(view.getByRole('searchbox', { name: 'Search quests' }), 'finite vein');
-  expect(list.getAllByRole('button')).toHaveLength(1);
+  expect(list.getAllByTestId(/^quest-row-/)).toHaveLength(1);
   expect(list.getByRole('button', { name: 'Survey underground ore' })).toBeTruthy();
 });
 
@@ -367,8 +367,7 @@ it('tracks a selected quest and submits only an already complete milestone witho
   const view = open(),
     guidance = useGuidanceStore();
   const before = JSON.stringify(mocks.stock);
-  expect((view.getByTestId('quest-submit') as HTMLButtonElement).disabled).toBe(true);
-  await fireEvent.click(view.getByTestId('quest-submit'));
+  expect(view.queryByTestId('quest-submit')).toBeNull();
   expect(guidance.submittedIds).toEqual([]);
   await fireEvent.click(view.getByRole('button', { name: 'Track quest' }));
   expect(guidance.trackedQuestId).toBe('power');
@@ -378,8 +377,8 @@ it('tracks a selected quest and submits only an already complete milestone witho
   await fireEvent.click(view.getByTestId('quest-submit'));
   expect(guidance.submittedIds).toEqual(['gather']);
   expect(mocks.quests.remember).toHaveBeenCalledOnce();
-  expect((view.getByTestId('quest-submit') as HTMLButtonElement).disabled).toBe(true);
-  expect(view.getByTestId('quest-submit').textContent).toBe('Submitted');
+  expect(view.queryByTestId('quest-submit')).toBeNull();
+  expect(view.getByTestId('quest-detail').textContent).toContain('Turned in');
   expect(JSON.stringify(mocks.stock)).toBe(before);
 });
 
@@ -429,7 +428,7 @@ it('includes the actual processing recipe even when the quest has no constructio
   ).toContain('3 Regolith');
   expect(view.getByTestId('show-recipe-refine_iron')).toBeTruthy();
   expect(view.queryByRole('region', { name: 'Blueprint resource requirements' })).toBeNull();
-  expect((view.getByTestId('quest-submit') as HTMLButtonElement).disabled).toBe(true);
+  expect(view.queryByTestId('quest-submit')).toBeNull();
 });
 
 it('marks the existing objective destination with its label and re-enables waypoint display', async () => {
@@ -557,7 +556,7 @@ it('preserves field-bootstrap recipe objectives in the journal without charging 
 
 it('previews a selected blueprint through current construction UI instead of bypassing it with the legacy catalog', async () => {
   const view = open('power'), before = JSON.stringify(mocks.stock);
-  await fireEvent.click(view.getByRole('button', { name: 'Preview in 3D' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Open build menu' }));
   expect(mocks.buildings.openConstruction).toHaveBeenCalledWith('solar_array_01');
   expect(useGuidanceStore().journalOpen).toBe(false);
   expect(JSON.stringify(mocks.stock)).toBe(before);

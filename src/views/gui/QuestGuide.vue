@@ -20,7 +20,9 @@ import { worldPosition } from '@/models/machines/Spatial';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import { requestHubCard } from './hubNavigation';
 import { pointTo, pointToObjective } from './guideTarget';
-import { equipment } from '@/models/common/character/Workshop';
+import { activeOrder, journalOrder, questReward } from '@/models/QuestProgress';
+import QuestIcon from './QuestIcon.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const guidance = useGuidanceStore(),
   quests = useQuestStore(),
@@ -30,13 +32,6 @@ const materials = useMaterialStore(),
 const playtest = usePlaytestStore(),
   supply = useSupplyStore();
 const colony = useColonyStore();
-const levels = computed(() => [1, 2, 3, 4, 5].map(level => {
-  const recipes = CraftingRegistry.getAllRecipes().filter(r => r.level === level && !r.retired);
-  const parts = Object.values(equipment(0, true, true, true)).flatMap(group =>
-    Object.entries(group).filter(([, gate]) => gate === 'Level ' + level).map(([name]) => name)
-  );
-  return { level, names: [...recipes.map(r => r.name.replace(/^Craft /, '')), ...new Set(parts)] };
-}));
 const search = ref('');
 const filter = ref<'all' | 'main' | 'optional' | 'milestones'>('all');
 const listOnMobile = ref(guidance.journalView === 'list');
@@ -92,9 +87,15 @@ const recovery = computed(() =>
     ? quests.next
     : undefined
 );
+const active = computed(() =>
+  activeOrder(quests.objectives, quests.next, quests.activated, guidance.trackedQuestId)
+);
+function group(q:QuestObjective){
+  return active.value.includes(q.id)?'Active':q.complete?'Completed':'Future';
+}
 const rows = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
-  return quests.objectives.filter(
+  return journalOrder(quests.objectives,active.value,quests.completed??[]).filter(
     (row) =>
       (filter.value === 'all' ||
         (filter.value === 'main' && !row.optional) ||
@@ -104,9 +105,9 @@ const rows = computed(() => {
         `${row.title} ${row.detail} ${row.chapter ?? ''}`.toLocaleLowerCase().includes(query))
   );
 });
-const submitted = computed(
-  () => !!selected.value && guidance.submittedIds.includes(selected.value.id)
-);
+function claimed(q:QuestObjective) {
+  return guidance.submittedIds.includes(q.id) || !!colony.data.questAwards[q.id];
+}
 const target = computed(() => {
   const goal = selected.value;
   const recipe = goal?.recipeId ? CraftingRegistry.getById(goal.recipeId) : undefined;
@@ -220,22 +221,18 @@ async function choose(objective: QuestObjective) {
   detailHeading.value?.focus({ preventScroll: true });
   detailHeading.value?.scrollIntoView?.({ block: 'nearest' });
 }
-function objectiveStatus(objective: QuestObjective) {
-  return guidance.submittedIds.includes(objective.id)
-    ? 'Submitted'
-    : objective.complete
-      ? 'Complete · ready to submit'
-      : 'In progress';
+function objectiveStatus(q:QuestObjective) {
+  if (claimed(q)) return 'Turned in';
+  if (q.complete) return 'Ready to turn in';
+  if (guidance.trackedQuestId===q.id) return 'Tracked';
+  return group(q)==='Future'?'Upcoming':'In progress';
 }
-function toggleTrack() {
-  if (selected.value)
-    guidance.track(guidance.trackedQuestId === selected.value.id ? null : selected.value.id);
+function toggleTrack(q:QuestObjective) {
+  guidance.track(guidance.trackedQuestId === q.id ? null : q.id);
 }
-function submit() {
-  if (!selected.value) return;
-  message.value = guidance.submit(selected.value.id)
-    ? 'Completed quest submitted.'
-    : 'Complete the objective before submitting it.';
+function submit(q:QuestObjective) {
+  if (claimed(q) || !guidance.submit(q.id)) return;
+  message.value = q.title + ' · +' + questReward(q) + ' XP';
 }
 function leaveJournal() {
   guidance.closeJournal();
@@ -312,16 +309,13 @@ function infoKeydown(event: KeyboardEvent) {
     data-testid="quest-guide"
     @keydown="infoKeydown"
   >
-    <header class="journal-summary">
-      <span>MISSION OBJECTIVES <b v-if="colony.level">· Lv {{ colony.level }} · {{ colony.lifetimeXP % 10 }}/10 XP</b></span><strong>{{ done }} / {{ main.length }} main goals</strong
-      ><span>{{ completedCount }} milestones earned</span>
-    </header>
     <div class="journal-tools">
-      <button class="mobile-return" type="button" @click="returnToObjective">Back to objective</button>
+      <button class="mobile-return" type="button" aria-label="Back to objective" title="Back to objective" @click="returnToObjective"><WorldBuildIcon name="back"/></button>
       <label class="quest-search"
         ><span class="sr-only">Search quests</span
         ><input ref="searchInput" v-model="search" type="search" placeholder="Search quests and hints"
       /></label>
+      <span class="main-count">{{ done }} / {{ main.length }} main goals</span>
       <div class="quest-filters" role="group" aria-label="Quest categories">
         <button
           v-for="tab in filters"
@@ -338,40 +332,39 @@ function infoKeydown(event: KeyboardEvent) {
         </button>
       </div>
     </div>
+    <div v-if="message" class="claimed-message" role="status"><WorldBuildIcon name="check"/> {{message}}</div>
     <div class="journal-split" :class="{ 'show-list': listOnMobile }">
       <nav ref="questList" class="quest-list" aria-label="Quest list">
-        <p class="list-caption">
-          {{ rows.length }} {{ rows.length === 1 ? 'objective' : 'objectives'
-          }}<span v-if="filter === 'milestones'"> · completed achievements</span>
-        </p>
-        <button
-          v-for="objective in rows"
-          :key="objective.id"
-          type="button"
-          class="quest-row"
-          :class="{ earned: objective.complete }"
-          :aria-label="objective.title"
-          :aria-current="selected?.id === objective.id ? 'true' : undefined"
-          :data-testid="`quest-row-${objective.id}`"
-          :data-quest-id="objective.id"
-          @click="choose(objective)"
-        >
-          <span class="quest-row-icon" aria-hidden="true">{{
-            guidance.submittedIds.includes(objective.id) ? '✓' : objective.complete ? '◇' : '○'
-          }}</span
-          ><span class="quest-row-copy"
-            ><strong>{{ objective.title }}</strong
-            ><small
-              >{{ objective.optional ? 'Optional' : 'Main quest'
-              }}<span v-if="objective.chapter === 'deep-resources'"> · Deep resources</span></small
-            ><small class="quest-state">{{ objectiveStatus(objective) }}</small></span
-          ><span v-if="guidance.trackedQuestId === objective.id" class="tracked-tag">Tracked</span>
-        </button>
+        <template v-for="(objective,i) in rows" :key="objective.id">
+          <h4 v-if="!i || group(rows[i-1])!==group(objective)" class="group-title">{{group(objective)}}</h4>
+          <div class="quest-entry" :class="{chosen: selected?.id===objective.id,earned: objective.complete}">
+            <button type="button" class="quest-row" :aria-label="objective.title"
+              :aria-current="selected?.id===objective.id?'true':undefined" :data-testid="`quest-row-${objective.id}`"
+              :data-quest-id="objective.id" @click="choose(objective)">
+              <QuestIcon :id="objective.id" />
+              <span class="quest-row-copy">
+                <strong>{{objective.title}}</strong>
+                <small>{{ objective.optional ? 'Optional' : 'Main' }} · {{objectiveStatus(objective)}}<template v-if="!claimed(objective)"> · +{{questReward(objective)}} XP</template></small>
+              </span>
+            </button>
+            <button v-if="!objective.complete" class="row-action" type="button"
+              :aria-label="(guidance.trackedQuestId===objective.id?'Stop tracking ':'Track ')+objective.title"
+              :title="guidance.trackedQuestId===objective.id?'Stop tracking':'Track quest'"
+              :aria-pressed="guidance.trackedQuestId===objective.id" @click="toggleTrack(objective)">
+              <WorldBuildIcon name="center"/>
+            </button>
+            <button v-else-if="!claimed(objective)" type="button" class="row-action claim"
+              :title="'Turn in for '+questReward(objective)+' XP'" :aria-label="'Turn in '+objective.title"
+              @click="submit(objective)"><WorldBuildIcon name="collect"/></button>
+            <span v-else class="row-action"><WorldBuildIcon name="check"/></span>
+          </div>
+        </template>
         <p v-if="!rows.length" class="empty-list">
           No quests match this view. Try another category or clear your search.
         </p>
       </nav>
-      <article v-if="selected" class="quest-detail" data-testid="quest-detail">
+      <article v-if="selected" :key="selected.id" class="quest-detail" data-testid="quest-detail">
+        <section class="quest-intro">
         <button class="mobile-browse" type="button" @click="browseQuests">
           ← Browse all quests
         </button>
@@ -379,7 +372,7 @@ function infoKeydown(event: KeyboardEvent) {
           <span>{{ selected.optional ? 'OPTIONAL PROJECT' : 'MAIN COLONY PATH' }}</span
           ><span :class="{ earned: selected.complete }">{{ objectiveStatus(selected) }}</span>
         </div>
-        <h3 ref="detailHeading" tabindex="-1">{{ selected.title }}</h3>
+        <h3 ref="detailHeading" tabindex="-1"><QuestIcon :id="selected.id"/> {{ selected.title }} <small v-if="!claimed(selected)">+{{questReward(selected)}} XP</small></h3>
         <p v-if="selected.progress && !selected.complete" class="quest-meter">
           <progress :value="selected.progress[0]" :max="selected.progress[1]" :aria-label="selected.title" />
           {{ selected.progress[0] }} / {{ selected.progress[1] }} {{ selected.progress[2] }}
@@ -407,31 +400,33 @@ function infoKeydown(event: KeyboardEvent) {
         <div class="objective-actions">
           <button v-if="plan?.steps.length && !selected.complete && !consoleAvailable && plan.steps[0].recipeId !== selected.recipeId"
             type="button" data-testid="quest-ingredient" @click="showRecipe(plan.steps[0].recipeId, plan.steps[0].batches)">
-            {{ CraftingRegistry.getById(plan.steps[0].recipeId)?.name }} × {{ plan.steps[0].batches }}
+            <WorldBuildIcon name="build"/> {{ CraftingRegistry.getById(plan.steps[0].recipeId)?.name }} × {{ plan.steps[0].batches }}
           </button>
           <button
             type="button"
-            data-testid="quest-track"
+            v-if="!selected.complete" data-testid="quest-track"
             :aria-pressed="guidance.trackedQuestId === selected.id"
-            @click="toggleTrack"
+            @click="toggleTrack(selected)"
           >
-            {{ guidance.trackedQuestId === selected.id ? 'Stop tracking' : 'Track quest' }}</button
-          ><button v-if="consoleAvailable && !selected.recipeId" type="button" @click="openConsole">
+            <WorldBuildIcon name="center"/> {{ guidance.trackedQuestId === selected.id ? 'Stop tracking' : 'Track quest' }}</button
+          ><button v-else-if="!claimed(selected)" class="claim" type="button" data-testid="quest-submit" @click="submit(selected)"><WorldBuildIcon name="collect"/>Turn in · +{{questReward(selected)}} XP</button>
+          <button v-if="consoleAvailable && !selected.recipeId" type="button" @click="openConsole"><WorldBuildIcon name="console"/>
             {{
               selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
             }}</button
-          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint">Preview in 3D</button><button v-if="selected.recipeId" type="button" @click="showRecipe(selected.recipeId)">Show craft recipe</button><button
+          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>Show craft recipe</button><button
             v-if="destination"
             type="button"
             data-testid="quest-destination"
             @click="markDestination"
           >
-            Mark destination
+            <WorldBuildIcon name="pin"/>Mark destination
           </button>
         </div>
+        </section>
         <section v-if="target" class="quest-block" :aria-label="target.recipe ? 'Craft recipe requirements' : 'Blueprint resource requirements'">
           <h4>{{ target.name }} · {{ target.recipe ? 'recipe inputs' : 'blueprint resources' }}</h4>
-          <p class="subtle">{{ target.description }}</p>
+
           <div class="resource-requirements">
             <button
               v-for="[name, needed] in cost"
@@ -449,8 +444,7 @@ function infoKeydown(event: KeyboardEvent) {
             </button>
           </div>
           <p class="subtle">
-            Counts include your pack and opted-in Storage Zones within
-            {{ STORAGE_ACCESS_RADIUS }} m. Material counts are a planning quote, not proof this objective is complete. Placement earthworks are quoted separately.
+            Pack + storage within {{ STORAGE_ACCESS_RADIUS }} m · Terrain costs shown at placement
           </p>
         </section>
         <section
@@ -498,12 +492,6 @@ function infoKeydown(event: KeyboardEvent) {
                 {{ productionItem(reference.outputItemId).name }}
               </button>
             </div>
-            <div v-if="plan && !selected.complete && Object.keys(plan.gather).length" class="quest-gather">
-          Gather
-          <span v-for="(amount, name) in plan.gather" :key="name">
-            <ResourceItemIcon :item="String(name)" decorative /> {{ amount }} {{ name }}
-          </span>
-        </div>
         <div class="objective-actions">
               <button
                 type="button"
@@ -652,35 +640,6 @@ function infoKeydown(event: KeyboardEvent) {
             <button type="button" @click="showRecipe(recipe.id)">Show recipe</button></template
           >
         </section>
-        <section class="submission-panel">
-          <div>
-            <strong>{{
-              submitted
-                ? 'Milestone submitted'
-                : selected.complete
-                  ? 'Objective complete'
-                  : 'Objective in progress'
-            }}</strong>
-            <p>
-              {{
-                submitted
-                  ? 'This earned milestone is recorded in your journal.'
-                  : selected.complete
-                    ? 'Submit this completed objective to acknowledge your milestone.'
-                    : 'Follow the objective above. Submission becomes available when its actual requirements are met.'
-              }}
-            </p>
-          </div>
-          <button
-            type="button"
-            data-testid="quest-submit"
-            :disabled="!selected.complete || submitted"
-            @click="submit"
-          >
-            {{ submitted ? 'Submitted' : 'Submit completed quest' }}
-          </button>
-        </section>
-        <p v-if="message" role="status" class="journal-message">{{ message }}</p>
         <p
           v-if="guidance.storageMessage"
           role="status"
@@ -712,14 +671,6 @@ function infoKeydown(event: KeyboardEvent) {
             {{ duration(supply.reserves.foodSeconds) }} without incoming supply. Drinking-water time
             assumes irrigation is paused.
           </p>
-        </details>
-        <details v-if="colony.data" class="colony-context" data-testid="level-guide">
-          <summary>Lv {{ colony.level }} · {{ colony.lifetimeXP % 10 }} / 10 XP · {{ colony.data.xp }} to spend</summary>
-          <p>Gather, craft and connect for 1 XP. Build for 2 XP. Raise a deposit record for 1 XP. Mature moss for 10 XP. Spending XP at Terr-A keeps your level.</p>
-          <p v-for="unlock in levels" :key="unlock.level" :class="{ earned: colony.level >= unlock.level }">
-            <strong>Lv {{ unlock.level }}</strong> · {{ unlock.names.join(' · ') }}
-          </p>
-          <p>Excavate a basement for Seismic, mature moss for Nursery or unload Earth cargo for Orbital. Staff the lab for plant research. Bio XP unlocks traits.</p>
         </details>
         <details class="colony-context" data-testid="local-playtest">
           <summary>Local playtest record</summary>
@@ -788,25 +739,6 @@ function infoKeydown(event: KeyboardEvent) {
 *::before,
 *::after {
   box-sizing: border-box;
-}
-.journal-summary {
-  display: flex;
-  gap: 10px 18px;
-  flex-wrap: wrap;
-  padding: 12px 20px;
-  border-bottom: 1px solid #355365;
-  color: #a7c6d1;
-  font-size: 11px;
-  align-items: center;
-}
-.journal-summary > span:first-child {
-  font-size: 9px;
-  letter-spacing: 0.13em;
-}
-.journal-summary strong {
-  color: #def2f7;
-  margin-left: auto;
-  font-size: 12px;
 }
 .journal-tools {
   padding: 12px 20px;
@@ -898,60 +830,6 @@ summary:focus-visible,
   padding: 12px;
   border-right: 1px solid #355365;
   background: #0b1c28;
-}
-.list-caption {
-  font-size: 11px;
-  color: #8faebc;
-  margin: 0 6px 10px;
-}
-.quest-row {
-  display: flex;
-  align-items: flex-start;
-  width: 100%;
-  gap: 9px;
-  text-align: left;
-  margin-bottom: 7px;
-  background: #112a38;
-  border-color: #294d60;
-  padding: 12px 10px;
-}
-.quest-row[aria-current='true'] {
-  border-color: #9dd5de;
-  background: #214858;
-  box-shadow: inset 3px 0 #a5e5e7;
-}
-.quest-row-icon {
-  color: #93b9c7;
-  font-size: 19px;
-  line-height: 1.1;
-}
-.quest-row.earned .quest-row-icon {
-  color: #b5dda0;
-}
-.quest-row-copy {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
-}
-.quest-row-copy strong {
-  font-size: 12px;
-  font-weight: 550;
-}
-.quest-row-copy small {
-  color: #a7c2cd;
-  font-size: 10px;
-}
-.quest-row-copy .quest-state {
-  color: #b1c5cb;
-}
-.tracked-tag {
-  font-size: 8px;
-  color: #eed09d;
-  border: 1px solid #947a4e;
-  border-radius: 3px;
-  padding: 3px;
-  margin-top: 2px;
 }
 .empty-list {
   margin: 18px;
@@ -1125,34 +1003,6 @@ p {
   width: 25px;
   height: 25px;
 }
-.submission-panel {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  border: 1px solid #446c65;
-  background: #173936;
-  border-radius: 7px;
-  padding: 14px;
-  margin: 4px 0 17px;
-}
-.submission-panel > div {
-  flex: 1 1 180px;
-}
-.submission-panel strong {
-  color: #cce2c4;
-  font-size: 12px;
-}
-.submission-panel p {
-  color: #b2c9bf;
-  font-size: 11px;
-  margin: 5px 0 0;
-}
-.submission-panel button {
-  background: #29594c;
-  border-color: #608d77;
-}
 .journal-message {
   color: #c4e6b1;
 }
@@ -1188,7 +1038,7 @@ details p {
 details button {
   margin: 5px 5px 5px 0;
 }
-.guidance-visibility { flex: 0 0 auto; margin: 6px 14px 10px; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
+.guidance-visibility { flex: 0 0 auto; margin: 0 10px 4px; max-height: 32dvh; overflow-y: auto; overscroll-behavior: contain; }
 .guidance-visibility label {
   display: flex;
   align-items: center;
@@ -1262,13 +1112,6 @@ textarea {
   border: 0;
 }
 @media (max-width: 700px), (max-height: 460px) and (pointer: coarse) {
-  .journal-summary {
-    padding: 10px 14px;
-    gap: 5px 12px;
-  }
-  .journal-summary > span:last-child {
-    width: 100%;
-  }
   .journal-tools {
     padding: 10px 14px;
     gap: 8px;
@@ -1336,17 +1179,11 @@ textarea {
   .objective-actions button {
     font-size: 11px;
   }
-  .submission-panel > button {
-    width: 100%;
-  }
   .quest-item-info {
     padding: 12px;
   }
 }
 @media (max-height: 460px) and (min-width: 701px) {
-  .journal-summary {
-    padding-block: 7px;
-  }
   .journal-tools {
     padding-block: 8px;
   }
@@ -1361,16 +1198,15 @@ textarea {
 /* Keep text opaque while the scene remains visible through the panel. */
 .quest-detail { background: transparent; }
 .quest-list { background: #071a2694; }
-.quest-row { background: #112a38b8; }
-.quest-row[aria-current='true'] { background: #214858dc; }
 .quest-block { background: #0a213078; }
 .crafting-plan > summary { min-height:44px; cursor:pointer; display:list-item; color:#eaf7fb; font-weight:600; padding:10px 2px; }
 .crafting-plan > summary span { display:block; color:#b8d2dc; font-size:11px; font-weight:400; }
 @media (max-width:700px), (max-height:460px) and (pointer:coarse) {
-  .journal-summary { display:none; }
+
   .journal-tools { display:none; }
   .browse-mode .journal-tools { display:flex; padding:8px 12px; gap:6px; }
-  .mobile-return { display:block; flex:0 0 100%; text-align:left; }
+  .mobile-return { display:grid; place-items:center; flex:0 0 44px; }
+  .quest-search {flex:1 1 0;min-width:0}
   .mobile-browse { margin-bottom:8px; padding:7px 10px; }
   .quest-detail { padding:10px 12px calc(18px + env(safe-area-inset-bottom)); }
   h3 { font-size:19px; margin-top:7px; }
@@ -1381,6 +1217,48 @@ textarea {
   .resource-button small { font-size:10px; }
   .resource-button .info-mark { display:none; }
   .quest-filters button span { display:inline; margin-left:3px; }
+}
+
+.main-count {align-self:center;font-size:12px;color:#a7cdda}
+.journal-tools {padding:8px 14px;align-items:center}
+.journal-split {grid-template-columns:minmax(275px,34%) minmax(0,1fr)}
+.quest-list {padding:8px}
+.group-title {margin:9px 6px;color:#a7d9ee;font-weight:600;font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+.quest-entry {display:flex;align-items:center;border:1px solid #29495b;background:#112a38bd;border-radius:8px;margin-bottom:5px}
+.quest-entry.chosen {background:#1c4559;border-color:#7cdfff;box-shadow:inset 3px 0 #7cdfff}
+.quest-entry .quest-row {display:flex;flex:1;align-items:center;gap:9px;background:transparent;border:0;padding:10px;min-width:0;text-align:left}
+.quest-entry:hover {border-color:#6093a9}
+.quest-row-copy{display:grid;gap:4px;min-width:0}
+.quest-row-copy strong{font-size:13px;line-height:1.3;font-weight:600}
+.quest-row-copy small {font-size:11px;color:#afc9d7;line-height:1.3}
+.quest-entry.earned {background:#c1ebd2;border-color:#91d4ad}
+.quest-entry.earned.chosen {background:#d7f8e4;border-color:#84e9bf;box-shadow:inset 4px 0 #1b9267}
+.earned .quest-row, .earned .quest-row-copy strong, .earned .row-action {color:#103e32}
+.earned .quest-row-copy small {color:#235847}
+.earned .quest-emblem {background:#17453f}
+.earned .row-action.claim {background:#1b624c;color:white;margin-right:4px}
+.earned .row-action.claim:hover {background:#103e32}
+.row-action {display:grid;place-items:center;width:44px;height:44px;border:0;color:#a1c5d4;background:none}
+.row-action:hover,.row-action[aria-pressed=true] {background:#214155;color:#ffd078}
+button.claim {color:#93ffcd;background:#18443e;border-color:#4b9a83}
+.claimed-message {display:flex;align-items:center;justify-content:center;gap:8px;padding:6px;color:#8affd1;background:#143d37}
+.quest-detail {padding:0;scroll-padding-block:12px}
+.quest-detail>.quest-intro,.quest-detail>.quest-block,.quest-detail>.colony-context,.quest-detail>.journal-message{padding:16px 20px;margin:0}
+.quest-intro {background:#102b3bbd}
+.quest-intro h3 {display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:9px 0}
+.quest-intro h3 small {font:600 12px system-ui;color:#ffd38c;border-radius:12px;padding:4px 9px;background:#493920}
+.quest-description{line-height:1.5;font-size:14px}
+.objective-actions{margin:12px 0 0;gap:6px}
+.objective-actions button {font-size:13px;padding:7px 10px}
+.quest-intro .objective-actions button:not([data-testid="quest-track"]){order:-1}
+.quest-detail>.colony-context {padding-block:6px}
+@media(max-width:920px){.main-count{display:none}.quest-entry .quest-row {padding:8px;gap:6px}}
+@media(max-width:700px),(max-height:460px) and (pointer:coarse){
+ .quest-detail>.quest-intro,.quest-detail>.quest-block,.quest-detail>.colony-context{padding:10px 12px}
+ .quest-intro h3{font-size:18px}
+ .quest-description{font-size:13px}
+ .objective-actions button{font-size:12px;padding:5px}
+ .mobile-browse{margin-bottom:8px}
 }
 </style>
 

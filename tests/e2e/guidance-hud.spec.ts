@@ -272,7 +272,7 @@ test('@hud shared guidance, journal navigation and persisted independent visibil
   await heldMovementOpensJournal(page);
   await selectQuest(page, 'power');
   await page.screenshot({ path: info.outputPath('quest-journal-power.png') });
-  await expect(journal.getByTestId('quest-submit')).toBeDisabled();
+  await expect(journal.getByTestId('quest-submit')).toHaveCount(0);
   await actionable(journal.getByTestId('quest-track'));
   await journal.getByTestId('quest-track').click();
   await expect(journal.getByTestId('quest-track')).toHaveText('Stop tracking');
