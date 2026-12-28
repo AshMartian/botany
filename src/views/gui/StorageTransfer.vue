@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { useDepotLayout } from './depotLayout';
+import { useInventoryStore } from '@/stores/inventoryStore';
 import { computed, ref, watch } from 'vue';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { productionItemIds, type ProductionSite } from '@/models/machines/Production';
-import { storagePresentation } from '@/models/machines/StoragePresentation';
-import { useStockTransferLimits } from './stockTransfer';
+import { storagePresentation, storageGroup } from '@/models/machines/StoragePresentation';
+import { transferStock, useStockTransferLimits, type StockMove } from './stockTransfer';
 import { useProductionStore } from '@/stores/productionStore';
 import IconSelect from './IconSelect.vue';
 import InfoTooltip from './InfoTooltip.vue';
@@ -24,6 +26,31 @@ const { carried, protectedSpores, loadLimit, collectLimit, planDrop } = useStock
   () => stock.value,
   () => storage.value.free
 );
+const inventory = useInventoryStore();
+const { layout, filter, arranging, picked, temporary, move, choose, toggle } = useDepotLayout(
+  () => [inventory.currentPlayerId, props.site.id],
+  () => storage.value.items.map((i) => i.id),
+  items
+);
+const tabs = computed(
+  () =>
+    [
+      { id: 'all', label: 'All', quantity: storage.value.used, icon: 'grid' },
+      ...storage.value.groups.map((g) => ({
+        ...g,
+        icon: ({ minerals: 'auger', volatiles: 'pipe', components: 'settings' } as const)[g.id],
+      })),
+    ] as const
+);
+function selectTile(id: string, shelf: 'pack' | 'here') {
+  if (arranging.value) choose(id);
+  else select(id, shelf);
+}
+function arrange(id: string, index: number) {
+  if (saving.value) return;
+  move(id, index);
+  message.value = '';
+}
 const choices = computed(() =>
   items.map((id) => ({
     value: id,
@@ -39,6 +66,11 @@ const quantity = ref(1);
 const source = ref<Direction>('deposit');
 const saving = ref(false);
 const message = ref('');
+const controls = ref<HTMLElement>();
+function bulk() {
+  controls.value?.scrollIntoView({ block: 'nearest' });
+  controls.value?.querySelector('input')?.focus({ preventScroll: true });
+}
 
 const limits = computed(() => ({
   deposit: loadLimit(item.value),
@@ -122,29 +154,38 @@ function maximum(direction: Direction) {
 }
 // A drag is an explicit transfer. Keep taps as selection only. Never infer
 // the opposite direction when the source empties during a gesture.
-function drop(id: string, shelf: 'pack' | 'here') {
+function drop(id: string, shelf: 'pack' | 'here', { stack, slot, quantity: requested }: StockMove) {
   if (!production.ready || saving.value || !items.includes(id)) return;
-  const plan = planDrop(id, shelf, quantity.value);
+  const plan = planDrop(id, shelf, requested ?? quantity.value, stack);
   item.value = id;
   source.value = plan.direction;
   message.value = plan.reason;
   if (!plan.quantity) return;
   quantity.value = plan.quantity;
-  void transfer(plan.direction);
+  void transfer(plan.direction, stack?.stackId, slot);
 }
 // Only the requested transaction locks controls. The store validates the whole
 // transfer again against the latest inventory and buffer in its durable queue.
-async function transfer(direction: Direction) {
+async function transfer(direction: Direction, stackId?: string, slot?: number) {
   if (!valid(direction)) return;
   const id = props.site.id,
     selected = item.value,
     amount = quantity.value;
+  const place =
+    direction === 'deposit' &&
+    slot !== undefined &&
+    !stock.value[selected] &&
+    !stock.value[layout.value[slot]];
   saving.value = true;
   source.value = direction;
   message.value = '';
   try {
-    const ok = await production.transfer(id, selected, amount, direction);
+    const ok = await transferStock(id, selected, amount, direction, stackId);
     if (id !== props.site.id) return;
+    if (ok && direction === 'deposit') {
+      if (filter.value !== 'all' && storageGroup(selected) !== filter.value) filter.value = 'all';
+      if (place && slot !== undefined && !stock.value[layout.value[slot]]) move(selected, slot);
+    }
     message.value = ok
       ? `${production.message} ${amount} ${getItemDisplayName(selected)}`
       : production.message;
@@ -168,82 +209,124 @@ async function transfer(direction: Direction) {
       </div>
       <InfoTooltip
         label="Storage access and gauges"
-        :text="`Tap to select. Drag between grids to move the shown quantity, up to what fits. Max sets the amount without moving items. Both crates share one limit. Build within ${STORAGE_ACCESS_RADIUS} m when enabled.`"
+        :text="`Drag inside All to organize, or use Arrange and tap two slots. Shift-click splits a pack stack or collects half from storage. Ctrl/⌘-click transfers all that fits. Drag between grids to transfer up to the shown quantity. Max sets the amount without moving items. Both crates share one limit. Build within ${STORAGE_ACCESS_RADIUS} m when enabled.`"
       />
       <p v-if="storage.overflow" role="alert">
         {{ storage.overflow }} items over capacity. Collect items to make room.
       </p>
       <p v-else-if="!storage.free">Storage full. Collect items to make room.</p>
     </div>
-    <div class="groups" role="list" aria-label="Stored material groups">
-      <span role="listitem" v-for="group in storage.groups" :key="group.id">
-        <i :style="{ background: group.color }" />{{ group.label }} <b>{{ group.quantity }}</b>
-      </span>
+    <div class="groups" role="group" aria-label="Stored material groups">
+      <template v-if="!arranging">
+        <button
+          type="button"
+          v-for="tab in tabs"
+          :key="tab.id"
+          :aria-label="tab.label + ' · ' + tab.quantity"
+          :aria-pressed="filter === tab.id"
+          @click="
+            filter = tab.id;
+            message = '';
+          "
+        >
+          <WorldBuildIcon :name="tab.icon" /><span>{{ tab.label }}</span
+          ><b>{{ tab.quantity }}</b>
+        </button>
+      </template>
+      <span v-else role="status">{{
+        picked ? 'Move ' + getItemDisplayName(picked) + ' to a slot' : 'Choose an item to move'
+      }}</span>
+      <button
+        class="arrange"
+        type="button"
+        :disabled="saving || (!storage.used && !arranging)"
+        :aria-label="arranging ? 'Finish arranging' : 'Arrange storage'"
+        :aria-pressed="arranging"
+        @click="
+          toggle();
+          message = '';
+        "
+      >
+        <WorldBuildIcon :name="arranging ? 'check' : 'transfer'" /><span>{{
+          arranging ? 'Done' : 'Arrange'
+        }}</span>
+      </button>
     </div>
+    <small class="hint" v-if="temporary">Layout available this session only.</small>
     <StockView
       :stock="stock"
       :allowed="items"
-      :selected="item"
+      :selected="arranging ? picked : item"
+      :layout="layout"
+      :here-label="filter === 'all' ? undefined : tabs.find((tab) => tab.id === filter)?.label"
+      :reorder="filter === 'all'"
+      :arranging="arranging"
+      @move="arrange"
       :storage="true"
-      :source="source === 'deposit' ? 'pack' : 'here'"
+      :source="arranging || source === 'withdraw' ? 'here' : 'pack'"
       :disabled="saving"
-      @select="select"
+      @select="selectTile"
       @transfer="drop"
     />
-    <div class="feedback" data-testid="storage-transfer-hint">
-      <span role="status" aria-live="polite" data-testid="storage-transfer-status">{{
-        saving ? 'Saving transfer…' : message
-      }}</span>
-      <template v-if="!saving && !message">
-        <span v-if="hint" class="hint">{{ hint }}</span>
-        <span v-else class="guide"
-          ><WorldBuildIcon name="transfer" /> Drag up to {{ quantity }} · Tap to select</span
-        >
-      </template>
-    </div>
-    <div class="controls">
-      <IconSelect
-        :model-value="item"
-        :label="compact ? 'Transfer item' : 'Resource'"
-        :options="choices"
-        :disabled="saving"
-        @change="select(String($event))"
-      />
-      <QuantityControl
-        v-model="quantity"
-        label="Quantity"
-        :min="1"
-        :max="storage.capacity"
-        :disabled="saving"
-        @update:model-value="message = ''"
-      />
-      <div class="actions">
-        <div v-for="action in actions" :key="action.direction">
-          <button
-            type="button"
-            class="move"
-            :aria-label="action.label"
-            :title="action.label"
-            :class="{ primary: source === action.direction && valid(action.direction) }"
-            :disabled="!valid(action.direction)"
-            @click="transfer(action.direction)"
-          >
-            <WorldBuildIcon :name="action.icon" />{{ action.name }}
-          </button>
-          <button
-            type="button"
-            class="max"
-            :disabled="saving || !limits[action.direction]"
-            :aria-label="
-              'Set maximum to ' + action.name.toLowerCase() + ' · ' + limits[action.direction]
-            "
-            @click="maximum(action.direction)"
-          >
-            Max {{ limits[action.direction] }}
-          </button>
+    <template v-if="!arranging">
+      <div class="feedback" data-testid="storage-transfer-hint">
+        <button class="bulk" type="button" @click="bulk">
+          <WorldBuildIcon name="transfer" />Bulk transfer
+        </button>
+        <span role="status" aria-live="polite" data-testid="storage-transfer-status">{{
+          saving ? 'Saving transfer…' : message
+        }}</span>
+        <template v-if="!saving && !message">
+          <span v-if="hint" class="hint">{{ hint }}</span>
+          <span v-else class="guide">{{
+            storage.used ? 'Drag to transfer up to ' + quantity : 'Drop pack items into storage'
+          }}</span>
+        </template>
+      </div>
+      <div ref="controls" class="controls" role="group" aria-label="Bulk transfer">
+        <IconSelect
+          :model-value="item"
+          :label="compact ? 'Transfer item' : 'Resource'"
+          :options="choices"
+          :disabled="saving"
+          @change="select(String($event))"
+        />
+        <QuantityControl
+          v-model="quantity"
+          label="Quantity"
+          :min="1"
+          :max="storage.capacity"
+          :disabled="saving"
+          @update:model-value="message = ''"
+        />
+        <div class="actions">
+          <div v-for="action in actions" :key="action.direction">
+            <button
+              type="button"
+              class="move"
+              :aria-label="action.label"
+              :title="action.label"
+              :class="{ primary: source === action.direction && valid(action.direction) }"
+              :disabled="!valid(action.direction)"
+              @click="transfer(action.direction)"
+            >
+              <WorldBuildIcon :name="action.icon" />{{ action.name }}
+            </button>
+            <button
+              type="button"
+              class="max"
+              :disabled="saving || !limits[action.direction]"
+              :aria-label="
+                'Set maximum to ' + action.name.toLowerCase() + ' · ' + limits[action.direction]
+              "
+              @click="maximum(action.direction)"
+            >
+              Max {{ limits[action.direction] }}
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </template>
     <details v-if="storage.movements.length" class="custody" data-testid="storage-custody">
       <summary>
         <WorldBuildIcon name="cargo" /> Cargo in transit · {{ storage.movements.length }}
@@ -317,18 +400,61 @@ ul {
   margin: 0;
 }
 .groups {
-  flex-wrap: wrap;
-  gap: 5px 14px;
-  font-size: 12px;
-  color: #bed5e4;
-}
-.groups span {
   gap: 5px;
+  color: #bed5e4;
+  font-size: 13px;
 }
-.groups i {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
+.groups button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  min-width: 44px;
+  background: #112e40;
+  border: 1px solid #35546a;
+  border-radius: 7px;
+  color: #bfd7e4;
+  min-height: 44px;
+  padding: 4px;
+  font: 600 12px system-ui;
+  cursor: pointer;
+}
+.groups button[aria-pressed='true'],
+.groups button:hover:enabled {
+  background: #184053;
+  border-color: #68deee;
+  color: #92f4ff;
+}
+.groups button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.groups button b {
+  color: #fff;
+  font-variant-numeric: tabular-nums;
+}
+.groups .arrange {
+  flex: none;
+  margin-left: auto;
+  padding-inline: 8px;
+}
+.groups svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+@container (max-width:539px) {
+  .groups button:not([aria-label='Finish arranging']) span {
+    display: none;
+  }
+  .groups button {
+    flex-direction: column;
+    gap: 1px;
+  }
+  .groups button.arrange {
+    flex-direction: row;
+  }
 }
 .controls {
   display: grid;
@@ -382,6 +508,26 @@ ul {
   outline: 2px solid #89e4fa;
 }
 .feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bulk {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  background: #112e40;
+  border: 1px solid #35546a;
+  color: #95e4fa;
+  border-radius: 7px;
+  font: 600 13px system-ui;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.feedback {
   font-size: 13px;
   color: #8cf3d7;
   min-height: 1.3em;
@@ -426,9 +572,6 @@ ul {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
-.compact .groups {
-  order: 1;
-}
 .compact .custody {
   order: 2;
 }
@@ -449,7 +592,7 @@ ul {
     grid-template-columns: minmax(0, 1fr);
   }
   .groups {
-    gap: 4px 9px;
+    gap: 4px;
   }
 }
 @container (max-width:300px) {
