@@ -15,6 +15,13 @@ async function expectBelowMap(page: Page) {
         const style = getComputedStyle(document.body);
         const bottom = parseFloat(style.getPropertyValue('--minimap-bottom'));
         const right = innerWidth - parseFloat(style.getPropertyValue('--minimap-right'));
+        const thumbs = document.querySelector('.touch-actions')?.getBoundingClientRect();
+        if (
+          innerHeight > innerWidth &&
+          thumbs?.height &&
+          document.querySelector('.gameplay-action-dock.portrait-actions')
+        )
+          return Math.abs(panel.bottom - thumbs.top + 8) < 3;
         return (
           panel.left > innerWidth / 2 &&
           Math.abs(panel.right - right) < 3 &&

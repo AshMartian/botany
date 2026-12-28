@@ -41,6 +41,14 @@ export default class Camera {
   private readonly touch = useAppStore().isMobile;
   public zoomFactor = this.touch ? 1.34 : 1.0;
 
+  /** A spreading pinch moves closer; keep the same limits as wheel zoom. */
+  public zoomByRatio(ratio: number): void {
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+    const workshop = this.machine.workshop;
+    if (workshop) workshop.zoom = Scalar.Clamp(workshop.zoom * ratio, 0.55, MAX_ZOOM);
+    else this.zoomFactor = Scalar.Clamp(this.zoomFactor * ratio, MIN_ZOOM, MAX_ZOOM);
+  }
+
   private doorway = 0;
   private toolSide = 0;
   private get shoulderX(): number {

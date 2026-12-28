@@ -13,7 +13,12 @@
       class="tool-title"
       :aria-expanded="expanded"
       @mousedown.prevent
-      @click="expanded = !expanded"
+      @pointerdown="touchActions.start($event, 'title')"
+      @pointermove="touchActions.move($event)"
+      @pointerup="touchActions.end($event, 'title', toggleSettings)"
+      @pointercancel="touchActions.cancel($event)"
+      @lostpointercapture="touchActions.cancel($event)"
+      @click="touchActions.click($event, toggleSettings)"
     >
       <img :src="getItemIconById(id)" alt="" />
       <strong>{{ equipment[id].name }}</strong>
@@ -41,7 +46,14 @@
             :key="choice"
             :aria-pressed="choice === field.value"
             @mousedown.prevent
-            @click="field.select(choice)"
+            @pointerdown="touchActions.start($event, field.label + ':' + choice)"
+            @pointermove="touchActions.move($event)"
+            @pointerup="
+              touchActions.end($event, field.label + ':' + choice, () => field.select(choice))
+            "
+            @pointercancel="touchActions.cancel($event)"
+            @lostpointercapture="touchActions.cancel($event)"
+            @click="touchActions.click($event, () => field.select(choice))"
           >
             {{ choice }}
           </button>
@@ -58,13 +70,27 @@
         :key="action.label"
         :disabled="action.disabled"
         @mousedown.prevent
-        @click="action.run()"
+        @pointerdown="touchActions.start($event, action.label + ':' + !!action.disabled)"
+        @pointermove="touchActions.move($event)"
+        @pointerup="
+          touchActions.end($event, action.label + ':' + !!action.disabled, () => {
+            if (!action.disabled) action.run();
+          })
+        "
+        @pointercancel="touchActions.cancel($event)"
+        @lostpointercapture="touchActions.cancel($event)"
+        @click="touchActions.click($event, () => action.run())"
       >
         {{ action.label }}
       </button>
       <button
         v-if="id === 'scanner' || id === 'survey_controller'"
-        @click="terra.openDiscoveries()"
+        @pointerdown="touchActions.start($event, 'discoveries')"
+        @pointermove="touchActions.move($event)"
+        @pointerup="touchActions.end($event, 'discoveries', () => terra.openDiscoveries())"
+        @pointercancel="touchActions.cancel($event)"
+        @lostpointercapture="touchActions.cancel($event)"
+        @click="touchActions.click($event, () => terra.openDiscoveries())"
       >
         Discoveries
       </button>
@@ -75,6 +101,7 @@
   </aside>
 </template>
 <script setup lang="ts">
+import { TouchActionGesture } from './TouchActionGesture';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { equipment, gearId } from '@/models/inventory/Equipment';
 import { getItemIconById } from '@/models/inventory/ItemIconRegistry';
@@ -86,6 +113,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { useTerraUiStore } from '@/stores/terraUiStore';
 import { toolSettings } from './toolSettings';
 
+const touchActions = new TouchActionGesture();
 const terra = useTerraUiStore();
 const inventory = useInventoryStore();
 const buildings = useBuildingStore();
@@ -98,6 +126,16 @@ const panel = computed(() =>
 const app = useAppStore();
 const expanded = ref(!app.isMobile);
 const locked = ref(false);
+function toggleSettings() {
+  if (app.isMobile && !expanded.value) app.touchNavigationOpen = false;
+  expanded.value = !expanded.value;
+}
+watch(
+  () => app.touchNavigationOpen,
+  (open) => {
+    if (app.isMobile && open) expanded.value = false;
+  }
+);
 watch(id, () => {
   expanded.value = !app.isMobile;
 });
@@ -127,6 +165,7 @@ onMounted(() => {
   window.addEventListener('keydown', shortcut);
 });
 onUnmounted(() => {
+  touchActions.dispose();
   document.removeEventListener('pointerlockchange', syncPointer);
   window.removeEventListener('keydown', shortcut);
 });

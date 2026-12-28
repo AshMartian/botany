@@ -1,6 +1,7 @@
 <template>
   <div
     class="gameplay-action-dock no_focus_game"
+    :class="{ 'portrait-actions': app.isMobile && app.touchControls }"
     role="group"
     aria-label="Tools and target actions"
   >
@@ -9,10 +10,12 @@
   </div>
 </template>
 <script setup lang="ts">
+import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
 const buildings = useBuildingStore();
+const app = useAppStore();
 </script>
 <style scoped>
 .gameplay-action-dock {
@@ -40,6 +43,39 @@ const buildings = useBuildingStore();
 }
 :global(body:has(.touch-stop) .gameplay-action-dock) {
   --dock-bottom-space: 195px;
+}
+@media (orientation: portrait) {
+  .portrait-actions {
+    top: auto;
+    overflow: hidden;
+    bottom: var(--touch-actions-clearance, calc(144px + env(safe-area-inset-bottom)));
+    max-height: max(44px, calc(100dvh - var(--dock-top) - var(--touch-actions-clearance, 144px)));
+  }
+  .portrait-actions > :deep(.tool-overlay) {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 44px;
+    overflow: hidden;
+  }
+  .portrait-actions :deep(.tool-title) {
+    flex: none;
+  }
+  .portrait-actions :deep(.tool-overlay .settings) {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .portrait-actions > :deep(.crosshair-tooltip) {
+    flex: none;
+    max-height: max(
+      44px,
+      calc(100dvh - var(--dock-top) - var(--touch-actions-clearance, 144px) - 52px)
+    );
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
 }
 @media (orientation: portrait) and (max-width: 620px) {
   .gameplay-action-dock {

@@ -9,7 +9,20 @@
       :class="{ active: activeSlot === -1 }"
       aria-label="Empty hands (0)"
       :aria-pressed="activeSlot === -1"
-      @click="inventory.setActiveHotbarSlot(-1)"
+      @pointerdown="!inInventory && touchActions.start($event, slotToken(-1))"
+      @pointermove="!inInventory && touchActions.move($event)"
+      @pointerup="
+        !inInventory &&
+        touchActions.end($event, slotToken(-1), () => selectGameplaySlot(-1, $event))
+      "
+      @pointercancel="!inInventory && touchActions.cancel($event)"
+      @lostpointercapture="!inInventory && touchActions.cancel($event)"
+      @click="
+        (e: MouseEvent) =>
+          inInventory
+            ? inventory.setActiveHotbarSlot(-1)
+            : touchActions.click(e, () => selectGameplaySlot(-1, e))
+      "
     >
       <span aria-hidden="true">✋</span><small>0</small>
     </button>
@@ -18,7 +31,22 @@
       :key="'hotbar-' + (slotIndex - 1)"
       class="hotbar-slot"
       :class="{ active: slotIndex - 1 === activeSlot }"
-      @click="(e: any) => selectSlot(slotIndex - 1, e)"
+      @pointerdown="!inInventory && touchActions.start($event, slotToken(slotIndex - 1))"
+      @pointermove="!inInventory && touchActions.move($event)"
+      @pointerup="
+        !inInventory &&
+        touchActions.end($event, slotToken(slotIndex - 1), () =>
+          selectGameplaySlot(slotIndex - 1, $event)
+        )
+      "
+      @pointercancel="!inInventory && touchActions.cancel($event)"
+      @lostpointercapture="!inInventory && touchActions.cancel($event)"
+      @click="
+        (e: MouseEvent) =>
+          inInventory
+            ? selectSlot(slotIndex - 1, e)
+            : touchActions.click(e, () => selectGameplaySlot(slotIndex - 1, e))
+      "
       data-inventory-type="hotbar"
       :data-inventory-index="slotIndex - 1"
       @dragover.prevent
@@ -65,8 +93,10 @@
 
 <script lang="ts">
 import SurveyField from './SurveyField.vue';
+import { TouchActionGesture } from './TouchActionGesture';
+import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { jets, gearId, equipment } from '@/models/inventory/Equipment';
-import { defineComponent, computed, ref } from 'vue';
+import { defineComponent, computed, ref, onBeforeUnmount } from 'vue';
 import InventoryItem from './InventoryItem.vue';
 import ItemTooltip from './ItemTooltip.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -92,6 +122,8 @@ export default defineComponent({
   },
 
   setup() {
+    const touchActions = new TouchActionGesture();
+    onBeforeUnmount(() => touchActions.dispose());
     // Use Pinia stores
     const inventoryStore = useInventoryStore();
     const playerStore = usePlayerStore();
@@ -148,6 +180,11 @@ export default defineComponent({
       }
     };
 
+    const slotToken = (index: number) =>
+      JSON.stringify([index, getItemAtPosition('hotbar', index)?.stackId]);
+    const selectGameplaySlot = (index: number, event: MouseEvent) => {
+      if (!isGameplayInputBlocked()) void selectSlot(index, event);
+    };
     const onDropToHotbar = async (event: DragEvent, slotIndex: number) => {
       if (!event.dataTransfer || !playerId.value) return;
 
@@ -226,6 +263,9 @@ export default defineComponent({
     };
 
     return {
+      touchActions,
+      slotToken,
+      selectGameplaySlot,
       machine: useMachineStore(),
       inventory: inventoryStore,
       pack: computed(() => jets(inventoryStore.loadout.back?.id)),

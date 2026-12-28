@@ -119,6 +119,13 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
                 return r.width >= 44 && r.height >= 44;
               }),
               compact: handle.width <= 110 && handle.height >= 44,
+              nearThumb:
+                innerHeight < innerWidth ||
+                Math.abs(
+                  document.querySelector('.touch-actions')!.getBoundingClientRect().top -
+                    dock.bottom -
+                    8
+                ) < 1.5,
               lowerLandscape:
                 innerHeight > 540 || innerWidth < innerHeight || innerHeight - jump.bottom <= 14,
             };
@@ -131,6 +138,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
           inBounds: true,
           touchTargets: true,
           compact: true,
+          nearThumb: true,
           lowerLandscape: true,
         });
       if (state === 'drawer')
@@ -141,6 +149,29 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
         path: info.outputPath(`${viewport.width}x${viewport.height}-${state}.png`),
       });
       if (state === 'settings') {
+        if (viewport.height > viewport.width) {
+          const fixedBottom = await page
+            .locator('.crosshair-tooltip')
+            .evaluate((el) => el.getBoundingClientRect().bottom);
+          await page
+            .locator('.tool-overlay .settings')
+            .evaluate((el) => (el.scrollTop = el.scrollHeight));
+          expect(
+            await page
+              .locator('.crosshair-tooltip')
+              .evaluate((el) => el.getBoundingClientRect().bottom)
+          ).toBeCloseTo(fixedBottom, 0);
+          await expect(
+            page.getByRole('button', { name: 'Deposit from pack', exact: true })
+          ).toBeInViewport();
+          const gap = await page.evaluate(
+            () =>
+              document.querySelector('.touch-actions')!.getBoundingClientRect().top -
+              document.querySelector('.crosshair-tooltip')!.getBoundingClientRect().bottom
+          );
+          expect(gap).toBeGreaterThanOrEqual(7);
+          expect(gap).toBeLessThanOrEqual(10);
+        }
         await page
           .getByRole('button', { name: 'Deposit from pack', exact: true })
           .scrollIntoViewIfNeeded();

@@ -26,7 +26,7 @@
       <div id="controller_box_move" ref="moveArea" aria-label="Movement joystick"></div>
       <span v-if="!moved">Push farther to run</span>
     </div>
-    <div v-show="app.touchControls" class="touch-actions">
+    <div v-show="app.touchControls" ref="actionsArea" class="touch-actions">
       <button v-if="navigation?.state.active" class="touch-stop" @click="navigation?.cancel()">
         Stop walking
       </button>
@@ -70,7 +70,17 @@ const blocked = computed(isMovementBlocked);
 const moved = ref(false),
   looked = ref(false);
 const moveArea = ref<HTMLElement | null>(null),
-  lookArea = ref<HTMLElement | null>(null);
+  lookArea = ref<HTMLElement | null>(null),
+  actionsArea = ref<HTMLElement | null>(null);
+let actionsResize: ResizeObserver | undefined;
+function alignActionDock(): void {
+  const bounds = actionsArea.value?.getBoundingClientRect();
+  if (!bounds?.height || blocked.value || !app.touchControls) {
+    document.body.style.removeProperty('--touch-actions-clearance');
+    return;
+  }
+  document.body.style.setProperty('--touch-actions-clearance', `${innerHeight - bounds.top + 8}px`);
+}
 let controller: ControllerJoystick | null = null;
 const navigation = shallowRef<TapNavigation | null>(null);
 let joystick: JoystickManager | null = null;
@@ -92,15 +102,20 @@ function jumpStart(event: PointerEvent): void {
 function resize(): void {
   controller?.reset();
   createStick();
+  alignActionDock();
 }
 watch(
   blocked,
   () => {
     controller?.reset();
     createStick();
+    alignActionDock();
   },
   { flush: 'post' }
 );
+watch(() => [app.touchControls, navigation.value?.state.active], alignActionDock, {
+  flush: 'post',
+});
 onMounted(() => {
   if (window.scene) navigation.value = tapNavigation(window.scene);
   controller = new ControllerJoystick(
@@ -110,10 +125,17 @@ onMounted(() => {
     () => navigation.value?.cancel()
   );
   createStick();
+  if (typeof ResizeObserver !== 'undefined') actionsResize = new ResizeObserver(alignActionDock);
+  if (actionsArea.value) actionsResize?.observe(actionsArea.value);
+  alignActionDock();
+  window.visualViewport?.addEventListener('resize', alignActionDock);
   window.addEventListener('resize', resize);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize);
+  window.visualViewport?.removeEventListener('resize', alignActionDock);
+  actionsResize?.disconnect();
+  document.body.style.removeProperty('--touch-actions-clearance');
   joystick?.destroy();
   controller?.dispose();
 });

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
-test('tool controls and target actions flow below compact map and navigation', async ({
+test('portrait tools flow above thumb actions while landscape follows the map', async ({
   page,
 }, info) => {
   test.setTimeout(150000);
@@ -56,6 +56,7 @@ test('tool controls and target actions flow below compact map and navigation', a
             d = dock.getBoundingClientRect();
           const menu = document.querySelector('.touch-hud-handle')!.getBoundingClientRect();
           const jump = document.querySelector('.touch-jump')!.getBoundingClientRect();
+          const thumbs = document.querySelector('.touch-actions')!.getBoundingClientRect();
           const quest = document.querySelector('.field .readout')!.getBoundingClientRect();
           const overlaps = (r: DOMRect) =>
             d.left < r.right && d.right > r.left && d.top < r.bottom && d.bottom > r.top;
@@ -79,7 +80,10 @@ test('tool controls and target actions flow below compact map and navigation', a
             sameParent: tool.parentElement === actions.parentElement,
             flowing: a.top >= t.bottom + 6,
             inside: d.right <= innerWidth && d.left >= 0 && d.bottom <= innerHeight - 80,
-            belowMap: d.top >= mapBottom + 6,
+            anchored:
+              innerHeight > innerWidth
+                ? Math.abs(thumbs.top - d.bottom - 8) < 1.5
+                : d.top >= mapBottom + 6,
             mapMeetsMenu,
             clearThumb: !overlaps(jump),
             clearQuest: !overlaps(quest),
@@ -91,7 +95,7 @@ test('tool controls and target actions flow below compact map and navigation', a
         sameParent: true,
         flowing: true,
         inside: true,
-        belowMap: true,
+        anchored: true,
         mapMeetsMenu: false,
         clearThumb: true,
         clearQuest: true,

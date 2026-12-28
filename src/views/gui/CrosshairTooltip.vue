@@ -30,7 +30,12 @@
         :aria-description="action.detail"
         :aria-keyshortcuts="shortcut(action.key) || undefined"
         @mousedown.prevent
-        @click="useAction(action)"
+        @pointerdown="touchActions.start($event, actionToken(action))"
+        @pointermove="touchActions.move($event)"
+        @pointerup="touchActions.end($event, actionToken(action), () => useAction(action))"
+        @pointercancel="touchActions.cancel($event)"
+        @lostpointercapture="touchActions.cancel($event)"
+        @click="touchActions.click($event, () => useAction(action))"
       >
         <WorldBuildIcon :name="action.icon || 'info'" />
         <span class="copy">
@@ -53,7 +58,8 @@ import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { crosshairService } from '@/services/CrosshairService';
 import type { PlayerState } from '@/stores/playerStore';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
-import { defineComponent, computed } from 'vue';
+import { TouchActionGesture } from './TouchActionGesture';
+import { defineComponent, computed, onBeforeUnmount } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -75,9 +81,37 @@ export default defineComponent({
       buildings = useBuildingStore(),
       materials = useMaterialStore();
 
+    const interactions = computed(() => {
+      if (!buildings.isPlacing || buildings.canPlace) return store.interactions;
+      const blueprint = buildings.availableBlueprints.find(
+        (b) => b.id === buildings.selectedBlueprintId
+      );
+      const baseRegolith = buildings.placingFromInventoryStackId
+        ? 0
+        : blueprint
+          ? (buildings.configuredBlueprint(blueprint).resourceCost.Regolith ?? 0)
+          : 0;
+      const fill = buildings.earthworksPreview.regolithNeeded;
+      const fillUnaffordable = fill > 0 && materials.count('Regolith') < baseRegolith + fill;
+      return store.interactions.map((interaction) => {
+        if (interaction.key.toUpperCase() !== 'F') return interaction;
+        // Safety/route causes take precedence over the handler's generic fill hint.
+        const quantitativeFill = /Regolith.*Fill/i.test(interaction.text);
+        if (!buildings.placementError && quantitativeFill && fillUnaffordable) return interaction;
+        return { ...interaction, text: '(Cannot Place)' };
+      });
+    });
+    const touchActions = new TouchActionGesture();
+    onBeforeUnmount(() => touchActions.dispose());
+    const actionToken = (action: PlayerState['interactions'][number]) =>
+      JSON.stringify([action.key, action.targetId, action.text, !!action.disabled]);
+
     return {
       app,
       glance,
+      interactions,
+      touchActions,
+      actionToken,
       blocked: computed(isGameplayInputBlocked),
       shortcut(key: string) {
         if (app.isMobile && !app.keyboardDetected) return '';
@@ -85,31 +119,17 @@ export default defineComponent({
         return glance.card && command ? controls.bindings.key[command] : key;
       },
       useAction(action: PlayerState['interactions'][number]) {
-        if (app.isMobile && !action.disabled) crosshairService.interact(action.key);
+        if (
+          app.isMobile &&
+          !isGameplayInputBlocked() &&
+          !action.disabled &&
+          interactions.value.some((current) => actionToken(current) === actionToken(action))
+        )
+          crosshairService.interact(action.key);
       },
       working: computed(() =>
         ['pickaxe', 'shovel'].includes(useInventoryStore().loadout.hand?.id ?? '')
       ),
-      interactions: computed(() => {
-        if (!buildings.isPlacing || buildings.canPlace) return store.interactions;
-        const blueprint = buildings.availableBlueprints.find(
-          (b) => b.id === buildings.selectedBlueprintId
-        );
-        const baseRegolith = buildings.placingFromInventoryStackId
-          ? 0
-          : blueprint
-            ? (buildings.configuredBlueprint(blueprint).resourceCost.Regolith ?? 0)
-            : 0;
-        const fill = buildings.earthworksPreview.regolithNeeded;
-        const fillUnaffordable = fill > 0 && materials.count('Regolith') < baseRegolith + fill;
-        return store.interactions.map((interaction) => {
-          if (interaction.key.toUpperCase() !== 'F') return interaction;
-          // Safety/route causes take precedence over the handler's generic fill hint.
-          const quantitativeFill = /Regolith.*Fill/i.test(interaction.text);
-          if (!buildings.placementError && quantitativeFill && fillUnaffordable) return interaction;
-          return { ...interaction, text: '(Cannot Place)' };
-        });
-      }),
     };
   },
 });
@@ -270,7 +290,7 @@ export default defineComponent({
   box-shadow: 0 4px 16px #020d2040;
   .tooltip-content {
     pointer-events: auto;
-    touch-action: manipulation;
+    touch-action: none;
     cursor: pointer;
     text-align: left;
     width: 100%;

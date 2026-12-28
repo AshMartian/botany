@@ -25,12 +25,20 @@ export function isMovementBlocked(): boolean {
   );
 }
 
-/** Own exactly one look pointer so a second thumb can steer or jump. */
+/** Look-area fingers own camera gestures; joystick and action fingers stay independent. */
 export class CameraDrag {
   private pointer: number | null = null;
   private lastX = 0;
   private lastY = 0;
   private listeners = new AbortController();
+  private touches = new Map<number, { x: number; y: number }>();
+  private pinched = false;
+  private pinchDistance: number | null = null;
+
+  private distance(): number {
+    const [a, b] = [...this.touches.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  }
 
   constructor(
     private area: HTMLElement,
@@ -52,7 +60,9 @@ export class CameraDrag {
     area.addEventListener(
       'pointerdown',
       (e) => {
-        if (this.pointer !== null || document.pointerLockElement || isMovementBlocked()) return;
+        if (document.pointerLockElement || isMovementBlocked()) return;
+        const touch = e.pointerType === 'touch';
+        if (this.pointer !== null && (!touch || !this.touches.size)) return;
         if (
           e.pointerType === 'mouse' &&
           (e.button < 0 || e.button > 2 || (!mouse && e.button !== 0))
@@ -61,7 +71,15 @@ export class CameraDrag {
         e.preventDefault();
         if (useMachineStore().workshop)
           document.getElementById('canvas')?.focus({ preventScroll: true });
-        begin(e);
+        if (touch) {
+          this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          if (this.touches.size === 1) begin(e);
+          else {
+            this.pinched = true;
+            dragging = true;
+            this.pinchDistance = this.distance();
+          }
+        } else begin(e);
         if (desktop) mouse?.start(button);
         if (document.pointerLockElement) return this.reset();
         try {
@@ -73,13 +91,24 @@ export class CameraDrag {
       options
     );
     const move = (e: PointerEvent) => {
-      if (e.pointerId !== this.pointer) return;
+      if (e.pointerId !== this.pointer && !this.touches.has(e.pointerId)) return;
       if (
         document.pointerLockElement ||
         isMovementBlocked() ||
         (desktop && !(e.buttons & (button === 1 ? 4 : button === 2 ? 2 : 1)))
       )
         return this.reset();
+      if (this.touches.has(e.pointerId)) {
+        this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.touches.size > 1) {
+          e.preventDefault();
+          const distance = this.distance();
+          if (distance > 0 && this.pinchDistance && this.pinchDistance > 0)
+            globalThis.camera?.zoomByRatio(this.pinchDistance / distance);
+          this.pinchDistance = distance;
+          return;
+        }
+      }
       const dx = e.clientX - this.lastX,
         dy = e.clientY - this.lastY;
       // A tap tolerates small jitter. Once a drag begins, returning to its
@@ -99,11 +128,30 @@ export class CameraDrag {
       if (player.selfPlayerId) player.setRotate(player.selfPlayerId, dy * 0.004, dx * 0.004);
     };
     const end = (e: PointerEvent) => {
+      if (this.touches.has(e.pointerId)) {
+        this.touches.delete(e.pointerId);
+        if (e.type !== 'pointerup') this.pinched = true;
+        if (this.touches.size) {
+          this.pinched = true;
+          const [id, point] = [...this.touches.entries()][0];
+          this.pointer = id;
+          this.lastX = point.x;
+          this.lastY = point.y;
+          this.pinchDistance = this.touches.size > 1 ? this.distance() : null;
+          try {
+            if (area.hasPointerCapture?.(e.pointerId)) area.releasePointerCapture(e.pointerId);
+          } catch {
+            /* The browser may already have released this finger. */
+          }
+          return;
+        }
+      }
       if (e.pointerId !== this.pointer) return;
       const click =
         e.type === 'pointerup' &&
         e.button === button &&
         !dragging &&
+        !this.pinched &&
         (e.clientX - this.lastX) ** 2 + (e.clientY - this.lastY) ** 2 < (desktop ? 16 : 64) &&
         e.target === area &&
         !document.pointerLockElement &&
@@ -133,12 +181,18 @@ export class CameraDrag {
   }
 
   reset() {
-    const id = this.pointer;
+    const ids = new Set(this.touches.keys());
+    if (this.pointer !== null) ids.add(this.pointer);
     this.pointer = null;
-    try {
-      if (id !== null && this.area.hasPointerCapture?.(id)) this.area.releasePointerCapture(id);
-    } catch {
-      // The pointer may already have been cancelled by the browser.
+    this.touches.clear();
+    this.pinched = false;
+    this.pinchDistance = null;
+    for (const id of ids) {
+      try {
+        if (this.area.hasPointerCapture?.(id)) this.area.releasePointerCapture(id);
+      } catch {
+        // The pointer may already have been cancelled by the browser.
+      }
     }
   }
 
