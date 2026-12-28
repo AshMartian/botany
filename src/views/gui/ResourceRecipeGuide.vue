@@ -12,7 +12,10 @@ import QuantityControl from './QuantityControl.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
 /** amount is additional output to make, not a target balance; callers pass their missing quantity. */
-const props = defineProps<{ item: string; amount: number; returnLabel: string }>();
+const props = withDefaults(
+  defineProps<{ item: string; amount: number; returnLabel: string; enabled?: boolean }>(),
+  { enabled: true }
+);
 const emit = defineEmits<{ back: []; pending: [value: boolean] }>();
 const buildings = useBuildingStore(),
   materials = useMaterialStore();
@@ -144,6 +147,7 @@ function back() {
 async function craft() {
   if (
     saving.value ||
+    !props.enabled ||
     materials.pending ||
     industrial.value ||
     !permission.value?.ok ||
@@ -270,7 +274,7 @@ async function craft() {
         type="button"
         class="craft"
         :data-testid="'ingredient-craft-' + recipe.id"
-        :disabled="saving || materials.pending || !permission?.ok"
+        :disabled="saving || !enabled || materials.pending || !permission?.ok"
         @click="craft"
       >
         <WorldBuildIcon name="build" />{{

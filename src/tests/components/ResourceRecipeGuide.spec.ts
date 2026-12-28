@@ -160,3 +160,17 @@ it('opens ingredient steps within Worksite Recipe and restores its selected reci
   expect(view.getByTestId('recipe-card-craft_solar_cell')).toBeVisible();
   expect(view.getByRole('button', { name: 'How to make Silicon Wafer' })).toHaveFocus();
 });
+
+it('inherits a disabled crafting context while leaving prerequisite information accessible', async () => {
+  vi.spyOn(useBuildingStore(), 'canCraftRecipe').mockReturnValue({ ok: true });
+  const craft = vi.spyOn(useBuildingStore(), 'craftRecipe');
+  const view = render(ResourceRecipeGuide, {
+    props: { item: 'wire', amount: 3, returnLabel: 'Unavailable worker', enabled: false },
+  });
+  const action = view.getByTestId('ingredient-craft-craft_wire');
+  expect(action).toBeDisabled();
+  await fireEvent.click(action);
+  await fireEvent.click(view.getByRole('button', { name: 'How to make Iron' }));
+  expect(view.getByRole('heading', { name: 'Iron' })).toBeVisible();
+  expect(craft).not.toHaveBeenCalled();
+});

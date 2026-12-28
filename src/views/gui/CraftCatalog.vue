@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { orderRecipes, portableRecipe, recipeJourney } from '@/models/building/BuildJourney';
@@ -7,6 +7,7 @@ import type { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { ingredientId } from '@/models/machines/FactoryBays';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import CatalogGrid from './CatalogGrid.vue';
+import ResourceRecipeGuide from './ResourceRecipeGuide.vue';
 import IconSelect from './IconSelect.vue';
 import { categoryIcons } from './StructureIcons';
 import CatalogPopover from './CatalogPopover.vue';
@@ -90,12 +91,34 @@ const anchor = ref<HTMLElement | null>(null),
   infoId = ref(''),
   infoOpen = ref(false);
 const info = computed(() => recipes.value.find((r) => r.id === infoId.value));
+const ingredient = ref<{ item: string; amount: number }>();
+const ingredientPending = ref(false);
+let ingredientName = '';
+function showIngredient(name: string, amount: number) {
+  pinned = true;
+  ingredientName = name;
+  ingredient.value = { item: ingredientId(name), amount };
+}
+async function returnToRecipe() {
+  ingredient.value = undefined;
+  await nextTick();
+  [
+    ...(document
+      .getElementById('craft-info-' + props.owner)
+      ?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+  ]
+    .find((button) => button.getAttribute('aria-label') === 'How to make ' + ingredientName)
+    ?.focus();
+}
+watch(infoId, () => {
+  ingredient.value = undefined;
+});
 let timer: ReturnType<typeof setTimeout> | undefined,
   suppressFocus = false,
   pinned = false;
 function leave() {
   clearTimeout(timer);
-  if (!pinned)
+  if (!pinned && !ingredientPending.value)
     timer = setTimeout(() => {
       infoOpen.value = false;
     }, 180);
@@ -104,6 +127,7 @@ function enter() {
   clearTimeout(timer);
 }
 function show(r: ICraftingRecipe, event: Event, pin = false) {
+  if (ingredientPending.value) return;
   if (suppressFocus && event.type === 'focus') return;
   clearTimeout(timer);
   infoId.value = r.id;
@@ -116,6 +140,8 @@ function choose(r: ICraftingRecipe, event: Event) {
   show(r, event, true);
 }
 function closeInfo() {
+  if (ingredientPending.value) return;
+  ingredient.value = undefined;
   clearTimeout(timer);
   pinned = false;
   infoOpen.value = false;
@@ -127,7 +153,9 @@ function closeInfo() {
 function keyFocus(r: ICraftingRecipe, event: FocusEvent) {
   show(r, event);
 }
-const blocked = computed(() => saving.value !== '' || materials.pending || !props.enabled);
+const blocked = computed(
+  () => saving.value !== '' || ingredientPending.value || materials.pending || !props.enabled
+);
 async function craft(r: ICraftingRecipe) {
   if (blocked.value || !check(r.id).ok) return;
   const owner = props.owner,
@@ -277,24 +305,44 @@ onBeforeUnmount(() => {
     </p>
     <CatalogPopover
       :open="infoOpen"
+      :dismissible="!ingredientPending && !saving"
       :anchor="anchor"
       :label="info?.name || 'Recipe details'"
       :id="'craft-info-' + owner"
       @close="closeInfo"
       @enter="enter"
       @leave="leave"
-      ><template v-if="info"
+      ><ResourceRecipeGuide
+        v-if="ingredient"
+        :item="ingredient.item"
+        :amount="ingredient.amount"
+        :return-label="info?.name ?? 'Recipe'"
+        :enabled="enabled"
+        @back="returnToRecipe"
+        @pending="ingredientPending = $event"
+      />
+      <template v-else-if="info"
         ><p>{{ info.description }}</p>
         <p>{{ recipeJourney(info).label }} · {{ recipeJourney(info).hint }}</p>
-        <dl>
-          <div v-for="(q, name) in info.inputs" :key="name">
-            <dt><ResourceItemIcon :item="ingredientId(String(name))" decorative />{{ name }}</dt>
-            <dd>
-              {{ q }} / batch · {{ materials.count(String(name)) }} available ·
-              {{ q * count }} total
-            </dd>
-          </div>
-        </dl>
+        <div class="ingredients">
+          <button
+            v-for="(q, name) in info.inputs"
+            :key="name"
+            type="button"
+            :aria-label="'How to make ' + name"
+            @click="
+              showIngredient(String(name), Math.max(1, q * count - materials.count(String(name))))
+            "
+          >
+            <span
+              ><ResourceItemIcon :item="ingredientId(String(name))" decorative />{{ name }}</span
+            >
+            <span
+              >{{ q }} / batch · {{ materials.count(String(name)) }} available ·
+              {{ q * count }} total</span
+            >
+          </button>
+        </div>
         <p>Output: {{ info.outputQuantity * count }} to pack ({{ info.outputQuantity }} / batch)</p>
         <p v-if="!check(info.id).ok" role="note">{{ check(info.id).reason }}</p>
         <p v-if="!enabled">Crafting is unavailable in this context.</p></template
@@ -303,6 +351,23 @@ onBeforeUnmount(() => {
   </section>
 </template>
 <style scoped>
+.ingredients {
+  display: grid;
+  gap: 4px;
+}
+.ingredients > button {
+  display: grid;
+  gap: 2px;
+  padding: 6px;
+  text-align: left;
+  min-width: 0;
+}
+.ingredients > button > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .craft-catalog {
   display: grid;
   gap: 6px;
@@ -361,7 +426,7 @@ button {
   gap: 5px;
   min-height: 44px;
 }
-.options button {
+.craft-catalog .options button {
   min-height: 44px;
   min-width: 44px;
   padding: 6px;
@@ -435,6 +500,7 @@ article {
   display: grid;
   place-items: center;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   background: #225364ee;
 }
@@ -445,6 +511,7 @@ article {
 article:hover .craft-action,
 article:focus-within .craft-action,
 article.selected .craft-action {
+  visibility: visible;
   opacity: 1;
   pointer-events: auto;
 }
@@ -473,27 +540,5 @@ button:focus-visible {
 }
 p {
   margin: 0;
-}
-dl {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0;
-}
-dl > div {
-  display: grid;
-  gap: 3px;
-}
-dt {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-dt img {
-  width: 24px;
-  height: 24px;
-}
-dd {
-  margin: 0;
-  color: #b7d2dc;
 }
 </style>
