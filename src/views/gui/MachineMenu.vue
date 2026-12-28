@@ -10,6 +10,8 @@
     <BuildingInspector
       v-if="inspectedSite"
       :site="inspectedSite"
+      can-configure
+      @configure="worldFromMachine"
       @close="closeMenu"
       @connect="connectBuilding"
       @rooms="worldFromMachine"
@@ -17,11 +19,6 @@
       @fit="worldFromMachine"
       @spatial="worldFromMachine"
     >
-      <template #spatial
-        ><button class="inspect-in-world" @click="worldFromMachine">
-          <WorldBuildIcon name="manage" />Manage in 3D
-        </button></template
-      >
     </BuildingInspector>
     <div v-else class="missing-building" role="status">
       This building is no longer available.<button @click="closeMenu">Close inspector</button>
@@ -836,7 +833,14 @@ watch([isOpen, activeBuildingId], ([open, id]) => {
 });
 function connectBuilding(kind: LineKind, source: boolean, item = 'regolith') {
   const site = inspectedSite.value;
-  if (!site) return;
+  if (
+    !site ||
+    buildingStore.isPlacing ||
+    buildingStore.isPlacementPending ||
+    buildingStore.worldBuild
+  )
+    return;
+  inspector.rememberConnectionSource(site.id);
   machineStore.closeMachine();
   buildingStore.enterWorldBuild(site.id, {
     kind,

@@ -83,3 +83,17 @@ it('offers physical gas outputs and cargo recovery without invented plant inputs
   expect(inspectorCapabilities(site('d', 'hauler_01')).inventory).toBe(true);
   expect(inspectorCapabilities(site('solar', 'solar_array_01')).inventory).toBe(false);
 });
+
+it('consumes a walk-up connection return only once and isolates it by site and player', () => {
+  const ui = useBuildingInspectorStore(),
+    player = usePlayerStore();
+  player.selfPlayerId = 'first';
+  ui.rememberConnectionSource('a');
+  expect(ui.takeConnectionSource('a')).toBe(true);
+  expect(ui.takeConnectionSource('a')).toBe(false);
+  ui.rememberConnectionSource('a');
+  expect(ui.takeConnectionSource('b')).toBe(false);
+  ui.rememberConnectionSource('a');
+  player.selfPlayerId = 'other';
+  expect(ui.takeConnectionSource('a')).toBe(false);
+});

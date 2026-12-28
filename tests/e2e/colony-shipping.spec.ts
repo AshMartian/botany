@@ -42,8 +42,8 @@ test('schedule an inter-base shipment in the landing pad editor', async ({ page 
     debug.openMachineMenu(origin, 'landing_pad_01');
     return { origin, source, pad, destination };
   });
-  await page.getByTestId('world-from-machine').click();
-  await page.getByTestId('open-structure-plan').click();
+  await page.getByTestId('machine-building-inspector').getByRole('button', {name:'Configure in 3D',exact:true}).click();
+  await page.getByTestId('world-build-view').getByRole('button', {name:'Configure in 3D',exact:true}).click();
   await page.locator('[data-spatial-row="trade"]').click();
   const panel = page.getByTestId('trade-panel');
   const choose = (name: string, id: string) =>

@@ -42,8 +42,14 @@ const colony = useColonyStore(),
 const plan = useSitePlanStore(),
   production = useProductionStore(),
   glance = useMachineGlanceStore();
-const selected = ref('');
 const inspector = useBuildingInspectorStore();
+const selected = computed({
+  get: () => inspector.session(props.site.id).feature ?? '',
+  set: (value: string) => {
+    inspector.session(props.site.id).feature = value;
+    if (value && !kinds.includes(value as LineKind)) inspector.activate(props.site.id);
+  },
+});
 watch(selected, (feature) => {
   if (!feature || kinds.includes(feature as LineKind)) return;
   const tab =
@@ -198,16 +204,6 @@ async function toggle(line: SiteLine) {
       >
         <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />
       </button>
-      <button
-        v-if="kind"
-        class="tool"
-        type="button"
-        aria-label="Expand building inspector"
-        title="Expand building inspector"
-        @click="emit('console')"
-      >
-        <WorldBuildIcon name="console" />
-      </button>
     </template>
     <template #before
       ><small class="state">{{ status }}</small></template
@@ -217,8 +213,9 @@ async function toggle(line: SiteLine) {
         v-if="!kind"
         :site="site"
         spatial
+        can-configure
+        @configure="inspector.session(site.id).collapsed = true"
         @close="emit('back')"
-        @expand="(expanded) => expanded && emit('console')"
         @connect="(k, source, resource) => emit('connect', k, source, resource)"
         @haul="emit('haul')"
         @fit="emit('fit')"

@@ -27,6 +27,7 @@ export interface FactoryInspectorDraft {
   baselineRecipe: string;
 }
 export interface BuildingInspectorSession {
+  feature?: string;
   factory?: FactoryInspectorDraft;
   tab: BuildingInspectorTab;
   expanded: boolean;
@@ -59,9 +60,22 @@ function freshSession(): BuildingInspectorSession {
 export const useBuildingInspectorStore = defineStore('building-inspector', {
   state: () => ({
     activeId: null as string | null,
+    connectionSource: null as { siteId: string; playerId: string | null } | null,
     sessions: {} as Record<string, BuildingInspectorSession>,
   }),
   actions: {
+    rememberConnectionSource(siteId: string) {
+      this.connectionSource = { siteId, playerId: usePlayerStore().selfPlayerId ?? null };
+    },
+    takeConnectionSource(siteId: string): boolean {
+      const source = this.connectionSource;
+      this.connectionSource = null;
+      return (
+        !!source &&
+        source.siteId === siteId &&
+        source.playerId === (usePlayerStore().selfPlayerId ?? null)
+      );
+    },
     session(siteId: string): BuildingInspectorSession {
       const key = JSON.stringify([usePlayerStore().selfPlayerId ?? 'local_player', siteId]);
       return (this.sessions[key] ??= freshSession());
