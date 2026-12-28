@@ -12,20 +12,35 @@ import QuantityControl from './QuantityControl.vue';
 import StockView from './StockView.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
+type TransferDraft = { item: string; quantity: number; source: 'deposit' | 'withdraw' };
+const emit = defineEmits<{ 'draft-change': [patch: Partial<TransferDraft>] }>();
 const props = defineProps<{
   site: Pick<ProductionSite, 'id' | 'blueprintId'>;
   compact?: boolean;
+  draft?: TransferDraft;
 }>();
 const production = useProductionStore();
 const storage = computed(() => storagePresentation(props.site, production.data));
-const stock = computed(() => production.data.units[props.site.id]?.stock ?? {});
-const items = [...new Set(productionItemIds())];
+const hauler = computed(() => props.site.blueprintId === 'hauler_01');
+const cargo = computed(() =>
+  hauler.value ? production.data.units[props.site.id]?.cargo : undefined
+);
+const stock = computed(() => ({
+  ...production.data.units[props.site.id]?.stock,
+  ...(cargo.value ? { [cargo.value.itemId]: cargo.value.quantity } : {}),
+}));
+const items = computed(() =>
+  props.site.blueprintId === 'rover_pad_01'
+    ? ['maintenance_kit']
+    : [...new Set(productionItemIds())]
+);
+const warehouse = computed(() => props.site.blueprintId === 'storage_depot_01');
 const { carried, protectedSpores, loadLimit, collectLimit, planDrop } = useStockTransferLimits(
   () => stock.value,
   () => storage.value.free
 );
 const choices = computed(() =>
-  items.map((id) => ({
+  items.value.map((id) => ({
     value: id,
     label: getItemDisplayName(id),
     item: id,
@@ -34,14 +49,35 @@ const choices = computed(() =>
 );
 
 type Direction = 'deposit' | 'withdraw';
-const item = ref('regolith');
-const quantity = ref(1);
-const source = ref<Direction>('deposit');
+const localItem = ref('regolith'),
+  localQuantity = ref(1),
+  localSource = ref<Direction>('deposit');
+const item = computed({
+  get: () => props.draft?.item ?? localItem.value,
+  set: (value: string) => {
+    if (props.draft) emit('draft-change', { item: value });
+    else localItem.value = value;
+  },
+});
+const quantity = computed({
+  get: () => props.draft?.quantity ?? localQuantity.value,
+  set: (value: number) => {
+    if (props.draft) emit('draft-change', { quantity: value });
+    else localQuantity.value = value;
+  },
+});
+const source = computed({
+  get: () => props.draft?.source ?? localSource.value,
+  set: (value: Direction) => {
+    if (props.draft) emit('draft-change', { source: value });
+    else localSource.value = value;
+  },
+});
 const saving = ref(false);
 const message = ref('');
 
 const limits = computed(() => ({
-  deposit: loadLimit(item.value),
+  deposit: hauler.value || !items.value.includes(item.value) ? 0 : loadLimit(item.value),
   withdraw: collectLimit(item.value),
 }));
 function select(id: string, shelf?: 'pack' | 'here') {
@@ -64,13 +100,13 @@ function select(id: string, shelf?: 'pack' | 'here') {
 watch(
   [() => props.site.id, () => production.ready],
   () => {
-    if (!production.ready) return;
+    if (!production.ready || props.draft) return;
     quantity.value = props.compact ? 1 : 3;
     select(
-      items.find((id) => loadLimit(id)) ??
-        items.find((id) => collectLimit(id)) ??
-        items.find((id) => stock.value[id] || carried.value[id]) ??
-        items[0]
+      items.value.find((id) => loadLimit(id)) ??
+        items.value.find((id) => collectLimit(id)) ??
+        items.value.find((id) => stock.value[id] || carried.value[id]) ??
+        items.value[0]
     );
   },
   { immediate: true }
@@ -106,7 +142,7 @@ const hint = computed(() => {
     return 'Enter a whole quantity above zero.';
   if (item.value === 'dome_spore' && protectedSpores.value)
     return 'Plant inherited spores directly to keep their traits.';
-  if (!storage.value.free && carried.value[item.value])
+  if (!hauler.value && !storage.value.free && carried.value[item.value])
     return 'Collect items to free storage space.';
   if (stock.value[item.value] && !limits.value.withdraw) return 'No pack space for this item.';
   if (!limits.value.withdraw && !limits.value.deposit)
@@ -123,7 +159,8 @@ function maximum(direction: Direction) {
 // A drag is an explicit transfer. Keep taps as selection only. Never infer
 // the opposite direction when the source empties during a gesture.
 function drop(id: string, shelf: 'pack' | 'here') {
-  if (!production.ready || saving.value || !items.includes(id)) return;
+  if (!production.ready || saving.value || !items.value.includes(id)) return;
+  if (hauler.value && shelf === 'pack') return;
   const plan = planDrop(id, shelf, quantity.value);
   item.value = id;
   source.value = plan.direction;
@@ -161,19 +198,20 @@ async function transfer(direction: Direction) {
 <template>
   <section class="storage-transfer" :class="{ compact }" data-testid="storage-transfer">
     <div class="summary" data-testid="storage-summary">
-      <div>
+      <strong v-if="hauler">Cargo · {{ cargo?.quantity ?? 0 }} items</strong>
+      <div v-else>
         <strong>{{ storage.used }} / {{ storage.capacity }} items</strong>
         <progress aria-label="Storage occupancy" :value="storage.used" :max="storage.capacity" />
         <b>{{ storage.free }} free</b>
       </div>
       <InfoTooltip
-        label="Storage access and gauges"
-        :text="`Tap to select. Drag between grids to move the shown quantity, up to what fits. Max sets the amount without moving items. Both crates share one limit. Build within ${STORAGE_ACCESS_RADIUS} m when enabled.`"
+        :label="warehouse ? 'Storage access and gauges' : 'Buffer access and gauges'"
+        :text="`Tap to select. Drag between grids to move the shown quantity, up to what fits. Max sets the amount without moving items. ${warehouse ? `Both crates share one limit. Build within ${STORAGE_ACCESS_RADIUS} m when enabled.` : 'Items share this machine buffer. Transfers keep existing cargo and inventory safeguards.'}`"
       />
       <p v-if="storage.overflow" role="alert">
         {{ storage.overflow }} items over capacity. Collect items to make room.
       </p>
-      <p v-else-if="!storage.free">Storage full. Collect items to make room.</p>
+      <p v-else-if="!hauler && !storage.free">Storage full. Collect items to make room.</p>
     </div>
     <div class="groups" role="list" aria-label="Stored material groups">
       <span role="listitem" v-for="group in storage.groups" :key="group.id">
@@ -184,7 +222,7 @@ async function transfer(direction: Direction) {
       :stock="stock"
       :allowed="items"
       :selected="item"
-      :storage="true"
+      :storage="warehouse"
       :source="source === 'deposit' ? 'pack' : 'here'"
       :disabled="saving"
       @select="select"
@@ -213,7 +251,7 @@ async function transfer(direction: Direction) {
         v-model="quantity"
         label="Quantity"
         :min="1"
-        :max="storage.capacity"
+        :max="draft ? 240 : Math.max(storage.capacity, cargo?.quantity ?? 0, 1)"
         :disabled="saving"
         @update:model-value="message = ''"
       />
