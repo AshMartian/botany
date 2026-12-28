@@ -51,7 +51,7 @@
       <header>
         Terr-A · Field upgrades <strong>{{ d.xp }} XP available</strong>
       </header>
-      <p>Collect resources or excavate for 1 XP. Mature a moss bed for 10 XP.</p>
+      <p>Level {{ colony.level }} · {{ colony.lifetimeXP }} lifetime XP. Spending keeps your level. Gathering, crafting, building and supplying sites earn XP.</p>
       <div class="row">
         Chassis
         <button

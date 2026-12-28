@@ -79,6 +79,7 @@ export function initial() {
     stored: {} as Quantities,
     inlets: {} as Record<string, string>,
     xp: 0,
+    deliveryRecords: {} as Quantities,
     upgrades: [] as Skill[],
     ...factoryBody(),
     helmet: 'Dome',
@@ -213,6 +214,7 @@ function load(): ReturnType<typeof initial> {
         (o.xp === undefined || finite(o.xp, 0, 24))
       );
     });
+    restored.deliveryRecords = entries(saved.deliveryRecords, (n): n is number => finite(n) && Number.isSafeInteger(n));
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
@@ -400,6 +402,22 @@ export const useColonyStore = defineStore('colony', {
       } catch {
         this.message = 'Local save failed. Check browser storage.';
       }
+    },
+    // Credit a new record per material, so undoing a transfer never earns twice.
+    creditDelivery(key: string, quantity: number, finished = false) {
+      if (!Number.isSafeInteger(quantity) || quantity < 1) return;
+      const previous = this.data.deliveryRecords[key] ?? 0;
+      if (quantity <= previous && !finished) return;
+      const records = { ...this.data.deliveryRecords, [key]: quantity };
+      if (finished) delete records[key];
+      this.savePatch({ deliveryRecords: records, xp: this.data.xp + Number(quantity > previous) });
+    },
+    // A fully funded ghost can still be cancelled and refunded. Reset
+    // its record only after the building itself has been committed.
+    finishSite(blueprintId: string) {
+      const records = { ...this.data.deliveryRecords };
+      delete records['build:' + blueprintId];
+      this.savePatch({ deliveryRecords: records, xp: this.data.xp + 2 });
     },
     earn(points: number) {
       this.data.xp += points;

@@ -18,7 +18,9 @@ import { productionItem, productionItemIds } from '@/models/machines/Production'
 import { duration } from '@/models/machines/SupplyRunway';
 import { worldPosition } from '@/models/machines/Spatial';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import { requestHubCard, requestMachineSection } from './hubNavigation';
+import { requestHubCard } from './hubNavigation';
+import { pointTo, pointToObjective } from './guideTarget';
+import { equipment } from '@/models/common/character/Workshop';
 
 const guidance = useGuidanceStore(),
   quests = useQuestStore(),
@@ -28,6 +30,13 @@ const materials = useMaterialStore(),
 const playtest = usePlaytestStore(),
   supply = useSupplyStore();
 const colony = useColonyStore();
+const levels = computed(() => [1, 2, 3, 4, 5].map(level => {
+  const recipes = CraftingRegistry.getAllRecipes().filter(r => r.level === level && !r.retired);
+  const parts = Object.values(equipment(0, true, true, true)).flatMap(group =>
+    Object.entries(group).filter(([, gate]) => gate === 'Level ' + level).map(([name]) => name)
+  );
+  return { level, names: [...recipes.map(r => r.name.replace(/^Craft /, '')), ...new Set(parts)] };
+}));
 const search = ref('');
 const filter = ref<'all' | 'main' | 'optional' | 'milestones'>('all');
 const listOnMobile = ref(guidance.journalView === 'list');
@@ -43,6 +52,8 @@ async function browseQuests() { listOnMobile.value = true; await nextTick(); sea
 async function returnToObjective() { listOnMobile.value = false; await nextTick(); detailHeading.value?.focus({ preventScroll: true }); }
 const message = ref('');
 const detailHeading = ref<HTMLElement>();
+const questList = ref<HTMLElement>();
+onMounted(() => questList.value?.querySelector('[aria-current="true"]')?.scrollIntoView?.({block:'nearest'}));
 const infoPanel = ref<HTMLElement>();
 const inspectedItem = ref(''),
   inspectedRecipe = ref('');
@@ -100,6 +111,7 @@ const target = computed(() => {
   const goal = selected.value;
   const recipe = goal?.recipeId ? CraftingRegistry.getById(goal.recipeId) : undefined;
   if (recipe) return { id: recipe.id, name: recipe.name, description: recipe.description, resourceCost: recipe.inputs, recipe: true };
+  if (goal?.inspectId && buildings.placedBuildings.some(site => site.id === goal.inspectId)) return;
   const blueprint = goal?.blueprintId ? BuildRegistry.getById(goal.blueprintId) : undefined;
   return blueprint ? { ...blueprint, recipe: false } : undefined;
 });
@@ -130,6 +142,10 @@ const consoleAvailable = computed(
     selected.value?.inspectId === 'terr_a' ||
     buildings.placedBuildings.some((site) => site.id === selected.value?.inspectId)
 );
+const consoleName = computed(() => {
+  const site = buildings.placedBuildings.find(s => s.id === selected.value?.inspectId);
+  return 'Open ' + (site && BuildRegistry.getById(site.blueprintId)?.name || 'machine console');
+});
 const destination = computed(() => {
   const objective = selected.value;
   if (!objective) return undefined;
@@ -229,7 +245,7 @@ function openConsole() {
   if (!selected.value) return;
   leaveJournal();
   quests.openTarget(selected.value);
-  if (selected.value.inspectId === 'terr_a') requestMachineSection('terr_a', 'ore-survey-panel');
+  pointToObjective(selected.value);
 }
 function showBlueprint() {
   if (!target.value || target.value.recipe || buildings.isPlacementPending) return;
@@ -237,6 +253,7 @@ function showBlueprint() {
   useMachineStore().closeMachine();
   buildings.cancelPlacement();
   buildings.openConstruction(target.value.id);
+  if (selected.value) pointToObjective({ ...selected.value, inspectId: undefined });
 }
 function showRecipe(id: string, batches = 1) {
   playtest.note('recipe-hint', id);
@@ -250,6 +267,7 @@ function showRecipe(id: string, batches = 1) {
   buildings.showAffordableOnly = false;
   buildings.searchQuery = CraftingRegistry.getById(id)?.name ?? '';
   requestHubCard('craft', id);
+  pointTo(['[data-testid="craft-button-' + id + '"]']);
 }
 function markDestination() {
   if (!selected.value || !destination.value) return;
@@ -295,7 +313,7 @@ function infoKeydown(event: KeyboardEvent) {
     @keydown="infoKeydown"
   >
     <header class="journal-summary">
-      <span>MISSION OBJECTIVES</span><strong>{{ done }} / {{ main.length }} main goals</strong
+      <span>MISSION OBJECTIVES <b v-if="colony.level">· Lv {{ colony.level }} · {{ colony.lifetimeXP % 10 }}/10 XP</b></span><strong>{{ done }} / {{ main.length }} main goals</strong
       ><span>{{ completedCount }} milestones earned</span>
     </header>
     <div class="journal-tools">
@@ -321,7 +339,7 @@ function infoKeydown(event: KeyboardEvent) {
       </div>
     </div>
     <div class="journal-split" :class="{ 'show-list': listOnMobile }">
-      <nav class="quest-list" aria-label="Quest list">
+      <nav ref="questList" class="quest-list" aria-label="Quest list">
         <p class="list-caption">
           {{ rows.length }} {{ rows.length === 1 ? 'objective' : 'objectives'
           }}<span v-if="filter === 'milestones'"> · completed achievements</span>
@@ -362,6 +380,10 @@ function infoKeydown(event: KeyboardEvent) {
           ><span :class="{ earned: selected.complete }">{{ objectiveStatus(selected) }}</span>
         </div>
         <h3 ref="detailHeading" tabindex="-1">{{ selected.title }}</h3>
+        <p v-if="selected.progress && !selected.complete" class="quest-meter">
+          <progress :value="selected.progress[0]" :max="selected.progress[1]" :aria-label="selected.title" />
+          {{ selected.progress[0] }} / {{ selected.progress[1] }} {{ selected.progress[2] }}
+        </p>
         <p class="quest-description">{{ selected.detail }}</p>
         <aside v-if="recovery" class="recovery-warning" role="status">
           <strong>Current priority: {{ recovery.title }}</strong>
@@ -376,7 +398,17 @@ function infoKeydown(event: KeyboardEvent) {
           <h4>Current colony warnings</h4>
           <p v-for="warning in quests.warnings" :key="warning" role="status">{{ warning }}</p>
         </section>
+        <div v-if="plan && !selected.complete && Object.keys(plan.gather).length" class="quest-gather">
+          Gather
+          <span v-for="(amount, name) in plan.gather" :key="name">
+            <ResourceItemIcon :item="String(name)" decorative /> {{ amount }} {{ name }}
+          </span>
+        </div>
         <div class="objective-actions">
+          <button v-if="plan?.steps.length && !selected.complete && !consoleAvailable && plan.steps[0].recipeId !== selected.recipeId"
+            type="button" data-testid="quest-ingredient" @click="showRecipe(plan.steps[0].recipeId, plan.steps[0].batches)">
+            {{ CraftingRegistry.getById(plan.steps[0].recipeId)?.name }} × {{ plan.steps[0].batches }}
+          </button>
           <button
             type="button"
             data-testid="quest-track"
@@ -384,9 +416,9 @@ function infoKeydown(event: KeyboardEvent) {
             @click="toggleTrack"
           >
             {{ guidance.trackedQuestId === selected.id ? 'Stop tracking' : 'Track quest' }}</button
-          ><button v-if="consoleAvailable" type="button" @click="openConsole">
+          ><button v-if="consoleAvailable && !selected.recipeId" type="button" @click="openConsole">
             {{
-              selected.inspectId === 'terr_a' ? 'Open ore survey' : 'Open machine console'
+              selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
             }}</button
           ><button v-if="target && !target.recipe" type="button" @click="showBlueprint">Preview in 3D</button><button v-if="selected.recipeId" type="button" @click="showRecipe(selected.recipeId)">Show craft recipe</button><button
             v-if="destination"
@@ -466,7 +498,13 @@ function infoKeydown(event: KeyboardEvent) {
                 {{ productionItem(reference.outputItemId).name }}
               </button>
             </div>
-            <div class="objective-actions">
+            <div v-if="plan && !selected.complete && Object.keys(plan.gather).length" class="quest-gather">
+          Gather
+          <span v-for="(amount, name) in plan.gather" :key="name">
+            <ResourceItemIcon :item="String(name)" decorative /> {{ amount }} {{ name }}
+          </span>
+        </div>
+        <div class="objective-actions">
               <button
                 type="button"
                 :aria-label="`Recipe information: ${reference.name}`"
@@ -674,6 +712,14 @@ function infoKeydown(event: KeyboardEvent) {
             {{ duration(supply.reserves.foodSeconds) }} without incoming supply. Drinking-water time
             assumes irrigation is paused.
           </p>
+        </details>
+        <details v-if="colony.data" class="colony-context" data-testid="level-guide">
+          <summary>Lv {{ colony.level }} · {{ colony.lifetimeXP % 10 }} / 10 XP · {{ colony.data.xp }} to spend</summary>
+          <p>Gather, craft and connect for 1 XP. Build for 2 XP. Raise a deposit record for 1 XP. Mature moss for 10 XP. Spending XP at Terr-A keeps your level.</p>
+          <p v-for="unlock in levels" :key="unlock.level" :class="{ earned: colony.level >= unlock.level }">
+            <strong>Lv {{ unlock.level }}</strong> · {{ unlock.names.join(' · ') }}
+          </p>
+          <p>Excavate a basement for Seismic, mature moss for Nursery or unload Earth cargo for Orbital. Staff the lab for plant research. Bio XP unlocks traits.</p>
         </details>
         <details class="colony-context" data-testid="local-playtest">
           <summary>Local playtest record</summary>
@@ -1335,5 +1381,21 @@ textarea {
   .resource-button small { font-size:10px; }
   .resource-button .info-mark { display:none; }
   .quest-filters button span { display:inline; margin-left:3px; }
+}
+</style>
+
+<style>
+.quest-gather, .quest-gather span { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:#ffc88a; }
+.quest-gather .resource-item-icon { width:20px; height:20px; }
+.quest-meter progress { accent-color: #5ae9d5; max-width: 42%; }
+.quest-focus {
+  outline: 3px solid #ffce71 !important;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 4px #392406, 0 0 12px #ffb84d60 !important;
+  scroll-margin-block: 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .quest-focus { animation: quest-pulse 1s ease-in-out 3 alternate; }
+  @keyframes quest-pulse { to { outline-color: #fff5cf; outline-offset: -5px; } }
 }
 </style>

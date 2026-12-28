@@ -73,6 +73,7 @@ export interface SoilPatch extends Point2 {
 }
 export interface Biosphere {
   research: number;
+  spliced?: boolean;
   flowerStudy?: number;
   botany?: Botany;
   planters?: Planters;
@@ -140,6 +141,7 @@ export function validBiosphere(b: Biosphere) {
   return (
     record(b) &&
     whole(b.research, 96) &&
+    (b.spliced === undefined || typeof b.spliced === 'boolean') &&
     (b.botany === undefined || validBook(b.botany)) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
     (b.planters === undefined || validPlanters(b.planters)) &&

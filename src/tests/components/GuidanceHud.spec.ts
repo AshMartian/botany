@@ -154,5 +154,5 @@ it('measures waypoint distance from the current main raster body coordinates', a
   useNavigationStore().setWaypoint({x:3004,z:4000},'Nearby site');
   const view=render(GuidanceHud);
   await nextTick();
-  expect(view.getByTestId('guidance-waypoint').textContent).toContain('5 units');
+  expect(view.getByTestId('guidance-waypoint').textContent).toContain('5 m');
 });
