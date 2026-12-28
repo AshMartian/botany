@@ -325,6 +325,8 @@ async function trial(spec, artifact, assets, output) {
       async () => {
         await app.page.keyboard.press('m');
         await app.page.locator('.orbital-map').waitFor();
+        if (await app.page.getByRole('checkbox', { name: 'Show potential inundation' }).isChecked())
+          throw Error('Protocol v2 requires both artifacts to start dry; rebuild the matched control.');
       },
     ]);
     const globe = await app.page.locator('.planet-canvas').boundingBox();
@@ -367,6 +369,7 @@ async function trial(spec, artifact, assets, output) {
     );
     const slider = app.page.locator('#future-water');
     await runPhase(app.page, 'water-preview', LIVE_MAP_PROTOCOL.phases['water-preview'], [
+      () => app.page.getByRole('checkbox', { name: 'Show potential inundation' }).check(),
       () => slider.click(),
       ...Array.from({ length: 6 }, () => () => slider.press('ArrowRight')),
     ]);

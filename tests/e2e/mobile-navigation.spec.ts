@@ -1,4 +1,3 @@
-import {fundDesign} from './helpers/construction';
 import { test, expect } from '@playwright/test';
 
 test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
@@ -6,12 +5,42 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 test('phone touch movement, atlas pinch zoom, flood preview and landscape controls', async ({
   page,
   context,
-}) => {
+}, info) => {
   const errors: string[] = [];
   const cdp = await context.newCDPSession(page);
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('terraform_together_player_id'))
+      localStorage.setItem('terraform_together_player_id', 'mobile-navigation-fixture');
+  });
   await page.goto('/');
+  // Isolated pre-Play catalog fixture: exactly the Replicator's3 Regolith cost.
+  // This preserves the layout assertions on production without runtime store imports/grants.
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('game-inventory', 3);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains('player-inventories')) request.result.createObjectStore('player-inventories');
+        if (!request.result.objectStoreNames.contains('polar-deposits')) request.result.createObjectStore('polar-deposits');
+      };
+      request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('player-inventories', 'readwrite'), store = tx.objectStore('player-inventories');
+        const existing = store.get('mobile-navigation-fixture');
+        existing.onsuccess = () => {
+          if (existing.result) { tx.abort(); return; }
+          store.put([{ id: 'regolith', name: 'Regolith', quantity: 3, stackable: true, maxStackSize: 100,
+            consumable: false, stackId: 'mobile-navigation-regolith', iconPath: '/resources/graphics/textures/items/regolith.svg',
+            position: { type: 'inventory', index: 0 } }], 'mobile-navigation-fixture');
+        };
+        tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error ?? Error('Refused existing inventory fixture'));
+      });
+    } finally { db.close(); }
+  });
+  await info.attach('pre-play-layout-fixture', { body: 'Three Regolith for Replicator catalog preview; no earned progression or after-Play grants.', contentType: 'text/plain' });
   await page.locator('.play .button').first().tap();
   await page.waitForFunction(
     () =>
@@ -54,7 +83,7 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
   await expect.poll(async () => (await inputState()).jump).toBe(false);
   console.log('Touch move/look/jump cancellation passed');
-  await page.screenshot({ path: 'test-results/mobile-gameplay-audited.png', timeout: 15000 });
+  await page.screenshot({ path: info.outputPath('mobile-gameplay-audited.png'), timeout: 15000 });
   await page.getByRole('button', { name: 'Inventory', exact: true }).tap();
   await expect(page.getByLabel('Gameplay touch controls')).not.toBeVisible();
   const inventory = await page.locator('.inventory-panel').boundingBox();
@@ -66,7 +95,6 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
   const selection = page.getByTestId('selected-structure');
   await expect(market).toBeVisible();
   await expect(selection).toBeHidden();
-  await fundDesign(page,'replicator_01');
   await market.getByTestId('blueprint-replicator_01').tap();
   // A real tap reveals the price. The confirmation starts the placement preview.
   await expect(selection).toBeHidden();
@@ -120,10 +148,12 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
     step++
   )
     await page.getByLabel('Zoom in on surface').tap();
-  await page.getByLabel('Planning level').fill('512');
+  await page.getByRole('checkbox', { name: 'Show potential inundation' }).check();
+  await page.getByLabel('Planning level').focus();
+  await page.getByLabel('Planning level').press('End');
   await expect(page.locator('.risk')).toContainText('Below planning water level');
   await expect(page.locator('.surface-survey canvas')).toBeInViewport();
-  await page.screenshot({ path: 'test-results/mobile-atlas-flood.png' });
+  await page.screenshot({ path: info.outputPath('mobile-atlas-flood.png') });
   await page.getByRole('button', { name: 'Close atlas' }).tap();
   await page.setViewportSize({ width: 844, height: 390 });
   await expect(page.getByLabel('Movement joystick')).toBeVisible();
@@ -140,6 +170,6 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
     .toBeLessThan(0.01);
   await expect(page.getByRole('button', { name: 'Jump', exact: true })).toBeInViewport();
   await expect(page.getByRole('button', { name: 'Open orbital atlas' })).toBeInViewport();
-  await page.screenshot({ path: 'test-results/mobile-landscape-audited.png' });
+  await page.screenshot({ path: info.outputPath('mobile-landscape-audited.png') });
   expect(errors).toEqual([]);
 });

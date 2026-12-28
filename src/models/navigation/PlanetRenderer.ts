@@ -116,6 +116,18 @@ export function createAtlasScene(engine: AbstractEngine): Scene {
   return scene;
 }
 
+/** StandardMaterial adds emissiveTexture to emissiveColor. Use one color sample
+ * so the map's already-shaded RGB is displayed without clipping or squaring it. */
+export function createAtlasMapMaterial(name: string, scene: Scene, texture: Texture): StandardMaterial {
+  const material = new StandardMaterial(name, scene);
+  material.diffuseTexture = texture;
+  material.emissiveColor = Color3.White();
+  material.diffuseColor = Color3.Black();
+  material.specularColor = Color3.Black();
+  material.disableLighting = true;
+  return material;
+}
+
 /** Preserve finger-scale ratios in ground altitude, not distance from the planet center. */
 export class AtlasPointersInput extends ArcRotateCameraPointersInput {
   constructor(private readonly cancelWheel: () => void = () => undefined) {
@@ -345,7 +357,6 @@ export default class PlanetRenderer {
     sun.intensity = 1.3;
     sun.diffuse = Color3.FromHexString('#ffe4d0');
     this.globe = MeshBuilder.CreateSphere('atlasMars', { diameter: 5, segments: 96 }, this.scene);
-    const material = new StandardMaterial('atlasMarsMaterial', this.scene);
     this.terrainTexture = new DynamicTexture(
       'atlas-procedural-overview',
       { width: 1152, height: 576 },
@@ -353,11 +364,7 @@ export default class PlanetRenderer {
       false,
       Texture.BILINEAR_SAMPLINGMODE
     );
-    material.emissiveTexture = this.terrainTexture;
-    material.emissiveColor = Color3.White();
-    material.diffuseColor = Color3.Black();
-    material.disableLighting = true;
-    material.specularColor = Color3.Black();
+    const material = createAtlasMapMaterial('atlasMarsMaterial', this.scene, this.terrainTexture);
     this.globe.material = material;
     this.globe.metadata = {
       terrainSource: 'procedural-elevation',
@@ -412,7 +419,9 @@ export default class PlanetRenderer {
   private refreshOverview(): void {
     if (this.disposed) return;
     const context = this.terrainTexture.getContext() as CanvasRenderingContext2D;
-    context.clearRect(0, 0, 1152, 576);
+    // Neutral loading color; overview readiness remains explicit in metadata.
+    context.fillStyle = '#5b392b';
+    context.fillRect(0, 0, 1152, 576);
     this.overview.draw(context, {
       center: { x: WorldManager.WORLD_WIDTH / 2, z: WorldManager.WORLD_HEIGHT / 2 },
       span: WorldManager.WORLD_WIDTH,
@@ -473,11 +482,7 @@ export default class PlanetRenderer {
     );
     texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE;
     texture.hasAlpha = true;
-    const material = new StandardMaterial(`atlas-tile-material-${lod}-${x}-${z}`, this.scene);
-    material.emissiveTexture = texture;
-    material.emissiveColor = Color3.White();
-    material.diffuseColor = Color3.Black();
-    material.disableLighting = true;
+    const material = createAtlasMapMaterial(`atlas-tile-material-${lod}-${x}-${z}`, this.scene, texture);
     material.backFaceCulling = false;
     material.alpha = 0;
     material.useAlphaFromDiffuseTexture = true;

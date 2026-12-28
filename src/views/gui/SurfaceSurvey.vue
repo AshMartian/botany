@@ -619,7 +619,7 @@ function load(): Promise<void> {
   const key = `${center.value.x.toFixed(2)}:${center.value.z.toFixed(2)}:${span.value.toFixed(2)}:${props.patches}:${props.water ? props.level : 'none'}`;
   const ratio = (canvas.value?.height ?? 1) / Math.max(1, canvas.value?.width ?? 1);
   const lod = Math.max(
-    0,
+    -4,
     Math.min(8, Math.ceil(Math.log2(Math.max(detailSpan.value, span.value * ratio) / 256)))
   );
   const size = 128 * 2 ** lod,
@@ -646,7 +646,7 @@ function loadStage(): Promise<void> {
   }
   const heightRatio = (canvas.value?.height ?? 1) / Math.max(1, canvas.value?.width ?? 1);
   const nativeLod = Math.max(
-    0,
+    -4,
     Math.min(8, Math.ceil(Math.log2(Math.max(detailSpan.value, span.value * heightRatio) / 256)))
   );
   const requestedLod = refinementStage.value === 'coarse' ? Math.max(2, nativeLod) : nativeLod;

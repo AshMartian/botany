@@ -118,7 +118,7 @@ export class LiveMapTileAdapter {
     if (
       !['raster', 'north', 'south'].includes(chart) ||
       !Number.isInteger(lod) ||
-      lod < 0 ||
+      lod < (chart === 'raster' ? -4 : 0) ||
       lod > 8 ||
       !Number.isSafeInteger(request.x) ||
       !Number.isSafeInteger(request.z) ||
@@ -134,6 +134,10 @@ export class LiveMapTileAdapter {
         chart === 'raster' && Number.isInteger(columns)
           ? ((request.x % columns) + columns) % columns
           : request.x;
+    const originX = x * size,
+      originZ = request.z * size;
+    if (![originX, originZ, originX + size, originZ + size].every(Number.isSafeInteger))
+      return Promise.reject(new RangeError('Unsafe map tile bounds'));
     const descriptor: Descriptor = {
       key: `${chart}:${lod}:${x}:${request.z}:${pixels}:${request.paint !== false ? 1 : 0}:${seaLevel ?? 'dry'}`,
       chart,
@@ -142,7 +146,7 @@ export class LiveMapTileAdapter {
       lod,
       width: pixels,
       height: pixels,
-      bounds: { x: x * size, z: request.z * size, width: size, height: size },
+      bounds: { x: originX, z: originZ, width: size, height: size },
       paint: request.paint !== false,
       seaLevel,
       geographic: chart === 'raster',
@@ -150,6 +154,15 @@ export class LiveMapTileAdapter {
     return this.enqueue(descriptor, signal);
   }
   peek(request: LiveMapRequest): LiveMapTile | undefined {
+    if (
+      !['raster', 'north', 'south'].includes(request.chart) ||
+      !Number.isInteger(request.lod) ||
+      request.lod < (request.chart === 'raster' ? -4 : 0) ||
+      request.lod > 8 ||
+      !Number.isSafeInteger(request.x) ||
+      !Number.isSafeInteger(request.z)
+    )
+      return undefined;
     this.source.sync?.();
     const size = 128 * 2 ** request.lod,
       columns = PLANET_WIDTH / size;
@@ -157,6 +170,12 @@ export class LiveMapTileAdapter {
       request.chart === 'raster' && Number.isInteger(columns)
         ? ((request.x % columns) + columns) % columns
         : request.x;
+    if (
+      ![x * size, request.z * size, (x + 1) * size, (request.z + 1) * size].every(
+        Number.isSafeInteger
+      )
+    )
+      return undefined;
     return this.cache.get(
       `${request.chart}:${request.lod}:${x}:${request.z}:${request.pixels ?? 128}:${request.paint !== false ? 1 : 0}:${request.seaLevel ?? 'dry'}`
     )?.tile;
@@ -339,7 +358,10 @@ export class LiveMapTileAdapter {
           editEntry = { edits, bytes };
           this.editCache.set(editKey, editEntry);
           this.editBytes += bytes;
-          while ((this.editBytes > this.maxSourceBytes || this.editCache.size > this.maxEditEntries) && this.editCache.size) {
+          while (
+            (this.editBytes > this.maxSourceBytes || this.editCache.size > this.maxEditEntries) &&
+            this.editCache.size
+          ) {
             const [key, entry] = this.editCache.entries().next().value!;
             this.editCache.delete(key);
             this.editBytes -= entry.bytes;
@@ -388,7 +410,8 @@ export class LiveMapTileAdapter {
         this.globalKey = task.descriptor.key;
         this.globalDirty.clear();
       }
-      const bytes = tile.rgba.byteLength + tile.heights.byteLength + (tile.unavailable?.byteLength ?? 0);
+      const bytes =
+        tile.rgba.byteLength + tile.heights.byteLength + (tile.unavailable?.byteLength ?? 0);
       if (bytes <= this.maxBytes) {
         this.cache.set(tile.key, { tile, bytes, descriptor: task.descriptor });
         this.cacheBytes += bytes;

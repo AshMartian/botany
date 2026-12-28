@@ -9,7 +9,7 @@ export interface LiveMapRect {
 }
 export interface LiveMapRequest {
   chart: TerrainChart;
-  /** Tile indices at this LOD; each tile spans 128 * 2**lod native units. */
+  /** Raster LOD -4..8 (8..32768 world units); explicit cap tiles keep LOD0..8. Source grids stay128 units. */
   x: number;
   z: number;
   lod: number;

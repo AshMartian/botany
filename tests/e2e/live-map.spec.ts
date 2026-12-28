@@ -96,6 +96,8 @@ function budgets(state: any) {
   expect(d.residentBytes).toBeLessThanOrEqual(d.maxBytes);
   expect(d.sourceBytes).toBeLessThanOrEqual(d.maxSourceBytes);
   expect(d.editBytes).toBeLessThanOrEqual(d.maxSourceBytes);
+  expect(Number.isFinite(d.editEntries)).toBe(true);
+  expect(d.editEntries).toBeLessThanOrEqual(d.maxEditEntries);
   expect(d.queued).toBeLessThanOrEqual(d.maxQueued); expect(d.active).toBeLessThanOrEqual(1);
   if (d.peakBatchBytes !== undefined) expect(d.peakBatchBytes).toBeLessThanOrEqual(d.maxBatchBytes);
   expect(state.tiles.length).toBeLessThanOrEqual(16);

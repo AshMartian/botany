@@ -148,7 +148,7 @@ it('disposal rejects owned work, prevents a late result from repopulating cache 
 
 it('rejects malformed coordinates and budgets before loading terrain or allocating output', async () => {
   const { source, state } = fixture(), adapter = create(source);
-  for (const input of [{ ...request, lod: -1 }, { ...request, x: NaN }, { ...request, seaLevel: Infinity }, { ...request, pixels: 4096 }])
+  for (const input of [{ ...request, lod: -5 }, { ...request, x: NaN }, { ...request, seaLevel: Infinity }, { ...request, pixels: 4096 }])
     await expect(adapter.request(input as typeof request)).rejects.toBeInstanceOf(RangeError);
   await expect(adapter.overview({ width: 1, height: 1 })).rejects.toBeInstanceOf(RangeError);
   expect(() => create(source, { maxBytes: NaN })).toThrow(RangeError);

@@ -7,7 +7,24 @@ if(!url||!output?.startsWith('/mnt/sammy/code/.codex-terraform-qa-20261227/'))th
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch({headless:false,executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--use-gl=angle','--use-angle=gl','--enable-webgl','--ignore-gpu-blocklist']});
 const context=await browser.newContext({viewport:{width:1280,height:800}}),page=await context.newPage();
-const errors=[],failures=[];page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>failures.push({url:r.url(),failure:r.failure()}));
+const errors=[],failures=[],globeAudits=[];page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>failures.push({url:r.url(),failure:r.failure()}));
+async function auditGlobe(label){
+ await page.waitForFunction(()=>{const d=document.querySelector('.planet-canvas')?.liveMapDiagnostics;return d?.overview&&!d.overview.stale&&!d.overview.pending&&!d.overview.error},{},{timeout:60000});
+ await page.waitForTimeout(350);
+ const screenshot=await page.locator('.planet-canvas').screenshot();
+ const colors=await page.evaluate(async encoded=>{
+  const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+  const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+  const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+  const ctx=canvas.getContext('2d');ctx.drawImage(bitmap,0,0);bitmap.close();
+  const x=Math.floor(canvas.width*.35),y=Math.floor(canvas.height*.3),w=Math.floor(canvas.width*.3),h=Math.floor(canvas.height*.4);
+  const pixels=ctx.getImageData(x,y,w,h).data;let warm=0,bright=0;
+  for(let i=0;i<pixels.length;i+=4){const r=pixels[i],g=pixels[i+1],b=pixels[i+2];if(r>40&&r<245&&r>g+8&&g>b+5)warm++;if(r>245&&g>245&&b>245)bright++;}
+  return {warm,bright,pixels:w*h};
+ },screenshot.toString('base64'));
+ globeAudits.push({label,...colors});
+ if(colors.warm<1000||colors.bright>=colors.warm)throw Error(`${label}: globe RGB clipped or missing: ${JSON.stringify(colors)}`);
+}
 async function play(){await page.locator('.play .button').first().click();await page.waitForFunction(()=>{const s=window.__GAME_DEBUG__?.getState();return s?.isPlayerSpawned&&!s.isWorldLoading},{},{timeout:120000});}
 try{
  await page.goto(new URL('/?quality=balanced',url).href);await play();
@@ -44,6 +61,7 @@ try{
  await drone.getByRole('button',{name:'Done',exact:true}).click();
  await page.getByRole('button',{name:'Open orbital atlas'}).click();
  await page.getByRole('button',{name:/◇.*Habitat|◇.*habitat_dome_01/}).first().click();
+ await auditGlobe('before-zoom');
  await page.screenshot({path:path.join(output,'real-globe-base.png')});
  const globe=await page.locator('.planet-canvas').boundingBox();await page.mouse.move(globe.x+globe.width*.5,globe.y+globe.height*.5);
  for(let i=0;i<36;i++){await page.mouse.wheel(0,-160);await page.waitForTimeout(50);if(i===10||i===20)await page.screenshot({path:path.join(output,`real-transition-${i}.png`)});}
@@ -59,8 +77,11 @@ try{
  const state=await surface.locator('canvas').evaluate(c=>{const s=c.liveMapSnapshot();return {view:s.view,diagnostics:s.diagnostics,tiles:s.tiles.map(t=>({key:t.key,coverage:t.coverage,heightMin:Math.min(...t.heights),heightMax:Math.max(...t.heights)}))}});
  await page.mouse.move(globe.x+globe.width*.5,globe.y+globe.height*.5);
  for(let i=0;i<45&&await surface.isVisible();i++){await page.mouse.wheel(0,180);await page.waitForTimeout(50);}
+ // Finish the trip to the whole planet, beyond the close-globe handoff boundary.
+ for(let i=0;i<20;i++){await page.mouse.wheel(0,180);await page.waitForTimeout(50);}
+ await auditGlobe('after-roundtrip');
  await page.screenshot({path:path.join(output,'real-globe-return.png')});
- await writeFile(path.join(output,'report.json'),JSON.stringify({scope:'Real source assets, seeded saved building calibrated to actual terrain. Uncalibrated visual audit; no device FPS claim.',url,fixture,renderer,state,errors,failures},null,2));
+ await writeFile(path.join(output,'report.json'),JSON.stringify({scope:'Real source assets, seeded saved building calibrated to actual terrain. Uncalibrated visual audit; no device FPS claim.',url,fixture,renderer,state,globeAudits,errors,failures},null,2));
  if(errors.length)throw Error(errors.join('\n'));
  console.log('Real-source visual captures completed',JSON.stringify({renderer,range:state.tiles.map(t=>t.heightMax-t.heightMin),errors:errors.length}));
 }finally{await context.close();await browser.close();}

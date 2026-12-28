@@ -84,7 +84,7 @@
           @viewchange="surveyViewChanged"
         />
         <div v-if="mode === 'planet'" class="planet-caption">
-          <span class="eyebrow">MARS / PLANETARY OVERVIEW</span>
+          <span class="eyebrow">MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span>
           <p>One planet. Every place you build.</p>
           <small
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
@@ -364,7 +364,7 @@ const seaLevel = computed({
   get: () => navigation.planningWaterLevel,
   set: (value: number) => navigation.setWaterLevel(value),
 });
-const water = ref(true);
+const water = ref(false);
 const patches = ref(true);
 const structures = ref(true);
 const snap = ref(true);

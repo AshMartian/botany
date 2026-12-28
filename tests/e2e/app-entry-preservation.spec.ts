@@ -7,10 +7,13 @@ test('production entry loads the saved mission without demo residents or rewards
   await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
+  // Install before the app first reads its Pinia state; never overwrite a save.
+  await context.addInitScript(({ origin }) => {
+    if (location.origin === origin && localStorage.getItem('terraform-colony-v1') === null)
+      localStorage.setItem('terraform-colony-v1', JSON.stringify({ xp: 37, settlers: 0 }));
+  }, { origin: new URL(baseURL).origin });
   await page.goto('/?quality=low');
   await expect(page.getByRole('link', { name: /Explore the habitat/ })).toHaveCount(0);
-  // Isolated pre-Play save fixture; this is preservation, not earned progression.
-  await page.evaluate(() => localStorage.setItem('terraform-colony-v1', JSON.stringify({ xp: 37, settlers: 0 })));
   await page.locator('.play .button').first().click();
   await page.waitForFunction(() => {
     const s = (window as any).__GAME_DEBUG__?.getState();
@@ -26,6 +29,7 @@ test('production entry loads the saved mission without demo residents or rewards
   await page.keyboard.press('v');
   const console = page.getByRole('dialog', { name: 'Terr-A', exact: true });
   await expect(console).toBeVisible();
+  await console.getByRole('button', { name: 'Colony', exact: true }).click();
   await expect(console.getByText('37 XP available', { exact: true })).toBeVisible();
   await expect(console.getByText(/Settlement · 0 residents/)).toBeVisible();
   await page.getByRole('button', { name: 'Close machine console' }).click();

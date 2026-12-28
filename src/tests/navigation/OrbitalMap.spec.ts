@@ -65,6 +65,14 @@ describe('atlas destination and travel flow', () => {
     window.game = { teleportToVirtualPosition: vi.fn().mockResolvedValue(false) };
     useAppStore().setMapOpen(true);
   });
+  it('opens on dry terrain and labels a deliberately enabled future-water scenario', async () => {
+    const view = render(OrbitalMap);
+    const preview = view.getByRole('checkbox', { name: 'Show potential inundation' });
+    expect((preview as HTMLInputElement).checked).toBe(false);
+    await fireEvent.click(preview);
+    expect((preview as HTMLInputElement).checked).toBe(true);
+    expect(view.getByText('MARS / FUTURE SEA-LEVEL PREVIEW')).toBeTruthy();
+  });
   it('selects anchored structures and persists a waypoint without teleporting', async () => {
     useBuildingStore().placedBuildings.push({
       id: 'base',

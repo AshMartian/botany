@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render, waitFor } from '@testing-library/vue';
 import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
+import { useAppStore } from '@/stores/appStore';
 const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>() }));
 vi.mock('@/models/navigation/LiveMapTileAdapter', () => ({
   getLiveMapTileAdapter: () => ({
@@ -263,22 +264,39 @@ test('reports refinement from the visible base rather than an offscreen finished
   const make = liveTiles.request.getMockImplementation()!;
   let finish: ((tile: unknown) => void) | undefined;
   liveTiles.request.mockImplementation((r) => {
-    if (r.lod === 0 && r.x === 6 && r.z === 36 && r.pixels === 256)
+    if (r.lod === -2 && r.x === 25 && r.z === 145 && r.pixels === 256)
       return new Promise(resolve => { finish = resolve; });
     return make(r);
   });
-  const view=render(SurfaceSurvey,{props:{focus:{x:800,z:4640},selected:{x:800,z:4640},sites:[],level:0,water:false,patches:false,structures:false,initialSpan:32,entrySpan:128}});
+  const view=render(SurfaceSurvey,{props:{focus:{x:804,z:4644},selected:{x:804,z:4644},sites:[],level:0,water:false,patches:false,structures:false,initialSpan:32,entrySpan:128}});
   await vi.advanceTimersByTimeAsync(800);
   const surface=view.container.querySelector('.surface-survey')!;
   expect(surface.getAttribute('data-map-refinement')).not.toBe('fine');
-  const nativeRequests=liveTiles.request.mock.calls.map(([r])=>r).filter(r=>r.lod===0&&r.pixels===256);
-  expect(nativeRequests[0]).toMatchObject({x:6,z:36});
+  const nativeRequests=liveTiles.request.mock.calls.map(([r])=>r).filter(r=>r.lod===-2&&r.pixels===256);
+  expect(nativeRequests[0]).toMatchObject({x:25,z:145});
   expect(finish).toBeTypeOf('function');
-  finish!(await make({chart:'raster',lod:0,x:6,z:36,pixels:256}));
+  finish!(await make({chart:'raster',lod:-2,x:25,z:145,pixels:256}));
   await vi.advanceTimersByTimeAsync(0);
   expect(surface.getAttribute('data-map-refinement')).toBe('fine');
-  expect(surface.getAttribute('data-center-x')).toBe('800');
-  expect(surface.getAttribute('data-center-z')).toBe('4640');
+  expect(surface.getAttribute('data-center-x')).toBe('804');
+  expect(surface.getAttribute('data-center-z')).toBe('4644');
+  view.unmount();
+});
+test.each([{ mobile: false, pixels: 256 }, { mobile: true, pixels: 128 }])('uses bounded close subtiles with the existing dwell and pixel cap: $pixels', async ({ mobile, pixels }) => {
+  vi.useFakeTimers(); useAppStore().isMobile = mobile;
+  const view = setup({ initialSpan: 16, entrySpan: 128 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(liveTiles.request.mock.calls.every(([r]) => r.lod >= 2 && r.pixels === 64)).toBe(true);
+  await vi.advanceTimersByTimeAsync(250);
+  expect(liveTiles.request.mock.calls.some(([r]) => r.lod === -4 && r.pixels === 128)).toBe(true);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(liveTiles.request.mock.calls.some(([r]) => r.lod === -4 && r.pixels === pixels)).toBe(true);
+  expect(liveTiles.request.mock.calls.every(([r]) => r.pixels <= pixels)).toBe(true);
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapDiagnostics: () => any };
+  const diagnostics = canvas.liveMapDiagnostics();
+  expect(diagnostics.tileCount).toBeLessThanOrEqual(16);
+  expect(diagnostics.visibleTileCount).toBeLessThanOrEqual(9);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-lod')).toBe('-4');
   view.unmount();
 });
 
