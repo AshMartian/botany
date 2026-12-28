@@ -35,6 +35,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 import { bindQuality } from '@/models/performance/ApplyQuality';
 import { createAtlasEngine } from './AtlasEngine';
 import { AtlasStartupMetrics } from './AtlasStartupMetrics';
+import { AtlasPaintYield } from './AtlasPaintYield';
 import { retainedSurfacePixels, surfaceRetentionEvictions } from './SurfaceTileRetention';
 import { mapTileInView, mapTilesOverlap, mapTilePriority } from './MapViewTiles';
 import { latitudeScale } from './AtlasViewScale';
@@ -280,19 +281,22 @@ interface GlobeTerrainTile {
   hasUnavailable?: boolean;
 }
 export default class PlanetRenderer {
+  readonly ready: Promise<boolean>;
+  private paintYield?: AtlasPaintYield;
+  private initializing = true;
   private readonly startup = new AtlasStartupMetrics();
-  private engine: Engine;
-  private scene: Scene;
-  private camera: ArcRotateCamera;
-  private globe: Mesh;
+  private engine!: Engine;
+  private scene!: Scene;
+  private camera!: ArcRotateCamera;
+  private globe!: Mesh;
   private sites: Mesh[] = [];
   private markerBatches = new Map<string, PlanetMarkerBatch>();
   private markerSignatures = new Map<string, string>();
   private footprints: Mesh | null = null;
-  private destination: Mesh;
-  private terrainTexture: DynamicTexture;
+  private destination!: Mesh;
+  private terrainTexture!: DynamicTexture;
   private overviewFrame = 0;
-  private overview: SurveyOverview;
+  private overview!: SurveyOverview;
   private readonly tileAdapter = getLiveMapTileAdapter();
   private terrainTiles = new Map<string, GlobeTerrainTile>();
   private unsubscribeTerrain: () => void = () => undefined;
@@ -320,13 +324,13 @@ export default class PlanetRenderer {
   }, this.maxPixels);
 
   private resize = () => this.engine.resize();
-  private resizeObserver: ResizeObserver;
+  private resizeObserver!: ResizeObserver;
   private render = () => this.scene.render();
-  private stopZoom: () => void;
+  private stopZoom: (() => void) | undefined;
   private interactive = true;
   private visible = true;
   private markerDiameters = new Map<Mesh, number>();
-  private altitudeZoom: AtlasAltitudeZoom;
+  private altitudeZoom!: AtlasAltitudeZoom;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -336,38 +340,74 @@ export default class PlanetRenderer {
   ) {
     // Start at the selected pixel budget: avoid allocating a full-resolution back buffer
     // only to resize it immediately in bindQuality. Further resizes follow CSS quality.
-    const scale = QUALITY_PRESETS[usePerformanceStore().quality].renderScale;
-    this.engine = this.startup.measure('engine', () => createAtlasEngine(canvas, scale));
-    this.scene = createAtlasScene(this.engine);
-    performanceService.attach(this.scene, 'globe');
-    bindQuality(this.scene);
-    this.scene.clearColor = new Color4(0.004, 0.008, 0.02, 1);
-    this.camera = new ArcRotateCamera(
-      'atlasCamera',
-      -Math.PI / 2,
-      Math.PI / 2,
-      8,
-      Vector3.Zero(),
-      this.scene
-    );
-    this.altitudeZoom = new AtlasAltitudeZoom(this.camera);
-    this.camera.inputs.removeByType('ArcRotateCameraPointersInput');
-    this.camera.inputs.add(new AtlasPointersInput(() => this.altitudeZoom.reset()));
-    const wheel = this.camera.inputs.attached.mousewheel as ArcRotateCameraMouseWheelInput;
-    wheel.customComputeDeltaFromMouseWheel = (delta) => {
-      this.altitudeZoom.wheel(delta);
-      return 0;
-    };
-    if (externalZoom) this.camera.inputs.removeByType('ArcRotateCameraMouseWheelInput');
-    this.camera.minZ = 0.01;
-    this.camera.lowerRadiusLimit = GLOBE_RADIUS + 0.00001;
-    this.camera.lowerBetaLimit = ATLAS_POLE_LIMIT;
-    this.camera.upperBetaLimit = Math.PI - ATLAS_POLE_LIMIT;
-    this.camera.upperRadiusLimit = 16;
-    this.camera.wheelDeltaPercentage = 0.035;
-    this.camera.panningSensibility = 0;
-    this.camera.useNaturalPinchZoom = true;
-    this.camera.attachControl(canvas, true);
+    try {
+      const scale = QUALITY_PRESETS[usePerformanceStore().quality].renderScale;
+      this.engine = this.startup.measure('engine', () => createAtlasEngine(canvas, scale));
+      this.scene = createAtlasScene(this.engine);
+      performanceService.attach(this.scene, 'globe');
+      bindQuality(this.scene);
+      this.scene.clearColor = new Color4(0.004, 0.008, 0.02, 1);
+      this.camera = new ArcRotateCamera(
+        'atlasCamera',
+        -Math.PI / 2,
+        Math.PI / 2,
+        8,
+        Vector3.Zero(),
+        this.scene
+      );
+      this.altitudeZoom = new AtlasAltitudeZoom(this.camera);
+      this.camera.inputs.removeByType('ArcRotateCameraPointersInput');
+      this.camera.inputs.add(new AtlasPointersInput(() => this.altitudeZoom.reset()));
+      const wheel = this.camera.inputs.attached.mousewheel as ArcRotateCameraMouseWheelInput;
+      wheel.customComputeDeltaFromMouseWheel = (delta) => {
+        this.altitudeZoom.wheel(delta);
+        return 0;
+      };
+      if (externalZoom) this.camera.inputs.removeByType('ArcRotateCameraMouseWheelInput');
+      this.camera.minZ = 0.01;
+      this.camera.lowerRadiusLimit = GLOBE_RADIUS + 0.00001;
+      this.camera.lowerBetaLimit = ATLAS_POLE_LIMIT;
+      this.camera.upperBetaLimit = Math.PI - ATLAS_POLE_LIMIT;
+      this.camera.upperRadiusLimit = 16;
+      this.camera.wheelDeltaPercentage = 0.035;
+      this.camera.panningSensibility = 0;
+      this.camera.useNaturalPinchZoom = true;
+      this.camera.attachControl(canvas, true);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+    try {
+      this.paintYield = new AtlasPaintYield();
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+    this.ready = this.initialize(canvas, select, detail);
+    // Preserve rejection for awaiters without an unhandled rejection on immediate close.
+    void this.ready.catch(() => undefined);
+  }
+
+  private async initialize(
+    canvas: HTMLCanvasElement,
+    select: (point: MapPoint, siteId?: string) => void,
+    detail: (view?: AtlasView) => boolean | void
+  ): Promise<boolean> {
+    try {
+      if (!(await this.paintYield?.ready) || this.disposed) return false;
+      this.finishInitialization(canvas, select, detail);
+      this.initializing = false;
+      return true;
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+  private finishInitialization(
+    canvas: HTMLCanvasElement,
+    select: (point: MapPoint, siteId?: string) => void,
+    detail: (view?: AtlasView) => boolean | void
+  ): void {
     const light = new HemisphericLight('atlasFill', Vector3.Up(), this.scene);
     light.intensity = 0.65;
     const sun = new DirectionalLight('atlasSun', new Vector3(-1, -0.2, 0.4), this.scene);
@@ -440,11 +480,11 @@ export default class PlanetRenderer {
     this.resizeObserver.observe(canvas);
     window.addEventListener('resize', this.resize);
     this.scene.onAfterRenderObservable.addOnce(() => this.startup.firstFrame());
-    this.engine.runRenderLoop(this.render);
+    if (this.visible) this.engine.runRenderLoop(this.render);
   }
 
   private refreshOverview(): void {
-    if (this.disposed || this.overviewFrame) return;
+    if (this.disposed || !this.overview || !this.terrainTexture || this.overviewFrame) return;
     this.overviewFrame = requestAnimationFrame(() => {
       this.overviewFrame = 0;
       if (!this.disposed) this.startup.measure('overview-upload', () => this.paintOverview());
@@ -853,6 +893,7 @@ export default class PlanetRenderer {
     patches: MapPoint[],
     waypoint: MapPoint | null = null
   ): void {
+    if (this.initializing || this.disposed) return;
     const changed = this.updateMarkerBatch('atlas-base-sites', '#8ce8ff', sites, true);
     this.updateMarkerBatch(
       'atlas-painted-patches',
@@ -903,6 +944,7 @@ export default class PlanetRenderer {
     }
   }
   setEntrances(entrances: { id: string; point: MapPoint; label?: string }[]): void {
+    if (this.initializing || this.disposed) return;
     this.updateMarkerBatch(
       'atlas-real-entrances',
       '#84ebff',
@@ -914,6 +956,7 @@ export default class PlanetRenderer {
     return [point.x, point.y, point.z];
   }
   setDestination(point: MapPoint): void {
+    if (!this.destination || this.disposed) return;
     this.destination.setEnabled(true);
     this.destination.isPickable = false;
     this.destination.position.copyFromFloats(...this.xyz(toGlobe(point, ATLAS_MARKER_RADIUS)));
@@ -927,10 +970,11 @@ export default class PlanetRenderer {
   }
 
   setVisible(visible: boolean): void {
+    if (this.disposed) return;
     if (this.visible === visible) return;
     this.visible = visible;
     this.engine.stopRenderLoop(this.render);
-    if (visible) {
+    if (visible && !this.initializing) {
       this.engine.resize();
       this.engine.runRenderLoop(this.render);
     }
@@ -995,13 +1039,14 @@ export default class PlanetRenderer {
   }
   returnToGlobe(point: MapPoint, span: number): void {
     this.setGroundView(point, span);
-    this.stopZoom();
+    this.stopZoom?.();
     this.interactive = true;
     this.stopZoom = observeSurfaceZoom(this.camera, this.detail, () => this.interactive);
     const canvas = this.engine.getRenderingCanvas();
     if (canvas) this.camera.attachControl(canvas, true);
   }
   projectedPick(xNorm: number, yNorm: number): { point: MapPoint; siteId?: string } | null {
+    if (this.initializing || this.disposed) return null;
     if (
       !Number.isFinite(xNorm) ||
       !Number.isFinite(yNorm) ||
@@ -1073,10 +1118,11 @@ export default class PlanetRenderer {
       pixelCap: this.maxPixels,
       tileCount: this.terrainTiles.size,
       maxTiles: 9,
-      gpuTextures: this.terrainTiles.size + 1,
+      initializing: this.initializing,
+      gpuTextures: this.terrainTiles.size + Number(!!this.terrainTexture),
       gpuTextureBytes: sizes.reduce(
         (sum, size) => sum + size.width * size.height * 4,
-        1152 * 576 * 4
+        this.terrainTexture ? 1152 * 576 * 4 : 0
       ),
       markerBatchCount: this.markerBatches.size,
       markerInstanceCount: [...this.markerBatches.values()].reduce(
@@ -1085,17 +1131,19 @@ export default class PlanetRenderer {
       ),
       footprintDrawCalls: Number(!!this.footprints),
       retainedRGBAHeightBytes: 0,
-      overview: this.overview.getDiagnostics(),
+      overview: this.overview?.getDiagnostics() ?? null,
       diagnostics: this.tileAdapter.diagnostics(),
     };
   }
   dispose(): void {
+    if (this.disposed) return;
+    this.paintYield?.cancel();
     this.refinement.cancel();
     this.disposed = true;
     if (this.overviewFrame) cancelAnimationFrame(this.overviewFrame);
     this.overviewFrame = 0;
     this.unsubscribeTerrain();
-    this.overview.dispose();
+    this.overview?.dispose();
     for (const entry of this.terrainTiles.values()) {
       entry.controller.abort();
       entry.mesh.dispose(false, true);
@@ -1103,13 +1151,13 @@ export default class PlanetRenderer {
     this.terrainTiles.clear();
     this.markerBatches.clear();
     this.markerSignatures.clear();
-    this.altitudeZoom.dispose();
-    this.stopZoom();
+    this.altitudeZoom?.dispose();
+    this.stopZoom?.();
     window.removeEventListener('resize', this.resize);
-    this.resizeObserver.disconnect();
-    this.engine.stopRenderLoop();
-    this.scene.dispose();
+    this.resizeObserver?.disconnect();
+    this.engine?.stopRenderLoop();
+    this.scene?.dispose();
     this.markerDiameters.clear();
-    this.engine.dispose();
+    this.engine?.dispose();
   }
 }
