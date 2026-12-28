@@ -15,6 +15,7 @@ import { useColonyStore, readiness } from './colonyStore';
 import { useMachineStore } from './machineStore';
 import { useProductionStore } from './productionStore';
 import { stockSize } from '@/models/machines/Production';
+import { questOrders } from './questOrders';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 
 const KEY = 'terraform-objectives-v1';
@@ -26,6 +27,7 @@ export interface QuestObjective {
   optional?: boolean;
   chapter?: 'deep-resources';
   recipeId?: string;
+  orderRecipe?: string;
   fundingMode?: PlanningMode;
   blueprintId?: string;
   inspectId?: string;
@@ -124,6 +126,7 @@ export const useQuestStore = defineStore('quests', {
           .filter((s) => s.blueprintId === 'storage_depot_01')
           .map((s) => stockSize(units[s.id]?.stock ?? {}))
       );
+      const { orderTarget, orderDone } = questOrders(this.oreTargets);
       const rows: QuestObjective[] = [
         {
           id: 'gather',
@@ -196,7 +199,10 @@ export const useQuestStore = defineStore('quests', {
           title: digger ? 'Start the first excavation' : 'Build a Terr-C Excavator',
           detail: digger
             ? 'Choose a surveyed vein or start a Regolith quarry. Keep Terr-C powered until the first load reaches its buffer.'
-            : 'Place Terr-C 6–24 m beside a surveyed vein. Leave a clear approach for a rover. Terr-C needs 6 kW.',
+            : vein
+              ? 'Mark a vein. Place Terr-C 6–24 m from the marker and leave room for a rover. It needs 6 kW.'
+              : 'Place Terr-C on clear ground for a Regolith quarry, or scan for a new ore vein first. It needs 6 kW.',
+          waypoint: digger ? undefined : vein,
           blueprintId: 'excavator_01',
           inspectId: digger,
           complete:
@@ -223,13 +229,11 @@ export const useQuestStore = defineStore('quests', {
           id: 'processing',
           title: 'Run your first automatic batch',
           detail: first('replicator_01')
-            ? 'Open Orders. Choose Smelt Iron Ore, set one batch, load 2 Iron Ore and save. Collect 1 Iron after 20 powered seconds.'
+            ? 'In Orders, load 2 Iron Ore or 2 Silica Ore from your pack. Save one batch. It counts after 20 powered seconds.'
             : 'Rebuild the Replicator to run an automatic refining order.',
           blueprintId: 'replicator_01',
-          inspectId: first('replicator_01'),
-          complete: ['refine_iron_ore', 'refine_silica_ore', 'refine_iron', 'refine_silicon'].some(
-            (id) => (production.data.completed[id] ?? 0) > 0
-          ),
+          ...orderTarget('processing'),
+          complete: orderDone('processing'),
         },
         {
           id: 'logistics',
@@ -388,8 +392,8 @@ export const useQuestStore = defineStore('quests', {
           detail:
             'Optional: order Maintenance Kits in Terr-B: 2 Iron + 1 Wire makes one kit after 20 powered seconds. Observe a completed automatic batch, then use Terr-D to load kits into Terr-H for funded repairs.',
           blueprintId: 'replicator_01',
-          inspectId: first('replicator_01'),
-          complete: (production.data.completed.craft_maintenance_kit ?? 0) > 0,
+          ...orderTarget('service-parts'),
+          complete: orderDone('service-parts'),
         },
         {
           id: 'recycling',
@@ -485,10 +489,8 @@ export const useQuestStore = defineStore('quests', {
           chapter: 'deep-resources',
           optional: true,
           blueprintId: 'replicator_01',
-          inspectId: first('replicator_01'),
-          complete:
-            (production.data.completed.refine_iron_ore ?? 0) > 0 &&
-            (production.data.completed.refine_silica_ore ?? 0) > 0,
+          ...orderTarget('ore-refining'),
+          complete: orderDone('ore-refining'),
         },
         {
           id: 'atmospheric-oxygen',
@@ -735,7 +737,8 @@ export const useQuestStore = defineStore('quests', {
         food: 'irrigation',
       };
       const section = objective.section ?? sections[objective.id];
-      if (section && objective.inspectId) requestMachineSection(objective.inspectId, section);
+      if (section && objective.inspectId)
+        requestMachineSection(objective.inspectId, section, objective.orderRecipe);
       if (objective.inspectId === 'terr_a') {
         buildings.exitBuildMode();
         useMachineStore().openMachine('terr_a', 'terr_a');

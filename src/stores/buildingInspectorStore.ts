@@ -33,6 +33,7 @@ export interface BuildingInspectorSession {
   expanded: boolean;
   collapsed: boolean;
   operation: BuildingOperationMode;
+  suggestedOrder?: string;
   inventory: InventoryInspectorDraft;
   craft: CraftInspectorDraft;
   order: {

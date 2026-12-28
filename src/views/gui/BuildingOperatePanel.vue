@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { recipeInputs } from '@/models/machines/Production';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+import { computed, ref, watch } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { LineKind } from '@/models/building/SitePlan';
 import { useProductionStore } from '@/stores/productionStore';
@@ -35,6 +38,42 @@ const serviceFirst = ref(
   props.site.blueprintId === 'hauler_01' && !!p.data.units[props.site.id]?.service
 );
 const controls = useMachineControlsStore();
+const suggested = ref('');
+const suggestion = computed(() => suggested.value && CraftingRegistry.getById(suggested.value));
+function reviewSuggestion() {
+  if (!suggestion.value) return;
+  const order = state.value.order;
+  order.recipe = suggestion.value.id;
+  order.batches = 1;
+  suggested.value = '';
+}
+watch(
+  [() => props.site.id, () => p.ready, () => state.value.suggestedOrder],
+  ([id, ready, hint], previous) => {
+    if (previous?.[0] !== id) suggested.value = '';
+    if (!ready || !hint || !caps.value.replicator) return;
+    state.value.suggestedOrder = undefined;
+    const order = state.value.order,
+      unit = p.data.units[id];
+    suggested.value = hint;
+    // Prepare only the first idle draft. A live order or an unsaved edit
+    // requires an explicit choice, and the existing Save action still commits.
+    if (!order.initialized && !unit?.batches && suggestion.value) {
+      order.baselineRecipe = unit?.recipeId ?? '';
+      order.baselineBatches = 0;
+      order.initialized = true;
+      reviewSuggestion();
+    } else if (order.recipe === hint && order.batches > 0) suggested.value = '';
+  },
+  { immediate: true }
+);
+const readyToStart = computed(() => {
+  const order = state.value.order,
+    unit = p.data.units[props.site.id];
+  if (!caps.value.replicator || !order.recipe || order.batches !== 1 || unit?.batches) return false;
+  const inputs = Object.entries(recipeInputs(order.recipe));
+  return inputs.length > 0 && inputs.every(([id, n]) => (unit?.stock[id] ?? 0) >= n);
+});
 const queue = computed(() =>
   describeQueue(
     p.data.units[props.site.id],
@@ -60,7 +99,14 @@ const queue = computed(() =>
         {{ mode === 'orders' ? 'Orders' : mode === 'craft' ? 'Craft' : 'Queue' }}
       </button>
     </nav>
-    <div v-show="!caps.replicator || state.operation === 'orders'">
+    <div
+      v-show="!caps.replicator || state.operation === 'orders'"
+      :data-order-recipe="caps.replicator ? state.order.recipe : undefined"
+      :data-ready-to-start="readyToStart"
+    >
+      <button v-if="suggestion" type="button" class="order-suggestion" @click="reviewSuggestion">
+        <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
+      </button>
       <BuildingProductionStatus :site="site" /><ServicePanel
         v-if="serviceFirst"
         :site-id="site.id"
@@ -95,6 +141,14 @@ const queue = computed(() =>
 <style scoped>
 section {
   min-width: 0;
+}
+.order-suggestion {
+  min-height: 44px;
+  width: 100%;
+  margin-bottom: 8px;
+  border-color: #80e4e7;
+  color: #bbf4ff;
+  background: #124057;
 }
 .modes {
   display: flex;

@@ -168,6 +168,10 @@ watch(
       tab = 'manage';
     if (section === 'widget-crafting-station') session.value.operation = 'craft';
     else if (section.includes('queue')) session.value.operation = 'queue';
+    else if (section === 'production-panel' && caps.value.replicator) {
+      session.value.operation = 'orders';
+      session.value.suggestedOrder = request.orderRecipe;
+    }
     session.value.tab = tab;
     session.value.collapsed = false;
     await nextTick();
