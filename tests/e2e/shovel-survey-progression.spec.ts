@@ -1,9 +1,38 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type CDPSession } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 
-test.beforeEach(async ({ context, baseURL }) => {
+const debuggers = new WeakMap<
+  Page,
+  { session: CDPSession; scripts: Map<string, string>; profiling: boolean }
+>();
+async function bounded<T>(task: Promise<T>, milliseconds: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      task,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(Error('Diagnostic timeout')), milliseconds);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+test.beforeEach(async ({ context, baseURL, page }) => {
   if (!baseURL) throw Error('Scanner story needs a configured game URL');
   await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
+  page.on('console', (message) => {
+    if (message.text().startsWith('SCANNER_HANG_LOG ')) console.log(message.text());
+  });
+  const session = await context.newCDPSession(page),
+    scripts = new Map<string, string>();
+  session.on('Debugger.scriptParsed', (script) => scripts.set(script.scriptId, script.url));
+  if (!process.env.LAZY_SCANNER_DEBUG) await session.send('Debugger.enable');
+  await session.send('Profiler.enable');
+  await session.send('Profiler.setSamplingInterval', { interval: 10000 });
+  const profiling = !!process.env.GLOBAL_SCANNER_PROFILE;
+  if (profiling) await session.send('Profiler.start');
+  debuggers.set(page, { session, scripts, profiling });
 });
 async function enter(page: Page) {
   await page.goto('/?quality=low');
@@ -33,6 +62,14 @@ async function enter(page: Page) {
       'commitProductionDraft',
     ]);
     const record = (entry: object) => {
+      console.log(
+        'SCANNER_HANG_LOG ' +
+          JSON.stringify({
+            ...entry,
+            pointerLocked: !!document.pointerLockElement,
+            focus: document.activeElement?.tagName,
+          })
+      );
       w.shovelQA.actions.push({ ...entry, at: performance.now() });
       if (w.shovelQA.actions.length > 100) w.shovelQA.actions.shift();
     };
@@ -47,6 +84,11 @@ async function enter(page: Page) {
   });
 }
 async function phase<T>(page: Page, name: string, operation: () => Promise<T>): Promise<T> {
+  const debuggerState = debuggers.get(page);
+  if (name === 'Craft paid Wire' && debuggerState && !debuggerState.profiling) {
+    await debuggerState.session.send('Profiler.start');
+    debuggerState.profiling = true;
+  }
   return test.step(
     name,
     async () => {
@@ -60,8 +102,56 @@ async function phase<T>(page: Page, name: string, operation: () => Promise<T>): 
   );
 }
 test.afterEach(async ({ page }, info) => {
-  const diagnostics = await page
-    .evaluate(() => {
+  const state = debuggers.get(page);
+  if (state && info.status !== info.expectedStatus) {
+    const paused = new Promise<any>((resolve) => state.session.once('Debugger.paused', resolve));
+    try {
+      await bounded(state.session.send('Debugger.enable'), 1000);
+      const [, snapshot] = await bounded(
+        Promise.all([state.session.send('Debugger.pause'), paused]),
+        5000
+      );
+      const frames = snapshot.callFrames.map((frame: any) => ({
+        functionName: frame.functionName,
+        location: frame.location,
+        url: frame.url || state.scripts.get(frame.location.scriptId),
+        scopes: frame.scopeChain,
+      }));
+      await info.attach('renderer-paused-stack', {
+        body: JSON.stringify(frames, null, 2),
+        contentType: 'application/json',
+      });
+      if (snapshot.callFrames[0]) {
+        const source = await bounded(
+          state.session.send('Debugger.getScriptSource', {
+            scriptId: snapshot.callFrames[0].location.scriptId,
+          }),
+          5000
+        );
+        await info.attach('top-paused-script', {
+          body: source.scriptSource,
+          contentType: 'text/javascript',
+        });
+      }
+    } catch (error) {
+      await info.attach('renderer-pause-error', { body: String(error), contentType: 'text/plain' });
+    } finally {
+      await bounded(state.session.send('Debugger.resume'), 1000).catch(() => undefined);
+    }
+  }
+  if (state?.profiling) {
+    try {
+      const profile = await bounded(state.session.send('Profiler.stop'), 5000);
+      await info.attach('wire-phase-cpu-profile', {
+        body: JSON.stringify(profile.profile),
+        contentType: 'application/json',
+      });
+    } catch (error) {
+      await info.attach('cpu-profile-error', { body: String(error), contentType: 'text/plain' });
+    }
+  }
+  const diagnostics = await bounded(
+    page.evaluate(() => {
       const w = window as any,
         q = w.shovelQA;
       return (
@@ -80,8 +170,9 @@ test.afterEach(async ({ page }, info) => {
           pointerLocked: !!document.pointerLockElement,
         }
       );
-    })
-    .catch(() => null);
+    }),
+    5000
+  ).catch(() => null);
   await info.attach('scanner-story-diagnostics', {
     body: JSON.stringify(diagnostics, null, 2),
     contentType: 'application/json',
@@ -252,6 +343,7 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
     page.evaluate(() => (window as any).shovelQA.building.craftRecipe('craft_wire'))
   );
   expect(wire.success, wire.message).toBe(true);
+  if (process.env.SCANNER_WIRE_PROBE) return;
   const scanner = await phase(page, 'Craft paid Portable Scanner', () =>
     page.evaluate(() => (window as any).shovelQA.building.craftRecipe('craft_scanner'))
   );
