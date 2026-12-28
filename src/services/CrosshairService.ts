@@ -9,6 +9,7 @@ import {
   showActionFeedback,
   clearResourceFeedback,
   completeResourceAction,
+  observeActionCooldowns,
   type ReportResourceChange,
 } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -220,6 +221,7 @@ class CrosshairService {
     hideBrush();
     const glance = useMachineGlanceStore();
     if (isGameplayInputBlocked()) {
+      observeActionCooldowns([]);
       resourceInspection.value = null;
       glance.aim();
       this.releaseTool();
@@ -250,6 +252,7 @@ class CrosshairService {
     // Access the camera directly from globalThis with proper typing
     const camera = globalThis.camera?.babylonCamera;
     if (!globalThis.camera || !camera) {
+      observeActionCooldowns([]);
       resourceInspection.value = null;
       this.currentHit = null;
       playerStore.clearInteractions();
@@ -391,6 +394,7 @@ class CrosshairService {
       const order = (key: string) => (key === 'F' ? 0 : key === 'E' ? 1 : 2);
       prompts.sort((a, b) => order(a.key) - order(b.key));
     }
+    observeActionCooldowns(prompts);
     usePlayerStore().publishInteractions(prompts);
   }
 
@@ -433,7 +437,7 @@ class CrosshairService {
     if (!this.isInitialized || isGameplayInputBlocked() || this.heldActions.has(owner))
       return false;
     const action = this.displayed(key);
-    if (!action || action.disabled) return false;
+    if (!action || (action.disabled && !this.providerWaiting(action))) return false;
     const inventory = useInventoryStore();
     const held: HeldAction = {
       key: action.key,
@@ -442,8 +446,9 @@ class CrosshairService {
       tool: inventory.loadout.hand?.stackId,
       mode: inventory.shovelMode,
       toolAction:
-        ['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
-        ['terrain', 'collect'].includes(action.icon ?? ''),
+        (['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
+          ['terrain', 'collect'].includes(action.icon ?? '')) ||
+        (inventory.loadout.hand?.id === 'auger' && action.icon === 'auger'),
       icon: action.icon,
     };
     this.heldActions.set(owner, held);
@@ -465,7 +470,7 @@ class CrosshairService {
     for (const [owner, held] of this.heldActions) {
       const action = this.displayed(held.key);
       if (
-        action?.disabled ||
+        (action?.disabled && !this.providerWaiting(action)) ||
         (action &&
           (held.toolAction
             ? action.icon !== held.icon
@@ -483,10 +488,16 @@ class CrosshairService {
       latest &&
       this.isInteractionReady &&
       this.displayed(latest[1].key) &&
+      !this.displayed(latest[1].key)?.disabled &&
       (!latest[1].handler || latest[1].handler.canInteract(this.currentHit)) &&
       !this.interact(latest[1].key, latest[1])
     )
       this.endHold(latest[0]);
+  }
+
+  private providerWaiting(action: WorldAction): boolean {
+    return !!action.cooldown &&
+      (action.cooldown.pending === true || action.cooldown.readyAt > Date.now());
   }
 
   /** A navigation arrival may collect the exact loose item originally tapped. */
@@ -619,6 +630,7 @@ class CrosshairService {
    * Clean up resources when no longer needed
    */
   public dispose(): void {
+    observeActionCooldowns([]);
     resourceInspection.value = null;
     this.generation++;
     clearResourceFeedback();
