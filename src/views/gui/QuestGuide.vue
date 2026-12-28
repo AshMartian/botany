@@ -293,12 +293,12 @@ function closeInfo() {
   inspectedRecipe.value = '';
   if (infoTrigger?.isConnected) infoTrigger.focus({ preventScroll: true });
 }
-function infoKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || !(item.value || recipe.value)) return;
-  event.preventDefault();
-  event.stopPropagation();
+function dismissInfo() {
+  if (!(item.value || recipe.value)) return false;
   closeInfo();
+  return true;
 }
+defineExpose({ dismissInfo });
 </script>
 
 <template>
@@ -307,7 +307,6 @@ function infoKeydown(event: KeyboardEvent) {
     :data-mobile-view="listOnMobile ? 'browse' : 'detail'"
     aria-label="Colony progression"
     data-testid="quest-guide"
-    @keydown="infoKeydown"
   >
     <div class="journal-tools">
       <button class="mobile-return" type="button" aria-label="Back to objective" title="Back to objective" @click="returnToObjective"><WorldBuildIcon name="back"/></button>

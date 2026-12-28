@@ -41,6 +41,7 @@ export const useGuidanceStore = defineStore('guidance', {
   state: () => ({
     ...restore(),
     journalOpen: false,
+    journalRequest: 0,
     journalPage: 'quests' as 'quests' | 'progress',
     journalView: 'detail' as 'detail' | 'list',
     selectedQuestId: null as string | null,
@@ -94,6 +95,8 @@ export const useGuidanceStore = defineStore('guidance', {
       this.selectedQuestId = selected?.id ?? null;
       this.journalPage = 'quests';
       this.journalView = view;
+      // A direct link can replace an already-open, filtered journal.
+      this.journalRequest++;
       this.journalOpen = true;
     },
     openProgress() {
