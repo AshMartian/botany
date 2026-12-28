@@ -567,6 +567,7 @@ describe('ExcavationService real NullEngine integration', () => {
       await pack.equipItem(player, pack.getItemById('auger')!.stackId);
       tool.radius = 1.5;
       expect(handler.getInteractionText(hit)[0]).toContain('roots of 2 domes');
+      expect(handler.getActions(hit)[0]).toMatchObject({ text: 'Bore', detail: expect.stringContaining('roots of 2 domes') });
       const integrity = () => sites.map((s) => store.data.biology?.beds[s.id].rootIntegrity ?? 1);
       pack.maxInventorySize = 0;
       await handler.onInteract(hit);

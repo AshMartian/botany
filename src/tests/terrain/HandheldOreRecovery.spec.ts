@@ -97,8 +97,12 @@ beforeEach(async () => {
   await db.delete('player-inventories', 'terraform-production-v1');
   db.close();
   expect(await useProductionStore().load()).toBe(true);
-  await pack.addItem(player, pack.createItemFromId('auger')!);
-  await pack.equipItem(player, pack.getItemById('auger')!.stackId);
+  const auger = pack.createItemFromId('auger');
+  if (!auger) throw Error('Missing auger factory');
+  await pack.addItem(player, auger);
+  const owned = pack.getItemById('auger');
+  if (!owned) throw Error('Missing owned auger');
+  await pack.equipItem(player, owned.stackId);
   startExcavation(scene);
   await Promise.resolve();
   useExcavationToolStore().ready = true;
@@ -131,16 +135,23 @@ it('bores through real overburden into a discovered vein, banks fractional ore, 
   let overburden = 0,
     enteredOre = false,
     totalOre = 0,
+    strokes = 0,
     lastY = 1;
   for (let strike = 0; strike < 22 && totalOre < 1; strike++) {
     scene.onBeforeRenderObservable.notifyObservers(scene);
-    const ray = new Ray(new Vector3(deposit.center.x, 15, deposit.center.z), Vector3.Down(), 48);
+    const ray = new Ray(
+      new Vector3(deposit.center.x, lastY + 2.5, deposit.center.z),
+      Vector3.Down(),
+      48
+    );
     const hit = pickWorldRay(
       scene,
       ray,
       (m) => m.metadata?.isTerrainChunk || m.metadata?.volumetricTerrain
     );
     if (!hit?.hit || !hit.pickedPoint) throw Error('Missing real workface ray');
+    // Descend with the advancing workface: every real hit stays within handheld reach.
+    expect(hit.distance).toBeLessThanOrEqual(5);
     expect(hit.pickedPoint.y).toBeLessThan(lastY);
     lastY = hit.pickedPoint.y;
     if (hit.pickedPoint.y > deposit.center.y + deposit.radius) overburden++;
@@ -153,9 +164,13 @@ it('bores through real overburden into a discovered vein, banks fractional ore, 
     expect(production.message).not.toMatch(/No removable|Inventory full|Invalid/);
     const state = production.data.excavation;
     if (!state) throw Error('No accepted real cut');
-    const mined = production.data.ore!.deposits[deposit.id].spent;
-    const credit = production.data.ore!.loose[deposit.id] ?? 0;
+    const ore = production.data.ore;
+    if (!ore) throw Error('Missing saved ore ledger');
+    const mined = ore.deposits[deposit.id].spent;
+    const credit = ore.loose[deposit.id] ?? 0;
+    strokes++;
     enteredOre ||= credit > 0 || mined > 0;
+    if (credit > 1e-6 && mined === 0) expect(production.message).toContain(' / 2 m³ toward ');
     const snapshot = JSON.stringify(production.data),
       inventory = JSON.stringify(useInventoryStore().items),
       count = receipts.length;
@@ -181,6 +196,17 @@ it('bores through real overburden into a discovered vein, banks fractional ore, 
       .filter((r) => r.itemId === deposit.itemId)
       .reduce((n, r) => n + r.delta, 0)
   ).toBe(totalOre);
+  console.info(
+    'HANDHELD_ORE_RECOVERY',
+    JSON.stringify({
+      strokes,
+      overburden,
+      oreUnits: totalOre,
+      reachedDepth: -lastY,
+      veinTopDepth: -(deposit.center.y + deposit.radius),
+      removedVolume: production.data.excavation?.removedVolume,
+    })
+  );
   const saved = JSON.parse(JSON.stringify(production.data));
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId(player);

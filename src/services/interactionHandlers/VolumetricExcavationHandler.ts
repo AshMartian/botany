@@ -15,7 +15,7 @@ import { productionItem } from '@/models/machines/Production';
 import { useColonyStore } from '@/stores/colonyStore';
 
 export class VolumetricExcavationHandler implements InteractionHandler {
-  readonly icon = 'auger';
+  readonly icon = 'auger' as const;
   priority = 25;
   private pending = false;
   private cooling?: { readyAt: number; durationMs: number };
@@ -28,7 +28,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       (!!hit.pickedMesh.metadata?.isTerrainChunk || !!hit.pickedMesh.metadata?.volumetricTerrain)
     );
   }
-  getActions(_hit?: PickingInfo | null) {
+  getActions(hit?: PickingInfo | null) {
     const readyAt = useProductionStore().data.excavation?.manualReadyAt ?? 0;
     const remainingMs = Math.max(0, readyAt - Date.now());
     // Older saves retain the authoritative deadline. Latch its remaining span
@@ -36,12 +36,22 @@ export class VolumetricExcavationHandler implements InteractionHandler {
     if (remainingMs > 0 && this.cooling?.readyAt !== readyAt)
       this.cooling = { readyAt, durationMs: remainingMs };
     const pending = this.pending || !useProductionStore().ready;
+    const warning = hit?.pickedPoint
+      ? rootWarning(
+          excavationRoots(
+            useProductionStore().data.biology,
+            engineToOre(hit.pickedPoint),
+            useExcavationToolStore().radius
+          ).length
+        )
+      : '';
     return [
       {
         text: 'Bore',
         displayText: 'Bore',
         icon: this.icon,
         resourceIntent: 'auger',
+        detail: warning || undefined,
         disabled: pending || remainingMs > 0,
         cooldown: pending
           ? { readyAt: 0, durationMs: 0, pending: true }
