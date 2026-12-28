@@ -36,7 +36,7 @@ it('navigates PV Cell → Wafer → Silicon → raw with no crafting and restore
   const raw = view.getByRole('button', { name: 'How to make Silica Ore' }).closest('tr')!;
   await fireEvent.click(within(raw).getAllByRole('cell')[0]);
   expect(view.getByRole('heading', { name: 'Silica Ore' })).toBeVisible();
-  expect(view.getByText(/Survey from Terr-A within 48 m/)).toBeVisible();
+  expect(view.getByText(/Equip a Portable Scanner and survey the ground/)).toBeVisible();
   expect(view.getByText('Ingredient steps · 4')).toBeVisible();
   await fireEvent.click(view.getByRole('button', { name: 'Back to Silicon' }));
   expect(view.getByRole('button', { name: 'Refine Silica Ore' })).toHaveAttribute(
