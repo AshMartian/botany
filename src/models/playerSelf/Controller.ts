@@ -3,7 +3,7 @@ import { crosshairService } from '@/services/CrosshairService';
 import { CameraDrag, isMovementBlocked } from './ControllerJoystick';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import type { Scene } from '@babylonjs/core';
-import {useSurveyToolStore} from '@/stores/surveyToolStore';
+import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { acceptsShortcut, gameplayCode } from './GameplayKeyboard';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -21,7 +21,19 @@ export function tapGameplayMouse(button: number): void {
     crosshairService.interact(['F', 'R', 'X'][button]);
   } else if (button === 1) {
     if (globalThis.camera) globalThis.camera.zoomFactor = 1;
-  } else crosshairService.interact(button === 0 ? 'F' : 'E');
+  } else {
+    const action = usePlayerStore().interactions.find((a) => a.key === (button === 0 ? 'F' : 'E'));
+    const held = useInventoryStore().loadout.hand?.id;
+    if (
+      button === 0 &&
+      ['pickaxe', 'shovel', 'auger', 'scanner', 'survey_controller'].includes(held ?? '') &&
+      !['console', 'manage', 'edit', 'power', 'transfer', 'load', 'cargo'].includes(
+        action?.icon ?? ''
+      )
+    )
+      return;
+    crosshairService.interact(button === 0 ? 'F' : 'E');
+  }
 }
 
 export default class Controller {
@@ -131,7 +143,12 @@ export default class Controller {
       else buildings.openConstruction();
     } else if (/^Digit[1-9]$/.test(code)) {
       inventory.setActiveHotbarSlot(Number(code.slice(-1)) - 1);
-    } else if(code==='KeyR'&&!buildings.isPlacing&&inventory.loadout.hand?.id==='scanner'){useSurveyToolStore().cycle();
+    } else if (
+      code === 'KeyR' &&
+      !buildings.isPlacing &&
+      inventory.loadout.hand?.id === 'scanner'
+    ) {
+      useSurveyToolStore().cycle();
     } else if (code === 'KeyR' && !buildings.isPlacing && inventory.loadout.hand?.id === 'shovel') {
       inventory.cycleShovel();
     } else if (/^Key[A-Z]$/.test(code)) {

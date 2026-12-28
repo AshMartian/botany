@@ -720,6 +720,12 @@ export const useInventoryStore = defineStore('inventory', {
     // Remove an item from the inventory
     async removeItem(playerId: string, stackId: string) {
       return enqueueInventory(this, async () => {
+        const { useProductionStore } = await import('./productionStore');
+        const production = useProductionStore();
+        if (production.data.surveyEquipment?.devices[stackId]?.mission) {
+          production.message = 'Recall this survey scout before removing it.';
+          return;
+        }
         markMutation(this);
         const resolved = this.resolvePlayerId(playerId);
         if (!resolved.ok) {

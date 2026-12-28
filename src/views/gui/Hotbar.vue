@@ -29,7 +29,7 @@
           :item="getItemAtPosition('hotbar', slotIndex - 1)!"
           :slot-number="slotIndex"
           :show-slot-number="true"
-          :removable="true"
+          :removable="inInventory"
           :slot-id="'hotbar-' + (slotIndex - 1)"
           :is-hotbar-item="true"
           @remove="removeItemFromSlot(slotIndex - 1)"
@@ -44,7 +44,6 @@
 
     <Teleport to="body">
       <SurveyField v-if="!inInventory" />
-      <ToolSettingsOverlay v-if="!inInventory" />
       <div
         v-if="!inInventory && !inventory.isOpen && !machine.workshop && (pack || inventory.gliding)"
         class="gear-status no_focus_game"
@@ -66,7 +65,6 @@
 
 <script lang="ts">
 import SurveyField from './SurveyField.vue';
-import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import { jets, gearId, equipment } from '@/models/inventory/Equipment';
 import { defineComponent, computed, ref } from 'vue';
 import InventoryItem from './InventoryItem.vue';
@@ -81,7 +79,6 @@ export default defineComponent({
 
   components: {
     SurveyField,
-    ToolSettingsOverlay,
     InventoryItem,
     ItemTooltip,
   },

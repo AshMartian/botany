@@ -2,6 +2,7 @@ import { Scene as BabylonScene } from '@babylonjs/core';
 import { useAppStore } from '@/stores/appStore';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import { miniMapView } from './MiniMapView';
+import { hudMapLayout } from './HudMapLayout';
 import WorldManager from './WorldManager';
 import { AdvancedDynamicTexture, Image, Control, Rectangle, TextBlock, Grid } from '@babylonjs/gui';
 
@@ -49,18 +50,32 @@ export default class MiniMap {
       if (canvas?.clientWidth) this.advancedTexture.idealWidth = canvas.clientWidth;
       const bar = mobile && document.getElementById('top_bar');
       const style = bar && getComputedStyle(bar);
-      const top = mobile ? (style ? parseFloat(style.paddingTop) : 8) + 58 : 10;
+      const insetTop = mobile ? (style ? parseFloat(style.paddingTop) : 8) : 10;
       const right = mobile ? (style ? parseFloat(style.paddingRight) : 12) : 10;
+      const menu = mobile
+        ? document.querySelector('.touch-dock')?.getBoundingClientRect()
+        : undefined;
+      const { top, bottom } = hudMapLayout(
+        canvas?.clientWidth ?? innerWidth,
+        this.mapSize,
+        { top: insetTop, right },
+        menu
+      );
       this.mapContainer.top = top + 'px';
       this.mapContainer.left = -right + 'px';
       // Babylon's position getters include render scaling. Share the original
-      // CSS pixels with the tool panel, which is teleported to body.
-      document.body.style.setProperty('--minimap-bottom', top + this.mapSize + 'px');
+      // CSS pixels with the shared tool and action dock in the DOM.
+      document.body.style.setProperty('--minimap-bottom', bottom + 'px');
       document.body.style.setProperty('--minimap-right', right + 'px');
     };
     align();
     const resize = engine.onResizeObservable.add(align);
+    const menu = document.querySelector('.touch-dock');
+    const menuResize =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(align) : undefined;
+    if (menu) menuResize?.observe(menu);
     scene.onDisposeObservable.addOnce(() => {
+      menuResize?.disconnect();
       engine.onResizeObservable.remove(resize);
       document.body.style.removeProperty('--minimap-bottom');
       document.body.style.removeProperty('--minimap-right');
