@@ -15,6 +15,7 @@ const props = defineProps<{
   title: string;
   modelValue?: string;
   draggable?: boolean;
+  inspector?: boolean;
   backLabel?: string;
   clearRadius?: number;
   labels?: 'auto' | 'all' | 'none';
@@ -269,15 +270,21 @@ function select(p: SpatialPoint, e: MouseEvent) {
       </button>
     </div>
   </Teleport>
-  <section ref="panel" class="editor" data-testid="spatial-editor" :aria-label="title">
-    <div class="bar">
+  <section
+    ref="panel"
+    class="editor"
+    :class="{ 'inspector-body': inspector }"
+    data-testid="spatial-editor"
+    :aria-label="title"
+  >
+    <div v-if="!inspector" class="bar">
       <button type="button" :aria-label="backLabel ?? 'Back to machine'" @click="$emit('back')">
         <WorldBuildIcon name="back" /></button
       ><strong>{{ title }}</strong
       ><slot name="actions" />
     </div>
-    <slot name="before" />
-    <div v-if="points.length" class="rows" :class="{ dense: points.length > 6 }">
+    <template v-if="!inspector"><slot name="before" /></template>
+    <div v-if="points.length && !inspector" class="rows" :class="{ dense: points.length > 6 }">
       <button
         v-for="p in points"
         :key="p.id"
@@ -368,6 +375,14 @@ function select(p: SpatialPoint, e: MouseEvent) {
   font-size: 14px;
   color: #e2f8ff;
   text-align: left;
+}
+.editor.inspector-body {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
 }
 .bar,
 .rows {

@@ -1913,6 +1913,13 @@ function up(e: PointerEvent, cancel = false) {
 const sharedInspector = computed(
   () => mode.value === 'inspect' && !!station.value && !tracked.value && !spatialMode.value
 );
+const featureInspector = computed(
+  () =>
+    mode.value === 'inspect' &&
+    !!station.value &&
+    !tracked.value &&
+    spatialMode.value === 'features'
+);
 const inspectorSession = computed(() =>
   station.value ? inspector.session(station.value.id) : undefined
 );
@@ -1938,7 +1945,7 @@ watch(
   { immediate: true }
 );
 watch(
-  () => inspectorSession.value?.collapsed,
+  () => [inspectorSession.value?.collapsed, inspectorSession.value?.expanded],
   () => void nextTick(resize)
 );
 // The optical centre follows the visible inspector. Keep the canvas full bleed.
@@ -1977,10 +1984,11 @@ function resize() {
   refresh();
 }
 function key(e: KeyboardEvent) {
-  if (buildings.isBuildModeActive) return;
+  if (buildings.isBuildModeActive || e.defaultPrevented) return;
   if (e.code === 'Escape' && document.querySelector('.catalog-card.carrying')) return;
   // Let automation controls receive their own key events before the world capture handler.
   const target = e.target as HTMLElement | null;
+  if (target?.closest?.('.building-inspector') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
   if (
     target?.closest?.('.icon-select-popup') ||
@@ -2087,7 +2095,7 @@ onBeforeUnmount(() => {
     class="world"
     :inert="buildings.isBuildModeActive"
     :class="{
-      'has-inspector': sharedInspector,
+      'has-inspector': sharedInspector || featureInspector,
       spatial: floorOpen,
       balancing: floorOpen || (mode === 'inspect' && forks.length > 0),
       marketplace: marketOpen,
@@ -2135,9 +2143,7 @@ onBeforeUnmount(() => {
         <g :transform="footprint.label">
           <rect x="-59" y="-12" width="118" height="24" rx="6" fill="#081723" />
           <text text-anchor="middle" y="4" fill="currentColor">
-            {{
-              buildings.canPlace ? 'Ready' : buildings.canPlan && plannable ? 'Plan' : 'Preview'
-            }}
+            {{ buildings.canPlace ? 'Ready' : buildings.canPlan && plannable ? 'Plan' : 'Preview' }}
             · {{ footprint.distance }} m
           </text>
         </g>
@@ -2449,14 +2455,14 @@ onBeforeUnmount(() => {
       class="glass command-panel"
       ref="commandPanel"
       :class="{
-        expanded: sharedInspector ? inspectorSession?.expanded : dockExpanded,
-        minimized: sharedInspector ? inspectorSession?.collapsed : minimized,
+        expanded: sharedInspector || featureInspector ? inspectorSession?.expanded : dockExpanded,
+        minimized: sharedInspector || featureInspector ? inspectorSession?.collapsed : minimized,
       }"
       role="complementary"
       aria-label="Site inspector"
       data-testid="command-panel"
     >
-      <div v-if="!sharedInspector" class="dock-bar">
+      <div v-if="!sharedInspector && !featureInspector" class="dock-bar">
         <button
           type="button"
           :aria-expanded="!minimized"
@@ -4333,8 +4339,9 @@ footer :deep(.row + .row),
 </style>
 
 <style scoped>
-.world.has-inspector > footer.command-panel {
+#level .world.has-inspector > footer.command-panel.command-panel {
   position: absolute;
+  transform: none;
   top: 68px;
   bottom: max(8px, env(safe-area-inset-bottom));
   right: max(8px, env(safe-area-inset-right));
@@ -4348,31 +4355,44 @@ footer :deep(.row + .row),
   overflow: hidden;
   box-sizing: border-box;
 }
-.world.has-inspector > footer.command-panel.expanded {
+#level .world.has-inspector > footer.command-panel.command-panel.expanded {
   width: min(640px, calc(100vw - 16px));
 }
-.world.has-inspector > footer.command-panel.minimized {
+#level .world.has-inspector > footer.command-panel.command-panel.minimized {
   bottom: auto;
   max-height: none;
   height: auto;
 }
-.world.has-inspector > footer.command-panel.minimized > :not(.dock-bar) {
+#level .world.has-inspector > footer.command-panel.command-panel.minimized > :not(.dock-bar) {
   visibility: visible;
 }
-.world.has-inspector > footer.command-panel :deep(.building-inspector) {
+#level .world.has-inspector > footer.command-panel.command-panel :deep(.building-inspector) {
   flex: 1;
   min-height: 0;
 }
-.world.has-inspector > footer.command-panel :deep(.inspector-content) {
+#level .world.has-inspector > footer.command-panel.command-panel :deep(.inspector-content) {
   overflow: auto;
 }
-.world.has-inspector > footer.command-panel :deep(.station-body) {
+#level .world.has-inspector > footer.command-panel.command-panel :deep(.station-body) {
   overflow: visible;
   max-height: none;
 }
 @media (max-height: 460px) {
-  .world.has-inspector > footer.command-panel {
+  #level .world.has-inspector > footer.command-panel.command-panel {
     top: 56px;
   }
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  #level .world.has-inspector:has(.building-inspector:not(.collapsed)) > .navigation {
+    visibility: hidden;
+  }
+}
+#level .world.has-inspector :deep(.quantity-entry input[type='number']) {
+  width: 100%;
+}
+#level .world.has-inspector > footer.command-panel > :deep(.editor) {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
 }
 </style>

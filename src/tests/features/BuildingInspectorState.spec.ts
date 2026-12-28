@@ -57,6 +57,8 @@ it('gives custom SDK actions an explicit site context without switching active c
   MachineRegistry.register({
     blueprintId,
     title: 'Extension',
+    subtitle: 'Explicit test action',
+    category: 'utilities',
     ports: [],
     widgets: [],
     onAction: action,

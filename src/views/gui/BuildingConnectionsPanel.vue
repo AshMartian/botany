@@ -19,7 +19,7 @@ import type { LineKind } from '@/models/building/SitePlan';
 import { buildingConnections } from '@/models/machines/BuildingCapabilities';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{ site: PlacedBuildingData }>();
-const emit = defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string] }>();
+defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string] }>();
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   colony = useColonyStore(),

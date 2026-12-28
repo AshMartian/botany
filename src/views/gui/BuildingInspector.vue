@@ -56,7 +56,7 @@ const status = computed(() =>
 const tabs = computed(() => [
   { id: 'operate' as const, label: 'Operate', icon: 'console' },
   ...(caps.value.inventory
-    ? [{ id: 'inventory' as const, label: 'Inventory', icon: 'storage' }]
+    ? [{ id: 'inventory' as const, label: 'Inventory', icon: 'cargo' }]
     : []),
   { id: 'connections' as const, label: 'Connections', icon: 'connect' },
   { id: 'manage' as const, label: 'Manage', icon: 'settings' },
@@ -139,7 +139,9 @@ function shortcut(event: KeyboardEvent) {
   session.value.collapsed = false;
   select(tab);
   if (operation) session.value.operation = operation;
-  void nextTick(() => document.getElementById(tabId(tab!))?.focus({ preventScroll: true }));
+  void nextTick(() =>
+    document.getElementById(tabId(session.value.tab))?.focus({ preventScroll: true })
+  );
 }
 onMounted(() => window.addEventListener('keydown', shortcut, true));
 onBeforeUnmount(() => window.removeEventListener('keydown', shortcut, true));

@@ -7,6 +7,8 @@ import MachineIdentity from './MachineIdentity.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
 import ServicePanel from './ServicePanel.vue';
 import RecoveryPanel from './RecoveryPanel.vue';
+import TransitDesigner from './TransitDesigner.vue';
+import { district } from '@/services/DistrictRoutes';
 const props = defineProps<{ site: PlacedBuildingData }>();
 const recovery = useRecoveryStore();
 const confirming = ref(false),
@@ -38,6 +40,7 @@ async function dismantle() {
       v-if="site.blueprintId !== 'hauler_01'"
       :site-id="site.id"
     />
+    <TransitDesigner v-if="district(site)" :site="site" />
     <details>
       <summary>Recover and dismantle</summary>
       <p>

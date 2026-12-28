@@ -10,7 +10,7 @@ for (const screen of [
   test(`shared building inspector keeps drafts, material actions and right-side tabs usable on ${screen.name}`, async ({
     browser,
   }, info) => {
-    test.setTimeout(150000);
+    test.setTimeout(240000);
     const context = await browser.newContext({
       viewport: { width: screen.width, height: screen.height },
       hasTouch: screen.touch,
@@ -86,6 +86,16 @@ for (const screen of [
     await expect(inspector.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue(
       '7'
     );
+    const cameraBefore = await page.evaluate(() =>
+      (window as any).scene.activeCamera.position.asArray()
+    );
+    await inspector.getByRole('tab', { name: 'Operate', exact: true }).focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(inspector.getByRole('tab', { name: 'Inventory', exact: true })).toBeFocused();
+    expect(
+      await page.evaluate(() => (window as any).scene.activeCamera.position.asArray())
+    ).toEqual(cameraBefore);
+    await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await inspector.getByRole('button', { name: 'Craft', exact: true }).click();
     const recipe = inspector.getByRole('combobox', { name: 'Craft recipe', exact: true });
     await recipe.click();
@@ -99,44 +109,93 @@ for (const screen of [
         })
       )
       .toBe(3);
+    console.log(screen.name + ': paid craft complete; auditing tabs');
     const measurements: any[] = [];
     for (const name of ['Operate', 'Inventory', 'Connections', 'Manage']) {
       await inspector.getByRole('tab', { name, exact: true }).click();
-      for (const control of await inspector
-        .locator('button,input:not([type=checkbox]),summary')
-        .all()) {
-        if (!(await control.isVisible())) continue;
-        await control.scrollIntoViewIfNeeded();
-        const box = await control.boundingBox();
-        if (!box) throw Error('Missing control');
-        expect(
-          box.height,
-          `${name} ${(await control.getAttribute('aria-label')) || (await control.textContent())}`
-        ).toBeGreaterThanOrEqual(43.9);
-        expect(box.x).toBeGreaterThanOrEqual(-0.5);
-        expect(box.x + box.width).toBeLessThanOrEqual(screen.width + 0.5);
-        expect(
-          await control.evaluate((el) => {
-            const r = el.getBoundingClientRect(),
-              hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-            return hit === el || (!!hit && el.contains(hit));
-          })
-        ).toBe(true);
-        measurements.push({
-          tab: name,
-          text: (
-            (await control.getAttribute('aria-label')) || (await control.textContent())
-          )?.trim(),
-          ...box,
-        });
+      if (name === 'Manage')
+        await inspector.locator('summary').filter({ hasText: 'Recover and dismantle' }).click();
+      const checked = await inspector.evaluate(async (root) => {
+        const result = [];
+        for (const el of root.querySelectorAll<HTMLElement>(
+          'button,input:not([type=checkbox]),summary'
+        )) {
+          if (!el.getClientRects().length) continue;
+          if (
+            [...root.querySelectorAll('details:not([open])')].some(
+              (d) => d.contains(el) && !d.querySelector(':scope > summary')?.contains(el)
+            )
+          )
+            continue;
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+          const r = el.getBoundingClientRect(),
+            hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          result.push({
+            text: (el.getAttribute('aria-label') || el.textContent || '').trim(),
+            x: r.x,
+            y: r.y,
+            width: r.width,
+            height: r.height,
+            hit: hit === el || (!!hit && el.contains(hit)),
+          });
+        }
+        return result;
+      });
+      for (const control of checked) {
+        expect(control.height, name + ': ' + control.text).toBeGreaterThanOrEqual(43.9);
+        expect(control.x, name + ': ' + control.text).toBeGreaterThanOrEqual(-0.5);
+        expect(control.x + control.width, name + ': ' + control.text).toBeLessThanOrEqual(
+          screen.width + 0.5
+        );
+        expect(control.hit, name + ': ' + control.text).toBe(true);
       }
+      measurements.push({ tab: name, controls: checked });
       await page.screenshot({ path: info.outputPath(`${screen.name}-${name}.png`) });
     }
+    await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
+    await world.getByTestId('open-structure-plan').click();
+    await expect(world.getByTestId('structure-plan')).toBeVisible();
+    inspector = world.getByTestId('building-inspector');
+    await expect(inspector).toHaveCount(1);
+    await inspector
+      .getByRole('button', { name: 'Collapse building inspector', exact: true })
+      .click();
+    await page.locator('[data-spatial-point="cargo"]').click();
+    await expect(inspector.getByRole('tab', { name: 'Inventory', exact: true })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(
+      await inspector.locator('.inspector-content').evaluate((el) => el.clientHeight)
+    ).toBeGreaterThan(80);
+    await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveValue(
+      '5'
+    );
+    await page.screenshot({ path: info.outputPath(`${screen.name}-spatial-inventory.png`) });
+    const expand = inspector.getByRole('button', {
+      name: 'Expand building inspector',
+      exact: true,
+    });
+    if (await expand.isVisible()) await expand.click();
+    else
+      await inspector
+        .getByRole('button', { name: 'Shrink building inspector', exact: true })
+        .click();
+    // Expanding returns to the same inspector; shrinking remains in the feature view.
+    if (await world.getByTestId('structure-plan').isVisible()) {
+      await inspector
+        .getByRole('button', { name: 'Expand building inspector', exact: true })
+        .click();
+    }
+    await expect(world.getByTestId('structure-plan')).toBeHidden();
+    await inspector.getByRole('tab', { name: 'Manage', exact: true }).click();
     expect(await inspector.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
       1
     );
     const bounds = await inspector.boundingBox();
-    expect(bounds!.x + bounds!.width).toBeGreaterThan(screen.width - 20);
+    if (!bounds) throw Error('Missing inspector bounds');
+    expect(bounds.x + bounds.width).toBeGreaterThan(screen.width - 20);
     await inspector
       .getByRole('button', { name: 'Collapse building inspector', exact: true })
       .click();

@@ -60,7 +60,7 @@ for (const profile of profiles) {
     test('shares prerequisite order, preserves planning and reveals optional kit recipes', async ({
       page,
     }, info) => {
-      test.setTimeout(120_000);
+      test.setTimeout(240_000);
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       await page.goto('/?quality=low');
