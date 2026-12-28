@@ -1,8 +1,12 @@
 <template>
-  <aside class="gameplay-action-dock no_focus_game" aria-label="Tools and target actions">
+  <div
+    class="gameplay-action-dock no_focus_game"
+    role="group"
+    aria-label="Tools and target actions"
+  >
     <ToolSettingsOverlay />
     <CrosshairTooltip docked :placement="!!buildings.placementError" />
-  </aside>
+  </div>
 </template>
 <script setup lang="ts">
 import { useBuildingStore } from '@/stores/buildingStore';
