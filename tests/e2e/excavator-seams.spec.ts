@@ -117,16 +117,18 @@ for (const boundary of ['sector', 'chunk'] as const)
       camera.setTarget(new V(center.x, center.y - 0.6, center.z));
       camera.minZ = 0.1;
       scene.activeCamera = camera;
-      // Keep joins exposed rather than allowing weather haze to hide a seam.
+      // Hold clear geometry views; the regular powered case retains natural weather.
       scene.onBeforeRenderObservable.add(() => {
-        scene.fogDensity = 0.002;
+        scene.fogMode = 0;
+        scene.fogEnd = 800;
+        scene.fogDensity = 0;
       });
       const sun = scene.lights.find((l) => (l as any).getShadowGenerator?.());
       if (sun) (sun as any).direction.set(0.8, -0.15, 0.5).normalize();
       return {
         center,
         boundary,
-        geometryReviewFogDensity: 0.002,
+        geometryReviewFogDensity: 0,
         viewOrigin: { ...origin },
         address: { x: cx, z: cz },
         patches: Object.keys(patches),
@@ -228,9 +230,11 @@ for (const boundary of ['sector', 'chunk'] as const)
         camera.setTarget(target);
         camera.minZ = 0.1;
         scene.activeCamera = camera;
-        // Keep joins exposed rather than allowing weather haze to hide a seam.
+        // Hold clear geometry views; the regular powered case retains natural weather.
         scene.onBeforeRenderObservable.add(() => {
-          scene.fogDensity = 0.002;
+          scene.fogMode = 0;
+          scene.fogEnd = 800;
+          scene.fogDensity = 0;
         });
       }, fixture);
       await ready(page);

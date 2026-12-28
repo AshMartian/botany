@@ -10,11 +10,12 @@ describe('bounded overlapping backhoe benches', () => {
   const source = { x: 100, y: 20, z: -80 };
   it('starts with a shallow bucket, overlaps adjacent swaths and descends below the surface', () => {
     const first = backhoeStroke(source, 0, 0, 20)!;
-    expect(first.center.y - first.radius).toBeCloseTo(19.75);
-    expect(first.radius).toBeLessThan(1.4);
+    expect(first.center.y - first.radius).toBeCloseTo(19.85);
+    expect(first.radius).toBeLessThanOrEqual(0.65);
+    expect(BACKHOE_STROKES).toBeLessThanOrEqual(256);
     // Transverse/vertical cell corners must lie inside a cut, unlike the old 2 m sphere grid.
-    expect(Math.hypot(1.5 / 2, 0.6 / 2)).toBeLessThan(first.radius);
-    expect(2 * Math.hypot(first.axis.x, first.axis.z)).toBeGreaterThan(1.4);
+    expect(Math.hypot(0.85 / 2, 0.35 / 2)).toBeLessThan(first.radius);
+    expect(2 * Math.hypot(first.axis.x, first.axis.z)).toBeGreaterThan(0.9);
     const last = backhoeStroke(source, 0, BACKHOE_STROKES - 1, 20)!;
     expect(last.center.y - last.radius).toBeCloseTo(14);
     expect(backhoeStroke(source, 0, BACKHOE_STROKES, 20)).toBeUndefined();
@@ -29,7 +30,7 @@ describe('bounded overlapping backhoe benches', () => {
       if (a.reachable) {
         expect(
           Math.hypot(a.center.x - source.x, a.center.y - source.y - 1.2, a.center.z - source.z) +
-            1.7
+            1.2
         ).toBeLessThanOrEqual(BACKHOE_REACH);
         deep = Math.max(deep, a.depth);
       }

@@ -669,6 +669,86 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(() => service.cut(newProduction(), { x: 4, y: 0, z: 4 }, 1, true)).toThrow(/preparing/);
   });
 
+  it('repairs an old unsupported island through the real save transaction without awarding resources', async () => {
+    usePlayerStore().selfPlayerId = 'support-restore';
+    const inventory = useInventoryStore();
+    await inventory.initializeInventory('support-restore');
+    const production = useProductionStore();
+    const patch = {
+      key: '0:0:0:0',
+      origin: { x: 0, y: -10, z: 0 },
+      width: 8,
+      depth: 8,
+      nx: 9,
+      nz: 9,
+      heights: Array(81).fill(0),
+      chunkX: 0,
+      chunkZ: 0,
+      resolution: 17,
+      gridX: 0,
+      gridZ: 0,
+      cuts: [
+        ...[
+          [0, -2, 0],
+          [1, 2, 0],
+          [2, 0, -2],
+          [3, 0, 2],
+        ].map(([i, dx, dz]) => ({
+          id: `legacy-trench${i}`,
+          center: { x: 4 + dx, y: -1, z: 4 + dz },
+          radius: 1.5,
+          axis: { x: 0, y: 2, z: 0 },
+        })),
+        { id: 'legacy-undercut', center: { x: 4, y: -2.5, z: 4 }, radius: 1.5 },
+      ],
+    };
+    await production.transact(({ production: p }) => {
+      p.excavation = {
+        ...newExcavation(),
+        patches: { [patch.key]: patch },
+        removedVolume: 88,
+        manualRemainder: 0.75,
+        autoOrdinal: { legacy: 37 },
+        autoRemainder: { '0:0': 2.125 },
+      };
+      p.groundSpent['regolith-v1:0:0'] = 17;
+      (p.groundCapacity ??= {})['regolith-v1:0:0'] = 48;
+      return 'Existing saved cave';
+    });
+    const before = JSON.parse(JSON.stringify(production.data));
+    const items = JSON.stringify(inventory.items);
+    sync();
+    for (
+      let i = 0;
+      i < 100 && !production.data.excavation?.patches[patch.key].settlements?.length;
+      i++
+    )
+      await new Promise((r) => setTimeout(r, 5));
+    while (production.busy) await new Promise((r) => setTimeout(r, 5));
+    expect(production.data.excavation?.patches[patch.key].settlements?.length).toBeGreaterThan(0);
+    expect(production.data.excavation?.patches[patch.key].cuts).toEqual(patch.cuts);
+    expect(production.data.excavation?.removedVolume).toBe(88);
+    expect(production.data.excavation?.manualRemainder).toBe(0.75);
+    expect(production.data.excavation?.autoOrdinal).toEqual({ legacy: 37 });
+    expect(production.data.groundSpent).toEqual(before.groundSpent);
+    expect(production.data.groundCapacity).toEqual(before.groundCapacity);
+    expect(production.data.ore).toEqual(before.ore);
+    expect(JSON.stringify(inventory.items)).toBe(items);
+    const saved = JSON.parse(JSON.stringify(production.data.excavation));
+    await production.load();
+    expect(production.data.excavation).toEqual(saved);
+  });
+
+  it('does no cave serialization or geometry allocation on unchanged render frames', () => {
+    commit(4, -4, 4, 2);
+    const geometry = volumes().map((m) => m.getVerticesData('position'));
+    const stringify = vi.spyOn(JSON, 'stringify');
+    for (let i = 0; i < 60; i++) sync();
+    expect(stringify).not.toHaveBeenCalled();
+    stringify.mockRestore();
+    expect(volumes().map((m) => m.getVerticesData('position'))).toEqual(geometry);
+  });
+
   it('backhoe takes one shallow physical stroke per cycle and fills diagonal gaps between swaths', () => {
     const site: ProductionSite = {
       id: 'bench',
@@ -686,19 +766,19 @@ describe('ExcavationService real NullEngine integration', () => {
       new Set(
         Object.values(production.excavation?.patches ?? {}).flatMap((p) => p.cuts.map((c) => c.id))
       );
-    for (let i = 0; i < 100 && (production.excavation!.autoOrdinal[cursor] ?? 0) < 36; i++) {
+    for (let i = 0; i < 200 && (production.excavation!.autoOrdinal[cursor] ?? 0) < 80; i++) {
       const before = ids(),
         volume = production.excavation!.removedVolume;
       service.automateWork(site, production);
       expect([...ids()].filter((id) => !before.has(id)).length).toBeLessThanOrEqual(1);
-      expect(production.excavation!.removedVolume - volume).toBeLessThan(4.1);
+      expect(production.excavation!.removedVolume - volume).toBeLessThan(1.5);
     }
-    expect(production.excavation!.autoOrdinal[cursor]).toBeGreaterThanOrEqual(36);
+    expect(production.excavation!.autoOrdinal[cursor]).toBeGreaterThanOrEqual(80);
     useProductionStore().data = production;
     sync();
     // These are the transverse midpoints where the old sphere lattice left needles.
-    for (const x of [3.5, 5, 6.5])
-      for (const z of [7.9, 9.3]) {
+    for (const x of [4.15, 5, 5.85])
+      for (const z of [7.05, 7.95]) {
         const hit = scene.pickWithRay(
           new Ray(new Vector3(x, 2, z), Vector3.Down(), 40),
           (m) => !!m.metadata?.volumetricTerrain
@@ -733,7 +813,7 @@ describe('ExcavationService real NullEngine integration', () => {
     const cursor = backhoeWorkKey(site.id, site.position);
     for (
       let i = 0;
-      i < 250 && (production.excavation!.autoOrdinal[cursor] ?? 0) < BACKHOE_STROKES;
+      i < 750 && (production.excavation!.autoOrdinal[cursor] ?? 0) < BACKHOE_STROKES;
       i++
     ) {
       service.automateWork(site, production);
@@ -747,7 +827,19 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(Math.min(...cuts.filter((c) => c.axis).map((c) => c.center.y - c.radius))).toBeLessThan(
       -5.5
     );
-  });
+    useProductionStore().data = production;
+    sync();
+    // A dense interior cross-section must reach the deep floor everywhere,
+    // not merely at brush centers; narrow leftover needles fail this test.
+    for (const dx of [-0.85, -0.425, 0, 0.425, 0.85])
+      for (const dz of [3.8, 4.15, 4.5, 4.85, 5.2]) {
+        const hit = scene.pickWithRay(
+          new Ray(new Vector3(site.position.x + dx, 2, site.position.z + dz), Vector3.Down(), 40),
+          (m) => !!m.metadata?.volumetricTerrain
+        );
+        expect(hit?.pickedPoint?.y).toBeLessThan(-5.25);
+      }
+  }, 20000);
 
   it('spaces physical backhoe work at powered cycles without granting fractional rock as output', () => {
     const production = newProduction(),
@@ -1028,7 +1120,7 @@ describe('ExcavationService real NullEngine integration', () => {
       );
       let collected = 0;
       const began = performance.now();
-      for (let cycle = 0; cycle < 300; cycle++) {
+      for (let cycle = 0; cycle < 750; cycle++) {
         for (let tick = 0; tick < 5; tick++)
           advanceProduction(
             state,

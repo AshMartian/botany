@@ -31,8 +31,7 @@ export default defineConfig({
   webServer: process.env.EXCAVATOR_URL
     ? undefined
     : {
-        command:
-          'VUE_APP_RESOURCES_PATH=/resources/ npm run dev -- --host 127.0.0.1 --port 4388 --strictPort',
+        command: 'VUE_APP_RESOURCES_PATH=/resources/ node scripts/qa/excavator-server.mjs',
         url: 'http://127.0.0.1:4388',
         reuseExistingServer: false,
         timeout: 60000,
