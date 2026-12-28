@@ -108,7 +108,9 @@ function moveItems() {
   itemId.value =
     stock.value[0]?.[0] ?? options.value.find((id) => carried.value[id] > 0) ?? options.value[0];
 }
-const recipes = CraftingRegistry.getAllRecipes();
+const recipes = computed(() => CraftingRegistry.getAllRecipes().filter(
+  (r) => !r.requiresFactory || props.site.blueprintId === 'industrial_factory_01'
+));
 const draftBaseline = ref({ recipe: '', batches: 0 });
 const recipe = ref(''),
   batches = ref(1),

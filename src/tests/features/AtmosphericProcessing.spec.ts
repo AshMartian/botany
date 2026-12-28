@@ -1,8 +1,5 @@
 import { expect, it } from 'vitest';
-import {
-  ATMOSPHERIC_PROCESSES,
-  atmosphericProcess,
-} from '@/models/machines/AtmosphericProcessing';
+import { ATMOSPHERIC_PROCESSES, atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import {
   advanceProduction,
   bufferCapacity,
@@ -12,6 +9,7 @@ import {
   type ProductionSite,
   type ProductionState,
 } from '@/models/machines/Production';
+import type { SiteLine } from '@/models/building/SitePlan';
 import { newExcavation } from '@/models/terrain/ExcavationState';
 import {
   bankOre,
@@ -236,31 +234,64 @@ it('preserves old ore, excavation, quarry and polar depletion histories through 
   state.completed = { extract_water: 3, refine_iron_ore: 7 };
   const polar = { 'historic-ice-cell': 19 };
   const history = JSON.stringify({
-    ore: state.ore, excavation: state.excavation, spent: state.groundSpent,
-    capacity: state.groundCapacity, completed: state.completed, polar,
+    ore: state.ore,
+    excavation: state.excavation,
+    spent: state.groundSpent,
+    capacity: state.groundCapacity,
+    completed: state.completed,
+    polar,
   });
   for (let i = 0; i < 60; i++) advanceProduction(state, [site], () => 1, polar);
   const restored = reload(state);
-  expect(JSON.stringify({
-    ore: restored.ore, excavation: restored.excavation, spent: restored.groundSpent,
-    capacity: restored.groundCapacity, completed: restored.completed, polar,
-  })).toBe(history);
+  expect(
+    JSON.stringify({
+      ore: restored.ore,
+      excavation: restored.excavation,
+      spent: restored.groundSpent,
+      capacity: restored.groundCapacity,
+      completed: restored.completed,
+      polar,
+    })
+  ).toBe(history);
 });
 
 const validLedger = () => ({
-  version: 1, cycles: 1, co2Captured: 1, coVented: 0,
-  waterConsumed: 2, waterRecycled: 2, workKwh: 0.3,
+  version: 1,
+  cycles: 1,
+  co2Captured: 1,
+  coVented: 0,
+  waterConsumed: 2,
+  waterRecycled: 2,
+  workKwh: 0.3,
 });
 it.each([
-  ['version', 2], ['cycles', -1], ['cycles', 0.5], ['cycles', Infinity],
-  ['co2Captured', -1], ['co2Captured', 0.5], ['coVented', NaN],
-  ['waterConsumed', -2], ['waterConsumed', 0.5], ['waterRecycled', -1],
-  ['workKwh', -1], ['workKwh', Infinity], ['workKwh', '0.3'],
+  ['version', 2],
+  ['cycles', -1],
+  ['cycles', 0.5],
+  ['cycles', Infinity],
+  ['co2Captured', -1],
+  ['co2Captured', 0.5],
+  ['coVented', NaN],
+  ['waterConsumed', -2],
+  ['waterConsumed', 0.5],
+  ['waterRecycled', -1],
+  ['workKwh', -1],
+  ['workKwh', Infinity],
+  ['workKwh', '0.3'],
 ])('refuses malformed atmospheric ledger %s=%s without replacing stock', (field, value) => {
   const { state } = setup('sabatier_01', { methane: 1, oxygen: 2 });
-  const saved = { ...state, units: { plant: { ...state.units.plant, atmosphere: {
-    ...validLedger(), [field]: value,
-  } } } };
+  const saved = {
+    ...state,
+    units: {
+      plant: {
+        ...state.units.plant,
+        atmosphere: {
+          ...validLedger(),
+          [field]: value,
+        },
+      },
+    },
+  };
   const before = structuredClone(saved);
   expect(() => restoreProduction(saved)).toThrow();
   expect(saved).toEqual(before);
@@ -275,3 +306,99 @@ it.each([null, [], {}, { ...validLedger(), waterRecycled: undefined }])(
     expect(saved.units.plant.stock).toEqual({ water: 2 });
   }
 );
+
+it.each(['moxie_01', 'sabatier_01'] as const)(
+  'exports actual %s gas products to factory buffers through the normal pipe simulation',
+  (id) => {
+    const { state, site } = setup(id, { water: 2 });
+    const oxygen: ProductionSite = {
+      id: 'oxygen',
+      blueprintId: 'industrial_factory_01',
+      position: { x: 20, y: 0, z: 0 },
+    };
+    const methane: ProductionSite = {
+      id: 'methane',
+      blueprintId: 'industrial_factory_01',
+      position: { x: 0, y: 0, z: 20 },
+    };
+    const line = (item: string): SiteLine => ({
+      id: item,
+      kind: 'pipe',
+      from: 'plant',
+      to: item,
+      item,
+      reserve: 0,
+      bends: [],
+      sections: 2,
+      fast: false,
+      progress: 0,
+      paused: false,
+    });
+    state.lines = [line('oxygen'), ...(id === 'sabatier_01' ? [line('methane')] : [])];
+    for (let i = 0; i < 80; i++) {
+      advanceProduction(state, [site, oxygen, methane], () => 1, {});
+      const cycles = state.units.plant.atmosphere?.cycles ?? 0;
+      for (const [item, perCycle] of Object.entries(ATMOSPHERIC_PROCESSES[id].outputs)) {
+        const total = stock(state, item) + (state.units[item]?.stock[item] ?? 0);
+        expect(total).toBe(cycles * perCycle);
+      }
+    }
+    expect(state.units.plant.atmosphere?.cycles).toBe(1);
+    expect(state.units.oxygen.stock.oxygen).toBe(id === 'moxie_01' ? 1 : 2);
+    expect(stock(state, 'oxygen')).toBe(0);
+    if (id === 'sabatier_01') expect(state.units.methane.stock.methane).toBe(1);
+    expect(JSON.stringify(reload(state))).toBe(JSON.stringify(state));
+  }
+);
+
+it('physically hauls only two net water units to Sabatier and retains their custody across reload', () => {
+  const fixture = setup('sabatier_01');
+  let state = fixture.state;
+  const bank: ProductionSite = {
+    id: 'bank',
+    blueprintId: 'replicator_01',
+    position: { x: -25, y: 0, z: 0 },
+  };
+  const truck: ProductionSite = {
+    id: 'truck',
+    blueprintId: 'hauler_01',
+    position: { x: -10, y: 0, z: 8 },
+  };
+  Object.assign(unitFor(state, 'bank'), { recipeId: 'melt_water_ice', stock: { water: 2 } });
+  unitFor(state, 'truck').autopilot = true;
+  let reloadedAboard = false;
+  for (let i = 0; i < 240; i++) {
+    advanceProduction(
+      state,
+      [fixture.site, bank, truck],
+      () => 1,
+      {},
+      {
+        engineOrigin: { x: 0, z: 0 },
+        ground: { sample: () => 0, obstacles: [] },
+      }
+    );
+    const cargo = state.units.truck.cargo;
+    if (cargo) {
+      expect(cargo).toMatchObject({ itemId: 'water', quantity: 2 });
+      if (!reloadedAboard) {
+        state = reload(state);
+        reloadedAboard = true;
+      }
+    }
+    expect(
+      stock(state, 'water') +
+        (state.units.bank.stock.water ?? 0) +
+        (state.units.truck.cargo?.quantity ?? 0) +
+        (state.units.plant.atmosphere?.waterConsumed ?? 0)
+    ).toBe(2);
+  }
+  expect(reloadedAboard).toBe(true);
+  expect(state.hauled).toBe(2);
+  expect(state.units.plant.atmosphere?.cycles).toBe(1);
+  expect(stock(state, 'water')).toBe(0);
+  expect(stock(state, 'methane')).toBe(1);
+  expect(stock(state, 'oxygen')).toBe(2);
+  expect(state.units.truck.cargo).toBeUndefined();
+  expect(JSON.stringify(reload(state))).toBe(JSON.stringify(state));
+});
