@@ -47,9 +47,8 @@ for (const screen of [
         });
       const before = await stock();
       if (screen.touch) {
-        await page.getByTestId('tracked-quest').tap();
-        await page.getByRole('button', { name: 'Open build menu', exact: true }).tap();
-        await page.getByTestId('back-to-market').tap();
+        await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+        await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
       } else {
         await page.locator('#canvas').focus();
         await page.keyboard.press('b');
