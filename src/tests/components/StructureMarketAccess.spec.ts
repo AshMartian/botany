@@ -61,10 +61,10 @@ it('still disables cards and planning while the catalog is locked', async () => 
   const card = ui.getByTestId('blueprint-storage_depot_01') as HTMLButtonElement;
   expect(card.disabled).toBe(true);
   expect(card.getAttribute('aria-disabled')).toBe('true');
-  const plan = ui.getByRole('button', { name: 'Plan in 3D' }) as HTMLButtonElement;
-  expect(plan.disabled).toBe(true);
-  await fireEvent.click(card);
-  await fireEvent.click(plan);
+  expect(ui.queryByTestId('blueprint-cost')).toBeNull();
+  expect(ui.queryByRole('button', { name: 'Plan in 3D' })).toBeNull();
+  card.click();
+  expect(ui.queryByTestId('blueprint-cost')).toBeNull();
   expect(ui.emitted().choose).toBeUndefined();
 });
 

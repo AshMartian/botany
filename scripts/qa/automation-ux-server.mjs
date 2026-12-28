@@ -14,7 +14,11 @@ const server = await createServer({
       },
     },
   ],
-  server: { host: '127.0.0.1', port: 4282, strictPort: true },
+  server: {
+    host: '127.0.0.1',
+    port: Number(process.env.AUTOMATION_UX_PORT || 4282),
+    strictPort: true,
+  },
 });
 await server.listen();
 for (const signal of ['SIGINT', 'SIGTERM'])
