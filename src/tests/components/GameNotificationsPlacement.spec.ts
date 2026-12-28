@@ -1,0 +1,128 @@
+import '@/stores/terrainStore';
+import '@testing-library/jest-dom';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { cleanup, fireEvent, render } from '@testing-library/vue';
+import { nextTick } from 'vue';
+import GameNotifications from '@/views/gui/GameNotifications.vue';
+import { useNotificationStore } from '@/stores/notificationStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
+function rect(left: number, top: number, width: number, height: number): DOMRect {
+  return {
+    x: left,
+    y: top,
+    left,
+    top,
+    width,
+    height,
+    right: left + width,
+    bottom: top + height,
+    toJSON: () => ({}),
+  };
+}
+function obstacle(className: string, bounds: DOMRect) {
+  const node = document.createElement('div');
+  node.className = className;
+  node.dataset.fixtureObstacle = 'true';
+  node.getBoundingClientRect = () => bounds;
+  document.body.append(node);
+  return node;
+}
+beforeEach(() => {
+  vi.useFakeTimers();
+  setActivePinia(createPinia());
+  vi.stubGlobal('innerWidth', 390);
+  vi.stubGlobal('innerHeight', 844);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.classList.contains('game-notices') ? Math.min(318, innerWidth - 20) : 0;
+  });
+  const computedStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((element) => {
+    const style = computedStyle(element);
+    if (element.classList.contains('game-notices')) style.paddingBottom = '14px';
+    return style;
+  });
+});
+afterEach(() => {
+  cleanup();
+  document.querySelectorAll('[data-fixture-obstacle]').forEach((node) => node.remove());
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+async function mountNotice() {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Prepare the ore pipeline', 'ore-survey');
+  const view = render(GameNotifications);
+  await nextTick();
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(180);
+  return { view, notices };
+}
+function articleBounds(view: ReturnType<typeof render>) {
+  const stack = view.getByTestId('notifications'),
+    count = stack.querySelectorAll('article').length;
+  // Real CSS: 50px articles, 6px gaps, and this fixture's 14px safe-area padding.
+  return rect(
+    parseFloat(stack.style.left),
+    innerHeight - parseFloat(stack.style.bottom) - 14 - (count * 50 + Math.max(0, count - 1) * 6),
+    stack.offsetWidth,
+    50
+  );
+}
+function overlaps(a: DOMRect, b: DOMRect) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
+it('keeps a phone quest toast outside ingredient controls and preserves its journal action', async () => {
+  const popup = rect(8, 570, 374, 260);
+  obstacle('catalog-popover', popup);
+  const { view, notices } = await mountNotice();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  const bounds = articleBounds(view);
+  expect(overlaps(bounds, popup)).toBe(false);
+  expect(bounds.top).toBeGreaterThanOrEqual(0);
+  expect(bounds.bottom).toBeLessThanOrEqual(innerHeight);
+  const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
+  await fireEvent.click(view.getByRole('button', { name: /Open quest/ }));
+  expect(journal).toHaveBeenCalledWith('ore-survey');
+  expect(notices.queue).toHaveLength(0);
+});
+it('defers a no-room compact popup without losing the queued quest or its visible lifetime', async () => {
+  vi.stubGlobal('innerWidth', 320);
+  vi.stubGlobal('innerHeight', 640);
+  const popup = obstacle('catalog-popover', rect(8, 8, 304, 624));
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(notices.queue).toHaveLength(1);
+  expect(notices.queue[0].questId).toBe('ore-survey');
+  popup.remove();
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
+});
+it('uses a free desktop lane beside the popup and preserves explicit dismissal', async () => {
+  vi.stubGlobal('innerWidth', 1280);
+  vi.stubGlobal('innerHeight', 820);
+  const popup = rect(440, 8, 400, 804);
+  obstacle('catalog-popover', popup);
+  const { view, notices } = await mountNotice();
+  expect(overlaps(articleBounds(view), popup)).toBe(false);
+  expect(parseFloat(view.getByTestId('notifications').style.left)).toBe(10);
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss Quest complete' }));
+  expect(notices.queue).toHaveLength(0);
+});
+it('retains ordinary journal positioning and expiry with no catalog popup', async () => {
+  obstacle('quest-journal-dialog', rect(0, 140, 390, 704));
+  const { view, notices } = await mountNotice();
+  expect(articleBounds(view).bottom).toBeLessThan(140);
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(notices.queue).toHaveLength(0);
+});

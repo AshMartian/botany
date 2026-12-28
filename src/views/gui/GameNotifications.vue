@@ -87,7 +87,7 @@ watch(
         );
     }
     for (const [id, timer] of timers) {
-      if (!notices.queue.some((item) => item.id === id)) {
+      if (slots.value === 0 || !notices.queue.some((item) => item.id === id)) {
         clearTimeout(timer);
         timers.delete(id);
       }
@@ -97,7 +97,7 @@ watch(
 );
 
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar, .world .market-frame, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar, .world .market-frame, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock, .catalog-popover';
 function position() {
   const el = stack.value;
   if (!el) return;
@@ -109,7 +109,8 @@ function position() {
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom));
   // Use the visible strip of world above a portrait journal sheet.
   const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
-  if (journal) {
+  const catalog = document.querySelector('.catalog-popover');
+  if (journal && !catalog) {
     const room = window.innerWidth <= 700 ? journal.getBoundingClientRect().top - margin : 0;
     el.style.left = (window.innerWidth - w) / 2 + 'px';
     if (room >= 56) {
@@ -142,7 +143,9 @@ function position() {
       Math.min(3, notices.queue.length, b.capacity) -
         Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
-  slots.value = Math.max(1, best.capacity);
+  // A crowded ingredient dialog takes precedence over transient notices. Keep the
+  // queued event and start its visible lifetime when a safe slot becomes available.
+  slots.value = Math.max(catalog ? 0 : 1, best.capacity);
   el.style.left = best.left + 'px';
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';
 }
