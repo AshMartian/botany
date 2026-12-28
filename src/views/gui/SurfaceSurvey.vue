@@ -64,6 +64,7 @@ import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { clampPoint, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
 import { getLiveMapTileAdapter, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
+import { retainedSurfacePixels, surfaceRetentionEvictions } from '@/models/navigation/SurfaceTileRetention';
 import {
   SurveyOverview,
   MapDwellRefinement,
@@ -167,6 +168,9 @@ interface LoadedTile {
   lod: number;
   image?: HTMLCanvasElement;
   previousImage?: HTMLCanvasElement;
+  previousKey?: string;
+  previousRevision?: number;
+  previousStale?: boolean;
   hasUnavailable?: boolean;
   acceptedAt?: number;
   data?: LiveMapTile;
@@ -176,8 +180,11 @@ interface LoadedTile {
   stale?: boolean;
   error?: string;
   requestedPixels?: number;
+  invalidated?: boolean;
 }
 const tiles = new Map<string, LoadedTile>();
+let renderedTiles: {key:string;revision:number;bounds:{x:number;z:number;width:number;height:number};width:number;height:number;stale:boolean;opacity:number;role:string;pixelDensity:number}[] = [];
+let renderedView: {center:MapPoint;span:number;at:number}|null=null;
 let visibleTileKeys = new Set<string>();
 const MAX_CACHE_TILES = 16;
 const maxPixels =
@@ -194,9 +201,6 @@ const refinement = new MapDwellRefinement((stage, pixels) => {
   refinementStage.value = stage;
   refinementPixels = pixels;
   tileKey = '';
-  tiles.forEach((tile) => {
-    if (tile.loading) tile.controller?.abort();
-  });
   void loadStage();
 }, maxPixels);
 const adapter = getLiveMapTileAdapter();
@@ -213,7 +217,7 @@ const unsubscribeTiles = adapter.subscribe((change) => {
   let visibleChanged=false;
   for (const tile of tiles.values()) {
     if (!mapTilesOverlap(tileBounds(tile),halo)) continue;
-    tile.attempted=false;tile.stale=true;tile.controller?.abort();
+    tile.attempted=false;tile.stale=true;tile.invalidated=true;tile.controller?.abort();
     if (visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) visibleChanged=true;
   }
   if (visibleChanged) {
@@ -309,6 +313,8 @@ function drawMeasured(): void {
   ctx.globalAlpha = detailOpacity;
   let fading = false;
   let explicitUnavailable = false;
+  renderedTiles = [];
+  renderedView = {center:{...center.value},span:span.value,at:performance.now()};
   for (const tile of [...tiles.values()].sort((a, b) => b.lod - a.lod)) {
     if (!detailOpacity && !tile.hasUnavailable) continue;
     if (!tile.image || !inView(tile)) continue;
@@ -335,9 +341,11 @@ function drawMeasured(): void {
     const fade = tile.hasUnavailable ? 1 : Math.min(1, (performance.now() - (tile.acceptedAt ?? 0)) / 180);
     const opacity = tile.hasUnavailable ? 1 : detailOpacity;
     ctx.globalAlpha = opacity;
-    if (tile.previousImage && !tile.hasUnavailable) ctx.drawImage(tile.previousImage, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
+    const record = (image:HTMLCanvasElement,role:string,alpha:number) => {if(alpha>0) renderedTiles.push({key:(role === 'previous' ? tile.previousKey : tile.data?.key) ?? `${tile.lod}:${tile.x}_${tile.z}`,revision:(role === 'previous' ? tile.previousRevision : tile.data?.revision) ?? 0,bounds:tileBounds(tile),width:image.width,height:image.height,stale:role === 'previous' ? !!tile.previousStale : !!tile.stale,opacity:alpha,role,pixelDensity:image.width/tileSize});};
+    if (tile.previousImage && !tile.hasUnavailable) {ctx.drawImage(tile.previousImage, imageRect.left, imageRect.top, imageRect.width, imageRect.height);record(tile.previousImage,'previous',opacity);}
     ctx.globalAlpha = opacity * Math.max(0, fade);
     ctx.drawImage(tile.image, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
+    record(tile.image,'current',ctx.globalAlpha);
     if (fade < 1) fading = true;
     else tile.previousImage = undefined;
   }
@@ -552,19 +560,21 @@ function discardTile(tile: LoadedTile): void {
   tile.controller?.abort();
 }
 function loadTile(tile: LoadedTile): Promise<void> {
-  if (tile.data && !tile.stale && tile.data.width >= refinementPixels) return Promise.resolve();
+  const requestedPixels = Math.min(maxPixels, Math.max(refinementPixels, tile.data?.width ?? 0)) as 64 | 128 | 256;
+  if (tile.data && !tile.stale && tile.data.width >= requestedPixels) return Promise.resolve();
   if (tile.loading && !tile.controller?.signal.aborted) return tile.loading;
   if (
     tile.attempted &&
-    tile.requestedPixels === refinementPixels &&
+    tile.requestedPixels === requestedPixels &&
     !tile.controller?.signal.aborted
   )
     return Promise.resolve();
   const controller = new AbortController();
   tile.controller = controller;
-  tile.requestedPixels = refinementPixels;
-  tile.stale = true;
+  tile.requestedPixels = requestedPixels;
+  tile.stale = !!tile.invalidated || !tile.data;
   tile.error = '';
+  let accepted = false;
   const pending = adapter
     .request(
       {
@@ -572,7 +582,7 @@ function loadTile(tile: LoadedTile): Promise<void> {
         x: tile.x,
         z: tile.z,
         lod: tile.lod,
-        pixels: refinementPixels,
+        pixels: requestedPixels,
         paint: props.patches,
         ...(props.water ? { seaLevel: props.level } : {}),
       },
@@ -591,11 +601,16 @@ function loadTile(tile: LoadedTile): Promise<void> {
       pixels.data.set(data.rgba);
       ctx.putImageData(pixels, 0, 0);
       tile.hasUnavailable = hasUnavailable;
+      tile.previousKey = tile.data?.key;
+      tile.previousRevision = tile.data?.revision;
+      tile.previousStale = !!tile.stale;
       tile.previousImage = hasUnavailable ? undefined : tile.image;
       tile.image = bitmap;
       tile.data = data;
       tile.acceptedAt = performance.now();
       tile.stale = false;
+      tile.invalidated = false;
+      accepted = true;
       updateDiagnostics();
       draw();
     })
@@ -611,6 +626,9 @@ function loadTile(tile: LoadedTile): Promise<void> {
       if (tile.controller === controller) {
         tile.loading = undefined;
         tile.attempted = !controller.signal.aborted;
+        if (accepted && !controller.signal.aborted && props.active && tile.data && tile.data.width < refinementPixels && visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) {
+          tile.attempted = false; tileKey = ''; void loadStage();
+        }
       }
     });
   tile.loading = pending;
@@ -635,7 +653,8 @@ function load(): Promise<void> {
     paint: props.patches,
     ...(props.water ? { seaLevel: props.level } : {}),
   })).filter((r) => r.z >= 0 && r.z * size < WorldManager.WORLD_HEIGHT);
-  refinement.move(key, cachedMapRefinementPixels(adapter, requests, maxPixels));
+  const retained = retainedSurfacePixels([...tiles.values()].map(tile=>({lod:tile.lod,pixels:tile.data?.width ?? 0,inView:inView(tile),valid:!tile.invalidated && (!!tile.data || !!tile.loading),pendingPixels:tile.loading && !tile.controller?.signal.aborted ? tile.requestedPixels : 0})),lod,maxPixels);
+  refinement.move(key, Math.max(retained,cachedMapRefinementPixels(adapter, requests, maxPixels)));
   return pendingLoad;
 }
 function loadStage(): Promise<void> {
@@ -677,13 +696,8 @@ function loadStage(): Promise<void> {
   visibleTileKeys = visible;
   updateDiagnostics();
   // Existing coarser imagery stays in the cache and remains visible during refinement.
-  for (const [id, tile] of tiles) {
-    if (tiles.size <= MAX_CACHE_TILES) break;
-    if (!visible.has(id)) {
-      discardTile(tile);
-      tiles.delete(id);
-    }
-  }
+  const evict = surfaceRetentionEvictions([...tiles].map(([id,tile])=>({id,inView:inView(tile),required:visible.has(id),density:(tile.data?.width ?? tile.requestedPixels ?? 0)/(128*2**tile.lod)})),MAX_CACHE_TILES);
+  for (const id of evict) {const tile=tiles.get(id);if(tile) discardTile(tile);tiles.delete(id);}
   draw();
   pendingLoad = Promise.allSettled(jobs).then(() => {
     if (revision !== currentRevision || !props.active) return;
@@ -887,6 +901,7 @@ watch(
     refinement.cancel();
     for (const tile of tiles.values()) {
       tile.stale = true;
+      tile.invalidated = true;
       tile.attempted = false;
       tile.controller?.abort();
     }
@@ -959,6 +974,8 @@ onMounted(() => {
       pixelCap: maxPixels,
       firstPaintAt,
       tileCount: tiles.size,
+      renderedTiles: renderedTiles.map(tile=>({...tile,bounds:{...tile.bounds}})),
+      renderedView: renderedView && {...renderedView,center:{...renderedView.center}},
       visibleTileCount: visibleTileKeys.size,
       maxVisibleTiles: 9,
       maxTiles: MAX_CACHE_TILES,
@@ -986,7 +1003,7 @@ onMounted(() => {
     value: () => ({
       diagnostics: adapter.diagnostics(),
       overview: overview.getDiagnostics(),
-      view: { ...mapDiagnostics.value, lod: visibleLod.value },
+      view: { ...mapDiagnostics.value, lod: visibleLod.value,renderedTiles:renderedTiles.map(tile=>({...tile,bounds:{...tile.bounds}})),renderedView: renderedView && {...renderedView,center:{...renderedView.center}} },
       tiles: [...tiles.values()].flatMap((tile) =>
         tile.data
           ? [

@@ -4,10 +4,10 @@ import { fireEvent, render, waitFor } from '@testing-library/vue';
 import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
-const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>() }));
+const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>(),listener:null as null|((change:any)=>void) }));
 vi.mock('@/models/navigation/LiveMapTileAdapter', () => ({
   getLiveMapTileAdapter: () => ({
-    subscribe: () => () => undefined,
+    subscribe: (listener:any) => {liveTiles.listener=listener;return ()=>{liveTiles.listener=null;};},
     peek: () => undefined,
     diagnostics: () => ({}),
     overview: () => Promise.reject(new Error('No global source in geometry test')),
@@ -30,6 +30,9 @@ function context2d() {
 }
 beforeEach(() => {
   setActivePinia(createPinia());
+  // Isolate the RAF scheduler from jsdom's shared interval when tests switch clocks.
+  vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>setTimeout(()=>callback(performance.now()),16));
+  vi.stubGlobal('cancelAnimationFrame',(id:number)=>clearTimeout(id));
   liveTiles.request.mockReset();
   liveTiles.request.mockImplementation(
     (r: { chart: string; lod: number; x: number; z: number; pixels: number }) =>
@@ -94,6 +97,68 @@ function pointer(element: Element, name: string, values: Record<string, number>)
   Object.assign(event, { button: 0, pointerId: 1, clientX: 200, clientY: 150 }, values);
   element.dispatchEvent(event);
 }
+test('keeps local fine tiles on small movement even after adapter cache eviction',async()=>{
+  vi.useFakeTimers();const view=setup({initialSpan:128,entrySpan:128});
+  await vi.advanceTimersByTimeAsync(800);
+  const before=liveTiles.request.mock.calls.length;
+  await view.rerender({focus:{x:801,z:4608}});await vi.advanceTimersByTimeAsync(20);
+  expect(liveTiles.request.mock.calls.length).toBe(before);
+  view.unmount();
+});
+test('does not cancel useful fine requests when the view moves within their footprint',async()=>{
+  vi.useFakeTimers();const make=liveTiles.request.getMockImplementation()!;
+  const signals:AbortSignal[]=[];
+  liveTiles.request.mockImplementation((r:any,signal:AbortSignal)=>{
+    if(r.pixels===256){signals.push(signal);return new Promise(()=>undefined);}
+    return make(r,signal);
+  });
+  const view=setup({initialSpan:128,entrySpan:128});await vi.advanceTimersByTimeAsync(751);
+  expect(signals.length).toBeGreaterThan(0);
+  await view.rerender({focus:{x:801,z:4608}});await vi.advanceTimersByTimeAsync(20);
+  expect(signals.every(signal=>!signal.aborted)).toBe(true);view.unmount();
+});
+test('real dirty terrain refreshes retained fine tiles without downgrading their resolution',async()=>{
+  vi.useFakeTimers();const view=setup({initialSpan:128,entrySpan:128});await vi.advanceTimersByTimeAsync(800);
+  liveTiles.request.mockClear();
+  liveTiles.listener!({chart:'raster',rect:{x:800,z:4608,width:1,height:1}});
+  await vi.advanceTimersByTimeAsync(40);
+  expect(liveTiles.request.mock.calls.length).toBeGreaterThan(0);
+  expect(liveTiles.request.mock.calls.every(([r])=>r.pixels===256&&r.lod===-1)).toBe(true);
+  view.unmount();
+});
+test('completes useful native work before upgrading instead of aborting it at the fine dwell boundary',async()=>{
+  vi.useFakeTimers();const make=liveTiles.request.getMockImplementation()!;
+  const native:{r:any;signal:AbortSignal;resolve:(value:any)=>void}[]=[];
+  liveTiles.request.mockImplementation((r:any,signal:AbortSignal)=>r.pixels===128?new Promise(resolve=>native.push({r,signal,resolve})):make(r,signal));
+  const view=setup({initialSpan:128,entrySpan:128});await vi.advanceTimersByTimeAsync(800);
+  expect(native.length).toBeGreaterThan(0);expect(native.every(row=>!row.signal.aborted)).toBe(true);
+  for(const row of native)row.resolve(await make(row.r,row.signal));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(liveTiles.request.mock.calls.some(([r])=>r.pixels===256&&r.lod===-1)).toBe(true);
+  view.unmount();
+});
+test('actually draws retained sharp parents while a finer zoom LOD is pending, within the cache bound',async()=>{
+  vi.useFakeTimers();
+  const state:Record<string,unknown>={globalAlpha:1};
+  const context=new Proxy(state,{get:(target,key)=>key==='createImageData'?(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}):key==='measureText'?()=>({width:10}):Reflect.get(target,key)??(()=>undefined),set:(target,key,value)=>Reflect.set(target,key,value)});
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  const callbacks=new Map<number,FrameRequestCallback>();let next=0;
+  vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>{callbacks.set(++next,callback);return next;});
+  vi.stubGlobal('cancelAnimationFrame',(id:number)=>callbacks.delete(id));
+  const flush=()=>{const pending=[...callbacks.values()];callbacks.clear();pending.forEach(callback=>callback(performance.now()));};
+  const view=setup({initialSpan:128,entrySpan:128});await vi.advanceTimersByTimeAsync(1000);
+  const make=liveTiles.request.getMockImplementation()!;
+  liveTiles.request.mockImplementation((r:any,signal:AbortSignal)=>r.lod===-2?new Promise(()=>undefined):make(r,signal));
+  const canvas=view.getByLabelText(/Surface survey/) as HTMLCanvasElement&{liveMapSnapshot:()=>any;liveMapDiagnostics:()=>any};
+  for(let i=0;i<4;i++)await fireEvent.wheel(canvas,{deltaY:-1});
+  await vi.advanceTimersByTimeAsync(40);
+  flush();
+  const snapshot=canvas.liveMapSnapshot();
+  expect(snapshot.view.renderedView.span).toBeLessThan(64);
+  expect(snapshot.view.renderedTiles.some((tile:any)=>tile.role==='current'&&tile.width===256&&tile.bounds.width===64&&tile.opacity>0&&tile.pixelDensity===4)).toBe(true);
+  expect(canvas.liveMapDiagnostics().tileCount).toBeLessThanOrEqual(16);
+  view.unmount();
+});
 test('pinch bursts paint and synchronize the latest footprint once per animation frame', async () => {
   const pending = new Map<number, FrameRequestCallback>();
   let next = 0;
