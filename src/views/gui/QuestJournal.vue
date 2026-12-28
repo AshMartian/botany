@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import ColonyProgress from './ColonyProgress.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -8,6 +8,7 @@ import { useDialogFocus } from './useDialogFocus';
 const guidance = useGuidanceStore();
 const expanded = ref(false);
 const dialog = ref<HTMLElement | null>(null);
+const guide = ref<InstanceType<typeof QuestGuide> | null>(null);
 const opened = computed(() => guidance.journalOpen);
 const trapFocus = useDialogFocus(opened, dialog);
 let originalOpener: HTMLElement | null = null;
@@ -68,13 +69,29 @@ onBeforeUnmount(() => {
   focusRevision++;
   originalOpener = null;
 });
-function keydown(event: KeyboardEvent) {
-  event.stopPropagation();
+// A notification can open this dialog above the drone or inventory. Own
+// modal navigation before their window-level shortcut handlers see it.
+function modalNavigation(event: KeyboardEvent) {
+  if (!opened.value || !dialog.value) return;
   if (event.key === 'Escape') {
+    event.stopImmediatePropagation();
     event.preventDefault();
-    guidance.closeJournal();
-  } else trapFocus(event);
+    if (!guide.value?.dismissInfo()) guidance.closeJournal();
+  } else if (event.key === 'Tab') {
+    event.stopImmediatePropagation();
+    trapFocus(event);
+  }
 }
+onMounted(() => window.addEventListener('keydown', modalNavigation, true));
+onBeforeUnmount(() => window.removeEventListener('keydown', modalNavigation, true));
+watch(
+  () => guidance.journalRequest,
+  () => {
+    if (opened.value && dialog.value && !dialog.value.contains(document.activeElement))
+      dialog.value.focus({ preventScroll: true });
+  },
+  { flush: 'post' }
+);
 </script>
 <template>
   <Teleport to="body">
@@ -94,7 +111,7 @@ function keydown(event: KeyboardEvent) {
         aria-labelledby="quest-journal-title"
         tabindex="-1"
         data-testid="quest-journal"
-        @keydown="keydown"
+        @keydown.stop
         @contextmenu.prevent
       >
         <header class="quest-journal-header">
@@ -110,8 +127,8 @@ function keydown(event: KeyboardEvent) {
           </button>
           </div>
         </header>
-        <ColonyProgress v-if="guidance.journalPage==='progress'" />
-        <QuestGuide v-else />
+        <ColonyProgress :key="'progress-' + guidance.journalRequest" v-if="guidance.journalPage==='progress'" />
+        <QuestGuide v-else ref="guide" :key="guidance.journalRequest" />
       </section>
     </div>
   </Teleport>

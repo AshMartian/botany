@@ -2,7 +2,7 @@
 import { computed, ref, watch, onBeforeUnmount } from 'vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { vNoticeDismiss } from './noticeDismiss';
-import { useNotificationStore } from '@/stores/notificationStore';
+import { useNotificationStore, type Notice } from '@/stores/notificationStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useQuestStore } from '@/stores/questStore';
 import { availableUnlocks } from '@/models/ColonyUnlocks';
@@ -11,7 +11,8 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 const notices = useNotificationStore(),
   colony = useColonyStore(),
   quests = useQuestStore();
-useGuidanceStore().watchCompletedTracking();
+const guidance = useGuidanceStore();
+guidance.watchCompletedTracking();
 const icons = {
   quest: 'check',
   achievement: 'star',
@@ -32,16 +33,24 @@ watch(completed, (_, previous) => {
   const earned = quests.objectives.filter((q) => q.complete && !previous.includes(q.id));
   if (!earned.length) return;
   quests.remember();
-  for (const optional of [false, true]) {
-    const names = earned.filter((q) => !!q.optional === optional).map((q) => q.title);
-    if (names.length)
-      notices.notify(
-        optional ? 'achievement' : 'quest',
-        optional ? 'Achievement earned' : 'Quest complete',
-        summarize(names)
-      );
+  // Every turn-in needs a distinct destination, even in a single game tick.
+  for (const q of earned) {
+    notices.notify(
+      q.optional ? 'achievement' : 'quest',
+      q.optional ? 'Achievement earned' : 'Quest complete',
+      q.title,
+      q.id
+    );
   }
 });
+function opensProgress(n: Notice) {
+  return n.kind === 'level' || n.kind === 'unlock';
+}
+function activate(n: Notice) {
+  if (n.questId) guidance.openJournal(n.questId);
+  else if (opensProgress(n)) guidance.openProgress();
+  notices.dismiss(n.id);
+}
 watch(
   () => colony.level,
   (level, previous) => {
@@ -167,16 +176,29 @@ watch(
         :key="n.id"
         :class="n.kind"
         :data-notice="n.kind"
-        v-notice-dismiss="() => notices.dismiss(n.id)"
+        v-notice-dismiss="{ activate: () => activate(n), dismiss: () => notices.dismiss(n.id) }"
         @contextmenu.prevent.stop
       >
-        <WorldBuildIcon :name="icons[n.kind]" />
-        <div>
-          <strong>{{ n.title }}</strong
-          ><span :title="n.detail">{{ n.detail }}</span>
-        </div>
         <button
           type="button"
+          data-notice-action
+          class="notice-action"
+          :aria-label="
+            (n.questId ? 'Open quest' : opensProgress(n) ? 'Open Progress' : 'Clear notice') +
+            ' · ' +
+            n.detail
+          "
+          :aria-haspopup="n.questId || opensProgress(n) ? 'dialog' : undefined"
+        >
+          <WorldBuildIcon :name="icons[n.kind]" />
+          <span class="copy"
+            ><strong>{{ n.title }}</strong
+            ><span class="detail">{{ n.detail }}</span></span
+          >
+        </button>
+        <button
+          type="button"
+          data-notice-close
           :aria-label="'Dismiss ' + n.title"
           title="Dismiss"
           @pointerdown.stop
@@ -213,13 +235,13 @@ article {
   --accent: #7ddfff;
   box-sizing: border-box;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 44px;
+  grid-template-columns: minmax(0, 1fr) 44px;
   gap: 5px;
   align-items: center;
   height: 50px;
   background: #0b2131f5;
   color: var(--accent);
-  padding-left: 11px;
+
   border: 1px solid #45748a;
   border-left: 3px solid;
   border-radius: 9px;
@@ -249,7 +271,7 @@ strong {
   text-transform: uppercase;
   margin-bottom: 2px;
 }
-span {
+.detail {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -272,7 +294,29 @@ button {
   padding: 0;
   touch-action: manipulation;
 }
-button:is(:hover, :focus-visible) {
+.notice-action {
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 5px;
+  justify-items: start;
+  text-align: left;
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  font: inherit;
+  padding-left: 11px;
+  touch-action: pan-y;
+}
+.notice-action .copy {
+  min-width: 0;
+  max-width: 100%;
+}
+.notice-action:is(:hover, :focus-visible) {
+  background: #ffffff0e;
+}
+.notice-action[aria-haspopup]:is(:hover, :focus-visible) .detail {
+  text-decoration: underline;
+}
+button[data-notice-close]:is(:hover, :focus-visible) {
   background: #295469;
   color: white;
 }

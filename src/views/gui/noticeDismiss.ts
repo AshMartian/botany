@@ -1,8 +1,11 @@
 import { rememberHandledTouch } from './HandledTouchClick';
 import type { ObjectDirective } from 'vue';
 
-type Dismiss = () => void;
-const cards = new WeakMap<HTMLElement, { dismiss: Dismiss; controller: AbortController }>();
+interface NoticeActions {
+  activate: () => void;
+  dismiss: () => void;
+}
+const cards = new WeakMap<HTMLElement, { actions: NoticeActions; controller: AbortController }>();
 // Momentum can hit the next card after the stack shifts under the cursor.
 // Share the wheel burst across siblings, not across unrelated menus.
 const wheelBursts = new WeakMap<
@@ -11,9 +14,9 @@ const wheelBursts = new WeakMap<
 >();
 const threshold = 44;
 
-export const vNoticeDismiss: ObjectDirective<HTMLElement, Dismiss> = {
+export const vNoticeDismiss: ObjectDirective<HTMLElement, NoticeActions> = {
   mounted(el, { value }) {
-    const card = { dismiss: value, controller: new AbortController() };
+    const card = { actions: value, controller: new AbortController() };
     cards.set(el, card);
     const options = { signal: card.controller.signal };
     let start: { id: number; x: number; y: number } | undefined;
@@ -25,7 +28,11 @@ export const vNoticeDismiss: ObjectDirective<HTMLElement, Dismiss> = {
       'pointerdown',
       (event) => {
         stop(event);
-        if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest('button'))
+        if (
+          !event.isPrimary ||
+          event.button !== 0 ||
+          (event.target as Element).closest('[data-notice-close]')
+        )
           return;
         dragged = false;
         start = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -64,9 +71,9 @@ export const vNoticeDismiss: ObjectDirective<HTMLElement, Dismiss> = {
           rememberHandledTouch(event.pointerId, event.clientX, event.clientY);
           const tap = !dragged;
           dragged = true;
-          if (tap) return card.dismiss();
+          if (tap) return card.actions.activate();
         }
-        if (Math.abs(distance) >= threshold) card.dismiss();
+        if (Math.abs(distance) >= threshold) card.actions.dismiss();
       },
       options
     );
@@ -75,7 +82,9 @@ export const vNoticeDismiss: ObjectDirective<HTMLElement, Dismiss> = {
       (event) => {
         stop(event);
         // A short drag can still synthesize a browser click.
-        if (!dragged && !(event.target as Element).closest('button')) card.dismiss();
+        const keyboard = !event.detail && (event.target as Element).closest('[data-notice-action]');
+        if ((!dragged || keyboard) && !(event.target as Element).closest('[data-notice-close]'))
+          card.actions.activate();
       },
       options
     );
@@ -102,7 +111,7 @@ export const vNoticeDismiss: ObjectDirective<HTMLElement, Dismiss> = {
         burst.dx += delta * pixels;
         if (Math.abs(burst.dx) >= threshold) {
           burst.spent = true;
-          card.dismiss();
+          card.actions.dismiss();
         }
       },
       { ...options, passive: false }
@@ -110,7 +119,7 @@ export const vNoticeDismiss: ObjectDirective<HTMLElement, Dismiss> = {
   },
   updated(el, { value }) {
     const card = cards.get(el);
-    if (card) card.dismiss = value;
+    if (card) card.actions = value;
   },
   beforeUnmount(el) {
     cards.get(el)?.controller.abort();

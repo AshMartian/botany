@@ -82,20 +82,92 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
   await page.mouse.up();
   await expect(cards).toHaveCount(1, { timeout: 2000 });
   await expect(target).toContainText('Gather your first feedstock');
+  const journal = page.getByTestId('quest-journal');
+  await expect(journal).toBeHidden();
   await target.click();
   await expect(cards).toHaveCount(0, { timeout: 2000 });
+  await expect(journal.getByTestId('quest-row-replicator')).toHaveCount(1);
+  await expect(journal.locator('.quest-row').first()).toContainText('Deploy Terr-B');
+  await expect(journal.getByTestId('quest-row-gather')).toHaveAttribute('aria-current', 'true');
+  await expect(journal.getByTestId('quest-detail').locator('h3')).toContainText(
+    'Gather your first feedstock'
+  );
+  const submit = journal.getByTestId('quest-submit');
+  await expect(submit).toBeVisible();
+  await submit.click();
+  await expect(journal.getByRole('status').first()).toContainText('+2 XP');
+  await expect(submit).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(journal).toBeHidden();
   await expect(altitude).toHaveText(initial);
   await expect(drone).toBeVisible();
+  await addNotices(page);
+  await expect(cards).toHaveCount(2);
+  await cards.last().click();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText('Regolith arrived');
+  await expect(journal).toBeHidden();
+});
+
+test('simultaneous quests retain their own destinations and wheel and X only dismiss', async ({
+  page,
+}) => {
+  const cards = await start(page);
+  await page.evaluate(async () => {
+    const path = '/src/stores/questStore.ts';
+    (await import(path)).useQuestStore().completed = ['gather', 'replicator', 'power'];
+  });
+  const journal = page.getByTestId('quest-journal');
+  await expect(cards).toHaveCount(3);
+  const gather = cards.filter({ hasText: 'Gather your first feedstock' });
+  await gather.hover();
+  await page.mouse.wheel(-150, 0);
+  await expect(gather).toHaveCount(0, { timeout: 2000 });
+  await expect(journal).toBeHidden();
+  const replicator = cards.filter({ hasText: 'Deploy Terr-B' });
+  await replicator.getByRole('button', { name: /Dismiss/ }).click();
+  await expect(replicator).toHaveCount(0);
+  await expect(journal).toBeHidden();
+  await expect(cards).toHaveCount(1);
+  await cards.first().click();
+  await expect(journal.getByTestId('quest-row-power')).toHaveAttribute('aria-current', 'true');
+  await expect(journal.getByTestId('quest-submit')).toBeVisible();
 });
 
 test.describe('Touch notices', () => {
   test.use({ hasTouch: true, viewport: { width: 906, height: 566 } });
-  test('swiping a notice does not tap through to the next card', async ({ page, context }) => {
+  test('level and unlock notices both open Progress on tap while walking', async ({ page }) => {
     const cards = await start(page);
-    await addNotices(page);
+    await page.evaluate(async () => {
+      const path = '/src/stores/colonyStore.ts';
+      (await import(path)).useColonyStore().earn(10);
+    });
+    const journal = page.getByTestId('quest-journal');
+    for (const title of ['Level up', 'Unlocked']) {
+      const notice = cards.filter({ hasText: title });
+      await notice.tap();
+      await expect(journal.getByTestId('level-guide')).toContainText('Level 2');
+      await expect(journal.getByRole('button', { name: 'Progress', exact: true })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
+      await expect(notice).toHaveCount(0);
+      await journal.getByRole('button', { name: 'Close quest journal' }).tap();
+      await expect(journal).toBeHidden();
+    }
+  });
+  test('swiping a quest notice does not open the journal or tap through to the next card', async ({
+    page,
+    context,
+  }) => {
+    const cards = await start(page);
+    await page.evaluate(async () => {
+      const path = '/src/stores/questStore.ts';
+      (await import(path)).useQuestStore().completed = ['gather', 'replicator'];
+    });
     await expect(cards).toHaveCount(2);
-    const bounds = await cards.last().boundingBox();
-    if (!bounds) throw new Error('Missing construction notice');
+    const bounds = await cards.filter({ hasText: 'Deploy Terr-B' }).boundingBox();
+    if (!bounds) throw new Error('Missing replicator notice');
     const cdp = await context.newCDPSession(page);
     const x = bounds.x + bounds.width / 2,
       y = bounds.y + bounds.height / 2;
@@ -108,8 +180,38 @@ test.describe('Touch notices', () => {
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(cards).toHaveCount(1, { timeout: 2000 });
-    await expect(cards.first()).toContainText('Regolith arrived');
+    const journal = page.getByTestId('quest-journal');
+    await expect(journal).toBeHidden();
+    await expect(cards.first()).toContainText('Gather your first feedstock');
     await cards.first().tap();
     await expect(cards).toHaveCount(0, { timeout: 2000 });
+    await expect(journal.getByTestId('quest-row-gather')).toHaveAttribute('aria-current', 'true');
+    await expect(journal.getByTestId('quest-submit')).toBeVisible();
   });
+});
+
+test('a notification replaces a filtered journal and never claims XP on its own', async ({
+  page,
+}) => {
+  const cards = await start(page);
+  const journal = page.getByTestId('quest-journal');
+  await page.keyboard.press('KeyJ');
+  await journal.getByRole('searchbox').fill('replicator');
+  await page.evaluate(async () => {
+    const path = '/src/stores/questStore.ts';
+    (await import(path)).useQuestStore().completed = ['gather', 'power'];
+  });
+  await expect(cards).toHaveCount(2);
+  await cards
+    .filter({ hasText: 'Gather your first feedstock' })
+    .getByRole('button', { name: /Open quest/ })
+    .press('Enter');
+  await expect(journal.getByRole('searchbox')).toHaveValue('');
+  await expect(journal.getByTestId('quest-row-gather')).toHaveAttribute('aria-current', 'true');
+  await expect(journal.getByTestId('quest-submit')).toBeVisible();
+  await cards.first().click();
+  await expect(journal.getByTestId('quest-row-power')).toHaveAttribute('aria-current', 'true');
+  await expect(journal.getByTestId('quest-submit')).toBeVisible();
+  await journal.getByRole('button', { name: 'Progress', exact: true }).click();
+  await expect(journal.getByTestId('level-guide')).toContainText('0 / 10 XP');
 });

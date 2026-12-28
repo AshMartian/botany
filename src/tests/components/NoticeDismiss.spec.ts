@@ -3,19 +3,20 @@ import { describe, it, expect, vi } from 'vitest';
 import { vNoticeDismiss } from '@/views/gui/noticeDismiss';
 
 function mount() {
-  const dismiss = vi.fn(),
+  const activate = vi.fn(),
+    dismiss = vi.fn(),
     close = vi.fn();
   const view = render({
     directives: { noticeDismiss: vNoticeDismiss },
-    setup: () => ({ dismiss, close }),
+    setup: () => ({ activate, dismiss, close }),
     template: `<aside>
-    <article v-for="id in [1,2]" :key="id" v-notice-dismiss="()=>dismiss(id)">
-      Message <button @click="close(id)">Close</button>
+    <article v-for="id in [1,2]" :key="id" v-notice-dismiss="{activate:()=>activate(id),dismiss:()=>dismiss(id)}">
+      <button data-notice-action>Message</button> <button data-notice-close @click="close(id)">Close</button>
     </article>
    </aside>`,
   });
   const [first, second] = Array.from(view.container.querySelectorAll('article'));
-  return { first, second, close, dismiss, view };
+  return { first, second, close, activate, dismiss, view };
 }
 
 function pointer(el: HTMLElement, type: string, x: number, y: number, pointerType = 'touch') {
@@ -29,31 +30,33 @@ function pointer(el: HTMLElement, type: string, x: number, y: number, pointerTyp
 
 describe('notice dismissal', () => {
   it('honors clicks and lets the close button dismiss independently', () => {
-    const { first, second, close, dismiss, view } = mount();
-    first.click();
-    second.querySelector('button')?.click();
-    expect(dismiss.mock.calls).toEqual([[1]]);
+    const { first, second, close, activate, dismiss, view } = mount();
+    first.querySelector<HTMLButtonElement>('[data-notice-action]')?.click();
+    second.querySelector<HTMLButtonElement>('[data-notice-close]')?.click();
+    expect(activate.mock.calls).toEqual([[1]]);
+    expect(dismiss).not.toHaveBeenCalled();
     expect(close.mock.calls).toEqual([[2]]);
     view.unmount();
     first.click();
-    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(activate).toHaveBeenCalledTimes(1);
   });
 
   it.each([
     ['touch', -80],
     ['mouse', 80],
   ] as const)('follows a %s drag and consumes its follow-up click', (kind, dx) => {
-    const { first, dismiss } = mount();
+    const { first, dismiss, activate } = mount();
     pointer(first, 'pointerdown', 100, 30, kind);
     pointer(first, 'pointermove', 100 + dx, 35, kind);
     expect(first.style.transform).toContain(dx + 'px');
     pointer(first, 'pointerup', 100 + dx, 35, kind);
     first.click();
+    expect(activate).not.toHaveBeenCalled();
     expect(dismiss.mock.calls).toEqual([[1]]);
   });
 
   it('ignores short drags, vertical scrolling and cancelled gestures', () => {
-    const { first, dismiss } = mount();
+    const { first, dismiss, activate } = mount();
     for (const [x, y, end] of [
       [22, 0, 'pointerup'],
       [80, 120, 'pointerup'],
@@ -65,6 +68,7 @@ describe('notice dismissal', () => {
       first.click();
       expect(first.style.transform).toBe('');
     }
+    expect(activate).not.toHaveBeenCalled();
     expect(dismiss).not.toHaveBeenCalled();
   });
 
