@@ -52,6 +52,8 @@ export interface TerrainChunkData {
   defaultVertexData: VertexProperties;
   vertexData: Array<Partial<VertexProperties> & { x: number; y: number }>; // Override data for specific vertices
   resourceNodes: ResourceNode[];
+  /** Appended surface aluminium without regenerating older resources or earthworks. */
+  aluminiumVersion?: 1;
   splatOverrides?: SplatOverride[];
   updatedAt: string;
 }
@@ -95,6 +97,7 @@ async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
     };
 
     if (rawChunk.baseGrid) cleanData.baseGrid = rawChunk.baseGrid;
+    if (rawChunk.aluminiumVersion === 1) cleanData.aluminiumVersion = 1;
 
     if (rawChunk.splatOverrides && rawChunk.splatOverrides.length > 0) {
       cleanData.splatOverrides = rawChunk.splatOverrides.map((s) => {
@@ -104,8 +107,10 @@ async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
     }
 
     await db.put(STORE_NAME, cleanData, chunkId);
+    return true;
   } catch (e) {
     console.error('Failed to save terrain chunk to IndexedDB:', e);
+    return false;
   }
 }
 
@@ -120,6 +125,9 @@ async function loadFromIndexedDB(chunkId: string): Promise<TerrainChunkData | nu
     return null;
   }
 }
+
+const aluminiumUpgrades = new WeakMap<TerrainChunkData, Promise<TerrainChunkData>>();
+const chunkLoads = new WeakMap<object, Map<string, Promise<TerrainChunkData>>>();
 
 // Define the Pinia store
 export const useTerrainStore = defineStore('terrain', {
@@ -239,6 +247,8 @@ export const useTerrainStore = defineStore('terrain', {
         }
       }
 
+      if (newChunk.resourceNodes.some((node) => node.type === 'aluminium'))
+        newChunk.aluminiumVersion = 1;
       // Save the chunk to state
       this.chunks[chunkId] = newChunk;
 
@@ -310,23 +320,77 @@ export const useTerrainStore = defineStore('terrain', {
      */
     async getOrCreateChunk(chunkX: number, chunkY: number): Promise<TerrainChunkData> {
       const chunkId = `${chunkX}_${chunkY}`;
-
-      // Check memory cache first
-      if (this.chunks[chunkId]) {
-        return this.chunks[chunkId];
+      if (this.chunks[chunkId]) return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
+      // Concurrent cold streaming requests must share the same loaded object and migration.
+      let loads = chunkLoads.get(this);
+      if (!loads) {
+        loads = new Map();
+        chunkLoads.set(this, loads);
       }
-
-      // Try loading from IndexedDB
-      const loadedChunk = await loadFromIndexedDB(chunkId);
-      if (loadedChunk) {
-        this.chunks[chunkId] = loadedChunk;
-        return loadedChunk;
+      const pending = loads.get(chunkId);
+      if (pending) return pending;
+      const load = (async () => {
+        const loadedChunk = await loadFromIndexedDB(chunkId);
+        if (loadedChunk) {
+          this.chunks[chunkId] = loadedChunk;
+          return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
+        }
+        const newChunk = await this.generateNewChunk(chunkX, chunkY);
+        await saveToIndexedDB(chunkId, newChunk);
+        return newChunk;
+      })();
+      loads.set(chunkId, load);
+      try {
+        return await load;
+      } finally {
+        loads.delete(chunkId);
       }
+    },
 
-      // Generate new chunk if not found
-      const newChunk = await this.generateNewChunk(chunkX, chunkY);
-      await saveToIndexedDB(chunkId, newChunk);
-      return newChunk;
+    /** Add the new mineral once; never reroll spent iron, water, edited heights or splats. */
+    async ensureAluminium(
+      chunk: TerrainChunkData,
+      x: number,
+      y: number
+    ): Promise<TerrainChunkData> {
+      const pending = aluminiumUpgrades.get(chunk);
+      if (pending) return pending;
+      if (chunk.aluminiumVersion === 1 || !globalThis.scene) return chunk;
+      const upgrade = (async () => {
+        const { AluminiumSpawner } = await import('@/models/terrain/spawners/AluminiumSpawner');
+        const spawner = new AluminiumSpawner(globalThis.scene, 'data');
+        const before = chunk.resourceNodes;
+        try {
+          const seed = `mars_terrain_${x}_${y}`;
+          const nodes = spawner.generateResourceNodes(
+            x,
+            y,
+            chunk.width,
+            chunk.height,
+            seed,
+            () => 0,
+            () => 0
+          );
+          const ids = new Set(before.map((node) => node.nodeId));
+          chunk.resourceNodes = [...before, ...nodes.filter((node) => !ids.has(node.nodeId))];
+          chunk.aluminiumVersion = 1;
+          if (!(await saveToIndexedDB(chunk.chunkId, chunk)))
+            throw Error('Could not save aluminium surface discovery.');
+          return chunk;
+        } catch (error) {
+          chunk.resourceNodes = before;
+          delete chunk.aluminiumVersion;
+          throw error;
+        } finally {
+          spawner.dispose();
+        }
+      })();
+      aluminiumUpgrades.set(chunk, upgrade);
+      try {
+        return await upgrade;
+      } finally {
+        aluminiumUpgrades.delete(chunk);
+      }
     },
 
     /**

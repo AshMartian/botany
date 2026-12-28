@@ -640,6 +640,10 @@ export class IronSpawner extends Spawner {
   /**
    * Handle mining or collecting iron resources
    */
+  protected createResourceItem(quantity: number) {
+    return new Iron(quantity);
+  }
+
   protected async handleResourceInteraction(
     node: ResourceNode,
     playerId: string,
@@ -650,7 +654,7 @@ export class IronSpawner extends Spawner {
     // For loose iron, collect the whole item
     if (node.loose) {
       // Create iron item (1 piece)
-      const iron = new Iron(1);
+      const iron = this.createResourceItem(1);
 
       // Add to player inventory
       if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== 1) return false;
@@ -669,12 +673,13 @@ export class IronSpawner extends Spawner {
           this.inventoryStore.inventoryItemCount < this.inventoryStore.maxInventorySize
             ? 2
             : this.inventoryStore.items.reduce(
-                (n, item) => (item.id === 'iron' ? n + item.maxStackSize - item.quantity : n),
+                (n, item) =>
+                  item.id === this.getResourceType() ? n + item.maxStackSize - item.quantity : n,
                 0
               );
         const mineAmount = Math.min(pick ? 2 : 1, node.quantity, room);
         if (mineAmount < 1) return false;
-        const iron = new Iron(mineAmount);
+        const iron = this.createResourceItem(mineAmount);
 
         // Add to player inventory
         if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== mineAmount)
@@ -688,7 +693,9 @@ export class IronSpawner extends Spawner {
         // Tactile metallic chip burst at the impact point
         this.spawnMiningChipParticles(hitPoint ?? mesh.getAbsolutePosition());
 
-        console.log(`Mined iron deposit, remaining quantity: ${node.quantity}`);
+        console.log(
+          `Mined ${this.getResourceType()} deposit, remaining quantity: ${node.quantity}`
+        );
 
         if (node.quantity <= 0) {
           node.mined = true;
