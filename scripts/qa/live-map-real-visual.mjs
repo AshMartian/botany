@@ -3,7 +3,7 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 async function main(){
 const [url,output]=process.argv.slice(2);
-if(!url||!output?.startsWith('/mnt/sammy/code/.codex-terraform-qa-20261227/'))throw Error('Explicit frozen production URL and external output required.');
+if(!url||!(output?.startsWith('/mnt/sammy/code/.codex-terraform-qa-20261227/') || output?.startsWith('/mnt/sammy/code/.codex-map-cold-20261227/')))throw Error('Explicit frozen production URL and external output required.');
 await mkdir(output,{recursive:true});
 const browser=await chromium.launch({headless:false,executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--use-gl=angle','--use-angle=gl','--enable-webgl','--ignore-gpu-blocklist']});
 const context=await browser.newContext({viewport:{width:1280,height:800}}),page=await context.newPage();

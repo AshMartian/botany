@@ -227,7 +227,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
     const digMode = page.getByRole('button', { name: 'Dig', exact: true });
     await digMode.click();
     await expect(digMode).toHaveAttribute('aria-pressed', 'true');
-    const digPrompt = page.getByText(/^Dig · \+\d+ /).first();
+    const digPrompt = page.getByRole('button', { name: /^Dig · \+\d+ / }).first();
     const viewport = page.viewportSize()!; await page.mouse.click(viewport.width * .6, viewport.height * .5);
     const aimHistory: any[] = [];
     let aim = await shovelAim(page), lockedY = viewport.height * .5;
