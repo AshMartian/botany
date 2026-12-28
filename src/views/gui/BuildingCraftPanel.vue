@@ -3,7 +3,9 @@ import { computed } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import CraftCatalog from './CraftCatalog.vue';
-const props = defineProps<{ site: PlacedBuildingData }>();
+const props = withDefaults(defineProps<{ site: PlacedBuildingData; active?: boolean }>(), {
+  active: true,
+});
 const inspector = useBuildingInspectorStore();
 const draft = computed(() => inspector.session(props.site.id).craft);
 </script>
@@ -13,6 +15,7 @@ const draft = computed(() => inspector.session(props.site.id).craft);
     v-model:selected="draft.recipe"
     v-model:batches="draft.batches"
     :owner="site.id"
+    :enabled="active"
   />
   <p v-else class="building-craft-unavailable">
     Manual crafting is available at a Replicator. Use Operate for this building’s powered work.

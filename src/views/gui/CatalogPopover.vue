@@ -8,6 +8,7 @@ const props = withDefaults(
     label: string;
     id?: string;
     dismissible?: boolean;
+    suspended?: boolean;
   }>(),
   { dismissible: true }
 );
@@ -39,7 +40,7 @@ const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(value, Math.max(min, max)));
 async function place() {
   const version = epoch;
-  if (!props.open || !props.anchor?.isConnected || !panel.value) return;
+  if (!props.open || props.suspended || !props.anchor?.isConnected || !panel.value) return;
   const v = viewport(),
     left = v.left + 8,
     top = v.top + 8,
@@ -91,7 +92,7 @@ async function place() {
   };
 }
 function schedule() {
-  if (frame || !props.open) return;
+  if (frame || !props.open || props.suspended) return;
   frame = requestAnimationFrame(() => {
     frame = 0;
     void place();
@@ -131,7 +132,13 @@ function panelKey(event: KeyboardEvent) {
   }
 }
 function escape(event: KeyboardEvent) {
-  if (!props.open || event.key !== 'Escape' || document.querySelector('.icon-select-popup')) return;
+  if (
+    !props.open ||
+    props.suspended ||
+    event.key !== 'Escape' ||
+    document.querySelector('.icon-select-popup')
+  )
+    return;
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
@@ -158,11 +165,11 @@ function stop() {
   window.visualViewport?.removeEventListener('scroll', schedule);
 }
 watch(
-  [() => props.open, () => props.anchor],
+  [() => props.open, () => props.anchor, () => props.suspended],
   async () => {
     stop();
     const version = epoch;
-    if (!props.open) return;
+    if (!props.open || props.suspended) return;
     layout.value.visibility = 'hidden';
     await nextTick();
     if (version !== epoch || !props.open) return;
@@ -188,6 +195,7 @@ onBeforeUnmount(stop);
   <Teleport to="body"
     ><section
       v-if="open"
+      v-show="!suspended"
       :id="id || generatedId"
       ref="panel"
       class="catalog-popover"

@@ -82,6 +82,7 @@ const queue = computed(() =>
     <BuildingCraftPanel
       v-if="caps.replicator"
       v-show="state.operation === 'craft'"
+      :active="state.tab === 'operate' && state.operation === 'craft' && !state.collapsed"
       :site="site"
     /><ReplicatorQueue
       v-if="caps.replicator"

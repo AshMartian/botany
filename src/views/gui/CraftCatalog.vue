@@ -177,6 +177,9 @@ async function craft(r: ICraftingRecipe) {
     saving.value = '';
   }
 }
+watch([() => props.enabled, ingredientPending, saving], () => {
+  if (!props.enabled && !ingredientPending.value && !saving.value) closeInfo();
+});
 const root = ref<HTMLElement>();
 async function reveal(id: string) {
   query.value = '';
@@ -305,6 +308,7 @@ onBeforeUnmount(() => {
     </p>
     <CatalogPopover
       :open="infoOpen"
+      :suspended="!enabled"
       :dismissible="!ingredientPending && !saving"
       :anchor="anchor"
       :label="info?.name || 'Recipe details'"
