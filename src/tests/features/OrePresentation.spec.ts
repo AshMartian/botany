@@ -1,13 +1,17 @@
 import '@/stores/terrainStore';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { createPinia, setActivePinia } from 'pinia';
 import {
   FreeCamera,
+  Mesh,
   MeshBuilder,
+  Ray,
   NullEngine,
   Scene,
   TransformNode,
   Vector3,
+  VertexData,
 } from '@babylonjs/core';
 import { IronOre, SilicaOre } from '@/models/inventory/items';
 import { createOreModel } from '@/models/inventory/OreModels';
@@ -21,12 +25,22 @@ import { oreWeightsAtPoint } from '@/models/terrain/OrePresentation';
 import { newOreState, type OreDeposit } from '@/models/terrain/UndergroundOre';
 import { engineToOre } from '@/models/terrain/OreCoordinates';
 import WorldManager from '@/models/terrain/WorldManager';
+import {
+  buildVolumePatch,
+  previewVolumeCut,
+  initVolumeKernel,
+  clearVolumeKernelCache,
+} from '@/models/terrain/VolumeKernel';
+import type { VolumePatch } from '@/models/terrain/VolumeTypes';
 import { OrePresentationService } from '@/services/OrePresentationService';
 import {
   createOreStorageContents,
   createOreRoverContents,
 } from '@/services/OreContentsPresentation';
 let engine: NullEngine, scene: Scene, origin: Vector3;
+beforeAll(async () => {
+  await initVolumeKernel(new Uint8Array(readFileSync('node_modules/manifold-3d/manifold.wasm')));
+});
 beforeEach(() => {
   setActivePinia(createPinia());
   origin = WorldManager.getGlobalPlayerPosition();
@@ -35,6 +49,7 @@ beforeEach(() => {
   globalThis.scene = scene;
 });
 afterEach(() => {
+  clearVolumeKernelCache();
   WorldManager.setGlobalPlayerPosition(origin);
   scene.dispose();
   engine.dispose();
@@ -138,7 +153,9 @@ it('tints actual CSG faces, grounds only known survey stakes, and preserves auth
   expect(ground.getVerticesData('tbOreWeights')).toBeNull();
   const stake = scene.getTransformNodeByName('ore-survey:' + d.id)!;
   expect(stake.position.y).toBeCloseTo(10);
-  expect(stake.getChildMeshes().every((m) => m.isPickable && m.metadata?.oreBeacon === d.id)).toBe(true);
+  expect(stake.getChildMeshes().every((m) => m.isPickable && m.metadata?.oreBeacon === d.id)).toBe(
+    true
+  );
   expect(scene.getTransformNodeByName('ore-survey:inactive-chart')).toBeNull();
   WorldManager.setGlobalPlayerPosition(origin.add(new Vector3(16, 0, 0)));
   ground.position.x = -16;
@@ -149,6 +166,9 @@ it('tints actual CSG faces, grounds only known survey stakes, and preserves auth
   expect(wall.getVerticesData('tbOreWeights')?.some((n) => n > 0)).toBe(true);
   expect(JSON.stringify(production.data)).toBe(before);
   ground.setEnabled(false);
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)?.position.y).toBeCloseTo(2);
+  wall.setEnabled(false);
   service.refresh();
   expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
   ground.setEnabled(true);
@@ -368,5 +388,140 @@ it('uses the actual camera when Terr-A is absent and the origin only for camera-
   scene.activeCamera = null;
   service.refresh();
   expect(scene.getTransformNodeByName('placed_camera-store_root_ore_contents')).toBeNull();
+  service.dispose();
+});
+
+function floorSurvey() {
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  const production = useProductionStore();
+  production.ready = true;
+  production.data.ore = newOreState();
+  const d = { ...deposit('iron_ore', 4), center: { x: 4, y: 2, z: 4 } };
+  production.data.ore.deposits[d.id] = d;
+  return { production, d, service: new OrePresentationService(scene) };
+}
+function terrainVolume(patch: VolumePatch) {
+  const geometry = buildVolumePatch(patch);
+  const data = new VertexData();
+  data.positions = geometry.positions;
+  data.indices = geometry.indices;
+  const normals: number[] = [];
+  VertexData.ComputeNormals(geometry.positions, geometry.indices, normals);
+  data.normals = normals;
+  const mesh = new Mesh('real-survey-CSG-floor', scene);
+  data.applyToMesh(mesh);
+  mesh.position.set(patch.origin.x, patch.origin.y, patch.origin.z);
+  mesh.metadata = { volumetricTerrain: true };
+  mesh.computeWorldMatrix(true);
+  return mesh;
+}
+it('keeps a surveyed flag on the real CSG pit floor as the surface is augered down, including origin rebases', () => {
+  const { production, d, service } = floorSurvey();
+  let patch: VolumePatch = {
+    key: 'survey-pit',
+    origin: { x: 0, y: -22, z: 0 },
+    width: 8,
+    depth: 8,
+    nx: 9,
+    nz: 9,
+    heights: Array(81).fill(10),
+    cuts: [],
+  };
+  let ground = terrainVolume(patch);
+  const before = JSON.stringify(production.data);
+  service.refresh();
+  const stake = scene.getTransformNodeByName('ore-survey:' + d.id);
+  if (!stake) throw Error('Missing original survey flag');
+  expect(stake.position.y).toBeCloseTo(10);
+  for (const [ordinal, y] of [9, 7].entries()) {
+    patch = previewVolumeCut(patch, {
+      id: 'auger-' + ordinal,
+      center: { x: 4, y, z: 4 },
+      radius: 2,
+    }).updatedPatch;
+    ground.dispose();
+    ground = terrainVolume(patch);
+    service.refresh();
+    expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBe(stake);
+    expect(stake.position.y).toBeCloseTo(y - 2);
+    expect(stake.metadata.surveyFloorOffset).toBeCloseTo(10 - (y - 2));
+    expect(
+      stake
+        .getChildMeshes()
+        .every(
+          (mesh) =>
+            mesh.isPickable && Math.abs(mesh.metadata.surveyFloorOffset - (10 - (y - 2))) < 1e-4
+        )
+    ).toBe(true);
+    stake.computeWorldMatrix(true);
+    for (const mesh of stake.getChildMeshes()) mesh.computeWorldMatrix(true);
+    const hit = scene.pickWithRay(
+      new Ray(new Vector3(4.1, y - 1.24, 1), Vector3.Forward(), 6),
+      (mesh) => !!mesh.metadata?.oreBeacon
+    );
+    expect(hit?.pickedMesh?.metadata.oreBeacon).toBe(d.id);
+  }
+  WorldManager.setGlobalPlayerPosition(new Vector3(16, 0, 0));
+  ground.position.x -= 16;
+  ground.computeWorldMatrix(true);
+  service.refresh();
+  expect(stake.position.x).toBeCloseTo(-12);
+  expect(stake.position.y).toBeCloseTo(5);
+  expect(JSON.stringify(production.data)).toBe(before);
+  production.data.ore.deposits[d.id].spent = 48;
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
+  service.dispose();
+});
+it('keeps the marker above an intact closed CSG cavity instead of dropping it through the roof', () => {
+  const { d, service } = floorSurvey();
+  const patch: VolumePatch = {
+    key: 'closed-cavity',
+    origin: { x: 0, y: -22, z: 0 },
+    width: 8,
+    depth: 8,
+    nx: 9,
+    nz: 9,
+    heights: Array(81).fill(10),
+    cuts: [],
+  };
+  terrainVolume(
+    previewVolumeCut(patch, { id: 'enclosed', center: { x: 4, y: 6, z: 4 }, radius: 2 })
+      .updatedPatch
+  );
+  service.refresh();
+  const stake = scene.getTransformNodeByName('ore-survey:' + d.id);
+  expect(stake?.position.y).toBeCloseTo(10);
+  expect(stake?.metadata.surveyFloorOffset).toBeCloseTo(0);
+  service.dispose();
+});
+it('rejects ceilings and unloaded/hidden floors, then restores the flag when upward-facing ground returns', () => {
+  const { d, service } = floorSurvey();
+  const ceiling = MeshBuilder.CreateGround('cavity-underside', { width: 8, height: 8 }, scene);
+  ceiling.position.set(4, 7, 4);
+  ceiling.rotation.x = Math.PI;
+  ceiling.metadata = { volumetricTerrain: true };
+  ceiling.computeWorldMatrix(true);
+  const floor = MeshBuilder.CreateGround('visible-pit-floor', { width: 8, height: 8 }, scene);
+  floor.position.set(4, 4, 4);
+  floor.metadata = { volumetricTerrain: true };
+  floor.computeWorldMatrix(true);
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
+  ceiling.setEnabled(false);
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)?.position.y).toBeCloseTo(4);
+  floor.isVisible = false;
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
+  floor.isVisible = true;
+  floor.visibility = 0;
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)).toBeNull();
+  floor.visibility = 1;
+  floor.rotation.z = 0.4;
+  floor.computeWorldMatrix(true);
+  service.refresh();
+  expect(scene.getTransformNodeByName('ore-survey:' + d.id)?.position.y).toBeCloseTo(4);
   service.dispose();
 });
