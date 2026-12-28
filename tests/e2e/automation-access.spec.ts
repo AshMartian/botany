@@ -109,7 +109,13 @@ test('quote every design, build the first processor and collect a timed batch in
   expect(errors).toEqual([]);
 });
 
-test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ page }, info) => {
+test('dispatch four Iron Ore to Terr-B, refine two paid batches and preserve custody through reload', async ({
+  page,
+}, info) => {
+  // Physical delivery, two real 20s cycles and two reloads share this functional budget.
+  test.setTimeout(240000);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
   const ids = await page.evaluate(async () => {
     const bp = '/src/stores/buildingStore.ts',
       pp = '/src/stores/productionStore.ts',
@@ -127,9 +133,9 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
       return '';
     });
     debug.openMachineMenu(rover, 'hauler_01');
-    return { a, dest, rover, items: (await import(mp)).productionItemIds().length };
+    return { a, dest, rover, items: new Set((await import(mp)).productionItemIds()).size };
   });
-  await page.getByTestId('world-from-machine').click();
+  await page.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
   const ui = page.getByTestId('world-build-view');
   const pin = (id: string) => ui.locator('[data-pin="' + id + '"]');
   const action = (name: string) => ui.getByRole('button', { name, exact: true });
@@ -139,8 +145,10 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
   await expect(action('Save route')).toBeDisabled();
   await pin(ids.a).dragTo(pin(ids.dest));
   await expect(ui.getByLabel('Rover cargo')).toHaveAttribute('data-value', 'iron_ore');
-  await ui.getByRole('combobox',{name:'Rover cargo',exact:true}).click();
-  await expect(page.getByRole('listbox',{name:'Rover cargo'}).getByRole('option')).toHaveCount(ids.items);
+  await ui.getByRole('combobox', { name: 'Rover cargo', exact: true }).click();
+  await expect(page.getByRole('listbox', { name: 'Rover cargo' }).getByRole('option')).toHaveCount(
+    ids.items
+  );
   await page.keyboard.press('Escape');
   await expect(ui.getByLabel('Pickup')).toHaveAttribute('data-value', ids.a);
   await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.dest);
@@ -174,6 +182,42 @@ test('dispatch a Terr-D from world pins and preserve the saved stops', async ({ 
   await expect(ui.getByLabel('Pickup')).toHaveAttribute('data-value', ids.a);
   await expect(ui.getByLabel('Delivery')).toHaveAttribute('data-value', ids.dest);
   await expect(ui.getByLabel('Rover cargo')).toHaveAttribute('data-value', 'iron_ore');
+  // Setup explicitly seeds four raw units in storage; all subsequent freight
+  // and refining use live rover motion, real orders and the current ore price.
+  await action('Manage').click();
+  await pin(ids.dest).click();
+  await chooseOption(ui.getByLabel('Automatic recipe'), 'refine_iron_ore');
+  await ui.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('2');
+  await action('Save order').click();
+  const custody = () =>
+    page.evaluate(async ({ a, dest, rover }) => {
+      const path = '/src/stores/productionStore.ts';
+      const p = (await import(path)).useProductionStore().data;
+      const stock = (id: string) =>
+        Object.fromEntries(
+          Object.entries(p.units[id]?.stock ?? {}).filter(([, count]) => Number(count) > 0)
+        );
+      return {
+        source: stock(a),
+        processor: stock(dest),
+        cargo: p.units[rover]?.cargo ?? null,
+        batches: p.completed.refine_iron_ore ?? 0,
+        ore: p.ore,
+      };
+    }, ids);
+  await expect.poll(async () => (await custody()).batches, { timeout: 50000 }).toBe(2);
+  const finished = await custody();
+  expect(finished.source.iron_ore ?? 0).toBe(0);
+  expect(finished.processor.iron_ore ?? 0).toBe(0);
+  expect(finished.processor.iron).toBe(2);
+  expect(finished.cargo).toBeNull();
+  await page.screenshot({ path: info.outputPath('refined.png') });
+  await page.reload();
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  await expect.poll(custody).toEqual(finished);
+  expect(errors).toEqual([]);
 });
 
 test('place and inspect each catalog building on clear ground', async ({ page }) => {
