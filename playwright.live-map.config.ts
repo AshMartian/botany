@@ -8,7 +8,7 @@ export default defineConfig({
   testDir: './tests/e2e', testMatch: 'live-map.spec.ts', workers: 1, fullyParallel: false,
   timeout: 180_000, expect: { timeout: 30_000 }, outputDir,
   reporter: [['line'], ['json', { outputFile: `${outputDir}/report.json` }]],
-  use: { baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure', video: 'retain-on-failure',
+  use: { headless: false, baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure', video: 'retain-on-failure',
     launchOptions: { executablePath: process.env.SYSTEM_CHROMIUM || '/usr/bin/chromium-browser',
       args: ['--no-sandbox', '--use-gl=angle', '--use-angle=gl', '--enable-webgl', '--ignore-gpu-blocklist'] } },
   // CDP CPU throttling is applied to the page by the test, not asserted to cover workers or GPU.

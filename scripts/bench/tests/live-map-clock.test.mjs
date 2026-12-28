@@ -22,7 +22,8 @@ const healthy = () => ({
 
 test('clock qualification keeps the fixed measurement protocol and accepts a healthy foreground clock', () => {
   assert.equal(LIVE_MAP_CLOCK_READINESS.maxGapMs, LIVE_MAP_PROTOCOL.maxFrameGapMs);
-  assert.equal(LIVE_MAP_PROTOCOL.id, 'live-map-fixed-input-v1');
+  assert.equal(LIVE_MAP_PROTOCOL.id, 'live-map-fixed-input-v2');
+  assert.match(LIVE_MAP_PROTOCOL.initialWaterMode, /dry/);
   assert.deepEqual(assessLiveMapClock(healthy()), { valid: true, findings: [] });
 });
 
