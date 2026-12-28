@@ -1,3 +1,4 @@
+import { terrainDropDistance } from './TerrainGravity';
 import createManifold, { type ManifoldModule } from 'manifold-3d/manifold.js';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import type { Manifold } from 'manifold-3d';
@@ -8,17 +9,21 @@ import type {
   VolumeMeshData,
   VolumePatch,
   VolumeProtectedColumn,
+  VolumeSettlement,
 } from './VolumeTypes';
 
 let module: ManifoldModule | undefined;
 let initialization: Promise<void> | undefined;
 const MAX_CACHED_SOLIDS = 16;
 const solids = new Map<string, Manifold>();
+const materialSolids = new Map<string, Manifold>();
 
 /** Release native WASM allocations when a scene or isolated test session ends. */
 export function clearVolumeKernelCache(): void {
   for (const solid of solids.values()) solid.delete();
   solids.clear();
+  for (const solid of materialSolids.values()) solid.delete();
+  materialSolids.clear();
 }
 
 function geometryKey(patch: VolumePatch): string {
@@ -31,6 +36,7 @@ function geometryKey(patch: VolumePatch): string {
     nz: patch.nz,
     heights: patch.heights,
     cuts: patch.cuts,
+    settlements: patch.settlements,
   });
 }
 
@@ -221,6 +227,56 @@ function subtractBrush(solid: Manifold, patch: VolumePatch, brush: VolumeBrush):
   }
 }
 
+function settlementBody(patch: VolumePatch, event: VolumeSettlement): Manifold {
+  const { Manifold: Solid, Mesh } = runtime();
+  const body = new Solid(
+    new Mesh({
+      numProp: 3,
+      vertProperties: Float32Array.from(event.positions),
+      triVerts: Uint32Array.from(event.indices),
+    })
+  );
+  try {
+    return body.translate([
+      event.origin.x - patch.origin.x,
+      event.origin.y - patch.origin.y,
+      event.origin.z - patch.origin.z,
+    ]);
+  } finally {
+    body.delete();
+  }
+}
+
+function applySettlement(
+  solid: Manifold,
+  patch: VolumePatch,
+  event: VolumeSettlement,
+  clip: boolean
+): Manifold {
+  const body = settlementBody(patch, event);
+  const carried = solid.intersect(body);
+  const remainder = solid.subtract(body);
+  const falling = carried.translate([0, -event.drop, 0]);
+
+  let column: Manifold | undefined, landed: Manifold | undefined;
+  try {
+    if (clip) {
+      column = createColumn(patch);
+      landed = falling.intersect(column);
+    }
+    const result = remainder.add(landed ?? falling);
+    result.volume(); // Materialize the Boolean before releasing its temporary operands.
+    return result;
+  } finally {
+    landed?.delete();
+    column?.delete();
+    falling.delete();
+    remainder.delete();
+    carried.delete();
+    body.delete();
+  }
+}
+
 function solidFor(patch: VolumePatch): Manifold {
   validatePatch(patch);
   for (const cut of patch.cuts) validateBrush(cut);
@@ -233,10 +289,18 @@ function solidFor(patch: VolumePatch): Manifold {
   }
   let solid = createColumn(patch);
   try {
-    for (const cut of patch.cuts) {
-      const next = subtractBrush(solid, patch, cut);
-      solid.delete();
-      solid = next;
+    for (let index = 0; index <= patch.cuts.length; index++) {
+      for (const event of patch.settlements ?? []) {
+        if (event.afterCut !== index) continue;
+        const next = applySettlement(solid, patch, event, true);
+        solid.delete();
+        solid = next;
+      }
+      if (index < patch.cuts.length) {
+        const next = subtractBrush(solid, patch, patch.cuts[index]);
+        solid.delete();
+        solid = next;
+      }
     }
     rememberSolid(patch, solid);
     return solid;
@@ -324,6 +388,60 @@ export function validateVolumeCutRegions(regions: readonly VolumeCutRegion[]): v
   }
 }
 
+function materialKey(patch: VolumePatch, region: VolumeCutRegion): string {
+  return `${geometryKey(patch)}|${JSON.stringify(region)}`;
+}
+function cacheMaterial(patch: VolumePatch, region: VolumeCutRegion, solid: Manifold) {
+  const key = materialKey(patch, region);
+  materialSolids.get(key)?.delete();
+  materialSolids.delete(key);
+  materialSolids.set(key, solid.translate([0, 0, 0]));
+  while (materialSolids.size > 16) {
+    const key = materialSolids.keys().next().value as string;
+    materialSolids.get(key)!.delete();
+    materialSolids.delete(key);
+  }
+}
+function materialFor(patch: VolumePatch, region: VolumeCutRegion): Manifold {
+  const key = materialKey(patch, region),
+    cached = materialSolids.get(key);
+  if (cached) return cached.translate([0, 0, 0]);
+  const sphere = runtime().Manifold.sphere(region.radius, 32);
+  let body: Manifold;
+  try {
+    body = sphere.translate([
+      region.center.x - patch.origin.x,
+      region.center.y - patch.origin.y,
+      region.center.z - patch.origin.z,
+    ]);
+  } finally {
+    sphere.delete();
+  }
+  try {
+    // Previously removed mineral stays air even if another body's rock later
+    // lands there. Replay material provenance in the same order as the solid.
+    for (let index = 0; index <= patch.cuts.length; index++) {
+      for (const event of patch.settlements ?? [])
+        if (event.afterCut === index) {
+          const next = applySettlement(body, patch, event, false);
+          body.delete();
+          body = next;
+        }
+      if (index < patch.cuts.length) {
+        const next = subtractBrush(body, patch, patch.cuts[index]);
+        next.volume();
+        body.delete();
+        body = next;
+      }
+    }
+    cacheMaterial(patch, region, body);
+    return body;
+  } catch (error) {
+    body.delete();
+    throw error;
+  }
+}
+
 /** Actual newly removed solid within each material body, including prior air and footing exclusions. */
 export function measureVolumeCutRegions(
   patch: VolumePatch,
@@ -340,10 +458,14 @@ export function measureVolumeCutRegions(
     removed = before.intersect(cutter);
     const amounts: Record<string, number> = {};
     for (const region of regions) {
+      // Gravity changes only Y. This conservative swept bound keeps unrelated
+      // veins out of cold material-provenance replay, even after several falls.
+      const fall = (patch.settlements ?? []).reduce((sum, e) => sum + e.drop, 0);
+      const nearestY = Math.max(region.center.y - fall, Math.min(region.center.y, brush.center.y));
       if (
         Math.hypot(
           region.center.x - brush.center.x,
-          region.center.y - brush.center.y,
+          nearestY - brush.center.y,
           region.center.z - brush.center.z
         ) >=
         region.radius +
@@ -353,21 +475,18 @@ export function measureVolumeCutRegions(
         amounts[region.id] = 0;
         continue;
       }
-      const sphere = runtime().Manifold.sphere(region.radius, 32);
-      let body: Manifold | undefined;
-      let ore: Manifold | undefined;
+      const body = materialFor(patch, region);
+      let ore: Manifold | undefined, after: Manifold | undefined;
       try {
-        body = sphere.translate([
-          region.center.x - patch.origin.x,
-          region.center.y - patch.origin.y,
-          region.center.z - patch.origin.z,
-        ]);
         ore = removed.intersect(body);
         amounts[region.id] = Math.max(0, ore.volume());
+        after = subtractBrush(body, patch, brush);
+        after.volume();
+        cacheMaterial({ ...patch, cuts: [...patch.cuts, brush] }, region, after);
       } finally {
+        after?.delete();
         ore?.delete();
-        body?.delete();
-        sphere.delete();
+        body.delete();
       }
     }
     return amounts;
@@ -414,5 +533,144 @@ export function measureCutColumns(
     removed?.delete();
     cutter?.delete();
     before.delete();
+  }
+}
+
+/** Cheap topology gate: a single positive connected body cannot be a new
+ * floating island. Negative enclosed-air shells are not rock fragments. */
+export function hasDetachedCandidates(patch: VolumePatch): boolean {
+  const solid = solidFor(patch);
+  const parts = solid.decompose();
+  try {
+    return parts.filter((p) => p.volume() > 1e-6).length > 1;
+  } finally {
+    for (const p of parts) p.delete();
+    solid.delete();
+  }
+}
+
+/** Settle disconnected solids across a complete connected sector group. Outer
+ * faces remain attached to unedited terrain. Internal sector faces are NOT support.
+ * The whole transaction refuses capacity/geometry failures before publishing credit.
+ */
+export function settleVolumePatches(patches: readonly VolumePatch[], id: string): VolumePatch[] {
+  if (!patches.length) return [];
+  if (patches.length > 128) throw new Error('Support workface exceeds 128 sectors.');
+  const origin = patches[0].origin,
+    { Manifold: Solid } = runtime();
+  const sources: Manifold[] = [],
+    parts: Manifold[] = [];
+  let combined: Manifold | undefined, ground: Manifold | undefined;
+  const events: VolumeSettlement[] = [];
+  try {
+    for (const p of patches) {
+      const source = solidFor(p);
+      try {
+        sources.push(
+          source.translate([p.origin.x - origin.x, p.origin.y - origin.y, p.origin.z - origin.z])
+        );
+      } finally {
+        source.delete();
+      }
+    }
+    combined = Solid.union(sources);
+    parts.push(...combined.decompose());
+    const at = (x: number, z: number) =>
+      patches.some(
+        (p) =>
+          x >= p.origin.x - 1e-5 &&
+          x <= p.origin.x + p.width + 1e-5 &&
+          z >= p.origin.z - 1e-5 &&
+          z <= p.origin.z + p.depth + 1e-5
+      );
+    const supported = (part: Manifold) => {
+      const mesh = meshFor(part),
+        pos = mesh.positions;
+      for (let i = 0; i < pos.length; i += 3) {
+        const x = pos[i] + origin.x,
+          y = pos[i + 1] + origin.y,
+          z = pos[i + 2] + origin.z;
+        for (const p of patches) {
+          if (
+            x < p.origin.x - 1e-4 ||
+            x > p.origin.x + p.width + 1e-4 ||
+            z < p.origin.z - 1e-4 ||
+            z > p.origin.z + p.depth + 1e-4
+          )
+            continue;
+          if (y <= p.origin.y + 1e-4) return true;
+          if (Math.abs(x - p.origin.x) < 1e-4 && !at(x - 0.001, z)) return true;
+          if (Math.abs(x - p.origin.x - p.width) < 1e-4 && !at(x + 0.001, z)) return true;
+          if (Math.abs(z - p.origin.z) < 1e-4 && !at(x, z - 0.001)) return true;
+          if (Math.abs(z - p.origin.z - p.depth) < 1e-4 && !at(x, z + 0.001)) return true;
+        }
+      }
+      return false;
+    };
+    const detached = parts.filter((p) => p.volume() > 1e-6 && !supported(p));
+    if (!detached.length) return [...patches];
+    if (detached.length > 32) throw new Error('Too many detached bodies in one stroke.');
+    const loose = Solid.union(detached);
+    try {
+      ground = combined.subtract(loose);
+      ground.volume();
+    } finally {
+      loose.delete();
+    }
+    detached.sort((a, b) => a.boundingBox().min[1] - b.boundingBox().min[1]);
+    for (const part of detached) {
+      const drop = terrainDropDistance(meshFor(part), meshFor(ground));
+      if (!Number.isFinite(drop)) throw new Error('Detached rock has no loaded landing surface.');
+      // Contact at rest is support, even if two solids share only an edge.
+      if (drop <= 0.002) {
+        const next = ground.add(part);
+        ground.delete();
+        ground = next;
+        continue;
+      }
+      const mesh = part.getMesh();
+      if (mesh.numProp !== 3 || mesh.vertProperties.length > 98304 || mesh.triVerts.length > 196608)
+        throw new Error('Detached body exceeds save geometry budget.');
+      const event: VolumeSettlement = {
+        id: `fall:${id.slice(0, 160)}:${Array.from(id).reduce((h, c) => Math.imul(h ^ c.charCodeAt(0), 16777619), 2166136261) >>> 0}:${origin.x}:${origin.z}:${events.length}`,
+        afterCut: 0,
+        origin: { ...origin },
+        positions: Array.from(mesh.vertProperties),
+        indices: Array.from(mesh.triVerts),
+        drop,
+      };
+      events.push(event);
+      const fallen = part.translate([0, -drop, 0]);
+      try {
+        const next = ground.add(fallen);
+        ground.delete();
+        ground = next;
+      } finally {
+        fallen.delete();
+      }
+    }
+    if (!events.length) return [...patches];
+    if (patches.some((p) => (p.settlements?.length ?? 0) + events.length > 128))
+      throw new Error('Terrain settlement save capacity reached.');
+    const next = patches.map((p) => ({
+      ...p,
+      settlements: [
+        ...(p.settlements ?? []),
+        ...events.map((e) => ({ ...e, afterCut: p.cuts.length })),
+      ],
+    }));
+    const before = combined.volume();
+    let after = 0;
+    for (const p of next) after += buildVolumePatch(p).volume;
+    if (Math.abs(before - after) > Math.max(0.001, before * 1e-6))
+      throw new Error(
+        `Falling terrain failed mass conservation: ${before} -> ${after}; drops ${events.map((e) => e.drop)}`
+      );
+    return next;
+  } finally {
+    ground?.delete();
+    combined?.delete();
+    for (const p of parts) p.delete();
+    for (const p of sources) p.delete();
   }
 }

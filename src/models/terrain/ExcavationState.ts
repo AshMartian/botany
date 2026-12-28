@@ -128,6 +128,33 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
     )
   )
     return false;
+  if (value.settlements !== undefined) {
+    if (!Array.isArray(value.settlements) || value.settlements.length > 128) return false;
+    const ids = new Set<string>();
+    for (const event of value.settlements) {
+      if (
+        !record(event) ||
+        !key(event.id) ||
+        ids.has(event.id) ||
+        !integer(event.afterCut, 0, Array.isArray(value.cuts) ? value.cuts.length : 0) ||
+        !record(event.origin) ||
+        ![event.origin.x, event.origin.y, event.origin.z].every((v) => finite(v)) ||
+        !finite(event.drop, 0.00001, 4096) ||
+        !Array.isArray(event.positions) ||
+        event.positions.length < 12 ||
+        event.positions.length > 98304 ||
+        event.positions.length % 3 ||
+        !event.positions.every((v) => finite(v, -4096, 4096)) ||
+        !Array.isArray(event.indices) ||
+        event.indices.length < 12 ||
+        event.indices.length > 196608 ||
+        event.indices.length % 3 ||
+        !event.indices.every((v) => integer(v, 0, (event.positions as unknown[]).length / 3 - 1))
+      )
+        return false;
+      ids.add(event.id);
+    }
+  }
   return (
     Array.isArray(value.cuts) &&
     value.cuts.length <= MAX_EXCAVATION_CUTS &&
@@ -167,10 +194,19 @@ export function isExcavation(value: unknown): value is ExcavationState {
   if (patches.length > MAX_EXCAVATION_PATCHES || ordinals.length > MAX_EXCAVATION_PATCHES)
     return false;
   const seen = new Set<string>();
+  const falls = new Map<string, string>();
+  let fallVertices = 0;
   for (const [id, patch] of patches) {
     if (!key(id) || !isSavedVolumePatch(patch) || patch.key !== id || seen.has(sectorId(patch)))
       return false;
     seen.add(sectorId(patch));
+    for (const event of patch.settlements ?? []) {
+      const signature = JSON.stringify({ ...event, afterCut: 0 });
+      if (falls.has(event.id) && falls.get(event.id) !== signature) return false;
+      fallVertices += event.positions.length / 3; // Bound serialized copies as well as unique bodies.
+      falls.set(event.id, signature);
+      if (falls.size > 256 || fallVertices > 262144) return false;
+    }
   }
   return ordinals.every(([id, ordinal]) => key(id) && integer(ordinal, 0, 1e9));
 }

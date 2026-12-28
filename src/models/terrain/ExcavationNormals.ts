@@ -165,3 +165,31 @@ export function stitchExcavationNormals(surfaces: readonly ExcavationNormalSurfa
   }
   return changed;
 }
+
+/** CSG column sides are internal partitions, not visible cave walls. Keeping
+ * them in the draw/shadow list causes rectangular self-shadow seams. The solid
+ * kernel retains its closed mesh; render/picking use only exposed surfaces. */
+export function exposedExcavationIndices(
+  positions: ArrayLike<number>,
+  indices: ArrayLike<number>,
+  width: number,
+  depth: number,
+  cutDepth: ArrayLike<number>,
+  sealed: boolean
+): number[] {
+  const result: number[] = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const tri = [indices[i], indices[i + 1], indices[i + 2]];
+    if (sealed && tri.every((v) => cutDepth[v] < 0.002)) continue;
+    if (
+      tri.every((v) => Math.abs(positions[v * 3]) < EPSILON) ||
+      tri.every((v) => Math.abs(positions[v * 3] - width) < EPSILON) ||
+      tri.every((v) => Math.abs(positions[v * 3 + 2]) < EPSILON) ||
+      tri.every((v) => Math.abs(positions[v * 3 + 2] - depth) < EPSILON) ||
+      tri.every((v) => Math.abs(positions[v * 3 + 1]) < EPSILON)
+    )
+      continue;
+    result.push(...tri);
+  }
+  return result;
+}

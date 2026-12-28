@@ -80,8 +80,8 @@
       />
       <p v-if="mode === 'quarry'">
         Shallow, overlapping backhoe buckets deepen a reachable bench up to 6 m below the surface.
-        The first pass is 0.25 m deep. Turn the heading or reposition the rig to reach remaining
-        rock; the finite resource cell and existing cuts are retained.
+        The first pass is 0.15 m deep. Small 0.35 m steps deepen it. Turn the heading or reposition
+        the rig to reach remaining rock; the finite resource cell and existing cuts are retained.
       </p>
       <QuantityControl
         v-model="yaw"

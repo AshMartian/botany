@@ -1,11 +1,11 @@
 import type { VolumePoint } from './VolumeTypes';
 
-export const BACKHOE_RADIUS = 0.9;
-export const BACKHOE_HALF_DRAG = 0.8;
+export const BACKHOE_RADIUS = 0.65;
+export const BACKHOE_HALF_DRAG = 0.55;
 export const BACKHOE_DEPTH = 6;
 export const BACKHOE_REACH = 9.75;
 export const BACKHOE_STROKES_PER_LAYER = 12;
-export const BACKHOE_LAYERS = 11;
+export const BACKHOE_LAYERS = 18;
 export const BACKHOE_STROKES = BACKHOE_STROKES_PER_LAYER * BACKHOE_LAYERS;
 export const BACKHOE_CYCLE_SECONDS = 5;
 
@@ -19,7 +19,7 @@ export interface BackhoeStroke {
 
 /** A new work cursor never replaces legacy cut IDs, depletion or loose-rock credit. */
 export function backhoeWorkKey(id: string, source: VolumePoint, frame = 'raster', yaw = 0): string {
-  return `bucket-v1:${frame}:${id}:${source.x.toFixed(3)}:${source.z.toFixed(3)}:${(((yaw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).toFixed(3)}`;
+  return `bucket-v2:${frame}:${id}:${source.x.toFixed(3)}:${source.z.toFixed(3)}:${(((yaw % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)).toFixed(3)}`;
 }
 
 export function backhoeYaw(rotation?: { x: number; y: number; z: number; w: number }): number {
@@ -28,9 +28,9 @@ export function backhoeYaw(rotation?: { x: number; y: number; z: number; w: numb
   return Math.atan2(2 * (w * y + x * z), 1 - 2 * (y * y + z * z));
 }
 
-/** Short dragged buckets, not a lattice of large spherical craters.
- * Across a completed bench the worst transverse gap is hypot(.75,.3) < .9 m.
- * Longitudinal strokes overlap by .2 m. No diagonal islands are left between cuts.
+/** Small interlocking bucket drags. Cross/vertical cell corners are
+ * hypot(.85/2,.35/2) < .65 m; .9 m spacing overlaps the 1.1 m drag.
+ * Versioned independently: old paid cuts/cursors and loose credit remain intact.
  */
 export function backhoeStroke(
   source: VolumePoint,
@@ -43,9 +43,9 @@ export function backhoeStroke(
   const cell = ordinal % BACKHOE_STROKES_PER_LAYER,
     row = Math.floor(cell / 3),
     column = row % 2 ? 2 - (cell % 3) : cell % 3,
-    x = (row - 1.5) * 1.5,
-    z = 4.2 + column * 1.4,
-    depth = Math.min(BACKHOE_DEPTH, 0.25 + Math.floor(ordinal / 12) * 0.6),
+    x = (row - 1.5) * 0.85,
+    z = 3.6 + column * 0.9,
+    depth = Math.min(BACKHOE_DEPTH, 0.15 + Math.floor(ordinal / BACKHOE_STROKES_PER_LAYER) * 0.35),
     sin = Math.sin(yaw),
     cos = Math.cos(yaw);
   const center = {

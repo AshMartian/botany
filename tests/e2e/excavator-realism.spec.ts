@@ -92,7 +92,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
         return {
           at: Date.now(),
           cuts: cuts
-            .filter((c) => c.id.includes('bucket-v1'))
+            .filter((c) => c.id.includes('bucket-v2'))
             .map((c) => ({ id: c.id, radius: c.radius, axis: c.axis })),
           volume: p.excavation?.removedVolume ?? 0,
           bank: Object.values(p.excavation?.autoRemainder ?? {}).reduce(
@@ -129,8 +129,8 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   expect(new Set(samples.map((s) => s.boom.toFixed(3))).size).toBeGreaterThan(10);
   expect(samples.every((s) => s.visible)).toBe(true);
   for (const cut of samples.at(-1).cuts) {
-    expect(cut.radius).toBe(0.9);
-    expect(Math.hypot(cut.axis.x, cut.axis.y, cut.axis.z)).toBeCloseTo(0.8);
+    expect(cut.radius).toBe(0.65);
+    expect(Math.hypot(cut.axis.x, cut.axis.y, cut.axis.z)).toBeCloseTo(0.55);
   }
   await page.evaluate(
     (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
@@ -139,12 +139,14 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   const manage = page.getByRole('tab', { name: 'Manage', exact: true });
   if (info.project.use.hasTouch) await manage.tap();
   else await manage.click();
-  const power = page.getByTestId('status-power-toggle');
-  await expect(power).toHaveText(/Power Off/);
+  const power = page.getByRole('button', { name: 'Pause building', exact: true });
+  await expect(power).toBeVisible();
   if (info.project.use.hasTouch) await power.tap();
   else await power.click();
-  await expect(power).toHaveText(/Power On/);
-  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Resume building', exact: true })).toBeVisible();
+  if (info.project.use.hasTouch)
+    await page.getByRole('button', { name: 'Close building inspector', exact: true }).tap();
+  else await page.keyboard.press('Escape');
   // Standby is committed on the production tick, not when the toggle repaints.
   // Wait for that quiescent authority instead of comparing a transient status.
   await page.waitForFunction((id) => {

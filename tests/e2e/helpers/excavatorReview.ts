@@ -325,3 +325,40 @@ export async function intactShading(
   expect(metrics.samples).toBeGreaterThanOrEqual(20);
   expect(metrics.meanRgbDifference).toBeLessThan(2);
 }
+
+/** Preserve the actual readiness blockers when a cold/reload fixture fails. */
+export async function failureState(page: Page, info: TestInfo) {
+  if (info.status === info.expectedStatus) return;
+  const state = await Promise.race([
+    page
+      .evaluate(() => {
+        const stores = (document.querySelector('#app') as any)?.__vue_app__?.config.globalProperties
+          .$pinia._s;
+        return {
+          terrain: window.terrainManager?.debugStatus(),
+          game: (window as any).__GAME_DEBUG__?.getState(),
+          tool: stores?.get('excavation-tool')?.$state,
+          production: stores?.get('production')?.data,
+          loading: [...document.querySelectorAll('[id^="babylonjsLoadingDiv"]')].map((el) => {
+            const s = getComputedStyle(el),
+              r = el.getBoundingClientRect();
+            return {
+              id: el.id,
+              display: s.display,
+              visibility: s.visibility,
+              opacity: s.opacity,
+              pointerEvents: s.pointerEvents,
+              zIndex: s.zIndex,
+              width: r.width,
+              height: r.height,
+            };
+          }),
+        };
+      })
+      .catch((error) => ({ error: String(error) })),
+    new Promise((resolve) =>
+      setTimeout(() => resolve({ diagnostic: 'Main-thread observation timed out' }), 5000)
+    ),
+  ]);
+  fs.writeFileSync(info.outputPath('failure-state.json'), JSON.stringify(state, null, 2));
+}

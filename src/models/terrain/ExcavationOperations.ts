@@ -1,5 +1,7 @@
 import {
   measureVolumeCutRegions,
+  settleVolumePatches,
+  hasDetachedCandidates,
   previewVolumeCut,
   validateVolumeCutRegions,
 } from './VolumeKernel';
@@ -104,11 +106,59 @@ export function applyExcavation(
   );
   const manualVolume = state.manualRemainder + (manual ? regolithVolume : 0);
   const regolith = manual ? Math.floor(manualVolume / REGOLITH_VOLUME) : 0;
+  // Only the connected, same-chart edited neighborhood participates. Missing
+  // neighbors are intact native bedrock, never a reason to collapse remote caves.
+  const changed = patches.filter(
+    (p) => nextPatches[p.key] !== state.patches[p.key] && nextPatches[p.key]
+  );
+  const stabilized = stabilizeExcavation(
+    { ...state, patches: nextPatches },
+    changed.map((p) => p.key),
+    brush.id
+  );
   const nextState: ExcavationState = {
     ...state,
-    patches: nextPatches,
+    patches: stabilized.patches,
     removedVolume: state.removedVolume + removedVolume,
     manualRemainder: manual ? manualVolume - regolith * REGOLITH_VOLUME : state.manualRemainder,
   };
+  if (!isExcavation(nextState)) throw new Error('Terrain settlement save capacity reached.');
   return { state: nextState, removedVolume, regolithVolume, regolith, removedRegions };
+}
+
+/** Non-awarding migration for legacy floating solids. Keeps original cuts,
+ * capacities, cursors and fractional balances; only adds conserved fall records. */
+export function stabilizeExcavation(
+  state: ExcavationState,
+  seeds: readonly string[],
+  id: string
+): ExcavationState {
+  if (!isExcavation(state)) throw new Error('Invalid excavation state.');
+  const changed = seeds.map((key) => state.patches[key]).filter((p): p is SavedVolumePatch => !!p);
+  const nextPatches = { ...state.patches };
+  if (changed.some((p) => hasDetachedCandidates(nextPatches[p.key]))) {
+    const group = new Map(changed.map((p) => [p.key, nextPatches[p.key]]));
+    const adjacent = (a: SavedVolumePatch, b: SavedVolumePatch) =>
+      (a.frame ?? 'raster') === (b.frame ?? 'raster') &&
+      a.origin.x <= b.origin.x + b.width + 1e-5 &&
+      a.origin.x + a.width >= b.origin.x - 1e-5 &&
+      a.origin.z <= b.origin.z + b.depth + 1e-5 &&
+      a.origin.z + a.depth >= b.origin.z - 1e-5;
+    const queue = [...group.values()];
+    for (let i = 0; i < queue.length; i++) {
+      for (const p of Object.values(nextPatches)) {
+        if (group.has(p.key) || !adjacent(queue[i], p)) continue;
+        group.set(p.key, p);
+        queue.push(p);
+        if (group.size > 128) throw new Error('Support workface exceeds 128 sectors.');
+      }
+    }
+    for (const p of settleVolumePatches([...group.values()], id))
+      nextPatches[p.key] = p as SavedVolumePatch;
+  }
+
+  if (Object.keys(nextPatches).every((k) => nextPatches[k] === state.patches[k])) return state;
+  const result = { ...state, patches: nextPatches };
+  if (!isExcavation(result)) throw new Error('Terrain settlement save capacity reached.');
+  return result;
 }
