@@ -95,11 +95,18 @@ const frame = computed(() => {
   const h = innerHeight;
   const stack = width >= innerWidth - 2;
   const world = props.surface.parentElement;
-  const top =
-    (world?.querySelector('.world-toolbar header')?.getBoundingClientRect().bottom || 72) + 6;
-  const bottom = stack
-    ? (panel.value?.closest('footer')?.getBoundingClientRect().top || h * 0.48) - 6
-    : h - 72;
+  const footer = panel.value?.closest('footer');
+  const sideInspector = world?.classList.contains('has-inspector');
+  const top = Math.max(
+    (world?.querySelector('.world-toolbar header')?.getBoundingClientRect().bottom || 72) + 6,
+    stack && sideInspector && footer?.classList.contains('minimized')
+      ? footer.getBoundingClientRect().bottom + 6
+      : 0
+  );
+  // A collapsed side inspector leaves the scene below its header available.
+  // Only legacy bottom docks bound the scene by their top edge.
+  const bottom =
+    stack && !sideInspector ? (footer?.getBoundingClientRect().top || h * 0.48) - 6 : h - 72;
   const compact = width < 520;
   const height = compact || window.matchMedia?.('(pointer: coarse)').matches ? 44 : 32;
   const matrix = toRaw(window.scene)

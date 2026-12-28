@@ -151,7 +151,8 @@ watch(
     if (!request || request.buildingId !== id) return;
     const section = request.section;
     let tab: BuildingInspectorTab = 'operate';
-    if (section.includes('inventory') || section === 'utility-panel')
+    if (section.includes('service') && caps.value.hauler) tab = 'operate';
+    else if (section.includes('inventory') || section === 'utility-panel')
       tab = caps.value.inventory ? 'inventory' : 'operate';
     else if (section.includes('automation-ports') || section === 'irrigation') tab = 'connections';
     else if (
@@ -381,6 +382,7 @@ nav {
   flex: none;
 }
 nav button {
+  padding-inline: 2px;
   display: flex;
   flex-direction: column;
   align-items: center;

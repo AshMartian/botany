@@ -113,6 +113,7 @@ function openSpatial(kind: 'factory' | 'resident' | 'features') {
   illuminate();
   cameraMode.value = 'pick';
   dockExpanded.value = minimized.value = false;
+  inspector.session(station.value.id).expanded = false;
   spatialMode.value = kind;
   void nextTick(() => {
     resize();

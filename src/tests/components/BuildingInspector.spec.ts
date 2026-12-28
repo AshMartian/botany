@@ -121,3 +121,16 @@ it('follows queue promotion for clean orders and preserves a hand-edited draft',
   expect(state.order.recipe).toBe('refine_silica_ore');
   expect(state.order.batches).toBe(9);
 });
+
+it('routes rover service requests to the single actionable charging panel', async () => {
+  const hauler = { ...site, id: 'inspector-d', blueprintId: 'hauler_01' };
+  useBuildingStore().placedBuildings.push(hauler);
+  requestMachineSection(hauler.id, 'service-panel');
+  const view = render(BuildingInspector, { props: { site: hauler } });
+  await nextTick();
+  await nextTick();
+  expect(view.getByRole('tab', { name: 'Operate' })).toHaveAttribute('aria-selected', 'true');
+  expect(view.getByTestId('service-panel')).toBeVisible();
+  expect(view.getAllByTestId('service-panel')).toHaveLength(1);
+  expect(machineSectionTarget.value).toBeNull();
+});

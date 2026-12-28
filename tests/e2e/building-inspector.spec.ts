@@ -212,3 +212,129 @@ for (const screen of [
     });
     await context.close();
   });
+
+test.describe('native touch audit', () => {
+  test.use({ viewport: { width: 344, height: 740 }, hasTouch: true, isMobile: false });
+  test('taps crafting and verifies whole targets after responsive resizing', async ({
+    page,
+  }, info) => {
+    test.setTimeout(240000);
+    await page.goto('/?quality=low');
+    await page.locator('.play .button').first().tap();
+    await page.waitForFunction(
+      () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+      null,
+      { timeout: 90000 }
+    );
+    await expect(page.locator('#loading_overlay')).toBeHidden();
+    const id = await page.evaluate(async () => {
+      const bp = '/src/stores/buildingStore.ts',
+        mp = '/src/stores/machineStore.ts',
+        pp = '/src/stores/productionStore.ts',
+        ip = '/src/stores/inventoryStore.ts',
+        rp = '/src/models/machines/Production.ts';
+      const b = (await import(bp)).useBuildingStore(),
+        p = (await import(pp)).useProductionStore(),
+        pack = (await import(ip)).useInventoryStore();
+      const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
+      await b.saveIrrigation([id]);
+      await p.load();
+      await pack.addItem(pack.currentPlayerId, (await import(rp)).productionItem('iron', 2));
+      (window as any).__inspectorFingerEvents = 0;
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (e.isTrusted && e.pointerType === 'touch') (window as any).__inspectorFingerEvents++;
+        },
+        true
+      );
+      (await import(mp)).useMachineStore().openMachine(id, 'replicator_01');
+      return id;
+    });
+    let inspector = page.getByTestId('building-inspector');
+    await inspector.getByRole('button', { name: 'Craft', exact: true }).tap();
+    await inspector.getByRole('button', { name: 'Craft to pack', exact: true }).tap();
+    await expect
+      .poll(() =>
+        page.evaluate(async () => {
+          const ip = '/src/stores/inventoryStore.ts';
+          return (await import(ip)).useInventoryStore().getItemById('wire')?.quantity ?? 0;
+        })
+      )
+      .toBe(3);
+    await inspector.getByRole('button', { name: 'Manage in 3D', exact: true }).tap();
+    const world = page.getByTestId('world-build-view');
+    await expect(world).toHaveAttribute('data-camera', 'drone');
+    inspector = world.getByTestId('building-inspector');
+    const metrics = [];
+    for (const profile of [
+      { width: 1280, height: 820 },
+      { width: 344, height: 740 },
+      { width: 320, height: 640 },
+      { width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize(profile);
+      for (const tab of ['Operate', 'Inventory', 'Connections', 'Manage']) {
+        await inspector.getByRole('tab', { name: tab, exact: true }).tap();
+        if (tab === 'Manage') {
+          const disclosure = inspector
+            .locator('details')
+            .filter({ has: page.locator('summary').filter({ hasText: 'Recover and dismantle' }) });
+          if (!(await disclosure.evaluate((el) => (el as HTMLDetailsElement).open)))
+            await disclosure.locator('summary').tap();
+        }
+        const rows = await inspector.evaluate((root) => {
+          const data = [];
+          for (const el of root.querySelectorAll<HTMLElement>(
+            'button,input:not([type=checkbox]),summary'
+          )) {
+            if (
+              !el.getClientRects().length ||
+              [...root.querySelectorAll('details:not([open])')].some(
+                (d) => d.contains(el) && !d.querySelector(':scope>summary')?.contains(el)
+              )
+            )
+              continue;
+            el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            const r = el.getBoundingClientRect(),
+              hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            data.push({
+              text: (el.getAttribute('aria-label') || el.textContent || '').trim(),
+              x: r.x,
+              y: r.y,
+              width: r.width,
+              height: r.height,
+              hit: hit === el || (!!hit && el.contains(hit)),
+            });
+          }
+          return data;
+        });
+        for (const row of rows) {
+          const label = JSON.stringify(profile) + ' ' + tab + ' ' + row.text;
+          expect(row.width, label).toBeGreaterThanOrEqual(43.9);
+          expect(row.height, label).toBeGreaterThanOrEqual(43.9);
+          expect(row.x, label).toBeGreaterThanOrEqual(-0.5);
+          expect(row.y, label).toBeGreaterThanOrEqual(-0.5);
+          expect(row.x + row.width, label).toBeLessThanOrEqual(profile.width + 0.5);
+          expect(row.y + row.height, label).toBeLessThanOrEqual(profile.height + 0.5);
+          expect(row.hit, label).toBe(true);
+        }
+        metrics.push({ profile, tab, rows });
+      }
+      await page.screenshot({
+        path: info.outputPath(`touch-${profile.width}x${profile.height}.png`),
+      });
+    }
+    const fingers = await page.evaluate(() => (window as any).__inspectorFingerEvents);
+    expect(fingers).toBeGreaterThan(10);
+    const fs = await import('node:fs');
+    fs.writeFileSync(
+      info.outputPath('whole-targets.json'),
+      JSON.stringify({ id, fingers, metrics }, null, 2)
+    );
+    await info.attach('whole-targets', {
+      path: info.outputPath('whole-targets.json'),
+      contentType: 'application/json',
+    });
+  });
+});
