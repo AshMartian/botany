@@ -33,6 +33,11 @@ import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
 import WorldManager from '@/models/terrain/WorldManager';
 import { bindQuality } from '@/models/performance/ApplyQuality';
+import { createAtlasEngine } from './AtlasEngine';
+import { AtlasStartupMetrics } from './AtlasStartupMetrics';
+import { retainedSurfacePixels, surfaceRetentionEvictions } from './SurfaceTileRetention';
+import { mapTileInView, mapTilesOverlap, mapTilePriority } from './MapViewTiles';
+import { latitudeScale } from './AtlasViewScale';
 import { fromGlobe, toGlobe, type MapPoint } from './AtlasCoordinates';
 import {
   globeFootprint,
@@ -118,7 +123,11 @@ export function createAtlasScene(engine: AbstractEngine): Scene {
 
 /** StandardMaterial adds emissiveTexture to emissiveColor. Use one color sample
  * so the map's already-shaded RGB is displayed without clipping or squaring it. */
-export function createAtlasMapMaterial(name: string, scene: Scene, texture: Texture): StandardMaterial {
+export function createAtlasMapMaterial(
+  name: string,
+  scene: Scene,
+  texture: Texture
+): StandardMaterial {
   const material = new StandardMaterial(name, scene);
   material.diffuseTexture = texture;
   material.emissiveColor = Color3.White();
@@ -253,6 +262,14 @@ export function observeSurfaceZoom(
 
 /** Own scene and engine: map lighting/input never touches the live world. */
 interface GlobeTerrainTile {
+  x: number;
+  z: number;
+  lod: number;
+  pixels: number;
+  requestedPixels: number;
+  inFlight: boolean;
+  stale: boolean;
+  layerKey: string;
   mesh: Mesh;
   material: StandardMaterial;
   texture: DynamicTexture;
@@ -263,6 +280,7 @@ interface GlobeTerrainTile {
   hasUnavailable?: boolean;
 }
 export default class PlanetRenderer {
+  private readonly startup = new AtlasStartupMetrics();
   private engine: Engine;
   private scene: Scene;
   private camera: ArcRotateCamera;
@@ -273,6 +291,7 @@ export default class PlanetRenderer {
   private footprints: Mesh | null = null;
   private destination: Mesh;
   private terrainTexture: DynamicTexture;
+  private overviewFrame = 0;
   private overview: SurveyOverview;
   private readonly tileAdapter = getLiveMapTileAdapter();
   private terrainTiles = new Map<string, GlobeTerrainTile>();
@@ -298,7 +317,6 @@ export default class PlanetRenderer {
     this.refinementPixels = pixels;
     this.terrainDirty = true;
     this.lastTerrainStream = 0;
-    for (const entry of this.terrainTiles.values()) entry.controller.abort();
   }, this.maxPixels);
 
   private resize = () => this.engine.resize();
@@ -319,8 +337,7 @@ export default class PlanetRenderer {
     // Start at the selected pixel budget: avoid allocating a full-resolution back buffer
     // only to resize it immediately in bindQuality. Further resizes follow CSS quality.
     const scale = QUALITY_PRESETS[usePerformanceStore().quality].renderScale;
-    this.engine = new Engine(canvas, true, { stencil: true, limitDeviceRatio: 1 / scale, loseContextOnDispose: true }, true);
-    this.engine.adaptToDeviceRatio = false;
+    this.engine = this.startup.measure('engine', () => createAtlasEngine(canvas, scale));
     this.scene = createAtlasScene(this.engine);
     performanceService.attach(this.scene, 'globe');
     bindQuality(this.scene);
@@ -356,13 +373,19 @@ export default class PlanetRenderer {
     const sun = new DirectionalLight('atlasSun', new Vector3(-1, -0.2, 0.4), this.scene);
     sun.intensity = 1.3;
     sun.diffuse = Color3.FromHexString('#ffe4d0');
-    this.globe = MeshBuilder.CreateSphere('atlasMars', { diameter: 5, segments: 96 }, this.scene);
-    this.terrainTexture = new DynamicTexture(
-      'atlas-procedural-overview',
-      { width: 1152, height: 576 },
-      this.scene,
-      false,
-      Texture.BILINEAR_SAMPLINGMODE
+    this.globe = this.startup.measure('globe-mesh', () =>
+      MeshBuilder.CreateSphere('atlasMars', { diameter: 5, segments: 96 }, this.scene)
+    );
+    this.terrainTexture = this.startup.measure(
+      'overview-texture',
+      () =>
+        new DynamicTexture(
+          'atlas-procedural-overview',
+          { width: 1152, height: 576 },
+          this.scene,
+          false,
+          Texture.BILINEAR_SAMPLINGMODE
+        )
     );
     const material = createAtlasMapMaterial('atlasMarsMaterial', this.scene, this.terrainTexture);
     this.globe.material = material;
@@ -372,14 +395,17 @@ export default class PlanetRenderer {
       overviewState: 'loading',
     };
     this.overview = new SurveyOverview(() => this.refreshOverview());
-    this.unsubscribeTerrain = this.tileAdapter.subscribe(() => {
-      this.terrainDirty = true;
-      this.refinement.cancel();
-      this.refinementView = '';
-      this.lastTerrainStream = 0;
+    this.unsubscribeTerrain = this.tileAdapter.subscribe((change) => {
+      const halo = {
+        x: change.rect.x - 2,
+        z: change.rect.z - 2,
+        width: change.rect.width + 4,
+        height: change.rect.height + 4,
+      };
+      this.invalidateTerrain(change.chart === 'raster' ? halo : undefined);
     });
     this.refreshOverview();
-    this.createStars();
+    this.startup.measure('stars', () => this.createStars());
     this.destination = this.marker('destination', 0.045, '#ffd48a');
     this.destination.setEnabled(false);
     this.scene.onPointerObservable.add((info) => {
@@ -413,11 +439,18 @@ export default class PlanetRenderer {
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(canvas);
     window.addEventListener('resize', this.resize);
+    this.scene.onAfterRenderObservable.addOnce(() => this.startup.firstFrame());
     this.engine.runRenderLoop(this.render);
   }
 
   private refreshOverview(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.overviewFrame) return;
+    this.overviewFrame = requestAnimationFrame(() => {
+      this.overviewFrame = 0;
+      if (!this.disposed) this.startup.measure('overview-upload', () => this.paintOverview());
+    });
+  }
+  private paintOverview(): void {
     const context = this.terrainTexture.getContext() as CanvasRenderingContext2D;
     // Neutral loading color; overview readiness remains explicit in metadata.
     context.fillStyle = '#5b392b';
@@ -482,13 +515,25 @@ export default class PlanetRenderer {
     );
     texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE;
     texture.hasAlpha = true;
-    const material = createAtlasMapMaterial(`atlas-tile-material-${lod}-${x}-${z}`, this.scene, texture);
+    const material = createAtlasMapMaterial(
+      `atlas-tile-material-${lod}-${x}-${z}`,
+      this.scene,
+      texture
+    );
     material.backFaceCulling = false;
     material.alpha = 0;
     material.useAlphaFromDiffuseTexture = true;
     material.diffuseTexture = texture;
     mesh.material = material;
     return {
+      x,
+      z,
+      lod,
+      pixels: 0,
+      requestedPixels: 0,
+      inFlight: false,
+      stale: false,
+      layerKey: this.terrainLayerKey(),
       mesh,
       material,
       texture,
@@ -498,13 +543,16 @@ export default class PlanetRenderer {
       ready: false,
     };
   }
-  private acceptTerrain(entry: GlobeTerrainTile, data: LiveMapTile): void {
+  private acceptTerrain(entry: GlobeTerrainTile, data: LiveMapTile): boolean {
     if (
       this.disposed ||
       entry.controller.signal.aborted ||
       (!data.coverage.native && !data.coverage.overview && !data.unavailable?.some(Boolean))
     )
-      return;
+      return false;
+    if (!entry.stale && entry.layerKey === this.terrainLayerKey() && entry.pixels > data.width)
+      return false;
+    const replacing = entry.ready;
     if (entry.texture.getSize().width !== data.width)
       entry.texture.scaleTo(data.width, data.height);
     const context = entry.texture.getContext() as CanvasRenderingContext2D;
@@ -513,8 +561,14 @@ export default class PlanetRenderer {
     context.putImageData(pixels, 0, 0);
     entry.texture.update(false);
     entry.revision = data.revision;
-    entry.acceptedAt = performance.now();
+    entry.acceptedAt = performance.now() - (replacing ? 180 : 0);
     entry.ready = true;
+    entry.stale = false;
+    entry.pixels = data.width;
+    entry.layerKey = this.terrainLayerKey();
+    // Transparent patches render coarse-to-fine; an upgrade never reveals the blurry overview.
+    entry.mesh.alphaIndex = Math.log2(data.width) - (entry.lod ?? data.lod);
+    entry.material.alpha = replacing ? 1 : 0;
     entry.hasUnavailable = !!data.unavailable?.some(Boolean);
     if (entry.hasUnavailable) entry.material.alpha = 1;
     entry.mesh.setEnabled(true);
@@ -526,18 +580,108 @@ export default class PlanetRenderer {
       waterMode: data.waterMode,
       surfaceUnavailable: entry.hasUnavailable,
     };
+    return true;
+  }
+  private terrainLayerKey(): string {
+    return `${this.paintVisible}:${this.planningWater ? this.planningLevel : 'none'}`;
+  }
+  private terrainBounds(entry: Pick<GlobeTerrainTile, 'x' | 'z' | 'lod'>) {
+    const size = 128 * 2 ** entry.lod;
+    return { x: entry.x * size, z: entry.z * size, width: size, height: size };
+  }
+  private invalidateTerrain(rect?: { x: number; z: number; width: number; height: number }): void {
+    for (const entry of this.terrainTiles?.values() ?? []) {
+      if (rect && !mapTilesOverlap(this.terrainBounds(entry), rect)) continue;
+      entry.stale = true;
+      // A retained child must not cover newer parent imagery after a real edit.
+      entry.mesh.setEnabled(false);
+      entry.inFlight = false;
+      entry.controller.abort();
+    }
+    this.terrainDirty = true;
+    this.refinement?.cancel();
+    this.refinementView = '';
+    this.lastTerrainStream = -Infinity;
+  }
+  private requestTerrain(entry: GlobeTerrainTile): void {
+    if (
+      entry.inFlight ||
+      (!entry.stale &&
+        entry.ready &&
+        entry.layerKey === this.terrainLayerKey() &&
+        entry.pixels >= this.refinementPixels)
+    )
+      return;
+    let accepted = false;
+    const requestedPixels = this.refinementPixels;
+    const controller = new AbortController(),
+      layer = this.terrainLayerKey();
+    entry.controller = controller;
+    entry.inFlight = true;
+    entry.requestedPixels = this.refinementPixels;
+    void this.tileAdapter
+      .request(
+        {
+          chart: 'raster',
+          x: entry.x,
+          z: entry.z,
+          lod: entry.lod,
+          pixels: this.refinementPixels,
+          paint: this.paintVisible,
+          ...(this.planningWater ? { seaLevel: this.planningLevel } : {}),
+        },
+        controller.signal
+      )
+      .then((data) => {
+        if (
+          entry.controller === controller &&
+          !controller.signal.aborted &&
+          layer === this.terrainLayerKey()
+        )
+          accepted = this.acceptTerrain(entry, data);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted && !this.disposed)
+          entry.mesh.metadata = {
+            ...entry.mesh.metadata,
+            stale: true,
+            error: error instanceof Error ? error.message : 'Tile unavailable',
+          };
+      })
+      .finally(() => {
+        if (entry.controller !== controller) return;
+        entry.inFlight = false;
+        if (
+          !this.disposed &&
+          !controller.signal.aborted &&
+          accepted &&
+          requestedPixels < this.refinementPixels &&
+          entry.ready &&
+          entry.pixels < this.refinementPixels
+        ) {
+          this.terrainDirty = true;
+          this.lastTerrainStream = -Infinity;
+        }
+      });
   }
   private streamTerrain(): void {
     if (this.disposed || !this.visible) return;
     const now = performance.now();
     for (const entry of this.terrainTiles.values())
-      if (entry.ready) entry.material.alpha = entry.hasUnavailable ? 1 : Math.min(1, (now - entry.acceptedAt) / 180);
+      if (entry.ready)
+        entry.material.alpha = entry.hasUnavailable
+          ? 1
+          : Math.min(1, (now - entry.acceptedAt) / 180);
     if (now - this.lastTerrainStream < 200) return;
     this.lastTerrainStream = now;
     const view = this.getGroundView();
     if (view.span > 4096) return;
+    const aspect = this.engine.getRenderHeight() / Math.max(1, this.engine.getRenderWidth()),
+      latitude = latitudeScale(view.point);
+    const inView = (entry: Pick<GlobeTerrainTile, 'x' | 'z' | 'lod'>) =>
+      mapTileInView(this.terrainBounds(entry), view.point, view.span * 1.05, aspect, latitude);
     const nativeLod = Math.max(0, Math.min(4, Math.ceil(Math.log2(view.span / 256))));
-    const refinementView = `${view.point.x.toFixed(2)}:${view.point.z.toFixed(2)}:${view.span.toFixed(2)}:${this.paintVisible}:${this.planningWater ? this.planningLevel : 'none'}`;
+    const refinementView = `${view.point.x.toFixed(2)}:${view.point.z.toFixed(2)}:${view.span.toFixed(2)}:${this.terrainLayerKey()}`;
     if (refinementView !== this.refinementView) {
       this.refinementView = refinementView;
       const size = 128 * 2 ** nativeLod,
@@ -554,73 +698,90 @@ export default class PlanetRenderer {
         paint: this.paintVisible,
         ...(this.planningWater ? { seaLevel: this.planningLevel } : {}),
       })).filter((r) => r.z >= 0 && r.z * size < WorldManager.WORLD_HEIGHT);
-      this.refinement.move(
-        refinementView,
-        cachedMapRefinementPixels(this.tileAdapter, requests, this.maxPixels)
+      const retained = retainedSurfacePixels(
+        [...this.terrainTiles.values()].map((entry) => ({
+          lod: entry.lod,
+          pixels: entry.ready ? entry.pixels : 0,
+          pendingPixels:
+            entry.inFlight && !entry.controller.signal.aborted ? entry.requestedPixels : 0,
+          valid: !entry.stale && entry.layerKey === this.terrainLayerKey(),
+          inView: inView(entry),
+        })),
+        nativeLod,
+        this.maxPixels
       );
+      const cached =
+        retained >= this.maxPixels
+          ? retained
+          : Math.max(
+              retained,
+              cachedMapRefinementPixels(this.tileAdapter, requests, this.maxPixels)
+            );
+      this.refinement.move(refinementView, cached);
     }
     const lod = this.refinementStage === 'coarse' ? Math.max(2, nativeLod) : nativeLod;
     const size = 128 * 2 ** lod,
       cx = Math.floor(view.point.x / size),
       cz = Math.floor(view.point.z / size);
-    const viewKey = `${lod}:${this.refinementPixels}:${cx}:${cz}:${this.paintVisible}:${this.planningWater ? this.planningLevel : 'none'}`;
+    const viewKey = `${lod}:${this.refinementPixels}:${cx}:${cz}:${this.terrainLayerKey()}`;
     if (!this.terrainDirty && this.terrainView === viewKey) return;
     this.terrainView = viewKey;
-    const visible = new Set<string>();
-    for (let dz = -1; dz <= 1; dz++)
-      for (let dx = -1; dx <= 1; dx++) {
-        const columns = WorldManager.WORLD_WIDTH / size;
-        const x = (((cx + dx) % columns) + columns) % columns,
-          z = cz + dz;
-        if (z < 0 || z * size >= WorldManager.WORLD_HEIGHT) continue;
-        const key = `${lod}:${x}:${z}`;
-        visible.add(key);
-        const entry = this.terrainTiles.get(key) ?? this.terrainPatch(x, z, lod);
-        this.terrainTiles.delete(key);
-        this.terrainTiles.set(key, entry);
-        if (!this.terrainDirty && entry.ready) continue;
-        entry.controller.abort();
-        entry.controller = new AbortController();
-        const controller = entry.controller;
-        void this.tileAdapter
-          .request(
-            {
-              chart: 'raster',
-              x,
-              z,
-              lod,
-              pixels: this.refinementPixels,
-              paint: this.paintVisible,
-              ...(this.planningWater ? { seaLevel: this.planningLevel } : {}),
-            },
-            controller.signal
-          )
-          .then((data) => {
-            if (entry.controller === controller && !controller.signal.aborted)
-              this.acceptTerrain(entry, data);
-          })
-          .catch((error) => {
-            if (!controller.signal.aborted && !this.disposed)
-              entry.mesh.metadata = {
-                ...entry.mesh.metadata,
-                stale: true,
-                error: error instanceof Error ? error.message : 'Tile unavailable',
-              };
-          });
-      }
-    this.terrainDirty = false;
-    for (const [key, entry] of this.terrainTiles) {
-      if (!visible.has(key)) {
+    const wanted = Array.from({ length: 9 }, (_, i) => ({
+      x:
+        (((cx + (i % 3) - 1) % (WorldManager.WORLD_WIDTH / size)) +
+          WorldManager.WORLD_WIDTH / size) %
+        (WorldManager.WORLD_WIDTH / size),
+      z: cz + Math.floor(i / 3) - 1,
+      lod,
+    }))
+      .filter((r) => r.z >= 0 && r.z * size < WorldManager.WORLD_HEIGHT)
+      .sort(
+        (a, b) =>
+          mapTilePriority(this.terrainBounds(a), view.point, view.span, aspect, latitude) -
+          mapTilePriority(this.terrainBounds(b), view.point, view.span, aspect, latitude)
+      );
+    const required = new Set(wanted.map((r) => `${r.lod}:${r.x}:${r.z}`));
+    const candidates = [...this.terrainTiles].map(([id, entry]) => ({
+      id,
+      inView: inView(entry),
+      required: required.has(id),
+      density: entry.stale
+        ? 0
+        : Math.max(entry.pixels, entry.inFlight ? entry.requestedPixels : 0) /
+          (128 * 2 ** entry.lod),
+    }));
+    for (const target of wanted) {
+      const id = `${lod}:${target.x}:${target.z}`;
+      if (!this.terrainTiles.has(id))
+        candidates.push({
+          id,
+          inView: inView(target),
+          required: true,
+          density: this.refinementPixels / size,
+        });
+    }
+    const evicted = new Set(surfaceRetentionEvictions(candidates, 9));
+    // Dispose before allocating replacements: never exceed the nine-patch GPU bound.
+    for (const [id, entry] of this.terrainTiles)
+      if (evicted.has(id)) {
         entry.controller.abort();
         entry.mesh.dispose(false, true);
-        this.terrainTiles.delete(key);
+        this.terrainTiles.delete(id);
       }
+    for (const target of wanted) {
+      const id = `${lod}:${target.x}:${target.z}`;
+      if (evicted.has(id)) continue;
+      const entry = this.terrainTiles.get(id) ?? this.terrainPatch(target.x, target.z, lod);
+      this.terrainTiles.delete(id);
+      this.terrainTiles.set(id, entry);
+      this.requestTerrain(entry);
     }
+    this.terrainDirty = false;
   }
   setTerrainPaintVisible(visible: boolean): void {
     if (this.paintVisible === visible) return;
     this.paintVisible = visible;
-    this.terrainDirty = true;
+    this.invalidateTerrain();
     this.refreshOverview();
   }
 
@@ -761,7 +922,7 @@ export default class PlanetRenderer {
     if (this.planningLevel === level && this.planningWater === visible) return;
     this.planningLevel = level;
     this.planningWater = visible;
-    this.terrainDirty = true;
+    this.invalidateTerrain();
     this.refreshOverview();
   }
 
@@ -907,6 +1068,7 @@ export default class PlanetRenderer {
   getLiveMapDiagnostics() {
     const sizes = [...this.terrainTiles.values()].map((entry) => entry.texture.getSize());
     return {
+      startup: this.startup?.diagnostics() ?? null,
       refinementStage: this.refinementStage,
       pixelCap: this.maxPixels,
       tileCount: this.terrainTiles.size,
@@ -930,6 +1092,8 @@ export default class PlanetRenderer {
   dispose(): void {
     this.refinement.cancel();
     this.disposed = true;
+    if (this.overviewFrame) cancelAnimationFrame(this.overviewFrame);
+    this.overviewFrame = 0;
     this.unsubscribeTerrain();
     this.overview.dispose();
     for (const entry of this.terrainTiles.values()) {
