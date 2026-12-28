@@ -20,9 +20,15 @@ import BuildingInventoryPanel from './BuildingInventoryPanel.vue';
 import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{ site: PlacedBuildingData; initialBay?: number; spatial?: boolean }>();
+const props = defineProps<{
+  site: PlacedBuildingData;
+  initialBay?: number;
+  spatial?: boolean;
+  canConfigure?: boolean;
+}>();
 const emit = defineEmits<{
   close: [];
+  configure: [];
   expand: [expanded: boolean];
   connect: [kind: LineKind, source: boolean, item?: string];
   rooms: [];
@@ -87,14 +93,10 @@ async function keys(event: KeyboardEvent) {
   await nextTick();
   document.getElementById(tabId(session.value.tab))?.focus();
 }
-function expand() {
-  session.value.expanded = !session.value.expanded;
-  session.value.collapsed = false;
-  emit('expand', session.value.expanded);
-}
 watch(
   [() => props.site.id, () => session.value.tab],
   async ([, tab], old) => {
+    session.value.collapsed = false;
     if (old && scroller.value) inspector.session(old[0]).scroll[old[1]] = scroller.value.scrollTop;
     if (!tabs.value.some((t) => t.id === tab)) {
       session.value.tab = 'operate';
@@ -203,19 +205,13 @@ watch(
       </div>
       <div class="heading-actions">
         <button
-          :aria-expanded="!session.collapsed"
-          :aria-label="
-            session.collapsed ? 'Show building inspector' : 'Collapse building inspector'
-          "
-          @click="session.collapsed = !session.collapsed"
+          v-if="canConfigure"
+          type="button"
+          aria-label="Configure in 3D"
+          title="Configure in 3D"
+          @click="emit('configure')"
         >
-          <WorldBuildIcon :name="session.collapsed ? 'menu' : 'back'" /></button
-        ><button
-          :aria-label="session.expanded ? 'Shrink building inspector' : 'Expand building inspector'"
-          :aria-expanded="session.expanded"
-          @click="expand"
-        >
-          <WorldBuildIcon :name="session.expanded ? 'zoomOut' : 'zoomIn'" /></button
+          <WorldBuildIcon name="manage" /></button
         ><button aria-label="Close building inspector" @click="emit('close')">
           <WorldBuildIcon name="cancel" />
         </button>
@@ -369,6 +365,10 @@ svg {
   width: 20px;
   height: 20px;
   flex: none;
+}
+.building-inspector .heading-actions :deep(svg) {
+  width: 16px;
+  height: 16px;
 }
 .building-inspector .heading-actions > button {
   min-width: 44px;

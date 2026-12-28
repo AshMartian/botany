@@ -1,6 +1,6 @@
 import '@/stores/terrainStore';
 import '@testing-library/jest-dom';
-import { beforeEach, afterEach, it, expect } from 'vitest';
+import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { render, fireEvent, cleanup } from '@testing-library/vue';
 import { nextTick } from 'vue';
@@ -133,4 +133,26 @@ it('routes rover service requests to the single actionable charging panel', asyn
   expect(view.getByTestId('service-panel')).toBeVisible();
   expect(view.getAllByTestId('service-panel')).toHaveLength(1);
   expect(machineSectionTarget.value).toBeNull();
+});
+
+it('keeps one icon-only configure action beside Close on every tab without size controls', async () => {
+  const configure = vi.fn();
+  const ui = render(BuildingInspector, {
+    props: { site, canConfigure: true, onConfigure: configure },
+  });
+  const button = ui.getByRole('button', { name: 'Configure in 3D' });
+  expect(button.closest('.inspector-heading')).toBeTruthy();
+  expect(button.textContent?.trim()).toBe('');
+  expect(
+    ui.queryByRole('button', {
+      name: /Collapse building inspector|Expand building inspector|Shrink building inspector/,
+    })
+  ).toBeNull();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Inventory' }));
+  await fireEvent.click(button);
+  expect(configure).toHaveBeenCalledOnce();
+  expect(ui.getByRole('tab', { name: 'Inventory' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
 });

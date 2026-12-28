@@ -62,18 +62,13 @@ for (const screen of [
     await inspector.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('7');
     await inspector.getByRole('tab', { name: 'Inventory', exact: true }).click();
     await inspector.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('5');
-    await inspector
-      .getByRole('button', { name: 'Manage in 3D', exact: true })
-      .isVisible()
-      .then(async (visible) => {
-        if (!visible) await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
-      });
-    await inspector.getByRole('button', { name: 'Manage in 3D', exact: true }).click();
+    await inspector.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
     const world = page.getByTestId('world-build-view');
     await expect(world).toHaveAttribute('data-camera', 'drone');
     inspector = world.getByTestId('building-inspector');
     await expect(inspector).toHaveCount(1);
     await expect(page.getByTestId('machine-building-inspector')).toHaveCount(0);
+    await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await expect(inspector.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue(
       '7'
     );
@@ -82,7 +77,11 @@ for (const screen of [
       '5'
     );
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
-    await inspector.getByRole('button', { name: 'Expand building inspector', exact: true }).click();
+    await expect(
+      inspector.getByRole('button', {
+        name: /Expand building inspector|Collapse building inspector|Shrink building inspector/,
+      })
+    ).toHaveCount(0);
     await expect(inspector.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue(
       '7'
     );
@@ -154,13 +153,10 @@ for (const screen of [
       await page.screenshot({ path: info.outputPath(`${screen.name}-${name}.png`) });
     }
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
-    await world.getByTestId('open-structure-plan').click();
+    await inspector.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
     await expect(world.getByTestId('structure-plan')).toBeVisible();
     inspector = world.getByTestId('building-inspector');
     await expect(inspector).toHaveCount(1);
-    await inspector
-      .getByRole('button', { name: 'Collapse building inspector', exact: true })
-      .click();
     await page.locator('[data-spatial-point="cargo"]').click();
     await expect(inspector.getByRole('tab', { name: 'Inventory', exact: true })).toHaveAttribute(
       'aria-selected',
@@ -173,21 +169,7 @@ for (const screen of [
       '5'
     );
     await page.screenshot({ path: info.outputPath(`${screen.name}-spatial-inventory.png`) });
-    const expand = inspector.getByRole('button', {
-      name: 'Expand building inspector',
-      exact: true,
-    });
-    if (await expand.isVisible()) await expand.click();
-    else
-      await inspector
-        .getByRole('button', { name: 'Shrink building inspector', exact: true })
-        .click();
-    // Expanding returns to the same inspector; shrinking remains in the feature view.
-    if (await world.getByTestId('structure-plan').isVisible()) {
-      await inspector
-        .getByRole('button', { name: 'Expand building inspector', exact: true })
-        .click();
-    }
+    await inspector.getByRole('button', { name: 'Close building inspector', exact: true }).click();
     await expect(world.getByTestId('structure-plan')).toBeHidden();
     await inspector.getByRole('tab', { name: 'Manage', exact: true }).click();
     expect(await inspector.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
@@ -196,11 +178,8 @@ for (const screen of [
     const bounds = await inspector.boundingBox();
     if (!bounds) throw Error('Missing inspector bounds');
     expect(bounds.x + bounds.width).toBeGreaterThan(screen.width - 20);
-    await inspector
-      .getByRole('button', { name: 'Collapse building inspector', exact: true })
-      .click();
-    await expect(inspector.getByRole('tab', { name: 'Manage', exact: true })).toBeHidden();
-    await inspector.getByRole('button', { name: 'Show building inspector', exact: true }).click();
+    await inspector.getByRole('button', { name: 'Close building inspector', exact: true }).click();
+    await world.locator('[data-pin="' + id + '"]').click();
     await expect(inspector.getByRole('tab', { name: 'Manage', exact: true })).toHaveAttribute(
       'aria-selected',
       'true'
@@ -262,7 +241,7 @@ test.describe('native touch audit', () => {
         })
       )
       .toBe(3);
-    await inspector.getByRole('button', { name: 'Manage in 3D', exact: true }).tap();
+    await inspector.getByRole('button', { name: 'Configure in 3D', exact: true }).tap();
     const world = page.getByTestId('world-build-view');
     await expect(world).toHaveAttribute('data-camera', 'drone');
     inspector = world.getByTestId('building-inspector');
@@ -396,3 +375,145 @@ test.describe('native touch audit', () => {
     });
   });
 });
+
+for (const profile of [
+  { name: 'desktop', width: 1280, height: 820, touch: false },
+  { name: 'compact touch', width: 320, height: 640, touch: true },
+])
+  test(
+    'configuration header and connection Back preserve caller on ' + profile.name,
+    async ({ browser }, info) => {
+      test.setTimeout(240000);
+      const context = await browser.newContext({
+        viewport: { width: profile.width, height: profile.height },
+        hasTouch: profile.touch,
+        isMobile: profile.touch,
+      });
+      const page = await context.newPage(),
+        errors: string[] = [];
+      page.on('pageerror', (e) => errors.push(e.message));
+      const press = async (button: import('@playwright/test').Locator) =>
+        profile.touch ? button.tap() : button.click();
+      await page.goto('/?quality=low');
+      await press(page.locator('.play .button').first());
+      await page.waitForFunction(
+        () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+        null,
+        { timeout: 90000 }
+      );
+      await expect(page.locator('#loading_overlay')).toBeHidden();
+      const id = await page.evaluate(async () => {
+        const bp = '/src/stores/buildingStore.ts',
+          pp = '/src/stores/productionStore.ts',
+          mp = '/src/stores/machineStore.ts';
+        const b = (await import(bp)).useBuildingStore(),
+          p = (await import(pp)).useProductionStore();
+        const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
+        await b.saveIrrigation([id]);
+        await p.load();
+        (await import(mp)).useMachineStore().openMachine(id, 'replicator_01');
+        return id;
+      });
+      const stock = () =>
+        page.evaluate(async (id) => {
+          const pp = '/src/stores/productionStore.ts',
+            ip = '/src/stores/inventoryStore.ts',
+            sp = '/src/stores/sitePlanStore.ts';
+          return JSON.stringify({
+            stock: (await import(pp)).useProductionStore().data.units[id]?.stock,
+            pack: (await import(ip)).useInventoryStore().items,
+            lines: (await import(sp)).useSitePlanStore().lines,
+          });
+        }, id);
+      const before = await stock();
+      let inspector = page
+        .getByTestId('machine-building-inspector')
+        .getByTestId('building-inspector');
+      await expect(inspector.locator('.inspector-heading button')).toHaveCount(2);
+      const configure = inspector.getByRole('button', { name: 'Configure in 3D', exact: true });
+      expect(await configure.textContent()).toBe('');
+      expect(
+        await configure.locator('svg').evaluate((el) => el.getBoundingClientRect().width)
+      ).toBeLessThanOrEqual(16.1);
+      await inspector.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('7');
+      await press(inspector.getByRole('tab', { name: 'Inventory', exact: true }));
+      await inspector.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('5');
+      await press(inspector.getByRole('tab', { name: 'Connections', exact: true }));
+      const ports = ['Power in', 'Oxygen pipe in', 'Conveyor in'];
+      for (const name of ports) {
+        await press(inspector.getByRole('button', { name, exact: true }));
+        const world = page.getByTestId('world-build-view');
+        const back = world.getByTestId('connection-back');
+        await expect(back).toBeVisible();
+        const geometry = await back.evaluate((el) => {
+          const a = el.getBoundingClientRect(),
+            b = el.parentElement!.querySelector('strong')!.getBoundingClientRect();
+          return {
+            width: a.width,
+            height: a.height,
+            x: a.x,
+            y: a.y,
+            right: a.right,
+            bottom: a.bottom,
+            titleX: b.x,
+            hit: el.contains(document.elementFromPoint(a.x + a.width / 2, a.y + a.height / 2)),
+          };
+        });
+        expect(geometry.width).toBeGreaterThanOrEqual(43.9);
+        expect(geometry.height).toBeGreaterThanOrEqual(43.9);
+        expect(geometry.x).toBeGreaterThanOrEqual(0);
+        expect(geometry.y).toBeGreaterThanOrEqual(0);
+        expect(geometry.right).toBeLessThanOrEqual(profile.width + 0.5);
+        expect(geometry.bottom).toBeLessThanOrEqual(profile.height + 0.5);
+        expect(geometry.titleX).toBeGreaterThanOrEqual(geometry.right);
+        expect(geometry.hit).toBe(true);
+        await press(back);
+        await expect(world).toHaveCount(0);
+        await expect(
+          inspector.getByRole('tab', { name: 'Connections', exact: true })
+        ).toHaveAttribute('aria-selected', 'true');
+      }
+      await press(inspector.getByRole('button', { name: 'Configure in 3D', exact: true }));
+      const world = page.getByTestId('world-build-view');
+      await expect(world).toHaveAttribute('data-camera', 'drone');
+      inspector = world.getByTestId('building-inspector');
+      for (const name of ports) {
+        await press(inspector.getByRole('button', { name, exact: true }));
+        await press(world.getByTestId('connection-back'));
+        await expect(
+          inspector.getByRole('tab', { name: 'Connections', exact: true })
+        ).toHaveAttribute('aria-selected', 'true');
+      }
+      await press(inspector.getByRole('tab', { name: 'Operate', exact: true }));
+      await expect(inspector.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue(
+        '7'
+      );
+      await page.screenshot({ path: info.outputPath('title-actions.png') });
+      await expect(
+        inspector.getByRole('button', {
+          name: /Collapse building inspector|Expand building inspector|Shrink building inspector/,
+        })
+      ).toHaveCount(0);
+      for (const kind of ['wire', 'pipe', 'belt']) {
+        await press(inspector.getByRole('button', { name: 'Configure in 3D', exact: true }));
+        await press(world.locator('[data-spatial-point="' + kind + '"]'));
+        const spatial = world.getByTestId('structure-plan');
+        await expect(spatial).toHaveAttribute('data-feature', kind);
+        await press(spatial.getByRole('button', { name: 'Add supply', exact: true }));
+        await expect(world.getByTestId('connection-back')).toBeVisible();
+        if (kind === 'wire')
+          await page.screenshot({ path: info.outputPath('connection-back.png') });
+        await press(world.getByTestId('connection-back'));
+        await expect(spatial).toHaveAttribute('data-feature', kind);
+        await press(world.getByRole('button', { name: 'Back to machine', exact: true }));
+        await expect(spatial).toBeHidden();
+      }
+      await press(inspector.getByRole('tab', { name: 'Inventory', exact: true }));
+      await expect(
+        inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })
+      ).toHaveValue('5');
+      expect(await stock()).toBe(before);
+      expect(errors).toEqual([]);
+      await context.close();
+    }
+  );
