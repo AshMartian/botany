@@ -20,7 +20,8 @@ const layout = ref({
 const placement = ref('bottom');
 let frame = 0,
   observer: ResizeObserver | undefined,
-  epoch = 0;
+  epoch = 0,
+  keyAnchor: HTMLElement | null = null;
 function viewport() {
   const v = window.visualViewport;
   return {
@@ -99,6 +100,31 @@ function close() {
     if (anchor?.isConnected) anchor.focus({ preventScroll: true });
   });
 }
+function focusable() {
+  return [
+    ...(panel.value?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'
+    ) ?? []),
+  ].filter((element) => element.getClientRects().length && !element.closest('[inert]'));
+}
+function enterFromAnchor(event: KeyboardEvent) {
+  if (event.key !== 'ArrowDown' || !props.open) return;
+  event.preventDefault();
+  event.stopPropagation();
+  focusable()[0]?.focus();
+}
+function panelKey(event: KeyboardEvent) {
+  if (event.key !== 'Tab') return;
+  event.stopPropagation();
+  const controls = focusable();
+  if (
+    (event.shiftKey && document.activeElement === controls[0]) ||
+    (!event.shiftKey && document.activeElement === controls[controls.length - 1])
+  ) {
+    event.preventDefault();
+    props.anchor?.focus({ preventScroll: true });
+  }
+}
 function escape(event: KeyboardEvent) {
   if (!props.open || event.key !== 'Escape') return;
   event.preventDefault();
@@ -113,6 +139,8 @@ function stop() {
   epoch++;
   cancelAnimationFrame(frame);
   frame = 0;
+  keyAnchor?.removeEventListener('keydown', enterFromAnchor);
+  keyAnchor = null;
   observer?.disconnect();
   observer = undefined;
   window.removeEventListener('keydown', escape, true);
@@ -130,6 +158,8 @@ watch(
     layout.value.visibility = 'hidden';
     await nextTick();
     if (version !== epoch || !props.open) return;
+    keyAnchor = props.anchor;
+    keyAnchor?.addEventListener('keydown', enterFromAnchor);
     window.addEventListener('keydown', escape, true);
     window.addEventListener('resize', schedule);
     window.addEventListener('scroll', schedule, true);
@@ -162,6 +192,7 @@ onBeforeUnmount(stop);
       @pointerleave="emit('leave')"
       @focusin="emit('enter')"
       @focusout="focusLeave"
+      @keydown="panelKey"
     >
       <header>
         <h3 :id="(id || generatedId) + '-title'">{{ label }}</h3>

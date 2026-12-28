@@ -2073,7 +2073,8 @@ function key(e: KeyboardEvent) {
   if (e.code === 'Escape' && document.querySelector('.catalog-card.carrying')) return;
   // Let automation controls receive their own key events before the world capture handler.
   const target = e.target as HTMLElement | null;
-  if (target?.closest?.('.building-inspector') && e.key !== 'Escape') return;
+  if (target?.closest?.('.catalog-popover')) return;
+  if (target?.closest?.('.building-inspector,.market,.craft-catalog') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
   if (
     target?.closest?.('.icon-select-popup') ||
