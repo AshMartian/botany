@@ -1,6 +1,9 @@
-import WorldManager from './WorldManager';
 import { createNoise2D, createNoise3D } from 'simplex-noise';
 import alea from 'alea';
+
+// Shared fixed raster dimensions; keep this numeric sampler independent of scene/runtime imports.
+const PLANET_WIDTH = 144 * 128,
+  PLANET_HEIGHT = 72 * 128;
 
 export type PolarResource = 'water_ice' | 'frozen_co2';
 export interface PolarPoint {
@@ -26,8 +29,8 @@ const wrap = (x: number, size: number) => ((x % size) + size) % size;
 
 /** Geographic raster addresses, independent of engine origin; crossing a pole reflects longitude. */
 export function normalizePolarPoint(point: PolarPoint): PolarPoint {
-  const width = WorldManager.WORLD_WIDTH,
-    height = WorldManager.WORLD_HEIGHT;
+  const width = PLANET_WIDTH,
+    height = PLANET_HEIGHT;
   if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) return { x: 0, z: height / 2 };
   let x = point.x,
     z = wrap(point.z, 2 * height);
@@ -41,9 +44,9 @@ export function normalizePolarPoint(point: PolarPoint): PolarPoint {
 /** Procedural composition, not a measured geological map. Climate is fixed; no stock regenerates. */
 export function samplePolarBiome(point: PolarPoint): PolarBiome {
   const p = normalizePolarPoint(point);
-  const phi = Math.PI / 2 - (p.z / WorldManager.WORLD_HEIGHT) * Math.PI;
-  const lambda = (p.x / WorldManager.WORLD_WIDTH) * 2 * Math.PI;
-  const radius = p.z === 0 || p.z === WorldManager.WORLD_HEIGHT ? 0 : Math.cos(phi);
+  const phi = Math.PI / 2 - (p.z / PLANET_HEIGHT) * Math.PI;
+  const lambda = (p.x / PLANET_WIDTH) * 2 * Math.PI;
+  const radius = p.z === 0 || p.z === PLANET_HEIGHT ? 0 : Math.cos(phi);
   const x = radius * Math.cos(lambda),
     y = Math.sin(phi),
     z = -radius * Math.sin(lambda);
@@ -58,13 +61,10 @@ export function samplePolarBiome(point: PolarPoint): PolarBiome {
 }
 function polarCellAt(point: PolarPoint) {
   const p = normalizePolarPoint(point);
-  const row = Math.min(
-    WorldManager.WORLD_HEIGHT / POLAR_CELL_SIZE - 1,
-    Math.floor(p.z / POLAR_CELL_SIZE)
-  );
+  const row = Math.min(PLANET_HEIGHT / POLAR_CELL_SIZE - 1, Math.floor(p.z / POLAR_CELL_SIZE));
   // A pole's first/last resource band has one canonical stock, not one for every longitude.
   const col =
-    row === 0 || row === WorldManager.WORLD_HEIGHT / POLAR_CELL_SIZE - 1
+    row === 0 || row === PLANET_HEIGHT / POLAR_CELL_SIZE - 1
       ? 0
       : Math.floor(p.x / POLAR_CELL_SIZE);
   return { col, row };
@@ -97,6 +97,50 @@ export function polarSurfaceAt(point: PolarPoint, spent: Record<string, number> 
         : null;
   return { ...biome, waterIce, co2Ice, exposedWater: waterIce * (1 - co2Ice), kind, water, co2 };
 }
+/** Existing 3D mantle, quantized exactly as the65×65 native shader mask. */
+function dustAlpha(worldX: number, z: number): number {
+  const x = worldX === PLANET_WIDTH ? 0 : worldX;
+  const drift = driftNoise(x / 39, z / 27) * 0.7 + driftNoise(x / 9, z / 7) * 0.3;
+  return Math.round(255 * clamp(0.5 + 0.5 * drift)) / 255;
+}
+export function dustMantleAt(point: PolarPoint): number {
+  return dustAlpha(point.x, point.z);
+}
+const dustTaps = [
+  [-0.25, -0.25],
+  [0.25, -0.25],
+  [-0.25, 0.25],
+  [0.25, 0.25],
+];
+/** Native maps match bilinear mask filtering. Coarse maps low-pass both mantle octaves. */
+export function filteredDustMantle(point: PolarPoint, footprint = 1): number {
+  if (footprint <= 2) {
+    const x = Math.floor(point.x / 2) * 2,
+      z = Math.floor(point.z / 2) * 2;
+    const u = (point.x - x) / 2,
+      v = (point.z - z) / 2;
+    const at = (px: number, pz: number) =>
+      dustAlpha(wrap(px, PLANET_WIDTH), Math.max(0, Math.min(PLANET_HEIGHT, pz)));
+    return (
+      (at(x, z) * (1 - u) + at(x + 2, z) * u) * (1 - v) +
+      (at(x, z + 2) * (1 - u) + at(x + 2, z + 2) * u) * v
+    );
+  }
+  const macro = 1 - smooth(8, 52, footprint),
+    detail = 1 - smooth(2, 10, footprint);
+  if (macro === 0 && detail === 0) return 0.5;
+  let value = 0;
+  // Fixed four-tap footprint and octave attenuation prevent the9m mantle from aliasing at16m/pixel.
+  for (const [ox, oz] of dustTaps) {
+    const x = wrap(point.x + ox * footprint, PLANET_WIDTH),
+      z = Math.max(0, Math.min(PLANET_HEIGHT, point.z + oz * footprint));
+    value +=
+      driftNoise(x / 39, z / 27) * 0.7 * macro +
+      (detail ? driftNoise(x / 9, z / 7) * 0.3 * detail : 0);
+  }
+  return clamp(0.5 + value * 0.125);
+}
+
 export function buildPolarMask(
   origin: PolarPoint,
   size: number,
@@ -105,8 +149,8 @@ export function buildPolarMask(
   const data = new Uint8Array(POLAR_MASK_SIZE * POLAR_MASK_SIZE * 4);
   // Even maximum noise cannot move the 67°-5° ice line below 60°.
   // Avoid all spherical/cell queries on temperate patches.
-  const margin = WorldManager.WORLD_HEIGHT / 6;
-  const temperate = origin.z >= margin && origin.z + size <= WorldManager.WORLD_HEIGHT - margin;
+  const margin = PLANET_HEIGHT / 6;
+  const temperate = origin.z >= margin && origin.z + size <= PLANET_HEIGHT - margin;
   // Cache both remaining fractions per cell. The inventory's canonical keys
   // are still produced by polarDepositAt, only once for each exposed cell.
   const deposits = new Map<number, [number, number]>();
@@ -118,14 +162,12 @@ export function buildPolarMask(
       };
       const i = (row * POLAR_MASK_SIZE + col) * 4;
       // Spare alpha is a world-anchored mantle of dust, independent of floating origin.
-      const x = point.x === WorldManager.WORLD_WIDTH ? 0 : point.x;
-      const drift = driftNoise(x / 39, point.z / 27) * 0.7 + driftNoise(x / 9, point.z / 7) * 0.3;
-      data[i + 3] = Math.round(255 * clamp(0.5 + 0.5 * drift));
+      data[i + 3] = Math.round(255 * dustMantleAt(point));
       if (temperate) continue;
       const biome = samplePolarBiome(point);
       if (!biome.waterIce && !biome.co2Ice) continue;
       const cell = polarCellAt(point);
-      const id = cell.row * (WorldManager.WORLD_WIDTH / POLAR_CELL_SIZE) + cell.col;
+      const id = cell.row * (PLANET_WIDTH / POLAR_CELL_SIZE) + cell.col;
       let fraction = deposits.get(id);
       if (!fraction) {
         const water = polarDepositAt(point, 'water_ice', spent);

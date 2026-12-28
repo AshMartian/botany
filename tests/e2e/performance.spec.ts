@@ -55,7 +55,7 @@ test('tablet performance capture, live quality, export and atlas scopes', async 
   await expect
     .poll(() => page.evaluate(() => window.__GAME_PERF__!.snapshot(true).summary.samples))
     .toBeGreaterThan(2);
-  await page.getByRole('button', { name: /Return.*M \/ Esc/ }).click();
+  await page.getByRole('button', { name: 'Close atlas' }).click();
   await page.getByLabel('Open performance panel').click();
   await expect
     .poll(() => page.evaluate(() => window.__GAME_PERF__!.snapshot(true).summary.samples))

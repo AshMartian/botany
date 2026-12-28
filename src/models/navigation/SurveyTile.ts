@@ -16,7 +16,15 @@ export function buildSurveyPositions(
   z: number,
   edits: TerrainChunkData | null
 ): { positions: Float32Array; resolution: number } {
-  const { data, resolution } = parseRaw16BitHeightmap(buffer);
+  const saved = edits?.baseGrid;
+  const { data, resolution } =
+    saved instanceof Float32Array &&
+    edits &&
+    saved.length === edits.width ** 2 &&
+    edits.width === edits.height &&
+    saved.every(Number.isFinite)
+      ? { data: saved, resolution: edits.width }
+      : parseRaw16BitHeightmap(buffer);
   const { positions } = buildTerrainMeshBuffers({
     heightmapData: data,
     chunkX: x,

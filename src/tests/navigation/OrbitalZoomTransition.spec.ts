@@ -255,7 +255,7 @@ test('closing the atlas cancels a pending automatic transition', async () => {
   useAppStore().setMapOpen(true);
   const view = render(OrbitalMap);
   renderer.detail?.({ point: { x: 800, z: 900 }, span: 700 });
-  await fireEvent.click(view.getByRole('button', { name: /^Return/ }));
+  await fireEvent.click(view.getByRole('button', { name: 'Close atlas' }));
   expect(useAppStore().mapOpen).toBe(false);
   view.unmount();
   const visibilityChanges = renderer.setVisible.mock.calls.length;

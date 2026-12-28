@@ -3,6 +3,10 @@ import { ArcRotateCamera, MeshBuilder, NullEngine, Scene, Vector3, Matrix } from
 import PlanetRenderer, {
   AtlasAltitudeZoom,
   createAtlasScene,
+  createPlanetMarkerBatch,
+  type PlanetMarkerBatch,
+  ATLAS_MARKER_RADIUS,
+  ATLAS_TILE_RADIUS,
 } from '@/models/navigation/PlanetRenderer';
 import { toGlobe, wrap } from '@/models/navigation/AtlasCoordinates';
 import { latitudeScale } from '@/models/navigation/AtlasViewScale';
@@ -26,6 +30,9 @@ beforeEach(() => {
     globe,
     sites: [],
     markerDiameters: new Map(),
+    markerBatches: new Map(),
+    markerSignatures: new Map(),
+    footprints: null,
     interactive: true,
     altitudeZoom: new AtlasAltitudeZoom(camera),
   });
@@ -80,48 +87,78 @@ test('backdrop synchronization preserves a fine surface span without recreating 
 test('normalized backdrop picks follow the curved sphere and respect far-side occlusion', () => {
   vi.spyOn(engine, 'getHardwareScalingLevel').mockReturnValue(1.5);
   camera.getViewMatrix(true);
-  const far = MeshBuilder.CreateSphere('far-marker', { diameter: 0.025 }, scene);
-  far.position.set(0, 0, GLOBE_RADIUS + 0.0000001);
-  far.metadata = { siteId: 'far' };
-  far.computeWorldMatrix(true);
+  const far = createPlanetMarkerBatch(scene, 'far-marker', '#ffffff', [
+    { id: 'far', position: { x: 13824, z: 4608 } },
+  ]);
+  far.mesh.computeWorldMatrix(true);
   const globeHit = renderer.projectedPick(0.5, 0.5);
   expect(globeHit?.point.x).toBeCloseTo(4608, 3);
   expect(globeHit?.point.z).toBeCloseTo(4608, 3);
   expect(globeHit?.siteId).toBeUndefined();
-  const near = MeshBuilder.CreateSphere('near-marker', { diameter: 0.025 }, scene);
-  near.position.set(0, 0, -GLOBE_RADIUS - 0.0000001);
-  near.metadata = { siteId: 'near' };
-  near.computeWorldMatrix(true);
-  expect(renderer.projectedPick(0.5, 0.5)?.siteId).toBe('near');
+  const near = createPlanetMarkerBatch(scene, 'near-marker', '#ffffff', [
+    { id: 'near', position: { x: 4608, z: 4608 } },
+  ]);
+  near.mesh.computeWorldMatrix(true);
+  expect(renderer.projectedPick(0.5, 0.5)).toEqual({
+    siteId: 'near',
+    point: { x: 4608, z: 4608 },
+  });
   expect(renderer.projectedPick(-0.1, 0.5)).toBeNull();
 });
 test('close-view markers remain on the surface and keep a small projected screen diameter', () => {
   camera.radius = 2.5002;
   camera.getViewMatrix(true);
   renderer.setSites([{ id: 'site', position: { x: 4608, z: 4608 } }], null, []);
-  const marker = scene.getMeshByName('site-site');
+  const marker = scene.getMeshByName('atlas-base-sites');
   expect(marker).not.toBeNull();
-  if (!marker) throw new Error('Missing real marker mesh');
-  expect(marker.position.length()).toBeLessThan(camera.radius);
-  const scale = renderer as unknown as { scaleMarkers(): void };
-  scale.scaleMarkers();
-  marker.computeWorldMatrix(true);
-  const radius = marker.getBoundingInfo().boundingBox.extendSizeWorld.x;
+  if (!marker) throw new Error('Missing real marker batch');
+  const state = renderer as unknown as {
+    scaleMarkers(): void;
+    markerBatches: Map<string, PlanetMarkerBatch>;
+  };
+  const batch = state.markerBatches.get('atlas-base-sites');
+  if (!batch) throw new Error('Missing marker instance');
+  const position = batch.points[0];
+  expect(position.length()).toBeLessThan(camera.radius);
+  state.scaleMarkers();
+  // The unit sphere's instance transform stores its true world diameter.
+  const transformMatrix = Matrix.FromArray(batch.matrices, 0);
+  const radius = Vector3.TransformNormal(new Vector3(0.5, 0, 0), transformMatrix).length();
   scene.updateTransformMatrix(true);
   const transform = scene.getTransformMatrix();
   const viewport = camera.viewport.toGlobal(engine.getRenderWidth(), engine.getRenderHeight());
   const left = Vector3.Project(
-    marker.position.add(new Vector3(-radius, 0, 0)),
+    position.add(new Vector3(-radius, 0, 0)),
     Matrix.Identity(),
     transform,
     viewport
   );
   const right = Vector3.Project(
-    marker.position.add(new Vector3(radius, 0, 0)),
+    position.add(new Vector3(radius, 0, 0)),
     Matrix.Identity(),
     transform,
     viewport
   );
   expect(Math.abs(right.x - left.x)).toBeLessThan(16);
   expect(Math.abs(right.x - left.x)).toBeGreaterThan(5);
+});
+
+test('actual procedural tile vertices and markers fit inside the closest supported camera gap', () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    {} as CanvasRenderingContext2D
+  );
+  const terrain = renderer as unknown as {
+    terrainPatch(x: number, z: number, lod: number): { mesh: import('@babylonjs/core').Mesh };
+  };
+  const patch = terrain.terrainPatch(35, 35, 0).mesh;
+  const vertices = patch.getVerticesData('position');
+  expect(vertices).not.toBeNull();
+  const radii: number[] = [];
+  for (let i = 0; vertices && i < vertices.length; i += 3)
+    radii.push(Math.hypot(vertices[i], vertices[i + 1], vertices[i + 2]));
+  expect(radii.length).toBeGreaterThan(0);
+  expect(Math.max(...radii)).toBeLessThan(GLOBE_RADIUS + 0.00001);
+  expect(Math.max(...radii)).toBeLessThan(ATLAS_MARKER_RADIUS);
+  expect(Math.min(...radii)).toBeGreaterThan(GLOBE_RADIUS);
+  expect(Math.max(...radii)).toBeCloseTo(ATLAS_TILE_RADIUS, 6);
 });

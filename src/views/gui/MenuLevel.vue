@@ -26,6 +26,10 @@
           >Inspect terrain, find structures &amp; plan your next destination <kbd>M</kbd></small
         >
       </button>
+      <button :disabled="buildings.isPlacementPending" @click="openJournal">
+        Quest journal
+        <small>Track objectives, materials, destinations and completed milestones</small>
+      </button>
       <button
         @click="
           app.setMenuOpen(false);
@@ -57,7 +61,11 @@ import MachineControls from './MachineControls.vue';
 import { ref, watch, nextTick } from 'vue';
 import SettingsPage from '../SettingsPage.vue';
 import { useAppStore } from '@/stores/appStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
+import { useBuildingStore } from '@/stores/buildingStore';
 const app = useAppStore();
+const guidance = useGuidanceStore(),
+  buildings = useBuildingStore();
 const controls = ref(false);
 const settings = ref(false);
 const settingsButton = ref<HTMLButtonElement>();
@@ -79,6 +87,13 @@ function closeSettings() {
 function openAtlas(): void {
   app.setMenuOpen(false);
   app.setMapOpen(true);
+}
+function openJournal(): void {
+  if (buildings.isPlacementPending) return;
+  app.setMenuOpen(false);
+  if (buildings.worldBuild) buildings.exitWorldBuild();
+  buildings.exitBuildMode();
+  guidance.openJournal();
 }
 function exit(): void {
   app.setMenuOpen(false);

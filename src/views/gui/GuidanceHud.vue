@@ -1,0 +1,495 @@
+<template>
+  <aside
+    v-show="visible"
+    ref="panel"
+    class="guidance-hud no_focus_game"
+    :class="{
+      'survey-active': colony.scan || colony.data.shortage.active,
+      compact: app.isMobile,
+      'journal-only': app.isMobile && (!guidance.questsVisible || !objective),
+    }"
+    :style="{ top: `${top}px` }"
+    aria-label="Quest and waypoint guidance"
+    data-testid="guidance-hud"
+  >
+    <header>
+      <button
+        v-if="app.isMobile && guidance.questsVisible && objective"
+        class="compact-quest-open"
+        data-testid="tracked-quest"
+        aria-label="Open current quest details"
+        @click="openCurrentQuest"
+      >
+        <ResourceItemIcon v-if="objective.id === 'gather'" item="regolith" decorative />
+        <img v-else-if="objective.blueprintId" class="quest-icon" :src="getBlueprintIcon(objective.blueprintId)" alt="" decoding="async" />
+        <WorldBuildIcon v-else class="quest-icon" name="build" />
+        <span class="current-quest-copy"><strong>{{ objective.title }}</strong><small data-testid="quest-progress">{{ questProgress }}</small></span>
+      </button>
+      <span v-if="!app.isMobile"><b>Terr-A</b> · {{ colony.data.xp }} XP</span>
+      <button
+        :class="{ 'journal-icon': app.isMobile }"
+        data-testid="open-quest-journal"
+        :aria-label="app.isMobile ? 'Open quest list' : 'Open quest journal'"
+        @click="openJournal"
+      >
+        <svg v-if="app.isMobile" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 5C9 3 5 3 3 4v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-2-1-6-1-9 1Zm0 0v15" /></svg>
+        <template v-else>Quests <kbd>J</kbd></template>
+      </button>
+    </header>
+    <div v-if="!app.isMobile" id="guidance-controls" class="guidance-body">
+      <div class="visibility-controls" aria-label="Guidance visibility">
+        <button
+          data-testid="toggle-quest-hud"
+          :aria-label="guidance.questsVisible ? 'Hide quests' : 'Show quests'"
+          :aria-pressed="guidance.questsVisible"
+          @click="guidance.setVisibility('quests', !guidance.questsVisible)"
+        >
+          <small>{{ guidance.questsVisible ? 'Hide' : 'Show' }}</small
+          >Quests
+        </button>
+        <button
+          data-testid="toggle-waypoints"
+          :aria-label="guidance.waypointsVisible ? 'Hide waypoints' : 'Show waypoints'"
+          :aria-pressed="guidance.waypointsVisible"
+          @click="guidance.setVisibility('waypoints', !guidance.waypointsVisible)"
+        >
+          <small>{{ guidance.waypointsVisible ? 'Hide' : 'Show' }}</small
+          >Pins
+        </button>
+        <button
+          data-testid="toggle-entrances"
+          :aria-label="guidance.entrancesVisible ? 'Hide door markers' : 'Show door markers'"
+          :aria-pressed="guidance.entrancesVisible"
+          @click="guidance.setVisibility('entrances', !guidance.entrancesVisible)"
+        >
+          <small>{{ guidance.entrancesVisible ? 'Hide' : 'Show' }}</small
+          >Doors
+        </button>
+      </div>
+      <button
+        v-if="guidance.questsVisible && objective"
+        class="quest-summary"
+        data-testid="tracked-quest"
+        @click="openCurrentQuest"
+      >
+        <small>{{
+          objective.complete
+            ? 'MILESTONE COMPLETE'
+            : guidance.trackedQuestId
+              ? 'TRACKED QUEST'
+              : 'CURRENT QUEST'
+        }}</small>
+        <strong>{{ objective.title }}</strong>
+        <span>Details &amp; requirements →</span>
+      </button>
+      <button v-if="guidance.questsVisible && questPoint" class="quest-pin" @click="markQuest">
+        Set quest waypoint
+      </button>
+      <div
+        v-if="guidance.waypointsVisible && navigation.waypoint"
+        class="waypoint-row"
+        data-testid="guidance-waypoint"
+      >
+        <button class="waypoint-open" @click="app.setMapOpen(true)">
+          <span>◇ {{ navigation.waypointLabel || 'Waypoint' }}</span>
+          <strong>{{ waypointDistance }} units</strong>
+          <small>Open atlas →</small>
+        </button>
+        <button class="clear" aria-label="Clear waypoint" @click="navigation.setWaypoint(null)">
+          ×
+        </button>
+      </div>
+    </div>
+  </aside>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useGuidanceStore } from '@/stores/guidanceStore';
+import { useQuestStore } from '@/stores/questStore';
+import { useNavigationStore } from '@/stores/navigationStore';
+import { useAppStore } from '@/stores/appStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { useMachineStore } from '@/stores/machineStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
+import { worldPosition } from '@/models/machines/Spatial';
+import type { MapPoint } from '@/models/navigation/AtlasCoordinates';
+import ResourceItemIcon from './ResourceItemIcon.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+import { getBlueprintIcon } from '@/models/inventory/ItemIconRegistry';
+
+const guidance = useGuidanceStore(),
+  quests = useQuestStore(),
+  navigation = useNavigationStore();
+const app = useAppStore(),
+  buildings = useBuildingStore(),
+  colony = useColonyStore();
+const inventory = useInventoryStore(),
+  machine = useMachineStore();
+const panel = ref<HTMLElement | null>(null),
+  top = ref(68);
+const position = ref<MapPoint | null>(null);
+const visible = computed(
+  () =>
+    !app.isWorldLoading &&
+    !app.mapOpen &&
+    !app.menuOpen &&
+    !guidance.journalOpen &&
+    !buildings.isBuildModeActive &&
+    !buildings.worldBuild &&
+    !inventory.isOpen &&
+    !machine.isOpen
+);
+const objective = computed(() => guidance.trackedObjective);
+const questProgress = computed(() => {
+  if (objective.value?.complete) return 'Complete';
+  if (objective.value?.id === 'gather')
+    return `${Math.min(3, buildings.getResourceCount('Regolith'))} / 3 Regolith`;
+  return 'In progress';
+});
+const questPoint = computed(() => {
+  if (objective.value?.waypoint) return objective.value.waypoint;
+  const row = objective.value;
+  if (!row) return null;
+  const site = buildings.placedBuildings.find((site) =>
+    row.inspectId ? site.id === row.inspectId : site.blueprintId === row.blueprintId
+  );
+  return site ? worldPosition(site, colony.waterContext().engineOrigin) : null;
+});
+const waypointDistance = computed(() => {
+  if (!position.value || !navigation.waypoint) return '—';
+  return Math.round(
+    Math.hypot(position.value.x - navigation.waypoint.x, position.value.z - navigation.waypoint.z)
+  ).toLocaleString();
+});
+function openJournal() {
+  if (!buildings.isPlacementPending) guidance.openJournal(undefined, 'list');
+}
+function openCurrentQuest() {
+  if (!buildings.isPlacementPending && objective.value) guidance.openJournal(objective.value.id, 'detail');
+}
+function markQuest() {
+  if (questPoint.value && objective.value)
+    navigation.setWaypoint(questPoint.value, objective.value.title, objective.value.id);
+}
+function refreshPosition() {
+  const next = SharedPlayerState.getInstance().getVirtualPosition();
+  if (next && (next.x !== position.value?.x || next.z !== position.value?.z))
+    position.value = { x: next.x, z: next.z };
+}
+
+// Layout reads follow layout/viewport events, not the scene's render loop.
+let observer: ResizeObserver | undefined;
+let frame = 0;
+let timer: ReturnType<typeof setInterval>;
+let level: HTMLElement | null = null;
+let lastBottom = '';
+function measure() {
+  frame = 0;
+  if (!visible.value || !panel.value) return;
+  level = panel.value.closest<HTMLElement>('#level');
+  const levelTop = level?.getBoundingClientRect().top ?? 0;
+  const bar = document.getElementById('top_bar');
+  const bottom = bar?.getBoundingClientRect().bottom;
+  const nextTop =
+    typeof bottom === 'number' && Number.isFinite(bottom) && bottom > levelTop
+      ? bottom - levelTop + 8
+      : 68;
+  if (top.value !== nextTop) {
+    top.value = nextTop;
+    queueMeasure();
+    return;
+  }
+  const value = `${panel.value.getBoundingClientRect().bottom - levelTop}px`;
+  if (value !== lastBottom && level) {
+    level.style.setProperty('--guidance-bottom', value);
+    lastBottom = value;
+  }
+}
+function queueMeasure() {
+  if (!frame) frame = requestAnimationFrame(measure);
+}
+function shortcut(event: KeyboardEvent) {
+  if (gameplayCode(event) !== 'KeyJ' || event.repeat || !acceptsShortcut(event)) return;
+  if (guidance.journalOpen) {
+    guidance.closeJournal();
+    event.preventDefault();
+  } else if (visible.value) {
+    openJournal();
+    event.preventDefault();
+  }
+}
+watch(
+  () => quests.objectives.map((row) => `${row.id}:${row.complete}`).join(','),
+  () => quests.remember(),
+  { immediate: true }
+);
+watch(
+  () => guidance.journalOpen,
+  (open) => {
+    if (!open) return;
+    if (document.pointerLockElement) document.exitPointerLock?.();
+    const players = usePlayerStore(),
+      self = players.selfPlayer;
+    if (self?.move?.forward) {
+      const stopped = Object.fromEntries(Object.keys(self.move.forward).map((key) => [key, false]));
+      players.setForward(self.id, stopped as typeof self.move.forward);
+      players.setJump(self.id, false);
+    }
+  },
+  { immediate: true }
+);
+watch(visible, () => {
+  void nextTick(queueMeasure);
+});
+onMounted(() => {
+  observer = new ResizeObserver(queueMeasure);
+  if (panel.value) observer.observe(panel.value);
+  const bar = document.getElementById('top_bar');
+  if (bar) observer.observe(bar);
+  window.addEventListener('resize', queueMeasure);
+  window.visualViewport?.addEventListener('resize', queueMeasure);
+  window.addEventListener('keydown', shortcut);
+  refreshPosition();
+  timer = setInterval(refreshPosition, 500);
+  queueMeasure();
+});
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  if (frame) cancelAnimationFrame(frame);
+  clearInterval(timer);
+  window.removeEventListener('resize', queueMeasure);
+  window.visualViewport?.removeEventListener('resize', queueMeasure);
+  window.removeEventListener('keydown', shortcut);
+  if (level?.style.getPropertyValue('--guidance-bottom') === lastBottom)
+    level.style.removeProperty('--guidance-bottom');
+});
+</script>
+
+<style scoped>
+.guidance-hud {
+  position: absolute;
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 108;
+  width: min(350px, calc(100vw - 32px));
+  max-height: calc(100dvh - 250px);
+  display: flex;
+  flex-direction: column;
+  color: #e5f2f5;
+  background: rgba(11, 32, 45, 0.76);
+  -webkit-backdrop-filter: blur(10px) saturate(120%);
+  backdrop-filter: blur(10px) saturate(120%);
+  border: 1px solid #5c8492;
+  border-radius: 10px;
+  box-sizing: border-box;
+  font:
+    12px/1.35 system-ui,
+    sans-serif;
+  text-transform: none;
+  letter-spacing: normal;
+  overflow: hidden;
+}
+.guidance-hud.compact {
+  width: min(310px, calc(100vw - 108px));
+  max-height: none;
+  border-radius: 13px;
+}
+.compact-quest-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+.compact-quest-open small {
+  color: #b8d8e1;
+  font-size: 10px;
+}
+.current-quest-copy { display: grid; min-width: 0; gap: 2px; }
+.compact-quest-open :deep(.resource-item-icon), .quest-icon { width: 20px; height: 20px; flex: 0 0 20px; background: transparent; }
+.journal-icon { flex: 0 0 44px; width: 44px; padding: 10px; background: #102c3a88; }
+.journal-icon svg { display: block; width: 22px; height: 22px; }
+.guidance-hud.journal-only { width: max-content; }
+.compact-quest-open strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  font-size: 12px;
+  font-weight: 550;
+}
+header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  gap: 8px;
+  padding: 4px 8px;
+  flex-shrink: 0;
+}
+header b {
+  color: #9de9f5;
+}
+header span {
+  min-width: 0;
+}
+button {
+  min-height: 44px;
+  min-width: 44px;
+  border: 1px solid #547d8a;
+  border-radius: 6px;
+  background: #153544;
+  color: inherit;
+  font: inherit;
+  padding: 5px 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-sizing: border-box;
+}
+button:focus-visible {
+  outline: 2px solid #aeedff;
+  outline-offset: -3px;
+}
+kbd {
+  font: 10px monospace;
+  color: #a6ccd8;
+}
+.guidance-body {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 8px 8px;
+  display: grid;
+  gap: 6px;
+}
+.visibility-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(44px, 1fr));
+  gap: 4px;
+}
+.visibility-controls button {
+  font-size: 11px;
+  display: grid;
+  place-content: center;
+  padding: 3px;
+}
+.visibility-controls button[aria-pressed='false'] {
+  color: #aac0ca;
+  background: #102631;
+}
+.visibility-controls small {
+  font-size: 9px;
+  color: #a4c1cb;
+}
+.quest-summary {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  width: 100%;
+  min-width: 0;
+}
+.quest-summary small {
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: #a2d1d4;
+}
+.quest-summary strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: 600;
+}
+.quest-summary span {
+  font-size: 10px;
+  color: #a9c4cd;
+}
+.quest-pin {
+  font-size: 11px;
+}
+.waypoint-row {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+}
+.waypoint-open {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.waypoint-open span {
+  font-size: 11px;
+}
+.waypoint-open strong {
+  color: #f2d699;
+}
+.waypoint-open small {
+  color: #a4c2cd;
+  font-size: 10px;
+}
+.clear {
+  flex: 0 0 44px;
+  font-size: 20px;
+}
+@media (pointer: coarse), (max-width: 700px) {
+  .guidance-hud {
+    width: min(340px, calc(100vw - 108px));
+    max-height: calc(100dvh - 346px - env(safe-area-inset-bottom));
+  }
+  header {
+    padding: 3px 6px;
+    font-size: 11px;
+  }
+  .guidance-body {
+    padding: 0 6px 6px;
+  }
+  .quest-summary span,
+  .waypoint-open small,
+  .quest-pin {
+    display: none;
+  }
+  .quest-summary strong {
+    -webkit-line-clamp: 1;
+  }
+}
+@media (max-height: 440px) {
+  .guidance-hud {
+    max-height: max(52px, min(132px, calc(100dvh - 266px - env(safe-area-inset-bottom))));
+  }
+  .guidance-hud.survey-active .guidance-body {
+    display: none;
+  }
+}
+@media (max-height: 440px) and (min-width: 700px) {
+  header {
+    padding: 0 6px;
+  }
+  .guidance-hud {
+    width: min(720px, calc(100vw - 108px));
+  }
+  .guidance-body {
+    grid-template-columns: minmax(132px, 1fr) minmax(150px, 1.4fr) minmax(130px, 1fr);
+    align-items: start;
+  }
+  .quest-pin,
+  .quest-summary span,
+  .waypoint-open small {
+    display: none;
+  }
+  .quest-summary strong {
+    -webkit-line-clamp: 1;
+  }
+}
+</style>

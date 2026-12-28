@@ -102,16 +102,19 @@
         <FactoryPowerSummary v-if="!buildingStore.worldBuild" />
       </header>
 
-      <details
+      <section
         v-if="activeTab !== 'plan' && !buildingStore.worldBuild"
         class="quest-in-hub"
-        :open="!app.isMobile"
+        aria-label="Quest journal shortcut"
       >
-        <summary data-testid="quest-guide-toggle">
-          Mission guide · {{ quests.next?.title || 'First colony established' }}
-        </summary>
-        <QuestGuide />
-      </details>
+        <button
+          data-testid="quest-guide-toggle"
+          :disabled="buildingStore.isPlacementPending"
+          @click="openQuestJournal"
+        >
+          Quest journal · {{ guidance.trackedObjective?.title || 'Review colony milestones' }}
+        </button>
+      </section>
 
       <!-- Toolbar -->
       <section v-if="activeTab !== 'plan'" class="hub-toolbar" aria-label="Filters">
@@ -558,9 +561,7 @@ import { hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
-import QuestGuide from './QuestGuide.vue';
-import { useAppStore } from '@/stores/appStore';
-import { useQuestStore } from '@/stores/questStore';
+import { useGuidanceStore } from '@/stores/guidanceStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
@@ -583,8 +584,14 @@ watch(
     if (!open && buildingStore.activeTab === 'plan') buildingStore.activeTab = 'build';
   }
 );
-const app = useAppStore(),
-  quests = useQuestStore();
+const guidance = useGuidanceStore();
+
+function openQuestJournal() {
+  if (buildingStore.isPlacementPending) return;
+  if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
+  buildingStore.exitBuildMode();
+  guidance.openJournal();
+}
 
 const {
   isBuildModeActive,
@@ -876,14 +883,17 @@ onUnmounted(() => {
   overflow-y: auto;
   flex-shrink: 0;
 }
-.quest-in-hub > summary {
+.quest-in-hub > button {
   cursor: pointer;
-  padding: 8px 0;
+  min-height: 44px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #4b7284;
+  border-radius: 6px;
+  background: #163b49;
   color: #bedee4;
   font-size: 13px;
-}
-.quest-in-hub[open] > summary {
-  margin-bottom: 8px;
+  text-align: left;
 }
 .build-menu-overlay {
   position: fixed;
