@@ -72,6 +72,13 @@ export class EarthworkService {
     this.reviewed = null;
     this.epoch++;
   }
+  private terrainManager() {
+    const scene = globalThis.scene;
+    if (!scene || scene.isDisposed) throw Error('Terrain scene is not ready.');
+    const manager = TerrainModificationManager.getInstance();
+    manager.setScene(scene);
+    return manager;
+  }
   private actor() {
     const players = usePlayerStore(),
       inventory = useInventoryStore(),
@@ -305,7 +312,7 @@ export class EarthworkService {
       const actor = this.actor();
       if (actor.id !== reviewed.playerId) throw Error('Player changed after review.');
       return await withConstructionMutex(actor.id, () =>
-        TerrainModificationManager.getInstance().withBulkLocks(reviewed.terrain.ids, () =>
+        this.terrainManager().withBulkLocks(reviewed.terrain.ids, () =>
           useInventoryStore().withExclusiveEarthworkAccess(actor.id, async (commit) => {
             validateEarthworkTerrain(reviewed.terrain, this.actor().point);
             const q = reviewed.quote;
@@ -401,7 +408,7 @@ export class EarthworkService {
           const loadedIds = receipt.chunks
             .map((c) => c.id)
             .filter((id) => window.terrainManager?.loadedChunks.has(id));
-          const result = await TerrainModificationManager.getInstance().withBulkLocks(
+          const result = await this.terrainManager().withBulkLocks(
             loadedIds,
             () => this.finish(receipt, commit, loadedIds),
             receipt.chunks.map((c) => c.id)

@@ -156,6 +156,15 @@ it('ignores caller-mutated presentation metrics and points under the same token'
   expect(result.ok, result.message).toBe(true);
   expect(qty()).toBe(expected);
 });
+it('binds the current scene before locking a fresh session without prior shovel or building use', async () => {
+  const manager = TerrainModificationManager.getInstance();
+  (manager as unknown as { scene?: Scene }).scene = undefined;
+  const preview = await service.preview(request());
+  expect(preview.ok, preview.message).toBe(true);
+  const result = await service.commit(preview.quote!);
+  expect(result.ok, result.message).toBe(true);
+  expect((await useInventoryStore().readEarthworks()).pending).toBeNull();
+});
 it('rejects changed loaded vertices before material or terrain persistence', async () => {
   const p = await service.preview(request());
   const data = mesh.getVerticesData(VertexBuffer.PositionKind)!;
