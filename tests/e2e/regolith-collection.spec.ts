@@ -78,6 +78,17 @@ test('Terr-A hand and shovel collection both change picked ground and survive re
       )
       .toMatch(tool === 'hand' ? /Collect Regolith/ : /Dig.*\+1/);
     await page.waitForTimeout(800);
+    await page.evaluate(() => {
+      const root = document.querySelector('[data-testid="reward-flare"]')!;
+      const seen: string[] = [];
+      (window as any).__rewardFlares = seen;
+      const observer = new MutationObserver(() => {
+        root.querySelectorAll('[data-testid="xp-flare"]').forEach((el) => seen.push(el.textContent || ''));
+        root.querySelectorAll('[data-testid="resource-flare"] [data-item-id]').forEach((el) => seen.push(el.getAttribute('data-item-id') || ''));
+      });
+      observer.observe(root, { childList: true, subtree: true });
+      (window as any).__rewardObserver = observer;
+    });
     const before = await capture(page, tool);
     await page.screenshot({ path: info.outputPath(`${tool}-before.png`) });
     if (info.project.use.hasTouch)
@@ -86,6 +97,8 @@ test('Terr-A hand and shovel collection both change picked ground and survive re
         .tap();
     else await page.keyboard.press('KeyF');
     await expect.poll(() => count(page), { timeout: 15000 }).toBe(before.count + 1);
+    await expect.poll(() => page.evaluate(() => (window as any).__rewardFlares)).toEqual(expect.arrayContaining(['+1 XP', 'regolith']));
+    await page.evaluate(() => (window as any).__rewardObserver.disconnect());
     const after = await measure(page, tool);
     fs.writeFileSync(
       info.outputPath(`${tool}-physical.json`),
