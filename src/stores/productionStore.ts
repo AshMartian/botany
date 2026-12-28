@@ -13,6 +13,9 @@ import {
   allLines,
   planningSites,
   orderId,
+  reviseGround,
+  type GroundRepair,
+  type GroundChange,
   type ConstructionOrder,
   type Worksite,
 } from '@/models/machines/Worksite';
@@ -204,6 +207,7 @@ export const useProductionStore = defineStore('production', {
   state: () => ({
     data: newProduction(),
     siteMessages: {} as Record<string, string>,
+    siteGround: {} as Record<string, GroundChange | undefined>,
     ready: false,
     pending: 0,
     message: '',
@@ -236,36 +240,8 @@ export const useProductionStore = defineStore('production', {
       return this.ready;
     },
     async surveyOre(): Promise<boolean> {
-      if (!this.ready) {
-        this.message = 'The resource save is still loading.';
-        return false;
-      }
-      return this.transact(({ production }) => {
-        const foot = globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
-        if (!foot || !window.terrainManager)
-          throw new Error('Enter the surface and wait for terrain before surveying.');
-        const center = engineToOre(foot.position);
-        const candidates = candidatesNear(
-          { x: center.x, y: center.y, z: center.z },
-          ORE_SURVEY_RANGE,
-          (x, z) => {
-            const p = orePointToEngine({ x, y: 0, z });
-            return window.terrainManager?.sampleHeightAtEngine(p.x, p.z)?.y ?? null;
-          },
-          activeOreFrame()
-        ).map((deposit) => ({
-          ...deposit,
-          geographicCenter: oreGeographicAddress(deposit.center),
-        }));
-        if (!candidates.length)
-          throw new Error('Terrain is still loading. Move onto loaded ground and survey again.');
-        const before = Object.keys(production.ore?.deposits ?? {}).length;
-        production.ore = discoverOre(production.ore ?? newOreState(), candidates);
-        const found = Object.keys(production.ore.deposits).length - before;
-        return found
-          ? `Survey saved · ${found} underground deposits discovered. No material collected.`
-          : 'Survey saved · known reserves and depletion retained. Move to fresh terrain for new veins.';
-      });
+      this.message = 'Equip a Portable Scanner and press F in the field. Saved veins remain available here.';
+      return false;
     },
     async assignOre(id: string, depositId: string | null): Promise<boolean> {
       return this.transact(({ production }) => {
@@ -672,7 +648,7 @@ export const useProductionStore = defineStore('production', {
         return `${name} removed. All installation materials returned to inventory.`;
       });
     },
-    supplyPlan(cost: Record<string, number>, draft?: ProductionDraft, siteId?: string) {
+    supplyPlan(cost: Record<string, number>, draft?: ProductionDraft, siteId?: string | null) {
       const stock = useMaterialStore(),
         colony = useColonyStore();
       const center = stock.center(),
@@ -681,6 +657,11 @@ export const useProductionStore = defineStore('production', {
         (s) => storageDistance(worldPosition(s, origin), center, origin) <= 80
       );
       const state = draft?.production ?? this.data;
+      if (siteId === null || (siteId && state.lineSites?.[siteId])) {
+        const distance = (s: (typeof sites)[number]) =>
+          storageDistance(worldPosition(s, origin), center, origin);
+        sites.sort((a, b) => distance(a) - distance(b));
+      }
       const sources = stock.sources();
       const available = materialCounts(draft?.items ?? useInventoryStore().items, state, sources);
       const plan = constructionSupply(
@@ -743,8 +724,8 @@ export const useProductionStore = defineStore('production', {
       };
       return (await this.supplyWorksite(id, line)) ? id : undefined;
     },
-    async supplyWorksite(id: string, initial?: Worksite | LineDraft) {
-      return this.transact((draft) => {
+    async supplyWorksite(id: string, initial?: Worksite | LineDraft, repair?: GroundRepair) {
+      const ok = await this.transact((draft) => {
         const state = draft.production;
         if (initial) {
           if (workAt(state, id)) throw Error('Site already planned.');
@@ -777,6 +758,20 @@ export const useProductionStore = defineStore('production', {
         }
         const site = workAt(state, id);
         if (!site || site.sealing) throw Error('Site changed.');
+        if (repair) {
+          if (initial || !('building' in site) || dockInUse(state, id))
+            throw Error('Wait for deliveries to finish.');
+          reviseGround(site, repair);
+          if (repair.action === 'level') return 'Leveling at ground height.';
+          if (repair.action === 'supply') {
+            const extra = repair.shown.extra;
+            payConstruction(draft, { regolith: extra });
+            site.delivered.regolith = (site.delivered.regolith ?? 0) + extra;
+            finishBuildFreight(state, useBuildingStore().placedBuildings);
+            return 'Fill delivered. Leveling ground.';
+          }
+          // A queued top-up uses the ordinary freight plan and existing site ID.
+        }
         const plan = this.worksitePlan(site, draft);
         if (!plan.issues.length && plan.planned.length) enqueueSupply(state, plan.planned);
         const request = {
@@ -808,6 +803,11 @@ export const useProductionStore = defineStore('production', {
         );
         return plan.issues[0] ?? 'Site queued.';
       });
+      if (ok && repair) {
+        delete this.siteGround[id];
+        delete this.siteMessages[id];
+      }
+      return ok;
     },
     async deliverWorksite(id: string, inventoryOnly = false) {
       return this.transact((draft) => {
@@ -1068,7 +1068,8 @@ export const useProductionStore = defineStore('production', {
       itemId: string,
       quantity: number,
       direction: 'deposit' | 'withdraw',
-      stillValid?: (draft: ProductionDraft) => boolean
+      stillValid?: (draft: ProductionDraft) => boolean,
+      stackId?: string
     ): Promise<boolean> {
       return this.transact((draft) => {
         // A belt or another job may have changed the offered quick action while queued.
@@ -1096,13 +1097,14 @@ export const useProductionStore = defineStore('production', {
             throw new Error('Machine buffer full.');
           if (itemId === 'dome_spore' && draft.items.some((i) => i.id === itemId && i.lineage))
             throw Error('Plant inherited spores directly to preserve their traits.');
-          const available = draft.items
-            .filter((item) => item.id === itemId)
-            .reduce((n, item) => n + item.quantity, 0);
+          // A dragged stack can disappear while waiting for the inventory lock.
+          // Never spend a different copy (especially a hotbar slot) in its place.
+          const matches = draft.items.filter((item) =>
+            item.id === itemId && (!stackId || item.stackId === stackId));
+          const available = matches.reduce((n, item) => n + item.quantity, 0);
           if (available < quantity) throw new Error('Not enough items in your inventory.');
           let remaining = quantity;
-          for (const item of draft.items) {
-            if (item.id !== itemId) continue;
+          for (const item of matches) {
             const take = Math.min(remaining, item.quantity);
             item.quantity -= take;
             remaining -= take;

@@ -442,6 +442,97 @@ test.describe('Replicator touch queue', () => {
 
 test.describe('Landscape console tabs', () => {
   test.use({ viewport: { width: 906, height: 568 }, hasTouch: true });
+  test('organized storage keeps supplies in their slots across touch filters and automation arrivals', async ({
+    page,
+  }, info) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await start(page);
+    const id = await page.evaluate(async () => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 8, 7);
+      await stores.get('building').saveIrrigation([id]);
+      const p = stores.get('production');
+      await p.load();
+      const modulePath = '/src/models/machines/Production.ts';
+      const { productionItem } = await import(modulePath);
+      const inventory = stores.get('inventory');
+      for (const resource of [
+        'water',
+        'iron',
+        'wire',
+        'regolith',
+        'silicon',
+        'water_ice',
+        'solar_cell',
+        'iron_ore',
+        'silica_ore',
+        'concrete',
+        'power_core',
+        'oxygen',
+        'hydrogen',
+        'maintenance_kit',
+        'rotor_blade',
+        'silicon_wafer',
+      ])
+        await inventory.addItem(inventory.currentPlayerId, productionItem(resource, 3));
+      await p.transact(({ production }: any) => {
+        production.units[id] = {
+          progress: 0,
+          batches: 0,
+          stock: {
+            water: 14,
+            water_ice: 7,
+            iron: 22,
+            iron_ore: 8,
+            wire: 9,
+            solar_cell: 5,
+            silicon: 12,
+            regolith: 25,
+            concrete: 3,
+            power_core: 1,
+            rotor_blade: 1,
+            oxygen: 4,
+            silica_ore: 15,
+          },
+        };
+        return '';
+      });
+      stores.get('machine').openMachine(id, 'storage_depot_01');
+      return id;
+    });
+    const grid = page.locator('[data-shelf=here]');
+    const slot = grid.locator('[data-grid-slot="20"]');
+    await page.getByRole('button', { name: 'Arrange storage' }).tap();
+    await grid.getByTestId('stock-here-wire').tap();
+    await slot.getByRole('button').tap();
+    await page.getByRole('button', { name: 'Finish arranging' }).tap();
+    await expect(slot).toHaveText('9');
+    await page.getByRole('button', { name: /^Minerals ·/ }).tap();
+    await expect(grid.getByTestId('stock-here-wire')).toHaveCount(0);
+    await page.evaluate(async (id) => {
+      const p = (
+        document.querySelector('#app') as any
+      ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+      await p.transact(({ production }: any) => {
+        production.units[id].stock.wire += 2;
+        return '';
+      });
+    }, id);
+    await page.getByRole('button', { name: /^All ·/ }).tap();
+    await expect(slot).toHaveText('11');
+    await page.screenshot({ path: info.outputPath('depot.png') });
+    await page.getByRole('button', { name: 'Bulk transfer' }).tap();
+    await expect(page.getByRole('spinbutton', { name: 'Quantity' })).toBeInViewport();
+    await page.setViewportSize({ width: 390, height: 844 });
+    // The orientation media query moves the pack back into the panel on the next render.
+    await expect(page.getByTestId('storage-transfer').locator('[data-shelf=pack]')).toBeVisible();
+    expect(
+      await page.getByTestId('storage-transfer').evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+  });
   test('management keeps drafts, keyboard focus and dismantle confirmation local to the building', async ({
     page,
   }, info) => {
@@ -478,10 +569,17 @@ test.describe('Landscape console tabs', () => {
     const receiver = page.locator('[data-shelf=here]');
     await expect(dock).toBeVisible();
     expect((await dock.boundingBox())!.x).toBeLessThan((await receiver.boundingBox())!.x);
-    await pack.dragTo(receiver);
+    const ironStacks = dock.getByRole('button', { name: /^Iron ·/ });
+    await expect(ironStacks).toHaveText(['5', '3']);
+    await ironStacks.last().hover();
+    await expect(page.getByRole('tooltip').filter({ hasText: 'Iron' })).toContainText(
+      'Drag to transfer'
+    );
+    await page.screenshot({ path: info.outputPath('stack-tooltip.png') });
+    await ironStacks.last().dragTo(receiver);
     const deposited = page.getByTestId('stock-here-iron');
     await expect(deposited).toHaveText('3');
-    await expect(pack).toHaveText('5');
+    await expect(ironStacks).toHaveText(['5']);
     await page.screenshot({ path: info.outputPath('storage.png') });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(dock).toHaveCount(0);
@@ -489,7 +587,7 @@ test.describe('Landscape console tabs', () => {
     await page.setViewportSize({ width: 906, height: 568 });
     await expect(dock).toBeVisible();
     await deposited.dragTo(dock);
-    await expect(pack).toHaveText('8');
+    await expect(ironStacks).toHaveText(['5', '3']);
     await pack.tap();
     await page.locator('#machine-manage').tap();
     const name = page.getByLabel('Building name', { exact: true });

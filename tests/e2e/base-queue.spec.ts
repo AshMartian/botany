@@ -69,6 +69,7 @@ test('plan a base, change priority and follow Terr-D from two ghosts to a live c
   await button('Back to Manage').click();
   const jobs = world.locator('[data-order]');
   await expect(jobs).toHaveCount(3);
+  await jobs.nth(1).getByRole('button', { name: /Actions for/ }).click();
   await jobs.nth(1).getByTitle('Move up').click();
   await expect(jobs.first()).toHaveAttribute('data-order', second);
   await page.waitForFunction(() => window.scene.meshes.some((m) => m.metadata?.plannedRun));

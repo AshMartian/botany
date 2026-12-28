@@ -182,3 +182,100 @@ test('tank drags respect exact whole litres, reserved refill room and pending de
   await expect(litres).toHaveValue('6');
   expect(await scope.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
 });
+
+test('depot slots swap locally, survive restocking and reload, and support tap placement', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 906, height: 650 });
+  const scope = await openStorage(page, 836);
+  const here = scope.locator('[data-shelf="here"]');
+  const slot = (n: number) => here.locator('[data-grid-slot="' + n + '"]');
+  const iron = here.getByTestId('stock-here-iron');
+  const ore = here.getByTestId('stock-here-iron_ore');
+  await expect(slot(0)).toContainText('8');
+  await iron.dragTo(slot(1));
+  await expect(slot(1)).toContainText('8');
+  await expect(slot(0)).toContainText('4');
+  await ore.dragTo(slot(5));
+  await expect(slot(5)).toContainText('4');
+  await expect(slot(0)).toHaveText('');
+  await scope.getByRole('button', { name: 'Arrange storage' }).click();
+  await iron.click();
+  await scope.getByRole('button', { name: 'Move to slot 4', exact: true }).click();
+  await scope.getByRole('button', { name: 'Finish arranging' }).click();
+  await expect(slot(3)).toContainText('8');
+  expect(await ironCounts(page)).toEqual([30, 8]);
+  await page.evaluate(async () => {
+    const { p } = (window as any).automationControlsFixture;
+    await p.transact(({ production }: any) => {
+      production.units.storage.stock = {
+        water: 8,
+        regolith: 16,
+        iron_ore: 4,
+        wire: 5,
+        solar_cell: 1,
+        silicon: 2,
+      };
+      return '';
+    });
+  });
+  await expect(iron).toHaveCount(0);
+  await page.evaluate(async () => {
+    const { p } = (window as any).automationControlsFixture;
+    await p.transact(({ production }: any) => {
+      production.units.storage.stock.iron = 7;
+      return '';
+    });
+  });
+  await expect(slot(3)).toHaveText('7');
+  await scope.getByRole('button', { name: /Fluids & ice/ }).click();
+  await expect(iron).toHaveCount(0);
+  await expect(here.getByTestId('stock-here-water')).toHaveText('8');
+  await scope.getByRole('button', { name: /^All ·/ }).click();
+  await expect(slot(3)).toHaveText('7');
+  await page.mouse.move(1, 1);
+  await page.screenshot({ path: info.outputPath('storage-grid.png') });
+  await page.reload();
+  await openStorage(page, 836);
+  await expect(slot(3)).toHaveText('8');
+  await expect(slot(5)).toHaveText('4');
+});
+
+test('square shelves split and rejoin real pack stacks, then move by modifier in both directions', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1200, height: 810 });
+  const scope = await openStorage(page, 836);
+  const pack = scope.locator('[data-shelf=pack]');
+  const here = scope.getByTestId('stock-here-iron');
+  for (const width of [320, 390, 620, 836, 1060]) {
+    await scope.evaluate((e, w) => (e.style.width = w + 'px'), width);
+    const bad = await scope.locator('.pack-grid li,.pack-cell').evaluateAll((els) =>
+      els
+        .map((el) => {
+          const { width, height } = el.getBoundingClientRect();
+          return [width, height];
+        })
+        .filter(([w, h]) => Math.abs(w - h) > 0.6 || w < 43.9)
+    );
+    expect(bad, 'width ' + width).toEqual([]);
+    expect(await scope.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+  }
+  await scope.evaluate((e) => (e.style.width = '836px'));
+  await page.screenshot({ path: info.outputPath('square-grid.png') });
+  await scope.getByTestId('stock-pack-iron').click({ modifiers: ['Shift'] });
+  const split = pack.getByRole('button', { name: 'Iron · 2', exact: true });
+  const original = pack.getByRole('button', { name: 'Iron · 3', exact: true });
+  await expect(split).toHaveCount(1);
+  await expect(original).toHaveCount(1);
+  expect(await ironCounts(page)).toEqual([30, 8]);
+  await split.dragTo(original);
+  await expect(split).toHaveCount(0);
+  await expect(pack.getByRole('button', { name: 'Iron · 5', exact: true })).toHaveCount(6);
+  await here.click({ modifiers: ['Shift'] });
+  await expect.poll(() => ironCounts(page)).toEqual([34, 4]);
+  await scope.getByTestId('stock-pack-iron').click({ modifiers: ['Control'] });
+  await expect.poll(() => ironCounts(page)).toEqual([0, 38]);
+  await here.click({ modifiers: ['Meta'] });
+  await expect.poll(() => ironCounts(page)).toEqual([38, 0]);
+});

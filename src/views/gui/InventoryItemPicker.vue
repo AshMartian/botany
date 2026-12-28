@@ -25,6 +25,7 @@ const entries = computed(() =>
       const unavailable = props.unavailable?.(item);
       return {
         key: item.stackId,
+        stack:item, position:item.position,
         id: item.id,
         name: item.flower?.name ?? item.name,
         quantity: item.quantity,

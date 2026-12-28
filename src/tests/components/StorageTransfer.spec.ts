@@ -35,8 +35,7 @@ function open(stock: Record<string, number>, compact = false) {
   const command = vi.spyOn(production, 'transfer').mockResolvedValue(true);
   const view = render(StorageTransfer, { props: { site, compact } });
   const quantity = view.getByRole('spinbutton', { name: 'Quantity' }) as HTMLInputElement;
-  const button = (name: string) =>
-    view.getByRole('button', { name }) as HTMLButtonElement;
+  const button = (name: string) => view.getByRole('button', { name }) as HTMLButtonElement;
   return { ...view, button, quantity, command, zone: production.data.units[site.id] };
 }
 
@@ -90,4 +89,40 @@ it('protects inherited spores and guides the player to a valid withdrawal instea
   await fireEvent.click(view.getByTestId('stock-pack-dome_spore'));
   expect(view.button('Load from inventory').disabled).toBe(true);
   expect(view.getByTestId('storage-transfer-hint').textContent).toContain('Plant inherited spores');
+});
+
+it('transposes the three backpack rows, preserving holes, duplicate stacks, bays and hotbar slots', async () => {
+  const inv = useInventoryStore();
+  inv.items = [1, 9, 0, 26, 27].map((index, i) => ({
+    ...productionItem('iron', i + 1),
+    stackId: 'iron-' + i,
+    position: { type: 'inventory' as const, index },
+  }));
+  inv.items.push({
+    ...productionItem('wire', 1),
+    stackId: 'bar',
+    position: { type: 'hotbar', index: 3 },
+  });
+  const view = open({});
+  const pack = view.container.querySelector('[data-shelf="pack"]')!;
+  const [bar, first, second] = pack.querySelectorAll('ul');
+  expect(bar.children[3].textContent).toBe('1');
+  expect(first.children).toHaveLength(27);
+  expect([0, 1, 2, 3, 26].map((i) => first.children[i].textContent)).toEqual([
+    '3',
+    '2',
+    '',
+    '1',
+    '4',
+  ]);
+  expect(second.children[0].textContent).toBe('5');
+  const button = first.children[1].querySelector('button')!;
+  expect(button.getAttribute('title')).toBeNull();
+  await fireEvent.pointerEnter(button);
+  expect(view.getByRole('tooltip').textContent).toContain('Stack 2/5');
+  await fireEvent.pointerLeave(button);
+  expect(view.queryByRole('tooltip')).toBeNull();
+  await fireEvent.click(button);
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(view.command).not.toHaveBeenCalled();
 });

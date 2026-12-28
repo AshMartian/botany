@@ -256,3 +256,21 @@ it('keeps forecasting live successors when a retired queued order was explicitly
   expect(report.issues).toEqual([]);
   expect(state).toEqual(before);
 });
+
+it('previews the whole conveyor bill, consuming iron only once and leaving excess wire',()=>{
+  const state=newProduction();
+  const f=unitFor(state,'f');
+  f.bays=emptyBays();
+  f.bays[0]={kind:'mill',progress:0,batches:0};
+  f.bays[3]={kind:'press',progress:0,batches:0};
+  const preview=()=>constructionSupply({Iron:2,Wire:2},{iron:2,wire:1,iron_ore:4},state,[factory,replicator],1,{},{},null);
+  const first=preview();
+  expect(first.issues).toEqual([]);
+  expect(first.gather).toEqual({});
+  expect(first.planned).toMatchObject([
+    {id:'r',item:'iron',amount:2,batches:2},
+    {id:'r',item:'wire',amount:3,batches:1,surplus:2}
+  ]);
+  enqueueSupply(state,first.planned);
+  expect(preview().planned).toEqual([]);
+});

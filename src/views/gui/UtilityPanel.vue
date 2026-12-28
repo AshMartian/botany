@@ -127,6 +127,7 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useStockTransferLimits,type StockMove } from './stockTransfer';
 import { useInventoryStore } from '@/stores/inventoryStore';
 const utilities = useUtilityStore(),
   colony = useColonyStore(),
@@ -190,17 +191,30 @@ function chooseWater(id: string, shelf: WaterSource) {
 
 // A bottle represents a whole litre. Pending credits reserve headroom and
 // outgoing water stays recoverable even when the pack cannot accept delivery.
-function dropWater(id: string, shelf: WaterSource) {
-  if (id === 'water') moveWater(shelf);
+const waterLimits=useStockTransferLimits(
+  ()=>({water:Math.floor(tank.value.availableLitres)}),()=>Math.floor(tank.value.freeLitres)
+);
+function dropWater(id: string, shelf: WaterSource,gesture:StockMove) {
+  if(id!=='water'||utilities.busy) return;
+  if(gesture.quantity!==undefined) {
+    const plan=waterLimits.planDrop(id,shelf,gesture.quantity,gesture.stack);
+    if (!plan.quantity) {
+      utilities.message=plan.reason;
+      return;
+    }
+    litres.value=plan.quantity;
+  }
+  moveWater(shelf,gesture.stack?.stackId);
 }
-function moveWater(shelf: WaterSource) {
+function moveWater(shelf: WaterSource,stackId?:string) {
   if (utilities.busy || site.value?.blueprintId !== 'water_tank_01') return;
   preferred.value = shelf;
   if (shelf === 'pack' ? fillReason.value : bottleReason.value) {
     controls.value?.querySelector('input')?.focus();
     return;
   }
-  void utilities.transfer(site.value.id, shelf === 'pack' ? 'fill' : 'bottle', litres.value);
+  if(stackId) void utilities.transfer(site.value.id,'fill',litres.value,stackId);
+  else void utilities.transfer(site.value.id, shelf === 'pack' ? 'fill' : 'bottle', litres.value);
 }
 const pending = computed(() =>
   Object.values(production.data.waterCredits ?? {}).filter(

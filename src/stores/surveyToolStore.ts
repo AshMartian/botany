@@ -16,6 +16,7 @@ import {
  recallSurveyScout,scoutConcurrency,SCANNER_MODES,scoutLaunchCost,
  type ScannerMode,type SurveyFootprint,type SurveyPoint,
 } from '@/models/terrain/SurveyEquipment';
+function surveyPoint(p:Vector3):SurveyPoint{return {x:p.x,y:p.y,z:p.z}}
 export function surveyFoot() {
  return globalThis.scene?.getMeshByName('playerFoot_'+usePlayerStore().selfPlayerId)?.position??null;
 }
@@ -50,7 +51,7 @@ export const useSurveyToolStore=defineStore('survey-tool',{
    const inv=useInventoryStore(),production=useProductionStore(),item=inv.loadout.hand;
    const foot=surveyFoot();
    if(!foot||!item||item.id!=='scanner'||!production.ready){this.status='Equip a Portable Scanner on loaded terrain.';return false}
-   const mode=this.mode,fp=this.preview?JSON.parse(JSON.stringify(this.preview)) as SurveyFootprint:scannerFootprint(mode,engineToOre(foot),{x:0,z:1},activeOreFrame());
+   const mode=this.mode,fp=this.preview?JSON.parse(JSON.stringify(this.preview)) as SurveyFootprint:scannerFootprint(mode,surveyPoint(engineToOre(foot)),{x:0,z:1},activeOreFrame());
    const state=production.data.surveyEquipment??newSurveyEquipment();
    try{spendScannerCharge(state,inv.items,item.stackId,mode);if(!surveyTerrainReady(fp))throw Error('Survey area is still loading. No charge spent.');}
    catch(e){this.status=(e as Error).message;return false}
@@ -82,7 +83,7 @@ export const useSurveyToolStore=defineStore('survey-tool',{
     const ok=await production.transact(draft=>{
      if(!selected('survey_controller',controller.stackId,draft.items))throw Error('Equip the Survey Controller before launching.');
      const current=surveyFoot();if(!current)throw Error('Player position unavailable.');
-     const origin=engineToOre(current),cost=scoutLaunchCost(origin,target);
+     const p=engineToOre(current),origin={x:p.x,y:p.y,z:p.z},cost=scoutLaunchCost(origin,target);
      const fp:SurveyFootprint={kind:'circle',origin:target,radius:36,frame:activeOreFrame()};
      if(!surveyTerrainReady(fp))throw Error('Scout survey area is still loading. No scout launched.');
      let state=draft.production.surveyEquipment??newSurveyEquipment();

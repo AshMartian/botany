@@ -4,9 +4,20 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { worksiteTarget } from './hubNavigation';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import type { DeliveryRow } from '@/models/machines/WorksiteDelivery';
+import { useItemTooltip } from './useItemTooltip';
+import ItemTooltip from './ItemTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 
-const props = defineProps<{ rows: DeliveryRow[]; siteId?: string; packOnly?: boolean }>();
+const props = defineProps<{
+  rows: DeliveryRow[];
+  siteId?: string;
+  packOnly?: boolean;
+  inline?: boolean;
+}>();
+const emit = defineEmits<{ preview: [item: string] }>();
+const { tip, show, hide } = useItemTooltip();
+const hovered = computed(() => props.rows.find((row) => row.item === tip.value?.key));
+defineExpose({ openMaterial });
 const storage = computed(() => props.rows.some((row) => row.send > row.pack));
 
 function openMaterial(row: DeliveryRow) {
@@ -33,24 +44,27 @@ function openMaterial(row: DeliveryRow) {
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="row.item" :data-material="row.item">
-          <th
-            scope="row"
-            :title="getItemDisplayName(row.item)"
-            :aria-label="getItemDisplayName(row.item)"
-          >
+          <th scope="row" :aria-label="getItemDisplayName(row.item)">
             <button
               v-if="siteId && row.need > row.send"
               class="material recipe-link"
               type="button"
-              aria-haspopup="dialog"
+              :aria-haspopup="inline ? undefined : 'dialog'"
               :aria-label="
-                'How to make ' +
+                (inline ? 'Review delivery for ' : 'How to make ') +
                 getItemDisplayName(row.item) +
                 ' · missing ' +
                 (row.need - row.send)
               "
-              @pointerdown.stop
-              @click.stop="openMaterial(row)"
+              @pointerdown.stop="show($event, row.item)"
+              @pointerenter="show($event, row.item)"
+              @pointerleave="hide"
+              @focus="show($event, row.item)"
+              @blur="hide"
+              @click.stop="
+                hide();
+                inline ? emit('preview', row.item) : openMaterial(row);
+              "
             >
               <ResourceItemIcon :item="row.item" decorative />
               <span class="name">{{ getItemDisplayName(row.item) }}</span>
@@ -70,6 +84,21 @@ function openMaterial(row: DeliveryRow) {
         </tr>
       </tbody>
     </table>
+    <ItemTooltip
+      v-if="tip && hovered"
+      :target-rect="tip.rect"
+      show
+      :entry="{
+        id: hovered.item,
+        name: getItemDisplayName(hovered.item),
+        quantity: hovered.need,
+        description:
+          hovered.need -
+          hovered.send +
+          ' missing · ' +
+          (inline ? 'Review delivery' : 'View recipe'),
+      }"
+    />
   </div>
 </template>
 <style scoped>
@@ -111,13 +140,15 @@ thead th {
 }
 .delivery-preview .recipe-link {
   min-width: 44px;
-  min-height: 36px;
+  min-height: 44px;
   max-width: 100%;
   padding: 3px 5px;
   gap: 4px;
   color: #a3efff;
   pointer-events: auto;
   touch-action: manipulation;
+  user-select: none;
+  -webkit-touch-callout: none;
   cursor: pointer;
   text-align: left;
   font: inherit;

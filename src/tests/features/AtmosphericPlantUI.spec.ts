@@ -103,6 +103,7 @@ it('keeps committed blocked status and ledger truthful across background snapsho
   expect(view.getByRole('status')).toHaveTextContent('Output buffer full');
   await fireEvent.click(view.getByText('Process ledger · 1 completed cycles'));
   expect(view.getByText('0.300 kWh')).toBeVisible();
+  expect(view.getByText('Nominal process energy')).toHaveAttribute('title', expect.stringContaining('excludes standby and grid distribution'));
   const ledger = view.container.querySelector('dl');
   expect(ledger).toHaveTextContent('Net water consumed2 L');
   expect(ledger).toHaveTextContent('Water recycled internally2 L');
@@ -128,7 +129,7 @@ it('keeps in-world Move items accessible and submits the actual selected water t
   expect(view.queryByTestId('atmospheric-panel')).toBeNull();
   expect(view.getByRole('spinbutton', { name: 'Quantity' })).toHaveValue(1);
   await fireEvent.click(view.getByRole('button', { name: 'Load from pack' }));
-  expect(transfer).toHaveBeenCalledWith(site.id, 'water', 1, 'deposit');
+  expect(transfer).toHaveBeenCalledWith(site.id, 'water', 1, 'deposit', undefined, undefined);
   await fireEvent.click(view.getByRole('button', { name: 'Back to controls' }));
   expect(view.getByTestId('atmospheric-panel')).toBeVisible();
 });
@@ -142,5 +143,5 @@ it('shows the full console process and preserves generic gas collection without 
   expect(view.queryByRole('button', { name: 'Save production order' })).toBeNull();
   await fireEvent.click(view.getByTestId('stock-here-oxygen'));
   await fireEvent.click(view.getByRole('button', { name: 'Collect to inventory' }));
-  expect(transfer).toHaveBeenCalledWith(site.id, 'oxygen', 2, 'withdraw');
+  expect(transfer).toHaveBeenCalledWith(site.id, 'oxygen', 2, 'withdraw', undefined, undefined);
 });

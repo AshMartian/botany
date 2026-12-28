@@ -1,5 +1,7 @@
 ### 🚀 Mars Terraforming Sim V2 - Project Overview 🌌
 
+[Contribute](CONTRIBUTING.md) · [Testing](docs/TESTING.md) · [Build, distribution and store updates](docs/DISTRIBUTION.md)
+
 ---
 
 ## 🌠 Project Vision

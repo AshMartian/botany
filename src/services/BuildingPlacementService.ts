@@ -1,4 +1,5 @@
-import { allLines, localBuilding, workRadius, type Worksite } from '@/models/machines/Worksite';
+import { moveCost,moveIssue } from '@/models/machines/Relocation';
+import { allLines, localBuilding, workRadius, type GroundChange, type Worksite } from '@/models/machines/Worksite';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { runClearance } from '@/models/building/RunPath';
 import { junctionBlueprint, tapPoint } from '@/models/building/UtilityJunction';
@@ -271,9 +272,11 @@ export default class BuildingPlacementService {
     const generation = ++this.placementGeneration;
     this.currentBlueprint = blueprint;
     this.routeConflict = '';
+    this.buildingStore.placementBlock = '';
     this.buildingStore.setPlacementStatus(false);
     this.previousPlacementValid = null;
-    this.currentRotationY = 0;
+    const moving = this.buildingStore.worldBuild?.moving && this.buildingStore.moveSource();
+    this.currentRotationY = moving ? rotationYaw(moving.rotation) : 0;
     this.lastHitChunkId = null;
     this.lastEarthworks = { regolithNeeded: 0, regolithYield: 0 };
     this.clearEarthworksDebounce();
@@ -341,6 +344,7 @@ export default class BuildingPlacementService {
       );
       crosshairService.unregisterInteractionHandler(this.interactionHandler);
       this.buildingStore.cancelPlacement();
+      this.buildingStore.placementError = 'Preview unavailable · select the structure again';
     }
   }
 
@@ -368,7 +372,8 @@ export default class BuildingPlacementService {
     const world = this.buildingStore.worldBuild;
     const aim = this.buildingStore.worldAim;
     const shouldRaycast = world
-      ? aim !== this.lastWorldAim
+      ? aim !== this.lastWorldAim ||
+        (!!aim && !this.hasValidRayHit && now - this.lastRaycastTime >= EARTHWORKS_DEBOUNCE_MS)
       : cameraChanged &&
         (terrainManager ? true : now - this.lastRaycastTime >= RAYCAST_THROTTLE_MS);
 
@@ -499,6 +504,15 @@ export default class BuildingPlacementService {
         this.lastPlacementPosition.copyFrom(this.targetGhostPosition);
         this.lastHitGroundPoint.copyFrom(targetGroundPoint);
         this.lastWithinPlayerRange = withinPlayerRange;
+        if (!withinPlayerRange && playerFoot) {
+          const d = Math.hypot(
+            targetGroundPoint.x - playerFoot.position.x,
+            targetGroundPoint.z - playerFoot.position.z
+          );
+          this.routeConflict = d > reach
+            ? 'Outside reach · move inside the dashed ' + reach + ' m ring'
+            : 'Too close to your suit · move the preview away';
+        }
         this.hasValidRayHit = true;
         this.lastHitChunkId = targetChunkId;
         useColonyStore().aim = { x: this.targetGhostPosition.x, z: this.targetGhostPosition.z };
@@ -538,15 +552,6 @@ export default class BuildingPlacementService {
         this.setGhostVisibility(true);
       }
 
-      // Instant O(1) footprint-overlap + player-range validation for immediate cyan/red feedback
-      const canAfford = this.isEarthworksSettled
-        ? this.cachedCanAffordEarthworks
-        : this.canAffordCurrentPlacement(0);
-      const clear = this.lastWithinPlayerRange && this.validatePosition();
-      this.buildingStore.canPlan = clear && this.isEarthworksSettled;
-      const isValid = clear && canAfford;
-      this.syncPlacementFeedback(isValid);
-
       // True 160ms debounce for heavier previewFlattenAtPoint earthworks evaluation
       const movedSq = Vector3.DistanceSquared(
         this.lastHitGroundPoint,
@@ -554,13 +559,23 @@ export default class BuildingPlacementService {
       );
       const chunkChanged = this.lastHitChunkId !== this.lastScheduledEarthworksChunkId;
       if (
-        movedSq >= EARTHWORKS_MOVE_THRESHOLD_SQ ||
+        (world ? movedSq > 0 : movedSq >= EARTHWORKS_MOVE_THRESHOLD_SQ) ||
         chunkChanged ||
         (!this.isEarthworksSettled && this.earthworksDebounceTimer === null)
       ) {
         this.scheduleEarthworksEvaluation();
       }
+      // Keep immediate footprint feedback during a drag. The drone waits for
+      // canPlan (settled fill quote) and shoulder clicks recheck synchronously.
+      const clear = this.lastWithinPlayerRange && this.validatePosition();
+      this.buildingStore.canPlan = clear && this.isEarthworksSettled;
+      const funded = this.isEarthworksSettled
+        ? this.cachedCanAffordEarthworks
+        : this.canAffordCurrentPlacement(0);
+      this.syncPlacementFeedback(clear && funded);
     } else {
+      this.routeConflict = '';
+      this.buildingStore.placementBlock = world && aim ? 'Ground loading · try another spot' : '';
       this.clearEarthworksDebounce();
       this.isEarthworksSettled = false;
       this.buildingStore.canPlan = false;
@@ -661,6 +676,11 @@ export default class BuildingPlacementService {
       return false;
     }
 
+    const moving = this.buildingStore.worldBuild?.moving;
+    if (moving)
+      return useMaterialStore().canFund(
+        moveCost(extraRegolith, useProductionStore().data.worksites?.[moving.id])
+      );
     const kitStackId = this.buildingStore.placingFromInventoryStackId;
     if (kitStackId) {
       const inventoryStore = useInventoryStore();
@@ -684,6 +704,7 @@ export default class BuildingPlacementService {
   }
 
   private syncPlacementFeedback(isValid: boolean): void {
+    this.buildingStore.placementBlock = this.routeConflict;
     if (isValid !== this.buildingStore.canPlace) {
       this.buildingStore.setPlacementStatus(isValid);
     }
@@ -706,6 +727,11 @@ export default class BuildingPlacementService {
   }
 
   public routeConflict = '';
+  private blocked(reason: string): false {
+    this.routeConflict = reason;
+    return false;
+  }
+
   private validatePosition(
     bp = this.currentBlueprint,
     target = this.targetGhostPosition,
@@ -731,7 +757,7 @@ export default class BuildingPlacementService {
         'playerFoot_' + usePlayerStore().selfPlayerId
       )?.position;
       if (suit && foundationDistance(polygon, suit.x - candidateX, suit.z - candidateZ, yaw) < 0.3)
-        return false;
+        return this.blocked('Pad overlaps your suit · move the edge away');
     }
     const candidateRadius = bp.footprintRadius ?? DEFAULT_FOOTPRINT_RADIUS;
     if (
@@ -763,15 +789,29 @@ export default class BuildingPlacementService {
         return false;
       }
     }
+    const moving = !completing && this.buildingStore.worldBuild?.moving;
+    if (moving) {
+      this.routeConflict = moveIssue(
+        useProductionStore().data,
+        this.buildingStore.placedBuildings,
+        moving,
+        WorldManager.getGlobalPlayerPosition(),
+        target
+      );
+      if (this.routeConflict) return false;
+    }
+    const skip = moving ? moving.id : completing;
     const works = useProductionStore().data.worksites;
     const placedBuildings = works
       ? [
-          ...this.buildingStore.placedBuildings,
+          ...this.buildingStore.placedBuildings.filter((b) => b.id !== skip),
           ...Object.values(works)
-            .filter((site) => site.building.id !== completing)
+            .filter((site) => site.building.id !== skip)
             .map((site) => localBuilding(site, WorldManager.getGlobalPlayerPosition())),
         ]
-      : this.buildingStore.placedBuildings;
+      : moving
+        ? this.buildingStore.placedBuildings.filter((b) => b.id !== skip)
+        : this.buildingStore.placedBuildings;
     this.routeConflict = freightConflict(
       useProductionStore().data,
       bp,
@@ -824,6 +864,13 @@ export default class BuildingPlacementService {
         width: placedRadius * 2,
         depth: placedRadius * 2,
       };
+      const overlap = (gap?: number) => {
+        const name = BuildRegistry.getById(placed.blueprintId)?.name ?? 'another structure';
+        const obstacle = works?.[placed.id] ? name + ' blueprint' : name;
+        return this.blocked(
+          'Too close to ' + obstacle + (gap ? ' · move ' + (Math.ceil(gap * 10) / 10) + ' m away' : '')
+        );
+      };
       // Existing machine circles can be smaller than the editable foundation minimum.
       const circleCollision = !bp.foundationFootprint && !placed.foundationFootprint;
       if (polygon || placedFootprint.shape === 'polygon') {
@@ -834,14 +881,15 @@ export default class BuildingPlacementService {
           position.z,
           rotationYaw(placed.rotation)
         );
-        if (touchesOutline(candidate, other, clearance)) return false;
+        if (touchesOutline(candidate, other, clearance)) return overlap();
       } else if (circleCollision) {
         const minDistance = candidateRadius + placedRadius + clearance;
         if ((candidateX - position.x) ** 2 + (candidateZ - position.z) ** 2 >= minDistance ** 2)
           continue;
         // Only living shells can share ground. The regular earthworks quote
         // still excludes the existing dome's protected support vertices.
-        if (!spore || placed.blueprintId !== DOME) return false;
+        if (!spore || placed.blueprintId !== DOME)
+          return overlap(minDistance - Math.hypot(candidateX - position.x, candidateZ - position.z));
         const state = useProductionStore().data;
         if (
           state.biology?.beds[placed.id]?.health === 0 ||
@@ -867,7 +915,7 @@ export default class BuildingPlacementService {
           rotationYaw(placed.rotation),
           clearance / 2
         );
-        if (footprintsOverlap(candidateShape, placedShape)) return false;
+        if (footprintsOverlap(candidateShape, placedShape)) return overlap();
       }
     }
 
@@ -983,7 +1031,39 @@ export default class BuildingPlacementService {
     );
   }
 
-  public async finishSite(site: Worksite): Promise<string> {
+  // Both the completion loop and the queue action price the exact saved footprint.
+  // Re-price inside the payment transaction so a stale button cannot spend more.
+  private siteEarthworks(site: Worksite) {
+    const b = localBuilding(site, WorldManager.getGlobalPlayerPosition());
+    const { x, y, z } = b.position;
+    const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
+    if (!ground || b.foundationId) return;
+    const radius = workRadius(b);
+    const terrain = TerrainModificationManager.getInstance();
+    terrain.setScene(this.scene);
+    const shape = b.foundationFootprint
+      ? { footprint: b.foundationFootprint, yaw: rotationYaw(b.rotation) }
+      : undefined;
+    const preview = (height: number) =>
+      terrain.previewFlattenAtPoint(ground.chunkId, x, z, height, radius, radius + 2.5, shape);
+    const quote = preview(y);
+    const extra = quote.regolithNeeded - site.fill;
+    const change: GroundChange | undefined = extra > 0 ? { extra } : undefined;
+    if (change && ground.y !== y && preview(ground.y).regolithNeeded <= site.fill)
+      change.levelY = ground.y;
+    return {
+      change,
+      yieldQty: quote.regolithYield,
+      flatten: () =>
+        terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, shape),
+    };
+  }
+
+  public groundChange(site: Worksite) {
+    return this.siteEarthworks(site)?.change;
+  }
+
+  public async finishSite(site: Worksite): Promise<string | GroundChange> {
     const b = localBuilding(site, WorldManager.getGlobalPlayerPosition());
     const previous = this.buildingStore.placedBuildings.find((p) => p.id === b.id);
     if (previous) {
@@ -1031,29 +1111,16 @@ export default class BuildingPlacementService {
       await this.buildingStore.saveFinishedSite(b, undefined, 0);
       return '';
     }
-    const terrain = TerrainModificationManager.getInstance();
-    terrain.setScene(this.scene);
-    const shape = b.foundationFootprint ? { footprint: b.foundationFootprint, yaw } : undefined;
-    const quote = terrain.previewFlattenAtPoint(
-      ground.chunkId,
-      x,
-      z,
-      y,
-      radius,
-      radius + 2.5,
-      shape
-    );
-    if (quote.regolithNeeded > site.fill) return 'Ground changed · replan site';
-    await this.buildingStore.saveFinishedSite(
-      b,
-      () => terrain.flattenTerrainAtPoint(ground.chunkId, x, z, y, radius, radius + 2.5, shape),
-      quote.regolithYield
-    );
+    const plan = this.siteEarthworks(site);
+    if (!plan) return 'Return to site';
+    if (plan.change) return plan.change;
+    await this.buildingStore.saveFinishedSite(b, plan.flatten, plan.yieldQty);
     return '';
   }
 
   public confirmPlacementAttempt(): void {
     if (this.buildingStore.worldBuild && this.lastWorldAim !== this.buildingStore.worldAim) return;
+    if (this.buildingStore.worldBuild?.moving) this.evaluateEarthworksNow();
     if (!this.currentBlueprint || !this.hasValidRayHit) {
       console.log('Cannot confirm placement: Position invalid or no blueprint.');
       return;

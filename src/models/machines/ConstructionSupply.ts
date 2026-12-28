@@ -50,6 +50,7 @@ export interface SupplyStep extends SupplyOrder {
   index: number;
   item: string;
   amount: number;
+  surplus?: number;
   status: string;
   stage: 'running' | 'waiting' | 'planned';
   progress: number;
@@ -71,7 +72,8 @@ export function constructionSupply(
   level: number,
   disabled: Record<string, boolean> = {},
   polar: Stock = {},
-  siteId?: string
+  // null previews a new connection. It has no existing freight claim.
+  siteId?: string | null
 ) {
   const targets: Target[] = [];
   const steps: SupplyStep[] = [];
@@ -212,7 +214,7 @@ export function constructionSupply(
   }
   // A second blueprint in this supply area cannot spend the first one's
   // forecast output. Loaded cargo is already absent from producer stock.
-  if (siteId) {
+  if (siteId !== undefined) {
     const network = new Set(local.map((s) => s.id));
     for (const order of state.buildFreight ?? []) {
       if (!order.siteId || order.siteId === siteId || !order.area.some((id) => network.has(id)))
@@ -274,10 +276,17 @@ export function constructionSupply(
       issues.push(title(item) + ' requires colony level ' + recipe.level);
       continue;
     }
+    const line = siteId === null || (siteId && state.lineSites?.[siteId]);
+    let full = false;
     const candidates = targets.flatMap((t) => {
       if (t.off) return [];
       const belts = state.units[t.site.id]?.belts ?? [];
-      if (!t.bay) return [{ t, rank: 1 }];
+      const machine = t.bay ?? state.units[t.site.id];
+      if (line && machine?.batches && (machine.upcoming?.length ?? 0) >= MAX_UPCOMING_ORDERS) {
+        if (!t.bay || t.bay.kind === kind) full = true;
+        return [];
+      }
+      if (!t.bay) return [{ t, rank: line && t.site.blueprintId === 'replicator_01' ? -1 : 1 }];
       if (t.bay.kind !== kind || !recipeFitsBelts(recipe, t.index, belts)) return [];
       const output = belts.filter((b) => b.from === t.index);
       const through = output.some(
@@ -315,6 +324,10 @@ export function constructionSupply(
     });
     const target = candidates.sort((a, b) => a.rank - b.rank || a.t.weight - b.t.weight)[0]?.t;
     if (!target) {
+      if (full) {
+        issues.push('Machine queue full · refresh supplies when a slot opens');
+        continue;
+      }
       issues.push(
         'For ' +
           title(item) +
@@ -332,6 +345,7 @@ export function constructionSupply(
       index: target.index,
       item,
       amount: recipe.outputQuantity * batches,
+      surplus: forecast.surplus[item],
       status: 'Ready to queue',
       stage: 'planned',
       progress: 0,

@@ -108,7 +108,7 @@ export const useUtilityStore = defineStore('utilities', {
         this.busy = false;
       }
     },
-    async transfer(id: string, direction: 'fill' | 'bottle', litres: number): Promise<boolean> {
+    async transfer(id: string, direction: 'fill' | 'bottle', litres: number, stackId?: string): Promise<boolean> {
       const c = useColonyStore();
       if (this.busy || c.busy) return false;
       this.busy = true;
@@ -126,7 +126,12 @@ export const useUtilityStore = defineStore('utilities', {
           if ((c.data.stored[id] ?? 0) + held + litres > CAPACITY + 1e-8)
             throw new Error('Not enough tank capacity. Pending refills reserve space.');
           const success = await p.transact((draft) => {
-            draft.items = consumeItems(draft.items, { Water: litres });
+            if (stackId) {
+              const stack = draft.items.find(i => i.stackId === stackId && i.id === 'water');
+              if (!stack || stack.quantity < litres) throw Error('Choose enough bottles from one stack.');
+              stack.quantity -= litres;
+              draft.items = draft.items.filter(i => i.quantity > 0);
+            } else draft.items = consumeItems(draft.items, { Water: litres });
             (draft.production.waterCredits ??= {})[token] = {
               id: token,
               tankId: id,

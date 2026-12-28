@@ -43,7 +43,7 @@ function update(){
  if(active&&hand==='scanner'){
   // Looking vertically uses the suit's horizontal heading, rather than an invalid cone.
   if(Math.hypot(forward.x,forward.z)<.01)forward.set(0,0,1);
-  const fp=scannerFootprint(survey.mode,origin,forward,activeOreFrame());survey.preview=fp;
+  const fp=scannerFootprint(survey.mode,{x:origin.x,y:origin.y,z:origin.z},{x:forward.x,z:forward.z},activeOreFrame());survey.preview=fp;
   ring=outline(fp,ring);
   if(fp.kind==='circle'&&survey.waterRadius>24)waterRing=outline({...fp,radius:survey.waterRadius},waterRing,true);else if(waterRing)waterRing.isVisible=false;
  }else if(active&&hand==='survey_controller'){

@@ -3,13 +3,18 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { mkdirSync, writeFileSync } from 'node:fs';
 const dir = new URL('../src/assets/terr-a/', import.meta.url);
 mkdirSync(dir, { recursive: true });
-const size = 128;
+const size = 512;
+// Keep slopes in physical tile units when changing bake resolution.
+const slope = size / 256;
 const tau = Math.PI * 2;
 const sine = (t) => Math.sin(t * tau);
 const dist = (t) => Math.abs(t - Math.round(t));
 const groove = (t) => -Math.exp(-((t * 9) ** 2));
 const patterns = {
-  Satin: (x, y) => 0.04 * sine(26 * y + 0.05 * sine(2 * x)) + 0.012 * sine(53 * y + 3 * x),
+  Satin: (x, y) =>
+    0.055 * sine(26 * y + 0.05 * sine(2 * x)) +
+    0.018 * sine(53 * y + 3 * x) +
+    0.11 * sine(6 * y + 0.25 * sine(3 * x)),
   Carbon: (x, y) => {
     const a = 10 * (x + y),
       b = 10 * (x - y);
@@ -42,8 +47,8 @@ for (const [name, height] of Object.entries(patterns)) {
   for (let y = 0; y < size; y++)
     for (let x = 0; x < size; x++) {
       const h = (a, b) => height((x + a) / size, (y + b) / size);
-      const nx = (h(-1, 0) - h(1, 0)) / 2,
-        ny = (h(0, 1) - h(0, -1)) / 2;
+      const nx = (h(-1, 0) - h(1, 0)) * slope,
+        ny = (h(0, 1) - h(0, -1)) * slope;
       const length = Math.hypot(nx, ny, 1);
       [nx, ny, 1].forEach(
         (v, i) =>

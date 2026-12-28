@@ -100,5 +100,14 @@ export function planMaterials(
     else steps.push({ recipeId: recipe.id, batches });
   };
   for (const [resource, quantity] of Object.entries(cost)) require(resource, quantity);
-  return { gather, collect, steps };
+  // The same ledger that spends leftovers on downstream recipes owns the
+  // displayed surplus. Never round up the construction order itself.
+  const surplus: Record<string, number> = {};
+  for (const {recipeId} of steps) {
+    const id = CraftingRegistry.getById(recipeId)?.outputItemId;
+    if (!id) continue;
+    const left = available.get(productionItem(id).name.toLowerCase()) ?? 0;
+    if (left > 0) surplus[id] = left;
+  }
+  return { gather, collect, steps, surplus };
 }

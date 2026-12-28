@@ -822,6 +822,25 @@ export const useInventoryStore = defineStore('inventory', {
       });
     },
 
+    // Resolve both stacks under the inventory lock. An automation tick or
+    // failed save must not leave a half-paid split or duplicate an item.
+    async splitStack(playerId: string, stackId: string, mode: 'half' | 'one' = 'half') {
+      return this.withExclusiveAccess(playerId, async (commit) => {
+        const source = this.getItemByStackId(stackId);
+        if (!source?.stackable || source.quantity < 2) return false;
+        const quantity = mode === 'one' ? 1 : Math.floor(source.quantity / 2);
+        let index = 0;
+        while (index < this.maxInventorySize && this.getItemAtPosition('inventory', index)) index++;
+        if (index === this.maxInventorySize) return false;
+        return commit([
+          ...this.items.map((item) =>
+            item.stackId === stackId ? { ...item, quantity: item.quantity - quantity } : item
+          ),
+          { ...source, stackId: generateUUID(), quantity, position: { type: 'inventory', index } },
+        ]);
+      });
+    },
+
     // Create a new stack by splitting an existing one
     async addSplitStack(
       playerId: string,

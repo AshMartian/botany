@@ -110,6 +110,21 @@ export function useItemGesture() {
   return { drag, suppressDragClick };
 }
 
+export function moveInventoryStack(
+  inventory: ReturnType<typeof useInventoryStore>,
+  stack: string,
+  el: HTMLElement
+) {
+  const type = el.dataset.inventoryType,
+    index = Number(el.dataset.inventoryIndex);
+  if (
+    inventory.currentPlayerId &&
+    (type === 'inventory' || type === 'hotbar') &&
+    Number.isInteger(index)
+  )
+    return inventory.moveItem(inventory.currentPlayerId, stack, { type, index });
+}
+
 export function useInventoryDrag(
   item: () => InventoryItemWithPosition,
   started: () => void,
@@ -125,16 +140,7 @@ export function useInventoryDrag(
       ended,
       hold: true,
       target: (el) => el.closest<HTMLElement>('[data-inventory-type]'),
-      drop: (el) => {
-        const type = el.dataset.inventoryType,
-          index = Number(el.dataset.inventoryIndex);
-        if (
-          inventory.currentPlayerId &&
-          (type === 'inventory' || type === 'hotbar') &&
-          Number.isInteger(index)
-        )
-          void inventory.moveItem(inventory.currentPlayerId, stack, { type, index });
-      },
+      drop: (el) => void moveInventoryStack(inventory, stack, el),
     });
   }
   return { startPointer, suppressDragClick };

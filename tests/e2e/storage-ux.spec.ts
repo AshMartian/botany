@@ -152,7 +152,7 @@ test('storage inventory and world gauges share stock, capacity and custody witho
     '136'
   );
   await expect(
-    page.getByRole('list', { name: 'Available storage inventory' }).locator('li')
+    page.getByRole('list', { name: 'Available storage inventory' }).locator('li:not(.empty)')
   ).toHaveCount(5);
   const firstItemVisibleAtOpen = await page
     .getByRole('list', { name: 'Available storage inventory' })
