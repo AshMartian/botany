@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { emissionReadout } from '@/models/machines/EmissionLedger';
 import { atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import { bufferCapacity, usedCapacity } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
@@ -26,6 +27,7 @@ const status = computed(() =>
 const progress = computed(() =>
   Math.min(process.value?.seconds ?? 0, Math.max(0, unit.value?.progress ?? 0))
 );
+const emissions = computed(() => emissionReadout(production.data, props.id));
 const ledger = computed(() => unit.value?.atmosphere);
 const relevantStock = computed(() => [
   ...new Set([
@@ -106,7 +108,10 @@ const relevantStock = computed(() => [
       }}
     </button>
     <p class="transfer-help">
-      <template v-if="process.inputs.water">Load Water canisters using Move items, a conveyor or Terr-D. Utility tank water is separate.</template>
+      <template v-if="process.inputs.water"
+        >Load Water canisters using Move items, a conveyor or Terr-D. Utility tank water is
+        separate.</template
+      >
       Collect gases from the item buffer or route them through gas pipes.
     </p>
     <small>Gas counts are normalized canister units; Water counts are litres.</small>
@@ -135,6 +140,34 @@ const relevantStock = computed(() => [
         </div>
       </dl>
     </details>
+    <details data-testid="atmospheric-budget">
+      <summary>Atmospheric budget · this save</summary>
+      <p>
+        Gross process counts in normalized batch units, not tonnes or atmospheric concentration. CO
+        exhaust is reported separately from CO₂ capture.
+      </p>
+      <dl>
+        <div>
+          <dt>Local gross CO₂ captured</dt>
+          <dd>{{ emissions.local.co2Captured }}</dd>
+        </div>
+        <div>
+          <dt>Local CO vented</dt>
+          <dd>{{ emissions.local.coVented }}</dd>
+        </div>
+        <div>
+          <dt>Global gross CO₂ captured</dt>
+          <dd>{{ emissions.global.co2Captured }}</dd>
+        </div>
+        <div>
+          <dt>Global CO vented</dt>
+          <dd>{{ emissions.global.coVented }}</dd>
+        </div>
+      </dl>
+    </details>
+    <p data-testid="temperature-effect">
+      Temperature effect: {{ emissions.temperatureEffect.toLowerCase() }}.
+    </p>
   </section>
 </template>
 <style scoped>
