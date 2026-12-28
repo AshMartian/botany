@@ -2086,7 +2086,7 @@ function key(e: KeyboardEvent) {
   // The inspector's information layer consumes Escape before the world-level close action.
   if (
     (e.code === 'Escape' || e.key === 'Escape') &&
-    document.querySelector('.command-tooltip[role="tooltip"]')
+    document.querySelector('.command-tooltip[role="tooltip"],.catalog-popover[role="dialog"]')
   )
     return;
   if (planning.value) {
