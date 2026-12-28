@@ -413,24 +413,22 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   };
   await selectQuest('processing');
   await terrGuide.getByTestId('show-recipe-refine_iron').click();
-  await expect(page.getByTestId('machine-menu-overlay')).toBeHidden();
+  await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(1);
-  const recipeCard = page.getByTestId('recipe-card-refine_iron');
-  await expect(recipeCard).toBeFocused();
-  await fit(recipeCard.locator('h3'));
+  const inspector = page.getByTestId('building-inspector');
+  const orders = inspector.getByRole('button', { name: 'Orders', exact: true });
+  await expect(orders).toHaveAttribute('aria-pressed', 'true');
+  await fit(inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }));
   await page.screenshot({ path: path.join(evidence, `${testInfo.project.name}-guide-recipe.png`) });
-  await page.getByRole('button', { name: 'Close build menu' }).click();
+  await inspector.getByRole('button', { name: 'Close building inspector' }).click();
 
   await openTerrA();
   await selectQuest('processing');
-  await terrGuide.getByRole('button', { name: 'Open machine console', exact: true }).click();
+  await terrGuide.getByRole('button', { name: /Open Orders/ }).click();
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(1);
-  const processorHeading = page.getByTestId('production-panel').locator('h3');
-  await expect(processorHeading).toBeFocused();
-  await fit(processorHeading);
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('combobox', { name: 'Automatic recipe', exact: true })).toBeFocused();
+  await expect(orders).toHaveAttribute('aria-pressed', 'true');
+  await expect(inspector.locator('.quest-focus')).toBeInViewport();
 
   await openTerrA();
   await selectQuest('excavation');

@@ -438,6 +438,20 @@ it('points gathering steps only at discovered, unspent veins of the requested or
     silica: deposit({ id: 'silica', itemId: 'silica_ore' }),
   };
   expect(q.oreTargets).toEqual({ silica_ore: { x: 320, y: -8, z: 640 } });
+  const excavation = () => q.objectives.find(goal => goal.id === 'excavation');
+  expect(excavation()?.waypoint).toEqual(q.oreTargets.silica_ore);
   p.data.ore.deposits.silica.spent = 48;
   expect(q.oreTargets).toEqual({});
+  expect(excavation()?.waypoint).toBeUndefined();
+  expect(excavation()?.detail).toContain('Regolith quarry');
+  p.data.ore.deposits.silica.spent = 0;
+  useBuildingStore().placedBuildings.push({
+    id: 'digger',
+    blueprintId: 'excavator_01',
+    position: { x: 1, y: 0, z: 2 },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    placedByPlayerId: 'ore-ui',
+  });
+  expect(excavation()?.inspectId).toBe('digger');
+  expect(excavation()?.waypoint).toBeUndefined();
 });

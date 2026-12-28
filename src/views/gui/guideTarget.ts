@@ -81,6 +81,7 @@ export function pointToObjective(goal: QuestObjective) {
       '.seed-beds[open] .flowers button[aria-label^="Harvest"]:enabled',
     ]);
   }
+  if (goal.section === 'queue') return pointTo([]);
   const key = goal.cue ?? goal.id;
   if (key === 'storage')
     return pointTo([
@@ -88,11 +89,21 @@ export function pointToObjective(goal: QuestObjective) {
       '[data-testid="storage-transfer"] [aria-label="Transfer item"]',
       '[data-testid="storage-transfer"] [data-testid^="stock-pack-"]:enabled',
     ]);
-  if (key === 'processing' || key === 'ore-refining')
+  if (goal.orderRecipe || key === 'processing' || key === 'ore-refining') {
+    const draft =
+      '[data-testid="building-inspector"] [data-order-recipe="' + goal.orderRecipe + '"]';
     return pointTo([
       '[aria-label="Replicator tasks"] button:first-child[aria-pressed="false"]',
       '[data-testid="station-inspector"] button[aria-label="Automatic recipe"]',
+      ...(goal.orderRecipe
+        ? [
+            draft + ' .recipe-routes button[aria-label^="Load "]:enabled',
+            draft + '[data-ready-to-start="true"] .order-actions > button:enabled',
+            '[data-testid="building-inspector"] .order-suggestion',
+          ]
+        : []),
     ]);
+  }
   if (key === 'logistics' || key === 'ore-logistics')
     return pointTo([route, '.world ' + route, '.haul-editor button[aria-label="Pickup"]']);
   const selector = cues[key] ?? (goal.cue ? '[data-quest="' + key + '"]' : '');

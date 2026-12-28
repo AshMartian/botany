@@ -1,7 +1,9 @@
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { cleanup, render } from '@testing-library/vue';
+import { requestMachineSection } from '@/views/gui/hubNavigation';
+import { nextTick } from 'vue';
+import { cleanup, fireEvent, render } from '@testing-library/vue';
 import { COMPOSTER, LAB, MAT, newBiosphere } from '@/models/biology/Biosphere';
 import { productionItem, unitFor } from '@/models/machines/Production';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -101,4 +103,22 @@ it.each([
   pointToObjective({ id, title: id, detail: '', inspectId: building.id, complete: false });
   vi.advanceTimersByTime(121);
   expect(document.querySelector('.quest-focus')).toBe(button);
+});
+
+it('opens Orders on a quest link without replacing a player draft or changing a running order', async () => {
+  const building = site('replicator_01');
+  useBuildingStore().placedBuildings = [building];
+  const live = unitFor(useProductionStore().data, building.id);
+  Object.assign(live, { recipeId: 'craft_wire', batches: 8, progress: 6 });
+  const state = useBuildingInspectorStore().session(building.id);
+  state.operation = 'craft';
+  Object.assign(state.order, { initialized: true, recipe: 'refine_iron_ore', batches: 4 });
+  requestMachineSection(building.id, 'production-panel', 'refine_silica_ore');
+  const view = render(BuildingInspector, { props: { site: building } });
+  await nextTick();
+  expect(state.operation).toBe('orders');
+  expect(state.order).toMatchObject({ recipe: 'refine_iron_ore', batches: 4 });
+  await fireEvent.click(view.getByRole('button', { name: 'Draft 1 × Refine Silica Ore' }));
+  expect(state.order).toMatchObject({ recipe: 'refine_silica_ore', batches: 1 });
+  expect(live).toMatchObject({ recipeId: 'craft_wire', batches: 8, progress: 6 });
 });
