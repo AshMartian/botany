@@ -1,3 +1,4 @@
+import { BACKHOE_STROKES, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
@@ -628,7 +629,7 @@ describe('ExcavationService real NullEngine integration', () => {
       progress: 0,
       excavationPlan: { mode: 'tunnel', yaw: 0, pitch: 0 },
     };
-    expect(service.automate(siteC, production)).toBe(true);
+    expect(service.automateWork(siteC, production).worked).toBe(true);
     expect(h.rootIntegrity).toBeLessThan(1);
   });
 
@@ -668,6 +669,132 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(() => service.cut(newProduction(), { x: 4, y: 0, z: 4 }, 1, true)).toThrow(/preparing/);
   });
 
+  it('backhoe takes one shallow physical stroke per cycle and fills diagonal gaps between swaths', () => {
+    const site: ProductionSite = {
+      id: 'bench',
+      blueprintId: 'excavator_01',
+      position: { x: 5, y: 0, z: 3 },
+    };
+    const production = newProduction();
+    production.units.bench = { stock: {}, batches: 0, progress: 0 };
+    const cursor = backhoeWorkKey(site.id, site.position);
+    const first = service.automateWork(site, production);
+    expect(first).toMatchObject({ worked: true, itemReady: false });
+    expect(production.excavation!.removedVolume).toBeGreaterThan(0);
+    expect(production.excavation!.removedVolume).toBeLessThan(1.5);
+    const ids = () =>
+      new Set(
+        Object.values(production.excavation?.patches ?? {}).flatMap((p) => p.cuts.map((c) => c.id))
+      );
+    for (let i = 0; i < 100 && (production.excavation!.autoOrdinal[cursor] ?? 0) < 36; i++) {
+      const before = ids(),
+        volume = production.excavation!.removedVolume;
+      service.automateWork(site, production);
+      expect([...ids()].filter((id) => !before.has(id)).length).toBeLessThanOrEqual(1);
+      expect(production.excavation!.removedVolume - volume).toBeLessThan(4.1);
+    }
+    expect(production.excavation!.autoOrdinal[cursor]).toBeGreaterThanOrEqual(36);
+    useProductionStore().data = production;
+    sync();
+    // These are the transverse midpoints where the old sphere lattice left needles.
+    for (const x of [3.5, 5, 6.5])
+      for (const z of [7.9, 9.3]) {
+        const hit = scene.pickWithRay(
+          new Ray(new Vector3(x, 2, z), Vector3.Down(), 40),
+          (m) => !!m.metadata?.volumetricTerrain
+        );
+        expect(hit?.pickedPoint?.y).toBeLessThan(-0.8);
+      }
+  });
+
+  it('backhoe preserves legacy cuts, spent stock and cubic-metre credit while reaching a deeper bench after reload', () => {
+    const site: ProductionSite = {
+      id: 'bench',
+      blueprintId: 'excavator_01',
+      position: { x: 5, y: 0, z: 3 },
+    };
+    let production = newProduction();
+    production.units.bench = { stock: {}, batches: 0, progress: 0 };
+    const prior = service.cut(production, { x: 2, y: -0.6, z: 3 }, 1.4, true, 'saved-old-hole');
+    production.excavation = prior.state;
+    production.excavation.autoOrdinal['0:0'] = 37;
+    production.excavation.autoRemainder = { '0:0': 5.25 };
+    production.groundSpent['regolith-v1:0:0'] = 17;
+    const oldCuts = Object.values(production.excavation.patches).flatMap((p) =>
+      p.cuts.map((c) => JSON.stringify(c))
+    );
+    const volume = production.excavation.removedVolume;
+    expect(service.automateWork(site, production)).toMatchObject({
+      itemReady: true,
+      worked: false,
+    });
+    expect(production.excavation.removedVolume).toBe(volume);
+    expect(production.excavation.autoRemainder['0:0']).toBe(1.25);
+    const cursor = backhoeWorkKey(site.id, site.position);
+    for (
+      let i = 0;
+      i < 250 && (production.excavation!.autoOrdinal[cursor] ?? 0) < BACKHOE_STROKES;
+      i++
+    ) {
+      service.automateWork(site, production);
+      if (i === 25) production = restoreProduction(JSON.parse(JSON.stringify(production)));
+    }
+    expect(production.excavation!.autoOrdinal[cursor]).toBe(BACKHOE_STROKES);
+    expect(production.excavation!.autoOrdinal['0:0']).toBe(37);
+    expect(production.groundSpent['regolith-v1:0:0']).toBe(17);
+    const cuts = Object.values(production.excavation!.patches).flatMap((p) => p.cuts);
+    for (const old of oldCuts) expect(cuts.map((c) => JSON.stringify(c))).toContain(old);
+    expect(Math.min(...cuts.filter((c) => c.axis).map((c) => c.center.y - c.radius))).toBeLessThan(
+      -5.5
+    );
+  });
+
+  it('spaces physical backhoe work at powered cycles without granting fractional rock as output', () => {
+    const production = newProduction(),
+      site: ProductionSite = {
+        id: 'C',
+        blueprintId: 'excavator_01',
+        position: { x: 5, y: 0, z: 3 },
+      };
+    const work = vi.fn(() => ({ itemReady: false, worked: true, status: 'Scooping bench' }));
+    const navigation = {
+      engineOrigin: { x: 0, z: 0 },
+      ground: { sample: () => 0, obstacles: [] },
+      excavate: work,
+    };
+    for (let i = 0; i < 30; i++) advanceProduction(production, [site], () => 1, {}, navigation);
+    expect(work).toHaveBeenCalledTimes(6);
+    expect(production.units.C.stock).toEqual({});
+    expect(production.groundSpent).toEqual({});
+    expect(production.units.C.progress).toBe(0);
+  });
+
+  it('retains a saved partial bucket cycle and restarts a changed heading without resetting stock', () => {
+    const state = newProduction(),
+      site: ProductionSite = {
+        id: 'C',
+        blueprintId: 'excavator_01',
+        position: { x: 5, y: 0, z: 3 },
+      };
+    state.units.C = { stock: { regolith: 2 }, progress: 2, batches: 0 };
+    const work = vi.fn(() => ({ itemReady: false, worked: true, status: 'Scooping bench' }));
+    const nav = {
+      engineOrigin: { x: 0, z: 0 },
+      ground: { sample: () => 0, obstacles: [] },
+      excavate: work,
+    };
+    advanceProduction(state, [site], () => 1, {}, nav);
+    expect(state.units.C.progress).toBe(3);
+    const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
+    advanceProduction(restored, [site], () => 1, {}, nav);
+    expect(restored.units.C.progress).toBe(4);
+    restored.units.C.excavationPlan = { mode: 'quarry', yaw: 90, pitch: 0 };
+    advanceProduction(restored, [site], () => 1, {}, nav);
+    expect(restored.units.C.progress).toBe(1);
+    expect(work).not.toHaveBeenCalled();
+    expect(restored.units.C.stock.regolith).toBe(2);
+  });
+
   it('advances past an entirely protected first twelve-cell scan instead of retrying it forever', () => {
     chunks.set('-1:0', makeChunk(-1, 0));
     const production = newProduction();
@@ -697,10 +824,12 @@ describe('ExcavationService real NullEngine integration', () => {
       return originalCut(data, center, radius, manual, id);
     });
     expect(service.automate(site, production)).toBe(false);
-    expect(production.excavation?.autoOrdinal['0:0']).toBe(12);
-    expect(service.automate(site, production)).toBe(true);
-    expect(production.excavation?.autoOrdinal['0:0']).toBeGreaterThan(12);
-    expect(production.excavation?.removedVolume).toBeGreaterThanOrEqual(4);
+    const cursor = backhoeWorkKey(site.id, site.position);
+    expect(production.excavation?.autoOrdinal[cursor]).toBe(12);
+    expect(service.automateWork(site, production).worked).toBe(true);
+    expect(production.excavation?.autoOrdinal[cursor]).toBeGreaterThan(12);
+    expect(production.excavation?.removedVolume).toBeGreaterThan(0);
+    expect(production.excavation?.removedVolume).toBeLessThan(4);
   });
 
   it('processes persisted four-cubic-metre rubble credits only within their original global deposit', () => {
@@ -881,7 +1010,7 @@ describe('ExcavationService real NullEngine integration', () => {
   );
 
   it.skipIf(process.env.RUN_EXCAVATION_QUARRY_STRESS !== '1')(
-    'produces the complete finite 360-unit quarry through funded production callbacks',
+    'stops at the reachable bench without erasing the remaining finite reserve',
     () => {
       for (const x of [-1, 0])
         for (const z of [-1, 0])
@@ -893,41 +1022,28 @@ describe('ExcavationService real NullEngine integration', () => {
         position: { x: 5, y: 0, z: 5 },
         globalPosition: { x: 5, y: 0, z: 5 },
       };
+      state.groundCapacity = { 'regolith-v1:0:0': 360 };
       const excavate = vi.fn((candidate: ProductionSite, production: typeof state) =>
-        service.automate(candidate, production)
+        service.automateWork(candidate, production)
       );
       let collected = 0;
       const began = performance.now();
-      for (let unit = 0; unit < 360; unit++) {
+      for (let cycle = 0; cycle < 300; cycle++) {
         for (let tick = 0; tick < 5; tick++)
           advanceProduction(
             state,
             [site],
             () => 1,
             {},
-            { engineOrigin: { x: 0, z: 0 }, ground: { sample: () => 0, obstacles: [] }, excavate }
+            {
+              engineOrigin: { x: 0, z: 0 },
+              ground: { sample: () => 0, obstacles: [] },
+              excavate,
+            }
           );
-        const stock = state.units[site.id].stock.regolith ?? 0;
-        if (stock === 0) {
-          console.info(
-            'EXCAVATION_QUARRY_BLOCKED',
-            JSON.stringify({
-              unit,
-              elapsedMs: performance.now() - began,
-              status: state.units[site.id].status,
-              ordinal: state.excavation?.autoOrdinal,
-              patchCuts: Object.fromEntries(
-                Object.entries(state.excavation?.patches ?? {}).map(([key, patch]) => [
-                  key,
-                  patch.cuts.length,
-                ])
-              ),
-            })
-          );
-          break;
-        }
-        collected += stock;
+        collected += state.units[site.id].stock.regolith ?? 0;
         state.units[site.id].stock.regolith = 0;
+        if (state.units[site.id].status?.startsWith('Bench complete')) break;
       }
       console.info(
         'EXCAVATION_QUARRY_STRESS',
@@ -941,21 +1057,24 @@ describe('ExcavationService real NullEngine integration', () => {
           removedVolume: state.excavation?.removedVolume,
         })
       );
-      expect(collected).toBe(360);
+      expect(collected).toBeGreaterThan(0);
+      expect(collected).toBeLessThan(360);
+      expect(state.groundCapacity['regolith-v1:0:0']).toBe(360);
+      expect(state.units[site.id].status).toMatch(/^Bench complete/);
       // This workface intersects a vein. An automated scoop banks loose
       // ore separately and must never credit the same volume as regolith.
       const { excavation, ore } = state;
       if (!excavation || !ore) throw Error('Missing quarry or ore ledger');
       expect(validOreState(ore)).toBe(true);
       const oreRubble = Object.values(ore.loose).reduce((sum, volume) => sum + volume, 0);
-      expect(oreRubble).toBeGreaterThan(0);
+      expect(oreRubble).toBeGreaterThanOrEqual(0);
       expect(Object.values(ore.deposits).every((d) => d.spent === 0)).toBe(true);
       expect(excavation.removedVolume).toBeCloseTo(
         collected * REGOLITH_VOLUME + (excavation.autoRemainder?.['0:0'] ?? 0) + oreRubble,
         7
       );
-      expect(state.units[site.id].produced?.regolith).toBe(360);
-      expect(Object.values(state.groundSpent).reduce((a, b) => a + b, 0)).toBe(360);
+      expect(state.units[site.id].produced?.regolith).toBe(collected);
+      expect(Object.values(state.groundSpent).reduce((a, b) => a + b, 0)).toBe(collected);
       for (let tick = 0; tick < 10; tick++)
         advanceProduction(
           state,

@@ -1,4 +1,12 @@
 import {
+  BACKHOE_STROKES,
+  backhoeStroke,
+  backhoeWorkKey,
+  backhoeHeading,
+  rubbleWorkKey,
+} from '@/models/terrain/BackhoeWorkPlan';
+import type { ExcavationWorkResult } from '@/models/machines/Production';
+import {
   copyExcavationTopNormals,
   stitchExcavationNormals,
 } from '@/models/terrain/ExcavationNormals';
@@ -245,24 +253,27 @@ export class ExcavationService {
     center: { x: number; y: number; z: number },
     radius: number,
     manual: boolean,
-    id: string = crypto.randomUUID()
+    id: string = crypto.randomUUID(),
+    axis?: VolumeBrush['axis']
   ) {
     const state = production.excavation ?? newExcavation();
+    const reach = radius + (axis ? Math.hypot(axis.x, axis.y, axis.z) : 0);
     const brush: VolumeBrush = {
+      ...(axis ? { axis } : {}),
       id,
       center,
       radius,
       protectedColumns: this.supports(undefined, center).filter(
-        (c) => Math.hypot(c.x - center.x, c.z - center.z) < radius + c.radius
+        (c) => Math.hypot(c.x - center.x, c.z - center.z) < reach + c.radius
       ),
     };
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
-    const { bodies, regions, beforeOre } = this.oreRegions(production, center, radius);
+    const { bodies, regions, beforeOre } = this.oreRegions(production, center, reach);
     const patches = this.sectors(brush, state);
     const result = applyExcavation(state, patches, brush, manual, regions);
     const rootVolumes = new Map<string, number>();
     if (result.removedVolume > 1e-6) {
-      const zones = excavationRoots(production.biology, center, radius);
+      const zones = excavationRoots(production.biology, center, reach);
       // Measure only sectors that actually changed, against the old solids.
       // The two occupants of a shared root zone see their own cut volume.
       if (zones.length)
@@ -310,7 +321,7 @@ export class ExcavationService {
   }
 
   private workfaceKey(p: { x: number; z: number }) {
-    return `${activeOreFrame() === 'raster' ? '' : `cap-aeqd-v1:${activeOreFrame()}:`}${Math.floor(p.x / 12)}:${Math.floor(p.z / 12)}`;
+    return rubbleWorkKey(p, activeOreFrame());
   }
   /** Processing existing rubble still requires the production loop's power, buffer and deposit checks. */
   private credit(production: ProductionState, key: string, removedVolume = 0): boolean {
@@ -344,14 +355,40 @@ export class ExcavationService {
     return credited;
   }
 
-  /** Powered Terr-C opens a finite quarry rather than silently dispensing stock. */
+  /** Compatibility adapter for callers that need only the committed item result. */
   automate(site: ProductionSite, production: ProductionState): boolean {
-    if (!this.ready) return false;
-    const p = excavationSitePoint(site);
-    const key = this.workfaceKey(p);
-    if (this.credit(production, key)) return true;
-    const unit = production.units[site.id];
-    const plan = unit?.excavationPlan;
+    return this.automateWork(site, production).itemReady;
+  }
+
+  /** One powered bucket/boring cycle; never a burst of newly removed volumes. */
+  automateWork(site: ProductionSite, production: ProductionState): ExcavationWorkResult {
+    let workKey: string | undefined = undefined;
+    const result = (
+      itemReady: boolean,
+      worked: boolean,
+      status: string,
+      phase: NonNullable<ExcavationWorkResult['phase']> = itemReady || worked
+        ? 'working'
+        : 'blocked'
+    ): ExcavationWorkResult => ({
+      itemReady,
+      worked,
+      status,
+      phase,
+      key: workKey,
+    });
+    if (!this.ready) return result(false, false, 'Backhoe paused · terrain is preparing');
+    const p = excavationSitePoint(site),
+      key = this.workfaceKey(p);
+    const unit = production.units[site.id],
+      plan = unit?.excavationPlan;
+    const yawForBench = backhoeHeading(site.rotation, plan);
+    workKey =
+      plan?.mode === 'tunnel'
+        ? `tunnel-v1:${site.id}:${plan.yaw}:${plan.pitch}`
+        : backhoeWorkKey(site.id, p, activeOreFrame(), yawForBench);
+    // Legacy loose cubic metres remain spendable at the original four m³ per item.
+    if (this.credit(production, key)) return result(true, false, 'Processing excavated rubble');
     if (plan?.mode === 'tunnel') {
       const yaw = (plan.yaw * Math.PI) / 180,
         pitch = (plan.pitch * Math.PI) / 180;
@@ -360,60 +397,87 @@ export class ExcavationService {
         const distance = 4 + n * 0.5;
         const engine = orePointToEngine({ x: p.x, y: 0, z: p.z });
         const surface = window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
-        if (surface === undefined) return false;
+        if (surface === undefined) return result(false, false, 'Boring paused · load the workface');
         const center = {
           x: p.x + Math.sin(yaw) * distance * Math.cos(pitch),
           y: surface - 0.6 - (distance - 4) * Math.sin(pitch),
           z: p.z + Math.cos(yaw) * distance * Math.cos(pitch),
         };
         try {
-          const result = this.cut(
+          const cut = this.cut(
             production,
             center,
-            1.5,
+            1.1,
             false,
             `terr-c-tunnel:${site.id}:${yaw}:${pitch}:${n}`
           );
-          if (result.removedVolume <= 1e-6) continue;
-          const credited = this.bankCut(production, key, result);
           unit.excavationCursor = n + 1;
-          if (credited) return true;
+          if (cut.removedVolume <= 1e-6) continue;
+          const credited = this.bankCut(production, key, cut);
+          return result(credited, true, `Boring tunnel · stroke ${n + 1}/40`);
         } catch (error) {
-          console.warn('Tunnel workface paused', error);
-          return false;
+          return result(
+            false,
+            false,
+            `Boring paused · ${error instanceof Error ? error.message : 'workface blocked'}`
+          );
         }
       }
       unit.excavationCursor = Math.min(40, start + 12);
-      return false;
+      return result(false, false, 'Tunnel workface complete · reposition or choose a new heading');
     }
-    const start = production.excavation?.autoOrdinal[key] ?? 0;
-    // Try protected/already empty cells without paying out for skipped air.
-    for (let ordinal = start; ordinal < Math.min(360, start + 12); ordinal++) {
-      const cell = ordinal % 36,
-        layer = Math.floor(ordinal / 36);
-      const x = Math.floor(p.x / 12) * 12 + (cell % 6) * 2 + 1;
-      const z = Math.floor(p.z / 12) * 12 + Math.floor(cell / 6) * 2 + 1;
-      const engine = orePointToEngine({ x, y: 0, z });
+    const cursorKey = workKey,
+      start = production.excavation?.autoOrdinal[cursorKey] ?? 0,
+      yaw = yawForBench;
+    const advance = (ordinal: number) => {
+      (production.excavation ??= newExcavation()).autoOrdinal[cursorKey] = ordinal;
+    };
+    for (let ordinal = start; ordinal < Math.min(BACKHOE_STROKES, start + 12); ordinal++) {
+      const probe = backhoeStroke(p, yaw, ordinal, p.y)!;
+      const engine = orePointToEngine(probe.center);
       const top = window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
-      if (top === undefined) return false;
+      if (top === undefined) return result(false, false, 'Backhoe paused · load the workface');
+      const stroke = backhoeStroke(p, yaw, ordinal, top)!;
+      if (!stroke.reachable) {
+        advance(ordinal + 1);
+        continue;
+      }
       try {
-        const result = this.cut(
+        const cut = this.cut(
           production,
-          { x, y: top - 0.45 - layer * 1.75, z },
-          1.4,
+          stroke.center,
+          stroke.radius,
           false,
-          `terr-c:${key}:${ordinal}`
+          `terr-c:${cursorKey}:${ordinal}`,
+          stroke.axis
         );
-        if (result.removedVolume <= 1e-6) continue;
-        result.state.autoOrdinal = { ...result.state.autoOrdinal, [key]: ordinal + 1 };
-        if (this.bankCut(production, key, result)) return true;
+        if (cut.removedVolume <= 1e-6) {
+          advance(ordinal + 1);
+          continue;
+        }
+        cut.state.autoOrdinal = { ...cut.state.autoOrdinal, [cursorKey]: ordinal + 1 };
+        const credited = this.bankCut(production, key, cut);
+        return result(
+          credited,
+          true,
+          `Scooping bench · ${stroke.depth.toFixed(2)} m · ${cut.removedVolume.toFixed(2)} m³`
+        );
       } catch (error) {
-        console.warn('Excavator workface paused', error);
-        return false;
+        return result(
+          false,
+          false,
+          `Backhoe paused · ${error instanceof Error ? error.message : 'workface blocked'}`
+        );
       }
     }
-    (production.excavation ??= newExcavation()).autoOrdinal[key] = Math.min(360, start + 12);
-    return false;
+    return result(
+      false,
+      false,
+      start + 12 >= BACKHOE_STROKES
+        ? 'Bench complete · reposition to reach remaining rock'
+        : 'Clearing previous air · advancing to reachable rock',
+      start + 12 >= BACKHOE_STROKES ? 'complete' : 'working'
+    );
   }
 
   /** One powered ore work stroke, called only within the production transaction. */
@@ -532,9 +596,16 @@ export class ExcavationService {
       // original sunlit grid, normals and material unless a scoop could expose it.
       const sealed =
         patch.cuts.some((cut) => cut.axis) &&
-        patch.cuts.every(
-          (cut) => cut.axis || cut.center.y + cut.radius < Math.min(...patch.heights)
-        );
+        patch.cuts.every((cut) => {
+          // A cylinder's radius is perpendicular to its axis. Vertical lift
+          // chambers do not extend upward by their horizontal radius.
+          const extent = cut.axis
+            ? Math.abs(cut.axis.y) +
+              (cut.radius * Math.hypot(cut.axis.x, cut.axis.z)) /
+                Math.hypot(cut.axis.x, cut.axis.y, cut.axis.z)
+            : cut.radius;
+          return cut.center.y + extent <= Math.min(...patch.heights) + 1e-6;
+        });
       if (sealed) nativeTops.add(patch.key);
       if (
         !sealed ||

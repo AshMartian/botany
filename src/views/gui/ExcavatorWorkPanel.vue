@@ -18,6 +18,10 @@
       }}.
     </p>
     <p v-if="!production.ready">Loading saved collection targets…</p>
+    <p v-else-if="!unit?.oreDepositId" data-testid="excavator-rubble-credit">
+      Loose rock: {{ rubbleCredit.toFixed(2) }} m³ · 4 m³ produces one Regolith. One powered bucket
+      cycle takes 5 seconds; fractional rock stays saved.
+    </p>
     <form class="work-order" @submit.prevent="assign">
       <IconSelect
         v-model="targetId"
@@ -75,22 +79,23 @@
         data-testid="excavator-work-mode"
       />
       <p v-if="mode === 'quarry'">
-        Deepens the finite 12 m resource cell around the collector. A depleted cell requires a
-        replacement outpost.
+        Shallow, overlapping backhoe buckets deepen a reachable bench up to 6 m below the surface.
+        The first pass is 0.25 m deep. Turn the heading or reposition the rig to reach remaining
+        rock; the finite resource cell and existing cuts are retained.
       </p>
-      <template v-else>
-        <QuantityControl
-          v-model="yaw"
-          label="Heading (degrees)"
-          :min="0"
-          :max="359"
-          :step="1"
-          :increments="[15, 45, 90]"
-          :disabled="!production.ready || busyHere"
-          required
-          data-testid="excavator-work-heading"
-        />
-        <p>0° north · 90° east · 180° south · 270° west.</p>
+      <QuantityControl
+        v-model="yaw"
+        label="Heading (degrees)"
+        :min="0"
+        :max="359"
+        :step="1"
+        :increments="[15, 45, 90]"
+        :disabled="!production.ready || busyHere"
+        required
+        data-testid="excavator-work-heading"
+      />
+      <p>0° north · 90° east · 180° south · 270° west.</p>
+      <template v-if="mode === 'tunnel'">
         <label for="excavator-work-pitch"
           >Down angle · {{ pitch }}°<input
             id="excavator-work-pitch"
@@ -121,8 +126,9 @@
         }}
       </button>
       <p>
-        Saving restarts the work cursor. Existing terrain cuts remain saved; already empty ground
-        cannot produce regolith again.
+        A new quarry heading selects another reachable bench; saving the same heading keeps its
+        progress. Tunnels restart their boring cursor. Existing cuts and depletion remain saved;
+        already empty ground cannot produce regolith again.
       </p>
     </form>
     <p class="work-feedback" role="status" aria-live="polite">{{ feedback }}</p>
@@ -130,6 +136,9 @@
 </template>
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { backhoeYaw, rubbleWorkKey } from '@/models/terrain/BackhoeWorkPlan';
+import { activeOreFrame } from '@/models/terrain/OreCoordinates';
+import { excavationSitePoint } from '@/services/ExcavationRoots';
 import MachineJobPanel from './MachineJobPanel.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -156,6 +165,13 @@ const site = computed(() =>
 );
 const unit = computed(() => (site.value ? production.data.units[site.value.id] : undefined));
 const savedPlan = computed(() => unit.value?.excavationPlan);
+const rubbleCredit = computed(() =>
+  site.value
+    ? (production.data.excavation?.autoRemainder?.[
+        rubbleWorkKey(excavationSitePoint(site.value), activeOreFrame())
+      ] ?? 0)
+    : 0
+);
 const rows = useKnownOre(() => site.value?.position ?? null);
 const targetId = ref(''),
   mode = ref<'quarry' | 'tunnel'>('quarry'),
@@ -173,7 +189,7 @@ const patternOptions: IconSelectOption[] = [
   {
     value: 'quarry',
     label: 'Quarry',
-    description: 'Deepen the local resource cell',
+    description: 'Overlapping buckets · reachable bench up to 6 m deep',
     icon: 'terrain',
   },
   {
@@ -229,7 +245,9 @@ watch(
   ],
   () => {
     mode.value = savedPlan.value?.mode ?? 'quarry';
-    yaw.value = savedPlan.value?.yaw ?? 0;
+    yaw.value =
+      savedPlan.value?.yaw ??
+      Math.round(((backhoeYaw(site.value?.rotation) * 180) / Math.PI + 360) % 360);
     pitch.value = savedPlan.value?.pitch ?? 25;
   },
   { immediate: true }

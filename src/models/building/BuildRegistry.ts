@@ -150,7 +150,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'excavator_01',
       'Terr-C Excavator',
-      `Collects 1 regolith every 5 powered seconds. New cells hold ${REGOLITH_CELL_CAPACITY} units; existing cells keep their budget. Holds 32 items. Draws 6 kW.`,
+      `Takes one overlapping bucket stroke every 5 powered seconds. Four m³ of removed rock yields one regolith; fractional rubble stays saved. Reachable benches descend up to 6 m. New cells hold ${REGOLITH_CELL_CAPACITY} units; existing cells keep their budget. Holds 32 items. Draws 6 kW.`,
       { Iron: 3, Wire: 2, Regolith: 2 },
       '',
       Vector3.Zero(),
