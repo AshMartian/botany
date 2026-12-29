@@ -245,7 +245,7 @@ it('blocks earthworks over saved sectors with intact pad footings and permits mo
       )
     ).toBe(false);
     expect(state.validatePosition()).toBe(false);
-    expect(store.placementError).toContain('Choose untouched terrain for earthworks');
+    expect(store.placementError).toContain('Move the preview away from the dig site');
     state.targetGhostPosition.set(70, 10, 70);
     expect(state.validatePosition()).toBe(true);
     expect(store.placementError).toBeNull();

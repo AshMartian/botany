@@ -8,17 +8,15 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { placementReach } from './BuildingPlacementService';
+import { EXCAVATION_EARTHWORKS_MESSAGE, EXCAVATION_SUPPORT_MESSAGE } from './PlacementMessages';
 
 // Only these two validation results describe the position under the cursor.
 // Other messages in placementError can be receipts or failed save/refund attempts.
 const leveling = { text: 'Excavation nearby', detail: 'Move until Build is available.' };
 const siteIssues = new Map([
+  [EXCAVATION_EARTHWORKS_MESSAGE, leveling],
   [
-    'Choose untouched terrain for earthworks; existing foundation modules remain supported.',
-    leveling,
-  ],
-  [
-    'Excavated ground cannot support this structure. Choose intact ground or mount a module on an existing foundation.',
+    EXCAVATION_SUPPORT_MESSAGE,
     { text: 'Unstable ground', detail: 'Move the supports clear of the excavation.' },
   ],
 ]);

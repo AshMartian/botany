@@ -2,6 +2,7 @@
 import {createApp} from 'vue';import{createPinia,setActivePinia}from'pinia';
 import Crosshair from '/src/views/gui/Crosshair.vue';
 import {useBuildingStore}from'/src/stores/buildingStore.ts';import{usePlayerStore}from'/src/stores/playerStore.ts';import{useInventoryStore}from'/src/stores/inventoryStore.ts';import{productionItem}from'/src/models/machines/Production.ts';
+import { EXCAVATION_EARTHWORKS_MESSAGE } from '/src/services/PlacementMessages.ts';
 import GameplayActionDock from '/src/views/gui/GameplayActionDock.vue';
 import { BuildingPlacementInteractionHandler } from '/src/services/interactionHandlers/BuildingPlacementInteractionHandler.ts';
 import { useColonyStore } from '/src/stores/colonyStore.ts';
@@ -10,7 +11,7 @@ import { h } from 'vue';
 const pinia=createPinia();setActivePinia(pinia);const b=useBuildingStore(),p=usePlayerStore();
 useAppStore().isWorldLoading = false;
 useColonyStore().aim = { x: 0, z: 6 };
-b.isPlacing=true;b.selectedBlueprintId='replicator_01';b.placementError='Choose untouched terrain for earthworks; existing foundation modules remain supported.';
+b.isPlacing=true;b.selectedBlueprintId='replicator_01';b.placementError=EXCAVATION_EARTHWORKS_MESSAGE;
 const handler = new BuildingPlacementInteractionHandler({routeConflict:''});
 p.interactions=handler.getActions().map(action=>({...action, priority:handler.priority}));
 window.placementFixture={buildings:b,player:p,inventory:useInventoryStore(),productionItem};
