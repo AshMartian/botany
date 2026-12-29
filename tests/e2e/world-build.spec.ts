@@ -137,7 +137,7 @@ test('shape, pay for and place structures with the 3D camera', async ({ page }, 
   await action('Terrain').click();
   await surfaceClick(page, 1040, 405);
   await ui.getByRole('button', { name: 'Tool information', exact: true }).click();
-  await expect(page.getByRole('tooltip')).toContainText('dashed');
+  await expect(page.getByRole('tooltip', { name: /dashed/i })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('world-place')).toBeDisabled();
   await action('Oval ⇄').click();
