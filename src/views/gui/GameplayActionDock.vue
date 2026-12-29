@@ -1,23 +1,72 @@
 <template>
   <div
     class="gameplay-action-dock no_focus_game"
-    :class="{ 'portrait-actions': app.isMobile && app.touchControls }"
+    :class="{ 'portrait-actions': app.isMobile && app.touchControls, placing: buildings.isPlacing }"
     role="group"
     aria-label="Tools and target actions"
   >
+    <div v-if="actionError" class="action-error" role="alert">
+      <span>{{ actionError }}</span>
+      <button
+        v-if="!buildings.pendingPlacementRefund"
+        aria-label="Dismiss message"
+        type="button"
+        @click="buildings.placementError = null"
+      >
+        ×
+      </button>
+    </div>
     <ToolSettingsOverlay />
-    <CrosshairTooltip docked :placement="!!buildings.placementError" />
+    <CrosshairTooltip docked :placement="buildings.isPlacing && !buildings.worldBuild" />
   </div>
 </template>
 <script setup lang="ts">
+import { computed } from 'vue';
+import { siteIssue } from '@/services/PlacementFeedback';
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();
+// A failed save needs attention even after the preview closes. It must not
+// change the current tool or hide the machine under the reticle.
+const actionError = computed(() => {
+  const message = buildings.placementError;
+  if (message && !siteIssue(message)) return message;
+  return buildings.pendingPlacementRefund
+    ? 'Material recovery is unsaved. Keep the game open and free browser storage.'
+    : null;
+});
 </script>
 <style scoped>
+.action-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px;
+  background: #251d17f5;
+  border: 1px solid #ba8a62;
+  border-radius: 10px;
+  font:
+    500 13px/1.4 system-ui,
+    sans-serif;
+  color: #ffe4b8;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.action-error button {
+  flex: none;
+  color: inherit;
+  border: none;
+  font-size: 20px;
+  height: 44px;
+  width: 44px;
+  margin: -10px -10px 0 0;
+  cursor: pointer;
+  background: transparent;
+}
 .gameplay-action-dock {
   --dock-bottom-space: 144px;
   --dock-top: calc(var(--minimap-bottom, 162px) + 8px);
@@ -50,6 +99,9 @@ const app = useAppStore();
     overflow: hidden;
     bottom: var(--touch-actions-clearance, calc(144px + env(safe-area-inset-bottom)));
     max-height: max(44px, calc(100dvh - var(--dock-top) - var(--touch-actions-clearance, 144px)));
+  }
+  .portrait-actions:has(.action-error) {
+    overflow-y: auto;
   }
   .portrait-actions > :deep(.tool-overlay) {
     display: flex;
@@ -92,6 +144,9 @@ const app = useAppStore();
   .gameplay-action-dock {
     --dock-bottom-space: 144px;
     width: min(250px, 34vw);
+  }
+  .gameplay-action-dock.placing {
+    --dock-bottom-space: 88px;
   }
   :global(body:has(.touch-stop) .gameplay-action-dock) {
     --dock-bottom-space: 144px;

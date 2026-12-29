@@ -1,11 +1,14 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import { render } from '@testing-library/vue';
+import { render, fireEvent } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import Crosshair from '@/views/gui/Crosshair.vue';
 import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
+import type BuildingPlacementService from '@/services/BuildingPlacementService';
+import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { productionItem } from '@/models/machines/Production';
@@ -17,48 +20,104 @@ function renderHud() {
     template: '<Crosshair /><GameplayActionDock />',
   });
 }
+function refresh() {
+  const handler = new BuildingPlacementInteractionHandler({
+    routeConflict: '',
+  } as BuildingPlacementService);
+  usePlayerStore().publishInteractions(
+    handler.getActions().map((action) => ({ ...action, priority: handler.priority }))
+  );
+}
 beforeEach(() => {
   setActivePinia(createPinia());
   const b = useBuildingStore();
   b.isPlacing = true;
-  b.selectedBlueprintId = 'storage_depot_01';
+  b.selectedBlueprintId = 'replicator_01';
+  useColonyStore().aim = { x: 5, z: 2 };
   b.placementError = reason;
   b.canPlace = false;
-  usePlayerStore().interactions = [
-    { key: 'F', text: '(Cannot Place)', priority: 10 },
-    { key: 'R', text: 'Rotate', priority: 10 },
-    { key: 'X', text: 'Cancel', priority: 10 },
-  ];
+  refresh();
 });
-it('keeps the authoritative reason and controls separate without changing placement or inventory', () => {
+
+it('explains the safety check inside the disabled action without covering the reticle', () => {
   const b = useBuildingStore(),
     view = renderHud();
-  expect(view.getByRole('alert').textContent).toContain(reason);
-  expect(view.getByRole('alert').textContent).toContain('outside Terr-C’s active excavation area');
-  expect(view.getByRole('status', { name: 'Placement controls' }).textContent).toContain(
-    '(Cannot Place)'
-  );
-  expect(b.canPlace).toBe(false);
+  const controls = view.getByRole('status', { name: 'Placement controls' });
+  const blocked = view.getByRole('button', { name: 'Excavation nearby' }) as HTMLButtonElement;
+  expect(blocked.disabled).toBe(true);
+  expect(controls.contains(blocked)).toBe(true);
+  expect(blocked.textContent).toContain('Move until Build is available');
+  expect(view.container.querySelector('.crosshair-container')?.textContent).toBe('+');
+  expect(view.queryByText(/foundation modules|Terr-C/)).toBeNull();
   expect(b.placementError).toBe(reason);
   expect(useInventoryStore().items).toEqual([]);
 });
-it('uses the placement layout while holding a tool and restores the tool prompt only after recovery', async () => {
+it('keeps placement controls on a valid target and restores working prompts immediately after cancellation', async () => {
   const b = useBuildingStore(),
     pack = useInventoryStore();
   pack.items = [
     { ...productionItem('pickaxe', 1), stackId: 'tool', position: { type: 'hotbar', index: 0 } },
   ];
   const view = renderHud();
+  b.canPlace = true;
+  refresh();
+  await nextTick();
   expect(
     view.getByRole('status', { name: 'Placement controls' }).classList.contains('working')
   ).toBe(false);
-  b.selectedBlueprintId = 'replicator_01';
+  expect(view.queryByTestId('placement-reason')).toBeNull();
+  expect(b.placementError).toBeNull();
+  b.canPlace = false;
+  b.placementError = reason;
+  refresh();
   await nextTick();
-  expect(view.queryByText(/outside Terr-C/)).toBeNull();
-  b.placementError = null;
+  b.cancelPlacement();
+  usePlayerStore().publishInteractions([{ key: 'F', text: 'Mine', priority: 1 }]);
+  await nextTick();
+  expect(b.placementError).toBeNull();
+  expect(view.queryByRole('status', { name: 'Placement controls' })).toBeNull();
+  expect(view.container.querySelector('.crosshair-tooltip.working')?.textContent).toContain('Mine');
+  expect(pack.items[0].quantity).toBe(1);
+});
+it('retires the site warning on a ray miss and never replays it on the walking HUD', async () => {
+  const b = useBuildingStore(),
+    view = renderHud();
+  useColonyStore().aim = null;
+  refresh();
+  await nextTick();
+  expect(view.getByRole('button', { name: 'Aim at the ground' })).toBeTruthy();
+  expect(b.placementError).toBeNull();
+  b.isPlacing = false;
+  usePlayerStore().clearInteractions();
+  b.placementError = reason;
   await nextTick();
   expect(view.queryByRole('alert')).toBeNull();
-  expect(view.container.querySelector('.crosshair-tooltip.working')).toBeTruthy();
-  expect(b.canPlace).toBe(false);
-  expect(pack.items[0].quantity).toBe(1);
+  expect(view.queryByTestId('placement-reason')).toBeNull();
+});
+it('keeps real payment failures accessible without giving unrelated excavation advice', async () => {
+  const b = useBuildingStore();
+  b.selectedBlueprintId = 'storage_depot_01';
+  b.placementError = 'Could not save material payment.';
+  refresh();
+  const view = renderHud();
+  expect(view.queryByText(/Terr-C|excavation/)).toBeNull();
+  b.cancelPlacement();
+  await nextTick();
+  expect(view.getByRole('alert').textContent).toContain('Could not save material payment.');
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss message' }));
+  expect(view.queryByRole('alert')).toBeNull();
+});
+
+it('keeps a pending refund visible even if the preview target changes', async () => {
+  const b = useBuildingStore();
+  b.pendingPlacementRefund = [];
+  const view = renderHud();
+  expect(view.getByRole('alert').textContent).toContain('Material recovery');
+  expect(view.queryByRole('button', { name: 'Dismiss message' })).toBeNull();
+  b.cancelPlacement();
+  await nextTick();
+  expect(view.getByRole('alert').textContent).toContain('Material recovery');
+  b.pendingPlacementRefund = null;
+  await nextTick();
+  expect(view.queryByRole('alert')).toBeNull();
 });

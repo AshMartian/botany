@@ -64,7 +64,21 @@ export class CameraDrag {
     area.addEventListener(
       'pointerdown',
       (e) => {
-        if (document.pointerLockElement || isMovementBlocked()) return;
+        if (isMovementBlocked()) return;
+        if (document.pointerLockElement) {
+          // Locked look never starts a drag. Route the two preview edits here,
+          // leaving primary click to the placement service exactly once.
+          if (
+            document.pointerLockElement === area &&
+            e.pointerType === 'mouse' &&
+            (e.button === 1 || e.button === 2) &&
+            useBuildingStore().isPlacing
+          ) {
+            e.preventDefault();
+            mouse?.tap(e.button);
+          }
+          return;
+        }
         const touch = e.pointerType === 'touch';
         // Trackpads can lose a release to a native menu or pointer-lock transition.
         // A fresh mouse press always starts from its current position.

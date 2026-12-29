@@ -112,9 +112,13 @@ export default class Controller {
       // and Tab navigation, while accepting WASD and letter shortcuts.
       if (code === 'Tab' || code === 'Enter' || code === 'Space') return;
     }
-    if (code === 'Escape' && !buildings.isPlacing) {
+    if (code === 'Escape') {
       if (machine.isOpen) machine.closeMachine();
       else if (inventory.isOpen) inventory.toggleInventory();
+      else if (buildings.isPlacing && !buildings.isPlacementPending) {
+        event.preventDefault();
+        buildings.cancelPlacement();
+      }
       return;
     }
     if (machine.isOpen && !(machine.workshop && walking)) return;

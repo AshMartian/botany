@@ -1,4 +1,5 @@
 // src/services/interactionHandlers/BuildingPlacementInteractionHandler.ts
+import { useBlockedBuildAction } from '@/services/PlacementFeedback';
 import { PickingInfo } from '@babylonjs/core';
 import { InteractionHandler } from '@/services/CrosshairService';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -8,46 +9,64 @@ export class BuildingPlacementInteractionHandler implements InteractionHandler {
   private buildingStore = useBuildingStore();
   private placementService: BuildingPlacementService;
   public priority = 10;
+  private blocker = useBlockedBuildAction();
 
   constructor(placementService: BuildingPlacementService) {
     this.placementService = placementService;
   }
 
-  canInteract(_hit: PickingInfo | null): boolean {
+  canInteract(): boolean {
     return this.buildingStore.isPlacing;
   }
 
   getActions(): import('@/stores/playerStore').WorldAction[] {
     const canPlace = this.buildingStore.canPlace;
     const { regolithNeeded, regolithYield } = this.buildingStore.earthworksPreview;
-    let buildActionText = canPlace ? 'Build' : '(Cannot Place)';
-
-    if (canPlace && regolithNeeded > 0) {
-      buildActionText = `Build (Fill: ${regolithNeeded} Regolith)`;
-    } else if (canPlace && regolithYield > 0) {
-      buildActionText = `Build (+${regolithYield} Regolith)`;
-    } else if (!canPlace && regolithNeeded > 0) {
-      buildActionText = `(Need ${regolithNeeded} Regolith to Fill)`;
-    }
-
-    if (!canPlace && this.placementService.routeConflict)
-      buildActionText = this.placementService.routeConflict;
-    const click =
-      canPlace &&
+    const mouse =
       typeof document !== 'undefined' &&
-      (document.pointerLockElement ||
-        document.getElementById('canvas')?.dataset.lookMode === 'drag')
-        ? ' or click'
-        : '';
+      !!(
+        document.pointerLockElement ||
+        document.getElementById('canvas')?.dataset.lookMode === 'drag'
+      );
+    const detail =
+      regolithNeeded > 0
+        ? 'Use ' + regolithNeeded + ' Regolith for fill'
+        : regolithYield > 0
+          ? 'Recover ' + regolithYield + ' Regolith'
+          : mouse
+            ? 'Left click'
+            : undefined;
+    const build = canPlace
+      ? {
+          // Keep the quote in the action identity so a changed price invalidates an old tap.
+          text: 'Build' + (detail ? ' · ' + detail : ''),
+          displayText: 'Build',
+          detail,
+        }
+      : (this.blocker.value ?? {
+          text: this.placementService.routeConflict || 'Move to clear ground',
+        });
     return [
-      { key: 'F', icon: 'build', text: buildActionText + click, disabled: !canPlace },
-      { key: 'E', alias: 'R', icon: 'rotate', text: 'Rotate' },
-      { key: 'Q', alias: 'X', icon: 'cancel', text: 'Cancel' },
+      { key: 'F', icon: 'build', ...build, disabled: !canPlace },
+      {
+        key: 'E',
+        alias: 'R',
+        icon: 'rotate',
+        text: 'Rotate',
+        detail: mouse ? 'Middle click' : undefined,
+      },
+      {
+        key: 'Q',
+        alias: 'X',
+        icon: 'cancel',
+        text: 'Cancel',
+        detail: mouse ? 'Right click' : undefined,
+      },
     ];
   }
 
   onInteract(_hit: PickingInfo | null, key?: string): void {
-    if (!this.buildingStore.isPlacing || !key) return;
+    if (!this.buildingStore.isPlacing || this.buildingStore.isPlacementPending || !key) return;
 
     const upperKey = key.toUpperCase();
 
