@@ -18,6 +18,10 @@ for (const screen of [
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (message) => {
+      if (/Property .* was accessed during render but is not defined/.test(message.text()))
+        errors.push(message.text());
+    });
     try {
       await page.goto('/?quality=low');
       await page.locator('.play .button').first().click();
