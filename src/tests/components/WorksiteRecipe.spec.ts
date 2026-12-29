@@ -105,6 +105,6 @@ it('shows exact ingredient deficits and updates them without spending anything',
 
 it('provides gathering guidance when no recipe exists', () => {
   const view = open('regolith');
-  expect(view.getByText(/Gather surface Regolith/)).toBeTruthy();
+  expect(view.getByText(/Hand-craft a Survey Shovel from 2 loose Iron/)).toBeTruthy();
   expect(view.queryByRole('spinbutton')).toBeNull();
 });

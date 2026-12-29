@@ -1,4 +1,5 @@
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
+import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
 import { connectionTarget } from './ConnectionTarget';
 import { MachinePad, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { hideBrush } from './ToolPreview';
@@ -8,6 +9,7 @@ import {
   showActionFeedback,
   clearResourceFeedback,
   completeResourceAction,
+  observeActionCooldowns,
   type ReportResourceChange,
 } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -119,6 +121,7 @@ class CrosshairService {
       ['scanner', 'survey_controller'].includes(useInventoryStore().loadout.hand?.id ?? '') &&
       (!hit?.pickedMesh ||
         !!hit.pickedMesh.metadata?.isTerrainChunk ||
+        !!hit.pickedMesh.metadata?.oreBeacon ||
         !!hit.pickedMesh.metadata?.volumetricTerrain),
     getInteractionText: () => [
       useInventoryStore().loadout.hand?.id === 'survey_controller'
@@ -218,6 +221,8 @@ class CrosshairService {
     hideBrush();
     const glance = useMachineGlanceStore();
     if (isGameplayInputBlocked()) {
+      observeActionCooldowns([]);
+      resourceInspection.value = null;
       glance.aim();
       this.releaseTool();
       this.currentHit = null;
@@ -234,6 +239,7 @@ class CrosshairService {
     // Check before scene.pickWithRay so active building placement skips expensive terrain raycasts completely.
     for (const handler of this.interactionHandlers) {
       if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract()) {
+        resourceInspection.value = null;
         glance.aim();
         provide(prompts, handler, null);
         this.currentHit = null;
@@ -246,6 +252,8 @@ class CrosshairService {
     // Access the camera directly from globalThis with proper typing
     const camera = globalThis.camera?.babylonCamera;
     if (!globalThis.camera || !camera) {
+      observeActionCooldowns([]);
+      resourceInspection.value = null;
       this.currentHit = null;
       playerStore.clearInteractions();
       glance.aim();
@@ -264,9 +272,9 @@ class CrosshairService {
     const range =
       tool === 'shovel' || tool === 'pickaxe' ? this.maxDistance + 2.5 : this.maxDistance;
     // A longer sight line shares the same occlusion test. Tool and action ranges stay unchanged.
-    const ray = centerViewRay(camera, Math.max(range, 22));
+    const ray = centerViewRay(camera, Math.max(range, inspectionReach(tool)));
     const arm = new PickingInfo();
-    let hit = pickWorldRay(this.scene, ray, (mesh) => {
+    const targetPredicate = (mesh: AbstractMesh) => {
       // These meshes are visible to the reticle only. Keep ordinary geometry
       // in the same depth comparison so a wall still obscures the controls.
       if (
@@ -309,10 +317,19 @@ class CrosshairService {
         }
       }
       return true;
-    });
+    };
+    let hit = pickWorldRay(this.scene, ray, targetPredicate);
+    const inspectedFlag = hit?.pickedMesh?.metadata?.oreBeacon ? hit : null;
+    if (inspectedFlag && ['auger', 'shovel', 'pickaxe'].includes(tool ?? ''))
+      hit = pickWorldRay(
+        this.scene,
+        ray,
+        (mesh) => !mesh.metadata?.oreBeacon && targetPredicate(mesh)
+      );
 
     // Never replace a nearer surface or an in-range interaction.
     if (arm.hit && (!hit?.hit || (hit.distance > range && hit.distance > arm.distance))) hit = arm;
+    showResourceInspection(inspectedFlag ?? hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
     if (link && hit) glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run);
@@ -332,7 +349,7 @@ class CrosshairService {
           hit.pickedMesh?.metadata?.isTerrainChunk &&
           hit.distance <= range) ||
         (tool === 'pickaxe' &&
-          hit.pickedMesh?.metadata?.resourceType === 'iron' &&
+          ['iron', 'aluminium'].includes(hit.pickedMesh?.metadata?.resourceType) &&
           !hit.pickedMesh?.metadata?.isLoose &&
           hit.distance <= range))
     ) {
@@ -385,6 +402,7 @@ class CrosshairService {
       const order = (key: string) => (key === 'F' ? 0 : key === 'E' ? 1 : 2);
       prompts.sort((a, b) => order(a.key) - order(b.key));
     }
+    observeActionCooldowns(prompts);
     usePlayerStore().publishInteractions(prompts);
   }
 
@@ -427,7 +445,7 @@ class CrosshairService {
     if (!this.isInitialized || isGameplayInputBlocked() || this.heldActions.has(owner))
       return false;
     const action = this.displayed(key);
-    if (!action || action.disabled) return false;
+    if (!action || (action.disabled && !this.providerWaiting(action))) return false;
     // A preview edit is a single step per press, including touch and gamepad.
     if (action.icon === 'rotate' || action.icon === 'cancel') return this.interact(action.key);
     const inventory = useInventoryStore();
@@ -438,8 +456,9 @@ class CrosshairService {
       tool: inventory.loadout.hand?.stackId,
       mode: inventory.shovelMode,
       toolAction:
-        ['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
-        ['terrain', 'collect'].includes(action.icon ?? ''),
+        (['shovel', 'pickaxe'].includes(inventory.loadout.hand?.id ?? '') &&
+          ['terrain', 'collect'].includes(action.icon ?? '')) ||
+        (inventory.loadout.hand?.id === 'auger' && action.icon === 'auger'),
       icon: action.icon,
     };
     this.heldActions.set(owner, held);
@@ -461,7 +480,7 @@ class CrosshairService {
     for (const [owner, held] of this.heldActions) {
       const action = this.displayed(held.key);
       if (
-        action?.disabled ||
+        (action?.disabled && !this.providerWaiting(action)) ||
         (action &&
           (held.toolAction
             ? action.icon !== held.icon
@@ -479,10 +498,18 @@ class CrosshairService {
       latest &&
       this.isInteractionReady &&
       this.displayed(latest[1].key) &&
+      !this.displayed(latest[1].key)?.disabled &&
       (!latest[1].handler || latest[1].handler.canInteract(this.currentHit)) &&
       !this.interact(latest[1].key, latest[1])
     )
       this.endHold(latest[0]);
+  }
+
+  private providerWaiting(action: Pick<WorldAction, 'cooldown'>): boolean {
+    return (
+      !!action.cooldown &&
+      (action.cooldown.pending === true || action.cooldown.readyAt > Date.now())
+    );
   }
 
   /** A navigation arrival may collect the exact loose item originally tapped. */
@@ -627,6 +654,8 @@ class CrosshairService {
    * Clean up resources when no longer needed
    */
   public dispose(): void {
+    observeActionCooldowns([]);
+    resourceInspection.value = null;
     this.generation++;
     clearResourceFeedback();
     if (this.isInitialized) {

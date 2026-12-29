@@ -2,6 +2,7 @@ import {
   Color3,
   Mesh,
   MeshBuilder,
+  type PickingInfo,
   Ray,
   Scene,
   StandardMaterial,
@@ -14,11 +15,31 @@ import { useProductionStore } from '@/stores/productionStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { activeOreFrame, oreToEngine } from '@/models/terrain/OreCoordinates';
 import { oreWeightsAtPoint } from '@/models/terrain/OrePresentation';
+import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
 import type { OreDeposit } from '@/models/terrain/UndergroundOre';
 import { isOreItem } from '@/models/inventory/OreModels';
 import { createOreRoverContents, createOreStorageContents } from './OreContentsPresentation';
 export { oreWeightsAtPoint } from '@/models/terrain/OrePresentation';
 const started = new WeakMap<Scene, OrePresentationService>();
+/** getNormal() faces the ray even on ceilings; support needs the real triangle winding. */
+function supportNormal(hit: PickingInfo): Vector3 | null {
+  const mesh = hit.pickedMesh;
+  const positions = mesh?.getVerticesData(VertexBuffer.PositionKind);
+  if (!mesh || !positions || hit.faceId < 0) return null;
+  const indices = mesh.getIndices();
+  const triangle: Vector3[] = [];
+  for (let corner = 0; corner < 3; corner++) {
+    const index = indices?.length ? indices[hit.faceId * 3 + corner] : hit.faceId * 3 + corner;
+    if (!Number.isInteger(index) || index < 0 || index * 3 + 2 >= positions.length) return null;
+    triangle.push(
+      Vector3.TransformCoordinates(Vector3.FromArray(positions, index * 3), mesh.getWorldMatrix())
+    );
+  }
+  return Vector3.Cross(
+    triangle[0].subtract(triangle[1]),
+    triangle[2].subtract(triangle[1])
+  ).normalize();
+}
 function surveyStake(scene: Scene, deposit: OreDeposit) {
   const root = new TransformNode(`ore-survey:${deposit.id}`, scene);
   root.metadata = { presentationOnly: true, oreBeacon: deposit.id, itemId: deposit.itemId };
@@ -48,7 +69,8 @@ function surveyStake(scene: Scene, deposit: OreDeposit) {
   for (const mesh of [base, pole, flag]) {
     mesh.parent = root;
     mesh.material = mesh === flag ? marker : metal;
-    mesh.isPickable = false;
+    mesh.isPickable = true;
+    mesh.metadata = { presentationOnly: true, oreBeacon: deposit.id };
     mesh.checkCollisions = false;
   }
   root.onDisposeObservable.addOnce(() => {
@@ -145,7 +167,8 @@ export class OrePresentationService {
     const liveBeacons = new Set<string>();
     for (const deposit of active) {
       if (Math.hypot(deposit.center.x - focus.x, deposit.center.z - focus.z) > 96) continue;
-      const hit = this.scene.pickWithRay(
+      const hit = pickWorldRay(
+        this.scene,
         new Ray(
           new Vector3(deposit.center.x, deposit.surfaceY + 2, deposit.center.z),
           Vector3.Down(),
@@ -154,18 +177,37 @@ export class OrePresentationService {
         (m) =>
           (m.metadata?.isTerrainChunk === true || m.metadata?.volumetricTerrain === true) &&
           m.isEnabled() &&
-          m.isVisible
+          m.isVisible &&
+          m.visibility > 0
       );
-      // A dug-out surface cannot support a survey stake. Keep the map record only.
-      if (!hit?.pickedPoint || Math.abs(hit.pickedPoint.y - deposit.surfaceY) > 1.25) continue;
+      // Follow the nearest rendered ground down an open pit. Do not tunnel a
+      // stake through an intact roof or plant one on a ceiling/vertical wall.
+      const floor = hit?.pickedPoint;
+      const normal = hit && supportNormal(hit);
+      if (
+        !floor ||
+        !Number.isFinite(floor.y) ||
+        !normal ||
+        !Number.isFinite(normal.y) ||
+        normal.y < 0.35
+      )
+        continue;
       liveBeacons.add(deposit.id);
       let beacon = this.beacons.get(deposit.id);
       if (!beacon || beacon.isDisposed()) {
         beacon = surveyStake(this.scene, deposit);
         this.beacons.set(deposit.id, beacon);
       }
-      beacon.position.set(deposit.center.x, hit.pickedPoint.y, deposit.center.z);
-      beacon.metadata = { ...beacon.metadata, remaining: deposit.capacity - deposit.spent };
+      beacon.position.set(deposit.center.x, floor.y, deposit.center.z);
+      const surveyFloorOffset = deposit.surfaceY - floor.y;
+      beacon.metadata = {
+        ...beacon.metadata,
+        remaining: deposit.capacity - deposit.spent,
+        surveyFloorOffset,
+      };
+      // Picked child meshes expose the same live, presentation-only reference.
+      for (const mesh of beacon.getChildMeshes())
+        mesh.metadata = { ...mesh.metadata, surveyFloorOffset };
     }
     for (const [id, root] of this.beacons)
       if (!liveBeacons.has(id)) {

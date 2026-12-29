@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import type { WorldAction } from '@/stores/playerStore';
-import { actionFeedback } from '@/services/ActionFeedback';
-import { ref, watch } from 'vue';
-defineProps<{ action: Pick<WorldAction, 'key' | 'text' | 'targetId'> }>();
+import { actionFeedback, actionCooldown, actionIdentity } from '@/services/ActionFeedback';
+import { computed, ref, watch } from 'vue';
+const props = defineProps<{
+  action: Pick<WorldAction, 'key' | 'text' | 'targetId' | 'cooldown'>;
+}>();
+const feedback = computed(() => actionCooldown(props.action));
 const elapsedAtMount = ref(0);
 watch(
-  () => actionFeedback.sequence,
+  () => feedback.value.sequence + ':' + feedback.value.durationMs,
   () => {
-    elapsedAtMount.value = Math.max(0, actionFeedback.durationMs - actionFeedback.remainingMs);
+    elapsedAtMount.value = Math.max(0, feedback.value.durationMs - feedback.value.remainingMs);
   },
   { immediate: true }
 );
@@ -15,19 +18,18 @@ watch(
 <template>
   <span class="action-feedback" aria-hidden="true">
     <span
-      v-if="actionFeedback.remainingMs > 0"
-      :key="'fill-' + actionFeedback.sequence"
+      v-if="feedback.remainingMs > 0"
+      :key="'fill-' + feedback.sequence"
       class="action-cooldown-fill"
       :style="{
-        '--cooldown-duration': actionFeedback.durationMs + 'ms',
+        '--cooldown-duration': feedback.durationMs + 'ms',
         '--cooldown-offset': -elapsedAtMount + 'ms',
-        '--cooldown-progress': 1 - actionFeedback.remainingMs / actionFeedback.durationMs,
+        '--cooldown-progress': 1 - feedback.remainingMs / feedback.durationMs,
       }"
     />
     <span
       v-if="
-        actionFeedback.key === action.key.toUpperCase() &&
-        actionFeedback.targetId === action.targetId &&
+        actionFeedback.identity === actionIdentity(action) &&
         actionFeedback.remainingMs > actionFeedback.durationMs - 320
       "
       :key="'glow-' + actionFeedback.sequence"
