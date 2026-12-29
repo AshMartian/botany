@@ -1,4 +1,3 @@
-import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
@@ -19,6 +18,7 @@ import {
   type ProductionUnit,
 } from './Production';
 import { PIPE, TANK, type Circuit } from './Irrigation';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { ROVER_BATTERY_WH } from './ServiceJobs';
 import { waterSpans } from './WaterSpans';
 
