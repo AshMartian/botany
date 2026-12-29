@@ -180,7 +180,7 @@ it('saves priority, skips blocked lines, and lets a loaded truck finish before s
   expect(saved.units.depot.stock.regolith ?? 0).toBe(0);
 });
 
-it('picks up a newly built depot, processor and rover once without pulling from another colony or a manual route', () => {
+it('picks up a newly built depot, Refinery, Replicator and rover once without pulling from another colony or a manual route', () => {
   const { state, id, order } = setup();
   startBuildFreight(state, [], {
     siteId: id,
@@ -200,7 +200,8 @@ it('picks up a newly built depot, processor and rover once without pulling from 
     site('local', 'storage_depot_01', 10),
     site('truck', 'hauler_01', 0),
     site('operator', 'hauler_01', 6),
-    site('mill', 'replicator_01', 14),
+    site('mill', 'refinery_01', 14),
+    site('fabricator', 'replicator_01', 18),
   ];
   unitFor(state, 'operator').sourceId = 'local';
   const update = () => extendConstructionNetwork(state, live, origin, 10, {}, true);
@@ -209,6 +210,8 @@ it('picks up a newly built depot, processor and rover once without pulling from 
   expect(state.units.truck.buildHaul).toBe(true);
   expect(state.units.operator.autopilot).toBeFalsy();
   expect(state.units.mill.batches).toBeGreaterThan(0);
+  expect(state.units.mill.recipeId).toMatch(/^refine_iron/);
+  expect(state.units.fabricator.recipeId).toBe('craft_wire');
   const once = JSON.stringify(state);
   update();
   expect(JSON.stringify(state)).toEqual(once);
