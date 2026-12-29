@@ -145,27 +145,28 @@ it('defaults construction to deposits instead of demanding bulk wet regolith', (
   ).toBe(false);
 });
 
-it('gives the auger a non-circular bootstrap and funds the later extractor from ore', () => {
+it('gives the later auger a water-free assembly path and funds the later extractor from ore', () => {
   expect(planConstruction('water_extractor_01', {}).gather).toEqual({
     'Iron Ore': 6,
     Regolith: 2,
   });
   const tool = planCrafting('assemble_field_auger', {}, {}, 'field-bootstrap');
-  expect(tool.gather).toEqual({ Iron: 5, Regolith: 2 });
+  expect(tool.gather).toEqual({ Iron: 10, Regolith: 8 });
   expect(tool.steps.map((step) => step.recipeId)).toEqual(['craft_wire', 'assemble_field_auger']);
 });
 
 it('guides fresh players from field tools to ore, power and finite ice', () => {
   const quests = useQuestStore();
   const core = quests.objectives.filter((q) => !q.optional).map((q) => q.id);
-  expect(core.slice(0, 9)).toEqual([
+  expect(core.slice(0, 10)).toEqual([
+    'starter-shovel',
     'gather',
     'replicator',
     'first-wire',
-    'field-tools',
-    'ore-survey',
-    'ore-extraction',
     'power',
+    'ore-survey',
+    'field-tools',
+    'ore-extraction',
     'ice-access',
     'water',
   ]);
@@ -218,7 +219,7 @@ it('physically hauls both wet-process ingredients and never creates an unpaid ou
   expect(state.units.truck.motion?.odometer).toBeGreaterThan(0);
 });
 
-it('pays for a first field tool and ore-funded solar materials without starter water or silicon', async () => {
+it('pays for a later auger and ore-funded solar materials without starter water or silicon', async () => {
   const inv = useInventoryStore(),
     player = usePlayerStore().selfPlayerId!,
     b = useBuildingStore();
@@ -229,20 +230,22 @@ it('pays for a first field tool and ore-funded solar materials without starter w
     placedByPlayerId: player,
   });
   // These are the finite loose materials collected before the first mining tool.
-  await inv.addItem(player, createCraftedItem('iron', 5));
-  await inv.addItem(player, createCraftedItem('regolith', 2));
+  await inv.addItem(player, createCraftedItem('iron', 10));
+  await inv.addItem(player, createCraftedItem('regolith', 8));
   expect(b.getResourceCount('Water')).toBe(0);
   expect(b.getResourceCount('Silicon')).toBe(0);
   expect((await b.craftRecipe('craft_wire')).success).toBe(true);
+  expect((await b.craftRecipe('assemble_field_auger')).success).toBe(false);
+  useColonyStore().earn(22);
   expect((await b.craftRecipe('assemble_field_auger')).success).toBe(true);
   expect(b.getResourceCount('Iron')).toBe(0);
   expect(b.getResourceCount('Regolith')).toBe(0);
-  expect(b.getResourceCount('Wire')).toBe(2);
+  expect(b.getResourceCount('Wire')).toBe(0);
   expect(inv.items.find((i) => i.id === 'auger')?.quantity).toBe(1);
   // Recoveries from surveyed veins are then inputs to the real payment path.
   await inv.addItem(player, createCraftedItem('iron_ore', 10));
   await inv.addItem(player, createCraftedItem('silica_ore', 8));
-  const plan = planConstruction('solar_array_01', { 'Iron Ore': 10, 'Silica Ore': 8, Wire: 2 });
+  const plan = planConstruction('solar_array_01', { 'Iron Ore': 10, 'Silica Ore': 8 });
   expect(plan.gather).toEqual({});
   for (const step of plan.steps)
     expect((await b.craftRecipe(step.recipeId, step.batches)).success).toBe(true);

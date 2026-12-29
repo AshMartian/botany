@@ -97,9 +97,7 @@ class RegolithCollector implements InteractionHandler {
     const held = useInventoryStore().loadout?.hand?.id;
     if (
       this.pending ||
-      held === 'auger' ||
-      held === 'scanner' ||
-      held === 'survey_controller' ||
+      (held !== 'shovel' && held !== 'pickaxe') ||
       (held === 'pickaxe' && useExcavationToolStore().oreOnly) ||
       hit?.pickedMesh?.metadata?.volumetricTerrain
     )
@@ -261,8 +259,7 @@ class RegolithCollector implements InteractionHandler {
       const tool = inventoryStore.loadout.hand?.id;
       const outOfReach = () => mode && toolReach(hit, tool === 'pickaxe');
       const scoop = this.scoop(hit).item;
-      // Empty-hand collection is also a physical Dig quote. It shares shovel
-      // support/seam guards and cannot award an item without lowering ground.
+      // A tool strike must lower real ground before granting its item.
       const plan = this.plan(hit);
       if (!plan || typeof plan === 'string' || !plan.changed || outOfReach()) return;
       const { cost } = plan;

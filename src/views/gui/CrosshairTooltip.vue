@@ -33,12 +33,13 @@
           unavailable: action.disabled,
           'blocked-target':
             action.disabled &&
-            !action.resourceItemId &&
+            !displayAction(action).resourceItemId &&
             (placement || action.icon === 'terrain' || action.icon === 'collect'),
-          'resource-action': action.resourceItemId,
+          'resource-action': displayAction(action).resourceItemId,
         }"
         type="button"
         :disabled="action.disabled"
+        :aria-busy="action.cooldown?.pending || undefined"
         :aria-label="action.text"
         :aria-description="action.detail"
         :aria-keyshortcuts="action.disabled ? undefined : shortcut(action.key) || undefined"
@@ -55,19 +56,26 @@
         @blur="releaseButtonKeys"
       >
         <ActionFeedback :action="action" />
-        <WorldBuildIcon v-if="!action.resourceItemId" :name="action.icon || 'info'" />
+        <span
+          v-if="(!action.disabled && shortcut(action.key)) || feedbackFor(action).remainingMs > 0"
+          class="action-status"
+        >
+          <small
+            v-if="feedbackFor(action).remainingMs > 0"
+            class="cooldown-countdown"
+            aria-hidden="true"
+            >{{ cooldownLabel(feedbackFor(action).remainingMs) }}</small
+          >
+          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+        </span>
         <span class="copy">
-          <ActionLabel class="text" :action="action" />
+          <ActionLabel class="text" :action="displayAction(action)" />
           <small v-if="action.detail">{{ action.detail }}</small>
         </span>
-        <span class="action-status">
-          <small v-if="feedback.remainingMs > 0" class="cooldown-countdown" aria-hidden="true">{{
-            cooldownLabel()
-          }}</small>
-          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{
-            shortcut(action.key)
-          }}</kbd>
-        </span>
+        <WorldBuildIcon
+          v-if="!displayAction(action).resourceItemId"
+          :name="action.icon || 'info'"
+        />
       </button>
     </template>
     <div
@@ -75,8 +83,8 @@
       class="tooltip-content resource-action completed-resource-action"
       aria-label="Completed resource action"
     >
-      <span class="copy"><ActionLabel class="text" :action="completedOnly" /></span>
       <span class="action-status" aria-hidden="true">✓</span>
+      <span class="copy"><ActionLabel class="text" :action="completedOnly" /></span>
     </div>
     <span
       v-if="receiptAnnouncement"
@@ -93,7 +101,7 @@ import MachineGlance from './MachineGlance.vue';
 import ActionFeedback from './ActionFeedback.vue';
 import ActionLabel from './ActionLabel.vue';
 import {
-  actionFeedback,
+  actionCooldown,
   cooldownLabel,
   resourceReceipt,
   resourceFeedbackKey,
@@ -145,13 +153,28 @@ export default defineComponent({
       !isGameplayInputBlocked() &&
       !action.disabled &&
       interactions.value.some((current) => actionToken(current) === actionToken(action));
+    const matchesReceipt = (action: PlayerState['interactions'][number]) => {
+      const receipt = resourceReceipt.action;
+      return (
+        !!receipt &&
+        resourceFeedbackKey(action, receipt.resourceItemId) === resourceFeedbackKey(receipt)
+      );
+    };
+    const displayAction = (action: PlayerState['interactions'][number]) =>
+      matchesReceipt(action) && resourceReceipt.action
+        ? {
+            ...action,
+            resourceItemId: resourceReceipt.action.resourceItemId,
+            resourceDelta: resourceReceipt.action.resourceDelta,
+          }
+        : action;
     const completedOnly = computed(() => {
       const receipt = resourceReceipt.action;
       if (
         !receipt ||
         isGameplayInputBlocked() ||
         buildings.isPlacing ||
-        interactions.value.some((a) => resourceFeedbackKey(a) === resourceFeedbackKey(receipt))
+        interactions.value.some(matchesReceipt)
       )
         return null;
       return {
@@ -168,7 +191,8 @@ export default defineComponent({
       interactions,
       touchActions,
       actionToken,
-      feedback: actionFeedback,
+      feedbackFor: actionCooldown,
+      displayAction,
       cooldownLabel,
       resourceReceipt,
       completedOnly,
@@ -212,7 +236,7 @@ export default defineComponent({
         if (canUseAction(action)) crosshairService.interact(action.key);
       },
       working: computed(() =>
-        ['pickaxe', 'shovel'].includes(useInventoryStore().loadout.hand?.id ?? '')
+        ['pickaxe', 'shovel', 'auger'].includes(useInventoryStore().loadout.hand?.id ?? '')
       ),
     };
   },
@@ -302,11 +326,7 @@ export default defineComponent({
     cursor: pointer;
     user-select: none;
     -webkit-touch-callout: none;
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr) auto;
-    &.resource-action {
-      grid-template-columns: minmax(0, 1fr) auto;
-    }
+    display: flex;
     align-items: center;
     gap: 8px;
     margin-bottom: 4px;
@@ -321,7 +341,8 @@ export default defineComponent({
       text-align: right;
       display: flex;
       align-items: center;
-      justify-content: flex-end;
+      justify-content: center;
+      flex: none;
     }
     .cooldown-countdown {
       color: #caffec;
@@ -355,11 +376,13 @@ export default defineComponent({
       color: #91e7e4;
       width: 17px;
       height: 17px;
+      flex: none;
     }
     .copy {
       min-width: 0;
       display: grid;
       gap: 2px;
+      flex: 1;
     }
     small {
       color: #b8d5e4;

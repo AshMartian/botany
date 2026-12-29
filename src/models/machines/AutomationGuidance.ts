@@ -7,11 +7,16 @@ export function gatheringAdvice(name: string): string {
       return 'Feed a Mycelium Bed to 35% quality, then collect a spore at 42 research points or harvest a mature living dome.';
     case 'soil':
       return 'Supply regolith to a Soil Reclaimer or dig along a mycelium network.';
+    case 'iron':
+      return 'Collect loose surface Iron. A Pickaxe also mines fixed iron deposits; surveyed Iron Ore is the later refining route.';
+    case 'aluminium':
+    case 'aluminum':
+      return 'Collect pale layered surface Aluminium; loose pieces need no tool. Alternatively recover 1 Aluminium from 8 Regolith at Terr-B without water, silicon or an external power grid.';
     case 'regolith':
-      return 'Gather surface Regolith to start. For repeat collection, power Terr-C on a fresh site and haul its output to Storage with Terr-D.';
+      return 'Hand-craft a Survey Shovel from 2 loose Iron, equip it and dig surface Regolith to start. For repeat collection, power Terr-C on a fresh site and haul its output to Storage with Terr-D.';
     case 'iron ore':
     case 'silica ore':
-      return 'Survey from Terr-A within 48 m. Power Terr-C beside a known vein, 6–24 m from its marker, assign that vein in its console, then haul raw ore to Storage and refine it in a processor.';
+      return 'Equip a Portable Scanner and survey the ground. Recover ore with a Field Auger, or power Terr-C beside a known vein, 6–24 m from its marker, assign that vein in its console, then haul raw ore to Storage and refine it in a processor.';
     case 'water ice':
     case 'frozen co₂':
     case 'frozen co2':

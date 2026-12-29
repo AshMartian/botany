@@ -29,7 +29,7 @@ function build(blueprintId: string, id = blueprintId) {
   });
 }
 
-it('guides a funded starter through both tools and every solar component without a duplicate batch', async () => {
+it('guides a funded starter through wire, silicon-free wind parts and a scanner without duplicate batches', async () => {
   const b = useBuildingStore(),
     q = useQuestStore(),
     inventory = useInventoryStore();
@@ -47,28 +47,28 @@ it('guides a funded starter through both tools and every solar component without
   build('replicator_01');
   expect(activeIds(q.objectives, q.next)).toEqual(['first-wire']);
   expect(plan.value?.gather).toEqual({ Iron: 2 });
-  await add('iron', 7);
-  await add('regolith', 4);
+  await add('iron', 2);
   await craft('craft_wire', 1);
-  await craft('assemble_field_auger', 1);
+  expect(q.next?.id).toBe('power');
+  await add('iron', 6);
+  await add('aluminium', 4);
+  await add('regolith', 4);
+  expect(plan.value?.gather).toEqual({});
+  await craft('craft_rotor_blade', 2);
+  await craft('craft_alternator', 1);
+  await craft('craft_wire', 1);
+  expect(plan.value?.steps).toEqual([]);
+  expect(b.getResourceCount('Alternator')).toBe(1);
+  expect(b.getResourceCount('Rotor Blade')).toBe(4);
+  expect(b.getResourceCount('Wire')).toBe(4);
+  expect(b.getResourceCount('Silicon')).toBe(0);
+  // The separate paid wind test covers construction; keep following the guide here.
+  q.completed.push('power');
+  await add('iron', 2);
+  await add('regolith', 2);
   await craft('craft_scanner', 1);
   expect(q.next?.cue).toBe('scanner');
-  expect(b.getResourceCount('Wire')).toBe(1);
-  // Survey and mining are simulated here. Every recipe uses the real inventory transaction.
-  q.completed.push('ore-survey', 'ore-extraction');
-  expect(q.next?.id).toBe('power');
-  expect(plan.value?.gather).toEqual({ 'Iron Ore': 10, 'Silica Ore': 8 });
-  await add('iron_ore', 10);
-  await craft('refine_iron_ore', 5);
-  await craft('craft_wire', 2);
-  await add('silica_ore', 8);
-  await craft('refine_silica_ore', 4);
-  await craft('craft_silicon_wafer', 2);
-  await craft('craft_solar_cell', 2);
-  expect(plan.value?.steps).toEqual([]);
-  expect(b.getResourceCount('Photovoltaic Cell')).toBe(2);
   expect(b.getResourceCount('Wire')).toBe(3);
-  expect(b.getResourceCount('Iron')).toBe(1);
 });
 
 it('waits for stored water, storage, a finished order and generation before recommending Terr-C', () => {
@@ -126,6 +126,7 @@ it('skips gathered stock at 300 m, then reopens just the unpaid portion without 
   const inventory = useInventoryStore();
   await inventory.initializeInventory('supply');
   await inventory.addItem('supply', productionItem('iron', 5));
+  await inventory.addItem('supply', productionItem('shovel'));
   build('storage_depot_01', 'near');
   build('storage_depot_01', 'far');
   b.placedBuildings[0].position.x = 300;

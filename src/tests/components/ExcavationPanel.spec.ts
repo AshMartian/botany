@@ -16,7 +16,7 @@ beforeEach(() => setActivePinia(createPinia()));
 it('shows a crafting hint before ownership and only enables a selected, ready auger', async () => {
   const view = render(ExcavationPanel),
     tool = useExcavationToolStore();
-  expect(view.getByText(/Craft at a Replicator/)).toBeTruthy();
+  expect(view.getByText(/level 3.*8 iron, 3 wire and 8 regolith/)).toBeTruthy();
   expect(view.queryByRole('switch')).toBeNull();
   useInventoryStore().items = [
     {
@@ -59,7 +59,7 @@ it('updates the shared radius through a labelled slider and bounds direct values
   ];
   const view = render(ToolSettingsOverlay),
     tool = useExcavationToolStore();
-  expect(tool.radius).toBe(1.5);
+  expect(tool.radius).toBe(0.75);
   await fireEvent.update(view.getByRole('slider'), '2.25');
   expect(tool.radius).toBe(2.25);
   expect(view.getByRole('slider').getAttribute('aria-valuetext')).toBe('2.25 m');

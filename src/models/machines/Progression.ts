@@ -73,9 +73,11 @@ export function planMaterials(
       });
     // First tools use finite loose iron. Real ice-derived water is planned only
     // when available; dry soil must not become a bootstrap water source.
-    const fieldMaterial = mode === 'field-bootstrap' && (key === 'iron' || key === 'water');
+    const surfaceAluminium = key === 'aluminium';
+    const fieldMaterial =
+      surfaceAluminium || (mode === 'field-bootstrap' && (key === 'iron' || key === 'water'));
     const ready = recipes.find(
-      (r) => (!fieldMaterial || r.inputs.Regolith === undefined) && funded(r)
+      (r) => (!fieldMaterial || surfaceAluminium || r.inputs.Regolith === undefined) && funded(r)
     );
     const recipe = fieldMaterial
       ? ready

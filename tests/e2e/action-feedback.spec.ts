@@ -266,15 +266,17 @@ test.describe('wide action rows', () => {
           width: b.width,
           available: p.width - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight) - 2,
           textIconGap: icon.left - text.right,
-          keyGap: b.right - key.right,
-          padding: parseFloat(style.paddingRight),
-          iconKeyGap: key.left - icon.right,
+          keyGap: key.left - b.left,
+          padding: parseFloat(style.paddingLeft),
+          keyTextGap: text.left - key.right,
+          iconGap: b.right - icon.right,
         };
       });
       expect(Math.abs(geometry.width - geometry.available)).toBeLessThan(3);
       expect(geometry.textIconGap).toBeGreaterThanOrEqual(12);
-      expect(geometry.iconKeyGap).toBeGreaterThanOrEqual(12);
+      expect(geometry.keyTextGap).toBeGreaterThanOrEqual(12);
       expect(geometry.keyGap).toBeLessThanOrEqual(geometry.padding + 2);
+      expect(geometry.iconGap).toBeLessThanOrEqual(geometry.padding + 9);
       await info.attach('wide-row-' + viewport.width, {
         body: JSON.stringify(geometry),
         contentType: 'application/json',

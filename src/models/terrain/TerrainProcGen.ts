@@ -75,10 +75,10 @@ export default class TerrainProcGen {
         const { resourceType, isLoose } = mesh.metadata;
         if (
           !isLoose &&
-          resourceType === 'iron' &&
+          (resourceType === 'iron' || resourceType === 'aluminium') &&
           this.inventoryStore.loadout.hand?.id === 'pickaxe'
         )
-          return ['Mine iron · up to 2', 'F'];
+          return [`Mine ${resourceType} · up to 2`, 'F'];
         const verb = isLoose ? 'Collect' : 'Mine';
         return [`${verb} ${resourceType}`, 'F'];
       },
@@ -87,7 +87,7 @@ export default class TerrainProcGen {
         const meta = hit?.pickedMesh?.metadata;
         const bonus =
           !meta?.isLoose &&
-          meta?.resourceType === 'iron' &&
+          (meta?.resourceType === 'iron' || meta?.resourceType === 'aluminium') &&
           this.inventoryStore.loadout.hand?.id === 'pickaxe';
         return [
           {
@@ -109,7 +109,7 @@ export default class TerrainProcGen {
         if (spawner) {
           const playerId = usePlayerStore().selfPlayerId || 'local_player';
           if (
-            resourceType === 'iron' &&
+            (resourceType === 'iron' || resourceType === 'aluminium') &&
             !mesh.metadata.isLoose &&
             this.inventoryStore.loadout.hand?.id === 'pickaxe'
           ) {

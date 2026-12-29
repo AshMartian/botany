@@ -9,6 +9,8 @@ import {
   DomeSpore,
   Concrete,
   Iron,
+  Aluminium,
+  Alternator,
   IronOre,
   SilicaOre,
   Silicon,
@@ -35,6 +37,8 @@ export type CraftableItemId =
   | 'survey_scout'
   | 'concrete'
   | 'iron'
+  | 'aluminium'
+  | 'alternator'
   | 'iron_ore'
   | 'silica_ore'
   | 'slag'
@@ -121,6 +125,10 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
     case 'silica_ore':
       return new SilicaOre(safeQuantity).serialize();
     case 'survey_scout': return new SurveyScout(safeQuantity).serialize();
+    case 'aluminium':
+      return new Aluminium(safeQuantity).serialize();
+    case 'alternator':
+      return new Alternator(safeQuantity).serialize();
     case 'iron':
       return new Iron(safeQuantity).serialize();
     case 'silicon':
@@ -271,15 +279,15 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     id: 'assemble_field_auger',
     name: 'Assemble Field Auger',
     description:
-      'Build a mechanical auger head and wired mount using Terr-A’s existing controller. This first prospecting tool needs no silicon or water. The electronic build remains compatible with existing production lines.',
+      'Level 3 upgrade after shovel work and surveying. Assemble a heavy mechanical auger at Terr-B without requiring buried silicon or water.',
     category: 'terrain',
-    tier: 1,
-    level: 1,
-    inputs: { Iron: 3, Wire: 1, Regolith: 2 },
+    tier: 2,
+    level: 3,
+    inputs: { Iron: 8, Wire: 3, Regolith: 8 },
     outputItemId: 'auger',
     outputQuantity: 1,
     requiresBuildingId: 'replicator_01',
-    tags: ['Tool', 'hand', 'Excavation', 'Field Bootstrap'],
+    tags: ['Tool', 'hand', 'Excavation', 'Upgrade'],
   },
   {
     id: 'craft_survey_scout', name: 'Craft Survey Scout', category: 'terrain', tier: 2, level: 2,
@@ -299,7 +307,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
       inputs: gear.inputs,
       outputItemId: id,
       outputQuantity: 1,
-      requiresBuildingId: 'replicator_01',
+      requiresBuildingId: id === 'shovel' ? undefined : 'replicator_01',
       tags: [
         'Tool',
         gear.slot,
@@ -352,6 +360,32 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     tags: ['Component', 'Solar', 'Power'],
   },
   {
+    id: 'recover_aluminium',
+    name: 'Recover Aluminium from Regolith',
+    description: 'Recover one aluminium from 8 regolith in Terr-B. Its internal RTG supplies the process; no water, silicon or external power grid is required. Surface aluminium deposits offer a faster route.',
+    category: 'colony',
+    tier: 1,
+    level: 1,
+    inputs: { Regolith: 8 },
+    outputItemId: 'aluminium',
+    outputQuantity: 1,
+    requiresBuildingId: 'replicator_01',
+    tags: ['Refining', 'Metal', 'Wind', 'Power'],
+  },
+  {
+    id: 'craft_alternator',
+    name: 'Craft Alternator',
+    description: 'Wind aluminium generator coils at Terr-B. A mechanical route to wind power without a silicon wafer or Power Core.',
+    category: 'colony',
+    tier: 1,
+    level: 1,
+    inputs: { Aluminium: 4, Wire: 2 },
+    outputItemId: 'alternator',
+    outputQuantity: 1,
+    requiresBuildingId: 'replicator_01',
+    tags: ['Component', 'Wind', 'Power', 'Mechanical'],
+  },
+  {
     id: 'craft_power_core',
     name: 'Craft Power Core',
     description:
@@ -382,7 +416,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
       'Prefabricate a portable Wind Turbine kit ready to deploy directly from your inventory.',
     category: 'colony',
     tier: 2,
-    inputs: { 'Rotor Blade': 3, 'Power Core': 1, Wire: 2 },
+    inputs: { 'Rotor Blade': 3, Alternator: 1, Wire: 2 },
     outputItemId: 'wind_turbine_kit',
     outputQuantity: 1,
     tags: ['Kit', 'Placeable', 'Power', 'Wind'],

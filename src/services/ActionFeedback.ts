@@ -1,4 +1,4 @@
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import type { WorldAction } from '@/stores/playerStore';
 
 export type ResourceChange = { itemId: string; delta: number };
@@ -77,6 +77,54 @@ export const actionFeedback = reactive({
   remainingMs: 0,
 });
 let tick: ReturnType<typeof setInterval> | undefined;
+const providerNow = ref(Date.now());
+let providerTick: ReturnType<typeof setInterval> | undefined;
+let providerEnd = 0;
+
+/** Only offered actions keep the provider clock awake. This never changes authority. */
+export function observeActionCooldowns(actions: readonly Pick<WorldAction, 'cooldown'>[]): void {
+  const now = Date.now();
+  const end = actions.reduce((latest, action) => {
+    const readyAt = action.cooldown?.readyAt ?? 0;
+    return Number.isFinite(readyAt) && readyAt > now ? Math.max(latest, readyAt) : latest;
+  }, 0);
+  if (end === providerEnd) return;
+  clearInterval(providerTick);
+  providerTick = undefined;
+  providerEnd = end;
+  providerNow.value = now;
+  if (end)
+    providerTick = setInterval(() => {
+      providerNow.value = Date.now();
+      if (providerNow.value >= providerEnd) {
+        clearInterval(providerTick);
+        providerTick = undefined;
+        providerEnd = 0;
+      }
+    }, 100);
+}
+
+export function actionCooldown(
+  action: Pick<WorldAction, 'key' | 'text' | 'targetId' | 'cooldown'>
+) {
+  const own = action.cooldown;
+  const matches = actionFeedback.identity === actionIdentity(action);
+  if (own && !own.pending) {
+    const remainingMs = Number.isFinite(own.readyAt)
+      ? Math.max(0, own.readyAt - providerNow.value)
+      : 0;
+    return {
+      remainingMs,
+      durationMs: Math.max(1, Number.isFinite(own.durationMs) ? own.durationMs : 0, remainingMs),
+      sequence: own.readyAt,
+    };
+  }
+  return {
+    remainingMs: matches ? actionFeedback.remainingMs : 0,
+    durationMs: Math.max(1, actionFeedback.durationMs),
+    sequence: actionFeedback.sequence,
+  };
+}
 export function clearActionFeedback(): void {
   clearInterval(tick);
   tick = undefined;
@@ -102,6 +150,6 @@ export function showActionFeedback(
   }, 100);
 }
 
-export function cooldownLabel(): string {
-  return (Math.ceil(actionFeedback.remainingMs / 100) / 10).toFixed(1) + 's';
+export function cooldownLabel(remainingMs = actionFeedback.remainingMs): string {
+  return (Math.ceil(remainingMs / 100) / 10).toFixed(1) + 's';
 }

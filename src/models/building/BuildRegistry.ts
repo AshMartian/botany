@@ -270,8 +270,8 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'wind_turbine_01',
       'Wind Turbine',
-      'Tall atmospheric turbine generating dependable wind power day and night.',
-      { 'Rotor Blade': 3, 'Power Core': 1, Wire: 2 },
+      'Silicon-free wind power: rotor blades and an aluminium Alternator generate 18 kW day and night. Craft at Terr-B from surface metals or recovered aluminium.',
+      { 'Rotor Blade': 3, Alternator: 1, Wire: 2 },
       '',
       Vector3.Zero(),
       {

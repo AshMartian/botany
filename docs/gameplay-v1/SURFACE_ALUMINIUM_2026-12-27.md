@@ -1,0 +1,11 @@
+# Surface aluminium
+
+Aluminium appears as pale, broad, layered mineral rock with blue-grey flecks, separate from dark rusty iron. Each scene spawner shares one procedural 256-pixel albedo, tangent normal and occlusion/roughness/metallic texture set. Data-only chunk generation creates no textures, loaders or physics polling. Disposal releases the shared material and textures.
+
+Every non-polar resource chunk generates 4–8 aluminium nodes, including at least two loose hand pickups. Iron retains its original seeded distribution of 1–5 possible nodes. Fixed aluminium deposits use the existing metal extraction provider: a pickaxe can recover two units per successful strike, capped by real stock and available inventory capacity. Completion reports identify aluminium and the actual accepted amount.
+
+Old saved chunks append only deterministic aluminium IDs once, with a persisted optional `aluminiumVersion: 1`. Previously mined iron/water, remaining quantities, native height edits, base grids and splat overrides are retained. Concurrent streaming shares the append. If that save fails, the old resource list is restored and a later request can retry; no partially migrated list is exposed for spawning. Mined aluminium nodes remain recorded after reload and are not regenerated.
+
+Validation on the combined economy dependency: TypeScript passed; 13 focused tests passed for generation, old-save append/reload, save failure/retry, concurrent pickup, finite partial-capacity extraction, normal-mapped shared material ownership, data-only generation and the silicon-free wind pipeline. Scoped lint passed without new warnings. A Chromium/SwiftShader visual lab rendered both real materials without page errors; a loaded game naturally spawned six aluminium nodes and its ordinary resource provider collected exactly one loose unit, reported +1, persisted the mined node and disposed its mesh. This browser check calls the resource provider directly; it does not claim touch targeting or calibrated performance.
+
+If an optional aluminium append cannot be saved, the original resource list is returned for normal spawning. Existing iron and water remain available; unsaved aluminium is withheld and the absent version marker allows a later retry.

@@ -57,8 +57,8 @@ it('keeps portable kits searchable without an extra kit filter', async () => {
   const ui = render(BuildMenu);
   expect(ui.queryByTestId('recipe-card-craft_solar_array_kit')).toBeNull();
   expect(ids(ui.container, 'recipe-card-').slice(0, 2)).toEqual([
+    'craft_shovel',
     'craft_wire',
-    'assemble_field_auger',
   ]);
   await fireEvent.update(ui.getByLabelText('Search recipes'), 'solar array kit');
   expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy();

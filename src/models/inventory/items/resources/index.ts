@@ -9,3 +9,5 @@ export { FrozenCO2 } from './FrozenCO2';
 
 export { IronOre } from './IronOre';
 export { SilicaOre } from './SilicaOre';
+
+export { Aluminium } from './Aluminium';

@@ -68,12 +68,11 @@ it('reads generation, exact draw and Terr-B internal power from real catalogs', 
 it('orders mechanical bootstrap, ore, power components and real ice before wet fallback and optional kits', () => {
   const recipes = CraftingRegistry.getAllRecipes();
   const ordered = orderRecipes(recipes);
-  expect(ordered.map((r) => r.id).slice(0, 5)).toEqual([
+  expect(ordered.map((r) => r.id).slice(0, 4)).toEqual([
+    'craft_shovel',
     'craft_wire',
-    'assemble_field_auger',
     'craft_scanner',
     'refine_iron_ore',
-    'refine_silica_ore',
   ]);
   expect(ordered).toHaveLength(recipes.length);
   const index = (id: string) => ordered.findIndex((r) => r.id === id);
@@ -89,16 +88,16 @@ it('orders mechanical bootstrap, ore, power components and real ice before wet f
   expect(index('craft_silicon_wafer')).toBeLessThan(index('craft_solar_cell'));
 });
 
-it('funds both starting tools from one batch of Wire before mining or pumping', () => {
-  const [wire, auger, scanner] = orderRecipes(CraftingRegistry.getAllRecipes());
-  const kit = [wire, auger, scanner];
+it('funds the starter shovel and scanner from basic materials while leaving the auger for level three', () => {
+  const [shovel, wire, scanner] = orderRecipes(CraftingRegistry.getAllRecipes());
+  const kit = [shovel, wire, scanner];
   const total = (name: string) => kit.reduce((n, recipe) => n + (recipe.inputs[name] ?? 0), 0);
   expect(new Set(kit.flatMap((recipe) => Object.keys(recipe.inputs)))).toEqual(
     new Set(['Iron', 'Regolith', 'Wire'])
   );
-  expect(wire.outputQuantity - total('Wire')).toBe(1);
-  const cost = `${total('Iron')} loose Iron + ${total('Regolith')} Regolith`;
-  expect(blueprintJourney('replicator_01').hint).toContain(cost);
-  expect(recipeJourney(wire).hint).toContain(cost);
+  expect(wire.outputQuantity - total('Wire')).toBe(2);
+  expect([total('Iron'), total('Regolith')]).toEqual([6, 2]);
+  expect(blueprintJourney('replicator_01').hint).toContain('Survey Shovel');
+  expect(recipeJourney(wire).hint).toContain('level 3');
   expect(recipeJourney(scanner).hint).toMatch(/Equip.*scan/i);
 });

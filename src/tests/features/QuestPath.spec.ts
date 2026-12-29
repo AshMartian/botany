@@ -30,7 +30,7 @@ const site = (id: string, blueprintId: string, x = 0) => ({
 });
 it('sends the player to the scanner recipe before an uncharted survey', () => {
   const q = useQuestStore();
-  q.completed = ['gather', 'replicator', 'field-tools'];
+  q.completed = ['starter-shovel', 'gather', 'replicator', 'power', 'field-tools'];
   expect(q.next?.recipeId).toBe('craft_scanner');
   useInventoryStore().items.push({
     ...new Tool('scanner').serialize(),

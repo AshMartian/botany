@@ -13,8 +13,9 @@ import { computed, type ComputedRef } from 'vue';
 import type { QuestObjective } from '@/stores/questStore';
 
 const gatheringHints: Record<string, string> = {
-  regolith: 'Use Interact on bare ground near your feet.',
+  regolith: 'Equip a Survey Shovel and use Interact on bare ground near your feet.',
   iron: 'Chip loose Iron from surface rocks.',
+  aluminium: 'Collect pale surface Aluminium, or recover it from 8 Regolith per unit at Terr-B.',
   iron_ore: 'Dig with the Field Auger or collect loose Iron.',
   silica_ore: 'Scan for Silica Ore and dig with the Field Auger.',
   water_ice: 'Bottle water from a tank or harvest polar ice with Terr-E.',

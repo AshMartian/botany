@@ -17,6 +17,7 @@
       </button>
     </div>
     <ToolSettingsOverlay />
+    <ResourceInspection />
     <CrosshairTooltip docked :placement="buildings.isPlacing && !buildings.worldBuild" />
   </div>
 </template>
@@ -26,6 +27,7 @@ import { siteIssue } from '@/services/PlacementFeedback';
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
+import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();
@@ -90,6 +92,30 @@ const actionError = computed(() => {
 .gameplay-action-dock > :deep(*) {
   flex-shrink: 0;
 }
+.gameplay-action-dock > :deep(.tool-overlay) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow: hidden;
+}
+.gameplay-action-dock :deep(.tool-title) {
+  flex: none;
+}
+.gameplay-action-dock :deep(.tool-overlay .settings) {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.gameplay-action-dock > :deep(.resource-inspection) {
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  pointer-events: auto;
+}
 :global(body:has(.touch-stop) .gameplay-action-dock) {
   --dock-bottom-space: 195px;
 }
@@ -102,22 +128,6 @@ const actionError = computed(() => {
   }
   .portrait-actions:has(.action-error) {
     overflow-y: auto;
-  }
-  .portrait-actions > :deep(.tool-overlay) {
-    display: flex;
-    flex-direction: column;
-    flex: 0 1 auto;
-    min-height: 44px;
-    overflow: hidden;
-  }
-  .portrait-actions :deep(.tool-title) {
-    flex: none;
-  }
-  .portrait-actions :deep(.tool-overlay .settings) {
-    flex: 0 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
   }
   .portrait-actions > :deep(.crosshair-tooltip) {
     flex: none;

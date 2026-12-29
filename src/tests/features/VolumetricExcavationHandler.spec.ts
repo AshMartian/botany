@@ -96,14 +96,31 @@ describe('manual excavation interaction safeguards', () => {
       ore: newOreState(),
       oreItems: {},
     });
-    await new VolumetricExcavationHandler().onInteract(hit());
+    const handler = new VolumetricExcavationHandler(),
+      report = vi.fn();
+    await handler.onInteract(hit(), 'F', report);
+    expect(report).toHaveBeenCalledExactlyOnceWith([{ itemId: 'regolith', delta: 3 }]);
     expect(production.data.excavation?.manualReadyAt).toBe(10003000);
     expect(
       inventory.items.filter((i) => i.id !== 'auger').reduce((n, item) => n + item.quantity, 0)
     ).toBe(3);
     production.data = JSON.parse(JSON.stringify(production.data));
+    vi.mocked(Date.now).mockReturnValue(10000500);
+    expect(handler.getActions()[0].cooldown).toMatchObject({ readyAt: 10003000, durationMs: 3000 });
     const reloaded = new VolumetricExcavationHandler();
-    expect(reloaded.getInteractionText()[0]).toMatch(/3s/);
+    expect(reloaded.getInteractionText()[0]).toBe('Bore');
+    expect(reloaded.getActions(hit())[0]).toMatchObject({
+      text: 'Bore',
+      disabled: true,
+      icon: 'auger',
+      cooldown: { readyAt: 10003000, durationMs: 2500 },
+    });
+    vi.mocked(Date.now).mockReturnValue(10001000);
+    expect(reloaded.getActions()[0].cooldown).toMatchObject({
+      readyAt: 10003000,
+      durationMs: 2500,
+    });
+    expect(reloaded.canInteract(hit())).toBe(true);
     await reloaded.onInteract(hit());
     expect(transact).toHaveBeenCalledTimes(1);
     expect(fake.cut).toHaveBeenCalledTimes(1);
@@ -129,6 +146,37 @@ describe('manual excavation interaction safeguards', () => {
     expect(useInventoryStore().items.map((i) => i.id)).toEqual(['auger']);
   });
 
+  it('keeps one disabled Bore offer during an asynchronous commit, blocks re-entry and clears pending on failure', async () => {
+    const production = useProductionStore();
+    let finish: (success: boolean) => void = () => undefined;
+    const transact = vi.spyOn(production, 'transact').mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const handler = new VolumetricExcavationHandler(),
+      report = vi.fn();
+    const pending = handler.onInteract(hit(), 'F', report);
+    expect(handler.canInteract(hit())).toBe(true);
+    expect(handler.getActions(hit())).toEqual([
+      expect.objectContaining({
+        text: 'Bore',
+        displayText: 'Bore',
+        icon: 'auger',
+        disabled: true,
+        cooldown: { readyAt: 0, durationMs: 0, pending: true },
+      }),
+    ]);
+    await handler.onInteract(hit(), 'F', report);
+    expect(transact).toHaveBeenCalledTimes(1);
+    finish(false);
+    await pending;
+    expect(handler.getActions(hit())[0]).toMatchObject({ text: 'Bore', disabled: false });
+    expect(handler.getActions(hit())[0].cooldown).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+  });
+
   it('awards no progression XP when a previewed grant fails to commit', async () => {
     const production = useProductionStore();
     const earn = vi.spyOn(useColonyStore(), 'earn');
@@ -149,7 +197,9 @@ describe('manual excavation interaction safeguards', () => {
       });
       return false;
     });
-    await new VolumetricExcavationHandler().onInteract(hit());
+    const report = vi.fn();
+    await new VolumetricExcavationHandler().onInteract(hit(), 'F', report);
+    expect(report).not.toHaveBeenCalled();
     expect(earn).not.toHaveBeenCalled();
     expect(production.data.excavation).toBeUndefined();
   });
