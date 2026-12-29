@@ -71,7 +71,7 @@ for (const screen of [
             width: box.width,
             height: box.height,
             background: style.backgroundColor,
-            iconColor: getComputedStyle(el.querySelector('svg')!).color,
+            iconColor: getComputedStyle(el.querySelector('svg') as SVGElement).color,
             opacity: style.opacity,
             clear: el.contains(
               document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
