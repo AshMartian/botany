@@ -207,7 +207,7 @@ const targetOptions = computed<IconSelectOption[]>(() => [
     description: count
       ? remaining + ' left · ' + count + (count === 1 ? ' reachable vein' : ' reachable veins')
       : target.state === 'exhausted'
-        ? 'Exhausted · survey nearby'
+        ? '0 left · 0 reachable veins'
         : 'No veins in reach · 6–24 m',
   })),
 ]);
@@ -219,7 +219,7 @@ const targetHint = computed(() => {
   if (!targetId.value) return !rows.value.length ? 'Survey with Terr-A to find ore.' : '';
   if (!selectedOre.value) return 'Choose another resource or survey nearby.';
   if (selectedOre.value.state === 'exhausted')
-    return 'All reachable veins exhausted. Survey nearby or switch resource.';
+    return 'Veins exhausted · switch resource or survey with Terr-A.';
   if (!selectedOre.value.assignable) return oreTargetHint(selectedOre.value);
   return (selectedGroup.value?.count ?? 0) > 1 ? 'Terr-C switches veins automatically.' : '';
 });

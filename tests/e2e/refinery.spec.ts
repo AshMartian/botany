@@ -46,6 +46,21 @@ test('set a dry-only goal, queue two products and resume ore-first automation', 
   await press('Add to queue');
   await expect.poll(read).toMatchObject({ recipeId: 'refine_iron_ore', batches: 1 });
   await press('Silicon');
+  const count = panel.getByRole('spinbutton');
+  await count.fill('7');
+  await page.getByRole('button', { name: 'Close building inspector', exact: true }).tap();
+  await expect(panel).toHaveCount(0);
+  await page.evaluate(async (id) => {
+    const path = '/src/stores/machineStore.ts';
+    (await import(path)).useMachineStore().openMachine(id, 'refinery_01');
+  }, mill);
+  await expect(panel.getByRole('button', { name: 'Silicon', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  await expect(count).toHaveValue('7');
+  await page.screenshot({ path: info.outputPath('draft.png') });
+  await count.fill('1');
   await press('Add to queue');
   await expect
     .poll(read)

@@ -34,7 +34,10 @@ const refinery = computed(() => props.site.blueprintId === REFINERY);
 const unit = computed(() => p.data.units[props.site.id]);
 const draft = computed(() => inspector.session(props.site.id).order);
 const settings = computed(() => unit.value?.refinery ?? starterRefinery);
-const metal = ref<Metal>('iron');
+const metal = computed(() => {
+  const batchGoal = metals.find((m) => m === draft.value.recipe);
+  return settings.value.auto ? settings.value.goal : (batchGoal ?? settings.value.goal);
+});
 const saving = ref(false),
   notice = ref(''),
   failed = ref(false);
@@ -62,12 +65,11 @@ watch(
   [() => props.site.id, () => p.ready],
   () => {
     if (!p.ready) return;
-    metal.value = settings.value.goal;
     notice.value = '';
     if (draft.value.initialized) return;
     Object.assign(draft.value, {
       initialized: true,
-      recipe: refinery.value ? '' : initialRecipe(props.site, unit.value),
+      recipe: refinery.value ? settings.value.goal : initialRecipe(props.site, unit.value),
       batches: 1,
     });
   },
@@ -81,6 +83,9 @@ const choice = computed(() =>
 );
 const selected = computed(() => CraftingRegistry.getById(choice.value));
 const live = computed(() => (unit.value?.batches ? unit.value.recipeId : undefined));
+const pendingOrders = computed(
+  () => (unit.value?.upcoming?.length ?? 0) + Number(!!live.value && !unit.value?.automatic)
+);
 const repeat = computed(
   () => unit.value?.repeatRecipe && CraftingRegistry.getById(unit.value.repeatRecipe)
 );
@@ -127,11 +132,17 @@ async function commit(action: () => Promise<boolean>, success?: string) {
     saving.value = false;
   }
 }
+watch(notice, (text, _, onCleanup) => {
+  if (!text || failed.value) return;
+  const timer = window.setTimeout(() => (notice.value = ''), 4000);
+  onCleanup(() => window.clearTimeout(timer));
+});
 function change(changes: Partial<RefinerySettings>) {
   return commit(() => p.configureRefinery(props.site.id, changes));
 }
 async function chooseMetal(value: Metal) {
-  if (!settings.value.auto || (await change({ goal: value }))) metal.value = value;
+  const order = draft.value;
+  if (!settings.value.auto || (await change({ goal: value }))) order.recipe = value;
 }
 function queue() {
   const n = draft.value.batches;
@@ -142,7 +153,7 @@ function queue() {
       refinery.value
         ? p.configureRefinery(id, {}, { goal: metal.value, batches: n })
         : p.configureProcessor(id, choice.value, n, 'append'),
-    'Queued ' + n + ' × ' + name(selected.value.outputItemId)
+    `Queued ${n} ${n === 1 ? 'batch' : 'batches'} · ${n * selected.value.outputQuantity} ${name(selected.value.outputItemId)}`
   );
 }
 function transfer(item: string, n: number, dir: 'deposit' | 'withdraw') {
@@ -162,13 +173,13 @@ function remember(value: string | number | boolean) {
           :aria-pressed="settings.auto"
           @click="change({ auto: true, goal: metal })"
         >
-          Auto
+          <WorldBuildIcon v-if="settings.auto" name="check" />Auto
         </button>
         <button :disabled="locked" :aria-pressed="!settings.auto" @click="change({ auto: false })">
-          Batches
+          <WorldBuildIcon v-if="!settings.auto" name="check" />Batches
         </button>
         <button aria-label="Queue" @click="$emit('queue')">
-          Queue {{ (unit?.upcoming?.length ?? 0) + Number(!!live && !unit?.automatic) || '' }}
+          <WorldBuildIcon name="supply" />Queue {{ pendingOrders || '' }}
         </button>
       </div>
       <div class="toggle">
@@ -180,7 +191,11 @@ function remember(value: string | number | boolean) {
           :aria-pressed="metal === m"
           @click="chooseMetal(m)"
         >
-          <ResourceItemIcon :item="m" decorative />{{ name(m) }}
+          <span class="product"
+            ><ResourceItemIcon :item="m" decorative /><WorldBuildIcon
+              v-if="metal === m"
+              name="check" /></span
+          >{{ name(m) }}
         </button>
       </div>
       <label v-if="metal !== 'aluminium'" class="fallback"
@@ -192,7 +207,10 @@ function remember(value: string | number | boolean) {
         />Use Regolith + Water if ore runs short</label
       >
       <small v-else>Dry recovery · 8 Regolith per Aluminium</small>
-      <small v-if="settings.auto">Auto · {{ name(settings.goal) }} after queued orders</small>
+      <small v-if="settings.auto && pendingOrders"
+        >{{ name(settings.goal) }} after {{ pendingOrders }}
+        {{ pendingOrders === 1 ? 'order' : 'orders' }}</small
+      >
     </template>
     <IconSelect
       v-else
@@ -268,14 +286,14 @@ function remember(value: string | number | boolean) {
           :aria-label="'Feed ' + name(feed.id) + ' by conveyor'"
           @click="$emit('connect', 'belt', false, feed.id)"
         >
-          <WorldBuildIcon name="belt" />
+          <WorldBuildIcon name="belt" />Belt
         </button>
         <button
           v-if="feed.id === 'water'"
           aria-label="Connect a Water Tank"
           @click="$emit('connect', 'pipe', false, 'water')"
         >
-          <WorldBuildIcon name="pipe" />
+          <WorldBuildIcon name="pipe" />Pipe
         </button>
       </div>
       <div class="route-row">
@@ -318,6 +336,21 @@ function remember(value: string | number | boolean) {
   gap: 6px;
   align-items: center;
   flex-wrap: wrap;
+}
+.product {
+  position: relative;
+  display: flex;
+}
+.product > svg {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #89e3e7;
+  color: #102331;
+  stroke-width: 3;
 }
 .toggle > * {
   flex: 1 1 auto;

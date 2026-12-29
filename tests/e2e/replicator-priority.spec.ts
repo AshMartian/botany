@@ -56,8 +56,14 @@ test('queue a blocked order and a ready one, then repeat automatically when idle
   await choose('craft_wire');
   await orders.getByRole('button', { name: 'Save order' }).tap();
   await expect.poll(read).toMatchObject({ recipe: 'craft_wire', skip: true });
+  await expect(
+    orders.getByRole('status').filter({ hasText: 'Queued 1 batch · 3 Wire' })
+  ).toBeVisible();
   await choose('craft_silicon_wafer');
   await orders.getByRole('button', { name: 'Add to queue' }).tap();
+  await expect(
+    orders.getByRole('status').filter({ hasText: 'Queued 1 batch · 2 Silicon Wafer' })
+  ).toBeVisible();
   await orders.getByRole('button', { name: 'Repeat when idle' }).tap();
   await expect.poll(read).toMatchObject({ repeat: 'craft_silicon_wafer' });
   await inspector.getByRole('button', { name: 'Queue', exact: true }).tap();
