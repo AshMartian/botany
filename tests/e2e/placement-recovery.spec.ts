@@ -1,11 +1,18 @@
+import { aimFieldKit } from './helpers/placementAim';
+import { captureUi } from './helpers/uiAudit';
 import { expect, test } from '@playwright/test';
+import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 import { ready } from './helpers/excavatorReview';
 
 test('a field kit over a mined sector gives one actionable hint and leaves no warning after cancel', async ({
   page,
+  context,
+  baseURL,
 }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  if (!baseURL) throw Error('The game URL is required');
+  await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
   await page.route('https://ashmartian.com/mars/patch_*.raw', (route) => {
     const body = Buffer.alloc(128 * 128 * 2);
     for (let i = 0; i < 128 ** 2; i++) body.writeUInt16LE(32768, i * 2);
@@ -32,12 +39,10 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
   });
   const controls = page.getByRole('status', { name: 'Placement controls' });
   const blocked = page.getByTestId('placement-reason');
-  const pitch = (angle: number) =>
-    page.evaluate((angle) => {
-      const head = window.scene.meshes.find((mesh) => mesh.name.startsWith('playerHead_'))!;
-      head.rotation.x = angle;
-    }, angle);
-  await pitch(0.16);
+  const aim = await aimFieldKit(page);
+  const pitch = (angle: number) => aim.evaluate((target, x) => (target.pitch = x), angle);
+  const turn = (yaw: number) => aim.evaluate((target, y) => (target.yaw = y), yaw);
+  await ready(page);
   await expect(controls.getByRole('button', { name: /^Build/ })).toBeEnabled();
   // Cut under the intact-looking surface at the real camera target. Let the
   // placement service discover the protected sector on its next frame.
@@ -72,30 +77,26 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
   await expect(page.getByText(/Choose untouched terrain|Terr-C’s active excavation/)).toHaveCount(
     0
   );
-  await page.screenshot({ path: info.outputPath('field-blocked.jpg'), quality: 95 });
+  await captureUi(page, info, 'field-blocked.jpg', 95);
   // Follow the suggestion on the actual camera, keeping the original kit.
-  const turn = (yaw: number) =>
-    page.evaluate((yaw) => {
-      const foot = window.scene.meshes.find((mesh) => mesh.name.startsWith('playerFoot_'))!;
-      foot.rotation.y = yaw;
-    }, yaw);
+  // Wait for the live clearance check before following its suggested bearing.
+  await expect(blocked).toContainText(/left|right/i);
   const hint = await blocked.innerText();
-  expect(hint).toMatch(/left|right/i);
   await turn(((/left/i.test(hint) ? -1 : 1) * Math.PI) / 2);
   await expect(controls.getByRole('button', { name: /^Build/ })).toBeEnabled();
-  await page.screenshot({ path: info.outputPath('clear-ground.jpg'), quality: 95 });
+  await captureUi(page, info, 'clear-ground.jpg', 95);
   await turn(0);
   await expect(blocked).toContainText('Excavation nearby');
   await pitch(-0.28);
   await expect(blocked).toContainText('Aim at the ground');
-  await pitch(0.16);
+  await pitch(0.13);
   await expect(blocked).toContainText('Excavation nearby');
   await page.keyboard.press('r');
   await page.keyboard.press('x');
   await expect(controls).toHaveCount(0);
   await expect(blocked).toHaveCount(0);
   await expect(page.locator('.crosshair-container')).toHaveText('+');
-  await page.screenshot({ path: info.outputPath('field-recovered.jpg'), quality: 95 });
+  await captureUi(page, info, 'field-recovered.jpg', 95);
   for (const exit of ['button', 'escape', 'drone']) {
     await page.evaluate((kit) => {
       const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties

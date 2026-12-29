@@ -76,10 +76,20 @@ it('moves the selected stack and modifier amounts without bulk controls', async 
   await fireEvent.click(iron, { ctrlKey: true });
   expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 1, 'deposit', undefined, stack.stackId);
   await fireEvent.click(iron);
-  await fireEvent.click(view.getByRole('button', { name: 'Move selected stack' }));
+  await fireEvent.click(view.getByRole('button', { name: /^(Store|Take) / }));
   expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 5, 'deposit', undefined, stack.stackId);
   await fireEvent.click(view.getByTestId('stock-here-iron'), { shiftKey: true });
   expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 4, 'withdraw');
+});
+it('moves the stack highlighted by the most recent modifier gesture', async () => {
+  carry('iron', 10);
+  const [, second] = useInventoryStore().items;
+  const view = open({ iron: 8 }, true);
+  await fireEvent.click(view.getByTestId('stock-pack-iron'));
+  await fireEvent.click(view.getByTestId('stock-pack-' + second.stackId), { shiftKey: true });
+  expect(view.getByTestId('stock-pack-' + second.stackId).getAttribute('aria-pressed')).toBe('true');
+  await fireEvent.click(view.getByRole('button', { name: /^(Store|Take) / }));
+  expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 5, 'deposit', undefined, second.stackId);
 });
 it('limits withdrawals to available pack space', async () => {
   const inventory = useInventoryStore();
@@ -91,7 +101,7 @@ it('limits withdrawals to available pack space', async () => {
   await fireEvent.click(view.getByTestId('stock-here-iron'));
   inventory.items[0].quantity++;
   await nextTick();
-  expect(view.getByRole<HTMLButtonElement>('button', { name: 'Move selected stack' }).disabled).toBe(true);
+  expect(view.getByRole<HTMLButtonElement>('button', { name: /^(Store|Take) / }).disabled).toBe(true);
 });
 it('protects inherited spores and guides the player to a valid withdrawal instead', async () => {
   carry('dome_spore', 1);

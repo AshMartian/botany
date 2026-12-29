@@ -2,6 +2,8 @@
 
 Start with one row. Paths are relative to the repo root. Names after → are symbols or headings. “Future” identifies an entry point for work that has no implementation yet.
 
+**Changing player UI or controls?** Start with the [design guide](docs/GAME_UI_DESIGN.md). Use [`$game-ui-audit`](.agents/skills/game-ui-audit/SKILL.md) before implementation and send the result to an independent [`game_ui_auditor`](.codex/agents/game-ui-auditor.toml) before release. This includes HUD, build previews, icons, styling and interactions outside Vue. [Review rationale and sources](docs/GAME_UI_AUDIT.md)
+
 | Task                                                 | Local starting points                                                                                                                                                                                                                                                                          | Optional reference                                                                                |
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | Local main, agent worktrees and automatic iPad releases | `AGENTS.md` · `scripts/release/local/status.sh` · `scripts/release/local/publish.sh` · `vite.app.config.ts` | [Ashbox setup, release checks and rollback](docs/LOCAL_IPAD_RELEASE.md) |

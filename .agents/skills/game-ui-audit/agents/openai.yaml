@@ -1,0 +1,4 @@
+interface:
+  display_name: "Terraform Together UI Audit"
+  short_description: "Review HUD clarity, shared controls and build flow"
+  default_prompt: "Use $game-ui-audit to review the changed game UI and report what a player would struggle with."

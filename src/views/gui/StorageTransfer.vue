@@ -58,9 +58,12 @@ const tabs = computed(
     ] as const
 );
 const selectedStack = ref<InventoryItemWithPosition>();
+const hasSelection = ref(false);
+const filtersOpen = ref(false);
+const selectedPack = computed(() => inventory.items.find((row) => row.stackId === selectedStack.value?.stackId && row.id === item.value));
 function selectTile(id: string, shelf: 'pack' | 'here', stack?: InventoryItemWithPosition) {
   if (arranging.value) choose(id);
-  else { selectedStack.value = stack; select(id, shelf); }
+  else { hasSelection.value = true; selectedStack.value = stack; select(id, shelf); }
 }
 function arrange(id: string, index: number) {
   if (saving.value) return;
@@ -173,7 +176,7 @@ function valid(direction: Direction) {
 const hint = computed(() => {
   if (props.compact) {
     if (source.value === 'deposit' && item.value === 'dome_spore' && protectedSpores.value) return 'Plant inherited spores directly to keep their traits.';
-    if (source.value === 'deposit' && carried.value[item.value] && !limits.value.deposit) return 'No space here.';
+    if (source.value === 'deposit' && storage.value.free > 0 && carried.value[item.value] && !limits.value.deposit) return 'No space here.';
     if (source.value === 'withdraw' && stock.value[item.value] && !limits.value.withdraw) return 'No pack space for this item.';
     return '';
   }
@@ -200,6 +203,8 @@ function maximum(direction: Direction) {
 function drop(id: string, shelf: 'pack' | 'here', { stack, slot, quantity: requested }: StockMove = {}) {
   if (!production.ready || saving.value || !items.value.includes(id)) return;
   if (hauler.value && shelf === 'pack') return;
+  hasSelection.value = true;
+  selectedStack.value = shelf === 'pack' ? stack : undefined;
   const plan = planDrop(id, shelf, requested === undefined ? quantity.value : Math.max(1, requested), stack);
   item.value = id;
   source.value = plan.direction;
@@ -245,6 +250,15 @@ async function transfer(direction: Direction, stackId?: string, slot?: number, p
 function transferLimit(id: string, shelf: 'pack' | 'here', count: number) {
   return Math.min(count, shelf === 'pack' ? (hauler.value ? 0 : loadLimit(id)) : collectLimit(id));
 }
+const selectedMoveLabel = computed(() => {
+  const shelf = source.value === 'deposit' ? 'pack' : 'here';
+  const count = shelf === 'pack' ? selectedPack.value?.quantity ?? 0 : stock.value[item.value] ?? 0;
+  const amount = transferLimit(item.value, shelf, count);
+  const name = getItemDisplayName(item.value);
+  return shelf === 'pack'
+    ? `Store ${amount ? amount + ' ' : ''}${name}`
+    : `Take ${amount ? amount + ' ' : ''}${name} to pack`;
+});
 function moveSelected() {
   const shelf = source.value === 'deposit' ? 'pack' : 'here';
   const stack = shelf === 'pack' ? inventory.items.find((row) => row.stackId === selectedStack.value?.stackId) : undefined;
@@ -272,7 +286,8 @@ function moveSelected() {
       </p>
       <p v-else-if="!hauler && !storage.free">Storage full. Collect items to make room.</p>
     </div>
-    <div class="groups" role="group" aria-label="Stored material groups">
+    <button type="button" class="group-trigger" :aria-expanded="filtersOpen" :aria-label="'Storage filters: ' + (tabs.find(tab => tab.id === filter)?.label ?? 'All')" @click="filtersOpen = !filtersOpen"><WorldBuildIcon name="grid" /> Filters <span class="filter-current">· {{ tabs.find(tab => tab.id === filter)?.label ?? 'All' }}</span></button>
+    <div class="groups" :class="{ 'filters-open': filtersOpen }" role="group" aria-label="Stored material groups">
       <template v-if="!arranging">
         <button
           type="button"
@@ -282,11 +297,12 @@ function moveSelected() {
           :aria-pressed="filter === tab.id"
           @click="
             filter = tab.id;
+            filtersOpen = false;
             message = '';
           "
         >
           <WorldBuildIcon :name="tab.icon" /><span>{{ tab.label }}</span
-          ><b>{{ tab.quantity }}</b>
+          ><b v-if="tab.id !== 'all'">{{ tab.quantity }}</b>
         </button>
       </template>
       <span v-else role="status">{{
@@ -300,6 +316,7 @@ function moveSelected() {
         :aria-pressed="arranging"
         @click="
           toggle();
+          if (!arranging) filtersOpen = false;
           message = '';
         "
       >
@@ -312,7 +329,7 @@ function moveSelected() {
     <StockView
       :stock="stock"
       :allowed="items"
-      :selected="arranging ? picked : item"
+      :selected="arranging ? picked : compact && source === 'deposit' && !selectedPack ? '' : item"
       :layout="layout"
       :here-label="filter === 'all' ? undefined : tabs.find((tab) => tab.id === filter)?.label"
       :reorder="filter === 'all'"
@@ -336,11 +353,13 @@ function moveSelected() {
         <template v-if="!saving && !message">
           <span v-if="hint" class="hint">{{ hint }}</span>
           <span v-else class="guide">{{
-            compact ? 'Drag stack · Shift half · Ctrl one' : storage.used ? 'Drag to transfer a stack' : 'Drop pack items into storage'
+            compact ? 'Tap or drag · Shift half · Ctrl one' : storage.used ? 'Drag to transfer a stack' : 'Drop pack items into storage'
           }}</span>
         </template>
       </div>
-      <button v-if="compact" type="button" class="move-selected" :disabled="saving || !limits[source] || (source === 'deposit' && !selectedStack)" @click="moveSelected">Move selected stack</button>
+      <template v-if="compact">
+        <button v-if="hasSelection && (source === 'withdraw' ? !!stock[item] : !!selectedPack)" type="button" class="move-selected" :disabled="saving || !limits[source] || (source === 'deposit' && !selectedPack)" @click="moveSelected">{{ selectedMoveLabel }}</button>
+      </template>
       <div v-else ref="controls" class="controls" role="group" aria-label="Bulk transfer">
         <IconSelect
           :model-value="item"
@@ -417,6 +436,7 @@ function moveSelected() {
 <style scoped>
 .storage-transfer {
   container-type: inline-size;
+  position: relative;
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -457,6 +477,9 @@ p,
 ul {
   margin: 0;
 }
+.group-trigger { display: flex; align-items: center; justify-content: center; gap: 4px; justify-self: start; min-height: 44px; min-width: 44px; padding: 4px 10px; border: 1px solid #35546a; border-radius: 7px; background: #112e40; color: #d9eff8; font: 600 12px system-ui; }
+.group-trigger svg { width: 16px; height: 16px; }
+.groups:not(.filters-open) { display: none; }
 .groups {
   gap: 5px;
   color: #bed5e4;
@@ -513,6 +536,12 @@ ul {
   .groups button.arrange {
     flex-direction: row;
   }
+}
+
+@media (max-height: 450px) {
+  .summary { padding-right: 50px; min-height: 44px; }
+  .group-trigger { position: absolute; right: 0; top: 0; display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 44px; min-width: 44px; padding: 4px; border: 1px solid #35546a; border-radius: 7px; background: #112e40; color: #d9eff8; font: 600 10px system-ui; }
+  .filter-current { display: none; }
 }
 .controls {
   display: grid;
@@ -585,7 +614,7 @@ ul {
   padding: 4px 10px;
   cursor: pointer;
 }
-.move-selected { min-height: 44px; border: 1px solid #5b9aab; border-radius: 7px; background: #183d4c; color: #d8f3ff; font: 600 14px system-ui; }
+.move-selected { justify-self: start; max-width: 100%; padding: 4px 12px; min-height: 44px; border: 1px solid #5b9aab; border-radius: 7px; background: #183d4c; color: #d8f3ff; font: 600 14px system-ui; }
 .move-selected:disabled { opacity: .5; }
 .feedback {
   font-size: 13px;

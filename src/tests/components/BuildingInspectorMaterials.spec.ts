@@ -49,7 +49,7 @@ it.each(['replicator_01', 'storage_depot_01', 'rover_pad_01', 'moxie_01'])(
     expect(
       view.getByText(blueprintId === 'storage_depot_01' ? 'In storage' : 'In buffer')
     ).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Move selected stack' })).toBeTruthy();
+    expect(view.queryByRole('button', { name: /^(Store|Take) / })).toBeNull();
   }
 );
 it('keeps transfer selection and source across arrivals and closing/reopening', async () => {
@@ -73,9 +73,7 @@ it('does not offer invalid inventories or arbitrary Service Depot deposits', asy
   await carry('iron', 4);
   const view = render(BuildingInventoryPanel, { props: { site: site('rover_pad_01') } });
   expect(view.queryByTestId('stock-pack-iron')).toBeNull();
-  expect((view.getByRole('button', { name: 'Move selected stack' }) as HTMLButtonElement).disabled).toBe(
-    true
-  );
+  expect(view.queryByRole('button', { name: /^(Store|Take) / })).toBeNull();
 });
 it('exposes cargo as withdraw-only and delegates recovery safeguards to the actual transfer authority', async () => {
   const target = site('hauler_01'),

@@ -43,11 +43,13 @@ const supported = computed(
 .building-inventory {
   min-width: 0;
 }
-.building-inventory :deep(.pack-grid) {
-  max-height: none;
-  overflow: visible;
+@media (min-height: 600px) {
+  .building-inventory :deep(.depot:not(.docked) .inventory-shelf .pack-grid) {
+    max-height: min(42dvh, 340px);
+  }
 }
 @media (max-width: 600px) {
+  .building-inventory :deep(.positioned ul) { max-width: 156px; }
   .building-inventory :deep(.racks) {
     grid-template-columns: minmax(0, 1fr);
   }

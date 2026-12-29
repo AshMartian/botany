@@ -208,3 +208,15 @@ it('retains ordinary journal positioning and expiry with no catalog popup', asyn
   await vi.advanceTimersByTimeAsync(10000);
   expect(notices.queue).toHaveLength(0);
 });
+
+it('defers notices behind a full-height building drawer and shows them after it closes', async () => {
+  const drawer = obstacle('building-drawer', rect(8, 8, 374, 828));
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(notices.queue).toHaveLength(1);
+  drawer.remove();
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+});

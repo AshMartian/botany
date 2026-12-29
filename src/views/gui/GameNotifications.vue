@@ -101,7 +101,7 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock, .catalog-popover';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock, .catalog-popover, .building-drawer';
 function position() {
   const el = stack.value;
   if (!el) return;
@@ -161,7 +161,7 @@ function position() {
         Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
   // Wait for a free lane instead of covering the preview or a full-height inspector.
-  const canDefer = catalog || document.querySelector('.world');
+  const canDefer = catalog || document.querySelector('.world, .building-drawer');
   slots.value = Math.max(canDefer ? 0 : 1, best.capacity);
   el.style.left = best.left + 'px';
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';

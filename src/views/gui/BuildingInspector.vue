@@ -198,7 +198,7 @@ watch(
   <section
     ref="root"
     class="building-inspector"
-    :class="{ collapsed: session.collapsed, expanded: session.expanded }"
+    :class="{ collapsed: session.collapsed, expanded: session.expanded, 'inventory-active': session.tab === 'inventory' }"
     data-testid="building-inspector"
     :aria-label="title + ' inspector'"
   >
@@ -504,5 +504,9 @@ footer span {
   footer {
     padding: 4px 8px;
   }
+  .inventory-active .inspector-heading p { display: none; }
+  .inventory-active nav { padding-block: 0; }
+  .inventory-active .inspector-content { padding: 4px 8px 8px; }
+  .inventory-active footer { display: none; }
 }
 </style>

@@ -124,6 +124,17 @@ test.describe('narrow drone rail', () => {
     await expect.poll(() => ironCounts(page)).toEqual([25, 13]);
     await expect(scope.getByTestId('storage-transfer-status')).toContainText('Items loaded.');
   });
+  test('touch can select and move stacks in either direction without dragging', async ({ page }) => {
+    const scope = await openStorage(page, 320);
+    const pack = scope.getByTestId('stock-pack-iron');
+    await pack.tap();
+    const move = scope.getByRole('button', { name: /^(Store|Take) / });
+    await move.tap();
+    await expect.poll(() => ironCounts(page)).toEqual([25, 13]);
+    await scope.getByTestId('stock-here-iron').tap();
+    await move.tap();
+    await expect.poll(() => ironCounts(page)).toEqual([38, 0]);
+  });
 });
 
 test('tank drags respect exact whole litres, reserved refill room and pending deliveries', async ({
@@ -200,6 +211,7 @@ test('depot slots swap locally, survive restocking and reload, and support tap p
   await ore.dragTo(slot(5));
   await expect(slot(5)).toContainText('4');
   await expect(slot(0)).toHaveText('');
+  await scope.getByRole('button', { name: /^Storage filters:/ }).click();
   await scope.getByRole('button', { name: 'Arrange storage' }).click();
   await iron.click();
   await scope.getByRole('button', { name: 'Move to slot 4', exact: true }).click();
@@ -229,9 +241,11 @@ test('depot slots swap locally, survive restocking and reload, and support tap p
     });
   });
   await expect(slot(3)).toHaveText('7');
+  await scope.getByRole('button', { name: /^Storage filters:/ }).click();
   await scope.getByRole('button', { name: /Fluids & ice/ }).click();
   await expect(iron).toHaveCount(0);
   await expect(here.getByTestId('stock-here-water')).toHaveText('8');
+  await scope.getByRole('button', { name: /^Storage filters:/ }).click();
   await scope.getByRole('button', { name: /^All ·/ }).click();
   await expect(slot(3)).toHaveText('7');
   await page.mouse.move(1, 1);
