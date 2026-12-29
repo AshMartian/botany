@@ -75,10 +75,10 @@ const EARTHWORKS_DEBOUNCE_MS = 160;
 const EARTHWORKS_MOVE_THRESHOLD_SQ = 0.25 * 0.25;
 const DEFAULT_FOOTPRINT_RADIUS = 2.0;
 const BUILDING_CLEARANCE_MARGIN = 0.25;
-const EXCAVATION_EARTHWORKS_MESSAGE =
-  'Choose untouched terrain for earthworks; existing foundation modules remain supported.';
-const EXCAVATION_SUPPORT_MESSAGE =
-  'Excavated ground cannot support this structure. Choose intact ground or mount a module on an existing foundation.';
+export const EXCAVATION_EARTHWORKS_MESSAGE =
+  'Excavation nearby. Move the preview away from the dig site.';
+export const EXCAVATION_SUPPORT_MESSAGE =
+  'Unstable ground. Move the supports clear of the excavation.';
 
 export function snapFoundation(
   sites: readonly {

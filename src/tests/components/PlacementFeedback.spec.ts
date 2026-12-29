@@ -5,15 +5,15 @@ import { render, fireEvent } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import Crosshair from '@/views/gui/Crosshair.vue';
 import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
-import type BuildingPlacementService from '@/services/BuildingPlacementService';
+import BuildingPlacementService, {
+  EXCAVATION_EARTHWORKS_MESSAGE as reason,
+} from '@/services/BuildingPlacementService';
 import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { productionItem } from '@/models/machines/Production';
-const reason =
-  'Choose untouched terrain for earthworks; existing foundation modules remain supported.';
 function renderHud() {
   return render({
     components: { Crosshair, GameplayActionDock },

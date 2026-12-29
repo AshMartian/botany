@@ -96,14 +96,23 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
   await expect(blocked).toHaveCount(0);
   await expect(page.locator('.crosshair-container')).toHaveText('+');
   await page.screenshot({ path: info.outputPath('field-recovered.jpg'), quality: 95 });
-  for (const exit of ['button', 'escape']) {
+  for (const exit of ['button', 'escape', 'drone']) {
     await page.evaluate((kit) => {
       const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
         .$pinia._s;
       stores.get('building').startPlacementFromInventory(kit, 'replicator_01');
     }, kit);
     await expect(blocked).toContainText('Excavation nearby');
-    if (exit === 'escape') await page.keyboard.press('Escape');
+    if (exit === 'drone') {
+      await page.keyboard.press('b');
+      await expect(page.getByTestId('world-place')).toBeDisabled();
+      await expect(page.getByTestId('next-build-step')).toContainText(
+        'Excavation nearby. Move the preview away from the dig site.'
+      );
+      await expect(blocked).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('section.world')).toHaveCount(0);
+    } else if (exit === 'escape') await page.keyboard.press('Escape');
     else if (info.project.use.hasTouch) {
       for (const name of ['Rotate', 'Cancel'])
         await controls.getByRole('button', { name }).tap({ timeout: 5000 });
