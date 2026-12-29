@@ -1,3 +1,5 @@
+import { recipeInputs } from '@/models/machines/Production';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import type { QuestObjective } from '@/stores/questStore';
 
 // One voluntary hint at a time. Leave every action (including purchases)
@@ -89,16 +91,39 @@ export function pointToObjective(goal: QuestObjective) {
       '[data-testid="storage-transfer"] [aria-label="Transfer item"]',
       '[data-testid="storage-transfer"] [data-testid^="stock-pack-"]:enabled',
     ]);
-  if (goal.orderRecipe || key === 'processing' || key === 'ore-refining') {
+  if (key === 'enable') return pointTo([cues.enable]);
+  if (goal.blueprintId === 'refinery_01') {
+    const recipe = goal.orderRecipe;
+    const product = recipe && CraftingRegistry.getById(recipe)?.outputItemId;
+    if (!recipe || !product) return pointTo([]);
+    const panel = '[data-testid="refinery-panel"]';
+    const button = 'button[aria-label="' + product[0].toUpperCase() + product.slice(1) + '"]';
+    const selected = panel + ':has(' + button + '[aria-pressed="true"])';
+    const auto = ' > .toggle:first-child > button:first-child';
+    // Choose the requested product before enabling Auto, so a previous
+    // product cannot start consuming the player's supplies.
+    const ready =
+      goal.cue === 'auto' ? selected + ':has(' + auto + '[aria-pressed="true"])' : selected;
+    const feeds = Object.keys(recipeInputs(recipe)).map(
+      (item) => ready + ' [data-resource="' + item + '"] button[aria-label^="Load "]:enabled'
+    );
+    return pointTo([
+      panel + ' ' + button + '[aria-pressed="false"]',
+      ...(goal.cue === 'auto' ? [selected + auto + '[aria-pressed="false"]:enabled'] : []),
+      ...feeds,
+    ]);
+  }
+  if (goal.orderRecipe) {
     const draft =
       '[data-testid="building-inspector"] [data-order-recipe="' + goal.orderRecipe + '"]';
     return pointTo([
       '[aria-label="Replicator tasks"] button:first-child[aria-pressed="false"]',
-      '[data-testid="station-inspector"] button[aria-label="Automatic recipe"]',
+      '[data-testid="replicator-orders"] button[aria-label="Automatic recipe"]',
       ...(goal.orderRecipe
         ? [
             draft + ' .recipe-routes button[aria-label^="Load "]:enabled',
-            draft + '[data-ready-to-start="true"] .order-actions > button:enabled',
+            draft +
+              '[data-ready-to-start="true"] [data-testid="replicator-orders"] button.primary:enabled',
             '[data-testid="building-inspector"] .order-suggestion',
           ]
         : []),

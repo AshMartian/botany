@@ -41,7 +41,7 @@ export function initialRecipe(site: Site, unit?: ProductionUnit): string {
     // Ignore unreadable or unavailable local preferences.
   }
   // A retained legacy order stays inspectable even when it is hidden from new choices.
-  if (unit?.recipeId && CraftingRegistry.getById(unit.recipeId)) return unit.recipeId;
+  if (unit?.recipeId && recipes.some(r=>r.id===unit.recipeId)) return unit.recipeId;
 
   const pack = packCounts();
   let partial, buffered;
@@ -52,7 +52,7 @@ export function initialRecipe(site: Site, unit?: ProductionUnit): string {
       buffered ??= recipe.id;
     if (inputs.some(([id]) => pack[id] > 0)) partial ??= recipe.id;
   }
-  return buffered ?? partial ?? 'refine_iron_ore';
+  return buffered ?? partial ?? 'craft_wire';
 }
 
 export function manualFeed(recipe: string, unit?: ProductionUnit) {

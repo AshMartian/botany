@@ -1,11 +1,8 @@
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { batchReady, nextOrderIndex, replicatorBatch } from '@/models/machines/ReplicatorBatch';
+import { isRefineryRecipe } from '@/models/building/CraftingRecipe';
+import { refiningRecipe, starterRefinery, type Metal } from '@/models/machines/Refinery';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
-import {
-  bufferCapacity,
-  recipeInputs,
-  stockSize,
-  type ProductionUnit,
-} from '@/models/machines/Production';
+import { bufferCapacity, stockSize, type ProductionUnit } from '@/models/machines/Production';
 import {
   BATCH_WEAR,
   PRODUCTION_CYCLE_SECONDS,
@@ -29,75 +26,103 @@ export function describeQueue(
   unit: ProductionUnit | undefined,
   enabled: boolean,
   power: number,
-  level: number
+  level: number,
+  refinery = false
 ) {
   const orders = processorOrders(unit);
   const stock = { ...unit?.stock };
   const machine = { condition: unit?.condition };
   const capacity = bufferCapacity('replicator_01');
-  const active = orders.findIndex((job) => !job.paused);
+  const skipBlocked = !refinery && (unit?.skipBlocked ?? (!orders.length || !!unit?.automatic));
   const stopped = !enabled ? 'Standby' : power <= 0 ? 'No power' : '';
+  const batches = orders.map((job) => replicatorBatch(job.recipeId, level));
+  const remaining = orders.map((job) => ({ ...job }));
+  let used = stockSize(stock);
+  // A Refinery reevaluates ore versus wet feed between cycles, never mid-batch.
+  const ready = (i: number) => {
+    const job = remaining[i];
+    if (refinery && !job.progress && isRefineryRecipe(job.recipeId)) {
+      const settings = unit?.refinery ?? starterRefinery;
+      const goal = batches[i].recipe?.outputItemId as Metal;
+      batches[i] = replicatorBatch(refiningRecipe(goal, stock, settings.allowRegolith), level);
+    }
+    return batchReady(batches[i], stock, used);
+  };
+  const candidates = () => nextOrderIndex(remaining, unit?.queueSlot ?? 0, skipBlocked, ready);
+  const active = candidates();
+  const canStart = active >= 0 && ready(active);
+  const names = batches.map((batch) => batch.recipe);
+  const times = orders.map(() => ({ seconds: 0, eta: '' }));
   let total = 0;
+  let next = -1;
+  function countCycle(index: number) {
+    const seconds = Math.ceil(
+      (PRODUCTION_CYCLE_SECONDS - (remaining[index].progress ?? 0) - 1e-9) /
+        ((power > 0 ? Math.min(1, power) : 1) * conditionFactor(machine.condition))
+    );
+    wear(machine, BATCH_WEAR);
+    times[index].seconds += seconds;
+    total += seconds;
+    remaining[index].progress = 0;
+  }
+
+  // Simulate actual runnable cycles only. A lower priority job may create
+  // the ingredient or free the slot that lets a higher priority job start.
+  for (let i = active; i >= 0 && ready(i); i = candidates()) {
+    if (i !== active && next < 0) next = i;
+    const batch = batches[i];
+    countCycle(i);
+    remaining[i].batches--;
+    if (!remaining[i].batches && !stopped) times[i].eta = duration(total);
+    for (const [id, n] of batch.inputs) stock[id] -= n;
+    for (const [id, n] of batch.outputs) stock[id] = (stock[id] ?? 0) + n;
+    used += batch.delta;
+  }
   let blocked = '';
   const rows = orders.map((job, index) => {
-    const recipe = CraftingRegistry.getById(job.recipeId);
-    const inputs = recipe ? Object.entries(recipeInputs(job.recipeId)) : [];
+    const { inputs, unavailable, delta } = batches[index];
+    const recipe = names[index];
+    const left = remaining[index].batches;
     const missing = inputs.flatMap(([id, amount]) => {
-      const needed = amount * job.batches - (stock[id] ?? 0);
+      const needed = amount * left - (stock[id] ?? 0);
       return needed > 0 ? [needed + ' ' + getItemDisplayName(id)] : [];
     });
-    const consumes = inputs.reduce((sum, [, n]) => sum + n, 0);
-    const delta = (recipe?.outputQuantity ?? 0) - consumes;
-    const excess = stockSize(stock) + (delta > 0 ? job.batches : 1) * delta - capacity;
-    const issue =
-      !recipe || recipe.retired
-        ? 'Recipe unavailable'
-        : recipe.level && recipe.level > level
-          ? 'Requires colony level ' + recipe.level
-          : missing.length
-            ? 'Need ' + missing.join(' + ')
-            : excess > 0
-              ? 'Clear ' + excess + (excess === 1 ? ' buffer slot' : ' buffer slots')
-              : '';
-    const progress = job.progress ?? 0;
+    const excess = used + (delta > 0 ? left : 1) * delta - capacity;
+    const issue = !left
+      ? ''
+      : unavailable ||
+        (missing.length
+          ? 'Need ' + missing.join(' + ')
+          : excess > 0
+            ? 'Clear ' + excess + (excess === 1 ? ' buffer slot' : ' buffer slots')
+            : '');
     const running = index === active;
-    const canStart =
-      recipe &&
-      !recipe.retired &&
-      (!recipe.level || recipe.level <= level) &&
-      inputs.every(([id, amount]) => (stock[id] ?? 0) >= amount) &&
-      stockSize(stock) + delta <= capacity;
     const state = job.paused
       ? 'Paused'
       : stopped ||
-        (running ? (canStart ? 'Processing' : 'Blocked') : blocked ? 'Waiting' : 'Queued');
-    let seconds = 0;
+        (running
+          ? canStart
+            ? 'Processing'
+            : 'Blocked'
+          : times[index].eta
+            ? 'Queued'
+            : issue
+              ? 'Blocked'
+              : 'Waiting');
     if (!job.paused) {
-      for (let i = 0; i < job.batches; i++) {
-        seconds += Math.ceil(
-          (PRODUCTION_CYCLE_SECONDS - (i ? 0 : progress) - 1e-9) /
-            ((power > 0 ? Math.min(1, power) : 1) * conditionFactor(machine.condition))
-        );
-        wear(machine, BATCH_WEAR);
-      }
-      total += seconds;
+      for (let i = 0; i < left; i++) countCycle(index);
       blocked ||= stopped || issue;
-      for (const [id, amount] of inputs)
-        stock[id] = Math.max(0, (stock[id] ?? 0) - amount * job.batches);
-      if (recipe && !recipe.retired)
-        stock[recipe.outputItemId] =
-          (stock[recipe.outputItemId] ?? 0) + recipe.outputQuantity * job.batches;
     }
     return {
       ...job,
+      automatic: !!unit?.automatic && index === 0,
       recipe,
       name: recipe?.name ?? job.recipeId,
-      progress,
+      progress: job.progress ?? 0,
       state,
       issue,
       running,
-      seconds,
-      eta: job.paused || blocked ? '' : duration(total),
+      ...times[index],
     };
   });
   const time = !rows.length
@@ -107,12 +132,13 @@ export function describeQueue(
       : (blocked ? 'Work ' : 'ETA ') + duration(total);
   return {
     rows,
+    skipBlocked,
     batches: orders.reduce((sum, job) => sum + job.batches, 0),
     stamp: queueStamp(orders),
     time,
     blocked,
     current: rows[active],
-    next: rows.find((row, i) => !row.paused && i > active),
+    next: rows[next],
   };
 }
 export type QueueView = ReturnType<typeof describeQueue>;

@@ -55,7 +55,7 @@ const progress = computed(() =>
       <span
         >{{ preview ? 'Recipe preview' : unit?.queueSlot === -1 ? 'Paused' : 'Live cycle' }} ·
         <b>{{ recipe?.name }}</b></span
-      ><span v-if="!preview">{{ unit?.batches ?? 0 }} left</span>
+      ><span v-if="!preview">{{ unit?.automatic ? 'Auto' : (unit?.batches ?? 0) + ' left' }}</span>
     </figcaption>
     <div class="flow-grid">
       <div class="flow-inputs">

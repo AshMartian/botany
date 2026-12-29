@@ -1,0 +1,407 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { recipeInputs, usedCapacity, bufferCapacity } from '@/models/machines/Production';
+import {
+  metals,
+  refineryRoutes,
+  starterRefinery,
+  refiningRecipe,
+  REFINERY,
+  type Metal,
+  type RefinerySettings,
+} from '@/models/machines/Refinery';
+import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
+import type { LineKind } from '@/models/building/SitePlan';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { initialRecipe, rememberRecipe } from './replicatorChoice';
+import { useStockTransferLimits } from './stockTransfer';
+import IconSelect from './IconSelect.vue';
+import QuantityControl from './QuantityControl.vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
+import RecipeRoutes from './RecipeRoutes.vue';
+import ProductionFlow from './ProductionFlow.vue';
+
+const props = defineProps<{ site: { id: string; blueprintId: string } }>();
+defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string]; queue: [] }>();
+const p = useProductionStore(),
+  inspector = useBuildingInspectorStore(),
+  colony = useColonyStore();
+const refinery = computed(() => props.site.blueprintId === REFINERY);
+const unit = computed(() => p.data.units[props.site.id]);
+const draft = computed(() => inspector.session(props.site.id).order);
+const settings = computed(() => unit.value?.refinery ?? starterRefinery);
+const metal = computed(() => {
+  const batchGoal = metals.find((m) => m === draft.value.recipe);
+  return settings.value.auto ? settings.value.goal : (batchGoal ?? settings.value.goal);
+});
+const saving = ref(false),
+  notice = ref(''),
+  failed = ref(false);
+const recipes = computed(() =>
+  CraftingRegistry.getAllRecipes()
+    .filter((r) => !r.requiresFactory && !r.poweredOnly)
+    .map((r) => ({
+      value: r.id,
+      label: r.name,
+      item: r.outputItemId,
+      description:
+        (r.level ?? 1) > colony.level
+          ? 'Unlocks at level ' + r.level
+          : Object.entries(r.inputs)
+              .map(([item, n]) => n + ' ' + item)
+              .join(' + ') +
+            ' → ' +
+            r.outputQuantity +
+            ' ' +
+            name(r.outputItemId),
+      disabled: (r.level ?? 1) > colony.level,
+    }))
+);
+watch(
+  [() => props.site.id, () => p.ready],
+  () => {
+    if (!p.ready) return;
+    notice.value = '';
+    if (draft.value.initialized) return;
+    Object.assign(draft.value, {
+      initialized: true,
+      recipe: refinery.value ? settings.value.goal : initialRecipe(props.site, unit.value),
+      batches: 1,
+    });
+  },
+  { immediate: true }
+);
+const stock = computed(() => unit.value?.stock ?? {});
+const choice = computed(() =>
+  refinery.value
+    ? refiningRecipe(metal.value, stock.value, settings.value.allowRegolith)
+    : draft.value.recipe
+);
+const selected = computed(() => CraftingRegistry.getById(choice.value));
+const live = computed(() => (unit.value?.batches ? unit.value.recipeId : undefined));
+const pendingOrders = computed(
+  () => (unit.value?.upcoming?.length ?? 0) + Number(!!live.value && !unit.value?.automatic)
+);
+const repeat = computed(
+  () => unit.value?.repeatRecipe && CraftingRegistry.getById(unit.value.repeatRecipe)
+);
+const locked = computed(() => saving.value || !p.ready);
+const countValid = computed(
+  () =>
+    Number.isInteger(draft.value.batches) && draft.value.batches > 0 && draft.value.batches <= 100
+);
+const { loadLimit } = useStockTransferLimits(
+  () => unit.value?.stock,
+  () => bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value)
+);
+const feeds = computed(() => {
+  if (!selected.value) return [];
+  const routes = refinery.value
+    ? refineryRoutes(metal.value).slice(0, settings.value.allowRegolith ? 2 : 1)
+    : [choice.value];
+  return routes
+    .flatMap((r) => Object.entries(recipeInputs(r)))
+    .map(([id, count]) => ({
+      id,
+      count,
+      load: Math.max(0, Math.min(count - (stock.value[id] ?? 0), loadLimit(id))),
+    }));
+});
+async function commit(action: () => Promise<boolean>, success?: string) {
+  if (locked.value) return;
+  const id = props.site.id;
+  saving.value = true;
+  notice.value = '';
+  try {
+    const ok = await action();
+    if (id === props.site.id) {
+      failed.value = !ok;
+      notice.value = ok
+        ? success || (p.message === 'Refinery updated.' ? '' : p.message)
+        : p.message || 'Could not save. Try again.';
+    }
+    return ok;
+  } catch (error) {
+    notice.value = error instanceof Error ? error.message : 'Could not save. Try again.';
+    failed.value = true;
+  } finally {
+    saving.value = false;
+  }
+}
+watch(notice, (text, _, onCleanup) => {
+  if (!text || failed.value) return;
+  const timer = window.setTimeout(() => (notice.value = ''), 4000);
+  onCleanup(() => window.clearTimeout(timer));
+});
+function change(changes: Partial<RefinerySettings>) {
+  return commit(() => p.configureRefinery(props.site.id, changes));
+}
+async function chooseMetal(value: Metal) {
+  const order = draft.value;
+  if (!settings.value.auto || (await change({ goal: value }))) order.recipe = value;
+}
+function queue() {
+  const n = draft.value.batches;
+  if (!countValid.value || !selected.value) return;
+  const id = props.site.id;
+  return commit(
+    () =>
+      refinery.value
+        ? p.configureRefinery(id, {}, { goal: metal.value, batches: n })
+        : p.configureProcessor(id, choice.value, n, 'append'),
+    `Queued ${n} ${n === 1 ? 'batch' : 'batches'} · ${n * selected.value.outputQuantity} ${name(selected.value.outputItemId)}`
+  );
+}
+function transfer(item: string, n: number, dir: 'deposit' | 'withdraw') {
+  return commit(() => p.transfer(props.site.id, item, n, dir));
+}
+function remember(value: string | number | boolean) {
+  rememberRecipe(props.site, unit.value?.recipeId, String(value));
+  notice.value = '';
+}
+</script>
+<template>
+  <section class="orders" :data-testid="refinery ? 'refinery-panel' : 'replicator-orders'">
+    <template v-if="refinery">
+      <div class="toggle">
+        <button
+          :disabled="locked"
+          :aria-pressed="settings.auto"
+          @click="change({ auto: true, goal: metal })"
+        >
+          <WorldBuildIcon v-if="settings.auto" name="check" />Auto
+        </button>
+        <button :disabled="locked" :aria-pressed="!settings.auto" @click="change({ auto: false })">
+          <WorldBuildIcon v-if="!settings.auto" name="check" />Batches
+        </button>
+        <button aria-label="Queue" @click="$emit('queue')">
+          <WorldBuildIcon name="supply" />Queue {{ pendingOrders || '' }}
+        </button>
+      </div>
+      <div class="toggle">
+        <button
+          v-for="m in metals"
+          :key="m"
+          :aria-label="name(m)"
+          :disabled="locked"
+          :aria-pressed="metal === m"
+          @click="chooseMetal(m)"
+        >
+          <span class="product"
+            ><ResourceItemIcon :item="m" decorative /><WorldBuildIcon
+              v-if="metal === m"
+              name="check" /></span
+          >{{ name(m) }}
+        </button>
+      </div>
+      <label v-if="metal !== 'aluminium'" class="fallback"
+        ><input
+          type="checkbox"
+          :checked="settings.allowRegolith"
+          :disabled="locked"
+          @change="change({ allowRegolith: !settings.allowRegolith })"
+        />Use Regolith + Water if ore runs short</label
+      >
+      <small v-else>Dry recovery · 8 Regolith per Aluminium</small>
+      <small v-if="settings.auto && pendingOrders"
+        >{{ name(settings.goal) }} after {{ pendingOrders }}
+        {{ pendingOrders === 1 ? 'order' : 'orders' }}</small
+      >
+    </template>
+    <IconSelect
+      v-else
+      v-model="draft.recipe"
+      class="recipe-field"
+      label="Automatic recipe"
+      :options="recipes"
+      :disabled="locked"
+      @change="remember"
+    />
+    <template v-if="!refinery || !settings.auto">
+      <QuantityControl
+        v-model="draft.batches"
+        label="Batches"
+        :min="1"
+        :max="100"
+        :increments="[5, 10, 100]"
+        :disabled="locked"
+      />
+      <div class="toggle">
+        <button class="primary" :disabled="locked || !countValid || !selected" @click="queue">
+          <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : 'Save order' }}
+        </button>
+        <button
+          v-if="!refinery && unit?.repeatRecipe !== choice"
+          :disabled="locked || !selected"
+          @click="commit(() => p.setRepeatRecipe(site.id, choice))"
+        >
+          Repeat when idle
+        </button>
+      </div>
+    </template>
+    <div v-if="!refinery && repeat" class="toggle">
+      <small>Repeating when idle · {{ repeat.name }}</small
+      ><button :disabled="locked" @click="commit(() => p.setRepeatRecipe(site.id))">
+        Stop repeat
+      </button>
+    </div>
+    <p v-if="notice" role="status" :class="{ error: failed }">{{ notice }}</p>
+    <ProductionFlow
+      v-if="live || selected"
+      :recipe-id="live || choice"
+      :unit="unit"
+      :running="unit?.status === 'Processing'"
+      :preview="!live"
+      hide-upcoming
+    />
+    <small v-if="live && live !== choice"
+      >Editing {{ selected?.name }} · the current order is separate.</small
+    >
+    <template v-if="refinery && selected">
+      <b>{{
+        metal === 'aluminium'
+          ? 'Input'
+          : settings.allowRegolith
+            ? 'Ore first · or wet recovery'
+            : 'Ore only'
+      }}</b>
+      <div v-for="feed in feeds" :key="feed.id" class="route-row" :data-resource="feed.id">
+        <ResourceItemIcon :item="feed.id" decorative /><span
+          >{{ name(feed.id)
+          }}<small>{{ stock[feed.id] ?? 0 }} / {{ feed.count }} buffered</small></span
+        >
+        <button
+          v-if="feed.load"
+          :disabled="locked"
+          :aria-label="'Load ' + feed.load + ' ' + name(feed.id)"
+          @click="transfer(feed.id, feed.load, 'deposit')"
+        >
+          Load {{ feed.load }}
+        </button>
+        <button
+          :aria-label="'Feed ' + name(feed.id) + ' by conveyor'"
+          @click="$emit('connect', 'belt', false, feed.id)"
+        >
+          <WorldBuildIcon name="belt" />Belt
+        </button>
+        <button
+          v-if="feed.id === 'water'"
+          aria-label="Connect a Water Tank"
+          @click="$emit('connect', 'pipe', false, 'water')"
+        >
+          <WorldBuildIcon name="pipe" />Pipe
+        </button>
+      </div>
+      <div class="route-row">
+        <ResourceItemIcon :item="metal" decorative /><span
+          >{{ name(metal) }}<small>{{ stock[metal] ?? 0 }} ready</small></span
+        ><button
+          v-if="stock[metal]"
+          :disabled="locked"
+          @click="transfer(metal, stock[metal], 'withdraw')"
+        >
+          Collect</button
+        ><button @click="$emit('connect', 'belt', true, metal)">
+          <WorldBuildIcon name="belt" /> Send
+        </button>
+      </div>
+    </template>
+    <RecipeRoutes
+      v-else-if="selected"
+      :recipe-id="choice"
+      :stock="stock"
+      :loads="Object.fromEntries(feeds.map((f) => [f.id, f.load]))"
+      :disabled="locked"
+      :draft="live !== choice"
+      @route="(id, inbound) => $emit('connect', 'belt', !inbound, id)"
+      @load="(id, n) => transfer(id, n, 'deposit')"
+    />
+  </section>
+</template>
+<style scoped>
+.orders {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.toggle,
+.fallback,
+.route-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.product {
+  position: relative;
+  display: flex;
+}
+.product > svg {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #89e3e7;
+  color: #102331;
+  stroke-width: 3;
+}
+.toggle > * {
+  flex: 1 1 auto;
+}
+button,
+.fallback {
+  min-height: 44px;
+  cursor: pointer;
+}
+button {
+  font: inherit;
+  color: #def3ff;
+  background: #18394c;
+  border: 1px solid #42677a;
+  border-radius: 7px;
+  min-width: 44px;
+  padding: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.orders button[aria-pressed='true'],
+.orders button.primary {
+  background: #215369;
+  border-color: #79e2ed;
+  color: #c9faff;
+}
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.route-row {
+  padding: 6px;
+  border: 1px solid #345361;
+  background: #102735;
+  border-radius: 8px;
+}
+.route-row span {
+  flex: 1;
+  min-width: 60px;
+}
+small {
+  display: block;
+  color: #b4d4df;
+}
+p {
+  margin: 0;
+  color: #83ecd9;
+}
+p.error {
+  color: #ffbc89;
+}
+</style>

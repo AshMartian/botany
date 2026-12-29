@@ -10,7 +10,7 @@ export async function chooseStructure(page: Page, id: string) {
     if (await back.isVisible()) await back.click();
     else await ui.getByRole('button', { name: 'Structures', exact: true }).click();
   }
-  const card = market.getByTestId(`blueprint-${id}`);
+  const card = market.getByTestId(`build-blueprint-${id}`);
   await card.scrollIntoViewIfNeeded();
   await card.click();
   await expect(market).toBeHidden();

@@ -25,8 +25,8 @@ export function siteIssue(message: string | null) {
   return message ? siteIssues.get(message) : undefined;
 }
 
-// Test an arc either side of the current bearing at the same distance from the
-// suit. This is only a hint about excavation clearance, never permission to build.
+// A cut can span several sectors and block both sides. Check behind the suit
+// too, reporting only excavation clearance. Placement still validates the new aim.
 function levelingHint() {
   const aim = useColonyStore().aim;
   const foot = globalThis.scene?.getMeshByName(
@@ -41,7 +41,8 @@ function levelingHint() {
   // The leveling skirt and shared vertex guard used by validatePosition.
   const margin = (bp.footprintRadius ?? 2.2) + 2.5 + WorldManager.chunkSize / 127;
   const frame = activeOreFrame();
-  for (const angle of [Math.PI / 6, Math.PI / 3, Math.PI / 2]) {
+  for (let degrees = 30; degrees <= 180; degrees += 30) {
+    const angle = (degrees * Math.PI) / 180;
     for (const side of [-1, 1]) {
       const c = Math.cos(angle),
         s = Math.sin(angle) * side;
@@ -53,12 +54,15 @@ function levelingHint() {
       if (!isExcavatedSector(excavation, point.x, point.z, margin, frame)) {
         return {
           text: leveling.text,
-          detail: side < 0 ? 'Try aiming to the left.' : 'Try aiming to the right.',
+          detail:
+            degrees === 180
+              ? 'Aim behind you.'
+              : `Aim ${degrees}° to the ${side < 0 ? 'left' : 'right'}.`,
         };
       }
     }
   }
-  return leveling;
+  return { ...leveling, detail: 'Walk farther from the dig site.' };
 }
 
 function aimIssue() {

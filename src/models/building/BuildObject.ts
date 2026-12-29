@@ -7,6 +7,7 @@ export type BuildCategory = 'colony' | 'terrain' | 'terraforming' | 'vehicles';
 
 export type ProceduralBuildingPreset =
   | 'replicator'
+  | 'refinery'
   | 'solar_array'
   | 'wind_turbine'
   | 'power_pylon'

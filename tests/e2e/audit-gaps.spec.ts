@@ -144,13 +144,10 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   };
   await openHub();
   await page.getByTestId('tab-build').click();
-  const storageAccess = page.getByRole('checkbox', { name: 'Use Storage Zones within 300 m' });
+  await expect(page.getByRole('checkbox', { name: /Use Storage Zones within/ })).toHaveCount(0);
   const repCard = page.getByTestId('blueprint-card-replicator_01');
   await expect(repCard).toContainText('Regolith: 3/3');
-  await storageAccess.uncheck();
-  await expect(page.getByTestId('place-button-replicator_01')).toBeDisabled();
-  await expect(repCard).toContainText('Regolith: 0/3');
-  await storageAccess.check();
+  await expect(page.getByTestId('place-button-replicator_01')).toBeEnabled();
   await page.getByTestId('place-button-replicator_01').click();
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   if (isMobile) await page.getByRole('button', { name: 'Cancel', exact: true }).click();

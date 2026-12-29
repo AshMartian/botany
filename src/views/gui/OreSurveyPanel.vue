@@ -7,7 +7,7 @@
     <h3 id="ore-survey-title" tabindex="-1">Terr-A · Saved discoveries</h3>
     <p>
       Review recorded Iron Ore and Silica Ore veins. New scans require an equipped Portable Scanner.
-      Mark a surface site, recover raw ore, then refine it in Terr-B.
+      Mark a surface site, recover raw ore, then refine it at a Refinery.
     </p>
     <p v-if="!production.ready">Loading saved ore records…</p>
     <button v-if="!production.ready" type="button" :disabled="!!pending" @click="run('load')">
@@ -60,7 +60,7 @@
       </button>
       <p class="setup-tip">
         For automation, place Terr-C {{ ORE_MIN_DRILL_DISTANCE }}–{{ ORE_DRILL_RANGE }} m beside the
-        surface marker and assign that vein in its work order. The vein must be within
+        surface marker. Choose the ore in Operate. Terr-C switches between surveyed veins within
         {{ ORE_DRILL_RANGE }} m vertically. Keep its output clear with Terr-D.
       </p>
       <OrePipelineGuide />

@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { refineMaterials } from './refineMaterials';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -47,9 +48,10 @@ it('pays the complete level-one wind grid and Terr-C from loose iron and regolit
   const buildings = useBuildingStore(),
     machines = useMachineStore();
   await give('iron', 11);
-  await give('regolith', 41);
+  await give('regolith', 46);
   const bench = await place('replicator_01', 0);
   expect(machines.getMachinePowerMode(bench.id)).toBe('auxiliary');
+  const refinery = await place('refinery_01', 6);
   expect(buildings.getResourceCount('Regolith')).toBe(38);
   const plan = planConstruction(
     'wind_turbine_01',
@@ -60,10 +62,15 @@ it('pays the complete level-one wind grid and Terr-C from loose iron and regolit
   expect(plan.gather).toEqual({});
   expect(plan.steps.map((s) => s.recipeId)).toContain('recover_aluminium');
   expect(plan.steps.map((s) => s.recipeId)).not.toContain('craft_power_core');
-  for (const step of plan.steps)
+  for (const step of plan.steps) {
+    if (step.recipeId === 'recover_aluminium') {
+      await refineMaterials(refinery.id, step.recipeId, step.batches);
+      continue;
+    }
     expect((await buildings.craftRecipe(step.recipeId, step.batches)).success, step.recipeId).toBe(
       true
     );
+  }
   expect(buildings.getResourceCount('Aluminium')).toBe(0);
   expect(buildings.getResourceCount('Alternator')).toBe(1);
   await place('wind_turbine_01', -12);
@@ -91,7 +98,7 @@ it('plans surface aluminium first and offers the soil fallback only when already
     BuildRegistry.getById('wind_turbine_01')?.resourceCost
   );
 });
-it('runs regolith-only aluminium recovery on the starter processor and preserves new and legacy cargo through restore', () => {
+it('preserves old aluminium orders on the starter processor and preserves new and legacy cargo through restore', () => {
   const state = newProduction();
   state.units.bench = {
     stock: { regolith: 8 },
@@ -167,7 +174,7 @@ it('retains an old wind kit order and its advanced Power Core, waiting for a pai
 
 it('guides the first external grid to wind before underground tools, with no silicon shopping step', () => {
   const q = useQuestStore();
-  q.completed = ['starter-shovel', 'gather', 'replicator', 'first-wire'];
+  q.completed = ['starter-shovel', 'gather', 'replicator', 'first-wire', 'refinery'];
   expect(q.next).toMatchObject({
     id: 'power',
     blueprintId: 'wind_turbine_01',

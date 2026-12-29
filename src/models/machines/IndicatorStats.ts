@@ -39,13 +39,13 @@ export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
     add('Buffer', usedCapacity(unit) + ' / ' + bufferCapacity(type));
     if (isModular(site))
       add('Active orders', String(unit?.bays?.filter((b) => b?.batches).length ?? 0));
-    else if (type === 'replicator_01' || type === 'industrial_factory_01')
+    else if (type === 'replicator_01' || type === 'refinery_01' || type === 'industrial_factory_01')
       add('Batches left', String(unit?.batches ?? 0));
     else if (type === 'storage_depot_01')
       add('Item types', String(Object.values(unit?.stock ?? {}).filter((n) => n > 0).length));
     else if (unit?.oreDepositId) {
       const vein = ctx.data.ore?.deposits[unit.oreDepositId];
-      if (vein) add('Ore left', String(vein.capacity - vein.spent));
+      if (vein) add('This vein', String(vein.capacity - vein.spent));
     }
   }
   if (circuit) {

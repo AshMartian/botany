@@ -3,19 +3,26 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, isRefineryRecipe } from '@/models/building/CraftingRecipe';
 import { planConstruction, planCrafting, planMaterials } from '@/models/machines/Progression';
 import { productionItem, productionItemIds } from '@/models/machines/Production';
-import { materialId } from '@/models/machines/MaterialAccess';
-import { pointTo } from './guideTarget';
+import { metals } from '@/models/machines/Refinery';
+import { worldPosition } from '@/models/machines/Spatial';
+import {
+  materialId,
+  storageDistance,
+  STORAGE_ACCESS_RADIUS,
+} from '@/models/machines/MaterialAccess';
+import { pointTo, pointToObjective } from './guideTarget';
 import { requestHubCard } from './hubNavigation';
 import { computed, type ComputedRef } from 'vue';
-import type { QuestObjective } from '@/stores/questStore';
+import { useQuestStore, type QuestObjective } from '@/stores/questStore';
 
 const gatheringHints: Record<string, string> = {
   regolith: 'Equip a Survey Shovel and use Interact on bare ground near your feet.',
   iron: 'Chip loose Iron from surface rocks.',
-  aluminium: 'Collect pale surface Aluminium, or recover it from 8 Regolith per unit at Terr-B.',
+  aluminium:
+    'Collect pale surface Aluminium, or recover it from 8 Regolith per unit at the Refinery.',
   iron_ore: 'Dig with the Field Auger or collect loose Iron.',
   silica_ore: 'Scan for Silica Ore and dig with the Field Auger.',
   water_ice: 'Bottle water from a tank or harvest polar ice with Terr-E.',
@@ -101,7 +108,27 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
         ? planCrafting(blueprint.id, counts, buffered, mode)
         : planConstruction(blueprint.id, counts, buffered, mode);
     };
-    let result = expand({});
+    // Buffered metal still needs a pickup. Never count it as paid construction stock.
+    const output: Record<string, number> = {};
+    const pickups = new Map<string, { siteId: string; available: number }>();
+    for (const site of buildings.placedBuildings) {
+      if (site.blueprintId !== 'refinery_01') continue;
+      const stock = useProductionStore().data.units[site.id]?.stock;
+      if (!stock) continue;
+      const origin = materials.spatialOrigin();
+      if (
+        storageDistance(worldPosition(site, origin), materials.center(), origin) >
+        STORAGE_ACCESS_RADIUS
+      )
+        continue;
+      for (const id of metals) {
+        if (!stock[id]) continue;
+        const name = productionItem(id).name;
+        output[name] = (output[name] ?? 0) + stock[id];
+        if (!pickups.has(name)) pickups.set(name, { siteId: site.id, available: stock[id] });
+      }
+    }
+    let result = expand(output);
     // Utility litres still require bottling. Protect the drinking reserve.
     const melt = result.steps.find((step) => step.recipeId === 'melt_water_ice');
     const needed =
@@ -115,7 +142,9 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
               colony.data.stored[s.id] >= 2 * colony.data.settlers + needed
           )
         : undefined;
-    if (tank) result = expand({ Water: needed });
+    if (tank) result = expand({ ...output, Water: needed });
+    const name = Object.keys(result.collect).find((key) => pickups.has(key));
+    const pickup = name && pickups.get(name);
     // These are repeatable errands, never saved milestones. Spending a stack
     // can reopen a shortfall without paying the same quest reward again.
     const collections = Object.entries(result.gather).map(([name, missing]) => {
@@ -147,12 +176,14 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
     const raw = collections[0];
     const task = tank
       ? 'Bottle ' + needed + ' L of water'
-      : ready
-        ? ready.recipe.name + (ready.batches > 1 ? ' × ' + ready.batches : '')
-        : raw
-          ? 'Gather ' + raw.missing + ' ' + raw.name
-          : undefined;
-    return { ...result, collections, ready, task, tank };
+      : pickup && name
+        ? 'Take ' + Math.min(pickup.available, result.collect[name]) + ' ' + name + ' from Refinery'
+        : ready
+          ? ready.recipe.name + (ready.batches > 1 ? ' × ' + ready.batches : '')
+          : raw
+            ? 'Gather ' + raw.missing + ' ' + raw.name
+            : undefined;
+    return { ...result, collections, ready: pickup ? undefined : ready, task, tank, pickup };
   });
   return { target, plan, workshop, onHand };
 }
@@ -160,6 +191,19 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
 // Selecting the next step only focuses a recipe. Craft still confirms payment.
 export function focusQuestRecipe(id: string, batches: number) {
   const buildings = useBuildingStore();
+  if (isRefineryRecipe(id)) {
+    const quests = useQuestStore();
+    const goal = quests.objectives.find((q) => q.id === 'processing');
+    const requested = {
+      ...(goal ?? { id: 'processing', title: 'Refinery', detail: '', complete: false }),
+      blueprintId: 'refinery_01',
+      section: goal?.cue === 'enable' ? goal.section : 'production-panel',
+      orderRecipe: id,
+    };
+    quests.openTarget(requested);
+    pointToObjective(requested);
+    return;
+  }
   buildings.craftBatches = Math.max(1, Math.min(100, batches));
   buildings.activeTab = 'craft';
   buildings.activeCategory = 'all';

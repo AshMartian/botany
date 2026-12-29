@@ -127,7 +127,7 @@ it('promotes survey and recovery to core lessons, keeps two ore automation proje
   p.data.ore = newOreState();
   p.data.ore.deposits[deposit().id] = deposit();
   const lesson = (id: string) => q.objectives.find((row) => row.id === id)?.complete;
-  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(36);
+  expect(q.objectives.filter((row) => !row.optional)).toHaveLength(37);
   expect(q.objectives.filter((row) => row.chapter === 'deep-resources')).toHaveLength(4);
   expect(
     q.objectives
@@ -247,7 +247,7 @@ it('assigns ore with own-flight controls, reports a full/depleted buffer, then r
   p.data.units.c = { stock: { iron_ore: 32 }, batches: 0, progress: 0 };
   m.openMachine('c', 'excavator_01');
   const assign = vi.spyOn(p, 'assignOre').mockImplementation(async (id, target) => {
-    if (target) p.data.units[id].oreDepositId = target;
+    if (target) p.data.units[id].oreDepositId = deposit().id;
     else delete p.data.units[id].oreDepositId;
     p.message = 'Collection target saved.';
     return true;
@@ -261,7 +261,7 @@ it('assigns ore with own-flight controls, reports a full/depleted buffer, then r
   await fireEvent.submit(
     view.getByTestId('save-excavator-resource-target').closest('form') as HTMLFormElement
   );
-  expect(assign).toHaveBeenCalledWith('c', deposit().id);
+  expect(assign).toHaveBeenCalledWith('c', 'iron_ore');
   expect(view.queryByLabelText('Excavation pattern')).toBeNull();
   expect(view.getByTestId('excavator-ore-full').textContent).toContain('32 / 32');
   p.data.ore.deposits[deposit().id].spent = 48;

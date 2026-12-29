@@ -42,7 +42,7 @@ export function structureFeatures(site: PlacedBuildingData): SpatialPoint[] {
   function add(key: string, label: string, icon: SpatialPoint['icon'], x: number, z: number) {
     points.push({ id: key, label, icon, x: r * x, z: r * z, radius: Math.min(0.5, r * 0.18) });
   }
-  if (id === 'replicator_01' || id === 'industrial_factory_01')
+  if (id === 'refinery_01' || id === 'replicator_01' || id === 'industrial_factory_01')
     add('recipe', 'Production', 'assembler', 0, 0);
   if (id === 'hauler_01') add('dispatch', 'Route', 'rover', 0, 0.46);
   if (id === 'water_tank_01') add('water', 'Water tank', 'transfer', 0, 0);
@@ -52,7 +52,7 @@ export function structureFeatures(site: PlacedBuildingData): SpatialPoint[] {
   if (district(site)) add('transit', 'Transit', 'route', 0.53, 0.38);
   if (port('belt', id, false))
     add('cargo', id === 'rover_pad_01' ? 'Repair kits' : 'Stock', 'cargo', -0.47, -0.31);
-  if (['replicator_01', 'hauler_01', 'excavator_01', 'polar_harvester_01'].includes(id))
+  if (['replicator_01', 'refinery_01', 'hauler_01', 'excavator_01', 'polar_harvester_01'].includes(id))
     add('service', 'Service', 'build', 0.48, -0.32);
   const anchors = { wire: [0, 0.43], pipe: [-0.51, 0.28], belt: [0, -0.46] };
   for (const kind of kinds) {

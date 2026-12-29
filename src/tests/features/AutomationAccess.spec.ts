@@ -94,6 +94,19 @@ const site = (id: string, blueprintId: string, x = 0) => ({
   position: { x, y: 0, z: 0 },
 });
 it.each(recipes)('runs $name on its supported powered processors', (r) => {
+  if (r.requiresBuildingId === 'refinery_01') {
+    const state = newProduction(),
+      unit = unitFor(state, 'mill');
+    unit.stock = recipeInputs(r.id);
+    unit.recipeId = r.id;
+    unit.batches = 1;
+    for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++)
+      advanceProduction(state, [site('mill', 'refinery_01')], () => 1, {});
+    expect(state.completed[r.id]).toBe(1);
+    expect(unit.stock[r.outputItemId]).toBe(r.outputQuantity);
+    expect(useBuildingStore().canCraftRecipe(r.id).ok).toBe(false);
+    return;
+  }
   if (r.requiresFactory || r.poweredOnly) {
     const state = newProduction(),
       unit = unitFor(state, 'processor');

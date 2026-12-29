@@ -93,23 +93,23 @@ it('rejects a stale prompt if a shipment arrived before the pack transaction', a
     rotation: { x: 0, y: 0, z: 0, w: 1 },
   });
   await production.load();
-  await inventory.addItem(player, productionItem('iron_ore', 4));
-  await production.configureProcessor('bench', 'refine_iron_ore', 1);
+  await inventory.addItem(player, productionItem('iron', 4));
+  await production.configureProcessor('bench', 'craft_wire', 1);
   glance.aim('bench');
   expect(glance.action).toBeUndefined();
   glance.aim('bench', true);
-  expect(glance.action?.label).toBe('Load 2 Iron Ore');
+  expect(glance.action?.label).toBe('Load 2 Iron');
   const shipment = production.transact(({ production: data }) => {
-    data.units.bench.stock.iron_ore = 1;
+    data.units.bench.stock.iron = 1;
     return '';
   });
   await Promise.all([shipment, glance.perform('bench')]);
   expect(glance.feedback).toContain('changed');
-  expect(inventory.getItemById('iron_ore')?.quantity).toBe(4);
-  expect(glance.action?.label).toBe('Load 1 Iron Ore');
+  expect(inventory.getItemById('iron')?.quantity).toBe(4);
+  expect(glance.action?.label).toBe('Load 1 Iron');
   await Promise.all([glance.perform('bench'), glance.perform('bench')]);
-  expect(inventory.getItemById('iron_ore')?.quantity).toBe(3);
-  expect(production.data.units.bench.stock.iron_ore).toBe(2);
+  expect(inventory.getItemById('iron')?.quantity).toBe(3);
+  expect(production.data.units.bench.stock.iron).toBe(2);
   glance.aim();
   expect(glance.card).toBeUndefined();
 });

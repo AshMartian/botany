@@ -9,7 +9,7 @@ export const TERR_ROLES = [
   {
     code: 'B',
     name: 'Processor',
-    purpose: 'Refining and component fabrication',
+    purpose: 'Component fabrication',
     blueprints: ['replicator_01'],
   },
   {

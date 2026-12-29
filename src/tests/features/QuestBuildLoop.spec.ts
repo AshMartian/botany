@@ -49,6 +49,9 @@ it('guides a funded starter through wire, silicon-free wind parts and a scanner 
   expect(plan.value?.gather).toEqual({ Iron: 2 });
   await add('iron', 2);
   await craft('craft_wire', 1);
+  expect(q.next?.id).toBe('refinery');
+  expect(plan.value?.gather).toEqual({ Regolith: 5 });
+  build('refinery_01');
   expect(q.next?.id).toBe('power');
   await add('iron', 6);
   await add('aluminium', 4);
@@ -78,6 +81,9 @@ it('waits for stored water, storage, a finished order and generation before reco
   q.completed = ['gather', 'replicator', 'field-tools', 'ore-survey', 'ore-extraction'];
   build('replicator_01');
   build('solar_array_01');
+  build('refinery_01');
+  expect(q.next?.id).toBe('processing');
+  p.data.completed.refine_iron_ore = 1;
   expect(q.next?.id).toBe('ice-access');
   build('water_extractor_01');
   expect(q.next?.blueprintId).toBe('water_tank_01');
@@ -89,8 +95,6 @@ it('waits for stored water, storage, a finished order and generation before reco
   expect(q.next?.id).toBe('storage');
   build('storage_depot_01', 'depot');
   unitFor(p.data, 'depot').stock.iron_ore = 4;
-  expect(q.next?.id).toBe('processing');
-  p.data.completed.refine_iron_ore = 1;
   expect(q.next?.id).toBe('grid-reserve');
   build('solar_array_01', 'second');
   expect(q.next?.id).toBe('excavation');
@@ -196,15 +200,17 @@ it('distinguishes stored ore, manual loading, a saved cycle and a different orde
   const p = useProductionStore().data,
     q = useQuestStore();
   const goal = () => q.objectives.find((row) => row.id === 'processing');
-  build('replicator_01', 'first');
-  build('replicator_01', 'second');
+  build('replicator_01', 'fabrication');
+  expect(goal()?.inspectId).toBeUndefined();
+  build('refinery_01', 'first');
+  build('refinery_01', 'second');
   build('storage_depot_01', 'storage');
   unitFor(p, 'storage').stock.silica_ore = 2;
   expect(goal()?.detail).toContain('Take 2 Silica Ore from Storage');
   unitFor(p, 'first');
   unitFor(p, 'second');
   const { first, second } = p.units;
-  first.recipeId = 'craft_wire';
+  first.recipeId = 'recover_aluminium';
   first.batches = 8;
   second.stock.silica_ore = 2;
   expect(goal()).toMatchObject({
@@ -223,4 +229,23 @@ it('distinguishes stored ore, manual loading, a saved cycle and a different orde
   expect(goal()?.cue).toBe('enable');
   expect(first.batches).toBe(8);
   expect(second.batches).toBe(1);
+});
+
+it('respects ore-only auto settings and suggests collecting buffered output before mining again', () => {
+  build('refinery_01', 'smelter');
+  const unit = unitFor(useProductionStore().data, 'smelter');
+  const q = useQuestStore();
+  const order = () => q.objectives.find((row) => row.id === 'processing');
+  unit.stock = { regolith: 15, water: 1 };
+  unit.refinery = { auto: true, allowRegolith: false, goal: 'iron' };
+  expect(order()?.orderRecipe).toBe('refine_iron_ore');
+  unit.refinery.allowRegolith = true;
+  expect(order()?.orderRecipe).toBe('refine_iron');
+  unit.stock = { iron: 3 };
+  const { plan } = useQuestPlan(
+    computed(() => q.objectives.find((row) => row.id === 'ice-access'))
+  );
+  expect(plan.value?.task).toBe('Take 3 Iron from Refinery');
+  expect(plan.value?.gather['Iron Ore']).toBeUndefined();
+  expect(useMaterialStore().count('Iron')).toBe(0);
 });

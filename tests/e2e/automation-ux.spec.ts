@@ -137,7 +137,7 @@ test('construction supply and machine orders stay readable and reachable in four
     });
   }, ids.storage);
   await chooseStructure(page, 'replicator_01');
-  await expect(ui.getByRole('button', { name: /^(Hide s|S)upply details/ })).toHaveAttribute(
+  await expect(ui.getByRole('button', { name: /^(Hide m|M)aterials/ })).toHaveAttribute(
     'aria-expanded',
     'false'
   );
@@ -175,7 +175,7 @@ test('construction supply and machine orders stay readable and reachable in four
   });
   await chooseStructure(page, 'industrial_factory_01');
   await expect(page.getByTestId('material-supply-summary')).toContainText('300 m');
-  await ui.getByRole('button', { name: /^(Hide s|S)upply details/ }).click();
+  await ui.getByRole('button', { name: /^(Hide m|M)aterials/ }).click();
   await ui.getByText(/Eligible Storage Zones/).click();
   await expect(page.getByTestId('material-supply-summary')).toContainText(
     'North Materials Storage'
@@ -187,9 +187,8 @@ test('construction supply and machine orders stay readable and reachable in four
   const supply = page.getByTestId('material-supply-summary');
   await supply.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-source-split.png`) });
-  await ui.getByLabel(/Nearby storage ·/).uncheck();
-  await expect(supply).toContainText('Pack only');
-  await ui.getByLabel(/Nearby storage ·/).check();
+  await expect(ui.getByRole('checkbox', { name: /Nearby storage/ })).toHaveCount(0);
+  await expect(supply).toContainText('North Materials Storage');
   await action('Done').click();
   await page.evaluate(async (id) => {
     const p = '/src/stores/buildingStore.ts';

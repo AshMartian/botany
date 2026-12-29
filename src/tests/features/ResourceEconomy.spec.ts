@@ -1,9 +1,14 @@
 import 'fake-indexeddb/auto';
+import { refineMaterials } from './refineMaterials';
 import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { initialRecipe, manualFeed } from '@/views/gui/replicatorChoice';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry, createCraftedItem } from '@/models/building/CraftingRecipe';
+import {
+  CraftingRegistry,
+  createCraftedItem,
+  isRefineryRecipe,
+} from '@/models/building/CraftingRecipe';
 import { planConstruction, planCrafting } from '@/models/machines/Progression';
 import {
   advanceProduction,
@@ -63,7 +68,7 @@ it('keeps the more efficient ore route usable without any water', () => {
   expect(state.units.b.stock).toEqual({ iron_ore: 0, iron: 1 });
 });
 
-it('blocks retired manual crafting without spending stock and charges both wet ingredients once', async () => {
+it('blocks retired water and manual refining without spending either ingredient', async () => {
   const inv = useInventoryStore(),
     player = usePlayerStore().selfPlayerId!;
   await inv.initializeInventory(player);
@@ -73,10 +78,10 @@ it('blocks retired manual crafting without spending stock and charges both wet i
   expect((await b.craftRecipe('refine_iron')).success).toBe(false);
   expect(b.getResourceCount('Regolith')).toBe(15);
   await inv.addItem(player, createCraftedItem('water', 1));
-  expect((await b.craftRecipe('refine_iron')).success).toBe(true);
-  expect(b.getResourceCount('Regolith')).toBe(0);
-  expect(b.getResourceCount('Water')).toBe(0);
-  expect(b.getResourceCount('Iron')).toBe(1);
+  expect((await b.craftRecipe('refine_iron')).success).toBe(false);
+  expect(b.getResourceCount('Regolith')).toBe(15);
+  expect(b.getResourceCount('Water')).toBe(1);
+  expect(b.getResourceCount('Iron')).toBe(0);
 });
 
 it('restores old water orders, inlets, belt cargo and historical counters without making new water', () => {
@@ -158,15 +163,17 @@ it('gives the later auger a water-free assembly path and funds the later extract
 it('guides fresh players from field tools to ore, power and finite ice', () => {
   const quests = useQuestStore();
   const core = quests.objectives.filter((q) => !q.optional).map((q) => q.id);
-  expect(core.slice(0, 10)).toEqual([
+  expect(core.slice(0, 12)).toEqual([
     'starter-shovel',
     'gather',
     'replicator',
     'first-wire',
+    'refinery',
     'power',
     'ore-survey',
     'field-tools',
     'ore-extraction',
+    'processing',
     'ice-access',
     'water',
   ]);
@@ -247,15 +254,24 @@ it('pays for a later auger and ore-funded solar materials without starter water 
   await inv.addItem(player, createCraftedItem('silica_ore', 8));
   const plan = planConstruction('solar_array_01', { 'Iron Ore': 10, 'Silica Ore': 8 });
   expect(plan.gather).toEqual({});
-  for (const step of plan.steps)
-    expect((await b.craftRecipe(step.recipeId, step.batches)).success).toBe(true);
+  b.placedBuildings.push({
+    ...b.placedBuildings[0],
+    id: 'refinery',
+    blueprintId: 'refinery_01',
+    position: { x: 6, y: 0, z: 0 },
+  });
+  for (const step of plan.steps) {
+    if (isRefineryRecipe(step.recipeId))
+      await refineMaterials('refinery', step.recipeId, step.batches);
+    else expect((await b.craftRecipe(step.recipeId, step.batches)).success).toBe(true);
+  }
   expect(b.canAffordCost(BuildRegistry.getById('solar_array_01')!.resourceCost)).toBe(true);
   expect(b.getResourceCount('Water')).toBe(0);
   expect(b.getResourceCount('Regolith')).toBe(0);
 });
 
-it('prefers ore for new empty processors, retains saved recipes and safely inspects retired orders', () => {
-  expect(initialRecipe(bench[0])).toBe('refine_iron_ore');
+it('keeps legacy and retired jobs out of new Replicator drafts', () => {
+  expect(isRefineryRecipe(initialRecipe(bench[0]))).toBe(false);
   expect(
     initialRecipe(bench[0], {
       stock: { regolith: 15, water: 1 },
@@ -263,9 +279,9 @@ it('prefers ore for new empty processors, retains saved recipes and safely inspe
       batches: 1,
       progress: 9,
     })
-  ).toBe('refine_iron');
+  ).not.toBe('refine_iron');
   const retired = { stock: { regolith: 4 }, recipeId: 'extract_water', batches: 1, progress: 9 };
-  expect(initialRecipe(bench[0], retired)).toBe('extract_water');
+  expect(initialRecipe(bench[0], retired)).not.toBe('extract_water');
   expect(manualFeed('extract_water', retired)).toEqual({ id: 'regolith', quantity: 0 });
 });
 

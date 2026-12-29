@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { recipeInputs } from '@/models/machines/Production';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import ProcessorOrders from './ProcessorOrders.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref, watch } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -79,15 +80,22 @@ const queue = computed(() =>
     p.data.units[props.site.id],
     m.isMachineEnabled(props.site.id),
     m.powerDispatch?.siteEfficiency?.get(props.site.id) ?? 1,
-    c.level
+    c.level,
+    props.site.blueprintId === 'refinery_01'
   )
 );
 </script>
 <template>
   <section aria-label="Building operation">
-    <nav v-if="caps.replicator" class="modes" aria-label="Replicator tasks">
+    <nav
+      v-if="caps.replicator || (site.blueprintId === 'refinery_01' && state.operation === 'queue')"
+      class="modes"
+      :aria-label="caps.replicator ? 'Replicator tasks' : 'Refinery tasks'"
+    >
       <button
-        v-for="mode in ['orders', 'craft', 'queue'] as const"
+        v-for="mode in caps.replicator
+          ? (['orders', 'craft', 'queue'] as const)
+          : (['orders', 'queue'] as const)"
         :key="mode"
         :aria-pressed="state.operation === mode"
         :aria-keyshortcuts="
@@ -100,7 +108,9 @@ const queue = computed(() =>
       </button>
     </nav>
     <div
-      v-show="!caps.replicator || state.operation === 'orders'"
+      v-show="
+        (!caps.replicator && site.blueprintId !== 'refinery_01') || state.operation === 'orders'
+      "
       :data-order-recipe="caps.replicator ? state.order.recipe : undefined"
       :data-ready-to-start="readyToStart"
     >
@@ -110,7 +120,15 @@ const queue = computed(() =>
       <BuildingProductionStatus :site="site" /><ServicePanel
         v-if="serviceFirst"
         :site-id="site.id"
-      /><WorldStation
+      /><ProcessorOrders
+        v-if="caps.replicator || site.blueprintId === 'refinery_01'"
+        :key="site.id"
+        :site="site"
+        @connect="(...args) => $emit('connect', ...args)"
+        @queue="state.operation = 'queue'"
+      />
+      <WorldStation
+        v-else
         :site="site"
         :initial-bay="initialBay"
         embedded
@@ -131,7 +149,8 @@ const queue = computed(() =>
       :active="state.tab === 'operate' && state.operation === 'craft' && !state.collapsed"
       :site="site"
     /><ReplicatorQueue
-      v-if="caps.replicator"
+      v-if="caps.replicator || site.blueprintId === 'refinery_01'"
+      :refinery="site.blueprintId === 'refinery_01'"
       v-show="state.operation === 'queue'"
       :site-id="site.id"
       :queue="queue"
@@ -158,6 +177,12 @@ section {
   margin-bottom: 12px;
 }
 .modes button {
+  color: #def3ff;
+  background: #18394c;
+  border: 1px solid #42677a;
+  border-radius: 7px;
+  font: inherit;
+  cursor: pointer;
   min-width: 44px;
   min-height: 44px;
   flex: 1;

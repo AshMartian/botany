@@ -131,7 +131,11 @@ function shortcut(event: KeyboardEvent) {
   } else if (caps.value.replicator && binding.F && code === 'Key' + binding.F) {
     tab = 'operate';
     operation = 'craft';
-  } else if (caps.value.replicator && binding.Power && code === 'Key' + binding.Power) {
+  } else if (
+    (caps.value.replicator || props.site.blueprintId === 'refinery_01') &&
+    binding.Power &&
+    code === 'Key' + binding.Power
+  ) {
     tab = 'operate';
     operation = 'queue';
   }
@@ -168,7 +172,10 @@ watch(
       tab = 'manage';
     if (section === 'widget-crafting-station') session.value.operation = 'craft';
     else if (section.includes('queue')) session.value.operation = 'queue';
-    else if (section === 'production-panel' && caps.value.replicator) {
+    else if (
+      section === 'production-panel' &&
+      (caps.value.replicator || props.site.blueprintId === 'refinery_01')
+    ) {
       session.value.operation = 'orders';
       session.value.suggestedOrder = request.orderRecipe;
     }

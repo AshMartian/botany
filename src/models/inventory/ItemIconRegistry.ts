@@ -71,6 +71,14 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
     source: { kind: 'handcrafted' },
   },
   {
+    fileStem: 'refinery',
+    displayName: 'Refinery',
+    itemIds: [],
+    aliases: ['Refinery'],
+    blueprintIds: ['refinery_01'],
+    source: { kind: 'procedural-building', preset: 'refinery', yawDeg: 34, pitchDeg: 23 },
+  },
+  {
     fileStem: 'moxie',
     fileExtension: 'svg',
     displayName: 'MOXIE Oxygen Plant',

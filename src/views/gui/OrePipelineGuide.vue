@@ -38,7 +38,7 @@ function openOreQuests(id = nextLesson.value?.id) {
       <h4>Underground ore pipeline</h4>
       <strong data-testid="ore-pipeline-progress">{{ completed }} / {{ lessons.length }}</strong>
     </header>
-    <p>Survey → recover raw ore → Terr-D → Storage Zone → Terr-B → refined materials.</p>
+    <p>Survey → recover raw ore → Terr-D → Storage Zone → Refinery → refined materials.</p>
     <p class="ore-context">
       Quest requirements, tracking and earned milestones live in your quest journal.
     </p>

@@ -293,7 +293,14 @@ const cost = computed(() => {
   if (fill) required.Regolith = (required.Regolith ?? 0) + fill;
   return required;
 });
+const packOnly = computed(() => !materials.useStorage && Object.keys(cost.value).length > 0);
+const needsConcrete = computed(
+  () => isPad.value && !!measure.value && materials.count('Concrete') < (cost.value.Concrete ?? 0)
+);
 const fitting = ref<{ line: SiteLine; merge: boolean }>();
+const designHeader = computed(
+  () => mode.value === 'structure' && !marketOpen.value && !fitting.value
+);
 const branch = ref<{ hub: string; merge: boolean }>();
 // UI-only navigation: leaving an unfinished line never commits its quote or stock.
 interface ConnectionScreen {
@@ -1251,10 +1258,29 @@ const footprint = computed(() => {
   let x = center.x;
   if (pilot && Math.abs(pilot.x - x) < 85 && Math.abs(pilot.y - bottom - 20) < 50)
     x = pilot.x + (pilot.x + 153 < view.viewportWidth ? 90 : -90);
+  // Keep the 118 × 24 readout in the usable part of the map. On portrait
+  // screens a short bill can still leave too little room below the footprint.
+  const limit = inspectorLayout?.matches
+    ? innerHeight
+    : (commandPanel.value?.getBoundingClientRect().top ?? innerHeight);
+  const inset = 64;
+  const right = view.viewportWidth - inset;
+  let labelY = bottom + 20;
+  if (labelY + 16 > limit) {
+    const leftEdge = Math.min(...ring.map((point) => point?.x ?? center.x)) - inset;
+    const rightEdge = Math.max(...ring.map((point) => point?.x ?? center.x)) + inset;
+    if (rightEdge <= right || leftEdge >= inset) {
+      x = rightEdge <= right ? rightEdge : leftEdge;
+      labelY = Math.min(bottom, limit - 16);
+    } else {
+      labelY = Math.min(...ring.map((point) => point?.y ?? center.y)) - 32;
+    }
+  }
+  x = Math.max(inset, Math.min(right, x));
   return {
     path,
     heading: { center, direction, pivot: p, height: y, yaw, radius: r },
-    label: 'translate(' + x + ',' + (bottom + 20) + ')',
+    label: 'translate(' + x + ',' + labelY + ')',
     distance: distance(home, p).toFixed(1),
   };
 });
@@ -1699,7 +1725,7 @@ const guidance = computed(() => {
     if (!buildings.worldAim)
       return blueprint.value === padId
         ? 'Drag opposite corners on the terrain to level a pad.'
-        : 'Click the ground to position your structure within ' + reach.value + ' m.';
+        : 'Choose a site within ' + reach.value + ' m.';
     if (buildings.placementError) return buildings.placementError;
     if (fitting.value && !fittingQuote.value) return 'Line changed. Reopen it to place a fitting.';
     if (fittingQuote.value?.issue) return fittingQuote.value.issue;
@@ -1711,7 +1737,7 @@ const guidance = computed(() => {
         'Move to clear ground away from your suit and other structures.'
       );
     if (plannable.value && !materials.canFund(cost.value))
-      return 'Place a blueprint. Deliver supplies by hand or with Terr-D.';
+      return 'Place a blueprint to supply later.';
     if (isPad.value && materials.count('Concrete') < (cost.value.Concrete ?? 0))
       return 'Mix concrete here or supply it from storage.';
     if (!materials.canFund(cost.value))
@@ -1723,7 +1749,7 @@ const guidance = computed(() => {
       );
     if (fitting.value)
       return 'Drag along the line or tap a bend. Install here to keep both ends connected.';
-    return 'Ready to build. Tap another spot to move the preview.';
+    return 'Choose a spot, then select Build.';
   }
   if (branch.value && (!a.value || !b.value) && !suggestion.value)
     return branch.value.merge
@@ -2559,7 +2585,41 @@ onBeforeUnmount(() => {
       aria-label="Site inspector"
       data-testid="command-panel"
     >
-      <div v-if="!sharedInspector && !featureInspector && !routing" class="dock-bar">
+      <div
+        v-if="!sharedInspector && !featureInspector && !routing"
+        class="dock-bar"
+        :class="{ 'design-header': designHeader }"
+      >
+        <div
+          v-if="designHeader"
+          class="selected-design"
+          data-testid="selected-structure"
+          :data-blueprint-id="blueprint"
+        >
+          <button
+            class="market-back"
+            type="button"
+            data-testid="back-to-market"
+            aria-label="Back to marketplace"
+            :disabled="locked"
+            @click="openMarket"
+          >
+            <WorldBuildIcon name="back" />
+          </button>
+          <span class="chosen-model"><BlueprintTurntable :blueprint="design" /></span>
+          <b>{{ design.name }}</b>
+        </div>
+        <InfoTooltip
+          v-if="designHeader"
+          label="Tool information"
+          :text="
+            cameraMode !== 'pick'
+              ? 'Drag the scene. Select the camera tool again to finish.'
+              : plannable && !materials.canFund(cost)
+                ? guidance + ' Deliver supplies by hand or with Terr-D.'
+                : guidance
+          "
+        />
         <button
           type="button"
           :aria-expanded="!minimized"
@@ -2570,13 +2630,13 @@ onBeforeUnmount(() => {
           "
         >
           <WorldBuildIcon :name="minimized ? 'menu' : 'back'" />
-          {{
+          <template v-if="!designHeader">{{
             mode === 'inspect'
               ? 'Inspector'
               : mode === 'structure' && minimized
                 ? design.name
                 : 'Site tools'
-          }}
+          }}</template>
         </button>
         <button
           type="button"
@@ -2587,9 +2647,8 @@ onBeforeUnmount(() => {
             minimized = false;
           "
         >
-          <WorldBuildIcon :name="dockExpanded ? 'zoomOut' : 'zoomIn'" />{{
-            dockExpanded ? 'Collapse' : 'Expand'
-          }}
+          <WorldBuildIcon :name="dockExpanded ? 'zoomOut' : 'zoomIn'" />
+          <template v-if="!designHeader">{{ dockExpanded ? 'Collapse' : 'Expand' }}</template>
         </button>
       </div>
       <div
@@ -2604,6 +2663,7 @@ onBeforeUnmount(() => {
           !tracking && (mode !== 'inspect' || !station || message || cameraMode !== 'pick')
         "
         class="row prompt"
+        :class="{ 'design-instruction': designHeader }"
         role="status"
       >
         <button
@@ -2618,7 +2678,7 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="back" />
         </button>
-        <strong>{{
+        <strong v-if="!designHeader">{{
           mode === 'road'
             ? 'Freight roads'
             : mode === 'structure'
@@ -2637,6 +2697,7 @@ onBeforeUnmount(() => {
           >{{ guidance }}</span
         >
         <InfoTooltip
+          v-if="!designHeader"
           label="Tool information"
           :text="
             cameraMode !== 'pick'
@@ -2874,25 +2935,6 @@ onBeforeUnmount(() => {
           <button :disabled="locked" @click="edit(fitting.line)">Cancel fitting</button>
         </div>
         <div v-else class="row designs">
-          <div
-            v-if="!marketOpen"
-            class="selected-design"
-            data-testid="selected-structure"
-            :data-blueprint-id="blueprint"
-          >
-            <button
-              class="market-back"
-              type="button"
-              data-testid="back-to-market"
-              aria-label="Back to marketplace"
-              :disabled="locked"
-              @click="openMarket"
-            >
-              <WorldBuildIcon name="back" /> Marketplace
-            </button>
-            <span class="chosen-model"><BlueprintTurntable :blueprint="design" /></span>
-            <b>{{ design.name }}</b>
-          </div>
           <span class="kit" v-if="buildings.placingFromInventoryStackId"
             >Using 1 kit from your pack</span
           >
@@ -2950,6 +2992,14 @@ onBeforeUnmount(() => {
             <button v-if="!drawing" :disabled="locked" @click="consoleFor('')">
               <WorldBuildIcon name="auger" />
               Auger ↗
+            </button>
+            <button
+              v-if="needsConcrete"
+              :disabled="locked || !buildings.canCraftRecipe('mix_concrete').ok"
+              @click="craft('mix_concrete')"
+            >
+              <WorldBuildIcon name="mix" />
+              Mix concrete
             </button>
           </template>
         </div>
@@ -3117,30 +3167,23 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </template>
-      <div
-        v-if="isPad && measure && materials.count('Concrete') < (cost.Concrete ?? 0)"
-        class="row"
-      >
+      <div v-if="needsConcrete" class="row">
         <span>3 Regolith + 1 Water → 4 Concrete</span>
-        <button
-          :disabled="locked || !buildings.canCraftRecipe('mix_concrete').ok"
-          @click="craft('mix_concrete')"
-        >
-          <WorldBuildIcon name="mix" />
-          Mix concrete
-        </button>
         <small v-if="!buildings.canCraftRecipe('mix_concrete').ok">{{
           buildings.canCraftRecipe('mix_concrete').reason
         }}</small>
       </div>
-      <div class="row" v-if="mode === 'structure'">
-        <span v-if="mode === 'structure' && buildings.earthworksPreview.regolithYield"
+      <div
+        v-if="
+          mode === 'structure' &&
+          (buildings.earthworksPreview.regolithYield || !materials.canFund(cost) || packOnly)
+        "
+        class="row supply-actions"
+      >
+        <span v-if="buildings.earthworksPreview.regolithYield"
           >+{{ buildings.earthworksPreview.regolithYield }} Regolith</span
         >
-        <label
-          ><input type="checkbox" v-model="materials.useStorage" /> Nearby storage ·
-          {{ STORAGE_ACCESS_RADIUS }} m</label
-        >
+        <span v-if="packOnly">Pack only</span>
         <button
           v-if="!materials.canFund(cost)"
           :aria-expanded="showSupply"
@@ -4020,7 +4063,7 @@ footer :deep(.row + .row),
     border: none;
     padding: 3px 6px;
   }
-  .dock-bar button:first-child[aria-expanded='true'] .build-icon {
+  .dock-bar > button:first-of-type[aria-expanded='true'] .build-icon {
     transform: rotate(-90deg);
   }
   .world.constructing .command-panel > .prompt {

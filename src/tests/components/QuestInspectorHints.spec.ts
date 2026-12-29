@@ -80,7 +80,7 @@ it('only suggests bottling a whole litre above the combined enabled drinking res
 });
 
 it.each([
-  ['processing', 'replicator_01', 'operate', 'Automatic recipe'],
+  ['processing', 'refinery_01', 'operate', 'Silicon'],
   ['logistics', 'hauler_01', 'operate', 'Set route'],
   ['storage', 'storage_depot_01', 'inventory', 'Regolith'],
   ['food', 'hydroponics_01', 'connections', 'Water inlet'],
@@ -96,11 +96,11 @@ it.each([
   const view = render(BuildingInspector, { props: { site: building } });
   const button = view.getByRole(
     ['Automatic recipe', 'Water inlet'].includes(label) ? 'combobox' : 'button',
-    { name: new RegExp(label) }
+    { name: label === 'Silicon' ? label : new RegExp(label) }
   );
   // jsdom has no layout engine. The real requested button is visible in this tab.
   vi.spyOn(button, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList);
-  pointToObjective({ id, title: id, detail: '', inspectId: building.id, complete: false });
+  pointToObjective({ id, blueprintId: blueprint, orderRecipe: id === 'processing' ? 'refine_silica_ore' : undefined, title: id, detail: '', inspectId: building.id, complete: false });
   vi.advanceTimersByTime(121);
   expect(document.querySelector('.quest-focus')).toBe(button);
 });
@@ -112,13 +112,13 @@ it('opens Orders on a quest link without replacing a player draft or changing a 
   Object.assign(live, { recipeId: 'craft_wire', batches: 8, progress: 6 });
   const state = useBuildingInspectorStore().session(building.id);
   state.operation = 'craft';
-  Object.assign(state.order, { initialized: true, recipe: 'refine_iron_ore', batches: 4 });
-  requestMachineSection(building.id, 'production-panel', 'refine_silica_ore');
+  Object.assign(state.order, { initialized: true, recipe: 'craft_silicon_wafer', batches: 4 });
+  requestMachineSection(building.id, 'production-panel', 'craft_maintenance_kit');
   const view = render(BuildingInspector, { props: { site: building } });
   await nextTick();
   expect(state.operation).toBe('orders');
-  expect(state.order).toMatchObject({ recipe: 'refine_iron_ore', batches: 4 });
-  await fireEvent.click(view.getByRole('button', { name: 'Draft 1 × Refine Silica Ore' }));
-  expect(state.order).toMatchObject({ recipe: 'refine_silica_ore', batches: 1 });
+  expect(state.order).toMatchObject({ recipe: 'craft_silicon_wafer', batches: 4 });
+  await fireEvent.click(view.getByRole('button', { name: 'Draft 1 × Manufacture Maintenance Kit' }));
+  expect(state.order).toMatchObject({ recipe: 'craft_maintenance_kit', batches: 1 });
   expect(live).toMatchObject({ recipeId: 'craft_wire', batches: 8, progress: 6 });
 });

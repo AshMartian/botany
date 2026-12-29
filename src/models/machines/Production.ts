@@ -1,9 +1,11 @@
+import { advanceOreTarget, ORE_CYCLE_SECONDS } from './OreTargets';
 import {
   advanceBoreFreight,
   BORE_SERVICE_WH,
   finishBoreRecall,
   validBoreFreight,
 } from './BoreFreight';
+import { prepareProcessor, validAutomation, type RefinerySettings } from './Refinery';
 import { validBorer, type BorerState } from './Borer';
 import { recordEmission, validEmissions, type EmissionLedger } from './EmissionLedger';
 import { BACKHOE_CYCLE_SECONDS, backhoeOrderStamp } from '@/models/terrain/BackhoeWorkPlan';
@@ -16,6 +18,7 @@ import {
   BATCH_WEAR,
   PRODUCTION_CYCLE_SECONDS,
   validQueueSlot,
+  selectReadyOrder,
   scheduleOrders,
 } from './ProcessorQueue';
 import {
@@ -85,6 +88,7 @@ import { advanceTrade, validTrade, type TradeOrder } from './Trade';
 import { validWaterCredit, type WaterCredit } from './UtilityTransfers';
 import {
   CraftingRegistry,
+  isRefineryRecipe,
   recipeOutputs,
   createCraftedItem,
   type CraftableItemId,
@@ -159,6 +163,10 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   atmosphere?: AtmosphericLedger;
   upcoming?: SupplyOrder[];
   queueSlot?: number;
+  skipBlocked?: boolean;
+  repeatRecipe?: string;
+  refinery?: RefinerySettings;
+  automatic?: true;
   bays?: (FactoryBay | null)[];
   expanded?: boolean;
   meter?: FactoryMeter;
@@ -203,6 +211,7 @@ export interface ProductionState {
   flightDeck?: { fuel: number; dispatch: boolean; flights: number; lastFlight?: string };
   supplyClaims?: Record<string, boolean>;
   waterCredits?: Record<string, WaterCredit>;
+  refineryReceipt?: string;
   trades?: Record<string, TradeOrder>;
   recovery?: Record<string, RecoveryClaim>;
 }
@@ -214,6 +223,7 @@ export const PRODUCTION_BLUEPRINTS = [
   ...bioStations,
   'industrial_factory_01',
   'replicator_01',
+  'refinery_01',
   'excavator_01',
   'hauler_01',
   'storage_depot_01',
@@ -301,7 +311,11 @@ function advanceOrder(
     order.status = recipe.retired;
     return;
   }
-  if ((recipe.poweredOnly || recipe.requiresFactory) && !factoryPowered) {
+  if (
+    (recipe.poweredOnly || recipe.requiresFactory) &&
+    !factoryPowered &&
+    !isRefineryRecipe(recipe.id)
+  ) {
     order.status = 'Requires a powered industrial factory bay';
     return;
   }
@@ -358,6 +372,7 @@ function advanceOrder(
   wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   order.batches--;
+  if (order === unit) delete unit.automatic;
   order.progress = 0;
   order.status = order.batches ? 'Processing' : 'Batch order complete';
   if (!order.batches && order.upcoming?.length) {
@@ -386,7 +401,8 @@ export function advanceProduction(
   colonyLevel = 1,
   gridEfficiency = 1,
   energy?: FactoryAllocation,
-  population?: Population
+  population?: Population,
+  drawWater?: (site: ProductionSite, unit: ProductionUnit) => void
 ): void {
   finishBuildFreight(state, sites);
   const docks = constructionPorts(state, sites);
@@ -495,6 +511,7 @@ export function advanceProduction(
             [
               'industrial_factory_01',
               'replicator_01',
+              'refinery_01',
               'excavator_01',
               'polar_harvester_01',
               'hauler_01',
@@ -543,7 +560,21 @@ export function advanceProduction(
       }
       continue;
     }
-    if (site.blueprintId === 'replicator_01' || site.blueprintId === 'industrial_factory_01') {
+    if (
+      site.blueprintId === 'refinery_01' ||
+      site.blueprintId === 'replicator_01' ||
+      site.blueprintId === 'industrial_factory_01'
+    ) {
+      if (site.blueprintId !== 'industrial_factory_01') {
+        const refinery = site.blueprintId === 'refinery_01';
+        prepareProcessor(unit, refinery);
+        if (refinery && unit.batches && !isRefineryRecipe(unit.recipeId ?? '')) {
+          unit.status = 'Choose a refining order';
+          continue;
+        }
+        if (refinery) drawWater?.(site, unit);
+        else selectReadyOrder(unit, colonyLevel);
+      }
       if (unit.bays) {
         // Each line can claim ingredients once per second. Outputs become
         // usable on the next tick regardless of which slot produced them.
@@ -787,21 +818,15 @@ export function advanceProduction(
         continue;
       }
       if (site.blueprintId === 'excavator_01' && unit.oreDepositId) {
-        const deposit = state.ore?.deposits[unit.oreDepositId];
-        if (!deposit || deposit.spent >= deposit.capacity) {
-          unit.status = deposit
-            ? 'Ore reserve exhausted · survey a replacement vein'
-            : 'Survey and select an ore deposit';
-          unit.progress = 0;
-          continue;
-        }
+        const deposit = advanceOreTarget(site, state.ore, unit);
+        if (!deposit) continue;
         unit.progress += efficiency;
         if (
           !unit.status ||
           /^(Paused|Output buffer full|Deposit exhausted|Ore reserve exhausted)/.test(unit.status)
         )
           unit.status = 'Preparing ore work cycle';
-        if (unit.progress + 1e-9 < 5) continue;
+        if (unit.progress + 1e-9 < ORE_CYCLE_SECONDS) continue;
         const beforeSpent = deposit.spent;
         const result = navigation?.mineOre?.(site, state);
         unit.status = result?.status ?? 'Ore workface unavailable · load the local terrain';
@@ -809,11 +834,13 @@ export function advanceProduction(
         if (result?.itemId) {
           if (
             result.itemId !== deposit.itemId ||
-            state.ore?.deposits[unit.oreDepositId]?.spent !== beforeSpent + 1
+            unit.oreDepositId !== deposit.id ||
+            state.ore?.deposits[deposit.id]?.spent !== beforeSpent + 1
           )
             throw new Error('Ore output requires one committed reserve debit.');
           storeOutput(unit, result.itemId, 1);
           wear(unit, 100 / 720);
+          advanceOreTarget(site, state.ore, unit);
         }
         continue;
       }
@@ -997,6 +1024,8 @@ export function restoreProduction(value: unknown): ProductionState {
       Object.values(state.groundCapacity).some((q) => !amount(q) || !Number.isInteger(q) || q < 1))
   )
     throw new Error('Invalid quarry capacity ledger.');
+  if (state.refineryReceipt !== undefined && typeof state.refineryReceipt !== 'string')
+    throw new Error('Invalid refinery water receipt.');
   if (
     state.waterCredits !== undefined &&
     (!record(state.waterCredits) ||
@@ -1106,6 +1135,7 @@ export function restoreProduction(value: unknown): ProductionState {
       !record(unit.stock) ||
       !amount(unit.progress) ||
       !validUpcoming(unit.upcoming) ||
+      !validAutomation(unit) ||
       !validQueueSlot(unit) ||
       (!!unit.upcoming?.length && (!unit.batches || !unit.recipeId || !!unit.bays)) ||
       !Number.isInteger(unit.batches) ||

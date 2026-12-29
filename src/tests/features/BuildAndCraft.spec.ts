@@ -184,13 +184,14 @@ describe('buildingStore resource checks, crafting, and placement', () => {
     await inventoryStore.addItem('player-alpha', createCraftedItem('regolith', 17));
     await inventoryStore.addItem('player-alpha', createCraftedItem('water', 1));
 
-    const check = buildingStore.canCraftRecipe('refine_iron');
+    expect((await buildingStore.craftRecipe('refine_iron')).success).toBe(false);
+    const check = buildingStore.canCraftRecipe('mix_concrete');
     expect(check.ok).toBe(true);
 
-    const result = await buildingStore.craftRecipe('refine_iron');
+    const result = await buildingStore.craftRecipe('mix_concrete');
     expect(result.success).toBe(true);
-    expect(buildingStore.getResourceCount('Regolith')).toBe(2);
-    expect(buildingStore.getResourceCount('Iron')).toBe(1);
+    expect(buildingStore.getResourceCount('Regolith')).toBe(14);
+    expect(buildingStore.getResourceCount('Concrete')).toBe(4);
     expect(buildingStore.getResourceCount('Water')).toBe(0);
   });
 

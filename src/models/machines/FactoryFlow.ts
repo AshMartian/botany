@@ -25,7 +25,7 @@ export function bufferCapacity(blueprintId: string): number {
   if (blueprintId === 'rover_pad_01') return 16;
   return blueprintId === 'storage_depot_01'
     ? 240
-    : blueprintId === 'replicator_01'
+    : blueprintId === 'replicator_01' || blueprintId === 'refinery_01'
       ? 64
       : blueprintId === 'hauler_01'
         ? 0

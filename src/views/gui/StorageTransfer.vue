@@ -526,16 +526,13 @@ ul {
   flex: none;
 }
 @container (max-width:539px) {
-  .groups button:not([aria-label='Finish arranging']) span {
-    display: none;
-  }
-  .groups button {
+  .groups button:not(.arrange) {
     flex-direction: column;
-    gap: 1px;
+    gap: 0;
+    font-size: 10px;
   }
-  .groups button.arrange {
-    flex-direction: row;
-  }
+  .groups button:not(.arrange) svg { display: none; }
+  .groups button.arrange { flex-direction: row; }
 }
 
 @media (max-height: 450px) {
