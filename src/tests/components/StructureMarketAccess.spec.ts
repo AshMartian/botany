@@ -41,11 +41,12 @@ it('keeps unfunded cards enabled for focus/click inspection while guarding previ
   expect(ui.emitted().choose).toBeUndefined();
   expect(ui.getByTestId('blueprint-cost').textContent).toMatch(/Iron|Regolith/);
   expect(ui.queryByTestId('preview-blueprint')).toBeNull();
+  expect(ui.queryByTestId('plan-blueprint')).toBeNull();
   expect(placement).not.toHaveBeenCalled();
   expect(JSON.stringify({ pack: useInventoryStore().items, sites: b.placedBuildings })).toBe(
     before
   );
-  const plan = ui.getByRole('button', { name: 'Plan in 3D' }) as HTMLButtonElement;
+  const plan = ui.getByRole('button', { name: 'Build Storage Zone in 3D' }) as HTMLButtonElement;
   expect(plan.disabled).toBe(false);
   await fireEvent.click(plan);
   expect(ui.emitted().choose).toEqual([['storage_depot_01']]);
@@ -62,7 +63,9 @@ it('still disables cards and planning while the catalog is locked', async () => 
   expect(card.disabled).toBe(true);
   expect(card.getAttribute('aria-disabled')).toBe('true');
   expect(ui.queryByTestId('blueprint-cost')).toBeNull();
-  expect(ui.queryByRole('button', { name: 'Plan in 3D' })).toBeNull();
+  expect(
+    (ui.getByRole('button', { name: 'Build Storage Zone in 3D' }) as HTMLButtonElement).disabled
+  ).toBe(true);
   card.click();
   expect(ui.queryByTestId('blueprint-cost')).toBeNull();
   expect(ui.emitted().choose).toBeUndefined();
@@ -109,4 +112,32 @@ it('retains the same material guide through a pending craft and stock-dependent 
   );
   expect(document.activeElement?.getAttribute('aria-label')).toBe('How to make Iron');
   expect(craft).toHaveBeenCalledTimes(1);
+});
+
+it('keeps funded model taps informational and opens placement only through the filled grid action', async () => {
+  const b = useBuildingStore(),
+    inv = useInventoryStore();
+  inv.items = planInventoryAddition(
+    planInventoryAddition([], productionItem('iron', 2), inv.maxInventorySize).items,
+    productionItem('regolith', 2),
+    inv.maxInventorySize
+  ).items;
+  const before = JSON.stringify({ pack: inv.items, sites: b.placedBuildings });
+  const placement = vi.spyOn(b, 'confirmPlacement');
+  const view = render(StructureMarket, {
+    props: { current: 'storage_depot_01', open: true, locked: false },
+  });
+  const card = view.getByTestId('blueprint-storage_depot_01');
+  await fireEvent.click(card);
+  expect(await view.findByRole('dialog', { name: 'Storage Zone' })).toBeTruthy();
+  expect(view.emitted().choose).toBeUndefined();
+  expect(view.queryByTestId('preview-blueprint')).toBeNull();
+  expect(view.queryByTestId('plan-blueprint')).toBeNull();
+  const action = view.getByRole('button', { name: 'Build Storage Zone in 3D' });
+  expect(action.parentElement).toBe(card.parentElement);
+  expect(card.contains(action)).toBe(false);
+  await fireEvent.click(action);
+  expect(view.emitted().choose).toEqual([['storage_depot_01']]);
+  expect(placement).not.toHaveBeenCalled();
+  expect(JSON.stringify({ pack: inv.items, sites: b.placedBuildings })).toBe(before);
 });
