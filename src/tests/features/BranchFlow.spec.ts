@@ -63,11 +63,11 @@ it('allocates actual water into two tanks and redistributes when one is full', (
     flow = waterSpans(c);
   expect(flow('j', 'a')).toBeCloseTo(4.5);
   expect(flow('j', 'b')).toBeCloseTo(1.5);
-  expect(step(24).get('b')?.storedDelta).toBeCloseTo(0.1);
+  expect(step(96).get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split = { weight: 25, priority: 2 };
   expect(step().get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split.weight = 0;
-  expect(step(24).get('pump')?.drawn).toBe(0);
+  expect(step(96).get('pump')?.drawn).toBe(0);
 });
 it('divides a real generator budget across nested outlets without charging a battery in previews', () => {
   const state = newProduction();

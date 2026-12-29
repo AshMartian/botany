@@ -123,6 +123,7 @@ function deferPickup(unit: ProductionUnit, reason: string) {
 }
 
 export interface ProductionSite {
+  upgradeLevel?: number;
   parentDomeId?: string;
   floorPlan?: FloorPlan;
   lineage?: Lineage;

@@ -1,3 +1,4 @@
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { defineStore } from 'pinia';
 import { v4 as generateUUID } from 'uuid';
 import { useColonyStore } from './colonyStore';
@@ -7,7 +8,7 @@ import { useInventoryStore, planInventoryAddition } from './inventoryStore';
 import { consumeItems } from '@/models/machines/MaterialAccess';
 import { productionItem } from '@/models/machines/Production';
 import { waterAmount } from '@/models/machines/UtilityTransfers';
-import { surveySite, CAPACITY, TANK } from '@/models/machines/Irrigation';
+import { surveySite, TANK } from '@/models/machines/Irrigation';
 export const useUtilityStore = defineStore('utilities', {
   state: () => ({ busy: false, message: '' }),
   actions: {
@@ -38,7 +39,7 @@ export const useUtilityStore = defineStore('utilities', {
           continue;
         }
         const stored = c.data.stored[credit.tankId] ?? 0;
-        if (stored + credit.litres > CAPACITY + 1e-8) {
+        if (stored + credit.litres > tankCapacity(this.tank(credit.tankId)) + 1e-8) {
           this.message = 'Tank full. Drain water or refund the pending refill.';
           continue;
         }
@@ -123,7 +124,7 @@ export const useUtilityStore = defineStore('utilities', {
           const held = Object.values(p.data.waterCredits ?? {})
             .filter((x) => x.tankId === id && x.status === 'pending' && !c.data.waterReceipts[x.id])
             .reduce((n, x) => n + x.litres, 0);
-          if ((c.data.stored[id] ?? 0) + held + litres > CAPACITY + 1e-8)
+          if ((c.data.stored[id] ?? 0) + held + litres > tankCapacity(this.tank(id)) + 1e-8)
             throw new Error('Not enough tank capacity. Pending refills reserve space.');
           const success = await p.transact((draft) => {
             draft.items = consumeItems(draft.items, { Water: litres });
