@@ -272,7 +272,7 @@ function clear() {
         <input
           type="search"
           aria-label="Search structures"
-          :placeholder="touch ? 'Search' : 'Find a structure or material'"
+          placeholder="Search structures"
           v-model="search"
           :disabled="ingredientPending"
         />
