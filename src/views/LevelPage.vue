@@ -7,16 +7,17 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
-      <div v-if="!isMobile && !isLoading && !worldBuilding" class="drag-hint">
+      <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
         Drag any mouse button to look · Left click to use the crosshair
       </div>
+      <BorerCab v-if="boring" />
       <WorldBuild v-if="worldBuilding && !isLoading" />
       <TopBar v-show="!inspecting && !journalOpen" />
-      <GuidanceHud v-if="!isLoading && !worldBuilding" />
+      <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
       <RewardFlare v-if="!isLoading" />
-      <FieldSurvey v-if="!isLoading && !worldBuilding" />
+      <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
       <QuestJournal />
-      <GameNotifications v-if="!isLoading" />
+      <GameNotifications v-if="!isLoading" :defer="boring" />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -26,7 +27,7 @@
         <div id="loading_overlay_text">{{ loadingStatus || $t('message.loading') }}...</div>
       </div>
 
-      <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding"></MobileJoystick>
+      <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding && !boring"></MobileJoystick>
 
       <!-- Add our new components -->
       <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
@@ -124,6 +125,8 @@ import RewardFlare from '@/views/gui/RewardFlare.vue';
 import GameNotifications from '@/views/gui/GameNotifications.vue';
 import QuestJournal from '@/views/gui/QuestJournal.vue';
 import { useGuidanceStore } from '@/stores/guidanceStore';
+import BorerCab from '@/views/gui/BorerCab.vue';
+import { useBorerStore } from '@/stores/borerStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import PerformancePanel from '@/views/gui/PerformancePanel.vue';
@@ -194,8 +197,11 @@ export default defineComponent({
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
     },
+    boring() {
+      return !!useBorerStore().activeId;
+    },
     inspecting() {
-      return this.worldBuilding || !!useMachineStore().workshop;
+      return this.boring || this.worldBuilding || !!useMachineStore().workshop;
     },
     mapOpen() {
       return useAppStore().mapOpen;
@@ -219,6 +225,7 @@ export default defineComponent({
   },
   components: {
     ReleaseNotice,
+    BorerCab,
     WorldBuild,
     MobileJoystick,
     TopBar,

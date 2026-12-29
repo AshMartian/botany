@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Mesh, NullEngine, PickingInfo, Scene, Vector3, VertexData } from '@babylonjs/core';
 import collector from '@/services/RegolithCollector';
+import * as motion from '@/models/common/character/ToolMotion';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
@@ -189,10 +190,18 @@ it('does not grant free material from a protected foundation, unloaded target or
     rotation: { x: 0, y: 0, z: 0, w: 1 },
     placedByPlayerId: player,
   });
+  expect(collector.getActions(hit())[0]).toMatchObject({
+    text: 'Foundation nearby',
+    detail: 'Aim away from the structure.',
+    disabled: true,
+  });
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
   useBuildingStore().placedBuildings = [];
+  const edge = collector.getActions(hit(0.1))[0];
+  expect(edge).toMatchObject({ text: 'Ground loading', disabled: true });
+  expect(edge.resourceDelta).toBeUndefined();
   mesh.metadata = { volumetricTerrain: true };
   await collector.onInteract(hit());
   expect(height()).toBe(10);
@@ -274,6 +283,29 @@ it('refunds a granted scoop if its native quote becomes protected before apply',
 });
 
 it.each(['shovel', 'pickaxe'] as const)(
+  'checks %s reach before promising or attempting a strike',
+  async (tool) => {
+    const pack = useInventoryStore();
+    await pack.addItem(player, createCraftedItem(tool));
+    const owned = pack.getItemById(tool);
+    if (!owned) throw Error('Missing tool');
+    await pack.equipItem(player, owned.stackId);
+    const target = hit();
+    const reach = vi.spyOn(motion, 'toolReach').mockReturnValue('Move closer');
+    const strike = vi.spyOn(motion, 'strike');
+    const action = collector.getActions(target)[0];
+    expect(action).toMatchObject({ text: 'Move closer', disabled: true });
+    expect(action.resourceDelta).toBeUndefined();
+    await collector.onInteract(target, 'F');
+    expect(reach).toHaveBeenCalledWith(target, tool === 'pickaxe');
+    expect(strike).not.toHaveBeenCalled();
+    expect(quantity()).toBe(0);
+    reach.mockReturnValue('');
+    expect(collector.getActions(target)[0].resourceDelta).toBe(1);
+  }
+);
+
+it.each(['shovel', 'pickaxe'] as const)(
   'an equipped %s physically digs before awarding its single item',
   async (tool) => {
     const pack = useInventoryStore();
@@ -330,6 +362,11 @@ it('retains existing cave sources, fractional credit and ore/depletion while ref
     cuts: [{ id: 'retained-cave', center: { x: center + 4, y: 6, z: center + 4 }, radius: 1.2 }],
   };
   production.excavation = excavation;
+  expect(collector.getActions(hit())[0]).toMatchObject({
+    text: 'Excavation nearby',
+    detail: 'Aim beyond the dig site.',
+    disabled: true,
+  });
   const ore = (production.ore = newOreState()),
     deposit = candidatesNear({ x: 300, y: 10, z: 300 }, 20, () => 10)[0];
   deposit.spent = 17;

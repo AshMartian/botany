@@ -38,7 +38,15 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
 </script>
 <template>
   <section
-    v-if="site.blueprintId === 'excavator_01'"
+    v-if="site.blueprintId === 'excavator_01' && unit?.borer"
+    data-testid="building-borer-status"
+    aria-label="Tunnel borer production"
+  >
+    <p>TBM-1 dock · 6 kW · {{ unit.borer.extracted }} ore recovered</p>
+    <p>Surface work paused. Recover the kit to resume the saved order.</p>
+  </section>
+  <section
+    v-else-if="site.blueprintId === 'excavator_01'"
     data-testid="building-extraction-status"
     aria-label="Finite collection reserve"
   >

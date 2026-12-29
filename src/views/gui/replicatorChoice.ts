@@ -29,7 +29,9 @@ function packCounts() {
 export function initialRecipe(site: Site, unit?: ProductionUnit): string {
   if (site.blueprintId !== 'replicator_01') return unit?.recipeId || 'refine_iron_ore';
   const level = useColonyStore().level;
-  const recipes = CraftingRegistry.getAllRecipes().filter((r) => (r.level ?? 1) <= level);
+  const recipes = CraftingRegistry.getAllRecipes().filter(
+    (r) => !r.poweredOnly && !r.requiresFactory && (r.level ?? 1) <= level
+  );
   try {
     const last = JSON.parse(localStorage.getItem(key(site)) ?? 'null');
     // A different order may have arrived from the construction queue since the last visit.

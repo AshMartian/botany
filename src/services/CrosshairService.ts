@@ -238,7 +238,7 @@ class CrosshairService {
     // --- Evaluate Placement Handler First (High Priority) ---
     // Check before scene.pickWithRay so active building placement skips expensive terrain raycasts completely.
     for (const handler of this.interactionHandlers) {
-      if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract(null)) {
+      if (handler instanceof BuildingPlacementInteractionHandler && handler.canInteract()) {
         resourceInspection.value = null;
         glance.aim();
         provide(prompts, handler, null);
@@ -446,6 +446,8 @@ class CrosshairService {
       return false;
     const action = this.displayed(key);
     if (!action || (action.disabled && !this.providerWaiting(action))) return false;
+    // A preview edit is a single step per press, including touch and gamepad.
+    if (action.icon === 'rotate' || action.icon === 'cancel') return this.interact(action.key);
     const inventory = useInventoryStore();
     const held: HeldAction = {
       key: action.key,
@@ -538,12 +540,16 @@ class CrosshairService {
 
   /** Keyboard and touch buttons use the same current target, eligibility and cooldown. */
   public interact(key = 'F', held?: HeldAction): boolean {
-    if (!this.isInitialized || !this.isInteractionReady || isGameplayInputBlocked()) return false;
+    if (!this.isInitialized || isGameplayInputBlocked()) return false;
     const displayed = this.displayed(key);
     if (!displayed || displayed.disabled) return false;
     const pressedKey = displayed.key.toUpperCase();
     for (const handler of this.interactionHandlers) {
       if (held?.handler && handler !== held.handler) continue;
+      const placement: boolean = handler instanceof BuildingPlacementInteractionHandler;
+      const previewControl =
+        placement && (displayed.icon === 'rotate' || displayed.icon === 'cancel');
+      if (!this.isInteractionReady && !previewControl) continue;
       if (!handler.canInteract(this.currentHit)) continue;
       const fresh: Prompts = [];
       provide(fresh, handler, this.currentHit);
@@ -557,15 +563,23 @@ class CrosshairService {
         )
       )
         continue;
+      // Preview changes are single steps. They neither spend materials nor
+      // inherit a mining cooldown. Verify the live action above even on touch.
+      if (previewControl) {
+        handler.onInteract(this.currentHit, pressedKey);
+        return true;
+      }
       const inv = useInventoryStore();
       const shovel = handler.endStroke && inv.loadout?.hand?.id === 'shovel';
       if (held) held.handler = handler;
       this.isInteractionReady = false;
-      this.coolingAction = {
-        action: displayed,
-        target: this.targetIdentity(),
-        tool: inv.loadout.hand?.stackId,
-      };
+      this.coolingAction = placement
+        ? undefined
+        : {
+            action: displayed,
+            target: this.targetIdentity(),
+            tool: inv.loadout.hand?.stackId,
+          };
       const duration =
         shovel || inv.loadout?.hand?.id === 'pickaxe' ? 675 : this.interactionCooldown;
       showActionFeedback(displayed, duration);

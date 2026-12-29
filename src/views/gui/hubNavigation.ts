@@ -16,11 +16,18 @@ export interface MachineSectionTarget {
   buildingId: string;
   section: string;
   orderRecipe?: string;
+  recipe?: { id: string; batches: number };
 }
 /** Focus a task after a console transition without opening another dialog. */
 export const machineSectionTarget = shallowRef<MachineSectionTarget | null>(null);
-export function requestMachineSection(buildingId: string, section: string, orderRecipe?: string) {
-  machineSectionTarget.value = { buildingId, section, orderRecipe };
+export function requestMachineSection(
+  buildingId: string,
+  section: string,
+  recipe?: string | MachineSectionTarget['recipe']
+) {
+  machineSectionTarget.value = typeof recipe === 'string'
+    ? { buildingId, section, orderRecipe: recipe }
+    : { buildingId, section, recipe };
 }
 export function finishMachineSection(target: MachineSectionTarget) {
   if (machineSectionTarget.value === target) machineSectionTarget.value = null;

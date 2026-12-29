@@ -1,3 +1,4 @@
+import { ExcavationFallView } from './ExcavationFallView';
 import {
   BACKHOE_STROKES,
   backhoeStroke,
@@ -8,9 +9,10 @@ import {
 import type { ExcavationWorkResult } from '@/models/machines/Production';
 import {
   copyExcavationTopNormals,
+  exposedExcavationIndices,
   stitchExcavationNormals,
 } from '@/models/terrain/ExcavationNormals';
-import { applyExcavation } from '@/models/terrain/ExcavationOperations';
+import { applyExcavation, stabilizeExcavation } from '@/models/terrain/ExcavationOperations';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
 import { cutRoots } from '@/models/biology/RootNetwork';
@@ -50,6 +52,7 @@ import {
   buildVolumePatch,
   measureCutColumns,
   clearVolumeKernelCache,
+  hasDetachedCandidates,
 } from '@/models/terrain/VolumeKernel';
 import {
   newExcavation,
@@ -73,6 +76,7 @@ const services = new WeakMap<Scene, ExcavationService>();
 /** Renderer is a projection of the committed production ledger; never an inventory authority. */
 export class ExcavationService {
   private ready = false;
+  private falling: ExcavationFallView;
   private meshes = new Map<string, { mesh: Mesh; signature: string }>();
   // Only a change to the covered native cells requires another GPU index buffer.
   private cutFootprints = new WeakMap<Mesh, string>();
@@ -83,7 +87,11 @@ export class ExcavationService {
   private lastState = '';
   private lastOrigin = '';
   private lastChunks = '';
+  private supportPending = false;
+  private supportRetryAt = 0;
+  private supportChecked = new Map<string, string>();
   constructor(private scene: Scene) {
+    this.falling = new ExcavationFallView(scene);
     this.lamp = new PointLight('terr-a-excavation-lamp', Vector3.Zero(), scene);
     this.lamp.diffuse = new Color3(0.85, 0.92, 1);
     this.lamp.intensity = 0.65;
@@ -125,6 +133,7 @@ export class ExcavationService {
           mesh.setIndices(indices);
           delete mesh.metadata?.volumeSourceIndices;
           delete mesh.metadata?.volumeFaceMap;
+          delete mesh.metadata?.screeCuts;
         }
       this.originals.clear();
       for (const entry of this.meshes.values()) entry.mesh.dispose();
@@ -556,6 +565,63 @@ export class ExcavationService {
     return { status: 'Previously excavated access cleared · continuing toward ore' };
   }
 
+  /** Migrate only newly visible legacy workfaces. Queue through the same durable
+   * transaction as mining; a stale signature cannot overwrite a newer cut. */
+  private restoreSupport(state: ExcavationState | undefined): boolean {
+    if (this.supportPending) return true;
+    if (Date.now() < this.supportRetryAt) return false;
+    if (!state) return false;
+    const manager = window.terrainManager!;
+    for (const patch of Object.values(state.patches)) {
+      if ((patch.frame ?? 'raster') !== activeOreFrame()) continue;
+      const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
+      if (!chunk?.getMesh()?.isVisible) continue;
+      const signature = JSON.stringify(patch);
+      if (this.supportChecked.get(patch.key) === signature) continue;
+      this.supportChecked.set(patch.key, signature);
+      if (!hasDetachedCandidates(patch)) continue;
+      try {
+        const repaired = stabilizeExcavation(
+          state,
+          [patch.key],
+          `restore:${patch.frame ?? 'raster'}:${patch.key}:${patch.cuts.length}`
+        );
+        if (repaired === state) continue;
+        const before = JSON.stringify(state);
+        this.supportPending = true;
+        useExcavationToolStore().ready = false;
+        void useProductionStore()
+          .transact(({ production }) => {
+            if (JSON.stringify(production.excavation) !== before)
+              throw new Error('Terrain changed before support repair; retrying the new workface.');
+            production.excavation = repaired;
+            return 'Unsupported rock settled; excavation and depletion retained.';
+          })
+          .then((ok) => {
+            if (!ok) {
+              this.supportChecked.delete(patch.key);
+              this.supportRetryAt = Date.now() + 5000;
+              useExcavationToolStore().status =
+                'Terrain support repair could not save; existing excavation retained.';
+            }
+          })
+          .catch((error) => {
+            this.supportChecked.delete(patch.key);
+            this.supportRetryAt = Date.now() + 5000;
+            useExcavationToolStore().status = `Support save failed: ${String(error)}`;
+          })
+          .finally(() => {
+            this.supportPending = false;
+            if (!this.scene.isDisposed) useExcavationToolStore().ready = this.ready;
+          });
+        return true;
+      } catch (error) {
+        useExcavationToolStore().status = `Support repair paused: ${String(error)}`;
+      }
+    }
+    return false;
+  }
+
   private sync() {
     if (!this.ready) return;
     const production = useProductionStore();
@@ -563,6 +629,8 @@ export class ExcavationService {
     const state = production.data.excavation;
     const manager = window.terrainManager;
     if (!manager) return;
+    if (this.supportPending) return;
+    const retrySupport = this.supportRetryAt > 0 && Date.now() >= this.supportRetryAt;
     const origin = WorldManager.getGlobalPlayerPosition();
     const originKey = `${activeOreFrame()}:${origin.x}:${origin.z}`;
     const chunks = [...manager.loadedChunks.values()]
@@ -572,10 +640,16 @@ export class ExcavationService {
           `${c.key}:${c.getMesh()?.uniqueId}:${c.getMesh()?.metadata?.terrainNormalRevision ?? 0}`
       )
       .join('|');
-    if (state === this.lastLedger && originKey === this.lastOrigin && chunks === this.lastChunks)
+    if (
+      !retrySupport &&
+      state === this.lastLedger &&
+      originKey === this.lastOrigin &&
+      chunks === this.lastChunks
+    )
       return;
     const signature = JSON.stringify(state);
     if (
+      !retrySupport &&
       signature === this.lastState &&
       originKey === this.lastOrigin &&
       chunks === this.lastChunks
@@ -583,6 +657,8 @@ export class ExcavationService {
       this.lastLedger = state;
       return;
     }
+    if (retrySupport) this.supportRetryAt = 0;
+    if (this.restoreSupport(state)) return;
     const live = new Set<string>();
     const nativeTops = new Set<string>();
     const byMesh = new Map<Mesh, SavedVolumePatch[]>();
@@ -663,18 +739,14 @@ export class ExcavationService {
             normals[i + 2] = n.z;
           }
         }
-        if (sealed) {
-          // Keep the walls, underside and cavity. Drawing the duplicate top
-          // would fight the native grid and cast rectangular sector shadows.
-          const inside: number[] = [];
-          for (let i = 0; i < data.indices.length; i += 3) {
-            const a = data.indices[i],
-              b = data.indices[i + 1],
-              c = data.indices[i + 2];
-            if (Math.max(cutDepth[a], cutDepth[b], cutDepth[c]) >= 0.002) inside.push(a, b, c);
-          }
-          vd.indices = inside;
-        }
+        vd.indices = exposedExcavationIndices(
+          data.positions,
+          data.indices,
+          patch.width,
+          patch.depth,
+          cutDepth,
+          sealed
+        );
         vd.normals = normals;
         const uvs: number[] = [];
         for (let i = 0; i < data.positions.length; i += 3)
@@ -755,6 +827,22 @@ export class ExcavationService {
       cavityMeshes[i].setVerticesData('normal', cavitySurfaces[i].normals, true);
     for (const [base, patches] of byMesh) {
       if (!this.originals.has(base)) this.originals.set(base, Array.from(base.getIndices() ?? []));
+      // A new stroke can hollow out more ground within an already replaced
+      // sector. Refresh rock support independently of the native index buffer.
+      // One brush can appear in several sectors on either side of a seam.
+      const cuts = new Map<string, VolumeBrush>();
+      for (const patch of patches)
+        if (!nativeTops.has(patch.key)) for (const cut of patch.cuts) cuts.set(cut.id, cut);
+      const previous: readonly VolumeBrush[] | undefined = base.metadata?.screeCuts;
+      if ((previous?.length ?? 0) !== cuts.size || previous?.some((c) => !cuts.has(c.id))) {
+        base.metadata ??= {};
+        base.metadata.screeCuts = Array.from(cuts.values(), ({ id, center, radius, axis }) => ({
+          id,
+          radius,
+          axis,
+          center: orePointToEngine(center).subtractInPlace(base.position),
+        }));
+      }
       const original = this.originals.get(base)!;
       const footprint = patches
         .map((p) => [p.resolution, p.gridX, p.gridZ, p.nx, p.nz, +nativeTops.has(p.key)].join(','))
@@ -813,9 +901,17 @@ export class ExcavationService {
         mesh.setIndices(indices);
         delete mesh.metadata?.volumeSourceIndices;
         delete mesh.metadata?.volumeFaceMap;
+        delete mesh.metadata?.screeCuts;
         this.cutFootprints.delete(mesh);
         this.originals.delete(mesh);
       }
+    this.falling.sync(
+      Object.values(state?.patches ?? {})
+        .filter((p) => (p.frame ?? 'raster') === activeOreFrame())
+        .flatMap((p) => p.settlements ?? []),
+      this.material,
+      this.lastOrigin !== '' && originKey !== this.lastOrigin
+    );
     this.lastLedger = state;
     this.lastState = signature;
     this.lastOrigin = originKey;

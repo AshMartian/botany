@@ -37,6 +37,8 @@ export interface RoverVisualMotion {
   world: WorldPoint;
   heading: number;
   odometer: number;
+  borePitch?: number;
+  reverseTravel: number;
   speed: number;
   angularVelocity: number;
   turnOdometer: number;
@@ -58,6 +60,8 @@ export function createRoverVisual(motion: GroundMotion): RoverVisualMotion {
     world: { ...motion.position },
     heading: motion.heading,
     odometer: motion.odometer,
+    borePitch: motion.bore?.pitch,
+    reverseTravel: motion.reverseTravel ?? 0,
     speed: 0,
     angularVelocity: 0,
     turnOdometer: motion.turnOdometer ?? 0,
@@ -120,6 +124,8 @@ function resync(
   state.world = { ...motion.position };
   state.heading = motion.heading;
   state.odometer = motion.odometer;
+  state.borePitch = motion.bore?.pitch;
+  state.reverseTravel = motion.reverseTravel ?? 0;
   state.turnOdometer = motion.turnOdometer ?? 0;
   state.speed = 0;
   state.angularVelocity = 0;
@@ -274,6 +280,13 @@ export function advanceRoverVisual(
         duration
       );
       state.odometer = odo;
+      state.borePitch =
+        from.borePitch === undefined || to.borePitch === undefined
+          ? undefined
+          : from.borePitch + (to.borePitch - from.borePitch) * fraction;
+      state.reverseTravel =
+        (from.reverseTravel ?? 0) +
+        ((to.reverseTravel ?? 0) - (from.reverseTravel ?? 0)) * fraction;
       state.speed = (from.speed + (to.speed - from.speed) * t) * timeScale;
       state.angularVelocity =
         (from.angularVelocity + (to.angularVelocity - from.angularVelocity) * t) * timeScale;
@@ -311,6 +324,10 @@ export function advanceRoverVisual(
       state.world = { ...segment.to };
       state.segments.shift();
     }
+  }
+  if (!state.segments.length) {
+    state.borePitch = motion.bore?.pitch;
+    state.reverseTravel = motion.reverseTravel ?? 0;
   }
   if (seconds > 0 && !state.traceSample) state.speed = travelled / seconds;
 }

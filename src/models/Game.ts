@@ -2,6 +2,7 @@ import performanceService from '@/services/PerformanceService';
 import { startRoads } from '@/services/RoadWorks';
 import { startDistrictTransit } from '@/services/DistrictTransit';
 import { startCrew } from '@/services/CrewService';
+import { startBorerView } from '@/services/BorerView';
 import { startLandings } from '@/services/LandingService';
 import {
   Color3,
@@ -141,6 +142,7 @@ export default class Game {
         startDistrictTransit(globalThis.scene);
         startRoads(globalThis.scene);
         startCrew(globalThis.scene);
+        startBorerView(globalThis.scene);
       });
 
       this.startPositionPersistence();

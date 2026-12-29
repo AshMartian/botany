@@ -19,7 +19,7 @@ async function arrive(page: Page) {
     const w = window as any,
       debug = w.__GAME_DEBUG__;
     const head = w.scene.meshes.find((m: any) => m.name.startsWith('playerHead_'));
-    head.rotation.x = navigator.maxTouchPoints ? 0.32 : 0.37;
+    head.rotation.x = navigator.maxTouchPoints ? 0.32 : 0.28;
     head.rotation.y = 0;
     const id = debug.placeBuildingNearPlayer('replicator_01', -0.5, 5),
       far = debug.placeBuildingNearPlayer('replicator_01', 14, 0.5),
@@ -27,9 +27,10 @@ async function arrive(page: Page) {
     await b.saveIrrigation([id, far, solar]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
+      // Wet recovery takes 15 Regolith and one Water. Leave the same two-unit gap on both machines.
       for (const key of [id, far])
         production.units[key] = {
-          stock: { regolith: 1 },
+          stock: { regolith: 13, water: 1 },
           recipeId: 'refine_iron',
           batches: 1,
           progress: 0,
@@ -57,6 +58,35 @@ async function arrive(page: Page) {
   });
   await page.locator('#canvas').focus();
 }
+
+test('aiming at a protected foundation disables collection until the player looks away', async ({
+  page,
+}, info) => {
+  const raw = Buffer.alloc(128 * 128 * 2);
+  for (let i = 0; i < 128 ** 2; i++) raw.writeUInt16LE(32768, i * 2);
+  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+    route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+  );
+  await arrive(page);
+  const stock = () => page.evaluate(() => (window as any).walk.stock());
+  const before = await stock();
+  await page.evaluate(() => {
+    (window as any).walk.head.rotation.x = 0.37;
+  });
+  const ground = page.getByRole('button', { name: 'Foundation nearby' });
+  await expect(ground).toBeDisabled();
+  await expect(ground.locator('kbd')).toHaveCount(0);
+  expect(await ground.getAttribute('aria-keyshortcuts')).toBeNull();
+  await expect(ground).toContainText('Aim away from the structure.');
+  await page.keyboard.press('f');
+  expect(await stock()).toEqual(before);
+  await page.screenshot({ path: info.outputPath('protected-ground.png') });
+  await page.evaluate(() => {
+    (window as any).walk.head.rotation.x = 0.28;
+  });
+  await expect(ground).toHaveCount(0);
+  await expect(page.getByTestId('machine-glance')).toContainText('Load 2 Regolith');
+});
 
 test('aim, load the actual shortage, look away and open the same machine', async ({
   page,
@@ -102,13 +132,13 @@ test('aim, load the actual shortage, look away and open the same machine', async
   await page.keyboard.press('KeyE');
   expect(await stock()).toEqual(before);
   await page.evaluate(() => {
-    (window as any).walk.head.rotation.x = 0.37;
+    (window as any).walk.head.rotation.x = 0.28;
     (window as any).walk.foot.rotation.y = 0;
   });
   await expect(card).toContainText('Load 2 Regolith');
   await page.keyboard.press('KeyE');
   await expect(card).toHaveAttribute('data-state', 'running');
-  expect(await stock()).toEqual([3, 1, before[2] - 2]);
+  expect(await stock()).toEqual([15, 13, before[2] - 2]);
   await expect
     .poll(() => card.locator('progress').evaluate((p: HTMLProgressElement) => p.value))
     .toBeGreaterThan(0);

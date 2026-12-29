@@ -1,6 +1,7 @@
 <template>
+  <BorerPanel v-if="site" :key="site.id" :site-id="site.id" />
   <MachineJobPanel
-    v-if="site"
+    v-if="site && !unit?.borer"
     data-testid="excavator-work-panel"
     aria-labelledby="excavator-work-title"
   >
@@ -80,8 +81,8 @@
       />
       <p v-if="mode === 'quarry'">
         Shallow, overlapping backhoe buckets deepen a reachable bench up to 6 m below the surface.
-        The first pass is 0.25 m deep. Turn the heading or reposition the rig to reach remaining
-        rock; the finite resource cell and existing cuts are retained.
+        The first pass is 0.15 m deep. Small 0.35 m steps deepen it. Turn the heading or reposition
+        the rig to reach remaining rock; the finite resource cell and existing cuts are retained.
       </p>
       <QuantityControl
         v-model="yaw"
@@ -139,6 +140,7 @@ import { computed, ref, watch } from 'vue';
 import { backhoeYaw, rubbleWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
+import BorerPanel from './BorerPanel.vue';
 import MachineJobPanel from './MachineJobPanel.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';

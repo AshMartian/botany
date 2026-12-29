@@ -1,9 +1,10 @@
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useProductionStore } from '@/stores/productionStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
-import { planConstruction, planCrafting } from '@/models/machines/Progression';
+import { planConstruction, planCrafting, planMaterials } from '@/models/machines/Progression';
 import { productionItem, productionItemIds } from '@/models/machines/Production';
 import { materialId } from '@/models/machines/MaterialAccess';
 import { pointTo } from './guideTarget';
@@ -37,7 +38,9 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
         id: recipe.id,
         name: recipe.name,
         description: recipe.description,
-        resourceCost: recipe.inputs,
+        resourceCost: Object.fromEntries(
+          Object.entries(recipe.inputs).map(([name, n]) => [name, n * (goal?.recipeBatches ?? 1)])
+        ),
         recipe: true,
       };
     if (goal?.inspectId && buildings.placedBuildings.some((site) => site.id === goal.inspectId))
@@ -45,9 +48,38 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
     const blueprint = goal?.blueprintId ? BuildRegistry.getById(goal.blueprintId) : undefined;
     return blueprint ? { ...blueprint, recipe: false } : undefined;
   });
-  const funding = computed(() =>
-    target.value ? materials.accessSnapshot(target.value.resourceCost) : undefined
-  );
+  // Include the current factory's stock and parts already committed to
+  // this recipe. This is a planning quote only, never a withdrawal path.
+  const workshop = computed(() => {
+    const job = selected.value;
+    if (job?.section !== 'factory-bays' || !job.inspectId) return;
+    return useProductionStore().data.units[job.inspectId];
+  });
+  const funding = computed(() => {
+    if (!target.value) return;
+    const quote = materials.accessSnapshot(target.value.resourceCost);
+    const available = { ...quote.available };
+    const plant = workshop.value;
+    if (plant) {
+      const add = (id: string, q: number) => {
+        available[id] = (available[id] ?? 0) + q;
+      };
+      for (const [id, q] of Object.entries(plant.stock)) add(id, q);
+      for (const bay of plant.bays ?? []) {
+        if (bay?.recipeId !== selected.value?.recipeId) continue;
+        for (const [id, q] of Object.entries(bay?.received ?? {})) add(id, q);
+      }
+      for (const belt of plant.belts ?? []) {
+        if (belt.cargo && plant.bays?.[belt.to]?.recipeId === selected.value?.recipeId)
+          add(belt.item, belt.cargo.quantity);
+      }
+    }
+    return { ...quote, available };
+  });
+  function onHand(name: string) {
+    if (!workshop.value) return materials.count(name);
+    return funding.value?.available[materialId(name)] ?? 0;
+  }
   const plan = computed(() => {
     const blueprint = target.value,
       quote = funding.value;
@@ -58,10 +90,17 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
         .map((id) => [productionItem(id).name, quote.available[id] ?? 0])
     );
     const mode = selected.value?.fundingMode;
-    const expand = (buffered: Record<string, number>) =>
-      blueprint.recipe
+    const expand = (buffered: Record<string, number>) => {
+      const batches = selected.value?.recipeBatches ?? 1;
+      if (blueprint.recipe && batches > 1) {
+        const plan = planMaterials(blueprint.resourceCost, counts, buffered, mode);
+        plan.steps.push({ recipeId: blueprint.id, batches });
+        return plan;
+      }
+      return blueprint.recipe
         ? planCrafting(blueprint.id, counts, buffered, mode)
         : planConstruction(blueprint.id, counts, buffered, mode);
+    };
     let result = expand({});
     // Utility litres still require bottling. Protect the drinking reserve.
     const melt = result.steps.find((step) => step.recipeId === 'melt_water_ice');
@@ -115,7 +154,7 @@ export function useQuestPlan(selected: ComputedRef<QuestObjective | undefined>) 
           : undefined;
     return { ...result, collections, ready, task, tank };
   });
-  return { target, plan };
+  return { target, plan, workshop, onHand };
 }
 
 // Selecting the next step only focuses a recipe. Craft still confirms payment.

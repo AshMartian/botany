@@ -25,9 +25,16 @@
       />
       <button
         class="tooltip-content"
+        :data-testid="
+          placement && action.disabled && action.key === 'F' ? 'placement-reason' : undefined
+        "
         :class="{
           'touch-interact': app.isMobile,
           unavailable: action.disabled,
+          'blocked-target':
+            action.disabled &&
+            !displayAction(action).resourceItemId &&
+            (placement || action.icon === 'terrain' || action.icon === 'collect'),
           'resource-action': displayAction(action).resourceItemId,
         }"
         type="button"
@@ -35,7 +42,7 @@
         :aria-busy="action.cooldown?.pending || undefined"
         :aria-label="action.text"
         :aria-description="action.detail"
-        :aria-keyshortcuts="shortcut(action.key) || undefined"
+        :aria-keyshortcuts="action.disabled ? undefined : shortcut(action.key) || undefined"
         @mousedown.prevent
         @contextmenu.prevent
         @pointerdown="holdAction($event, action)"
@@ -50,7 +57,7 @@
       >
         <ActionFeedback :action="action" />
         <span
-          v-if="shortcut(action.key) || feedbackFor(action).remainingMs > 0"
+          v-if="(!action.disabled && shortcut(action.key)) || feedbackFor(action).remainingMs > 0"
           class="action-status"
         >
           <small
@@ -59,7 +66,7 @@
             aria-hidden="true"
             >{{ cooldownLabel(feedbackFor(action).remainingMs) }}</small
           >
-          <kbd class="key" v-else-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
         </span>
         <span class="copy">
           <ActionLabel class="text" :action="displayAction(action)" />
@@ -112,7 +119,6 @@ import { TouchActionGesture } from './TouchActionGesture';
 import { defineComponent, computed, onBeforeUnmount, getCurrentInstance } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { useMaterialStore } from '@/stores/materialStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 
 export default defineComponent({
@@ -128,29 +134,8 @@ export default defineComponent({
       glance = useMachineGlanceStore(),
       controls = useMachineControlsStore();
     const store = usePlayerStore(),
-      buildings = useBuildingStore(),
-      materials = useMaterialStore();
-
-    const interactions = computed(() => {
-      if (!buildings.isPlacing || buildings.canPlace) return store.interactions;
-      const blueprint = buildings.availableBlueprints.find(
-        (b) => b.id === buildings.selectedBlueprintId
-      );
-      const baseRegolith = buildings.placingFromInventoryStackId
-        ? 0
-        : blueprint
-          ? (buildings.configuredBlueprint(blueprint).resourceCost.Regolith ?? 0)
-          : 0;
-      const fill = buildings.earthworksPreview.regolithNeeded;
-      const fillUnaffordable = fill > 0 && materials.count('Regolith') < baseRegolith + fill;
-      return store.interactions.map((interaction) => {
-        if (interaction.key.toUpperCase() !== 'F') return interaction;
-        // Safety/route causes take precedence over the handler's generic fill hint.
-        const quantitativeFill = /Regolith.*Fill/i.test(interaction.text);
-        if (!buildings.placementError && quantitativeFill && fillUnaffordable) return interaction;
-        return { ...interaction, text: '(Cannot Place)' };
-      });
-    });
+      buildings = useBuildingStore();
+    const interactions = computed(() => store.interactions);
     const touchActions = new TouchActionGesture();
     const owner = 'action-button:' + getCurrentInstance()?.uid + ':';
     const buttonKeys = new Set<string>();
@@ -540,5 +525,43 @@ export default defineComponent({
   max-height: none;
   pointer-events: auto;
   flex: none;
+}
+
+.crosshair-tooltip.docked .tooltip-content.blocked-target {
+  grid-template-columns: max-content minmax(0, 1fr);
+  opacity: 1;
+  color: #ffe4b8;
+  background: #63391680;
+}
+.crosshair-tooltip.docked .tooltip-content.blocked-target .build-icon,
+.crosshair-tooltip.docked .tooltip-content.blocked-target small {
+  color: #ffd49d;
+}
+.crosshair-tooltip.docked .tooltip-content.blocked-target .action-status {
+  display: none;
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  .crosshair-tooltip.docked.placement {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    padding: 3px;
+  }
+  .crosshair-tooltip.docked.placement .tooltip-content {
+    gap: 4px;
+    min-height: 44px;
+    margin: 0;
+    padding: 4px;
+  }
+  .crosshair-tooltip.docked.placement .tooltip-content:first-child {
+    grid-column: 1 / -1;
+  }
+  .crosshair-tooltip.docked.placement .action-status:empty {
+    display: none;
+  }
+  .crosshair-tooltip.docked.placement .action-status {
+    width: auto;
+    min-width: 0;
+  }
 }
 </style>

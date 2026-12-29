@@ -6,6 +6,9 @@ import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useAppStore } from '@/stores/appStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import type BuildingPlacementService from '@/services/BuildingPlacementService';
+import { BuildingPlacementInteractionHandler } from '@/services/interactionHandlers/BuildingPlacementInteractionHandler';
 import Controller from '@/models/playerSelf/Controller';
 
 let controller: Controller;
@@ -153,4 +156,48 @@ it('cleans up a hold and feedback when its handler is removed or the scene dispo
   vi.advanceTimersByTime(2000);
   expect(run).toHaveBeenCalledTimes(1);
   expect(actionFeedback.remainingMs).toBe(0);
+});
+
+function offerPlacement() {
+  const b = useBuildingStore();
+  b.isPlacing = b.canPlace = true;
+  b.selectedBlueprintId = 'replicator_01';
+  const service = {
+    rotateGhost: vi.fn(),
+    cancelPlacementAttempt: vi.fn(() => b.cancelPlacement()),
+    confirmPlacementAttempt: vi.fn(),
+  };
+  const handler = new BuildingPlacementInteractionHandler(
+    service as unknown as BuildingPlacementService
+  );
+  crosshairService.registerInteractionHandler(handler);
+  const refresh = () =>
+    usePlayerStore().publishInteractions(
+      handler.getActions().map((a) => ({ ...a, priority: handler.priority }))
+    );
+  refresh();
+  return { service, refresh };
+}
+
+it('allows a single rotate and immediate cancel during a tool cooldown without spending or replaying it', () => {
+  crosshairService.interact('F');
+  const { service } = offerPlacement();
+  expect(crosshairService.beginHold('touch', 'E')).toBe(true);
+  expect(crosshairService.interact('F')).toBe(false);
+  expect(crosshairService.interact('X')).toBe(true);
+  expect(useBuildingStore().isPlacing).toBe(false);
+  expect(actionFeedback.remainingMs).toBe(500);
+  vi.advanceTimersByTime(1000);
+  expect(service.rotateGhost).toHaveBeenCalledTimes(1);
+  expect(service.cancelPlacementAttempt).toHaveBeenCalledTimes(1);
+  expect(service.confirmPlacementAttempt).not.toHaveBeenCalled();
+  expect(run).toHaveBeenCalledTimes(1);
+});
+it('rejects a changed fill quote until the updated action is presented', () => {
+  const { service, refresh } = offerPlacement();
+  useBuildingStore().setEarthworksPreview(3, 0);
+  expect(crosshairService.interact('F')).toBe(false);
+  refresh();
+  expect(crosshairService.interact('F')).toBe(true);
+  expect(service.confirmPlacementAttempt).toHaveBeenCalledTimes(1);
 });

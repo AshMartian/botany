@@ -43,7 +43,8 @@ async function aim(page: Page) {
       horizontal,
       reachable:
         horizontal >= 0.6 &&
-        horizontal <= 1.2 &&
+        // Aim close enough to keep the next stroke within reach after the surface drops.
+        horizontal <= 0.85 &&
         distance >= 0.42 &&
         distance <= 1.42 &&
         Math.hypot(distance - 0.36, height - 1.06) <=
@@ -176,6 +177,17 @@ for (const input of ['touch', 'keyboard'] as const)
       contentType: 'application/json',
     });
     await expect(page.locator('.cooldown-countdown')).toHaveCount(0);
+    // The last scoop can leave the bottom out of reach. Aim beyond the
+    // shovel, then get an actionable quote on fresh ground before measuring it.
+    await page.evaluate(() => {
+      const scene = (window as any).scene;
+      scene.meshes.find((m: any) => m.name.startsWith('playerFoot_')).rotation.y = Math.PI;
+      scene.meshes.find((m: any) => m.name.startsWith('playerHead_')).rotation.x = 0.55;
+    });
+    await expect(page.getByRole('button', { name: 'Move closer' })).toBeDisabled();
+    await aimShovel(page);
+    await expect(action).toBeEnabled();
+    expect(await regolith(page)).toBe(settled);
     for (const viewport of [
       { width: 375, height: 667 },
       { width: 390, height: 844 },

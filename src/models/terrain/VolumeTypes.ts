@@ -29,6 +29,17 @@ export interface VolumeCutRegion {
   radius: number;
 }
 
+/** A detached closed body, replayed after a specific cut. Coordinates relative to origin.
+ * Falling moves material; it never increments removed-volume or resource credit. */
+export interface VolumeSettlement {
+  id: string;
+  afterCut: number;
+  origin: VolumePoint;
+  positions: number[];
+  indices: number[];
+  drop: number;
+}
+
 /** A terrain grid sector. Heights are global Y; origin.y is the solid floor. */
 export interface VolumePatch {
   key: string;
@@ -39,6 +50,7 @@ export interface VolumePatch {
   nz: number;
   heights: number[];
   cuts: VolumeBrush[];
+  settlements?: VolumeSettlement[];
 }
 
 /** Positions are relative to patch.origin; indices use Babylon's winding. */

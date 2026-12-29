@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { VertexData } from '@babylonjs/core';
 import {
   stitchExcavationNormals,
+  exposedExcavationIndices,
   copyExcavationTopNormals,
   type ExcavationNormalSurface,
 } from '@/models/terrain/ExcavationNormals';
@@ -140,5 +141,17 @@ describe('native terrain normal transfer', () => {
       copyExcavationTopNormals(s, { normals: [], resolution: 2, size: 1, origin: { x: 0, z: 0 } })
     ).toBe(false);
     expect(Array.from(s.normals)).toEqual(n);
+  });
+});
+
+describe('cave render partitions', () => {
+  it('removes only artificial sector sides/floor while retaining the actual sloping cavity surface', () => {
+    const a = sector(false);
+    const exposed = exposedExcavationIndices(a.positions, a.indices, 1, 1, a.depths, false);
+    expect(exposed).toEqual([0, 1, 3, 0, 3, 2]);
+    expect(a.indices.length).toBe(12);
+    expect(
+      exposedExcavationIndices(a.positions, a.indices, 1, 1, [0, 0, 0, 0, 2, 2], true)
+    ).toEqual([]);
   });
 });

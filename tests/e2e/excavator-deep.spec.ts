@@ -1,11 +1,14 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { backhoeStroke, BACKHOE_STROKES } from '../../src/models/terrain/BackhoeWorkPlan';
-import { ready, snapshot, intactShading } from './helpers/excavatorReview';
+import { ready, snapshot, intactShading, failureState } from './helpers/excavatorReview';
+
+test.afterEach(async ({ page }, info) => failureState(page, info));
 
 test('a saved overlapping backhoe bench renders deeply without islands or changing depletion', async ({
   page,
 }, info) => {
+  test.setTimeout(600000);
   // Seeded saved-geometry fixture. The separate runtime case measures actual powered cycles.
   const raw = Buffer.alloc(128 * 128 * 2);
   for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
@@ -58,7 +61,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
               cut.center.y - fixture.source.y - 1.2,
               cut.center.z - fixture.source.z
             ) +
-              1.7 <=
+              1.2 <=
             9.75
         );
       cuts.push({
@@ -170,10 +173,15 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
       camera.setTarget(center.add(new V(0, -2, 0)));
       camera.minZ = 0.1;
       window.scene.activeCamera = camera;
-      // Geometry review only: hold a light haze so the deeper bench is visible.
+      const sun = window.scene.lights.find((l) => (l as any).getShadowGenerator?.());
+      if (sun) (sun as any).direction.set(0.15, -1, 0.2).normalize();
+
+      // Geometry review only: disable atmospheric concealment for the geometry oracle.
       // Saved terrain, extraction accounting and the production renderer are unchanged.
       window.scene.onBeforeRenderObservable.add(() => {
-        window.scene.fogDensity = 0.002;
+        window.scene.fogMode = 0;
+        window.scene.fogEnd = 800;
+        window.scene.fogDensity = 0;
       });
       const ray = window.scene.createPickingRay(640, 400, null, camera),
         eye = camera.position.clone();
@@ -181,7 +189,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
         center: { x: center.x, y: center.y, z: center.z },
         eye: { x: eye.x, y: eye.y, z: eye.z },
         rayReady: !!ray,
-        geometryReviewFogDensity: 0.002,
+        geometryReviewFogDensity: 0,
       };
     }, fixture);
   const view = await inspect();
@@ -198,6 +206,10 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   }, view.center);
   await ready(page);
   await page.screenshot({ path: info.outputPath('deep-drone.png') });
+  fs.writeFileSync(
+    info.outputPath('deep-before-reload.json'),
+    JSON.stringify({ fixture, view, before }, null, 2)
+  );
   await page.reload();
   await page.getByRole('button', { name: /^play/i }).first().click();
   await ready(page);

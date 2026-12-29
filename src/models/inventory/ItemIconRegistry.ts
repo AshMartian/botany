@@ -1,3 +1,4 @@
+import { borerPartIds, borerParts } from '../machines/BorerCrafting';
 import { gearIds, equipment } from './Equipment';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
 // src/models/inventory/ItemIconRegistry.ts
@@ -51,6 +52,16 @@ export interface ItemIconSpec {
 export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
   { fileStem: 'aluminium', fileExtension: 'svg', displayName: 'Aluminium', itemIds: ['aluminium'], aliases: ['Aluminium', 'Aluminum'], source: { kind: 'handcrafted' } },
   { fileStem: 'alternator', fileExtension: 'svg', displayName: 'Alternator', itemIds: ['alternator'], aliases: ['Alternator'], source: { kind: 'handcrafted' } },
+  ...borerPartIds.map(
+    (id): ItemIconSpec => ({
+      fileStem: id,
+      fileExtension: 'svg',
+      displayName: borerParts[id].name,
+      itemIds: [id],
+      aliases: [borerParts[id].name],
+      source: { kind: 'handcrafted' },
+    })
+  ),
   {
     fileStem: 'slag',
     fileExtension: 'svg',

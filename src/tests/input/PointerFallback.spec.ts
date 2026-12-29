@@ -153,3 +153,18 @@ it('does not treat the successful lock gesture or touch as an action', () => {
     );
   expect(tap).not.toHaveBeenCalled();
 });
+
+it('uses middle and right click to edit a locked preview and leaves primary clicks to placement', () => {
+  Object.defineProperty(document, 'pointerLockElement', { value: canvas, configurable: true });
+  click(1);
+  click(2);
+  useBuildingStore().isPlacing = true;
+  useBuildingStore().canPlace = true;
+  click(0);
+  click(1);
+  click(2);
+  useAppStore().menuOpen = true;
+  click(1);
+  click(2);
+  expect(tap.mock.calls.map((x) => x[0])).toEqual(['R', 'X']);
+});

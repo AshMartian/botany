@@ -8,6 +8,8 @@ export interface FreightRoute {
 }
 export interface FreightOrder extends Partial<FreightRoute> {
   autopilot?: boolean;
+  /** Return from the bore and finish any committed delivery before releasing. */
+  boreRecall?: true;
   buildHaul?: true;
   manualRoute?: FreightRoute;
   stopAfterDelivery?: boolean;
@@ -44,16 +46,18 @@ export function assignFreight(unit: ProductionUnit, route?: FreightRoute) {
 
 export function onFreightRoad(unit?: ProductionUnit) {
   const m = unit?.motion;
-  return !!(!unit?.service && m?.path[m.waypoint]?.lane);
+  return !!(m?.bore || (!unit?.service && m?.path[m.waypoint]?.lane));
 }
 
 export function stopInUse(state: ProductionState, id: string) {
+  if (state.units[id]?.motion?.bore) return true;
   return Object.values(state.units).some(
     (u) => (u.sourceId === id || u.destinationId === id) && (u.cargo || onFreightRoad(u))
   );
 }
 
 function assertEditable(unit: ProductionUnit) {
+  if (unit.motion?.bore) throw new Error('Wait for Terr-D to return to the tunnel entrance.');
   if (unit.cargo) throw new Error('Deliver the current cargo before changing this route.');
   if (onFreightRoad(unit))
     throw new Error('Wait for the truck to exit the road before changing its route.');

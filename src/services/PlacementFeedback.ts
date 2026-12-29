@@ -1,0 +1,139 @@
+import { computed, watch } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
+import { isExcavatedSector } from '@/models/terrain/ExcavationSupport';
+import WorldManager from '@/models/terrain/WorldManager';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { useMaterialStore } from '@/stores/materialStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { placementReach } from './BuildingPlacementService';
+
+// Only these two validation results describe the position under the cursor.
+// Other messages in placementError can be receipts or failed save/refund attempts.
+const leveling = { text: 'Excavation nearby', detail: 'Move until Build is available.' };
+const siteIssues = new Map([
+  [
+    'Choose untouched terrain for earthworks; existing foundation modules remain supported.',
+    leveling,
+  ],
+  [
+    'Excavated ground cannot support this structure. Choose intact ground or mount a module on an existing foundation.',
+    { text: 'Unstable ground', detail: 'Move the supports clear of the excavation.' },
+  ],
+]);
+
+export function siteIssue(message: string | null) {
+  return message ? siteIssues.get(message) : undefined;
+}
+
+// Test an arc either side of the current bearing at the same distance from the
+// suit. This is only a hint about excavation clearance, never permission to build.
+function levelingHint() {
+  const aim = useColonyStore().aim;
+  const foot = globalThis.scene?.getMeshByName(
+    'playerFoot_' + usePlayerStore().selfPlayerId
+  )?.position;
+  const b = useBuildingStore();
+  const bp = b.availableBlueprints.find((bp) => bp.id === b.selectedBlueprintId);
+  const excavation = useProductionStore().data.excavation;
+  if (!aim || !foot || !bp || !excavation || b.worldBuild) return leveling;
+  const dx = aim.x - foot.x,
+    dz = aim.z - foot.z;
+  // The leveling skirt and shared vertex guard used by validatePosition.
+  const margin = (bp.footprintRadius ?? 2.2) + 2.5 + WorldManager.chunkSize / 127;
+  const frame = activeOreFrame();
+  for (const angle of [Math.PI / 6, Math.PI / 3, Math.PI / 2]) {
+    for (const side of [-1, 1]) {
+      const c = Math.cos(angle),
+        s = Math.sin(angle) * side;
+      const point = engineToOre({
+        x: foot.x + dx * c + dz * s,
+        z: foot.z + dz * c - dx * s,
+        y: foot.y,
+      });
+      if (!isExcavatedSector(excavation, point.x, point.z, margin, frame)) {
+        return {
+          text: leveling.text,
+          detail: side < 0 ? 'Try aiming to the left.' : 'Try aiming to the right.',
+        };
+      }
+    }
+  }
+  return leveling;
+}
+
+function aimIssue() {
+  const buildings = useBuildingStore();
+  const aim = useColonyStore().aim;
+  if (!aim) return 'Aim at the ground';
+  const foot = globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
+  const source = buildings.availableBlueprints.find((b) => b.id === buildings.selectedBlueprintId);
+  if (!foot || !source) return;
+  const bp = buildings.configuredBlueprint(source);
+  const distance = Math.hypot(aim.x - foot.position.x, aim.z - foot.position.z);
+  const clearance =
+    bp.foundationFootprint?.shape === 'polygon' ? 2 : Math.max(2, (bp.footprintRadius ?? 0) + 0.3);
+  if (distance < clearance) return 'Aim farther from your suit';
+  if (distance > placementReach(bp) + 0.001) return 'Aim closer';
+}
+
+// The reticle stays mounted while changing cameras. Retire a site warning as
+// soon as the ray no longer describes a valid target, even in the drone view.
+export function watchPlacementTarget() {
+  const buildings = useBuildingStore();
+  watch(
+    () => {
+      if (!siteIssue(buildings.placementError)) return false;
+      return (
+        !buildings.isPlacing ||
+        !buildings.selectedBlueprintId ||
+        buildings.canPlace ||
+        !!aimIssue() ||
+        (!!buildings.worldBuild && !buildings.worldAim)
+      );
+    },
+    (obsolete) => {
+      if (obsolete) buildings.placementError = null;
+    },
+    { immediate: true }
+  );
+}
+
+// Validation refreshes its reason each render. Only resample the arc when
+// the actual aim, blueprint or surrounding excavation data changes.
+export function useBlockedBuildAction() {
+  const hint = computed(levelingHint);
+  return computed(() => blockedBuildAction(() => hint.value));
+}
+
+function blockedBuildAction(hint: () => typeof leveling) {
+  const b = useBuildingStore();
+  const aim = aimIssue();
+  if (aim) return { text: aim };
+  const site = siteIssue(b.placementError);
+  if (site) return site === leveling ? hint() : site;
+  if (!b.canPlan) return;
+
+  // Only a settled, clear site can be blocked solely by its material bill.
+  const source = b.availableBlueprints.find((bp) => bp.id === b.selectedBlueprintId);
+  const cost =
+    source && !b.placingFromInventoryStackId
+      ? { ...b.configuredBlueprint(source).resourceCost }
+      : {};
+  const fill = b.earthworksPreview.regolithNeeded;
+  if (fill) cost.Regolith = (cost.Regolith ?? 0) + fill;
+  const materials = useMaterialStore();
+  for (const [name, amount] of Object.entries(cost)) {
+    const missing = amount - materials.count(name);
+    if (missing > 0) {
+      return {
+        text: 'Need ' + missing + ' more ' + name,
+        detail: name === 'Regolith' && fill ? 'Leveling costs ' + fill + ' Regolith.' : undefined,
+      };
+    }
+  }
+  return {
+    text: b.placingFromInventoryStackId ? 'Check your building kit' : 'Check building supplies',
+  };
+}
