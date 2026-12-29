@@ -101,13 +101,26 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock, .catalog-popover';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock, .catalog-popover';
 function position() {
   const el = stack.value;
   if (!el) return;
+  // Room, furniture and belt editing use the whole surface for interactive
+  // handles. A free patch of ground can become a drag target at any time.
+  if (document.querySelector('.world.spatial')) {
+    slots.value = 0;
+    return;
+  }
   const rects = Array.from(document.querySelectorAll(obstacles), (node) =>
     node.getBoundingClientRect()
   ).filter((r) => r.width && r.height);
+  // The SVG covers the whole scene. Reserve the actual ring plus headroom
+  // for the model, and the live grip and caption groups measured above.
+  const ring = document.querySelector('.world .footprint > polygon')?.getBoundingClientRect();
+  if (ring?.width) {
+    const rise = ring.width / 2;
+    rects.push(new DOMRect(ring.left, ring.top - rise, ring.width, ring.height + rise));
+  }
   const w = el.offsetWidth,
     h = window.innerHeight;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
@@ -147,8 +160,8 @@ function position() {
       Math.min(3, notices.queue.length, b.capacity) -
         Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
-  // Keep the event queued if the marketplace or ingredient dialog fills every lane.
-  const canDefer = catalog || document.querySelector('.world.marketplace');
+  // Wait for a free lane instead of covering the preview or a full-height inspector.
+  const canDefer = catalog || document.querySelector('.world');
   slots.value = Math.max(canDefer ? 0 : 1, best.capacity);
   el.style.left = best.left + 'px';
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';
