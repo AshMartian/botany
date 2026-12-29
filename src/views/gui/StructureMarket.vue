@@ -281,9 +281,6 @@ function clear() {
           budget</label
         >
       </div>
-      <span class="journey-note"
-        >Journey order · all plans available. Storage 300 m · Terr-D 80 m.</span
-      >
       <label class="search">
         <svg
           viewBox="0 0 24 24"
@@ -1172,11 +1169,7 @@ function clear() {
   grid-column: 1 / -1;
   padding-block: 8px 2px;
 }
-.journey-note {
-  display: block;
-  font-size: 11px;
-  color: #bdd4e0;
-}
+
 .market p.journey-hint {
   display: block;
   -webkit-line-clamp: unset;

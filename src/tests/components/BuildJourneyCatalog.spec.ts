@@ -39,17 +39,18 @@ it('uses the identical default blueprint order in both actual catalog components
   const hub = render(BuildMenu);
   const expected = orderBlueprints(BuildRegistry.getAllBlueprints()).map((b) => b.id);
   expect(ids(hub.container, 'blueprint-card-')).toEqual(expected);
+  expect(hub.queryByText(/Suggested order.*Storage within/)).toBeNull();
   hub.unmount();
   const market = render(StructureMarket, {
     props: { current: 'storage_depot_01', open: true, locked: false },
   });
   expect(ids(market.container, 'blueprint-')).toEqual(expected);
-  expect(market.getByText(/300 m.*80 m/)).toBeTruthy();
+  expect(market.queryByText(/Journey order.*all plans available/)).toBeNull();
   expect(market.getByTestId('blueprint-storage_depot_01').getAttribute('disabled')).toBeNull();
   await fireEvent.update(market.getByLabelText('Search structures'), 'moxie');
   expect(ids(market.container, 'blueprint-')).toEqual(['moxie_01']);
 });
-it('keeps portable kits secondary while explicit search and the optional group reveal them', async () => {
+it('keeps portable kits searchable without an extra kit filter', async () => {
   const store = useBuildingStore();
   store.isBuildModeActive = true;
   store.activeTab = 'craft';
@@ -62,9 +63,8 @@ it('keeps portable kits secondary while explicit search and the optional group r
   await fireEvent.update(ui.getByLabelText('Search recipes'), 'solar array kit');
   expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy();
   await fireEvent.update(ui.getByLabelText('Search recipes'), '');
-  await fireEvent.click(ui.getByRole('button', { name: 'Show portable kits (optional)' }));
-  await nextTick();
-  await waitFor(() => expect(ui.getByTestId('recipe-card-craft_solar_array_kit')).toBeTruthy());
+  expect(ui.queryByRole('button', { name: 'Show portable kits (optional)' })).toBeNull();
+  expect(ui.queryByTestId('recipe-card-craft_solar_array_kit')).toBeNull();
 });
 
 it('reveals a requested portable kit through existing hub navigation without changing recipes', async () => {

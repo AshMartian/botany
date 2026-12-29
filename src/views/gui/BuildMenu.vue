@@ -189,8 +189,8 @@
         <WorldBuildIcon name="build" /> Next · {{ lesson.task }}
         <WorldBuildIcon name="back" style="transform: rotate(180deg)" />
       </button>
-      <p v-else-if="activeTab === 'build' || lesson?.task" class="journey-note">
-        {{ lesson?.task || 'Suggested order · Storage within 300 m · Rover routes up to 80 m' }}
+      <p v-else-if="lesson?.task" class="journey-note">
+        {{ lesson.task }}
       </p>
       <!-- Inline Feedback Toast -->
       <div

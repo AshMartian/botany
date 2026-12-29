@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { render, fireEvent, cleanup, waitFor } from '@testing-library/vue';
 import { h, ref, nextTick } from 'vue';
 import CraftCatalog from '@/views/gui/CraftCatalog.vue';
+import { useMaterialStore } from '@/stores/materialStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
 import { productionItem } from '@/models/machines/Production';
@@ -33,7 +34,8 @@ it('uses ordered paid recipes, hides optional kits and excludes nonmanual/retire
   const b = useBuildingStore();
   const kit = b.availableRecipes.find((r) => r.tags.includes('Kit'));
   if (!kit) throw Error('Actual optional kit missing');
-  await fireEvent.click(view.getByRole('button', { name: 'Show portable kits (optional)' }));
+  expect(view.queryByRole('button', { name: /portable kits/i })).toBeNull();
+  await fireEvent.update(view.getByRole('searchbox', { name: 'Search recipes' }), kit.name);
   expect(view.getByTestId('recipe-card-' + kit.id)).toBeVisible();
 });
 it('shows details on tile selection without crafting and uses one authoritative paid action', async () => {
@@ -172,4 +174,20 @@ it('suspends a hidden owner during nested saving and releases its portal only af
   expect(await view.findByRole('dialog', { name: 'Craft Wire' })).toBeVisible();
   expect(view.getByTestId('craft-button-craft_wire')).toBeEnabled();
   expect(craft).toHaveBeenCalledTimes(1);
+});
+
+it('always includes nearby storage in active crafting without exposing source or kit toggles', async () => {
+  const materials = useMaterialStore();
+  materials.useStorage = false;
+  const view = render(CraftCatalog);
+  expect(materials.useStorage).toBe(true);
+  expect(view.queryByRole('checkbox', { name: /storage/i })).toBeNull();
+  expect(view.queryByRole('button', { name: /portable kits/i })).toBeNull();
+  materials.useStorage = false;
+  expect(materials.useStorage).toBe(true);
+  await view.rerender({ enabled: false });
+  materials.useStorage = false;
+  expect(materials.useStorage).toBe(false);
+  await view.rerender({ enabled: true });
+  expect(materials.useStorage).toBe(true);
 });

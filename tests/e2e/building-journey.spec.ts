@@ -212,11 +212,9 @@ for (const profile of profiles) {
       const search = hub.getByLabel('Search recipes');
       await search.fill('solar array kit');
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toBeVisible();
-      await search.fill('');
-      const kits = hub.getByRole('button', { name: 'Show portable kits (optional)', exact: true });
-      await target(kits);
-      await kits[profile.touch ? 'tap' : 'click']();
-      await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toBeVisible();
+      await expect(
+        hub.getByRole('button', { name: 'Show portable kits (optional)', exact: true })
+      ).toHaveCount(0);
       await hub.getByTestId('recipe-card-craft_solar_array_kit').scrollIntoViewIfNeeded();
       await rightDock(dialog, profile.viewport.width, profile.viewport.height);
       await page.screenshot({ path: info.outputPath('journey-craft-kits.png') });

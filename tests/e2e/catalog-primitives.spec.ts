@@ -115,6 +115,29 @@ test('shared crafting tile selection reveals information while leaving the paid 
     })
   ).toBe(true);
   expect(await action.evaluate((el) => el.parentElement?.tagName)).toBe('ARTICLE');
+  await expect(page.getByRole('button', { name: /portable kits/i })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /storage/i })).toHaveCount(0);
+  const unavailable = page.getByTestId('recipe-card-assemble_field_auger');
+  await expect(unavailable.getByTestId('craft-button-assemble_field_auger')).toBeDisabled();
+  expect(
+    await unavailable.locator('.recipe-select').evaluate((el) => getComputedStyle(el).filter)
+  ).toBe('saturate(0)');
+  if (page.viewportSize()!.width >= 800) {
+    await expect(popup).toHaveAttribute('data-placement', 'dock-left');
+    const owner = await page.locator('.building-inspector').boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(owner!.x - 8 + 0.1);
+    const other = unavailable.getByRole('button', { name: 'Assemble Field Auger details' });
+    await other.hover();
+    await expect(popup).toBeVisible(); // explicit selection pins details while crossing the grid
+    await other.click();
+    const next = page.getByRole('dialog', { name: 'Assemble Field Auger' });
+    await expect(next).toBeVisible();
+    const after = await next.boundingBox();
+    expect(after!.x).toBeCloseTo(box.x, 1);
+    expect(after!.y).toBeCloseTo(box.y, 1);
+    await select.click();
+    await expect(popup).toBeVisible();
+  }
   await page.screenshot({ path: info.outputPath('shared-craft.png') });
   await page.keyboard.press('Escape');
   await expect(popup).toHaveCount(0);

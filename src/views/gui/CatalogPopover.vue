@@ -5,6 +5,7 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     anchor: HTMLElement | null;
+    dock?: HTMLElement | null;
     label: string;
     id?: string;
     dismissible?: boolean;
@@ -46,7 +47,11 @@ async function place() {
     top = v.top + 8,
     right = v.left + v.width - 8,
     bottom = v.top + v.height - 8;
-  layout.value.width = Math.max(0, Math.min(360, v.width - 16)) + 'px';
+  const dockRect = props.dock?.isConnected ? props.dock.getBoundingClientRect() : undefined;
+  const dockRoom = dockRect ? dockRect.left - left - 8 : 0;
+  const docked = !!dockRect && dockRoom >= 304 && v.width >= 320 && dockRect.left - 8 <= right;
+  layout.value.width =
+    Math.max(0, Math.min(360, v.width - 16, docked ? dockRoom : Infinity)) + 'px';
   await nextTick();
   if (version !== epoch || !props.open || !panel.value || !props.anchor?.isConnected) return;
   const a = props.anchor.getBoundingClientRect(),
@@ -58,6 +63,18 @@ async function place() {
   let maxHeight = Math.max(0, v.height - 16),
     height = Math.min(naturalHeight, maxHeight);
   const width = rect.width;
+  if (docked && dockRect) {
+    const dockTop = clamp(dockRect.top, top, bottom - 64);
+    placement.value = 'dock-left';
+    layout.value = {
+      ...layout.value,
+      left: dockRect.left - width - 8 + 'px',
+      top: dockTop + 'px',
+      maxHeight: bottom - dockTop + 'px',
+      visibility: 'visible',
+    };
+    return;
+  }
   const candidates = [
     { side: 'bottom', x: clamp(a.left, left, right - width), y: a.bottom + 8 },
     { side: 'top', x: clamp(a.left, left, right - width), y: a.top - height - 8 },
@@ -165,7 +182,7 @@ function stop() {
   window.visualViewport?.removeEventListener('scroll', schedule);
 }
 watch(
-  [() => props.open, () => props.anchor, () => props.suspended],
+  [() => props.open, () => props.anchor, () => props.suspended, () => props.dock],
   async () => {
     stop();
     const version = epoch;
@@ -184,6 +201,7 @@ watch(
       observer = new ResizeObserver(schedule);
       if (panel.value) observer.observe(panel.value);
       if (props.anchor) observer.observe(props.anchor);
+      if (props.dock) observer.observe(props.dock);
     }
     await place();
   },
@@ -276,6 +294,11 @@ button {
 .catalog-popover header > button :deep(svg) {
   width: 16px;
   height: 16px;
+}
+button:disabled {
+  filter: saturate(0);
+  opacity: 0.5;
+  cursor: default;
 }
 button:focus-visible {
   outline: 2px solid #99ece6;
