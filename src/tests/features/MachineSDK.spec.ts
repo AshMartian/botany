@@ -368,9 +368,14 @@ describe('MachineMenu.vue', () => {
     expect(power).toHaveTextContent('Internal supply5 kW');
     expect(power).toHaveTextContent('auxiliary');
     await consoleTab('craft');
-    await fireEvent.click(view.getByRole('button', { name: 'Show portable kits (optional)' }));
-    for (const id of ['craft_solar_cell', 'craft_wind_turbine_kit'])
-      expect(view.getByTestId('recipe-card-' + id)).toBeInTheDocument();
+    expect(view.queryByRole('button', { name: /portable kits/i })).toBeNull();
+    expect(view.getByTestId('recipe-card-craft_solar_cell')).toBeInTheDocument();
+    const kit = buildings.availableRecipes.find((recipe) => recipe.id === 'craft_wind_turbine_kit');
+    if (!kit) throw Error('Missing portable wind turbine recipe');
+    const search = view.getByRole('searchbox', { name: 'Search recipes' });
+    await fireEvent.update(search, kit.name);
+    expect(view.getByTestId('recipe-card-craft_wind_turbine_kit')).toBeInTheDocument();
+    await fireEvent.update(search, '');
     expect(view.queryByTestId('recipe-card-refine_iron')).toBeNull();
     await chooseManual('mix_concrete');
     await fireEvent.click(view.getByTestId('craft-button-mix_concrete'));

@@ -190,7 +190,6 @@
         <WorldBuildIcon name="back" style="transform: rotate(180deg)" />
       </button>
       <div v-else-if="activeTab === 'build'" class="journey-note preview-help">
-        <span>Preview in 3D even if you’re missing materials.</span>
         <InfoTooltip
           label="Placement controls"
           text="Z turns left and R turns right. Hold Shift for 1° steps or type an angle. In drone view, drag the ring handle to turn. X clears the preview. Q cancels on foot."
@@ -379,7 +378,7 @@
                     :data-testid="`${canPlaceOnFoot(blueprint.id) ? 'preview' : 'place'}-button-${blueprint.id}`"
                     @click="buildingStore.openConstruction(blueprint.id)"
                   >
-                    <WorldBuildIcon name="drone" /> Preview in 3D
+                    <WorldBuildIcon name="drone" /> Build in 3D
                   </button>
                   <button
                     type="button"

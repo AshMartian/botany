@@ -169,7 +169,6 @@ async function queue() {
   }
 }
 let lastScroll = 0;
-let touchDown = false;
 const dragging = ref(false);
 function carry(id: string, event: CatalogDrag) {
   if (
@@ -192,17 +191,11 @@ function plan(id: string) {
   closePopover(false);
   emit('choose', id);
 }
-const touch = ref(window.matchMedia?.('(hover: none)').matches ?? false);
 function hover(event: PointerEvent, id: string) {
   // Reopening under a stationary cursor should keep the previous selection.
   if (event.pointerType !== 'mouse' || pinned.value || supplying.value || queueing.value) return;
-  touch.value = false;
   dismissed.value = '';
   inspectCard(id, event);
-}
-function pointerDown(event: PointerEvent) {
-  touchDown = event.pointerType === 'touch';
-  touch.value = touchDown;
 }
 watch([group, search, availableOnly], () => {
   if (ingredientPending.value) return;
@@ -240,22 +233,6 @@ onMounted(() => {
 function select(event: MouseEvent, id: string) {
   pinned.value = true;
   inspectCard(id, event, true);
-  // On touch the first tap inspects the cost. Mouse and keyboard already saw it on hover/focus.
-  const inspect =
-    (event as PointerEvent).pointerType === 'touch' || (event.detail > 0 && touchDown);
-  touchDown = false;
-  if (!inspect) confirm(id);
-}
-function confirm(id: string) {
-  const card = filtered.value.find((c) => c.bp.id === id);
-  if (
-    props.locked ||
-    ingredientPending.value ||
-    !card?.funded ||
-    (!card.usingKit && !materials.canFund(card.bp.resourceCost))
-  )
-    return;
-  plan(id);
 }
 function clear() {
   group.value = 'all';
@@ -281,9 +258,6 @@ function clear() {
           budget</label
         >
       </div>
-      <span class="journey-note"
-        >Journey order · all plans available. Storage 300 m · Terr-D 80 m.</span
-      >
       <label class="search">
         <svg
           viewBox="0 0 24 24"
@@ -345,35 +319,47 @@ function clear() {
           >
             {{ blueprintJourney(bp.id).stage }} · {{ blueprintJourney(bp.id).label }}
           </h3>
-          <CatalogCard
-            :blueprint="bp"
-            @carry="carry(bp.id, $event)"
-            class="model"
-            data-catalog-tile
-            type="button"
-            :aria-label="bp.name"
-            :aria-pressed="funded && active?.bp.id === bp.id"
-            :aria-disabled="locked"
-            :class="{ unfunded: !funded }"
-            :aria-describedby="
-              popoverOpen && active?.bp.id === bp.id ? 'build-requirements' : undefined
-            "
-            aria-haspopup="dialog"
-            :aria-expanded="popoverOpen && active?.bp.id === bp.id"
-            :data-testid="'blueprint-' + bp.id"
-            :disabled="locked || ingredientPending"
-            @pointermove="hover($event, bp.id)"
-            @pointerdown="pointerDown"
-            @pointerleave="leavePopover"
-            @focus="inspectCard(bp.id, $event)"
-            @focusout="leavePopover"
-            @click="select($event, bp.id)"
-          >
-            <WorldBuildIcon v-if="funded" class="funded" name="check" />
-            <span class="title">
-              <span class="caption">{{ bp.name }}</span>
-            </span>
-          </CatalogCard>
+          <article class="structure-tile" :data-testid="'structure-tile-' + bp.id">
+            <CatalogCard
+              :blueprint="bp"
+              @carry="carry(bp.id, $event)"
+              class="model"
+              data-catalog-tile
+              type="button"
+              :aria-label="bp.name"
+              :aria-pressed="funded && active?.bp.id === bp.id"
+              :aria-disabled="locked"
+              :class="{ unfunded: !funded }"
+              :aria-describedby="
+                popoverOpen && active?.bp.id === bp.id ? 'build-requirements' : undefined
+              "
+              aria-haspopup="dialog"
+              :aria-expanded="popoverOpen && active?.bp.id === bp.id"
+              :data-testid="'blueprint-' + bp.id"
+              :disabled="locked || ingredientPending"
+              @pointermove="hover($event, bp.id)"
+              @pointerleave="leavePopover"
+              @focus="inspectCard(bp.id, $event)"
+              @focusout="leavePopover"
+              @click="select($event, bp.id)"
+            >
+              <WorldBuildIcon v-if="funded" class="funded" name="check" />
+              <span class="title">
+                <span class="caption">{{ bp.name }}</span>
+              </span>
+            </CatalogCard>
+            <button
+              type="button"
+              class="build-action"
+              :aria-label="'Build ' + bp.name + ' in 3D'"
+              title="Build in 3D"
+              :disabled="locked || queueing || ingredientPending"
+              :data-testid="'build-blueprint-' + bp.id"
+              @click="plan(bp.id)"
+            >
+              <WorldBuildIcon name="build" />
+            </button>
+          </article>
         </template>
         <div v-if="!filtered.length" class="empty">
           <span>No matching structures</span>
@@ -407,27 +393,6 @@ function clear() {
         data-testid="blueprint-cost"
         :data-blueprint-id="active.bp.id"
       >
-        <div class="heading">
-          <button
-            v-if="!active.funded"
-            type="button"
-            data-testid="plan-blueprint"
-            :disabled="locked || queueing"
-            @click="plan(active.bp.id)"
-          >
-            <WorldBuildIcon name="pin" />Plan in 3D
-          </button>
-          <button
-            v-else
-            type="button"
-            class="preview"
-            data-testid="preview-blueprint"
-            :disabled="locked"
-            @click="confirm(active.bp.id)"
-          >
-            <WorldBuildIcon name="pin" />Preview in 3D
-          </button>
-        </div>
         <div v-if="supply" class="supply-actions">
           <button
             type="button"
@@ -517,6 +482,55 @@ function clear() {
   </section>
 </template>
 <style scoped>
+.structure-tile {
+  position: relative;
+  min-width: 0;
+}
+.structure-tile .model {
+  width: 100%;
+  height: 100%;
+}
+.market .structure-tile .build-action {
+  --build-icon-color: currentColor;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid #89e6ef;
+  border-radius: 6px;
+  background: #75deee;
+  color: #08212e;
+  cursor: pointer;
+}
+.market .structure-tile .build-action:hover:not(:disabled) {
+  background: #9decf5;
+  color: #08212e;
+}
+.market .structure-tile .build-action:disabled {
+  filter: saturate(0);
+  opacity: 0.5;
+  cursor: default;
+}
+.build-action :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.structure-tile .model :deep(.handle) {
+  left: 0;
+  right: auto;
+}
+.structure-tile .model .funded {
+  top: auto;
+  bottom: 40px;
+  left: 6px;
+  right: auto;
+}
 .structure-details {
   color: #e0f0f7;
   font: 13px/1.4 system-ui;
@@ -1172,11 +1186,7 @@ function clear() {
   grid-column: 1 / -1;
   padding-block: 8px 2px;
 }
-.journey-note {
-  display: block;
-  font-size: 11px;
-  color: #bdd4e0;
-}
+
 .market p.journey-hint {
   display: block;
   -webkit-line-clamp: unset;

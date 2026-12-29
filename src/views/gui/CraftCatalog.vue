@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
-import { orderRecipes, portableRecipe, recipeJourney } from '@/models/building/BuildJourney';
+import { orderRecipes, portableRecipe } from '@/models/building/BuildJourney';
 import type { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { ingredientId } from '@/models/machines/FactoryBays';
-import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import CatalogGrid from './CatalogGrid.vue';
 import ResourceRecipeGuide from './ResourceRecipeGuide.vue';
 import IconSelect from './IconSelect.vue';
@@ -31,6 +30,13 @@ const emit = defineEmits<{
 }>();
 const buildings = useBuildingStore(),
   materials = useMaterialStore();
+// Crafting always includes eligible nearby storage, including older pack-only sessions.
+watchEffect(
+  () => {
+    if (props.enabled && !materials.useStorage) materials.useStorage = true;
+  },
+  { flush: 'sync' }
+);
 const localSelected = ref(''),
   localBatches = ref(1),
   localSearch = ref('');
@@ -55,7 +61,7 @@ const query = computed({
     emit('update:search', v);
   },
 });
-const kits = ref(false),
+const revealedKit = ref(''),
   filters = ref(false),
   budgetOnly = ref(false),
   category = ref('all');
@@ -67,6 +73,8 @@ const recipes = computed(() =>
   )
 );
 const check = (id: string) => buildings.canCraftRecipe(id, count.value);
+const caption = (r: ICraftingRecipe) =>
+  r.name.replace(/^(?:Craft|Assemble|Build|Make|Create)\s+/i, '');
 const categories = computed(() => [
   { value: 'all', label: 'All recipes', icon: categoryIcons.all },
   ...[...new Set(recipes.value.map((r) => r.category))].map((id) => ({
@@ -78,9 +86,9 @@ const categories = computed(() => [
 const visible = computed(() =>
   recipes.value.filter(
     (r) =>
-      (kits.value || !!query.value.trim() || !portableRecipe(r)) &&
+      (r.id === revealedKit.value || !!query.value.trim() || !portableRecipe(r)) &&
       (category.value === 'all' || category.value === r.category) &&
-      (!budgetOnly.value || check(r.id).ok) &&
+      (!budgetOnly.value || check(r.id).ok || (infoOpen.value && infoId.value === r.id)) &&
       (!query.value.trim() ||
         (r.name + ' ' + r.description + ' ' + Object.keys(r.inputs).join(' '))
           .toLowerCase()
@@ -118,17 +126,18 @@ let timer: ReturnType<typeof setTimeout> | undefined,
   pinned = false;
 function leave() {
   clearTimeout(timer);
-  if (!pinned && !ingredientPending.value)
+  if (!pinned && !ingredientPending.value && !saving.value)
     timer = setTimeout(() => {
       infoOpen.value = false;
-    }, 180);
+    }, 400);
 }
 function enter() {
   clearTimeout(timer);
 }
 function show(r: ICraftingRecipe, event: Event, pin = false) {
-  if (ingredientPending.value) return;
+  if (ingredientPending.value || saving.value) return;
   if (suppressFocus && event.type === 'focus') return;
+  if (pinned && !pin && event.type === 'mouseenter' && infoId.value !== r.id) return;
   clearTimeout(timer);
   infoId.value = r.id;
   anchor.value = event.currentTarget as HTMLElement;
@@ -136,11 +145,12 @@ function show(r: ICraftingRecipe, event: Event, pin = false) {
   if (pin) pinned = true;
 }
 function choose(r: ICraftingRecipe, event: Event) {
+  if (ingredientPending.value || saving.value) return;
   selection.value = r.id;
   show(r, event, true);
 }
 function closeInfo() {
-  if (ingredientPending.value) return;
+  if (ingredientPending.value || saving.value) return;
   ingredient.value = undefined;
   clearTimeout(timer);
   pinned = false;
@@ -161,6 +171,16 @@ async function craft(r: ICraftingRecipe) {
   const owner = props.owner,
     id = r.id,
     amount = count.value;
+  if (infoOpen.value) {
+    infoId.value = id;
+    ingredient.value = undefined;
+    anchor.value =
+      [...(root.value?.querySelectorAll<HTMLElement>('[data-recipe]') ?? [])]
+        .find((tile) => tile.dataset.recipe === id)
+        ?.querySelector<HTMLElement>('.recipe-select') ?? anchor.value;
+    pinned = true;
+    clearTimeout(timer);
+  }
   saving.value = id;
   message.value = '';
   selection.value = id;
@@ -181,12 +201,16 @@ watch([() => props.enabled, ingredientPending, saving], () => {
   if (!props.enabled && !ingredientPending.value && !saving.value) closeInfo();
 });
 const root = ref<HTMLElement>();
+const dock = ref<HTMLElement | null>(null);
+const focusFallback = computed(
+  () => root.value?.querySelector<HTMLElement>('input[type="search"]') ?? null
+);
 async function reveal(id: string) {
   query.value = '';
   category.value = 'all';
   budgetOnly.value = false;
   const r = recipes.value.find((r) => r.id === id);
-  if (r && portableRecipe(r)) kits.value = true;
+  revealedKit.value = r && portableRecipe(r) ? r.id : '';
   selection.value = id;
   await nextTick();
   const tile = [...(root.value?.querySelectorAll<HTMLElement>('[data-recipe]') ?? [])].find(
@@ -199,9 +223,17 @@ defineExpose({ reveal });
 function outside(event: PointerEvent) {
   const target = event.target as Node;
   const panel = document.getElementById('craft-info-' + props.owner);
+  const action = (event.target as Element)?.closest?.('.craft-action');
+  if (action && root.value?.contains(action)) return;
   if (infoOpen.value && !anchor.value?.contains(target) && !panel?.contains(target)) closeInfo();
 }
-onMounted(() => window.addEventListener('pointerdown', outside, true));
+onMounted(() => {
+  dock.value =
+    root.value?.closest<HTMLElement>('.build-menu-container,.building-inspector') ??
+    root.value ??
+    null;
+  window.addEventListener('pointerdown', outside, true);
+});
 onBeforeUnmount(() => {
   clearTimeout(timer);
   window.removeEventListener('pointerdown', outside, true);
@@ -216,12 +248,13 @@ onBeforeUnmount(() => {
           v-model="query"
           type="search"
           placeholder="Search recipes"
-          :disabled="!!saving" /></label
+          :disabled="blocked" /></label
       ><button
         class="filter-button"
         type="button"
         aria-label="Recipe filters"
         :aria-expanded="filters"
+        :disabled="blocked"
         @click="filters = !filters"
       >
         <WorldBuildIcon name="settings" />
@@ -235,30 +268,15 @@ onBeforeUnmount(() => {
       :disabled="blocked"
       compact
     />
-    <div class="options">
-      <label
-        ><input
-          v-model="materials.useStorage"
-          type="checkbox"
-          :disabled="!!saving || materials.pending"
-        />Storage {{ STORAGE_ACCESS_RADIUS }} m</label
-      ><button
-        type="button"
-        :aria-label="kits ? 'Hide portable kits' : 'Show portable kits (optional)'"
-        :aria-pressed="kits"
-        @click="kits = !kits"
-      >
-        {{ kits ? 'Hide kits' : 'Kits' }}
-      </button>
-    </div>
     <div v-if="filters" class="filters">
       <IconSelect
         label="Recipe category"
         :model-value="category"
         :options="categories"
+        :disabled="blocked"
         @update:model-value="category = String($event)"
       />
-      <label><input v-model="budgetOnly" type="checkbox" />In budget</label>
+      <label><input v-model="budgetOnly" type="checkbox" :disabled="blocked" />In budget</label>
     </div>
     <CatalogGrid
       ><article
@@ -267,7 +285,7 @@ onBeforeUnmount(() => {
         data-catalog-tile
         :data-recipe="r.id"
         :data-testid="'recipe-card-' + r.id"
-        :class="{ selected: selection === r.id }"
+        :class="{ selected: selection === r.id, unavailable: !check(r.id).ok }"
       >
         <button
           class="recipe-select"
@@ -285,7 +303,7 @@ onBeforeUnmount(() => {
             ><ResourceItemIcon :item="r.outputItemId" decorative /><b
               >×{{ r.outputQuantity }}</b
             ></span
-          ><span class="caption">{{ r.name }}</span>
+          ><span class="caption">{{ caption(r) }}</span>
         </button>
         <button
           class="craft-action"
@@ -311,6 +329,8 @@ onBeforeUnmount(() => {
       :suspended="!enabled"
       :dismissible="!ingredientPending && !saving"
       :anchor="anchor"
+      :dock="dock"
+      :focus-fallback="focusFallback"
       :label="info?.name || 'Recipe details'"
       :id="'craft-info-' + owner"
       @close="closeInfo"
@@ -327,7 +347,6 @@ onBeforeUnmount(() => {
       />
       <template v-else-if="info"
         ><p>{{ info.description }}</p>
-        <p>{{ recipeJourney(info).label }} · {{ recipeJourney(info).hint }}</p>
         <div class="ingredients">
           <button
             v-for="(q, name) in info.inputs"
@@ -416,31 +435,23 @@ button {
   width: 16px;
   height: 16px;
 }
-.options,
 .filters {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 12px;
 }
-.options label,
 .filters label {
   display: flex;
   align-items: center;
   gap: 5px;
   min-height: 44px;
 }
-.craft-catalog .options button {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 6px;
-}
 .filters select {
   min-height: 44px;
   max-width: 100%;
   font: inherit;
 }
-.options input,
 .filters input {
   width: 18px;
   height: 18px;
@@ -449,6 +460,18 @@ article {
   border: 1px solid #35596b;
   border-radius: 7px;
   background: #102835;
+}
+.craft-catalog article.unavailable {
+  border-color: #53606a;
+  background: #1b2932;
+}
+.craft-catalog article.unavailable .recipe-select {
+  filter: saturate(0);
+  opacity: 0.65;
+}
+.craft-catalog :deep(button:disabled),
+.craft-catalog :deep(input:disabled) {
+  filter: saturate(0);
 }
 .selected {
   border-color: #81e4e0;

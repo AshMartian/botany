@@ -6,6 +6,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import CatalogCard from '@/views/gui/CatalogCard.vue';
 import StructureMarket from '@/views/gui/StructureMarket.vue';
 import { useProductionStore } from '@/stores/productionStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
 import { showBlueprint } from '@/services/BlueprintTurntable';
 
 vi.mock('@/services/BlueprintTurntable', () => ({ showBlueprint: vi.fn() }));
@@ -90,6 +92,10 @@ it('cancels an active drag on Escape without dropping later', async () => {
 it('leaves shortage details accessible and lets the player plan without queueing or purchasing', async () => {
   setActivePinia(createPinia());
   const queue = vi.spyOn(useProductionStore(), 'queueSupply');
+  const before = JSON.stringify({
+    sites: useBuildingStore().placedBuildings,
+    pack: useInventoryStore().items,
+  });
   const ui = render(StructureMarket, {
     props: { current: 'replicator_01', open: true, locked: false },
   });
@@ -99,6 +105,11 @@ it('leaves shortage details accessible and lets the player plan without queueing
   expect(card.classList.contains('unfunded')).toBe(true);
   expect(ui.getByTestId('blueprint-cost').dataset.blueprintId).toBe('industrial_factory_01');
   expect(ui.emitted().choose).toBeUndefined();
+  expect(ui.queryByRole('button', { name: /^(Plan|Preview) in 3D$/ })).toBeNull();
+  const build = ui.getByRole('button', { name: 'Build Industrial Factory in 3D' });
+  expect(build).toBe(ui.getByTestId('build-blueprint-industrial_factory_01'));
+  expect(card.contains(build)).toBe(false);
+  expect(build.parentElement).toBe(card.parentElement);
   await pointer(card, 'pointerdown', 120, 160);
   await pointer(card, 'pointermove', 40, 60);
   expect(ui.getByTestId('structure-market').classList.contains('dragging')).toBe(true);
@@ -108,7 +119,10 @@ it('leaves shortage details accessible and lets the player plan without queueing
     ['industrial_factory_01', { phase: 'drop', x: 20, y: 50 }],
   ]);
   await fireEvent.focus(card);
-  await fireEvent.click(await ui.findByRole('button', { name: 'Plan in 3D' }));
+  await fireEvent.click(build);
   expect(ui.emitted().choose).toEqual([['industrial_factory_01']]);
   expect(queue).not.toHaveBeenCalled();
+  expect(
+    JSON.stringify({ sites: useBuildingStore().placedBuildings, pack: useInventoryStore().items })
+  ).toBe(before);
 });
