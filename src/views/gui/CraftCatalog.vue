@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, watchEffect } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
-import { orderRecipes, portableRecipe, recipeJourney } from '@/models/building/BuildJourney';
+import { orderRecipes, portableRecipe } from '@/models/building/BuildJourney';
 import type { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { ingredientId } from '@/models/machines/FactoryBays';
 import CatalogGrid from './CatalogGrid.vue';
@@ -73,6 +73,8 @@ const recipes = computed(() =>
   )
 );
 const check = (id: string) => buildings.canCraftRecipe(id, count.value);
+const caption = (r: ICraftingRecipe) =>
+  r.name.replace(/^(?:Craft|Assemble|Build|Make|Create)\s+/i, '');
 const categories = computed(() => [
   { value: 'all', label: 'All recipes', icon: categoryIcons.all },
   ...[...new Set(recipes.value.map((r) => r.category))].map((id) => ({
@@ -86,7 +88,7 @@ const visible = computed(() =>
     (r) =>
       (r.id === revealedKit.value || !!query.value.trim() || !portableRecipe(r)) &&
       (category.value === 'all' || category.value === r.category) &&
-      (!budgetOnly.value || check(r.id).ok) &&
+      (!budgetOnly.value || check(r.id).ok || (infoOpen.value && infoId.value === r.id)) &&
       (!query.value.trim() ||
         (r.name + ' ' + r.description + ' ' + Object.keys(r.inputs).join(' '))
           .toLowerCase()
@@ -124,7 +126,7 @@ let timer: ReturnType<typeof setTimeout> | undefined,
   pinned = false;
 function leave() {
   clearTimeout(timer);
-  if (!pinned && !ingredientPending.value)
+  if (!pinned && !ingredientPending.value && !saving.value)
     timer = setTimeout(() => {
       infoOpen.value = false;
     }, 400);
@@ -133,7 +135,7 @@ function enter() {
   clearTimeout(timer);
 }
 function show(r: ICraftingRecipe, event: Event, pin = false) {
-  if (ingredientPending.value) return;
+  if (ingredientPending.value || saving.value) return;
   if (suppressFocus && event.type === 'focus') return;
   if (pinned && !pin && event.type === 'mouseenter' && infoId.value !== r.id) return;
   clearTimeout(timer);
@@ -143,11 +145,12 @@ function show(r: ICraftingRecipe, event: Event, pin = false) {
   if (pin) pinned = true;
 }
 function choose(r: ICraftingRecipe, event: Event) {
+  if (ingredientPending.value || saving.value) return;
   selection.value = r.id;
   show(r, event, true);
 }
 function closeInfo() {
-  if (ingredientPending.value) return;
+  if (ingredientPending.value || saving.value) return;
   ingredient.value = undefined;
   clearTimeout(timer);
   pinned = false;
@@ -168,6 +171,16 @@ async function craft(r: ICraftingRecipe) {
   const owner = props.owner,
     id = r.id,
     amount = count.value;
+  if (infoOpen.value) {
+    infoId.value = id;
+    ingredient.value = undefined;
+    anchor.value =
+      [...(root.value?.querySelectorAll<HTMLElement>('[data-recipe]') ?? [])]
+        .find((tile) => tile.dataset.recipe === id)
+        ?.querySelector<HTMLElement>('.recipe-select') ?? anchor.value;
+    pinned = true;
+    clearTimeout(timer);
+  }
   saving.value = id;
   message.value = '';
   selection.value = id;
@@ -189,6 +202,9 @@ watch([() => props.enabled, ingredientPending, saving], () => {
 });
 const root = ref<HTMLElement>();
 const dock = ref<HTMLElement | null>(null);
+const focusFallback = computed(
+  () => root.value?.querySelector<HTMLElement>('input[type="search"]') ?? null
+);
 async function reveal(id: string) {
   query.value = '';
   category.value = 'all';
@@ -207,6 +223,8 @@ defineExpose({ reveal });
 function outside(event: PointerEvent) {
   const target = event.target as Node;
   const panel = document.getElementById('craft-info-' + props.owner);
+  const action = (event.target as Element)?.closest?.('.craft-action');
+  if (action && root.value?.contains(action)) return;
   if (infoOpen.value && !anchor.value?.contains(target) && !panel?.contains(target)) closeInfo();
 }
 onMounted(() => {
@@ -230,12 +248,13 @@ onBeforeUnmount(() => {
           v-model="query"
           type="search"
           placeholder="Search recipes"
-          :disabled="!!saving" /></label
+          :disabled="blocked" /></label
       ><button
         class="filter-button"
         type="button"
         aria-label="Recipe filters"
         :aria-expanded="filters"
+        :disabled="blocked"
         @click="filters = !filters"
       >
         <WorldBuildIcon name="settings" />
@@ -254,9 +273,10 @@ onBeforeUnmount(() => {
         label="Recipe category"
         :model-value="category"
         :options="categories"
+        :disabled="blocked"
         @update:model-value="category = String($event)"
       />
-      <label><input v-model="budgetOnly" type="checkbox" />In budget</label>
+      <label><input v-model="budgetOnly" type="checkbox" :disabled="blocked" />In budget</label>
     </div>
     <CatalogGrid
       ><article
@@ -283,7 +303,7 @@ onBeforeUnmount(() => {
             ><ResourceItemIcon :item="r.outputItemId" decorative /><b
               >×{{ r.outputQuantity }}</b
             ></span
-          ><span class="caption">{{ r.name }}</span>
+          ><span class="caption">{{ caption(r) }}</span>
         </button>
         <button
           class="craft-action"
@@ -310,6 +330,7 @@ onBeforeUnmount(() => {
       :dismissible="!ingredientPending && !saving"
       :anchor="anchor"
       :dock="dock"
+      :focus-fallback="focusFallback"
       :label="info?.name || 'Recipe details'"
       :id="'craft-info-' + owner"
       @close="closeInfo"
@@ -326,7 +347,6 @@ onBeforeUnmount(() => {
       />
       <template v-else-if="info"
         ><p>{{ info.description }}</p>
-        <p>{{ recipeJourney(info).label }} · {{ recipeJourney(info).hint }}</p>
         <div class="ingredients">
           <button
             v-for="(q, name) in info.inputs"

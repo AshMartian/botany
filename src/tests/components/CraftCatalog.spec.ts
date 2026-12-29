@@ -51,8 +51,13 @@ it('shows details on tile selection without crafting and uses one authoritative 
   await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
   expect(craft).not.toHaveBeenCalled();
   expect(await view.findByRole('dialog', { name: 'Craft Wire' })).toHaveTextContent('4 total');
+  expect(view.getByTestId('recipe-card-craft_wire').querySelector('.caption')).toHaveTextContent(
+    'Wire'
+  );
   const action = view.getByTestId('craft-button-craft_wire');
+  await fireEvent.pointerDown(action);
   await fireEvent.click(action);
+  expect(view.getByRole('dialog', { name: 'Craft Wire' })).toBeVisible();
   await fireEvent.click(action);
   expect(craft).toHaveBeenCalledTimes(1);
   expect(craft).toHaveBeenCalledWith('craft_wire', 2);
@@ -62,6 +67,7 @@ it('shows details on tile selection without crafting and uses one authoritative 
   await waitFor(() =>
     expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Crafted 6 Wire.')
   );
+  expect(view.getByRole('dialog', { name: 'Craft Wire' })).toBeVisible();
 });
 it('retains controlled recipe, batches and search across background renders and exposes reveal for hidden kits', async () => {
   const selected = ref('craft_wire'),
@@ -190,4 +196,46 @@ it('always includes nearby storage in active crafting without exposing source or
   expect(materials.useStorage).toBe(false);
   await view.rerender({ enabled: true });
   expect(materials.useStorage).toBe(true);
+});
+
+it('retains the inspected recipe after the last affordable batch and returns focus safely when filtering removes it', async () => {
+  const inventory = useInventoryStore(),
+    store = useBuildingStore();
+  inventory.items = planInventoryAddition(
+    [],
+    productionItem('iron', 2),
+    inventory.maxInventorySize
+  ).items;
+  let finish!: (value: { success: boolean; message: string }) => void;
+  vi.spyOn(store, 'craftRecipe').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const view = render(CraftCatalog);
+  await fireEvent.click(view.getByRole('button', { name: 'Recipe filters' }));
+  await fireEvent.click(view.getByRole('checkbox', { name: 'In budget' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
+  await view.findByRole('dialog', { name: 'Craft Wire' });
+  const action = view.getByTestId('craft-button-craft_wire');
+  await fireEvent.pointerDown(action);
+  await fireEvent.click(action);
+  expect(view.getByRole('searchbox')).toBeDisabled();
+  expect(view.getByRole('button', { name: 'Recipe filters' })).toBeDisabled();
+  inventory.items = planInventoryAddition(
+    [],
+    productionItem('wire', 3),
+    inventory.maxInventorySize
+  ).items;
+  finish({ success: true, message: 'Saved last batch.' });
+  await waitFor(() =>
+    expect(view.getByTestId('craft-feedback-toast')).toHaveTextContent('Saved last batch.')
+  );
+  expect(view.getByTestId('recipe-card-craft_wire')).toHaveClass('unavailable');
+  expect(view.getByRole('dialog', { name: 'Craft Wire' })).toBeVisible();
+  await fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' });
+  await nextTick();
+  expect(view.queryByTestId('recipe-card-craft_wire')).toBeNull();
+  expect(view.getByRole('searchbox')).toHaveFocus();
 });

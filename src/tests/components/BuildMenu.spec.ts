@@ -151,7 +151,7 @@ describe('BuildMenu.vue', () => {
     await fireEvent.click(getByTestId('tab-craft'));
 
     expect(getByText('Wet Regolith Iron Recovery')).toBeInTheDocument();
-    expect(getByText('Craft Pickaxe')).toBeInTheDocument();
+    expect(getByText('Pickaxe')).toBeInTheDocument();
     await fireEvent.click(getByRole('button', { name: 'Craft Pickaxe details' }));
     expect(await waitFor(() => getByRole('dialog', { name: 'Craft Pickaxe' }))).toHaveTextContent(
       /Requires a placed Replicator/i

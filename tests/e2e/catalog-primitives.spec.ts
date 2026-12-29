@@ -77,8 +77,11 @@ test('grid and anchored popover retain geometry, scrolling, Escape and focus', a
   await geometry('after scroll');
   await page.setViewportSize({ width: 320, height: 390 });
   await expect
-    .poll(async () => (await page.getByRole('dialog').boundingBox())!.width)
-    .toBeLessThanOrEqual(304);
+    .poll(async () => {
+      const bounds = await page.getByRole('dialog').boundingBox();
+      return !!bounds && bounds.width <= 304 && bounds.y + bounds.height <= 382.01;
+    })
+    .toBe(true);
   await geometry('after live resize');
   writeFileSync(info.outputPath('geometry.json'), JSON.stringify(records, null, 2));
 });
@@ -138,10 +141,40 @@ test('shared crafting tile selection reveals information while leaving the paid 
     await select.click();
     await expect(popup).toBeVisible();
   }
+  await expect(tile.locator('.caption')).toHaveText('Wire');
   await page.screenshot({ path: info.outputPath('shared-craft.png') });
+  const beforeCraft = await popup.boundingBox();
+  if (info.project.use.hasTouch) await action.tap();
+  else await action.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
+    .toEqual({ iron: 8, wire: 3 });
+  await expect(popup).toBeVisible();
+  const afterCraft = await popup.boundingBox();
+  expect(afterCraft!.x).toBeCloseTo(beforeCraft!.x, 1);
+  expect(afterCraft!.y).toBeCloseTo(beforeCraft!.y, 1);
+  await page.screenshot({ path: info.outputPath('shared-craft-paid.png') });
   await page.keyboard.press('Escape');
   await expect(popup).toHaveCount(0);
   await expect(select).toBeFocused();
+  await page.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('4');
+  await page.getByRole('button', { name: 'Recipe filters', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'In budget', exact: true }).check();
+  await select.scrollIntoViewIfNeeded();
+  if (info.project.use.hasTouch) await select.tap();
+  else await select.click();
+  await expect(popup).toBeVisible();
+  if (info.project.use.hasTouch) await action.tap();
+  else await action.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
+    .toEqual({ iron: 0, wire: 15 });
+  await expect(popup).toBeVisible();
+  await expect(tile).toHaveClass(/unavailable/);
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await expect(tile).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: 'Search recipes' })).toBeFocused();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1);

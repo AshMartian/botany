@@ -6,6 +6,7 @@ const props = withDefaults(
     open: boolean;
     anchor: HTMLElement | null;
     dock?: HTMLElement | null;
+    focusFallback?: HTMLElement | null;
     label: string;
     id?: string;
     dismissible?: boolean;
@@ -41,7 +42,13 @@ const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(value, Math.max(min, max)));
 async function place() {
   const version = epoch;
-  if (!props.open || props.suspended || !props.anchor?.isConnected || !panel.value) return;
+  if (
+    !props.open ||
+    props.suspended ||
+    (!props.anchor?.isConnected && !props.dock?.isConnected) ||
+    !panel.value
+  )
+    return;
   const v = viewport(),
     left = v.left + 8,
     top = v.top + 8,
@@ -53,8 +60,10 @@ async function place() {
   layout.value.width =
     Math.max(0, Math.min(360, v.width - 16, docked ? dockRoom : Infinity)) + 'px';
   await nextTick();
-  if (version !== epoch || !props.open || !panel.value || !props.anchor?.isConnected) return;
-  const a = props.anchor.getBoundingClientRect(),
+  if (version !== epoch || !props.open || !panel.value) return;
+  const positionTarget = props.anchor?.isConnected ? props.anchor : props.dock;
+  if (!positionTarget?.isConnected) return;
+  const a = positionTarget.getBoundingClientRect(),
     rect = panel.value.getBoundingClientRect();
   const naturalHeight =
     (panel.value.querySelector('header')?.getBoundingClientRect().height ?? 0) +
@@ -120,7 +129,8 @@ function close() {
   const anchor = props.anchor;
   emit('close');
   void nextTick(() => {
-    if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+    const target = anchor?.isConnected ? anchor : props.focusFallback;
+    if (target?.isConnected) target.focus({ preventScroll: true });
   });
 }
 function focusable() {
@@ -144,8 +154,11 @@ function panelKey(event: KeyboardEvent) {
     (event.shiftKey && document.activeElement === controls[0]) ||
     (!event.shiftKey && document.activeElement === controls[controls.length - 1])
   ) {
-    event.preventDefault();
-    props.anchor?.focus({ preventScroll: true });
+    const target = props.anchor?.isConnected ? props.anchor : props.focusFallback;
+    if (target?.isConnected) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
   }
 }
 function escape(event: KeyboardEvent) {

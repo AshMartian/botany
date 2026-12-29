@@ -2,7 +2,7 @@
 
 The creation hub and Terr-B's Craft tab render the same `CraftCatalog`. Manual crafting remains distinct from timed, powered Orders: the catalog uses the existing `canCraftRecipe` and `craftRecipe` transactions and adds outputs to the pack. Optional portable kits remain accessible through explicit search or recipe guidance; there is no separate kit filter.
 
-Recipes and structures use `CatalogGrid`. A recipe tile exposes information on hover, focus or touch selection; its separate bottom-right Craft button is the only tile action that spends materials. Batch controls fit in one row, with +1/+5/+10/+100 increments, and eligible storage within 300 m is always included while crafting. Hover actions keep a 44 px target despite smaller icons and spacing.
+Recipes and structures use `CatalogGrid`. A recipe tile exposes information on hover, focus or touch selection; its separate bottom-right Craft button is the only tile action that spends materials. Short item labels identify tiles; full recipe names live in the details pane, which stays open when crafting. Batch controls fit in one row, with +1/+5/+10/+100 increments, and eligible storage within 300 m is always included while crafting. Hover actions keep a 44 px target despite smaller icons and spacing.
 
 Unavailable recipe tiles and disabled crafting controls are desaturated; recipe details remain available so players can resolve missing inputs. Crafting details dock beside the left edge of the owning panel when there is room, with a bounded tile-relative fallback on narrow screens.
 
