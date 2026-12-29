@@ -3,10 +3,15 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render } from '@testing-library/vue';
 import { nextTick } from 'vue';
+import { newOreState, type OreDeposit } from '@/models/terrain/UndergroundOre';
 import ExcavatorWorkPanel from '@/views/gui/ExcavatorWorkPanel.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
+vi.mock('@/models/terrain/OreCoordinates', async (original) => ({
+  ...(await original<typeof import('@/models/terrain/OreCoordinates')>()),
+  oreToEngine: (deposit: OreDeposit) => (deposit.frame === 'north' ? null : deposit.center),
+}));
 beforeEach(() => {
   setActivePinia(createPinia());
   useBuildingStore().placedBuildings = [
@@ -86,4 +91,56 @@ it('offers explicit bounded angle jumps without applying an unsaved work order',
       .querySelector('img')
       ?.getAttribute('data-item-id')
   ).toBe('regolith');
+});
+
+it('groups surveyed stock by resource, excludes unusable veins and keeps a draft across automatic switches', async () => {
+  const p = useProductionStore();
+  p.data.ore = newOreState();
+  const deposits = p.data.ore.deposits;
+  function put(id: string, x: number, spent: number, extra: Partial<OreDeposit> = {}) {
+    deposits[id] = {
+      id,
+      center: { x, y: -8, z: 20 },
+      capacity: 48,
+      spent,
+      radius: 3.7,
+      surfaceY: 0,
+      itemId: 'iron_ore',
+      ...extra,
+    };
+  }
+  put('old', 17, 48);
+  put('first', 18, 46);
+  put('second', 22, 39);
+  put('deep', 23, 0, { center: { x: 23, y: -28, z: 20 } });
+  put('far', 36, 0);
+  put('near', 11, 0);
+  put('away', 20, 0, { frame: 'north' });
+  put('silica', 21, 44, { itemId: 'silica_ore' });
+  const u = p.data.units['work-c'];
+  u.oreDepositId = 'first';
+  const view = render(ExcavatorWorkPanel);
+  const picker = view.getByRole('combobox', { name: 'Collection target' });
+  await fireEvent.click(picker);
+  expect(view.getAllByRole('option')).toHaveLength(3);
+  expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).toContain(
+    '11 left · 2 reachable veins'
+  );
+  await fireEvent.click(view.getByRole('option', { name: /Silica Ore/ }));
+  deposits.first.spent = 48;
+  u.oreDepositId = 'second';
+  await nextTick();
+  expect(picker.textContent).toContain('Silica Ore');
+  expect(view.getByTestId('excavator-active-target').textContent).toContain('Iron Ore');
+  await fireEvent.click(picker);
+  expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).toContain(
+    '9 left · 1 reachable vein'
+  );
+  await fireEvent.click(view.getByRole('option', { name: /Iron Ore/ }));
+  expect(view.getByTestId('excavator-ore-summary').textContent).toContain('12.0 m away');
+  deposits.second.spent = 48;
+  await nextTick();
+  await fireEvent.click(picker);
+  expect(view.getByRole('option', { name: /Iron Ore/ }).getAttribute('aria-disabled')).toBe('true');
+  expect(picker.textContent).toContain('No veins in reach');
 });

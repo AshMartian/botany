@@ -50,7 +50,7 @@ it('accepts an order during a background tick but blocks duplicate local submiss
   ).not.toBeNull();
   await fireEvent.submit(formOf(button));
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron_ore', 1);
+  expect(save).toHaveBeenCalledWith(site.id, 'craft_wire', 1);
   complete(true);
   await nextTick();
   await nextTick();

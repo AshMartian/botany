@@ -155,6 +155,23 @@ export function readRoute(
         );
   }
   if (l.kind === 'pipe') {
+    if (dest.blueprintId === 'refinery_01') {
+      if (l.status === 'Fed 1 L')
+        return reading('running', l.status, 'Transferred to the wet batch.', l.to);
+      if (l.status === 'Need 1 L')
+        return blocked(l.status, 'Fill the tank above its reserve.', l.from);
+      if (l.status === 'Buffer full') return blocked(l.status, 'Clear a slot for Water.', l.to);
+      if (l.status === 'Save failed')
+        return blocked(l.status, 'Free browser storage to resume.', l.to);
+      if (l.status === 'Outlet closed')
+        return reading('ready', l.status, 'Adjust the water split.', l.from);
+      return reading(
+        'ready',
+        l.status ?? 'On demand',
+        'One litre per wet batch. Ore needs no water.',
+        l.to
+      );
+    }
     const flow = water(l.from, l.to);
     if (flow)
       return reading(
@@ -209,7 +226,9 @@ export function readRoute(
     const target = data.units[l.to];
     if (
       !l.reserve &&
-      (dest.blueprintId === 'industrial_factory_01' || dest.blueprintId === 'replicator_01') &&
+      (dest.blueprintId === 'industrial_factory_01' ||
+        dest.blueprintId === 'replicator_01' ||
+        dest.blueprintId === 'refinery_01') &&
       !target?.batches &&
       !target?.bays?.some((bay) => bay?.batches)
     )
@@ -294,7 +313,7 @@ export function automationFlow({
         : gasPipe(l)
           ? (l.drive ?? 0) / BELT_TRAVEL
           : l.kind === 'pipe'
-            ? Math.sign(flow) * 0.32
+            ? (l.status === 'Fed 1 L' ? 1 : Math.sign(flow)) * 0.32
             : l.kind === 'wire'
               ? 0.48
               : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) / BELT_TRAVEL;
@@ -325,6 +344,7 @@ export function automationFlow({
       !(siteEfficiency?.get(id) ?? efficiency) &&
       demand &&
       type !== 'replicator_01' &&
+      type !== 'refinery_01' &&
       !isModular(s)
     )
       return power();
@@ -428,7 +448,7 @@ export function automationFlow({
         undefined,
         used / capacity
       );
-    if (type === 'replicator_01' || type === 'industrial_factory_01') {
+    if (type === 'replicator_01' || type === 'refinery_01' || type === 'industrial_factory_01') {
       if (/needs recovery/.test(status))
         return blocked(status, 'Check the factory layout in the console.');
       if (unit?.queueSlot === -1)

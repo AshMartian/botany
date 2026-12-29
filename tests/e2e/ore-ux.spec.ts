@@ -111,10 +111,14 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     fixture.id
   );
   const work = page.getByTestId('excavator-work-panel');
-  await chooseOption(work.getByLabel('Collection target'), fixture.depositId);
+  await chooseOption(work.getByLabel('Collection target'), fixture.itemId);
   await work.getByTestId('save-excavator-resource-target').click();
   await expect(page.getByTestId('ore-production-reserve')).toContainText('48 / 48 raw units');
   await expect(work.getByTestId('excavator-ore-full')).toContainText('32 / 32');
+  fixture.depositId = await page.evaluate(async (id) => {
+    const pp = '/src/stores/productionStore.ts';
+    return (await import(pp)).useProductionStore().data.units[id].oreDepositId;
+  }, fixture.id);
   await expect(work.getByLabel('Excavation pattern')).toHaveCount(0);
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-assigned-full.png`) });
   await page.getByTestId('machine-close-button').click();
@@ -130,7 +134,7 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
     fixture.id
   );
-  await expect(work.getByLabel('Collection target')).toHaveAttribute('data-value', fixture.depositId);
+  await expect(work.getByLabel('Collection target')).toHaveAttribute('data-value', fixture.itemId);
   await expect(page.getByTestId('ore-production-reserve')).toContainText('48 / 48 raw units');
   await expect(work.getByTestId('excavator-ore-full')).toContainText('32 / 32');
   const targets: any[] = [];
@@ -183,7 +187,8 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
       core = await import(op),
       coord = await import(cp);
     await p.transact(({ production }: any) => {
-      production.ore.deposits[f.depositId].spent = 48;
+      for (const d of Object.values(production.ore.deposits) as any[])
+        if (d.itemId === f.itemId) d.spent = d.capacity;
       const remote = core.candidatesNear(
         { x: 0, y: 0, z: 0 },
         48,
@@ -191,6 +196,7 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
         coord.activeOreFrame() === 'north' ? 'south' : 'north'
       )[0];
       remote.geographicCenter = coord.oreGeographicPoint(remote);
+      if (remote.itemId === f.itemId) remote.spent = remote.capacity;
       production.ore.deposits[remote.id] = remote;
       return '';
     });

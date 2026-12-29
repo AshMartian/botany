@@ -5,7 +5,7 @@ import { createPinia, setActivePinia } from 'pinia';
 import { openDB } from 'idb';
 import { levelStart } from '@/models/ColonyLevels';
 import { activeIds } from '@/models/QuestProgress';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, isRefineryRecipe } from '@/models/building/CraftingRecipe';
 import {
   borerPartIds,
   borerParts,
@@ -55,19 +55,22 @@ function draw(bank: Stock, destination: Stock, id: string, amount: number) {
   destination[id] = (destination[id] ?? 0) + amount;
 }
 
-// Keep each real Terr-B batch inside the buffer limit. Debit raw ore from
+// Keep each machine batch inside the buffer limit. Debit raw ore from
 // storage, then return the actual output so later batches can consume it.
 function refine(state: ProductionState, processor: string, supply: typeof kitPlan) {
-  const machine = site(processor, 'replicator_01');
   const bank = unitFor(state, 'storage').stock;
   for (const [name, q] of Object.entries(supply.gather)) {
     const id = ingredientId(name);
     bank[id] = (bank[id] ?? 0) + q;
   }
   expect(usedCapacity(state.units.storage)).toBeLessThanOrEqual(bufferCapacity('storage_depot_01'));
-  const unit = unitFor(state, machine.id);
   for (const { recipeId, batches } of supply.steps) {
-    if (CraftingRegistry.getById(recipeId)?.requiresFactory) continue;
+    const refining = isRefineryRecipe(recipeId);
+    if (!refining && CraftingRegistry.getById(recipeId)?.requiresFactory) continue;
+    const machine = refining
+      ? site(processor + '-refinery', 'refinery_01')
+      : site(processor, 'replicator_01');
+    const unit = unitFor(state, machine.id);
     const inputs = recipeInputs(recipeId);
     const capacity = bufferCapacity(machine.blueprintId);
     for (let i = 0; i < batches; i++) {

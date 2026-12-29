@@ -60,10 +60,10 @@ it('uses the real paid nested crafting authority and keeps all intermediate mate
   const view = open('silicon_wafer', 2);
   await fireEvent.click(view.getByRole('button', { name: 'How to make Silicon' }));
   await fireEvent.click(view.getByRole('button', { name: 'Refine Silica Ore' }));
-  await fireEvent.click(view.getByTestId('ingredient-craft-refine_silica_ore'));
-  await waitFor(() => expect(view.getByRole('status')).toHaveTextContent('Crafted 2x Silicon.'));
-  expect(useBuildingStore().getResourceCount('Silica Ore')).toBe(0);
-  expect(useBuildingStore().getResourceCount('Silicon')).toBe(2);
+  expect(view.queryByTestId('ingredient-craft-refine_silica_ore')).toBeNull();
+  expect(view.getByRole('note')).toHaveTextContent('Refinery');
+  expect(useBuildingStore().getResourceCount('Silica Ore')).toBe(4);
+  await inv.addItem(player, createCraftedItem('silicon', 2));
   await fireEvent.click(view.getByRole('button', { name: 'Back to Silicon Wafer' }));
   await fireEvent.click(view.getByTestId('ingredient-craft-craft_silicon_wafer'));
   await waitFor(() =>

@@ -327,13 +327,14 @@ describe('MachineMenu.vue', () => {
       efficiency: 1,
     });
     await consoleTab('craft');
-    await chooseManual('refine_iron');
-    expect(view.getByTestId('craft-button-refine_iron')).not.toBeDisabled();
-    await fireEvent.click(view.getByTestId('craft-button-refine_iron'));
-    await waitFor(() => expect(buildings.getResourceCount('Iron')).toBe(1));
-    expect(buildings.getResourceCount('Regolith')).toBe(3);
+    expect(view.queryByTestId('recipe-card-refine_iron')).toBeNull();
+    await chooseManual('mix_concrete');
+    expect(view.getByTestId('craft-button-mix_concrete')).not.toBeDisabled();
+    await fireEvent.click(view.getByTestId('craft-button-mix_concrete'));
+    await waitFor(() => expect(buildings.getResourceCount('Concrete')).toBe(4));
+    expect(buildings.getResourceCount('Regolith')).toBe(15);
     expect(buildings.getResourceCount('Water')).toBe(0);
-    await waitFor(() => expect(view.getByText(/Crafted 1x Iron/)).toBeInTheDocument());
+    await waitFor(() => expect(view.getByText(/Crafted 4x Concrete/)).toBeInTheDocument());
     await consoleTab('connections');
     for (const name of ['Power in', 'Conveyor in', 'Conveyor out'])
       expect(view.getByRole('button', { name })).toBeInTheDocument();
@@ -375,16 +376,17 @@ describe('MachineMenu.vue', () => {
     await fireEvent.update(search, kit.name);
     expect(view.getByTestId('recipe-card-craft_wind_turbine_kit')).toBeInTheDocument();
     await fireEvent.update(search, '');
-    await chooseManual('refine_iron');
-    await fireEvent.click(view.getByTestId('craft-button-refine_iron'));
-    await waitFor(() => expect(buildings.getResourceCount('Iron')).toBe(5));
-    expect(buildings.getResourceCount('Regolith')).toBe(3);
+    expect(view.queryByTestId('recipe-card-refine_iron')).toBeNull();
+    await chooseManual('mix_concrete');
+    await fireEvent.click(view.getByTestId('craft-button-mix_concrete'));
+    await waitFor(() => expect(buildings.getResourceCount('Concrete')).toBe(4));
+    expect(buildings.getResourceCount('Regolith')).toBe(15);
     expect(buildings.getResourceCount('Water')).toBe(0);
     await waitFor(() => expect(view.queryByRole('button', { name: 'Saving craft…' })).toBeNull());
     await chooseManual('craft_wire');
     await fireEvent.click(view.getByTestId('craft-button-craft_wire'));
     await waitFor(() => expect(buildings.getResourceCount('Wire')).toBe(3));
-    expect(buildings.getResourceCount('Iron')).toBe(3);
+    expect(buildings.getResourceCount('Iron')).toBe(2);
     machines.openMachine('water_1', 'water_extractor_01');
     await nextTick();
     await consoleTab('manage');

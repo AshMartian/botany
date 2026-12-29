@@ -62,7 +62,7 @@ it('reads generation, exact draw and Terr-B internal power from real catalogs', 
   expect(power('sabatier_01')).toBe('18 kW demand');
   expect(power('industrial_factory_01')).toMatch(/Variable/);
   expect(blueprintJourney('storage_depot_01').hint).toMatch(/300 m.*80 m/);
-  expect(blueprintJourney('excavator_01').hint).toMatch(/second Solar Array.*19 kW/);
+  expect(blueprintJourney('excavator_01').hint).toMatch(/6 kW.*Choose an ore.*reachable surveyed veins/);
 });
 
 it('orders mechanical bootstrap, ore, power components and real ice before wet fallback and optional kits', () => {

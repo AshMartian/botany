@@ -125,6 +125,7 @@ vi.mock('@/models/building/CraftingRecipe', () => {
     outputQuantity: 1,
   };
   return {
+    isRefineryRecipe: (id: string) => id === recipe.id,
     CraftingRegistry: {
       getById: (id: string) => (id === recipe.id ? recipe : id === 'assemble_field_auger' ? { ...recipe, id, name: 'Assemble Field Auger', inputs: { Iron: 3, Wire: 1, Regolith: 2 } } : undefined),
       getAllRecipes: () => [recipe],
@@ -400,19 +401,19 @@ it('shows clickable item/recipe information and closes only that information on 
   expect(document.activeElement).toBe(ingredient);
 });
 
-it('routes a recipe hint to the existing hub after closing the journal and never crafts or pays', async () => {
+it('routes a refining hint to the correct machine after closing the journal and never crafts or pays', async () => {
   const view = open(),
     guidance = useGuidanceStore();
   const close = vi.spyOn(guidance, 'closeJournal');
   const before = JSON.stringify(mocks.stock);
   await fireEvent.click(view.getByTestId('show-recipe-refine_iron'));
   expect(guidance.journalOpen).toBe(false);
-  expect(hubCardTarget.value).toEqual({ kind: 'craft', id: 'refine_iron' });
-  expect(mocks.buildings.craftBatches).toBe(2);
-  expect(mocks.buildings.activeTab).toBe('craft');
-  expect(mocks.buildings.searchQuery).toBe('Refine Iron');
+  expect(hubCardTarget.value).toBeNull();
+  expect(mocks.quests.openTarget).toHaveBeenCalledWith(expect.objectContaining({
+    blueprintId: 'refinery_01', orderRecipe: 'refine_iron',
+  }));
   expect(close.mock.invocationCallOrder[0]).toBeLessThan(
-    mocks.buildings.enterBuildMode.mock.invocationCallOrder[0]
+    mocks.quests.openTarget.mock.invocationCallOrder[0]
   );
   expect(JSON.stringify(mocks.stock)).toBe(before);
 });
@@ -421,7 +422,7 @@ it('includes the actual processing recipe even when the quest has no constructio
   mocks.quests.objectives.push({
     id: 'processing',
     title: 'Run your first automatic batch',
-    detail: 'Load three regolith into Terr-B and complete Refine Iron.',
+    detail: 'Choose Iron at the Refinery and load the required inputs.',
     complete: false,
   });
   const view = open('processing');

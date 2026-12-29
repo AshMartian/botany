@@ -5,9 +5,9 @@
     data-testid="excavator-work-panel"
     aria-labelledby="excavator-work-title"
   >
-    <h3 id="excavator-work-title">Terr-C · Excavation work order</h3>
-    <p data-testid="excavator-active-target">
-      Active order:
+    <h3 id="excavator-work-title">Terr-C · Collection</h3>
+    <p v-if="changed" data-testid="excavator-active-target">
+      Saved order ·
       {{
         unit?.oreDepositId
           ? savedOre
@@ -19,39 +19,37 @@
       }}.
     </p>
     <p v-if="!production.ready">Loading saved collection targets…</p>
-    <p v-else-if="!unit?.oreDepositId" data-testid="excavator-rubble-credit">
-      Loose rock: {{ rubbleCredit.toFixed(2) }} m³ · 4 m³ produces one Regolith. One powered bucket
-      cycle takes 5 seconds; fractional rock stays saved.
-    </p>
+
     <form class="work-order" @submit.prevent="assign">
       <IconSelect
         v-model="targetId"
         label="Collection target"
         :options="targetOptions"
         :disabled="!production.ready || busyHere"
+        @change="feedback = ''"
         data-testid="excavator-resource-target"
       />
-      <p v-if="selectedOre" data-testid="excavator-ore-summary">
-        {{ oreItemName(selectedOre.deposit.itemId) }} · {{ selectedOre.remaining }} /
-        {{ selectedOre.deposit.capacity }} raw units left ·
-        {{ selectedOre.burialDepth.toFixed(1) }} m underground<span
-          v-if="selectedOre.distance !== null"
-        >
-          · {{ selectedOre.distance.toFixed(1) }} m horizontally from this collector</span
-        >.
+      <p v-if="selectedOre?.assignable" data-testid="excavator-ore-summary">
+        {{ changed ? 'First' : 'Current' }} vein · {{ selectedOre.distance?.toFixed(1) }} m away ·
+        {{ selectedOre.burialDepth.toFixed(1) }} m deep
       </p>
-      <p data-testid="excavator-target-hint">{{ targetHint }}</p>
+      <p v-if="targetHint" data-testid="excavator-target-hint">{{ targetHint }}</p>
       <div class="target-actions">
         <button
           type="submit"
-          :disabled="!production.ready || busyHere || !targetValid"
+          v-show="changed"
+          :disabled="!production.ready || busyHere || !targetValid || !changed"
           data-testid="save-excavator-resource-target"
         >
           <WorldBuildIcon name="save" />{{
             assigning ? 'Saving collection target…' : 'Save collection target'
           }}
         </button>
-        <button v-if="selectedOre" type="button" @click="markOreSurface(selectedOre.deposit)">
+        <button
+          v-if="selectedOre?.assignable"
+          type="button"
+          @click="markOreSurface(selectedOre.deposit)"
+        >
           <WorldBuildIcon name="pin" />Mark vein surface
         </button>
         <button v-if="!props.siteId" type="button" @click="openSurvey">
@@ -59,19 +57,14 @@
         </button>
       </div>
     </form>
-    <p v-if="!rows.length">
-      No veins recorded yet. Terr-A surveys the loaded ground around the player; return here to
-      assign a discovered vein.
-    </p>
-    <p v-if="unit?.oreDepositId">
-      Ore drilling follows its saved vein. Select Local regolith and save the collection target to
-      use quarry or tunnel patterns. Existing cuts and recovered stock are retained.
-    </p>
     <p v-if="unit?.oreDepositId && bufferFull" class="notice" data-testid="excavator-ore-full">
-      Output buffer full · {{ stockSize(unit.stock) }} / {{ bufferCapacity('excavator_01') }}. Clear
-      it through the item buffer or route Terr-D to a Storage Zone; drilling pauses safely.
+      Output full · {{ stockSize(unit.stock) }} / {{ bufferCapacity('excavator_01') }}. Collect from
+      Inventory or route a Terr-D to Storage.
     </p>
-    <form v-if="!unit?.oreDepositId" class="work-order" @submit.prevent="save">
+    <form v-if="!unit?.oreDepositId && !targetId" class="work-order" @submit.prevent="save">
+      <p data-testid="excavator-rubble-credit">
+        {{ rubbleCredit.toFixed(2) }} m³ loose rock · 4 m³ per Regolith
+      </p>
       <IconSelect
         v-model="mode"
         label="Excavation pattern"
@@ -79,11 +72,7 @@
         :disabled="!production.ready || busyHere"
         data-testid="excavator-work-mode"
       />
-      <p v-if="mode === 'quarry'">
-        Shallow, overlapping backhoe buckets deepen a reachable bench up to 6 m below the surface.
-        The first pass is 0.15 m deep. Small 0.35 m steps deepen it. Turn the heading or reposition
-        the rig to reach remaining rock; the finite resource cell and existing cuts are retained.
-      </p>
+      <p v-if="mode === 'quarry'">Quarry up to 6 m deep. Change heading to reach another bench.</p>
       <QuantityControl
         v-model="yaw"
         label="Heading (degrees)"
@@ -108,15 +97,9 @@
             :aria-valuetext="`${pitch} degrees downward`"
             :disabled="busyHere"
         /></label>
-        <p>
-          Opens a workface 4 m from the collector in the chosen heading and extends a tunnel up to
-          24 m. Higher down angles descend faster.
-        </p>
+        <p>Tunnels start 4 m from Terr-C and extend up to 24 m. Saving restarts the drill path.</p>
       </template>
-      <p>
-        Foundation supports remain protected. Power, available ground and output space still govern
-        collection.
-      </p>
+
       <button
         type="submit"
         :disabled="!production.ready || busyHere"
@@ -126,13 +109,9 @@
           saving ? 'Saving work order…' : 'Save excavation work order'
         }}
       </button>
-      <p>
-        A new quarry heading selects another reachable bench; saving the same heading keeps its
-        progress. Tunnels restart their boring cursor. Existing cuts and depletion remain saved;
-        already empty ground cannot produce regolith again.
-      </p>
+      <p>Existing cuts and protected foundations stay in place.</p>
     </form>
-    <p class="work-feedback" role="status" aria-live="polite">{{ feedback }}</p>
+    <p v-if="feedback" class="work-feedback" role="status" aria-live="polite">{{ feedback }}</p>
   </MachineJobPanel>
 </template>
 <script setup lang="ts">
@@ -149,11 +128,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { bufferCapacity, stockSize } from '@/models/machines/Production';
-import {
-  oreItemName,
-  oreTargetHint,
-  ORE_AWAY_LOCATION,
-} from '@/models/machines/OreSurveyPresentation';
+import { oreItemName, oreTargetHint } from '@/models/machines/OreSurveyPresentation';
+import { drillOrigin, groupedOreTargets } from '@/models/machines/OreTargets';
 import { markOreSurface, useKnownOre } from './useOreSurvey';
 import { requestMachineSection } from './hubNavigation';
 const machines = useMachineStore(),
@@ -174,7 +150,7 @@ const rubbleCredit = computed(() =>
       ] ?? 0)
     : 0
 );
-const rows = useKnownOre(() => site.value?.position ?? null);
+const rows = useKnownOre(() => (site.value ? drillOrigin(site.value) : null));
 const targetId = ref(''),
   mode = ref<'quarry' | 'tunnel'>('quarry'),
   yaw = ref(0),
@@ -186,7 +162,17 @@ const busyHere = computed(() => saving.value || assigning.value);
 const savedOre = computed(() =>
   rows.value.find((row) => row.deposit.id === unit.value?.oreDepositId)
 );
-const selectedOre = computed(() => rows.value.find((row) => row.deposit.id === targetId.value));
+const savedTarget = computed(() =>
+  unit.value?.oreDepositId ? (savedOre.value?.deposit.itemId ?? 'unavailable') : ''
+);
+const groups = computed(() => groupedOreTargets(rows.value, unit.value?.oreDepositId));
+const selectedGroup = computed(() => groups.value.find((group) => group.itemId === targetId.value));
+const selectedOre = computed(() => selectedGroup.value?.target);
+const changed = computed(
+  () =>
+    savedTarget.value !== targetId.value ||
+    (!!selectedOre.value?.assignable && selectedOre.value.deposit.id !== unit.value?.oreDepositId)
+);
 const patternOptions: IconSelectOption[] = [
   {
     value: 'quarry',
@@ -208,33 +194,40 @@ const targetOptions = computed<IconSelectOption[]>(() => [
         {
           value: targetId.value,
           label: 'Saved vein unavailable',
-          description: 'Keep the current order or choose another target',
           icon: 'warning' as const,
+          disabled: true,
         },
       ]
     : []),
-  ...rows.value.map((row) => ({
-    value: row.deposit.id,
-    label: oreItemName(row.deposit.itemId),
-    item: row.deposit.itemId,
-    description: `${row.state === 'away' ? ORE_AWAY_LOCATION : row.distance === null ? 'Locating' : row.distance.toFixed(0) + ' m'} · ${row.remaining} left`,
+  ...groups.value.map(({ itemId, count, remaining, target }) => ({
+    value: itemId,
+    label: oreItemName(itemId),
+    item: itemId,
+    disabled: !target.assignable,
+    description: count
+      ? remaining + ' left · ' + count + (count === 1 ? ' reachable vein' : ' reachable veins')
+      : target.state === 'exhausted'
+        ? '0 left · 0 reachable veins'
+        : 'No veins in reach · 6–24 m',
   })),
 ]);
 const targetValid = computed(() => !targetId.value || selectedOre.value?.assignable === true);
 const bufferFull = computed(
   () => stockSize(unit.value?.stock ?? {}) >= bufferCapacity('excavator_01')
 );
-const targetHint = computed(() =>
-  !targetId.value
-    ? 'Collect local regolith using the pattern below.'
-    : selectedOre.value
-      ? oreTargetHint(selectedOre.value)
-      : 'Saved vein data is unavailable. Keep the current order or choose local regolith.'
-);
+const targetHint = computed(() => {
+  if (!targetId.value) return !rows.value.length ? 'Survey with Terr-A to find ore.' : '';
+  if (!selectedOre.value) return 'Choose another resource or survey nearby.';
+  if (selectedOre.value.state === 'exhausted')
+    return 'Veins exhausted · switch resource or survey with Terr-A.';
+  if (!selectedOre.value.assignable) return oreTargetHint(selectedOre.value);
+  return (selectedGroup.value?.count ?? 0) > 1 ? 'Terr-C switches veins automatically.' : '';
+});
+// Following a new vein of the same resource must not reset an unsaved choice.
 watch(
-  [() => site.value?.id, () => unit.value?.oreDepositId],
+  [() => site.value?.id, savedTarget],
   () => {
-    targetId.value = unit.value?.oreDepositId ?? '';
+    targetId.value = savedTarget.value;
   },
   { immediate: true }
 );
@@ -261,7 +254,7 @@ watch(
   }
 );
 async function assign() {
-  if (!site.value || !production.ready || busyHere.value) return;
+  if (!site.value || !production.ready || busyHere.value || !changed.value) return;
   if (!targetValid.value) {
     feedback.value = targetHint.value;
     return;
@@ -271,10 +264,8 @@ async function assign() {
   feedback.value = '';
   try {
     const ok = await production.assignOre(id, targetId.value || null);
-    if (site.value?.id === id)
-      feedback.value =
-        production.message ||
-        (ok ? 'Collection target saved.' : 'Collection target could not be saved.');
+    if (!ok && site.value?.id === id)
+      feedback.value = production.message || 'Collection target could not be saved.';
   } catch (error) {
     if (site.value?.id === id)
       feedback.value =

@@ -167,9 +167,9 @@ it('uses construction supply to queue a missing chair part once and keeps the bu
     props: { kind: 'seat', siteId: 'dome' },
   });
   expect(view.getByText(production.supplyPlan(fabRecipes.seat).issues[0])).toBeTruthy();
-  buildings.placedBuildings.push(place('mill', 'replicator_01', 25));
+  buildings.placedBuildings.push(place('mill', 'refinery_01', 25));
   await production.transact(({ production: p }) => {
-    unitFor(p, 'mill').stock = { regolith: 3 };
+    unitFor(p, 'mill').stock = { iron_ore: 2 };
     return 'Loaded';
   });
   const overview = () => production.supplyPlan(fabRecipes.seat);

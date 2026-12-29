@@ -176,7 +176,7 @@ describe('BuildMenu.vue', () => {
     expect(buildingStore.isBuildModeActive).toBe(true);
   });
 
-  test('switches to Craft & Refine tab and crafts wet iron consuming 15 Regolith and 1 Water for 1 Iron', async () => {
+  test('switches to Craft tab and pays for concrete while metal recovery stays at the Refinery', async () => {
     const { getByTestId, getByText, getByRole, buildingStore, inventoryStore } = renderBuildMenu({
       isBuildModeActive: true,
       items: [makeRegolithStack(17)],
@@ -184,14 +184,15 @@ describe('BuildMenu.vue', () => {
 
     await fireEvent.click(getByTestId('tab-craft'));
 
-    expect(getByText('Wet Regolith Iron Recovery')).toBeInTheDocument();
+    expect(document.querySelector('[data-testid=recipe-card-refine_iron]')).toBeNull();
+    expect(getByText('Mix Concrete')).toBeInTheDocument();
     expect(getByText('Pickaxe')).toBeInTheDocument();
     await fireEvent.click(getByRole('button', { name: 'Craft Pickaxe details' }));
     expect(await waitFor(() => getByRole('dialog', { name: 'Craft Pickaxe' }))).toHaveTextContent(
       /Requires a placed Replicator/i
     );
 
-    const craftButton = getByTestId('craft-button-refine_iron');
+    const craftButton = getByTestId('craft-button-mix_concrete');
     expect(craftButton).toBeDisabled();
     expect(document.querySelector('[data-testid=recipe-card-extract_water]')).toBeNull();
     inventoryStore.items.push(waterStack(2));
@@ -200,32 +201,30 @@ describe('BuildMenu.vue', () => {
     await fireEvent.click(craftButton);
 
     await waitFor(() => {
-      expect(buildingStore.getResourceCount('Regolith')).toBe(2);
+      expect(buildingStore.getResourceCount('Regolith')).toBe(14);
       expect(buildingStore.getResourceCount('Water')).toBe(1);
-      expect(buildingStore.getResourceCount('Iron')).toBe(1);
-      expect(getByTestId('craft-feedback-toast')).toHaveTextContent(/Crafted 1x Iron/i);
+      expect(buildingStore.getResourceCount('Concrete')).toBe(4);
+      expect(getByTestId('craft-feedback-toast')).toHaveTextContent(/Crafted 4x Concrete/i);
     });
 
-    expect(inventoryStore.items.some((item) => item.name === 'Iron' && item.quantity === 1)).toBe(
-      true
-    );
+    expect(
+      inventoryStore.items.some((item) => item.name === 'Concrete' && item.quantity === 4)
+    ).toBe(true);
   });
 
   test('shows and pays the selected whole batch quantity through the hub', async () => {
     const { getByTestId, getByRole, inventoryStore } = renderBuildMenu({
-      items: [makeRegolithStack(75), waterStack(5)],
+      items: [makeRegolithStack(15), waterStack(5)],
     });
     await fireEvent.click(getByTestId('tab-craft'));
     await fireEvent.update(getByRole('spinbutton', { name: 'Batches' }), '5');
-    await fireEvent.click(getByRole('button', { name: 'Wet Regolith Iron Recovery details' }));
-    const details = await waitFor(() =>
-      getByRole('dialog', { name: 'Wet Regolith Iron Recovery' })
-    );
-    expect(details).toHaveTextContent('75 available · 75 total');
+    await fireEvent.click(getByRole('button', { name: 'Mix Concrete details' }));
+    const details = await waitFor(() => getByRole('dialog', { name: 'Mix Concrete' }));
+    expect(details).toHaveTextContent('15 available · 15 total');
     expect(details).toHaveTextContent('5 available · 5 total');
-    await fireEvent.click(getByTestId('craft-button-refine_iron'));
+    await fireEvent.click(getByTestId('craft-button-mix_concrete'));
     await waitFor(() =>
-      expect(inventoryStore.items.find((item) => item.id === 'iron')?.quantity).toBe(5)
+      expect(inventoryStore.items.find((item) => item.id === 'concrete')?.quantity).toBe(20)
     );
     expect(inventoryStore.items.some((item) => item.id === 'regolith')).toBe(false);
     expect(inventoryStore.items.some((item) => item.id === 'water')).toBe(false);

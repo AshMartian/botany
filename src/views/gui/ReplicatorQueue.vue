@@ -6,8 +6,9 @@ import { useMachineStore } from '@/stores/machineStore';
 import { duration, type QueueView } from './replicatorQueue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import InfoTooltip from './InfoTooltip.vue';
 
-const props = defineProps<{ siteId: string; queue: QueueView }>();
+const props = defineProps<{ siteId: string; queue: QueueView; refinery?: boolean }>();
 defineEmits<{ switch: [mode: 'automation' | 'craft'] }>();
 const production = useProductionStore();
 const machines = useMachineStore();
@@ -74,7 +75,7 @@ function point() {
   const rows = Array.from(el.children, (row) => row.getBoundingClientRect());
   d.offset = d.y - d.start - rows[d.from].top;
   const to = rows.findIndex((row) => d.y < row.bottom);
-  d.to = to < 0 ? rows.length - 1 : to;
+  d.to = Math.max(props.queue.rows[0]?.automatic ? 1 : 0, to < 0 ? rows.length - 1 : to);
 }
 function scroll() {
   const parent = list.value?.closest('.machine-content'),
@@ -122,32 +123,63 @@ function drop(event: PointerEvent) {
 </script>
 
 <template>
-  <section class="editor" aria-label="Replicator orders">
+  <section class="editor" :aria-label="refinery ? 'Refinery orders' : 'Replicator orders'">
+    <header>
+      <button
+        v-if="!refinery"
+        class="policy"
+        type="button"
+        :aria-pressed="queue.skipBlocked"
+        :aria-description="
+          queue.skipBlocked
+            ? 'Run the first ready order after each batch.'
+            : 'Wait for the first unpaused order.'
+        "
+        :disabled="saving"
+        @click="edit(-1, { type: 'skipBlocked', enabled: !queue.skipBlocked })"
+      >
+        <WorldBuildIcon :name="queue.skipBlocked ? 'check' : 'menu'" />
+        Skip blocked orders
+      </button>
+      <strong v-else>One batch at a time</strong>
+      <span v-if="queue.rows.length" class="count"
+        >{{ queue.batches }} {{ queue.batches === 1 ? 'batch' : 'batches' }} left</span
+      >
+      <InfoTooltip
+        label="Queue information"
+        :text="
+          (refinery
+            ? ''
+            : queue.skipBlocked
+              ? 'Run the first ready order after each batch. '
+              : 'Wait for the first unpaused order. ') +
+          'Drag to reorder. Pausing saves progress. Work time excludes delays and pauses.'
+        "
+      />
+      <button
+        class="action"
+        v-if="!machines.isMachineEnabled(siteId)"
+        @click="machines.toggleMachineEnabled(siteId)"
+      >
+        <WorldBuildIcon name="power" /> Power on
+      </button>
+      <button
+        v-else-if="!refinery && queue.rows.length"
+        class="action"
+        @click="$emit('switch', 'automation')"
+      >
+        <WorldBuildIcon name="add" /> Add order
+      </button>
+    </header>
     <div v-if="!queue.rows.length" class="empty">
       <WorldBuildIcon name="menu" />
       <strong>Queue empty</strong>
-      <button @click="$emit('switch', 'craft')">
+      <button v-if="!refinery" @click="$emit('switch', 'automation')">
         <WorldBuildIcon name="add" /> Choose a recipe
       </button>
     </div>
     <template v-else>
-      <header>
-        <div class="heading">
-          <strong>Production orders</strong>
-          <span>{{ queue.batches }} {{ queue.batches === 1 ? 'batch' : 'batches' }} left</span>
-        </div>
-        <button
-          v-if="!machines.isMachineEnabled(siteId)"
-          @click="machines.toggleMachineEnabled(siteId)"
-        >
-          <WorldBuildIcon name="power" /> Power on
-        </button>
-        <button v-else @click="$emit('switch', 'automation')">
-          <WorldBuildIcon name="load" /> Buffer
-        </button>
-      </header>
-      <p>Drag to reorder. Pausing saves progress.</p>
-      <p v-if="queue.blocked" class="warning">Work time excludes delays and pauses.</p>
+      <p v-if="queue.rows[0]?.automatic && !refinery">Change automatic production in Orders.</p>
       <ol ref="list" aria-label="Production orders" :class="{ dragging: drag }">
         <li
           v-for="(job, i) in queue.rows"
@@ -162,7 +194,9 @@ function drop(event: PointerEvent) {
             :class="{ running: job.running, paused: job.paused }"
             :style="drag?.from === i ? { transform: 'translateY(' + drag.offset + 'px)' } : {}"
           >
+            <span v-if="job.automatic" class="grip single live">Auto</span>
             <span
+              v-else
               class="grip"
               :class="{ single: queue.rows.length === 1 }"
               :title="'Drag ' + job.name + ' to change priority'"
@@ -192,10 +226,10 @@ function drop(event: PointerEvent) {
               <button @click="confirming = -1">Keep</button>
               <button class="danger" @click="edit(i, { type: 'cancel' })">Cancel order</button>
             </div>
-            <div v-else class="actions">
+            <div v-else-if="!job.automatic" class="actions">
               <button
                 class="up"
-                :disabled="saving || i === 0"
+                :disabled="saving || i === 0 || queue.rows[i - 1]?.automatic"
                 :aria-label="'Move ' + job.name + ' up'"
                 title="Move up"
                 @click="edit(i, { type: 'move', to: i - 1 })"
@@ -294,15 +328,17 @@ button,
   align-items: center;
   gap: 6px;
 }
+.policy[aria-pressed='true'] {
+  color: #84f3d6;
+  background: #113e40;
+  border-color: #50cec1;
+}
 header {
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 6px;
 }
-.heading {
-  display: flex;
-  gap: 9px;
-  align-items: baseline;
-  flex-wrap: wrap;
+.count {
+  margin-inline: auto;
 }
 header strong {
   font-size: 17px;
@@ -313,7 +349,7 @@ p,
   color: #acc4d6;
   font-size: 13px;
 }
-header button {
+header .action {
   margin-left: auto;
 }
 .empty {
@@ -482,14 +518,15 @@ input::-webkit-outer-spin-button {
   bottom: -2px;
 }
 @container (max-width: 635px) {
-  .heading {
-    display: grid;
-    gap: 1px;
+  .policy {
+    font-size: 13px;
+    padding: 4px;
+    gap: 3px;
   }
   article {
     grid-template-columns: 44px 1fr;
-    padding: 8px 0;
-    gap: 6px 0;
+    padding: 4px 0;
+    gap: 4px 0;
   }
   .actions {
     grid-column: 1/-1;
@@ -501,6 +538,11 @@ input::-webkit-outer-spin-button {
   }
   header strong {
     font-size: 15px;
+  }
+}
+@container (max-width: 394px) {
+  .count {
+    display: none;
   }
 }
 @container (max-width: 331px) {

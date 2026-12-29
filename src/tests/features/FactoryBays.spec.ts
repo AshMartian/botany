@@ -285,7 +285,7 @@ it('blocks a remote install around a suit inside each rotated bay without chargi
 
 it('commits installation, nearby Storage debits and full idle refunds exactly once in IndexedDB', async () => {
   const { p, inv } = await setup();
-  expect(await p.configureProcessor('old', 'refine_iron', 1)).toBe(true);
+  expect(await p.configureProcessor('old', 'craft_wire', 1)).toBe(true);
   expect(await p.configureProcessor('a', 'refine_iron', 1)).toBe(false);
   expect(await p.installBay('old', 0, 'mill')).toBe(false);
   expect(await p.installBay('a', 6, 'mill')).toBe(false);

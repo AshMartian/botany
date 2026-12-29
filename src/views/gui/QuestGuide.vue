@@ -10,7 +10,7 @@ import { usePlaytestStore } from '@/stores/playtestStore';
 import { useSupplyStore } from '@/stores/supplyStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, isRefineryRecipe } from '@/models/building/CraftingRecipe';
 import { materialId, STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useQuestPlan, focusQuestRecipe } from './questPlan';
 import { productionItem } from '@/models/machines/Production';
@@ -107,6 +107,12 @@ function claimed(q:QuestObjective) {
 }
 const { target, plan, workshop, onHand } = useQuestPlan(selected);
 const cost = computed(() => Object.entries(target.value?.resourceCost ?? {}));
+function openPickup() {
+  const pickup = plan.value?.pickup;
+  if (!pickup || !selected.value) return;
+  leaveJournal();
+  quests.openTarget({ ...selected.value, inspectId: pickup.siteId, section: 'inventory' });
+}
 function openTank() {
   const tank = plan.value?.tank;
   if (!tank || !selected.value) return;
@@ -254,10 +260,20 @@ function showBlueprint() {
   buildings.openConstruction(target.value.id);
   if (selected.value) pointToObjective({ ...selected.value, inspectId: undefined });
 }
+function recipeAction(id: string) {
+  if (isRefineryRecipe(id))
+    return buildings.placedBuildings.some(s => s.blueprintId === 'refinery_01') ? 'Open Refinery' : 'Build Refinery';
+  if (opensOrder(id)) return 'Open in Orders';
+  return CraftingRegistry.getById(id)?.requiresFactory ? 'Go to factory' : 'Show recipe';
+}
 function showRecipe(id: string, batches = 1) {
   if (opensOrder(id)) return openConsole(id);
   playtest.note('recipe-hint', id);
   const recipe = CraftingRegistry.getById(id);
+  if (isRefineryRecipe(id)) {
+    leaveJournal();
+    return focusQuestRecipe(id, batches);
+  }
   if (recipe?.requiresFactory && selected.value) {
     const job = quests.objectives.find((q) => q.recipeId === id);
     const plant = buildings.placedBuildings.find((s) =>
@@ -438,6 +454,9 @@ defineExpose({ dismissInfo });
           <button v-if="plan?.tank && !selected.complete" class="next-step" data-testid="quest-bottle" @click="openTank">
             <ResourceItemIcon item="water" decorative /> {{ plan.task }}
           </button>
+          <button v-else-if="plan?.pickup && !selected.complete" class="next-step" data-testid="quest-pickup" @click="openPickup">
+            <WorldBuildIcon name="collect"/> {{ plan.task }}
+          </button>
           <button v-else-if="plan?.ready && !selected.complete && plan.ready.recipe.id !== selected.recipeId"
             type="button" class="next-step" data-testid="quest-ingredient" @click="showRecipe(plan.ready.recipe.id, plan.ready.batches)">
             <ResourceItemIcon :item="plan.ready.recipe.outputItemId" decorative /> {{ plan.task }}
@@ -455,7 +474,7 @@ defineExpose({ dismissInfo });
           </button>
           <button v-if="consoleAvailable && !selected.recipeId" type="button" @click="openConsole()"><WorldBuildIcon name="console"/>
             <template v-if="orders && selected.section === 'queue'">Open Queue</template>
-            <template v-else-if="orders && selected.cue !== 'enable'">Open Orders<template v-if="suggestedRecipe && !selected.complete"> · {{suggestedRecipe.name}}</template></template>
+            <template v-else-if="orders && selected.cue !== 'enable'">{{ selected.blueprintId === 'refinery_01' ? 'Open Refinery' : 'Open Orders' }}<template v-if="suggestedRecipe && !selected.complete"> · {{suggestedRecipe.name}}</template></template>
             <template v-else>
             {{
               selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
@@ -552,7 +571,7 @@ defineExpose({ dismissInfo });
                 :data-testid="`show-recipe-${reference.id}`"
                 @click="showRecipe(reference.id)"
               >
-                {{ opensOrder(reference.id) ? 'Open in Orders' : reference.requiresFactory ? 'Go to factory' : 'Show recipe' }}
+                {{ recipeAction(reference.id) }}
               </button>
             </div>
           </article>
@@ -565,7 +584,7 @@ defineExpose({ dismissInfo });
           <details class="crafting-plan" :open="!compact && plan.steps.length > 1">
           <summary>Crafting plan &amp; hints <span>{{ target?.name }}</span></summary>
           <p v-if="Object.keys(plan.collect).length">
-            Bottle from a tank:
+            Collect from machines:
             <button
               v-for="[name, quantity] in Object.entries(plan.collect)"
               :key="name"
@@ -594,14 +613,13 @@ defineExpose({ dismissInfo });
                   :data-testid="`show-recipe-${step.recipeId}`"
                   @click="showRecipe(step.recipeId, step.batches)"
                 >
-                  {{ CraftingRegistry.getById(step.recipeId)?.requiresFactory ? 'Go to factory' : 'Show recipe' }}
+                  {{ recipeAction(step.recipeId) }}
                 </button>
               </div>
             </li>
           </ol>
           <p class="subtle">
-            Whole recipe batches and usable leftovers are included. Recipe links open the crafting
-            hub; they do not craft or spend anything.
+            Recipe links open the matching station or build menu. You confirm each action.
           </p>
           </details>
         </section>
@@ -648,7 +666,7 @@ defineExpose({ dismissInfo });
                 ><span aria-hidden="true">→</span
                 ><span>{{ source.outputQuantity }} {{ item.name }}</span>
               </div>
-              <button type="button" @click="showRecipe(source.id)">{{ opensOrder(source.id) ? 'Open in Orders' : 'Show recipe' }}</button>
+              <button type="button" @click="showRecipe(source.id)">{{ recipeAction(source.id) }}</button>
             </article></template
           ><template v-else-if="recipe"
             ><p>{{ recipe.description }}</p>
@@ -673,7 +691,7 @@ defineExpose({ dismissInfo });
                 {{ productionItem(recipe.outputItemId).name }}
               </button>
             </div>
-            <button type="button" @click="showRecipe(recipe.id)">{{ opensOrder(recipe.id) ? 'Open in Orders' : 'Show recipe' }}</button></template
+            <button type="button" @click="showRecipe(recipe.id)">{{ recipeAction(recipe.id) }}</button></template
           >
         </section>
         <p

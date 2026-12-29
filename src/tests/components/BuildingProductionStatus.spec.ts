@@ -63,7 +63,7 @@ it('dispatches all retained flight actions against the explicit selected factory
   expect(toggle).toHaveBeenCalledWith(base.id);
 });
 
-it('distinguishes the saved ore cycle from the new bucket-stroke cycle without changing work', async () => {
+it('uses the actual five-second cycle for ore and regolith without changing work', async () => {
   const p = useProductionStore(),
     u = unitFor(p.data, base.id);
   u.progress = 2;
@@ -74,7 +74,7 @@ it('distinguishes the saved ore cycle from the new bucket-stroke cycle without c
   p.data.units[base.id].oreDepositId = 'saved-ore-target';
   await nextTick();
   expect(view.getByTestId('building-extraction-status')).toHaveTextContent(
-    '2.0 / 10 powered seconds'
+    '2.0 / 5 powered seconds'
   );
   expect(u.progress).toBe(2);
 });

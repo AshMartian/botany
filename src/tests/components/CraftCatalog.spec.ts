@@ -29,6 +29,14 @@ afterEach(() => {
 it('uses ordered paid recipes, hides optional kits and excludes nonmanual/retired recipes', async () => {
   const view = render(CraftCatalog);
   expect(view.queryByTestId('recipe-card-extract_water')).toBeNull();
+  for (const id of [
+    'refine_iron_ore',
+    'refine_silica_ore',
+    'refine_iron',
+    'refine_silicon',
+    'recover_aluminium',
+  ])
+    expect(view.queryByTestId('recipe-card-' + id)).toBeNull();
   expect(view.queryByTestId('recipe-card-electrolyze_iron_oxide')).toBeNull();
   expect(view.queryByTestId('recipe-card-craft_replicator_kit')).toBeNull();
   const b = useBuildingStore();
@@ -163,8 +171,8 @@ it('suspends a hidden owner during nested saving and releases its portal only af
       })
   );
   const view = render(CraftCatalog);
-  await fireEvent.click(view.getByRole('button', { name: 'Craft Wire details' }));
-  await fireEvent.click(await view.findByRole('button', { name: 'How to make Iron' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Craft Photovoltaic Cell details' }));
+  await fireEvent.click(await view.findByRole('button', { name: 'How to make Wire' }));
   await fireEvent.click(view.getByTestId(/^ingredient-craft-/));
   await view.rerender({ enabled: false });
   await nextTick();

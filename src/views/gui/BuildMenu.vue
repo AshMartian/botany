@@ -88,7 +88,7 @@
             @click="activeTab = 'craft'"
           >
             <WorldBuildIcon name="build" />
-            Craft &amp; Refine
+            Craft
             <span class="tab-count">{{ availableRecipes.length }}</span>
           </button>
           <button

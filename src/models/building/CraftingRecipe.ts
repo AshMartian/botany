@@ -207,6 +207,8 @@ export class CraftingRegistryStore {
 const STARTER_RECIPES: ICraftingRecipe[] = [
   {
     id: 'refine_iron_ore',
+    requiresBuildingId: 'refinery_01',
+    requiresFactory: true,
     name: 'Smelt Iron Ore',
     description: 'Smelt iron-bearing vein rock into refined construction iron.',
     category: 'colony',
@@ -218,6 +220,8 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
   },
   {
     id: 'refine_silica_ore',
+    requiresBuildingId: 'refinery_01',
+    requiresFactory: true,
     name: 'Refine Silica Ore',
     description: 'Purify quartz-rich vein rock into electronics-grade silicon.',
     category: 'colony',
@@ -229,6 +233,8 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
   },
   {
     id: 'refine_iron',
+    requiresBuildingId: 'refinery_01',
+    requiresFactory: true,
     name: 'Wet Regolith Iron Recovery',
     description:
       'Low-yield fallback: consume 15 regolith and 1 L of water per iron. Smelt surveyed Iron Ore for a cheaper, water-free source.',
@@ -241,6 +247,8 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
   },
   {
     id: 'refine_silicon',
+    requiresBuildingId: 'refinery_01',
+    requiresFactory: true,
     name: 'Wet Regolith Silicon Recovery',
     description:
       'Low-yield fallback: consume 15 regolith and 1 L of water per silicon. Refine surveyed Silica Ore to save water.',
@@ -361,15 +369,16 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
   },
   {
     id: 'recover_aluminium',
+    requiresBuildingId: 'refinery_01',
+    requiresFactory: true,
     name: 'Recover Aluminium from Regolith',
-    description: 'Recover one aluminium from 8 regolith in Terr-B. Its internal RTG supplies the process; no water, silicon or external power grid is required. Surface aluminium deposits offer a faster route.',
+    description: 'Recover one aluminium from 8 regolith in the Refinery. Its internal RTG supplies the process; no water, silicon or external power grid is required. Surface aluminium deposits offer a faster route.',
     category: 'colony',
     tier: 1,
     level: 1,
     inputs: { Regolith: 8 },
     outputItemId: 'aluminium',
     outputQuantity: 1,
-    requiresBuildingId: 'replicator_01',
     tags: ['Refining', 'Metal', 'Wind', 'Power'],
   },
   {
@@ -548,4 +557,10 @@ export const CraftingRegistry = new CraftingRegistryStore();
 
 for (const recipe of STARTER_RECIPES) {
   CraftingRegistry.registerRecipe(recipe);
+}
+
+// Like factory bay work, these conversions are never available as hand crafts.
+// The starter Refinery can also run this subset on its internal supply.
+export function isRefineryRecipe(id: string) {
+  return CraftingRegistry.getById(id)?.requiresBuildingId === 'refinery_01';
 }

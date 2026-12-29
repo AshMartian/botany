@@ -61,6 +61,7 @@ export function questReward(q: QuestObjective) {
     case 'gather':
     case 'replicator':
     case 'first-wire':
+    case 'refinery':
     case 'field-tools':
     case 'ore-survey':
       return 2;

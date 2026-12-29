@@ -75,8 +75,13 @@ it('retains the same material guide through a pending craft and stock-dependent 
   const b = useBuildingStore(),
     inv = useInventoryStore();
   inv.items = planInventoryAddition(
-    planInventoryAddition([], productionItem('iron', 2), inv.maxInventorySize).items,
+    planInventoryAddition([], productionItem('iron', 3), inv.maxInventorySize).items,
     productionItem('regolith', 2),
+    inv.maxInventorySize
+  ).items;
+  inv.items = planInventoryAddition(
+    inv.items,
+    productionItem('wire', 2),
     inv.maxInventorySize
   ).items;
   vi.spyOn(b, 'canCraftRecipe').mockReturnValue({ ok: true });
@@ -88,29 +93,27 @@ it('retains the same material guide through a pending craft and stock-dependent 
       })
   );
   const view = render(StructureMarket, {
-    props: { current: 'storage_depot_01', open: true, locked: false },
+    props: { current: 'excavator_01', open: true, locked: false },
   });
   await fireEvent.click(view.getByRole('checkbox', { name: 'In budget' }));
-  await fireEvent.focus(view.getByTestId('blueprint-storage_depot_01'));
-  await fireEvent.click(await view.findByRole('button', { name: 'How to make Iron' }));
+  await fireEvent.focus(view.getByTestId('blueprint-excavator_01'));
+  await fireEvent.click(await view.findByRole('button', { name: 'How to make Wire' }));
   expect(view.getAllByRole('dialog')).toHaveLength(1);
   await fireEvent.click(view.getByTestId(/^ingredient-craft-/));
   expect((view.getByRole('checkbox', { name: 'In budget' }) as HTMLInputElement).disabled).toBe(
     true
   );
   inv.items = [];
-  expect(await view.findByRole('heading', { name: 'Iron' })).toBeTruthy();
+  expect(await view.findByRole('heading', { name: 'Wire' })).toBeTruthy();
   finish({ success: true, message: 'Saved ingredient.' });
   await waitFor(() =>
     expect((view.getByRole('checkbox', { name: 'In budget' }) as HTMLInputElement).disabled).toBe(
       false
     )
   );
-  await fireEvent.click(view.getByRole('button', { name: 'Back to Storage Zone' }));
-  expect(view.getByTestId('blueprint-cost').getAttribute('data-blueprint-id')).toBe(
-    'storage_depot_01'
-  );
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('How to make Iron');
+  await fireEvent.click(view.getByRole('button', { name: 'Back to Terr-C Excavator' }));
+  expect(view.getByTestId('blueprint-cost').getAttribute('data-blueprint-id')).toBe('excavator_01');
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('How to make Wire');
   expect(craft).toHaveBeenCalledTimes(1);
 });
 

@@ -35,7 +35,7 @@ export const BUILD_STAGES = [
   },
 ] as const;
 const stages = [
-  ['replicator_01'],
+  ['replicator_01', 'refinery_01'],
   ['wind_turbine_01', 'solar_array_01', 'power_pylon_01'],
   ['water_extractor_01', 'water_tank_01', 'storage_depot_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
@@ -57,6 +57,8 @@ const firstTools =
   'Hand-craft a Survey Shovel from 2 loose Iron. After Terr-B, craft Wire and a Portable Scanner; the Field Auger unlocks at level 3.';
 const hints: Record<string, string> = {
   replicator_01: firstTools,
+  refinery_01:
+    'Choose Iron or Silicon. Load 2 matching ore, or 15 Regolith and 1 Water. Aluminium takes 8 Regolith. The internal RTG runs one batch every 20 seconds.',
   wind_turbine_01:
     'First external power: 4 Aluminium + 2 Wire make an Alternator at Terr-B. Blades and wiring use loose Iron and Regolith; no silicon or powered Terr-C needed.',
   solar_array_01:
@@ -68,7 +70,7 @@ const hints: Record<string, string> = {
   storage_depot_01:
     'Store 4 items, then run an automatic batch at Terr-B. Buildings use stock within 300 m. Terr-D hauls up to 80 m.',
   excavator_01:
-    'Add a second Solar Array first. Terr-B, the pump and Terr-C need 19 kW together. Assign a surveyed vein for ore.',
+    'Budget 6 kW for Terr-C. Choose an ore in Operate. Terr-C works through reachable surveyed veins of that type.',
   hauler_01:
     'Choose Terr-C for pickup and Storage for delivery. Select cargo, clear both docks and set the route.',
   rover_pad_01: 'Supply grid power to charge Terr-D. Stock Maintenance Kits for automatic repairs.',
@@ -156,7 +158,7 @@ export function recipeJourney(recipe: ICraftingRecipe) {
       label: 'Portable kits',
       hint: 'Optional packed alternatives to direct construction. Existing kits can still be placed from inventory.',
     };
-  if (recipe.poweredOnly || recipe.requiresFactory)
+  if (recipe.poweredOnly || (recipe.requiresFactory && recipe.requiresBuildingId !== 'refinery_01'))
     return {
       stage: 8,
       label: 'Powered industry',

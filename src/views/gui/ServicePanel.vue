@@ -2,7 +2,7 @@
   <MachineJobPanel
     v-if="
       site &&
-      ['replicator_01', 'excavator_01', 'hauler_01', 'polar_harvester_01'].includes(
+      ['replicator_01', 'refinery_01', 'excavator_01', 'hauler_01', 'polar_harvester_01'].includes(
         site.blueprintId
       )
     "

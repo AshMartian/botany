@@ -2,6 +2,9 @@
 import { computed, ref } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { BACKHOE_CYCLE_SECONDS } from '@/models/terrain/BackhoeWorkPlan';
+import { ORE_CYCLE_SECONDS } from '@/models/machines/OreTargets';
+import { oreItemName } from '@/models/machines/OreSurveyPresentation';
+import { ORE_VOLUME_PER_UNIT } from '@/models/terrain/UndergroundOre';
 import { groundDeposit } from '@/models/machines/Production';
 import { polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -51,25 +54,21 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
     aria-label="Finite collection reserve"
   >
     <template v-if="unit?.oreDepositId"
-      ><p v-if="ore">
-        {{ ore.itemId === 'iron_ore' ? 'Iron Ore' : 'Silica Ore' }} ·
-        {{ Math.max(0, ore.capacity - ore.spent) }} / {{ ore.capacity }} raw units remaining
+      ><p v-if="ore" data-testid="ore-production-reserve">
+        <ResourceItemIcon :item="ore.itemId" decorative />
+        {{ oreItemName(ore.itemId) }} · {{ Math.max(0, ore.capacity - ore.spent) }} /
+        {{ ore.capacity }} raw units in this vein
       </p>
       <p v-else>Saved ore target unavailable. Choose another collection target.</p>
-      <p>
-        {{ (production.data.ore?.loose[unit.oreDepositId] ?? 0).toFixed(2) }} m³ exposed ore-rich
-        rock · 2 m³ per raw unit
+      <p v-if="ore && production.data.ore?.loose[unit.oreDepositId]">
+        {{ (production.data.ore?.loose[unit.oreDepositId] ?? 0).toFixed(2) }} m³ exposed ·
+        {{ ORE_VOLUME_PER_UNIT }} m³ per raw unit
       </p></template
     >
-    <p v-else>
-      {{ ground.left }} / {{ ground.capacity }} regolith remaining in this shared 12 m cell.
-      Fractional rubble stays saved: 4 m³ yields one regolith. A completed bench can need a new
-      heading or relocation before the cell is depleted.
-    </p>
+    <p v-else>{{ ground.left }} / {{ ground.capacity }} regolith remaining · shared 12 m cell</p>
     <p>
       Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} /
-      {{ unit?.oreDepositId ? 10 : BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW. Full output
-      pauses work.
+      {{ unit?.oreDepositId ? ORE_CYCLE_SECONDS : BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW
     </p>
   </section>
   <section

@@ -38,15 +38,30 @@ it('funds and runs a job through normal inventory transfers, then restores and c
   await inventory.addItem('production-console', new Water(1));
   expect(await production.transfer('b', 'water', 1, 'deposit')).toBe(true);
   expect(inventory.items).toEqual([]);
-  expect(await production.configureProcessor('b', 'refine_iron', 1)).toBe(true);
+  expect(await production.configureProcessor('b', 'refine_iron', 1)).toBe(false);
+  expect(production.message).toContain('Refinery');
+  expect(production.data.units.b.stock).toMatchObject({ regolith: 15, water: 1 });
+  expect(await production.transfer('b', 'regolith', 15, 'withdraw')).toBe(true);
+  expect(await production.transfer('b', 'water', 1, 'withdraw')).toBe(true);
+  useBuildingStore().placedBuildings.push({
+    ...useBuildingStore().placedBuildings[0],
+    id: 'refinery',
+    blueprintId: 'refinery_01',
+    position: { x: 6, y: 0, z: 0 },
+  });
+  expect(await production.transfer('refinery', 'regolith', 15, 'deposit')).toBe(true);
+  expect(await production.transfer('refinery', 'water', 1, 'deposit')).toBe(true);
+  expect(
+    await production.configureRefinery('refinery', { auto: false }, { goal: 'iron', batches: 1 })
+  ).toBe(true);
   for (let i = 0; i < 20; i++) await production.tick();
-  expect(production.data.units.b.stock.iron).toBe(1);
-  expect(production.canDismantle('b')).toBe(false);
+  expect(production.data.units.refinery.stock.iron).toBe(1);
+  expect(production.canDismantle('refinery')).toBe(false);
   expect(await production.load()).toBe(true);
-  expect(await production.transfer('b', 'iron', 1, 'withdraw')).toBe(true);
+  expect(await production.transfer('refinery', 'iron', 1, 'withdraw')).toBe(true);
   expect(inventory.items[0].id).toBe('iron');
   expect(inventory.items[0].quantity).toBe(1);
-  expect(production.canDismantle('b')).toBe(true);
+  expect(production.canDismantle('refinery')).toBe(true);
 });
 it('rejects unavailable stock and full inventories without losing buffered output', async () => {
   const production = useProductionStore(),

@@ -1,3 +1,4 @@
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { automaticRecipes } from '@/models/QuestProgress';
 import type { WorldPoint } from '@/models/machines/Spatial';
 import {
@@ -23,15 +24,22 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
   }
   // Automatic orders need inputs in the machine or the pack. Construction
   // storage is not a direct feed, and changing a draft must never start work.
-  const processors = sites.filter((site) => site.blueprintId === 'replicator_01');
-  const enabled = processors.filter((site) => machines.isMachineEnabled(site.id));
-  const idle = enabled.filter((site) => !units[site.id]?.batches);
   const pack =
-    processors.length && !Object.keys(automaticRecipes).every(done)
+    sites.some((s) => s.blueprintId === 'replicator_01' || s.blueprintId === 'refinery_01') &&
+    !Object.keys(automaticRecipes).every(done)
       ? useMaterialStore().accessSnapshot()
       : undefined;
   function orderTarget(goal: string): Partial<QuestObjective> {
+    const refining = goal === 'processing' || goal === 'ore-refining';
+    const station = refining ? 'Refinery' : 'Replicator';
+    const processors = sites.filter(
+      (s) => s.blueprintId === (refining ? 'refinery_01' : 'replicator_01')
+    );
     if (!processors.length) return {};
+    const enabled = processors.filter((site) => machines.isMachineEnabled(site.id));
+    const idle = enabled.filter(
+      ({ id }) => !units[id]?.batches || (units[id].automatic && !units[id].progress)
+    );
     if (!pack || done(goal))
       return { inspectId: enabled[0]?.id ?? processors[0].id, section: 'production-panel' };
     if (!enabled.length)
@@ -39,19 +47,28 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
         inspectId: processors[0].id,
         section: 'widget-status-banner',
         cue: 'enable',
-        detail: 'Resume the Replicator in Manage before starting an order.',
+        detail: 'Resume the ' + station + ' in Manage before starting an order.',
       };
     const choices = (automaticRecipes[goal] ?? []).filter(
       (id) => goal !== 'ore-refining' || !completed[id]
     );
     const running = enabled.find(
-      ({ id }) => units[id]?.batches && choices.includes(units[id].recipeId ?? '')
+      ({ id }) =>
+        units[id]?.batches &&
+        (!units[id].automatic || units[id].progress > 0) &&
+        choices.includes(units[id].recipeId ?? '')
     );
     // Prefer an existing order, then an idle machine that is ready or needs
     // only a pack transfer. Consider storage only after checking both.
     const candidates = (running ? [running] : idle.length ? idle : [enabled[0]]).flatMap((site) =>
       choices
-        .filter((recipe) => !running || recipe === units[site.id].recipeId)
+        .filter((recipe) => {
+          if (running) return recipe === units[site.id].recipeId;
+          // Respect the player's decision to preserve water.
+          return (
+            units[site.id]?.refinery?.allowRegolith !== false || !('water' in recipeInputs(recipe))
+          );
+        })
         .map((recipe) => {
           const inputs = Object.entries(recipeInputs(recipe)).map(([item, n]) => ({
             item,
@@ -79,7 +96,7 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
       orderRecipe: recipe,
     };
     const unit = units[site.id];
-    if (unit?.batches && (!running || unit.queueSlot === -1))
+    if (unit?.batches && !unit.automatic && (!running || unit.queueSlot === -1))
       return {
         inspectId: site.id,
         section: 'queue',
@@ -87,11 +104,19 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
           ? 'Resume the paused batch in Queue.'
           : 'A different order is running. Check Queue before starting another batch.',
       };
+    const product = CraftingRegistry.getById(recipe)?.outputItemId;
+    if (!running && refining && unit?.refinery?.auto === false) target.cue = 'auto';
+    const pickGoal =
+      !running && refining
+        ? 'Choose ' +
+          (product === 'silicon' ? 'Silicon' : 'Iron') +
+          (target.cue === 'auto' ? ', then turn on Auto. ' : '. ')
+        : '';
     if (running && rank === 0) {
       target.detail =
         unit.status === 'Output buffer full'
-          ? 'Take items from the Replicator to clear output space.'
-          : 'Keep the Replicator powered. This step updates when the batch finishes.';
+          ? 'Take items from the ' + station + ' to clear output space.'
+          : 'Keep the ' + station + ' powered until the batch finishes. Then collect the output.';
       target.progress = [Math.floor(unit.progress), PRODUCTION_CYCLE_SECONDS, 'powered seconds'];
     } else if (rank === 2) {
       const take = inputs
@@ -100,7 +125,7 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
         .map((i) => i.n + ' ' + productionItem(i.item).name)
         .join(' and ');
       target.detail =
-        'Take ' + take + ' from Storage into your pack, then load the Replicator in Orders.';
+        'Take ' + take + ' from Storage into your pack. ' + pickGoal + 'Load the ' + station + '.';
     } else if (rank < 2) {
       const load = inputs
         .filter((i) => i.load)
@@ -108,14 +133,19 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
         .join(' and ');
       const instruction = load ? 'Load ' + load + ' from your pack. ' : 'Inputs ready. ';
       target.detail =
+        pickGoal +
         instruction +
         (running
           ? 'The saved order will continue automatically.'
-          : 'Save one batch in Orders. It counts after ' +
-            PRODUCTION_CYCLE_SECONDS +
-            ' powered seconds.');
+          : refining
+            ? 'Auto starts when loaded. Collect the output after ' +
+              PRODUCTION_CYCLE_SECONDS +
+              ' powered seconds.'
+            : 'Save one batch in Orders. It counts after ' +
+              PRODUCTION_CYCLE_SECONDS +
+              ' powered seconds.');
     }
-    if (rank === 3 && (goal === 'processing' || goal === 'ore-refining')) {
+    if (rank === 3 && refining) {
       const input = inputs.find((i) => i.load > (pack.available[i.item] ?? 0));
       if (input && (input.item === 'iron_ore' || input.item === 'silica_ore')) {
         const amount = input.load - (pack.available[input.item] ?? 0);
@@ -124,7 +154,9 @@ export function questOrders(veins: Partial<Record<string, WorldPoint>>) {
           amount +
           ' ' +
           productionItem(input.item).name +
-          ' with the Field Auger. Load the ore from your pack in Orders.';
+          ' with the Field Auger. ' +
+          pickGoal +
+          'Load the ore at the Refinery.';
         target.waypoint = veins[input.item];
       }
     }

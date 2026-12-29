@@ -1,3 +1,4 @@
+import { refineryIntake, REFINERY } from './Refinery';
 import { buildInput, buildReserve, buildBelt } from './BuildFreight';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, port, type SiteLine } from '../building/SitePlan';
@@ -17,7 +18,7 @@ export function productionPower(
     if (disabled[site.id]) return 0;
     const delivered = energy?.siteEfficiency?.get(site.id);
     if (delivered !== undefined) return delivered;
-    return [MAT, DOME, 'replicator_01', 'hauler_01'].includes(site.blueprintId) ||
+    return [MAT, DOME, 'replicator_01', 'refinery_01', 'hauler_01'].includes(site.blueprintId) ||
       site.factoryLayout === 1
       ? 1
       : grid;
@@ -105,6 +106,10 @@ export function transferFlow(
     }
     if ((state.units[a.id]?.stock[l.item] ?? 0) <= keep) {
       m.status = 'Waiting for stock';
+      continue;
+    }
+    if (b.blueprintId === REFINERY && !refineryIntake(state.units[b.id], l.item)) {
+      m.status = 'Check output goal or buffered inputs';
       continue;
     }
     if (!room(b)) {
@@ -207,6 +212,11 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       continue;
     }
     const receiver = (state.units[b.id] ??= { stock: {}, batches: 0, progress: 0 });
+    if (b.blueprintId === REFINERY && !refineryIntake(receiver, item)) {
+      line.status = 'Input supplied';
+      line.drive = 0;
+      continue;
+    }
     if (usedCapacity(receiver) >= bufferCapacity(b.blueprintId)) {
       line.status = 'Destination full';
       line.drive = 0;

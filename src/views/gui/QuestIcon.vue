@@ -25,7 +25,7 @@ const symbol = computed(() => {
   if (/arrival/.test(id)) return 'portrait';
   if (/logistics|trade/.test(id)) return 'rover';
   if (/power/.test(id)) return 'power';
-  if (/replicator|processing/.test(id)) return 'assembler';
+  if (/replicator|refinery|processing/.test(id)) return 'assembler';
   if (/lab|study|splice|atmospheric/.test(id)) return 'mix';
   if (/gather|foundation/.test(id)) return 'terrain';
   if (id === 'storage') return 'cargo';
