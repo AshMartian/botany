@@ -1,6 +1,6 @@
 import { gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 
-const degree = Math.PI / 180;
+export const degree = Math.PI / 180;
 export const turnStep = 15 * degree;
 export const wholeDegrees = (yaw: number) => ((Math.round(yaw / degree) % 360) + 360) % 360;
 

@@ -189,9 +189,14 @@
         <WorldBuildIcon name="build" /> Next · {{ lesson.task }}
         <WorldBuildIcon name="back" style="transform: rotate(180deg)" />
       </button>
-      <p v-else-if="activeTab === 'build' || lesson?.task" class="journey-note">
-        {{ lesson?.task || 'Suggested order · Storage within 300 m · Rover routes up to 80 m' }}
-      </p>
+      <div v-else-if="activeTab === 'build'" class="journey-note preview-help">
+        <span>Preview in 3D even if you’re missing materials.</span>
+        <InfoTooltip
+          label="Placement controls"
+          text="Z turns left and R turns right. Hold Shift for 1° steps or type an angle. In drone view, drag the ring handle to turn. X clears the preview. Q cancels on foot."
+        />
+      </div>
+      <p v-else-if="lesson?.task" class="journey-note">{{ lesson.task }}</p>
       <!-- Inline Feedback Toast -->
       <div
         v-if="feedbackToast"
@@ -366,26 +371,28 @@
                   <span v-else class="resource-pill no-cost">No cost</span>
                 </div>
 
-                <div class="place-actions">
+                <div class="place-actions" role="group" :aria-label="blueprint.name + ' placement'">
                   <button
                     type="button"
                     class="action-button place-button"
-                    :disabled="materials.pending || !materials.canFund(blueprint.resourceCost)"
-                    :data-testid="`place-button-${blueprint.id}`"
-                    @click="selectBlueprint(blueprint.id)"
+                    :disabled="materials.pending || buildingStore.isPlacementPending"
+                    :data-testid="`${canPlaceOnFoot(blueprint.id) ? 'preview' : 'place'}-button-${blueprint.id}`"
+                    @click="buildingStore.openConstruction(blueprint.id)"
                   >
-                    <WorldBuildIcon name="place" />
-                    {{ canPlaceOnFoot(blueprint.id) ? 'Place on foot' : 'Preview in 3D' }}
+                    <WorldBuildIcon name="drone" /> Preview in 3D
                   </button>
                   <button
-                    v-if="!canPlaceOnFoot(blueprint.id)"
                     type="button"
                     class="action-button foot-button"
-                    :disabled="!materials.canFund(blueprint.resourceCost) || materials.pending"
-                    :data-testid="`foot-button-${blueprint.id}`"
-                    @click="buildingStore.selectBlueprintToBuild(blueprint.id)"
+                    :disabled="
+                      materials.pending ||
+                      buildingStore.isPlacementPending ||
+                      !materials.canFund(blueprint.resourceCost)
+                    "
+                    :data-testid="`${canPlaceOnFoot(blueprint.id) ? 'place' : 'foot'}-button-${blueprint.id}`"
+                    @click="placeFromCatalog(blueprint.id)"
                   >
-                    On foot
+                    <WorldBuildIcon name="helmet" /> Place on foot
                   </button>
                 </div>
               </div>
@@ -406,19 +413,6 @@
           owner="hub"
         />
       </main>
-
-      <!-- Footer -->
-      <footer v-if="activeTab === 'build'" class="hub-footer">
-        <span>[B] Drone</span>
-        <span class="sep">&bull;</span>
-        <span>[Shift+B] Catalog</span>
-        <span class="sep">&bull;</span>
-        <span>[F] Place</span>
-        <span class="sep">&bull;</span>
-        <span>[R] Rotate</span>
-        <span class="sep">&bull;</span>
-        <span>[X / Esc] Cancel</span>
-      </footer>
     </div>
   </div>
 </template>
@@ -426,6 +420,7 @@
 <script setup lang="ts">
 import { orderBlueprints, blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
 import CraftCatalog from './CraftCatalog.vue';
+import InfoTooltip from './InfoTooltip.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -622,9 +617,11 @@ const dismissFeedback = () => {
   }
 };
 
-const selectBlueprint = (blueprintId: string) => {
+const placeFromCatalog = (blueprintId: string) => {
+  // The catalog supports a funded shoulder preview of a configured design.
+  // Only compact starters can also switch cameras with an existing ghost.
   if (!canPlaceOnFoot(blueprintId)) {
-    buildingStore.openConstruction(blueprintId);
+    buildingStore.selectBlueprintToBuild(blueprintId);
   } else if (!buildingStore.placeOnFoot(blueprintId)) {
     showFeedback(
       'error',
@@ -1107,10 +1104,6 @@ onUnmounted(() => {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
 }
 
-[data-testid='build-grid'] .hub-card.unaffordable {
-  filter: saturate(0);
-}
-
 .hub-card.unaffordable {
   border-color: rgba(148, 163, 184, 0.14);
 }
@@ -1297,9 +1290,14 @@ onUnmounted(() => {
 }
 
 .place-actions {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+.place-actions > button {
+  flex: 1 1 auto;
+  padding-inline: 8px;
 }
 .foot-button {
   color: #c9eafe;
@@ -1310,19 +1308,18 @@ onUnmounted(() => {
   background: #1e475e;
 }
 .place-button {
-  background: linear-gradient(135deg, #ea580c, #f97316);
-  color: #ffffff;
-  border-color: rgba(253, 186, 116, 0.4);
+  background: #80e5ff;
+  color: #052232;
 }
 
 .place-button:hover:not(:disabled) {
-  background: linear-gradient(135deg, #f97316, #fb923c);
+  background: #a3eeff;
 }
 
 .action-button:disabled {
   background: rgba(51, 65, 85, 0.6);
   border-color: rgba(148, 163, 184, 0.2);
-  color: #64748b;
+  color: #a6b4c3;
   cursor: not-allowed;
 }
 
@@ -1334,24 +1331,6 @@ onUnmounted(() => {
   font-style: italic;
 }
 
-/* Footer */
-.hub-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 8px;
-  padding: 12px 24px;
-  background: rgba(10, 14, 22, 0.9);
-  border-top: 1px solid rgba(148, 163, 184, 0.16);
-  font-size: 0.8rem;
-  color: #94a3b8;
-  letter-spacing: 0.02em;
-}
-
-.hub-footer .sep {
-  color: #475569;
-}
 @media (max-width: 600px) {
   .build-menu-overlay {
     padding: 10px;
@@ -1411,8 +1390,7 @@ onUnmounted(() => {
   min-height: 0;
 }
 .hub-header,
-.hub-toolbar,
-.hub-footer {
+.hub-toolbar {
   flex-shrink: 0;
 }
 .hub-title-group {
@@ -1466,9 +1444,6 @@ onUnmounted(() => {
   .hub-content {
     overflow: visible;
     flex: none;
-  }
-  .hub-footer {
-    display: none;
   }
 }
 
@@ -1604,7 +1579,6 @@ onUnmounted(() => {
   min-height: 44px;
 }
 .creation-dock .tab-count,
-.creation-dock .hub-footer,
 .creation-dock .close-button kbd {
   display: none;
 }
@@ -1665,6 +1639,13 @@ onUnmounted(() => {
   line-height: 1.4;
   margin: 6px 12px;
 }
+.preview-help {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-block: 0;
+}
 .journey-hint {
   margin-inline: 0;
 }
@@ -1696,9 +1677,6 @@ onUnmounted(() => {
   min-height: 44px;
 }
 .creation-dock .hub-eyebrow {
-  display: none;
-}
-.creation-dock .hub-footer {
   display: none;
 }
 /* The shared recipe catalog owns its filters, batch row and details. */

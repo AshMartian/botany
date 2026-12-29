@@ -1,4 +1,5 @@
 // src/services/interactionHandlers/BuildingPlacementInteractionHandler.ts
+import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { turnStep } from '@/services/PlacementRotation';
 import { useBlockedBuildAction } from '@/services/PlacementFeedback';
 import { PickingInfo } from '@babylonjs/core';
@@ -39,11 +40,14 @@ export class BuildingPlacementInteractionHandler implements InteractionHandler {
           : mouse
             ? 'Left click'
             : undefined;
+    const id = this.buildingStore.selectedBlueprintId;
+    const name = canPlace && id && BuildRegistry.getById(id)?.name;
+    const label = name ? 'Build ' + name : 'Build';
     const build = canPlace
       ? {
           // Keep the quote in the action identity so a changed price invalidates an old tap.
-          text: 'Build' + (detail ? ' · ' + detail : ''),
-          displayText: 'Build',
+          text: label + (detail ? ' · ' + detail : ''),
+          displayText: label,
           detail,
         }
       : (this.blocker.value ?? {

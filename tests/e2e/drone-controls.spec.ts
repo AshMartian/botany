@@ -1,5 +1,18 @@
 import { expect, test, type Page } from '@playwright/test';
+import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 import { chooseStructure, fundDesign } from './helpers/construction';
+
+test.beforeEach(async ({ context, baseURL }) => {
+  if (!baseURL) throw new Error('Drone controls require a Playwright baseURL.');
+  await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
+});
+
+async function launchByTouch(page: Page) {
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+  await fly(page);
+  await expect(page.getByTestId('structure-market')).toBeVisible();
+}
 
 async function spawn(page: Page) {
   await page.goto('/?quality=low');
@@ -62,7 +75,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   const market = page.getByTestId('structure-market');
   const factory = market.getByTestId('blueprint-industrial_factory_01');
   await factory.hover();
-  const quote = market.getByTestId('blueprint-cost');
+  const quote = page.getByTestId('blueprint-cost');
   await expect(quote).toHaveAttribute('data-blueprint-id', 'industrial_factory_01');
   await expect(quote).toContainText(/Iron\s*0 \/ 15/);
   await expect(quote).toContainText(/Regolith\s*40 \/ 18/);
@@ -161,6 +174,17 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   await expect(page.getByTestId('world-place')).toBeEnabled();
   await page.getByTestId('world-place').click();
   await expect.poll(async () => (await state(page)).count).toBe(initial.count + 1);
+  // The site appears in the store before construction unlocks the controls.
+  await expect(drone(page).getByRole('navigation', { name: 'Replicator tasks' })).toBeVisible();
+  // Build can leave the pointer over a newly mounted inspector help button.
+  await page.mouse.move(510, 340);
+  await expect(page.locator('.command-tooltip')).toHaveCount(0);
+  await drone(page).getByRole('button', { name: 'Camera controls' }).hover();
+  const help = page.getByRole('tooltip').filter({ hasText: 'Pan with WASD' });
+  await expect(help).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
+  await expect(drone(page)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect.poll(async () => (await state(page)).active).toBe(start.active);
   await page.keyboard.press('n');
@@ -183,28 +207,29 @@ test.describe('touch navigation', () => {
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     await spawn(page);
     await fundDesign(page, 'replicator_01');
-    await page.getByRole('button', { name: 'Build', exact: true }).tap();
-    await fly(page);
+    await launchByTouch(page);
     await page.getByTestId('blueprint-replicator_01').tap();
     await page.getByTestId('preview-blueprint').tap();
     await expect(page.getByTestId('world-footprint')).toBeVisible();
     const move = async (
       type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',
-      ...points: [number, number][]
+      ...points: [x: number, y: number, id?: number][]
     ) => {
       await cdp.send('Input.dispatchTouchEvent', {
         type,
-        touchPoints: points.map(([x, y], i) => ({ x, y, id: i + 1 })),
+        touchPoints: points.map(([x, y, id], i) => ({ x, y, id: id ?? i + 1 })),
       });
     };
     const pinch = async () => {
-      await move('touchStart', [134, 335]);
-      await move('touchMove', [149, 354]);
-      await move('touchStart', [149, 354], [235, 354]);
-      await move('touchMove', [106, 308], [276, 395]);
-      await move('touchMove', [139, 320], [309, 407]);
-      await move('touchEnd', [139, 320]);
-      await move('touchMove', [144, 364]);
+      // Keep both contacts on the terrain, above the portrait site tools.
+      await move('touchStart', [134, 225]);
+      await move('touchMove', [149, 244]);
+      await move('touchStart', [149, 244], [235, 244]);
+      await move('touchMove', [106, 198], [276, 285]);
+      await move('touchMove', [139, 210], [309, 297]);
+      // Lift the second finger, then continue dragging with the first.
+      await move('touchEnd', [309, 297, 2]);
+      await move('touchMove', [144, 254]);
       await move('touchEnd');
     };
     const start = await state(page);
@@ -213,21 +238,21 @@ test.describe('touch navigation', () => {
     expect(after.aim).toEqual(start.aim);
     expect(after.y).toBeLessThan(start.y - 8);
     expect(Math.abs(after.yaw - start.yaw)).toBeGreaterThan(0.2);
-    await page.touchscreen.tap(117, 349);
+    await page.getByTestId('world-ground').tap({ position: { x: 117, y: 240 } });
     await expect.poll(async () => (await state(page)).aim).not.toEqual(start.aim);
     await drone(page).getByRole('button', { name: 'Roads', exact: true }).tap();
     const pins = drone(page).locator('[data-road-pin]');
     const count = await pins.count();
     await pinch();
     await expect(pins).toHaveCount(count);
-    await move('touchStart', [147, 340]);
-    await move('touchMove', [244, 343]);
+    await move('touchStart', [147, 230]);
+    await move('touchMove', [244, 233]);
     await move('touchCancel');
     await expect(pins).toHaveCount(count);
     expect((await state(page)).count).toBe(start.count);
     await drone(page).getByLabel('Minimize site tools').tap();
     await expect(drone(page).getByLabel('Show site tools')).toBeVisible();
-    await page.touchscreen.tap(127, 380);
+    await page.getByTestId('world-ground').tap({ position: { x: 127, y: 245 } });
     await expect.poll(() => pins.count()).toBeGreaterThan(count);
   });
 });
@@ -243,7 +268,7 @@ test('inspect costs, search by material and resume a scrolled design without spe
   const market = page.getByTestId('structure-market');
   const search = market.getByRole('searchbox');
   const rack = market.locator('.rack');
-  const quote = market.getByTestId('blueprint-cost');
+  const quote = page.getByTestId('blueprint-cost');
   const factory = market.getByTestId('blueprint-industrial_factory_01');
   const idle = await state(page);
   await search.fill('wire');
@@ -255,7 +280,7 @@ test('inspect costs, search by material and resume a scrolled design without spe
   expect((await state(page)).x).toBeCloseTo(idle.x, 3);
   expect((await state(page)).z).toBeCloseTo(idle.z, 3);
   await factory.focus();
-  await expect(factory.locator('.card-cost img')).toHaveCount(4);
+  await expect(quote.locator('.bill img')).toHaveCount(4);
   await expect(quote).toHaveAttribute('data-blueprint-id', 'industrial_factory_01');
   await expect(factory.locator('canvas')).toHaveAttribute('data-preview', 'ready');
   const still = await factory.locator('canvas').evaluate((c: HTMLCanvasElement) => c.toDataURL());
@@ -265,7 +290,9 @@ test('inspect costs, search by material and resume a scrolled design without spe
       .locator('canvas')
       .evaluate((c: HTMLCanvasElement, previous) => c.toDataURL() === previous, still)
   ).toBe(true);
-  await expect(factory).toBeDisabled();
+  await expect(factory).toBeEnabled();
+  await expect(quote.getByTestId('plan-blueprint')).toBeEnabled();
+  await expect(quote.getByTestId('preview-blueprint')).toHaveCount(0);
   await factory.press('Enter');
   await expect(market).toBeVisible();
   await expect(factory).toHaveAttribute('aria-pressed', 'false');
@@ -274,7 +301,7 @@ test('inspect costs, search by material and resume a scrolled design without spe
   await expect(factory).toBeHidden();
   await market.getByLabel('In budget').uncheck();
   await fundDesign(page, 'industrial_factory_01');
-  await expect(factory).toBeEnabled();
+  await expect(factory).not.toHaveClass(/unfunded/);
   await factory.press('Enter');
   await expect(page.getByTestId('selected-structure')).toHaveAttribute(
     'data-blueprint-id',
@@ -295,8 +322,12 @@ test('inspect costs, search by material and resume a scrolled design without spe
   await expect(market).toBeHidden();
   await page.getByTestId('back-to-market').click();
   await expect(last).toBeInViewport();
+  await last.hover();
   await expect(quote).toHaveAttribute('data-blueprint-id', lastId);
   await expect.poll(() => rack.evaluate((el) => el.scrollTop)).toBeCloseTo(scroll, 0);
+  await page.keyboard.press('Escape');
+  await expect(quote).toBeHidden();
+  await expect(market).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('selected-structure')).toHaveAttribute('data-blueprint-id', lastId);
   expect((await state(page)).count).toBe(before.count);
@@ -307,8 +338,7 @@ test.describe('landscape marketplace', () => {
   test('switch designs by touch and exit with the toolbar unobscured', async ({ page }) => {
     await spawn(page);
     await fundDesign(page, 'replicator_01');
-    await page.getByRole('button', { name: 'Build', exact: true }).tap();
-    await fly(page);
+    await launchByTouch(page);
     const market = page.getByTestId('structure-market');
     const done = drone(page).getByRole('button', { name: 'Done', exact: true });
     await done.tap({ trial: true });
@@ -318,14 +348,12 @@ test.describe('landscape marketplace', () => {
     await expect(market.getByTestId('blueprint-industrial_factory_01')).toBeHidden();
     await market.getByRole('button', { name: 'Show all' }).tap();
     const card = market.getByTestId('blueprint-industrial_factory_01');
-    await expect(card).toBeDisabled();
-    const rect = await card.boundingBox();
-    if (!rect) throw Error('Missing factory');
-    await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
-    await expect(market.getByTestId('preview-blueprint')).toHaveCount(0);
-    await fundDesign(page, 'industrial_factory_01');
+    await expect(card).toHaveClass(/unfunded/);
     await card.tap();
-    const quote = market.getByTestId('blueprint-cost');
+    const quote = page.getByTestId('blueprint-cost');
+    await expect(quote.getByTestId('plan-blueprint')).toBeEnabled();
+    await expect(page.getByTestId('preview-blueprint')).toHaveCount(0);
+    await fundDesign(page, 'industrial_factory_01');
     await expect(quote).toContainText('Power Core');
     await quote.getByTestId('preview-blueprint').tap();
     await expect(page.getByTestId('selected-structure')).toHaveAttribute(
@@ -372,7 +400,7 @@ test('the marketplace keeps a held kit in budget and resumes it without consumin
   await market.getByLabel('In budget').check();
   await expect(market.getByTestId('blueprint-wind_turbine_01')).toBeVisible();
   await market.getByTestId('blueprint-wind_turbine_01').hover();
-  await expect(market.getByTestId('blueprint-cost')).toContainText('1 kit from pack');
+  await expect(page.getByTestId('blueprint-cost')).toContainText('1 kit from pack');
   await chooseStructure(page, 'wind_turbine_01');
   await expect(drone(page).getByText('Using 1 kit from your pack')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -399,7 +427,7 @@ test('tall structures view keeps a small dock, five SVG tabs and a live budget g
   expect(rect?.height).toBeLessThanOrEqual(60);
   expect(rect?.y).toBeGreaterThan(1180);
   const card = market.getByTestId('blueprint-polar_harvester_01');
-  await expect(card).toBeDisabled();
+  await expect(card).toHaveClass(/unfunded/);
   await expect(card).toHaveCSS('filter', 'saturate(0)');
   await card.hover();
   const box = await card.boundingBox();
@@ -407,9 +435,11 @@ test('tall structures view keeps a small dock, five SVG tabs and a live budget g
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await expect(card).toHaveAttribute('aria-pressed', 'false');
   await expect(market).toBeVisible();
-  await expect(market.getByTestId('blueprint-cost')).toContainText('Polar Harvester');
+  await expect(page.getByRole('dialog', { name: /Polar Harvester/ })).toBeVisible();
+  await expect(page.getByTestId('plan-blueprint')).toBeEnabled();
+  await page.keyboard.press('Escape');
   await fundDesign(page, 'replicator_01');
-  await expect(market.getByTestId('blueprint-replicator_01')).toBeEnabled();
+  await expect(market.getByTestId('blueprint-replicator_01')).not.toHaveClass(/unfunded/);
   await expect(card.locator('canvas')).toHaveAttribute('data-preview', 'ready');
   await expect(market.getByTestId('blueprint-storage_depot_01').locator('canvas')).toHaveAttribute(
     'data-preview',
@@ -435,6 +465,8 @@ test('tall structures view keeps a small dock, five SVG tabs and a live budget g
   await page.screenshot({ path: info.outputPath('structures.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(market.locator('nav button svg')).toHaveCount(5);
+  // A quest notice must not intercept the second toolbar row in portrait.
+  await drone(page).getByRole('button', { name: 'Craft', exact: true }).click({ trial: true });
   expect(await market.locator('nav').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(
     true
   );

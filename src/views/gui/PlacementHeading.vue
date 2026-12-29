@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, shallowRef, watch } from 'vue';
 import type { ConstructionView } from '@/services/ConstructionView';
 import { activePlacement } from '@/services/BuildingPlacementService';
 import { grabHeading, turnToDegrees, wholeDegrees } from '@/services/PlacementRotation';
@@ -21,6 +21,7 @@ const emit = defineEmits<{ turning: [active: boolean] }>();
 const drag = shallowRef<{
   id: number;
   target: SVGElement;
+  offset: number;
   initial: number;
   height: number;
   service: NonNullable<ReturnType<typeof activePlacement>>;
@@ -28,24 +29,84 @@ const drag = shallowRef<{
   angle: NonNullable<ReturnType<typeof grabHeading>>;
 }>();
 
-// Offset along the projected radius. Even a small junction needs a grip
-// outside the model; the ground-plane bearing is the same along this line.
-const dial = computed(() => {
-  const { center, direction } = props.heading;
+// Keep touch targets out from under the toolbar and collapsible inspector.
+// Measure when the controls resize, never in the pointermove path.
+const root = shallowRef<SVGGElement>();
+const panels = shallowRef<DOMRect[]>([]);
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+  const controls = root.value
+    ?.closest('.world')
+    ?.querySelectorAll('.world-toolbar header, .navigation, .command-panel');
+  if (!controls?.length) return;
+  const measure = () => {
+    panels.value = Array.from(controls, (el) => el.getBoundingClientRect());
+  };
+  observer = new ResizeObserver(measure);
+  controls.forEach((el) => observer?.observe(el));
+  measure();
+});
+onBeforeUnmount(() => observer?.disconnect());
+function clear(x: number, y: number, r = 23) {
+  return (
+    x >= r &&
+    x <= props.view.viewportWidth - r &&
+    y >= r &&
+    y <= innerHeight - r &&
+    !panels.value.some(
+      (p) => x > p.left - r && x < p.right + r && y > p.top - r && y < p.bottom + r
+    )
+  );
+}
+
+// Extend the projected radius so even a small junction has room for a finger.
+function grip(direction: Point, offset: number) {
+  const { center } = props.heading;
   const x = direction.x - center.x,
     y = direction.y - center.y;
-  const distance = Math.hypot(x, y);
-  const length = Math.max(46, distance + 16);
+  const length = Math.max(46, Math.hypot(x, y) + 16);
   const a = Math.atan2(y, x);
   const cx = center.x + Math.cos(a) * length,
     cy = center.y + Math.sin(a) * length;
   return {
     cx,
     cy,
+    direction,
+    offset,
     angle: (a * 180) / Math.PI + 90,
-    // Keep the lower distance caption and the grab target distinct.
     coversLabel: y > 0 && Math.abs(cx - center.x) < 73,
   };
+}
+const front = computed(() => grip(props.heading.direction, 0));
+const dial = computed(() => {
+  const { pivot, height, yaw, radius } = props.heading;
+  // Once grabbed, keep the same point on the ring until release.
+  const held = drag.value;
+  if (held ? !held.offset : clear(front.value.cx, front.value.cy)) return front.value;
+  for (const offset of held ? [held.offset] : [Math.PI / 2, -Math.PI / 2, Math.PI]) {
+    const end = props.view.screenPoint(
+      {
+        x: pivot.x + radius * Math.sin(yaw + offset),
+        z: pivot.z + radius * Math.cos(yaw + offset),
+      },
+      0.15,
+      height
+    );
+    if (!end) continue;
+    const candidate = grip(end, offset);
+    if (held || clear(candidate.cx, candidate.cy)) return candidate;
+  }
+  return front.value;
+});
+const readout = computed(() => {
+  const { cx, cy } = dial.value;
+  const [dx, dy] = [
+    [0, -44],
+    [52, 0],
+    [-52, 0],
+    [0, 44],
+  ].find(([x, y]) => clear(cx + x, cy + y, 24)) ?? [0, -44];
+  return `translate(${cx + dx},${cy + dy})`;
 });
 let frame = 0;
 let pending: number | undefined;
@@ -63,7 +124,16 @@ function begin(event: PointerEvent) {
   event.stopPropagation();
   const target = event.currentTarget as SVGElement;
   target.setPointerCapture(event.pointerId);
-  drag.value = { id: event.pointerId, target, initial: yaw, height: level, service, mesh, angle };
+  drag.value = {
+    id: event.pointerId,
+    offset: dial.value.offset,
+    target,
+    initial: yaw,
+    height: level,
+    service,
+    mesh,
+    angle,
+  };
   emit('turning', true);
   window.addEventListener('blur', cancel);
 }
@@ -118,22 +188,29 @@ onBeforeUnmount(cancel);
 </script>
 
 <template>
-  <g class="heading" :class="{ turning: drag, 'over-label': dial.coversLabel }">
+  <g ref="root" class="heading" :class="{ turning: drag, 'over-label': dial.coversLabel }">
     <line
-      :x1="heading.direction.x"
-      :y1="heading.direction.y"
+      :x1="dial.direction.x"
+      :y1="dial.direction.y"
       :x2="dial.cx"
       :y2="dial.cy"
       stroke="#081c26"
       stroke-width="5"
     />
     <line
-      :x1="heading.direction.x"
-      :y1="heading.direction.y"
+      :x1="dial.direction.x"
+      :y1="dial.direction.y"
       :x2="dial.cx"
       :y2="dial.cy"
       stroke="currentColor"
       stroke-width="2"
+    />
+    <path
+      v-if="dial.offset"
+      :transform="`translate(${heading.direction.x},${heading.direction.y}) rotate(${front.angle})`"
+      d="M-5 0 L0 -7 L5 0 Z"
+      fill="currentColor"
+      stroke="#081c26"
     />
     <g
       class="grip"
@@ -151,7 +228,7 @@ onBeforeUnmount(cancel);
       <circle r="23" fill="transparent" />
       <circle class="knob" r="14" fill="#0a2532" stroke="currentColor" stroke-width="2" />
       <g :transform="`rotate(${dial.angle})`">
-        <path d="M-4 -18 L0 -23 L4 -18 Z" fill="currentColor" />
+        <path v-if="!dial.offset" d="M-4 -18 L0 -23 L4 -18 Z" fill="currentColor" />
         <path
           d="M-8 1Q0 -5 8 1M-5 -4L-8 1L-3 3M5 -4L8 1L3 3"
           fill="none"
@@ -162,7 +239,7 @@ onBeforeUnmount(cancel);
         />
       </g>
     </g>
-    <g v-if="drag" :transform="`translate(${dial.cx},${dial.cy - 44})`">
+    <g v-if="drag" :transform="readout">
       <rect x="-24" y="-12" width="48" height="24" fill="#071c27" rx="6" />
       <text text-anchor="middle" y="4" fill="white">{{ wholeDegrees(heading.yaw) }}°</text>
     </g>
@@ -186,7 +263,7 @@ onBeforeUnmount(cancel);
   cursor: grabbing;
   color: #fff;
 }
-.heading:is(.over-label, .turning) + g {
+:global(.footprint > .heading:is(.over-label, .turning) + g) {
   visibility: hidden;
 }
 </style>

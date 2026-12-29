@@ -36,7 +36,7 @@ it('quotes the shortfall for a clear site and charges only the fill on a kit', (
   expect(caption().text).toBe('Need 1 more Regolith');
   b.canPlace = true;
   expect(caption()).toMatchObject({
-    text: 'Build · Use 4 Regolith for fill',
+    text: 'Build Replicator · Use 4 Regolith for fill',
     detail: 'Use 4 Regolith for fill',
     disabled: false,
   });

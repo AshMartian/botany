@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { activePlacement } from '@/services/BuildingPlacementService';
-import { turnStep, turnToDegrees, wholeDegrees } from '@/services/PlacementRotation';
+import { degree, turnStep, turnToDegrees, wholeDegrees } from '@/services/PlacementRotation';
 
 const props = defineProps<{ disabled: boolean; field?: boolean }>();
 const emit = defineEmits<{ turn: [delta: number] }>();
@@ -25,10 +25,10 @@ function finish(event: Event) {
     <button
       type="button"
       aria-label="Rotate left"
-      title="Rotate left 15° (Z)"
-      aria-keyshortcuts="Z"
+      title="Rotate left 15° (Z) · Hold Shift for 1°"
+      aria-keyshortcuts="Z Shift+Z"
       :disabled="disabled"
-      @click="emit('turn', -turnStep)"
+      @click="emit('turn', $event.shiftKey ? -degree : -turnStep)"
     >
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M4 10a8.3 8.3 0 1 1 2.1 8M4 4v6h6" />
@@ -57,10 +57,14 @@ function finish(event: Event) {
     <button
       type="button"
       aria-label="Rotate right"
-      :title="field ? 'Rotate right 15° (R, E or middle click)' : 'Rotate right 15° (R)'"
-      :aria-keyshortcuts="field ? 'R E' : 'R'"
+      :title="
+        field
+          ? 'Rotate right 15° (R, E or middle click) · Shift+R for 1°'
+          : 'Rotate right 15° (R) · Hold Shift for 1°'
+      "
+      :aria-keyshortcuts="field ? 'R E Shift+R' : 'R Shift+R'"
       :disabled="disabled"
-      @click="emit('turn', turnStep)"
+      @click="emit('turn', $event.shiftKey ? degree : turnStep)"
     >
       <svg aria-hidden="true" viewBox="0 0 24 24">
         <path d="M20 10a8.3 8.3 0 1 0-2.1 8M20 4v6h-6" />

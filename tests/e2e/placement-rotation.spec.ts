@@ -24,7 +24,8 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
 }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await installBenchmarkNetwork(context, { url: baseURL!, assets: await fixtureAssets() });
+  if (!baseURL) throw Error('The game URL is required');
+  await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
   const raw = Buffer.alloc(128 * 128 * 2);
   for (let i = 0; i < 128 ** 2; i++) raw.writeUInt16LE(32768, 2 * i);
   await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
@@ -43,7 +44,9 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
         .startPlacementFromInventory(inv.getItemById('replicator_kit').stackId, 'replicator_01')
     )
       throw Error('Missing kit');
-    window.scene.meshes.find((m) => m.name.startsWith('playerHead_'))!.rotation.x = 0.16;
+    const head = window.scene.meshes.find((m) => m.name.startsWith('playerHead_'));
+    if (!head) throw Error('Missing player');
+    head.rotation.x = 0.16;
   });
   const field = page.getByRole('status', { name: 'Placement controls' });
   const angle = page.getByRole('spinbutton', { name: 'Building angle in degrees' });
@@ -52,8 +55,13 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
   const touch = !!info.project.use.hasTouch;
   const shot = (name: string) =>
     page.screenshot({ path: info.outputPath(name + '.jpg'), quality: 94 });
-  await expect(field.getByRole('button', { name: /^Build/ })).toBeEnabled();
+  await expect(field.getByRole('button', { name: /^Build Replicator/ })).toBeEnabled();
   await shot('field');
+  await angle.fill('17');
+  await angle.press('Enter');
+  await expect(angle).toHaveValue('17');
+  await angle.fill('0');
+  await angle.press('Enter');
   if (touch) await left.tap();
   else await page.keyboard.press('z');
   await expect(angle).toHaveValue('345');
@@ -62,7 +70,8 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
   await expect(angle).toHaveValue('0');
   await page.keyboard.press('Shift+z');
   await expect(angle).toHaveValue('359');
-  await page.keyboard.press('b');
+  if (touch) await page.getByRole('button', { name: 'Switch to drone view' }).tap();
+  else await page.keyboard.press('b');
   const drone = page.getByTestId('world-build-view');
   const grip = page.getByTestId('rotation-handle');
   await expect(drone).toHaveAttribute('data-camera', 'drone');
@@ -87,8 +96,16 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
       type,
       touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y, id: 5 }],
     });
-  if (touch) await dragTouch('touchStart', x, y);
-  else {
+  if (touch) {
+    await dragTouch('touchStart', x + 7, y);
+    await dragTouch('touchMove', x + 44, y + 42);
+    await expect(angle).not.toHaveValue('0');
+    await dragTouch('touchCancel');
+    await expect(angle).toHaveValue('0');
+    await expect(grip.locator('..')).not.toHaveClass(/turning/);
+    expect(await snapshot(page)).toEqual(before);
+    await dragTouch('touchStart', x, y);
+  } else {
     await page.mouse.move(x, y);
     await page.mouse.down();
   }
