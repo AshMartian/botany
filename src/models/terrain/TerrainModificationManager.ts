@@ -71,7 +71,7 @@ export default class TerrainModificationManager {
   private protectedSurface(
     ignoreCenter?: { x: number; z: number },
     dig = false
-  ): (x: number, z: number) => boolean {
+  ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
     const excavation = useProductionStore().data.excavation;
     const origin = engineToOre({ x: 0, y: 0, z: 0 });
@@ -93,20 +93,32 @@ export default class TerrainModificationManager {
               ? planRadius(site.floorPlan)
               : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2)) + margin,
       }));
-    return (x, z) =>
-      isExcavatedSector(excavation, x + origin.x, z + origin.z, margin, activeOreFrame()) ||
-      footprints.some((site) =>
+    return (x, z) => {
+      if (isExcavatedSector(excavation, x + origin.x, z + origin.z, margin, activeOreFrame()))
+        return 'excavation';
+      const supported = footprints.some((site) =>
         site.footprint
           ? foundationContains(site.footprint, x - site.x, z - site.z, site.yaw, margin)
           : (x - site.x) ** 2 + (z - site.z) ** 2 <= site.radius ** 2
       );
+      return supported ? 'foundation' : false;
+    };
   }
 
   /** Quote a stroke against a snapshot. Recheck after the inventory write so
    * an unloaded chunk or a newly placed foundation cannot consume payment. */
   public planShovel(chunkId: string, point: { x: number; y: number; z: number }, mode: ShovelMode) {
+    const quote = this.quoteShovel(chunkId, point, mode);
+    return typeof quote === 'string' ? undefined : quote;
+  }
+
+  public quoteShovel(
+    chunkId: string,
+    point: { x: number; y: number; z: number },
+    mode: ShovelMode
+  ) {
     const primary = this.findChunkMesh(chunkId);
-    if (!primary) return;
+    if (!primary) return 'loading' as const;
     const [cx, cz] = chunkId.split('_').map(Number);
     const size = this.resolution - 1,
       spacing = this.chunkSize / size;
@@ -122,7 +134,8 @@ export default class TerrainModificationManager {
       resolution: this.resolution,
     });
     const protectedAt = this.protectedSurface(undefined, mode === 'Dig');
-    if (protectedAt(point.x, point.z)) return;
+    const obstruction = protectedAt(point.x, point.z);
+    if (obstruction) return obstruction;
     type Copy = { id: string; mesh: Mesh; index: number; x: number; z: number };
     const grid = new Map<string, EarthSample & { copies: Copy[] }>();
     for (const { chunkX, chunkY, centerX, centerZ } of [
@@ -132,7 +145,8 @@ export default class TerrainModificationManager {
       const id = chunkX + '_' + chunkY;
       const mesh = this.findChunkMesh(id);
       const p = mesh?.getVerticesData(VertexBuffer.PositionKind);
-      if (!mesh || !p || !mesh.getIndices() || this.modificationLocks.get(id)) return;
+      if (!mesh || !p || !mesh.getIndices()) return 'loading' as const;
+      if (this.modificationLocks.get(id)) return 'busy' as const;
       const r = radius / spacing;
       for (let z = Math.max(0, Math.ceil(centerZ - r)); z <= Math.min(size, centerZ + r); z++) {
         for (let x = Math.max(0, Math.ceil(centerX - r)); x <= Math.min(size, centerX + r); x++) {

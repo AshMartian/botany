@@ -37,7 +37,7 @@ class RegolithCollector implements InteractionHandler {
     if (!mesh || !point) return;
     const id = mesh.name.split('_').slice(-2).join('_');
     this.modificationManager.setScene(mesh.getScene());
-    return this.modificationManager.planShovel(
+    return this.modificationManager.quoteShovel(
       id,
       { x: point.x, y: mode === 'Flatten' ? (this.grade ?? point.y) : point.y, z: point.z },
       mode
@@ -154,20 +154,29 @@ class RegolithCollector implements InteractionHandler {
     disabled?: boolean;
   } {
     const mode = this.mode;
+    const inv = useInventoryStore();
+    const plan = hit && this.plan(hit);
+    const blocked = (text: string, detail?: string) => {
+      if (mode && hit && inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, true);
+      return { text, detail, disabled: true };
+    };
+    if (!plan || plan === 'loading')
+      return blocked('Ground loading', 'Wait for the terrain to load.');
+    if (plan === 'busy') return blocked('Ground changing', 'Try again in a moment.');
+    if (plan === 'foundation') return blocked('Foundation nearby', 'Aim away from the structure.');
+    if (plan === 'excavation') return blocked('Excavation nearby', 'Aim beyond the dig site.');
+    if (!plan.changed) return blocked(mode === 'Flatten' ? 'Already level' : 'Try another spot');
     if (mode && hit) {
-      const inv = useInventoryStore();
-      const plan = this.plan(hit);
-      const cost = plan?.cost ?? 0;
+      const reach = toolReach(hit, inv.loadout.hand?.id === 'pickaxe');
+      if (reach) return blocked(reach);
+      const cost = plan.cost;
       const scoop = this.scoop(hit);
-      const issue = !plan
-        ? 'Protected or unloaded'
-        : !plan.changed
-          ? 'Already level'
-          : cost < 0 && !inv.hasSpaceForItem(scoop.item)
-            ? 'Inventory full'
-            : cost > 0 && !hasRequiredResources(inv.items, { Regolith: cost })
-              ? 'Need ' + cost + ' regolith'
-              : '';
+      const issue =
+        cost < 0 && !inv.hasSpaceForItem(scoop.item)
+          ? 'Inventory full'
+          : cost > 0 && !hasRequiredResources(inv.items, { Regolith: cost })
+            ? 'Need ' + cost + ' regolith'
+            : '';
       if (inv.loadout.hand?.id === 'shovel') showBrush(hit, mode, !!issue);
       const warning =
         !issue && plan?.lowered?.length
@@ -203,8 +212,6 @@ class RegolithCollector implements InteractionHandler {
         disabled: !!issue,
       };
     }
-    const plan = hit && this.plan(hit);
-    if (!plan?.changed) return { text: plan ? 'No removable ground' : 'Protected or unloaded' };
     const scoop = this.scoop(hit),
       label = scoop.label;
     const warning = rootWarning(
@@ -251,16 +258,17 @@ class RegolithCollector implements InteractionHandler {
     this.pending = true;
     try {
       const mode = this.mode;
+      const tool = inventoryStore.loadout.hand?.id;
+      const outOfReach = () => mode && toolReach(hit, tool === 'pickaxe');
       const scoop = this.scoop(hit).item;
       // Empty-hand collection is also a physical Dig quote. It shares shovel
       // support/seam guards and cannot award an item without lowering ground.
       const plan = this.plan(hit);
-      if (!plan?.changed || (mode && toolReach(hit))) return;
+      if (!plan || typeof plan === 'string' || !plan.changed || outOfReach()) return;
       const { cost } = plan;
       if (cost > 0 && !hasRequiredResources(inventoryStore.items, { Regolith: cost })) return;
       if (cost < 0 && !inventoryStore.hasSpaceForItem(scoop)) return;
       if (key && mode === 'Flatten') this.grade ??= hitPoint.y;
-      const tool = inventoryStore.loadout.hand?.id;
       const stack = inventoryStore.loadout.hand?.stackId;
       const stillSelected = () =>
         this.mode === mode &&
@@ -270,7 +278,7 @@ class RegolithCollector implements InteractionHandler {
       if (mode && !(await strike(hit, tool === 'pickaxe' ? 'Pick' : mode))) return;
       if (!stillSelected()) return;
       const done = await inventoryStore.withExclusiveAccess(playerId, async (commit) => {
-        if (!stillSelected() || (mode && toolReach(hit))) return false;
+        if (!stillSelected() || outOfReach()) return false;
         if (!cost) return plan.apply();
         const finish = () => stillSelected() && plan.apply();
         if (

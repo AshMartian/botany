@@ -31,13 +31,17 @@
         :class="{
           'touch-interact': app.isMobile,
           unavailable: action.disabled,
+          'blocked-target':
+            action.disabled &&
+            !action.resourceItemId &&
+            (placement || action.icon === 'terrain' || action.icon === 'collect'),
           'resource-action': action.resourceItemId,
         }"
         type="button"
         :disabled="action.disabled"
         :aria-label="action.text"
         :aria-description="action.detail"
-        :aria-keyshortcuts="shortcut(action.key) || undefined"
+        :aria-keyshortcuts="action.disabled ? undefined : shortcut(action.key) || undefined"
         @mousedown.prevent
         @contextmenu.prevent
         @pointerdown="holdAction($event, action)"
@@ -60,7 +64,9 @@
           <small v-if="feedback.remainingMs > 0" class="cooldown-countdown" aria-hidden="true">{{
             cooldownLabel()
           }}</small>
-          <kbd class="key" v-else-if="shortcut(action.key)">{{ shortcut(action.key) }}</kbd>
+          <kbd class="key" v-else-if="!action.disabled && shortcut(action.key)">{{
+            shortcut(action.key)
+          }}</kbd>
         </span>
       </button>
     </template>
@@ -498,17 +504,17 @@ export default defineComponent({
   flex: none;
 }
 
-.crosshair-tooltip.docked.placement .tooltip-content:disabled {
+.crosshair-tooltip.docked .tooltip-content.blocked-target {
   grid-template-columns: max-content minmax(0, 1fr);
   opacity: 1;
   color: #ffe4b8;
   background: #63391680;
 }
-.crosshair-tooltip.docked.placement .tooltip-content:disabled .build-icon,
-.crosshair-tooltip.docked.placement .tooltip-content:disabled small {
+.crosshair-tooltip.docked .tooltip-content.blocked-target .build-icon,
+.crosshair-tooltip.docked .tooltip-content.blocked-target small {
   color: #ffd49d;
 }
-.crosshair-tooltip.docked.placement .tooltip-content:disabled .action-status {
+.crosshair-tooltip.docked .tooltip-content.blocked-target .action-status {
   display: none;
 }
 @media (orientation: landscape) and (max-height: 540px) {
