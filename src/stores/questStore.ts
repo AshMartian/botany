@@ -589,14 +589,10 @@ export const useQuestStore = defineStore('quests', {
       }
       const coreOrder = [
         'starter-shovel',
-        'starter-shovel',
         'gather',
         'replicator',
         'first-wire',
         'power',
-        'ore-survey',
-        'field-tools',
-        'ore-extraction',
         'ore-survey',
         'field-tools',
         'ore-extraction',
