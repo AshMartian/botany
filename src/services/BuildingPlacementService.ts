@@ -43,7 +43,8 @@ import {
   Material,
 } from '@babylonjs/core';
 import { storeToRefs } from 'pinia';
-import { watch, type WatchStopHandle } from 'vue';
+import { ref, watch, type WatchStopHandle } from 'vue';
+import { EXCAVATION_EARTHWORKS_MESSAGE, EXCAVATION_SUPPORT_MESSAGE } from './PlacementMessages';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
@@ -75,11 +76,6 @@ const EARTHWORKS_DEBOUNCE_MS = 160;
 const EARTHWORKS_MOVE_THRESHOLD_SQ = 0.25 * 0.25;
 const DEFAULT_FOOTPRINT_RADIUS = 2.0;
 const BUILDING_CLEARANCE_MARGIN = 0.25;
-const EXCAVATION_EARTHWORKS_MESSAGE =
-  'Choose untouched terrain for earthworks; existing foundation modules remain supported.';
-const EXCAVATION_SUPPORT_MESSAGE =
-  'Excavated ground cannot support this structure. Choose intact ground or mount a module on an existing foundation.';
-
 export function snapFoundation(
   sites: readonly {
     id: string;
@@ -123,7 +119,14 @@ export default class BuildingPlacementService {
   private placementObserver: Nullable<Observer<Scene>> = null;
   private lastPlacementPosition: Vector3 = Vector3.Zero();
   private lastPlacementRotation: Quaternion = Quaternion.Identity();
-  private currentRotationY = 0;
+  // UI projections and site quotes follow the same yaw as the model.
+  private readonly yaw = ref(0);
+  private get currentRotationY() {
+    return this.yaw.value;
+  }
+  private set currentRotationY(value: number) {
+    this.yaw.value = value;
+  }
   private placementRay: Nullable<Ray> = null;
   private previousPlacementValid: boolean | null = null;
   private foundationId?: string;
@@ -204,6 +207,8 @@ export default class BuildingPlacementService {
   }
 
   public getGhostMesh(): Nullable<TransformNode> {
+    // PlacementSurvey reads the Babylon quaternion, which is not reactive.
+    void this.yaw.value;
     return this.ghostMeshRoot;
   }
 
@@ -218,6 +223,7 @@ export default class BuildingPlacementService {
   }
 
   public rotateGhost(deltaRadians = Math.PI / 4): void {
+    if (!Number.isFinite(deltaRadians) || this.buildingStore.isPlacementPending) return;
     this.currentRotationY = (this.currentRotationY + deltaRadians) % (Math.PI * 2);
     const rotationQuat = Quaternion.FromEulerAngles(0, this.currentRotationY, 0);
     this.lastPlacementRotation.copyFrom(rotationQuat);

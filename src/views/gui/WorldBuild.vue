@@ -15,6 +15,9 @@ import BuildingSpawnService from '@/services/BuildingSpawnService';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import PlacementHeading from './PlacementHeading.vue';
+import PlacementTurn from './PlacementTurn.vue';
+import { placementTurnKey } from '@/services/PlacementRotation';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ConstructionView } from '@/services/ConstructionView';
 import { activePlacement, placementReach } from '@/services/BuildingPlacementService';
@@ -152,9 +155,11 @@ const selected = ref(entry.focusId),
   station = computed(() => find(selected.value));
 const mixing = ref(false),
   showSupply = ref(false);
-const locked = computed(
+const turning = ref(false);
+const busy = computed(
   () => buildings.isPlacementPending || plan.pending || mixing.value || !!roads.value?.busy
 );
+const locked = computed(() => busy.value || turning.value);
 const message = ref(''),
   cameraMode = ref<'pan' | 'orbit' | 'pick'>('pick');
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
@@ -1202,8 +1207,9 @@ const trailWidth = computed(() => {
   revision.value;
   return (view?.viewportWidth ?? innerWidth) + 'px';
 });
-function rotatePreview() {
-  activePlacement()?.rotateGhost();
+function rotatePreview(delta?: number) {
+  if (locked.value || !buildings.isPlacing || marketOpen.value || drawing.value) return;
+  activePlacement()?.rotateGhost(delta);
   refresh();
 }
 // Use the snapped ground position and yaw from the placement service, even on a raised pad.
@@ -1247,14 +1253,7 @@ const footprint = computed(() => {
     x = pilot.x + (pilot.x + 153 < view.viewportWidth ? 90 : -90);
   return {
     path,
-    arrow:
-      'translate(' +
-      direction.x +
-      ',' +
-      direction.y +
-      ') rotate(' +
-      ((Math.atan2(direction.y - center.y, direction.x - center.x) * 180) / Math.PI + 90) +
-      ')',
+    heading: { center, direction, pivot: p, height: y, yaw, radius: r },
     label: 'translate(' + x + ',' + (bottom + 20) + ')',
     distance: distance(home, p).toFixed(1),
   };
@@ -1828,7 +1827,7 @@ function relative(p: Point2, origin: Point2) {
   return { x: Math.round((p.x - origin.x) * 2) / 2, z: Math.round((p.z - origin.z) * 2) / 2 };
 }
 function move(e: PointerEvent) {
-  if (controls?.touchMove(e)) return;
+  if (turning.value || controls?.touchMove(e)) return;
   const g = gesture;
   if (
     !g &&
@@ -2120,14 +2119,15 @@ function key(e: KeyboardEvent) {
     chooseBlueprint(blueprint.value);
     return;
   }
-  if (marketOpen.value && (e.code === 'KeyR' || e.code === 'KeyF')) return;
+  const turn = placementTurnKey(e);
+  if (marketOpen.value && (turn !== undefined || e.code === 'KeyF')) return;
   if (e.code === 'KeyB' && e.shiftKey) {
     e.preventDefault();
     catalog();
   } else if (e.code === 'Escape' || e.code === 'KeyN' || e.code === 'KeyB') {
     e.preventDefault();
     finish();
-  } else if (e.code === 'KeyR' && buildings.isPlacing) rotatePreview();
+  } else if (turn !== undefined && buildings.isPlacing) rotatePreview(turn);
   else if (e.code === 'KeyX') inspect();
   else if (e.code === 'KeyF' && readyToBuild.value) activePlacement()?.confirmPlacementAttempt();
 }
@@ -2207,7 +2207,7 @@ onBeforeUnmount(() => {
       data-testid="world-ground"
       @contextmenu.prevent
       @auxclick.prevent
-      @wheel.prevent="controls?.wheel($event)"
+      @wheel.prevent="!turning && controls?.wheel($event)"
       @pointerdown.prevent="down"
       @pointermove="move"
       @pointerleave="tracking && lightSite()"
@@ -2230,7 +2230,13 @@ onBeforeUnmount(() => {
           stroke-width="2"
           stroke-dasharray="8 4"
         />
-        <path d="M-8 3 L0 -8 L8 3 L0 0 Z" fill="currentColor" :transform="footprint.arrow" />
+        <PlacementHeading
+          v-if="view"
+          :heading="footprint.heading"
+          :view="view"
+          :disabled="busy || marketOpen || planning || cameraMode !== 'pick'"
+          @turning="turning = $event"
+        />
         <g :transform="footprint.label">
           <rect x="-59" y="-12" width="118" height="24" rx="6" fill="#081723" />
           <text text-anchor="middle" y="4" fill="currentColor">
@@ -3153,10 +3159,10 @@ onBeforeUnmount(() => {
         @survey="consoleFor('')"
       />
       <div v-if="mode === 'structure' && !drawing" class="construction-actions">
-        <button v-if="!drawing" @click="rotatePreview" :disabled="!buildings.isPlacing || locked">
-          <WorldBuildIcon name="rotate" />
-          Rotate
-        </button>
+        <PlacementTurn
+          :disabled="!buildings.isPlacing || locked || marketOpen"
+          @turn="rotatePreview"
+        />
         <button
           v-if="
             !fitting &&
