@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/vue';
+import { render, fireEvent, waitFor, within } from '@testing-library/vue';
 import '@testing-library/jest-dom';
 import { createPinia, setActivePinia } from 'pinia';
 import BuildMenu from '@/views/gui/BuildMenu.vue';
@@ -140,6 +140,40 @@ describe('BuildMenu.vue', () => {
     expect(buildingStore.isPlacing).toBe(true);
     expect(buildingStore.selectedBlueprintId).toBe('replicator_01');
     expect(buildingStore.isBuildModeActive).toBe(false);
+  });
+
+  test.each(['replicator_01', 'solar_array_01'])(
+    'previews an unfunded %s in the drone without placing it or spending materials',
+    async (id) => {
+      const { getByTestId, buildingStore, inventoryStore } = renderBuildMenu();
+      const card = getByTestId('blueprint-card-' + id);
+      const preview = within(card).getByRole('button', { name: 'Preview in 3D' });
+      buildingStore.isPlacementPending = true;
+      await waitFor(() => expect(preview).toBeDisabled());
+      buildingStore.isPlacementPending = false;
+      await waitFor(() => expect(preview).toBeEnabled());
+      expect(within(card).getByRole('button', { name: /on foot/i })).toBeDisabled();
+      await fireEvent.click(preview);
+      expect(buildingStore.worldBuild?.blueprintId).toBe(id);
+      expect(buildingStore.isBuildModeActive).toBe(false);
+      expect(buildingStore.canPlace).toBe(false);
+      expect(buildingStore.placedBuildings).toHaveLength(0);
+      expect(inventoryStore.items).toHaveLength(0);
+    }
+  );
+
+  test('describes both rotation directions and separates cancel from clearing a drone preview', async () => {
+    const { getByRole, queryByRole, buildingStore } = renderBuildMenu();
+    await fireEvent.click(getByRole('button', { name: 'Placement controls' }));
+    const help = getByRole('tooltip');
+    expect(help).toHaveTextContent('Z turns left');
+    expect(help).toHaveTextContent('R turns right');
+    expect(help).toHaveTextContent('Hold Shift for 1° steps or type an angle');
+    expect(help).toHaveTextContent('X clears');
+    expect(help).toHaveTextContent('Q cancels');
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(queryByRole('tooltip')).not.toBeInTheDocument();
+    expect(buildingStore.isBuildModeActive).toBe(true);
   });
 
   test('switches to Craft & Refine tab and crafts wet iron consuming 15 Regolith and 1 Water for 1 Iron', async () => {

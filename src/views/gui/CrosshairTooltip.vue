@@ -23,7 +23,14 @@
         :site-id="action.targetId"
         pack-only
       />
+      <PlacementTurn
+        v-if="placement && action.icon === 'rotate' && action.key === 'E'"
+        field
+        :disabled="!!action.disabled"
+        @turn="turnBuilding($event, action)"
+      />
       <button
+        v-else-if="!placement || action.icon !== 'rotate'"
         class="tooltip-content"
         :data-testid="
           placement && action.disabled && action.key === 'F' ? 'placement-reason' : undefined
@@ -97,6 +104,8 @@
 </template>
 
 <script lang="ts">
+import PlacementTurn from './PlacementTurn.vue';
+import { activePlacement } from '@/services/BuildingPlacementService';
 import MachineGlance from './MachineGlance.vue';
 import ActionFeedback from './ActionFeedback.vue';
 import ActionLabel from './ActionLabel.vue';
@@ -123,7 +132,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 
 export default defineComponent({
   name: 'CrosshairTooltip',
-  components: { MachineGlance, WorldBuildIcon, WorksiteMaterials, ActionFeedback, ActionLabel },
+  components: { PlacementTurn, MachineGlance, WorldBuildIcon, WorksiteMaterials, ActionFeedback, ActionLabel },
   props: {
     placement: { type: Boolean, default: false },
     docked: { type: Boolean, default: false },
@@ -231,6 +240,10 @@ export default defineComponent({
         if (app.isMobile && !app.keyboardDetected) return '';
         const command = commands.find((id) => id === key);
         return glance.card && command ? controls.bindings.key[command] : key;
+      },
+      turnBuilding(delta: number, action: PlayerState['interactions'][number]) {
+        if (buildings.isPlacing && !buildings.worldBuild && canUseAction(action))
+          activePlacement()?.rotateGhost(delta);
       },
       useAction(action: PlayerState['interactions'][number]) {
         if (canUseAction(action)) crosshairService.interact(action.key);
@@ -543,7 +556,7 @@ export default defineComponent({
 @media (orientation: landscape) and (max-height: 540px) {
   .crosshair-tooltip.docked.placement {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(136px, 1fr) auto;
     gap: 0;
     padding: 3px;
   }

@@ -107,6 +107,29 @@ it('defers a no-room compact popup without losing the queued quest or its visibl
   await vi.advanceTimersByTimeAsync(1);
   expect(notices.queue).toHaveLength(0);
 });
+it('keeps both portrait toolbar rows usable and restores the quest beside a wider market', async () => {
+  const world = obstacle('world marketplace', rect(0, 0, 390, 844));
+  // The toolbar wrapper uses display: contents. Only its header has a box.
+  const toolbar = document.createElement('div');
+  toolbar.className = 'world-toolbar';
+  const header = document.createElement('header');
+  header.getBoundingClientRect = () => rect(5, 5, 380, 100);
+  toolbar.append(header);
+  const market = obstacle('market-frame', rect(5, 112, 380, 726));
+  world.append(toolbar, market);
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(notices.queue).toHaveLength(1);
+
+  vi.stubGlobal('innerWidth', 1280);
+  market.getBoundingClientRect = () => rect(740, 95, 525, 734);
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  expect(overlaps(articleBounds(view), market.getBoundingClientRect())).toBe(false);
+  expect(overlaps(articleBounds(view), header.getBoundingClientRect())).toBe(false);
+});
 it('keeps a visible quest when the player enters the cab and returns to a crowded HUD', async () => {
   const { view, notices } = await mountNotice();
   await vi.advanceTimersByTimeAsync(4000);

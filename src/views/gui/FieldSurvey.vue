@@ -51,11 +51,14 @@
         >
         <span>Evacuation in {{ shortageCountdown }} · Open Quests for recovery details</span>
       </span>
-      <span class="keys">
-        <span><kbd>T</kbd> Operations</span>
-        <span v-if="inventory.loadout.hand?.id === 'scanner'"><kbd>R</kbd> Scan mode</span>
-        <span><kbd>B</kbd> Build</span>
-        <span><kbd>N</kbd> {{ buildings.isPlacing ? 'Drone' : 'Manage' }}</span>
+      <span v-if="!buildings.isPlacementPending" class="keys">
+        <span v-if="buildings.isPlacing"><kbd>B</kbd> Drone view</span>
+        <template v-else>
+          <span><kbd>T</kbd> Operations</span>
+          <span v-if="inventory.loadout.hand?.id === 'scanner'"><kbd>R</kbd> Scan mode</span>
+          <span><kbd>B</kbd> Build</span>
+          <span><kbd>N</kbd> Manage</span>
+        </template>
       </span>
       <span
         v-if="polar.water.capacity || polar.co2.capacity"
@@ -200,8 +203,9 @@ function key(e: KeyboardEvent) {
     if (buildings.isPlacing) buildings.openConstruction();
     else buildings.enterWorldBuild();
   }
+  if (buildings.isPlacing) return;
   if (code === 'KeyV') void useSurveyToolStore().equipScanner();
-  if (code === 'KeyT' && !buildings.isPlacing) {
+  if (code === 'KeyT') {
     document.exitPointerLock?.();
     machine.openWorkshop();
   }
@@ -610,6 +614,9 @@ onUnmounted(() => {
   max-width: min(360px, calc(100vw - 36px));
   box-sizing: border-box;
 }
+.readout:empty {
+  display: none;
+}
 .details {
   margin-top: 8px;
   line-height: 1.6;
@@ -663,6 +670,7 @@ b,
     letter-spacing: normal;
     text-transform: none;
   }
+  .readout:has(> .keys:only-child),
   .keys,
   .readout:has(.details) .status {
     display: none;

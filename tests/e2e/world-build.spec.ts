@@ -149,7 +149,7 @@ test('shape, pay for and place structures with the 3D camera', async ({ page }, 
   await expect(build).toBeDisabled();
   await action('Mix concrete').click();
   await expect(build).toBeEnabled();
-  await action('Rotate').click();
+  await action('Rotate right').click();
   await expect(build).toBeEnabled();
   await page.screenshot({ path: info.outputPath('pad.png') });
   await build.click();
