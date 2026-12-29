@@ -250,7 +250,17 @@ watch(
         :id="tabId('operate') + '-panel'"
         :aria-labelledby="tabId('operate')"
       >
-        <slot name="spatial" /><BuildingOperatePanel
+        <slot name="spatial" />
+        <!-- A standard dome has room slots but no floor plan to configure. -->
+        <button
+          v-if="spatial && site.blueprintId === 'habitat_dome_01' && !site.floorPlan"
+          class="dome-rooms"
+          type="button"
+          @click="emit('rooms')"
+        >
+          <WorldBuildIcon name="rooms" />Arrange rooms
+        </button>
+        <BuildingOperatePanel
           :key="site.id"
           :site="site"
           :initial-bay="initialBay"
@@ -369,6 +379,14 @@ svg {
   width: 20px;
   height: 20px;
   flex: none;
+}
+.dome-rooms {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 .building-inspector .heading-actions :deep(svg) {
   width: 16px;

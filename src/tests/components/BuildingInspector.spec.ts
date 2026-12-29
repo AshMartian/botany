@@ -135,6 +135,22 @@ it('routes rover service requests to the single actionable charging panel', asyn
   expect(machineSectionTarget.value).toBeNull();
 });
 
+it('offers an unplanned dome its room editor in the drone after leaving the field inspector', async () => {
+  const dome = { ...site, id: 'dome', blueprintId: 'habitat_dome_01' };
+  useBuildingStore().placedBuildings.push(dome);
+  const rooms = vi.fn();
+  const view = render(BuildingInspector, {
+    props: { site: dome, canConfigure: true, onRooms: rooms },
+  });
+  expect(view.getByRole('button', { name: 'Configure in 3D' })).toBeVisible();
+  expect(view.queryByRole('button', { name: 'Arrange rooms' })).toBeNull();
+  await view.rerender({ site: dome, spatial: true, canConfigure: false });
+  await fireEvent.click(view.getByRole('button', { name: 'Arrange rooms' }));
+  expect(rooms).toHaveBeenCalledOnce();
+  await view.rerender({ site, spatial: true });
+  expect(view.queryByRole('button', { name: 'Arrange rooms' })).toBeNull();
+});
+
 it('keeps one icon-only configure action beside Close on every tab without size controls', async () => {
   const configure = vi.fn();
   const ui = render(BuildingInspector, {
