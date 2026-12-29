@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { machineSectionTarget } from './hubNavigation';
+import { BORER_RECIPE } from '@/models/machines/BorerCrafting';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import UpcomingOrders from './UpcomingOrders.vue';
 import { starterNames, starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
@@ -74,7 +76,10 @@ const starterOptions = computed<IconSelectOption[]>(() =>
       value,
       label: starterNames[value],
       item: Object.keys(plan.outputs)[0],
-      description: `${quantities(plan.inputs)} → ${quantities(plan.outputs, true)} · ${plan.power} kW · Level ${plan.level}`,
+      description:
+        value === 'borer'
+          ? `${plan.bays.filter(Boolean).length} bays · ${plan.belts.length} belts · ${plan.power} kW · Level ${plan.level}`
+          : `${quantities(plan.inputs)} → ${quantities(plan.outputs, true)} · ${plan.power} kW · Level ${plan.level}`,
     };
   })
 );
@@ -110,7 +115,7 @@ const index = ref(
   recipeId = ref(retained?.recipe ?? ''),
   batches = ref(retained?.batches ?? 1);
 const selected = computed(() => bays.value[index.value]);
-const draft = ref<MachinePose>(retained?.pose ? { ...retained.pose } : undefined);
+const draft = ref<MachinePose | undefined>(retained?.pose ? { ...retained.pose } : undefined);
 const pose = computed(() => draft.value ?? machinePose(index.value, selected.value));
 const error = computed(() => placementError(bays.value, index.value, pose.value, expanded.value));
 const attached = computed(() =>
@@ -245,6 +250,43 @@ watch(
     batches.value = 1;
     confirming.value = false;
   },
+  { immediate: true, flush: 'sync' }
+);
+// A journal link only prepares the controls. Installing and ordering still
+// require the same paid actions as a manually selected factory recipe.
+const openStarter = ref(false);
+const starterPanel = ref<HTMLDetailsElement>();
+watch(
+  starter,
+  (value) => {
+    if (value === 'borer') starterPanel.value?.scrollIntoView?.({ block: 'nearest' });
+  },
+  { flush: 'post' }
+);
+watch(
+  machineSectionTarget,
+  (request) => {
+    if (request?.buildingId !== props.siteId || !request.recipe || editing.value) return;
+    const job = CraftingRegistry.getById(request.recipe.id);
+    if (!job?.requiresFactory) return;
+    if (job.id === BORER_RECIPE && !bays.value.some(Boolean)) {
+      starter.value = 'borer';
+      openStarter.value = true;
+      return;
+    }
+    const kind = bayForRecipe(job.id);
+    const installed = bays.value.findIndex(
+      (bay, i) => bay?.kind === kind && !bay.batches && recipeFitsBelts(job, i, belts.value)
+    );
+    const slot = installed >= 0 ? installed : plan.value.find((p) => !p.bay)?.i;
+    if (slot === undefined) return;
+    select(slot);
+    if (installed < 0) choice.value = kind;
+    else {
+      recipeId.value = job.id;
+      batches.value = request.recipe.batches;
+    }
+  },
   { immediate: true }
 );
 // Shared inspector hosts opt in; standalone consoles retain their local-only drafts.
@@ -320,7 +362,13 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
 </script>
 <template>
   <section class="bays" data-testid="factory-bays" aria-label="Factory machine bays">
-    <details v-if="!editing && !bays.some(Boolean)" class="starter" data-testid="factory-starter">
+    <details
+      v-if="!editing && !bays.some(Boolean)"
+      :open="openStarter"
+      class="starter"
+      ref="starterPanel"
+      data-testid="factory-starter"
+    >
       <summary>Build a production line</summary>
       <IconSelect
         v-model="starter"
@@ -329,12 +377,24 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
         :disabled="pending"
         data-testid="factory-starter-select"
       />
-      <p>
+      <template v-if="starter === 'borer'">
+        <p><strong>Factory stock for one kit</strong></p>
+        <div class="kit-inputs">
+          <span v-for="(qty, part) in line.inputs" :key="part">
+            <ResourceItemIcon :item="part" decorative />{{ qty }} {{ part }}
+          </span>
+        </div>
+        <p>
+          One press and three assembly cells feed a single order. Load the shared buffer and connect
+          power by wire.
+        </p>
+      </template>
+      <p v-else>
         <b>{{ quantities(line.inputs) }}</b> → Mill → Press →
         <b>{{ quantities(line.outputs, true) }}</b>
       </p>
-      <p>
-        Install {{ line.belts.length * 2 }} machines and {{ line.belts.length }}
+      <p v-if="starter !== 'borer'">
+        Install {{ line.bays.filter(Boolean).length }} machines and {{ line.belts.length }}
         {{ line.belts.length === 1 ? 'belt' : 'belts' }}. Queue one run. Needs {{ line.power }} kW
         while working.
       </p>
@@ -775,6 +835,23 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
   border-radius: 7px;
   padding: 0 10px;
   color: #d8eff6;
+}
+.kit-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 4px;
+}
+.kit-inputs span {
+  background: #082733;
+  border-radius: 4px;
+  padding: 3px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.kit-inputs img {
+  width: 24px;
+  height: 24px;
 }
 .starter summary {
   min-height: 44px;

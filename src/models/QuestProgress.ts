@@ -24,6 +24,9 @@ const projects: Record<string, string> = {
 // A suggested path, never a restriction on building or completing goals early.
 export function activeIds(rows: QuestObjective[], next?: QuestObjective) {
   const done = new Set(rows.filter((q) => q.complete).map((q) => q.id));
+  // Keep the next tunnel job visible without crowding out early starter goals.
+  const tunnelJob = rows.find((q) => q.chapter === 'tunnel-boring' && !q.complete);
+  const tunnelReady = done.has('ore-refining') || done.has('borer-workshop');
   const current = rows.find((q) => !q.optional && !q.complete);
   return rows
     .filter(
@@ -31,7 +34,10 @@ export function activeIds(rows: QuestObjective[], next?: QuestObjective) {
         q.id === next?.id ||
         (!q.complete &&
           (q === current ||
-            (q.optional && (q.id.startsWith('replace:') || done.has(projects[q.id])))))
+            (q.optional &&
+              (q.chapter === 'tunnel-boring'
+                ? q === tunnelJob && tunnelReady
+                : q.id.startsWith('replace:') || done.has(projects[q.id])))))
     )
     .map((q) => q.id);
 }

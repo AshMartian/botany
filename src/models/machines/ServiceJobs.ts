@@ -37,7 +37,8 @@ export function advanceRoverService(
   unit: ServiceVehicle,
   context: HaulContext,
   pads: readonly ServicePad[],
-  budgets: Record<string, number>
+  budgets: Record<string, number>,
+  reserveWh = 0
 ): boolean {
   unit.energyWh ??= ROVER_BATTERY_WH;
   unit.condition ??= 100;
@@ -58,7 +59,7 @@ export function advanceRoverService(
   const onRoad = motion.path[motion.waypoint]?.lane && motion.path[motion.waypoint - 1]?.lane;
   if (
     !unit.service &&
-    unit.energyWh <= ROVER_BATTERY_WH * 0.25 &&
+    unit.energyWh <= Math.max(ROVER_BATTERY_WH * 0.25, reserveWh) &&
     (!onRoad || unit.energyWh <= 0)
   ) {
     const pad = pads

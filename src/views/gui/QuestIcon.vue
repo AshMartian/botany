@@ -1,12 +1,24 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{ id: string }>();
+const items: Record<string, string> = {
+  'borer-cutter-disc': 'cutter_disc',
+  'borer-crawler-drive': 'crawler_drive',
+  'borer-guidance-array': 'guidance_array',
+  'borer-kit': 'borer_kit',
+};
 const symbol = computed(() => {
   const id = props.id;
   if (id === 'first-wire') return 'wire';
   if (id === 'grid-reserve') return 'power';
-  if (/^ore-|excavation|field-tools/.test(id)) return id === 'ore-survey' ? 'survey' : 'auger';
+  if (id === 'borer-workshop') return 'power';
+  if (id === 'borer-auto') return 'survey';
+  if (id === 'borer-freight') return 'rover';
+  if (/^borer-|^ore-|excavation|field-tools/.test(id))
+    return id === 'ore-survey' ? 'survey' : 'auger';
+
   if (/water|ice-access|polar|refill/.test(id)) return 'ice';
   if (/^replace:|service|recycling/.test(id)) return 'build';
   if (/housing|recreation/.test(id)) return 'home';
@@ -22,9 +34,16 @@ const symbol = computed(() => {
 });
 </script>
 <template>
-  <span class="quest-emblem" :class="symbol"><WorldBuildIcon :name="symbol" /></span>
+  <span class="quest-emblem" :class="symbol"
+    ><ResourceItemIcon v-if="items[id]" :item="items[id]" decorative />
+    <WorldBuildIcon v-else :name="symbol"
+  /></span>
 </template>
 <style scoped>
+.quest-emblem img {
+  width: 28px;
+  height: 28px;
+}
 .quest-emblem {
   display: inline-grid;
   place-items: center;

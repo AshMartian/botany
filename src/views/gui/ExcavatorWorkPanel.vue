@@ -1,6 +1,7 @@
 <template>
+  <BorerPanel v-if="site" :key="site.id" :site-id="site.id" />
   <MachineJobPanel
-    v-if="site"
+    v-if="site && !unit?.borer"
     data-testid="excavator-work-panel"
     aria-labelledby="excavator-work-title"
   >
@@ -139,6 +140,7 @@ import { computed, ref, watch } from 'vue';
 import { backhoeYaw, rubbleWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
+import BorerPanel from './BorerPanel.vue';
 import MachineJobPanel from './MachineJobPanel.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';

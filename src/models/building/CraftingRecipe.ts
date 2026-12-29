@@ -1,3 +1,5 @@
+import { borerRecipes, type BorerPartId } from '../machines/BorerCrafting';
+import { borerItems } from '../inventory/items/components/BorerParts';
 import { gases } from '../machines/PipeMedia';
 // src/models/building/CraftingRecipe.ts
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
@@ -29,6 +31,7 @@ import { gearIds, equipment, type EquipmentId } from '../inventory/Equipment';
 import { SurveyScout } from '../inventory/SurveyScout';
 import { Tool } from '../inventory/Tool';
 export type CraftableItemId =
+  | BorerPartId
   | 'survey_scout'
   | 'concrete'
   | 'iron'
@@ -96,6 +99,11 @@ export function recipeOutputs(recipe: ICraftingRecipe): Record<string, number> {
 export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): IInventoryItem {
   const safeQuantity = Math.max(1, Math.floor(quantity));
   switch (outputItemId) {
+    case 'cutter_disc':
+    case 'crawler_drive':
+    case 'guidance_array':
+    case 'borer_kit':
+      return new borerItems[outputItemId](safeQuantity).serialize();
     case 'slag':
       return {
         id: 'slag',
@@ -499,6 +507,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
       tags: ['Refining', 'Industrial Electrolysis', 'Coproduct'],
     })
   ),
+  ...borerRecipes,
 ];
 
 export const CraftingRegistry = new CraftingRegistryStore();

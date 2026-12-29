@@ -1,3 +1,4 @@
+import { useBorerStore } from '@/stores/borerStore';
 import { startWorksites } from './WorksiteView';
 import { toRaw } from 'vue';
 import { startExcavation } from './ExcavationService';
@@ -61,6 +62,7 @@ export function startIrrigation(scene: Scene) {
     void useRecoveryStore().reconcile();
     void production.tick(() => ({
       ...sceneGroundNavigation(scene),
+      bore: (id, state, rig, power) => useBorerStore().tick(excavation, id, state, rig, power),
       excavate: (site, state) => excavation.automateWork(site, state),
       mineOre: (site, state) => excavation.mineOre(site, state),
     }));

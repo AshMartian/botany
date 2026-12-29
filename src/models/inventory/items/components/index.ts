@@ -14,3 +14,4 @@ export {
 export type { PlaceableKitOptions } from './PlaceableKit';
 
 export { MaintenanceKit } from './MaintenanceKit';
+export { CutterDisc, CrawlerDrive, GuidanceArray, TunnelBorerKit } from './BorerParts';

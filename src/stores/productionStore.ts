@@ -1,3 +1,4 @@
+import { finishBoreRecall, releaseBoreTruck } from '@/models/machines/BoreFreight';
 import { chargeSurveyAtStations, advanceFieldScouts } from '@/services/SurveyOperations';
 import { editProcessorOrder, type QueueEdit } from '@/models/machines/ProcessorQueue';
 import { extendConstructionNetwork } from '@/models/machines/ConstructionNetwork';
@@ -239,6 +240,7 @@ export const useProductionStore = defineStore('production', {
         const site = this.site(id);
         if (site.blueprintId !== 'excavator_01') throw new Error('Choose a Terr-C excavator.');
         const unit = unitFor(production, id);
+        if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
         if (depositId === null) {
           delete unit.oreDepositId;
           unit.progress = 0;
@@ -283,6 +285,8 @@ export const useProductionStore = defineStore('production', {
     },
     canDismantle(id: string): boolean {
       const unit = this.data.units[id];
+      if (unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
+        return false;
       const inTransit = stopInUse(this.data, id);
       return (
         this.ready &&
@@ -314,6 +318,7 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a valid work order.');
         const unit = unitFor(production, id);
+        if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
         unit.excavationPlan = {
           mode: plan.mode,
           yaw: ((plan.yaw % 360) + 360) % 360,
@@ -952,13 +957,16 @@ export const useProductionStore = defineStore('production', {
           throw new Error('Service Depot item buffers accept Maintenance Kits.');
         const unit = unitFor(production, id);
         setManualFreight(unit, { sourceId, destinationId, itemId });
+        releaseBoreTruck(production, id);
         return 'Route saved. Cargo moves while this rover is enabled and its battery has charge.';
       });
     },
     async setAutopilot(id: string, enabled: boolean): Promise<boolean> {
       return this.transact(({ production }) => {
         if (this.site(id).blueprintId !== 'hauler_01') throw new Error('Choose a Terr-D hauler.');
-        return switchAutopilot(unitFor(production, id), enabled);
+        const message = switchAutopilot(unitFor(production, id), enabled);
+        if (enabled) releaseBoreTruck(production, id);
+        return message;
       });
     },
     async containDome(id: string, contained: boolean) {
@@ -1046,6 +1054,8 @@ export const useProductionStore = defineStore('production', {
           throw new Error('Stock or target changed. Try again.');
         const site = this.site(id),
           unit = unitFor(draft.production, id);
+        if (unit.motion?.bore)
+          throw new Error('Recall Terr-D to the surface before transferring items.');
         if (
           !productionItemIds().includes(itemId) ||
           !Number.isInteger(quantity) ||
@@ -1084,6 +1094,14 @@ export const useProductionStore = defineStore('production', {
             site.blueprintId === 'hauler_01' && unit.cargo?.itemId === itemId
               ? unit.cargo
               : undefined;
+          if (
+            cargo?.borerId &&
+            (!unit.boreRecall ||
+              unit.motion?.path.length ||
+              unit.motion?.speed ||
+              unit.motion?.angularVelocity)
+          )
+            throw new Error('Wait for delivery or recall Terr-D and stop on the surface.');
           if (cargo && onFreightRoad(unit))
             throw new Error('Recover cargo after the truck exits the road.');
           if ((cargo?.quantity ?? unit.stock[itemId] ?? 0) < quantity)
@@ -1100,6 +1118,8 @@ export const useProductionStore = defineStore('production', {
             cargo.quantity -= quantity;
             if (!cargo.quantity) {
               delete unit.cargo;
+              const rig = cargo.borerId && draft.production.units[cargo.borerId]?.borer;
+              if (rig) finishBoreRecall(unit, rig);
               finishAutoDelivery(unit);
             }
           } else unit.stock[itemId] -= quantity;

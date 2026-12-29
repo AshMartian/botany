@@ -1,3 +1,10 @@
+import {
+  advanceBoreFreight,
+  BORE_SERVICE_WH,
+  finishBoreRecall,
+  validBoreFreight,
+} from './BoreFreight';
+import { validBorer, type BorerState } from './Borer';
 import { recordEmission, validEmissions, type EmissionLedger } from './EmissionLedger';
 import { BACKHOE_CYCLE_SECONDS, backhoeOrderStamp } from '@/models/terrain/BackhoeWorkPlan';
 import {
@@ -137,6 +144,7 @@ export interface ExcavationWorkResult {
 }
 
 export interface ProductionNavigation {
+  bore?: (id: string, state: ProductionState, rig: BorerState, power: number) => boolean;
   engineOrigin: Point2;
   ground: GroundEnvironment;
   /** Runtime terrain work is committed with the output; pure simulations can omit it. */
@@ -147,6 +155,7 @@ export interface ProductionNavigation {
   ) => { itemId?: OreItemId; status: string };
 }
 export interface ProductionUnit extends ServiceVehicle, FreightOrder {
+  borer?: BorerState;
   atmosphere?: AtmosphericLedger;
   upcoming?: SupplyOrder[];
   queueSlot?: number;
@@ -444,9 +453,16 @@ export function advanceProduction(
       continue;
     }
     const efficiency = Math.max(0, Math.min(1, power(site))) * conditionFactor(unit.condition);
+    // The powered launch dock lends its motor to TBM-1. Never run a
+    // surface backhoe cycle in parallel or pay out both kinds of excavation.
+    if (site.blueprintId === 'excavator_01' && unit.borer) {
+      if (navigation?.bore?.(site.id, state, unit.borer, efficiency)) wear(unit, 100 / 720);
+      unit.status = navigation?.bore ? unit.borer.status : 'TBM-1 · waiting for terrain';
+      continue;
+    }
     if (!efficiency) {
       if (unit.motion) {
-        if (navigation) {
+        if (navigation && !unit.motion.bore) {
           const before = unit.motion.odometer + (unit.motion.turnOdometer ?? 0);
           brakeGroundMotion(unit.motion, 1, {
             ...navigation.ground,
@@ -667,7 +683,9 @@ export function advanceProduction(
           bounds: { center: home, radius: ROVER_DRIVE.range },
         },
       };
-      if (advanceRoverService(unit, drive, pads, serviceBudgets)) {
+      const sourceBorer = state.units[unit.sourceId ?? '']?.borer;
+      const reserveWh = sourceBorer?.truckId === site.id ? BORE_SERVICE_WH : 0;
+      if (!unit.motion?.bore && advanceRoverService(unit, drive, pads, serviceBudgets, reserveWh)) {
         // A truck at the charger cannot reserve a pickup indefinitely.
         if (unit.autopilot && !unit.cargo && unit.sourceId && !onFreightRoad(unit))
           assignFreight(unit);
@@ -703,7 +721,7 @@ export function advanceProduction(
           unit.dispatchQuantity = job.quantity;
         } else unit.dispatchReason = unit.blockedJobs?.[0]?.reason ?? status;
       }
-      const itemId = unit.itemId ?? unit.cargo?.itemId;
+      const itemId = unit.cargo?.itemId ?? unit.itemId;
       if (itemId && !productionItemIds().includes(itemId)) {
         unit.status = 'Choose a supported cargo resource';
         continue;
@@ -732,7 +750,16 @@ export function advanceProduction(
       }
       const before = unit.motion?.odometer ?? 0;
       const beforeTurn = unit.motion?.turnOdometer ?? 0;
-      const delivered = advanceHaulJob(unit, context, step);
+      const payload = unit.cargo;
+      let delivered = 0;
+      if (sourceBorer?.truckId === site.id && !unit.autopilot && (motion?.bore || !payload)) {
+        advanceBoreFreight(unit, sourceBorer, context, step);
+      } else {
+        delivered = advanceHaulJob(unit, context, step);
+      }
+      if (delivered && payload?.borerId && payload.borerId === unit.sourceId && sourceBorer)
+        sourceBorer.delivered += delivered;
+      if (sourceBorer?.truckId === site.id && unit.boreRecall) finishBoreRecall(unit, sourceBorer);
       if (delivered) finishAutoDelivery(unit);
       else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
       else if (dispatch && !unit.cargo && motion?.phase === 'to-source' && !motion.path.length)
@@ -992,6 +1019,8 @@ export function restoreProduction(value: unknown): ProductionState {
   for (const [unitId, unit] of Object.entries(state.units)) {
     if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
       throw new Error('Invalid production unit.');
+    if (unit.borer !== undefined && !validBorer(unit.borer))
+      throw new Error('Invalid TBM-1 trail or cargo. Saved terrain retained for recovery.');
     if (
       (unit.bays !== undefined || unit.belts !== undefined || unit.expanded !== undefined) &&
       (!validBays(unit.bays, PRODUCTION_CYCLE_SECONDS, unit.expanded, unit.belts) ||
@@ -1131,6 +1160,9 @@ export function restoreProduction(value: unknown): ProductionState {
     )
       throw new Error('Invalid rover cargo.');
   }
+  for (const [id, unit] of Object.entries(state.units))
+    if (!validBoreFreight(state, id, unit))
+      throw new Error('Invalid underground haul. Bore and cargo retained for recovery.');
   for (const ledger of [state.groundSpent, state.completed])
     if (Object.values(ledger).some((q) => !amount(q) || !Number.isInteger(q)))
       throw new Error('Invalid production ledger.');

@@ -4,7 +4,6 @@ import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useQuestStore, type QuestObjective } from '@/stores/questStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
-import { useMaterialStore } from '@/stores/materialStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { usePlaytestStore } from '@/stores/playtestStore';
@@ -26,8 +25,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 const guidance = useGuidanceStore(),
   quests = useQuestStore(),
   buildings = useBuildingStore();
-const materials = useMaterialStore(),
-  inventory = useInventoryStore();
+const inventory = useInventoryStore();
 const playtest = usePlaytestStore(),
   supply = useSupplyStore();
 const colony = useColonyStore();
@@ -107,7 +105,7 @@ const rows = computed(() => {
 function claimed(q:QuestObjective) {
   return guidance.submittedIds.includes(q.id) || !!colony.data.questAwards[q.id];
 }
-const { target, plan } = useQuestPlan(selected);
+const { target, plan, workshop, onHand } = useQuestPlan(selected);
 const cost = computed(() => Object.entries(target.value?.resourceCost ?? {}));
 function openTank() {
   const tank = plan.value?.tank;
@@ -259,6 +257,25 @@ function showBlueprint() {
 function showRecipe(id: string, batches = 1) {
   if (opensOrder(id)) return openConsole(id);
   playtest.note('recipe-hint', id);
+  const recipe = CraftingRegistry.getById(id);
+  if (recipe?.requiresFactory && selected.value) {
+    const job = quests.objectives.find((q) => q.recipeId === id);
+    const plant = buildings.placedBuildings.find((s) =>
+      s.blueprintId === 'industrial_factory_01' && s.factoryLayout === 1
+    );
+    const objective: QuestObjective = {
+      ...(job ?? selected.value),
+      recipeId: id,
+      recipeBatches: batches > 1 ? batches : job?.recipeBatches,
+      inspectId: job?.inspectId ?? plant?.id,
+      blueprintId: 'industrial_factory_01',
+      section: 'factory-bays',
+    };
+    leaveJournal();
+    quests.openTarget(objective);
+    pointToObjective(objective);
+    return;
+  }
   leaveJournal();
   useMachineStore().closeMachine();
   buildings.cancelPlacement();
@@ -443,7 +460,7 @@ defineExpose({ dismissInfo });
             {{
               selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
             }}</template></button
-          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId && (!plan?.ready || plan.ready.recipe.id === selected.recipeId)" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>Show craft recipe</button><button
+          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId && (selected.section === 'factory-bays' || !plan?.ready || plan.ready.recipe.id === selected.recipeId)" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>{{ CraftingRegistry.getById(selected.recipeId)?.requiresFactory ? (consoleAvailable ? 'Open factory' : 'Build factory') : 'Show craft recipe' }}</button><button
             v-if="destination"
             type="button"
             data-testid="quest-destination"
@@ -454,7 +471,7 @@ defineExpose({ dismissInfo });
         </div>
         </section>
         <section v-if="target" class="quest-block" :aria-label="target.recipe ? 'Craft recipe requirements' : 'Blueprint resource requirements'">
-          <h4>{{ target.name }} · {{ target.recipe ? 'recipe inputs' : 'blueprint resources' }}</h4>
+          <h4>{{ target.name }} · {{ target.recipe ? 'recipe inputs' : 'blueprint resources' }}<span v-if="(selected.recipeBatches ?? 1) > 1"> × {{ selected.recipeBatches }} batches</span></h4>
 
           <div class="resource-requirements">
             <button
@@ -462,18 +479,20 @@ defineExpose({ dismissInfo });
               :key="name"
               type="button"
               class="resource-button"
-              :class="{ short: materials.count(name) < needed }"
+              :class="{ short: onHand(name) < needed }"
               :aria-label="`Information about ${name}`"
               @click="inspectItem(name, $event)"
             >
               <ResourceItemIcon :item="name" decorative /><span
                 ><strong>{{ name }}</strong
-                ><small>{{ materials.count(name) }} / {{ needed }} available</small></span
+                ><small>{{ onHand(name) }} / {{ needed }} available</small></span
               ><span aria-hidden="true" class="info-mark">ⓘ</span>
             </button>
           </div>
           <p class="subtle">
-            Pack + storage within {{ STORAGE_ACCESS_RADIUS }} m · Terrain costs shown at placement
+            Pack + storage within {{ STORAGE_ACCESS_RADIUS }} m
+            <template v-if="workshop"> + selected factory stock and incoming parts</template>
+            <template v-else> · Terrain costs shown at placement</template>
           </p>
         </section>
         <section
@@ -533,7 +552,7 @@ defineExpose({ dismissInfo });
                 :data-testid="`show-recipe-${reference.id}`"
                 @click="showRecipe(reference.id)"
               >
-                {{ opensOrder(reference.id) ? 'Open in Orders' : 'Show recipe' }}
+                {{ opensOrder(reference.id) ? 'Open in Orders' : reference.requiresFactory ? 'Go to factory' : 'Show recipe' }}
               </button>
             </div>
           </article>
@@ -575,7 +594,7 @@ defineExpose({ dismissInfo });
                   :data-testid="`show-recipe-${step.recipeId}`"
                   @click="showRecipe(step.recipeId, step.batches)"
                 >
-                  Show recipe
+                  {{ CraftingRegistry.getById(step.recipeId)?.requiresFactory ? 'Go to factory' : 'Show recipe' }}
                 </button>
               </div>
             </li>

@@ -76,3 +76,28 @@ it('adds only grounded decorative fragments and respects excavations on High', a
   splat.fill(255);
   expect(screeTransforms('29_29', positions, 128, splat, 64, excluded, [], true)).toHaveLength(0);
 });
+
+it('removes gravel over an open bore without disturbing the surface above a buried tunnel', async () => {
+  const { screeTransforms } = await import('@/models/terrain/Scree');
+  const positions = new Float32Array(128 * 128 * 3);
+  for (let i = 0; i < 128 * 128; i++) positions.set([i % 128, 0, Math.floor(i / 128)], i * 3);
+  const splat = new Uint8Array(64 * 64 * 4);
+  const surface = screeTransforms('29_29', positions, 128, splat, 64);
+  const x = surface[12],
+    z = surface[14];
+  const bore = (y: number) =>
+    screeTransforms('29_29', positions, 128, splat, 64, [
+      {
+        x,
+        z,
+        radius: 4.55,
+        cut: { id: 'portal', center: { x, y, z }, radius: 2.55, axis: { x: 0, y: 0, z: 2 } },
+      },
+    ]);
+  expect(bore(-6)).toEqual(surface);
+  const open = bore(1);
+  expect(open.length).toBeLessThan(surface.length);
+  expect(open.length).toBeGreaterThan(0);
+  for (let i = 0; i < open.length; i += 16)
+    expect(Math.hypot(open[i + 12] - x, open[i + 14] - z)).toBeGreaterThan(2);
+});

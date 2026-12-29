@@ -1,4 +1,5 @@
 import { toRaw } from 'vue';
+import { boreLanding } from './BorerDeck';
 import { roadSurface } from '@/models/machines/RoadDriving';
 import { updateCargo } from '@/models/building/RoverCargo';
 import { Ray } from '@babylonjs/core';
@@ -64,6 +65,7 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
       }
     }
   }
+  let landings: NonNullable<ReturnType<typeof boreLanding>>[] | undefined;
   return {
     engineOrigin: { x: origin.x, z: origin.z },
     ground: {
@@ -91,6 +93,16 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
             terrainPoint.z <= p.origin.z + p.depth
         );
         if (!patches.length) return top;
+        if (frame === 'raster') {
+          landings ??= Object.values(toRaw(production.data).units).flatMap((u) => {
+            const deck = u.borer && boreLanding(u.borer);
+            return deck ? [deck] : [];
+          });
+          for (const deck of landings) {
+            const y = deck.height(terrainPoint.x, terrainPoint.z, top);
+            if (y !== undefined) return y;
+          }
+        }
         // A road solver must see an open quarry's real floor, not the old heightfield.
         let highest: number | null = null;
         const ray = new Ray(new Vector3(x, top + 4, z), Vector3.Down(), 40);
@@ -180,7 +192,12 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
       const surface: typeof ground.sample = ground.roads?.edges.length
         ? (p) => roadSurface(ground.roads, p, visual.world.y, ground.sample) ?? ground.sample(p)
         : ground.sample;
-      const pose = groundPose(visual.world, visual.heading, surface);
+      // A vertical ground ray sees the tunnel roof. The drive trace follows
+      // the laid floor at the recorded elevation even while backing up.
+      const inBore = visual.borePitch !== undefined;
+      const pose = inBore
+        ? { pitch: visual.borePitch ?? 0, y: visual.world.y, roll: 0 }
+        : groundPose(visual.world, visual.heading, surface);
       root.setEnabled(!!pose);
       if (!pose) continue;
       root.position.set(visual.world.x - planeOrigin.x, pose.y, visual.world.z - planeOrigin.z);
@@ -191,15 +208,18 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
         if (mesh.metadata?.roverWheel) {
           const side = Math.sign(mesh.position.x);
           mesh.rotation.x =
-            -(visual.odometer + side * visual.heading * ROVER_DRIVE.trackHalfWidth) /
-            ROVER_WHEEL_RADIUS;
+            -(
+              visual.odometer -
+              2 * visual.reverseTravel +
+              side * visual.heading * ROVER_DRIVE.trackHalfWidth
+            ) / ROVER_WHEEL_RADIUS;
           mesh.metadata.roverWheelRadius = ROVER_WHEEL_RADIUS;
           const restY = (mesh.metadata.roverWheelRestY ??= mesh.position.y);
           const limit = 0.12;
           mesh.position.y = restY;
           // Limited visual suspension supports the middle axle on convex ground.
           // Re-sample after vertical travel because a tilted body also shifts x/z.
-          for (let i = 0; i < 2; i++) {
+          for (let i = 0; !inBore && i < 2; i++) {
             mesh.computeWorldMatrix(true);
             const center = mesh.getAbsolutePosition();
             const terrainY = surface({
@@ -222,7 +242,9 @@ export function startRovers(scene: Scene, navigation = () => sceneGroundNavigati
         isMobile: true,
         globalPosition: { ...motion.position },
         drivePhase: motion.phase,
+        inBore,
         onRoad:
+          !inBore &&
           roadSurface(ground.roads, visual.world, visual.world.y, ground.sample) !== undefined,
         renderedGlobalPosition: {
           ...(frame ? frame.unproject(visual.world) : visual.world),

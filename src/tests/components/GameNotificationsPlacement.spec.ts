@@ -107,6 +107,29 @@ it('defers a no-room compact popup without losing the queued quest or its visibl
   await vi.advanceTimersByTimeAsync(1);
   expect(notices.queue).toHaveLength(0);
 });
+it('keeps a visible quest when the player enters the cab and returns to a crowded HUD', async () => {
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(4000);
+  await view.rerender({ defer: true });
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(notices.queue).toHaveLength(1);
+
+  const popup = obstacle('catalog-popover', rect(8, 8, 374, 828));
+  await view.rerender({ defer: false });
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+
+  popup.remove();
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
+});
 it('uses a free desktop lane beside the popup and preserves explicit dismissal', async () => {
   vi.stubGlobal('innerWidth', 1280);
   vi.stubGlobal('innerHeight', 820);
