@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
-import { useInventoryStore } from '@/stores/inventoryStore';
+import { useInventoryStore, type InventoryItemWithPosition } from '@/stores/inventoryStore';
 import { useInventoryDock } from './inventoryDock';
+import type { StockMove } from './stockTransfer';
 import InventoryGrid from './InventoryGrid.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -12,13 +13,18 @@ const props = defineProps<{
   allowed: string[];
   selected: string;
   storage: boolean;
+  layout?: string[];
+  reorder?: boolean;
+  arranging?: boolean;
   hereLabel?: string;
   source?: Shelf;
   disabled?: boolean;
+  transferLimit?: (id: string, shelf: Shelf, quantity: number) => number;
 }>();
 const emit = defineEmits<{
-  select: [id: string, shelf: Shelf];
-  transfer: [id: string, shelf: Shelf];
+  select: [id: string, shelf: Shelf, stack?: InventoryItemWithPosition];
+  transfer: [id: string, shelf: Shelf, gesture: StockMove];
+  move: [id: string, slot: number];
 }>();
 const inventory = useInventoryStore();
 const dock = useInventoryDock();
@@ -27,43 +33,63 @@ function reveal() {
   const buffer = sections.value.find((el) => el.dataset.shelf === 'here');
   if (dock?.value) buffer?.scrollIntoView?.({ block: 'nearest' });
 }
-function select(id: string, shelf: Shelf) {
-  emit('select', id, shelf);
+const selectedKey = ref('');
+function select(key: string, shelf: Shelf, drop = false, slot?: number, shortcut?: number | 'all') {
+  const entry = shelves.value.find((s) => s.id === shelf)?.items.find((e) => e.key === key);
+  if (!entry) return;
+  selectedKey.value = key;
+  if (drop) {
+    if (props.arranging || props.disabled) return;
+    const all = shortcut === 'all';
+    const quantity = all
+      ? shelf === 'pack'
+        ? inventory.items.reduce((sum, i) => (i.id === entry.id ? sum + i.quantity : sum), 0)
+        : entry.quantity
+      : shortcut;
+    emit('transfer', entry.id, shelf, { stack: all ? undefined : entry.stack, slot, quantity });
+  } else emit('select', entry.id, shelf, entry.stack);
   if (shelf === 'pack') reveal();
 }
-const hover = ref<Record<Shelf, string>>({ here: '', pack: '' });
+
 function destination(from: Shelf, hit: Element) {
   const shelf = hit.closest<HTMLElement>('[data-shelf]');
   return shelf && sections.value.includes(shelf) && shelf.dataset.shelf !== from ? shelf : null;
 }
 const shelves = computed(() => {
-  const pack = new Map<string, { quantity: number; icon?: string }>();
   const allowed = new Set(props.allowed);
-  for (const item of inventory.items) {
-    if (!allowed.has(item.id) || item.quantity <= 0) continue;
-    const row = pack.get(item.id);
-    if (row) row.quantity += item.quantity;
-    else pack.set(item.id, { quantity: item.quantity, icon: item.iconPath });
+  const seen = new Set<string>();
+  function entry(id: string, quantity: number, stack?: InventoryItemWithPosition) {
+    const key = stack?.stackId || id;
+    const testKey = seen.has(id) && stack ? key : id;
+    seen.add(id);
+    return {
+      id,
+      key,
+      testKey,
+      name: getItemDisplayName(id),
+      quantity,
+      icon: stack?.iconPath,
+      position: stack?.position,
+      stack,
+    };
   }
-  const entry = (id: string, quantity: number, icon?: string) => ({
-    id,
-    key: id,
-    name: getItemDisplayName(id),
-    quantity,
-    icon,
-  });
+  const pack = inventory.items
+    .filter((i) => allowed.has(i.id) && i.quantity > 0)
+    .map((i) => entry(i.id, i.quantity, i));
   return [
     {
       id: 'pack',
       label: 'In your pack',
       list: 'Transferable inventory',
       empty: 'No compatible items in your pack.',
-      items: Array.from(pack, ([id, row]) => entry(id, row.quantity, row.icon)),
+      items: pack,
     },
     {
       id: 'here',
       label: props.hereLabel ?? (props.storage ? 'In storage' : 'In buffer'),
-      list: props.storage ? 'Available storage inventory' : 'Available buffer inventory',
+      list:
+        props.hereLabel ??
+        (props.storage ? 'Available storage inventory' : 'Available buffer inventory'),
       empty: props.hereLabel ? 'No whole litres · Drop here' : 'Empty · Drop items here',
       items: Object.entries(props.stock ?? {})
         .filter(([id, n]) => allowed.has(id) && n > 0)
@@ -73,7 +99,7 @@ const shelves = computed(() => {
 });
 </script>
 <template>
-  <div class="racks" :class="{ docked: !!dock }" data-testid="stock-view">
+  <div class="racks" :class="{ docked: !!dock, depot: !!layout }" data-testid="stock-view">
     <Teleport
       v-for="shelf in shelves"
       :key="shelf.id"
@@ -92,22 +118,31 @@ const shelves = computed(() => {
           }}</strong
         >
         <InventoryGrid
-          v-if="shelf.items.length"
+          v-if="shelf.items.length || (shelf.id === 'here' && layout?.length)"
+          :layout="shelf.id === 'here' ? layout : undefined"
+          :reorder="shelf.id === 'here' && reorder"
+          :arranging="shelf.id === 'here' && arranging"
+          @move="(id, index) => $emit('move', id, index)"
           :entries="shelf.items"
           :label="shelf.list"
-          :selected="!source || source === shelf.id ? selected : undefined"
+          :selected="
+            !source || source === shelf.id
+              ? (
+                  shelf.items.find((i) => i.id === selected && i.key === selectedKey) ??
+                  shelf.items.find((i) => i.id === selected)
+                )?.key
+              : undefined
+          "
           :test-prefix="'stock-' + shelf.id + '-'"
-          :disabled="disabled"
+          :disabled="disabled || (shelf.id === 'pack' && arranging)"
           :target="(hit) => destination(shelf.id, hit)"
-          @inspect="hover[shelf.id] = $event"
+          :transfer-limit="transferLimit ? (entry) => transferLimit!(entry.id, shelf.id, entry.quantity) : undefined"
           @select="select($event, shelf.id)"
           @pointerdown="shelf.id === 'pack' && reveal()"
-          @drop="$emit('transfer', $event, shelf.id)"
+          @drop="(key, index, shortcut) => select(key, shelf.id, true, index, shortcut)"
         />
-        <p v-else>{{ shelf.empty }}</p>
-        <small v-if="shelf.items.length">{{
-          hover[shelf.id] || shelf.items.find((i) => i.id === selected)?.name || 'Tap or drag'
-        }}</small>
+        <p v-else-if="shelf.id !== 'here' || !layout">{{ shelf.empty }}</p>
+        <p v-if="shelf.id === 'here' && layout && !layout.length">No items in this category</p>
       </section>
     </Teleport>
   </div>
@@ -115,7 +150,8 @@ const shelves = computed(() => {
 <style scoped>
 .racks {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* Keep transfer targets beside each other. Vertical swipes scroll the pack. */
+  grid-template-columns: min(64%, clamp(158px, calc(25% + 5.25px), 216px)) minmax(0, 1fr);
   gap: 7px;
   min-width: 0;
   font: 13px system-ui;
@@ -160,7 +196,6 @@ const shelves = computed(() => {
   color: #b3ddeb;
   margin-bottom: 4px;
 }
-.inventory-shelf small,
 .inventory-shelf p {
   display: block;
   font-size: 12px;
@@ -168,9 +203,21 @@ const shelves = computed(() => {
   margin: 3px 0 0;
   overflow-wrap: anywhere;
 }
-.inventory-shelf small {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.depot:not(.docked) :deep(.pack-grid) {
+  max-height: 174px;
+}
+.depot .inventory-shelf {
+  container-type: inline-size;
+}
+.depot:not(.docked) .inventory-shelf :deep(.positioned) {
+  max-height: calc(100cqw - 4px);
+}
+@container (min-width:460px) {
+  .depot .inventory-shelf :deep(.bank) {
+    max-height: calc((100cqw - 12px) / 3);
+  }
+  .depot :deep(.bank ul) {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+  }
 }
 </style>

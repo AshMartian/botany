@@ -4,7 +4,7 @@ import { FALLBACK_ITEM_ICON } from '@/models/inventory/ItemIconRegistry';
 defineProps<{ id: string; name: string; quantity: number; icon?: string; decorative?: boolean }>();
 </script>
 <template>
-  <span class="item-image-container" :class="{decorative}">
+  <span class="item-image-container" :class="{ decorative }">
     <img
       v-if="icon"
       :data-item-id="id"
@@ -49,6 +49,11 @@ defineProps<{ id: string; name: string; quantity: number; icon?: string; decorat
   max-height: 80%;
   filter: drop-shadow(0 2px 4px #0008);
   user-select: none;
+}
+.item-image-container.decorative .item-image {
+  width: 80%;
+  height: 80%;
+  object-fit: contain;
 }
 .item-quantity {
   position: absolute;

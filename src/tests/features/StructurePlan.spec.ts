@@ -75,11 +75,11 @@ it('browses a replicator without issuing an order and takes stock only on reques
   expect(ui.getByTestId('structure-plan').dataset.feature).toBe('cargo');
   expect(ui.getAllByTestId('building-inspector')).toHaveLength(1);
   expect(ui.getByRole('tab', { name: 'Inventory' }).getAttribute('aria-selected')).toBe('true');
-  expect((ui.getByRole('spinbutton', { name: 'Quantity' }) as HTMLInputElement).value).toBe('1');
+  expect(ui.queryByRole('spinbutton', { name: 'Quantity' })).toBeNull();
   await fireEvent.click(ui.getByTestId('stock-here-iron'));
   expect(orders).not.toHaveBeenCalled();
   expect(move).not.toHaveBeenCalled();
-  await fireEvent.click(ui.getByRole('button', { name: 'Take to pack' }));
+  await fireEvent.click(ui.getByTestId('stock-here-iron'), { ctrlKey: true });
   expect(move).toHaveBeenCalledWith('station', 'iron', 1, 'withdraw');
   await select('recipe');
   expect((ui.getByRole('spinbutton', { name: 'Batches' }) as HTMLInputElement).value).toBe('4');

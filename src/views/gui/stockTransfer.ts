@@ -1,6 +1,17 @@
 import { computed } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
 import { productionItem } from '@/models/machines/Production';
-import { planInventoryAddition, useInventoryStore } from '@/stores/inventoryStore';
+import {
+  planInventoryAddition,
+  useInventoryStore,
+  type InventoryItemWithPosition,
+} from '@/stores/inventoryStore';
+
+export interface StockMove {
+  stack?: InventoryItemWithPosition;
+  slot?: number;
+  quantity?: number;
+}
 
 // Mirrors the largest single transaction accepted by productionStore.transfer.
 // The store rechecks stock and capacity in its durable transaction.
@@ -35,12 +46,20 @@ export function useStockTransferLimits(
     ).added;
   }
 
-  function planDrop(id: string, source: 'pack' | 'here', requested: number) {
+  function planDrop(
+    id: string,
+    source: 'pack' | 'here',
+    requested: number,
+    stack?: { quantity: number }
+  ) {
     const direction: 'deposit' | 'withdraw' = source === 'pack' ? 'deposit' : 'withdraw';
     if (!Number.isInteger(requested) || requested < 1) {
       return { direction, quantity: 0, reason: 'Enter a whole quantity above zero.' };
     }
-    const limit = source === 'pack' ? loadLimit(id) : collectLimit(id);
+    const limit =
+      source === 'pack'
+        ? Math.min(loadLimit(id), stack?.quantity ?? MAX_TRANSFER)
+        : collectLimit(id);
     const quantity = Math.min(requested, limit);
     let reason = '';
     if (!quantity) {
@@ -56,4 +75,18 @@ export function useStockTransferLimits(
   }
 
   return { carried, protectedSpores, loadLimit, collectLimit, planDrop };
+}
+
+// Splits and drags limit deposits to the chosen stack. Bulk moves use the resource total.
+export function transferStock(
+  site: string,
+  item: string,
+  count: number,
+  direction: 'deposit' | 'withdraw',
+  stackId?: string
+) {
+  const production = useProductionStore();
+  return stackId
+    ? production.transfer(site, item, count, direction, undefined, stackId)
+    : production.transfer(site, item, count, direction);
 }

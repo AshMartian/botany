@@ -1046,7 +1046,8 @@ export const useProductionStore = defineStore('production', {
       itemId: string,
       quantity: number,
       direction: 'deposit' | 'withdraw',
-      stillValid?: (draft: ProductionDraft) => boolean
+      stillValid?: (draft: ProductionDraft) => boolean,
+      sourceStackId?: string
     ): Promise<boolean> {
       return this.transact((draft) => {
         // A belt or another job may have changed the offered quick action while queued.
@@ -1077,12 +1078,12 @@ export const useProductionStore = defineStore('production', {
           if (itemId === 'dome_spore' && draft.items.some((i) => i.id === itemId && i.lineage))
             throw Error('Plant inherited spores directly to preserve their traits.');
           const available = draft.items
-            .filter((item) => item.id === itemId)
+            .filter((item) => item.id === itemId && (!sourceStackId || item.stackId === sourceStackId))
             .reduce((n, item) => n + item.quantity, 0);
           if (available < quantity) throw new Error('Not enough items in your inventory.');
           let remaining = quantity;
           for (const item of draft.items) {
-            if (item.id !== itemId) continue;
+            if (item.id !== itemId || (sourceStackId && item.stackId !== sourceStackId)) continue;
             const take = Math.min(remaining, item.quantity);
             item.quantity -= take;
             remaining -= take;

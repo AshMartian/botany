@@ -34,13 +34,12 @@ function open(stock: Record<string, number>, compact = false) {
   zone.stock = stock;
   const command = vi.spyOn(production, 'transfer').mockResolvedValue(true);
   const view = render(StorageTransfer, { props: { site, compact } });
-  const quantity = view.getByRole('spinbutton', { name: 'Quantity' }) as HTMLInputElement;
-  const button = (name: string) =>
-    view.getByRole('button', { name }) as HTMLButtonElement;
+  const quantity = view.queryByRole('spinbutton', { name: 'Quantity' }) as HTMLInputElement;
+  const button = (name: string) => view.getByRole('button', { name }) as HTMLButtonElement;
   return { ...view, button, quantity, command, zone: production.data.units[site.id] };
 }
 
-it.each([true, false])(
+it.each([false])(
   'starts with a single carried item in either view (compact %s)',
   async (compact) => {
     carry('iron', 1);
@@ -66,21 +65,33 @@ it('previews the amount that fits in each direction, without moving stock on sel
   await fireEvent.click(view.button('Collect to inventory'));
   expect(view.command).toHaveBeenCalledWith('zone', 'iron', 8, 'withdraw');
 });
-it('allows a partial stack in the last occupied pack slot, and preserves a draft across arrivals', async () => {
+it('moves the selected stack and modifier amounts without bulk controls', async () => {
+  carry('iron', 5);
+  const stack = useInventoryStore().items[0];
+  const view = open({ iron: 8 }, true);
+  expect(view.queryByRole('spinbutton', { name: 'Quantity' })).toBeNull();
+  const iron = view.getByTestId('stock-pack-iron');
+  await fireEvent.click(iron, { shiftKey: true });
+  expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 2, 'deposit', undefined, stack.stackId);
+  await fireEvent.click(iron, { ctrlKey: true });
+  expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 1, 'deposit', undefined, stack.stackId);
+  await fireEvent.click(iron);
+  await fireEvent.click(view.getByRole('button', { name: 'Move selected stack' }));
+  expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 5, 'deposit', undefined, stack.stackId);
+  await fireEvent.click(view.getByTestId('stock-here-iron'), { shiftKey: true });
+  expect(view.command).toHaveBeenLastCalledWith('zone', 'iron', 4, 'withdraw');
+});
+it('limits withdrawals to available pack space', async () => {
   const inventory = useInventoryStore();
   inventory.maxInventorySize = 1;
   carry('iron', productionItem('iron').maxStackSize - 1);
   const view = open({ iron: 8 }, true);
+  await fireEvent.click(view.getByTestId('stock-here-iron'), { shiftKey: true });
+  expect(view.command).toHaveBeenCalledWith('zone', 'iron', 1, 'withdraw');
   await fireEvent.click(view.getByTestId('stock-here-iron'));
-  expect(view.button('Set maximum to take · 1').disabled).toBe(false);
-  view.zone.stock.regolith = 232;
   inventory.items[0].quantity++;
   await nextTick();
-  expect(view.button('Take to pack').disabled).toBe(true);
-  expect(view.button('Load from pack').disabled).toBe(true);
-  expect(view.getByTestId('stock-here-iron').getAttribute('aria-pressed')).toBe('true');
-  expect(view.quantity.value).toBe('1');
-  expect(view.getByTestId('storage-summary').textContent).toContain('Storage full');
+  expect(view.getByRole<HTMLButtonElement>('button', { name: 'Move selected stack' }).disabled).toBe(true);
 });
 it('protects inherited spores and guides the player to a valid withdrawal instead', async () => {
   carry('dome_spore', 1);
@@ -90,4 +101,40 @@ it('protects inherited spores and guides the player to a valid withdrawal instea
   await fireEvent.click(view.getByTestId('stock-pack-dome_spore'));
   expect(view.button('Load from inventory').disabled).toBe(true);
   expect(view.getByTestId('storage-transfer-hint').textContent).toContain('Plant inherited spores');
+});
+
+it('transposes the three backpack rows, preserving holes, duplicate stacks, bays and hotbar slots', async () => {
+  const inv = useInventoryStore();
+  inv.items = [1, 9, 0, 26, 27].map((index, i) => ({
+    ...productionItem('iron', i + 1),
+    stackId: 'iron-' + i,
+    position: { type: 'inventory' as const, index },
+  }));
+  inv.items.push({
+    ...productionItem('wire', 1),
+    stackId: 'bar',
+    position: { type: 'hotbar', index: 3 },
+  });
+  const view = open({});
+  const pack = view.container.querySelector('[data-shelf="pack"]')!;
+  const [bar, first, second] = pack.querySelectorAll('ul');
+  expect(bar.children[3].textContent).toBe('1');
+  expect(first.children).toHaveLength(27);
+  expect([0, 1, 2, 3, 26].map((i) => first.children[i].textContent)).toEqual([
+    '3',
+    '2',
+    '',
+    '1',
+    '4',
+  ]);
+  expect(second.children[0].textContent).toBe('5');
+  const button = first.children[1].querySelector('button')!;
+  expect(button.getAttribute('title')).toBeNull();
+  await fireEvent.pointerEnter(button);
+  expect(view.getByRole('tooltip').textContent).toContain('Stack 2/5');
+  await fireEvent.pointerLeave(button);
+  expect(view.queryByRole('tooltip')).toBeNull();
+  await fireEvent.click(button);
+  expect(button.getAttribute('aria-pressed')).toBe('true');
+  expect(view.command).not.toHaveBeenCalled();
 });

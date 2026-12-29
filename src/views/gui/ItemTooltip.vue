@@ -1,7 +1,10 @@
 <template>
   <Teleport to="body">
     <div
-      class="item-tooltip" role="tooltip" ref="panel"
+      class="item-tooltip"
+      role="tooltip"
+      :aria-hidden="!show"
+      ref="panel"
       :class="[rarity?.toLowerCase(), show ? 'visible' : 'hidden']"
       :style="position"
     >
@@ -64,18 +67,29 @@ export default defineComponent({
       const rect = props.targetRect;
       if (!rect || !props.show || !panel.value) return;
       const { offsetWidth: width, offsetHeight: height } = panel.value;
-      const left = props.isHotbarItem ? rect.left + (rect.width-width)/2 :
-        rect.right + width + 18 <= window.innerWidth ? rect.right + 10 : rect.left - width - 10;
-      const top = props.isHotbarItem || left < 8
-        ? (rect.top >= height + 18 ? rect.top - height - 10 : rect.bottom + 10)
-        : rect.top + (rect.height-height)/2;
+      const left = props.isHotbarItem
+        ? rect.left + (rect.width - width) / 2
+        : rect.right + width + 18 <= window.innerWidth
+          ? rect.right + 10
+          : rect.left - width - 10;
+      const top =
+        props.isHotbarItem || left < 8
+          ? rect.top >= height + 18
+            ? rect.top - height - 10
+            : rect.bottom + 10
+          : rect.top + (rect.height - height) / 2;
       position.value = {
         left: Math.max(8, Math.min(left, window.innerWidth - width - 8)) + 'px',
         top: Math.max(8, Math.min(top, window.innerHeight - height - 8)) + 'px',
       };
     });
-    const itemClass = computed(() => props.item ? inventoryStore.getItemClass(props.item)
-      : props.entry ? inventoryStore.createItemClassFromId(props.entry.id, props.entry.quantity) : null);
+    const itemClass = computed(() =>
+      props.item
+        ? inventoryStore.getItemClass(props.item)
+        : props.entry
+          ? inventoryStore.createItemClassFromId(props.entry.id, props.entry.quantity)
+          : null
+    );
     const rarity = computed(() => {
       const item = itemClass.value;
       return item && 'getRarity' in item && typeof item.getRarity === 'function'
@@ -85,11 +99,14 @@ export default defineComponent({
     const description = computed(() => {
       const g = props.item?.lineage;
       const text = itemClass.value?.getDescription();
-      return g ? `${text} Generation ${g.generation} · ${g.lobes} lobes · ${Math.round(g.vigor * 100)}% vigor` : text;
+      return g
+        ? `${text} Generation ${g.generation} · ${g.lobes} lobes · ${Math.round(g.vigor * 100)}% vigor`
+        : text;
     });
 
     return {
-      panel, position,
+      panel,
+      position,
       rarity,
       description,
     };
@@ -116,7 +133,7 @@ export default defineComponent({
   pointer-events: none;
   backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.1);
-  transition: opacity .1s ease-out;
+  transition: opacity 0.1s ease-out;
   opacity: 0;
 }
 
@@ -125,7 +142,10 @@ export default defineComponent({
   visibility: visible;
 }
 
-.context {color:#9fe9f5;font-weight:600}
+.context {
+  color: #9fe9f5;
+  font-weight: 600;
+}
 .tooltip-header {
   display: flex;
   justify-content: space-between;

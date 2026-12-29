@@ -61,7 +61,7 @@ for (const screen of [
     );
     await inspector.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('7');
     await inspector.getByRole('tab', { name: 'Inventory', exact: true }).click();
-    await inspector.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('5');
+    await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveCount(0);
     await inspector.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
     const world = page.getByTestId('world-build-view');
     await expect(world).toHaveAttribute('data-camera', 'drone');
@@ -73,9 +73,7 @@ for (const screen of [
       '7'
     );
     await inspector.getByRole('tab', { name: 'Inventory', exact: true }).click();
-    await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveValue(
-      '5'
-    );
+    await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveCount(0);
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await expect(
       inspector.getByRole('button', {
@@ -163,9 +161,7 @@ for (const screen of [
     expect(
       await inspector.locator('.inspector-content').evaluate((el) => el.clientHeight)
     ).toBeGreaterThan(80);
-    await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveValue(
-      '5'
-    );
+    await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`${screen.name}-spatial-inventory.png`) });
     await inspector.getByRole('button', { name: 'Close building inspector', exact: true }).click();
     await expect(world.getByTestId('structure-plan')).toBeHidden();
@@ -450,7 +446,7 @@ for (const profile of [
       ).toBeLessThanOrEqual(16.1);
       await inspector.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('7');
       await press(inspector.getByRole('tab', { name: 'Inventory', exact: true }));
-      await inspector.getByRole('spinbutton', { name: 'Quantity', exact: true }).fill('5');
+      await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveCount(0);
       await press(inspector.getByRole('tab', { name: 'Connections', exact: true }));
       const ports = ['Power in', 'Oxygen pipe in', 'Conveyor in'];
       for (const name of ports) {
@@ -522,9 +518,7 @@ for (const profile of [
         await expect(spatial).toBeHidden();
       }
       await press(inspector.getByRole('tab', { name: 'Inventory', exact: true }));
-      await expect(
-        inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })
-      ).toHaveValue('5');
+      await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveCount(0);
       expect(await stock()).toBe(before);
       expect(errors).toEqual([]);
       await context.close();

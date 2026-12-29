@@ -176,6 +176,7 @@ import EquipmentPreview from './EquipmentPreview.vue';
 import Hotbar from './Hotbar.vue';
 import InventoryItem from './InventoryItem.vue';
 import ItemTooltip from './ItemTooltip.vue';
+import { BAY_SIZE } from './packLayout';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
@@ -232,15 +233,15 @@ export default defineComponent({
     );
     const pages = computed(() =>
       Math.min(
-        Math.ceil(inventoryStore.maxInventorySize / 27),
+        Math.ceil(inventoryStore.maxInventorySize / BAY_SIZE),
         Math.max(
           1,
-          ...inventoryStore.inventoryItems.map((i) => Math.floor(i.position.index / 27) + 1)
+          ...inventoryStore.inventoryItems.map((i) => Math.floor(i.position.index / BAY_SIZE) + 1)
         )
       )
     );
     const indices = computed(() =>
-      Array.from({ length: 27 }, (_, i) => (Math.min(page.value, pages.value) - 1) * 27 + i + 1)
+      Array.from({ length: BAY_SIZE }, (_, i) => (Math.min(page.value, pages.value) - 1) * BAY_SIZE + i + 1)
     );
     const slots: EquipmentSlot[] = ['hand', 'back', 'armor'];
     const selectedGear = computed(() => {
@@ -349,26 +350,7 @@ export default defineComponent({
 
       // Handle shift-click for stack splitting
       if ((event.shiftKey || event.ctrlKey) && item.stackable && item.quantity > 1) {
-        const newQuantity = event.shiftKey ? Math.floor(item.quantity / 2) : 1;
-        const remainingQuantity = item.quantity - newQuantity;
-
-        // Find first empty inventory slot
-        let emptySlotIndex = 0;
-        while (
-          getItemAtPosition('inventory', emptySlotIndex) &&
-          emptySlotIndex < inventoryStore.maxInventorySize
-        ) {
-          emptySlotIndex++;
-        }
-
-        if (emptySlotIndex < inventoryStore.maxInventorySize) {
-          await inventoryStore.updateItemQuantity(playerId.value, item.stackId, remainingQuantity);
-
-          await inventoryStore.addSplitStack(playerId.value, item, newQuantity, {
-            type: 'inventory',
-            index: emptySlotIndex,
-          });
-        }
+        await inventoryStore.splitStack(playerId.value, item.stackId, event.ctrlKey ? 'one' : 'half');
         return;
       }
 
@@ -837,7 +819,34 @@ export default defineComponent({
   }
 }
 @media (max-height: 540px) and (min-width: 600px) {
+  /* The hotbar is a drop target. Scroll equipment and the bay independently
+     so a held item never has to cross the bottom of the viewport. */
+  .inventory-panel {
+    display: flex;
+    flex-direction: column;
+    height: calc(100dvh - 24px);
+  }
+  .inventory-panel .terra-navigation {
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+  }
+  .inventory-header {flex: none}
+  .pack {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .inventory-content, .fittings {
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: thin;
+  }
+  .inventory-content {flex: 1}
+  .inventory-hotbar-container {flex: none; padding-top: 5px}
   .layout {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
     display: grid;
     grid-template-columns: 30% minmax(0, 1fr);
   }

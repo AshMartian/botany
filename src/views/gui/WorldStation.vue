@@ -11,7 +11,7 @@ import BiologyPanel from './BiologyPanel.vue';
 import AtmosphericPanel from './AtmosphericPanel.vue';
 import { atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
 import StockView from './StockView.vue';
-import { useStockTransferLimits } from './stockTransfer';
+import { transferStock, useStockTransferLimits, type StockMove } from './stockTransfer';
 import StorageTransfer from './StorageTransfer.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -88,16 +88,21 @@ function selectStock(item: string, shelf?: 'pack' | 'here') {
   itemId.value = item;
   message.value = '';
 }
-function dropStock(item: string, shelf: 'pack' | 'here') {
+function dropStock(item: string, shelf: 'pack' | 'here', gesture: StockMove) {
   if (!moving.value || pending.value || !production.ready || !options.value.includes(item)) return;
   selectStock(item, shelf);
-  const { quantity, direction, reason } = planDrop(item, shelf, amount.value);
+  const { quantity, direction, reason } = planDrop(
+    item,
+    shelf,
+    gesture.quantity ?? amount.value,
+    gesture.stack
+  );
   if (!quantity) {
     message.value = reason;
     return;
   }
   amount.value = quantity;
-  return transfer(item, quantity, direction, true);
+  return transfer(item, quantity, direction, true, gesture.stack?.stackId);
 }
 const collectable = computed(() => (moving.value ? collectLimit(itemId.value) : 0));
 const validAmount = computed(
@@ -186,14 +191,15 @@ async function transfer(
   item: string,
   q: number,
   direction: 'deposit' | 'withdraw',
-  dropped = false
+  dropped = false,
+  stackId?: string
 ) {
   if (pending.value || !production.ready) return;
   const id = props.site.id;
   pending.value = 'transfer';
   message.value = '';
   try {
-    const ok = await production.transfer(id, item, q, direction);
+    const ok = await transferStock(id, item, q, direction, stackId);
     if (id === props.site.id)
       message.value =
         ok && dropped

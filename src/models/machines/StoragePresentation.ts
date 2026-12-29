@@ -3,7 +3,7 @@ import { bufferCapacity, type ProductionSite, type ProductionState } from './Pro
 /** One visual vocabulary for sealed storage crates and the inventory console. */
 export const STORAGE_GROUPS = [
   { id: 'minerals', label: 'Minerals', color: '#edaa66' },
-  { id: 'volatiles', label: 'Water & ice', color: '#72d7f2' },
+  { id: 'volatiles', label: 'Fluids & ice', color: '#72d7f2' },
   { id: 'components', label: 'Components', color: '#a6dc89' },
 ] as const;
 export type StorageGroup = (typeof STORAGE_GROUPS)[number]['id'];

@@ -422,7 +422,7 @@ import {
 } from '@/models/machines/Production';
 import { terrRole } from '@/models/machines/Fleet';
 import { polarSurfaceAt } from '@/models/terrain/PolarBiome';
-import { useStockTransferLimits } from './stockTransfer';
+import { transferStock, useStockTransferLimits, type StockMove } from './stockTransfer';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useTransitStore } from '@/stores/transitStore';
 defineProps<{ sharedQueue?: boolean }>();
@@ -500,13 +500,13 @@ const transferInFlight = ref(false),
 // Background commits share the durable queue, but must not disable a pointer target
 // between pointerdown/up. Only the player's own transfer locks these buttons.
 const transferBlocked = computed(() => transferInFlight.value);
-async function transferItems(direction: 'deposit' | 'withdraw') {
+async function transferItems(direction: 'deposit' | 'withdraw',stackId?:string) {
   const current = site.value;
   if (!current || transferInFlight.value) return;
   transferInFlight.value = true;
   transferMessage.value = '';
   try {
-    await production.transfer(current.id, resource.value, quantity.value, direction);
+    await transferStock(current.id, resource.value, quantity.value, direction, stackId);
     transferMessage.value = production.message;
   } catch (error) {
     transferMessage.value =
@@ -531,16 +531,16 @@ function selectStock(id: string, source: 'pack' | 'here') {
   const limit = source === 'pack' ? loadLimit.value : collectLimit.value;
   quantity.value = Math.min(limit || 1, validQuantity.value ? quantity.value : 1);
 }
-function dropStock(id: string, source: 'pack' | 'here') {
+function dropStock(id: string, source: 'pack' | 'here',gesture:StockMove) {
   if (transferBlocked.value) return;
-  const plan = stockLimits.planDrop(id, source, quantity.value);
+  const plan = stockLimits.planDrop(id, source, gesture.quantity ?? quantity.value,gesture.stack);
   if (!plan.quantity) {
     transferMessage.value = plan.reason;
     return;
   }
   selectStock(id, source);
   quantity.value = plan.quantity;
-  void transferItems(plan.direction);
+  void transferItems(plan.direction,gesture.stack?.stackId);
 }
 const selectedRecipe = computed(() => CraftingRegistry.getById(recipeId.value));
 const processor = computed(

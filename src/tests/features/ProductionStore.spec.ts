@@ -147,3 +147,18 @@ it('protects active road stops, manual route and cargo until the vehicle exits t
   expect(await p.setAutopilot('rig', false)).toBe(true);
   expect(p.data.units.rig.destinationId).toBe('depot');
 });
+
+it('transfers only the requested pack stack and rejects stale or oversized stack requests', async () => {
+  const production = useProductionStore(), inventory = useInventoryStore();
+  await production.load();
+  await inventory.addItem('production-console', new Regolith(25));
+  const first = inventory.items[0], second = inventory.items[1];
+  expect(second).toBeTruthy();
+  const original = inventory.items.map((item) => ({ id: item.stackId, quantity: item.quantity }));
+  expect(await production.transfer('b', 'regolith', second.quantity + 1, 'deposit', undefined, second.stackId)).toBe(false);
+  expect(inventory.items.map((item) => ({ id: item.stackId, quantity: item.quantity }))).toEqual(original);
+  expect(await production.transfer('b', 'regolith', 1, 'deposit', undefined, second.stackId)).toBe(true);
+  expect(inventory.items.find((item) => item.stackId === first.stackId)?.quantity).toBe(first.quantity);
+  expect(inventory.items.find((item) => item.stackId === second.stackId)?.quantity).toBe(second.quantity - 1);
+  expect(production.data.units.b.stock.regolith).toBe(1);
+});

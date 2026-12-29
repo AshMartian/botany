@@ -41,6 +41,31 @@ describe('Inventory Persistence across reloads', () => {
     setActivePinia(createPinia());
   });
 
+  test('stack splits are atomic, reject full packs and recombine through the same move action', async () => {
+    const pack = useInventoryStore();
+    await pack.initializeInventory(PLAYER_ID);
+    await pack.addItem(PLAYER_ID, new Iron(5));
+    const id = pack.items[0].stackId;
+    dbPutMock.mockClear();
+    pack.maxInventorySize = 1;
+    expect(await pack.splitStack(PLAYER_ID, id)).toBe(false);
+    expect(dbPutMock).not.toHaveBeenCalled();
+    pack.maxInventorySize = 2;
+    dbPutMock.mockRejectedValueOnce(new Error('Storage unavailable'));
+    expect(await pack.splitStack(PLAYER_ID, id)).toBe(false);
+    expect(pack.items.map(i => i.quantity)).toEqual([5]);
+    dbPutMock.mockClear();
+    expect(await pack.splitStack(PLAYER_ID, id)).toBe(true);
+    expect(dbPutMock).toHaveBeenCalledTimes(1);
+    expect(pack.items.map(i => i.quantity)).toEqual([3, 2]);
+    setActivePinia(createPinia());
+    const reloaded = useInventoryStore();
+    await reloaded.initializeInventory(PLAYER_ID);
+    expect(reloaded.items.map(i => i.quantity)).toEqual([3, 2]);
+    await reloaded.moveItem(PLAYER_ID, reloaded.items[1].stackId, { type: 'inventory', index: 0 });
+    expect(reloaded.items).toMatchObject([{ stackId: id, quantity: 5 }]);
+  });
+
   test('persists added items (Regolith, Iron) and restores items, quantities, stackIds, and slot positions on fresh store reload', async () => {
     const store1 = useInventoryStore();
     await store1.initializeInventory(PLAYER_ID);

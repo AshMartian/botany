@@ -45,31 +45,25 @@ it.each(['replicator_01', 'storage_depot_01', 'rover_pad_01', 'moxie_01'])(
     const target = site(blueprintId);
     const view = render(BuildingInventoryPanel, { props: { site: target } });
     expect(view.getAllByTestId('storage-transfer')).toHaveLength(1);
-    expect((view.getByRole('spinbutton', { name: 'Quantity' }) as HTMLInputElement).value).toBe(
-      '1'
-    );
+    expect(view.queryByRole('spinbutton', { name: 'Quantity' })).toBeNull();
     expect(
       view.getByText(blueprintId === 'storage_depot_01' ? 'In storage' : 'In buffer')
     ).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Increase Quantity by 5' })).toBeTruthy();
-    expect(view.getByRole('button', { name: 'Increase Quantity by 100' })).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Move selected stack' })).toBeTruthy();
   }
 );
-it('keeps transfer selection, source and quantity across arrivals and closing/reopening', async () => {
+it('keeps transfer selection and source across arrivals and closing/reopening', async () => {
   const target = site();
   const draft = useBuildingInspectorStore().session(target.id).inventory;
   Object.assign(draft, { item: 'iron', quantity: 7, source: 'withdraw' });
   unitFor(useProductionStore().data, target.id).stock.iron = 20;
   const first = render(BuildingInventoryPanel, { props: { site: target } });
-  await fireEvent.update(first.getByRole('spinbutton', { name: 'Quantity' }), '9');
   unitFor(useProductionStore().data, target.id).stock.iron = 23;
   await nextTick();
-  expect(draft).toEqual({ item: 'iron', quantity: 9, source: 'withdraw' });
+  expect(draft).toEqual({ item: 'iron', quantity: 7, source: 'withdraw' });
   first.unmount();
   const second = render(BuildingInventoryPanel, { props: { site: target } });
-  expect((second.getByRole('spinbutton', { name: 'Quantity' }) as HTMLInputElement).value).toBe(
-    '9'
-  );
+  expect(second.queryByRole('spinbutton', { name: 'Quantity' })).toBeNull();
   expect(second.getByTestId('stock-here-iron').getAttribute('aria-pressed')).toBe('true');
 });
 it('does not offer invalid inventories or arbitrary Service Depot deposits', async () => {
@@ -79,7 +73,7 @@ it('does not offer invalid inventories or arbitrary Service Depot deposits', asy
   await carry('iron', 4);
   const view = render(BuildingInventoryPanel, { props: { site: site('rover_pad_01') } });
   expect(view.queryByTestId('stock-pack-iron')).toBeNull();
-  expect((view.getByRole('button', { name: 'Load from pack' }) as HTMLButtonElement).disabled).toBe(
+  expect((view.getByRole('button', { name: 'Move selected stack' }) as HTMLButtonElement).disabled).toBe(
     true
   );
 });
@@ -95,10 +89,7 @@ it('exposes cargo as withdraw-only and delegates recovery safeguards to the actu
   });
   const view = render(BuildingInventoryPanel, { props: { site: target } });
   expect(view.getByText('Cargo · 4 items')).toBeTruthy();
-  expect((view.getByRole('button', { name: 'Load from pack' }) as HTMLButtonElement).disabled).toBe(
-    true
-  );
-  await fireEvent.click(view.getByRole('button', { name: 'Take to pack' }));
+  await fireEvent.click(view.getByTestId('stock-here-iron'), { ctrlKey: true });
   await waitFor(() => expect(transfer).toHaveBeenCalledWith(target.id, 'iron', 1, 'withdraw'));
   expect(view.getByRole('status').textContent).toContain('exits the road');
   expect(p.data.units[target.id].cargo?.quantity).toBe(4);

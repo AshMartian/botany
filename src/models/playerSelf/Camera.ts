@@ -36,6 +36,7 @@ export default class Camera {
   actualDistance: number;
   private readonly machine = useMachineStore();
   private followingWorkshop = false;
+  private inspectorSide = 0;
   player: Player | null; // Allow null if player might not exist
   // Leave the lower edge free for the touch strip and keep the pilot out of the jump target.
   private readonly touch = useAppStore().isMobile;
@@ -194,11 +195,14 @@ export default class Camera {
     const halfHeight = distance * Math.tan(camera.fov / 2);
     const aspect = engine.getRenderWidth() / Math.max(1, engine.getRenderHeight());
     const panelWidth = Math.min(window.innerWidth * 0.42, 500) + 12;
+    const drawer = this.machine.isOpen && this.machine.activeBlueprintId !== 'terr_a' && !portrait;
+    const drawerTarget = drawer ? halfHeight * aspect * (panelWidth / window.innerWidth) : 0;
+    this.inspectorSide = Scalar.Lerp(this.inspectorSide, drawerTarget, 1 - Math.pow(0.8, frames));
     const side = workshop
       ? portrait
         ? 0
         : -halfHeight * aspect * (panelWidth / window.innerWidth)
-      : this.shoulderX * (1 - 0.94 * this.doorway);
+      : this.shoulderX * (1 - 0.94 * this.doorway) + this.inspectorSide;
     const up = workshop
       ? portrait
         ? halfHeight * 0.32
