@@ -114,7 +114,7 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
       await expect(page.locator('section.world')).toHaveCount(0);
     } else if (exit === 'escape') await page.keyboard.press('Escape');
     else if (info.project.use.hasTouch) {
-      for (const name of ['Rotate', 'Cancel'])
+      for (const name of ['Rotate left', 'Rotate right', 'Cancel'])
         await controls.getByRole('button', { name }).tap({ timeout: 5000 });
     } else {
       // With pointer lock the mouse targets the canvas, not the HUD buttons.

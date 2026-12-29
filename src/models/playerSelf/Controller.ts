@@ -1,3 +1,5 @@
+import { placementTurnKey } from '@/services/PlacementRotation';
+import { activePlacement } from '@/services/BuildingPlacementService';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { PointerLook } from './PointerLook';
 import { crosshairService } from '@/services/CrosshairService';
@@ -143,6 +145,14 @@ export default class Controller {
       return;
     }
     if (event.repeat) return;
+    if (buildings.isPlacing && event.shiftKey) {
+      const turn = placementTurnKey(event);
+      if (turn !== undefined) {
+        event.preventDefault();
+        activePlacement()?.rotateGhost(turn);
+        return;
+      }
+    }
     if (code === 'KeyB') {
       event.preventDefault();
       if (event.shiftKey && !buildings.isPlacing) buildings.toggleBuildMode();

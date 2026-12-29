@@ -43,7 +43,7 @@ test('placement explanation stays inside the action dock and away from the retic
     expect(r.y).toBeGreaterThanOrEqual(p.y);
     expect(r.y + r.height).toBeLessThanOrEqual(p.y + p.height);
     expect(r.x).toBeGreaterThan((page.viewportSize()?.width ?? 0) / 2 + 10);
-    for (const label of ['Cancel', 'Rotate']) {
+    for (const label of ['Cancel', 'Rotate left', 'Rotate right']) {
       const button = prompt.getByRole('button', { name: label });
       await expect(button).toBeInViewport({ ratio: 0.99 });
       expect(
