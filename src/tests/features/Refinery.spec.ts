@@ -1,3 +1,4 @@
+import { extendConstructionNetwork } from '@/models/machines/ConstructionNetwork';
 import { it, expect } from 'vitest';
 import {
   newProduction,
@@ -142,3 +143,46 @@ it('meters continuous Regolith independently of wet feed, leaving room for the p
   expect(f.mill().stock.iron).toBe(1);
   expect(f.mill().stock.regolith).toBe(30);
 });
+
+it.each([true, false])(
+  'adds the missing stage of a planned belt once (Refinery first: %s)',
+  (millFirst) => {
+    const state = newProduction();
+    const line = {
+      id: 'belt',
+      kind: 'belt' as const,
+      from: 'source',
+      to: 'store',
+      sections: 2,
+      bends: [],
+      item: 'iron',
+      paused: false,
+      fast: false,
+      progress: 0,
+      reserve: 0,
+    };
+    const required = { iron: 2, wire: 2 };
+    state.lineSites = { belt: { line, required, delivered: {} } };
+    state.buildFreight = [
+      { siteId: 'belt', cost: required, area: ['belt'], jobs: [], pack: {}, stores: [] },
+    ];
+    const store = { ...bench, id: 'store', blueprintId: 'storage_depot_01' };
+    const [first, second] = millFirst ? [mill, bench] : [bench, mill];
+    const live = [store, first];
+    const discover = () => extendConstructionNetwork(state, live, { x: 0, z: 0 }, 10, {}, true);
+    discover();
+    const jobs = state.buildFreight[0].jobs;
+    expect(jobs.map((j) => j.id)).toEqual([first.id]);
+    const before = JSON.stringify(state.units[first.id]);
+    live.push(second);
+    discover();
+    expect(state.units.mill.recipeId).toMatch(/^refine_iron/);
+    expect(state.units.bench.recipeId).toBe('craft_wire');
+    expect(JSON.stringify(state.units[first.id])).toBe(before);
+    expect(jobs.map((j) => j.id)).toEqual([first.id, second.id]);
+    live.push({ ...second, id: 'extra' });
+    discover();
+    expect(jobs).toHaveLength(2);
+    expect(state.units.extra?.batches ?? 0).toBe(0);
+  }
+);

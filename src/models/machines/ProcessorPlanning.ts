@@ -39,6 +39,9 @@ export function planProcessorOrders(...args: Parameters<typeof constructionSuppl
     polar,
     siteId
   );
+  // Never advertise a placeholder buffer as a destination for freight.
+  // A ghost site can still reserve its other jobs while a station is missing.
+  const unmatched = new Set<(typeof plan.planned)[number]>();
   for (const step of plan.planned) {
     if (step.index >= 0) continue;
     const refining = isRefineryRecipe(step.recipeId);
@@ -53,6 +56,7 @@ export function planProcessorOrders(...args: Parameters<typeof constructionSuppl
       )
       .sort((a, b) => loads.get(a.id)! - loads.get(b.id)!)[0];
     if (!target) {
+      unmatched.add(step);
       plan.issues.push(
         refining
           ? 'Build or enable a Refinery. Wet recovery needs Regolith mode on.'
@@ -65,5 +69,10 @@ export function planProcessorOrders(...args: Parameters<typeof constructionSuppl
     loads.set(step.id, count);
     if (count > MAX_UPCOMING_ORDERS + 1) plan.issues.push('Machine queue full · ' + target.id);
   }
-  return plan;
+  return {
+    ...plan,
+    steps: plan.steps.filter((step) => !unmatched.has(step)),
+    planned: plan.planned.filter((step) => !unmatched.has(step)),
+    canScheduleSite: plan.issues.length === unmatched.size,
+  };
 }

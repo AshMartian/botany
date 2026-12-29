@@ -743,7 +743,7 @@ export const useProductionStore = defineStore('production', {
         const site = workAt(state, id);
         if (!site || site.sealing) throw Error('Site changed.');
         const plan = this.worksitePlan(site, draft);
-        if (!plan.issues.length && plan.planned.length) enqueueSupply(state, plan.planned);
+        if (plan.canScheduleSite && plan.planned.length) enqueueSupply(state, plan.planned);
         const request = {
           siteId: id,
           area: [...plan.area, id],

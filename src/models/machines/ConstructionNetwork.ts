@@ -1,3 +1,4 @@
+import { isRefineryRecipe } from '../building/CraftingRecipe';
 import { eligibleHauler, startBuildFreight } from './BuildFreight';
 import { planProcessorOrders } from './ProcessorPlanning';
 import { enqueueSupply } from './ConstructionSupply';
@@ -53,7 +54,6 @@ export function extendConstructionNetwork(
     if (nearby.some((s) => eligibleHauler(state, s, disabled)))
       startBuildFreight(state, nearby, request, disabled);
     if (
-      request.jobs.length ||
       !nearby.some(
         (s) =>
           s.blueprintId === 'refinery_01' ||
@@ -82,8 +82,13 @@ export function extendConstructionNetwork(
       {},
       request.siteId
     );
-    if (plan.issues.length) continue;
-    if (plan.planned.length) enqueueSupply(state, plan.planned);
-    request.jobs = plan.steps.map(({ id, recipeId }) => ({ id, recipeId }));
+    if (!plan.canScheduleSite) continue;
+    // Only the missing production stage may join an existing delivery.
+    // A completed batch might still be on a truck or waiting for pickup.
+    const scheduled = new Set(request.jobs.map((j) => isRefineryRecipe(j.recipeId)));
+    const unclaimed = plan.steps.filter((s) => !scheduled.has(isRefineryRecipe(s.recipeId)));
+    const jobs = unclaimed.filter((s) => s.stage === 'planned');
+    if (jobs.length) enqueueSupply(state, jobs);
+    for (const { id, recipeId } of unclaimed) request.jobs.push({ id, recipeId });
   }
 }
