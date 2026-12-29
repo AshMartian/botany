@@ -68,6 +68,7 @@ const buffers = [
   'storage_depot_01',
   'industrial_factory_01',
   'replicator_01',
+  'refinery_01',
   'excavator_01',
   'polar_harvester_01',
   'moxie_01',
@@ -77,7 +78,10 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
   if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
-    return [EXTRACTOR, TANK, PIPE].includes(id) || (!source && [FARM, SEEDER].includes(id));
+    return (
+      [EXTRACTOR, TANK, PIPE].includes(id) ||
+      (!source && [FARM, SEEDER, 'refinery_01'].includes(id))
+    );
   const def = MachineRegistry.get(id);
   return (
     id === pylon || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
@@ -196,8 +200,16 @@ export function quoteLine(
     if (!a || !port(line.kind, a.blueprintId, true, line.item)) return 'Choose a starting port.';
     if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
+    if (line.kind === 'pipe' && b.blueprintId === 'refinery_01' && a.blueprintId !== TANK)
+      return 'Connect a Water Tank directly to the Refinery.';
     if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
       return 'Pumps need a junction or tank between them.';
+    if (
+      line.kind === 'belt' &&
+      b.blueprintId === 'refinery_01' &&
+      !['water', 'iron_ore', 'silica_ore', 'regolith'].includes(line.item)
+    )
+      return 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.';
     if (line.kind === 'belt' && b.blueprintId === 'rover_pad_01' && line.item !== 'maintenance_kit')
       return 'Service depots accept Maintenance Kits only.';
     if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)

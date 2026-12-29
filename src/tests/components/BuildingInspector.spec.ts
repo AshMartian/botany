@@ -108,17 +108,17 @@ it('mounts one hauler service controller and keeps charging priority stable acro
 
 it('follows queue promotion for clean orders and preserves a hand-edited draft', async () => {
   const p = useProductionStore();
-  p.data.units[site.id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 2, progress: 0 };
+  p.data.units[site.id] = { stock: {}, recipeId: 'craft_wire', batches: 2, progress: 0 };
   const view = render(WorldStation, { props: { site } });
   const state = useBuildingInspectorStore().session(site.id);
-  p.data.units[site.id] = { stock: {}, recipeId: 'refine_silica_ore', batches: 4, progress: 0 };
+  p.data.units[site.id] = { stock: {}, recipeId: 'craft_silicon_wafer', batches: 4, progress: 0 };
   await nextTick();
-  expect(state.order.recipe).toBe('refine_silica_ore');
+  expect(state.order.recipe).toBe('craft_silicon_wafer');
   expect(state.order.batches).toBe(4);
   await fireEvent.update(view.getByRole('spinbutton', { name: 'Batches' }), '9');
-  p.data.units[site.id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 1, progress: 0 };
+  p.data.units[site.id] = { stock: {}, recipeId: 'craft_wire', batches: 1, progress: 0 };
   await nextTick();
-  expect(state.order.recipe).toBe('refine_silica_ore');
+  expect(state.order.recipe).toBe('craft_silicon_wafer');
   expect(state.order.batches).toBe(9);
 });
 

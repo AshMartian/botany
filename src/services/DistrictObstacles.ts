@@ -30,6 +30,7 @@ type Envelope = [halfX: number, halfZ: number, height: number, offsetZ?: number]
 // alone misses some overhangs and overstates the width of narrow machines.
 const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   replicator: [0.88, 0.6, 2.05],
+  refinery: [1.36, 1.11, 2.61],
   moxie: [1.66, 1.36, 2.23],
   sabatier: [1.66, 1.36, 2.53],
   residential_tower: [4.4, 5.15, 33.2, 0.82],

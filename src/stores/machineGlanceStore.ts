@@ -41,6 +41,7 @@ interface Glance {
 
 // Only take finished output. Leave ingredients, cargo and scheduled pickups in place.
 function outputs(site: ProductionSite, unit: ProductionUnit) {
+  if (site.blueprintId === 'refinery_01') return ['iron','silicon','aluminium'];
   if (site.blueprintId === COMPOSTER) return ['soil'];
   if (site.blueprintId === LAB) return ['mycelium_culture', 'dome_spore'];
   if (['excavator_01', 'polar_harvester_01'].includes(site.blueprintId))

@@ -343,10 +343,36 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
   return [
     ...services,
     {
+      blueprintId: 'refinery_01',
+      title: 'Refinery',
+      subtitle: 'Refine ore into Iron or Silicon. Switch to Aluminium for dry Regolith recovery.',
+      category: 'colony',
+      powerDemandKw: 5,
+      internalPowerKw: 5,
+      powerProfile: { demandKw: 5, internalPowerKw: 5 },
+      ports: [
+        { id: 'powerIn', label: 'Power Input', type: 'power', direction: 'in', maxRate: '5 kW' },
+        { id: 'itemIn', label: 'Raw material', type: 'item', direction: 'in', maxRate: '64 items' },
+        {
+          id: 'waterIn',
+          label: 'Tank feed',
+          type: 'fluid',
+          direction: 'in',
+          maxRate: '1 L / batch',
+        },
+        { id: 'itemOut', label: 'Refined metal', type: 'item', direction: 'out', maxRate: '3/min' },
+      ],
+      widgets: [
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        { type: 'action-buttons', actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS] },
+      ],
+    },
+    {
       blueprintId: 'replicator_01',
       title: 'Replicator Fabrication Console',
       subtitle:
-        'Molecular fabricator with a built-in 5 kW Auxiliary RTG bootstrap cell for colony tools, components, and refined Martian feedstock.',
+        'Molecular fabricator with a built-in 5 kW Auxiliary RTG bootstrap cell for colony tools, components, and equipment.',
       category: 'colony',
       powerDemandKw: 5,
       internalPowerKw: 5,
@@ -381,7 +407,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
         {
           type: 'crafting-station',
           filterByBuildingId: 'replicator_01',
-          allowBasicRefining: true,
+          allowBasicRefining: false,
         },
         { type: 'automation-ports' },
         {

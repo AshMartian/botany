@@ -1,5 +1,15 @@
 import { finishBoreRecall, releaseBoreTruck } from '@/models/machines/BoreFreight';
 import { chargeSurveyAtStations, advanceFieldScouts } from '@/services/SurveyOperations';
+import { isRefineryRecipe } from '@/models/building/CraftingRecipe';
+import {
+  starterRefinery,
+  releaseIdleOrder,
+  refiningRecipe,
+  validAutomation,
+  type RefinerySettings,
+  type Metal,
+  metals,
+} from '@/models/machines/Refinery';
 import { editProcessorOrder, type QueueEdit } from '@/models/machines/ProcessorQueue';
 import { extendConstructionNetwork } from '@/models/machines/ConstructionNetwork';
 import { v4 as makeRunId } from 'uuid';
@@ -27,17 +37,15 @@ import {
   sameCost,
   startBuildFreight,
 } from '@/models/machines/BuildFreight';
-import {
-  constructionSupply,
-  enqueueSupply,
-  type SupplyStep,
-} from '@/models/machines/ConstructionSupply';
+import { planProcessorOrders } from '@/models/machines/ProcessorPlanning';
+import { enqueueSupply, type SupplyStep } from '@/models/machines/ConstructionSupply';
 import {
   resizeJunctions,
   tuneJunction,
   type JunctionSide,
 } from '@/models/machines/FactoryJunctions';
 import type { Split as FactoryShare } from '@/models/machines/BranchFlow';
+import { refineryWater } from '@/models/machines/RefineryWater';
 import { productionPower } from '@/models/machines/TransferFlow';
 import { starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
 import * as flowers from './flowerActions';
@@ -46,12 +54,7 @@ import { manageGarden, type GardenAction } from '@/models/biology/Garden';
 import { DOME, LAB, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import { useMaterialStore } from './materialStore';
-import {
-  oreToEngine,
-  ORE_MIN_DRILL_DISTANCE,
-  ORE_DRILL_RANGE,
-} from '@/models/terrain/OreCoordinates';
-import { Vector3 } from '@babylonjs/core';
+import { oreTargetAt } from '@/models/machines/OreTargets';
 import { dispatchFactoryEnergy, regulatedPower } from '@/models/machines/FactoryEnergy';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
 import {
@@ -247,29 +250,19 @@ export const useProductionStore = defineStore('production', {
           unit.status = 'Local regolith work order saved';
           return 'Local regolith work resumed. Ore reserves and previous excavation retained.';
         }
-        const deposit = production.ore?.deposits[depositId];
-        if (!deposit) throw new Error('Survey the underground deposit first.');
-        if (deposit.spent >= deposit.capacity)
+        const row = oreTargetAt(site, production.ore, depositId, unit.oreDepositId);
+        if (!row) throw new Error('Survey the underground deposit first.');
+        if (row.state === 'exhausted')
           throw new Error('This ore reserve is exhausted. Survey a replacement vein.');
-        const target = oreToEngine(deposit);
-        if (!target)
-          throw new Error('Travel back to this deposit’s terrain region before assigning it.');
-        const p = site.globalPosition
-          ? WorldManager.toEngine(
-              new Vector3(site.globalPosition.x, site.globalPosition.y, site.globalPosition.z)
-            )
-          : site.position;
-        const distance = Math.hypot(target.x - p.x, target.z - p.z);
-        if (
-          distance < ORE_MIN_DRILL_DISTANCE ||
-          distance > ORE_DRILL_RANGE ||
-          Math.abs(target.y - p.y) > ORE_DRILL_RANGE
-        )
+        if (row.state === 'away')
+          throw new Error('Survey a local vein in this terrain region.');
+        if (!row.assignable)
           throw new Error(
             'Place Terr-C 6–24 m beside the vein marker and within 24 m vertically. Keep its foundation clear of the deposit.'
           );
-        if (unit.oreDepositId !== depositId) unit.oreCursor = 0;
-        unit.oreDepositId = depositId;
+        if (unit.oreDepositId === row.deposit.id) return 'Current vein retained. Work continues.';
+        unit.oreCursor = 0;
+        unit.oreDepositId = row.deposit.id;
         unit.progress = 0;
         unit.status = 'Ore work order saved · preparing work cycle';
         return 'Ore work order saved. Terr-C will bore access and fill its output buffer; route Terr-D to Storage.';
@@ -655,7 +648,7 @@ export const useProductionStore = defineStore('production', {
       const state = draft?.production ?? this.data;
       const sources = stock.sources();
       const available = materialCounts(draft?.items ?? useInventoryStore().items, state, sources);
-      const plan = constructionSupply(
+      const plan = planProcessorOrders(
         cost,
         available,
         state,
@@ -882,11 +875,64 @@ export const useProductionStore = defineStore('production', {
         return 'Ingredients loaded.';
       });
     },
+    async configureRefinery(
+      id: string,
+      changes: Partial<RefinerySettings>,
+      job?: { goal: Metal; batches: number }
+    ) {
+      return this.transact(({ production }) => {
+        if (this.site(id).blueprintId !== 'refinery_01') throw Error('Choose a Refinery.');
+        const unit = unitFor(production, id);
+        unit.refinery = { ...(unit.refinery ?? starterRefinery), ...changes };
+        if (!validAutomation(unit)) throw Error('Check the Refinery settings.');
+        releaseIdleOrder(unit);
+        if (job) {
+          if (
+            !metals.includes(job.goal) ||
+            !Number.isInteger(job.batches) ||
+            job.batches < 1 ||
+            job.batches > 100
+          )
+            throw Error('Choose a metal and 1–100 batches.');
+          const recipeId = refiningRecipe(job.goal, unit.stock, unit.refinery.allowRegolith);
+          enqueueSupply(production, [
+            { id, index: -1, stage: 'planned', recipeId, batches: job.batches },
+          ]);
+          return 'Added to the Refinery queue.';
+        }
+        return unit.progress ? 'Current batch will finish first.' : 'Refinery updated.';
+      });
+    },
+    async setRepeatRecipe(id: string, recipeId?: string) {
+      return this.transact(({ production }) => {
+        if (this.site(id).blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
+        const unit = unitFor(production, id);
+        const recipe = recipeId && CraftingRegistry.getById(recipeId);
+        if (
+          recipeId !== undefined &&
+          (!recipe ||
+            recipe.retired ||
+            recipe.requiresFactory ||
+            recipe.poweredOnly ||
+            (recipe.level ?? 1) > useColonyStore().level)
+        )
+          throw Error('Choose an unlocked fabrication recipe.');
+        releaseIdleOrder(unit);
+        if (!recipe) {
+          delete unit.repeatRecipe;
+          return 'Repeat off. Any running batch will finish.';
+        }
+        if (!unit.batches) unit.skipBlocked ??= true;
+        unit.repeatRecipe = recipe.id;
+        return 'Repeats when the queue is empty: ' + recipe.name;
+      });
+    },
     async editOrder(id: string, stamp: string, index: number, edit: QueueEdit) {
       return this.transact(({ production }) => {
-        if (this.site(id).blueprintId !== 'replicator_01' || !production.units[id])
+        if (!['replicator_01', 'refinery_01'].includes(this.site(id).blueprintId))
           throw Error('Choose a Replicator.');
-        editProcessorOrder(production.units[id], stamp, index, edit);
+        const unit = unitFor(production, id);
+        editProcessorOrder(unit, stamp, index, edit);
         return 'Queue updated.';
       });
     },
@@ -901,6 +947,8 @@ export const useProductionStore = defineStore('production', {
         if (site.factoryLayout === 1 || production.units[id]?.bays)
           throw Error('Choose a factory bay to place this order.');
         const selected = CraftingRegistry.getById(recipeId);
+        if (batches && isRefineryRecipe(recipeId))
+          throw Error('Choose Iron, Silicon or Aluminium at a Refinery.');
         if (batches && (selected?.poweredOnly || selected?.requiresFactory))
           throw Error('Requires a powered industrial factory bay.');
         const retired = CraftingRegistry.getById(recipeId)?.retired;
@@ -917,6 +965,9 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a recipe and 0–100 batches.');
         const unit = unitFor(production, id);
+        releaseIdleOrder(unit);
+        if (site.blueprintId === 'replicator_01' && batches && !unit.batches)
+          unit.skipBlocked ??= true;
         if (mode === 'append') {
           if (!batches || site.blueprintId !== 'replicator_01')
             throw Error('Choose a Replicator and 1–100 batches.');
@@ -927,6 +978,7 @@ export const useProductionStore = defineStore('production', {
           throw Error('Stop the queued orders before changing recipes.');
         delete unit.upcoming;
         delete unit.queueSlot;
+        delete unit.automatic;
         unit.recipeId = recipeId;
         unit.batches = batches;
         unit.progress = 0;
@@ -1129,6 +1181,7 @@ export const useProductionStore = defineStore('production', {
     },
     async tick(navigation?: () => ProductionNavigation): Promise<void> {
       if (!this.ready || this.busy) return;
+      const colony = useColonyStore();
       const sites = useBuildingStore().placedBuildings;
       if (
         !sites.some((site) =>
@@ -1137,14 +1190,14 @@ export const useProductionStore = defineStore('production', {
         !Object.keys(this.data.biology?.planters ?? {}).length &&
         !Object.keys(this.data.lineSites ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length &&
-        !this.data.surveyEquipment
+        !this.data.surveyEquipment &&
+        !colony.data.refineryDraws
       )
         return;
       const machines = useMachineStore();
       const advanced = await this.transact((draft) => {
         if (draft.production.buildFreight) {
-          const materials = useMaterialStore(),
-            colony = useColonyStore();
+          const materials = useMaterialStore();
           extendConstructionNetwork(
             draft.production,
             sites,
@@ -1186,10 +1239,17 @@ export const useProductionStore = defineStore('production', {
           useColonyStore().level,
           efficiency,
           energy,
-          useColonyStore().data
+          colony.data,
+          refineryWater(draft.production, sites, colony)
         );
         return '';
       }, true);
+      if (
+        advanced &&
+        colony.data.refineryDraws &&
+        colony.data.refineryDraws.id === this.data.refineryReceipt
+      )
+        colony.savePatch({ refineryDraws: null });
       if (advanced && this.data.biology)
         await useBuildingStore().spreadDomes((id) => machines.isMachineEnabled(id));
     },

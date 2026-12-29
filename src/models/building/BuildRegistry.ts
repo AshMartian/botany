@@ -61,6 +61,22 @@ function createStarterBlueprints(): IBuildObject[] {
   return [
     new Replicator(),
     new BuildObject(
+      'refinery_01',
+      'Refinery',
+      'Refine ore into Iron or Silicon, or recover Aluminium from Regolith. Wet refining uses Regolith and Water when ore runs out. Built-in 5 kW RTG · 64 items · 20 seconds per batch.',
+      { Regolith: 5 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        proceduralPreset: 'refinery',
+        footprintRadius: 2,
+        powerDrawKw: 5,
+        tags: ['Refining', 'Ore', 'Automation'],
+      }
+    ),
+    new BuildObject(
       'residential_tower_01',
       'Residential Tower',
       'Four resident berths and a district station. Nearby towers, forests and factories connect within 48 m. Enter the marked airlock.',

@@ -119,10 +119,10 @@ it('does not mark completed batches as user edits or overwrite an edited batch c
   const p = useProductionStore();
   p.ready = true;
   p.data.units[site.id] = {
-    stock: { iron_ore: 9 },
+    stock: { iron: 9 },
     batches: 2,
     progress: 8,
-    recipeId: 'refine_iron_ore',
+    recipeId: 'craft_wire',
     status: 'Processing',
   };
   const view = render(WorldStation, { props: { site } });
@@ -142,26 +142,26 @@ it('keeps ingredient and output routing directional and zero batches delegates t
   const p = useProductionStore();
   p.ready = true;
   p.data.units[site.id] = {
-    stock: { iron_ore: 3 },
+    stock: { iron: 3 },
     batches: 2,
     progress: 8,
-    recipeId: 'refine_iron_ore',
+    recipeId: 'craft_wire',
     status: 'Processing',
   };
   const save = vi.spyOn(p, 'configureProcessor').mockResolvedValue(true);
   const view = render(WorldStation, { props: { site } });
-  await fireEvent.click(view.getByRole('button', { name: 'Feed 3 / 2 Iron Ore' }));
-  await fireEvent.click(view.getByRole('button', { name: 'Send 1 Iron' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Feed 3 / 2 Iron' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Send 3 Wire' }));
   expect(view.emitted().connect).toEqual([
-    ['belt', false, 'iron_ore'],
-    ['belt', true, 'iron'],
+    ['belt', false, 'iron'],
+    ['belt', true, 'wire'],
   ]);
   await fireEvent.update(view.getByLabelText('Batches'), '0');
   const stop = view.getByRole('button', { name: 'Stop order' });
   const form = stop.closest('form');
   if (!form) throw Error('Missing stop order form');
   await fireEvent.submit(form);
-  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron_ore', 0);
+  expect(save).toHaveBeenCalledWith(site.id, 'craft_wire', 0);
 });
 
 it.each([

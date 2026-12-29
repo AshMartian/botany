@@ -174,6 +174,14 @@ export const useQuestStore = defineStore('quests', {
             !!production.data.completed.craft_wire,
         },
         {
+          id: 'refinery',
+          title: 'Build a Refinery',
+          detail:
+            'Dig 5 Regolith and place the Refinery near Terr-B. It has starter power. Choose Aluminium to turn 8 Regolith into one Aluminium for wind parts. The Replicator makes the parts.',
+          blueprintId: 'refinery_01',
+          complete: has('refinery_01'),
+        },
+        {
           id: 'ice-access',
           title: 'Place a Water Extractor',
           detail:
@@ -205,7 +213,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'power',
           title: 'Build your first wind generator',
           detail:
-            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at Terr-B. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Its 18 kW powers Terr-C without silicon or water. Photovoltaic panels are a later silicon-based option.',
+            'Collect loose Iron and pale Aluminium, or recover Aluminium from 8 Regolith per unit at the Refinery. Craft Rotor Blades, Wire and an Alternator for a Wind Turbine. Its 18 kW powers Terr-C without silicon or water. Photovoltaic panels are a later silicon-based option.',
           blueprintId: 'wind_turbine_01',
           fundingMode: 'field-bootstrap',
           complete: generation > 0,
@@ -214,7 +222,7 @@ export const useQuestStore = defineStore('quests', {
           id: 'excavation',
           title: digger ? 'Start the first excavation' : 'Build a Terr-C Excavator',
           detail: digger
-            ? 'Choose a surveyed vein or start a Regolith quarry. Keep Terr-C powered until the first load reaches its buffer.'
+            ? 'Choose Iron Ore, Silica Ore or Regolith in Operate. Terr-C switches to the next reachable vein of that ore automatically. Keep it powered until the first load reaches its buffer.'
             : vein
               ? 'Mark a vein. Place Terr-C 6–24 m from the marker and leave room for a rover. It needs 6 kW.'
               : 'Place Terr-C on clear ground for a Regolith quarry, or scan for a new ore vein first. It needs 6 kW.',
@@ -243,11 +251,11 @@ export const useQuestStore = defineStore('quests', {
         },
         {
           id: 'processing',
-          title: 'Run your first automatic batch',
-          detail: first('replicator_01')
-            ? 'In Orders, load 2 Iron Ore or 2 Silica Ore from your pack. Save one batch. It counts after 20 powered seconds.'
-            : 'Rebuild the Replicator to run an automatic refining order.',
-          blueprintId: 'replicator_01',
+          title: 'Run your first refining batch',
+          detail: first('refinery_01')
+            ? 'Choose Iron or Silicon at the Refinery and load 2 matching ore. Take the output after 20 powered seconds.'
+            : 'Build a Refinery. Choose Iron or Silicon, then load 2 matching ore.',
+          blueprintId: 'refinery_01',
           ...orderTarget('processing'),
           complete: orderDone('processing'),
         },
@@ -501,10 +509,10 @@ export const useQuestStore = defineStore('quests', {
           id: 'ore-refining',
           title: 'Refine both ore types',
           detail:
-            'Optional: move raw ore from storage into Terr-B and complete both automatic recipes. Two Iron Ore make one Iron; two Silica Ore make one Silicon. Each batch takes 20 powered seconds. Wet regolith recipes are low-yield backups and consume scarce water; prefer surveyed ore for expansion.',
+            'At a Refinery, turn 2 Iron Ore into Iron and 2 Silica Ore into Silicon. Disable the wet fallback to save water. Only ore batches count here.',
           chapter: 'deep-resources',
           optional: true,
-          blueprintId: 'replicator_01',
+          blueprintId: 'refinery_01',
           ...orderTarget('ore-refining'),
           complete: orderDone('ore-refining'),
         },
@@ -592,14 +600,15 @@ export const useQuestStore = defineStore('quests', {
         'gather',
         'replicator',
         'first-wire',
+        'refinery',
         'power',
         'ore-survey',
         'field-tools',
         'ore-extraction',
+        'processing',
         'ice-access',
         'water',
         'storage',
-        'processing',
         'grid-reserve',
         'excavation',
         'logistics',

@@ -121,15 +121,12 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
   });
 
   test('executes full multi-step Solar Array Kit chain: Raw Ore/Iron/Silicon -> Wire + Silicon Wafer -> Photovoltaic Cell -> Solar Array Kit', async () => {
-    // Provide actual vein ore plus existing refined material.
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron_ore', 2));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('silica_ore', 2));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 4));
-    await inventoryStore.addItem('player-craft-1', createCraftedItem('silicon', 3));
-
-    // Refine 2 ore per material -> total 5 Iron, 4 Silicon.
-    expect((await buildingStore.craftRecipe('refine_iron_ore')).success).toBe(true);
-    expect((await buildingStore.craftRecipe('refine_silica_ore')).success).toBe(true);
+    // Real smelting and collection are exercised in ResourceEconomy with IndexedDB.
+    // This mock inventory starts with the collected products.
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 5));
+    await inventoryStore.addItem('player-craft-1', createCraftedItem('silicon', 4));
+    expect((await buildingStore.craftRecipe('refine_iron_ore')).success).toBe(false);
+    expect((await buildingStore.craftRecipe('refine_silica_ore')).success).toBe(false);
     expect(buildingStore.getResourceCount('Regolith')).toBe(0);
     expect(buildingStore.getResourceCount('Iron')).toBe(5);
     expect(buildingStore.getResourceCount('Silicon')).toBe(4);
@@ -165,7 +162,13 @@ describe('Multi-Step Crafting Chains & Inventory Build / Place', () => {
 
   test('executes full multi-step Wind Turbine Kit chain and places from inventory consuming 1 kit (not raw resources)', async () => {
     // Terr-B owns the mechanical assembly. The wind route needs no silicon or water.
-    buildingStore.placedBuildings.push({ id: 'bench', blueprintId: 'replicator_01', position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: 'player-craft-1' });
+    buildingStore.placedBuildings.push({
+      id: 'bench',
+      blueprintId: 'replicator_01',
+      position: { x: 0, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+      placedByPlayerId: 'player-craft-1',
+    });
     await inventoryStore.addItem('player-craft-1', createCraftedItem('regolith', 4));
     await inventoryStore.addItem('player-craft-1', createCraftedItem('iron', 8));
     await inventoryStore.addItem('player-craft-1', createCraftedItem('aluminium', 4));

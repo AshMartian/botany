@@ -2,6 +2,7 @@ import { buildBackhoe, deferAuger } from './BackhoeRig';
 import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
 import type { Lineage } from '../biology/Biosphere';
 import { buildArcology } from './Arcology';
+import { buildRefinery } from './RefineryModel';
 import { buildAtmospheric } from './AtmosphericModels';
 import { buildMyceliumDome } from './MyceliumDome';
 import { MachineParts, batchStaticParts, type Point } from './MachineParts';
@@ -867,6 +868,9 @@ export function createProceduralBuilding(
   const palette = createPalette(namePrefix, scene);
 
   switch (preset) {
+    case 'refinery':
+      buildRefinery(root, palette);
+      break;
     case 'moxie':
     case 'sabatier':
       buildAtmospheric(root, preset, palette);

@@ -99,11 +99,12 @@ it('routes through the existing world editor without configuring a processor or 
     save = vi.spyOn(p, 'configureProcessor');
   const before = JSON.stringify(p.data);
   const view = render(ProductionPanel);
-  await fireEvent.click(view.getByRole('button', { name: 'Feed 6 / 2 Iron Ore' }));
-  await fireEvent.click(view.getByRole('button', { name: 'Send 1 Iron' }));
+  await choose(view, 'craft_wire');
+  await fireEvent.click(view.getByRole('button', { name: 'Feed 2 / 2 Iron' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Send 3 Wire' }));
   expect(route.mock.calls.map((c) => c[1])).toEqual([
-    expect.objectContaining({ from: '', to: site.id, item: 'iron_ore' }),
-    expect.objectContaining({ from: site.id, to: '', item: 'iron' }),
+    expect.objectContaining({ from: '', to: site.id, item: 'iron' }),
+    expect.objectContaining({ from: site.id, to: '', item: 'wire' }),
   ]);
   expect(save).not.toHaveBeenCalled();
   expect(JSON.stringify(p.data)).toBe(before);
@@ -119,13 +120,14 @@ it('retains local submission guards while background transactions are active and
       })
   );
   const view = render(ProductionPanel);
+  await choose(view, 'craft_wire');
   await fireEvent.update(view.getByLabelText('Batches'), '0');
   const button = view.getByRole('button', { name: 'Save batch order' }) as HTMLButtonElement;
   expect(button.disabled).toBe(false);
   await fireEvent.submit(required(button.closest('form')));
   await fireEvent.submit(required(button.closest('form')));
   expect(save).toHaveBeenCalledTimes(1);
-  expect(save).toHaveBeenCalledWith(site.id, 'refine_iron_ore', 0);
+  expect(save).toHaveBeenCalledWith(site.id, 'craft_wire', 0);
   finish(true);
   await nextTick();
 });
@@ -143,7 +145,7 @@ it('dismisses inspector information before closing and uses item-class manual cr
   const view = render(MachineMenu);
   await nextTick();
   expect(view.getAllByTestId('building-inspector')).toHaveLength(1);
-  const button = view.getByRole('button', { name: 'Order information' });
+  const button = view.getByRole('button', { name: 'Routing information' });
   await fireEvent.focus(button);
   expect(view.getByRole('tooltip')).toBeTruthy();
   await fireEvent.keyDown(button, { key: 'Escape', code: 'Escape' });
@@ -182,7 +184,7 @@ it('starts with the first complete carried recipe, with manual loading before au
     pack = useInventoryStore();
   delete p.data.units[site.id];
   for (const [item, q] of [
-    ['regolith', 6],
+    ['silicon', 2],
     ['iron_ore', 1],
     ['silica_ore', 2],
   ] as const)
@@ -193,14 +195,14 @@ it('starts with the first complete carried recipe, with manual loading before au
     ).items;
   const view = render(ProductionPanel);
   const picker = view.getByRole('combobox', { name: 'Automatic recipe' });
-  expect(picker.getAttribute('data-value')).toBe('refine_silica_ore');
-  expect(view.getByLabelText('Resource').getAttribute('data-value')).toBe('silica_ore');
+  expect(picker.getAttribute('data-value')).toBe('craft_silicon_wafer');
+  expect(view.getByLabelText('Resource').getAttribute('data-value')).toBe('silicon');
   expect((view.getByLabelText('Quantity') as HTMLInputElement).value).toBe('2');
   const load = view.getByRole('button', { name: 'Load from inventory' });
   expect(load.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const transfer = vi.spyOn(p, 'transfer').mockResolvedValue(true);
   await fireEvent.click(load);
-  expect(transfer).toHaveBeenCalledWith(site.id, 'silica_ore', 2, 'deposit');
+  expect(transfer).toHaveBeenCalledWith(site.id, 'silicon', 2, 'deposit');
   expect(p.data.units[site.id]).toBeUndefined();
 });
 
@@ -211,23 +213,23 @@ it('remembers explicit choices across views per unit, and yields to a new live o
   const other = { ...site, id: 'other-unit' };
   b.placedBuildings.push(other);
   const view = render(ProductionPanel);
-  await choose(view, 'craft_wire');
+  await choose(view, 'craft_rotor_blade');
   machine.openMachine(other.id, other.blueprintId);
   await nextTick();
-  expect(view.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe(
-    'refine_iron_ore'
-  );
+  expect(view.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe('craft_wire');
   await choose(view, 'mix_concrete');
   view.unmount();
   const station = render(WorldStation, { props: { site } });
-  expect(station.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe('craft_wire');
+  expect(station.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe(
+    'craft_rotor_blade'
+  );
   expect(station.getByTestId('production-flow').textContent).toContain('Smelt Iron Ore');
   station.unmount();
-  p.data.units[site.id].recipeId = 'refine_silica_ore';
+  p.data.units[site.id].recipeId = 'craft_silicon_wafer';
   machine.openMachine(site.id, site.blueprintId);
   const reopened = render(ProductionPanel);
   expect(reopened.getByLabelText('Automatic recipe').getAttribute('data-value')).toBe(
-    'refine_silica_ore'
+    'craft_silicon_wafer'
   );
 });
 

@@ -223,7 +223,10 @@ async function craft() {
         </button>
       </div>
       <p>{{ recipe.description }}</p>
-      <p v-if="industrial" role="note">
+      <p v-if="recipe?.requiresBuildingId === 'refinery_01'" role="note">
+        Choose the output at a Refinery. Load the inputs there or connect a conveyor.
+      </p>
+      <p v-else-if="industrial" role="note">
         Industrial process only. Configure this recipe in a powered industrial factory bay<span
           v-if="recipe.batchPowerKw"
         >

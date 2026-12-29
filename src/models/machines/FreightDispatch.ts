@@ -34,7 +34,9 @@ export function freightKey(job: FreightRoute) {
 const key = (id: string, item: string) => JSON.stringify([id, item]);
 const depot = (site: ProductionSite) => site.blueprintId === 'storage_depot_01';
 const processor = (site: ProductionSite) =>
-  site.blueprintId === 'industrial_factory_01' || site.blueprintId === 'replicator_01';
+  site.blueprintId === 'industrial_factory_01' ||
+  site.blueprintId === 'replicator_01' ||
+  site.blueprintId === 'refinery_01';
 
 function add(map: Map<string, number>, id: string, quantity: number) {
   map.set(id, (map.get(id) ?? 0) + quantity);

@@ -91,13 +91,13 @@ it.each(PROCESS_PLANT_IDS)(
       expect(recipe.retired).toBeUndefined();
       expect(recipe.level ?? 1).toBe(1);
       expect(
-        recipe.requiresBuildingId === undefined || recipe.requiresBuildingId === 'replicator_01'
+        recipe.requiresBuildingId === undefined || ['replicator_01','refinery_01'].includes(recipe.requiresBuildingId)
       ).toBe(true);
     }
   }
 );
 
-it.each(['moxie', 'sabatier'] as const)(
+it.each(['moxie', 'sabatier', 'refinery'] as const)(
   'builds a finite, indexed %s model inside its support footprint',
   (preset) => {
     const root = createProceduralBuilding(preset, preset, scene);
@@ -157,7 +157,9 @@ it('retains distinct geometry for the SOXE box and the reactor/electrolyzer skid
   expect(sabatier.getChildMeshes().every((mesh) => mesh.name.includes('sabatier'))).toBe(true);
 });
 
-it.each(PROCESS_PLANT_IDS)(
+const processModels = [...PROCESS_PLANT_IDS, 'refinery_01'];
+
+it.each(processModels)(
   'grounds %s on the same model path for preview and restored placements',
   async (id) => {
     const blueprint = required(BuildRegistry.getById(id));
@@ -179,7 +181,7 @@ it.each(PROCESS_PLANT_IDS)(
   }
 );
 
-it.each(PROCESS_PLANT_IDS)(
+it.each(processModels)(
   'covers all %s model vertices with a rotated static collision body',
   async (id) => {
     const blueprint = required(BuildRegistry.getById(id));

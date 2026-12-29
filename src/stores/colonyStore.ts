@@ -9,6 +9,7 @@ import {
   researchers,
   studyBlock,
 } from '@/models/biology/Biosphere';
+import type { RefineryDraws } from '@/models/machines/RefineryWater';
 import type { WaterOutbox } from '@/models/machines/UtilityTransfers';
 import { newShortage, restoreShortage, advanceShortage } from '@/models/machines/EssentialServices';
 import {
@@ -75,6 +76,7 @@ export function initial() {
     gardenReceipts: {} as Quantities,
     waterReceipts: {} as Record<string, boolean>,
     waterOutbox: {} as Record<string, WaterOutbox>,
+    refineryDraws: null as RefineryDraws | null,
     waterFrame: null as ResourceFrame | null,
     waterFrameBroken: false,
     stored: {} as Quantities,
@@ -207,6 +209,14 @@ function load(): ReturnType<typeof initial> {
         restored.waterFrame = { version: 1, origin: { x: frame.origin.x, z: frame.origin.z } };
       else restored.waterFrameBroken = true;
     }
+    const draws = object(saved.refineryDraws);
+    if (
+      typeof draws.id === 'string' &&
+      draws.id &&
+      Array.isArray(draws.tanks) &&
+      draws.tanks.every((id) => typeof id === 'string' && id)
+    )
+      restored.refineryDraws = { id: draws.id, tanks: draws.tanks };
     restored.waterReceipts = entries(saved.waterReceipts, (v): v is boolean => v === true);
     restored.waterOutbox = entries(saved.waterOutbox, (v): v is WaterOutbox => {
       const o = object(v);

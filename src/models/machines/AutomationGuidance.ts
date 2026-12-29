@@ -11,12 +11,12 @@ export function gatheringAdvice(name: string): string {
       return 'Collect loose surface Iron. A Pickaxe also mines fixed iron deposits; surveyed Iron Ore is the later refining route.';
     case 'aluminium':
     case 'aluminum':
-      return 'Collect pale layered surface Aluminium; loose pieces need no tool. Alternatively recover 1 Aluminium from 8 Regolith at Terr-B without water, silicon or an external power grid.';
+      return 'Collect pale layered surface Aluminium; loose pieces need no tool. Alternatively recover 1 Aluminium from 8 Regolith at a Refinery without water, silicon or an external power grid.';
     case 'regolith':
       return 'Hand-craft a Survey Shovel from 2 loose Iron, equip it and dig surface Regolith to start. For repeat collection, power Terr-C on a fresh site and haul its output to Storage with Terr-D.';
     case 'iron ore':
     case 'silica ore':
-      return 'Equip a Portable Scanner and survey the ground. Recover ore with a Field Auger, or power Terr-C beside a known vein, 6–24 m from its marker, assign that vein in its console, then haul raw ore to Storage and refine it in a processor.';
+      return 'Equip a Portable Scanner and survey the ground. Recover ore with a Field Auger, or power Terr-C beside a known vein, 6–24 m from its marker, choose the ore in Operate, then haul it to a Refinery. Terr-C switches veins when one runs out.';
     case 'water ice':
     case 'frozen co₂':
     case 'frozen co2':

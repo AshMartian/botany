@@ -1,0 +1,144 @@
+import { it, expect } from 'vitest';
+import {
+  newProduction,
+  restoreProduction,
+  advanceProduction,
+  unitFor,
+} from '@/models/machines/Production';
+import { starterRefinery } from '@/models/machines/Refinery';
+import { enqueueSupply } from '@/models/machines/ConstructionSupply';
+import { planProcessorOrders } from '@/models/machines/ProcessorPlanning';
+import { productionPower } from '@/models/machines/TransferFlow';
+
+const mill = { id: 'mill', blueprintId: 'refinery_01', position: { x: 0, y: 0, z: 0 } };
+const bench = { id: 'bench', blueprintId: 'replicator_01', position: { x: 6, y: 0, z: 0 } };
+function setup() {
+  let state = newProduction();
+  function tick(seconds: number, disabled: Record<string, boolean> = {}) {
+    for (let t = 0; t < seconds; t++)
+      advanceProduction(state, [mill, bench], productionPower(disabled, 0), {});
+  }
+  return {
+    tick,
+    mill: () => unitFor(state, 'mill'),
+    bench: () => unitFor(state, 'bench'),
+    data: () => state,
+    reload: () => {
+      state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    },
+  };
+}
+
+it('spends ore first, retains partial work through standby and reload, then uses one litre per wet batch', () => {
+  const f = setup();
+  f.mill().stock = { silica_ore: 2, regolith: 30, water: 2 };
+  f.mill().refinery = { ...starterRefinery, goal: 'silicon' };
+  f.tick(9);
+  f.tick(30, { mill: true });
+  f.reload();
+  expect(f.mill().progress).toBe(9);
+  f.tick(11);
+  expect(f.mill().stock).toEqual({ silica_ore: 0, silicon: 1, regolith: 30, water: 2 });
+  f.tick(2);
+  f.mill().stock.silica_ore = 2;
+  f.tick(18);
+  expect(f.mill().stock).toEqual({ silica_ore: 2, silicon: 2, regolith: 15, water: 1 });
+  f.mill().refinery!.allowRegolith = false;
+  f.tick(60);
+  f.reload();
+  expect(f.mill().stock).toEqual({ silica_ore: 0, silicon: 3, regolith: 15, water: 1 });
+  expect(f.data().completed).toEqual({ refine_silica_ore: 2, refine_silicon: 1 });
+});
+
+it('puts finite work ahead of an idle goal, finishes a running cycle once and returns to the configured metal', () => {
+  const f = setup();
+  f.tick(1);
+  expect(f.mill().automatic).toBe(true);
+  enqueueSupply(f.data(), [
+    { id: 'mill', recipeId: 'refine_silica_ore', batches: 1, index: -1, stage: 'planned' },
+  ]);
+  f.mill().stock = { silica_ore: 2, iron_ore: 4, regolith: 8 };
+  f.tick(20);
+  f.tick(6);
+  f.reload();
+  expect(f.mill().stock.silicon).toBe(1);
+  expect(f.mill().progress).toBe(6);
+  f.mill().refinery = { ...starterRefinery, goal: 'aluminium' };
+  f.tick(34);
+  expect(f.mill().stock).toEqual({
+    silica_ore: 0,
+    iron_ore: 2,
+    regolith: 0,
+    silicon: 1,
+    iron: 1,
+    aluminium: 1,
+  });
+});
+
+it('delivers a paid belt batch between the two real buffers with no free ingredients', () => {
+  const f = setup();
+  f.mill().stock = { iron_ore: 4 };
+  f.bench().repeatRecipe = 'craft_wire';
+  f.data().lines = [
+    {
+      id: 'l',
+      kind: 'belt',
+      from: 'mill',
+      to: 'bench',
+      item: 'iron',
+      reserve: 0,
+      sections: 1,
+      bends: [],
+      paused: false,
+      fast: false,
+      progress: 0,
+    },
+  ];
+  f.tick(35);
+  f.reload();
+  f.tick(55);
+  expect(f.data().completed).toEqual({ refine_iron_ore: 2, craft_wire: 1 });
+  expect(f.bench().stock.wire).toBe(3);
+  expect(f.mill().stock.iron).toBe(0);
+  expect(f.bench().stock.iron).toBe(0);
+});
+
+it('routes a construction dependency to the right processor and blocks an absent Refinery', () => {
+  const f = setup();
+  f.tick(1);
+  const plan = planProcessorOrders({ Wire: 3 }, { iron_ore: 4 }, f.data(), [mill, bench], 1);
+  expect(plan.issues).toEqual([]);
+  expect(plan.planned.map((s) => [s.id, s.recipeId, s.batches])).toEqual([
+    ['mill', 'refine_iron_ore', 2],
+    ['bench', 'craft_wire', 1],
+  ]);
+  expect(
+    planProcessorOrders({ Wire: 3 }, { iron_ore: 4 }, f.data(), [bench], 1).issues.join(' ')
+  ).toContain('Refinery');
+});
+it('meters continuous Regolith independently of wet feed, leaving room for the preferred ore', () => {
+  const f = setup();
+  f.bench().stock = { regolith: 50 };
+  f.data().lines = [
+    {
+      id: 'l',
+      kind: 'belt',
+      from: 'bench',
+      to: 'mill',
+      item: 'regolith',
+      reserve: 0,
+      sections: 1,
+      bends: [],
+      paused: false,
+      fast: true,
+      progress: 0,
+    },
+  ];
+  f.tick(110);
+  expect(f.mill().stock.regolith).toBe(30);
+  expect(f.bench().stock.regolith).toBe(20);
+  f.mill().stock.iron_ore = 2;
+  f.tick(20);
+  expect(f.mill().stock.iron).toBe(1);
+  expect(f.mill().stock.regolith).toBe(30);
+});

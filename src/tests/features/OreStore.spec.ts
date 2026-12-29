@@ -269,7 +269,13 @@ describe('ore survey and assignment store transactions', () => {
       ).toBe(true);
       expect(await store.assignOre('C', deposit.id)).toBe(true);
       expect(store.data.units.C.oreCursor).toBe(17);
-      expect(store.data.units.C.progress).toBe(0);
+      expect(store.data.units.C.progress).toBe(2);
+      expect(await store.assignOre('C', deposit.itemId)).toBe(true);
+      expect(store.data.units.C).toMatchObject({
+        oreDepositId: deposit.id,
+        progress: 2,
+        oreCursor: 17,
+      });
       await reload();
       place(deposit, distance);
       const restored = useProductionStore();
