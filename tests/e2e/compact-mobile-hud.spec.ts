@@ -1,3 +1,4 @@
+import { captureUi } from './helpers/uiAudit';
 import { expect, test } from '@playwright/test';
 
 test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -147,9 +148,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
         await page
           .locator('.touch-navigation')
           .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
-      await page.screenshot({
-        path: info.outputPath(`${viewport.width}x${viewport.height}-${state}.png`),
-      });
+      await captureUi(page, info, `${viewport.width}x${viewport.height}-${state}.png`);
       if (state === 'settings') {
         if (viewport.height > viewport.width) {
           const fixedBottom = await page

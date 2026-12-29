@@ -1,3 +1,4 @@
+import { captureUi } from './helpers/uiAudit';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fundDesign } from './helpers/construction';
 
@@ -127,8 +128,8 @@ for (const profile of profiles) {
         );
       expect(marketOrder.slice(0, 5)).toEqual([
         'replicator_01',
-        'solar_array_01',
         'wind_turbine_01',
+        'solar_array_01',
         'power_pylon_01',
         'water_extractor_01',
       ]);
@@ -156,7 +157,7 @@ for (const profile of profiles) {
         await expect(quote).toHaveCount(0);
       };
       await inspect('replicator_01');
-      await expect(quote).toContainText('7 loose Iron + 4 Regolith');
+      await expect(quote).toContainText('Survey Shovel from 2 loose Iron');
       await expect(quote).toContainText('5 kW internal RTG');
       await collapse();
       await inspect('storage_depot_01');
@@ -167,7 +168,7 @@ for (const profile of profiles) {
       await expect(market.locator('button[data-testid^="blueprint-"]')).toHaveCount(1);
       await expect(market.getByTestId('blueprint-moxie_01')).toBeVisible();
       await market.getByLabel('Search structures').fill('');
-      await page.screenshot({ path: info.outputPath('journey-market.png') });
+      await captureUi(page, info, 'journey-market.png');
       await world.getByTestId('craft-guide')[profile.touch ? 'tap' : 'click']();
       const hub = page.getByTestId('build-menu-overlay');
       await expect(hub).toBeVisible();
@@ -190,8 +191,9 @@ for (const profile of profiles) {
       await expect(hub.getByTestId('blueprint-card-terrain_pad_01')).toContainText(
         'Concrete needs water'
       );
+      if (info.project.metadata.uiAudit) await captureUi(page, info, 'journey-build-entry.png');
       await target(hub.getByTestId('place-button-replicator_01'));
-      await page.screenshot({ path: info.outputPath('journey-build-dock.png') });
+      await captureUi(page, info, 'journey-build-dock.png');
       await hub.getByTestId('tab-craft')[profile.touch ? 'tap' : 'click']();
       expect(
         await hub
@@ -202,8 +204,8 @@ for (const profile of profiles) {
               .map((card) => (card.getAttribute('data-testid') ?? '').slice('recipe-card-'.length))
           )
       ).toEqual([
+        'craft_shovel',
         'craft_wire',
-        'assemble_field_auger',
         'craft_scanner',
         'refine_iron_ore',
         'refine_silica_ore',
@@ -217,7 +219,7 @@ for (const profile of profiles) {
       ).toHaveCount(0);
       await hub.getByTestId('recipe-card-craft_solar_array_kit').scrollIntoViewIfNeeded();
       await rightDock(dialog, profile.viewport.width, profile.viewport.height);
-      await page.screenshot({ path: info.outputPath('journey-craft-kits.png') });
+      await captureUi(page, info, 'journey-craft-kits.png');
       expect(await stock(page)).toEqual(before);
       if (process.env.BUILDING_QA_SHADER_DIAGNOSTIC === '1') {
         const fs = await import('node:fs');

@@ -1,3 +1,5 @@
+import { aimFieldKit } from './helpers/placementAim';
+import { captureUi } from './helpers/uiAudit';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 import { ready } from './helpers/excavatorReview';
@@ -44,17 +46,14 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
         .startPlacementFromInventory(inv.getItemById('replicator_kit').stackId, 'replicator_01')
     )
       throw Error('Missing kit');
-    const head = window.scene.meshes.find((m) => m.name.startsWith('playerHead_'));
-    if (!head) throw Error('Missing player');
-    head.rotation.x = 0.16;
   });
+  await aimFieldKit(page);
   const field = page.getByRole('status', { name: 'Placement controls' });
   const angle = page.getByRole('spinbutton', { name: 'Building angle in degrees' });
   const left = page.getByRole('button', { name: 'Rotate left', exact: true });
   const right = page.getByRole('button', { name: 'Rotate right', exact: true });
   const touch = !!info.project.use.hasTouch;
-  const shot = (name: string) =>
-    page.screenshot({ path: info.outputPath(name + '.jpg'), quality: 94 });
+  const shot = (name: string) => captureUi(page, info, name + '.jpg', 94);
   await expect(field.getByRole('button', { name: /^Build Replicator/ })).toBeEnabled();
   await shot('field');
   await angle.fill('17');

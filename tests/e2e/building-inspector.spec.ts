@@ -1,3 +1,4 @@
+import { captureUi } from './helpers/uiAudit';
 import { test, expect } from '@playwright/test';
 // Explicitly funded UI fixture. This checks the common controls and payment APIs,
 // not fresh-save progression, device performance, or rover movement.
@@ -110,7 +111,7 @@ for (const screen of [
     }
     const unavailable = inspector.locator('article.unavailable .recipe-select').first();
     expect(await unavailable.evaluate((el) => getComputedStyle(el).filter)).toBe('saturate(0)');
-    await page.screenshot({ path: info.outputPath(screen.name + '-craft-details.png') });
+    await captureUi(page, info, screen.name + '-craft-details.png');
     await inspector.getByTestId('craft-button-craft_wire').click();
     await expect
       .poll(() =>
@@ -121,10 +122,19 @@ for (const screen of [
       )
       .toBe(3);
     await expect(recipeDetails).toBeVisible();
+    // On compact phones the details popover can cover the tab targets.
+    if (screen.name === 'compact') {
+      await captureUi(page, info, 'compact-after-craft.png');
+      await recipeDetails.getByRole('button', { name: 'Close Craft Wire' }).tap();
+      await expect(recipeDetails).toBeHidden();
+    }
     console.log(screen.name + ': paid craft complete; auditing tabs');
     const measurements: any[] = [];
     for (const name of ['Operate', 'Inventory', 'Connections', 'Manage']) {
       await inspector.getByRole('tab', { name, exact: true }).click();
+      // Capture the player's view before the hit checks scroll every control into view.
+      if (info.project.metadata.uiAudit)
+        await captureUi(page, info, `${screen.name}-${name}-entry.png`);
       if (name === 'Manage')
         await inspector.locator('summary').filter({ hasText: 'Recover and dismantle' }).click();
       const checked = await inspector.evaluate(async (root) => {
@@ -178,7 +188,7 @@ for (const screen of [
         expect(control.hit, name + ': ' + control.text).toBe(true);
       }
       measurements.push({ tab: name, controls: checked });
-      await page.screenshot({ path: info.outputPath(`${screen.name}-${name}.png`) });
+      await captureUi(page, info, `${screen.name}-${name}.png`);
     }
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await inspector.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
@@ -196,7 +206,7 @@ for (const screen of [
     await expect(inspector.getByRole('spinbutton', { name: 'Quantity', exact: true })).toHaveValue(
       '5'
     );
-    await page.screenshot({ path: info.outputPath(`${screen.name}-spatial-inventory.png`) });
+    await captureUi(page, info, `${screen.name}-spatial-inventory.png`);
     await inspector.getByRole('button', { name: 'Close building inspector', exact: true }).click();
     await expect(world.getByTestId('structure-plan')).toBeHidden();
     await inspector.getByRole('tab', { name: 'Manage', exact: true }).click();
@@ -401,9 +411,7 @@ test.describe('native touch audit', () => {
         tab: 'World tools',
         rows: tools.map((r) => ({ ...r, unoccluded: r.hit })),
       });
-      await page.screenshot({
-        path: info.outputPath(`touch-${profile.width}x${profile.height}.png`),
-      });
+      await captureUi(page, info, `touch-${profile.width}x${profile.height}.png`);
     }
     const fingers = await page.evaluate(() => (window as any).__inspectorFingerEvents);
     expect(fingers).toBeGreaterThan(10);
@@ -463,7 +471,8 @@ for (const profile of [
             ip = '/src/stores/inventoryStore.ts',
             sp = '/src/stores/sitePlanStore.ts';
           return JSON.stringify({
-            stock: (await import(pp)).useProductionStore().data.units[id]?.stock,
+            // The first simulation tick can materialize an empty buffer during inspection.
+            stock: (await import(pp)).useProductionStore().data.units[id]?.stock ?? {},
             pack: (await import(ip)).useInventoryStore().items,
             lines: (await import(sp)).useSitePlanStore().lines,
           });
@@ -531,7 +540,7 @@ for (const profile of [
       await expect(inspector.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue(
         '7'
       );
-      await page.screenshot({ path: info.outputPath('title-actions.png') });
+      await captureUi(page, info, 'title-actions.png');
       await expect(
         inspector.getByRole('button', {
           name: /Collapse building inspector|Expand building inspector|Shrink building inspector/,
@@ -544,8 +553,7 @@ for (const profile of [
         await expect(spatial).toHaveAttribute('data-feature', kind);
         await press(spatial.getByRole('button', { name: 'Add supply', exact: true }));
         await expect(world.getByTestId('connection-back')).toBeVisible();
-        if (kind === 'wire')
-          await page.screenshot({ path: info.outputPath('connection-back.png') });
+        if (kind === 'wire') await captureUi(page, info, 'connection-back.png');
         await press(world.getByTestId('connection-back'));
         await expect(spatial).toHaveAttribute('data-feature', kind);
         await press(world.getByRole('button', { name: 'Back to machine', exact: true }));
