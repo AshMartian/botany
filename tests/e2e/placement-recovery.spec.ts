@@ -80,9 +80,12 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
   await captureUi(page, info, 'field-blocked.jpg', 95);
   // Follow the suggestion on the actual camera, keeping the original kit.
   // Wait for the live clearance check before following its suggested bearing.
-  await expect(blocked).toContainText(/left|right/i);
+  await expect(blocked).toContainText(/Aim (?:behind you|\d+° to the (?:left|right))/i);
   const hint = await blocked.innerText();
-  await turn(((/left/i.test(hint) ? -1 : 1) * Math.PI) / 2);
+  const bearing = /Aim (\d+)° to the (left|right)/.exec(hint);
+  if (!bearing) expect(hint).toContain('Aim behind you.');
+  const degrees = bearing ? Number(bearing[1]) * (bearing[2] === 'left' ? -1 : 1) : 180;
+  await turn((degrees * Math.PI) / 180);
   await expect(controls.getByRole('button', { name: /^Build/ })).toBeEnabled();
   await captureUi(page, info, 'clear-ground.jpg', 95);
   await turn(0);

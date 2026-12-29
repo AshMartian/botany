@@ -76,6 +76,8 @@ test('turn one kit in both cameras, drag the heading and build once at the selec
   await expect(drone).toHaveAttribute('data-camera', 'drone');
   await expect(grip).toBeVisible();
   await expect(angle).toHaveValue('359');
+  await expect(drone.getByRole('checkbox', { name: /storage/i })).toHaveCount(0);
+  await expect(drone.getByTestId('material-supply-summary')).toHaveCount(0);
   await shot('drone');
   await right.click();
   await expect(angle).toHaveValue('14');

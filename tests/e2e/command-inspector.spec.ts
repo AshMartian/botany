@@ -159,16 +159,28 @@ test('desktop inspector uses real item icons and standby, collection and supply 
   await expect(station.getByRole('status')).toContainText('Items collected. 2 Iron');
   expect((await state()).stock.iron ?? 0).toBe(0);
   await chooseStructure(page, 'replicator_01');
+  await page.getByRole('button', { name: /^Materials/ }).click();
   const material = page.locator('.supply-material[data-resource="Regolith"]');
   await expect(material).toContainText('80 available');
   await expect(material).toContainText('Storage · 3 allocated');
   await expect(material).toContainText('Pack · 0 allocated');
   await page.screenshot({ path: path.join(evidence, 'desktop-supply.png') });
-  await page.getByLabel(/Nearby storage/).uncheck();
+  await expect(page.getByRole('checkbox', { name: /Nearby storage/ })).toHaveCount(0);
+  // Simulate the supplying zone going offline while the preview is open.
+  const setAvailable = (available: boolean) =>
+    page.evaluate(async (available) => {
+      const bp = '/src/stores/buildingStore.ts',
+        cp = '/src/stores/colonyStore.ts';
+      const zone = (await import(bp))
+        .useBuildingStore()
+        .placedBuildings.find((b: { blueprintId: string }) => b.blueprintId === 'storage_depot_01');
+      (await import(cp)).useColonyStore().data.disabled[zone.id] = !available;
+    }, available);
+  await setAvailable(false);
   await expect(material).toContainText('Missing 3 Regolith');
   await expect(page.getByTestId('world-place')).toBeDisabled();
   await page.screenshot({ path: path.join(evidence, 'desktop-shortage.png') });
-  await page.getByLabel(/Nearby storage/).check();
+  await setAvailable(true);
   await expect(material).toContainText('80 available');
   fs.writeFileSync(
     path.join(evidence, 'desktop.json'),

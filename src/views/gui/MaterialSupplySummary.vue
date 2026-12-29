@@ -26,6 +26,7 @@ function sourceName(id: string) {
 </script>
 <template>
   <section
+    v-if="!compact || rows.length"
     class="material-summary"
     aria-label="Construction supply"
     data-testid="material-supply-summary"
@@ -36,10 +37,10 @@ function sourceName(id: string) {
         label="Supply information"
         :text="
           materials.useStorage
-            ? 'Allocate your pack first, then eligible Storage Zones within ' +
+            ? 'Building uses your pack first, then eligible storage within ' +
               snapshot.radius +
               ' m. Cargo in transit is unavailable. Quantities are checked again when you build.'
-            : 'Nearby storage is off. Construction uses your pack only; stored and in-transit cargo cannot fund this quote.'
+            : 'Only your pack counts. Collect missing supplies from storage before building.'
         "
       />
     </header>
@@ -52,7 +53,9 @@ function sourceName(id: string) {
       >
         <div class="resource-heading">
           <ResourceItemIcon :item="row.name" decorative /><strong>{{ row.name }}</strong
-          ><span>{{ row.needed - row.missing }} / {{ row.needed }} required</span>
+          ><span :class="row.missing ? 'short' : 'funded'"
+            >{{ row.needed - row.missing }} / {{ row.needed }} required</span
+          >
         </div>
         <div
           class="funding-meter"
@@ -71,31 +74,16 @@ function sourceName(id: string) {
             :style="{ width: (row.needed ? (row.storageAllocated / row.needed) * 100 : 0) + '%' }"
           ></span>
         </div>
-        <div class="supply-quantities">
+        <div v-if="expanded || row.missing" class="supply-quantities">
           <span>{{ row.available }} available</span
           ><b v-if="row.missing" class="short">Missing {{ row.missing }} {{ row.name }}</b
           ><b v-else class="funded">Funded</b>
         </div>
-        <div class="allocated">
+        <div v-if="expanded" class="allocated">
           <span>Pack · {{ row.packAllocated }} allocated</span
           ><span>Storage · {{ row.storageAllocated }} allocated</span>
         </div>
       </article>
-      <div
-        class="supply-flow"
-        role="img"
-        aria-label="Construction funding sources: pack first, then eligible nearby storage."
-      >
-        <div><WorldBuildIcon name="pack" /><small>Pack</small></div>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M0 12h21m-5-5 5 5-5 5" /></svg>
-        <div><WorldBuildIcon name="structures" /><small>Build</small></div>
-        <svg class="reverse" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M0 12h21m-5-5 5 5-5 5" />
-        </svg>
-        <div :class="{ inactive: !materials.useStorage }">
-          <WorldBuildIcon name="cargo" /><small>Storage</small>
-        </div>
-      </div>
       <button
         type="button"
         class="supply-toggle"
@@ -103,8 +91,10 @@ function sourceName(id: string) {
         :aria-controls="contentId"
         @click="expanded = !expanded"
       >
-        <WorldBuildIcon name="supply" />{{ expanded ? 'Hide supply details' : 'Supply details' }}
-        <span class="zone-count">· {{ snapshot.sources.length }} zones</span>
+        <WorldBuildIcon name="cargo" />{{ expanded ? 'Hide materials' : 'Materials' }}
+        <span v-if="!expanded && rows.some((row) => row.storageAllocated)" class="storage-note">
+          · Uses storage
+        </span>
         <span v-if="!expanded && rows.length" class="mini-bill">
           <span v-for="row in rows" :key="row.name" :class="{ short: row.missing }">
             <ResourceItemIcon :item="row.name" />{{ row.needed - row.missing }}/{{ row.needed }}
@@ -115,11 +105,9 @@ function sourceName(id: string) {
     <div v-show="!compact || expanded" :id="contentId">
       <table>
         <caption>
-          Construction supply ·
           {{
-            snapshot.radius
+            compact ? 'Available stock' : 'Construction supply · ' + snapshot.radius + ' m'
           }}
-          m
         </caption>
         <thead>
           <tr>
@@ -194,7 +182,6 @@ function sourceName(id: string) {
 }
 .resource-heading > span {
   margin-left: auto;
-  color: #abc6d0;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -226,6 +213,9 @@ function sourceName(id: string) {
 .allocated {
   color: #abc6d0;
 }
+.storage-note {
+  color: #efbf82;
+}
 .funded {
   color: #91dbb8;
   font-weight: 500;
@@ -233,41 +223,10 @@ function sourceName(id: string) {
 .short {
   color: #ffb5a4;
 }
-.supply-flow {
-  display: grid;
-  grid-template-columns: 1fr 25px 1fr 25px 1fr;
-  align-items: center;
-  gap: 3px;
-  padding: 7px 0;
-  border-block: 1px solid #345361;
-}
-.supply-flow > div {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  color: #abc6d0;
-}
-.supply-flow > svg {
-  width: 100%;
-  fill: none;
-  stroke: #79e4fb;
-  stroke-width: 1.6;
-}
-.supply-flow > div:last-child {
-  color: #efbf82;
-}
-.supply-flow .reverse {
-  transform: rotate(180deg);
-  stroke: #efbf82;
-}
-.supply-flow .inactive {
-  opacity: 0.4;
-}
-.supply-flow small {
-  font-size: 11px;
-}
 .supply-toggle {
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
+  justify-self: start;
   text-align: left;
   font-size: 12px;
 }

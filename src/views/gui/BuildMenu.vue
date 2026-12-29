@@ -163,10 +163,6 @@
             />
           </div>
 
-          <label class="affordable-toggle"
-            ><input v-model="materials.useStorage" type="checkbox" />Use Storage Zones within
-            {{ STORAGE_ACCESS_RADIUS }} m</label
-          >
           <label class="affordable-toggle" :class="{ active: showAffordableOnly }">
             <input v-model="showAffordableOnly" type="checkbox" />
             <span>Affordable Only</span>
@@ -440,7 +436,6 @@ import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
 import { useQuestPlan, focusQuestRecipe } from './questPlan';
 import { useGuidanceStore } from '@/stores/guidanceStore';
-import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 import { categoryIcons } from './StructureIcons';

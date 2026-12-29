@@ -15,11 +15,11 @@ test('portrait and landscape keep the placement editor between tools and actions
   await page.locator('.play .button').first().tap();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
-  await page.getByRole('button', { name: 'Build', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+  await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
   const world = page.getByTestId('world-build-view'),
     market = world.getByTestId('structure-market');
-  await market.getByTestId('blueprint-water_extractor_01').focus();
-  await market.getByRole('button', { name: 'Plan in 3D' }).tap();
+  await market.getByTestId('build-blueprint-water_extractor_01').tap();
   const panel = world.getByTestId('command-panel');
   await expect(world.getByTestId('world-plan')).toBeEnabled();
   const layout = () =>
@@ -64,8 +64,18 @@ test('portrait and landscape keep the placement editor between tools and actions
               Math.round(r.y)
           );
       }
-      const prompt = el.querySelector('.next-step');
-      if (prompt && prompt.getBoundingClientRect().height > 1) issues.push('oversize guidance');
+      const header = dock.querySelector('.design-header')?.getBoundingClientRect();
+      const title = dock.querySelector('.selected-design b')?.getBoundingClientRect();
+      const prompt = dock.querySelector('.next-step')?.getBoundingClientRect();
+      if (!header || !title || !prompt) return ['missing structure header or instruction'];
+      if (Math.abs(view.top - header.top) > 2) issues.push('header below content');
+      for (const node of dock.querySelectorAll('.design-header button')) {
+        const r = node.getBoundingClientRect();
+        if (r.width && Math.abs(r.y + r.height / 2 - title.y - title.height / 2) > 2)
+          issues.push('controls on a different row from the title');
+      }
+      if (prompt.height < 10 || prompt.top < header.bottom || prompt.bottom > view.bottom)
+        issues.push('instruction must be visible below the header');
       return issues;
     });
   for (const [width, height] of [
@@ -92,7 +102,7 @@ test('portrait and landscape keep the placement editor between tools and actions
   await expect(page.locator('.command-tooltip[role="tooltip"]')).toContainText(/blueprint|suppl/i);
   await page.keyboard.press('Escape');
   await panel.getByRole('button', { name: 'Expand command dock' }).tap();
-  await panel.getByRole('button', { name: /^Supply details/ }).tap();
+  await panel.getByRole('button', { name: /^Materials/ }).tap();
   await expect(panel.getByRole('table')).toBeVisible();
   await panel.getByRole('button', { name: 'Collapse command dock' }).tap();
   await panel.getByRole('button', { name: 'Minimize site tools' }).tap();
@@ -100,22 +110,24 @@ test('portrait and landscape keep the placement editor between tools and actions
   await expect(world.getByTestId('world-plan')).toBeEnabled();
   await page.setViewportSize({ width: 320, height: 568 });
   await world.getByRole('button', { name: 'Terrain', exact: true }).tap();
-  const auger = panel.getByRole('button', { name: /Auger/ });
-  await expect
-    .poll(() =>
-      auger.evaluate((el) => {
-        const button = el.getBoundingClientRect();
-        const actions = document.querySelector('.construction-actions')?.getBoundingClientRect();
-        return (
-          !!actions &&
-          button.bottom <= actions.top &&
-          el.contains(
-            document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)
-          )
-        );
-      })
-    )
-    .toBe(true);
+  for (const action of ['Auger', 'Mix concrete']) {
+    const control = panel.getByRole('button', { name: new RegExp(action) });
+    await expect
+      .poll(() =>
+        control.evaluate((el) => {
+          const button = el.getBoundingClientRect();
+          const actions = document.querySelector('.construction-actions')?.getBoundingClientRect();
+          return (
+            !!actions &&
+            button.bottom <= actions.top &&
+            el.contains(
+              document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2)
+            )
+          );
+        })
+      )
+      .toBe(true);
+  }
   await page.screenshot({ path: info.outputPath('terrain.png') });
   const polygon = panel.getByRole('button', { name: 'Polygon' });
   await polygon.tap();

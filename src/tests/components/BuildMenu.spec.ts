@@ -116,10 +116,12 @@ describe('BuildMenu.vue', () => {
   });
 
   test('disables/enables Replicator button based on Regolith and enters placement mode on click', async () => {
-    const { getByTestId, buildingStore, inventoryStore } = renderBuildMenu({
+    const { getByTestId, queryByRole, buildingStore, inventoryStore } = renderBuildMenu({
       isBuildModeActive: true,
       items: [makeRegolithStack(2)],
     });
+    expect(queryByRole('checkbox', { name: /storage/i })).toBeNull();
+    expect(queryByRole('checkbox', { name: /affordable only/i })).toBeTruthy();
 
     const replicatorCard = getByTestId('blueprint-card-replicator_01');
     const placeButton = getByTestId('place-button-replicator_01');

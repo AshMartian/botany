@@ -186,7 +186,7 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     const hub = page.getByTestId('build-menu-overlay');
     await expect(hub).toBeVisible();
     await hub.getByTestId('tab-build').click();
-    await hub.getByLabel(/Use Storage Zones within/).check();
+    await expect(hub.getByRole('checkbox', { name: /storage/i })).toHaveCount(0);
     await hub.getByTestId('place-button-replicator_01').click();
     await expect(hub).toBeHidden();
     const preview = await page.evaluate(async (id) => {
@@ -221,13 +221,29 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     const ui = page.getByTestId('world-build-view');
     await expect(ui).toBeVisible();
     await chooseStructure(page, 'replicator_01');
+    await expect(ui.getByRole('checkbox', { name: /storage/i })).toHaveCount(0);
     const summary = ui.getByTestId('material-supply-summary');
     await expect(summary).toContainText('Construction supply · 300 m');
-    await summary.getByRole('button', { name: /^Supply details/ }).click();
+    const setDepotOffline = (disabled: boolean) =>
+      page.evaluate(
+        async ({ id, disabled }) => {
+          const cp = '/src/stores/colonyStore.ts';
+          (await import(cp)).useColonyStore().data.disabled[id] = disabled;
+        },
+        { id: source.id, disabled }
+      );
+    await setDepotOffline(true);
+    await expect(summary).toContainText(/Missing [1-9]/);
+    await expect(ui.getByTestId('world-place')).toBeDisabled();
+    await setDepotOffline(false);
+    await expect(summary).toContainText('Uses storage');
+    await expect(summary).not.toContainText('allocated');
+    await summary.getByRole('button', { name: /^Materials/ }).click();
+    await expect(summary).toContainText('Funded');
     await summary.getByText(/Eligible Storage Zones/).click();
     await expect(summary).toContainText('250 m');
     await page.screenshot({ path: path.join(out, mode + '-quote.png') });
-    await summary.getByRole('button', { name: /^Hide supply details/ }).click();
+    await summary.getByRole('button', { name: /^Hide materials/ }).click();
     const candidates = await page.evaluate(() => {
       const scene = (window as any).scene,
         foot = scene.meshes.find((m: any) => m.name.startsWith('playerFoot_')),
@@ -298,10 +314,12 @@ test('build from storage250m away with empty and full unrelated packs, then relo
     const material = summary.locator('[data-resource="Regolith"]');
     const needed = row.quote.Regolith;
     await expect(material).toContainText(needed + ' / ' + needed + ' required');
+    await summary.getByRole('button', { name: /^Materials/ }).click();
     await expect(material).toContainText(before.stock + ' available');
     await expect(material).toContainText('Storage · ' + needed + ' allocated');
     await expect(material).toContainText('Pack · 0 allocated');
     save();
+    await summary.getByRole('button', { name: /^Hide materials/ }).click();
     await page.screenshot({ path: path.join(out, mode + '-ready.png') });
     await page.getByTestId('world-place').click();
     await expect

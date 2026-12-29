@@ -63,14 +63,32 @@ it('shows pack, eligible storage and missing quantities without crediting other 
       .getAttribute('aria-valuenow')
   ).toBe('1');
   expect(view.getByText('Missing 6 Iron')).toBeTruthy();
-  expect(view.getByText('Pack · 1 allocated')).toBeTruthy();
-  expect(view.getByText('Storage · 0 allocated')).toBeTruthy();
+  expect(view.queryByText(/allocated/)).toBeNull();
+  expect(view.queryByText(/Uses storage/)).toBeNull();
   const toggle = view.getByRole('button', {
-    name: /^Supply details/,
+    name: /^Materials/,
   });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
   await fireEvent.click(toggle);
-  expect(view.getByRole('table')).toBeTruthy();
+  expect(view.getByRole('table', { name: 'Available stock' })).toBeTruthy();
   expect(toggle.getAttribute('aria-expanded')).toBe('true');
+  expect(view.getByText('Pack · 1 allocated')).toBeTruthy();
+  expect(view.getByText('Storage · 0 allocated')).toBeTruthy();
+  await fireEvent.click(toggle);
+  m.useStorage = true;
+  await nextTick();
+  expect(view.getByText(/Uses storage/)).toBeTruthy();
+  expect(view.getByText('Missing 2 Iron')).toBeTruthy();
+  expect(view.queryByText(/allocated/)).toBeNull();
   expect(JSON.stringify(p.data)).toBe(before);
+});
+
+it('leaves kit previews clear until there is a real fill or component cost', async () => {
+  const view = render(MaterialSupplySummary, { props: { compact: true, cost: {} } });
+  expect(view.queryByTestId('material-supply-summary')).toBeNull();
+  await view.rerender({ compact: true, cost: { Regolith: 3 } });
+  expect(view.getByText('Missing 3 Regolith')).toBeTruthy();
+  expect(view.queryByText(/0 zones/)).toBeNull();
+  await view.rerender({ compact: true, cost: {} });
+  expect(view.queryByTestId('material-supply-summary')).toBeNull();
 });
