@@ -157,6 +157,7 @@ const actionError = computed(() => {
   }
   .gameplay-action-dock.placing {
     --dock-bottom-space: 88px;
+    width: clamp(222px, 38vw, 260px);
   }
   :global(body:has(.touch-stop) .gameplay-action-dock) {
     --dock-bottom-space: 144px;

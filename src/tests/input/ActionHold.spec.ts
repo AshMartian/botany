@@ -193,6 +193,22 @@ it('allows a single rotate and immediate cancel during a tool cooldown without s
   expect(service.confirmPlacementAttempt).not.toHaveBeenCalled();
   expect(run).toHaveBeenCalledTimes(1);
 });
+it('turns both ways without replaying a press and locks all controls while paying', () => {
+  const { service, refresh } = offerPlacement();
+  expect(crosshairService.interact('Z')).toBe(true);
+  expect(crosshairService.interact('R')).toBe(true);
+  expect(service.rotateGhost.mock.calls[0][0]).toBeCloseTo(-Math.PI / 12);
+  expect(service.rotateGhost.mock.calls[1][0]).toBeCloseTo(Math.PI / 12);
+  useBuildingStore().isPlacementPending = true;
+  refresh();
+  for (const key of ['Z', 'E', 'R', 'Q', 'X', 'F']) {
+    expect(crosshairService.interact(key)).toBe(false);
+  }
+  expect(service.rotateGhost).toHaveBeenCalledTimes(2);
+  expect(service.confirmPlacementAttempt).not.toHaveBeenCalled();
+  expect(service.cancelPlacementAttempt).not.toHaveBeenCalled();
+});
+
 it('rejects a changed fill quote until the updated action is presented', () => {
   const { service, refresh } = offerPlacement();
   useBuildingStore().setEarthworksPreview(3, 0);

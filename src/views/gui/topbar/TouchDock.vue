@@ -1,6 +1,18 @@
 <template>
   <div v-show="!blocked" class="touch-dock no_focus_game" @keydown.esc.stop="closeNavigation">
-    <div class="touch-hud-handle" aria-label="Map and navigation">
+    <div
+      class="touch-hud-handle"
+      :class="{ placing: buildings.isPlacing }"
+      aria-label="Map and navigation"
+    >
+      <button
+        v-if="buildings.isPlacing"
+        aria-label="Switch to drone view"
+        :disabled="buildings.isPlacementPending"
+        @click="activate(() => buildings.openConstruction())"
+      >
+        <WorldBuildIcon name="drone" />Drone
+      </button>
       <button
         :aria-label="app.miniMapExpanded ? 'Hide local map' : 'Show local map'"
         :aria-pressed="app.miniMapExpanded"
@@ -46,13 +58,22 @@
       <button aria-label="Inventory" @click="activate(() => inventory.toggleInventory())">
         <WorldBuildIcon name="pack" />Pack
       </button>
-      <button aria-label="Open construction" @click="activate(() => buildings.openConstruction())">
-        <WorldBuildIcon name="structures" />{{ buildings.isPlacing ? 'Drone' : 'Build' }}
+      <button
+        v-if="!buildings.isPlacing"
+        aria-label="Open construction"
+        @click="activate(() => buildings.openConstruction())"
+      >
+        <WorldBuildIcon name="structures" />Build
       </button>
-      <button aria-label="Open Terr-A workshop" @click="activate(() => machine.openWorkshop())">
+      <button
+        v-if="!buildings.isPlacing"
+        aria-label="Open Terr-A workshop"
+        @click="activate(() => machine.openWorkshop())"
+      >
         <WorldBuildIcon name="robot" />Terr-A
       </button>
       <button
+        v-if="!buildings.isPlacing"
         aria-label="Equip scanner"
         :aria-pressed="inventory.loadout.hand?.id === 'scanner'"
         @click="activate(() => survey.equipScanner())"
@@ -173,6 +194,12 @@ button {
 }
 .touch-navigation button {
   min-height: 48px;
+}
+.touch-hud-handle.placing {
+  width: 156px;
+}
+.touch-hud-handle button:disabled {
+  opacity: 0.55;
 }
 .local-map-button {
   width: 72px;

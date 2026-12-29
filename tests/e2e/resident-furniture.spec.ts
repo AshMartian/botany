@@ -34,9 +34,12 @@ async function openRooms(page: Page, dome: boolean, stock: Record<string, number
     },
     { dome, stock }
   );
-  await page.getByTestId('world-from-machine').click();
+  await page.getByRole('button', { name: 'Configure in 3D', exact: true }).click();
   const ui = page.getByTestId('world-build-view');
-  await ui.getByRole('button', { name: 'Arrange rooms', exact: true }).click();
+  await expect(ui).toHaveAttribute('data-camera', 'drone');
+  await ui
+    .getByRole('button', { name: dome ? 'Arrange rooms' : 'Configure in 3D', exact: true })
+    .click();
 
   if (!dome) await ui.getByRole('button', { name: 'Floor 2' }).click();
 

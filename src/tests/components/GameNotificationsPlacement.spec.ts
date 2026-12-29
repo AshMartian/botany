@@ -107,6 +107,65 @@ it('defers a no-room compact popup without losing the queued quest or its visibl
   await vi.advanceTimersByTimeAsync(1);
   expect(notices.queue).toHaveLength(0);
 });
+it('keeps both portrait toolbar rows usable and restores the quest beside a wider market', async () => {
+  const world = obstacle('world marketplace', rect(0, 0, 390, 844));
+  // The toolbar wrapper uses display: contents. Only its header has a box.
+  const toolbar = document.createElement('div');
+  toolbar.className = 'world-toolbar';
+  const header = document.createElement('header');
+  header.getBoundingClientRect = () => rect(5, 5, 380, 100);
+  toolbar.append(header);
+  const market = obstacle('market-frame', rect(5, 112, 380, 726));
+  world.append(toolbar, market);
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(notices.queue).toHaveLength(1);
+
+  vi.stubGlobal('innerWidth', 1280);
+  market.getBoundingClientRect = () => rect(740, 95, 525, 734);
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  expect(overlaps(articleBounds(view), market.getBoundingClientRect())).toBe(false);
+  expect(overlaps(articleBounds(view), header.getBoundingClientRect())).toBe(false);
+});
+it('keeps a notice off the projected preview, its handle and a full-height inspector', async () => {
+  const world = obstacle('world constructing', rect(0, 0, 390, 844));
+  const toolbar = document.createElement('div');
+  toolbar.className = 'world-toolbar';
+  const header = document.createElement('header');
+  header.getBoundingClientRect = () => rect(5, 5, 380, 100);
+  toolbar.append(header);
+  const panel = obstacle('command-panel', rect(5, 398, 380, 446));
+  const footprint = obstacle('footprint', rect(0, 0, 390, 844));
+  const ring = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
+  ring.getBoundingClientRect = () => rect(112, 260, 156, 70);
+  const handle = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  handle.getBoundingClientRect = () => rect(236, 315, 46, 46);
+  footprint.append(ring, handle);
+  world.append(toolbar, panel, footprint);
+  const { view, notices } = await mountNotice();
+  if (view.queryByRole('button', { name: /Open quest/ })) {
+    expect(overlaps(articleBounds(view), handle.getBoundingClientRect())).toBe(false);
+    expect(overlaps(articleBounds(view), ring.getBoundingClientRect())).toBe(false);
+  }
+  footprint.remove();
+  world.className = 'world has-inspector';
+  panel.getBoundingClientRect = () => rect(5, 112, 380, 726);
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+  world.className = 'world spatial';
+  panel.remove();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+  world.remove();
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+});
+
 it('keeps a visible quest when the player enters the cab and returns to a crowded HUD', async () => {
   const { view, notices } = await mountNotice();
   await vi.advanceTimersByTimeAsync(4000);
