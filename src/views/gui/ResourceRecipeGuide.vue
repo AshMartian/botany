@@ -343,6 +343,7 @@ async function craft() {
   cursor: pointer;
 }
 .resource-guide button:disabled {
+  filter: saturate(0);
   opacity: 0.55;
   cursor: default;
 }

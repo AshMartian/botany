@@ -77,8 +77,11 @@ test('grid and anchored popover retain geometry, scrolling, Escape and focus', a
   await geometry('after scroll');
   await page.setViewportSize({ width: 320, height: 390 });
   await expect
-    .poll(async () => (await page.getByRole('dialog').boundingBox())!.width)
-    .toBeLessThanOrEqual(304);
+    .poll(async () => {
+      const bounds = await page.getByRole('dialog').boundingBox();
+      return !!bounds && bounds.width <= 304 && bounds.y + bounds.height <= 382.01;
+    })
+    .toBe(true);
   await geometry('after live resize');
   writeFileSync(info.outputPath('geometry.json'), JSON.stringify(records, null, 2));
 });
@@ -115,10 +118,63 @@ test('shared crafting tile selection reveals information while leaving the paid 
     })
   ).toBe(true);
   expect(await action.evaluate((el) => el.parentElement?.tagName)).toBe('ARTICLE');
+  await expect(page.getByRole('button', { name: /portable kits/i })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: /storage/i })).toHaveCount(0);
+  const unavailable = page.getByTestId('recipe-card-assemble_field_auger');
+  await expect(unavailable.getByTestId('craft-button-assemble_field_auger')).toBeDisabled();
+  expect(
+    await unavailable.locator('.recipe-select').evaluate((el) => getComputedStyle(el).filter)
+  ).toBe('saturate(0)');
+  if (page.viewportSize()!.width >= 800) {
+    await expect(popup).toHaveAttribute('data-placement', 'dock-left');
+    const owner = await page.locator('.building-inspector').boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(owner!.x - 8 + 0.1);
+    const other = unavailable.getByRole('button', { name: 'Assemble Field Auger details' });
+    await other.hover();
+    await expect(popup).toBeVisible(); // explicit selection pins details while crossing the grid
+    await other.click();
+    const next = page.getByRole('dialog', { name: 'Assemble Field Auger' });
+    await expect(next).toBeVisible();
+    const after = await next.boundingBox();
+    expect(after!.x).toBeCloseTo(box.x, 1);
+    expect(after!.y).toBeCloseTo(box.y, 1);
+    await select.click();
+    await expect(popup).toBeVisible();
+  }
+  await expect(tile.locator('.caption')).toHaveText('Wire');
   await page.screenshot({ path: info.outputPath('shared-craft.png') });
+  const beforeCraft = await popup.boundingBox();
+  if (info.project.use.hasTouch) await action.tap();
+  else await action.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
+    .toEqual({ iron: 8, wire: 3 });
+  await expect(popup).toBeVisible();
+  const afterCraft = await popup.boundingBox();
+  expect(afterCraft!.x).toBeCloseTo(beforeCraft!.x, 1);
+  expect(afterCraft!.y).toBeCloseTo(beforeCraft!.y, 1);
+  await page.screenshot({ path: info.outputPath('shared-craft-paid.png') });
   await page.keyboard.press('Escape');
   await expect(popup).toHaveCount(0);
   await expect(select).toBeFocused();
+  await page.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('4');
+  await page.getByRole('button', { name: 'Recipe filters', exact: true }).click();
+  await page.getByRole('checkbox', { name: 'In budget', exact: true }).check();
+  await select.scrollIntoViewIfNeeded();
+  if (info.project.use.hasTouch) await select.tap();
+  else await select.click();
+  await expect(popup).toBeVisible();
+  if (info.project.use.hasTouch) await action.tap();
+  else await action.click();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).catalogFixture.inventory()))
+    .toEqual({ iron: 0, wire: 15 });
+  await expect(popup).toBeVisible();
+  await expect(tile).toHaveClass(/unavailable/);
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await expect(tile).toHaveCount(0);
+  await expect(page.getByRole('searchbox', { name: 'Search recipes' })).toBeFocused();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)
   ).toBeLessThanOrEqual(1);

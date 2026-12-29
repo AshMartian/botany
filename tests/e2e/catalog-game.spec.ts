@@ -34,8 +34,10 @@ for (const screen of [
         name: 'Dismiss Quest complete',
         exact: true,
       });
-      await expect(fixtureNotice).toBeVisible();
-      await fixtureNotice.click();
+      await expect(fixtureNotice.first()).toBeVisible();
+      for (let i = 0; i < 6 && (await fixtureNotice.count()); i++)
+        await fixtureNotice.first().click();
+      await expect(fixtureNotice).toHaveCount(0);
       const stock = () =>
         page.evaluate(async () => {
           const bp = '/src/stores/buildingStore.ts',
@@ -55,6 +57,41 @@ for (const screen of [
       }
       const market = page.getByTestId('structure-market');
       await expect(market).toBeVisible();
+      const buildMeasurements: unknown[] = [];
+      const measureBuild = async (id: string, name: string) => {
+        const button = market.getByTestId('build-blueprint-' + id);
+        await expect(button).toHaveAccessibleName('Build ' + name + ' in 3D');
+        await button.scrollIntoViewIfNeeded();
+        const target = await button.evaluate((el) => {
+          const box = el.getBoundingClientRect(),
+            style = getComputedStyle(el);
+          return {
+            x: box.x,
+            y: box.y,
+            width: box.width,
+            height: box.height,
+            background: style.backgroundColor,
+            iconColor: getComputedStyle(el.querySelector('svg') as SVGElement).color,
+            opacity: style.opacity,
+            clear: el.contains(
+              document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            ),
+          };
+        });
+        expect(target.width).toBeGreaterThanOrEqual(44);
+        expect(target.height).toBeGreaterThanOrEqual(44);
+        expect(target.x).toBeGreaterThanOrEqual(0);
+        expect(target.y).toBeGreaterThanOrEqual(0);
+        expect(target.x + target.width).toBeLessThanOrEqual(screen.width);
+        expect(target.y + target.height).toBeLessThanOrEqual(screen.height);
+        expect(target.background).not.toBe('transparent');
+        expect(target.background).not.toBe('rgba(0, 0, 0, 0)');
+        expect(target.iconColor).toBe('rgb(8, 33, 46)');
+        expect(target.opacity).toBe('1');
+        expect(target.clear).toBe(true);
+        buildMeasurements.push({ id, ...target });
+        return button;
+      };
       await expect(page.getByTestId('blueprint-cost')).toHaveCount(0);
       const rack = market.locator('.rack');
       await expect
@@ -62,7 +99,7 @@ for (const screen of [
         .toBeLessThanOrEqual(1);
       const tile = market.getByTestId('blueprint-storage_depot_01');
       await tile.scrollIntoViewIfNeeded();
-      if (screen.touch) await tile.tap();
+      if (screen.touch) await tile.tap({ position: { x: 8, y: 8 } });
       else await tile.focus();
       const popover = page.getByRole('dialog', { name: 'Storage Zone', exact: true });
       await expect(popover).toBeVisible();
@@ -70,6 +107,9 @@ for (const screen of [
         'data-blueprint-id',
         'storage_depot_01'
       );
+      await expect(popover.getByRole('button', { name: /^(Plan|Preview) in 3D$/ })).toHaveCount(0);
+      await expect(popover.getByTestId('plan-blueprint')).toHaveCount(0);
+      await expect(popover.getByTestId('preview-blueprint')).toHaveCount(0);
       // There is one floating detail renderer, rather than a permanently occupied footer.
       expect(await market.getByTestId('blueprint-cost').count()).toBe(0);
       await expect
@@ -204,6 +244,25 @@ for (const screen of [
         name: 'Dismiss Catalog integration notice',
         exact: true,
       });
+      // A full-width touch catalog can leave no safe notice slot even after its detail pane closes.
+      // Retain the event and return to the walking HUD normally before expecting display.
+      let returnedToHud = false;
+      await page.waitForTimeout(220);
+      if (!(await dismiss.isVisible())) {
+        expect(
+          await page.evaluate(async (id) => {
+            const path = '/src/stores/notificationStore.ts';
+            return {
+              ...(await import(path))
+                .useNotificationStore()
+                .queue.find((entry: { id: number }) => entry.id === id),
+            };
+          }, notice.id)
+        ).toEqual(notice);
+        await page.getByRole('button', { name: 'Done', exact: true }).click();
+        await expect(page.getByTestId('world-build-view')).toBeHidden();
+        returnedToHud = true;
+      }
       await expect(dismiss).toBeVisible();
       await expect(dismiss).toBeInViewport();
       expect(
@@ -229,9 +288,20 @@ for (const screen of [
         )
         .toBe(false);
       expect(await stock()).toEqual(before);
+      if (returnedToHud) {
+        if (screen.touch) {
+          await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();
+          await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+        } else {
+          await page.locator('#canvas').focus();
+          await page.keyboard.press('b');
+        }
+        await expect(market).toBeVisible();
+        await tile.scrollIntoViewIfNeeded();
+      }
       // Return through the same ordinary catalog/material controls after dismissal.
-      if (screen.touch) await tile.tap();
-      else await tile.click();
+      if (screen.touch) await tile.tap({ position: { x: 8, y: 8 } });
+      else await tile.click({ position: { x: 8, y: 8 } });
       if (screen.touch) await ironRow.tap();
       else await ironRow.click();
       await expect(page.getByRole('dialog')).toHaveCount(1);
@@ -250,7 +320,7 @@ for (const screen of [
       await page.screenshot({ path: info.outputPath(`structure-popover-${screen.name}.png`) });
       if (!screen.touch) {
         // Popover can be reached from the focused card without disappearing between them.
-        await popover.getByRole('button', { name: 'Plan in 3D' }).hover();
+        await popover.getByRole('button', { name: 'Hide steps' }).hover();
         await page.waitForTimeout(220);
         await expect(popover).toBeVisible();
       }
@@ -259,9 +329,10 @@ for (const screen of [
       await expect(tile).toBeFocused();
       await expect(market).toBeVisible();
       expect(await stock()).toEqual(before);
+      await measureBuild('storage_depot_01', 'Storage Zone');
       if (!screen.touch) {
         // A pinned inspection can be dismissed normally and must not disable later hover.
-        await tile.click();
+        await tile.click({ position: { x: 8, y: 8 } });
         await expect(popover).toBeVisible();
         await page.mouse.click(100, 400);
         await expect(popover).toHaveCount(0);
@@ -277,17 +348,28 @@ for (const screen of [
       }
       const funded = market.getByTestId('blueprint-replicator_01');
       await funded.scrollIntoViewIfNeeded();
-      if (screen.touch) {
-        await funded.tap();
-        await expect(market).toBeVisible();
-        await page.getByTestId('preview-blueprint').tap();
-      } else await funded.click();
+      if (screen.touch) await funded.tap({ position: { x: 8, y: 8 } });
+      else await funded.click({ position: { x: 8, y: 8 } });
+      await expect(market).toBeVisible();
+      expect(await stock()).toEqual(before);
+      const fundedPopover = page.getByRole('dialog', { name: 'Replicator', exact: true });
+      await expect(fundedPopover).toBeVisible();
+      await expect(
+        fundedPopover.getByRole('button', { name: /^(Plan|Preview) in 3D$/ })
+      ).toHaveCount(0);
+      const build = await measureBuild('replicator_01', 'Replicator');
+      if (screen.touch) await build.tap();
+      else await build.click();
       await expect(market).toBeHidden();
       await expect(page.getByTestId('selected-structure')).toHaveAttribute(
         'data-blueprint-id',
         'replicator_01'
       );
       expect(await stock()).toEqual(before);
+      writeFileSync(
+        info.outputPath('build-targets.json'),
+        JSON.stringify(buildMeasurements, null, 2)
+      );
       expect(errors).toEqual([]);
     } finally {
       await context.close();

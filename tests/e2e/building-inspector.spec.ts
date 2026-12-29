@@ -95,6 +95,20 @@ for (const screen of [
     await inspector.getByRole('tab', { name: 'Operate', exact: true }).click();
     await inspector.getByRole('button', { name: 'Craft', exact: true }).click();
     await inspector.getByRole('button', { name: 'Craft Wire details', exact: true }).click();
+    const recipeDetails = page.getByRole('dialog', { name: 'Craft Wire', exact: true });
+    await expect(recipeDetails).toBeVisible();
+    await expect(inspector.getByRole('button', { name: /portable kits/i })).toHaveCount(0);
+    await expect(inspector.getByRole('checkbox', { name: /Storage/i })).toHaveCount(0);
+    if (screen.width >= 800) {
+      await expect(recipeDetails).toHaveAttribute('data-placement', 'dock-left');
+      const owner = await inspector.boundingBox(),
+        details = await recipeDetails.boundingBox();
+      if (!owner || !details) throw Error('Missing real crafting panel geometry');
+      expect(details.x + details.width).toBeLessThanOrEqual(owner.x - 8 + 0.1);
+    }
+    const unavailable = inspector.locator('article.unavailable .recipe-select').first();
+    expect(await unavailable.evaluate((el) => getComputedStyle(el).filter)).toBe('saturate(0)');
+    await page.screenshot({ path: info.outputPath(screen.name + '-craft-details.png') });
     await inspector.getByTestId('craft-button-craft_wire').click();
     await expect
       .poll(() =>
@@ -104,6 +118,7 @@ for (const screen of [
         })
       )
       .toBe(3);
+    await expect(recipeDetails).toBeVisible();
     console.log(screen.name + ': paid craft complete; auditing tabs');
     const measurements: any[] = [];
     for (const name of ['Operate', 'Inventory', 'Connections', 'Manage']) {
@@ -122,16 +137,29 @@ for (const screen of [
             )
           )
             continue;
+          const style = getComputedStyle(el);
+          if (
+            style.visibility === 'hidden' ||
+            Number(style.opacity) === 0 ||
+            style.pointerEvents === 'none'
+          )
+            continue;
           el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 
-          const r = el.getBoundingClientRect(),
-            hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+          const bounds = el.getBoundingClientRect();
+          // The sibling Craft action owns the tile's bottom-right. Keep a separate full44px details target.
+          const r = el.matches('.recipe-select')
+            ? { x: bounds.x + 2, y: bounds.y + 2, width: 44, height: 44 }
+            : bounds;
+          const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
           result.push({
             text: (el.getAttribute('aria-label') || el.textContent || '').trim(),
             x: r.x,
             y: r.y,
             width: r.width,
             height: r.height,
+            fullWidth: bounds.width,
+            fullHeight: bounds.height,
             hit: hit === el || (!!hit && el.contains(hit)),
           });
         }
@@ -139,6 +167,8 @@ for (const screen of [
       });
       for (const control of checked) {
         expect(control.height, name + ': ' + control.text).toBeGreaterThanOrEqual(43.9);
+        expect(control.fullWidth, name + ': ' + control.text).toBeGreaterThanOrEqual(43.9);
+        expect(control.fullHeight, name + ': ' + control.text).toBeGreaterThanOrEqual(43.9);
         expect(control.x, name + ': ' + control.text).toBeGreaterThanOrEqual(-0.5);
         expect(control.x + control.width, name + ': ' + control.text).toBeLessThanOrEqual(
           screen.width + 0.5

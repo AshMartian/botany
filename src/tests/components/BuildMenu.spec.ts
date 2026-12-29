@@ -147,7 +147,7 @@ describe('BuildMenu.vue', () => {
     async (id) => {
       const { getByTestId, buildingStore, inventoryStore } = renderBuildMenu();
       const card = getByTestId('blueprint-card-' + id);
-      const preview = within(card).getByRole('button', { name: 'Preview in 3D' });
+      const preview = within(card).getByRole('button', { name: 'Build in 3D' });
       buildingStore.isPlacementPending = true;
       await waitFor(() => expect(preview).toBeDisabled());
       buildingStore.isPlacementPending = false;
@@ -185,7 +185,7 @@ describe('BuildMenu.vue', () => {
     await fireEvent.click(getByTestId('tab-craft'));
 
     expect(getByText('Wet Regolith Iron Recovery')).toBeInTheDocument();
-    expect(getByText('Craft Pickaxe')).toBeInTheDocument();
+    expect(getByText('Pickaxe')).toBeInTheDocument();
     await fireEvent.click(getByRole('button', { name: 'Craft Pickaxe details' }));
     expect(await waitFor(() => getByRole('dialog', { name: 'Craft Pickaxe' }))).toHaveTextContent(
       /Requires a placed Replicator/i

@@ -5,6 +5,8 @@ const props = withDefaults(
   defineProps<{
     open: boolean;
     anchor: HTMLElement | null;
+    dock?: HTMLElement | null;
+    focusFallback?: HTMLElement | null;
     label: string;
     id?: string;
     dismissible?: boolean;
@@ -40,16 +42,28 @@ const clamp = (value: number, min: number, max: number) =>
   Math.max(min, Math.min(value, Math.max(min, max)));
 async function place() {
   const version = epoch;
-  if (!props.open || props.suspended || !props.anchor?.isConnected || !panel.value) return;
+  if (
+    !props.open ||
+    props.suspended ||
+    (!props.anchor?.isConnected && !props.dock?.isConnected) ||
+    !panel.value
+  )
+    return;
   const v = viewport(),
     left = v.left + 8,
     top = v.top + 8,
     right = v.left + v.width - 8,
     bottom = v.top + v.height - 8;
-  layout.value.width = Math.max(0, Math.min(360, v.width - 16)) + 'px';
+  const dockRect = props.dock?.isConnected ? props.dock.getBoundingClientRect() : undefined;
+  const dockRoom = dockRect ? dockRect.left - left - 8 : 0;
+  const docked = !!dockRect && dockRoom >= 304 && v.width >= 320 && dockRect.left - 8 <= right;
+  layout.value.width =
+    Math.max(0, Math.min(360, v.width - 16, docked ? dockRoom : Infinity)) + 'px';
   await nextTick();
-  if (version !== epoch || !props.open || !panel.value || !props.anchor?.isConnected) return;
-  const a = props.anchor.getBoundingClientRect(),
+  if (version !== epoch || !props.open || !panel.value) return;
+  const positionTarget = props.anchor?.isConnected ? props.anchor : props.dock;
+  if (!positionTarget?.isConnected) return;
+  const a = positionTarget.getBoundingClientRect(),
     rect = panel.value.getBoundingClientRect();
   const naturalHeight =
     (panel.value.querySelector('header')?.getBoundingClientRect().height ?? 0) +
@@ -58,6 +72,18 @@ async function place() {
   let maxHeight = Math.max(0, v.height - 16),
     height = Math.min(naturalHeight, maxHeight);
   const width = rect.width;
+  if (docked && dockRect) {
+    const dockTop = clamp(dockRect.top, top, bottom - 64);
+    placement.value = 'dock-left';
+    layout.value = {
+      ...layout.value,
+      left: dockRect.left - width - 8 + 'px',
+      top: dockTop + 'px',
+      maxHeight: bottom - dockTop + 'px',
+      visibility: 'visible',
+    };
+    return;
+  }
   const candidates = [
     { side: 'bottom', x: clamp(a.left, left, right - width), y: a.bottom + 8 },
     { side: 'top', x: clamp(a.left, left, right - width), y: a.top - height - 8 },
@@ -103,7 +129,8 @@ function close() {
   const anchor = props.anchor;
   emit('close');
   void nextTick(() => {
-    if (anchor?.isConnected) anchor.focus({ preventScroll: true });
+    const target = anchor?.isConnected ? anchor : props.focusFallback;
+    if (target?.isConnected) target.focus({ preventScroll: true });
   });
 }
 function focusable() {
@@ -127,8 +154,11 @@ function panelKey(event: KeyboardEvent) {
     (event.shiftKey && document.activeElement === controls[0]) ||
     (!event.shiftKey && document.activeElement === controls[controls.length - 1])
   ) {
-    event.preventDefault();
-    props.anchor?.focus({ preventScroll: true });
+    const target = props.anchor?.isConnected ? props.anchor : props.focusFallback;
+    if (target?.isConnected) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
   }
 }
 function escape(event: KeyboardEvent) {
@@ -165,7 +195,7 @@ function stop() {
   window.visualViewport?.removeEventListener('scroll', schedule);
 }
 watch(
-  [() => props.open, () => props.anchor, () => props.suspended],
+  [() => props.open, () => props.anchor, () => props.suspended, () => props.dock],
   async () => {
     stop();
     const version = epoch;
@@ -184,6 +214,7 @@ watch(
       observer = new ResizeObserver(schedule);
       if (panel.value) observer.observe(panel.value);
       if (props.anchor) observer.observe(props.anchor);
+      if (props.dock) observer.observe(props.dock);
     }
     await place();
   },
@@ -276,6 +307,11 @@ button {
 .catalog-popover header > button :deep(svg) {
   width: 16px;
   height: 16px;
+}
+button:disabled {
+  filter: saturate(0);
+  opacity: 0.5;
+  cursor: default;
 }
 button:focus-visible {
   outline: 2px solid #99ece6;
