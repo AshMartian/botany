@@ -198,6 +198,7 @@ onBeforeUnmount(() => {
     </svg>
     <aside
       v-if="reading && residence"
+      :key="'residence:' + glance.readingKey"
       class="destination floating-reading no_focus_game"
       ref="panel"
       :style="position"
@@ -220,6 +221,7 @@ onBeforeUnmount(() => {
     </aside>
     <aside
       v-else-if="reading"
+      :key="glance.readingKey"
       class="glance floating-reading no_focus_game"
       ref="panel"
       :style="position"

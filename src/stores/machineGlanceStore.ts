@@ -348,6 +348,9 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     }
   }
   return {
+    readingKey: computed(() =>
+      JSON.stringify([target.value, indicator.value, span.value, link.value, internal.value])
+    ),
     focus,
     connection,
     editConnection,

@@ -124,3 +124,17 @@ it('copies the current engine-space focus and clears it when the aimed target is
   glance.aim();
   expect(glance.focus).toBeUndefined();
 });
+
+it('keys scrolling to target context without resetting for a moving hit point', () => {
+  setActivePinia(createPinia());
+  const glance = useMachineGlanceStore();
+  glance.aim('bench', true, true, false, 'first', { x: 1, y: 2, z: 3 });
+  const key = glance.readingKey;
+  glance.aim('bench', true, true, false, 'first', { x: 2, y: 2, z: 3 });
+  expect(glance.readingKey).toBe(key);
+  glance.aim('bench', true, true, false, 'second');
+  expect(glance.readingKey).not.toBe(key);
+  const connection = glance.readingKey;
+  glance.aim('other', true, true, false, 'second');
+  expect(glance.readingKey).not.toBe(connection);
+});

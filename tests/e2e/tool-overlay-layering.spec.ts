@@ -41,7 +41,9 @@ test('actual game preserves radius and unobscured controls through cooldown and 
 }, info) => {
   test.setTimeout(150000);
   await page.goto('/?quality=low');
-  await page.locator('.play .button').first().click();
+  const play = page.locator('.play .button').first();
+  if (info.project.use.hasTouch) await play.tap();
+  else await play.click();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
   await page.waitForFunction(
@@ -67,6 +69,7 @@ test('actual game preserves radius and unobscured controls through cooldown and 
     };
     const bench = w.__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 5, 5);
     const tower = w.__GAME_DEBUG__.placeBuildingNearPlayer('residential_tower_01', 12, 12);
+    const second = w.__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', -5, 5);
     const productionPath = '/src/models/machines/Production.ts',
       floorPath = '/src/models/building/FloorPlan.ts';
     const { unitFor } = await import(productionPath);
@@ -76,19 +79,23 @@ test('actual game preserves radius and unobscured controls through cooldown and 
     if (!(await production.configureProcessor(bench, 'craft_wire', 4)))
       throw Error('Processor fixture configuration failed');
     Object.assign(unitFor(production.data, bench), { progress: 0.2, stock: { iron: 8 } });
+    if (!(await production.configureProcessor(second, 'craft_wire', 4)))
+      throw Error('Second fixture configuration failed');
+    Object.assign(unitFor(production.data, second), { progress: 0.2, stock: { iron: 8 } });
     buildings.placedBuildings.find((b: any) => b.id === tower).floorPlan = presetPlan();
     w.overlayGame = {
       stores,
       action,
       bench,
       tower,
+      second,
       mode: 'cooldown',
       pack: JSON.stringify(inv.items),
     };
     w.overlayGame.observer = w.scene.onBeforeRenderObservable.add(() => {
       const mode = w.overlayGame.mode,
-        machine = ['machine', 'indicator', 'residence'].includes(mode);
-      const target = mode === 'residence' ? tower : bench;
+        machine = ['machine', 'indicator', 'other', 'residence'].includes(mode);
+      const target = mode === 'residence' ? tower : mode === 'other' ? second : bench;
       const mesh = w.scene.meshes.find((m: any) => m.metadata?.buildingId === target);
       mesh?.computeWorldMatrix(true);
       const point = mesh?.getAbsolutePosition().clone();
@@ -103,7 +110,7 @@ test('actual game preserves radius and unobscured controls through cooldown and 
         .aim(
           machine ? target : '',
           machine,
-          mode === 'indicator',
+          mode === 'indicator' || mode === 'other',
           false,
           undefined,
           machine ? point : undefined
@@ -126,7 +133,7 @@ test('actual game preserves radius and unobscured controls through cooldown and 
   });
   await page.waitForFunction(() => {
     const w = window as any;
-    return [w.overlayGame.bench, w.overlayGame.tower].every((id) =>
+    return [w.overlayGame.bench, w.overlayGame.tower, w.overlayGame.second].every((id) =>
       w.scene.meshes.some(
         (m: any) => m.metadata?.buildingId === id && m.getTotalVertices() > 0 && m.isVisible
       )
@@ -137,7 +144,10 @@ test('actual game preserves radius and unobscured controls through cooldown and 
     row = page.getByRole('group', { name: 'Target actions', exact: true });
   const counts = await countUiClicks(page);
   const keyboardUnlock = await page.evaluate(() => !!document.pointerLockElement);
-  if (keyboardUnlock) await page.keyboard.press('q');
+  if (keyboardUnlock) {
+    await page.keyboard.press('q');
+    await expect(title).toHaveAttribute('aria-expanded', 'true');
+  }
   const touch = !!info.project.use.hasTouch;
   const toggleTool = () => (touch ? title.tap() : title.click());
   if ((await title.getAttribute('aria-expanded')) === 'false') await toggleTool();
@@ -257,7 +267,7 @@ test('actual game preserves radius and unobscured controls through cooldown and 
       for (let i = 1; i <= 8; i++) {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchMove',
-          touchPoints: [{ ...finger, y: finger.y - i * 12 }],
+          touchPoints: [{ ...finger, y: finger.y - i * 20 }],
         });
         await page.waitForTimeout(16);
       }
@@ -276,6 +286,13 @@ test('actual game preserves radius and unobscured controls through cooldown and 
         .toBe(true);
       await expect(radius).toHaveValue(chosen);
       await captureUi(page, info, 'game-indicator-scrolled.png');
+      const previousScroll = await floating.evaluate((el) => el.scrollTop);
+      await page.waitForTimeout(200);
+      expect(await floating.evaluate((el) => el.scrollTop)).toBe(previousScroll);
+      await page.evaluate(() => ((window as any).overlayGame.mode = 'other'));
+      await expect(floating.locator('header')).toContainText('Terr-B-002');
+      await expect.poll(() => floating.evaluate((el) => el.scrollTop)).toBe(0);
+      await captureUi(page, info, 'game-next-target.png');
     }
   }
   await page.evaluate(() => {
