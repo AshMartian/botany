@@ -14,6 +14,7 @@ test.afterEach(async ({ page }, info) => failureState(page, info));
 
 test('a saved overlapping backhoe bench renders deeply without islands or changing depletion', async ({
   page,
+  context,
 }, info) => {
   test.setTimeout(600000);
   // Seeded saved-geometry fixture. The separate runtime case measures actual powered cycles.
@@ -24,6 +25,16 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   );
   await page.goto('/?quality=balanced');
   await page.getByRole('button', { name: /^play/i }).first().click();
+  await ready(page);
+  // Explicit traversal gear fixture; the approach, drop and powered exit below
+  // use normal keyboard or simultaneous touch controls, never pose setters.
+  await page.evaluate(async () => {
+    const inv = (
+      document.querySelector('#app') as any
+    ).__vue_app__.config.globalProperties.$pinia._s.get('inventory');
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('jetpack_mk2'));
+    await inv.equipItem(inv.currentPlayerId, inv.getItemById('jetpack_mk2').stackId);
+  });
   await ready(page);
   const fixture = await page.evaluate(() => {
     const m = window.terrainManager!,
@@ -231,10 +242,66 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   await page.screenshot({ path: info.outputPath('deep-reload.png') });
   const entered = await page.evaluate(async ({ source }) => {
     const V = window.scene.activeCamera!.position.constructor as any;
-    return window.game!.teleportToVirtualPosition(new V(source.x, 0, source.z + 4.2));
+    return window.game!.teleportToVirtualPosition(new V(source.x, 0, source.z - 2.5));
   }, fixture);
   expect(entered).toBe(true);
   await ready(page);
+  await page.evaluate(() => {
+    const camera = (window as any).camera;
+    window.scene.activeCamera = camera.babylonCamera;
+    camera.meshHead.rotation.x = 0.12;
+    camera.meshHead.rotation.y = 0;
+    camera.meshFoot.rotation.y = 0;
+  });
+  const proof = () =>
+    page.evaluate(() => {
+      const s = (window as any).__GAME_DEBUG__.getState();
+      const inv = (
+        document.querySelector('#app') as any
+      ).__vue_app__.config.globalProperties.$pinia._s.get('inventory');
+      return {
+        ...s.playerPosition,
+        nativeZ: s.playerPosition.z + s.terrainOrigin.z,
+        fuel: inv.fuel,
+      };
+    });
+  const approach = await proof();
+  expect(approach.y).toBeGreaterThan(fixture.source.y + 0.5);
+  const input = async (back: boolean, jump: boolean) => {
+    if (!info.project.use.hasTouch) {
+      await page.keyboard.down(back ? 'KeyS' : 'KeyW');
+      if (jump) await page.keyboard.down('Space');
+      return async () => {
+        await page.keyboard.up(back ? 'KeyS' : 'KeyW');
+        if (jump) await page.keyboard.up('Space');
+      };
+    }
+    const cdp = await context.newCDPSession(page),
+      r = (await page.getByLabel('Movement joystick').boundingBox())!;
+    const origin = { x: r.x + r.width / 2, y: r.y + r.height / 2, id: 1 };
+    const touches = [origin];
+    if (jump) {
+      const j = (await page.getByRole('button', { name: 'Jump', exact: true }).boundingBox())!;
+      touches.push({ x: j.x + j.width / 2, y: j.y + j.height / 2, id: 2 });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touches });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...origin, y: origin.y + (back ? 52 : -52) }, ...touches.slice(1)],
+    });
+    return async () => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await cdp.detach();
+    };
+  };
+  const releaseEntry = await input(false, false);
+  try {
+    await expect
+      .poll(async () => (await proof()).nativeZ, { timeout: 20000 })
+      .toBeGreaterThan(fixture.source.z + 4.0);
+  } finally {
+    await releaseEntry();
+  }
   await page.waitForFunction((top) => {
     const s = (window as any).__GAME_DEBUG__.getState(),
       p = s.playerPosition;
@@ -261,6 +328,49 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     () => (window as any).__GAME_DEBUG__.getState().ikState?.hasGroundContact
   );
   await page.screenshot({ path: info.outputPath('ground-level-cave.png') });
+  const wallNormals = await page.evaluate(({ source }) => {
+    const scene = window.scene,
+      camera = scene.activeCamera!,
+      V = camera.position.constructor as any,
+      R = camera.getForwardRay(1).constructor as any,
+      o = (window as any).__GAME_DEBUG__.getState().terrainOrigin;
+    return [2.8, 3.4, 4.0].flatMap((depth) =>
+      [-0.02, 0.02].map((dx) => {
+        const target = new V(source.x + dx - o.x, source.y - depth, source.z + 5.95 - o.z),
+          eye = camera.globalPosition.clone(),
+          direction = target.subtract(eye),
+          distance = direction.length();
+        const hit = scene.pickWithRay(
+          new R(eye, direction.normalize(), distance + 0.5),
+          (m) => !!m.metadata?.volumetricTerrain
+        );
+        const n = hit?.getNormal(true);
+        return {
+          depth,
+          dx,
+          point: hit?.pickedPoint && {
+            x: hit.pickedPoint.x,
+            y: hit.pickedPoint.y,
+            z: hit.pickedPoint.z,
+          },
+          normal: n && { x: n.x, y: n.y, z: n.z },
+          mesh: hit?.pickedMesh?.name,
+        };
+      })
+    );
+  }, fixture);
+  fs.writeFileSync(
+    info.outputPath('exposed-wall-normals.json'),
+    JSON.stringify(wallNormals, null, 2)
+  );
+  for (const sample of wallNormals) {
+    expect(sample.normal, JSON.stringify(sample)).toBeTruthy();
+    expect(Math.hypot(sample.normal!.x, sample.normal!.y), JSON.stringify(sample)).toBeLessThan(
+      0.025
+    );
+    expect(sample.normal!.z).toBeLessThan(-0.99);
+  }
+
   await page.evaluate(() => ((window as any).camera.meshHead.rotation.x = 0.85));
   await ready(page);
   await page.screenshot({ path: info.outputPath('ground-level-floor.png') });
@@ -274,7 +384,40 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   expect(final.ore).toEqual(after.ore);
   expect(final.groundSpent).toEqual(after.groundSpent);
   expect(final.groundCapacity).toEqual(after.groundCapacity);
-  fs.writeFileSync(info.outputPath('cave-entry.json'), JSON.stringify(inside, null, 2));
+  const floor = await proof();
+  const releaseExit = await input(true, true);
+  try {
+    await expect
+      .poll(async () => (await proof()).nativeZ, { timeout: 15000 })
+      .toBeLessThan(fixture.source.z - 2.0);
+  } finally {
+    await releaseExit();
+  }
+  await ready(page);
+  await expect
+    .poll(async () => Math.abs((await proof()).y - fixture.source.y - 0.89), { timeout: 15000 })
+    .toBeLessThan(0.25);
+  const returned = await proof();
+  expect(returned.fuel).toBeLessThan(floor.fuel);
+  expect(canonical((await snapshot(page)).excavation)).toEqual(canonical(after.excavation));
+  await page.screenshot({ path: info.outputPath('returned-from-cave.png') });
+  fs.writeFileSync(
+    info.outputPath('cave-entry.json'),
+    JSON.stringify(
+      {
+        ...inside,
+        traversal: {
+          mode: info.project.use.hasTouch ? 'joystick+jump touch' : 'W then S+Space',
+          approach,
+          floor,
+          returned,
+          initialPlacement: 'outside rim only; no pose writes during traversal',
+        },
+      },
+      null,
+      2
+    )
+  );
   fs.writeFileSync(
     info.outputPath('deep-state.json'),
     JSON.stringify({ fixture, cuts: planned.length, view, before, after }, null, 2)

@@ -75,7 +75,7 @@ describe('visible excavation seam normals', () => {
       expect([Array.from(a.normals), Array.from(b.normals)]).toEqual(first);
     }
   );
-  it('preserves authoritative native tops and unshared cave boundaries', () => {
+  it('preserves authoritative native tops while correcting isolated cut faces', () => {
     const a = sector(false),
       b = sector(true);
     a.depths = new Float32Array(6);
@@ -84,14 +84,26 @@ describe('visible excavation seam normals', () => {
     expect(stitchExcavationNormals([a, b]).size).toBe(0);
     expect([Array.from(a.normals), Array.from(b.normals)]).toEqual(before);
     const c = sector(false);
-    expect(stitchExcavationNormals([c]).size).toBe(0);
+    expect(stitchExcavationNormals([c]).size).toBe(1);
+    const length = Math.hypot(-0.2, 1, -0.1);
+    for (const v of [0, 1, 2, 3]) {
+      expect(c.normals[v * 3]).toBeCloseTo(-0.2 / length, 5);
+      expect(c.normals[v * 3 + 1]).toBeCloseTo(1 / length, 5);
+      expect(c.normals[v * 3 + 2]).toBeCloseTo(-0.1 / length, 5);
+    }
   });
   it('does not weld separate nearby walls or smooth through empty space', () => {
     const a = sector(false),
       b = sector(true, { x: 0, y: 0, z: 0 }, 0.001);
-    const before = [Array.from(a.normals), Array.from(b.normals)];
-    expect(stitchExcavationNormals([a, b]).size).toBe(0);
-    expect([Array.from(a.normals), Array.from(b.normals)]).toEqual(before);
+    for (let i = 0; i < b.positions.length; i += 3)
+      if (b.positions[i] > 0.5) (b.positions as Float32Array)[i + 1] += 0.3;
+    const separateA = sector(false),
+      separateB = { ...b, normals: Float32Array.from(b.normals) };
+    stitchExcavationNormals([separateA]);
+    stitchExcavationNormals([separateB]);
+    stitchExcavationNormals([a, b]);
+    expect(Array.from(a.normals)).toEqual(Array.from(separateA.normals));
+    expect(Array.from(b.normals)).toEqual(Array.from(separateB.normals));
   });
 });
 
@@ -154,4 +166,54 @@ describe('cave render partitions', () => {
       exposedExcavationIndices(a.positions, a.indices, 1, 1, [0, 0, 0, 0, 2, 2], true)
     ).toEqual([]);
   });
+});
+
+it('removes hidden closure normals across a coplanar wall with an unmatched sector-edge vertex', () => {
+  // Visible triangles only, as handed to rendering after internal closure faces
+  // are filtered. Original closed-solid normals retain their X-facing caps.
+  const left = {
+    positions: [0, 1, 0.75, 1, 1, 0.75, 1, 3, 0.75, 0, 3, 0.75],
+    indices: [0, 1, 2, 0, 2, 3],
+    normals: [-0.707, 0, -0.707, 0.707, 0, -0.707, 0.707, 0, -0.707, -0.707, 0, -0.707],
+    depths: [1, 1, 1, 1],
+    origin: { x: 0, y: 0, z: 0 },
+    width: 1,
+    depth: 1,
+  };
+  const right = {
+    positions: [0, 1, 0.75, 1, 1, 0.75, 0, 2, 0.75, 1, 2, 0.75, 0, 3, 0.75, 1, 3, 0.75],
+    indices: [0, 1, 3, 0, 3, 2, 2, 3, 5, 2, 5, 4],
+    normals: Array.from({ length: 6 }, () => [-0.707, 0, -0.707]).flat(),
+    depths: [1, 1, 1, 1, 1, 1],
+    origin: { x: 1, y: 0, z: 0 },
+    width: 1,
+    depth: 1,
+  };
+  const geometry = JSON.stringify(
+    [left, right].map(({ positions, indices, depths, origin }) => ({
+      positions,
+      indices,
+      depths,
+      origin,
+    }))
+  );
+  const changed = stitchExcavationNormals([left, right]);
+  expect(changed.size).toBe(2);
+  for (const s of [left, right])
+    for (let i = 0; i < s.normals.length; i += 3) {
+      expect(s.normals[i]).toBeCloseTo(0, 7);
+      expect(s.normals[i + 1]).toBeCloseTo(0, 7);
+      expect(s.normals[i + 2]).toBeCloseTo(-1, 7);
+    }
+  expect(
+    JSON.stringify(
+      [left, right].map(({ positions, indices, depths, origin }) => ({
+        positions,
+        indices,
+        depths,
+        origin,
+      }))
+    )
+  ).toBe(geometry);
+  expect(stitchExcavationNormals([left, right]).size).toBe(0);
 });

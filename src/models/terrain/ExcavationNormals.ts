@@ -64,6 +64,46 @@ type Group = { x: number; y: number; z: number; members: Member[]; sum: number[]
  * Called after committed geometry/streaming changes, never during unchanged frames.
  */
 export function stitchExcavationNormals(surfaces: readonly ExcavationNormalSurface[]): Set<number> {
+  const changed = new Set<number>();
+  const original = surfaces.map((s) => Float32Array.from(s.normals));
+  // The CSG kernel closes each sector for Boolean operations. Normals computed
+  // on that solid retain invisible cap contributions, including at T-junctions
+  // where the neighboring sector has no matching vertex. Rebuild the exposed
+  // wall field first; exact shared vertices are then joined below.
+  surfaces.forEach((s, surface) => {
+    const sums = new Float64Array(s.normals.length),
+      p = s.positions;
+    for (let i = 0; i < s.indices.length; i += 3) {
+      const tri = [s.indices[i], s.indices[i + 1], s.indices[i + 2]];
+      const closure =
+        tri.every((v) => Math.abs(p[v * 3]) <= EPSILON) ||
+        tri.every((v) => Math.abs(p[v * 3] - s.width) <= EPSILON) ||
+        tri.every((v) => Math.abs(p[v * 3 + 2]) <= EPSILON) ||
+        tri.every((v) => Math.abs(p[v * 3 + 2] - s.depth) <= EPSILON) ||
+        tri.every((v) => Math.abs(p[v * 3 + 1]) <= EPSILON);
+      if (closure) continue;
+      const [a, b, c] = tri.map((v) => v * 3);
+      const ux = p[b] - p[a],
+        uy = p[b + 1] - p[a + 1],
+        uz = p[b + 2] - p[a + 2];
+      const vx = p[c] - p[a],
+        vy = p[c + 1] - p[a + 1],
+        vz = p[c + 2] - p[a + 2];
+      const n = [uz * vy - uy * vz, ux * vz - uz * vx, uy * vx - ux * vy];
+      for (const v of tri) for (let k = 0; k < 3; k++) sums[v * 3 + k] += n[k];
+    }
+    for (let v = 0; v < s.depths.length; v++) {
+      if (s.depths[v] < 0.002) continue; // Native top interpolation is authoritative.
+      const i = v * 3,
+        length = Math.hypot(sums[i], sums[i + 1], sums[i + 2]);
+      if (length < 1e-12) continue;
+      for (let k = 0; k < 3; k++) {
+        const n = sums[i + k] / length;
+        if (Math.abs(s.normals[i + k] - n) > 1e-7) changed.add(surface);
+        s.normals[i + k] = n;
+      }
+    }
+  });
   const buckets = new Map<string, Group[]>();
   const vertices = surfaces.map(() => new Map<number, Group>());
   const groups: Group[] = [];
@@ -150,7 +190,6 @@ export function stitchExcavationNormals(surfaces: readonly ExcavationNormalSurfa
       }
     }
   });
-  const changed = new Set<number>();
   for (const g of shared) {
     const length = Math.hypot(...g.sum);
     if (length < 1e-12) continue; // No visible face: keep the existing closed-solid normal.
@@ -163,6 +202,10 @@ export function stitchExcavationNormals(surfaces: readonly ExcavationNormalSurfa
       }
     }
   }
+  changed.clear();
+  surfaces.forEach((s, i) => {
+    if (s.normals.some((value, k) => Math.abs(value - original[i][k]) > 1e-7)) changed.add(i);
+  });
   return changed;
 }
 
