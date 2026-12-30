@@ -17,6 +17,7 @@
     "test:e2e": "playwright test",
     "icons:generate": "node scripts/generate-item-icons.mjs",
     "icons:audit": "node scripts/audit-item-icons.mjs",
+    "animation:audit": "vite-node scripts/animation/audit-actions.mjs",
     "profile:game": "node scripts/profile-game.mjs",
     "dev:lake": "vite --config vite.raised-lake.config.ts",
     "build:lake": "vite build --config vite.raised-lake.config.ts --outDir dist-raised-lake",

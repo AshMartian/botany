@@ -10,6 +10,8 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('@/stores/inventoryStore', () => ({
   useInventoryStore: () => ({
+    loadout: { hand: undefined },
+    createItemFromId: (id: string) => ({ id, quantity: 1 }),
     hasSpaceForItem: () => state.capacity > 0,
     addItem: state.add,
   }),
@@ -79,6 +81,8 @@ test('deferred double pickup keeps an unaccepted pile remainder', async () => {
   const drop = pile(2);
   const first = drop.handler.onInteract(drop.hit);
   const second = drop.handler.onInteract(drop.hit);
+  // The render-free contact adapter resolves before the inventory transaction.
+  await Promise.resolve();
   expect(state.add).toHaveBeenCalledTimes(1);
   release();
   await Promise.all([first, second]);
