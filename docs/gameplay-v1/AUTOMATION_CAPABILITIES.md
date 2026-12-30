@@ -30,3 +30,11 @@ MachineRegistry.register({
 ```
 
 `MachineRegistry.getAutomation(id)` exposes the registered contract; UI code can also use `automationCapability(id)` and `autoRequested(site, unit, item)` from `MachineAutomation`. Capability instances exist only in the runtime registry. Game saves continue to contain ordinary validated production data and do not serialize classes. Legacy shared buffers do not record the origin of individual items: if an idle processor has no output evidence, Auto holds ambiguous stock and the player can use an explicit filtered conveyor.
+
+For common cases, `MachineAutomation` also exports reusable runtime strategies:
+
+- `new StorageAutomation()` accepts and exports any stock and requests an unlimited quantity.
+- `new FixedAutomation(outputs, inputs)` declares a fixed output catalog and a target input stock map, for example `new FixedAutomation(['soil'], { regolith: 1 })`.
+- `new ProcessorAutomation(blueprintId)` uses registered recipes, processor queues and input reservations. Subclasses may override its protected `recipes()` selection and other capability hooks for specialized machines. Register the strategy on a definition with correctly directed item ports.
+
+These are runtime strategies, not saved objects; changing registration never changes the plain-data save format.

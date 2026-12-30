@@ -14,13 +14,13 @@ const outputHas = (id: string | undefined, item: string) => {
   return !!recipe && Object.hasOwn(recipeOutputs(recipe), item);
 };
 
-class StorageAutomation extends AutomationCapability {
+export class StorageAutomation extends AutomationCapability {
   outputs() { return undefined; }
   accepts(_item: string) { return true; }
   requested() { return Infinity; }
   exportable(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) { return unit?.stock[item] ?? 0; }
 }
-class FixedAutomation extends AutomationCapability {
+export class FixedAutomation extends AutomationCapability {
   readonly fixedOutputs = true;
   constructor(private product: readonly string[], private inputs: Record<string, number> = {}) { super(); }
   outputs() { return this.product; }
@@ -32,7 +32,7 @@ class FixedAutomation extends AutomationCapability {
     return this.product.includes(item) ? (unit?.stock[item] ?? 0) : 0;
   }
 }
-class ProcessorAutomation extends AutomationCapability {
+export class ProcessorAutomation extends AutomationCapability {
   constructor(protected blueprint: string) { super(); }
   protected recipes() {
     return CraftingRegistry.getAllRecipes().filter((r) => recipeFitsProcessor(r, this.blueprint, this.blueprint === 'industrial_factory_01'));
