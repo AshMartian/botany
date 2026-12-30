@@ -9,13 +9,16 @@ for (const pole of ['north', 'south'] as const)
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto('/?quality=' + (info.project.use.hasTouch ? 'low' : 'balanced'));
-    await page.getByRole('button', { name: /^play/i }).first().click();
+    if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
+    else await page.getByRole('button', { name: /^play/i }).first().click();
     await ready(page);
     await travel(page, 0, pole === 'north' ? 2 : 9214);
     const before = await snapshot(page);
     await page.evaluate((pole) => {
       const camera = (window as any).camera;
-      camera.meshHead.rotation.y = pole === 'north' ? Math.PI : 0;
+      window.scene.getMeshByName(
+        camera.meshHead.name.replace('playerHead_', 'playerFoot_')
+      )!.rotation.y = pole === 'north' ? Math.PI : 0;
       camera.meshHead.rotation.x = 0.25;
     }, pole);
     const proof = () =>
@@ -95,7 +98,8 @@ for (const pole of ['north', 'south'] as const)
     );
     expect(saved.position.x).toBeLessThan(0.65);
     await page.reload();
-    await page.getByRole('button', { name: /^play/i }).first().click();
+    if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
+    else await page.getByRole('button', { name: /^play/i }).first().click();
     await ready(page);
     expect(await snapshot(page)).toEqual(before);
     const reload = await proof();

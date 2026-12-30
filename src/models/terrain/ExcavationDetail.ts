@@ -227,11 +227,37 @@ export function surfaceOcclusion(
     }
     return { s, bins };
   });
+  // Query only nearby sectors; an air sample must consider the union of all
+  // candidate solids rather than depend on which sector streamed first.
+  const regionSize = 4,
+    regions = new Map<string, typeof grids>();
+  for (const grid of grids) {
+    const s = grid.s;
+    for (
+      let z = Math.floor(s.origin.z / regionSize);
+      z <= Math.floor((s.origin.z + s.depth) / regionSize);
+      z++
+    )
+      for (
+        let x = Math.floor(s.origin.x / regionSize);
+        x <= Math.floor((s.origin.x + s.width) / regionSize);
+        x++
+      ) {
+        const key = `${x}:${z}`,
+          list = regions.get(key) ?? [];
+        list.push(grid);
+        regions.set(key, list);
+      }
+  }
   const solid = (x: number, y: number, z: number) => {
-    for (const { s, bins } of grids) {
+    let covered = false;
+    for (const { s, bins } of regions.get(
+      `${Math.floor(x / regionSize)}:${Math.floor(z / regionSize)}`
+    ) ?? []) {
       const px = x - s.origin.x,
         pz = z - s.origin.z;
       if (px < 0 || px > s.width || pz < 0 || pz > s.depth) continue;
+      covered = true;
       const hits: number[] = [],
         p = s.positions,
         ids = s.indices;
@@ -249,27 +275,62 @@ export function surfaceOcclusion(
             hits.push(height);
         }
       }
-      return hits.length % 2 === 1;
+      if (hits.length % 2 === 1) return true;
     }
+    if (covered) return false;
     const h = nativeHeight(x, z);
     return h !== undefined && y < h - 0.015;
   };
+  // One native field for the whole cavity. Per-sector coarse caches selected
+  // different representative vertices at the very same join. Pick a stable
+  // on-surface representative before evaluating any hemisphere rays.
+  const anchor = [...surfaces].sort(
+    (a, b) =>
+      (a.seedOrigin?.x ?? a.origin.x) - (b.seedOrigin?.x ?? b.origin.x) ||
+      (a.seedOrigin?.z ?? a.origin.z) - (b.seedOrigin?.z ?? b.origin.z)
+  )[0];
+  const offsetX = anchor ? (anchor.seedOrigin?.x ?? anchor.origin.x) - anchor.origin.x : 0;
+  const offsetZ = anchor ? (anchor.seedOrigin?.z ?? anchor.origin.z) - anchor.origin.z : 0;
+  const round = (n: number) => Math.round(n * 10000) / 10000;
+  const address = (s: DetailSurface, i: number) => {
+    const p = s.positions,
+      n = s.normals;
+    const qx = round(p[i * 3] + s.origin.x + offsetX),
+      qy = round(p[i * 3 + 1] + s.origin.y),
+      qz = round(p[i * 3 + 2] + s.origin.z + offsetZ);
+    const nn = [round(n[i * 3]), round(n[i * 3 + 1]), round(n[i * 3 + 2])],
+      length = Math.hypot(...nn) || 1;
+    const [nx, ny, nz] = nn.map((n) => n / length);
+    return {
+      key: `${Math.round(qx / 0.65)}:${Math.round(qy / 0.65)}:${Math.round(qz / 0.65)}:${Math.round(nx * 2)}:${Math.round(ny * 2)}:${Math.round(nz * 2)}`,
+      rank: [qx, qy, qz, ...nn],
+      x: qx - offsetX,
+      y: qy,
+      z: qz - offsetZ,
+      nx,
+      ny,
+      nz,
+    };
+  };
+  const samples = new Map<string, ReturnType<typeof address>>(),
+    cache = new Map<string, number>();
+  for (const s of surfaces)
+    for (let i = 0; i < s.depths.length; i++) {
+      if (s.depths[i] < 0.03) continue;
+      const sample = address(s, i),
+        old = samples.get(sample.key);
+      const first = old && sample.rank.findIndex((v, i) => v !== old.rank[i]);
+      if (!old || (first !== undefined && first >= 0 && sample.rank[first] < old.rank[first]))
+        samples.set(sample.key, sample);
+    }
   return surfaces.map((s) => {
-    const ao = new Float32Array(s.positions.length / 3).fill(1),
-      cache = new Map<string, number>();
+    const ao = new Float32Array(s.positions.length / 3).fill(1);
     for (let i = 0; i < ao.length; i++) {
       if (s.depths[i] < 0.03) continue;
-      const p = s.positions,
-        n = s.normals,
-        x = p[i * 3] + s.origin.x,
-        y = p[i * 3 + 1] + s.origin.y,
-        z = p[i * 3 + 2] + s.origin.z,
-        nx = n[i * 3],
-        ny = n[i * 3 + 1],
-        nz = n[i * 3 + 2];
-      const key = `${Math.round(p[i * 3] / 0.65)}:${Math.round(p[i * 3 + 1] / 0.65)}:${Math.round(p[i * 3 + 2] / 0.65)}:${Math.round(nx * 2)}:${Math.round(nz * 2)}`;
+      const key = address(s, i).key;
       let value = cache.get(key);
       if (value === undefined) {
+        const { x, y, z, nx, ny, nz } = samples.get(key)!;
         const tx = Math.abs(ny) < 0.9 ? -nz : 1,
           ty = 0,
           tz = Math.abs(ny) < 0.9 ? nx : 0,
