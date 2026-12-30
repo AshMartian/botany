@@ -10,10 +10,15 @@ const props = defineProps<{
   recipeId: string;
   stock?: Record<string, number>;
   loads?: Record<string, number>;
+  takes?: Record<string, number>;
   disabled?: boolean;
   draft?: boolean;
 }>();
-defineEmits<{ route: [item: string, inbound: boolean]; load: [item: string, quantity: number] }>();
+defineEmits<{
+  take: [item: string, quantity: number];
+  route: [item: string, inbound: boolean];
+  load: [item: string, quantity: number];
+}>();
 const recipe = computed(() => CraftingRegistry.getById(props.recipeId));
 const outputs = computed(() => (recipe.value ? Object.entries(recipeOutputs(recipe.value)) : []));
 const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
@@ -65,7 +70,7 @@ const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
       <div class="route-resource">
         <ResourceItemIcon :item="item" decorative /><span
           ><b>{{ getItemDisplayName(item) }}</b
-          ><small>{{ quantity }} / batch</small></span
+          ><small>{{ stock?.[item] || 0 }} ready · {{ quantity }} / batch</small></span
         >
       </div>
       <button
@@ -74,6 +79,19 @@ const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
         @click="$emit('route', item, false)"
       >
         <WorldBuildIcon name="belt" />Send
+      </button>
+      <button
+        v-if="takes && stock?.[item]"
+        type="button"
+        :disabled="disabled || !takes[item]"
+        :aria-label="
+          takes[item]
+            ? 'Take ' + takes[item] + ' ' + getItemDisplayName(item) + ' to pack'
+            : 'Pack full'
+        "
+        @click="$emit('take', item, takes[item])"
+      >
+        {{ takes[item] ? 'Take ' + takes[item] : 'Pack full' }}
       </button>
     </div>
   </section>

@@ -405,6 +405,14 @@ export function automationFlow({
     const used = unit ? usedCapacity(unit) : 0,
       capacity = bufferCapacity(type),
       space = used + ' / ' + capacity;
+    // Grid-powered biology stations stop at partial supply. A saved pause
+    // message cannot distinguish this from a switch the player turned off.
+    if (
+      (type === LAB || type === GLASSHOUSE || type === COMPOSTER) &&
+      (siteEfficiency?.get(id) ?? efficiency) < 1 &&
+      status.startsWith('Paused')
+    )
+      return blocked('Full power required', 'Add generation or reduce power demand.');
     if (type === LAB) {
       const work = data.biology?.research ?? 0;
       return reading(
