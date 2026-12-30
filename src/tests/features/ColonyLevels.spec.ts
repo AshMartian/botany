@@ -145,3 +145,39 @@ it('reopens at the oldest active goal or the tracked goal, while explicit links 
   g.openJournal();
   expect(g.selectedQuestId).toBe('power');
 });
+
+it('keeps a previously claimed optional reward and pays a new difficult milestone only once', () => {
+  const c = useColonyStore();
+  c.data.xp = 5;
+  c.data.questAwards['paid-trade'] = 5;
+  c.save();
+  setActivePinia(createPinia());
+  const q = useQuestStore(),
+    g = useGuidanceStore(),
+    restored = useColonyStore();
+  q.completed = ['paid-trade', 'borer-kit'];
+  expect(g.submit('paid-trade')).toBe(false);
+  expect(restored.data.xp).toBe(5);
+  expect(g.submit('borer-kit')).toBe(true);
+  expect(restored.data.xp).toBe(25);
+  expect(g.submit('borer-kit')).toBe(false);
+  setActivePinia(createPinia());
+  expect(useColonyStore().data.xp).toBe(25);
+  expect(useColonyStore().data.questAwards).toMatchObject({ 'paid-trade': 5, 'borer-kit': 20 });
+});
+
+it('atomically saves refundable-work receipts with XP and never credits a failed write', () => {
+  const c = useColonyStore();
+  const write = vi.spyOn(c, 'savePatch').mockReturnValueOnce(false);
+  expect(c.creditActivity('factory:a:starter-line', 5, ['factory:a:bay:0'])).toBe(false);
+  expect(c.data.xp).toBe(0);
+  expect(c.data.activityAwards).toEqual({});
+  write.mockRestore();
+  expect(c.creditActivity('factory:a:starter-line', 5, ['factory:a:bay:0'])).toBe(true);
+  expect(c.data.xp).toBe(5);
+  setActivePinia(createPinia());
+  const restored = useColonyStore();
+  expect(restored.creditActivity('factory:a:starter-line', 5)).toBe(false);
+  expect(restored.creditActivity('factory:a:bay:0', 3)).toBe(false);
+  expect(restored.data.xp).toBe(5);
+});
