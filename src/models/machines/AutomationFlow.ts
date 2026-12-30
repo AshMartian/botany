@@ -19,7 +19,8 @@ import {
   type ProductionSite,
   type ProductionUnit,
 } from './Production';
-import { CAPACITY, PIPE, TANK, type Circuit } from './Irrigation';
+import { PIPE, TANK, type Circuit } from './Irrigation';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { ROVER_BATTERY_WH } from './ServiceJobs';
 import { waterSpans } from './WaterSpans';
 
@@ -165,10 +166,14 @@ export function readRoute(
         l.status === 'Fed 1 L reverse' ? l.from : l.to
       );
     if (dest.blueprintId === 'refinery_01') {
-      if (l.status === 'No connected tank')
-        return blocked(l.status, 'Connect and enable a tank through open water pipes.', l.from);
+      if (l.status === 'No connected tank' || l.status === 'No connected water source')
+        return blocked(
+          l.status,
+          'Connect and enable an extractor or tank through open water pipes.',
+          l.from
+        );
       if (l.status === 'Need 1 L')
-        return blocked(l.status, 'Fill the tank above its reserve.', l.from);
+        return blocked(l.status, 'Check the water supply and its reserve.', l.from);
       if (l.status === 'Buffer full') return blocked(l.status, 'Clear a slot for Water.', l.to);
       if (l.status === 'Save failed')
         return blocked(l.status, 'Free browser storage to resume.', l.to);
@@ -380,7 +385,7 @@ export function automationFlow({
       return power();
     if (c) {
       const storage =
-        type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L · ' : '';
+        type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + tankCapacity(s) + ' L · ' : '';
       if (/No |offline|Dry/.test(c.status))
         return blocked(
           c.status,

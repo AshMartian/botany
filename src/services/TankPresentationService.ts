@@ -1,3 +1,4 @@
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { toRaw } from 'vue';
 import { gaugeInstances } from './GaugeInstances';
 import { Color3, MeshBuilder, StandardMaterial, TransformNode, type Scene } from '@babylonjs/core';
@@ -102,6 +103,7 @@ export function startTankPresentation(scene: Scene) {
       }
       const snapshot = tankPresentation({
         id: site.id,
+        capacity: tankCapacity(site),
         stored: colony.data.stored,
         credits: production.data.waterCredits,
         receipts: colony.data.waterReceipts,

@@ -308,7 +308,7 @@ it('keeps the paid run intact on failed insertion and debits just the extra wire
   expect(p.data.units.a.stock.wire).toBe(0);
   expect(inv.items).toHaveLength(0);
 });
-it('allows a refinery water inlet from a tank or a water junction', () => {
+it('allows a refinery water inlet from a tank, water junction, or extractor', () => {
   const tank = site('tank', 'water_tank_01', 0),
     junction = site('junction', 'pipe_joint_01', 12),
     refinery = site('refinery', 'refinery_01', 24),
@@ -316,7 +316,5 @@ it('allows a refinery water inlet from a tank or a water junction', () => {
   const draft = { ...line('pipe', 'junction', 'refinery'), item: 'water' };
   expect(quoteLine(draft, [junction, refinery], []).issue).toBe('');
   expect(quoteLine({ ...draft, from: 'tank' }, [tank, refinery], []).issue).toBe('');
-  expect(quoteLine({ ...draft, from: 'extractor' }, [extractor, refinery], []).issue).toContain(
-    'Water Tank or water junction'
-  );
+  expect(quoteLine({ ...draft, from: 'extractor' }, [extractor, refinery], []).issue).toBe('');
 });

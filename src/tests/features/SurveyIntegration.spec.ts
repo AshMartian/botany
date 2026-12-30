@@ -14,8 +14,11 @@ import {
   newSurveyEquipment,
   ensureSurveyDevice,
   scannerFootprint,
+  recordSurveyDiscovery,
 } from '@/models/terrain/SurveyEquipment';
 import { chargeSurveyAtStations } from '@/services/SurveyOperations';
+import { startColonyExperience } from '@/services/ColonyExperience';
+import { useColonyStore } from '@/stores/colonyStore';
 import { productionPower } from '@/models/machines/TransferFlow';
 import WorldManager from '@/models/terrain/WorldManager';
 
@@ -220,6 +223,53 @@ describe('scanner warmup and atomic discovery integration', () => {
     expect(await useProductionStore().load()).toBe(true);
     expect(useProductionStore().data).toEqual(snapshot);
     expect(useInventoryStore().items).toEqual(beforeItems);
+  });
+  it('credits new discoveries once and pays ordinary XP for repeated paid scans', async () => {
+    const stop = startColonyExperience();
+    fakeWarmup();
+    try {
+      const tool = useSurveyToolStore(),
+        colony = useColonyStore();
+      const first = tool.scan();
+      await vi.advanceTimersByTimeAsync(1550);
+      expect(await first).toBe(true);
+      expect(colony.data.xp).toBe(3);
+      // A separate scout records a distant signal while this scan warms up.
+      // It must not be counted as a discovery made by the scanner.
+      const inv = useInventoryStore();
+      const scout = inv.createItemFromId('survey_scout')!;
+      expect(await inv.addItem(player, scout)).toBe(1);
+      const scoutId = inv.getItemById('survey_scout')!.stackId;
+      const repeat = tool.scan();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(
+        await useProductionStore().transact((draft) => {
+          const state = ensureSurveyDevice(draft.production.surveyEquipment!, draft.items, scoutId);
+          const footprint = scannerFootprint('Nearby', { x: 1000, y: 0, z: 1000 });
+          draft.production.surveyEquipment = recordSurveyDiscovery(
+            state,
+            'scout',
+            scoutId,
+            footprint,
+            [{ key: 'remote-scout-test', frame: footprint.frame, x: 1000, z: 1000, left: 1 }]
+          );
+          return 'Scout discovery saved.';
+        })
+      ).toBe(true);
+      await vi.advanceTimersByTimeAsync(1450);
+      expect(await repeat).toBe(true);
+      expect(colony.data.xp).toBe(4);
+      tool.mode = 'Directional';
+      const directional = tool.scan();
+      await vi.advanceTimersByTimeAsync(3050);
+      expect(await directional).toBe(true);
+      expect(colony.data.xp).toBe(6);
+      useInventoryStore().setActiveHotbarSlot(-1);
+      expect(await tool.scan()).toBe(false);
+      expect(colony.data.xp).toBe(6);
+    } finally {
+      stop();
+    }
   });
   it('rechecks scanner selection inside the queued production transaction', async () => {
     const inv = useInventoryStore(),

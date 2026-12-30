@@ -55,7 +55,32 @@ export function activeOrder(
 }
 
 export function questReward(q: QuestObjective) {
-  if (q.optional) return 5;
+  if (q.optional) {
+    switch (q.id) {
+      case 'borer-kit':
+        return 20;
+      case 'borer-auto':
+      case 'borer-freight':
+        return 16;
+      case 'borer-drive':
+      case 'paid-trade':
+      case 'atmospheric-methane':
+      case 'polar':
+        return 12;
+      case 'borer-cutter-disc':
+      case 'borer-crawler-drive':
+      case 'borer-guidance-array':
+        return 10;
+      case 'borer-workshop':
+      case 'service-parts':
+      case 'ore-logistics':
+      case 'ore-refining':
+      case 'atmospheric-oxygen':
+        return 8;
+      default:
+        return 5;
+    }
+  }
   switch (q.id) {
     case 'starter-shovel':
     case 'gather':

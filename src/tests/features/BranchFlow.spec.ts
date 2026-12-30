@@ -12,7 +12,12 @@ import { routeWater, PIPE, TANK, EXTRACTOR } from '@/models/machines/Irrigation'
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { previewEnergy, dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
 import { distribute, percentages } from '@/models/machines/BranchFlow';
-import { transferFlow, beltItem, autoBeltWait } from '@/models/machines/TransferFlow';
+import {
+  transferFlow,
+  productionPower,
+  beltItem,
+  autoBeltWait,
+} from '@/models/machines/TransferFlow';
 const store = 'storage_depot_01';
 const site = (id: string, blueprintId = store, x = 0, z = 0): ProductionSite => ({
   id,
@@ -63,11 +68,126 @@ it('allocates actual water into two tanks and redistributes when one is full', (
     flow = waterSpans(c);
   expect(flow('j', 'a')).toBeCloseTo(4.5);
   expect(flow('j', 'b')).toBeCloseTo(1.5);
-  expect(step(24).get('b')?.storedDelta).toBeCloseTo(0.1);
+  expect(step(96).get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split = { weight: 25, priority: 2 };
   expect(step().get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split.weight = 0;
-  expect(step(24).get('pump')?.drawn).toBe(0);
+  expect(step(96).get('pump')?.drawn).toBe(0);
+});
+it('balances connected tanks without inventing water and respects closed branches and reserved space', () => {
+  const sites = [
+    site('a', TANK, 0),
+    site('j', PIPE, 30),
+    { ...site('b', TANK, 60), upgradeLevel: 1 },
+  ];
+  const lines = [
+    line('pipe', 'a', 'j', undefined, 'water'),
+    line('pipe', 'j', 'b', undefined, 'water'),
+  ];
+  const stored = { a: 20, b: 0 };
+  for (let i = 0; i < 30; i++) {
+    const c = routeWater(sites, {}, 1, {}, stored, 1, true, {}, undefined, { b: 4 }, 2, lines);
+    stored.a += c.get('a')!.storedDelta;
+    stored.b += c.get('b')!.storedDelta;
+    expect(stored.a + stored.b).toBeCloseTo(20);
+  }
+  expect(stored.a / 96).toBeCloseTo(stored.b / 236);
+  lines[1].split = { weight: 0, priority: 1 };
+  const closed = routeWater(
+    sites,
+    {},
+    1,
+    {},
+    { a: 20, b: 0 },
+    1,
+    true,
+    {},
+    undefined,
+    {},
+    2,
+    lines
+  );
+  expect(closed.get('a')!.storedDelta).toBe(0);
+  expect(closed.get('b')!.storedDelta).toBe(0);
+});
+it.each(['oxygen', 'hydrogen', 'methane'])(
+  'routes %s through an unpowered passive junction',
+  (item) => {
+    const sites = [site('src'), site('j', PIPE), site('dst')];
+    const state = newProduction();
+    state.lines = [
+      line('pipe', 'src', 'j', undefined, item),
+      line('pipe', 'j', 'dst', undefined, item),
+    ];
+    unitFor(state, 'src').stock[item] = 1;
+    const plan = transferFlow(
+      state,
+      new Map(sites.map((s) => [s.id, s])),
+      (site) => (site.id === 'j' ? productionPower({}, 0)(site) : 1),
+      0
+    );
+    expect(plan.moves).toHaveLength(1);
+    expect(plan.moves[0].from).toBe('src');
+    expect(plan.moves[0].line.to).toBe('dst');
+    expect(
+      transferFlow(state, new Map(sites.map((s) => [s.id, s])), productionPower({ j: true }, 1), 1)
+        .moves
+    ).toHaveLength(0);
+  }
+);
+it('honors a gas reserve on the upstream span across a junction', () => {
+  const sites = [site('src'), site('j', PIPE), site('dst')];
+  const state = newProduction();
+  state.lines = [
+    line('pipe', 'src', 'j', undefined, 'oxygen'),
+    line('pipe', 'j', 'dst', undefined, 'oxygen'),
+  ];
+  state.lines[0].reserve = 2;
+  unitFor(state, 'src').stock.oxygen = 2;
+  for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
+  expect(state.units.src.stock.oxygen).toBe(2);
+  expect(state.units.dst?.stock.oxygen ?? 0).toBe(0);
+});
+it('retains the source reserve and does not balance a disabled tank', () => {
+  const sites = [site('a', TANK, 0), site('j', PIPE, 30), site('b', TANK, 60)];
+  const lines = [
+    line('pipe', 'a', 'j', undefined, 'water'),
+    line('pipe', 'j', 'b', undefined, 'water'),
+  ];
+  lines[0].reserve = 19;
+  const stored = { a: 20, b: 0 };
+  for (let i = 0; i < 10; i++) {
+    const c = routeWater(sites, {}, 1, {}, stored, 1, true, {}, undefined, {}, 2, lines);
+    stored.a += c.get('a')!.storedDelta;
+    stored.b += c.get('b')!.storedDelta;
+  }
+  expect(stored).toEqual({ a: 19, b: 1 });
+  const disabled = routeWater(
+    sites,
+    { b: true },
+    1,
+    {},
+    { a: 20, b: 0 },
+    1,
+    true,
+    {},
+    undefined,
+    {},
+    2,
+    lines
+  );
+  expect(disabled.get('a')!.storedDelta).toBe(0);
+});
+it('joins explicitly connected extractors to supply the same tank', () => {
+  const sites = [site('p1', EXTRACTOR, 0), site('p2', EXTRACTOR, 24), site('tank', TANK, 48)];
+  const lines = [
+    line('pipe', 'p1', 'p2', undefined, 'water'),
+    line('pipe', 'p2', 'tank', undefined, 'water'),
+  ];
+  expect(quoteLine(lines[0], sites, []).issue).toBe('');
+  const c = routeWater(sites, {}, 1, {}, {}, 1, true, {}, undefined, {}, 2, lines);
+  expect(c.get('p1')!.drawn + c.get('p2')!.drawn).toBeCloseTo(0.2);
+  expect(c.get('tank')!.storedDelta).toBeCloseTo(0.2);
 });
 it('divides a real generator budget across nested outlets without charging a battery in previews', () => {
   const state = newProduction();

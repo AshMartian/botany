@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
@@ -210,14 +211,6 @@ export function quoteLine(
     if (!a || !port(line.kind, a.blueprintId, true, line.item)) return 'Choose a starting port.';
     if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
-    if (
-      line.kind === 'pipe' &&
-      b.blueprintId === 'refinery_01' &&
-      ![TANK, PIPE].includes(a.blueprintId)
-    )
-      return 'Connect a Water Tank or water junction to the Refinery.';
-    if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
-      return 'Pumps need a junction or tank between them.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
       return b.blueprintId === 'refinery_01'
         ? 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
@@ -254,7 +247,9 @@ export function quoteLine(
           path,
           line.kind,
           s.position,
-          s.floorPlan ? planRadius(s.floorPlan) : (bp?.footprintRadius ?? 2)
+          s.floorPlan
+            ? planRadius(s.floorPlan)
+            : (bp?.footprintRadius ?? 2) * (structureUpgrade(s)?.width ?? 1)
         )
       )
         return 'Add a bend around ' + (bp?.name ?? 'the structure') + '.';

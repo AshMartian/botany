@@ -10,7 +10,14 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { automationFlow } from '@/models/machines/AutomationFlow';
-import { productionItem, unitFor, type ProductionUnit } from '@/models/machines/Production';
+import {
+  newProduction,
+  productionItem,
+  restoreProduction,
+  unitFor,
+  type ProductionUnit,
+} from '@/models/machines/Production';
+import { refineryWater } from '@/models/machines/RefineryWater';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { quoteLine } from '@/models/building/SitePlan';
 import type { SiteLine } from '@/models/building/SitePlan';
@@ -82,6 +89,117 @@ function lineSignal() {
     circuits: new Map(),
   }).lines.get('feed');
 }
+it('feeds a refinery from a powered extractor through a junction and refunds an interrupted draw', () => {
+  const c = useColonyStore();
+  const pump = {
+    ...tank,
+    id: 'pump',
+    blueprintId: 'water_extractor_01',
+    position: { x: 0, y: 0, z: 0 },
+  };
+  const junction = { ...tank, id: 'junction', blueprintId: 'pipe_joint_01' };
+  const plant = sites[1];
+  const network = [pump, junction, plant];
+  const state = newProduction();
+  state.lines = [
+    { ...pipe(), id: 'pump-run', from: 'pump', to: 'junction' },
+    { ...pipe(), id: 'feed', from: 'junction', to: 'plant' },
+  ];
+  const unit = unitFor(state, plant.id);
+  unit.recipeId = 'refine_silicon';
+  unit.batches = 1;
+  for (let i = 0; i < 9; i++) refineryWater(state, network, c, () => 1)?.(plant, unit);
+  expect(unit.stock.water ?? 0).toBe(0);
+  expect(Object.values(c.data.spent).reduce((a, b) => a + b, 0)).toBe(0);
+  refineryWater(state, network, c, () => 1)?.(plant, unit);
+  expect(unit.stock.water).toBe(1);
+  expect(Object.values(c.data.spent).reduce((a, b) => a + b, 0)).toBe(1);
+  expect(c.data.refineryDraws?.wells).toHaveLength(1);
+  setActivePinia(createPinia());
+  const recovered = useColonyStore();
+  expect(recovered.data.refineryDraws?.wells).toHaveLength(1);
+  state.refineryReceipt = undefined;
+  refineryWater(state, network, recovered, () => 1);
+  expect(Object.values(recovered.data.spent).reduce((a, b) => a + b, 0)).toBe(0);
+  expect(recovered.data.refineryDraws).toBeNull();
+});
+it('does not build extractor throughput when the path is closed, unpowered, or already allocated', () => {
+  const c = useColonyStore();
+  const pump = {
+    ...tank,
+    id: 'pump',
+    blueprintId: 'water_extractor_01',
+    position: { x: -9, y: 0, z: 0 },
+  };
+  const plant = sites[1];
+  const state = newProduction();
+  state.lines = [{ ...pipe(), from: pump.id, to: plant.id, split: { weight: 0, priority: 1 } }];
+  expect(quoteLine(state.lines[0], [pump, plant], []).issue).toBe('');
+  for (let i = 0; i < 20; i++) refineryWater(state, [pump, plant], c, () => 1);
+  expect(state.units.pump?.waterExtractionCredit ?? 0).toBe(0);
+  state.lines[0].split = undefined;
+  for (let i = 0; i < 20; i++) refineryWater(state, [pump, plant], c, () => 0);
+  expect(state.units.pump?.waterExtractionCredit ?? 0).toBe(0);
+  const used = new Map([
+    [
+      'pump',
+      {
+        clients: 0,
+        litresPerMinute: 6,
+        status: 'Irrigating',
+        links: [],
+        storedDelta: 0,
+        drawn: 0.1,
+      },
+    ],
+  ]);
+  for (let i = 0; i < 20; i++) refineryWater(state, [pump, plant], c, () => 1, used);
+  expect(state.units.pump?.waterExtractionCredit ?? 0).toBe(0);
+});
+it('shares one extractor credit across refineries and retains it after a failed water save', () => {
+  const c = useColonyStore();
+  const pump = {
+    ...tank,
+    id: 'pump',
+    blueprintId: 'water_extractor_01',
+    position: { x: 0, y: 0, z: 0 },
+  };
+  const a = sites[1];
+  const b = { ...a, id: 'other' };
+  let state = newProduction();
+  state.lines = [
+    { ...pipe(), from: pump.id, to: a.id },
+    { ...pipe(), id: 'other-feed', from: pump.id, to: b.id },
+  ];
+  for (const id of [a.id, b.id]) {
+    const u = unitFor(state, id);
+    u.recipeId = 'refine_silicon';
+    u.batches = 1;
+  }
+  for (let i = 0; i < 10; i++) refineryWater(state, [pump, a, b], c, () => 1);
+  state = restoreProduction(JSON.parse(JSON.stringify(state)));
+  const fail = vi.spyOn(c, 'savePatch').mockReturnValueOnce(false);
+  refineryWater(state, [pump, a, b], c, () => 1)?.(a, unitFor(state, a.id));
+  expect(unitFor(state, pump.id).waterExtractionCredit).toBe(1);
+  expect(unitFor(state, a.id).stock.water ?? 0).toBe(0);
+  fail.mockRestore();
+  const feed = refineryWater(state, [pump, a, b], c, () => 1)!;
+  feed(a, unitFor(state, a.id));
+  feed(b, unitFor(state, b.id));
+  expect(unitFor(state, a.id).stock.water).toBe(1);
+  expect(unitFor(state, b.id).stock.water ?? 0).toBe(0);
+  expect(Object.values(c.data.spent).reduce((x, y) => x + y, 0)).toBe(1);
+});
+it('refunds an interrupted refinery draw into the actual upgraded tank capacity', () => {
+  const c = useColonyStore();
+  expect(
+    c.savePatch({ stored: { tank: 200 }, refineryDraws: { id: 'pending', tanks: ['tank'] } })
+  ).toBe(true);
+  refineryWater(newProduction(), [{ ...tank, upgradeLevel: 2 }, sites[1]], c);
+  expect(c.data.stored.tank).toBe(201);
+  expect(c.data.waterOutbox).toEqual({});
+  expect(c.data.refineryDraws).toBeNull();
+});
 it('draws one litre per powered wet batch, exposes flow and respects the remaining reserve', async () => {
   await seed((u, l) => {
     u.refinery = { goal: 'silicon', auto: true, allowRegolith: true };
@@ -182,7 +300,7 @@ it.each(['paused', 'closed', 'disabled'] as const)(
     await p.tick();
     expect(p.data.units.plant.stock.water).toBeUndefined();
     expect(useColonyStore().data.stored.tank).toBe(2.5);
-    expect(p.data.lines?.find((l) => l.id === 'feed')?.status).toBe('No connected tank');
+    expect(p.data.lines?.find((l) => l.id === 'feed')?.status).toBe('No connected water source');
   }
 );
 it.each<[string, (u: ProductionUnit, l: SiteLine) => void]>([
