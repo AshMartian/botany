@@ -129,6 +129,9 @@ submit "$tmp/agent"
 claim
 advance_main
 sed -i '1s/^/mine /' "$name"
+# The second file is already byte-for-byte identical to the incoming version.
+echo identical >> feature
+echo identical >> "$tmp/agent/feature"
 echo unrelated >> README.md
 sed -i '12s/^/shared /' "$tmp/agent/$name"
 echo release > "$tmp/agent/new file"
@@ -138,6 +141,8 @@ claim
 if advance_main; then exit 1; fi
 test "$(main_head)" = "$base"
 test "$(cat 'new file')" = private
+cmp feature "$tmp/agent/feature"
+test "$(git show main:feature)" = one
 test "$(head -1 "$name")" = 'mine 1'
 test "$(tail -1 "$name")" = 12
 mv 'new file' "$tmp/untracked"
@@ -151,6 +156,16 @@ test "$(tail -1 "$name")" = 'shared 12'
 test "$(git show "main:$name" | head -1)" = 1
 test "$(tail -1 README.md)" = unrelated
 test "$(cat 'new file')" = release
+cmp feature "$tmp/agent/feature"
+git diff --quiet -- feature
+# If every overlap was included, no post-merge patch is needed.
+echo same >> feature
+echo same >> "$tmp/agent/feature"
+submit "$tmp/agent"
+claim
+advance_main
+cmp feature "$tmp/agent/feature"
+git diff --quiet -- feature
 git diff --cached --quiet
 test -z "$(find "$home/recovery" -mindepth 1 -print -quit)"
 echo 'Verified unstaged restoration, unrelated edits, staged work and untracked collisions.'
