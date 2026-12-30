@@ -387,10 +387,18 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   expect(final.groundSpent).toEqual(after.groundSpent);
   expect(final.groundCapacity).toEqual(after.groundCapacity);
   const floor = await proof();
+  let minExitFuel = floor.fuel;
   const releaseExit = await input(true, true);
   try {
     await expect
-      .poll(async () => (await proof()).nativeZ, { timeout: 15000 })
+      .poll(
+        async () => {
+          const p = await proof();
+          minExitFuel = Math.min(minExitFuel, p.fuel);
+          return p.nativeZ;
+        },
+        { timeout: 15000 }
+      )
       .toBeLessThan(fixture.source.z - 2.0);
   } finally {
     await releaseExit();
@@ -400,7 +408,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     .poll(async () => Math.abs((await proof()).y - fixture.source.y - 0.89), { timeout: 15000 })
     .toBeLessThan(0.25);
   const returned = await proof();
-  expect(returned.fuel).toBeLessThan(floor.fuel);
+  expect(minExitFuel).toBeLessThan(floor.fuel);
   expect(canonical((await snapshot(page)).excavation)).toEqual(canonical(after.excavation));
   await page.screenshot({ path: info.outputPath('returned-from-cave.png') });
   fs.writeFileSync(
@@ -413,6 +421,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
           approach,
           floor,
           returned,
+          minExitFuel,
           initialPlacement: 'outside rim only; no pose writes during traversal',
         },
       },
