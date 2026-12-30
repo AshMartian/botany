@@ -168,12 +168,34 @@ test('drone models and their labels share one inspection target as a colony grow
           .$pinia._s;
         stores.get('machine').toggleMachineEnabled('tank');
       });
+    // Long names can wrap the route across two lines on a phone.
+    await page.evaluate(() => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      const names = stores.get('colony').data.names;
+      names.tank = 'Water Tank Western Plateau 12';
+      names.pump = 'Terr-F Western Plateau 04';
+    });
     await toggleTank();
     const hint = ui.locator('#drone-blockage');
     await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [target] });
     await expect(hint).toContainText('Destination off');
     await expect(hint).toContainText('Enable Water Tank');
     await expect(inspector).toBeHidden();
+    await expect
+      .poll(() =>
+        hint.evaluate((el) => {
+          const warning = el.getBoundingClientRect();
+          const flow = document.querySelector('.flow-toggle')!.getBoundingClientRect();
+          return (
+            warning.bottom <= flow.top ||
+            warning.top >= flow.bottom ||
+            warning.left >= flow.right ||
+            warning.right <= flow.left
+          );
+        })
+      )
+      .toBe(true);
     await shot('press');
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(hint).toBeHidden();
