@@ -1,8 +1,11 @@
 <script setup lang="ts">
+import { waterHubStatus } from '@/models/machines/WaterPresentation';
 import { computed } from 'vue';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
+import { useProductionStore } from '@/stores/productionStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import {
@@ -23,8 +26,19 @@ defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string] }>();
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   colony = useColonyStore(),
-  plan = useSitePlanStore();
+  plan = useSitePlanStore(),
+  production = useProductionStore(),
+  glance = useMachineGlanceStore();
 const circuit = computed(() => machines.irrigation.get(props.site.id));
+const tankPipes = computed(() =>
+  plan.lines.filter(
+    (l) =>
+      l.kind === 'pipe' &&
+      l.item === 'water' &&
+      (l.from === props.site.id || l.to === props.site.id)
+  )
+);
+
 const consumer = computed(() => [FARM, SEEDER].includes(props.site.blueprintId));
 const dedicated = computed(() =>
   plan.lines.some(
@@ -67,13 +81,33 @@ const options = computed<IconSelectOption[]>(() => [
   })),
 ]);
 const ports = computed(() => buildingConnections(props.site));
+const refineryFeeds = computed(() =>
+  plan.lines.filter((l) => l.kind === 'pipe' && l.item === 'water' && l.to === props.site.id)
+);
+const refineryWater = computed(() => production.data.units[props.site.id]?.stock.water ?? 0);
+function sourceName(id: string) {
+  const source = buildings.placedBuildings.find((s) => s.id === id);
+  return (
+    colony.data.names[id] ||
+    (source && BuildRegistry.getById(source.blueprintId)?.name) ||
+    'Unknown source'
+  );
+}
 </script>
 <template>
   <section aria-label="Building connections">
     <slot />
     <section v-if="circuit" data-testid="irrigation" aria-label="Water network">
       <h3>Water network</h3>
-      <p>
+      <p v-if="site.blueprintId === TANK">
+        {{ (colony.data.stored[site.id] ?? 0).toFixed(2) }} L stored · {{ tankPipes.length }}
+        {{ tankPipes.length === 1 ? 'pipe' : 'pipes' }} connected
+      </p>
+      <p v-else-if="site.blueprintId === PIPE">
+        {{ waterHubStatus(site.id, site.blueprintId, circuit, plan.lines) }} ·
+        {{ tankPipes.length }} {{ tankPipes.length === 1 ? 'pipe' : 'pipes' }} connected
+      </p>
+      <p v-else>
         {{ circuit.status }} · {{ circuit.litresPerMinute.toFixed(2) }} L/min ·
         {{ circuit.clients }} consumers
       </p>
@@ -91,10 +125,29 @@ const ports = computed(() => buildingConnections(props.site));
         <p>Each water span reaches {{ HOSE_RANGE }} m.</p></template
       >
     </section>
-    <p>
-      Choose an inlet or outlet, then connect it in the world. Stock stays in its current buffer
-      until transported.
-    </p>
+    <section
+      v-if="site.blueprintId === 'refinery_01'"
+      aria-label="Refinery water supply"
+      data-testid="refinery-water-supply"
+    >
+      <h3>Water supply</h3>
+      <template v-if="refineryFeeds.length">
+        <p>{{ refineryWater }} L buffered</p>
+        <template v-for="line in refineryFeeds" :key="line.id">
+          <p v-if="['blocked', 'paused'].includes(glance.network.lines.get(line.id)?.state || '')">
+            From {{ sourceName(line.from) }} · {{ glance.network.lines.get(line.id)?.label }} ·
+            {{
+              line.paused
+                ? 'Aim at this pipe in the world to resume it.'
+                : glance.network.lines.get(line.id)?.detail
+            }}
+          </p>
+        </template>
+      </template>
+      <p v-else>Connect a Water Tank or water junction to the water inlet.</p>
+      <p>Wet batches draw 1 L automatically; ore uses none.</p>
+    </section>
+    <p v-else>Choose an inlet or outlet, then connect it in the world.</p>
     <div class="ports">
       <button
         v-for="(port, index) in ports"
@@ -124,6 +177,14 @@ button {
   gap: 6px;
   padding: 8px;
   white-space: normal;
+  color: #d5edf3;
+  background: #163342;
+  border: 1px solid #426b7a;
+  border-radius: 6px;
+}
+button:hover,
+button:focus-visible {
+  border-color: #8adbe9;
 }
 svg {
   width: 20px;

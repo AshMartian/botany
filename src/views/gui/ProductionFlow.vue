@@ -226,6 +226,24 @@ figcaption b {
     stroke-dashoffset: -24;
   }
 }
+@media (max-height: 650px) {
+  .production-flow {
+    padding-block: 8px;
+  }
+  .flow-grid {
+    padding-top: 6px;
+  }
+  .flow-inputs {
+    grid-template-columns: repeat(auto-fit, minmax(36px, 1fr));
+    gap: 4px;
+  }
+  .flow-item {
+    gap: 1px;
+  }
+  .flow-item > small {
+    display: none;
+  }
+}
 @media (max-width: 360px) {
   .flow-grid {
     grid-template-columns: minmax(0, 1fr) 12px 66px 12px minmax(0, 1fr);

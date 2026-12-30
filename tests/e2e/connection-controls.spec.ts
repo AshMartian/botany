@@ -55,7 +55,7 @@ for (const kind of ['belt', 'pipe', 'wire']) {
             to: receiver,
             sections: 2,
             fast: false,
-            item: 'regolith',
+            item: kind === 'pipe' ? 'water' : 'regolith',
             paused: kind === 'belt',
             progress: 0,
             reserve: kind === 'belt' ? 6 : 0,

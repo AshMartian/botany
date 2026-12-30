@@ -10,7 +10,9 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { automationFlow } from '@/models/machines/AutomationFlow';
-import { unitFor, type ProductionUnit } from '@/models/machines/Production';
+import { productionItem, unitFor, type ProductionUnit } from '@/models/machines/Production';
+import { useSitePlanStore } from '@/stores/sitePlanStore';
+import { quoteLine } from '@/models/building/SitePlan';
 import type { SiteLine } from '@/models/building/SitePlan';
 
 const player = 'water-test';
@@ -99,9 +101,92 @@ it('draws one litre per powered wet batch, exposes flow and respects the remaini
   expect(useColonyStore().data.stored.tank).toBe(1.5);
   expect(lineSignal()).toMatchObject({ state: 'blocked', label: 'Need 1 L', follow: 'tank' });
 });
+it('prefills an empty powered refinery from a connected tank before regolith arrives', async () => {
+  await seed((u) => {
+    u.stock.regolith = 0;
+  });
+  await useProductionStore().tick();
+  expect(useProductionStore().data.units.plant.stock.water).toBe(1);
+  expect(useColonyStore().data.stored.tank).toBe(1.5);
+  for (let i = 0; i < 3; i++) await useProductionStore().tick();
+  expect(useProductionStore().data.units.plant.stock.water).toBe(1);
+  expect(useColonyStore().data.stored.tank).toBe(1.5);
+});
+it('transfers from a tank through bidirectional junction pipes and retains the source reserve', async () => {
+  await seed((u) => {
+    u.stock.regolith = 0;
+  });
+  const junction = {
+    ...tank,
+    id: 'junction',
+    blueprintId: 'pipe_joint_01',
+    position: { x: 3, y: 0, z: 0 },
+  };
+  useBuildingStore().placedBuildings = [...sites, junction];
+  const p = useProductionStore();
+  expect(
+    await p.transact(({ production }) => {
+      production.lines = [
+        { ...pipe(), id: 'trunk', from: 'junction', to: 'tank', reserve: 1 },
+        { ...pipe(), id: 'feed', from: 'junction', to: 'plant' },
+      ];
+      return '';
+    })
+  ).toBe(true);
+  await p.tick();
+  expect(p.data.units.plant.stock.water).toBe(1);
+  expect(useColonyStore().data.stored.tank).toBe(1.5);
+  expect(p.data.lines?.find((l) => l.id === 'trunk')?.status).toBe('Fed 1 L reverse');
+  const signals = automationFlow({
+    sites: [...sites, junction],
+    data: p.data,
+    level: 1,
+    efficiency: 1,
+    stored: useColonyStore().data.stored,
+    disabled: {},
+    circuits: new Map(),
+  });
+  expect(signals.lines.get('trunk')).toMatchObject({
+    state: 'running',
+    speed: -0.32,
+    reverse: true,
+  });
+  expect(signals.lines.get('feed')).toMatchObject({ state: 'running', label: 'Fed 1 L' });
+  await p.tick();
+  expect(useColonyStore().data.stored.tank).toBe(1.5);
+});
+it.each(['paused', 'closed', 'disabled'] as const)(
+  'does not draw through a %s junction path',
+  async (reason) => {
+    await seed((u) => {
+      u.stock.regolith = 0;
+    });
+    const junction = {
+      ...tank,
+      id: 'junction',
+      blueprintId: 'pipe_joint_01',
+      position: { x: 3, y: 0, z: 0 },
+    };
+    useBuildingStore().placedBuildings = [...sites, junction];
+    const p = useProductionStore();
+    expect(
+      await p.transact(({ production }) => {
+        const trunk = { ...pipe(), id: 'trunk', from: 'tank', to: 'junction' };
+        if (reason === 'paused') trunk.paused = true;
+        if (reason === 'closed') trunk.split = { weight: 0, priority: 1 };
+        production.lines = [trunk, { ...pipe(), from: 'junction', to: 'plant' }];
+        return '';
+      })
+    ).toBe(true);
+    if (reason === 'disabled') useColonyStore().data.disabled.junction = true;
+    await p.tick();
+    expect(p.data.units.plant.stock.water).toBeUndefined();
+    expect(useColonyStore().data.stored.tank).toBe(2.5);
+    expect(p.data.lines?.find((l) => l.id === 'feed')?.status).toBe('No connected tank');
+  }
+);
 it.each<[string, (u: ProductionUnit, l: SiteLine) => void]>([
   ['dry ore', (u: ProductionUnit) => (u.stock.iron_ore = 2)],
-  ['insufficient aggregate', (u: ProductionUnit) => (u.stock.regolith = 14)],
   [
     'dry only',
     (u: ProductionUnit) => (u.refinery = { goal: 'iron', auto: true, allowRegolith: false }),
@@ -169,4 +254,100 @@ it('recovers to the existing bottle outbox if the tank no longer exists', async 
   await useUtilityStore().reconcile();
   expect(useInventoryStore().items.find((i) => i.id === 'water')?.quantity).toBe(1);
   expect(useColonyStore().data.refineryDraws).toBeNull();
+});
+it('reports a passive tank as available when the refinery runs without grid power', async () => {
+  const { routeWater } = await import('@/models/machines/Irrigation');
+  const routes = routeWater(sites, {}, 0, {}, { tank: 2.5 });
+  const reading = automationFlow({
+    sites,
+    data: useProductionStore().data,
+    level: 1,
+    efficiency: 0,
+    stored: { tank: 2.5 },
+    disabled: {},
+    circuits: routes,
+  }).machines.get('tank');
+  expect(reading).toMatchObject({ state: 'ready', label: '2.5 L' });
+  expect(reading?.detail).toContain('Passive storage');
+});
+it('never duplicates the last litre when two refineries draw from one tank', async () => {
+  const p = useProductionStore();
+  const second = { ...sites[1], id: 'plant-2', position: { x: 0, y: 0, z: 8 } };
+  useBuildingStore().placedBuildings = [...sites, second];
+  expect(useColonyStore().savePatch({ stored: { tank: 1 } })).toBe(true);
+  expect(
+    await p.transact(({ production }) => {
+      production.lines = [pipe(), { ...pipe(), id: 'feed-2', to: second.id }];
+      for (const id of ['plant', second.id]) unitFor(production, id).stock.regolith = 0;
+      return '';
+    })
+  ).toBe(true);
+  await p.tick();
+  const buffered =
+    (p.data.units.plant.stock.water ?? 0) + (p.data.units[second.id].stock.water ?? 0);
+  expect(buffered).toBe(1);
+  expect(useColonyStore().data.stored.tank).toBe(0);
+});
+
+it('pays for a refinery pipe, reloads it, and transfers water without extra action', async () => {
+  const inventory = useInventoryStore(),
+    production = useProductionStore(),
+    plan = useSitePlanStore();
+  await inventory.addItem(player, productionItem('iron', 5));
+  const cost = quoteLine(pipe(), sites, []).cost.Iron;
+  expect(cost).toBeGreaterThan(0);
+  expect(await plan.commitLine(pipe()), plan.message).toBe(true);
+  expect(
+    inventory.items.filter((i) => i.id === 'iron').reduce((sum, i) => sum + i.quantity, 0)
+  ).toBe(5 - cost);
+  expect(await production.load()).toBe(true);
+  expect(production.data.lines?.some((l) => l.from === 'tank' && l.to === 'plant')).toBe(true);
+  await production.tick();
+  expect(production.data.units.plant.stock.water).toBe(1);
+  expect(useColonyStore().data.stored.tank).toBe(1.5);
+});
+it('fills a tank from an extractor and automatically feeds the connected refinery without duplicating water', async () => {
+  const { routeWater } = await import('@/models/machines/Irrigation');
+  const pump = {
+    ...tank,
+    id: 'pump',
+    blueprintId: 'water_extractor_01',
+    position: { x: 0, y: 0, z: 12 },
+  };
+  const network = [pump, ...sites];
+  useBuildingStore().placedBuildings = network;
+  const colony = useColonyStore(),
+    production = useProductionStore();
+  expect(colony.savePatch({ stored: { tank: 0 }, spent: {} })).toBe(true);
+  expect(
+    await production.transact(({ production: draft }) => {
+      draft.lines = [{ ...pipe(), id: 'inlet', from: 'pump', to: 'tank' }, pipe()];
+      unitFor(draft, 'plant').stock = {};
+      return '';
+    })
+  ).toBe(true);
+  for (let i = 0; i < 15; i++) {
+    const routes = routeWater(
+      network,
+      {},
+      1,
+      colony.data.spent,
+      colony.data.stored,
+      1,
+      true,
+      {},
+      undefined,
+      {},
+      2,
+      production.data.lines
+    );
+    colony.tick(network, routes, 1, 0);
+    await production.tick();
+  }
+  expect(production.data.units.plant.stock.water).toBe(1);
+  const drawn = Object.values(colony.data.spent).reduce((sum, n) => sum + n, 0);
+  expect(drawn).toBeCloseTo(
+    (colony.data.stored.tank ?? 0) + production.data.units.plant.stock.water
+  );
+  expect(drawn).toBeCloseTo(1.5);
 });

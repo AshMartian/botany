@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { waterHubStatus } from '@/models/machines/WaterPresentation';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useMachineControlsStore } from '@/stores/machineControlsStore';
@@ -55,9 +56,15 @@ const status = computed(() =>
     ? 'Loading saved building…'
     : !enabled.value
       ? 'Paused'
-      : production.data.units[props.site.id]?.status ||
-        machines.irrigation.get(props.site.id)?.status ||
-        'Ready'
+      : (['water_tank_01', 'pipe_joint_01'].includes(props.site.blueprintId)
+          ? waterHubStatus(
+              props.site.id,
+              props.site.blueprintId,
+              machines.irrigation.get(props.site.id),
+              production.data.lines
+            )
+          : production.data.units[props.site.id]?.status ||
+            machines.irrigation.get(props.site.id)?.status) || 'Ready'
 );
 const tabs = computed(() => [
   { id: 'operate' as const, label: 'Operate', icon: 'console' },
@@ -205,7 +212,11 @@ watch(
   <section
     ref="root"
     class="building-inspector"
-    :class="{ collapsed: session.collapsed, expanded: session.expanded, 'inventory-active': session.tab === 'inventory' }"
+    :class="{
+      collapsed: session.collapsed,
+      expanded: session.expanded,
+      'inventory-active': session.tab === 'inventory',
+    }"
     data-testid="building-inspector"
     :aria-label="title + ' inspector'"
   >
@@ -306,7 +317,11 @@ watch(
       </div>
     </div>
     <footer v-show="!session.collapsed">
-      <span>Power: {{ machines.getMachinePowerMode(site.id, site.blueprintId) }}</span
+      <span>{{
+        ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
+          ? 'Passive · no power required'
+          : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
+      }}</span
       ><button :disabled="!production.ready" @click="machines.toggleMachineEnabled(site.id)">
         <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />{{
           enabled ? 'Pause building' : 'Resume building'
@@ -511,9 +526,17 @@ footer span {
   footer {
     padding: 4px 8px;
   }
-  .inventory-active .inspector-heading p { display: none; }
-  .inventory-active nav { padding-block: 0; }
-  .inventory-active .inspector-content { padding: 4px 8px 8px; }
-  .inventory-active footer { display: none; }
+  .inventory-active .inspector-heading p {
+    display: none;
+  }
+  .inventory-active nav {
+    padding-block: 0;
+  }
+  .inventory-active .inspector-content {
+    padding: 4px 8px 8px;
+  }
+  .inventory-active footer {
+    display: none;
+  }
 }
 </style>
