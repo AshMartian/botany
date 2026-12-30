@@ -111,7 +111,11 @@ function position() {
     slots.value = 0;
     return;
   }
-  const rects = Array.from(document.querySelectorAll(obstacles), (node) =>
+  // Leave a clear path from the inspected model to its label and neighbours.
+  // A toast crossing a leader takes the pointer off the map and ends the hover.
+  const targets =
+    '.world .flow-toggle, .world .pin:is(.lit,.linked), .world .leaders g:is(.lit,.linked)';
+  const rects = Array.from(document.querySelectorAll(obstacles + ', ' + targets), (node) =>
     node.getBoundingClientRect()
   ).filter((r) => r.width && r.height);
   // The SVG covers the whole scene. Reserve the actual ring plus headroom
@@ -123,6 +127,12 @@ function position() {
   }
   const w = el.offsetWidth,
     h = window.innerHeight;
+  // Use the space above Flow on a phone so notices never interrupt a
+  // crossing between a building and a linked label. Leave extras queued.
+  const portrait = window.innerWidth <= 580 && document.querySelector('.world [data-drone-focus]');
+  const flow = portrait && document.querySelector('.world .flow-toggle')?.getBoundingClientRect();
+  if (flow && flow.width) rects.push(new DOMRect(0, flow.top, window.innerWidth, h - flow.top));
+  const limit = portrait ? 1 : 3;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
   // Use the visible strip of world above a portrait journal sheet.
   const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
@@ -152,13 +162,13 @@ function position() {
       4,
       ...blocks.filter((r) => r.bottom <= h - bottom).map((r) => r.bottom + 6)
     );
-    const capacity = Math.min(3, Math.floor((h - bottom - top + 6) / 56));
+    const capacity = Math.min(limit, Math.floor((h - bottom - top + 6) / 56));
     return { left, bottom, capacity };
   });
   const best = candidates.sort(
     (a, b) =>
-      Math.min(3, notices.queue.length, b.capacity) -
-        Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
+      Math.min(limit, notices.queue.length, b.capacity) -
+        Math.min(limit, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
   // Wait for a free lane instead of covering the preview or a full-height inspector.
   const canDefer =
@@ -186,7 +196,7 @@ watch(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['open'],
+      attributeFilter: ['open', 'data-drone-focus'],
     });
     observeObstacles();
     const interval = setInterval(position, 180);

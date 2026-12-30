@@ -1,7 +1,11 @@
 import { defineConfig } from '@playwright/test';
 import buildings from './playwright.buildings.config';
 
-const placement = ['placement-recovery.spec.ts', 'placement-rotation.spec.ts'];
+const placement = [
+  'drone-overview.spec.ts',
+  'placement-recovery.spec.ts',
+  'placement-rotation.spec.ts',
+];
 
 // Reuse the isolated building QA host. HUD and inspector fixtures resize themselves.
 export default defineConfig({

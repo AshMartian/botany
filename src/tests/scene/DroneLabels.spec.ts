@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { layoutLabels } from '@/services/DroneLabels';
+import { connectedLabels, layoutLabels, followsLeader, nearbyLabel } from '@/services/DroneLabels';
 
 it('keeps crowded pins within the working ground, clear of the toolbar and individually reachable', () => {
   const markers = [
@@ -52,4 +52,38 @@ it('fits six touch controls around a shared machine footprint', () => {
     }
     used.push({ ...end, rx, ry: 22 });
   }
+});
+
+const runs = [
+  { id: 'pipe', from: 'pump', to: 'tank' },
+  { id: 'feed', from: 'tank', to: 'garden' },
+  { id: 'wire', from: 'solar', to: 'pump' },
+];
+const hoses = new Map([['tank', { links: [{ id: 'pump' }] }]]);
+const passages = [{ a: { id: 'pump' }, b: { id: 'habitat' } }];
+const vehicles = [{ id: 'truck', sourceId: 'pump', destinationId: 'depot' }];
+
+it('shows the two ends of a run or just the direct connections of a site, in either direction', () => {
+  const related = (focus: string) => connectedLabels(focus, runs, hoses, passages, vehicles);
+  expect(related('pump')).toEqual(new Set(['pipe', 'tank', 'solar', 'wire', 'habitat', 'truck']));
+  expect(related('pipe')).toEqual(new Set(['pump', 'tank']));
+  expect(related('habitat')).toEqual(new Set(['pump']));
+  expect(related('truck')).toEqual(new Set(['pump', 'depot']));
+  expect(related('depot')).toEqual(new Set(['truck']));
+  expect(connectedLabels('pump', [], hoses, [], [])).toEqual(new Set(['tank']));
+  expect(related('other')).toEqual(new Set());
+});
+
+it('distinguishes a slow pointer crossing from leaving the label and keeps touch near the actual model', () => {
+  const c = { anchor: { x: 70, y: 100 }, end: { x: 150, y: 160 } };
+  expect(followsLeader(c, 110, 130)).toBe(true);
+  expect(followsLeader(c, 110, 100)).toBe(false);
+  expect(followsLeader(c, 190, 190)).toBe(false);
+  const labels = new Map([
+    ['pump', c],
+    ['tank', { anchor: { x: 104, y: 100 }, end: { x: 60, y: 200 } }],
+  ]);
+  expect(nearbyLabel(labels, 48, 78)).toBe('pump');
+  expect(nearbyLabel(labels, 90, 95)).toBe('tank');
+  expect(nearbyLabel(labels, 150, 160)).toBeUndefined();
 });
