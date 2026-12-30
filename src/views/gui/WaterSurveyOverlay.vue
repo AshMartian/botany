@@ -184,8 +184,25 @@ onBeforeUnmount(() => {
   background: #102331e8;
   color: #e0f2f6;
   font: 12px system-ui;
+  text-transform: none;
+  letter-spacing: normal;
   pointer-events: none;
   text-align: center;
+}
+/* Keep the key on the visible map beside the building inspector. */
+:global(.world.has-inspector ~ .water-legend) {
+  left: calc(50% - 224px);
+}
+@media (max-width: 940px) {
+  :global(.world.has-inspector ~ .water-legend) {
+    top: 10px;
+    max-width: calc(100vw - 470px);
+  }
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  :global(.world.has-inspector:has(.building-inspector:not(.collapsed)) ~ .water-legend) {
+    display: none;
+  }
 }
 .water-legend small {
   display: block;

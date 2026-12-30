@@ -41,7 +41,8 @@ for (const screen of [
     });
     const inspector = page.getByTestId('building-inspector');
     await expect(inspector).toBeVisible();
-    await inspector.getByRole('button', { name: 'Craft', exact: true }).click();
+    await inspector.getByRole('combobox', { name: 'Building task', exact: true }).click();
+    await page.getByRole('option', { name: 'Craft', exact: true }).click();
     const batches = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
     await batches.fill('2');
     const action = inspector.getByTestId('craft-button-craft_wire');

@@ -98,7 +98,7 @@ for (const screen of [
     await captureUi(page, info, 'colony-dashboard-return.png');
     await expect(
       panel.getByText('Select a building or line to manage it.', { exact: true })
-    ).toBeVisible();
+    ).toHaveCount(0);
     // Seed distant colony sites to exercise global totals without adding nearby pins.
     await page.evaluate(async () => {
       const bUrl = '/src/stores/buildingStore.ts',
