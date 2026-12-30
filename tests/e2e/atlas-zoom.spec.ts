@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
 import { setupScenario, getBenchmarkState } from '../../scripts/bench/scenarios.mjs';
 import {
   fixtureAssets,
@@ -9,18 +10,22 @@ import {
 async function captureSettledSurface(page: Page, info: TestInfo, name: string) {
   await expect(page.locator('.orbital-map')).toHaveAttribute('data-transitioning', 'false');
   await expect(page.locator('.surface-survey')).toHaveCSS('opacity', '1');
+  let idleFailure: unknown;
   await page.waitForFunction(() => {
     const d = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.().diagnostics;
     return d && d.pending === 0 && d.active === 0 && d.queued === 0;
-  });
+  }, undefined, { timeout: 30_000 }).catch(error => { idleFailure = error; });
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   const state = await page.locator('.surface-survey canvas').evaluate((canvas: any) => {
     const d = canvas.liveMapDiagnostics(), snap = canvas.liveMapSnapshot();
     return { ...d, view: snap.view, tiles: snap.tiles.map((tile: any) => ({ key: tile.key, stale: tile.stale, error: tile.error, coverage: tile.coverage })) };
   });
+  await writeFile(info.outputPath(`${name}-settled-state.json`), JSON.stringify(state, null, 2));
   await info.attach(`${name}-settled-state`, { body: JSON.stringify(state), contentType: 'application/json' });
   await page.screenshot({ path: info.outputPath(`${name}-settled.png`) });
+  expect(idleFailure, 'Map work must settle within the existing 30 s readiness budget').toBeUndefined();
   expect(state.tileRequests?.filter((tile: any) => tile.error)).toEqual([]);
+  await expect(page.locator('.survey-status')).not.toContainText('update incomplete');
 }
 
 test('one uninterrupted pinch crosses globe and survey in both directions', async ({
