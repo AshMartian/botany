@@ -1,0 +1,23 @@
+# World-associated machine readings
+
+The machine readout used absolute positioning relative to the narrow gameplay action dock. Its wider card was clipped into the Field Auger settings. This was reproduced with the actual machine-readout branch, rather than only a cooldown action row.
+
+Machine and residence readings now teleport outside the dock and project the current engine-space hit. The shared world-label layout places the card beside that point with a leader. Viewport, guidance, movement and tool regions constrain its width and scrollable height. Quest notices use their existing obstacle/defer mechanism to yield to the readout; queued events retain their visible lifetime.
+
+The hit point is transient, copied from the current ray pick, and cleared with the target. No saved coordinates, terrain, resource ledgers or payment rules change.
+
+## Player task
+
+- Why now: adjust the auger while understanding the aimed machine's current blocker.
+- Next outcome: choose the working radius or supply the machine, then resume work.
+- Why separate surfaces: tool tuning stays in its fixed HUD; the target reading belongs beside the structure. No additional input, tab or confirmation is added.
+
+Measured touch path: open tool settings → choose radius → collapse → reopen, four trusted clicks. Desktop starts expanded and takes three clicks, with a separate Q unlock when pointer lock is active. Fixture equipment, machines and camera setup are excluded. The radius changes immediately and survives collapse/reopen; it remains session state. Existing invalid-value/clamp unit tests cover recovery. Inspecting the readout leaves pack contents unchanged. Mining, paid construction and world undo are outside this UI check.
+
+## Verification
+
+`playwright.tool-layering.config.ts` covers Chromium desktop, 390px touch, 320px compact and landscape, plus Linux WebKit tablet emulation. Tests exercise cooldown, blocked terrain, machine, instrument and residence readings, busy notifications, real rendered machine meshes, projected-anchor equality and off-centre camera framing. They assert whole-card bounds, no tool/notice overlap, unobscured radius input and unchanged pack inventory. Fixture-only captures are separate from actual-game captures.
+
+The notification regression also verifies a no-room reading defers its quest for 20 seconds, then gives it its full visible lifetime after the reading closes. Physical iPad performance and broader resource progression are not certified by these checks.
+
+Evidence is retained locally under `playtest-results/tool-overlay-layering/`, outside the commit.

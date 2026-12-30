@@ -1,0 +1,112 @@
+<!doctype html>
+<html>
+  <head>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      body {
+        background: #a68462;
+      }
+      #level {
+        height: 100dvh;
+        width: 100vw;
+      }
+      .ground {
+        position: absolute;
+        inset: 0;
+        background: repeating-linear-gradient(20deg, #94724d, #b79268 13px, #9f7d52 26px);
+        opacity: 0.6;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      import '/src/stores/terrainStore.ts';
+      import '/src/styles/app.sass';
+      import { createApp, h, nextTick } from 'vue';
+      import { createPinia, setActivePinia } from 'pinia';
+      import GameplayActionDock from '/src/views/gui/GameplayActionDock.vue';
+      import { useBuildingStore } from '/src/stores/buildingStore.ts';
+      import { useProductionStore } from '/src/stores/productionStore.ts';
+      import { useMachineGlanceStore } from '/src/stores/machineGlanceStore.ts';
+      import { unitFor } from '/src/models/machines/Production.ts';
+      import { useAppStore } from '/src/stores/appStore.ts';
+      import { usePlayerStore } from '/src/stores/playerStore.ts';
+      import { useInventoryStore } from '/src/stores/inventoryStore.ts';
+      const pinia = createPinia();
+      setActivePinia(pinia);
+      const app = useAppStore(),
+        inv = useInventoryStore(),
+        player = usePlayerStore();
+      app.isWorldLoading = false;
+      app.isMobile = navigator.maxTouchPoints > 0;
+      app.touchControls = app.isMobile;
+      player.setPlayerId('overlay-fixture');
+      await inv.initializeInventory('overlay-fixture');
+      await inv.addItem('overlay-fixture', inv.createItemFromId('auger'));
+      await inv.equipItem('overlay-fixture', inv.getItemById('auger').stackId);
+      const action = {
+        key: 'F',
+        text: 'Bore',
+        displayText: 'Regolith · 1 batch',
+        resourceItemId: 'regolith',
+        targetId: 'fixture-ground',
+        priority: 100,
+        icon: 'collect',
+        disabled: true,
+        cooldown: { durationMs: 60000, readyAt: Date.now() + 30000, pending: false },
+      };
+      player.publishInteractions([action]);
+      window.overlayFixture = {
+        async mode(mode) {
+          if (mode === 'machine') {
+            const buildings = useBuildingStore(),
+              production = useProductionStore();
+            buildings.placedBuildings = [
+              {
+                id: 'bench',
+                blueprintId: 'replicator_01',
+                position: { x: 0, y: 0, z: 0 },
+                rotation: { x: 0, y: 0, z: 0, w: 1 },
+                placedByPlayerId: 'overlay-fixture',
+              },
+            ];
+            production.ready = true;
+            Object.assign(unitFor(production.data, 'bench'), {
+              recipeId: 'craft_wire',
+              batches: 1,
+              progress: 0.4,
+              stock: { iron: 2 },
+            });
+            useMachineGlanceStore().aim('bench', true);
+            await nextTick();
+            return;
+          }
+          useMachineGlanceStore().aim();
+          player.publishInteractions([
+            {
+              ...action,
+              ...(mode === 'blocked'
+                ? {
+                    disabled: true,
+                    resourceItemId: undefined,
+                    text: 'Terrain blocked',
+                    displayText: undefined,
+                    detail: 'Move clear of the structure',
+                    cooldown: undefined,
+                  }
+                : { cooldown: { ...action.cooldown, readyAt: Date.now() + 30000 } }),
+            },
+          ]);
+          await nextTick();
+        },
+      };
+      createApp({
+        render: () =>
+          h('div', { id: 'level' }, [h('div', { class: 'ground' }), h(GameplayActionDock)]),
+      })
+        .use(pinia)
+        .mount('#app');
+    </script>
+  </body>
+</html>
