@@ -32,6 +32,8 @@ const p = useProductionStore(),
   colony = useColonyStore();
 const refinery = computed(() => props.site.blueprintId === REFINERY);
 const unit = computed(() => p.data.units[props.site.id]);
+const goal = computed(() => unit.value?.goal);
+const target = computed(() => goal.value && CraftingRegistry.getById(goal.value.recipeId));
 const draft = computed(() => inspector.session(props.site.id).order);
 const settings = computed(() => unit.value?.refinery ?? starterRefinery);
 const metal = computed(() => {
@@ -83,6 +85,22 @@ const choice = computed(() =>
 );
 const selected = computed(() => CraftingRegistry.getById(choice.value));
 const live = computed(() => (unit.value?.batches ? unit.value.recipeId : undefined));
+const extraOrders = ref(false);
+watch([() => props.site.id, () => !!goal.value?.remaining], () => {
+  extraOrders.value = false;
+});
+const showDraft = computed(() => !goal.value?.remaining || extraOrders.value);
+const borrowed = computed(() =>
+  refinery.value && unit.value?.supplyFor && live.value
+    ? CraftingRegistry.getById(live.value)
+    : undefined
+);
+const outputMetal = computed(
+  () => metals.find((m) => m === borrowed.value?.outputItemId) ?? metal.value
+);
+const routeRecipe = computed(() =>
+  !showDraft.value ? live.value || goal.value?.recipeId || choice.value : choice.value
+);
 const pendingOrders = computed(
   () => (unit.value?.upcoming?.length ?? 0) + Number(!!live.value && !unit.value?.automatic)
 );
@@ -99,10 +117,10 @@ const { loadLimit } = useStockTransferLimits(
   () => bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value)
 );
 const feeds = computed(() => {
-  if (!selected.value) return [];
+  if (!routeRecipe.value) return [];
   const routes = refinery.value
-    ? refineryRoutes(metal.value).slice(0, settings.value.allowRegolith ? 2 : 1)
-    : [choice.value];
+    ? refineryRoutes(outputMetal.value).slice(0, settings.value.allowRegolith ? 2 : 1)
+    : [routeRecipe.value];
   return routes
     .flatMap((r) => Object.entries(recipeInputs(r)))
     .map(([id, count]) => ({
@@ -166,6 +184,23 @@ function remember(value: string | number | boolean) {
 </script>
 <template>
   <section class="orders" :data-testid="refinery ? 'refinery-panel' : 'replicator-orders'">
+    <div v-if="goal && target" class="route-row goal" data-testid="production-goal">
+      <ResourceItemIcon :item="target.outputItemId" decorative />
+      <span
+        ><strong
+          >{{ name(target.outputItemId) }} ·
+          {{ (goal.batches - goal.remaining) * target.outputQuantity }} /
+          {{ goal.batches * target.outputQuantity }}</strong
+        >
+        <small role="status">{{ goal.status }}</small></span
+      >
+      <button :disabled="locked" @click="commit(() => p.setProductionGoal(site.id))">
+        {{ goal.remaining ? 'Stop goal' : 'Dismiss' }}
+      </button>
+    </div>
+    <small v-if="borrowed">
+      Replicator goal · {{ name(outputMetal) }} · then {{ name(settings.goal) }}
+    </small>
     <template v-if="refinery">
       <div class="toggle">
         <button
@@ -198,7 +233,7 @@ function remember(value: string | number | boolean) {
           >{{ name(m) }}
         </button>
       </div>
-      <label v-if="metal !== 'aluminium'" class="fallback"
+      <label v-if="outputMetal !== 'aluminium'" class="fallback"
         ><input
           type="checkbox"
           :checked="settings.allowRegolith"
@@ -212,8 +247,18 @@ function remember(value: string | number | boolean) {
         {{ pendingOrders === 1 ? 'order' : 'orders' }}</small
       >
     </template>
+    <button
+      v-else-if="goal?.remaining"
+      class="extra-orders"
+      :aria-expanded="extraOrders"
+      @click="extraOrders = !extraOrders"
+    >
+      <WorldBuildIcon :name="extraOrders ? 'back' : 'add'" />{{
+        extraOrders ? 'Back to goal' : 'Other orders'
+      }}
+    </button>
     <IconSelect
-      v-else
+      v-if="!refinery && showDraft"
       v-model="draft.recipe"
       class="recipe-field"
       label="Automatic recipe"
@@ -221,8 +266,9 @@ function remember(value: string | number | boolean) {
       :disabled="locked"
       @change="remember"
     />
-    <template v-if="!refinery || !settings.auto">
+    <template v-if="showDraft && (!refinery || !settings.auto)">
       <QuantityControl
+        compact
         v-model="draft.batches"
         label="Batches"
         :min="1"
@@ -231,7 +277,20 @@ function remember(value: string | number | boolean) {
         :disabled="locked"
       />
       <div class="toggle">
-        <button class="primary" :disabled="locked || !countValid || !selected" @click="queue">
+        <button
+          v-if="!refinery && !goal?.remaining"
+          class="primary"
+          :disabled="locked || !countValid || !selected"
+          aria-describedby="goal-hint"
+          @click="commit(() => p.setProductionGoal(site.id, choice, draft.batches))"
+        >
+          <WorldBuildIcon name="center" />Start goal
+        </button>
+        <button
+          :class="{ primary: refinery }"
+          :disabled="locked || !countValid || !selected"
+          @click="queue"
+        >
           <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : 'Save order' }}
         </button>
         <button
@@ -243,27 +302,32 @@ function remember(value: string | number | boolean) {
         </button>
       </div>
     </template>
-    <div v-if="!refinery && repeat" class="toggle">
+    <small v-if="!refinery && !goal?.remaining" id="goal-hint"
+      >Goals use Terr-C, automatic refineries, belts and idle Terr-D.</small
+    >
+    <div v-if="!refinery && repeat && showDraft" class="toggle">
       <small>Repeating when idle · {{ repeat.name }}</small
       ><button :disabled="locked" @click="commit(() => p.setRepeatRecipe(site.id))">
         Stop repeat
       </button>
     </div>
-    <p v-if="notice" role="status" :class="{ error: failed }">{{ notice }}</p>
+    <p v-if="notice && (failed || !goal?.remaining)" role="status" :class="{ error: failed }">
+      {{ notice }}
+    </p>
     <ProductionFlow
-      v-if="live || selected"
+      v-if="live || (showDraft && selected)"
       :recipe-id="live || choice"
       :unit="unit"
       :running="unit?.status === 'Processing'"
       :preview="!live"
       hide-upcoming
     />
-    <small v-if="live && live !== choice"
+    <small v-if="showDraft && !borrowed && live && live !== choice"
       >Editing {{ selected?.name }} · the current order is separate.</small
     >
     <template v-if="refinery && selected">
       <b>{{
-        metal === 'aluminium'
+        outputMetal === 'aluminium'
           ? 'Input'
           : settings.allowRegolith
             ? 'Ore first · or wet recovery'
@@ -297,26 +361,26 @@ function remember(value: string | number | boolean) {
         </button>
       </div>
       <div class="route-row">
-        <ResourceItemIcon :item="metal" decorative /><span
-          >{{ name(metal) }}<small>{{ stock[metal] ?? 0 }} ready</small></span
+        <ResourceItemIcon :item="outputMetal" decorative /><span
+          >{{ name(outputMetal) }}<small>{{ stock[outputMetal] ?? 0 }} ready</small></span
         ><button
-          v-if="stock[metal]"
+          v-if="stock[outputMetal]"
           :disabled="locked"
-          @click="transfer(metal, stock[metal], 'withdraw')"
+          @click="transfer(outputMetal, stock[outputMetal], 'withdraw')"
         >
           Collect</button
-        ><button @click="$emit('connect', 'belt', true, metal)">
+        ><button @click="$emit('connect', 'belt', true, outputMetal)">
           <WorldBuildIcon name="belt" /> Send
         </button>
       </div>
     </template>
     <RecipeRoutes
-      v-else-if="selected"
-      :recipe-id="choice"
+      v-else-if="routeRecipe"
+      :recipe-id="routeRecipe"
       :stock="stock"
       :loads="Object.fromEntries(feeds.map((f) => [f.id, f.load]))"
       :disabled="locked"
-      :draft="live !== choice"
+      :draft="live !== routeRecipe"
       @route="(id, inbound) => $emit('connect', 'belt', !inbound, id)"
       @load="(id, n) => transfer(id, n, 'deposit')"
     />
@@ -379,6 +443,10 @@ button {
   border-color: #79e2ed;
   color: #c9faff;
 }
+.extra-orders {
+  justify-self: start;
+  padding-inline: 12px;
+}
 button:disabled {
   opacity: 0.55;
   cursor: default;
@@ -388,6 +456,10 @@ button:disabled {
   border: 1px solid #345361;
   background: #102735;
   border-radius: 8px;
+}
+.goal {
+  border-color: #66dac9;
+  color: #92f3e0;
 }
 .route-row span {
   flex: 1;

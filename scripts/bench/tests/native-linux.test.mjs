@@ -45,3 +45,14 @@ test('invalid durations and quality names cannot produce mislabeled timing resul
     assert.doesNotMatch(result.stdout, /Starting tauri|Starting chromium/);
   }
 });
+
+test('single-runtime verification cannot be labeled a performance comparison', () => {
+  const result = spawnSync(
+    process.execPath,
+    [runner, '--binary=/nonexistent/native-app', '--runtime=tauri'],
+    { encoding: 'utf8' }
+  );
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Performance comparison requires both runtimes/);
+  assert.doesNotMatch(result.stdout, /Starting tauri|Starting chromium/);
+});
