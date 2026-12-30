@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { WorldDropInteractionHandler } from '@/services/WorldDropService';
-import { collectionRig } from '../../../scripts/animation/collection-audit';
+import { collectionRig } from '../helpers/CollectionRig';
 
 afterEach(() => vi.restoreAllMocks());
 

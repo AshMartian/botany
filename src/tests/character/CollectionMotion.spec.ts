@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { Vector3 } from '@babylonjs/core';
-import { collectionRig } from '../../../scripts/animation/collection-audit';
+import { collectionRig } from '../helpers/CollectionRig';
 import { actionMotions, sampleActionMotion } from '@/models/common/character/ActionMotion';
 import { collectionReach } from '@/models/common/character/ToolMotion';
 

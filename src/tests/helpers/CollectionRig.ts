@@ -10,14 +10,14 @@ import {
   VertexBuffer,
 } from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
-import { exportRobot } from '../../src/models/common/character/TerrAExport';
-import { factoryBody } from '../../src/models/common/character/Workshop';
+import { exportRobot } from '../../models/common/character/TerrAExport';
+import { factoryBody } from '../../models/common/character/Workshop';
 import {
   mountToolMotion,
   collectResource,
   actionMotionSnapshot,
-} from '../../src/models/common/character/ToolMotion';
-import type { Frame } from '../../src/models/common/character/TerrAShell';
+} from '../../models/common/character/ToolMotion';
+import type { Frame } from '../../models/common/character/TerrAShell';
 
 /** The actual shipped Humanoit-reduced rig, not a synthetic two-bone stand-in. */
 export async function collectionRig(
