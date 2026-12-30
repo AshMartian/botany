@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import { commands, useMachineControlsStore } from '@/stores/machineControlsStore';
 import { useBuildingStore } from '@/stores/buildingStore';
-import { computed } from 'vue';
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onBeforeUnmount,
+  ref,
+  watchPostEffect,
+  type CSSProperties,
+} from 'vue';
+import { layoutLabels } from '@/services/DroneLabels';
+import { Matrix, Vector3 } from '@babylonjs/core';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ActionFeedback from './ActionFeedback.vue';
 import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
@@ -41,69 +51,233 @@ const keys = computed(() =>
     ];
   })
 );
+
+// Project the current engine-space hit, outside the scrolling tool dock.
+// Reuse the world-label placement rules and keep the aimed target clear.
+const panel = ref<HTMLElement>();
+const position = ref<CSSProperties>({
+  position: 'fixed',
+  visibility: 'hidden',
+  inset: 'auto',
+  transform: 'none',
+});
+const leader = ref<{ x1: number; y1: number; x2: number; y2: number }>();
+let frame = 0,
+  timer: ReturnType<typeof setInterval> | undefined,
+  alive = true;
+function schedule() {
+  if (!frame && alive)
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      void place();
+    });
+}
+async function place() {
+  const node = panel.value;
+  if (!node || !reading.value) return;
+  const margin = 8;
+  const reticle = document.querySelector('.crosshair-container')?.getBoundingClientRect();
+  let anchor = {
+    x: reticle?.width ? reticle.x + reticle.width / 2 : innerWidth / 2,
+    y: reticle?.height ? reticle.y + reticle.height / 2 : innerHeight / 2,
+  };
+  const camera = window.camera?.babylonCamera,
+    point = glance.focus;
+  const canvas = window.scene?.getEngine().getRenderingCanvas()?.getBoundingClientRect();
+  if (camera && point && canvas?.width && canvas.height) {
+    const projected = Vector3.Project(
+      new Vector3(point.x, point.y, point.z),
+      Matrix.Identity(),
+      camera.getTransformationMatrix(),
+      camera.viewport.toGlobal(canvas.width, canvas.height)
+    );
+    if (projected.z < 0 || projected.z > 1) {
+      position.value.visibility = 'hidden';
+      leader.value = undefined;
+      return;
+    }
+    anchor = { x: canvas.x + projected.x, y: canvas.y + projected.y };
+  }
+  const dock = document.querySelector('.gameplay-action-dock')?.getBoundingClientRect();
+  const width = Math.max(
+    0,
+    Math.min(
+      glance.indicator ? 330 : 296,
+      innerWidth - 2 * margin,
+      innerWidth < 620 && dock?.width ? Math.max(140, dock.left - 2 * margin) : Infinity
+    )
+  );
+  const top = Math.max(
+    margin,
+    ...[...document.querySelectorAll('#top_bar,.guidance-hud')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width && r.height ? r.bottom + margin : margin;
+    })
+  );
+  const bottom = Math.min(
+    innerHeight - margin,
+    ...[...document.querySelectorAll('.hotbar-container,.touch-actions,#controller_box_move')].map(
+      (el) => {
+        const r = el.getBoundingClientRect();
+        return r.width && r.height ? r.top - margin : innerHeight - margin;
+      }
+    )
+  );
+  const sideFits = anchor.x - margin >= width + 32 || innerWidth - margin - anchor.x >= width + 32;
+  const maxHeight = Math.max(
+    44,
+    Math.min(
+      bottom - top,
+      sideFits ? Infinity : Math.max(anchor.y - top - 32, bottom - anchor.y - 32)
+    )
+  );
+  position.value = {
+    ...position.value,
+    width: width + 'px',
+    maxWidth: width + 'px',
+    maxHeight: maxHeight + 'px',
+  };
+  await nextTick();
+  if (!alive || panel.value !== node) return;
+  const height = Math.min(node.scrollHeight + 2, maxHeight);
+  const keepClear =
+    dock?.width && dock.height
+      ? {
+          x: dock.x + dock.width / 2,
+          y: dock.y + dock.height / 2,
+          rx: dock.width / 2,
+          ry: dock.height / 2,
+        }
+      : undefined;
+  const label = layoutLabels(
+    [{ ...anchor, id: 'reading', width, rx: 18, ry: 18 }],
+    innerWidth,
+    top,
+    Math.max(top + height, bottom),
+    height,
+    keepClear
+  ).get('reading');
+  if (!label) return;
+  const center = label.end;
+  position.value = {
+    ...position.value,
+    left: center.x - width / 2 + 'px',
+    top: center.y - height / 2 + 'px',
+    visibility: 'visible',
+  };
+  const dx = anchor.x - center.x,
+    dy = anchor.y - center.y;
+  const edge = Math.min(
+    width / 2 / Math.max(0.001, Math.abs(dx)),
+    height / 2 / Math.max(0.001, Math.abs(dy))
+  );
+  leader.value = { x1: anchor.x, y1: anchor.y, x2: center.x + dx * edge, y2: center.y + dy * edge };
+}
+watchPostEffect(() => {
+  void reading.value;
+  void glance.target;
+  void glance.indicator;
+  schedule();
+});
+onMounted(() => {
+  window.addEventListener('resize', schedule);
+  timer = setInterval(schedule, 150);
+  schedule();
+});
+onBeforeUnmount(() => {
+  alive = false;
+  cancelAnimationFrame(frame);
+  clearInterval(timer);
+  window.removeEventListener('resize', schedule);
+});
 </script>
 <template>
-  <aside v-if="reading && residence" class="destination" data-testid="tower-destination">
-    <span>{{ glance.name }}</span>
-    <span v-if="glance.near && keys.length" class="glance-action">
-      <ActionFeedback :action="keys[0].action" />
-      {{ keys[0].key }} · {{ keys[0].label }}
-      <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
-        cooldownLabel()
-      }}</small>
-    </span>
-    <span v-else>{{ residence.floors.length }} floors</span>
-  </aside>
-  <aside
-    v-else-if="reading"
-    class="glance"
-    :class="{ instrument: glance.indicator }"
-    data-testid="machine-glance"
-    :data-state="reading.state"
-  >
-    <header>
-      <span>{{ glance.name }}</span
-      ><strong>{{ reading.state }}</strong>
-    </header>
-    <div class="endpoints" v-if="glance.connection" data-testid="line-endpoints">
-      {{ glance.connection.endpoints }}
-    </div>
-    <div class="signal">{{ reading.label }}</div>
-    <progress
-      v-if="reading.progress != null"
-      :value="reading.progress"
-      max="1"
-      :aria-label="reading.label"
-    />
-    <div v-if="reading.detail !== reading.label" class="detail">{{ reading.detail }}</div>
-    <dl v-if="glance.stats.length" class="stats">
-      <div v-for="stat in glance.stats" :key="stat.label">
-        <dt>{{ stat.label }}</dt>
-        <dd>{{ stat.value }}</dd>
-      </div>
-    </dl>
-    <div v-if="glance.trace" class="hint">{{ glance.trace }}</div>
-    <div v-if="glance.feedback || glance.card?.hint" class="hint">
-      {{ glance.feedback || glance.card?.hint }}
-    </div>
-    <footer v-if="glance.span">Aim at the station for controls</footer>
-    <footer v-else-if="!glance.near">Move closer to interact</footer>
-    <footer v-else-if="keys.length">
-      <span v-for="command in keys" :key="command.id" class="glance-action">
-        <ActionFeedback :action="command.action" />
-        <WorldBuildIcon v-if="command.icon" :name="command.icon" />
+  <Teleport to="body">
+    <svg v-if="reading && leader" class="machine-reading-leader" aria-hidden="true">
+      <line v-bind="leader" />
+    </svg>
+    <aside
+      v-if="reading && residence"
+      :key="'residence:' + glance.readingKey"
+      class="destination floating-reading no_focus_game"
+      ref="panel"
+      :style="position"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop
+      @wheel.stop
+      @touchstart.stop
+      data-testid="tower-destination"
+    >
+      <span>{{ glance.name }}</span>
+      <span v-if="glance.near && keys.length" class="glance-action">
+        <ActionFeedback :action="keys[0].action" />
+        {{ keys[0].key }} · {{ keys[0].label }}
         <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
           cooldownLabel()
         }}</small>
-        <kbd v-else-if="command.key">{{ command.key }}</kbd>
-        <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
-          command.pad
-        }}</kbd>
-        {{ command.label }}
       </span>
-    </footer>
-    <footer v-else-if="!app.isMobile">Set shortcuts in Menu › Machine controls</footer>
-  </aside>
+      <span v-else>{{ residence.floors.length }} floors</span>
+    </aside>
+    <aside
+      v-else-if="reading"
+      :key="glance.readingKey"
+      class="glance floating-reading no_focus_game"
+      ref="panel"
+      :style="position"
+      @pointerdown.stop
+      @mousedown.stop
+      @click.stop
+      @wheel.stop
+      @touchstart.stop
+      :class="{ instrument: glance.indicator }"
+      data-testid="machine-glance"
+      :data-state="reading.state"
+    >
+      <header>
+        <span>{{ glance.name }}</span
+        ><strong>{{ reading.state }}</strong>
+      </header>
+      <div class="endpoints" v-if="glance.connection" data-testid="line-endpoints">
+        {{ glance.connection.endpoints }}
+      </div>
+      <div class="signal">{{ reading.label }}</div>
+      <progress
+        v-if="reading.progress != null"
+        :value="reading.progress"
+        max="1"
+        :aria-label="reading.label"
+      />
+      <div v-if="reading.detail !== reading.label" class="detail">{{ reading.detail }}</div>
+      <dl v-if="glance.stats.length" class="stats">
+        <div v-for="stat in glance.stats" :key="stat.label">
+          <dt>{{ stat.label }}</dt>
+          <dd>{{ stat.value }}</dd>
+        </div>
+      </dl>
+      <div v-if="glance.trace" class="hint">{{ glance.trace }}</div>
+      <div v-if="glance.feedback || glance.card?.hint" class="hint">
+        {{ glance.feedback || glance.card?.hint }}
+      </div>
+      <footer v-if="glance.span">Aim at the station for controls</footer>
+      <footer v-else-if="!glance.near">Move closer to interact</footer>
+      <footer v-else-if="keys.length">
+        <span v-for="command in keys" :key="command.id" class="glance-action">
+          <ActionFeedback :action="command.action" />
+          <WorldBuildIcon v-if="command.icon" :name="command.icon" />
+          <small v-if="actionFeedback.remainingMs > 0" class="cooldown-countdown">{{
+            cooldownLabel()
+          }}</small>
+          <kbd v-else-if="command.key">{{ command.key }}</kbd>
+          <kbd v-if="command.pad" class="pad" :aria-label="'Gamepad ' + command.pad">{{
+            command.pad
+          }}</kbd>
+          {{ command.label }}
+        </span>
+      </footer>
+      <footer v-else-if="!app.isMobile">Set shortcuts in Menu › Machine controls</footer>
+    </aside>
+  </Teleport>
 </template>
 <style scoped>
 .glance-action {
@@ -368,5 +542,39 @@ footer span kbd.pad {
   .glance.instrument::before {
     top: 52%;
   }
+}
+
+.floating-reading {
+  z-index: 102;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+.floating-reading header span {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.destination.floating-reading {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.glance.floating-reading::before {
+  display: none;
+}
+.machine-reading-leader {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  z-index: 101;
+  pointer-events: none;
+}
+.machine-reading-leader line {
+  stroke: #93d8df;
+  stroke-width: 1;
+  opacity: 0.65;
 }
 </style>
