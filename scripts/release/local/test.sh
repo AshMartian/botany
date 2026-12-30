@@ -121,6 +121,39 @@ test -f feature
 test -f other
 test ! -e "$home/request"
 test -z "$(git status --porcelain)"
+# Disjoint edits to the same file must survive the fast-forward, even when a
+# second incoming path first collides with an untracked file.
+name='screen reminder.txt'
+seq 12 > "$tmp/agent/$name"
+submit "$tmp/agent"
+claim
+advance_main
+sed -i '1s/^/mine /' "$name"
+echo unrelated >> README.md
+sed -i '12s/^/shared /' "$tmp/agent/$name"
+echo release > "$tmp/agent/new file"
+echo private > 'new file'
+submit "$tmp/agent"
+claim
+if advance_main; then exit 1; fi
+test "$(main_head)" = "$base"
+test "$(cat 'new file')" = private
+test "$(head -1 "$name")" = 'mine 1'
+test "$(tail -1 "$name")" = 12
+mv 'new file' "$tmp/untracked"
+git add README.md
+if advance_main; then exit 1; fi
+test "$(main_head)" = "$base"
+git restore --staged README.md
+advance_main
+test "$(head -1 "$name")" = 'mine 1'
+test "$(tail -1 "$name")" = 'shared 12'
+test "$(git show "main:$name" | head -1)" = 1
+test "$(tail -1 README.md)" = unrelated
+test "$(cat 'new file')" = release
+git diff --cached --quiet
+test -z "$(find "$home/recovery" -mindepth 1 -print -quit)"
+echo 'Verified unstaged restoration, unrelated edits, staged work and untracked collisions.'
 # A real edit cannot collide silently with an automatic fast-forward.
 echo local > feature
 echo agent > "$tmp/agent/feature"
