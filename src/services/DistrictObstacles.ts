@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { runs } from '@/models/building/RunPath';
 import { trimLivingPort } from '@/models/biology/Ports';
 import type { ProceduralBuildingPreset } from '@/models/building/BuildObject';
@@ -97,7 +98,16 @@ function building(result: Obstacle[], site: PlacedBuildingData) {
   const shape = envelopes[type];
   if (!shape) return;
   const [halfX, halfZ, height, z = 0] = shape;
-  box(0, z, halfX + (site.factoryLayout === 1 ? extension : 0), halfZ, height);
+  const stage = structureUpgrade(site);
+  const width = stage?.width ?? 1,
+    heightScale = stage?.height ?? 1;
+  box(
+    0,
+    z * width,
+    (halfX + (site.factoryLayout === 1 ? extension : 0)) * width,
+    halfZ * width,
+    height * heightScale
+  );
 }
 
 // SiteLineMeshes places both wires and pipes directly on the terrain. Allow

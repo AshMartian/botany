@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { definitionForSite } from '@/models/machines/BuildingCapabilities';
 import {
@@ -47,7 +48,13 @@ async function act(id: string) {
 <template>
   <section class="building-sdk" data-testid="building-sdk-panel">
     <template v-if="mode !== 'actions'">
-      <p v-if="mode === 'overview'">{{ def.subtitle }}</p>
+      <p v-if="mode === 'overview'">
+        {{
+          site.blueprintId === 'water_tank_01'
+            ? `Stores up to ${tankCapacity(site)} L of utility water. Upgrade for more capacity, or bottle water for crafting.`
+            : def.subtitle
+        }}
+      </p>
       <dl aria-label="Station power">
         <div v-if="getMachineGenerationKw(def)">
           <dt>Generation</dt>

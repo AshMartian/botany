@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { computed } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -91,7 +92,8 @@ export default class TerrainManager {
         radius:
           (site.foundationFootprint
             ? foundationRadius(site.foundationFootprint)
-            : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2)) + 1.25,
+            : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) *
+              (structureUpgrade(site)?.width ?? 1)) + 1.25,
       }))
   );
 

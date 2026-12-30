@@ -1,5 +1,21 @@
+import { obstacles } from '@/services/DistrictObstacles';
+import { overlaps, volume } from '@/services/DistrictRoutes';
+import { localPosition } from '@/models/machines/Spatial';
+import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
+import {
+  nextStructureUpgrade,
+  structureUpgradeLevel,
+  structureUpgrade,
+} from '@/models/building/StructureUpgrades';
+import { foundationContains } from '@/models/building/FoundationFootprint';
 import { fabQuote, type FabCounts } from '@/models/building/ResidentFabs';
-import { type Worksite, dockInUse, progressOf } from '@/models/machines/Worksite';
+import {
+  type Worksite,
+  dockInUse,
+  progressOf,
+  allLines,
+  localBuilding,
+} from '@/models/machines/Worksite';
 import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
 import { domeIssue, domeItems } from '@/models/building/DomeFurniture';
 import type { Item as DomeItem } from '@/models/building/InteriorLayout';
@@ -14,7 +30,9 @@ import {
 import { nextDaughter } from '@/models/biology/Budding';
 import { DOME, validLineage, type Lineage } from '@/models/biology/Biosphere';
 import type { PolygonPad } from '@/models/building/PadPolygon';
-import type { LineDraft } from '@/models/building/SitePlan';
+import { intersectsRun, linePath, type LineDraft } from '@/models/building/SitePlan';
+import { localRoads } from '@/services/RoadWorks';
+import { roadBarriers } from '@/services/RoadSurvey';
 import type { Point2 } from '@/models/machines/Spatial';
 import { defaultLayout, validLayout } from '@/services/CrewRoute';
 import {
@@ -69,6 +87,8 @@ export interface PlacedBuildingData {
   domeFurniture?: DomeItem[];
   fabInventory?: FabCounts;
   fabReceipt?: string;
+  upgradeLevel?: number;
+  upgradeReceipt?: string;
   id: string;
   blueprintId: string;
   /** Version 2 stores the supporting surface, independent of the rendered model. */
@@ -188,6 +208,8 @@ async function getBuildingDb(): Promise<IDBPDatabase> {
 // would claim success on rollback and lose paid materials after a crash.
 async function constructionExists(key: string) {
   const db = await getBuildingDb();
+  const upgrade = /^upgrade:[^:]+:(.+)$/.exec(key);
+  if (upgrade) return (await db.get(STORE_NAME, upgrade[1]))?.upgradeReceipt === key;
   const edit = /^fab:[^:]+:(.+)$/.exec(key);
   return edit
     ? (await db.get(STORE_NAME, edit[1]))?.fabReceipt === key
@@ -392,6 +414,141 @@ export const useBuildingStore = defineStore('building', {
         resourceCost: foundationCost(blueprint.resourceCost, shape),
       };
     },
+    async upgradeStructure(id: string): Promise<boolean> {
+      const site = this.placedBuildings.find((b) => b.id === id);
+      if (!site || this.isPlacementPending) return false;
+      const next = nextStructureUpgrade(site);
+      if (!next) {
+        this.placementError = 'This structure is already at its highest upgrade.';
+        return false;
+      }
+      const blueprint = BuildRegistry.getById(site.blueprintId);
+      if (!blueprint) return false;
+      const radius = (blueprint.footprintRadius ?? 2.2) * next.width;
+      const issue = () => {
+        const foot = globalThis.scene?.getMeshByName(
+          'playerFoot_' + usePlayerStore().selfPlayerId
+        )?.position;
+        const expanded = obstacles([{ ...site, upgradeLevel: structureUpgradeLevel(site) + 1 }]);
+        const roof = Math.max(site.position.y, ...expanded.map((shape) => shape.top));
+        if (
+          foot &&
+          Math.hypot(foot.x - site.position.x, foot.z - site.position.z) < radius + 0.35 &&
+          foot.y >= site.position.y - 1 &&
+          foot.y < roof
+        )
+          return 'Move clear of the structure before upgrading.';
+        if (site.foundationId) {
+          const pad = this.placedBuildings.find((s) => s.id === site.foundationId);
+          if (
+            !pad ||
+            !foundationContains(
+              pad.foundationFootprint,
+              site.position.x - pad.position.x,
+              site.position.z - pad.position.z,
+              rotationYaw(pad.rotation),
+              -(radius + 0.75)
+            )
+          )
+            return 'The foundation is too small for this upgrade.';
+        }
+        const production = useProductionStore().data;
+        const origin = WorldManager.getGlobalPlayerPosition();
+        const worksites = Object.values(production.worksites ?? {}).map((w) =>
+          localBuilding(w, origin)
+        );
+        for (const other of [...this.placedBuildings, ...worksites]) {
+          if (other.id === id || other.id === site.foundationId) continue;
+          const motion =
+            other.blueprintId === 'hauler_01' ? production.units[other.id]?.motion : undefined;
+          const position = motion ? localPosition(motion.position, origin) : other.position;
+          const otherRadius = motion
+            ? ROVER_DRIVE.radius
+            : other.foundationFootprint
+              ? foundationRadius(other.foundationFootprint)
+              : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2.2) *
+                (structureUpgrade(other)?.width ?? 1);
+          if (
+            Math.hypot(site.position.x - position.x, site.position.z - position.z) <
+            radius + otherRadius + 0.3
+          )
+            return 'Clear nearby structures before expanding this building.';
+        }
+        const nodes = new Map(this.placedBuildings.map((s) => [s.id, s.position]));
+        for (const line of allLines(production)) {
+          if (line.from === id || line.to === id) continue;
+          const a = nodes.get(line.from),
+            b = nodes.get(line.to);
+          if (a && b && intersectsRun(linePath(line, a, b), line.kind, site.position, radius))
+            return 'Reroute the nearby line before expanding this building.';
+        }
+        if (
+          expanded.some((shape) =>
+            roadBarriers(localRoads(production.roads)).some((road) =>
+              overlaps(volume(shape), volume(road))
+            )
+          )
+        )
+          return 'Move the nearby road before expanding this building.';
+        return '';
+      };
+      const problem = issue();
+      if (problem) {
+        this.placementError = problem;
+        return false;
+      }
+      this.isPlacementPending = true;
+      try {
+        const db = await getBuildingDb();
+        const original = structureUpgradeLevel(site);
+        const receipt =
+          'upgrade:' + Date.now() + '-' + Math.random().toString(16).slice(2) + ':' + id;
+        const playerId =
+          usePlayerStore().selfPlayerId || useInventoryStore().currentPlayerId || resolvePlayerId();
+        const materials = useMaterialStore();
+        const paid = await materials.withConstructionPayment(
+          { id: receipt, playerId, cost: { ...next.cost } },
+          async () => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            const previous = await tx.store.get(id);
+            const blocked = issue();
+            if (!previous || structureUpgradeLevel(previous) !== original || blocked) {
+              await tx.done;
+              throw Error(blocked || 'The saved structure changed. Reload and retry.');
+            }
+            const paidMaterials = { ...previous.paidMaterials };
+            for (const [name, quantity] of Object.entries(next.cost))
+              paidMaterials[name] = (paidMaterials[name] ?? 0) + quantity;
+            await Promise.all([
+              tx.store.put({
+                ...previous,
+                upgradeLevel: original + 1,
+                upgradeReceipt: receipt,
+                paidMaterials,
+              }),
+              tx.done,
+            ]);
+          },
+          constructionExists
+        );
+        if (!paid) throw Error(materials.message || 'Could not pay for the upgrade.');
+        const saved = await db.get(STORE_NAME, id);
+        if (saved)
+          Object.assign(site, {
+            upgradeLevel: saved.upgradeLevel,
+            upgradeReceipt: saved.upgradeReceipt,
+            paidMaterials: saved.paidMaterials,
+          });
+        this.placementError = null;
+        return true;
+      } catch (error) {
+        this.placementError =
+          error instanceof Error ? error.message : 'Could not save the upgrade.';
+        return false;
+      } finally {
+        this.isPlacementPending = false;
+      }
+    },
     async refurnish(id: string, draft: DomeItem[]): Promise<boolean> {
       const site = this.placedBuildings.find((b) => b.id === id);
       if (!site || this.isPlacementPending) return false;
@@ -473,7 +630,7 @@ export const useBuildingStore = defineStore('building', {
           // An irrigation save can queue while a furniture transaction commits.
           // Read the owned furnishings inside this transaction to avoid rolling it back.
           const latest =
-            site.blueprintId === 'habitat_dome_01' || site.floorPlan
+            site.blueprintId === 'habitat_dome_01' || site.floorPlan || !!structureUpgrade(site)
               ? await tx.store.get(site.id)
               : undefined;
           void tx.store.put({
@@ -482,7 +639,12 @@ export const useBuildingStore = defineStore('building', {
             ...(site.globalPosition ? { globalPosition: { ...site.globalPosition } } : {}),
             rotation: { ...site.rotation },
             ...(site.lineage ? { lineage: { ...site.lineage } } : {}),
-            ...(site.paidMaterials ? { paidMaterials: { ...site.paidMaterials } } : {}),
+            ...(latest?.paidMaterials || site.paidMaterials
+              ? { paidMaterials: { ...(latest?.paidMaterials ?? site.paidMaterials) } }
+              : {}),
+            ...(latest?.upgradeLevel !== undefined
+              ? { upgradeLevel: latest.upgradeLevel, upgradeReceipt: latest.upgradeReceipt }
+              : {}),
             ...(site.floorPlan ? { floorPlan: copyPlan(latest?.floorPlan ?? site.floorPlan) } : {}),
             ...(latest?.fabInventory || site.fabInventory
               ? { fabInventory: { ...(latest?.fabInventory ?? site.fabInventory) } }
