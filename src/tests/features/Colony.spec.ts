@@ -61,7 +61,7 @@ test('junction cut isolates downstream tank, which supplies a bed until empty', 
 });
 test('storage stops pumping at capacity and no power stops production', () => {
   const sites = [site('p', EXTRACTOR), site('t', TANK, 6)];
-  expect(routeWater(sites, {}, 1, {}, { t: 24 }).get('p')?.drawn).toBe(0);
+  expect(routeWater(sites, {}, 1, {}, { t: 96 }).get('p')?.drawn).toBe(0);
   expect(routeWater(sites, {}, 0).get('p')?.drawn).toBe(0);
 });
 test('growth awards XP once and upgrades require a parent', () => {
@@ -150,6 +150,14 @@ test('one shipment clears the runway and exhausts starter aid', async () => {
   c.tick(sites, new Map(), 1, 0);
   expect(c.data.flights.pad.elapsed).toBe(0);
   expect(c.data.aidState).toBe('used');
+});
+
+test('restores a tank holding more than the old 24 L limit', () => {
+  const colony = useColonyStore();
+  colony.data.stored.tank = 80;
+  colony.save();
+  setActivePinia(createPinia());
+  expect(useColonyStore().data.stored.tank).toBe(80);
 });
 
 test('old saves count installed upgrades and retain arm unlocks after spending XP', () => {
