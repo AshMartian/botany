@@ -683,6 +683,12 @@ export default class BuildingPlacementService {
       // canPlan (settled fill quote) and shoulder clicks recheck synchronously.
       const clear = this.lastWithinPlayerRange && this.validatePosition();
       this.buildingStore.canPlan = clear && this.isEarthworksSettled;
+      // The pipe graph and available materials can change while the ghost stays
+      // still; its splice surcharge must never leave a stale Build action armed.
+      if (this.isEarthworksSettled && this.currentBlueprint.id === 'pipe_joint_01')
+        this.cachedCanAffordEarthworks = this.canAffordCurrentPlacement(
+          this.lastEarthworks.regolithNeeded
+        );
       const funded = this.isEarthworksSettled
         ? this.cachedCanAffordEarthworks
         : this.canAffordCurrentPlacement(0);

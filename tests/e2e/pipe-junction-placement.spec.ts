@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { aimFieldKit } from './helpers/placementAim';
 
 async function setup(page: Page, mode: 'quick' | 'structure') {
   await page.goto('/?quality=low');
@@ -109,7 +110,16 @@ for (const entry of [
       const ui = page.getByTestId('world-build-view');
       await expect(ui).toBeVisible();
       if (entry.mode === 'quick') {
-        const tool = ui.getByRole('button', { name: 'Pipe', exact: true }).first();
+        let tool = ui.getByRole('button', { name: 'Pipe', exact: true }).first();
+        if (!(await tool.isVisible())) {
+          const tools = ui.getByRole('button', { name: 'Site tools', exact: true });
+          if (entry.touch) {
+            const rect = await tools.boundingBox();
+            if (!rect) throw Error('Missing Site tools');
+            await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+          } else await tools.click();
+          tool = ui.getByRole('menuitem', { name: 'Pipe', exact: true });
+        }
         if (entry.touch) {
           const rect = await tool.boundingBox();
           if (!rect) throw Error('Missing Pipe tool');
@@ -213,3 +223,136 @@ for (const entry of [
         .toBe(ids.lineCount);
     });
   });
+
+test('walking junction shows the full price and connects the pipe after payment', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 180_000 }
+  );
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  await page.evaluate(async () => {
+    const ip = '/src/stores/inventoryStore.ts',
+      bp = '/src/stores/buildingStore.ts',
+      mp = '/src/models/machines/Production.ts';
+    const inv = (await import(ip)).useInventoryStore(),
+      b = (await import(bp)).useBuildingStore();
+    for (const item of [...inv.items])
+      if (item.id === 'iron') await inv.removeItem(inv.currentPlayerId, item.stackId);
+    await inv.addItem(inv.currentPlayerId, (await import(mp)).productionItem('iron', 3));
+    b.selectBlueprintToBuild('pipe_joint_01');
+  });
+  await aimFieldKit(page);
+  await page.waitForFunction(
+    async () => {
+      const cp = '/src/stores/colonyStore.ts';
+      return !!(await import(cp)).useColonyStore().aim;
+    },
+    null,
+    { timeout: 30_000 }
+  );
+  const ids = await page.evaluate(async () => {
+    const w = window as any,
+      bp = '/src/stores/buildingStore.ts',
+      cp = '/src/stores/colonyStore.ts',
+      pp = '/src/stores/productionStore.ts',
+      sp = '/src/stores/sitePlanStore.ts',
+      pl = '/src/stores/playerStore.ts';
+    const b = (await import(bp)).useBuildingStore(),
+      c = (await import(cp)).useColonyStore(),
+      p = (await import(pp)).useProductionStore(),
+      plan = (await import(sp)).useSitePlanStore(),
+      player = (await import(pl)).usePlayerStore();
+    const foot = w.scene.getMeshByName('playerFoot_' + player.selfPlayerId).position,
+      aim = c.aim;
+    const x = aim.x - foot.x,
+      z = aim.z - foot.z;
+    const a = w.__GAME_DEBUG__.placeBuildingNearPlayer('water_extractor_01', x - 8, z);
+    const d = w.__GAME_DEBUG__.placeBuildingNearPlayer('water_tank_01', x + 10, z);
+    await b.saveIrrigation([a, d]);
+    await p.load();
+    if (
+      !(await plan.commitLine({
+        kind: 'pipe',
+        from: a,
+        to: d,
+        item: 'water',
+        bends: [],
+        reserve: 0,
+        fast: false,
+      }))
+    )
+      throw Error(plan.message);
+    return { a, d };
+  });
+  const controls = page.getByRole('status', { name: 'Placement controls' });
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const ip = '/src/stores/inventoryStore.ts';
+        return (await import(ip))
+          .useInventoryStore()
+          .items.filter((item: any) => item.id === 'iron')
+          .reduce((sum: number, item: any) => sum + item.quantity, 0);
+      })
+    )
+    .toBe(1);
+  await expect(controls.getByRole('button', { name: /Need 1 more Iron/i })).toBeDisabled({
+    timeout: 30_000,
+  });
+  await page.screenshot({ path: info.outputPath('walking-shortage.png') });
+  await page.evaluate(async () => {
+    const ip = '/src/stores/inventoryStore.ts',
+      mp = '/src/models/machines/Production.ts';
+    const inv = (await import(ip)).useInventoryStore();
+    await inv.addItem(inv.currentPlayerId, (await import(mp)).productionItem('iron', 1));
+  });
+  await expect(controls.getByRole('button', { name: /^Build Pipe Junction/i })).toBeEnabled({
+    timeout: 30_000,
+  });
+  await expect(controls).toContainText('2 Iron');
+  await page.screenshot({ path: info.outputPath('walking-ready.png') });
+  await page.keyboard.press('f');
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const sp = '/src/stores/sitePlanStore.ts';
+          return (await import(sp)).useSitePlanStore().lines.length;
+        }),
+      { timeout: 30_000 }
+    )
+    .toBe(2);
+  expect(
+    await page.evaluate(async () => {
+      const ip = '/src/stores/inventoryStore.ts';
+      return (await import(ip))
+        .useInventoryStore()
+        .items.filter((item: any) => item.id === 'iron')
+        .reduce((sum: number, item: any) => sum + item.quantity, 0);
+    })
+  ).toBe(0);
+  await page.reload();
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 180_000 }
+  );
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async () => {
+          const pp = '/src/stores/productionStore.ts';
+          return (await import(pp)).useProductionStore().data.lines?.length;
+        }),
+      { timeout: 30_000 }
+    )
+    .toBe(2);
+  expect(ids.a).not.toBe(ids.d);
+});
