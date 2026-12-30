@@ -1,6 +1,7 @@
 import { allLines, planningSites } from '@/models/machines/Worksite';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sameFork, validSplit, type Split } from '@/models/machines/BranchFlow';
+import { gasPipe } from '@/models/machines/PipeMedia';
 import { junctionQuote } from '@/models/building/UtilityJunction';
 import { v4 as generateUUID } from 'uuid';
 import { defineStore } from 'pinia';
@@ -81,6 +82,19 @@ export const useSitePlanStore = defineStore('sitePlan', {
             progress: lines[index]?.progress ?? 0,
           };
           const old = lines[index];
+          if (
+            old &&
+            gasPipe(old) &&
+            gasPipe(line) &&
+            old.from === line.from &&
+            old.to === line.to &&
+            old.item === line.item
+          ) {
+            line.gasDirection = old.gasDirection;
+            line.gasAutoTarget = old.gasAutoTarget;
+            line.gasAutoSeen = old.gasAutoSeen;
+            line.gasTransit = old.gasTransit;
+          } else if (old && (gasPipe(old) || gasPipe(line))) line.progress = 0;
           if (old && sameFork(line, old) && old.split) line.split = old.split;
           if (!validLine(line, productionItemIds())) throw new Error('Check the line settings.');
           if (Object.keys(quote.cost).length) payConstruction(state, quote.cost);
@@ -240,6 +254,44 @@ export const useSitePlanStore = defineStore('sitePlan', {
             else delete l.split;
           });
           return settings ? 'Split updated.' : 'Automatic flow restored.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
+    async setGasDirection(expected: SiteLine, direction: 'auto' | 'forward' | 'reverse') {
+      const production = useProductionStore();
+      if (this.pending || !production.ready) return false;
+      this.pending = true;
+      try {
+        const ok = await production.transact(({ production: state }) => {
+          const line = state.lines?.find((item) => item.id === expected.id);
+          if (
+            !line ||
+            !gasPipe(line) ||
+            line.from !== expected.from ||
+            line.to !== expected.to ||
+            line.item !== expected.item ||
+            line.gasDirection !== expected.gasDirection
+          )
+            throw Error('Connection changed. Check its current direction.');
+          if (!['auto', 'forward', 'reverse'].includes(direction))
+            throw Error('Choose a valid gas direction.');
+          if (
+            [line.from, line.to].some(
+              (id) => state.recovery?.['building:' + id]?.phase === 'reserved'
+            )
+          )
+            throw Error('A port is being dismantled.');
+          line.gasDirection = direction === 'auto' ? undefined : direction;
+          delete line.gasAutoTarget;
+          delete line.gasAutoSeen;
+          delete line.gasTransit;
+          delete line.status;
+          line.progress = 0;
+          return 'Gas direction updated.';
         });
         this.message = production.message;
         return ok;

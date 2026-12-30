@@ -4,7 +4,7 @@ import { automationFlow, type FlowContext } from '@/models/machines/AutomationFl
 import { faultTrails } from '@/models/machines/FaultTrails';
 import { newProduction, unitFor } from '@/models/machines/Production';
 import type { SiteLine } from '@/models/building/SitePlan';
-import { routeWater, EXTRACTOR, FARM, PIPE, survey } from '@/models/machines/Irrigation';
+import { routeWater, EXTRACTOR, FARM, PIPE, surveyIntakeCells } from '@/models/machines/Irrigation';
 
 function site(id: string, blueprintId = 'storage_depot_01', x = 0) {
   return { id, blueprintId, position: { x, y: 0, z: 0 } };
@@ -93,12 +93,14 @@ it('finds the dry well through real water links even with a reversed trunk', () 
   const sites = [site('A', EXTRACTOR), site('B', PIPE, 12), site('C', FARM, 24)];
   const { read, ctx } = start(sites);
   ctx.data.lines = [line('B', 'A', 'pipe'), line('B', 'C', 'pipe')];
-  const lens = survey(sites[0].position);
+  const spent = Object.fromEntries(
+    surveyIntakeCells(sites[0]).map((lens) => [lens.key, lens.capacity])
+  );
   ctx.circuits = routeWater(
     sites,
     {},
     1,
-    { [lens.key]: lens.capacity },
+    spent,
     {},
     1,
     true,
