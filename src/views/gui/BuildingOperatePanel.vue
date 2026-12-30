@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { recipeInputs } from '@/models/machines/Production';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import StorageTargets from './StorageTargets.vue';
 import ProcessorOrders from './ProcessorOrders.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref, watch } from 'vue';
@@ -95,6 +96,7 @@ const queue = computed(() =>
       <button v-if="suggestion" type="button" class="order-suggestion" @click="reviewSuggestion">
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
+      <StorageTargets v-if="site.blueprintId === 'storage_depot_01'" :id="site.id" overview />
       <BuildingProductionStatus :site="site" /><ServicePanel
         v-if="serviceFirst"
         :site-id="site.id"

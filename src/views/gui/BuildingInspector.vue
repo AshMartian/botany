@@ -81,12 +81,27 @@ const tabs = computed(() => [
 ]);
 const operationOptions = computed(() => [
   { value: 'orders', label: 'Orders', icon: 'console' as const },
+  ...(caps.value.replicator &&
+  !production.data.units[props.site.id]?.goal?.remaining &&
+  !production.data.units[props.site.id]?.goal?.storage
+    ? [{ value: 'stock', label: 'Restock', icon: 'cargo' as const }]
+    : []),
   ...(caps.value.replicator ? [{ value: 'craft', label: 'Craft', icon: 'build' as const }] : []),
   { value: 'queue', label: 'Queue', icon: 'supply' as const },
 ]);
+const operation = computed(() =>
+  session.value.operation === 'orders' && session.value.stockMode
+    ? 'stock'
+    : session.value.operation
+);
 function chooseOperation(value: string | number | boolean) {
-  if (operationOptions.value.some((option) => option.value === value))
+  if (value === 'stock' && operationOptions.value.some((option) => option.value === value)) {
+    session.value.operation = 'orders';
+    session.value.stockMode = true;
+  } else if (operationOptions.value.some((option) => option.value === value)) {
     session.value.operation = value as BuildingOperationMode;
+    if (value === 'orders') session.value.stockMode = false;
+  }
 }
 const scroller = ref<HTMLElement>();
 function tabId(id: string) {
@@ -243,7 +258,7 @@ watch(
         v-if="session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')"
         class="operation-picker"
         label="Building task"
-        :model-value="session.operation"
+        :model-value="operation"
         :options="operationOptions"
         @change="chooseOperation"
       />

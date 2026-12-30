@@ -208,3 +208,30 @@ it('keeps spatial site actions under Manage and retains the production draft', a
   expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
   expect(writes).not.toHaveBeenCalled();
 });
+
+it('reuses the task picker for restocking without writing or losing an order draft', async () => {
+  const ui = render(BuildingInspector, { props: { site } });
+  const session = useBuildingInspectorStore().session(site.id);
+  const production = useProductionStore();
+  const before = JSON.stringify(production.data);
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  await fireEvent.click(ui.getByRole('combobox', { name: 'Building task' }));
+  await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
+  expect(session.stockMode).toBe(true);
+  expect(ui.getByTestId('storage-goal')).toHaveTextContent('Build a Storage Zone');
+  expect(ui.queryByRole('button', { name: 'Batch orders' })).toBeNull();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Inventory' }));
+  await fireEvent.click(ui.getByRole('tab', { name: 'Operate' }));
+  const task = ui.getByRole('combobox', { name: 'Building task' });
+  expect(task).toHaveAttribute('data-value', 'stock');
+  await fireEvent.click(task);
+  await fireEvent.keyDown(task, { key: 'Escape' });
+  expect(session.stockMode).toBe(true);
+  await fireEvent.click(task);
+  await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
+  expect(session.stockMode).toBe(true);
+  await fireEvent.click(task);
+  await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+  expect(JSON.stringify(production.data)).toBe(before);
+});
