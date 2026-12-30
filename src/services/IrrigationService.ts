@@ -60,15 +60,18 @@ export function startIrrigation(scene: Scene) {
     BuildingSpawnService.reconcileLegacyAnchors();
     void useUtilityStore().reconcile();
     void useRecoveryStore().reconcile();
-    void production.tick(() => ({
-      ...sceneGroundNavigation(scene),
-      bore: (id, state, rig, power) => useBorerStore().tick(excavation, id, state, rig, power),
-      excavate: (site, state) => excavation.automateWork(site, state),
-      mineOre: (site, state) => excavation.mineOre(site, state),
-    }));
+    const routes = machines.irrigation;
+    void production.tick(
+      () => ({
+        ...sceneGroundNavigation(scene),
+        bore: (id, state, rig, power) => useBorerStore().tick(excavation, id, state, rig, power),
+        excavate: (site, state) => excavation.automateWork(site, state),
+        mineOre: (site, state) => excavation.mineOre(site, state),
+      }),
+      routes
+    );
     useQuestStore().remember();
     linesPending = true;
-    const routes = machines.irrigation;
     const grid = machines.powerGridStats;
     const changed = colony.tick(
       buildings.placedBuildings,
