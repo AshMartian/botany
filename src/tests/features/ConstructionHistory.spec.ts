@@ -339,3 +339,38 @@ test('a connected, stocked machine preserves its line and cargo through Move and
   expect(useProductionStore().data.units[id].stock.iron).toBe(1);
   expect(useProductionStore().data.lines).toMatchObject([{ id: 'belt', to: id }]);
 });
+
+test('a higher tier replacement earns only the additional construction XP', async () => {
+  const stop = startColonyExperience();
+  const colony = useColonyStore();
+  const b = useBuildingStore();
+  await add(3);
+  await build();
+  expect(await b.undoConstruction()).toBeTruthy();
+  expect(colony.data.xp).toBe(2);
+  const inv = useInventoryStore();
+  for (const [item, n] of Object.entries({ iron: 6, silicon: 3, wire: 4, power_core: 1 }))
+    await inv.addItem(player, productionItem(item, n));
+  b.selectBlueprintToBuild('moxie_01');
+  b.setPlacementStatus(true);
+  expect(await b.confirmPlacement(position, turn, flat)).toBe(true);
+  expect(colony.data.xp).toBe(4);
+  expect(await b.undoConstruction()).toBeTruthy();
+  expect(await b.redoConstruction()).toBeTruthy();
+  expect(colony.data.xp).toBe(4);
+  expect(colony.data.deliveryRecords['refunded-build-xp']).toBeUndefined();
+  stop();
+});
+test('earlier build credits carry through reload and offset only the refunded XP', async () => {
+  const colony = useColonyStore();
+  expect(colony.savePatch({ xp: 2, deliveryRecords: { 'refunded-build': 1 } })).toBe(true);
+  await init();
+  const stop = startColonyExperience();
+  await add(6);
+  await build();
+  expect(useColonyStore().data.xp).toBe(2);
+  expect(useColonyStore().data.deliveryRecords['refunded-build']).toBeUndefined();
+  await build();
+  expect(useColonyStore().data.xp).toBe(4);
+  stop();
+});

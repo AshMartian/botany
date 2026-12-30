@@ -26,24 +26,26 @@ export function startColonyExperience() {
     colony = useColonyStore();
   subscriptions.get(colony)?.();
   const earn = (points = 1) => colony.earn(points);
-  function settleConstructionCredit(refund: boolean) {
+  // A corrected build keeps earned XP. Offset the next placement by the
+  // refunded points, so replacing a tier 1 site with tier 3 earns the difference.
+  function constructionCredit(blueprintId: string, action: 'build' | 'undo' | 'redo') {
+    const reward = buildingExperience(BuildRegistry.getById(blueprintId));
     const records = { ...colony.data.deliveryRecords };
-    const amount = records['refunded-build'] ?? 0;
-    if (!refund && !amount) return false;
-    if (!refund && amount === 1) delete records['refunded-build'];
-    else records['refunded-build'] = amount + (refund ? 1 : -1);
-    colony.savePatch({ deliveryRecords: records });
-    return true;
+    // Older saves counted refunds at the original flat rate of two points.
+    const credit = records['refunded-build-xp'] ?? 2 * (records['refunded-build'] ?? 0);
+    delete records['refunded-build'];
+    const remaining = action === 'undo' ? credit + reward : Math.max(0, credit - reward);
+    if (remaining) records['refunded-build-xp'] = remaining;
+    else delete records['refunded-build-xp'];
+    const points = action === 'build' ? Math.max(0, reward - credit) : 0;
+    colony.savePatch({ deliveryRecords: records, xp: colony.data.xp + points });
   }
   const stops = [
     buildings.$onAction(({ name, args, after }) => {
-      // Construction XP survives a correction. A refunded build has
-      // already paid its award, even if its replacement follows a reload.
       if (name === 'confirmPlacement' && !buildings.worldBuild?.moving) {
-        const blueprint = BuildRegistry.getById(buildings.selectedBlueprintId ?? '');
+        const blueprint = buildings.selectedBlueprintId ?? '';
         after((ok) => {
-          if (!ok) return;
-          if (!settleConstructionCredit(false)) earn(buildingExperience(blueprint));
+          if (ok) constructionCredit(blueprint, 'build');
         });
       }
       if (name === 'applyHistory') {
@@ -52,7 +54,7 @@ export function startColonyExperience() {
         const entry = stack[stack.length - 1];
         if (entry && !entry.before && !entry.plan)
           after((result) => {
-            if (result) settleConstructionCredit(!redo);
+            if (result) constructionCredit(entry.after.blueprintId, redo ? 'redo' : 'undo');
           });
       }
       if (name === 'craftRecipe') {
