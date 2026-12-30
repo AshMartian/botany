@@ -51,6 +51,7 @@ export function refiningRecipe(goal: Metal, stock: Record<string, number>, allow
 export function releaseIdleOrder(unit: ProductionUnit) {
   if (!unit.automatic || unit.progress || unit.upcoming?.length) return;
   delete unit.automatic;
+  delete unit.supplyFor;
   delete unit.recipeId;
   unit.batches = 0;
 }

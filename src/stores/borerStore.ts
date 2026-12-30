@@ -95,6 +95,9 @@ export const useBorerStore = defineStore('borer', {
           throw Error('Requires colony level ' + BORER_LEVEL + '.');
         const unit = unitFor(draft.production, id);
         if (unit.borer) throw Error('Already installed.');
+        if (unit.drill?.item || unit.goalDrill)
+          throw Error('Wait for Terr-C to unload and stop its production goal first.');
+        delete unit.drill;
         const machines = useMachineStore();
         if (!machines.isMachineEnabled(id) || machines.powerGridStats.efficiency <= 0)
           throw Error('Power the Terr-C dock first.');
