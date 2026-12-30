@@ -331,8 +331,14 @@ function drawMeasured(): void {
     });
   const coarse = overview.getDiagnostics();
   overviewState.value = coarse.error ? 'stale-error' : coarse.stale ? 'loading' : 'current';
-  if (coarse.error && detailSpan.value > 768)
-    status.value = 'Surface retained · update incomplete';
+  if (detailSpan.value > 768) {
+    // The globe owns the overview while it is the backdrop. An unused 2D
+    // overview must not label that healthy image as failed, or leave old copy
+    // latched after its own asynchronous refresh has recovered.
+    status.value = !props.globeAvailable && coarse.error
+      ? 'Surface retained · update incomplete'
+      : 'Surface ready · zoom closer for detail';
+  }
   const detailOpacity = Math.max(0, Math.min(1, (768 - detailSpan.value) / 512));
   let imageryBounds: { left: number; top: number; right: number; bottom: number } | null = null;
   ctx.globalAlpha = detailOpacity;

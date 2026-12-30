@@ -26,6 +26,8 @@ async function captureSettledSurface(page: Page, info: TestInfo, name: string) {
   expect(idleFailure, 'Map work must settle within the existing 30 s readiness budget').toBeUndefined();
   expect(state.tileRequests?.filter((tile: any) => tile.error)).toEqual([]);
   await expect(page.locator('.survey-status')).not.toContainText('update incomplete');
+  if ((await page.locator('.surface-survey').getAttribute('class'))?.includes('has-globe'))
+    expect(state.overview.canvasCount, 'Globe-owned backdrop must not allocate a second unused overview').toBe(0);
 }
 
 test('one uninterrupted pinch crosses globe and survey in both directions', async ({

@@ -5,6 +5,7 @@ import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
 import { LiveMapCapacityError } from '@/models/navigation/LiveMapTileAdapter';
+import { SurveyOverview } from '@/models/navigation/SurveyOverview';
 const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>(), capacityListeners: new Set<() => void>(), CapacityError: class extends Error { constructor() { super('Procedural map queue is full'); this.name = 'LiveMapCapacityError'; } },listener:null as null|((change:any)=>void) }));
 vi.mock('@/models/navigation/LiveMapTileAdapter', () => ({
   LiveMapCapacityError: liveTiles.CapacityError,
@@ -82,7 +83,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-function setup(extra: { initialSpan?: number; entrySpan?: number } = {}) {
+function setup(extra: { initialSpan?: number; entrySpan?: number; globeAvailable?: boolean } = {}) {
   return render(SurfaceSurvey, {
     props: {
       focus: { x: 800, z: 4608 },
@@ -613,5 +614,43 @@ test.each(['north', 'south'] as const)('a %s chart change aborts and refreshes g
   expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-refinement')).toBe('fine');
   expect(canvas.liveMapDiagnostics().tileCount).toBeLessThanOrEqual(16);
   expect(view.getByRole('status').textContent).not.toContain('update incomplete');
+  view.unmount();
+});
+
+
+function overviewStatusFixture(error: string) {
+  return {
+    source: 'procedural-elevation', revision: error ? 0 : 1,
+    coverage: { native: 0, overview: error ? 0 : 100, missing: 0 },
+    waterMode: 'none' as const, stale: !!error, pending: false, error,
+    retainedRGBAHeightBytes: 0, canvasCount: 1, canvasBytes: 400,
+  };
+}
+
+test('a globe-backed coarse survey does not report an error from its unused 2D overview', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(SurveyOverview.prototype, 'getDiagnostics').mockReturnValue(overviewStatusFixture('Unused 2D overview failed'));
+  const view = setup({ initialSpan: 900, entrySpan: 900, globeAvailable: true });
+  await vi.advanceTimersByTimeAsync(64);
+  expect(view.getByRole('status').textContent).toContain('Surface ready · zoom closer for detail');
+  expect(view.getByRole('status').textContent).not.toContain('update incomplete');
+  expect(liveTiles.request).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+test('a recovered coarse 2D overview clears the old failure caption on the next ordinary redraw', async () => {
+  vi.useFakeTimers();
+  let diagnostics = overviewStatusFixture('2D overview temporarily failed');
+  vi.spyOn(SurveyOverview.prototype, 'getDiagnostics').mockImplementation(() => diagnostics);
+  const view = setup({ initialSpan: 900, entrySpan: 900, globeAvailable: false });
+  await vi.advanceTimersByTimeAsync(64);
+  expect(view.getByRole('status').textContent).toContain('update incomplete');
+  diagnostics = overviewStatusFixture('');
+  await view.rerender({ selected: { x: 201, z: 301 } });
+  await vi.advanceTimersByTimeAsync(64);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-overview-state')).toBe('current');
+  expect(view.getByRole('status').textContent).toContain('Surface ready · zoom closer for detail');
+  expect(view.getByRole('status').textContent).not.toContain('update incomplete');
+  expect(liveTiles.request).not.toHaveBeenCalled();
   view.unmount();
 });
