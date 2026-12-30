@@ -1,3 +1,4 @@
+import { actionMotionPending } from '@/models/common/character/ToolMotion';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { inspectionReach, resourceInspection, showResourceInspection } from './ResourceInspection';
 import { connectionTarget } from './ConnectionTarget';
@@ -494,6 +495,14 @@ class CrosshairService {
         this.endHold(owner);
       }
     }
+    // Recovery is frame-quantized. Keep the hold owner until the rendered hand
+    // is free, rather than treating a transient refusal as a canceled command.
+    if (
+      !inventory.loadout.hand &&
+      this.currentHit?.pickedMesh &&
+      actionMotionPending(this.currentHit.pickedMesh.getScene())
+    )
+      return;
     // The most recently pressed action wins the shared cooldown. No OS key-repeat dependency.
     const latest = [...this.heldActions].pop();
     if (
@@ -573,6 +582,18 @@ class CrosshairService {
         return true;
       }
       const inv = useInventoryStore();
+      const handCollection =
+        !inv.loadout.hand &&
+        (this.currentHit?.pickedMesh?.metadata?.isTerrainChunk ||
+          isTapPickup(this.currentHit?.pickedMesh) ||
+          ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
+      // A late rendered recovery must not consume another full input cooldown.
+      if (
+        handCollection &&
+        this.currentHit?.pickedMesh &&
+        actionMotionPending(this.currentHit.pickedMesh.getScene())
+      )
+        return false;
       const shovel = handler.endStroke && inv.loadout?.hand?.id === 'shovel';
       if (held) held.handler = handler;
       this.isInteractionReady = false;
@@ -583,11 +604,6 @@ class CrosshairService {
             target: this.targetIdentity(),
             tool: inv.loadout.hand?.stackId,
           };
-      const handCollection =
-        !inv.loadout.hand &&
-        (this.currentHit?.pickedMesh?.metadata?.isTerrainChunk ||
-          isTapPickup(this.currentHit?.pickedMesh) ||
-          ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
       const duration = handCollection
         ? collectionMotion.cadenceMs
         : shovel || inv.loadout?.hand?.id === 'pickaxe'

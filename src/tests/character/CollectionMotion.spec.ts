@@ -112,3 +112,29 @@ it.each(['jump', 'tool-change', 'target-removal', 'movement'] as const)(
     }
   }
 );
+
+it.each([-0.2, 0, 0.2])(
+  'offered native ground scoops reach the existing supported palm pose on grade %s',
+  async (grade) => {
+    for (const distance of [0.45, 0.6, 0.7]) {
+      let clock = 1;
+      vi.spyOn(performance, 'now').mockImplementation(() => clock);
+      const rig = await collectionRig({ width: 130, hips: 130 }, grade, 0, distance, 0);
+      try {
+        rig.hit.pickedMesh = rig.scene.getMeshByName('audit-slope');
+        const offered = !collectionReach(rig.hit, true);
+        const result = rig.request(true);
+        for (let ms = 0; ms < 750; ms += 10) {
+          clock = 1 + ms;
+          rig.reset();
+          rig.motion();
+          if (offered) expect(rig.handClearance()).toBeGreaterThan(0.005);
+          rig.scene.onAfterRenderObservable.notifyObservers(rig.scene);
+        }
+        expect(await result, `distance ${distance}`).toBe(offered);
+      } finally {
+        rig.dispose();
+      }
+    }
+  }
+);

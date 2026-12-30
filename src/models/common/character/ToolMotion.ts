@@ -26,14 +26,21 @@ type Stroke = {
   mesh: AbstractMesh;
   start: number;
   origin: Vector3;
+  chart: typeof WorldManager.terrainChart;
+  terrainOrigin: { x: number; z: number };
   impact?: number;
   resolve: (ok: boolean) => void;
 };
 const rigs = new WeakMap<Scene, { root: AbstractMesh; stroke?: Stroke }>();
 const up = Vector3.Up();
+const groundPalmHeight = 0.09;
+
+export function actionMotionPending(scene: Scene): boolean {
+  return !!rigs.get(scene)?.stroke;
+}
 
 /** Physical pickup range is independent of camera zoom; render-free simulations retain their adapter. */
-export function collectionReach(hit: PickingInfo): string {
+export function collectionReach(hit: PickingInfo, scoop = false): string {
   if (!hit.pickedPoint || !hit.pickedMesh || hit.pickedMesh.isDisposed())
     return 'Resource unavailable';
   const rig = rigs.get(hit.pickedMesh.getScene());
@@ -51,6 +58,9 @@ export function collectionReach(hit: PickingInfo): string {
       )
     : rig.root.position;
   const offset = hit.pickedPoint.subtract(anchor);
+  // Native scoop aim is the ground, while the existing gather solver seats
+  // the cupped palm above that surface. Check the same supported contact pose.
+  if (scoop && hit.pickedMesh.metadata?.isTerrainChunk) offset.y += groundPalmHeight;
   const distance = Math.hypot(offset.x, offset.z);
   if (distance < collectionMotion.minReachM) return 'Step back';
   if (offset.y > collectionMotion.maxHeightM) return 'Aim lower';
@@ -62,7 +72,7 @@ export function collectionReach(hit: PickingInfo): string {
 export const isCollectionMotion = (action: Action) => action === 'Collect' || action === 'Scoop';
 
 export function collectResource(hit: PickingInfo, scoop = false): Promise<boolean> {
-  if (collectionReach(hit)) return Promise.resolve(false);
+  if (collectionReach(hit, scoop)) return Promise.resolve(false);
   return strike(hit, scoop ? 'Scoop' : 'Collect');
 }
 
@@ -105,7 +115,9 @@ export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
   if (!rig) return Promise.resolve(!mesh.getScene().activeCamera); // Non-rendering simulations.
   if (
     rig.stroke ||
-    (isCollectionMotion(action) ? collectionReach(hit) : toolReach(hit, action === 'Pick'))
+    (isCollectionMotion(action)
+      ? collectionReach(hit, action === 'Scoop')
+      : toolReach(hit, action === 'Pick'))
   )
     return Promise.resolve(false);
   const target = WorldManager.toGlobal(hit.pickedPoint);
@@ -120,6 +132,8 @@ export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
       target,
       start: performance.now(),
       origin: WorldManager.toGlobal(rig.root.position),
+      chart: WorldManager.terrainChart,
+      terrainOrigin: WorldManager.getTerrainOrigin(),
       resolve(ok) {
         clearTimeout(timer);
         resolve(ok);
@@ -274,9 +288,13 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
   });
   function gather(stroke: Stroke, now: number) {
     if (stroke.mesh.isDisposed() && stroke.impact === undefined) return cancel();
+    const origin = WorldManager.getTerrainOrigin();
     if (
-      Vector3.Distance(WorldManager.toGlobal(root.position), stroke.origin) >
-      collectionMotion.cancelTravelM
+      WorldManager.terrainChart !== stroke.chart ||
+      origin.x !== stroke.terrainOrigin.x ||
+      origin.z !== stroke.terrainOrigin.z ||
+      Vector3.Distance(root.position, WorldManager.toEngine(stroke.origin)) >
+        collectionMotion.cancelTravelM
     )
       return cancel();
     const sample = sampleActionMotion(
@@ -295,7 +313,7 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
         mesh.isEnabled() &&
         mesh.isVisible
     );
-    if (floor?.pickedPoint) target.y = Math.max(target.y, floor.pickedPoint.y + 0.09);
+    if (floor?.pickedPoint) target.y = Math.max(target.y, floor.pickedPoint.y + groundPalmHeight);
     const groundNormal = floor?.getNormal(true) ?? up;
     target.addInPlace(groundNormal.scale(collectionMotion.palmPaddingM));
     const across = planar(pos(right.shoulder).subtract(pos(left.shoulder)), up);

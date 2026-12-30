@@ -175,7 +175,7 @@ class RegolithCollector implements InteractionHandler {
     if (hit) {
       const reach = mode
         ? toolReach(hit, inv.loadout.hand?.id === 'pickaxe')
-        : collectionReach(hit);
+        : collectionReach(hit, true);
       if (reach) return blocked(reach);
     }
     if (mode && hit) {
@@ -272,7 +272,8 @@ class RegolithCollector implements InteractionHandler {
     try {
       const mode = this.mode;
       const tool = inventoryStore.loadout.hand?.id;
-      const outOfReach = () => (mode ? toolReach(hit, tool === 'pickaxe') : collectionReach(hit));
+      const outOfReach = () =>
+        mode ? toolReach(hit, tool === 'pickaxe') : collectionReach(hit, true);
       const scoop = this.scoop(hit).item;
       // A tool strike must lower real ground before granting its item.
       const plan = this.plan(hit);

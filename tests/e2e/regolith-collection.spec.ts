@@ -34,10 +34,17 @@ async function aimPhysicalSurface(page: Page, tool: string) {
   throw Error('The rendered camera ray must reach native ground within physical hand/tool reach');
 }
 
-for (const boundary of [false, true])
-  test(`Terr-A hand and shovel collection ${boundary ? 'across a four-patch corner' : 'inside a patch'} change ground and survive reload`, async ({
+for (const scenario of [
+  { title: 'inside a patch', boundary: false },
+  { title: 'across a four-patch corner', boundary: true },
+  { title: 'on the north cap', boundary: false, pole: 'north' },
+  { title: 'on the south cap', boundary: false, pole: 'south' },
+])
+  test(`Terr-A hand and shovel collection ${scenario.title} change ground and survive reload`, async ({
     page,
   }, info) => {
+    const boundary = scenario.boundary;
+    const pole = 'pole' in scenario ? scenario.pole : undefined;
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const raw = Buffer.alloc(128 * 128 * 2);
@@ -45,17 +52,19 @@ for (const boundary of [false, true])
     await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
       r.fulfill({ body: raw, contentType: 'application/octet-stream' })
     );
-    if (boundary)
-      await page.addInitScript(() => {
+    if (boundary || pole)
+      await page.addInitScript((pole) => {
         if (!localStorage.getItem('playerGlobalPosition'))
           localStorage.setItem(
             'playerGlobalPosition',
             JSON.stringify({
-              position: { x: 3840.5 / 18432, z: 3838.4 / 9216 },
+              position: pole
+                ? { x: 1000 / 18432, z: (pole === 'north' ? 64 : 9152) / 9216 }
+                : { x: 3840.5 / 18432, z: 3838.4 / 9216 },
               timestamp: Date.now(),
             })
           );
-      });
+      }, pole);
     await page.goto('/?quality=' + (info.project.use.hasTouch ? 'low' : 'balanced'));
     if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
     else await page.getByRole('button', { name: /^play/i }).first().click();
@@ -349,8 +358,12 @@ for (const boundary of [false, true])
       });
       const native = [] as any[];
       for (const [key, changes] of byChunk) {
+        const persistenceKey = window.terrainManager!.loadedChunks.get(key)!.getPersistenceKey();
         const record = await new Promise<any>((resolve, reject) => {
-          const q = db.transaction('terrain-chunks').objectStore('terrain-chunks').get(key);
+          const q = db
+            .transaction('terrain-chunks')
+            .objectStore('terrain-chunks')
+            .get(persistenceKey);
           q.onsuccess = () => resolve(q.result);
           q.onerror = () => reject(q.error);
         });
@@ -363,6 +376,7 @@ for (const boundary of [false, true])
           if (!v) throw Error('Native edit not persisted');
           native.push({
             key,
+            persistenceKey,
             vertex: c.vertex,
             height: positions[c.vertex * 3 + 1],
             savedHeight: v.height,
