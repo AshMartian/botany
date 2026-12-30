@@ -32,6 +32,14 @@ export type {
   LiveMapRect,
 } from './LiveMapTypes';
 
+/** Temporary backpressure, not a missing or permanently failed terrain tile. */
+export class LiveMapCapacityError extends Error {
+  constructor() {
+    super('Procedural map queue is full');
+    this.name = 'LiveMapCapacityError';
+  }
+}
+
 export interface LiveMapAdapterOptions {
   source?: LiveMapSource;
   maxBytes?: number;
@@ -90,6 +98,8 @@ export class LiveMapTileAdapter {
   private queue: Pending[] = [];
   private active: Pending | null = null;
   private listeners = new Set<(change: LiveMapChange) => void>();
+  private capacityListeners = new Set<() => void>();
+  private capacityNotificationQueued = false;
   private revision = 0;
   private disposed = false;
   private unsubscribe: (() => void) | undefined;
@@ -217,6 +227,9 @@ export class LiveMapTileAdapter {
   private enqueue(descriptor: Descriptor, signal?: AbortSignal): Promise<LiveMapTile> {
     if (this.disposed || signal?.aborted) return Promise.reject(liveMapAbort());
     this.source.sync?.();
+    // Sync can synchronously invalidate a consumer, abort its signal or dispose
+    // the shared adapter. Never enroll an already-aborted waiter or return cache.
+    if (this.disposed || signal?.aborted) return Promise.reject(liveMapAbort());
     this.requestEpoch++;
     const cached = this.cache.get(descriptor.key);
     if (cached) {
@@ -227,8 +240,7 @@ export class LiveMapTileAdapter {
     }
     let pending = this.pending.get(descriptor.key);
     if (!pending) {
-      if (this.queue.length >= this.maxQueued)
-        return Promise.reject(new Error('Procedural map queue is full'));
+      if (this.queue.length >= this.maxQueued) return Promise.reject(new LiveMapCapacityError());
       pending = {
         descriptor,
         controller: new AbortController(),
@@ -247,7 +259,9 @@ export class LiveMapTileAdapter {
         if (!task.waiters.size) {
           task.controller.abort();
           this.pending.delete(task.descriptor.key);
+          const queuedBefore = this.queue.length;
           this.queue = this.queue.filter((p) => p !== task);
+          if (this.queue.length < queuedBefore) this.capacityFreed();
         }
       };
       const waiter = { resolve, reject, clear: () => signal?.removeEventListener('abort', abort) };
@@ -262,6 +276,7 @@ export class LiveMapTileAdapter {
     const task = this.queue.shift();
     if (!task) return;
     this.active = task;
+    this.capacityFreed();
     try {
       const signal = task.controller.signal;
       if (!this.overviewLoaded) {
@@ -562,6 +577,7 @@ export class LiveMapTileAdapter {
         this.sourceBytes -= entry.bytes;
       }
     }
+    const queuedBefore = this.queue.length;
     for (const [key, pending] of this.pending)
       if (affected(pending.descriptor)) {
         pending.invalidated = true;
@@ -574,8 +590,38 @@ export class LiveMapTileAdapter {
         pending.waiters.clear();
         this.queue = this.queue.filter((task) => task !== pending);
       }
+    if (this.queue.length < queuedBefore) this.capacityFreed();
     for (const listener of this.listeners)
       listener({ chart, rect: { ...rect }, revision: this.revision });
+  }
+  /** One coalesced notification after real queued work frees capacity. No polling
+   * or completion retry loop; consumers retry only their temporary capacity waits.
+   */
+  private capacityFreed(): void {
+    if (this.disposed || this.capacityNotificationQueued || !this.capacityListeners.size) return;
+    this.capacityNotificationQueued = true;
+    queueMicrotask(() => {
+      this.capacityNotificationQueued = false;
+      if (this.disposed || this.queue.length >= this.maxQueued) return;
+      for (const listener of [...this.capacityListeners]) {
+        if (this.disposed || this.queue.length >= this.maxQueued) break;
+        if (!this.capacityListeners.has(listener)) continue;
+        try {
+          listener();
+        } catch (error) {
+          // A consumer callback must not reject unrelated render work or prevent
+          // other waiting consumers from hearing about the newly available slot.
+          console.error('Map capacity listener failed', error);
+        }
+      }
+    });
+  }
+  onCapacityAvailable(listener: () => void): () => void {
+    if (this.disposed) return () => undefined;
+    this.capacityListeners.add(listener);
+    return () => {
+      this.capacityListeners.delete(listener);
+    };
   }
   subscribe(listener: (change: LiveMapChange) => void): () => void {
     this.listeners.add(listener);
@@ -640,6 +686,7 @@ export class LiveMapTileAdapter {
     this.overviewData = null;
     this.overviewBytes = 0;
     this.listeners.clear();
+    this.capacityListeners.clear();
     this.executor.dispose();
     this.source.dispose?.();
   }

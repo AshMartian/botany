@@ -12,9 +12,32 @@ import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/brow
 // sculpt setters, Pinia imports or layout fixtures are used by these cases.
 // @edit alone seeds one owned shovel in an isolated save BEFORE Play. It does
 // not claim that the tool was crafted/paid for during this map regression.
-test.beforeEach(async ({ context, baseURL }) => {
+test.beforeEach(async ({ context, baseURL }, info) => {
   if (!baseURL) throw new Error('Frozen production URL required');
   await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
+  const delay = Number(process.env.LIVE_MAP_RENDER_DELAY_MS ?? 0);
+  if (delay > 0) await info.attach('synthetic-worker-delay', {
+    body: JSON.stringify({ milliseconds: delay, scope: 'Synthetic dispatch latency only; excluded from performance comparisons.' }),
+    contentType: 'application/json',
+  });
+  // Synthetic dispatch latency exercises bounded backpressure, not device speed.
+  if (delay > 0) await context.addInitScript((delay) => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(this: Worker, message: any, ...args: any[]) {
+      if (message?.kind === 'render' && message?.job?.bounds) {
+        setTimeout(() => (post as any).call(this, message, ...args), delay);
+      } else (post as any).call(this, message, ...args);
+    } as typeof post;
+  }, delay);
+});
+// Preserve the actual tile failure rather than inferring a cause from a coarse viewport.
+test.afterEach(async ({ page }, info) => {
+  if (info.status === info.expectedStatus) return;
+  const state = await page.locator('.surface-survey canvas').evaluate((canvas: any) => {
+    const snap = canvas.liveMapSnapshot?.();
+    return snap ? { view: snap.view, diagnostics: snap.diagnostics, requests: canvas.liveMapDiagnostics?.().tileRequests, tiles: snap.tiles.map((tile: any) => ({ key: tile.key, width: tile.width, stale: tile.stale, error: tile.error, coverage: tile.coverage })) } : null;
+  }).catch(error => ({ diagnosticError: error.message }));
+  await info.attach('failed-tile-state', { body: JSON.stringify(state), contentType: 'application/json' });
 });
 async function enter(page: Page, quality = 'low', ownedShovelFixture = false) {
   await page.goto(`/?quality=${quality}`);
@@ -174,6 +197,23 @@ async function snapshot(page: Page, arrays = false) {
       })),
     };
   }, arrays);
+}
+// Compare the final target grid, not optional parent/intermediate cache history.
+// Reload may go straight to a cached sharper stage and legitimately omit parents.
+async function settledNativeSnapshot(page: Page) {
+  await page.waitForFunction(() => {
+    const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
+    return state && !state.view.stale && !state.diagnostics.pending &&
+      !state.diagnostics.active && !state.diagnostics.queued;
+  });
+  const surface = page.locator('.surface-survey');
+  const lod = Number(await surface.getAttribute('data-map-lod'));
+  const pixelCap = await surface.locator('canvas').evaluate((canvas: any) => canvas.liveMapDiagnostics().pixelCap);
+  const state = await snapshot(page, true);
+  budgets(state);
+  return { ...state, tiles: state.tiles.filter((tile: any) =>
+    !tile.stale && tile.width === pixelCap && tile.bounds.width === 128 * 2 ** lod
+  ) };
 }
 function budgets(state: any) {
   const d = state.diagnostics;
@@ -469,7 +509,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       'data-map-refinement',
       String(info.project.metadata.finalStage)
     );
-    const before = await snapshot(page, true),
+    const before = await settledNativeSnapshot(page),
       beforeRecords = await terrainRecords(page);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Digit1');
@@ -533,17 +573,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       'data-map-refinement',
       String(info.project.metadata.finalStage)
     );
-    await page.waitForFunction(() => {
-      const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
-      return (
-        state &&
-        !state.view.stale &&
-        !state.diagnostics.pending &&
-        !state.diagnostics.active &&
-        !state.diagnostics.queued
-      );
-    });
-    const after = await snapshot(page, true);
+    const after = await settledNativeSnapshot(page);
     budgets(after);
     const changed = after.tiles.filter((tile: any) => {
       const old = before.tiles.find((row: any) => row.key === tile.key);
@@ -553,6 +583,10 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       changed.length,
       'A normal shovel Dig must affect at least one matching native map tile'
     ).toBeGreaterThan(0);
+    await info.attach('edited-final-grid', {
+      body: JSON.stringify({ keys: changed.map((tile: any) => tile.key), scope: 'Final target LOD/pixel cap; exact heights and RGBA compared after durable reload.' }),
+      contentType: 'application/json',
+    });
     await page.screenshot({ path: info.outputPath('actual-scoop-map.png') });
     await page.reload();
     await enter(page, String(info.project.metadata.quality));
@@ -562,7 +596,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       'data-map-refinement',
       String(info.project.metadata.finalStage)
     );
-    const restored = await snapshot(page, true);
+    const restored = await settledNativeSnapshot(page);
     for (const tile of changed) {
       const saved = restored.tiles.find((row: any) => row.key === tile.key);
       expect(saved, `Reloaded tile ${tile.key}`).toBeTruthy();

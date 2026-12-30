@@ -25,7 +25,11 @@ import {
   DynamicTexture,
   type AbstractEngine,
 } from '@babylonjs/core';
-import { getLiveMapTileAdapter, type LiveMapTile } from './LiveMapTileAdapter';
+import {
+  getLiveMapTileAdapter,
+  LiveMapCapacityError,
+  type LiveMapTile,
+} from './LiveMapTileAdapter';
 import {
   SurveyOverview,
   MapDwellRefinement,
@@ -282,6 +286,8 @@ interface GlobeTerrainTile {
   acceptedAt: number;
   ready: boolean;
   hasUnavailable?: boolean;
+  retryOnCapacity?: boolean;
+  failedRequest?: string;
 }
 export default class PlanetRenderer {
   readonly ready: Promise<boolean>;
@@ -304,6 +310,8 @@ export default class PlanetRenderer {
   private readonly tileAdapter = getLiveMapTileAdapter();
   private terrainTiles = new Map<string, GlobeTerrainTile>();
   private unsubscribeTerrain: () => void = () => undefined;
+  private unsubscribeCapacity: () => void = () => undefined;
+  private terrainCapacityVersion = 0;
   private terrainDirty = true;
   private lastTerrainStream = 0;
   private terrainView = '';
@@ -448,6 +456,9 @@ export default class PlanetRenderer {
       };
       this.invalidateTerrain(change.chart === 'raster' ? halo : undefined);
     });
+    this.unsubscribeCapacity =
+      this.tileAdapter.onCapacityAvailable?.(() => this.terrainCapacityAvailable()) ??
+      (() => undefined);
     this.refreshOverview();
     this.startup.measure('stars', () => this.createStars());
     this.destination = this.marker('destination', 0.045, '#ffd48a');
@@ -637,6 +648,8 @@ export default class PlanetRenderer {
     for (const entry of this.terrainTiles?.values() ?? []) {
       if (rect && !mapTilesOverlap(this.terrainBounds(entry), rect)) continue;
       entry.stale = true;
+      entry.retryOnCapacity = false;
+      entry.failedRequest = undefined;
       // A retained child must not cover newer parent imagery after a real edit.
       entry.mesh.setEnabled(false);
       entry.inFlight = false;
@@ -647,9 +660,27 @@ export default class PlanetRenderer {
     this.refinementView = '';
     this.lastTerrainStream = -Infinity;
   }
+  private terrainCapacityAvailable(): void {
+    if (this.disposed) return;
+    this.terrainCapacityVersion++;
+    let retry = false;
+    for (const entry of this.terrainTiles.values()) {
+      if (entry.retryOnCapacity && !entry.inFlight) {
+        entry.retryOnCapacity = false;
+        retry = true;
+      }
+    }
+    if (retry) {
+      this.terrainDirty = true;
+      this.lastTerrainStream = -Infinity;
+    }
+  }
   private requestTerrain(entry: GlobeTerrainTile): void {
+    const requestKey = `${this.refinementPixels}:${this.terrainLayerKey()}`;
     if (
       entry.inFlight ||
+      entry.retryOnCapacity ||
+      entry.failedRequest === requestKey ||
       (!entry.stale &&
         entry.ready &&
         entry.layerKey === this.terrainLayerKey() &&
@@ -657,10 +688,12 @@ export default class PlanetRenderer {
     )
       return;
     let accepted = false;
+    const capacityVersion = this.terrainCapacityVersion;
     const requestedPixels = this.refinementPixels;
     const controller = new AbortController(),
       layer = this.terrainLayerKey();
     entry.controller = controller;
+    entry.failedRequest = undefined;
     entry.inFlight = true;
     entry.requestedPixels = this.refinementPixels;
     void this.tileAdapter
@@ -685,16 +718,33 @@ export default class PlanetRenderer {
           accepted = this.acceptTerrain(entry, data);
       })
       .catch((error) => {
-        if (!controller.signal.aborted && !this.disposed)
-          entry.mesh.metadata = {
-            ...entry.mesh.metadata,
-            stale: true,
-            error: error instanceof Error ? error.message : 'Tile unavailable',
-          };
+        if (!controller.signal.aborted && !this.disposed && entry.controller === controller) {
+          if (error instanceof LiveMapCapacityError) {
+            // Keep the useful image. Only a real freed queue slot wakes this
+            // temporary rejection; normal render frames never poll it.
+            entry.retryOnCapacity = true;
+          } else {
+            entry.mesh.metadata = {
+              ...entry.mesh.metadata,
+              stale: true,
+              error: error instanceof Error ? error.message : 'Tile unavailable',
+            };
+          }
+        }
       })
       .finally(() => {
         if (entry.controller !== controller) return;
         entry.inFlight = false;
+        if (!this.disposed && !controller.signal.aborted && entry.retryOnCapacity) {
+          // A capacity event can precede finalization while inFlight was true.
+          if (this.terrainCapacityVersion !== capacityVersion) {
+            entry.retryOnCapacity = false;
+            this.terrainDirty = true;
+            this.lastTerrainStream = -Infinity;
+          }
+          return;
+        }
+        if (!accepted && !controller.signal.aborted) entry.failedRequest = requestKey;
         if (
           !this.disposed &&
           !controller.signal.aborted &&
@@ -1187,6 +1237,7 @@ export default class PlanetRenderer {
     if (this.overviewFrame) cancelAnimationFrame(this.overviewFrame);
     this.overviewFrame = 0;
     this.unsubscribeTerrain();
+    this.unsubscribeCapacity?.();
     this.overview?.dispose();
     for (const entry of this.terrainTiles.values()) {
       entry.controller.abort();

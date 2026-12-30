@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import PlanetRenderer from '@/models/navigation/PlanetRenderer';
+import { LiveMapCapacityError } from '@/models/navigation/LiveMapTileAdapter';
 import { MapDwellRefinement } from '@/models/navigation/SurveyOverview';
 afterEach(() => vi.useRealTimers());
 const layer = 'true:none';
@@ -27,12 +28,13 @@ function fixture() {
   vi.setSystemTime(1000);
   const map = Object.create(PlanetRenderer.prototype) as any;
   let view = { point: { x: 4608, z: 4608 }, span: 128 };
-  const request = vi.fn(() => new Promise(() => undefined));
+  const request = vi.fn<(request: any) => Promise<any>>(() => new Promise(() => undefined));
   Object.assign(map, {
     disposed: false,
     visible: true,
     terrainTiles: new Map(),
     terrainDirty: true,
+    terrainCapacityVersion: 0,
     lastTerrainStream: -Infinity,
     refinementView: '',
     terrainView: '',
@@ -131,3 +133,105 @@ it.each(['rejected', 'missing'])(
     map.refinement.cancel();
   }
 );
+
+const settle = async () => {
+  for (let i = 0; i < 8; i++) await Promise.resolve();
+};
+it('keeps a ready globe image during queue pressure and reaches fine only after real capacity returns', async () => {
+  const { map, request } = fixture();
+  const tile = map.terrainTiles.get('0:36:36');
+  tile.pixels = 128;
+  tile.acceptedAt = performance.now() - 180;
+  request.mockRejectedValueOnce(new LiveMapCapacityError());
+  request.mockResolvedValue({ width: 256 });
+  const accept = vi.spyOn(map, 'acceptTerrain').mockImplementation((entry: any, data: any) => {
+    entry.pixels = data.width;
+    entry.ready = true;
+    return true;
+  });
+  map.streamTerrain();
+  await settle();
+  expect(tile.inFlight).toBe(false);
+  expect(tile.retryOnCapacity).toBe(true);
+  expect(tile.ready).toBe(true);
+  expect(tile.stale).toBe(false);
+  expect(tile.material.alpha).toBe(1);
+  expect(tile.mesh.setEnabled).not.toHaveBeenCalledWith(false);
+  expect(tile.mesh.dispose).not.toHaveBeenCalled();
+  expect(tile.mesh.metadata).toEqual({});
+  await vi.advanceTimersByTimeAsync(4000);
+  map.streamTerrain();
+  expect(request).toHaveBeenCalledOnce();
+  map.terrainCapacityAvailable();
+  map.streamTerrain();
+  await settle();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(accept).toHaveBeenCalledOnce();
+  expect(tile.pixels).toBe(256);
+  expect(tile.retryOnCapacity).toBe(false);
+  expect(tile.failedRequest).toBeUndefined();
+  expect(map.terrainTiles.size).toBeLessThanOrEqual(9);
+  map.terrainCapacityAvailable();
+  map.streamTerrain();
+  expect(request).toHaveBeenCalledTimes(2);
+  map.refinement.cancel();
+});
+it('does not lose a freed-slot wakeup between queue rejection and globe finalization', async () => {
+  const { map, request } = fixture();
+  const tile = map.terrainTiles.get('0:36:36');
+  tile.pixels = 128;
+  request.mockRejectedValueOnce(new LiveMapCapacityError());
+  map.streamTerrain();
+  // The queue can dequeue its next job before this rejected promise finalizes.
+  map.terrainCapacityAvailable();
+  await settle();
+  expect(tile.inFlight).toBe(false);
+  expect(tile.retryOnCapacity).toBe(false);
+  expect(tile.failedRequest).toBeUndefined();
+  expect(map.terrainDirty).toBe(true);
+  map.refinement.cancel();
+});
+it('does not retry a permanent globe failure when another tile gains queue capacity', async () => {
+  const { map, request } = fixture();
+  const fatal = map.terrainTiles.get('0:36:36');
+  const delayed = map.terrainTiles.get('0:37:36');
+  fatal.pixels = delayed.pixels = 128;
+  request.mockImplementation((r: any) =>
+    r.x === 36
+      ? Promise.reject(new Error('Unavailable source'))
+      : Promise.reject(new LiveMapCapacityError())
+  );
+  map.streamTerrain();
+  await settle();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(fatal.failedRequest).toBe('256:true:none');
+  map.terrainCapacityAvailable();
+  map.streamTerrain();
+  await settle();
+  expect(request.mock.calls.filter(([r]: any[]) => r.x === 36)).toHaveLength(1);
+  expect(request.mock.calls.filter(([r]: any[]) => r.x === 37)).toHaveLength(2);
+  expect(fatal.mesh.metadata.error).toBe('Unavailable source');
+  map.refinement.cancel();
+});
+
+it('releases the globe capacity listener and ignores later capacity after disposal', () => {
+  const { map } = fixture();
+  const unsubscribe = vi.fn();
+  Object.assign(map, {
+    unsubscribeTerrain: vi.fn(),
+    unsubscribeCapacity: unsubscribe,
+    markerBatches: new Map(),
+    markerSignatures: new Map(),
+    markerDiameters: new Map(),
+  });
+  map.engine.stopRenderLoop = vi.fn();
+  map.engine.dispose = vi.fn();
+  map.terrainTiles.get('0:36:36').retryOnCapacity = true;
+  map.dispose();
+  map.dispose();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(map.terrainTiles.size).toBe(0);
+  const version = map.terrainCapacityVersion;
+  map.terrainCapacityAvailable();
+  expect(map.terrainCapacityVersion).toBe(version);
+});
