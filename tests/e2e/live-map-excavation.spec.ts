@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { ready } from './helpers/excavatorReview';
 import { captureUi } from './helpers/uiAudit';
+import { rendererInfo } from '../../scripts/bench/browser.mjs';
 
 // Engineering saved-geometry fixture only. Production ExcavationService builds
 // the CSG from a save installed before final Play. No paid-work claim, runtime
@@ -51,6 +52,12 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
   await page.goto('/?quality=' + quality);
   await page.getByRole('button', { name: /^play/i }).first().click();
   await ready(page);
+  const renderer = await rendererInfo(page);
+  await info.attach('actual-renderer', {
+    body: JSON.stringify(renderer),
+    contentType: 'application/json',
+  });
+  if (process.env.LIVE_MAP_EXPECT_HARDWARE === '1') expect(renderer.kind).toBe('hardware');
   const fixture = await page.evaluate(() => {
     const manager = window.terrainManager!,
       address = manager.debugStatus().playerChunk;

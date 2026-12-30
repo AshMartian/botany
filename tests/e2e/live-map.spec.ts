@@ -196,6 +196,8 @@ function budgets(state: any) {
   expect(d.active).toBeLessThanOrEqual(1);
   if (d.peakBatchBytes !== undefined) expect(d.peakBatchBytes).toBeLessThanOrEqual(d.maxBatchBytes);
   expect(state.tiles.length).toBeLessThanOrEqual(16);
+  if (d.peakNativeJobBytes !== undefined)
+    expect(d.peakNativeJobBytes).toBeLessThanOrEqual(d.maxNativeJobBytes);
   expect(state.tiles.filter((tile: any) => tile.error)).toEqual([]);
 }
 async function terrainRecords(page: Page) {
