@@ -566,7 +566,7 @@ export const useBuildingStore = defineStore('building', {
             return 'The foundation is too small for this upgrade.';
         }
         const production = useProductionStore().data;
-        const origin = WorldManager.getGlobalPlayerPosition();
+        const origin = WorldManager.getSpatialOrigin();
         const worksites = Object.values(production.worksites ?? {}).map((w) =>
           localBuilding(w, origin)
         );
@@ -1135,6 +1135,7 @@ export const useBuildingStore = defineStore('building', {
         id,
         blueprintId: bp.id,
         anchorVersion: 2,
+        surfaceFrameVersion: 2,
         placedByPlayerId: resolvePlayerId(),
         position: { x: position.x, y: position.y, z: position.z },
         globalPosition: { x: global.x, y: global.y, z: global.z },
@@ -1262,7 +1263,7 @@ export const useBuildingStore = defineStore('building', {
       const production = useProductionStore(),
         materials = useMaterialStore();
       const { id } = move;
-      const origin = WorldManager.getGlobalPlayerPosition();
+      const origin = WorldManager.getSpatialOrigin();
       const global = WorldManager.toGlobal(position);
       const pose = {
         position: { x: position.x, y: position.y, z: position.z },
@@ -1270,6 +1271,7 @@ export const useBuildingStore = defineStore('building', {
         rotation: { x: rotation.x, y: rotation.y, z: rotation.z, w: rotation.w },
         foundationId: earthworks.foundationId,
         anchorVersion: 2 as const,
+        surfaceFrameVersion: 2 as const,
       };
       const before = copy(source);
       if (source.placedByPlayerId !== resolvePlayerId()) {

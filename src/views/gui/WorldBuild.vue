@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { localPosition } from '@/models/machines/Spatial';
 import FlowGlyph from './FlowGlyph.vue';
 import LineEndpoints from './LineEndpoints.vue';
 import LineMaterials from './LineMaterials.vue';
@@ -156,9 +157,9 @@ const inspectorLayout = window.matchMedia?.(
 );
 const entry = buildings.worldBuild;
 if (!entry) throw new Error('Cannot start the camera outside build mode.');
-const origin = WorldManager.getGlobalPlayerPosition(),
+const origin = WorldManager.getSpatialOrigin(),
   center = materials.center();
-const home = { x: center.x - origin.x, y: center.y, z: center.z - origin.z };
+const home = localPosition(center, origin);
 const sites = computed(() =>
   buildings.placedBuildings.filter((s) => distance(home, s.position) <= 80)
 );

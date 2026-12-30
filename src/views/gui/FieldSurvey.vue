@@ -255,7 +255,7 @@ function projectMarkers() {
   }
   const start = performanceService.begin();
   try {
-    const origin = WorldManager.getGlobalPlayerPosition();
+    const origin = WorldManager.getSpatialOrigin();
     const terrain = window.terrainManager;
     const changed = cache.refresh(
       avatar.position,

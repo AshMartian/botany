@@ -291,7 +291,7 @@ export default class BuildingPlacementService {
     const player = this.playerPosition();
     const source = BuildRegistry.getById(site.blueprintId);
     const position = site.globalPosition
-      ? localPosition(site.globalPosition, WorldManager.getGlobalPlayerPosition())
+      ? localPosition(site.globalPosition, WorldManager.getSpatialOrigin())
       : site.position;
     const { x, y, z } = position;
     const yaw = rotationYaw(site.rotation);
@@ -909,7 +909,7 @@ export default class BuildingPlacementService {
       const source = this.buildingStore.moveSource();
       if (source) {
         const old = source.globalPosition
-          ? localPosition(source.globalPosition, WorldManager.getGlobalPlayerPosition())
+          ? localPosition(source.globalPosition, WorldManager.getSpatialOrigin())
           : source.position;
         if (
           Math.hypot(old.x - candidateX, old.z - candidateZ) < 0.01 &&
@@ -921,7 +921,7 @@ export default class BuildingPlacementService {
         useProductionStore().data,
         this.buildingStore.placedBuildings,
         moving,
-        WorldManager.getGlobalPlayerPosition(),
+        WorldManager.getSpatialOrigin(),
         target
       );
       if (this.routeConflict) return false;

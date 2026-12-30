@@ -73,7 +73,7 @@ function verifyStructure(
     state,
     store.placedBuildings,
     { id, planned: false },
-    WorldManager.getGlobalPlayerPosition(),
+    WorldManager.getSpatialOrigin(),
     target?.position
   );
   if (reason) throw Error(reason);
@@ -150,9 +150,9 @@ async function replayPlan(
           state,
           store.placedBuildings,
           { id, planned: true },
-          WorldManager.getGlobalPlayerPosition(),
+          WorldManager.getSpatialOrigin(),
           target?.building.globalPosition
-            ? localPosition(target.building.globalPosition, WorldManager.getGlobalPlayerPosition())
+            ? localPosition(target.building.globalPosition, WorldManager.getSpatialOrigin())
             : target?.building.position
         );
         if (reason) throw Error(reason);
@@ -203,7 +203,7 @@ export async function replayConstruction(
   const original = redo ? entry.after : entry.before;
   const target = original && copy(original);
   if (target?.globalPosition)
-    target.position = localPosition(target.globalPosition, WorldManager.getGlobalPlayerPosition());
+    target.position = localPosition(target.globalPosition, WorldManager.getSpatialOrigin());
   const { historyPlacementIssue } = await import('@/services/BuildingPlacementService');
   function validateTarget() {
     if (!target) return;

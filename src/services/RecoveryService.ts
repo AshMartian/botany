@@ -1,3 +1,4 @@
+import { localPosition } from '@/models/machines/Spatial';
 import { coatedMetal } from '@/models/scene/SurfaceMaterials';
 import { MeshBuilder, Scene } from '@babylonjs/core';
 import { useProductionStore } from '@/stores/productionStore';
@@ -23,7 +24,7 @@ export function startRecovery(scene: Scene) {
   };
   crosshair.registerInteractionHandler(handler);
   const observer = scene.onBeforeRenderObservable.add(() => {
-    const origin = WorldManager.getGlobalPlayerPosition(),
+    const origin = WorldManager.getSpatialOrigin(),
       claims = Object.values(useProductionStore().data.recovery ?? {}),
       live = new Set<string>();
     for (const claim of claims) {
@@ -40,8 +41,7 @@ export function startRecovery(scene: Scene) {
         box.metadata = { recoveryId: claim.id };
         boxes.set(claim.id, box);
       }
-      const x = claim.position.x - origin.x,
-        z = claim.position.z - origin.z,
+      const { x, z } = localPosition(claim.position, origin),
         height = window.terrainManager?.sampleHeightAtEngine(x, z);
       box.setEnabled(!!height);
       if (height) box.position.set(x, height.y + 0.275, z);

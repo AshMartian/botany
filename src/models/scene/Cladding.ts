@@ -227,7 +227,7 @@ export class Cladding extends MaterialPluginBase {
     const s = this.state;
     if (!s) return;
     if (s.frame !== scene.getFrameId()) {
-      const origin = WorldManager.getGlobalPlayerPosition();
+      const origin = WorldManager.getTerrainOrigin();
       s.frame = scene.getFrameId();
       s.x = origin.x;
       s.z = origin.z;

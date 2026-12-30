@@ -28,7 +28,7 @@ import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import WorldManager from '@/models/terrain/WorldManager';
-import type { Point2 } from '@/models/machines/Spatial';
+import { localPosition, type Point2 } from '@/models/machines/Spatial';
 
 const colony = useColonyStore(),
   plan = useSitePlanStore(),
@@ -39,9 +39,9 @@ const colony = useColonyStore(),
 const sites = computed(() => buildings.placedBuildings);
 const find = (id: string) => sites.value.find((s) => s.id === id);
 const focus = find(plan.focusId);
-const origin = WorldManager.getGlobalPlayerPosition(),
+const origin = WorldManager.getSpatialOrigin(),
   foot = materials.center();
-const player = { x: foot.x - origin.x, z: foot.z - origin.z };
+const player = localPosition(foot, origin);
 const center = ref<Point2>(focus?.position ?? player);
 const zoom = ref(10);
 const svg = ref<SVGSVGElement>();
@@ -497,7 +497,12 @@ const starter = computed(
         <PipeFluid v-if="draft.kind === 'pipe'" :draft="draft" /><template
           v-if="draft.kind === 'belt'"
         >
-          <IconSelect label="Cargo" v-model="draft.item" :disabled="target?.blueprintId === 'rover_pad_01'" :options="cargoOptions" />
+          <IconSelect
+            label="Cargo"
+            v-model="draft.item"
+            :disabled="target?.blueprintId === 'rover_pad_01'"
+            :options="cargoOptions"
+          />
           <div class="pair">
             <QuantityControl label="Keep at A" v-model="draft.reserve" :min="0" :max="240" />
             <IconSelect label="Rate" v-model="draft.fast" :options="rateOptions" />

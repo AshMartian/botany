@@ -1,10 +1,10 @@
 import type { ProductionSite } from './Production';
-import { worldPosition, type Point2 } from './Spatial';
-import { storageDistance, STORAGE_ACCESS_RADIUS } from './MaterialAccess';
+import { worldPosition, regionalDistance, type Point2 } from './Spatial';
+import { STORAGE_ACCESS_RADIUS } from './MaterialAccess';
 
 // One pad at each settlement, each with its own short ground leg.
 export function padDistance(a: ProductionSite, b: ProductionSite, origin: Point2) {
-  return storageDistance(worldPosition(a, origin), worldPosition(b, origin), origin);
+  return regionalDistance(worldPosition(a, origin), worldPosition(b, origin), origin);
 }
 export function distantPad(a: ProductionSite, b: ProductionSite, origin: Point2) {
   return (
