@@ -18,7 +18,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import PlacementTurn from './PlacementTurn.vue';
 import { placementTurnKey } from '@/services/PlacementRotation';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
 import { ConstructionView } from '@/services/ConstructionView';
 import { activePlacement, placementReach } from '@/services/BuildingPlacementService';
 import { DroneControls } from '@/services/DroneControls';
@@ -81,7 +81,14 @@ import { forkKey, sameFork } from '@/models/machines/BranchFlow';
 import JunctionPorts from './JunctionPorts.vue';
 import FactoryRouting from './FactoryRouting.vue';
 import { droneGlow } from '@/services/DroneHighlight';
-import { layoutLabels, type Marker } from '@/services/DroneLabels';
+import { lanes } from '@/services/DistrictRoutes';
+import {
+  connectedLabels,
+  followsLeader,
+  layoutLabels,
+  nearbyLabel,
+  type Marker,
+} from '@/services/DroneLabels';
 import BuildingInspector from './BuildingInspector.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import WorldFlow from './WorldFlow.vue';
@@ -478,6 +485,12 @@ const altitude = ref(0);
 const flying = ref(false);
 const revision = ref(0);
 function refresh() {
+  if (
+    inspecting.value &&
+    litSite.value &&
+    !surfaceElement.value?.querySelector('.pin:focus-visible')
+  )
+    clearHover();
   revision.value++;
   altitude.value = Math.max(0, Math.round(view?.height ?? 0));
   flying.value = !!view?.flying;
@@ -652,7 +665,6 @@ function lightSite(id?: string, reveal = false) {
     id = undefined;
   if (id === litSite.value) return;
   litSite.value = id;
-  illuminate(id);
   if (id && reveal) (tracked.value ? tracker.value : queuePanel.value)?.reveal(id);
 }
 function supplyName(id: string) {
@@ -915,14 +927,15 @@ const callouts = computed(() => {
     ].map(([dx, dz]) => view?.screenPoint({ x: p.x + dx, z: p.z + dz }, 0, p.y));
     const rx = Math.max(10, ...extent.map((k) => Math.abs((k?.x ?? x) - x)));
     const ry = Math.max(12, ...extent.map((k) => Math.abs((k?.y ?? y) - y)));
-    const compact = (small && pin.id !== selected.value) || !!haulOrder.value;
+    // Reserve the name before hover so expanding an icon never moves its hit target.
+    const compact = (small && !inspecting.value && pin.id !== selected.value) || !!haulOrder.value;
     markers.push({
       id: pin.id,
       x,
       y,
       rx,
       ry,
-      width: compact ? 44 : Math.min(210, 36 + 8 * (pin.label?.length ?? 0)),
+      width: compact ? 44 : Math.min(small ? 156 : 210, 36 + 8 * (pin.label?.length ?? 0)),
     });
   }
   for (const p of linePins.value)
@@ -936,14 +949,21 @@ const callouts = computed(() => {
         ry: 5,
       });
   const lower = stacked && !minimized.value && !colonyOverview.value ? h * 0.47 : h - 70;
-  const upper = (toolbar.value?.getBoundingClientRect().bottom ?? (small ? 120 : 76)) + 6;
+  const toolbarBottom = (toolbar.value?.getBoundingClientRect().bottom ?? (small ? 120 : 76)) + 6;
   const card = colonyOverview.value ? commandPanel.value?.getBoundingClientRect() : undefined;
+  const flow = inspecting.value
+    ? surfaceElement.value?.parentElement?.querySelector('.flow-toggle')?.getBoundingClientRect()
+    : undefined;
+  // Leave the gap below the portrait toolbar for notices. A label above
+  // Flow would send the pointer through that button on its way to the model.
+  const portraitFlow = small && flow?.width && flow.top > toolbarBottom ? flow : undefined;
+  const upper = portraitFlow?.top ?? toolbarBottom;
   return layoutLabels(
     markers,
     width,
     upper,
     Math.max(upper + 44, lower),
-    touch ? 44 : 30,
+    touch || small ? 44 : 30,
     card
       ? {
           x: card.x + card.width / 2,
@@ -951,9 +971,43 @@ const callouts = computed(() => {
           rx: card.width / 2,
           ry: card.height / 2,
         }
-      : undefined
+      : undefined,
+    flow
   );
 });
+// Count only projected labels. Keep task-specific targets available while
+// tracing supplies, choosing ports or assigning a rover.
+const inspecting = computed(
+  () => mode.value === 'inspect' && !tracked.value && !floorOpen.value && !flowOpen.value
+);
+const crowded = computed(() => inspecting.value && !haulOrder.value && callouts.value.size > 5);
+const focusId = computed(() => litSite.value || (inspecting.value ? selected.value : undefined));
+watch(focusId, illuminate, { immediate: true });
+const linked = computed(() => {
+  const id = focusId.value;
+  if (!id || !inspecting.value) return new Set<string>();
+  const related = connectedLabels(
+    id,
+    layoutLines.value,
+    machines.irrigation,
+    lanes.get(toRaw(window.scene)) ?? [],
+    sites.value
+      .filter((s) => s.blueprintId === 'hauler_01')
+      .map(({ id }) => {
+        const unit = production.data.units[id];
+        return { id, sourceId: unit?.sourceId, destinationId: unit?.destinationId };
+      })
+  );
+  // Keep room for names on narrow screens and at busy junctions.
+  // The run itself remains a direct target and reveals both ends.
+  if (crowded.value && (innerWidth <= 580 || related.size > 4))
+    for (const run of layoutLines.value) related.delete(run.id);
+  return related;
+});
+function muted(id: string) {
+  return crowded.value && focusId.value !== id && !linked.value.has(id);
+}
+
 function cancelPlacement() {
   buildings.cancelPlacement();
   buildings.worldAim = null;
@@ -962,8 +1016,7 @@ function cancelPlacement() {
 function change(next: Mode, focus = '') {
   if (locked.value) return;
   connectionHistory.value = [];
-  illuminate();
-  litSite.value = undefined;
+  clearHover();
   tracking.value = '';
   if (floorOpen.value) leaveSpatial();
   initialBay.value = undefined;
@@ -1820,8 +1873,63 @@ function roadTarget(e: PointerEvent, g: Gesture) {
 function ground(e: PointerEvent) {
   return view?.surface(e.clientX, e.clientY);
 }
+// Pointer motion can outpace rendering. Share the click ray with hover, pick
+// at most once per frame, and never scan the scene on idle frames.
+let hoverFrame = 0;
+let leaveTimer = 0;
+let hoverOrigin: { x: number; y: number } | undefined;
+function stopHover() {
+  cancelAnimationFrame(hoverFrame);
+  clearTimeout(leaveTimer);
+  hoverFrame = leaveTimer = 0;
+  hoverOrigin = undefined;
+}
+function clearHover() {
+  stopHover();
+  lightSite();
+}
+function pickTarget(e: PointerEvent, hit = target(e)) {
+  if (hit?.pin || hit?.route) return { site: hit.pin, line: hit.route };
+  return view?.pick(e.clientX, e.clientY);
+}
+function hoverAt(e: PointerEvent) {
+  hoverFrame = 0;
+  if (!view || cameraMode.value !== 'pick' || locked.value || gesture) return;
+  const hit = pickTarget(e);
+  const id = hit?.site ?? hit?.line;
+  if (id) {
+    stopHover();
+    hoverOrigin = { x: e.clientX, y: e.clientY };
+    lightSite(id, true);
+  } else if (litSite.value) {
+    // Preserve a slow crossing to any revealed button. Leaving the corridor
+    // or stopping on open ground dismisses the group after a short grace period.
+    if (leaveTimer) {
+      const origin = hoverOrigin;
+      if (
+        !origin ||
+        ![litSite.value, ...linked.value].some((key) => {
+          const label = callouts.value.get(key);
+          return label && followsLeader({ anchor: origin, end: label.end }, e.clientX, e.clientY);
+        })
+      )
+        return;
+      clearTimeout(leaveTimer);
+    }
+    leaveTimer = window.setTimeout(clearHover, 240);
+  }
+}
+function hoverLabel(e: PointerEvent, id: string) {
+  if (e.pointerType === 'touch' || gesture || cameraMode.value !== 'pick' || locked.value) return;
+  stopHover();
+  hoverOrigin = { x: e.clientX, y: e.clientY };
+  lightSite(id, true);
+}
+watch([inspecting, cameraMode], clearHover);
+
 function down(e: PointerEvent) {
   if (locked.value || !view || !controls || e.button > 2) return;
+  stopHover();
   surfaceElement.value?.focus({ preventScroll: true });
   if (gesture && e.pointerType !== 'touch') return;
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -1840,19 +1948,18 @@ function down(e: PointerEvent) {
         : cameraMode.value;
   if (mode.value === 'road' && camera === 'pick') roads.value?.record();
   const start = ground(e);
-  const pin = floorOpen.value
-    ? undefined
-    : (hit?.pin ??
-      (camera === 'pick' && (pickingPorts.value || (mode.value === 'inspect' && !hit?.route))
-        ? view.pick(e.clientX, e.clientY).site
-        : undefined));
+  const picked =
+    !floorOpen.value && camera === 'pick' && (pickingPorts.value || mode.value === 'inspect')
+      ? pickTarget(e, hit)
+      : undefined;
+  const pin = picked?.site;
   gesture = {
     pointer: e.pointerId,
     x: e.clientX,
     y: e.clientY,
     camera,
     pin,
-    line: hit?.route,
+    line: mode.value === 'inspect' ? picked?.line : undefined,
     corner: hit?.corner !== undefined ? Number(hit.corner) : undefined,
     originalCorner: hit?.corner !== undefined ? corners.value[Number(hit.corner)] : undefined,
     bend: hit?.bend !== undefined ? Number(hit.bend) : undefined,
@@ -1873,21 +1980,16 @@ function relative(p: Point2, origin: Point2) {
 function move(e: PointerEvent) {
   if (turning.value || controls?.touchMove(e)) return;
   const g = gesture;
-  if (
-    !g &&
-    (tracked.value || (mode.value === 'inspect' && !station.value && orders.value.length)) &&
-    view &&
-    e.pointerType === 'mouse'
-  ) {
-    const hit = target(e);
-    const mesh = hit?.pin || hit?.route ? undefined : view.pick(e.clientX, e.clientY);
-    lightSite(hit?.pin ?? hit?.route ?? mesh?.line ?? mesh?.site, true);
+  if (!g && (inspecting.value || tracked.value) && e.pointerType !== 'touch') {
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => hoverAt(e));
     return;
   }
   if (!view || !g || g.pointer !== e.pointerId) return;
   const dx = e.clientX - g.x,
     dy = e.clientY - g.y;
   if (!g.moved && Math.hypot(dx, dy) < 5) return;
+  if (!g.moved) clearHover();
   g.moved = true;
   if (g.camera !== 'pick' || (mode.value === 'inspect' && !g.pin && !g.line)) {
     if (g.camera === 'orbit') view.orbit(dx, dy);
@@ -1963,6 +2065,7 @@ function cancelGesture() {
   draft.value = g.before;
 }
 function resetControls() {
+  clearHover();
   controls?.reset();
   cancelGesture();
 }
@@ -2007,13 +2110,22 @@ function up(e: PointerEvent, cancel = false) {
     if (!g.moved) draft.value.bends.splice(g.bend, 1);
     return;
   }
-  // Retain a moving rover even when the rendered truck or tag has left the tap point.
-  if (!g.moved && mode.value === 'inspect' && g.pin) {
-    inspect(g.pin);
+  if (mode.value === 'inspect') {
+    if (g.moved) return;
+    // Retain the pressed target even if a rover or its label moves under the finger.
+    // Only expand small touch targets after a tap, never while panning.
+    const id =
+      g.pin ??
+      g.line ??
+      (crowded.value && e.pointerType === 'touch'
+        ? nearbyLabel(callouts.value, e.clientX, e.clientY)
+        : undefined);
+    const line = id && layoutLines.value.find((l) => l.id === id);
+    if (line) edit(line);
+    else inspect(id);
     return;
   }
-  const mesh = view.pick(e.clientX, e.clientY);
-  const id = hit?.pin ?? mesh.site;
+  const id = pickTarget(e, hit)?.site;
   if (mode.value === 'haul') {
     const start = stops.value.find((s) => s.id === g.pin);
     if (g.moved && start && id && id !== start.id && stops.value.some((s) => s.id === id)) {
@@ -2031,10 +2143,6 @@ function up(e: PointerEvent, cancel = false) {
     else if (p && (!g.pin || g.moved)) addBend(p);
     return;
   }
-  if (g.moved) return;
-  const line = layoutLines.value.find((l) => l.id === (hit?.route ?? mesh.line));
-  if (line) edit(line);
-  else inspect(id);
 }
 const sharedInspector = computed(
   () => mode.value === 'inspect' && !!station.value && !tracked.value && !spatialMode.value
@@ -2213,6 +2321,7 @@ onMounted(() => {
   window.addEventListener('keydown', key, true);
 });
 onBeforeUnmount(() => {
+  stopHover();
   illuminate();
   window.clearInterval(roverTimer);
   window.removeEventListener('keydown', key, true);
@@ -2246,6 +2355,8 @@ onBeforeUnmount(() => {
   >
     <div
       class="surface"
+      :data-drone-focus="inspecting ? (focusId ?? '') : undefined"
+      :class="{ targeting: inspecting && litSite && cameraMode === 'pick' }"
       ref="surfaceElement"
       tabindex="-1"
       aria-label="Construction terrain"
@@ -2255,7 +2366,7 @@ onBeforeUnmount(() => {
       @wheel.prevent="!turning && controls?.wheel($event)"
       @pointerdown.prevent="down"
       @pointermove="move"
-      @pointerleave="tracking && lightSite()"
+      @pointerleave="clearHover"
       @pointerup="up"
       @pointercancel="up($event, true)"
       @lostpointercapture="up($event, true)"
@@ -2374,7 +2485,11 @@ onBeforeUnmount(() => {
         />
       </svg>
       <svg class="leaders" aria-hidden="true" v-if="!flowOpen && callouts.size">
-        <g v-for="[id, c] in callouts" :key="id">
+        <g
+          v-for="[id, c] in callouts"
+          :key="id"
+          :class="{ muted: muted(id), linked: linked.has(id), lit: litSite === id }"
+        >
           <line :x1="c.anchor.x" :y1="c.anchor.y" :x2="c.end.x" :y2="c.end.y" />
           <circle :cx="c.anchor.x" :cy="c.anchor.y" r="3" />
         </g>
@@ -2385,15 +2500,16 @@ onBeforeUnmount(() => {
         :data-pin="pin.id"
         :data-worksite="pin.work?.building.id"
         :aria-label="pin.label"
-        :title="pin.label"
         :style="callouts.get(pin.id)?.style ?? pin.style"
-        @mouseenter="lightSite(pin.id, true)"
-        @mouseleave="lightSite()"
+        @pointerenter="hoverLabel($event, pin.id)"
+        @pointerleave="!inspecting && clearHover()"
         @focus="lightSite(pin.id, true)"
-        @blur="lightSite()"
+        @blur="clearHover"
         class="pin"
         :class="{
           lit: litSite === pin.id,
+          linked: linked.has(pin.id),
+          muted: muted(pin.id),
           branching: !!branch,
           vehicle: pin.mobile,
           compact: (haulOrder && !pin.mobile) || (forks.length && pin.id === selected),
@@ -2434,11 +2550,15 @@ onBeforeUnmount(() => {
         :data-route="item.id"
         :data-planned-run="item.planned?.line.id"
         class="pin run"
-        @mouseenter="lightSite(item.id, true)"
-        @mouseleave="lightSite()"
+        @pointerenter="hoverLabel($event, item.id)"
+        @pointerleave="!inspecting && clearHover()"
         @focus="lightSite(item.id, true)"
-        @blur="lightSite()"
-        :class="{ lit: litSite === item.id }"
+        @blur="clearHover"
+        :class="{
+          lit: litSite === item.id,
+          linked: linked.has(item.id),
+          muted: muted(item.id),
+        }"
         :style="{
           ...(callouts.get(item.id)?.style ?? item.style),
           '--accent': gasPipe(item.line)
@@ -3719,7 +3839,7 @@ footer :deep(.row + .row),
     width: 17px;
     height: 17px;
   }
-  .world .pin:not(.room):not(.handle):not(.chosen) span,
+  .world .pin:not(.room):not(.handle):not(.chosen):not(.lit):not(.linked) span,
   .desktop {
     display: none;
   }
@@ -3729,6 +3849,16 @@ footer :deep(.row + .row),
   .world .pin span {
     text-overflow: ellipsis;
     overflow: hidden;
+  }
+  .world .surface .pin[data-pin]:is(.lit, .linked, .chosen) {
+    width: max-content;
+    max-width: 156px;
+    min-height: 44px;
+  }
+  .world .surface .pin[data-pin]:is(.lit, .linked, .chosen) span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
   }
   .world .pin.room {
     min-height: 44px;
@@ -4352,7 +4482,41 @@ footer :deep(.row + .row),
 </style>
 
 <style scoped>
+.surface.targeting {
+  cursor: pointer;
+}
+.surface .leaders g,
+.world .surface .pin[data-pin],
+.world .surface .pin[data-route] {
+  transition: opacity 140ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .surface .leaders g,
+  .world .surface .pin[data-pin],
+  .world .surface .pin[data-route] {
+    transition: none;
+  }
+}
+.surface .leaders g.muted,
+.world .surface .pin.muted:not(:focus) {
+  opacity: 0;
+  pointer-events: none;
+}
+.leaders g.linked,
+.leaders g.lit {
+  stroke: #72ffda;
+  stroke-width: 2;
+}
+.leaders g.linked {
+  stroke-dasharray: 4 3;
+}
+.world .surface .pin.linked:not(.chosen) {
+  background: #143e4b;
+  border-color: #72ffda;
+  color: #b5fff2;
+}
 .world .surface .pin.lit {
+  z-index: 3;
   outline: 2px solid #72ffda;
   background: #135469;
   color: #e0ffff;

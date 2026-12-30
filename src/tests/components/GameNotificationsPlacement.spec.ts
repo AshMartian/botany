@@ -220,3 +220,32 @@ it('defers notices behind a full-height building drawer and shows them after it 
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
+
+it('keeps live drone connections clickable and releases their space when they fade', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const area = rect(48, 784, 116, 44);
+  const label = obstacle('pin linked', area);
+  world.append(label);
+  const { view } = await mountNotice();
+  expect(overlaps(articleBounds(view), area)).toBe(false);
+  label.className = 'pin muted';
+  await vi.advanceTimersByTimeAsync(180);
+  expect(overlaps(articleBounds(view), area)).toBe(true);
+});
+
+it('queues extra phone notices while exploring and keeps the Flow toggle usable', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const area = rect(6, 784, 152, 44);
+  const surface = obstacle('surface', rect(0, 0, 390, 844));
+  surface.dataset.droneFocus = '';
+  world.append(surface, obstacle('flow-toggle', area));
+  const { view, notices } = await mountNotice();
+  notices.notify('quest', 'Quest complete', 'Connect the pump', 'water');
+  await vi.advanceTimersByTimeAsync(180);
+  expect(notices.queue).toHaveLength(2);
+  expect(view.getAllByRole('article')).toHaveLength(1);
+  expect(overlaps(articleBounds(view), area)).toBe(false);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(notices.queue.map((n) => n.questId)).toEqual(['water']);
+  expect(view.getByText('Connect the pump')).toBeVisible();
+});
