@@ -193,3 +193,26 @@ it('recovers a spent reserve before landing and advances from the actual first a
   expect(c.data.settlers).toBe(1);
   expect(q.next?.id).toBe('biology');
 });
+
+it('credits each committed crafting batch equally and never rewards a rejected order', async () => {
+  const player = 'xp-paid-batches';
+  usePlayerStore().setPlayerId(player);
+  const inv = useInventoryStore(),
+    b = useBuildingStore(),
+    c = useColonyStore();
+  await inv.initializeInventory(player);
+  await useProductionStore().load();
+  const stop = startColonyExperience();
+  try {
+    await inv.addItem(player, productionItem('iron', 4));
+    expect((await b.craftRecipe('craft_wire', 2)).success).toBe(true);
+    expect(c.data.xp).toBe(2);
+    expect((await b.craftRecipe('craft_wire', 1)).success).toBe(false);
+    expect(c.data.xp).toBe(2);
+    await inv.addItem(player, productionItem('iron', 2));
+    expect((await b.craftRecipe('craft_wire')).success).toBe(true);
+    expect(c.data.xp).toBe(3);
+  } finally {
+    stop();
+  }
+});

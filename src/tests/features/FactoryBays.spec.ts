@@ -28,6 +28,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { useColonyStore } from '@/stores/colonyStore';
+import { startColonyExperience } from '@/services/ColonyExperience';
 
 const factory = (id: string, x = 0) => ({
   id,
@@ -704,5 +706,79 @@ it('rejects duplicate legs and corrupted routing or delivered counts', () => {
   ]) {
     u.belts = [{ ...b, ...patch } as typeof b];
     expect(() => reload(state)).toThrow(/factory bays/);
+  }
+});
+
+it('credits a refundable bay once even after removal and a fresh store reload', async () => {
+  localStorage.clear();
+  const { p, player } = await setup();
+  await p.transact(({ production }) => {
+    unitFor(production, 'storage').stock = { iron: 2, wire: 1 };
+    return '';
+  });
+  const stop = startColonyExperience();
+  expect(await p.installBay('a', 0, 'mill')).toBe(true);
+  expect(useColonyStore().data.xp).toBe(3);
+  expect(await p.removeBay('a', 0)).toBe(true);
+  stop();
+
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId(player);
+  await useInventoryStore().initializeInventory(player);
+  useBuildingStore().placedBuildings = [
+    factory('a'),
+    { ...factory('storage'), blueprintId: 'storage_depot_01', factoryLayout: undefined },
+  ];
+  const restored = useProductionStore();
+  expect(await restored.load()).toBe(true);
+  const stopReloaded = startColonyExperience();
+  try {
+    expect(useColonyStore().data.xp).toBe(3);
+    expect(await restored.installBay('a', 0, 'mill'), restored.message).toBe(true);
+    expect(useColonyStore().data.xp).toBe(3);
+    expect(await restored.installBay('a', 0, 'mill')).toBe(false);
+    expect(useColonyStore().data.xp).toBe(3);
+    expect(await restored.removeBay('a', 0)).toBe(true);
+    expect(await restored.installBay('a', 1, 'mill'), restored.message).toBe(true);
+    expect(useColonyStore().data.xp).toBe(3);
+  } finally {
+    stopReloaded();
+  }
+});
+
+it('credits a refundable starter line once and marks its constituent bays', async () => {
+  localStorage.clear();
+  const { p } = await setup();
+  const { starterLine } = await import('@/models/machines/FactoryStarters');
+  const plan = starterLine('wire');
+  await p.transact(({ production }) => {
+    unitFor(production, 'storage').stock = { iron: plan.cost.Iron, wire: plan.cost.Wire };
+    return '';
+  });
+  const stop = startColonyExperience();
+  try {
+    expect(await p.buildStarterLine('a', 'wire'), p.message).toBe(true);
+    expect(useColonyStore().data.xp).toBe(5);
+    const clear = async () => {
+      const unit = p.data.units.a;
+      for (const belt of [...(unit.belts ?? [])])
+        expect(await p.removeBelt('a', belt.from, belt.to, belt.item), p.message).toBe(true);
+      for (const [index, bay] of (unit.bays ?? []).entries()) {
+        if (!bay) continue;
+        expect(await p.orderBay('a', index, bay.recipeId!, 0), p.message).toBe(true);
+        expect(await p.removeBay('a', index), p.message).toBe(true);
+      }
+    };
+    await clear();
+    expect(await p.installBay('a', 0, 'mill'), p.message).toBe(true);
+    expect(useColonyStore().data.xp).toBe(5);
+    expect(await p.removeBay('a', 0)).toBe(true);
+    expect(await p.buildStarterLine('a', 'wire'), p.message).toBe(true);
+    expect(useColonyStore().data.xp).toBe(5);
+    setActivePinia(createPinia());
+    expect(useColonyStore().data.xp).toBe(5);
+    expect(Object.values(useColonyStore().data.activityAwards)).toHaveLength(3);
+  } finally {
+    stop();
   }
 });

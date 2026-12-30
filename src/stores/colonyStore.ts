@@ -1,4 +1,6 @@
+import { MAX_TANK_CAPACITY } from '@/models/building/StructureUpgrades';
 import { levelProgress, legacyLevelCredit } from '@/models/ColonyLevels';
+import { buildingExperience } from '@/models/ExperienceRewards';
 import { assignVisits } from '@/services/DomeVisits';
 import {
   LAB,
@@ -26,7 +28,6 @@ import {
   MAX_PANTRY,
   pantryCapacity,
   FARM,
-  CAPACITY,
   LANDER,
   TANK,
   EXTRACTOR,
@@ -84,6 +85,7 @@ export function initial() {
     xp: 0,
     levelCredit: 0,
     questAwards: {} as Quantities,
+    activityAwards: {} as Record<string, boolean>,
     deliveryRecords: {} as Quantities,
     upgrades: [] as Skill[],
     ...factoryBody(),
@@ -242,13 +244,19 @@ function load(): ReturnType<typeof initial> {
         (o.xp === undefined || finite(o.xp, 0, 24))
       );
     });
+    restored.activityAwards = entries(
+      saved.activityAwards,
+      (value): value is boolean => value === true
+    );
     restored.deliveryRecords = entries(saved.deliveryRecords, (n): n is number => finite(n) && Number.isSafeInteger(n));
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
     restored.gardenReceipts = entries(saved.gardenReceipts, (v): v is number => finite(v));
     restored.spent = entries(saved.spent, (value): value is number => finite(value));
-    restored.stored = entries(saved.stored, (value): value is number => finite(value, 0, CAPACITY));
+    restored.stored = entries(saved.stored, (value): value is number =>
+      finite(value, 0, MAX_TANK_CAPACITY)
+    );
     restored.inlets = entries(saved.inlets, (value): value is string => typeof value === 'string');
     restored.names = entries(saved.names, (value): value is string => typeof value === 'string');
     restored.layouts = entries(saved.layouts, validLayout);
@@ -296,7 +304,10 @@ function load(): ReturnType<typeof initial> {
       );
     });
     const colony = restored as ReturnType<typeof initial>;
-    colony.questAwards = entries(saved.questAwards, (q): q is number => finite(q,1) && Number.isSafeInteger(q));
+    colony.questAwards = entries(
+      saved.questAwards,
+      (q): q is number => finite(q, 1) && Number.isSafeInteger(q)
+    );
     if (saved.levelCredit === undefined) colony.levelCredit = legacyLevelCredit(lifetimeXP(colony));
     Object.assign(colony, fittedFrame(colony, availableParts(colony)));
     return colony;
@@ -357,7 +368,7 @@ export const useColonyStore = defineStore('colony', {
   getters: {
     lifetimeXP: ({ data }) => lifetimeXP(data),
     level: ({ data }) => colonyLevel(data),
-    progress: ({data}) => levelProgress(lifetimeXP(data)+data.levelCredit),
+    progress: ({ data }) => levelProgress(lifetimeXP(data) + data.levelCredit),
     equipment: ({ data }) => availableParts(data),
     range: (state) => (state.data.upgrades.includes('prospecting') ? 2 : 1),
     activeCore(): string {
@@ -434,6 +445,14 @@ export const useColonyStore = defineStore('colony', {
         this.message = 'Local save failed. Check browser storage.';
       }
     },
+    // Fully refundable factory work receives a durable one-time receipt.
+    creditActivity(key: string, points: number, related: string[] = []) {
+      if (!key || this.data.activityAwards[key] || !Number.isSafeInteger(points) || points <= 0)
+        return false;
+      const activityAwards = { ...this.data.activityAwards, [key]: true };
+      for (const item of related) activityAwards[item] = true;
+      return this.savePatch({ activityAwards, xp: this.data.xp + points });
+    },
     // Credit a new record per material, so undoing a transfer never earns twice.
     creditDelivery(key: string, quantity: number, finished = false) {
       if (!Number.isSafeInteger(quantity) || quantity < 1) return;
@@ -448,7 +467,10 @@ export const useColonyStore = defineStore('colony', {
     finishSite(blueprintId: string) {
       const records = { ...this.data.deliveryRecords };
       delete records['build:' + blueprintId];
-      this.savePatch({ deliveryRecords: records, xp: this.data.xp + 2 });
+      this.savePatch({
+        deliveryRecords: records,
+        xp: this.data.xp + buildingExperience(BuildRegistry.getById(blueprintId)),
+      });
     },
     earn(points: number) {
       this.data.xp += points;
