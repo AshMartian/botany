@@ -429,7 +429,13 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
               vec4 tb_gz = texture2D(tbRegolith, tb_uvRock.xy);
               vec4 tb_rockGrain = tb_gx * tb_weights.x + tb_gy * tb_weights.y + tb_gz * tb_weights.z;
               tb_caveNoise = tbRockNoise(vTerrainRockPosition * 0.35);
-              tb_rockyCol = mix(tb_rockyCol, tb_wallColor * mix(0.84, 1.16, tb_caveNoise), tb_cut);
+              // Terrain4 is a dark grayscale relief image, not fresh regolith
+              // albedo. Retain its triplanar detail in the existing warm native
+              // mineral matrix instead of darkening that grayscale twice.
+              float tb_wallValue = dot(tb_wallColor, vec3(0.2126, 0.7152, 0.0722));
+              vec3 tb_wallMatrix = mix(tb_sand, tb_bumpyCol, 0.55)
+                * (0.78 + 0.50 * tb_wallValue) * mix(0.91, 1.09, tb_caveNoise);
+              tb_rockyCol = mix(tb_rockyCol, tb_wallMatrix, tb_cut);
               tb_grain = mix(tb_grain, tb_rockGrain, tb_cut);
               vec2 tb_dx = tb_gx.rg * 2.0 - 1.0, tb_dy = tb_gy.rg * 2.0 - 1.0, tb_dz = tb_gz.rg * 2.0 - 1.0;
               tb_caveRelief = 0.65 * vec3(tb_dy.x * tb_weights.y + tb_dz.x * tb_weights.z,
@@ -479,7 +485,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           tb_blendedBase *= .93 + .14*tb_wash + 0.046 * tb_wind * tb_ripple;
           tb_blendedBase = mix(tb_blendedBase, tb_sand * vec3(.97,.94,.92),
             .57*tb_pad*(1.-tb_exposed));
-          vec3 tb_dugColor = tb_rockyCol * (0.60 + 0.08 * tb_strata);
+          vec3 tb_dugColor = tb_rockyCol * mix(0.60 + 0.08 * tb_strata,
+            0.92 + 0.06 * tb_strata, tb_cut);
           #ifdef TERRAIN_VOLUME
             vec2 tb_ore = clamp(vTerrainOreWeights, 0.0, 1.0);
             vec3 tb_ironOre = mix(vec3(0.30,0.12,0.055),vec3(0.73,0.38,0.16),tb_caveNoise);

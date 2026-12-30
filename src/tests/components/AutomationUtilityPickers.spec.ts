@@ -39,6 +39,7 @@ beforeEach(() => {
     }
   );
   vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue(Vector3.Zero());
+  vi.spyOn(WorldManager, 'getSpatialOrigin').mockReturnValue({ x: 0, z: 0, chart: 'raster' });
 });
 afterEach(() => {
   vi.restoreAllMocks();

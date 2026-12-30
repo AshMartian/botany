@@ -8,7 +8,8 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { productionItem } from '@/models/machines/Production';
 import { extendConstructionNetwork } from '@/models/machines/ConstructionNetwork';
-import { it, expect } from 'vitest';
+import { it, expect, beforeEach, afterEach } from 'vitest';
+import WorldManager from '@/models/terrain/WorldManager';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { quoteLine, type LineKind } from '@/models/building/SitePlan';
 import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
@@ -33,6 +34,15 @@ import {
 } from '@/models/machines/Worksite';
 
 const origin = { x: 0, z: 0 };
+let previousOrigin: Vector3;
+let previousChart: typeof WorldManager.terrainChart;
+beforeEach(() => {
+  previousOrigin = WorldManager.getGlobalPlayerPosition();
+  previousChart = WorldManager.terrainChart;
+  // These queue/line fixtures intentionally model the legacy zero-based raster.
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
+});
+afterEach(() => WorldManager.setGlobalPlayerPosition(previousOrigin, previousChart));
 function blueprint(id: string, blueprintId: string, x: number): Worksite {
   const position = { x, y: 0, z: -9 },
     paidMaterials = BuildRegistry.getById(blueprintId)?.resourceCost;

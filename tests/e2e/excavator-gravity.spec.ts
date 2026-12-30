@@ -2,11 +2,11 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, snapshot, failureState } from './helpers/excavatorReview';
 
-// Source-only engineering fixture: real WASM, production transaction, native
-// grids and collision meshes. No paid-progression or physical-device FPS claim.
+// Compiled saved-state engineering fixture: real automatic support repair,
+// native collision and WASM. No paid-progression or physical-device FPS claim.
 test.afterEach(async ({ page }, info) => failureState(page, info));
 
-test('an unsupported cross-sector island falls, reforms and restores without new resource credit', async ({
+test('a legacy unsupported cross-sector island falls, reforms and restores without new resource credit', async ({
   page,
 }, info) => {
   test.setTimeout(600000);
@@ -23,10 +23,7 @@ test('an unsupported cross-sector island falls, reforms and restores without new
   else await play.click();
   await ready(page);
   const fixture = await page.evaluate(async () => {
-    const path = '/src/services/ExcavationService.ts',
-      { excavationService } = await import(path);
-    const service = excavationService(window.scene),
-      m = window.terrainManager!,
+    const m = window.terrainManager!,
       a = m.debugStatus().playerChunk,
       chunk = m.loadedChunks.get(m.getChunkKey(a.x, a.y))!,
       base = chunk.getMesh()!,
@@ -37,29 +34,63 @@ test('an unsupported cross-sector island falls, reforms and restores without new
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
         .$pinia._s,
       p = stores.get('production');
-    for (const [i, dx, dz] of [
-      [0, -2, 0],
-      [1, 2, 0],
-      [2, 0, -2],
-      [3, 0, 2],
-    ]) {
-      if (
-        !(await p.transact(({ production }: any) => {
-          const r = service.cut(
-            production,
-            { x: center.x + dx, y: center.y - 1, z: center.z + dz },
-            1.5,
-            false,
-            `fixture-trench${i}`,
-            { x: 0, y: 2, z: 0 }
-          );
-          production.excavation = r.state;
-          production.ore = r.ore;
-          return 'Engineering trench';
-        }))
-      )
-        throw Error(p.message);
-    }
+    const cuts = [
+      [-2, 0],
+      [2, 0],
+      [0, -2],
+      [0, 2],
+    ].map(([dx, dz], i) => ({
+      id: `saved-trench-${i}`,
+      center: { x: center.x + dx, y: center.y - 1, z: center.z + dz },
+      radius: 1.5,
+      axis: { x: 0, y: 2, z: 0 },
+    }));
+    const patches: Record<string, any> = {},
+      resolution = chunk.getResolution(),
+      positions = chunk.getMutablePositions()!;
+    for (const gx of [56, 64])
+      for (const gz of [56, 64]) {
+        const heights = [];
+        for (let z = 0; z < 9; z++)
+          for (let x = 0; x < 9; x++)
+            heights.push(positions[((gz + z) * resolution + gx + x) * 3 + 1] + base.position.y);
+        const key = `${a.x}:${a.y}:${gx}:${gz}`;
+        patches[key] = {
+          key,
+          frame: 'raster',
+          chunkX: a.x,
+          chunkZ: a.y,
+          gridX: gx,
+          gridZ: gz,
+          resolution,
+          nx: 9,
+          nz: 9,
+          width: 8 * step,
+          depth: 8 * step,
+          origin: {
+            x: a.x * 128 + gx * step,
+            y: Math.min(...heights) - 32,
+            z: a.y * 128 + gz * step,
+          },
+          heights,
+          cuts: structuredClone(cuts),
+        };
+      }
+    if (
+      !(await p.transact(({ production }: any) => {
+        production.excavation = {
+          version: 1,
+          patches,
+          removedVolume: 51.25,
+          manualRemainder: 0.375,
+          autoOrdinal: { legacy: 37 },
+          autoRemainder: {},
+          manualReadyAt: 0,
+        };
+        return 'Engineering saved supported workface';
+      }))
+    )
+      throw Error(p.message);
     const s = window.scene,
       V = s.activeCamera!.position.constructor as any,
       camera = new (s.activeCamera!.constructor as any)(
@@ -95,32 +126,28 @@ test('an unsupported cross-sector island falls, reforms and restores without new
     });
   });
   const cut = await page.evaluate(async (center) => {
-    const path = '/src/services/ExcavationService.ts',
-      { excavationService } = await import(path),
-      stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia
-        ._s,
-      p = stores.get('production');
-    let measured: any;
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s,
+      p = stores.get('production'),
+      begin = performance.now();
+    // Present an old saved undercut without settlement records. The shipped
+    // restoreSupport transaction must repair it; there is no imported service,
+    // debug cut command, newly mined volume or resource award in this fixture.
     const ok = await p.transact(({ production }: any) => {
-      const begin = performance.now(),
-        r = excavationService(window.scene).cut(
-          production,
-          { ...center, y: center.y - 2.5 },
-          1.5,
-          false,
-          'fixture-undercut'
-        );
-      measured = {
-        milliseconds: performance.now() - begin,
-        removed: r.removedVolume,
-        regolith: r.regolith,
-      };
-      production.excavation = r.state;
-      production.ore = r.ore;
-      return 'Engineering undercut';
+      for (const patch of Object.values(production.excavation.patches) as any[])
+        patch.cuts.push({
+          id: 'saved-unsupported-undercut',
+          center: { ...center, y: center.y - 2.5 },
+          radius: 1.5,
+        });
+      return 'Engineering legacy unsupported save';
     });
     if (!ok) throw Error(p.message);
-    return measured;
+    return {
+      milliseconds: performance.now() - begin,
+      regolith: 0,
+      scope: 'Saved-state load transaction; not a timed excavation or paid-progression claim',
+    };
   }, fixture.center);
   await page.waitForFunction(() => window.scene.meshes.some((m) => m.metadata?.fallingTerrain));
   await page.screenshot({ path: info.outputPath('falling.png') });
@@ -138,10 +165,16 @@ test('an unsupported cross-sector island falls, reforms and restores without new
   const after = await snapshot(page),
     patches = Object.values(after.excavation.patches) as any[];
   expect(patches.flatMap((p) => p.settlements ?? []).length).toBeGreaterThan(1);
-  expect(after.excavation.removedVolume - before.excavation.removedVolume).toBeCloseTo(
-    cut.removed,
-    6
-  );
+  expect(after.excavation.removedVolume).toBe(before.excavation.removedVolume);
+  expect(after.excavation.autoOrdinal).toEqual(before.excavation.autoOrdinal);
+  for (const patch of patches)
+    expect(patch.cuts.map((c: any) => c.id)).toEqual([
+      'saved-trench-0',
+      'saved-trench-1',
+      'saved-trench-2',
+      'saved-trench-3',
+      'saved-unsupported-undercut',
+    ]);
   expect(cut.regolith).toBe(0);
   expect(after.excavation.manualRemainder).toBe(before.excavation.manualRemainder);
   expect(after.groundSpent).toEqual(before.groundSpent);

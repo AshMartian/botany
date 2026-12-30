@@ -364,3 +364,95 @@ export async function failureState(page: Page, info: TestInfo) {
   ]);
   fs.writeFileSync(info.outputPath('failure-state.json'), JSON.stringify(state, null, 2));
 }
+
+/** Compare visible, directly sunlit spoil with nearby native ground in the same
+ * frame. Intact-top equivalence alone cannot catch a charcoal volume palette. */
+export async function rimReadability(page: Page, info: TestInfo, label = '') {
+  const points = await page.evaluate(() => {
+    const s = window.scene,
+      camera = s.activeCamera!,
+      V = camera.position.constructor as any,
+      M = camera.getWorldMatrix().constructor as any,
+      viewport = camera.viewport.toGlobal(window.innerWidth, window.innerHeight),
+      light = s.lights.find((l: any) => l.direction) as any,
+      sun = light.direction.negate().normalize(),
+      groups = { rim: [] as { x: number; y: number }[], native: [] as { x: number; y: number }[] };
+    const terrain = (m: any) =>
+      m.isVisible &&
+      m.isEnabled() &&
+      (m.metadata?.isTerrainChunk || m.metadata?.volumetricTerrain || m.metadata?.excavationDetail);
+    for (const mesh of s.meshes) {
+      const category = mesh.metadata?.excavationDetail
+        ? 'rim'
+        : mesh.metadata?.isTerrainChunk
+          ? 'native'
+          : undefined;
+      if (!category || !terrain(mesh) || groups[category].length >= 64) continue;
+      const p = mesh.getVerticesData('position'),
+        n = mesh.getVerticesData('normal'),
+        ids = mesh.getIndices();
+      if (!p || !n || !ids) continue;
+      const world = mesh.computeWorldMatrix(true),
+        stride = Math.max(1, Math.floor(ids.length / 192));
+      for (let i = 0; i + 2 < ids.length && groups[category].length < 64; i += 3 * stride) {
+        const point = V.Zero(),
+          normal = V.Zero();
+        for (const id of [ids[i], ids[i + 1], ids[i + 2]]) {
+          point.addInPlace(V.FromArray(p, id * 3));
+          normal.addInPlace(V.FromArray(n, id * 3));
+        }
+        point.scaleInPlace(1 / 3);
+        normal.normalize();
+        const at = V.TransformCoordinates(point, world),
+          up = V.TransformNormal(normal, world).normalize();
+        if (up.y < 0.45 || V.Dot(up, sun) < 0.35) continue;
+        const projected = V.Project(at, M.Identity(), s.getTransformMatrix(), viewport);
+        if (
+          projected.z < 0 ||
+          projected.z > 1 ||
+          projected.x < 1 ||
+          projected.y < 1 ||
+          projected.x >= viewport.width - 1 ||
+          projected.y >= viewport.height - 1
+        )
+          continue;
+        const ray = s.createPickingRay(projected.x, projected.y, M.Identity(), camera, false),
+          hit = s.pickWithRay(ray, terrain);
+        if (hit?.pickedMesh !== mesh || !hit.pickedPoint || V.Distance(hit.pickedPoint, at) > 0.04)
+          continue;
+        const solarRay = new (ray.constructor as any)(at.add(up.scale(0.03)), sun, 40);
+        if (s.pickWithRay(solarRay, terrain)?.hit) continue;
+        groups[category].push({ x: projected.x, y: projected.y });
+      }
+    }
+    return groups;
+  });
+  const { PNG } = await import('pngjs');
+  const picture = PNG.sync.read(
+    await page.screenshot({ path: info.outputPath(label + 'rim-lighting.png') })
+  );
+  const luminance = (p: { x: number; y: number }) => {
+    const i = (Math.round(p.y) * picture.width + Math.round(p.x)) * 4;
+    return 0.2126 * picture.data[i] + 0.7152 * picture.data[i + 1] + 0.0722 * picture.data[i + 2];
+  };
+  const average = (p: { x: number; y: number }[]) =>
+      p.reduce((sum, p) => sum + luminance(p), 0) / Math.max(1, p.length),
+    rim = average(points.rim),
+    native = average(points.native),
+    result = {
+      rimSamples: points.rim.length,
+      nativeSamples: points.native.length,
+      rimLuminance: rim,
+      nativeLuminance: native,
+      ratio: rim / Math.max(1, native),
+      points,
+    };
+  fs.writeFileSync(info.outputPath(label + 'rim-lighting.json'), JSON.stringify(result, null, 2));
+  expect(points.rim.length).toBeGreaterThanOrEqual(4);
+  expect(points.native.length).toBeGreaterThanOrEqual(8);
+  expect(
+    result.ratio,
+    'Directly sunlit spoil must retain a readable material against native soil'
+  ).toBeGreaterThan(0.22);
+  return result;
+}

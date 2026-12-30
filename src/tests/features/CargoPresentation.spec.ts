@@ -1,3 +1,11 @@
+import '@/stores/terrainStore';
+import { createPinia, setActivePinia } from 'pinia';
+import { render } from '@testing-library/vue';
+import { nextTick } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useMachineStore } from '@/stores/machineStore';
+import ProductionPanel from '@/views/gui/ProductionPanel.vue';
 import { expect, it } from 'vitest';
 import { cargoNarration } from '@/models/machines/CargoPresentation';
 
@@ -23,14 +31,10 @@ it('distinguishes a charging dock from the return trip only when authoritative f
 });
 
 it('keeps the actual cargo subline consistent with committed blocked, turning and docked charging feedback', async () => {
-  await import('@/stores/terrainStore');
-  const { createPinia, setActivePinia } = await import('pinia');
-  const { render } = await import('@testing-library/vue');
-  const { nextTick } = await import('vue');
   setActivePinia(createPinia());
-  const p = (await import('@/stores/productionStore')).useProductionStore();
-  const b = (await import('@/stores/buildingStore')).useBuildingStore();
-  const m = (await import('@/stores/machineStore')).useMachineStore();
+  const p = useProductionStore();
+  const b = useBuildingStore();
+  const m = useMachineStore();
   b.placedBuildings = [
     {
       id: 'rover',
@@ -49,7 +53,7 @@ it('keeps the actual cargo subline consistent with committed blocked, turning an
     service: { padId: 'pad', phase: 'charging' },
   };
   m.openMachine('rover', 'hauler_01');
-  const view = render((await import('@/views/gui/ProductionPanel.vue')).default);
+  const view = render(ProductionPanel);
   for (const status of [
     'Cargo held · delivery buffer full',
     'Turning toward delivery',

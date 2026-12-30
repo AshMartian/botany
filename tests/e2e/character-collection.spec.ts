@@ -119,16 +119,15 @@ test('empty hands collect regolith and ore at rendered contact without excavatin
         action: state.action,
         phase: state.phase,
         release: state.release,
+        contactDue: state.contactDue,
         quantity: q.inv.getItemById(q.active)?.quantity ?? 0,
       });
       const phase =
-        state.phase === 'recover'
-          ? state.release < 0.05
-            ? 'contact'
-            : state.release > 0.5
-              ? 'recovery'
-              : ''
-          : '';
+        state.phase === 'reach' && state.contactDue
+          ? 'contact'
+          : state.phase === 'recover' && state.release > 0.5
+            ? 'recovery'
+            : '';
       const key = q.active + '-' + phase;
       if (phase && !q.captures[key])
         q.captures[key] = document
@@ -200,7 +199,9 @@ test('empty hands collect regolith and ore at rendered contact without excavatin
       );
       expect(after.frames.some((f: any) => f.phase === 'reach')).toBe(true);
       expect(
-        after.frames.some((f: any) => f.phase === 'recover' && f.quantity === before.quantity)
+        after.frames.some(
+          (f: any) => f.phase === 'reach' && f.contactDue && f.quantity === before.quantity
+        )
       ).toBe(true);
       expect(after.terrainHeight).toBe(before.terrainHeight);
       expect(after.excavation).toBe(before.excavation);

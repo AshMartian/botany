@@ -234,7 +234,7 @@ describe('real ore automation and physical delivery', () => {
     state = restoreProduction(JSON.parse(JSON.stringify(state)));
     const saved = state.units[site.id];
     expect(saved.drill?.item).toBe(deposit.itemId);
-    WorldManager.setGlobalPlayerPosition(new Vector3(120, 0, 40));
+    WorldManager.setGlobalPlayerPosition(new Vector3(120, 0, 40), 'raster');
     const shifted = drillPose(site, deposit, saved)!;
     expect(shifted.mouth.x).toBeCloseTo(first.mouth.x - 120);
     mobileTick();

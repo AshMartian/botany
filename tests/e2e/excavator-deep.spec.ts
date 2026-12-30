@@ -1,7 +1,13 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { backhoeStroke, BACKHOE_STROKES } from '../../src/models/terrain/BackhoeWorkPlan';
-import { ready, snapshot, intactShading, failureState } from './helpers/excavatorReview';
+import {
+  ready,
+  snapshot,
+  intactShading,
+  failureState,
+  rimReadability,
+} from './helpers/excavatorReview';
 
 test.afterEach(async ({ page }, info) => failureState(page, info));
 
@@ -195,6 +201,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   const view = await inspect();
   await ready(page);
   await page.screenshot({ path: info.outputPath('deep-bench.png') });
+  await rimReadability(page, info, 'bench-');
   const before = await snapshot(page);
   await intactShading(page, info, view.center, Buffer.alloc(0), 0);
   expect(await snapshot(page)).toEqual(before);

@@ -29,6 +29,7 @@ type Stroke = {
   chart: typeof WorldManager.terrainChart;
   terrainOrigin: { x: number; z: number };
   impact?: number;
+  appliedSample?: ReturnType<typeof sampleActionMotion>;
   resolve: (ok: boolean) => void;
 };
 const rigs = new WeakMap<Scene, { root: AbstractMesh; stroke?: Stroke }>();
@@ -80,13 +81,20 @@ export function collectResource(hit: PickingInfo, scoop = false): Promise<boolea
 export function actionMotionSnapshot(scene: Scene) {
   const stroke = rigs.get(scene)?.stroke;
   if (!stroke) return null;
+  // Contact is accepted before onAfterRender. Re-sampling with that new impact
+  // time would label the just-rendered reach pose as recovery. Diagnostics must
+  // describe the pose actually applied, even when a frame was delayed.
+  const sample = isCollectionMotion(stroke.action)
+    ? stroke.appliedSample
+    : sampleActionMotion(
+        stroke.action,
+        performance.now() - stroke.start,
+        stroke.impact === undefined ? undefined : performance.now() - stroke.impact
+      );
+  if (!sample) return null;
   return {
     action: stroke.action,
-    ...sampleActionMotion(
-      stroke.action,
-      performance.now() - stroke.start,
-      stroke.impact === undefined ? undefined : performance.now() - stroke.impact
-    ),
+    ...sample,
     target: { x: stroke.target.x, y: stroke.target.y, z: stroke.target.z },
   };
 }
@@ -386,6 +394,7 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
             : pos(node).subtract(pos(chain[index - 1]));
         aim(node, line, Vector3.Lerp(line.normalize(), cup, curl * 0.5).normalize());
       }
+    stroke.appliedSample = sample;
     if (sample.contactDue && stroke.impact === undefined) {
       const actual = right.point(new Vector3(-0.712, 1.335, -0.014));
       if (Vector3.Distance(actual, contact) > collectionMotion.contactToleranceM) return cancel();

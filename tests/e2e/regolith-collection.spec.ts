@@ -1,4 +1,5 @@
 import { countUiClicks } from './helpers/uiAudit';
+import { collectionMotion } from '../../src/models/common/character/ActionMotion';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, failureState } from './helpers/excavatorReview';
@@ -8,40 +9,57 @@ test.afterEach(async ({ page }, info) => failureState(page, info));
 // Native RAW grid and one shovel are engineering fixtures. Actual targeting,
 // key/touch actions, mounted tool contact, mesh edits and saves are not mocked.
 async function aimPhysicalSurface(page: Page, tool: string) {
-  for (let i = 0; i <= 32; i++) {
+  const samples: unknown[] = [];
+  const startPitch = tool === 'hand' ? 0.7 : 0.35;
+  const initialYaw = await page.evaluate(() => (window as any).camera.meshHead.rotation.y);
+  // Native cap slopes are real terrain, not the flat RAW fixture. Look around
+  // for supported ground instead of requiring a downhill target to be reachable.
+  for (const yawOffset of [0, Math.PI / 2, -Math.PI / 2, Math.PI]) {
     await page.evaluate(
-      (pitch) => ((window as any).camera.meshHead.rotation.x = pitch),
-      0.7 + i * 0.025
+      (yaw) => ((window as any).camera.meshHead.rotation.y = yaw),
+      initialYaw + yawOffset
     );
-    await page.waitForTimeout(100);
-    const aim = await page.evaluate((tool) => {
-      const w = window as any,
-        ray = w.camera.babylonCamera.getForwardRay(12);
-      const hit = w.terrainManager.raycastTerrainFast(ray, 12);
-      const p = w.__GAME_DEBUG__.getState().playerPosition;
-      return (
-        hit?.point && {
-          distance: Math.hypot(hit.point.x - p.x, hit.point.z - p.z),
-          point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
-          offered: (
-            document.querySelector('#app') as any
-          ).__vue_app__.config.globalProperties.$pinia._s
-            .get('player')
-            .interactions.some((a: any) =>
-              (tool === 'hand' ? /^Collect Regolith/ : /^Dig/).test(a.text)
-            ),
-        }
+    for (let i = 0; startPitch + i * 0.025 <= 1.501; i++) {
+      await page.evaluate(
+        (pitch) => ((window as any).camera.meshHead.rotation.x = pitch),
+        startPitch + i * 0.025
       );
-    }, tool);
-    if (
-      aim &&
-      aim.offered &&
-      aim.distance >= (tool === 'hand' ? 0.45 : 0.85) &&
-      aim.distance <= (tool === 'hand' ? 0.65 : 1.25)
-    )
-      return aim;
+      await page.waitForTimeout(100);
+      const aim = await page.evaluate((tool) => {
+        const w = window as any,
+          ray = w.camera.babylonCamera.getForwardRay(12);
+        const hit = w.terrainManager.raycastTerrainFast(ray, 12);
+        const p = w.__GAME_DEBUG__.getState().playerPosition;
+        return (
+          hit?.point && {
+            distance: Math.hypot(hit.point.x - p.x, hit.point.z - p.z),
+            point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+            offered: (
+              document.querySelector('#app') as any
+            ).__vue_app__.config.globalProperties.$pinia._s
+              .get('player')
+              .interactions.some((a: any) =>
+                (tool === 'hand' ? /^Collect Regolith/ : /^Dig/).test(a.text)
+              ),
+          }
+        );
+      }, tool);
+      samples.push({ yawOffset, pitch: startPitch + i * 0.025, aim });
+      if (
+        aim &&
+        aim.offered &&
+        aim.distance >= (tool === 'hand' ? 0.45 : 0.85) &&
+        aim.distance <= (tool === 'hand' ? collectionMotion.reachM - 0.01 : 1.25)
+      )
+        return { ...aim, yawOffset };
+    }
   }
-  throw Error('The rendered camera ray must reach native ground within physical hand/tool reach');
+  throw Error(
+    'The rendered camera ray must reach native ground within physical ' +
+      tool +
+      ' reach: ' +
+      JSON.stringify(samples)
+  );
 }
 
 for (const scenario of [
@@ -320,9 +338,11 @@ for (const scenario of [
         });
         fs.writeFileSync(info.outputPath('scoop-contact.json'), JSON.stringify(frames, null, 2));
         expect(frames.some((f: any) => f.phase === 'reach')).toBe(true);
-        expect(frames.some((f: any) => f.phase === 'recover' && f.quantity === before.count)).toBe(
-          true
-        );
+        expect(
+          frames.some(
+            (f: any) => f.phase === 'reach' && f.contactDue && f.quantity === before.count
+          )
+        ).toBe(true);
       }
       const after = await measure(page, tool);
       fs.writeFileSync(
