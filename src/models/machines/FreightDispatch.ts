@@ -1,3 +1,6 @@
+import { goalBelt, goalInputs, goalReserve } from './GoalFreight';
+import { goalRoutes, type GoalRoute } from './GoalRoutes';
+import { REFINERY, refineryIntake } from './Refinery';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { constructionPorts, workAt, queueOf, orderId } from './Worksite';
 import { buildInput, buildReserve, type BuildFreight } from './BuildFreight';
@@ -45,6 +48,7 @@ function add(map: Map<string, number>, id: string, quantity: number) {
 
 interface Demand {
   collection?: BuildFreight;
+  routes?: GoalRoute[];
   site: ProductionSite;
   item: string;
   recipe: string;
@@ -303,7 +307,8 @@ export function freightDispatch(
   if (truck?.buildHaul)
     for (const [id, n] of needs)
       if (!builds.some((d) => buildInput(d, n.site.id, n.item))) needs.delete(id);
-  if (!needs.size && !builds.length)
+  const goals = goalRoutes(state);
+  if (!goals.length && !needs.size && !builds.length)
     return wait(running ? 'orders supplied or using internal belts' : 'queue a powered recipe');
   const live = new Map(active.map((s) => [s.id, s]));
   const { incoming, outgoing, space } = commitments(state, live, hauler.id, power);
@@ -324,6 +329,36 @@ export function freightDispatch(
   const home = worldPosition(hauler, origin);
   const distance = (a: Point2, b: Point2) =>
     ground ? groundDistance(a, b, ground) : Math.hypot(a.x - b.x, a.z - b.z);
+  // The goal planner can request an input before its batch becomes active
+  // and collect output even after the refinery returns to its previous job.
+  // Convert net demand to a target stock level; expected() deducts cargo and
+  // other haulers' pending pickups once, just as for ordinary orders.
+  if (!truck?.buildHaul) {
+    for (const route of goals) {
+      const { to, item, amount } = route;
+      const site = live.get(to);
+      const unit = state.units[to];
+      const id = key(to, item);
+      if (!site || !unit || (power?.(site) ?? 1) <= 0 || unit.queueSlot === -1) {
+        needs.delete(id);
+        continue;
+      }
+      const previous = needs.get(id);
+      const routes = previous?.routes ?? [];
+      routes.push(route);
+      const stock = unit.stock[item] ?? 0;
+      const limit = site.blueprintId === REFINERY ? refineryIntake(unit, item) : Infinity;
+      const total = Math.min(stock + limit, (previous?.routes ? previous.total : stock) + amount);
+      needs.set(id, {
+        site,
+        item,
+        recipe: 'Production goal',
+        routes,
+        next: Math.min(total, previous?.next ?? total),
+        total,
+      });
+    }
+  }
   // Add only the outstanding construction stock as a sink. Cargo on another
   // truck and a second depot both count toward the same goal.
   for (const order of builds) {
@@ -378,18 +413,24 @@ export function freightDispatch(
   if (!needs.size) return wait('waiting for construction stock');
   const offers = new Map<
     string,
-    { source: ProductionSite; available: number; scoped: boolean }[]
+    { source: ProductionSite; available: number; scoped: boolean; reserved: number }[]
   >();
   for (const source of active) {
     for (const item of Object.keys(state.units[source.id]?.stock ?? {})) {
       const slot = key(source.id, item);
       const available =
         balance(source, item) -
-        Math.max(local.get(slot) ?? 0, buildReserve(state.units[source.id], item));
+        Math.max(
+          local.get(slot) ?? 0,
+          buildReserve(state.units[source.id], item),
+          goalInputs(state.units[source.id], item)
+        );
       const scoped = !pickup(source, item);
+      const reserved = goalReserve(goals, source.id, item);
       if (
         available <= 0 ||
         (scoped &&
+          !reserved &&
           (!depot(source) ||
             outlets.has(slot) ||
             !builds.some((d) => d.stores.includes(source.id)) ||
@@ -397,7 +438,7 @@ export function freightDispatch(
       )
         continue;
       const candidates = offers.get(item) ?? [];
-      candidates.push({ source, available, scoped });
+      candidates.push({ source, available, scoped, reserved });
       offers.set(item, candidates);
     }
   }
@@ -418,13 +459,14 @@ export function freightDispatch(
     full = false,
     distant = false,
     skipped = false;
-  for (const [id, { site, item, recipe, next, total, collection }] of needs) {
+  for (const [id, { site, item, recipe, next, total, collection, routes }] of needs) {
+    if (truck?.goalHaul && !routes) continue;
     const stock = expected(site, item);
     let short = total - stock;
     if (short <= 0) continue;
     // A depot may feed several factories. Allocate its projected inventory
     // only once, including orders covered by other haulers on their way.
-    const inputs = inputBelts.get(id);
+    const inputs = routes ? undefined : inputBelts.get(id);
     const targets: { dest: ProductionSite; reserve: number }[] = [];
     if (!inputs) targets.push({ dest: site, reserve: 0 });
     else
@@ -449,7 +491,18 @@ export function freightDispatch(
       }
       waiting = 'waiting for ' + item.replaceAll('_', ' ') + ' at a producer or output storage';
       const reached = downstream(dest, item);
-      for (const { source, available, scoped } of offers.get(item) ?? []) {
+      for (const { source, available, scoped, reserved } of offers.get(item) ?? []) {
+        const supply = routes
+          ? Math.min(available, goalReserve(routes, source.id, item))
+          : available - reserved;
+        if (supply <= 0) continue;
+        if (routes) {
+          if (goalBelt(state, source.id, site.id, item, true)) {
+            blocked = true;
+            continue;
+          }
+          if ((power?.(source) ?? 1) <= 0) continue;
+        }
         if (
           collection &&
           (!collection.area.includes(source.id) ||
@@ -458,6 +511,7 @@ export function freightDispatch(
           continue;
         if (
           scoped &&
+          !routes &&
           !collection?.siteId &&
           !builds.some((d) => d.stores.includes(source.id) && buildInput(d, site.id, item))
         )
@@ -473,7 +527,7 @@ export function freightDispatch(
           continue;
         }
         const quantity = Math.min(
-          available,
+          supply,
           ROVER_DRIVE.loadSize,
           free,
           Math.min(short, capacity) + reserve
@@ -502,6 +556,7 @@ export function freightDispatch(
           continue;
         }
         if (
+          !goals.length &&
           ranks.size < 2 &&
           truck?.sourceId === source.id &&
           truck.destinationId === dest.id &&
@@ -522,7 +577,7 @@ export function freightDispatch(
               .filter((d) => d.siteId && buildInput(d, site.id, item))
               .map((d) => ranks.get(d.siteId ?? '') ?? Infinity)
           );
-      priority.set(best.job, rank ?? Infinity);
+      priority.set(best.job, routes ? -1 : (rank ?? Infinity));
       (total - short < next ? urgent : later).push(best.job);
     }
   }
