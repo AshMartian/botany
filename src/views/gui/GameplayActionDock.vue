@@ -155,6 +155,80 @@ const actionError = computed(() => {
     --dock-bottom-space: 144px;
     width: min(250px, 34vw);
   }
+  /* Keep scanner controls beside the world instead of squeezing them above
+     the target actions in the right-hand dock. */
+  .portrait-actions > :deep(.tool-overlay.scanner:has(.tool-title[aria-expanded='true'])) {
+    position: fixed;
+    top: calc(var(--guidance-bottom, 126px) + 8px);
+    left: max(10px, env(safe-area-inset-left));
+    width: min(390px, calc(50vw - 28px));
+    max-height: max(92px, calc(100dvh - var(--guidance-bottom, 126px) - 150px));
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .portrait-actions :deep(.scanner:has(.tool-title[aria-expanded='true']) .tool-title) {
+    position: relative;
+    width: 44px;
+    justify-content: center;
+  }
+  .portrait-actions :deep(.scanner:has(.tool-title[aria-expanded='true']) .tool-title strong) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .portrait-actions :deep(.scanner:has(.tool-title[aria-expanded='true']) .tool-title span) {
+    display: block;
+    position: absolute;
+    right: 2px;
+    bottom: 0;
+    margin: 0;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .portrait-actions :deep(.scanner:has(.tool-title[aria-expanded='true']) .settings) {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+    align-content: start;
+  }
+  .portrait-actions :deep(.scanner .settings > .choices) {
+    grid-column: span 2;
+  }
+  .portrait-actions :deep(.scanner .settings > button:first-of-type) {
+    grid-column: auto;
+  }
+  .portrait-actions :deep(.scanner .settings > .more-actions) {
+    grid-column: auto;
+  }
+  .portrait-actions :deep(.scanner .settings > .more-actions.open) {
+    grid-column: 1 / -1;
+  }
+  .portrait-actions :deep(.scanner .settings:has(.more-actions.open) > .choices),
+  .portrait-actions :deep(.scanner .settings:has(.more-actions.open) > button:first-of-type) {
+    display: none;
+  }
+  .portrait-actions :deep(.scanner .settings > .more-actions.open) {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+    gap: 2px;
+    align-items: start;
+  }
+  .portrait-actions :deep(.scanner .more-actions.open > button) {
+    min-width: 0;
+    margin: 0;
+    padding: 2px;
+  }
+  .portrait-actions :deep(.scanner .more-actions.open > .more-trigger),
+  .portrait-actions :deep(.scanner .scan-details > summary) {
+    padding: 2px;
+    text-align: center;
+    box-sizing: border-box;
+  }
+  .portrait-actions :deep(.scanner .scan-details[open]) {
+    grid-column: 1 / -1;
+  }
   .gameplay-action-dock.placing {
     --dock-bottom-space: 88px;
     width: clamp(222px, 38vw, 260px);

@@ -24,6 +24,7 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
 }) => {
   const cards = await start(page);
   await page.getByTestId('tracked-quest').click();
+  await page.getByTestId('quest-row-gather').click();
   await page.getByTestId('quest-track').click();
   await page.getByRole('button', { name: 'Close quest journal' }).click();
   const savedTrack = () =>
@@ -52,8 +53,12 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
       { productionItem } = await import(item);
     await inventory.addItem(player.selfPlayerId, productionItem('regolith', 3));
   });
+  await expect(cards.filter({ hasText: 'Gather your first feedstock' })).toHaveCount(1);
+  await cards
+    .filter({ hasText: 'Craft your first shovel' })
+    .getByRole('button', { name: /Dismiss/ })
+    .click();
   await expect(cards).toHaveCount(1);
-  await expect(cards.first()).toContainText('Gather your first feedstock');
   await expect.poll(savedTrack).toBeNull();
   await addNotices(page);
   await expect(cards).toHaveCount(3);
@@ -129,7 +134,7 @@ test('simultaneous quests retain their own destinations and wheel and X only dis
   await expect(replicator).toHaveCount(0);
   await expect(journal).toBeHidden();
   await expect(cards).toHaveCount(1);
-  await cards.first().click();
+  await cards.filter({ hasText: 'Build your first wind generator' }).click();
   await expect(journal.getByTestId('quest-row-power')).toHaveAttribute('aria-current', 'true');
   await expect(journal.getByTestId('quest-submit')).toBeVisible();
 });
@@ -165,6 +170,12 @@ test.describe('Touch notices', () => {
       const path = '/src/stores/questStore.ts';
       (await import(path)).useQuestStore().completed = ['gather', 'replicator'];
     });
+    await expect(cards.filter({ hasText: 'Gather your first feedstock' })).toHaveCount(1);
+    await expect(cards.filter({ hasText: 'Deploy Terr-B' })).toHaveCount(1);
+    await cards
+      .filter({ hasText: 'Craft your first shovel' })
+      .getByRole('button', { name: /Dismiss/ })
+      .tap();
     await expect(cards).toHaveCount(2);
     const bounds = await cards.filter({ hasText: 'Deploy Terr-B' }).boundingBox();
     if (!bounds) throw new Error('Missing replicator notice');
@@ -209,7 +220,7 @@ test('a notification replaces a filtered journal and never claims XP on its own'
   await expect(journal.getByRole('searchbox')).toHaveValue('');
   await expect(journal.getByTestId('quest-row-gather')).toHaveAttribute('aria-current', 'true');
   await expect(journal.getByTestId('quest-submit')).toBeVisible();
-  await cards.first().click();
+  await cards.filter({ hasText: 'Build your first wind generator' }).click();
   await expect(journal.getByTestId('quest-row-power')).toHaveAttribute('aria-current', 'true');
   await expect(journal.getByTestId('quest-submit')).toBeVisible();
   await journal.getByRole('button', { name: 'Progress', exact: true }).click();
