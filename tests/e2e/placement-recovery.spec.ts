@@ -38,7 +38,7 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
     return stack.stackId;
   });
   const controls = page.getByRole('status', { name: 'Placement controls' });
-  const blocked = page.getByTestId('placement-reason');
+  const blocked = controls.getByTestId('placement-reason');
   const aim = await aimFieldKit(page);
   const pitch = (angle: number) => aim.evaluate((target, x) => (target.pitch = x), angle);
   const turn = (yaw: number) => aim.evaluate((target, y) => (target.yaw = y), yaw);
@@ -110,9 +110,14 @@ test('a field kit over a mined sector gives one actionable hint and leaves no wa
     if (exit === 'drone') {
       await page.keyboard.press('b');
       await expect(page.getByTestId('world-place')).toBeDisabled();
-      await expect(page.getByTestId('next-build-step')).toContainText(
-        'Excavation nearby. Move the preview away from the dig site.'
-      );
+      await expect(
+        page.getByText('Excavation nearby. Move the preview away from the dig site.', {
+          exact: true,
+        })
+      ).toHaveCount(1);
+      await expect(
+        page.getByTestId('world-build-view').getByTestId('placement-reason')
+      ).toContainText('Excavation nearby. Move the preview away from the dig site.');
       await expect(blocked).toHaveCount(0);
       await page.keyboard.press('Escape');
       await expect(page.locator('section.world')).toHaveCount(0);

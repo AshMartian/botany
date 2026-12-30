@@ -574,3 +574,69 @@ for (const profile of [
       await context.close();
     }
   );
+
+test('rename a paid building and review dismantling without spending or losing the site', async ({
+  browser,
+}, info) => {
+  test.setTimeout(150000);
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  try {
+    async function play() {
+      await page.goto('/?quality=low');
+      await page.locator('.play .button').first().tap();
+      await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+      await expect(page.locator('#loading_overlay')).toBeHidden();
+    }
+    await play();
+    await page.evaluate(async () => {
+      const ip = '/src/stores/inventoryStore.ts';
+      const pack = (await import(ip)).useInventoryStore();
+      await pack.addItem(pack.currentPlayerId, pack.createItemFromId('regolith', 6));
+    });
+    await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+    await page.getByTestId('build-blueprint-replicator_01').tap();
+    await page.getByTestId('world-place').tap();
+    await page.getByTestId('open-inspector').tap();
+    const inspector = page.getByTestId('building-inspector');
+    await inspector.getByRole('tab', { name: 'Manage' }).tap();
+    const field = inspector.getByLabel('Building name', { exact: true });
+    const original = await inspector.getByRole('heading', { level: 2 }).innerText();
+    await expect(field).toHaveValue(original);
+    await field.fill('Discard');
+    await field.press('Escape');
+    await expect(field).toHaveValue(original);
+    await field.fill('West mine');
+    await field.press('Enter');
+    await expect(inspector.getByRole('heading', { level: 2 })).toHaveText('West mine');
+    await field.fill('South ridge');
+    await field.blur();
+    await expect(inspector.getByRole('heading', { level: 2 })).toHaveText('South ridge');
+    await inspector.locator('summary').filter({ hasText: 'Recover and dismantle' }).tap();
+    const quote = inspector.getByTestId('salvage-quote');
+    await expect(quote).toContainText(
+      'Recover 1 Regolith within 8 m of this site. Lose 2 Regolith.'
+    );
+    await inspector.getByRole('button', { name: 'Confirm dismantling' }).scrollIntoViewIfNeeded();
+    await captureUi(page, info, 'paid-recovery.png');
+    await page.getByRole('button', { name: 'Done', exact: true }).tap();
+    await play();
+    const result = await page.evaluate(async () => {
+      const bp = '/src/stores/buildingStore.ts',
+        ip = '/src/stores/inventoryStore.ts',
+        cp = '/src/stores/colonyStore.ts';
+      const sites = (await import(bp)).useBuildingStore().placedBuildings;
+      return {
+        count: sites.length,
+        label: (await import(cp)).useColonyStore().data.names[sites[0]?.id],
+        regolith: (await import(ip)).useInventoryStore().getItemById('regolith')?.quantity,
+      };
+    });
+    expect(result).toEqual({ count: 1, label: 'South ridge', regolith: 3 });
+  } finally {
+    await page.close();
+  }
+});

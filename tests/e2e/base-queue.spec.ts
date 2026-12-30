@@ -57,6 +57,7 @@ test('plan a base, change priority and follow Terr-D from two ghosts to a live c
   }
   const first = await ghost(248),
     second = await ghost(606);
+  if (!(await button('Conveyor').isVisible())) await button('Tools').click();
   await button('Conveyor').click();
   const pin = (id: string) => world.locator('[data-pin="' + id + '"]');
   await pin(first).click();
@@ -69,6 +70,10 @@ test('plan a base, change priority and follow Terr-D from two ghosts to a live c
   await button('Back to Manage').click();
   const jobs = world.locator('[data-order]');
   await expect(jobs).toHaveCount(3);
+  await jobs
+    .nth(1)
+    .getByRole('button', { name: /Actions for/ })
+    .click();
   await jobs.nth(1).getByTitle('Move up').click();
   await expect(jobs.first()).toHaveAttribute('data-order', second);
   await page.waitForFunction(() => window.scene.meshes.some((m) => m.metadata?.plannedRun));
@@ -199,6 +204,8 @@ test('draw both utilities across empty terrain with no stock, buildings or truck
   ] as const) {
     const a = await jobs.nth(i).getAttribute('data-order'),
       b = await jobs.nth(i + 1).getAttribute('data-order');
+    if (!(await world.getByRole('button', { name: kind, exact: true }).isVisible()))
+      await click('Tools');
     await click(kind);
     const pin = (id: string | null) => world.locator('[data-pin="' + id + '"]');
     await pin(a).click({ timeout: 7000 });

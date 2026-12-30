@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
-import { recipeInputs, usedCapacity, bufferCapacity } from '@/models/machines/Production';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
+import {
+  recipeInputs,
+  usedCapacity,
+  bufferCapacity,
+  PRODUCTION_CYCLE_SECONDS,
+} from '@/models/machines/Production';
 import {
   metals,
   refineryRoutes,
@@ -25,7 +30,7 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
 import ProductionFlow from './ProductionFlow.vue';
 
-const props = defineProps<{ site: { id: string; blueprintId: string } }>();
+const props = defineProps<{ site: { id: string; blueprintId: string }; compact?: boolean }>();
 defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string]; queue: [] }>();
 const p = useProductionStore(),
   inspector = useBuildingInspectorStore(),
@@ -112,7 +117,7 @@ const countValid = computed(
   () =>
     Number.isInteger(draft.value.batches) && draft.value.batches > 0 && draft.value.batches <= 100
 );
-const { loadLimit } = useStockTransferLimits(
+const { loadLimit, collectLimit } = useStockTransferLimits(
   () => unit.value?.stock,
   () => bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value)
 );
@@ -129,6 +134,49 @@ const feeds = computed(() => {
       load: Math.max(0, Math.min(count - (stock.value[id] ?? 0), loadLimit(id))),
     }));
 });
+// A moved Replicator can be waiting for supplies before its first batch starts.
+const waitingForGoal = computed(() => !live.value && !!goal.value?.remaining);
+const current = computed(() =>
+  live.value
+    ? CraftingRegistry.getById(live.value)
+    : waitingForGoal.value
+      ? target.value
+      : selected.value
+);
+const collectable = computed(() => {
+  const recipe = CraftingRegistry.getById(routeRecipe.value);
+  if (!recipe || refinery.value) return {};
+  return Object.fromEntries(
+    Object.keys(recipeOutputs(recipe)).map((id) => [id, collectLimit(id)])
+  );
+});
+const output = computed(() => {
+  if (!current.value) return undefined;
+  const id = Object.keys(recipeOutputs(current.value)).find((item) => stock.value[item] > 0);
+  return id ? { id, n: collectLimit(id) } : undefined;
+});
+const input = computed(() => {
+  if (!live.value) return undefined;
+  const missing = Object.entries(recipeInputs(live.value))
+    .map(([id, n]) => ({ id, need: n - (stock.value[id] ?? 0), available: loadLimit(id) }))
+    .filter((item) => item.need > 0);
+  const item = missing.find((f) => f.available) ?? missing[0];
+  return item ? { ...item, load: Math.min(item.need, item.available) } : undefined;
+});
+const queueLabel = computed(() =>
+  !countValid.value
+    ? 'Set batches'
+    : draft.value.batches === 1
+      ? 'Queue 1 batch'
+      : 'Queue ' + draft.value.batches + ' batches'
+);
+const inputCost = computed(() =>
+  !countValid.value
+    ? 'Choose 1–100 batches'
+    : Object.entries(recipeInputs(choice.value))
+        .map(([id, n]) => n * draft.value.batches + ' ' + name(id))
+        .join(' + ')
+);
 async function commit(action: () => Promise<boolean>, success?: string) {
   if (locked.value) return;
   const id = props.site.id;
@@ -175,7 +223,11 @@ function queue() {
   );
 }
 function transfer(item: string, n: number, dir: 'deposit' | 'withdraw') {
-  return commit(() => p.transfer(props.site.id, item, n, dir));
+  const id = props.site.id;
+  return commit(
+    () => p.transfer(id, item, n, dir),
+    dir === 'withdraw' ? n + ' ' + name(item) + ' moved to pack' : undefined
+  );
 }
 function remember(value: string | number | boolean) {
   rememberRecipe(props.site, unit.value?.recipeId, String(value));
@@ -183,7 +235,56 @@ function remember(value: string | number | boolean) {
 }
 </script>
 <template>
-  <section class="orders" :data-testid="refinery ? 'refinery-panel' : 'replicator-orders'">
+  <section v-if="compact && current" class="orders compact" data-testid="quick-order">
+    <div class="order-action">
+      <ResourceItemIcon :item="output?.id ?? current.outputItemId" decorative />
+      <span>
+        <b>{{ name(output?.id ?? current.outputItemId) }}</b>
+        <small v-if="output">{{ stock[output.id] }} ready</small>
+        <small v-else-if="waitingForGoal">{{ goal?.status || 'Finding supplies' }}</small>
+        <small v-else-if="!live">{{ inputCost }}</small>
+        <small v-else-if="input">Needs {{ input.need }} {{ name(input.id) }}</small>
+        <small v-else-if="unit?.status === 'Processing'"
+          >{{ Math.floor(unit.progress) }} / {{ PRODUCTION_CYCLE_SECONDS }} s</small
+        >
+        <small v-else>{{ unit?.status || 'Queued' }}</small>
+      </span>
+      <button
+        v-if="output"
+        class="primary"
+        :disabled="locked || !output.n"
+        :aria-label="
+          output.n ? 'Take ' + output.n + ' ' + name(output.id) + ' to pack' : 'Pack full'
+        "
+        @click="transfer(output.id, output.n, 'withdraw')"
+      >
+        {{ output.n ? 'Take ' + output.n : 'Pack full' }}
+      </button>
+      <button
+        v-else-if="!live && !waitingForGoal"
+        class="primary"
+        :disabled="locked || !countValid"
+        @click="queue"
+      >
+        {{ queueLabel }}
+      </button>
+      <button
+        v-else-if="input?.load"
+        class="primary"
+        :disabled="locked"
+        :aria-label="'Load ' + input.load + ' ' + name(input.id)"
+        @click="transfer(input.id, input.load, 'deposit')"
+      >
+        Load {{ input.load }}
+      </button>
+    </div>
+    <p v-if="notice && (failed || !live)" role="status" :class="{ error: failed }">{{ notice }}</p>
+  </section>
+  <section
+    v-else-if="!compact"
+    class="orders"
+    :data-testid="refinery ? 'refinery-panel' : 'replicator-orders'"
+  >
     <div v-if="goal && target" class="route-row goal" data-testid="production-goal">
       <ResourceItemIcon :item="target.outputItemId" decorative />
       <span
@@ -287,11 +388,11 @@ function remember(value: string | number | boolean) {
           <WorldBuildIcon name="center" />Start auto goal
         </button>
         <button
-          :class="{ primary: refinery }"
+          :class="{ primary: refinery || !!goal?.remaining }"
           :disabled="locked || !countValid || !selected"
           @click="queue"
         >
-          <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : 'Save order' }}
+          <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : queueLabel }}
         </button>
         <button
           v-if="!refinery && unit?.repeatRecipe !== choice"
@@ -379,6 +480,8 @@ function remember(value: string | number | boolean) {
       v-else-if="routeRecipe"
       :recipe-id="routeRecipe"
       :stock="stock"
+      :takes="collectable"
+      @take="(id, n) => transfer(id, n, 'withdraw')"
       :loads="Object.fromEntries(feeds.map((f) => [f.id, f.load]))"
       :disabled="locked"
       :draft="live !== routeRecipe"
@@ -393,6 +496,27 @@ function remember(value: string | number | boolean) {
   gap: 6px;
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
+}
+.orders.compact {
+  padding: 0 8px 6px;
+}
+.order-action {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+}
+.order-action span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.order-action button {
+  flex: none;
+}
+.order-action :deep(img) {
+  width: 32px;
+  height: 32px;
 }
 .toggle,
 .fallback,

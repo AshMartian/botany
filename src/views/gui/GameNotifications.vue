@@ -71,13 +71,25 @@ watch(unlocked, (current, previous) => {
 });
 
 const stack = ref<HTMLElement>();
-const slots = ref(1);
+const slots = ref(3);
+// Preserve each quest destination and its full reading time while building.
+const expanded = ref(false);
+watch(
+  () => props.defer || notices.queue.length < 2,
+  (reset) => {
+    if (reset) expanded.value = false;
+  }
+);
 type DisplayNotice = Notice & { members: number[]; grouped: boolean };
 // Keep individual event records and journal destinations. A burst earns one
 // surface, not one card per completion; opening it shows the quest journal.
 const shown = computed<DisplayNotice[]>(() => {
   const first = notices.queue[0];
   if (props.defer || !slots.value || !first) return [];
+  if (expanded.value && slots.value > 1)
+    return notices.queue
+      .slice(0, slots.value)
+      .map((n) => ({ ...n, members: [n.id], grouped: false }));
   const objectives = notices.queue.filter((n) => n.kind === 'quest' || n.kind === 'achievement');
   const group = (first.kind === 'quest' || first.kind === 'achievement') && objectives.length > 1;
   return [
@@ -124,7 +136,7 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin, .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin:not(.muted), .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer';
 function position() {
   const el = stack.value;
   if (!el) return;
@@ -134,7 +146,11 @@ function position() {
     slots.value = 0;
     return;
   }
-  const rects = Array.from(document.querySelectorAll(obstacles), (node) =>
+  // Leave a clear path from the inspected model to its label and neighbours.
+  // A toast crossing a leader takes the pointer off the map and ends the hover.
+  const targets =
+    '.world .flow-toggle, .world-flow .flow-card, .world-flow .leaders g, #drone-blockage, .world .pin:is(.lit,.linked), .world .leaders g:is(.lit,.linked)';
+  const rects = Array.from(document.querySelectorAll(obstacles + ', ' + targets), (node) =>
     node.getBoundingClientRect()
   ).filter((r) => r.width && r.height);
   // The SVG covers the whole scene. Reserve the actual ring plus headroom
@@ -146,6 +162,12 @@ function position() {
   }
   const w = el.offsetWidth,
     h = window.innerHeight;
+  // Use the space above Flow on a phone so notices never interrupt a
+  // crossing between a building and a linked label. Leave extras queued.
+  const portrait = window.innerWidth <= 580 && document.querySelector('.world [data-drone-focus]');
+  const flow = portrait && document.querySelector('.world .flow-toggle')?.getBoundingClientRect();
+  if (flow && flow.width) rects.push(new DOMRect(0, flow.top, window.innerWidth, h - flow.top));
+  const limit = portrait ? 1 : 3;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
   // Use the visible strip of world above a portrait journal sheet.
   const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
@@ -175,13 +197,13 @@ function position() {
       4,
       ...blocks.filter((r) => r.bottom <= h - bottom).map((r) => r.bottom + 6)
     );
-    const capacity = Math.min(1, Math.floor((h - bottom - top + 6) / 56));
+    const capacity = Math.min(limit, Math.floor((h - bottom - top + 6) / 56));
     return { left, bottom, capacity };
   });
   const best = candidates.sort(
     (a, b) =>
-      Math.min(1, notices.queue.length, b.capacity) -
-        Math.min(1, notices.queue.length, a.capacity) || a.bottom - b.bottom
+      Math.min(limit, notices.queue.length, b.capacity) -
+        Math.min(limit, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
   // Wait for a free lane instead of covering the preview or a full-height inspector.
   const canDefer =
@@ -209,7 +231,7 @@ watch(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['open'],
+      attributeFilter: ['open', 'data-drone-focus'],
     });
     observeObstacles();
     const interval = setInterval(position, 180);
@@ -235,9 +257,9 @@ watch(
       data-testid="notifications"
     >
       <article
-        v-for="n in shown"
+        v-for="(n, index) in shown"
         :key="n.id"
-        :class="n.kind"
+        :class="[n.kind, { grouped: index === 0 && notices.queue.length > 1 && slots > 1 }]"
         :data-notice="n.kind"
         v-notice-dismiss="{ activate: () => activate(n), dismiss: () => dismiss(n) }"
         @contextmenu.prevent.stop
@@ -264,6 +286,18 @@ watch(
             ><strong>{{ n.title }}</strong
             ><span class="detail">{{ n.detail }}</span></span
           >
+        </button>
+        <button
+          v-if="index === 0 && notices.queue.length > 1 && slots > 1"
+          type="button"
+          :aria-expanded="expanded"
+          :aria-label="expanded ? 'Collapse notices' : 'Show queued notices'"
+          @pointerdown.stop
+          @mousedown.stop
+          @touchstart.stop
+          @click.stop="expanded = !expanded"
+        >
+          {{ expanded ? '−' : '+' + (notices.queue.length - 1) }}
         </button>
         <button
           type="button"
@@ -316,6 +350,13 @@ article {
   border-radius: 9px;
   box-shadow: 0 3px 10px #00152155;
   animation: expire 10s linear both;
+}
+article.grouped {
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+}
+article.grouped [aria-expanded] {
+  color: var(--accent);
+  background: #18394c;
 }
 .quest {
   --accent: #88edbb;

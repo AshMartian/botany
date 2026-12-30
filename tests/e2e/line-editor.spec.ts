@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { chooseOption } from './helpers/selection';
 
 test.use({
@@ -7,9 +7,7 @@ test.use({
   viewport: { width: 906, height: 568 },
   reducedMotion: 'reduce',
 });
-test('pins and pickers share a live quote with exact shortages, storage and one save', async ({
-  page,
-}) => {
+async function wireDraft(page: Page, auto = false) {
   test.setTimeout(240_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -24,7 +22,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await page.locator('.play .button').first().tap();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
-  const ids = await page.evaluate(async () => {
+  const ids = await page.evaluate(async (auto) => {
     const debug = (window as any).__GAME_DEBUG__;
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
       .$pinia._s;
@@ -35,7 +33,8 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
     const solar = debug.placeBuildingNearPlayer('solar_array_01', -6, -5);
     const pump = debug.placeBuildingNearPlayer('water_extractor_01', 6, -5);
     const tank = debug.placeBuildingNearPlayer('water_tank_01', 16, -5);
-    await b.saveIrrigation([source, dest, solar, pump, tank]);
+    const truck = auto ? debug.placeBuildingNearPlayer('hauler_01', 0, 14) : '';
+    await b.saveIrrigation([source, dest, solar, pump, tank, truck].filter(Boolean));
     await p.load();
     await p.transact(({ production, items }: any) => {
       items.splice(0);
@@ -43,8 +42,8 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       return '';
     });
     debug.openMachineMenu(source, 'storage_depot_01');
-    return { source, dest, solar, pump, tank };
-  });
+    return { source, dest, solar, pump, tank, truck };
+  }, auto);
   await page.getByRole('button', { name: 'Configure in 3D' }).tap();
   const world = page.getByTestId('world-build-view');
   const button = (name: string) => world.getByRole('button', { name, exact: true });
@@ -53,6 +52,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
     dest = world.getByLabel('Line destination');
   const quote = world.getByTestId('line-materials'),
     connect = world.getByTestId('world-connect');
+  await expect(world).toBeVisible();
   await button('Wire').tap();
   await expect(quote).toHaveCount(0);
   await pin(ids.solar).tap();
@@ -65,6 +65,14 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(quote.locator('img[data-item-id=wire]')).toBeVisible();
   await expect(connect).toBeDisabled();
   await expect(world.getByTestId('plan-run')).toBeEnabled();
+
+  return { errors, ids, world, button, pin, source, dest, quote, connect };
+}
+test('pins and pickers share a live quote with exact shortages, storage and one save', async ({
+  page,
+}, info) => {
+  const { errors, ids, world, button, pin, source, dest, quote, connect } = await wireDraft(page);
+  await page.screenshot({ path: info.outputPath('wire.png') });
   await button('Clear source').tap();
   await expect(quote).toHaveCount(0);
   await expect(dest).toHaveAttribute('data-value', ids.pump);
@@ -98,6 +106,10 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 1');
   await expect(world.getByTestId('plan-run')).toBeInViewport();
   await expect(world.getByTestId('line-direction')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('conveyor.png') });
+  await quote.locator('[data-material=wire]').tap();
+  await expect(world.getByTestId('line-dispatch')).toContainText('Build or enable a Refinery');
+  await button('Close supply preview').tap();
   await button('How to supply').tap();
   await expect(world.getByLabel('Supply steps')).toBeInViewport();
   await button('Hide steps').tap();
@@ -151,7 +163,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
         .$pinia._s;
       return stores.get('production').data.lines.find((line: any) => line.id === 'test-auto-belt');
     });
-  expect(await beltState()).toMatchObject({ auto: false, item: 'wire', progress: 2 });
+  await expect.poll(beltState).toMatchObject({ auto: false, item: 'wire', progress: 2 });
   await button('Belt settings').tap();
   const reserve = world.getByRole('spinbutton', { name: 'Keep at A' });
   await reserve.fill('9');
@@ -190,6 +202,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await page.keyboard.press('Escape');
   expect(await beltState()).toMatchObject({ auto: false, item: 'wire', paused: false });
   await chooseOption(world.getByLabel('Cargo'), '__auto__');
+  await expect.poll(beltState).toMatchObject({ auto: true, paused: false });
   const delivery = await page.evaluate(async ({ source, dest }) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
       .$pinia._s;
@@ -212,5 +225,149 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   expect(delivery.line).toMatchObject({ auto: true, paused: false });
   expect(delivery.to.iron, JSON.stringify(delivery)).toBeGreaterThan(0);
   expect(delivery.from.iron, JSON.stringify(delivery)).toBeLessThan(2);
+  expect(errors).toEqual([]);
+});
+
+test('tap a shortage to make one batch and auto-connect with a real rover', async ({
+  page,
+}, info) => {
+  const { errors, ids, world, quote } = await wireDraft(page, true);
+  await quote.locator('[data-material=wire]').tap();
+  const preview = world.getByTestId('line-dispatch');
+  await expect(preview).toContainText('1 Wire');
+  await expect(preview).toContainText('Make 3 Wire');
+  await expect(preview).toContainText('Terr-D');
+  await expect(preview).toContainText('2 extra');
+  await page.screenshot({ path: info.outputPath('dispatch.png') });
+  await preview.getByTestId('dispatch-line').tap();
+  await expect(world.getByTestId('supply-tracker')).toBeVisible();
+  const step = async (phase: string) =>
+    page.evaluate(
+      async ({ phase, ids }) => {
+        const r = '/src/services/RoverService.ts';
+        const { sceneGroundNavigation } = await import(r);
+        const prod = (
+          document.querySelector('#app') as any
+        ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+        for (let i = 0; i < 180; i++) {
+          const rover = prod.data.units[ids.truck];
+          if (
+            prod.data.lines?.length ||
+            phase === 'start' ||
+            (phase === 'cargo' &&
+              rover?.cargo?.itemId === 'wire' &&
+              rover.motion?.path[rover.motion.waypoint])
+          )
+            break;
+          while (prod.busy) await new Promise((resolve) => setTimeout(resolve, 8));
+          await prod.tick(() => sceneGroundNavigation(window.scene));
+          if (i % 8 === 7) await new Promise((resolve) => setTimeout(resolve, 96));
+        }
+        return {
+          line: prod.data.lines,
+          ghosts: Object.values(prod.data.lineSites ?? {}),
+          truck: prod.data.units[ids.truck],
+          machine: prod.data.units[ids.dest],
+          depot: prod.data.units[ids.source],
+          hauled: prod.data.hauled,
+        };
+      },
+      { phase, ids }
+    );
+  const start = await step('start');
+  expect(start.ghosts).toHaveLength(1);
+  expect(start.machine).toMatchObject({ recipeId: 'craft_wire', batches: 1 });
+  await world.getByRole('button', { name: /Review delivery for Wire/ }).tap();
+  await expect(preview).toContainText('Queued 3 Wire');
+  await preview.getByTestId('dispatch-line').tap();
+  await expect(preview).toHaveCount(0);
+  const refreshed = await step('start');
+  expect(refreshed.ghosts).toHaveLength(1);
+  expect(refreshed.machine.upcoming ?? []).toHaveLength(0);
+  const trip = await step('cargo');
+  expect(trip.truck.cargo, JSON.stringify(trip)).toMatchObject({ itemId: 'wire' });
+  await expect(world.locator('path.supply-trail')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('delivery.png') });
+  const done = await step('done');
+  expect(done.line, JSON.stringify(done)).toMatchObject([
+    { kind: 'wire', from: ids.solar, to: ids.pump, sections: 2 },
+  ]);
+  expect(done.ghosts).toHaveLength(0);
+  expect((done.machine.stock.wire ?? 0) + (done.depot.stock.wire ?? 0)).toBe(2);
+  await expect(world.locator('[data-route]')).toHaveCount(1);
+  await page.screenshot({ path: info.outputPath('auto-connected.png') });
+  expect(errors).toEqual([]);
+});
+
+test('moving a wired Solar Array checks the paid length and keeps the same cable', async ({
+  page,
+}, info) => {
+  const { errors, world, ids, pin, button, connect } = await wireDraft(page);
+  const stock = () =>
+    page.evaluate(({ source, solar }) => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      const p = stores.get('production').data;
+      const panel = stores
+        .get('building')
+        .placedBuildings.find((s: { id: string }) => s.id === solar);
+      return {
+        regolith: p.units[source].stock.regolith ?? 0,
+        lines: p.lines,
+        position: panel.position,
+      };
+    }, ids);
+  await page.evaluate(async (id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    await stores.get('production').transact(({ production }: any) => {
+      Object.assign(production.units[id].stock, { wire: 2, regolith: 1 });
+      return '';
+    });
+  }, ids.source);
+  await connect.tap();
+  await expect(world.locator('[data-route]')).toHaveCount(1);
+  const before = await stock();
+  await button('Manage').tap();
+  await pin(ids.solar).tap();
+  await world.getByTestId('move-structure').tap();
+  await page.touchscreen.tap(55, 262);
+  const confirm = button('Place here');
+  await expect(world.getByTestId('placement-reason')).toContainText('Move closer', {
+    timeout: 4500,
+  });
+  await expect(confirm).toBeDisabled();
+  expect((await stock()).regolith).toBe(1);
+  await page.screenshot({ path: info.outputPath('move-too-far.png') });
+  // Shift the array toward its pump, keeping the landing point clear of the suit.
+  await page.touchscreen.tap(154, 335);
+  await expect(confirm).toBeEnabled({ timeout: 4500 });
+  await confirm.tap();
+  await expect(world.getByTestId('move-structure')).toBeVisible({ timeout: 6000 });
+  const after = await stock();
+  expect(after.regolith).toBe(0);
+  expect(after.position).not.toEqual(before.position);
+  expect(after.lines.map((l: any) => l.id)).toEqual(before.lines.map((l: any) => l.id));
+  expect(after.lines[0]).toMatchObject({ from: ids.solar, to: ids.pump, sections: 2 });
+  // Reprojecting global anchors to local metres introduces tiny rounding differences.
+  const pose = ({ x, y, z }: { x: number; y: number; z: number }) => ({
+    x: expect.closeTo(x, 6),
+    y: expect.closeTo(y, 6),
+    z: expect.closeTo(z, 6),
+  });
+  await world.getByTestId('construction-undo').tap();
+  await expect.poll(stock).toMatchObject({
+    regolith: 1,
+    position: pose(before.position),
+    lines: [{ id: before.lines[0].id }],
+  });
+  await world.getByTestId('construction-redo').tap();
+  await expect.poll(stock).toMatchObject({
+    regolith: 0,
+    position: pose(after.position),
+    lines: [{ id: before.lines[0].id }],
+  });
+  await expect(world.getByTestId('move-structure')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('move-redone.png') });
   expect(errors).toEqual([]);
 });

@@ -28,7 +28,7 @@ afterEach(cleanup);
 it('reuses one embedded order form, four explicit tabs and one common pause action', () => {
   const view = render(BuildingInspector, { props: { site } });
   expect(view.getAllByRole('tab')).toHaveLength(4);
-  expect(view.getAllByRole('button', { name: 'Save order' })).toHaveLength(1);
+  expect(view.getAllByRole('button', { name: 'Queue 1 batch' })).toHaveLength(1);
   expect(view.getAllByRole('button', { name: 'Pause building' })).toHaveLength(1);
   expect(view.queryByRole('button', { name: /Full console/ })).toBeNull();
   expect(view.queryByRole('button', { name: 'Move items' })).toBeNull();
