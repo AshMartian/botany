@@ -46,7 +46,8 @@ export function orePointInFrame(
 }
 /** All saved sites can be presented; geographic distance still limits actual work. */
 export function oreInActiveChart(
-  deposit: { center: VolumePoint; surfaceY?: number } & GeologyRecord
+  deposit: { center: VolumePoint; surfaceY?: number } & GeologyRecord,
+  reference?: VolumePoint
 ): VolumePoint {
   const record = deposit.registration
     ? deposit
@@ -68,7 +69,7 @@ export function oreInActiveChart(
       top = globalThis.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
     if (top !== undefined) p.y = deposit.center.y + top - deposit.surfaceY;
   }
-  return orePointInFrame(p, activeOreFrame());
+  return orePointInFrame(p, activeOreFrame(), reference);
 }
 export function oreToEngine(
   deposit: { center: VolumePoint; surfaceY?: number } & GeologyRecord

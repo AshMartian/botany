@@ -92,6 +92,7 @@ export async function deployQuarry(
       placedByPlayerId: playerId,
       paidMaterials: cost,
       anchorVersion: 2,
+      surfaceFrameVersion: 2,
       globalPosition: anchor,
       position: localPosition(anchor, materials.spatialOrigin()),
       rotation: { x: 0, y: 0, z: 0, w: 1 },

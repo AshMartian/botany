@@ -58,7 +58,7 @@ async function save(...buildings: PlacedBuildingData[]) {
 }
 beforeEach(async () => {
   localStorage.clear();
-  WorldManager.setGlobalPlayerPosition(here.clone());
+  WorldManager.setGlobalPlayerPosition(here.clone(), 'raster');
   setActivePinia(createPinia());
   usePlayerStore().setPlayerId(owner);
   await useInventoryStore().initializeInventory(owner);
@@ -111,10 +111,10 @@ it('reserves a single local kit, carries it across reloads and redeploys without
     stock: {},
     kit: { paidMaterials: price, energyWh: 0, condition: 14 },
   });
-  WorldManager.setGlobalPlayerPosition(here.add(new Vector3(8.1, 0, 0)));
+  WorldManager.setGlobalPlayerPosition(here.add(new Vector3(8.1, 0, 0)), 'raster');
   expect(await r.collect(key)).toBe(false);
   expect(r.message).toMatch(/8 m/);
-  WorldManager.setGlobalPlayerPosition(here.clone());
+  WorldManager.setGlobalPlayerPosition(here.clone(), 'raster');
   inventory.maxInventorySize = 0;
   expect(await r.collect(key)).toBe(false);
   expect(r.message).toMatch(/space/);
@@ -149,7 +149,7 @@ it('reserves a single local kit, carries it across reloads and redeploys without
   const again = useRecoveryStore();
   expect(again.quote(moved.id)).toBe('2 Iron · 1 Wire');
   expect(await again.dismantle(moved.id)).toBe(true);
-  WorldManager.setGlobalPlayerPosition(here.add(destination));
+  WorldManager.setGlobalPlayerPosition(here.add(destination), 'raster');
   expect(await again.collect('building:' + moved.id)).toBe(true);
   expect(await again.collect('building:' + moved.id)).toBe(false);
   expect(useInventoryStore().items.map((s) => [s.id, s.quantity])).toEqual([

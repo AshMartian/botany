@@ -75,7 +75,7 @@ it('bores both veins, debits the old body completely and earns autonomy only aft
   const engine = new NullEngine();
   const scene = new Scene(engine);
   try {
-    WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+    WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
     loadTerrain(scene);
     const excavation = new ExcavationService(scene);
     await Promise.resolve();

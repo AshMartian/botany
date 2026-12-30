@@ -49,7 +49,7 @@ async function load() {
 
 beforeEach(async () => {
   localStorage.clear();
-  WorldManager.setGlobalPlayerPosition(new Vector3(1000, 0, 200));
+  WorldManager.setGlobalPlayerPosition(new Vector3(1000, 0, 200), 'raster');
   await load();
   const inventory = await openDB('game-inventory');
   await inventory.clear('player-inventories');
@@ -81,6 +81,7 @@ it('pays once near the work site, preserves the ghost and resumes the same real 
   expect(saved).toMatchObject({
     blueprintId: 'excavator_01',
     anchorVersion: 2,
+    surfaceFrameVersion: 2,
     replacesQuarryId: source.id,
     globalPosition: target,
     position: { x: 500, y: 3, z: 0 },

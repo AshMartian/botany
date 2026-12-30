@@ -537,7 +537,7 @@ export class ExcavationService {
     for (const d of Object.values(beforeOre.deposits)) bodies.set(d.id, d);
     const regions = [...bodies.values()]
       .filter((d) => d.spent < d.capacity)
-      .map((d) => ({ ...d, center: oreInActiveChart(d) }))
+      .map((d) => ({ ...d, center: oreInActiveChart(d, remote ? center : undefined) }))
       .filter(
         (d) =>
           Math.hypot(d.center.x - center.x, d.center.y - center.y, d.center.z - center.z) <
@@ -633,7 +633,7 @@ export class ExcavationService {
       key: workKey,
     });
     if (!this.ready) return result(false, false, 'Backhoe paused · terrain is preparing');
-    const p = excavationSitePoint(site),
+    const p = excavationSitePoint(site, remote),
       key = this.workfaceKey(p);
     const unit = production.units[site.id],
       plan = unit?.excavationPlan;
@@ -750,10 +750,14 @@ export class ExcavationService {
     if (deposit.spent >= deposit.capacity)
       return { status: 'Ore reserve exhausted · survey a replacement vein' };
     const target = oreToEngine(deposit);
-    if (!target || window.terrainManager?.sampleHeightAtEngine(target.x, target.z)?.y === undefined)
+    if (
+      !target ||
+      ((!remote || activeOreFrame() !== 'raster') &&
+        window.terrainManager?.sampleHeightAtEngine(target.x, target.z)?.y === undefined)
+    )
       return { status: 'Load this worksite’s terrain before drilling or collecting rubble' };
-    const p = excavationSitePoint(site),
-      localDeposit = { ...deposit, center: oreInActiveChart(deposit) },
+    const p = excavationSitePoint(site, remote),
+      localDeposit = { ...deposit, center: oreInActiveChart(deposit, remote ? p : undefined) },
       distance = Math.hypot(p.x - localDeposit.center.x, p.z - localDeposit.center.z);
     if (
       distance < ORE_MIN_DRILL_DISTANCE ||

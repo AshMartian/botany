@@ -12,8 +12,16 @@ import { useBuildingStore } from '@/stores/buildingStore';
 
 /** The terrain ledger is chart-relative. Saved buildings are geographic, while
  * unsaved sites still have engine-local positions. Resolve each only once. */
-export function excavationSitePoint(site: ProductionSite): VolumePoint {
+export function excavationSitePoint(site: ProductionSite, canonicalRaster = false): VolumePoint {
   const p = site.globalPosition;
+  // Unloaded simulation has no nearby rendered copy. Keep its saved raster
+  // address canonical even when the observer is over half a planet away.
+  if (canonicalRaster && activeOreFrame() === 'raster' && p)
+    return {
+      x: ((p.x % WorldManager.WORLD_WIDTH) + WorldManager.WORLD_WIDTH) % WorldManager.WORLD_WIDTH,
+      y: p.y,
+      z: p.z,
+    };
   const engine = p ? WorldManager.toEngine(new Vector3(p.x, p.y, p.z)) : site.position;
   // Babylon Vector3 stores components in accessors. Materialize a plain
   // point before passing through the frame helper's object spread.
