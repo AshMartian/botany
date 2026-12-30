@@ -4,7 +4,13 @@ import { rootWarning } from '@/models/biology/RootNetwork';
 import { saveRootStroke, shovelRootVolumes } from './ExcavationRoots';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useProductionStore } from '@/stores/productionStore';
-import { strike, toolReach } from '@/models/common/character/ToolMotion';
+import {
+  strike,
+  toolReach,
+  collectResource,
+  collectionReach,
+} from '@/models/common/character/ToolMotion';
+import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { showBrush, kickSoil } from './ToolPreview';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { planResourceConsumption, hasRequiredResources } from '@/models/inventory/ResourceCost';
@@ -74,7 +80,7 @@ class RegolithCollector implements InteractionHandler {
         : null;
   }
   private get cooldownTime() {
-    return 1000;
+    return collectionMotion.cadenceMs;
   }
   private scene: Scene | null = null;
   private modificationManager: TerrainModificationManager;
@@ -164,8 +170,12 @@ class RegolithCollector implements InteractionHandler {
     if (plan === 'foundation') return blocked('Foundation nearby', 'Aim away from the structure.');
     if (plan === 'excavation') return blocked('Excavation nearby', 'Aim beyond the dig site.');
     if (!plan.changed) return blocked(mode === 'Flatten' ? 'Already level' : 'Try another spot');
+    if (!mode && !inv.hasSpaceForItem(this.scoop(hit).item))
+      return blocked('Inventory full', 'Store resources to collect more.');
     if (hit) {
-      const reach = toolReach(hit, inv.loadout.hand?.id === 'pickaxe');
+      const reach = mode
+        ? toolReach(hit, inv.loadout.hand?.id === 'pickaxe')
+        : collectionReach(hit);
       if (reach) return blocked(reach);
     }
     if (mode && hit) {
@@ -257,11 +267,12 @@ class RegolithCollector implements InteractionHandler {
 
     if (!mesh || !hitPoint) return;
 
+    const startedAt = Date.now();
     this.pending = true;
     try {
       const mode = this.mode;
       const tool = inventoryStore.loadout.hand?.id;
-      const outOfReach = () => toolReach(hit, tool === 'pickaxe');
+      const outOfReach = () => (mode ? toolReach(hit, tool === 'pickaxe') : collectionReach(hit));
       const scoop = this.scoop(hit).item;
       // A tool strike must lower real ground before granting its item.
       const plan = this.plan(hit);
@@ -276,7 +287,12 @@ class RegolithCollector implements InteractionHandler {
         inventoryStore.loadout.hand?.id === tool &&
         inventoryStore.loadout.hand?.stackId === stack &&
         !mesh.isDisposed();
-      if (mode && !(await strike(hit, tool === 'pickaxe' ? 'Pick' : mode))) return;
+      if (
+        mode
+          ? !(await strike(hit, tool === 'pickaxe' ? 'Pick' : mode))
+          : !(await collectResource(hit, true))
+      )
+        return;
       if (!stillSelected()) return;
       const done = await inventoryStore.withExclusiveAccess(playerId, async (commit) => {
         if (!stillSelected() || outOfReach()) return false;
@@ -308,7 +324,7 @@ class RegolithCollector implements InteractionHandler {
         report?.([{ itemId: cost < 0 ? scoop.id : 'regolith', delta: cost < 0 ? 1 : -cost }]);
       if (cost < 0) useColonyStore().earn(1);
       kickSoil(hit);
-      this.lastCollectionTime = Date.now();
+      this.lastCollectionTime = mode ? Date.now() : startedAt;
     } catch (error) {
       console.warn('Regolith collection could not be saved; terrain left unchanged:', error);
     } finally {

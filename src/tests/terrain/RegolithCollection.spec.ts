@@ -429,13 +429,45 @@ it('keeps a full-pack bare-hand blocker visible, and collects only after capacit
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
   pack.maxInventorySize = 24;
-  vi.spyOn(motion, 'toolReach').mockReturnValue('Move closer');
+  vi.spyOn(motion, 'collectionReach').mockReturnValue('Move closer');
   expect(collector.getActions(hit())[0]).toMatchObject({ text: 'Move closer', disabled: true });
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
-  vi.mocked(motion.toolReach).mockReturnValue('');
+  vi.mocked(motion.collectionReach).mockReturnValue('');
   await collector.onInteract(hit());
   expect(height()).toBeCloseTo(9.62);
   expect(quantity()).toBe(1);
 });
+
+it.each(['contact', 'cancel', 'switch', 'full'] as const)(
+  'bare-hand %s keeps one pending physical scoop and one final durable result',
+  async (result) => {
+    const pack = useInventoryStore();
+    pack.activeHotbarSlot = -1;
+    let contact!: (ok: boolean) => void;
+    const gesture = vi
+      .spyOn(motion, 'collectResource')
+      .mockImplementation(() => new Promise((resolve) => (contact = resolve)));
+    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const target = hit();
+    const pending = collector.onInteract(target, 'F');
+    await Promise.resolve();
+    await collector.onInteract(target, 'F');
+    expect(gesture).toHaveBeenCalledExactlyOnceWith(target, true);
+    expect(height()).toBe(10);
+    expect(quantity()).toBe(0);
+    if (result === 'switch') {
+      const shovel = pack.getItemById('shovel')!;
+      await pack.moveItem(player, shovel.stackId, { type: 'hotbar', index: 0 });
+      pack.activeHotbarSlot = 0;
+    }
+    if (result === 'full') pack.maxInventorySize = 0;
+    contact(result !== 'cancel');
+    await pending;
+    const accepted = result === 'contact';
+    expect(height()).toBeCloseTo(accepted ? 9.62 : 10);
+    expect(quantity()).toBe(accepted ? 1 : 0);
+    expect(earn).toHaveBeenCalledTimes(accepted ? 1 : 0);
+  }
+);

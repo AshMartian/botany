@@ -585,7 +585,8 @@ class CrosshairService {
           };
       const handCollection =
         !inv.loadout.hand &&
-        (isTapPickup(this.currentHit?.pickedMesh) ||
+        (this.currentHit?.pickedMesh?.metadata?.isTerrainChunk ||
+          isTapPickup(this.currentHit?.pickedMesh) ||
           ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
       const duration = handCollection
         ? collectionMotion.cadenceMs

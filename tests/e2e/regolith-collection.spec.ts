@@ -5,6 +5,35 @@ import { ready } from './helpers/excavatorReview';
 
 // Native RAW grid and one shovel are engineering fixtures. Actual targeting,
 // key/touch actions, mounted tool contact, mesh edits and saves are not mocked.
+async function aimPhysicalSurface(page: Page, tool: string) {
+  for (let i = 0; i <= 32; i++) {
+    await page.evaluate(
+      (pitch) => ((window as any).camera.meshHead.rotation.x = pitch),
+      0.7 + i * 0.025
+    );
+    await page.waitForTimeout(100);
+    const aim = await page.evaluate(() => {
+      const w = window as any,
+        ray = w.camera.babylonCamera.getForwardRay(12);
+      const hit = w.terrainManager.raycastTerrainFast(ray, 12);
+      const p = w.__GAME_DEBUG__.getState().playerPosition;
+      return (
+        hit?.point && {
+          distance: Math.hypot(hit.point.x - p.x, hit.point.z - p.z),
+          point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+        }
+      );
+    });
+    if (
+      aim &&
+      aim.distance >= (tool === 'hand' ? 0.45 : 0.85) &&
+      aim.distance <= (tool === 'hand' ? 0.65 : 1.25)
+    )
+      return aim;
+  }
+  throw Error('The rendered camera ray must reach native ground within physical hand/tool reach');
+}
+
 for (const boundary of [false, true])
   test(`Terr-A hand and shovel collection ${boundary ? 'across a four-patch corner' : 'inside a patch'} change ground and survive reload`, async ({
     page,
@@ -67,6 +96,9 @@ for (const boundary of [false, true])
         phases: [],
       };
     });
+    // Equipping the fixture jetpack/tools can compile new actor materials.
+    // Do not dispatch a measured input while that fixture is still mounting.
+    await ready(page);
     const clickCounter = await countUiClicks(page);
     if (info.project.use.hasTouch) {
       const geometry = await page.evaluate(() => {
@@ -112,9 +144,8 @@ for (const boundary of [false, true])
           )
           .toBe('shovel');
       }
-      await page.evaluate((tool) => {
-        (window as any).camera.meshHead.rotation.x = 0.88;
-      }, tool);
+      const aim = await aimPhysicalSurface(page, tool);
+      fs.writeFileSync(info.outputPath(`${tool}-aim.json`), JSON.stringify(aim, null, 2));
       await expect
         .poll(() =>
           page.evaluate(() =>
@@ -236,6 +267,20 @@ for (const boundary of [false, true])
         observer.observe(root, { childList: true, subtree: true });
         (window as any).__rewardObserver = observer;
       });
+      if (tool === 'hand')
+        await page.evaluate(() => {
+          const w = window as any;
+          w.__scoopFrames = [];
+          w.__scoopObserver = w.scene.onAfterRenderObservable.add(() => {
+            const state = w.__GAME_DEBUG__.getActionMotion();
+            if (state?.action === 'Scoop')
+              w.__scoopFrames.push({
+                ...state,
+                quantity:
+                  w.__regolithReview.stores.get('inventory').getItemById('regolith')?.quantity ?? 0,
+              });
+          });
+        });
       const before = await capture(page, tool);
       await page.screenshot({ path: info.outputPath(`${tool}-before.png`) });
       if (info.project.use.hasTouch)
@@ -248,6 +293,18 @@ for (const boundary of [false, true])
         .poll(() => page.evaluate(() => (window as any).__rewardFlares))
         .toEqual(expect.arrayContaining(['+1 XP', 'regolith']));
       await page.evaluate(() => (window as any).__rewardObserver.disconnect());
+      if (tool === 'hand') {
+        const frames = await page.evaluate(() => {
+          const w = window as any;
+          w.scene.onAfterRenderObservable.remove(w.__scoopObserver);
+          return w.__scoopFrames;
+        });
+        fs.writeFileSync(info.outputPath('scoop-contact.json'), JSON.stringify(frames, null, 2));
+        expect(frames.some((f: any) => f.phase === 'reach')).toBe(true);
+        expect(frames.some((f: any) => f.phase === 'recover' && f.quantity === before.count)).toBe(
+          true
+        );
+      }
       const after = await measure(page, tool);
       fs.writeFileSync(
         info.outputPath(`${tool}-physical.json`),

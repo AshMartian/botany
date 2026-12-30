@@ -1,10 +1,5 @@
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import {
-  activeOreFrame,
-  engineToOre,
-  orePointInFrame,
-  orePointToEngine,
-} from '@/models/terrain/OreCoordinates';
+import { engineToOre, oreInActiveChart, orePointToEngine } from '@/models/terrain/OreCoordinates';
 import { oreWorkPlan } from '@/models/terrain/OreWorkPlan';
 import {
   ORE_VOLUME_PER_UNIT,
@@ -69,10 +64,9 @@ export function validDrill(
 /** Engine coordinates for both terrain clearance and the animated rig.
  * Reproject on each read, so a world-origin shift never moves a saved hole. */
 export function drillPose(site: ProductionSite, deposit: OreDeposit, unit: ProductionUnit) {
-  if ((deposit.frame ?? 'raster') !== activeOreFrame()) return;
   const dock = drillOrigin(site);
   const source = engineToOre(dock);
-  const center = orePointInFrame(deposit.center, deposit.frame, source);
+  const center = oreInActiveChart(deposit);
   let plan: ReturnType<typeof oreWorkPlan>;
   try {
     plan = oreWorkPlan(source, { ...deposit, center });
