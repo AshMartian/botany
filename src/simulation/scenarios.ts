@@ -9,7 +9,7 @@ import {
   PIPE,
   SEEDER,
   TANK,
-  survey,
+  surveyIntakeCells,
 } from '@/models/machines/Irrigation';
 import { ColonySimulator, SimScenario } from './ColonySimulator';
 
@@ -173,7 +173,7 @@ const dryLensExhaustion: SimScenario = {
   id: 'dry_lens_exhaustion',
   title: 'Shared Ice Lens Exhaustion',
   description:
-    'Two extractors share one finite 12 m ice lens; verifies total extracted water never exceeds deposit capacity.',
+    'Two extractors share finite neighboring ice lenses; verifies stored water never exceeds extracted water or tank capacity.',
   tags: ['invariant', 'water', 'finite-resources'],
   run: async (sim) => {
     const ice = sim.findIceCellNear(0, 0, 12);
@@ -181,6 +181,14 @@ const dryLensExhaustion: SimScenario = {
       sim.recordFinding('no-ice-found', 'error', 'No ice cell found for dry_lens_exhaustion.');
       return;
     }
+    const well = {
+      id: 'scenario-well', blueprintId: EXTRACTOR, position: { x: ice.x, y: 0, z: ice.z },
+    };
+    const intake = surveyIntakeCells(well, sim.colony.data.spent);
+    const available = intake.reduce((sum, cell) => sum + cell.left, 0);
+    const initiallySpent = intake.reduce(
+      (sum, cell) => sum + (sim.colony.data.spent[cell.key] ?? 0), 0
+    );
 
     await sim.build('solar_array_01', { x: ice.x - 10, z: ice.z, skipCost: true });
     await sim.build('solar_array_01', { x: ice.x - 16, z: ice.z, skipCost: true });
@@ -188,19 +196,24 @@ const dryLensExhaustion: SimScenario = {
     await sim.build(EXTRACTOR, { x: ice.x + 2, z: ice.z, skipCost: true });
     const tank = await sim.build(TANK, { x: ice.x, z: ice.z + 6, skipCost: true });
 
-    // Run long enough to completely drain even max-capacity (48 L) lenses
+    // Run long enough to fill the tank or exhaust all reachable lenses.
     sim.step(600);
 
-    const after = survey({ x: ice.x, z: ice.z }, sim.colony.data.spent);
+    const remaining = surveyIntakeCells(well, sim.colony.data.spent).reduce(
+      (sum, cell) => sum + cell.left, 0
+    );
+    const extracted = intake.reduce(
+      (sum, cell) => sum + (sim.colony.data.spent[cell.key] ?? 0), 0
+    ) - initiallySpent;
     const stored = tank.id ? (sim.colony.data.stored[tank.id] ?? 0) : 0;
-    if (after.left > 0.01 && stored < 95.99) {
+    if (remaining > 0.01 && stored < 95.99) {
       sim.recordFinding(
         'water-extraction-stalled',
         'warning',
-        `Ice still had ${after.left.toFixed(2)} L left while tank held only ${stored.toFixed(2)} L.`
+        `Ice still had ${remaining.toFixed(2)} L left while tank held only ${stored.toFixed(2)} L.`
       );
     }
-    if (stored > Math.min(96, ice.capacity) + 1e-4) {
+    if (stored > Math.min(96, available, extracted) + 1e-4) {
       sim.recordFinding(
         'water-duplicated',
         'error',
