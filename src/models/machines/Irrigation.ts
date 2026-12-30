@@ -1,5 +1,6 @@
 import { gasPipe } from './PipeMedia';
 import { routeShares, type Sink } from './BranchFlow';
+import { balanceTanks } from './TankBalance';
 import type { SiteLine } from '@/models/building/SitePlan';
 import { resourcePosition, type SpatialContext } from './Spatial';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -127,7 +128,7 @@ export function routeWater(
       else beds.push(s);
     } else hubs.push(s);
   }
-  // Connect trunk nodes with a minimum spanning forest. Pumps cannot relay to other pumps directly.
+  // Connect trunk nodes with a minimum spanning forest. Pumps relay only on paid runs.
   const parent = new Map(hubs.map((s) => [s, s]));
   function root(s: Site) {
     while (parent.get(s) !== s) s = parent.get(s)!;
@@ -137,7 +138,12 @@ export function routeWater(
   hubs.forEach((a, i) => {
     for (let j = 0; j < i; j++) {
       const b = hubs[j];
-      if (a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR) continue;
+      if (
+        a.blueprintId === EXTRACTOR &&
+        b.blueprintId === EXTRACTOR &&
+        !spansById.has(JSON.stringify([a.id, b.id]))
+      )
+        continue;
       const d = separation(a.position, b.position);
       if (pipes.length && spansById.has(JSON.stringify([a.id, b.id]))) spans.push({ a, b, d: 0 });
       else if (d <= HOSE_RANGE) spans.push({ a, b, d });
@@ -205,7 +211,9 @@ export function routeWater(
         for (const [s, path] of paths)
           for (const next of neighbours.get(s) ?? []) {
             if (paths.has(next)) continue;
-            const valve = valves.get(JSON.stringify([s.id, next.id]));
+            const valve =
+              valves.get(JSON.stringify([s.id, next.id])) ??
+              valves.get(JSON.stringify([next.id, s.id]));
             paths.set(next, valve ? [...path, valve] : path);
           }
         let used = 0;
@@ -284,6 +292,14 @@ export function routeWater(
         balance -= delta;
       }
     }
+    // A configured split owns active supply; equalisation runs after it goes idle.
+    if (
+      !(
+        group.some((s) => pipes.some((line) => line.split && line.from === s.id)) &&
+        (output > 1e-9 || served > 1e-9)
+      )
+    )
+      balanceTanks(group, tanks, circuits, stored, tankReservations, CAPACITY, pipes);
     for (const s of group) {
       const c = get(s);
       c.clients = clients.length;
