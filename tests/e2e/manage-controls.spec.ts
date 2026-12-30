@@ -177,6 +177,17 @@ for (const screen of [
       };
     });
     expect(commandGeometry.fullyVisible).toBe(true);
+    const goalGeometry = await inspector
+      .getByRole('button', { name: 'Start auto goal', exact: true })
+      .boundingBox();
+    const repeatGeometry = await inspector
+      .getByRole('button', { name: 'Repeat when idle', exact: true })
+      .boundingBox();
+    if (!goalGeometry || !repeatGeometry) throw Error('Missing production command');
+    expect(goalGeometry.y).toBeGreaterThanOrEqual(commandGeometry.regionTop);
+    expect(goalGeometry.y + goalGeometry.height).toBeLessThanOrEqual(commandGeometry.regionBottom);
+    expect(repeatGeometry.width).toBeLessThan(200);
+    expect(repeatGeometry.height).toBeGreaterThanOrEqual(44);
     await order.tap();
     expect(await page.evaluate(() => (window as any).__ORDER_WRITES__)).toBe(1);
     const unit = () =>
@@ -184,7 +195,9 @@ for (const screen of [
         const url = '/src/stores/productionStore.ts';
         return (await import(/* @vite-ignore */ url)).useProductionStore().data.units[id];
       }, ids.processor);
-    expect((await unit()).upcoming?.some((row: any) => row.batches === 7)).toBe(true);
+    await expect
+      .poll(async () => (await unit()).upcoming?.some((row: any) => row.batches === 7))
+      .toBe(true);
     await inspector.getByRole('button', { name: 'Resume building', exact: true }).tap();
     await expect
       .poll(async () => (await unit()).stock.wire ?? 0, { timeout: 45000 })
@@ -196,6 +209,8 @@ for (const screen of [
         .getByTestId('command-panel')
         .getByText('Select a building or line to manage it.', { exact: true })
     ).toHaveCount(0);
+    const orderWrites = await page.evaluate(() => (window as any).__ORDER_WRITES__);
+    expect(orderWrites).toBe(1);
     await writeFile(
       info.outputPath('controls-results.json'),
       JSON.stringify(
@@ -207,8 +222,10 @@ for (const screen of [
           noticeOpenAndCloseTaps: 2,
           noticeDismissTaps: 1,
           commandGeometry,
+          goalGeometry,
+          repeatGeometry,
           completedQuestsPreserved: true,
-          orderWrites: 1,
+          orderWrites,
           production: await unit(),
           errors,
         },

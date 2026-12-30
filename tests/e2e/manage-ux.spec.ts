@@ -45,11 +45,12 @@ for (const screen of [
         m = (await import(/* @vite-ignore */ mUrl)).useMachineStore();
       const debug = (window as any).__GAME_DEBUG__;
       const id = debug.placeBuildingNearPlayer('replicator_01', -6, 9);
+      // Keep five pins visible for pointer-release probes. The crowded
+      // model and press-to-preview paths are covered by drone-overview.
       const sites = [
         id,
         debug.placeBuildingNearPlayer('solar_array_01', 5, 11),
         debug.placeBuildingNearPlayer('solar_array_01', 14, 7),
-        debug.placeBuildingNearPlayer('solar_array_01', -14, 15),
         debug.placeBuildingNearPlayer('storage_depot_01', -12, 4),
         debug.placeBuildingNearPlayer('excavator_01', 0, 18),
       ];
@@ -62,12 +63,16 @@ for (const screen of [
           recipeId: 'craft_wire',
           batches: 2,
           progress: 8,
-          status: 'Paused',
+          status: 'Paused · standby or no power',
         };
         return '';
       });
       (window as any).__MANAGE_WRITES__ = [];
-      for (const method of ['configureProcessor', 'setRepeatRecipe'] as const) {
+      for (const method of [
+        'configureProcessor',
+        'setRepeatRecipe',
+        'setProductionGoal',
+      ] as const) {
         const original = p[method].bind(p);
         (p as any)[method] = (...args: any[]) => {
           (window as any).__MANAGE_WRITES__.push(method);
@@ -83,6 +88,7 @@ for (const screen of [
     });
     const pin = world.locator(`button.pin[data-pin="${id}"]`);
     await expect(pin).toBeVisible();
+    await expect(pin).not.toHaveClass(/muted/);
     const state = () =>
       page.evaluate(async (id) => {
         const pUrl = '/src/stores/productionStore.ts',
@@ -131,6 +137,7 @@ for (const screen of [
       recipe,
       inspector.getByRole('combobox', { name: 'Building task' }),
       inspector.getByRole('spinbutton', { name: 'Batches' }),
+      inspector.getByRole('button', { name: 'Start auto goal', exact: true }),
       inspector.getByRole('button', { name: 'Add to queue', exact: true }),
     ];
     const points = [];
@@ -172,7 +179,9 @@ for (const screen of [
         else await close.click();
       }
       probes.push({ ...point, exercised: exposed });
-      await style.evaluate((node) => { node.parentNode?.removeChild(node); });
+      await style.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
     }
     if (screen.touch) {
       const box = await pin.boundingBox();
