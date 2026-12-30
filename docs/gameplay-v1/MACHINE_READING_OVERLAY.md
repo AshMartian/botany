@@ -29,3 +29,5 @@ Evidence is retained locally under `playtest-results/tool-overlay-layering/`, ou
 Independent Astra review: **Pass** for the bounded tool/readout task across desktop, WebKit tablet, phone, compact and landscape. The review inspected rendered default/busy/escape states, three whys, physical input counts and six-row visual inventories. Final relevant units after notification integration: 47 passed. Browser coverage: all five actual-game profiles passed; corrected WebKit fixture setup passed both affected cases. Failed predecessors remain separate in the evidence.
 
 Known adjacent debt: the unchanged 54px desktop action face exceeds the ordinary density guide. The compact progression hit strip overlaps part of the empty-hand hotbar and was reported to the XP coordinator. This is not an all-HUD approval.
+
+The inherited console regression suite now opens the actual Building task picker instead of retired Craft/Queue buttons: 13 tests pass, retaining draft, Escape, image, configured-key and arrow-navigation checks. The full combined type check passes.
