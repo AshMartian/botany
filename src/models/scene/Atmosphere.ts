@@ -1,4 +1,7 @@
+import { useColonyStore } from '@/stores/colonyStore';
+import { AIR, airAt } from './Climate';
 import { useProductionStore } from '@/stores/productionStore';
+import { localCover } from '@/models/biology/ForestGrid';
 import { DOME, MAT } from '@/models/biology/Biosphere';
 import { marsSky } from './MarsSky';
 import {
@@ -19,7 +22,8 @@ import {
 import { createNoise2D } from 'simplex-noise';
 import alea from 'alea';
 import { watch, toRaw } from 'vue';
-import { MATURE_LITRES, SEEDER } from '@/models/machines/Irrigation';
+import { fieldCover } from '@/models/biology/Outdoor';
+import { SEEDER } from '@/models/machines/Irrigation';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sunDirection } from './SunShadows';
 import { bankIntegral, updateFogBanks } from './FogBanks';
@@ -30,14 +34,22 @@ const front = createNoise2D(alea('mars-weather-1'));
 const saturate = (v: number) => Math.min(1, Math.max(0, v));
 
 /** Shared moving pressure fronts. Absolute Mars coordinates survive rebasing and reloading. */
-export function localClimate(x: number, z: number, seconds: number, basin: number, green: number) {
+export function localClimate(
+  x: number,
+  z: number,
+  seconds: number,
+  basin: number,
+  green: number,
+  dustFactor = 1
+) {
   const phase = (seconds % 86400) * ((Math.PI * 2) / 86400);
   // Integral periods per day prevent a discontinuity at midnight UTC.
-  const dust = saturate(
+  const frontDust = saturate(
     0.45 +
       0.56 * front(x / 520 + Math.sin(phase * 23) * 3, z / 520 + Math.cos(phase * 23) * 3) +
       0.19 * front(x / 130 + Math.cos(phase * 87), z / 130 + Math.sin(phase * 87))
   );
+  const dust = saturate(frontDust * dustFactor);
   const shelter = saturate(basin / 9);
   const moss = saturate(green);
   return {
@@ -211,6 +223,7 @@ export function installAtmosphere(
   const observer = Material.OnEventObservable.add(attach, 1 /* MaterialPluginEvent.Created */);
   const buildings = useBuildingStore();
   const production = useProductionStore();
+  const colony = useColonyStore();
   let next = 0;
   const stop = watch(
     () => performanceStore.quality === 'high',
@@ -250,11 +263,11 @@ export function installAtmosphere(
     const sites = toRaw(buildings.placedBuildings);
     const bio = toRaw(production.data).biology;
     const vegetation = (px: number, pz: number) => {
-      let green = 0;
+      let green = localCover(bio, { x: px + originX, z: pz + originZ });
       for (const site of sites) {
         const growth =
           site.blueprintId === SEEDER
-            ? (site.irrigatedLitres ?? 0) / MATURE_LITRES
+            ? fieldCover(bio?.stands?.[site.id])
             : site.blueprintId === 'mycelium_dome_01'
               ? 0.65
               : site.blueprintId === DOME
@@ -274,13 +287,15 @@ export function installAtmosphere(
       }
       return saturate(green);
     };
+    const air = airAt(toRaw(colony.data.atmosphere), global);
+    scene.metadata.atmosphere = air;
     const {
       dust,
       moss,
       density,
       layer: strength,
       basin: shelter,
-    } = localClimate(global.x, global.z, seconds, basin, vegetation(x, z));
+    } = localClimate(global.x, global.z, seconds, basin, vegetation(x, z), air.dustFactor);
     climate.dust = dust;
     climate.moss = moss;
     climate.basin = shelter;
@@ -300,12 +315,26 @@ export function installAtmosphere(
       0.775 + 0.022 * moss,
       0.625 - 0.041 * dust + 0.12 * moss
     );
-    scene.clearColor.set(horizon.r, horizon.g, horizon.b, 1);
+
     zenith.set(
       0.537 + 0.21 * dust - 0.076 * moss,
       0.448 + 0.073 * dust + 0.015 * moss,
       0.429 + 0.081 * moss
     );
+    // Use the live gas column for both the terrain seam and the sky. Dust
+    // fronts keep their warm veil even in a dense, blue atmosphere.
+    const column = saturate((air.pressure - 1) / (AIR.importTarget - 1));
+    const blue = column * (1 - dust * 0.72);
+    const tint = (color: Color3, r: number, g: number, b: number) =>
+      color.set(
+        color.r + (r - color.r) * blue,
+        color.g + (g - color.g) * blue,
+        color.b + (b - color.b) * blue
+      );
+    tint(scene.fogColor, 0.68, 0.789, 0.845);
+    tint(horizon, 0.82, 0.887, 0.924);
+    tint(zenith, 0.177, 0.456, 0.697);
+    scene.clearColor.set(horizon.r, horizon.g, horizon.b, 1);
     sky.setColor3('horizon', horizon).setColor3('zenith', zenith).setFloat('dust', dust);
   });
 }

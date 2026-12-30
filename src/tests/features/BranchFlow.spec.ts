@@ -403,3 +403,211 @@ it('automatic refinery belts select compatible requested cargo and explain reser
   );
   expect(moves.moves[0]?.item).toBe('iron_ore');
 });
+
+it('keeps gas path reserves while balancing an independent water circuit across reload', () => {
+  const sites = [
+    site('src', store, 0), site('gas-junction', PIPE, 6), site('dst', store, 12),
+    site('tank-a', TANK, 60), site('tank-b', TANK, 70),
+  ];
+  let state = newProduction();
+  const trunk = line('pipe', 'src', 'gas-junction', undefined, 'oxygen');
+  trunk.reserve = 3;
+  state.lines = [trunk, line('pipe', 'gas-junction', 'dst', undefined, 'oxygen'),
+    line('pipe', 'tank-a', 'tank-b', undefined, 'water')];
+  unitFor(state, 'src').stock = { oxygen: 6 };
+  for (let i = 0; i < 32; i++) {
+    if (i === 12) state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    advanceProduction(state, sites, productionPower({}, 1), {});
+  }
+  expect(state.units.src.stock.oxygen).toBe(3);
+  expect(state.units.dst.stock.oxygen).toBe(3);
+  const water = routeWater(sites, {}, 1, {}, { 'tank-a': 10, 'tank-b': 0 }, 1, true, {}, undefined, {}, 2, state.lines);
+  expect(water.has('gas-junction')).toBe(false);
+  expect(water.get('tank-a')?.storedDelta).toBeCloseTo(-1);
+  expect(water.get('tank-b')?.storedDelta).toBeCloseTo(1);
+});
+
+it.each([false, true])('moves actual refinery silicon to wafer production with intermediate storage=%s', (viaStorage) => {
+  const mill = site('mill', 'refinery_01', 0);
+  const bench = site('bench', 'replicator_01', 16);
+  const depot = site('depot', store, 8);
+  const sites = viaStorage ? [mill, depot, bench] : [mill, bench];
+  let state = newProduction();
+  Object.assign(unitFor(state, 'mill'), {
+    stock: { silica_ore: 4, regolith: 3, water: 2 },
+    refinery: { goal: 'silicon', auto: false, allowRegolith: false },
+    recipeId: 'refine_silica_ore', batches: 2,
+  });
+  Object.assign(unitFor(state, 'bench'), { recipeId: 'craft_silicon_wafer', batches: 1 });
+  state.lines = viaStorage
+    ? [{ ...line('belt', 'mill', 'depot'), auto: true }, { ...line('belt', 'depot', 'bench'), auto: true }]
+    : [{ ...line('belt', 'mill', 'bench'), auto: true }];
+  const tick = (powered = true) => advanceProduction(state, sites, (s) => s.id === 'mill' && !powered ? 0 : 1, {});
+  for (let i = 0; i < 8; i++) tick(false);
+  expect(state.units.mill.stock).toEqual({ silica_ore: 4, regolith: 3, water: 2 });
+  expect(state.units.bench.stock).toEqual({});
+  for (let i = 0; i < 100; i++) {
+    if (i === 25) state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    tick();
+    const stores = Object.values(state.units);
+    expect(stores.reduce((n, u) => n + (u.stock.silica_ore ?? 0), 0) +
+      2 * stores.reduce((n, u) => n + (u.stock.silicon ?? 0) + (u.stock.silicon_wafer ?? 0), 0)).toBe(4);
+    expect(state.units.mill.stock.regolith).toBe(3);
+    expect(state.units.mill.stock.water).toBe(2);
+    expect(state.units.bench.stock.regolith ?? 0).toBe(0);
+    expect(state.units.bench.stock.water ?? 0).toBe(0);
+    expect(state.units.bench.stock.silica_ore ?? 0).toBe(0);
+  }
+  expect(state.units.bench.stock.silicon_wafer).toBe(2);
+  expect(state.completed.refine_silica_ore).toBe(2);
+  expect(state.completed.craft_silicon_wafer).toBe(1);
+});
+
+it('does not send refinery inputs or silicon into an incompatible refinery', () => {
+  const a = site('a', 'refinery_01'), b = site('b', 'refinery_01', 8);
+  const state = newProduction();
+  Object.assign(unitFor(state, 'a'), { stock: { silica_ore: 3, regolith: 4, water: 2, silicon: 1 }, produced: { silicon: 1, silica_ore: 20, regolith: 20 }, refinery: { goal: 'silicon', auto: false, allowRegolith: true } });
+  unitFor(state, 'b').refinery = { goal: 'silicon', auto: false, allowRegolith: true };
+  state.lines = [{ ...line('belt', 'a', 'b'), auto: true }];
+  for (let i = 0; i < 12; i++) advanceProduction(state, [a, b], () => 1, {});
+  expect(state.units.a.stock).toEqual({ silica_ore: 3, regolith: 4, water: 2, silicon: 1 });
+  expect(state.units.b.stock).toEqual({});
+  expect(state.lines[0].status).toBe('No compatible output');
+});
+
+it('holds active and queued processor ingredients even when historically produced', () => {
+  const machine = site('machine', 'replicator_01'), depot = site('depot', store, 8);
+  const state = newProduction();
+  Object.assign(unitFor(state, 'machine'), {
+    stock: { iron: 4, wire: 3 }, produced: { iron: 4, wire: 3 },
+    recipeId: 'craft_wire', batches: 1,
+    upcoming: [{ recipeId: 'craft_wire', batches: 1 }],
+  });
+  state.lines = [{ ...line('belt', 'machine', 'depot'), auto: true }];
+  for (let i = 0; i < 8; i++) advanceProduction(state, [machine, depot], () => 1, {});
+  expect(state.units.machine.stock.iron).toBe(4);
+  expect(state.units.depot.stock.iron ?? 0).toBe(0);
+  expect(state.units.depot.stock.wire).toBe(2);
+});
+
+it.each(['repeatRecipe', 'continuous'] as const)('holds the next %s inputs even when historically produced', (mode) => {
+  const source = site('source', 'replicator_01'), dest = site('dest', store, 8);
+  const state = newProduction();
+  const unit = unitFor(state, 'source');
+  Object.assign(unit, { stock: { iron: 2, wire: 1 }, produced: { iron: 2, wire: 1 },
+    ...(mode === 'repeatRecipe' ? { repeatRecipe: 'craft_wire' } : { recipeId: 'craft_wire', batches: 1, continuous: true }),
+  });
+  const belt = { ...line('belt', 'source', 'dest'), auto: true };
+  state.lines = [belt];
+  // Pausing the machine lets the transfer run without consuming its inputs.
+  const sourcePower = () => 1;
+  const live = new Map([[source.id, source], [dest.id, dest]]);
+  expect(beltItem(state, belt, dest, source)).toBe('wire');
+  const plan = transferFlow(state, live, sourcePower, 1);
+  expect(plan.moves[0].item).toBe('wire');
+  delete unit.stock.wire;
+  expect(beltItem(state, belt, dest, source)).toBeUndefined();
+  expect(unit.stock.iron).toBe(2);
+});
+
+it('exports atmospheric co-products without carrying unprocessed water', () => {
+  const source = site('source', 'sabatier_01'), dest = site('dest', store, 8);
+  const state = newProduction();
+  unitFor(state, 'source').stock = { water: 4 };
+  state.lines = [{ ...line('belt', 'source', 'dest'), auto: true }];
+  for (let i = 0; i < 80; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(state.units.source.stock.water).toBe(2);
+  expect(state.units.dest.stock.water ?? 0).toBe(0);
+  expect(state.units.dest.stock.oxygen).toBe(2);
+  expect(state.units.dest.stock.methane).toBe(1);
+});
+
+it.each([
+  ['soil_reclaimer_01', { regolith: 3, soil: 2 }, 'soil', 'regolith'],
+  ['biology_lab_01', { iron: 3, mycelium_culture: 2 }, 'mycelium_culture', 'iron'],
+] as const)('lets %s auto-export its output without forwarding unrelated stock', (type, stock, output, held) => {
+  const source = site('source', type), dest = site('dest', store, 8);
+  const state = newProduction();
+  unitFor(state, source.id).stock = { ...stock };
+  state.lines = [{ ...line('belt', source.id, dest.id), auto: true }];
+  for (let i = 0; i < 8; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(state.units.source.stock[held]).toBe(3);
+  expect(state.units.dest.stock[output]).toBe(2);
+  expect(state.units.dest.stock[held] ?? 0).toBe(0);
+});
+
+it('keeps explicitly filtered conveyor behavior unchanged', () => {
+  const source = site('source', 'refinery_01'), dest = site('dest', store, 8);
+  const state = newProduction();
+  unitFor(state, source.id).stock = { silica_ore: 2 };
+  state.lines = [line('belt', source.id, dest.id, undefined, 'silica_ore')];
+  for (let i = 0; i < 4; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(state.units.dest.stock.silica_ore).toBe(1);
+});
+
+
+it('prefers silica ore, completes a paid wet fallback, and exports only silicon to a wafer Replicator', () => {
+  const mill = site('mill', 'refinery_01'), bench = site('bench', 'replicator_01', 8);
+  let state = newProduction();
+  Object.assign(unitFor(state, 'mill'), {
+    stock: { silica_ore: 2, regolith: 15, water: 1 },
+    refinery: { goal: 'silicon', auto: true, allowRegolith: true },
+  });
+  Object.assign(unitFor(state, 'bench'), { recipeId: 'craft_silicon_wafer', batches: 1 });
+  state.lines = [{ ...line('belt', 'mill', 'bench'), auto: true }];
+  const tick = (n: number) => { for (let i = 0; i < n; i++) advanceProduction(state, [mill, bench], () => 1, {}); };
+  tick(10);
+  expect(state.units.mill).toMatchObject({ recipeId: 'refine_silica_ore', progress: 10, stock: { silica_ore: 2, regolith: 15, water: 1 } });
+  state = restoreProduction(JSON.parse(JSON.stringify(state)));
+  tick(10);
+  expect(state.completed.refine_silica_ore).toBe(1);
+  expect(state.units.mill.stock).toMatchObject({ silica_ore: 0, regolith: 15, water: 1 });
+  tick(10);
+  expect(state.units.mill).toMatchObject({ recipeId: 'refine_silicon', progress: 10 });
+  // An incoming ore delivery cannot switch an in-progress wet batch.
+  state.units.mill.stock.silica_ore = 2;
+  state = restoreProduction(JSON.parse(JSON.stringify(state)));
+  tick(10);
+  expect(state.completed.refine_silicon).toBe(1);
+  expect(state.units.mill.stock).toMatchObject({ silica_ore: 2, regolith: 0, water: 0 });
+  state.units.mill.refinery!.auto = false;
+  tick(40);
+  expect(state.units.mill.stock.silica_ore).toBe(2);
+  expect(state.units.bench.stock).toMatchObject({ silicon: 0, silicon_wafer: 2 });
+  expect(state.units.bench.stock.silica_ore ?? 0).toBe(0);
+  expect(state.units.bench.stock.regolith ?? 0).toBe(0);
+  expect(state.units.bench.stock.water ?? 0).toBe(0);
+  expect(state.completed.craft_silicon_wafer).toBe(1);
+});
+
+it('keeps idle processor input stock unless there is output evidence', () => {
+  const source = site('source', 'replicator_01'), dest = site('dest', store, 8);
+  const state = newProduction();
+  const unit = unitFor(state, 'source');
+  unit.stock = { water: 2 };
+  const belt = { ...line('belt', 'source', 'dest'), auto: true };
+  state.lines = [belt];
+  expect(beltItem(state, belt, dest, source)).toBeUndefined();
+  for (let i = 0; i < 8; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(unit.stock.water).toBe(2);
+  expect(state.units.dest.stock.water ?? 0).toBe(0);
+  unit.produced = { water: 2 };
+  for (let i = 0; i < 4; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(state.units.dest.stock.water).toBe(1);
+});
+
+it.each(['replicator_01', 'industrial_factory_01'])('retains ambiguous legacy %s stock and allows explicit manual recovery', (type) => {
+  const source = site('source', type), dest = site('dest', store, 8);
+  let state = newProduction();
+  unitFor(state, source.id).stock = { wire: 2 };
+  state.lines = [{ ...line('belt', source.id, dest.id), auto: true }];
+  state = restoreProduction(JSON.parse(JSON.stringify(state)));
+  for (let i = 0; i < 8; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(state.units.source.stock.wire).toBe(2);
+  expect(state.units.dest.stock.wire ?? 0).toBe(0);
+  expect(state.lines?.[0].status).toBe('Output origin unknown');
+  Object.assign(state.lines![0], { auto: false, item: 'wire' });
+  for (let i = 0; i < 4; i++) advanceProduction(state, [source, dest], () => 1, {});
+  expect(state.units.source.stock.wire).toBe(1);
+  expect(state.units.dest.stock.wire).toBe(1);
+});

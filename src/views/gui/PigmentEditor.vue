@@ -66,7 +66,7 @@ function reset() {
 <template>
   <fieldset class="paint" :disabled="disabled">
     <legend>Colour &amp; light</legend>
-    <div class="chips">
+    <div class="chips tabs">
       <button
         type="button"
         v-for="(tab, i) in tabs"
@@ -225,9 +225,19 @@ label {
   opacity: 0.58;
   cursor: default;
 }
-small {
-  display: block;
+.tabs button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 4px;
+  white-space: nowrap;
+  flex: 1 0 max-content;
 }
+.tabs small {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .paint .plain {
   border: 0;
   background: none;

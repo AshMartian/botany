@@ -3,6 +3,7 @@ import {
   EXTRACTOR,
   SEEDER,
   TANK,
+  FARM,
   CELL,
   routeWater,
   irrigate,
@@ -53,5 +54,58 @@ describe('Moss irrigation', () => {
     expect(routeWater([pump, { ...site('b', 3), irrigatedLitres }], {}, 1).get('p')?.clients).toBe(
       0
     );
+  });
+});
+
+describe('Hydroponic demand', () => {
+  it('shares pantry space when a pump draws from a wet neighbouring lens', () => {
+    const center = survey({ x: 0, z: 0 });
+    const spent = { [center.key]: center.capacity };
+    expect(surveyIntake(pump, spent).key).not.toBe(center.key);
+    const routes = routeWater(
+      [pump, site('a', 2, FARM), site('tank', 60, TANK), site('b', 61, FARM)],
+      {}, 1, spent, { tank: 1 }, 1, 0.008
+    );
+    expect(routes.get('p')?.drawn).toBeCloseTo(0.002, 9);
+    expect(routes.get('tank')?.storedDelta).toBeCloseTo(-0.002, 9);
+    expect(routes.get('a')?.litresPerMinute).toBeCloseTo(0.12, 9);
+    expect(routes.get('b')?.litresPerMinute).toBeCloseTo(0.12, 9);
+  });
+  it('shares a nearly full pantry across networks, ignoring offline and dry beds', () => {
+    const sites = [
+      pump,
+      site('a', 2, FARM),
+      site('tank', 60, TANK),
+      site('b', 61, FARM),
+      site('empty', 120, TANK),
+      site('dry', 129, FARM),
+      site('orphan', 190, FARM),
+      site('off', 1, FARM),
+    ];
+    const route = (open: number) => routeWater(sites, { off: true }, 1, {}, { tank: 1 }, 1, open);
+    const partial = route(0.008);
+    expect(partial.get('p')?.drawn).toBeCloseTo(0.002, 9);
+    expect(partial.get('tank')?.storedDelta).toBeCloseTo(-0.002, 9);
+    for (const id of ['a', 'b']) expect(partial.get(id)?.litresPerMinute).toBeCloseTo(0.12, 9);
+    for (const id of ['dry', 'orphan', 'off']) expect(partial.get(id)?.litresPerMinute).toBe(0);
+    expect(route(1).get('a')?.litresPerMinute).toBe(1);
+    for (const open of [0, -1]) {
+      expect(route(open).get('p')?.drawn).toBe(0);
+      expect(route(open).get('a')?.status).toBe('Pantry full');
+      expect(route(open).get('tank')?.storedDelta).toBe(0);
+    }
+  });
+  it('keeps moss at full flow when crops throttle down', () => {
+    const routes = routeWater(
+      [pump, site('farm', 2, FARM), site('moss', 3)],
+      {},
+      1,
+      {},
+      {},
+      1,
+      0.01
+    );
+    expect(routes.get('moss')?.litresPerMinute).toBe(2);
+    expect(routes.get('farm')?.litresPerMinute).toBeCloseTo(0.3);
   });
 });

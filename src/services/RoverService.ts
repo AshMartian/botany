@@ -1,5 +1,6 @@
 import { toRaw } from 'vue';
 import { boreLanding } from './BorerDeck';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { roadSurface } from '@/models/machines/RoadDriving';
 import { updateCargo } from '@/models/building/RoverCargo';
 import { Ray } from '@babylonjs/core';
@@ -30,6 +31,20 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
   const origin = WorldManager.getGlobalPlayerPosition(),
     obstacles: GroundObstacle[] = [];
   if (withObstacles) {
+    // Keep the original anchor reserved for cancellation and also avoid
+    // the moving hull at its live location between the two saved stops.
+    const pilot = pilotedExcavator.value;
+    const rig = pilot && scene.getTransformNodeByName(`placed_${pilot}_root`);
+    if (pilot && rig) {
+      obstacles.push({
+        id: pilot,
+        mobile: true,
+        radius: 2,
+        x: rig.position.x + origin.x,
+        y: rig.position.y,
+        z: rig.position.z + origin.z,
+      });
+    }
     for (const mesh of scene.meshes) {
       if (
         !mesh.metadata?.isResource ||

@@ -29,12 +29,12 @@ const distance = ref('—');
 const chunk = computed(() => (navigation.waypoint ? chunkAt(navigation.waypoint) : null));
 let timer: ReturnType<typeof setInterval>;
 function update(): void {
-  const player = SharedPlayerState.getInstance().getVirtualPosition();
   const target = navigation.waypoint;
-  distance.value =
-    player && target
-      ? Math.round(Math.hypot(target.x - player.x, target.z - player.z)).toLocaleString()
-      : '—';
+  if (!target) return;
+  const player = SharedPlayerState.getInstance().getVirtualPosition();
+  distance.value = player
+    ? Math.round(Math.hypot(target.x - player.x, target.z - player.z)).toLocaleString()
+    : '—';
 }
 onMounted(() => {
   update();
@@ -44,7 +44,8 @@ onBeforeUnmount(() => clearInterval(timer));
 </script>
 <style scoped>
 .travel-waypoint {
-  position: absolute;
+  position: fixed;
+  pointer-events: auto;
   left: 50%;
   top: 18px;
   transform: translateX(-50%);
@@ -80,24 +81,22 @@ small {
 button:focus-visible {
   outline: 2px solid #b2edff;
 }
-@media (max-width: 700px) {
+@media (max-width: 900px) {
   .travel-waypoint {
-    top: calc(116px + env(safe-area-inset-top));
-    max-width: calc(100% - 24px);
-    min-height: 44px;
-    white-space: nowrap;
+    top: calc(66px + env(safe-area-inset-top));
   }
 }
-@media (pointer: coarse) {
+@media (pointer: coarse), (max-width: 540px) {
+  /* Follow the actual height of the field status, including long objectives. */
   .travel-waypoint {
-    top: calc(96px + env(safe-area-inset-top));
-    left: max(12px, env(safe-area-inset-left));
-    max-width: calc(100% - 104px);
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
     transform: none;
+    width: max-content;
+    max-width: calc(100vw - 104px);
     min-height: 44px;
-  }
-  .travel-waypoint:has(~ .field .details) {
-    top: calc(149px + env(safe-area-inset-top));
+    border-radius: 10px;
   }
   .travel-waypoint button {
     min-width: 44px;

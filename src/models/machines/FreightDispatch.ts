@@ -1,11 +1,4 @@
-import {
-  goalBelt,
-  goalBeltAllows,
-  goalInputs,
-  goalReserve,
-  manualGoalLimit,
-  storageGoal,
-} from './GoalFreight';
+import { goalBelt, goalBeltAllows, goalInputs, goalReserve, goalRouteKey, manualGoalLimit, storageGoal } from './GoalFreight';
 import { goalRoutes, type GoalRoute } from './GoalRoutes';
 import { REFINERY, refineryIntake } from './Refinery';
 import { atmosphericProcess } from './AtmosphericProcessing';
@@ -13,6 +6,7 @@ import { constructionPorts, workAt, queueOf, orderId } from './Worksite';
 import { buildInput, buildReserve, type BuildFreight } from './BuildFreight';
 import { acceptsLoad } from './FactoryJunctions';
 import { recipeOutputs, CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { ingredientId } from './FactoryBays';
 import { isModular, type FactoryAllocation } from './FactoryEnergy';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
@@ -75,6 +69,20 @@ function orders(state: ProductionState, sites: ProductionSite[], options: Freigh
   const { energy, colonyLevel = 1, power } = options;
   for (const site of sites) {
     const unit = state.units[site.id];
+    const industry = planetIndustry(site.blueprintId);
+    if (industry && (power?.(site) ?? 1) > 0 && unit?.status !== TARGET_MET) {
+      // Target one truckload. Commitments below include cargo already in transit.
+      running = true;
+      const { item, name, quantity } = industry;
+      needs.set(key(site.id, item), {
+        site,
+        item,
+        recipe: name,
+        next: unit?.planetSeconds ? 0 : quantity,
+        total: Math.max(quantity, ROVER_DRIVE.loadSize),
+      });
+      continue;
+    }
     if (!unit) continue;
     const process = atmosphericProcess(site.blueprintId);
     if (process) {
@@ -170,6 +178,7 @@ function commitments(
 ) {
   const incoming = new Map<string, number>();
   const outgoing = new Map<string, number>();
+  const goalPickups = new Map<string, number>();
   const space = new Map<string, number>();
   const reserve = (id: string, item: string, count: number) => {
     add(incoming, key(id, item), count);
@@ -219,9 +228,10 @@ function commitments(
     );
     if (q <= 0) continue;
     add(outgoing, source, q);
+    add(goalPickups, goalRouteKey(u.sourceId, dest.id, u.itemId), q);
     reserve(dest.id, u.itemId, q);
   }
-  return { incoming, outgoing, space };
+  return { incoming, outgoing, space, goalPickups };
 }
 
 function connections(
@@ -315,6 +325,18 @@ export function freightDispatch(
   const wait = (reason: string) => ({ status: 'Autopilot · ' + reason });
   const truck = state.units[hauler.id];
   if (truck?.cargo) return wait('finish the current delivery');
+  // Prefer the approved quarry for the first real delivery, draining any
+  // remainder first. Existing trips, demand and every dispatch guard still apply.
+  const handoff =
+    !truck?.sourceId &&
+    state.quarryFreight?.find(
+      (h) => h.truckId === hauler.id && h.kind === 'autopilot' && h.phase === 'assigned'
+    );
+  const preferredSource =
+    handoff &&
+    ((state.units[handoff.sourceId]?.stock[handoff.itemId] ?? 0) > 0
+      ? handoff.sourceId
+      : handoff.replacementId);
   const { origin = { x: 0, z: 0 }, ground, power } = options;
   const active = [...sites, ...constructionPorts(state, sites)]
     .filter((s) => state.recovery?.['building:' + s.id]?.phase !== 'reserved')
@@ -328,7 +350,7 @@ export function freightDispatch(
   if (!goals.length && !needs.size && !builds.length)
     return wait(running ? 'orders supplied or using internal belts' : 'queue a powered recipe');
   const live = new Map(active.map((s) => [s.id, s]));
-  const { incoming, outgoing, space } = commitments(state, live, hauler.id, power);
+  const { incoming, outgoing, space, goalPickups } = commitments(state, live, hauler.id, power);
   const { inputBelts, downstream, pickup, outlets } = connections(state, live, outputs, options);
   const balance = (site: ProductionSite, item: string) =>
     (workAt(state, site.id)?.delivered[item] ?? state.units[site.id]?.stock[item] ?? 0) -
@@ -449,10 +471,9 @@ export function freightDispatch(
           goalInputs(state.units[source.id], item)
         );
       const scoped = !pickup(source, item);
-      // Keep batch surplus on the bench even when the target is full.
       const reserved = storageGoal(state.units[source.id], item)
         ? Infinity
-        : goalReserve(goals, source.id, item);
+        : goalReserve(goals, source.id, item, state, goalPickups);
       if (
         available <= 0 ||
         (scoped &&
@@ -524,11 +545,11 @@ export function freightDispatch(
       const reached = downstream(dest, item);
       for (const { source, available, scoped, reserved } of offers.get(item) ?? []) {
         const supply = routes
-          ? Math.min(available, goalReserve(routes, source.id, item))
+          ? Math.min(available, goalReserve(routes, source.id, item, state, goalPickups))
           : available - reserved;
         if (supply <= 0) continue;
         if (routes) {
-          if (goalBelt(state, source.id, site.id, item, true)) {
+          if (goalBelt(state, source.id, site.id, item, true, active)) {
             blocked = true;
             continue;
           }
@@ -587,11 +608,10 @@ export function freightDispatch(
           continue;
         }
         if (
-          !goals.length &&
-          ranks.size < 2 &&
-          truck?.sourceId === source.id &&
-          truck.destinationId === dest.id &&
-          truck.itemId === item
+          (!goals.length && ranks.size < 2 && truck?.sourceId === source.id &&
+            truck.destinationId === dest.id && truck.itemId === item) ||
+          (handoff && preferredSource === source.id && handoff.destinationId === dest.id &&
+            handoff.itemId === item)
         )
           return { job, status: 'Autopilot · ' + job.reason };
         const travel = (distance(truck?.motion?.position ?? home, a) + leg) / ROVER_DRIVE.speed;

@@ -151,3 +151,19 @@ it('refunds the exact payment when saving an upgrade fails', async () => {
   expect(buildings.placedBuildings.find((s) => s.id === 'tank')?.upgradeLevel).toBeUndefined();
   expect(await useInventoryStore().readConstructionPayments()).toEqual({});
 });
+
+it('does not buy an upgrade while recovery has reserved the tank', async () => {
+  const buildings = useBuildingStore(), production = useProductionStore();
+  expect(await production.transact(({ production: draft }) => {
+    unitFor(draft, 'depot').stock = { iron: 8, silicon: 3 };
+    (draft.recovery ??= {})['building:tank'] = {
+      id: 'building:tank', buildingId: 'tank', blueprintId: 'water_tank_01',
+      position: { x: 0, y: 0, z: 0 }, stock: {}, phase: 'reserved',
+      kit: { paidMaterials: { Iron: 1 } },
+    };
+    return '';
+  })).toBe(true);
+  expect(await buildings.upgradeStructure('tank')).toBe(false);
+  expect(buildings.placementError).toMatch(/dismantling/);
+  expect(production.data.units.depot.stock).toMatchObject({ iron: 8, silicon: 3 });
+});

@@ -1,3 +1,5 @@
+import { canUnseal, OPEN_SKY_AWARD } from '@/models/scene/Climate';
+import WorldManager from '@/models/terrain/WorldManager';
 import { reportOccupants } from '@/models/building/PressureDoors';
 import { makeOutfit, savedOutfit } from './Outfit';
 import { resident, type CrewRecipe } from '@/models/common/character/wardrobe.mjs';
@@ -7,7 +9,7 @@ import { crewCrowd, rigSlots, type CrewSample } from './CrewCrowd';
 import { isHabitatGlazed } from '@/models/building/HabitatLOD';
 import { visitRoute } from './DomeVisits';
 import { BLOCK, type Resident } from './Residents';
-import { crewRoute, turn, type CrewPose } from './CrewRoute';
+import { crewRoute, smooth, turn, type CrewPose } from './CrewRoute';
 import { TOWER, commute, trip } from './DistrictRoutes';
 import { useMachineStore } from '@/stores/machineStore';
 import { AssetContainer, LoadAssetContainerAsync, Scene } from '@babylonjs/core';
@@ -219,6 +221,9 @@ function createCrew(scene: Scene) {
   const gardens = new Map<string, PlacedBuildingData>();
   let time = colony.data.clock;
   const maxDistance = 120;
+  // Only animate a change of state once. Reuse the airlock take-off motion
+  // on the first safe excursion, but close the suit immediately on a breach.
+  const openedAt = new Map<number, number>();
   function locate(person: Resident, index: number, home: Home) {
     const { building, yaw, powered, opaque } = home;
     const p = building.position;
@@ -275,10 +280,24 @@ function createCrew(scene: Scene) {
     if (!camera) return;
     const distance2 = (camera.x - x) ** 2 + (camera.y - y) ** 2 + (camera.z - z) ** 2;
     if (distance2 > maxDistance ** 2) return;
+    const air = toRaw(colony.data.atmosphere);
+    if (air.awards >= OPEN_SKY_AWARD) {
+      const origin = WorldManager.getGlobalPlayerPosition();
+      if (canUnseal(air, { x: origin.x + x, z: origin.z + z })) {
+        const start = openedAt.get(person.id) ?? time - route.removal * 1.68;
+        openedAt.set(person.id, start);
+        route.removal = Math.max(route.removal, smooth((time - start) / 1.68));
+        if (route.removal >= 0.95) route.sealed = false;
+      } else openedAt.delete(person.id);
+    }
     return { person, index, route, x, y, z, distance2 };
   }
 
   function reconcile(roster: Resident[]) {
+    if (openedAt.size) {
+      const active = new Set(roster.map((person) => person.id));
+      for (const id of openedAt.keys()) if (!active.has(id)) openedAt.delete(id);
+    }
     homes.clear();
     gardens.clear();
     const camera = scene.activeCamera?.globalPosition;
@@ -328,6 +347,15 @@ function createCrew(scene: Scene) {
       }
     }
     const distant = samples.filter((s) => !residents.has(s.index));
+    // A resident arriving close to the camera needs the full rig to
+    // perform the helmet lift. Never present a featureless proxy head
+    // during streaming, however long an outfit takes to arrive.
+    for (const { index, route, person } of distant) {
+      if (selected.some((s) => s.index === index) && !failed.has(index % berths.length)) {
+        route.sealed = true;
+        openedAt.delete(person.id);
+      }
+    }
     if (!crowd && roster.length) crowd = crewCrowd(scene);
     crowd?.(distant, roster.length, residents.size, time);
   }
@@ -361,6 +389,7 @@ function createCrew(scene: Scene) {
         job: route.job,
         phase: route.phase,
         activity: route.activity,
+        sealed: route.sealed,
       };
       move(route.speed);
       if (pose) pose(route.speed, route.removal, route);

@@ -49,7 +49,8 @@ onBeforeUnmount(() => window.clearTimeout(clear));
       <summary>Level rewards</summary>
       <div class="help">
         +{{ discoveryXP }} XP per new species. Each powered lab with a researcher earns 1 XP every
-        {{ labSeconds }} seconds.
+        {{ labSeconds }} seconds. Outdoor planting unlocks at Bio 1 for pioneers, 3 for flowers and
+        fungi, 5 for vines and 7 for trees.
       </div>
       <div
         v-for="(stage, i) in stages"

@@ -3,6 +3,7 @@ import { validSplit, type Split } from './BranchFlow';
 import {
   recipeOutputs,
   CraftingRegistry,
+  recipeFitsProcessor,
   type ICraftingRecipe,
 } from '@/models/building/CraftingRecipe';
 
@@ -32,7 +33,7 @@ export interface FactoryBelt {
   delivered?: number;
   cargo?: { quantity: number; progress: number };
 }
-export type BayKind = 'mill' | 'press' | 'assembler';
+export type BayKind = NonNullable<ICraftingRecipe['factoryBay']>;
 export const MAX_UPCOMING_ORDERS = 32;
 export interface SupplyOrder {
   progress?: number;
@@ -107,9 +108,10 @@ export const bayCatalog: Record<
   },
 };
 
-export function bayForRecipe(recipeId: string): BayKind {
-  const recipe = CraftingRegistry.getById(recipeId);
+export function bayForRecipe(entry: string | ICraftingRecipe): BayKind {
+  const recipe = typeof entry === 'string' ? CraftingRegistry.getById(entry) : entry;
   if (!recipe) throw Error('Unknown production recipe.');
+  if (recipe.factoryBay) return recipe.factoryBay;
   switch (recipe.outputItemId) {
     case 'iron':
     case 'silicon':
@@ -127,6 +129,17 @@ export function bayForRecipe(recipeId: string): BayKind {
     default:
       return 'assembler';
   }
+}
+
+export function recipeFitsBay(
+  recipe: ICraftingRecipe | undefined,
+  kind: BayKind | undefined
+): recipe is ICraftingRecipe {
+  return (
+    !!recipe &&
+    recipeFitsProcessor(recipe, 'industrial_factory_01', true) &&
+    bayForRecipe(recipe) === kind
+  );
 }
 
 export function emptyBays(expanded = false): (FactoryBay | null)[] {
@@ -149,9 +162,9 @@ function inputs(recipe: ICraftingRecipe) {
 function recipesFor(bay: FactoryBay) {
   if (bay.recipeId) {
     const selected = CraftingRegistry.getById(bay.recipeId);
-    return selected ? [selected] : [];
+    return recipeFitsBay(selected, bay.kind) ? [selected] : [];
   }
-  return CraftingRegistry.getAllRecipes().filter((r) => bayForRecipe(r.id) === bay.kind);
+  return CraftingRegistry.getAllRecipes().filter((r) => recipeFitsBay(r, bay.kind));
 }
 
 /** Keep at most one batch at the intake. A larger output travels as
@@ -232,9 +245,9 @@ function validCargo(bays: Slots, belt: FactoryBelt): boolean {
     target = bays[belt.to];
   return CraftingRegistry.getAllRecipes().some((recipe) =>
     source
-      ? bayForRecipe(recipe.id) === source.kind &&
+      ? recipeFitsBay(recipe, source.kind) &&
         (recipeOutputs(recipe)[belt.item] ?? 0) >= cargo.quantity
-      : bayForRecipe(recipe.id) === target?.kind &&
+      : recipeFitsBay(recipe, target?.kind) &&
         Object.entries(recipe.inputs).some(
           ([name, q]) => ingredientId(name) === belt.item && q >= cargo.quantity
         )
@@ -277,8 +290,7 @@ export function validBays(
       return false;
     if (bay.recipeId === undefined) {
       if (bay.batches !== 0) return false;
-    } else if (!CraftingRegistry.getById(bay.recipeId) || bayForRecipe(bay.recipeId) !== bay.kind)
-      return false;
+    } else if (!recipeFitsBay(CraftingRegistry.getById(bay.recipeId), bay.kind)) return false;
     if (
       bay.pose !== undefined &&
       (!bay.pose ||

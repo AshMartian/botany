@@ -19,6 +19,9 @@ const shared = new Set([
   'hydroponics',
   'rover_pad',
   'polar_harvester',
+  'air_terminal',
+  'carbon_vault',
+  'solar_mirror',
 ]);
 // Sharing a Vector3 shares Babylon's dirty flag too. Computing the first
 // rotor used to clear the flag before the remaining hubs saw the new angle.

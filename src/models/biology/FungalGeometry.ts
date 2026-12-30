@@ -1,3 +1,4 @@
+import { bendTrunk, treeLimb } from './TreeLimb';
 import { lightGrove, lightGrowth, type Emitter } from './GroveLight';
 import { hostTrees, type Arbor } from './ClimbingVines';
 import { forestFloor } from './ForestFloor';
@@ -225,6 +226,9 @@ export function floweringCohort(root: TransformNode, h: Habitat, walks: readonly
   lightGrowth(mesh);
   return mesh;
 }
+const reserved = (x: number, y: number, z: number) =>
+  (z > 4.09 && Math.abs(x) < 1.95) || (y < 2.09 && inGardenPath(x, z));
+const clipped = (p: Vector3) => reserved(p.x, p.y, p.z);
 export function buildForest(root: TransformNode, genes: Lineage, glass = false) {
   const rand = alea(root.name + '/grove');
   const trunkBases: Vector3[] = [];
@@ -314,7 +318,7 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         polar(base, bend + twist * t, lean * h * t * (1 + 0.14 * Math.sin(8 * t)), h * t);
       const stations = [0, 0.035, 0.092, 0.17, 0.25, 0.34, 0.44, 0.55, 0.66, 0.78, 0.89, 1];
       const tree: Arbor = {
-        points: stations.map(stalk),
+        points: bendTrunk(stations.map(stalk), bend),
         radii: stations.map(
           (t) => girth * (0.1 + 0.91 * (1 - t) ** 0.85 + 1.08 * Math.exp(-t * 36))
         ),
@@ -327,7 +331,7 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         const yaw = bend + (tau * (j + shape() * 0.28)) / 5;
         const distance = girth * (2.8 + 1.2 * shape());
         const nodes = [
-          stalk(0.092),
+          tree.points[2],
           polar(base, yaw, girth * 0.76, 0.26),
           polar(base, yaw + 0.14, girth * 1.6, 0.085),
           polar(base, yaw - 0.19, distance, 0.003),
@@ -340,28 +344,31 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         const curvature = (shape() - 0.5) * 1.35;
         const span = h * (0.157 + shape() * 0.076);
         const lift = h * (0.13 + shape() * 0.119);
-        const branch = Array.from({ length: 7 }, (_, k) => {
-          const t = k / 6;
-          return polar(
-            fork,
-            yaw + curvature * t,
-            span * t,
-            lift * t * (0.73 + 0.27 * t + 0.12 * Math.sin(t * tau))
-          );
+        const end = polar(fork, yaw + curvature, span, lift);
+        const branch = treeLimb(trunks, tree, {
+          base: fork,
+          tip: end,
+          width: h * 0.019,
+          taper: h * 0.003,
+          phase: yaw + curvature * 3,
+          sides: 6,
+          steps: 6,
+          color: bark,
         });
-        const elbow = branch[3],
-          end = branch[6];
-        const radii = branch.map((_, k) => h * (0.003 + 0.016 * (1 - k / 6) ** 1.4));
-        tree.branches.push({ points: branch, radii });
-        trunks.vein(branch, radii, bark, 6);
+        const elbow = branch.points[4];
+        tree.branches.push(branch);
         crown(end, 1.24 + rand() * 0.83, 15);
         const twig = polar(elbow, yaw - 1, 0.1 * h, 0.062 * h);
-        trunks.vein(
-          [elbow, polar(elbow, yaw - 1.25, 0.047 * h, 0.016 * h), twig],
-          [0.054, 0.031, 0.011],
-          bark,
-          4
-        );
+        treeLimb(trunks, branch, {
+          base: elbow,
+          tip: twig,
+          width: Math.min(0.054, branch.radii[4] * 0.82),
+          taper: 0.009,
+          phase: yaw - 1.25,
+          sides: 4,
+          steps: 3,
+          color: bark,
+        });
         crown(twig, 1.12, 8);
         if (j % 3 === 0) {
           const length = Math.min(end.y - 0.3, 1.2 + rand() * 3.5);
@@ -446,8 +453,7 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
   if (trunks.count) {
     // Keep trailing vines and broad roots outside the planting pockets.
     // Bend the stem together with the leaves to avoid severing the vine.
-    for (const layer of [trunks, blooms, caps]) {
-      const p = layer.positions;
+    const constrain = (p: number[]) => {
       for (let i = 0; i < p.length; i += 3) {
         if (p[i + 1] < 2.06)
           for (const bed of plantingBeds) {
@@ -468,7 +474,15 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
           p[i + 2] *= k;
         }
       }
-    }
+    };
+    for (const layer of [trunks, blooms, caps]) constrain(layer.positions);
+    // Train the climbing supports in exactly the same local frame.
+    for (const tree of arbors)
+      for (const axis of [tree, ...tree.branches]) {
+        const points = axis.points.flatMap((p) => [p.x, p.y, p.z]);
+        constrain(points);
+        axis.points = axis.points.map((_, i) => Vector3.FromArray(points, 3 * i));
+      }
     // Reserve the swept volume of both seals and the connecting chamber,
     // including during the vertical growth animation of the canopy.
     for (const layer of [trunks, leaves, blooms, caps]) {
@@ -478,9 +492,7 @@ export function buildForest(root: TransformNode, genes: Lineage, glass = false) 
         let encroaches = false;
         for (let j = i; j < i + 3; j++) {
           const k = 3 * indices[j];
-          if (positions[k + 2] > 4.09 && Math.abs(positions[k]) < 1.95) encroaches = true;
-          if (positions[k + 1] < 2.09 && inGardenPath(positions[k], positions[k + 2]))
-            encroaches = true;
+          if (reserved(positions[k], positions[k + 1], positions[k + 2])) encroaches = true;
         }
         if (!encroaches) {
           indices[n++] = indices[i];
@@ -772,7 +784,17 @@ export function buildLivingDome(root: TransformNode, genes = lineage(root.name))
   fan.setEnabled(false);
   const grove = child(root, 'grove', v(0, 0.11, 0));
   const forest = buildForest(grove, genes);
-  hostTrees.set(root, forest.arbors);
+  // A fork cut by the airlock can still shade the grove, but cannot
+  // provide a continuous climbing route.
+  hostTrees.set(
+    root,
+    forest.arbors
+      .filter((tree) => !tree.points.some(clipped))
+      .map((tree) => ({
+        ...tree,
+        branches: tree.branches.filter((branch) => !branch.points.some(clipped)),
+      }))
+  );
   lightGrove(root, forest.arbors, forest.lamps, [floor, ...grove.getChildMeshes()]);
   function grow(
     progress: number,

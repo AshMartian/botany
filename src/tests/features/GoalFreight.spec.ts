@@ -282,6 +282,7 @@ it('holds intermediate parts for the final assembly even with a live outbound be
   const { state, unit, tick } = colony();
   unit('bench').goal = { recipeId: 'craft_solar_cell', batches: 1, remaining: 1, routes: [] };
   unit('bench').stock.silicon_wafer = 3;
+  unit('bench').produced = { silicon_wafer: 3 };
   state.lines = [belt('bench', 'store', 'silicon_wafer', true)];
   for (let i = 0; i < 10; i++) tick();
   expect(unit('bench').stock.silicon_wafer).toBe(2);
@@ -301,4 +302,49 @@ it('credits an earlier in-flight pickup after a source change and remembers a pa
   setManualFreight(unit('truck'));
   unit('truck').goalOptOut = true;
   expect(restoreProduction(JSON.parse(JSON.stringify(state))).units.truck.goalOptOut).toBe(true);
+});
+
+it('releases loaded goal cargo from the source reserve without releasing pending pickup stock', async () => {
+  const { state, unit, tick } = colony();
+  unit('bench').goal!.routes = [{ from: 'rig', to: 'mill', item: 'iron_ore', amount: 2 }];
+  unit('rig').stock.iron_ore = 2; // Two other units have already been loaded.
+  Object.assign(unit('helper'), { sourceId: 'rig', destinationId: 'mill', itemId: 'iron_ore',
+    autopilot: true, cargo: { itemId: 'iron_ore', quantity: 2, remaining: 0 } });
+  state.lines = [belt('rig', 'store', 'iron_ore', true)];
+  for (let i = 0; i < 5; i++) tick();
+  expect(unit('store').stock.iron_ore).toBe(2);
+  expect(unit('helper').cargo?.quantity).toBe(2);
+  expect(unit('bench').goal!.routes[0].amount).toBe(2);
+  settleGoalDelivery(state, 'rig', 'mill', 'iron_ore', 2);
+  expect(unit('bench').goal!.routes[0].amount).toBe(0);
+});
+
+it('does not mistake an incompatible saved Auto belt for a usable goal route', () => {
+  const { state } = colony();
+  state.lines = [belt('ice', 'mill', 'iron_ore', true)];
+  const sites: ProductionSite[] = [
+    { id: 'ice', blueprintId: 'polar_harvester_01', position: { x: 0, y: 0, z: 0 } },
+    { id: 'mill', blueprintId: 'refinery_01', position: { x: 10, y: 0, z: 0 } },
+  ];
+  expect(goalBelt(state, 'ice', 'mill', 'iron_ore', true, sites)).toBe(false);
+  state.lines[0].auto = false;
+  expect(goalBelt(state, 'ice', 'mill', 'iron_ore', true, sites)).toBe(true);
+});
+
+it('allows another haul to use stock left after a pending goal pickup', () => {
+  const { state, unit } = colony();
+  unit('bench').goal!.routes = [{ from: 'rig', to: 'mill', item: 'iron_ore', amount: 2 }];
+  unit('rig').stock.iron_ore = 4;
+  Object.assign(unit('helper'), { sourceId: 'rig', destinationId: 'mill', itemId: 'iron_ore',
+    autopilot: true, dispatchQuantity: 2 });
+  Object.assign(unit('other'), { recipeId: 'refine_iron_ore', batches: 1 });
+  const sites: ProductionSite[] = [
+    { id: 'truck', blueprintId: 'hauler_01', position: { x: 0, y: 0, z: 0 } },
+    { id: 'helper', blueprintId: 'hauler_01', position: { x: -5, y: 0, z: 0 } },
+    { id: 'rig', blueprintId: 'excavator_01', position: { x: -10, y: 0, z: 0 } },
+    { id: 'mill', blueprintId: 'refinery_01', position: { x: 10, y: 0, z: 0 } },
+    { id: 'other', blueprintId: 'refinery_01', position: { x: 20, y: 0, z: 0 } },
+    { id: 'bench', blueprintId: 'replicator_01', position: { x: 30, y: 0, z: 0 } },
+  ];
+  expect(freightDispatch(state, sites, sites[0]).job).toMatchObject({ sourceId: 'rig', destinationId: 'other', itemId: 'iron_ore', quantity: 2 });
 });
