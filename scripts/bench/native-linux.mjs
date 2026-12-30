@@ -18,6 +18,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const options = {
   binary: '',
   driver: 'tauri-driver',
+  webdriver: '',
   build: 'dist-app',
   output: 'benchmark-results/native-linux',
   repeats: 3,
@@ -54,6 +55,7 @@ assert(
 );
 assert(options.binary, 'Provide the actual release executable with --binary=PATH');
 options.binary = path.resolve(options.binary);
+const appImage = /\.appimage$/i.test(options.binary);
 const output = path.resolve(options.output);
 await mkdir(output, { recursive: true });
 const assets = await fixtureAssets();
@@ -73,6 +75,7 @@ try {
   /* Use an explicitly supplied desktop environment. */
 }
 sessionEnv.GDK_BACKEND = 'x11';
+if (appImage) sessionEnv.APPIMAGELAUNCHER_DISABLE = '1';
 assert(
   sessionEnv.DISPLAY,
   'A real graphical display is required; do not silently use Xvfb/software rendering'
@@ -131,6 +134,7 @@ async function nativePage(label) {
       String(nativePort),
       '--native-host',
       '127.0.0.1',
+      ...(options.webdriver ? ['--native-driver', path.resolve(options.webdriver)] : []),
     ],
     {
       env: {
@@ -179,7 +183,13 @@ async function nativePage(label) {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         capabilities: {
-          alwaysMatch: { browserName: 'wry', 'tauri:options': { application: options.binary } },
+          alwaysMatch: {
+            browserName: 'wry',
+            'tauri:options': {
+              application: options.binary,
+              args: appImage ? ['--appimage-extract-and-run'] : [],
+            },
+          },
         },
       }),
     });
