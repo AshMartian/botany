@@ -291,7 +291,7 @@ function remember(value: string | number | boolean) {
         </button>
         <button
           v-if="feed.id === 'water'"
-          aria-label="Connect a Water Tank"
+          aria-label="Connect a water pipe"
           @click="$emit('connect', 'pipe', false, 'water')"
         >
           <WorldBuildIcon name="pipe" />Pipe
