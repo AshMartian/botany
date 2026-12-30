@@ -216,8 +216,6 @@ export function quoteLine(
       ![TANK, PIPE].includes(a.blueprintId)
     )
       return 'Connect a Water Tank or water junction to the Refinery.';
-    if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
-      return 'Pumps need a junction or tank between them.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
       return b.blueprintId === 'refinery_01'
         ? 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
