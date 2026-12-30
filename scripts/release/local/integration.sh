@@ -51,7 +51,7 @@ advance_checkout() (
   cd "$repo" || return 1
   export LC_ALL=C GIT_LITERAL_PATHSPECS=1
   local path save="" result=0
-  local -a files=()
+  local -a files=() carry=()
   git diff --no-renames --name-only -z --diff-filter=M "$base" "$rev" > "$tmp/incoming" || return 1
   git diff --no-renames --name-only -z --diff-filter=M > "$tmp/modified" || return 1
   mapfile -d '' -t files < <(comm -z -12 <(sort -z "$tmp/incoming") <(sort -z "$tmp/modified"))
@@ -68,8 +68,14 @@ advance_checkout() (
       mkdir -p "$save/original/$(dirname -- "$path")" "$save/next/$(dirname -- "$path")" || return 1
       cp -p -- "$path" "$save/original/$path" || return 1
       git show "$rev:$path" > "$save/next/$path" || return 1
+      # Another agent may have submitted the very same edit. Keep it in
+      # local.patch for rollback, but never apply it twice on success.
+      if ! git diff --quiet "$rev" -- "$path"; then carry+=("$path"); fi
     done
-    (cd "$save/next" && git apply --whitespace=nowarn "$save/local.patch") || return 1
+    if (( ${#carry[@]} )); then
+      git diff --no-ext-diff --no-textconv --binary -- "${carry[@]}" > "$save/next.patch" || return 1
+      (cd "$save/next" && git apply --whitespace=nowarn "$save/next.patch") || return 1
+    fi
     for path in "${files[@]}"; do
       git show "$base:$path" > "$save/base" || return 1
       git show "$rev:$path" > "$save/rev" || return 1
@@ -80,16 +86,21 @@ advance_checkout() (
     require_main && check_current checkout || return 1
     # Keep a durable recovery copy if interrupted. Git applies the patch
     # without staging, and refuses to overwrite conflicting intervening edits.
+    restore_checkout() {
+      local patch="$save/local.patch"
+      if [[ $(main_head) == "$rev" ]]; then patch="$save/next.patch"; fi
+      [[ ! -s "$patch" ]] || git apply --whitespace=nowarn "$patch" || {
+        echo "Restore edits from $save" >&2
+        return 1
+      }
+    }
     git apply --reverse --whitespace=nowarn "$save/local.patch" || return 1
-    trap 'git apply --whitespace=nowarn "$save/local.patch" || echo "Restore edits from $save" >&2' EXIT
+    trap restore_checkout EXIT
   fi
   TERRAFORM_PROMOTING=1 git merge --ff-only --no-overwrite-ignore "$rev" || result=$?
   if [[ -n "$save" ]]; then
     trap - EXIT
-    git apply --whitespace=nowarn "$save/local.patch" || {
-      echo "Restore edits from $save" >&2
-      return 1
-    }
+    restore_checkout || return 1
     local expected=original
     if [[ $(main_head) == "$rev" ]]; then expected=next; fi
     for path in "${files[@]}"; do
