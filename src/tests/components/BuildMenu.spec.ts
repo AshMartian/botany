@@ -249,6 +249,48 @@ describe('BuildMenu.vue', () => {
     expect(getByRole('button', { name: 'Close build menu' })).toBeInTheDocument();
   });
 
+  test('opens furniture and its real processor dependency without leaving the crafting drawer', async () => {
+    const { getByTestId, getByRole, queryByTestId, buildingStore } = renderBuildMenu({
+      items: [makeRegolithStack(5)],
+    });
+    await fireEvent.click(getByTestId('tab-craft'));
+    await fireEvent.click(getByTestId('catalog-recipes'));
+    await fireEvent.update(getByRole('searchbox', { name: 'Search recipe book' }), 'couch');
+    await fireEvent.click(getByTestId('decor-sofa'));
+    expect(getByTestId('book-item')).toHaveTextContent('Sofa');
+    expect(getByTestId('ingredient-alloy_frame')).toHaveTextContent('0 / 1');
+    await fireEvent.click(getByTestId('ingredient-fiber_roll'));
+    expect(getByTestId('machine-bill-replicator_01')).toHaveTextContent('Replicator');
+    expect(queryByTestId('book-craft')).toBeNull();
+    await fireEvent.keyDown(window, { key: 'Escape' });
+    expect(getByTestId('book-item')).toHaveTextContent('Sofa');
+    await fireEvent.click(getByTestId('recipe-back'));
+    expect(getByRole('searchbox', { name: 'Search recipe book' })).toHaveValue('couch');
+    await fireEvent.click(getByTestId('recipe-back'));
+    expect(buildingStore.activeTab).toBe('craft');
+    expect(queryByTestId('recipe-book')).toBeNull();
+    expect(buildingStore.isBuildModeActive).toBe(true);
+  });
+
+  test('can spend a partial batch on a suggested order while preserving explicit batch sizes', async () => {
+    const iron = { ...productionItem('iron', 3), stackId: 'iron-stack', position: { type: 'inventory' as const, index: 0 } };
+    const { getByTestId, getByLabelText, buildingStore } = renderBuildMenu({ items: [iron] });
+    await fireEvent.click(getByTestId('tab-craft'));
+    await fireEvent.click(getByTestId('inspect-recipe-craft_power_core'));
+    await fireEvent.click(getByLabelText('More batches'));
+    await fireEvent.click(getByTestId('ingredient-wire'));
+    expect(getByTestId('book-craft')).toHaveTextContent('Craft 3 Wire now');
+    await fireEvent.click(getByLabelText('More batches'));
+    expect(getByTestId('book-craft')).toBeDisabled();
+    await fireEvent.click(getByLabelText('Fewer batches'));
+    expect(getByTestId('book-craft')).toBeDisabled();
+    await fireEvent.click(getByLabelText('Fewer batches'));
+    await fireEvent.click(getByTestId('book-craft'));
+    await waitFor(() => expect(buildingStore.getResourceCount('Wire')).toBe(3));
+    expect(buildingStore.getResourceCount('Iron')).toBe(1);
+    expect(getByTestId('book-craft')).toBeDisabled();
+  });
+
   test('closes menu on Escape key and backdrop click', async () => {
     const { getByTestId, buildingStore } = renderBuildMenu({ isBuildModeActive: true });
 

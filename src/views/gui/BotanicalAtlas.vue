@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import PlantLimits from './PlantLimits.vue';
 import { kindOf, plantKinds, originKinds, validFlower } from '@/models/biology/FlowerGenes';
 import { parts, defaultLight } from '@/models/biology/PlantArt';
 import { indexPlants, type Species, progress } from '@/models/biology/Botany';
@@ -35,16 +36,19 @@ const catalogue = computed(() => {
 });
 const all = computed(() => Object.values(catalogue.value).reverse());
 const categories = computed(() =>
-  ['all', ...plantKinds].map((id) => ({
+  ['all', ...plantKinds, 'pioneer'].map((id) => ({
     id,
-    count: all.value.filter((e) => id === 'all' || kindOf(e.genes) === id).length,
+    count: all.value.filter(
+      (e) => id === 'all' || (e.genes.pioneer ? 'pioneer' : kindOf(e.genes)) === id
+    ).length,
   }))
 );
 const matches = computed(() =>
   all.value.filter(
     (e) =>
-      (filter.value === 'all' || kindOf(e.genes) === filter.value) &&
-      [e.genes.name, e.original, ...originKinds(e.genes)]
+      (filter.value === 'all' ||
+        (e.genes.pioneer ? 'pioneer' : kindOf(e.genes)) === filter.value) &&
+      [e.genes.name, e.original, e.genes.pioneer, ...originKinds(e.genes)]
         .join(' ')
         .toLowerCase()
         .includes(query.value.trim().toLowerCase())
@@ -67,7 +71,7 @@ const source = {
   offspring: 'Natural offspring',
   saved: 'Recovered variety',
 };
-const canName = computed(() => active.value?.source === 'lab' && (bio.value?.research ?? 0) >= 96);
+const canName = computed(() => active.value?.source === 'lab' && (bio.value?.research ?? 0) >= 18);
 watch(
   [filter, query],
   () => {
@@ -214,7 +218,7 @@ onMounted(() => {
               >{{ source[active.source] }} · Gen {{ active.genes.generation }}</span
             >
             <h3>{{ active.genes.name }}</h3>
-            <p>{{ originKinds(active.genes).join(' × ') }}</p>
+            <p>{{ active.genes.pioneer ?? originKinds(active.genes).join(' × ') }}</p>
             <form v-if="canName" @submit.prevent="rename">
               <label
                 >Species name<input
@@ -244,6 +248,7 @@ onMounted(() => {
               </div>
               <p v-if="message" role="status">{{ message }}</p>
             </form>
+            <PlantLimits :genes="active.genes" />
             <dl>
               <div>
                 <dt>Size</dt>

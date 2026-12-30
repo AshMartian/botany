@@ -73,6 +73,16 @@ async function toggle() {
     busy.value = false;
   }
 }
+async function park() {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    await production.clearRoute(props.id);
+    feedback.value = production.message;
+  } finally {
+    busy.value = false;
+  }
+}
 </script>
 <template>
   <section class="dispatch" aria-label="Hauler dispatch">
@@ -131,6 +141,13 @@ async function toggle() {
         @click="toggle"
       >
         <WorldBuildIcon name="robot" />{{ toggleLabel }}
+      </button>
+      <button
+        v-if="assigned && !auto"
+        :disabled="busy || !!cargo || onRoad || !production.ready"
+        @click="park"
+      >
+        <WorldBuildIcon name="pause" />Park truck
       </button>
     </div>
     <p v-if="feedback" role="status">{{ feedback }}</p>
@@ -215,7 +232,10 @@ async function toggle() {
   border-top: 3px solid var(--accent);
 }
 .actions button {
-  flex: 1;
+  flex: 1 1 96px;
+}
+.actions {
+  flex-wrap: wrap;
 }
 @media (pointer: coarse), (max-width: 820px) {
   .dispatch {

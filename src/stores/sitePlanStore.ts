@@ -1,3 +1,4 @@
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { allLines, planningSites } from '@/models/machines/Worksite';
 import WorldManager from '@/models/terrain/WorldManager';
 import { sameFork, validSplit, type Split } from '@/models/machines/BranchFlow';
@@ -71,6 +72,8 @@ export const useSitePlanStore = defineStore('sitePlan', {
           if (!sites.some((b) => b.id === draft.from) || !sites.some((b) => b.id === draft.to))
             throw Error('Plan the run until both ports are built.');
           if (quote.issue) throw new Error(quote.issue);
+          const autoIssue = !editId && newAutoBeltIssue(draft, sites);
+          if (autoIssue) throw new Error(autoIssue);
           if (
             [draft.from, draft.to].some(
               (id) => state.production.recovery?.['building:' + id]?.phase === 'reserved'

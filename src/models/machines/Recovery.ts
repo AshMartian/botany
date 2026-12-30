@@ -1,10 +1,31 @@
 import type { WorldPoint } from './Spatial';
+import { structureUpgradeStages } from '@/models/building/StructureUpgrades';
+
+export type RecoveryMode = 'pack' | 'salvage';
+
+/** A serial number on the inventory kit refers to this durable record. The
+ * item never carries its own copy of the paid bill or machine state. */
+export interface PackedBuilding {
+  paidMaterials: Record<string, number>;
+  upgradeLevel?: number;
+  condition?: number;
+  energyWh?: number;
+  expanded?: true;
+  chargeKwh?: number;
+  deployedAs?: string;
+}
+
+export function packedClaimId(itemId?: string) {
+  return itemId?.startsWith('packed:') ? itemId.slice('packed:'.length) : undefined;
+}
+
 export interface RecoveryClaim {
   id: string;
   buildingId: string;
   blueprintId: string;
   position: WorldPoint;
   stock: Record<string, number>;
+  kit?: PackedBuilding;
   phase: 'reserved' | 'ready' | 'claimed';
 }
 export function salvageQuote(
@@ -13,13 +34,52 @@ export function salvageQuote(
 ): Record<string, number> {
   const stock: Record<string, number> = {};
   for (const [name, q] of Object.entries(paid ?? {})) {
-    if (!Number.isFinite(q) || !Number.isInteger(q) || q < 0)
-      throw new Error('Invalid paid-material record.');
+    if (!Number.isSafeInteger(q) || q < 0) throw new Error('Invalid paid-material record.');
     const amount = Math.floor(q * 0.5);
     if (amount) stock[resolve(name)] = (stock[resolve(name)] ?? 0) + amount;
   }
   return stock;
 }
+
+function validKit(c: RecoveryClaim, kit: PackedBuilding) {
+  const optionalAmount = (v: number | undefined, max: number) =>
+    v === undefined || (Number.isFinite(v) && v >= 0 && v <= max);
+  const stages = structureUpgradeStages(c.blueprintId);
+  const level = kit?.upgradeLevel;
+  const upgradePaid =
+    level === undefined ||
+    (Number.isSafeInteger(level) &&
+      level >= 0 &&
+      !!stages &&
+      level < stages.length &&
+      Object.entries(
+        stages.slice(1, level + 1).reduce<Record<string, number>>((cost, stage) => {
+          for (const [item, amount] of Object.entries(stage.cost))
+            cost[item] = (cost[item] ?? 0) + amount;
+          return cost;
+        }, {})
+      ).every(([item, amount]) => (kit.paidMaterials?.[item] ?? 0) >= amount));
+  return (
+    !!kit &&
+    c.id === 'building:' + c.buildingId &&
+    !Object.keys(c.stock).length &&
+    !!kit.paidMaterials &&
+    typeof kit.paidMaterials === 'object' &&
+    !Array.isArray(kit.paidMaterials) &&
+    Object.values(kit.paidMaterials).every((q) => Number.isSafeInteger(q) && q >= 0) &&
+    upgradePaid &&
+    optionalAmount(kit.condition, 100) &&
+    optionalAmount(kit.energyWh, 200) &&
+    (kit.energyWh === undefined || c.blueprintId === 'hauler_01') &&
+    (kit.expanded === undefined ||
+      (kit.expanded === true && c.blueprintId === 'industrial_factory_01')) &&
+    (kit.chargeKwh === undefined ||
+      (c.blueprintId === 'industrial_factory_01' && optionalAmount(kit.chargeKwh, 0.25))) &&
+    (kit.deployedAs === undefined ||
+      (c.phase === 'claimed' && typeof kit.deployedAs === 'string' && !!kit.deployedAs))
+  );
+}
+
 export function validRecovery(value: unknown): value is RecoveryClaim {
   const c = value as RecoveryClaim;
   return (
@@ -33,6 +93,7 @@ export function validRecovery(value: unknown): value is RecoveryClaim {
     !!c.stock &&
     typeof c.stock === 'object' &&
     !Array.isArray(c.stock) &&
-    Object.values(c.stock).every((q) => Number.isInteger(q) && q > 0)
+    Object.values(c.stock).every((q) => Number.isSafeInteger(q) && q > 0) &&
+    (c.kit === undefined || validKit(c, c.kit))
   );
 }

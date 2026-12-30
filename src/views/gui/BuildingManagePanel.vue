@@ -16,6 +16,7 @@ import MachineIdentity from './MachineIdentity.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
 import ServicePanel from './ServicePanel.vue';
 import RecoveryPanel from './RecoveryPanel.vue';
+import RecoveryActions from './RecoveryActions.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
 const props = defineProps<{ site: PlacedBuildingData }>();
@@ -42,15 +43,6 @@ async function upgrade() {
   }
 }
 const pending = ref(false);
-async function dismantle() {
-  if (!quote.value || pending.value) return;
-  pending.value = true;
-  try {
-    await recovery.dismantle(props.site.id);
-  } finally {
-    pending.value = false;
-  }
-}
 </script>
 <template>
   <section aria-label="Building management">
@@ -95,18 +87,15 @@ async function dismantle() {
     <details>
       <summary>Recover and dismantle</summary>
       <template v-if="quote">
-        <p data-testid="salvage-quote">{{ quote.recover }} {{ quote.lost }}</p>
         <small v-if="quote.links"
-          >Removes {{ quote.links }} {{ quote.links === 1 ? 'connection' : 'connections' }}.</small
+          >Disconnect {{ quote.links }} {{ quote.links === 1 ? 'connection' : 'connections' }} first.</small
         >
-        <small>Earthworks are excluded.</small>
-        <button
-          class="danger"
-          :disabled="pending || recovery.busy || !production.ready"
-          @click="dismantle"
-        >
-          Confirm dismantling
-        </button>
+        <RecoveryActions :building-id="site.id">
+          <template #salvage-quote>
+            <p data-testid="salvage-preview">{{ quote.recover }} {{ quote.lost }}</p>
+            <small>Earthworks are excluded.</small>
+          </template>
+        </RecoveryActions>
       </template>
       <p v-else role="alert">Check the payment record before dismantling.</p>
       <p role="status">{{ recovery.message }}</p>
@@ -138,12 +127,5 @@ summary {
 small {
   display: block;
   color: #c0d5de;
-}
-details button.danger {
-  margin-top: 6px;
-  color: #ffd2b8;
-  background: #452a27;
-  border: 1px solid #a96859;
-  border-radius: 7px;
 }
 </style>

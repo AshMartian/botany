@@ -26,7 +26,10 @@ test('quote every design, build the first processor and collect a timed batch in
         name: d.name,
         materials: Object.keys(b.configuredBlueprint(d).resourceCost),
       })),
-      recipes: b.availableRecipes.length,
+      recipes: b.availableRecipes.filter(
+        (r: { automationOnly?: string }) =>
+          !r.automationOnly || r.automationOnly === 'replicator_01'
+      ).length,
       items: (await import(pp)).productionItemIds().length,
     };
   });

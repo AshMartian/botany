@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+ <defs><linearGradient id="wool" x1="0" y1="0" x2=".52" y2=".7"><stop stop-color="#c38a4b"/><stop offset=".35" stop-color="#fff4bf"/><stop offset=".75" stop-color="#deb878"/><stop offset="1" stop-color="#925a38"/></linearGradient></defs>
+ <g transform="rotate(-29 48 48)">
+ <path fill="url(#wool)" d="M21 19H75C96 19 96 75 75 75H21Z"/>
+ <g fill="none" stroke="#524b42" stroke-opacity=".35" stroke-width="1.7">
+ <path id="rib" d="M27 19C48 19 48 75 27 75"/>
+ <use href="#rib" x="5"/><use href="#rib" x="10"/><use href="#rib" x="15"/><use href="#rib" x="20"/><use href="#rib" x="25"/><use href="#rib" x="30"/><use href="#rib" x="35"/><use href="#rib" x="40"/><use href="#rib" x="45"/>
+ </g>
+ <path fill="#397e86" d="M42 19H54C75 19 75 75 54 75H42C63 75 63 19 42 19Z"/>
+ <path fill="#bafaff" d="M53 30H65L67 36H55Z"/>
+ <ellipse cx="21" cy="47" rx="16" ry="28" fill="#dbb179" stroke="#ffedc1" stroke-width="2"/>
+ <ellipse cx="21" cy="47" rx="12" ry="23" fill="none" stroke="#b08049" stroke-width="2"/>
+ <ellipse cx="21" cy="47" rx="7" ry="13" fill="#283747" stroke="#fff0c8" stroke-width="3"/>
+ </g>
+</svg>

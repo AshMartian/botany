@@ -1,6 +1,6 @@
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
 import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
-import { advanceOreTarget } from './OreTargets';
+import { advanceOreTarget, ORE_CYCLE_SECONDS } from './OreTargets';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import {
   advanceBoreFreight,
@@ -37,6 +37,15 @@ import {
 import { finishBuildFreight, validBuildFreight, type BuildFreight } from './BuildFreight';
 import { validUpcoming, type SupplyOrder } from './FactoryBays';
 import { allocateLoads } from './FactoryJunctions';
+import type { Operate, ToolSession } from './ToolControl';
+import {
+  advanceIndustry,
+  PLANET_INDUSTRY,
+  planetIndustry,
+  bufferMismatch,
+} from './PlanetIndustry';
+import { validQuarryOrders, type QuarryOrders } from './QuarryOrders';
+import { bill } from '@/models/building/BuildObject';
 import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
 import { validTransitPlans, type RoutePlan } from '@/models/building/TransitPlan';
 import type { FloorPlan } from '@/models/building/FloorPlan';
@@ -62,6 +71,7 @@ import {
 } from './FactoryFlow';
 import {
   emptyBays,
+  recipeFitsBay,
   ingredientId,
   validBays,
   type FactoryBay,
@@ -94,6 +104,7 @@ import {
   isRefineryRecipe,
   recipeOutputs,
   createCraftedItem,
+  recipeFitsProcessor,
   type CraftableItemId,
 } from '@/models/building/CraftingRecipe';
 import { WaterIce, FrozenCO2 } from '@/models/inventory/items';
@@ -116,6 +127,13 @@ import {
   type FreightOrder,
 } from './FreightOrders';
 import { freightDispatch, freightKey } from './FreightDispatch';
+import { haulDock, haulDrive } from './HaulEnvironment';
+import {
+  advanceQuarryFreight,
+  recordQuarryDelivery,
+  validQuarryFreight,
+  type QuarryHandoff,
+} from './QuarryFreight';
 import { planDockRoute, ROVER_DRIVE, type GroundEnvironment } from './GroundNavigation';
 import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 import { REGOLITH_CELL_CAPACITY, LEGACY_REGOLITH_CELL_CAPACITY } from './ResourceBudgets';
@@ -130,6 +148,7 @@ function deferPickup(unit: ProductionUnit, reason: string) {
 }
 
 export interface ProductionSite {
+  irrigatedLitres?: number;
   upgradeLevel?: number;
   parentDomeId?: string;
   floorPlan?: FloorPlan;
@@ -155,6 +174,10 @@ export interface ProductionNavigation {
   bore?: (id: string, state: ProductionState, rig: BorerState, power: number) => boolean;
   engineOrigin: Point2;
   ground: GroundEnvironment;
+  drivingId?: string;
+  control?: ToolSession;
+  operate?: Operate;
+  pinQuarry?: (point: Point2) => Promise<void>;
   /** Runtime terrain work is committed with the output; pure simulations can omit it. */
   excavate?: (site: ProductionSite, state: ProductionState) => boolean | ExcavationWorkResult;
   /** Terrain-backed live simulations move the rig to the shaft and home. */
@@ -187,6 +210,9 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   /** Durable collection evidence remains after transport empties the buffer. */
   produced?: Record<string, number>;
   recipeId?: string;
+  // Keep one outstanding batch for belts and hauler reservations. Only
+  // stand-alone processors have a repeat setting, never individual bays.
+  continuous?: true;
   batches: number;
   progress: number;
   status?: string;
@@ -200,6 +226,8 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   drill?: OreDrill;
   maintenanceTarget?: string;
   maintenanceProgress?: number;
+  /** Unspent powered seconds paid for by the last delivery. */
+  planetSeconds?: number;
 }
 import { validSurveyEquipment, type SurveyEquipmentState } from '../terrain/SurveyEquipment';
 
@@ -220,7 +248,13 @@ export interface ProductionState {
   groundSpent: Record<string, number>;
   groundCapacity?: Record<string, number>;
   completed: Record<string, number>;
+  /** Lifetime spent dry-ice canisters by machine. Kept when a buffer is emptied. */
+  ventedCoolant?: Record<string, number>;
+  /** Lifetime powered seconds by site. Climate receipts are committed separately. */
+  planetCycles?: Record<string, number>;
   hauled: number;
+  quarryFreight?: QuarryHandoff[];
+  quarries?: QuarryOrders;
   flightDeck?: { fuel: number; dispatch: boolean; flights: number; lastFlight?: string };
   supplyClaims?: Record<string, boolean>;
   waterCredits?: Record<string, WaterCredit>;
@@ -234,6 +268,7 @@ export function newProduction(): ProductionState {
 
 export const PRODUCTION_BLUEPRINTS = [
   ...bioStations,
+  ...PLANET_INDUSTRY.map((s) => s.id),
   'industrial_factory_01',
   'replicator_01',
   'refinery_01',
@@ -269,13 +304,24 @@ export { stockSize, usedCapacity, bufferCapacity } from './FactoryFlow';
 export function unitFor(state: ProductionState, id: string): ProductionUnit {
   return (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
 }
+
+/** Convert old repeating Replicator orders to the shared queue representation.
+ * An existing repeat selection wins; the in-flight batch and queued jobs stay intact. */
+export function migrateReplicatorRepeat(unit: ProductionUnit) {
+  if (!unit.continuous) return;
+  delete unit.continuous;
+  const recipe = unit.recipeId && CraftingRegistry.getById(unit.recipeId);
+  if (!recipe || recipe.retired || recipe.requiresFactory || recipe.poweredOnly) return;
+  unit.repeatRecipe ??= recipe.id;
+  unit.automatic = true;
+}
 export { PRODUCTION_CYCLE_SECONDS } from './ProcessorQueue';
-export function recipeInputs(recipeId: string): Record<string, number> {
+export function recipeInputs(recipeId: string, batches = 1): Record<string, number> {
   const recipe = CraftingRegistry.getById(recipeId);
   if (!recipe) throw new Error('Unknown production recipe.');
   if (recipe.retired) return {};
   return Object.fromEntries(
-    Object.entries(recipe.inputs).map(([name, quantity]) => {
+    Object.entries(bill(recipe, batches)).map(([name, quantity]) => {
       const id = ingredientId(name);
       if (!productionItemIds().includes(id)) throw new Error(`No production source for ${name}.`);
       return [id, quantity];
@@ -304,6 +350,7 @@ function advanceOrder(
   capacity: number,
   colonyLevel: number,
   efficiency: number,
+  site: ProductionSite,
   index?: number,
   factoryPowered = false
 ) {
@@ -331,6 +378,16 @@ function advanceOrder(
     !isRefineryRecipe(recipe.id)
   ) {
     order.status = 'Requires a powered industrial factory bay';
+    return;
+  }
+  if (
+    index === undefined
+      ? !recipeFitsProcessor(recipe, site.blueprintId) &&
+        !(site.blueprintId === 'replicator_01' && isRefineryRecipe(recipe.id))
+      : !recipeFitsBay(recipe, unit.bays?.[index]?.kind)
+  ) {
+    order.status = 'Recipe requires different machinery';
+    order.progress = 0;
     return;
   }
   if (recipe.level && colonyLevel < recipe.level) {
@@ -376,6 +433,10 @@ function advanceOrder(
       order.received[id] -= quantity;
       if (!order.received[id]) delete order.received[id];
     } else unit.stock[id] -= quantity;
+    if (id === 'frozen_co2') {
+      const spent = (state.ventedCoolant ??= {});
+      spent[site.id] = (spent[site.id] ?? 0) + quantity;
+    }
   }
   for (const { id, quantity, paths } of outputs) {
     if (paths) {
@@ -386,7 +447,7 @@ function advanceOrder(
   wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   if (order === unit && unit.supplyFor) finishGoalBatch(unit, recipe.id);
-  order.batches--;
+  if (index !== undefined || !unit.continuous) order.batches--;
   if (order === unit) delete unit.automatic;
   order.progress = 0;
   order.status = order.batches ? 'Processing' : 'Batch order complete';
@@ -417,7 +478,8 @@ export function advanceProduction(
   gridEfficiency = 1,
   energy?: FactoryAllocation,
   population?: Population,
-  drawWater?: (site: ProductionSite, unit: ProductionUnit) => void
+  drawWater?: (site: ProductionSite, unit: ProductionUnit) => void,
+  atTarget?: (blueprintId: string) => boolean
 ): void {
   finishBuildFreight(state, sites);
   const docks = constructionPorts(state, sites);
@@ -436,7 +498,8 @@ export function advanceProduction(
   }
   const origin = navigation?.engineOrigin ?? { x: 0, z: 0 };
   planGoals(state, sites, power, origin, colonyLevel);
-  advanceTransfers(state, live, power, gridEfficiency, energy);
+  advanceTransfers(state, live, power, gridEfficiency, energy, atTarget);
+  advanceQuarryFreight(state, live);
   advanceBiology(state, sites, power, origin, population);
   const pads: ServicePad[] = sites
     .filter(
@@ -469,6 +532,7 @@ export function advanceProduction(
       continue;
     if (state.recovery?.['building:' + site.id]?.phase === 'reserved') continue;
     const unit = unitFor(state, site.id);
+    if (site.blueprintId === 'replicator_01') migrateReplicatorRepeat(unit);
     if (site.blueprintId === 'storage_depot_01') {
       unit.status = 'Storage ready';
       continue;
@@ -518,11 +582,17 @@ export function advanceProduction(
       )
     )
       continue;
+    const industry = planetIndustry(site.blueprintId);
+    if (industry) {
+      advanceIndustry(state, site.id, industry, unit, efficiency, !!atTarget?.(industry.id));
+      continue;
+    }
     if (site.blueprintId === 'rover_pad_01') {
       const center = worldPosition(site, origin);
       const targets = sites
         .filter(
           (s) =>
+            s.id !== navigation?.drivingId &&
             state.recovery?.['building:' + s.id]?.phase !== 'reserved' &&
             [
               'industrial_factory_01',
@@ -620,6 +690,7 @@ export function advanceProduction(
             bufferCapacity(site.blueprintId),
             colonyLevel,
             efficiency,
+            site,
             index,
             site.blueprintId === 'industrial_factory_01' &&
               site.factoryLayout === 1 &&
@@ -641,14 +712,15 @@ export function advanceProduction(
           undefined,
           bufferCapacity(site.blueprintId),
           colonyLevel,
-          efficiency
+          efficiency,
+          site
         );
     } else if (site.blueprintId === 'hauler_01') {
       if (!navigation) {
         unit.status = 'Ground navigation unavailable · cargo retained';
         continue;
       }
-      const home = worldPosition(site, navigation.engineOrigin);
+      const drive = haulDrive(state, sites, site, navigation);
       const port = (endpoint?: ProductionSite): CargoPort | undefined => {
         if (
           !endpoint ||
@@ -684,56 +756,13 @@ export function advanceProduction(
         return {
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
-          dock: {
-            x: dockPosition.x,
-            z: dockPosition.z,
-            radius: BuildRegistry.getById(dockSite.blueprintId)?.footprintRadius ?? 2,
-          },
+          dock: haulDock(endpoint, live, navigation.engineOrigin),
           stock: unitFor(state, endpoint.id).stock,
           capacity:
             bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
       };
-      const obstacles = [...sites, ...docks]
-        .filter((other) => other.id !== site.id && !state.lineSites?.[other.id])
-        .map((other) => {
-          const driving =
-            other.blueprintId === 'hauler_01' ? state.units[other.id]?.motion : undefined;
-          const point = driving?.position ?? worldPosition(other, navigation.engineOrigin);
-          return {
-            id: other.id,
-            mobile: other.blueprintId === 'hauler_01',
-            onLane: driving?.path[driving.waypoint]?.lane,
-            y: point.y,
-            x: point.x,
-            z: point.z,
-            radius: state.worksites?.[other.id]
-              ? workRadius(state.worksites[other.id].building)
-              : other.blueprintId === 'hauler_01'
-                ? ROVER_DRIVE.radius
-                : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2),
-          };
-        });
-      const drive = {
-        home,
-        heading: site.rotation
-          ? Math.atan2(
-              2 * (site.rotation.w * site.rotation.y + site.rotation.x * site.rotation.z),
-              1 - 2 * (site.rotation.x ** 2 + site.rotation.y ** 2)
-            )
-          : 0,
-        environment: {
-          ...navigation.ground,
-          roads: state.roads ?? navigation.ground.roads,
-          vehicleId: site.id,
-          obstacles: [
-            ...obstacles,
-            ...navigation.ground.obstacles,
-            ...drillApproaches(sites, state, navigation, unit.motion?.position ?? home),
-          ],
-          bounds: { center: home, radius: ROVER_DRIVE.range },
-        },
-      };
+      drive.environment.obstacles.push(...drillApproaches(sites, state, navigation, unit.motion?.position ?? drive.home));
       const sourceBorer = state.units[unit.sourceId ?? '']?.borer;
       const reserveWh = sourceBorer?.truckId === site.id ? BORE_SERVICE_WH : 0;
       if (!unit.motion?.bore && advanceRoverService(unit, drive, pads, serviceBudgets, reserveWh)) {
@@ -777,12 +806,22 @@ export function advanceProduction(
         unit.status = 'Choose a supported cargo resource';
         continue;
       }
+      const destination = live.get(unit.destinationId ?? '');
+      const mismatch = destination && itemId && bufferMismatch(destination.blueprintId, itemId);
+      if (mismatch) {
+        unit.status = mismatch;
+        continue;
+      }
       const context = {
         ...drive,
         source: port(live.get(unit.sourceId ?? '')),
-        destination: port(live.get(unit.destinationId ?? '')),
+        destination: port(destination),
         itemId,
-        pickupLimit: unit.autopilot ? unit.dispatchQuantity : manualGoalLimit(state, unit),
+        // Preserve climate gating and cap manual storage-target pickups.
+        pickupLimit:
+          destination && planetIndustry(destination.blueprintId) && atTarget?.(destination.blueprintId)
+            ? 0
+            : unit.autopilot ? unit.dispatchQuantity : manualGoalLimit(state, unit),
       };
       // Check the second leg before taking physical custody. A truck can
       // choose a different job while empty, never with a load on board.
@@ -813,7 +852,10 @@ export function advanceProduction(
       if (delivered && payload?.borerId && payload.borerId === unit.sourceId && sourceBorer)
         sourceBorer.delivered += delivered;
       if (sourceBorer?.truckId === site.id && unit.boreRecall) finishBoreRecall(unit, sourceBorer);
-      if (delivered) finishAutoDelivery(unit);
+      if (delivered) {
+        recordQuarryDelivery(state, site.id, unit);
+        finishAutoDelivery(unit);
+      }
       else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
       else if (dispatch && !unit.cargo && motion?.phase === 'to-source' && !motion.path.length)
         deferPickup(unit, unit.status ?? 'Pickup blocked');
@@ -837,6 +879,59 @@ export function advanceProduction(
     } else {
       if (stockSize(unit.stock) >= bufferCapacity(site.blueprintId)) {
         unit.status = 'Output buffer full';
+        continue;
+      }
+      const control =
+        site.blueprintId === 'excavator_01' && navigation?.control?.id === site.id
+          ? navigation.control
+          : undefined;
+      // A previously dispatched drill owns any paid load until it reaches the dock.
+      // Return it before accepting a direct manual shot at the same vein.
+      if (control && unit.drill && unit.oreDepositId) {
+        unit.drill.phase = 'return';
+        const unloaded = advanceDrill(site, state, unit, navigation, efficiency, live);
+        if (unloaded) {
+          storeOutput(unit, unloaded, 1);
+          wear(unit, 100 / 720);
+          advanceOreTarget(site, state.ore, unit);
+        }
+        continue;
+      }
+      if (control && !control.shot) {
+        unit.progress = Math.min(5, unit.progress + efficiency);
+        unit.status = unit.progress === 5 ? 'Tool ready' : 'Charging tool';
+        continue;
+      }
+      if (control && site.blueprintId === 'excavator_01' && unit.oreDepositId) {
+        if (control && control.shot?.tool !== 'vein') {
+          control.result = { status: 'Vein assignment changed' };
+          continue;
+        }
+        const deposit = advanceOreTarget(site, state.ore, unit);
+        if (!deposit) continue;
+        unit.progress += efficiency;
+        if (
+          !unit.status ||
+          /^(Paused|Output buffer full|Deposit exhausted|Ore reserve exhausted)/.test(unit.status)
+        )
+          unit.status = 'Preparing ore work cycle';
+        if (unit.progress + 1e-9 < ORE_CYCLE_SECONDS) continue;
+        const beforeSpent = deposit.spent;
+        const result = navigation?.mineOre?.(site, state);
+        unit.status = result?.status ?? 'Ore workface unavailable · waiting for terrain';
+        if (control) control.result = { status: unit.status, credited: !!result?.itemId };
+        unit.progress = 0;
+        if (result?.itemId) {
+          if (
+            result.itemId !== deposit.itemId ||
+            unit.oreDepositId !== deposit.id ||
+            state.ore?.deposits[deposit.id]?.spent !== beforeSpent + 1
+          )
+            throw new Error('Ore output requires one committed reserve debit.');
+          storeOutput(unit, result.itemId, 1);
+          wear(unit, 100 / 720);
+          advanceOreTarget(site, state.ore, unit);
+        }
         continue;
       }
       if (unit.goalDrill?.held && unit.drill?.phase !== 'return') {
@@ -886,7 +981,12 @@ export function advanceProduction(
       )
         unit.status = `Collecting ${kind}`;
       if (unit.progress + 1e-9 < (kind === 'regolith' ? BACKHOE_CYCLE_SECONDS : 10)) continue;
-      if (kind === 'regolith' && navigation?.excavate) {
+      if (control?.shot) {
+        control.result = navigation?.operate?.(site, state, control.shot) ?? { status: 'Tool unavailable' };
+        unit.status = control.result.status;
+        unit.progress = 0;
+        if (!control.result.credited) continue;
+      } else if (kind === 'regolith' && navigation?.excavate) {
         const work = navigation.excavate(site, state);
         if (typeof work === 'object') {
           // One complete powered bucket cycle, even when its rock is still fractional.
@@ -997,6 +1097,10 @@ export function restoreProduction(value: unknown): ProductionState {
     throw Error('Invalid construction site.');
   if (!validBuildFreight(state.buildFreight, productionItemIds()))
     throw Error('Invalid construction deliveries.');
+  // Fail closed on corrupted automation settings without discarding production.
+  if (state.quarries !== undefined && !validQuarryOrders(state.quarries)) delete state.quarries;
+  if (state.quarryFreight !== undefined && !validQuarryFreight(state.quarryFreight))
+    throw new Error('Invalid quarry freight handoff.');
   if (state.roads !== undefined && !validRoads(state.roads))
     throw new Error('Invalid road network.');
   if (state.transitPlans !== undefined && !validTransitPlans(state.transitPlans))
@@ -1007,6 +1111,18 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error(
       'Invalid species emissions ledger. Climate and resource records retained for recovery.'
     );
+  if (
+    state.ventedCoolant !== undefined &&
+    (!record(state.ventedCoolant) ||
+      Object.values(state.ventedCoolant).some((q) => !Number.isSafeInteger(q) || q < 0))
+  )
+    throw new Error('Invalid coolant consumption ledger.');
+  if (
+    state.planetCycles !== undefined &&
+    (!record(state.planetCycles) ||
+      Object.values(state.planetCycles).some((q) => !amount(q) || q > Number.MAX_SAFE_INTEGER))
+  )
+    throw new Error('Invalid atmospheric work ledger.');
   const deck = state.flightDeck;
   if (
     deck !== undefined &&
@@ -1057,6 +1173,9 @@ export function restoreProduction(value: unknown): ProductionState {
   for (const [unitId, unit] of Object.entries(state.units)) {
     if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
       throw new Error('Invalid production unit.');
+    // Older queue edits could leave a stopped order with its repeat bit set.
+    if (unit.continuous === true && unit.batches === 0 && !unit.upcoming?.length)
+      delete unit.continuous;
     if (unit.borer !== undefined && !validBorer(unit.borer))
       throw new Error('Invalid TBM-1 trail or cargo. Saved terrain retained for recovery.');
     if (
@@ -1147,6 +1266,13 @@ export function restoreProduction(value: unknown): ProductionState {
     )
       throw new Error('Invalid maintenance progress.');
     if (
+      unit.planetSeconds !== undefined &&
+      (!amount(unit.planetSeconds) ||
+        unit.planetSeconds > Math.max(...PLANET_INDUSTRY.map((s) => s.seconds)) ||
+        (state.planetCycles?.[unitId] ?? 0) <= 0)
+    )
+      throw new Error('Invalid atmospheric work reserve.');
+    if (
       !record(unit) ||
       !record(unit.stock) ||
       !amount(unit.progress) ||
@@ -1158,6 +1284,8 @@ export function restoreProduction(value: unknown): ProductionState {
       !Number.isInteger(unit.batches) ||
       unit.batches < 0 ||
       unit.batches > 100 ||
+      (unit.continuous !== undefined &&
+        (unit.continuous !== true || unit.batches !== 1 || !unit.recipeId || unit.bays)) ||
       stockSize(unit.stock) > 240
     )
       throw new Error('Invalid machine buffer.');

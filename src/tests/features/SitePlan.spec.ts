@@ -5,6 +5,9 @@ import { setActivePinia, createPinia } from 'pinia';
 import { openDB } from 'idb';
 import { intersectsRun, quoteLine, linePoints, type SiteLine } from '@/models/building/SitePlan';
 import { routeWater } from '@/models/machines/Irrigation';
+import { commissionLines } from '@/models/machines/Worksite';
+import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import {
   advanceProduction,
   restoreProduction,
@@ -498,4 +501,61 @@ it('allows a refinery water inlet from a tank, water junction, or extractor', ()
   expect(quoteLine(draft, [junction, refinery], []).issue).toBe('');
   expect(quoteLine({ ...draft, from: 'tank' }, [tank, refinery], []).issue).toBe('');
   expect(quoteLine({ ...draft, from: 'extractor' }, [extractor, refinery], []).issue).toBe('');
+});
+
+it('rejects only new impossible refinery Auto runs while preserving paid and manual routes', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('auto-route-policy');
+  const inventory = useInventoryStore();
+  await inventory.initializeInventory('auto-route-policy');
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const production = useProductionStore(), plan = useSitePlanStore();
+  const source = site('source', 'refinery_01', 0), receiver = site('receiver', 'refinery_01', 14);
+  const storage = site('storage', 'storage_depot_01', 0, 12);
+  useBuildingStore().placedBuildings = [source, receiver, storage];
+  await production.load();
+  await production.transact(({ production: state }) => {
+    unitFor(state, storage.id).stock = { iron: 20, wire: 20 };
+    return '';
+  });
+  const draft = { ...line('belt', source.id, receiver.id), auto: true };
+  const before = { ...production.data.units.storage.stock };
+  expect(await plan.commitLine(draft)).toBe(false);
+  expect(plan.message).toMatch(/no source output is accepted/i);
+  expect(await production.planRun(draft)).toBeUndefined();
+  expect(production.message).toMatch(/no source output is accepted/i);
+  expect(production.data.units.storage.stock).toEqual(before);
+  expect(production.data.lineSites).toBeUndefined();
+  // A saved paid route remains editable and restorable even if it cannot Auto feed.
+  await production.transact(({ production: state }) => {
+    state.lines = [{ ...draft, id: 'legacy', sections: 2 }];
+    return '';
+  });
+  expect(await production.load()).toBe(true);
+  expect(await plan.commitLine({ ...draft, reserve: 1 }, 'legacy'), plan.message).toBe(true);
+  expect(plan.lines[0]).toMatchObject({ id: 'legacy', auto: true, reserve: 1 });
+  expect(await plan.changeLine('legacy', true)).toBe(true);
+  // Explicit manual cargo and uncommitted configurable outputs retain their existing rules.
+  expect(await production.planRun({ ...draft, auto: false })).toBeTruthy();
+});
+
+
+it('allows saved funded incompatible plans to commission, and permits configurable new sources', () => {
+  const source = site('source', 'refinery_01', 0), receiver = site('receiver', 'refinery_01', 14);
+  const replicator = site('replicator', 'replicator_01', 0, 10);
+  const sites = [source, receiver, replicator];
+  const legacy = { ...line('belt', source.id, receiver.id), id: 'site_link_legacy', auto: true };
+  const quote = quoteLine(legacy, sites, []);
+  expect(quote.issue).toBe('');
+  const state = newProduction();
+  const bill = normalizedMaterialCost(quote.cost);
+  state.lineSites = { [legacy.id]: { line: { ...legacy, sections: quote.sections }, required: bill, delivered: { ...bill } } };
+  const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
+  commissionLines(restored, sites, { x: 0, z: 0 });
+  expect(restored.lines?.[0]).toMatchObject({ id: legacy.id, auto: true });
+  expect(restored.lineSites?.[legacy.id]).toBeUndefined();
+  expect(newAutoBeltIssue({ ...legacy, from: replicator.id }, sites)).toBeUndefined();
+  expect(newAutoBeltIssue({ ...legacy, to: replicator.id }, sites)).toBeUndefined();
 });

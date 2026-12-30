@@ -4,6 +4,13 @@ import { initialRecipe, manualFeed, rememberRecipe } from './replicatorChoice';
 import RecipeRoutes from './RecipeRoutes.vue';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
+import RepeatOrder from './RepeatOrder.vue';
+import PlanetSupply from './PlanetSupply.vue';
+import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
+import OutdoorStandPanel from './OutdoorStandPanel.vue';
+import AtmospherePanel from './AtmospherePanel.vue';
+import { SEEDER, FARM, LANDER, MATURE_LITRES } from '@/models/machines/Irrigation';
+import { EXCHANGE } from '@/models/scene/Climate';
 import HaulerDispatch from './HaulerDispatch.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
@@ -15,13 +22,17 @@ import { transferStock, useStockTransferLimits, type StockMove } from './stockTr
 import StorageTransfer from './StorageTransfer.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
+import RecoveryActions from './RecoveryActions.vue';
+import WorkArm from './WorkArm.vue';
+import ExcavatorDrive from './ExcavatorDrive.vue';
+import QuarryPanel from './QuarryPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
 import FactoryBays from './FactoryBays.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref, watch } from 'vue';
 import { foundationArea } from '@/models/building/FoundationFootprint';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import { kinds, port, lineTools, type LineKind } from '@/models/building/SitePlan';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import {
@@ -33,6 +44,7 @@ import {
 } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { useProductionStore } from '@/stores/productionStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -44,11 +56,20 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (e: 'connect', kind: LineKind, source: boolean, item?: string): void;
-  (e: 'console'): void;
+  (e: 'console', id?: string): void;
   (e: 'rooms'): void;
   (e: 'haul'): void;
   (e: 'fit'): void;
+  (e: 'deployed'): void;
 }>();
+const inventory = useInventoryStore();
+const feeding = ref(false);
+async function feedBed() {
+  if (feeding.value) return;
+  feeding.value = true;
+  try { message.value = await machines.feedMoss(props.site.id) ? 'Nutrients delivered.' : 'Could not feed this bed. Check water, power and storage.'; }
+  finally { feeding.value = false; }
+}
 const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
@@ -72,9 +93,8 @@ const legacyRooms = computed(
 );
 const atmosphere = computed(() => atmosphericProcess(props.site.blueprintId));
 const canMove = computed(() => !!atmosphere.value || port('belt', props.site.blueprintId, false));
-const options = computed(() =>
-  props.site.blueprintId === 'rover_pad_01' ? ['maintenance_kit'] : items
-);
+const industry = computed(() => planetIndustry(props.site.blueprintId));
+const options = computed(() => { const fixed = requiredBufferItem(props.site.blueprintId); return fixed ? [fixed] : items; });
 const free = computed(() =>
   Math.max(0, bufferCapacity(props.site.blueprintId) - usedCapacity(unit.value))
 );
@@ -125,7 +145,7 @@ function moveItems() {
 }
 const recipes = computed(() =>
   CraftingRegistry.getAllRecipes().filter(
-    (r) => !r.requiresFactory || props.site.blueprintId === 'industrial_factory_01'
+    (r) => recipeFitsProcessor(r, props.site.blueprintId) && (props.site.blueprintId !== 'replicator_01' || (!r.requiresFactory && !r.poweredOnly))
   )
 );
 const inspector = useBuildingInspectorStore();
@@ -134,6 +154,8 @@ const recipe = computed({
   get: () => orderDraft.value.recipe,
   set: (value: string) => {
     orderDraft.value.recipe = value;
+    if (orderDraft.value.initialized && props.site.blueprintId === 'replicator_01')
+      repeatDraft.value.repeat = unit.value?.repeatRecipe === value;
   },
 });
 const batches = computed({
@@ -153,6 +175,23 @@ const draftBaseline = computed({
   },
 });
 const message = ref('');
+function savedRepeat(id: string) {
+  return props.site.blueprintId === 'replicator_01'
+    ? !!id && unit.value?.repeatRecipe === id
+    : !!unit.value?.continuous;
+}
+const repeatDraft = computed(() => orderDraft.value as typeof orderDraft.value & {
+  repeat?: boolean;
+  baselineRepeat?: boolean;
+});
+const repeat = computed({
+  get: () => repeatDraft.value.repeat ?? savedRepeat(recipe.value),
+  set: (value: boolean) => { repeatDraft.value.repeat = value; },
+});
+const baselineRepeat = computed({
+  get: () => repeatDraft.value.baselineRepeat ?? savedRepeat(recipe.value),
+  set: (value: boolean) => { repeatDraft.value.baselineRepeat = value; },
+});
 watch(
   [() => props.site.id, () => production.ready],
   () => {
@@ -160,6 +199,7 @@ watch(
     recipe.value = initialRecipe(props.site, unit.value);
     batches.value = unit.value?.batches || 1;
     draftBaseline.value = { recipe: unit.value?.recipeId ?? '', batches: unit.value?.batches ?? 0 };
+    repeat.value = baselineRepeat.value = savedRepeat(recipe.value);
     orderDraft.value.initialized = true;
     if (props.feature === 'cargo' && !props.embedded) moveItems();
   },
@@ -213,21 +253,30 @@ async function transfer(
   }
 }
 const validOrder = computed(
-  () => Number.isInteger(batches.value) && batches.value >= 0 && batches.value <= 100
+  () =>
+    repeat.value || (Number.isInteger(batches.value) && batches.value >= 0 && batches.value <= 100)
 );
 const orderChanged = computed(
-  () => recipe.value !== draftBaseline.value.recipe || batches.value !== draftBaseline.value.batches
+  () =>
+    recipe.value !== draftBaseline.value.recipe ||
+    repeat.value !== baselineRepeat.value ||
+    (!repeat.value && batches.value !== draftBaseline.value.batches)
 );
 async function schedule() {
   if (pending.value || !production.ready || !validOrder.value) return;
   const id = props.site.id;
   pending.value = 'order';
-  const submitted = { recipe: recipe.value, batches: batches.value };
+  const submitted = { recipe: recipe.value, batches: batches.value, repeat: repeat.value };
   try {
-    const saved = await production.configureProcessor(id, recipe.value, batches.value);
+    const saved = await production.configureProcessor(
+      id,
+      recipe.value,
+      repeat.value ? 'continuous' : batches.value
+    );
     if (id === props.site.id) {
-      if (saved) draftBaseline.value = submitted;
-      message.value = saved && batches.value ? 'Order saved.' : production.message;
+      if (saved) { draftBaseline.value = submitted; baselineRepeat.value = submitted.repeat; }
+      message.value =
+        saved && (repeat.value || batches.value) ? 'Order saved.' : production.message;
     }
   } finally {
     pending.value = '';
@@ -240,7 +289,11 @@ const liveOrder = computed(() =>
 const flowOrder = computed(() => liveOrder.value ?? order.value);
 const processor = computed(() => factory.value && props.site.factoryLayout !== 1);
 const running = computed(
-  () => enabled.value && unit.value?.status === 'Processing' && (unit.value?.batches ?? 0) > 0
+  () =>
+    enabled.value &&
+    (industry.value
+      ? unit.value?.status === industry.value.activity
+      : unit.value?.status === 'Processing' && (unit.value?.batches ?? 0) > 0)
 );
 const powerMode = computed(() =>
   machines.getMachinePowerMode(props.site.id, props.site.blueprintId)
@@ -314,6 +367,17 @@ const pauseLabel = computed(
       <InfoTooltip label="Station information" :text="info" />
     </header>
     <div class="station-body">
+      <QuarryPanel v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" @open="emit('console', $event)" />
+      <ExcavatorDrive v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" @deployed="emit('deployed')" />
+      <WorkArm v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" />
+      <section v-if="!feature && !moving && site.blueprintId === SEEDER" class="station-metrics" :data-testid="embedded ? undefined : 'irrigation'">
+        <strong>Bed priming</strong>
+        <button v-if="inventory.loadout.hand?.id === 'nutrient_can' && (site.irrigatedLitres ?? 0) < MATURE_LITRES" :disabled="!enabled || !inventory.getItemById('water') || feeding" @click="feedBed">Apply nutrients · 1 water</button>
+        <progress aria-label="Bed priming" :value="site.irrigatedLitres ?? 0" :max="MATURE_LITRES" />
+        <span>{{ Math.floor(Math.min(1, (site.irrigatedLitres ?? 0) / MATURE_LITRES) * 100) }}% primed · {{ (site.irrigatedLitres ?? 0).toFixed(2) }} / {{ MATURE_LITRES }} L delivered</span>
+      </section>
+      <OutdoorStandPanel v-if="!feature && !moving && site.blueprintId === SEEDER" :id="site.id" :powered="enabled && machines.powerGridStats.efficiency >= 1 && machines.powerGridStats.totalGenerationKw > 0" />
+      <AtmospherePanel v-if="!feature && !moving && (industry || [EXCHANGE, SEEDER, FARM, LANDER, 'habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId))" :site-id="site.id" />
       <slot name="ratios" />
       <slot name="junction" />
       <TransitDesigner v-if="!feature && district(site)" :key="site.id" :site="site" />
@@ -340,6 +404,12 @@ const pauseLabel = computed(
         @haul="emit('haul')"
         @fit="emit('fit')"
       />
+      <PlanetSupply v-if="industry && !moving && !feature" :station="industry" :unit="unit" :carried="carried[industry.item] ?? 0">
+        <div class="station-links">
+          <button @click="emit('connect', 'belt', false, industry.item)"><WorldBuildIcon name="belt" />Feed {{ getItemDisplayName(industry.item) }} by belt</button>
+          <button :disabled="!production.ready || !!pending || free < industry.quantity || (carried[industry.item] ?? 0) < industry.quantity" @click="transfer(industry.item, industry.quantity, 'deposit')"><WorldBuildIcon name="load" />Load {{ industry.quantity }} from pack</button>
+        </div>
+      </PlanetSupply>
       <div
         v-if="
           !embedded && !feature && !hauler && (!processor || moving) && (canMove || legacyRooms)
@@ -466,7 +536,9 @@ const pauseLabel = computed(
                 }))
               "
             />
+            <RepeatOrder v-model="repeat" />
             <QuantityControl
+              v-if="!repeat"
               v-model="batches"
               label="Batches"
               :min="0"
@@ -483,7 +555,9 @@ const pauseLabel = computed(
                 <WorldBuildIcon name="save" />{{
                   pending === 'order'
                     ? 'Saving order…'
-                    : batches === 0
+                    : repeat
+                      ? 'Save repeating order'
+                      : batches === 0
                       ? 'Stop order'
                       : 'Save order'
                 }}
@@ -537,6 +611,7 @@ const pauseLabel = computed(
           </div>
         </details>
       </template>
+      <RecoveryActions v-if="!moving && !feature" :building-id="site.id" />
       <div v-if="!moving && message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer
@@ -669,7 +744,7 @@ h2 {
   gap: 10px;
   align-items: end;
 }
-.order-form label,
+.order-form label:not(.repeat-order),
 .transfer-form label {
   display: grid !important;
   gap: 5px;
@@ -682,19 +757,13 @@ h2 {
 .transfer-form select {
   width: 100%;
 }
-.order-form input,
+.order-form input[type='number'],
 .transfer-form input {
   width: 100% !important;
 }
-.order-actions {
-  grid-column: 1/-1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.order-actions > button {
-  flex: 1;
-}
+.order-actions { grid-column: 1/-1; display: flex; align-items: center; gap: 8px; }
+.order-actions > button { flex: 1; }
+.order-form .recipe-field:has(+ .repeat-order),
 .order-form > button {
   grid-column: 1/-1;
 }

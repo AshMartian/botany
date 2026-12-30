@@ -6,7 +6,13 @@ import { localPosition, type Point2 } from './Spatial';
 import { BuildRegistry } from '../building/BuildRegistry';
 import { ingredientId } from './FactoryBays';
 import { sameCost } from './BuildFreight';
-import { planIssue, planRadius, plotCost, legacyPlotCost } from '../building/FloorPlan';
+import {
+  planIssue,
+  planRadius,
+  plotCost,
+  legacyPlotCost,
+  remoteLegacyPlotCost,
+} from '../building/FloorPlan';
 import { foundationRadius, foundationCost } from '../building/FoundationFootprint';
 import { onFreightRoad } from './FreightOrders';
 
@@ -249,14 +255,19 @@ function matchesDesign(site: Worksite) {
   const b = site.building;
   const source = BuildRegistry.getById(b.blueprintId);
   if (!source || source.id === 'living_dome_01' || !b.paidMaterials) return false;
+  // Packed kits cannot create worksites; new sites cannot claim an unpaid upgrade.
+  if (b.upgradeLevel !== undefined && b.upgradeLevel !== 0) return false;
+  if (b.fabPricing !== undefined && !['basic', 'components'].includes(b.fabPricing)) return false;
   if (b.floorPlan && (source.id !== 'residential_tower_01' || planIssue(b.floorPlan))) return false;
   if (!!b.foundationFootprint !== (source.id === 'terrain_pad_01')) return false;
   const base = source.resourceCost;
   const price =
     b.floorPlan && !site.fabVersion
-      ? legacyPlotCost(base, b.floorPlan)
+      ? sameCost(legacyPlotCost(base, b.floorPlan), b.paidMaterials)
+        ? legacyPlotCost(base, b.floorPlan)
+        : remoteLegacyPlotCost(base, b.floorPlan)
       : b.floorPlan
-        ? plotCost(base, b.floorPlan)
+        ? plotCost(base, b.floorPlan, b.fabPricing)
         : b.foundationFootprint
           ? foundationCost(base, b.foundationFootprint)
           : base;

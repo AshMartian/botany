@@ -19,6 +19,7 @@ import {
   VertexBuffer,
 } from '@babylonjs/core';
 import type { ResourceNode } from '@/stores/terrainStore';
+import { surfaceResourceSize } from '../SurfaceResources';
 import { Spawner } from '../Spawner';
 import alea from 'alea';
 import { Iron } from '@/models/inventory/items/resources/Iron';
@@ -257,6 +258,52 @@ export class IronSpawner extends Spawner {
   }
 
   /**
+   * Generate all resource nodes for a chunk
+   * @param chunkX The X coordinate of the chunk
+   * @param chunkY The Y coordinate of the chunk
+   * @param width Chunk width
+   * @param height Chunk height
+   * @param seed Seed string for consistent generation
+   * @param noise2D 2D noise function for main resource probability
+   * @param noise3D 3D noise function for detailed resource placement
+   * @returns Array of resource nodes for the chunk
+   */
+  public generateResourceNodes(
+    chunkX: number,
+    chunkY: number,
+    width: number,
+    height: number,
+    seed: string,
+    noise2D: (x: number, y: number) => number,
+    noise3D: (x: number, y: number, z: number) => number
+  ): ResourceNode[] {
+    const nodes: ResourceNode[] = [];
+    const rng = alea(`${seed}_${this.getResourceType()}`);
+
+    // Get the noise value for this chunk for resource probability
+    const noiseValue = (noise2D(chunkX * 0.1, chunkY * 0.1) + 1) * 0.5; // normalize to 0-1
+
+    // Calculate probability for this resource type
+    const probability = this.calculateProbability(chunkX, chunkY, noiseValue);
+
+    // Determine if this resource should spawn in this chunk
+    if (rng() <= probability) {
+      // Determine how many nodes to spawn
+      const minCount = this.getMinimumCount();
+      const maxCount = this.getMaximumCount();
+      const count = minCount + Math.floor(rng() * (maxCount - minCount + 1));
+
+      // Generate each node
+      for (let i = 0; i < count; i++) {
+        const node = this.createResourceNode(chunkX, chunkY, i, width, height, seed, noise3D);
+        nodes.push(node);
+      }
+    }
+
+    return nodes;
+  }
+
+  /**
    * Creates a procedurally generated jagged Martian iron meteorite/ore boulder mesh.
    * @param name Name of the mesh
    * @param size Base size of the mesh
@@ -370,7 +417,7 @@ export class IronSpawner extends Spawner {
         }
       } else {
         // Create procedural mesh for deposits
-        const size = 0.5 + (node.quantity / 120) * 1.5;
+        const size = surfaceResourceSize(node);
         mesh = this.createProceduralIronMesh(`resource_${node.nodeId}`, size, node.nodeId, false);
 
         // Reuse one shared procedural PBRMaterial across all deposits

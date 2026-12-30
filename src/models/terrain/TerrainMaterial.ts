@@ -117,7 +117,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
   }
 
   public getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
-    if (mesh.metadata?.volumetricTerrain) attributes.push('tbCutDepth', 'tbOreWeights');
+    if (mesh.metadata?.volumetricTerrain)
+      attributes.push('tbCutDepth', 'tbOreWeights', 'tbSurfacePosition');
   }
 
   public getUniforms() {
@@ -244,13 +245,18 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           varying float vTerrainCutDepth;
           #ifdef TERRAIN_VOLUME
             attribute float tbCutDepth;
+            attribute vec3 tbSurfacePosition;
             attribute vec2 tbOreWeights;
             varying vec2 vTerrainOreWeights;
             varying vec3 vTerrainRockPosition;
           #endif
         `,
         CUSTOM_VERTEX_MAIN_END: `
-          vec3 tbNativePosition = positionUpdated + tbSectorOffset;
+          #ifdef TERRAIN_VOLUME
+          vec3 tbNativePosition=tbSurfacePosition;
+          #else
+          vec3 tbNativePosition=positionUpdated;
+          #endif
           tbMetres = tbNativePosition.xz;
           vTerrainHeight = tbNativePosition.y;
           vTerrainUV = clamp(tbNativePosition.xz / max(tbChunkSize, 1.0), 0.0, 1.0);

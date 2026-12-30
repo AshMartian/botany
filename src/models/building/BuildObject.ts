@@ -34,6 +34,10 @@ export type ProceduralBuildingPreset =
   | 'soil_reclaimer'
   | 'mycelium_bed'
   | 'living_dome'
+  | 'atmosphere_exchange'
+  | 'solar_mirror'
+  | 'carbon_vault'
+  | 'air_terminal'
   | 'generic';
 
 export interface PlacedBuildingEffect {
@@ -44,6 +48,24 @@ export interface PlacedBuildingEffect {
 
 export interface BuildResourceCost {
   [resourceName: string]: number;
+}
+
+/** A fresh bill for a configured structure, recipe or furnishing. Pure so
+ * production and floor plans can share it without loading the registries. */
+export function bill(
+  entry: { inputs: BuildResourceCost } | { resourceCost: BuildResourceCost },
+  batches = 1
+): BuildResourceCost {
+  if (!Number.isSafeInteger(batches) || batches < 1) throw Error('Invalid batch count.');
+  const inputs = 'inputs' in entry ? entry.inputs : entry.resourceCost;
+  return Object.fromEntries(
+    Object.entries(inputs).map(([name, q]) => {
+      const quantity = q * batches;
+      if (!Number.isSafeInteger(quantity) || quantity < 0)
+        throw Error('Invalid material quantity.');
+      return [name, quantity];
+    })
+  );
 }
 
 export interface BuildObjectOptions {
@@ -60,6 +82,8 @@ export interface BuildObjectOptions {
 }
 
 export interface IBuildObject {
+  /** Transient scale for a recovered upgraded structure's placement preview. */
+  previewScale?: { width: number; height: number };
   floorPlan?: FloorPlan;
   id: string;
   name: string;

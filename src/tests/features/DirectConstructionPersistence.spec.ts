@@ -11,6 +11,17 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import {
+  presetPlan,
+  type FloorPlan,
+  addedFurnitureCost,
+  remoteLegacyPlotCost,
+  plotCost,
+} from '@/models/building/FloorPlan';
+import { roomKit } from '@/models/building/InteriorLayout';
+import { roomFabs, installRoomFab } from '@/models/building/ResidentRooms';
+import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { unitFor, productionItem } from '@/models/machines/Production';
 import { payConstructionMaterials } from '@/models/machines/MaterialAccess';
 import { CONSTRUCTION_PAYMENTS_KEY } from '@/models/machines/ConstructionPayment';
@@ -39,7 +50,7 @@ async function journal() {
   d.close();
   return value ?? {};
 }
-async function seed(stock = { regolith: 10, iron: 4 }) {
+async function seed(stock: Record<string, number> = { regolith: 10, iron: 4 }) {
   await useProductionStore().transact(({ production }) => {
     unitFor(production, zone.id).stock = { ...stock };
     return '';
@@ -369,4 +380,179 @@ it('eligibility/counts exclude disabled storage and respect the personal-only su
   expect(materials.sources()).toEqual([]);
   expect(materials.accessSnapshot({ Regolith: 3 }).missing.regolith).toBe(3);
   expect(useProductionStore().data.units[zone.id].stock.regolith).toBe(10);
+});
+
+const residence = () => ({
+  ...resultSite('tower:demo'),
+  blueprintId: 'residential_tower_01',
+  floorPlan: { ...presetPlan(), interiors: { 0: { items: [], walls: [] } } },
+  paidMaterials: { Iron: 22, Regolith: 35, Wire: 11, 'Power Core': 2 },
+});
+function customLounge(level = 0) {
+  const plan: FloorPlan = presetPlan();
+  const layout = roomKit(plan.floors[level], { walls: [], items: [] }, 6, 'L');
+  if (!layout) throw Error('Unavailable bay.');
+  plan.interiors = { [level]: layout };
+  return plan;
+}
+it('charges once per new furnishing across floors, including a sofa frame and spun upholstery', async () => {
+  const site = residence();
+  Object.assign(site.floorPlan.interiors, { 1: { items: [], walls: [] } });
+  const emptyLounge = (level = 0) => {
+    const plan = customLounge(level);
+    plan.interiors![1 - level] = { items: [], walls: [] };
+    return plan;
+  };
+  const b = await openDB('game-buildings');
+  await b.put('placed-structures', site);
+  b.close();
+  const store = useBuildingStore();
+  store.placedBuildings.push(site);
+  expect(await store.setFurniturePricing(site.id, 'components')).toBe(true);
+  const next = emptyLounge();
+  const price = {
+    Iron: 23,
+    Regolith: 36,
+    Wire: 11,
+    'Power Core': 2,
+    'Alloy Frame': 1,
+    'Fiber Roll': 2,
+  };
+  expect(remoteLegacyPlotCost({ Iron: 12, Regolith: 20, Wire: 6, 'Power Core': 2 }, next)).toEqual(price);
+  expect(addedFurnitureCost(next, emptyLounge(1))).toEqual({});
+  await seed({ regolith: 1, iron: 1, fiber_roll: 2 });
+  expect(await store.remodel(site.id, next)).toBe(false);
+  expect(store.placementError).toMatch(/Not enough/);
+  expect(store.placedBuildings.at(-1)?.floorPlan).toEqual(site.floorPlan);
+  expect(useProductionStore().data.units[zone.id].stock.fiber_roll).toBe(2);
+  await useInventoryStore().addItem(player, productionItem('alloy_frame', 1));
+  expect(await store.remodel(site.id, next)).toBe(true);
+  expect(useInventoryStore().items).toHaveLength(0);
+  expect(useProductionStore().data.units[zone.id].stock.fiber_roll ?? 0).toBe(0);
+  expect(await store.remodel(site.id, emptyLounge(1))).toBe(true);
+  expect(await journal()).toEqual({});
+  await reload();
+  expect(useBuildingStore().placedBuildings.find((s) => s.id === site.id)).toMatchObject({
+    floorPlan: emptyLounge(1),
+    fabPricing: 'components',
+    paidMaterials: price,
+  });
+});
+it('restores debited furnishings if a newer floor plan won the race', async () => {
+  const site = residence();
+  useBuildingStore().placedBuildings.push(site);
+  const b = await openDB('game-buildings');
+  await b.put('placed-structures', { ...site, floorPlan: presetPlan('Wing') });
+  b.close();
+  const stock = { regolith: 1, iron: 1, fiber_roll: 2, alloy_frame: 1 };
+  await seed(stock);
+  expect(await useBuildingStore().remodel(site.id, customLounge())).toBe(false);
+  expect(useBuildingStore().placementError).toMatch(/changed/);
+  expect(useProductionStore().data.units[zone.id].stock).toEqual(stock);
+  expect(await journal()).toEqual({});
+});
+it('settles only the exact renovation whose plan reached the existing tower before a crash', async () => {
+  await seed();
+  const site = residence();
+  const b = await openDB('game-buildings');
+  const lastRemodelPayment = 'remodel:finished:' + site.id;
+  await b.put('placed-structures', { ...site, lastRemodelPayment });
+  b.close();
+  await crashPaid(lastRemodelPayment);
+  await crashPaid('remodel:unfinished:' + site.id);
+  await reload();
+  expect(useProductionStore().data.units[zone.id].stock.regolith).toBe(7);
+  expect(await journal()).toEqual({});
+});
+
+
+it.each(['basic', 'components'] as const)('charges and restores initial tower furnishings in %s mode', async (mode) => {
+  const buildings = useBuildingStore();
+  const tower = BuildRegistry.getById('residential_tower_01');
+  if (!tower) throw Error('Tower blueprint missing');
+  const plan = installRoomFab(presetPlan(), 1, 6, roomFabs[1]);
+  if (!plan) throw Error('Room unavailable');
+  const price = plotCost(tower.resourceCost, plan, mode);
+  expect(price).not.toEqual(plotCost(tower.resourceCost, plan, mode === 'basic' ? 'components' : 'basic'));
+  await seed(normalizedMaterialCost(price));
+  buildings.worldBuild = { focusId: '', blueprintId: tower.id, floorPlan: plan, fabPricing: mode };
+  expect(buildings.configuredBlueprint(tower).resourceCost).toEqual(price);
+  buildings.selectBlueprintToBuild(tower.id);
+  buildings.setPlacementStatus(true);
+  expect(await buildings.confirmPlacement(new Vector3(40, 0, 0), Quaternion.Identity())).toBe(true);
+  const placed = buildings.placedBuildings.find((b) => b.blueprintId === tower.id);
+  expect(placed).toMatchObject({ floorPlan: plan, fabPricing: mode, paidMaterials: price });
+  expect(Object.values(useProductionStore().data.units[zone.id].stock).every((n) => n === 0)).toBe(true);
+  await reload();
+  expect(useBuildingStore().placedBuildings.find((b) => b.id === placed!.id)).toMatchObject({
+    floorPlan: plan, fabPricing: mode, paidMaterials: price,
+  });
+  expect(await journal()).toEqual({});
+});
+
+
+it.each(['basic', 'components'] as const)('saves an initial %s tower design as a recoverable worksite', async (mode) => {
+  const buildings = useBuildingStore(), production = useProductionStore();
+  const tower = BuildRegistry.getById('residential_tower_01');
+  const plan = installRoomFab(presetPlan(), 1, 6, roomFabs[1]);
+  if (!tower || !plan) throw Error('Tower design unavailable');
+  buildings.worldBuild = { focusId: '', blueprintId: tower.id, floorPlan: plan, fabPricing: mode };
+  buildings.selectBlueprintToBuild(tower.id);
+  const id = await buildings.confirmWorksite(new Vector3(40, 0, 0), Quaternion.Identity(), 0);
+  expect(id, buildings.placementError ?? '').toBeTruthy();
+  const price = plotCost(tower.resourceCost, plan, mode);
+  expect(production.data.worksites?.[id!]).toMatchObject({
+    fabVersion: 1,
+    building: { fabPricing: mode, paidMaterials: price, floorPlan: plan },
+    required: normalizedMaterialCost(price),
+  });
+  expect(await production.load()).toBe(true);
+  expect(production.data.worksites?.[id!].building).toMatchObject({ fabPricing: mode, paidMaterials: price });
+});
+
+it.each(['basic', 'components'] as const)('retains %s pricing on a classic tower through direct placement and reload', async (mode) => {
+  const buildings = useBuildingStore();
+  const tower = BuildRegistry.getById('residential_tower_01');
+  if (!tower) throw Error('Tower blueprint missing');
+  await seed(normalizedMaterialCost(tower.resourceCost));
+  buildings.worldBuild = { focusId: '', blueprintId: tower.id, fabPricing: mode };
+  expect(buildings.configuredBlueprint(tower).resourceCost).toEqual(tower.resourceCost);
+  buildings.selectBlueprintToBuild(tower.id);
+  buildings.setPlacementStatus(true);
+  expect(await buildings.confirmPlacement(new Vector3(40, 0, 0), Quaternion.Identity())).toBe(true);
+  const id = buildings.placedBuildings.find((b) => b.blueprintId === tower.id)?.id;
+  expect(id).toBeTruthy();
+  await reload();
+  expect(useBuildingStore().placedBuildings.find((b) => b.id === id)).toMatchObject({
+    fabPricing: mode, paidMaterials: tower.resourceCost,
+  });
+  expect(await journal()).toEqual({});
+});
+
+it.each(['basic', 'components'] as const)('retains %s pricing on a classic tower worksite through reload', async (mode) => {
+  const buildings = useBuildingStore(), production = useProductionStore();
+  const tower = BuildRegistry.getById('residential_tower_01');
+  if (!tower) throw Error('Tower blueprint missing');
+  buildings.worldBuild = { focusId: '', blueprintId: tower.id, fabPricing: mode };
+  buildings.selectBlueprintToBuild(tower.id);
+  const id = await buildings.confirmWorksite(new Vector3(40, 0, 0), Quaternion.Identity(), 0);
+  expect(id, buildings.placementError ?? '').toBeTruthy();
+  expect(production.data.worksites?.[id!]).toMatchObject({
+    building: { fabPricing: mode, paidMaterials: tower.resourceCost },
+    required: normalizedMaterialCost(tower.resourceCost),
+  });
+  expect(production.data.worksites?.[id!].building.floorPlan).toBeUndefined();
+  expect(await production.load()).toBe(true);
+  expect(production.data.worksites?.[id!].building.fabPricing).toBe(mode);
+});
+
+it('does not overwrite a newer classic tower pricing choice during irrigation saves', async () => {
+  const buildings = useBuildingStore();
+  const tower = { ...residence(), floorPlan: undefined, fabPricing: 'basic' as const };
+  buildings.placedBuildings.push(tower);
+  const db = await openDB('game-buildings');
+  await db.put('placed-structures', { ...tower, fabPricing: 'components' });
+  await buildings.saveIrrigation([tower.id]);
+  expect(await db.get('placed-structures', tower.id)).toMatchObject({ fabPricing: 'components' });
+  db.close();
 });

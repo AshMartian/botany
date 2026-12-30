@@ -12,7 +12,9 @@ import {
 import { kindOf, originKinds, validFlower, type PlantKind } from '@/models/biology/FlowerGenes';
 import { groundIssue, groundPlan, plantingBeds } from '@/models/biology/GroundPlan';
 import { driftLimit, floorLimit, seedTime } from '@/models/biology/GrovePlants';
-import { sowCost } from '@/models/biology/Garden';
+import { sowCost, ripe } from '@/models/biology/Garden';
+import { indoorClimate } from '@/models/biology/PlantClimate';
+import PlantVitals from './PlantVitals.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore, suitPosition } from '@/stores/productionStore';
@@ -78,6 +80,11 @@ const targetState = computed(() => {
   return 'Outside planting area';
 });
 const paused = computed(() => pending.value || !machines.isMachineEnabled(props.id));
+const powered = computed(
+  () => machines.isMachineEnabled(props.id) && machines.powerGridStats.efficiency >= 1
+);
+const climate = computed(() => indoorClimate(h.value, !!plan.value?.glass, powered.value));
+const ready = computed(() => plants.value.filter(ripe).length);
 const issue = computed(() => {
   if (!plan.value || !h.value || !mark.value) return '';
   return (
@@ -190,6 +197,9 @@ async function act(action: PlantAction) {
     pending.value = false;
   }
 }
+watch(selected, (value) => {
+  if (!value && active.value) inspect(0);
+});
 watch(
   () => props.id,
   () => {
@@ -218,6 +228,14 @@ watch(
       />
     </div>
     <template v-else>
+      <small>
+        Soil {{ pct(climate.soil) }} · {{ climate.temperature }} °C ·
+        {{ climate.pressure.toFixed(1) }} kPa
+        <template v-if="ready"> · {{ ready }} ready to pick</template>
+      </small>
+      <small class="alert" v-if="!powered || !h.nutrients">
+        {{ !powered ? 'Restore full power' : 'Feed the grove' }} to prevent plant loss.
+      </small>
       <div class="layout">
         <div class="plot">
           <svg
@@ -305,10 +323,13 @@ watch(
               :transform="'translate(' + -p.x + ' ' + p.z + ')'"
               @click.stop="inspect(p.id)"
             >
-              <title>{{ p.genes.name }} · G{{ p.genes.generation }} · {{ pct(p.growth) }}</title>
+              <title>
+                {{ p.genes.name }} · G{{ p.genes.generation }} · {{ pct(p.growth) }} · Health
+                {{ pct(p.health ?? 1) }}{{ ripe(p) ? ' · Ripe' : '' }}
+              </title>
               <circle
                 r=".55"
-                fill="#0b262a"
+                :fill="p.health === 0 ? '#542d24' : (p.health ?? 1) < 0.7 ? '#713e28' : '#0b262a'"
                 :stroke="p.id === active ? 'white' : colors[kindOf(p.genes)]"
                 :stroke-width="p.id === active ? 0.14 : 0.055"
                 :stroke-dasharray="p.growth === 1 ? 'none' : '0.2 0.12'"
@@ -319,6 +340,15 @@ watch(
                 :fill="kindOf(p.genes) === 'vine' ? 'none' : colors[kindOf(p.genes)]"
                 stroke-width=".085"
                 stroke-linejoin="round"
+              />
+              <circle
+                v-if="ripe(p)"
+                cx=".38"
+                cy="-.38"
+                r=".19"
+                fill="#ffdb75"
+                stroke="#734620"
+                stroke-width=".055"
               />
             </g>
             <g
@@ -403,6 +433,8 @@ watch(
                 ><span>{{ pct(selected.growth) }}</span>
               </div>
               <progress :value="selected.growth" max="1" aria-label="Selected plant growth" />
+              <PlantVitals :plot="selected" :climate="climate" :disabled="paused" :starved="!h.nutrients" @pick="act({ kind: 'fruit', plantId: selected.id })" />
+              <small v-if="ripe(selected)">Pick fruit before harvesting seeds to keep both.</small>
               <div v-if="selected.source !== 'wild'" class="seed-cycle">
                 <BiologyIcon name="seed" /><span>{{ selected.offspring }} / 2 offspring</span
                 ><progress
@@ -414,7 +446,7 @@ watch(
               </div>
               <div class="buttons">
                 <button
-                  :disabled="paused || selected.growth !== 1"
+                  :disabled="paused || selected.growth !== 1 || selected.health === 0"
                   @click="act({ kind: 'collect', plantId: selected.id })"
                 >
                   <WorldBuildIcon name="collect" />Harvest ×2</button
@@ -587,7 +619,8 @@ button:disabled {
   cursor: default;
   opacity: 0.5;
 }
-button.thin {
+button.thin,
+small.alert {
   color: #f9be9d;
 }
 label input {
