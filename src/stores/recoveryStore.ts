@@ -23,7 +23,7 @@ import { productionItem, usedCapacity, type ProductionState } from '@/models/mac
 import { localPosition, worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import WorldManager from '@/models/terrain/WorldManager';
 
-function salvageParts(site: PlacedBuildingData, production: ProductionState) {
+export function recoveryPaidMaterials(site: PlacedBuildingData, production: ProductionState) {
   let paid = { ...site.paidMaterials };
   // A crafted kit is itself the recorded payment. Use only its own one-kit
   // recipe, never the retail building price or an inferred legacy bill.
@@ -38,7 +38,11 @@ function salvageParts(site: PlacedBuildingData, production: ProductionState) {
   }
   if (production.units[site.id]?.expanded)
     for (const [item, q] of Object.entries(EXPANSION_COST)) paid[item] = (paid[item] ?? 0) + q;
-  return salvageQuote(paid, materialId);
+  return paid;
+}
+
+function salvageParts(site: PlacedBuildingData, production: ProductionState) {
+  return salvageQuote(recoveryPaidMaterials(site, production), materialId);
 }
 
 function occupied(site: PlacedBuildingData): boolean {

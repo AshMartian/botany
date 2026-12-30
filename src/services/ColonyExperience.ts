@@ -26,15 +26,36 @@ export function startColonyExperience() {
     colony = useColonyStore();
   subscriptions.get(colony)?.();
   const earn = (points = 1) => colony.earn(points);
+  // A corrected build keeps earned XP. Offset the next placement by the
+  // refunded points, so replacing a tier 1 site with tier 3 earns the difference.
+  function constructionCredit(blueprintId: string, action: 'build' | 'undo' | 'redo') {
+    const reward = buildingExperience(BuildRegistry.getById(blueprintId));
+    const records = { ...colony.data.deliveryRecords };
+    // Older saves counted refunds at the original flat rate of two points.
+    const credit = records['refunded-build-xp'] ?? 2 * (records['refunded-build'] ?? 0);
+    delete records['refunded-build'];
+    const remaining = action === 'undo' ? credit + reward : Math.max(0, credit - reward);
+    if (remaining) records['refunded-build-xp'] = remaining;
+    else delete records['refunded-build-xp'];
+    const points = action === 'build' ? Math.max(0, reward - credit) : 0;
+    colony.savePatch({ deliveryRecords: records, xp: colony.data.xp + points });
+  }
   const stops = [
     buildings.$onAction(({ name, args, after }) => {
-      if (name === 'confirmPlacement') {
-        const blueprint = BuildRegistry.getById(buildings.selectedBlueprintId ?? '');
-        // A future move operation must not earn XP for an existing structure.
-        const moving = Boolean((buildings.worldBuild as { moving?: unknown } | null)?.moving);
+      if (name === 'confirmPlacement' && !buildings.worldBuild?.moving) {
+        const blueprint = buildings.selectedBlueprintId ?? '';
         after((ok) => {
-          if (ok && !moving) earn(buildingExperience(blueprint));
+          if (ok) constructionCredit(blueprint, 'build');
         });
+      }
+      if (name === 'applyHistory') {
+        const redo = args[0];
+        const stack = redo ? buildings.redoStack : buildings.undoStack;
+        const entry = stack[stack.length - 1];
+        if (entry && !entry.before && !entry.plan)
+          after((result) => {
+            if (result) constructionCredit(entry.after.blueprintId, redo ? 'redo' : 'undo');
+          });
       }
       if (name === 'craftRecipe') {
         const reward = craftExperience(CraftingRegistry.getById(args[0]), args[1] ?? 1);

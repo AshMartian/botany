@@ -10,18 +10,16 @@
     data-testid="service-panel"
   >
     <div class="service-heading">
-      <h3>Condition and service</h3>
+      <h3>Condition · {{ (unit?.condition ?? 100).toFixed(1) }}%</h3>
       <InfoTooltip
         label="Machine service information"
         text="Below 25% condition, work slows gradually; machines never break permanently. Carry a manufactured kit or fund it from nearby storage. Terr-H services machines within 18 m."
       />
     </div>
-    <div class="service-metric">
-      <strong>{{ (unit?.condition ?? 100).toFixed(1) }}%</strong><span>Condition</span>
-    </div>
     <progress aria-label="Machine condition" :value="unit?.condition ?? 100" max="100" />
     <button
-      :disabled="!production.ready || pending || (unit?.condition ?? 100) >= 100"
+      v-if="(unit?.condition ?? 100) < 100"
+      :disabled="!production.ready || pending"
       @click="service('repair')"
     >
       <ResourceItemIcon item="maintenance_kit" decorative />Repair +25 · 1 Maintenance Kit
@@ -52,7 +50,7 @@
       </button>
     </template>
 
-    <p v-if="production.message" role="status">{{ production.message }}</p>
+    <p v-if="notice" role="status">{{ notice }}</p>
   </MachineJobPanel>
 </template>
 <script setup lang="ts">
@@ -67,15 +65,21 @@ const production = useProductionStore(),
   machines = useMachineStore();
 const props = defineProps<{ siteId?: string }>();
 const site = computed(() =>
-  useBuildingStore().placedBuildings.find((s) => s.id === (props.siteId ?? machines.activeBuildingId))
+  useBuildingStore().placedBuildings.find(
+    (s) => s.id === (props.siteId ?? machines.activeBuildingId)
+  )
 );
 const unit = computed(() => (site.value ? production.data.units[site.value.id] : undefined));
-const pending = ref(false);
+const pending = ref(false),
+  notice = ref('');
 async function service(action: 'repair' | 'replaceBattery') {
   if (pending.value || !site.value || !production.ready) return;
+  const id = site.value.id;
   pending.value = true;
+  notice.value = '';
   try {
-    await production[action](site.value.id);
+    await production[action](id);
+    if (id === site.value?.id) notice.value = production.message;
   } finally {
     pending.value = false;
   }
@@ -90,15 +94,6 @@ async function service(action: 'repair' | 'replaceBattery') {
 }
 .service-heading h3 {
   margin: 0;
-}
-.service-metric {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.service-metric strong {
-  font-size: 24px;
-  color: #79e4fb;
 }
 .service button {
   display: inline-flex;
@@ -116,7 +111,8 @@ async function service(action: 'repair' | 'replaceBattery') {
 }
 
 .service {
-  padding: 16px;
+  gap: 6px;
+  padding: 8px;
   border: 1px solid #365869;
   border-radius: 10px;
   background: #102331;

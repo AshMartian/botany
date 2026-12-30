@@ -6,7 +6,7 @@ import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-const props = defineProps<{ buildingId: string }>();
+const props = defineProps<{ buildingId: string; packOnly?: boolean }>();
 const recovery = useRecoveryStore(),
   production = useProductionStore();
 const choice = ref<RecoveryMode>();
@@ -45,6 +45,7 @@ async function confirm() {
       </button>
       <button
         type="button"
+        v-if="!packOnly"
         class="scrap"
         :disabled="disabled || !!salvageIssue"
         data-testid="machine-action-dismantle"
@@ -57,7 +58,11 @@ async function confirm() {
       Leave one kit here. Collect it within 8 m, then choose Build / Place in Inventory. Only new
       earthworks cost materials.
     </p>
-    <p v-else data-testid="salvage-quote"><strong>Parts</strong> · {{ parts }}</p>
+    <template v-else-if="!packOnly">
+      <slot name="salvage-quote">
+        <p data-testid="salvage-quote"><strong>Parts</strong> · {{ parts }}</p>
+      </slot>
+    </template>
     <p v-if="choice === 'salvage'">
       Permanently dismantle this structure? Half of each paid material, rounded down, stays here for
       pickup within 8 m. Earthworks are excluded.
@@ -78,7 +83,7 @@ async function confirm() {
       </button>
     </div>
     <p v-if="error" class="issue" role="alert">{{ error }}</p>
-    <p v-else-if="packIssue || salvageIssue" class="issue">{{ packIssue || salvageIssue }}</p>
+    <p v-else-if="packIssue || (!packOnly && salvageIssue)" class="issue">{{ packIssue || salvageIssue }}</p>
   </section>
 </template>
 <style scoped>

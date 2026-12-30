@@ -1,0 +1,226 @@
+import 'fake-indexeddb/auto';
+import '@/stores/terrainStore';
+import {
+  AbstractMesh,
+  FreeCamera,
+  Mesh,
+  NullEngine,
+  Quaternion,
+  Ray,
+  Scene,
+  Vector3,
+} from '@babylonjs/core';
+import { createPinia, setActivePinia } from 'pinia';
+import { nextTick } from 'vue';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { BuildRegistry } from '@/models/building/BuildRegistry';
+import Prefabs from '@/models/scene/Prefabs';
+import WorldManager from '@/models/terrain/WorldManager';
+import BuildingPlacementService, {
+  historyPlacementIssue,
+} from '@/services/BuildingPlacementService';
+import BuildingSpawnService from '@/services/BuildingSpawnService';
+import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
+import { productionItem } from '@/models/machines/Production';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useProductionStore } from '@/stores/productionStore';
+
+const design = BuildRegistry.getById('replicator_01')!;
+const user = 'construction-pilot';
+let engine: NullEngine, scene: Scene, placement: BuildingPlacementService;
+function site(id: string, x = 0, z = 6): PlacedBuildingData {
+  return {
+    id,
+    blueprintId: design.id,
+    position: { x, y: 0, z },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    placedByPlayerId: user,
+    anchorVersion: 2,
+  };
+}
+beforeEach(() => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId(user);
+  engine = new NullEngine();
+  scene = new Scene(engine);
+  new FreeCamera('construction-view', new Vector3(0, 15, 0), scene);
+  new Mesh('playerFoot_' + user, scene);
+  vi.stubGlobal('scene', scene);
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0, chunkId: '' }) });
+  vi.spyOn(Prefabs, 'loadAssetContainer').mockResolvedValue(null);
+  placement = new BuildingPlacementService(scene);
+});
+afterEach(() => {
+  placement.dispose();
+  scene.dispose();
+  engine.dispose();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+it('suggests clear ground within reach, consumes repeat yaw once, and never redirects a deliberate target', async () => {
+  const buildings = useBuildingStore();
+  buildings.placedBuildings.push(site('first'));
+  const proposal = placement.suggestAim(design, { x: 0, z: 6 })!;
+  expect(Math.hypot(proposal.x, proposal.z - 6)).toBeGreaterThan(4);
+  expect(Math.hypot(proposal.x, proposal.z)).toBeLessThanOrEqual(14);
+  const distant = placement.suggestAim(design, { x: 0, z: 17.8 })!;
+  expect(Math.hypot(distant.x, distant.z)).toBeLessThanOrEqual(14);
+  buildings.openConstruction(design.id);
+  placement.setNextYaw(Math.PI / 12);
+  buildings.selectBlueprintToBuild(design.id);
+  buildings.worldAim = proposal;
+  await vi.waitFor(() => expect(placement.getGhostMesh()).not.toBeNull());
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  expect(placement.placementYaw).toBeCloseTo(Math.PI / 12);
+  expect(buildings.placementBlock).toBe('');
+  buildings.worldAim = { x: 0, z: 6 };
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  expect(buildings.worldAim).toEqual({ x: 0, z: 6 });
+  expect(buildings.placementBlock).toMatch(/Too close/);
+  expect(buildings.canPlan).toBe(false);
+  buildings.cancelPlacement();
+  await nextTick();
+  buildings.selectBlueprintToBuild(design.id);
+  await nextTick();
+  expect(placement.placementYaw).toBe(0);
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => null });
+  expect(placement.suggestAim(design, proposal)).toBeNull();
+});
+it('revalidates the exact saved location, including plans and support, in the current engine frame', () => {
+  const buildings = useBuildingStore(),
+    production = useProductionStore();
+  const saved = site('moved');
+  const global = WorldManager.toGlobal(new Vector3(0, 0, 6));
+  saved.globalPosition = { x: global.x, y: global.y, z: global.z };
+  saved.position.z = 60;
+  buildings.placedBuildings.push(site('moved'));
+  buildings.placementError = 'Keep this message';
+  placement.routeConflict = 'Keep this hint';
+  expect(historyPlacementIssue(saved)).toBe('');
+  buildings.placedBuildings.push(site('neighbor', 2));
+  expect(historyPlacementIssue(saved)).toMatch(/Too close/);
+  buildings.placedBuildings.pop();
+  production.data.worksites = {
+    job: { building: site('job'), required: { regolith: 3 }, delivered: {}, fill: 0 },
+  };
+  expect(historyPlacementIssue(saved)).toMatch(/blueprint/);
+  production.data.worksites = {};
+  expect(historyPlacementIssue({ ...saved, foundationId: 'lost' })).toMatch(/support/);
+  expect(historyPlacementIssue(site('far', 30))).toMatch(/closer/);
+  expect(historyPlacementIssue(site('suit', 0, 1))).toMatch(/Step clear/);
+  vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 3, chunkId: '' }) });
+  expect(historyPlacementIssue(saved)).toMatch(/height changed/);
+  expect(buildings.placementError).toBe('Keep this message');
+  expect(placement.routeConflict).toBe('Keep this hint');
+});
+it('keeps one live collision set while moving and reversing, then re-adds a dismantled ID once', async () => {
+  const collisions = {
+    listCollisions: [] as AbstractMesh[],
+    appendCollisionByMeshes(parts: AbstractMesh[]) {
+      this.listCollisions.push(...parts);
+    },
+  };
+  vi.stubGlobal('collisions', collisions);
+  const buildings = useBuildingStore();
+  const original = site('live', -6, 0),
+    moved = site('live', 6, 0);
+  moved.rotation = Quaternion.FromEulerAngles(0, Math.PI / 2, 0);
+  const hit = (x: number) => {
+    const ray = new Ray(new Vector3(x, 10, 0), Vector3.Down(), 12);
+    return collisions.listCollisions.some((m) => m.checkCollisions && ray.intersectsMesh(m).hit);
+  };
+  await BuildingSpawnService.spawnSingleBuilding(scene, buildings, original);
+  const meshes = [...collisions.listCollisions];
+  expect(meshes.length).toBeGreaterThan(0);
+  expect(hit(-6)).toBe(true);
+  await BuildingSpawnService.spawnSingleBuilding(scene, buildings, moved);
+  expect(collisions.listCollisions.length).toBe(meshes.length);
+  expect(meshes.every((mesh, i) => collisions.listCollisions[i] === mesh)).toBe(true);
+  expect(hit(-6)).toBe(false);
+  expect(hit(6)).toBe(true);
+  await BuildingSpawnService.spawnSingleBuilding(scene, buildings, original);
+  expect(hit(-6)).toBe(true);
+  expect(hit(6)).toBe(false);
+  BuildingSpawnService.despawnSingleBuilding(scene, original.id);
+  expect(collisions.listCollisions).toHaveLength(0);
+  await BuildingSpawnService.spawnSingleBuilding(scene, buildings, original);
+  expect(collisions.listCollisions).toHaveLength(meshes.length);
+  expect(hit(-6)).toBe(true);
+});
+
+it('keeps a live wire through move, undo and redo and blocks extensions and unrelated obstacles', async () => {
+  const { wiredSites } = await import('@/models/building/SitePlan');
+  const buildings = useBuildingStore();
+  const production = useProductionStore();
+  const inventory = useInventoryStore();
+  await inventory.initializeInventory(user);
+  await inventory.addItem(user, productionItem('regolith', 3));
+  await production.load();
+  const generator = { ...site('solar', -7, -8), blueprintId: 'solar_array_01' };
+  const pump = { ...site('pump', 7, -8), blueprintId: 'water_extractor_01' };
+  buildings.placedBuildings.push(generator, pump);
+  await buildings.saveIrrigation([generator.id, pump.id]);
+  await BuildingSpawnService.spawnPlacedBuildings(scene, buildings);
+  const panel = scene.meshes.find((m) => m.metadata?.buildingId === generator.id)!;
+  const originalX = panel.getAbsolutePosition().x;
+  await production.transact(({ production: state }) => {
+    state.lines = [
+      {
+        id: 'wire',
+        kind: 'wire',
+        from: generator.id,
+        to: pump.id,
+        bends: [],
+        item: 'regolith',
+        reserve: 0,
+        fast: false,
+        sections: 2,
+        progress: 0,
+        paused: false,
+      },
+    ];
+    return 'Wired';
+  });
+  const wireLive = () =>
+    wiredSites(buildings.placedBuildings, {}, production.data.lines!).has('pump');
+  expect(wireLive()).toBe(true);
+  buildings.openConstruction(generator.blueprintId);
+  buildings.worldBuild!.moving = { id: generator.id, planned: false };
+  buildings.selectBlueprintToBuild(generator.blueprintId);
+  await vi.waitFor(() => expect(placement.getGhostMesh()).not.toBeNull());
+  const aim = (x: number, z: number) => {
+    buildings.worldAim = { x, z };
+    scene.onBeforeRenderObservable.notifyObservers(scene);
+    return buildings.placementBlock;
+  };
+  expect(aim(-7, -8)).toMatch(/different position/);
+  expect(aim(-11, -8)).toMatch(/closer|Shorten/);
+  // Moving one metre must ignore the existing footprint of this solar array only.
+  expect(aim(-6, -8)).toBe('');
+  expect(wireLive()).toBe(true);
+  expect(generator.position.x).toBe(-7);
+  expect(aim(6, -8)).toMatch(/Too close/);
+  expect(aim(-6, -8)).toBe('');
+  await vi.waitFor(() => expect(buildings.canPlan).toBe(true));
+  expect(buildings.canPlace).toBe(true);
+  placement.confirmPlacementAttempt();
+  await vi.waitFor(() => expect(buildings.isPlacementPending).toBe(false), { timeout: 4000 });
+  expect(buildings.placementError).toBeNull();
+  expect(panel.getAbsolutePosition().x).toBeCloseTo(originalX + 1);
+  expect(buildings.getResourceCount('Regolith')).toBe(2);
+  expect(wireLive()).toBe(true);
+  expect(await buildings.undoConstruction(), buildings.placementError ?? '').toMatchObject({
+    id: generator.id,
+  });
+  expect(panel.getAbsolutePosition().x).toBeCloseTo(originalX);
+  expect(wireLive()).toBe(true);
+  expect(buildings.getResourceCount('Regolith')).toBe(3);
+  expect(await buildings.redoConstruction(), buildings.placementError ?? '').toMatchObject({
+    id: generator.id,
+  });
+  expect(panel.getAbsolutePosition().x).toBeCloseTo(originalX + 1);
+  expect(wireLive()).toBe(true);
+  expect(buildings.getResourceCount('Regolith')).toBe(2);
+  expect(historyPlacementIssue(site('unrelated', 0, -8))).toMatch(/Wire in the way/);
+});

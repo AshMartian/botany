@@ -133,6 +133,11 @@ it('reserves a single local kit, carries it across reloads and redeploys without
   expect(useInventoryStore().items).toHaveLength(1);
   start();
   expect(await place(), b.placementError ?? '').toBe(true);
+  const deployedId = b.placedBuildings[0].id;
+  expect(await b.undoConstruction()).toBeNull();
+  expect(b.placementError).toMatch(/Packed structures/);
+  expect(useProductionStore().data.recovery?.[key].kit?.deployedAs).toBe(deployedId);
+  expect(useInventoryStore().items).toEqual([]);
   await reload();
   const [moved] = useBuildingStore().placedBuildings;
   expect(moved.globalPosition).toEqual({ x: 120, y: 1, z: 200 });

@@ -82,6 +82,17 @@ describe('conveyor cargo suggestions', () => {
       description: 'Source output · waiting for demand',
     });
     expect(waiting.find((option) => option.value === 'silica_ore')?.disabled).toBe(false);
+    const blocked = beltCargoOptions(
+      'refinery_01',
+      'replicator_01',
+      undefined,
+      (item) => (item === 'silicon' ? 2 : 0),
+      'Source unavailable'
+    );
+    expect(blocked[0].label).toBe('Auto · waiting');
+    expect(blocked.find((option) => option.value === 'silicon')?.description).toBe(
+      'Source output · waiting'
+    );
   });
   it('reflects a real wafer order, stock received, and an idle destination', () => {
     const site: ProductionSite = {

@@ -1,0 +1,203 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
+
+async function enter(page: Page) {
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+}
+
+async function state(page: Page) {
+  return page.evaluate(() => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const items = stores.get('inventory').items;
+    const amount = (id: string) =>
+      items.filter((i: any) => i.id === id).reduce((sum: number, i: any) => sum + i.quantity, 0);
+    const b = stores.get('building');
+    return {
+      stock: amount('regolith'),
+      kits: amount('replicator_kit'),
+      sites: b.placedBuildings.map((s: any) => ({
+        id: s.id,
+        x: +s.position.x.toFixed(6),
+        z: +s.position.z.toFixed(6),
+        rotation: s.rotation,
+      })),
+      plans: Object.keys(stores.get('production').data.worksites ?? {}),
+    };
+  });
+}
+
+test('correct, repeat and use a paid Replicator without losing the site or inventory', async ({
+  page,
+  hasTouch,
+}, info) => {
+  test.setTimeout(240_000);
+  const errors: string[] = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await page.goto('/?quality=low');
+  await enter(page);
+  // Seed starting materials only. Placement, correction and production use the visible controls.
+  await page.evaluate(async () => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const inv = stores.get('inventory');
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('regolith', 9));
+  });
+  const byId = (id: string) => page.getByTestId(id);
+  const world = byId('world-build-view');
+  const action = (name: string) => world.getByRole('button', { name, exact: true });
+  const hit = async (loc: Locator) => {
+    await loc[hasTouch ? 'tap' : 'click']();
+  };
+  const pick = async () => {
+    if (hasTouch) await page.touchscreen.tap(93, 311);
+    else await page.mouse.click(285, 348);
+  };
+  const counter = await countUiClicks(page, hasTouch);
+  const build = byId('world-place'),
+    receipt = byId('site-receipt'),
+    repeat = byId('place-another');
+  const undo = byId('construction-undo'),
+    redo = byId('construction-redo'),
+    move = byId('move-structure');
+  const angle = page.getByRole('spinbutton', { name: 'Building angle in degrees' });
+  if (hasTouch) await hit(page.getByRole('button', { name: 'Open construction', exact: true }));
+  else {
+    await page.locator('#canvas').focus();
+    await page.keyboard.press('b');
+  }
+  await hit(byId('build-blueprint-replicator_01'));
+  await expect(build).toBeEnabled();
+  await captureUi(page, info, 'preview.png');
+  await hit(build);
+  await expect(receipt).toBeVisible();
+  expect(await counter.count()).toBe(hasTouch ? 3 : 2);
+  const first = await state(page);
+  expect(first.stock).toBe(6);
+  expect(first.sites).toHaveLength(1);
+  await captureUi(page, info, 'first.png');
+  await hit(undo);
+  await expect.poll(() => state(page)).toMatchObject({ sites: [], stock: 9 });
+  await hit(redo);
+  await expect.poll(() => state(page)).toEqual(first);
+  await hit(move);
+  if (hasTouch) {
+    const session = await page.context().newCDPSession(page);
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 150, y: 300 }],
+    });
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: 93, y: 311 }],
+    });
+    await session.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await session.detach();
+    await expect(action('Cancel move')).toBeVisible();
+    await expect(build).toBeDisabled();
+    await pick();
+    await expect(build).toBeEnabled();
+    await expect(action('Cancel move')).toBeVisible();
+  }
+  await hit(action('Cancel move'));
+  await expect(receipt).toBeVisible();
+  expect(await state(page)).toEqual(first);
+  const beforeMove = await counter.count();
+  await hit(move);
+  await pick();
+  await expect(build).toBeEnabled();
+  await captureUi(page, info, 'destination.png');
+  await hit(build);
+  await expect(receipt).toBeVisible();
+  expect(await counter.count()).toBe(beforeMove + 3);
+  const moved = await state(page);
+  expect(moved.stock).toBe(5);
+  expect(moved.sites[0].id).toBe(first.sites[0].id);
+  expect(moved.sites[0].x).not.toEqual(first.sites[0].x);
+  await captureUi(page, info, 'moved.png');
+  const pin = world.locator('[data-pin="' + first.sites[0].id + '"]');
+  const recipe = world.getByRole('combobox', { name: 'Automatic recipe' });
+  await hit(pin);
+  await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+  await expect(move).toBeVisible();
+  if (hasTouch) await hit(undo);
+  else {
+    await recipe.click();
+    await expect(recipe).toHaveAttribute('aria-expanded', 'true');
+    const prevented = await recipe.evaluate((control) => {
+      const event = new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true });
+      control.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(prevented).toBe(false);
+    expect(await state(page)).toEqual(moved);
+    await page.keyboard.press('Escape');
+    await move.focus();
+    await page.keyboard.press('Control+z');
+  }
+  await expect.poll(() => state(page)).toEqual(first);
+  await expect(redo).toBeEnabled();
+  if (hasTouch) await hit(redo);
+  else await page.keyboard.press('Control+Shift+z');
+  await expect.poll(() => state(page)).toEqual(moved);
+  await hit(undo);
+  await expect.poll(() => state(page)).toEqual(first);
+  await hit(repeat);
+  await expect(build).toBeEnabled();
+  await hit(action('Rotate right'));
+  await expect(angle).toHaveValue('15');
+  await hit(undo);
+  await expect(angle).toHaveValue('0');
+  await hit(redo);
+  await expect(angle).toHaveValue('15');
+  await captureUi(page, info, 'repeat.png');
+  await hit(build);
+  await expect(receipt).toBeVisible();
+  await expect(redo).toBeDisabled();
+  const pair = await state(page);
+  expect(pair.sites).toHaveLength(2);
+  expect(pair.stock).toBe(3);
+  const beforeOutput = await counter.count();
+  await hit(action('Queue 1 batch'));
+  await hit(action('Load 3 Regolith'));
+  const take = action('Take 1 Replicator Kit to pack');
+  await expect(take).toBeVisible({ timeout: 60000 });
+  await captureUi(page, info, 'output.png');
+  await hit(take);
+  await expect.poll(() => state(page)).toMatchObject({ kits: 1, stock: 0, sites: pair.sites });
+  expect(await counter.count()).toBe(beforeOutput + 3);
+  await hit(undo);
+  await expect(world.getByText(/Production or service started/).first()).toBeVisible();
+  await captureUi(page, info, 'guard.png');
+  await expect(repeat).toHaveText('Place kit');
+  const beforeKit = await counter.count();
+  await hit(repeat);
+  await expect(angle).toHaveValue('15');
+  await expect(build).toBeEnabled();
+  await hit(build);
+  await expect(receipt).toBeVisible();
+  expect(await counter.count()).toBe(beforeKit + 2);
+  const triple = await state(page);
+  expect(triple.sites).toHaveLength(3);
+  expect(triple).toMatchObject({ kits: 0, stock: 0 });
+  await hit(pin);
+  await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+  await expect(world.locator('.undo-target')).toContainText('Terr-B-003');
+  await captureUi(page, info, 'history-target.png');
+  await hit(recipe);
+  await expect(recipe).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+  await hit(undo);
+  await expect.poll(() => state(page)).toMatchObject({ kits: 1, stock: 0, sites: pair.sites });
+  await hit(redo);
+  await expect.poll(() => state(page)).toEqual(triple);
+  await hit(action('Done'));
+  await counter.stop();
+  await page.reload();
+  await enter(page);
+  await expect.poll(() => state(page)).toEqual(triple);
+  expect(errors).toEqual([]);
+});

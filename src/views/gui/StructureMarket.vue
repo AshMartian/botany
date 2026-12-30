@@ -472,7 +472,10 @@ function clear() {
         <p class="journey-hint">
           {{ blueprintJourney(active.bp.id).hint }} {{ blueprintPower(active.bp) }}.
         </p>
-        <p v-if="!supplying">{{ active.bp.description }}</p>
+        <details v-if="!supplying">
+          <summary>Details</summary>
+          <p>{{ active.bp.description }}</p>
+        </details>
         <div v-if="active.usingKit" class="kit-quote">
           <b>1 kit from pack</b> Terrain fill depends on the site.
         </div>

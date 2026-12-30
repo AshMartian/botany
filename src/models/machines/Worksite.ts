@@ -37,6 +37,38 @@ export interface Worksite extends Bill {
   layout?: string;
   sealing?: boolean;
 }
+// A terrain quote is transient. Only an accepted revision belongs in the saved bill.
+export interface GroundChange {
+  extra: number;
+  levelY?: number;
+}
+export interface GroundRepair {
+  action: 'level' | 'supply' | 'queue';
+  shown: GroundChange;
+  measure: (site: Worksite) => GroundChange | undefined;
+}
+export function reviseGround(site: Worksite, repair: GroundRepair) {
+  if (site.sealing || site.building.foundationId || !progressOf(site).complete)
+    throw Error('Site changed. Check deliveries.');
+  const current = repair.measure(site);
+  if (
+    !current ||
+    current.extra !== repair.shown.extra ||
+    !Number.isSafeInteger(current.extra) ||
+    current.extra <= 0
+  )
+    throw Error('Ground changed again. Check the new fill amount.');
+  if (repair.action === 'level') {
+    const y = current.levelY;
+    if (y === undefined || !Number.isFinite(y) || y !== repair.shown.levelY)
+      throw Error('Ground height changed. Check the new level.');
+    site.building.position.y = y;
+    if (site.building.globalPosition) site.building.globalPosition.y = y;
+    return;
+  }
+  site.fill += current.extra;
+  site.required.regolith = (site.required.regolith ?? 0) + current.extra;
+}
 export function workRadius(b: PlacedBuildingData) {
   return b.floorPlan
     ? planRadius(b.floorPlan)
@@ -131,7 +163,9 @@ export function commissionLines(
     )
       continue;
     const q = quoteLine(line, planningSites(state, sites, origin), state.lines ?? []);
-    if (q.issue || q.sections !== line.sections) {
+    // A relocated endpoint may use less of a paid run, just like editing a live line.
+    // Keep the original paid sections and never commission an unfunded extension.
+    if (q.issue || q.sections > line.sections) {
       order.issue = q.issue || 'Length changed · replan';
       continue;
     }

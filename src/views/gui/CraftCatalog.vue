@@ -137,6 +137,8 @@ function enter() {
 }
 function show(r: ICraftingRecipe, event: Event, pin = false) {
   if (ingredientPending.value || saving.value) return;
+  // A synthetic mouseenter after a touch can land on the newly mounted dialog.
+  if (event.type === 'mouseenter' && window.matchMedia?.('(hover: none)').matches) return;
   if (suppressFocus && event.type === 'focus') return;
   if (pinned && !pin && event.type === 'mouseenter' && infoId.value !== r.id) return;
   clearTimeout(timer);

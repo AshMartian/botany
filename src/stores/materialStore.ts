@@ -1,3 +1,5 @@
+import { credit, repay, type Debits, copy } from '@/models/machines/ConstructionHistory';
+import type { ConstructionPaymentReceipt } from '@/models/machines/ConstructionPayment';
 import { defineStore } from 'pinia';
 import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
 import { Vector3 } from '@babylonjs/core';
@@ -150,7 +152,10 @@ export const useMaterialStore = defineStore('materials', {
         for (const old of receipts) {
           const receipt = draft.constructionPayments?.[old.id];
           if (!receipt) continue;
-          if (durable.has(receipt.id)) delete draft.constructionPayments![receipt.id];
+          // Undo stages a conditional credit. Pay it only if the inverse
+          // pose/deletion was durably applied before interruption.
+          if (durable.has(receipt.id) !== receipt.id.startsWith('undo-'))
+            delete draft.constructionPayments![receipt.id];
           else
             refundConstructionMaterials(
               draft,
@@ -177,6 +182,8 @@ export const useMaterialStore = defineStore('materials', {
         center?: WorldPoint;
         storageOnly?: boolean;
         validate?: (production: ProductionDraft['production']) => string | null;
+        replay?: { undo: boolean; debits: Debits; validate: (draft: ProductionDraft) => void };
+        capture?: (receipt: Debits) => void;
       },
       persist: () => Promise<void>,
       exists: (id: string) => Promise<boolean>
@@ -199,10 +206,37 @@ export const useMaterialStore = defineStore('materials', {
             };
             if (!(await this.recoverConstructionInside(payment.playerId, exists, update)))
               return false;
+            const replay = payment.replay;
+            if (replay && (await exists(payment.id)))
+              throw Error('Structure changed. Reopen Manage.');
             const paid = await update((draft) => {
               const blocked = payment.validate?.(draft.production);
               if (blocked) throw new Error(blocked);
-              payConstructionMaterials(draft, payment.cost, this.sources(payment.center), payment);
+              if (replay) {
+                replay.validate(draft);
+                const receipt: ConstructionPaymentReceipt = {
+                  id: payment.id,
+                  buildingId: payment.id,
+                  playerId: payment.playerId,
+                  personal: copy(replay.debits.personal),
+                  storage: copy(replay.debits.storage),
+                };
+                const sources = new Set(this.sources(payment.center).map((s) => s.id));
+                if (replay.undo) {
+                  // Reserve the refund without making it spendable until the
+                  // separate building database confirms the inverse operation.
+                  credit(copy(draft), receipt, sources, useInventoryStore().maxInventorySize);
+                } else repay(draft, receipt, sources);
+                draft.constructionPayments![payment.id] = receipt;
+              } else {
+                const receipt = payConstructionMaterials(
+                  draft,
+                  payment.cost,
+                  this.sources(payment.center),
+                  payment
+                );
+                payment.capture?.({ personal: receipt.personal, storage: receipt.storage });
+              }
               return (
                 'Construction paid directly from inventory and enabled Storage Zones within ' +
                 STORAGE_ACCESS_RADIUS +
@@ -222,7 +256,8 @@ export const useMaterialStore = defineStore('materials', {
                 );
                 const recovered = await update((draft) => {
                   const held = draft.constructionPayments?.[payment.id];
-                  if (held)
+                  if (replay?.undo) delete draft.constructionPayments?.[payment.id];
+                  else if (held)
                     refundConstructionMaterials(
                       draft,
                       held,
@@ -239,6 +274,16 @@ export const useMaterialStore = defineStore('materials', {
               }
             }
             const closed = await update((draft) => {
+              const held = draft.constructionPayments?.[payment.id];
+              if (held && replay?.undo) {
+                refundConstructionMaterials(
+                  draft,
+                  held,
+                  new Set(this.sources(payment.center).map((s) => s.id)),
+                  useInventoryStore().maxInventorySize
+                );
+                return 'Payment returned to the original sources.';
+              }
               delete draft.constructionPayments?.[payment.id];
               return 'Structure and direct material payment saved.';
             });

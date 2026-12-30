@@ -17,7 +17,8 @@ export function beltCargoOptions(
   source?: string,
   destination?: string,
   selected?: string,
-  demand?: (item: string) => number
+  demand?: (item: string) => number,
+  unavailable?: string
 ): BeltCargoOption[] {
   const outputs = source ? automationCapability(source).outputs() : undefined;
   const candidates = [...new Set(productionItemIds())];
@@ -42,7 +43,11 @@ export function beltCargoOptions(
   return [
     {
       value: '__auto__',
-      label: waiting ? 'Auto · waiting for demand' : 'Auto · compatible cargo',
+      label: unavailable
+        ? 'Auto · waiting'
+        : waiting
+          ? 'Auto · waiting for demand'
+          : 'Auto · compatible cargo',
       icon: 'belt' as const,
     },
     ...visible.map((item) => {
@@ -60,11 +65,13 @@ export function beltCargoOptions(
             : !autoCompatible(item)
               ? 'Manual only · destination cannot use automatically'
               : outputs
-                ? demand
-                  ? demand(item) > 0
-                    ? 'Source output · requested'
-                    : 'Source output · waiting for demand'
-                  : 'Source output'
+                ? unavailable
+                  ? 'Source output · waiting'
+                  : demand
+                    ? demand(item) > 0
+                      ? 'Source output · requested'
+                      : 'Source output · waiting for demand'
+                    : 'Source output'
                 : undefined,
       };
     }),

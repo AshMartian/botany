@@ -54,7 +54,7 @@ const title = computed(
     definitionForSite(props.site).title
 );
 const enabled = computed(() => machines.isMachineEnabled(props.site.id));
-const status = computed(() =>
+const machineStatus = computed(() =>
   !production.ready
     ? 'Loading saved building…'
     : !enabled.value
@@ -68,6 +68,9 @@ const status = computed(() =>
             )
           : production.data.units[props.site.id]?.status ||
             machines.irrigation.get(props.site.id)?.status) || 'Ready'
+);
+const status = computed(() =>
+  machineStatus.value === 'Select recipe and batches' ? 'Idle' : machineStatus.value
 );
 const tabs = computed(() => [
   { id: 'operate' as const, label: 'Operate', icon: 'console' },
@@ -243,6 +246,7 @@ watch(
         </button>
       </div>
     </header>
+    <slot v-if="!session.collapsed" name="siteActions" />
     <nav v-show="!session.collapsed" role="tablist" aria-label="Building sections" @keydown="keys">
       <button
         v-for="tab in tabs"
@@ -437,7 +441,7 @@ nav {
   flex: none;
 }
 .building-inspector nav[role='tablist'] button[role='tab'] {
-  padding-inline: 2px;
+  padding: 2px;
   display: flex;
   flex-direction: column;
   align-items: center;
