@@ -1,5 +1,5 @@
 import { groundDeposit, type ProductionSite, type ProductionState } from './Production';
-import { surveySite } from './Irrigation';
+import { surveyIntake } from './Irrigation';
 import { worldPosition, type SpatialContext, type WorldPoint } from './Spatial';
 import { polarDepositAt, polarSurfaceAt } from '@/models/terrain/PolarBiome';
 export interface SupplySource {
@@ -59,7 +59,7 @@ export function supplySources(world: SupplyWorld): SupplySource[] {
       rate = 0.2;
     }
     if (site.blueprintId === 'water_extractor_01') {
-      deposit = surveySite(site, world.spent, world.context);
+      deposit = surveyIntake(site, world.spent, world.context);
       kind = 'Buried water';
       rate = 0.1;
     }
@@ -181,7 +181,7 @@ export function replacementSite(
                 source.kind === 'Frozen CO₂' ? 'frozen_co2' : 'water_ice',
                 world.polarSpent
               )
-            : surveySite(site, world.spent, world.context);
+            : surveyIntake(site, world.spent, world.context);
       if (cell.key === source.key || cell.left < Math.max(12, cell.capacity * 0.5)) continue;
       if (occupied(point)) continue;
       const rate = source.blueprintId === 'excavator_01' ? 0.2 : 0.1;

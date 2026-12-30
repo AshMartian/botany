@@ -66,6 +66,12 @@ export interface SiteLine extends LineDraft {
   split?: Split;
   /** Effective powered seconds during the previous conveyor step. */
   drive?: number;
+  /** Gas pipes default to automatic direction; locks are relative to A and B. */
+  gasDirection?: 'auto' | 'forward' | 'reverse';
+  /** Prevent an automatic storage-to-storage delivery immediately bouncing back. */
+  gasAutoTarget?: string;
+  gasAutoSeen?: number;
+  gasTransit?: 'forward' | 'reverse';
 }
 const pylon = 'power_pylon_01';
 const buffers = [
@@ -122,6 +128,13 @@ export function validLine(l: SiteLine, items: string[]) {
     !!l &&
     kinds.includes(l.kind) &&
     (l.split === undefined || validSplit(l.split)) &&
+    (l.gasDirection === undefined ||
+      (gasPipe(l) && ['auto', 'forward', 'reverse'].includes(l.gasDirection))) &&
+    (l.gasAutoTarget === undefined ||
+      (gasPipe(l) && typeof l.gasAutoTarget === 'string' && !!l.gasAutoTarget)) &&
+    (l.gasAutoSeen === undefined ||
+      (gasPipe(l) && Number.isSafeInteger(l.gasAutoSeen) && l.gasAutoSeen >= 0)) &&
+    (l.gasTransit === undefined || (gasPipe(l) && ['forward', 'reverse'].includes(l.gasTransit))) &&
     (l.drive === undefined ||
       ((l.kind === 'belt' || gasPipe(l)) &&
         Number.isFinite(l.drive) &&

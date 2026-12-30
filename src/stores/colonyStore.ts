@@ -241,7 +241,8 @@ function load(): ReturnType<typeof initial> {
               typeof well.key === 'string' &&
               !!well.key &&
               typeof well.pump === 'string' &&
-              !!well.pump
+              !!well.pump &&
+              (well.litres === undefined || (finite(well.litres, 0, 1) && well.litres > 0))
             );
           })))
     )

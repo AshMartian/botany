@@ -6,6 +6,8 @@ import type { SiteLine } from '@/models/building/SitePlan';
 import { resourcePosition, type SpatialContext } from './Spatial';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 export const HOSE_RANGE = 18;
+/** An extractor can draw from its cell and the eight cells sharing an edge or corner. */
+export const INTAKE_CELLS = 1;
 export const MATURE_LITRES = 2;
 export const EXTRACTOR = 'water_extractor_01';
 export const SEEDER = 'moss_seeder_01';
@@ -66,6 +68,34 @@ export function surveySite(site: Site, spent: Quantities = {}, context?: Spatial
         ? resourcePosition(site.position, context)
         : site.position;
   return survey(point, spent);
+}
+/** Prefer the richest reachable lens; shared reservations prevent double allocation. */
+export function surveyIntakeCells(
+  site: Site,
+  spent: Quantities = {},
+  context?: SpatialContext,
+  reserved: Quantities = {}
+) {
+  const center = surveySite(site, spent, context);
+  const cells = [center];
+  for (let z = -INTAKE_CELLS; z <= INTAKE_CELLS; z++)
+    for (let x = -INTAKE_CELLS; x <= INTAKE_CELLS; x++) {
+      if (!x && !z) continue;
+      const candidate = survey({ x: center.x + x * CELL, z: center.z + z * CELL }, spent);
+      cells.push(candidate);
+    }
+  return cells.sort(
+    (a, b) =>
+      Math.max(0, b.left - (reserved[b.key] ?? 0)) - Math.max(0, a.left - (reserved[a.key] ?? 0))
+  );
+}
+export function surveyIntake(
+  site: Site,
+  spent: Quantities = {},
+  context?: SpatialContext,
+  reserved: Quantities = {}
+) {
+  return surveyIntakeCells(site, spent, context, reserved)[0];
 }
 export interface Circuit {
   source?: Site;
@@ -203,7 +233,7 @@ export function routeWater(
     const supplied = group.some(
       (s) =>
         (s.blueprintId === TANK && stored[s.id] > 0) ||
-        (s.blueprintId === EXTRACTOR && surveySite(s, spent, context).left > 0)
+        (s.blueprintId === EXTRACTOR && surveyIntake(s, spent, context).left > 0)
     );
     if (supplied) farms += group.filter((s) => s.blueprintId === FARM).length;
   }
@@ -267,7 +297,7 @@ export function routeWater(
         return used;
       };
       for (const p of pumps) {
-        const ice = surveySite(p, spent, context),
+        const ice = surveyIntake(p, spent, context, reserved),
           c = get(p);
         c.depositKey = ice.key;
         c.drawn = supply(
@@ -290,7 +320,7 @@ export function routeWater(
         demand + sum(tanks, tankCapacity) - stock - sum(tanks, (t) => tankReservations[t.id] ?? 0)
       );
       for (const p of pumps) {
-        const ice = surveySite(p, spent, context);
+        const ice = surveyIntake(p, spent, context, reserved);
         const c = get(p);
         c.depositKey = ice.key;
         c.drawn = Math.max(
@@ -317,14 +347,7 @@ export function routeWater(
         balance -= delta;
       }
     }
-    // A configured split owns active supply; equalisation runs after it goes idle.
-    if (
-      !(
-        group.some((s) => pipes.some((line) => line.split && line.from === s.id)) &&
-        (output > 1e-9 || served > 1e-9)
-      )
-    )
-      balanceTanks(group, tanks, circuits, stored, tankReservations, tankCapacity, pipes);
+    balanceTanks(group, tanks, circuits, stored, tankReservations, tankCapacity, pipes);
     for (const s of group) {
       const c = get(s);
       c.clients = clients.length;
@@ -333,7 +356,7 @@ export function routeWater(
       c.status =
         power(s) <= 0
           ? 'No power'
-          : s.blueprintId === EXTRACTOR && surveySite(s, spent, context).left <= 0
+          : s.blueprintId === EXTRACTOR && surveyIntake(s, spent, context).left <= 0
             ? 'Dry lens'
             : c.storedDelta > 1e-9
               ? 'Filling'

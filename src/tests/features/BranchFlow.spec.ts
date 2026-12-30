@@ -14,6 +14,7 @@ import { previewEnergy, dispatchFactoryEnergy } from '@/models/machines/FactoryE
 import { distribute, percentages } from '@/models/machines/BranchFlow';
 import {
   transferFlow,
+  advanceTransfers,
   productionPower,
   beltItem,
   autoBeltWait,
@@ -68,7 +69,8 @@ it('allocates actual water into two tanks and redistributes when one is full', (
     flow = waterSpans(c);
   expect(flow('j', 'a')).toBeCloseTo(4.5);
   expect(flow('j', 'b')).toBeCloseTo(1.5);
-  expect(step(96).get('b')?.storedDelta).toBeCloseTo(0.1);
+  // The pump still contributes 0.1 L, while stored water balances concurrently.
+  expect(step(96).get('b')?.storedDelta).toBeCloseTo(1.1);
   lines[2].split = { weight: 25, priority: 2 };
   expect(step().get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split.weight = 0;
@@ -110,6 +112,28 @@ it('balances connected tanks without inventing water and respects closed branche
   expect(closed.get('a')!.storedDelta).toBe(0);
   expect(closed.get('b')!.storedDelta).toBe(0);
 });
+it('continues balancing while a regulated network supplies a consumer', () => {
+  const sites = [
+    site('pump', EXTRACTOR, 0),
+    site('j', PIPE, 24),
+    site('a', TANK, 48),
+    site('b', TANK, 24, 24),
+    site('farm', 'hydroponics_01', 24, -24),
+  ];
+  const lines = [
+    line('pipe', 'pump', 'j', undefined, 'water'),
+    line('pipe', 'j', 'a', 50, 'water'),
+    line('pipe', 'j', 'b', 50, 'water'),
+    line('pipe', 'j', 'farm', 100, 'water'),
+  ];
+  const c = routeWater(sites, {}, 1, {}, { a: 80, b: 0 }, 1, true, {}, undefined, {}, 2, lines);
+  expect(c.get('farm')!.litresPerMinute).toBeGreaterThan(0);
+  expect(c.get('a')!.storedDelta).toBeLessThan(0);
+  expect(c.get('b')!.storedDelta).toBeGreaterThan(0.1);
+  expect(
+    c.get('a')!.storedDelta + c.get('b')!.storedDelta + c.get('farm')!.litresPerMinute / 60
+  ).toBeCloseTo(c.get('pump')!.drawn);
+});
 it.each(['oxygen', 'hydrogen', 'methane'])(
   'routes %s through an unpowered passive junction',
   (item) => {
@@ -147,6 +171,68 @@ it('honors a gas reserve on the upstream span across a junction', () => {
   for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
   expect(state.units.src.stock.oxygen).toBe(2);
   expect(state.units.dst?.stock.oxygen ?? 0).toBe(0);
+});
+it.each(['oxygen', 'hydrogen', 'methane'])(
+  'automatically routes %s backwards through junctions without bouncing',
+  (item) => {
+    const sites = [site('a'), site('j', PIPE), site('b')];
+    let state = newProduction();
+    state.lines = [
+      line('pipe', 'a', 'j', undefined, item),
+      line('pipe', 'j', 'b', undefined, item),
+    ];
+    unitFor(state, 'b').stock[item] = 2;
+    const preview = transferFlow(state, new Map(sites.map((s) => [s.id, s])), () => 1, 1);
+    expect(preview.meters.get('aj')?.status).toBe('Moving reverse');
+    for (let i = 0; i < 16; i++) {
+      if (i === 7) state = restoreProduction(JSON.parse(JSON.stringify(state)));
+      advanceProduction(state, sites, () => 1, {});
+    }
+    expect(state.units.a.stock[item]).toBe(2);
+    expect(state.units.b.stock[item]).toBe(0);
+    state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    expect(state.lines!.some((l) => l.status === 'Moving reverse')).toBe(false);
+    for (let i = 0; i < 12; i++) advanceProduction(state, sites, () => 1, {});
+    expect(state.units.a.stock[item]).toBe(2);
+    expect(state.units.b.stock[item]).toBe(0);
+    // A new externally added unit can flow in the other direction without returning the two just received.
+    state.units.a.stock[item]++;
+    for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
+    expect(state.units.a.stock[item]).toBe(2);
+    expect(state.units.b.stock[item]).toBe(1);
+  }
+);
+it('does not apply a receiving factory goal as a reverse gas source reserve', () => {
+  const sites = [site('a'), site('b')];
+  const state = newProduction();
+  state.lines = [line('pipe', 'a', 'b', undefined, 'hydrogen')];
+  unitFor(state, 'a').goal = {
+    recipeId: 'synthesize_methane', batches: 1, remaining: 1, routes: [],
+  };
+  unitFor(state, 'b').stock.hydrogen = 1;
+  const live = new Map(sites.map((s) => [s.id, s]));
+  for (let i = 0; i < 8; i++) advanceTransfers(state, live, () => 1, 1);
+  expect(state.units.a.stock.hydrogen).toBe(1);
+  expect(state.units.b.stock.hydrogen).toBe(0);
+});
+it('respects gas direction locks and closed reverse branches', () => {
+  const sites = [site('a'), site('j', PIPE), site('b')];
+  const state = newProduction();
+  state.lines = [
+    line('pipe', 'a', 'j', undefined, 'oxygen'),
+    line('pipe', 'j', 'b', undefined, 'oxygen'),
+  ];
+  state.lines[0].gasDirection = 'forward';
+  unitFor(state, 'b').stock.oxygen = 1;
+  for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
+  expect(state.units.a?.stock.oxygen ?? 0).toBe(0);
+  state.lines[0].gasDirection = 'reverse';
+  state.lines[1].split = { weight: 0, priority: 1 };
+  for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
+  expect(state.units.a?.stock.oxygen ?? 0).toBe(0);
+  state.lines[1].split = undefined;
+  for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
+  expect(state.units.a?.stock.oxygen).toBe(1);
 });
 it('retains the source reserve and does not balance a disabled tank', () => {
   const sites = [site('a', TANK, 0), site('j', PIPE, 30), site('b', TANK, 60)];

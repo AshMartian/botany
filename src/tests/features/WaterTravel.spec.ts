@@ -41,11 +41,13 @@ it('pins legacy water cells without changing their stock and retains their addre
     site.position = { x: site.globalPosition!.x - 1000, y: 0, z: site.globalPosition!.z - 2000 };
   expect(colony.surveyWater({ x: -900, z: -1800 }).key).toBe('0,0');
   const routes = useMachineStore().irrigation;
-  expect(routes.get('pump')?.depositKey).toBe('0,0');
+  const deposit = routes.get('pump')?.depositKey;
+  expect(deposit).toBeTruthy();
+  const before = colony.data.spent[deposit!] ?? 0;
   colony.tick(buildings.placedBuildings, routes, 1, 0);
-  expect(colony.data.spent['0,0']).toBeCloseTo(7.6);
+  expect(colony.data.spent[deposit!]).toBeCloseTo(before + 0.1);
   setActivePinia(createPinia());
-  expect(useColonyStore().surveyWater({ x: -900, z: -1800 }).left).toBeCloseTo(4.4);
+  expect(useColonyStore().data.spent[deposit!]).toBeCloseTo(before + 0.1);
   expect(useColonyStore().data.stored.tank).toBeCloseTo(3.1);
 });
 it('does not resume water simulation with an uncommitted coordinate migration', () => {

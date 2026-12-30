@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { EXTRACTOR, SEEDER, TANK, FARM, routeWater, irrigate } from '@/models/machines/Irrigation';
+import {
+  EXTRACTOR,
+  SEEDER,
+  TANK,
+  FARM,
+  CELL,
+  routeWater,
+  irrigate,
+  survey,
+  surveyIntake,
+} from '@/models/machines/Irrigation';
 
 const site = (id: string, x: number, blueprintId = SEEDER) => ({
   id,
@@ -7,6 +17,22 @@ const site = (id: string, x: number, blueprintId = SEEDER) => ({
   position: { x, y: 0, z: 0 },
 });
 const pump = site('p', 0, EXTRACTOR);
+it('draws from touching cells, prefers the richest lens, and conserves each deposit', () => {
+  const spent: Record<string, number> = {};
+  for (let z = -1; z <= 1; z++)
+    for (let x = -1; x <= 1; x++) {
+      const cell = survey({ x: x * CELL, z: z * CELL });
+      spent[cell.key] = cell.capacity;
+    }
+  const neighbour = survey({ x: CELL, z: 0 });
+  spent[neighbour.key] = neighbour.capacity - 0.1;
+  expect(surveyIntake(pump, spent).key).toBe(neighbour.key);
+  const c = routeWater([pump, site('tank', 5, TANK)], {}, 1, spent);
+  expect(c.get('p')!.depositKey).toBe(neighbour.key);
+  expect(c.get('p')!.drawn).toBeCloseTo(0.1);
+  spent[neighbour.key] += c.get('p')!.drawn;
+  expect(surveyIntake(pump, spent).left).toBe(0);
+});
 describe('Moss irrigation', () => {
   it('limits flow by both pump capacity and grid efficiency', () => {
     const beds = [1, 2, 3, 4].map((x) => site(String(x), x));
@@ -32,6 +58,19 @@ describe('Moss irrigation', () => {
 });
 
 describe('Hydroponic demand', () => {
+  it('shares pantry space when a pump draws from a wet neighbouring lens', () => {
+    const center = survey({ x: 0, z: 0 });
+    const spent = { [center.key]: center.capacity };
+    expect(surveyIntake(pump, spent).key).not.toBe(center.key);
+    const routes = routeWater(
+      [pump, site('a', 2, FARM), site('tank', 60, TANK), site('b', 61, FARM)],
+      {}, 1, spent, { tank: 1 }, 1, 0.008
+    );
+    expect(routes.get('p')?.drawn).toBeCloseTo(0.002, 9);
+    expect(routes.get('tank')?.storedDelta).toBeCloseTo(-0.002, 9);
+    expect(routes.get('a')?.litresPerMinute).toBeCloseTo(0.12, 9);
+    expect(routes.get('b')?.litresPerMinute).toBeCloseTo(0.12, 9);
+  });
   it('shares a nearly full pantry across networks, ignoring offline and dry beds', () => {
     const sites = [
       pump,
