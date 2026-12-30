@@ -26,6 +26,9 @@ export interface SupplyWorld {
   disabled: Record<string, boolean>;
   polarSpent: Record<string, number>;
 }
+export function lowReserve(left: number, capacity: number, rate: number) {
+  return left / rate <= 180 || left / capacity <= 0.2;
+}
 export function supplySources(world: SupplyWorld): SupplySource[] {
   const sources: SupplySource[] = [];
   for (const site of world.sites) {
@@ -79,7 +82,7 @@ export function supplySources(world: SupplyWorld): SupplySource[] {
       ...deposit,
       seconds,
       active,
-      critical: seconds <= 180 || deposit.left / deposit.capacity <= 0.2,
+      critical: lowReserve(deposit.left, deposit.capacity, rate),
       position,
       ...(oreDepositId ? { oreDepositId } : {}),
     });

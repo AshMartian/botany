@@ -19,6 +19,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { overlappingPipes } from '@/models/building/UtilityJunction';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { activePlacement } from '@/services/BuildingPlacementService';
 import { DOME, soilAt } from '@/models/biology/Biosphere';
@@ -110,6 +111,13 @@ const line = computed(() => {
     ![PIPE, EXTRACTOR, SEEDER, TANK, FARM].includes(type)
   )
     return '';
+  if (type === PIPE) {
+    const cuts = overlappingPipes(aim, buildings.placedBuildings, production.data.lines ?? []);
+    if (cuts.length)
+      return buildings.worldBuild
+        ? ''
+        : 'Connects ' + cuts.length + (cuts.length === 1 ? ' pipe' : ' pipes');
+  }
   // Match the three-dimensional hose distance used when routing water on slopes.
   const ghost = activePlacement()?.getGhostMesh();
   if (!ghost) return '';

@@ -1,8 +1,14 @@
 import WorldManager from './WorldManager';
 import { unprojectTerrain, projectTerrain } from './PlanetTopology';
 import { loadPolarHeightRaster, samplePolarHeight } from './PolarHeightSampler';
-import { marsPatch } from './MarsPatch';
 import type { VolumeBrush } from './VolumeTypes';
+import {
+  applyTerrainHeights,
+  validTerrainBase,
+  terrainBase,
+  TERRAIN_HEIGHT_SCALE,
+  TERRAIN_RESOLUTION,
+} from './TerrainSource';
 import {
   Mesh,
   Vector3,
@@ -30,15 +36,12 @@ import {
   updateStitchedNormals,
 } from './TerrainNormals';
 import { TerrainChunkDTO } from './TerrainManager';
-import { createNoise2D } from 'simplex-noise';
-import alea from 'alea';
 import { watch, toRaw, type WatchStopHandle } from 'vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { buildPolarMask, normalizePolarPoint, POLAR_CELL_SIZE } from './PolarBiome';
 import { useTerrainStore, SplatOverride } from '@/stores/terrainStore';
 import {
   buildTerrainMeshBuffers,
-  generateProceduralHeightmap as buildProceduralHeightmap,
   syncSkirtVertexHeights,
   DEFAULT_TERRAIN_SKIRT_DEPTH,
 } from './HeightmapParser';
@@ -54,6 +57,7 @@ export default class TerrainChunk {
   private rockExclusions?: readonly Pad[];
   private roads?: readonly RockClearance[];
   private screeCuts?: readonly VolumeBrush[];
+  private openings?: readonly RockClearance[];
   private resourceCount = -1;
   private surfaceEdgeNormals: Float32Array | null = null;
   private splatMap: RawTexture | null = null;
@@ -68,7 +72,7 @@ export default class TerrainChunk {
   private y: number;
   private size: number;
   private scene: BabylonScene;
-  private resolution = 128;
+  private resolution = TERRAIN_RESOLUTION;
 
   // Keep the immutable source separately from the sculpted mesh. A save
   // may outlive the network cache or have been started offline.
@@ -77,21 +81,14 @@ export default class TerrainChunk {
     return this.baseGrid;
   }
 
-  private heightScale = 512;
+  private heightScale = TERRAIN_HEIGHT_SCALE;
   private terrainStore = useTerrainStore();
-  // Shared global noise function so adjacent procedural fallback chunks evaluate
-  // identical heights along every shared world-space border.
-  private static globalNoise: ReturnType<typeof createNoise2D> | null = null;
 
   constructor(x: number, y: number, size: number, scene: BabylonScene) {
     this.x = x;
     this.y = y;
     this.size = size;
     this.scene = scene;
-
-    if (!TerrainChunk.globalNoise) {
-      TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
-    }
   }
 
   public getResolution(): number {
@@ -118,12 +115,7 @@ export default class TerrainChunk {
     try {
       const saved = (await this.terrainStore.loadPersistedChunk(this.getPersistenceKey()))
         ?.baseGrid;
-      const heightmapData =
-        saved instanceof Float32Array &&
-        saved.length === this.resolution ** 2 &&
-        saved.every(Number.isFinite)
-          ? saved
-          : await this.fetchHeightmapData();
+      const heightmapData = validTerrainBase(saved) ? saved : await this.fetchHeightmapData();
       this.baseGrid = heightmapData;
       // createMeshFromHeightmap now applies vertex data and sets basic mesh properties
       await this.createMeshFromHeightmap(heightmapData);
@@ -193,38 +185,7 @@ export default class TerrainChunk {
       return data;
     }
 
-    // Validate chunk coordinates before fetching
-    if (this.y < 0 || this.y >= 72) {
-      console.error(`Invalid chunk coordinates: ${this.x},${this.y}`);
-      throw new Error(`Invalid chunk coordinates: ${this.x},${this.y}`); // Throw error
-    }
-
-    try {
-      return await marsPatch(((this.x % 144) + 144) % 144, this.y);
-    } catch (error) {
-      console.warn(
-        `Heightmap fetch unavailable for chunk ${this.x},${this.y}; using procedural fallback:`,
-        error
-      );
-      return this.generateProceduralHeightmap();
-    }
-  }
-
-  /**
-   * Generates deterministic world-space procedural Mars terrain when remote patches are unavailable.
-   */
-  private generateProceduralHeightmap(): Float32Array {
-    if (!TerrainChunk.globalNoise) {
-      TerrainChunk.globalNoise = createNoise2D(alea('mars_global_terrain'));
-    }
-
-    return buildProceduralHeightmap({
-      chunkX: this.x,
-      chunkY: this.y,
-      chunkSize: this.size,
-      resolution: this.resolution,
-      noise2D: TerrainChunk.globalNoise,
-    });
+    return terrainBase(((this.x % 144) + 144) % 144, this.y, this.size);
   }
 
   private async createMeshFromHeightmap(heightmapData: Float32Array): Promise<void> {
@@ -246,24 +207,11 @@ export default class TerrainChunk {
 
       // Apply any persisted height overrides from IndexedDB before syncing skirts & normals
       const persisted = await this.terrainStore.loadPersistedChunk(this.getPersistenceKey());
-      if (persisted?.vertexData?.length) {
-        let appliedOverrides = false;
-        for (const v of persisted.vertexData) {
-          if (
-            typeof v.height === 'number' &&
-            Number.isFinite(v.height) &&
-            v.x >= 0 &&
-            v.x < this.resolution &&
-            v.y >= 0 &&
-            v.y < this.resolution
-          ) {
-            positions[(v.y * this.resolution + v.x) * 3 + 1] = v.height;
-            appliedOverrides = true;
-          }
-        }
-        if (appliedOverrides) {
-          syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
-        }
+      if (
+        persisted?.vertexData?.length &&
+        applyTerrainHeights(positions, persisted.vertexData, 3)
+      ) {
+        syncSkirtVertexHeights(positions, this.resolution, DEFAULT_TERRAIN_SKIRT_DEPTH);
       }
 
       // Compute normals using only main terrain triangles so vertical skirt faces
@@ -312,6 +260,8 @@ export default class TerrainChunk {
    */
   public commitStitchedPositions(positions: Float32Array, edgeOnly = false): void {
     if (!this.mesh) return;
+    // Excavation masks native triangles for drawing. Their vertices still
+    // supply lighting to the intact top of every new cut after a seam update.
     const rawIndices = this.mesh.metadata?.volumeSourceIndices ?? this.mesh.getIndices();
     if (!rawIndices) return;
 
@@ -336,7 +286,7 @@ export default class TerrainChunk {
     if (this.splatBuffer && this.splatMap) {
       this.screeDirty = true;
       bakeCavity(this.splatBuffer, this.splatResolution, positions, this.resolution);
-      this.splatMap.update(this.splatBuffer);
+      this.uploadSplat();
     }
     this.mesh.refreshBoundingInfo();
   }
@@ -510,9 +460,43 @@ export default class TerrainChunk {
 
     if (modified) {
       if (channel === 'dug') this.screeDirty = true;
-      this.splatMap.update(this.splatBuffer);
+      this.uploadSplat();
       this.scheduleSplatPersist();
     }
+  }
+
+  // The base splat belongs to irrigation and digging. Never put derived
+  // forest pixels into the durable override queue, even when a player digs
+  // through them. One texture upload covers the entire streamed chunk.
+  private forestCover?: Uint8Array;
+  public setForestCover(standGrid: Uint8Array) {
+    const res = this.splatResolution,
+      n = Math.sqrt(standGrid.length);
+    const pixels = new Uint8Array(res * res);
+    for (let z = 0; z < res; z++)
+      for (let x = 0; x < res; x++) {
+        const u = 0.5 + (x * (n - 2)) / (res - 1),
+          v = 0.5 + (z * (n - 2)) / (res - 1);
+        const du = u - Math.floor(u),
+          dv = v - Math.floor(v);
+        const i = Math.floor(v) * n + Math.floor(u);
+        const top = standGrid[i] * (1 - du) + standGrid[i + 1] * du;
+        const bottom = standGrid[i + n] * (1 - du) + standGrid[i + n + 1] * du;
+        pixels[z * res + x] = Math.round(top * (1 - dv) + bottom * dv);
+      }
+    this.forestCover = pixels.some(Boolean) ? pixels : undefined;
+    this.uploadSplat();
+  }
+  private uploadSplat() {
+    if (!this.splatBuffer || !this.splatMap) return;
+    if (!this.forestCover) {
+      this.splatMap.update(this.splatBuffer);
+      return;
+    }
+    const composite = this.splatBuffer.slice();
+    for (let i = 0; i < this.forestCover.length; i++)
+      composite[4 * i] = Math.max(composite[4 * i], this.forestCover[i]);
+    this.splatMap.update(composite);
   }
 
   private scheduleSplatPersist(): void {
@@ -606,6 +590,9 @@ export default class TerrainChunk {
     const chips = gravel && range > 32;
     const roads = roadExclusions.get(toRaw(this.scene));
     const cuts: readonly VolumeBrush[] | undefined = toRaw(this.mesh.metadata?.screeCuts);
+    const openings: readonly RockClearance[] | undefined = toRaw(
+      this.mesh.metadata?.excavationOpenings
+    );
     if (
       gravel !== this.gravelEnabled ||
       chips !== this.chipsEnabled ||
@@ -613,6 +600,7 @@ export default class TerrainChunk {
       this.rockExclusions !== sites ||
       toRaw(this.roads) !== roads ||
       toRaw(this.screeCuts) !== cuts ||
+      toRaw(this.openings) !== openings ||
       this.resourceCount !== count
     ) {
       const positions = this.getMutablePositions();
@@ -635,10 +623,12 @@ export default class TerrainChunk {
       if (padsChanged && this.splatMap) {
         this.biome?.updateTracks(sites, origin);
         bakeAprons(this.splatBuffer, this.splatResolution, this.size, clearances);
-        this.splatMap.update(this.splatBuffer);
+        this.uploadSplat();
       }
       // Only remove obstructing gravel and basalt. Roads must not repaint
       // the biome or create the vehicle tracks used for factory entrances.
+      this.openings = openings;
+      if (openings) clearances.push(...openings);
       this.roads = roads;
       for (const site of roads ?? []) {
         const x = site.x - origin.x,
@@ -723,6 +713,7 @@ export default class TerrainChunk {
       this.splatMap.dispose();
       this.splatMap = null;
       this.splatBuffer = null;
+      this.forestCover = undefined;
     }
 
     if (this.mesh) {

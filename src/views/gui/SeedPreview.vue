@@ -13,6 +13,8 @@ import {
   Vector3,
 } from '@babylonjs/core';
 import { setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
+import PlantLimits from './PlantLimits.vue';
+import { canFruit } from '@/models/biology/PlantClimate';
 import { buildSpecimen } from '@/models/biology/Specimen';
 import type { FlowerGenes } from '@/models/biology/FlowerGenes';
 
@@ -38,6 +40,9 @@ const stage = computed(() =>
         : age.value < 90
           ? 'Bloom'
           : 'Seeds'
+);
+const displayStage = computed(() =>
+  stage.value === 'Seeds' && canFruit(props.genes) ? 'Fruit' : stage.value
 );
 const fallback = ref(false);
 let drag: { pointer: number; left: number; angle: number } | undefined;
@@ -100,7 +105,15 @@ onMounted(() => {
       specimen?.dispose();
       turntable.rotation.y = 0;
       turntable.computeWorldMatrix(true);
-      specimen = buildSpecimen(turntable, props.genes, age.value / 100);
+      specimen = buildSpecimen(
+        turntable,
+        props.genes,
+        age.value / 100,
+        false,
+        undefined,
+        undefined,
+        Math.max(0, (age.value - 82) / 18)
+      );
       const { min, max } = specimen.getHierarchyBoundingVectors(true);
       const height = max.y - min.y;
       const radius = Math.max(Math.abs(min.x), Math.abs(max.x), Math.abs(min.z), Math.abs(max.z));
@@ -112,12 +125,12 @@ onMounted(() => {
       );
       // Anchor the roots on the plate as height and growth change. In this
       // projection 0.82 * half puts them 88% down the viewport.
-      const center = 0.82 * half;
+      const center = props.genes.pioneer === 'moss' ? half * 0.49 : 0.82 * half;
       camera.orthoTop = half;
       camera.orthoBottom = -half;
       camera.orthoLeft = -half * ratio;
       camera.orthoRight = -camera.orthoLeft;
-      camera.position.set(0, center + 1.94, 5);
+      camera.position.set(0, center + (props.genes.pioneer === 'moss' ? 3.2 : 1.94), 5);
       camera.setTarget(new Vector3(0, center, 0));
     }
     const dim = night.value && props.genes.art?.glow;
@@ -161,7 +174,7 @@ onBeforeUnmount(() => release?.());
 <template>
   <div class="specimen">
     <div class="window" :class="{ night: night && genes.art?.glow }">
-      <div class="plate"></div>
+      <div class="plate" :class="{ cushion: genes.pioneer === 'moss' }"></div>
       <canvas
         v-if="!fallback"
         ref="canvas"
@@ -169,7 +182,11 @@ onBeforeUnmount(() => release?.());
         height="340"
         tabindex="0"
         :aria-label="
-          '3D preview of ' + genes.name + ' at ' + stage + '. Drag or use arrow keys to rotate.'
+          '3D preview of ' +
+          genes.name +
+          ' at ' +
+          displayStage +
+          '. Drag or use arrow keys to rotate.'
         "
         @pointerdown="begin"
         @pointermove="move"
@@ -189,7 +206,7 @@ onBeforeUnmount(() => release?.());
         {{ night ? 'Night' : 'Day' }}
       </button>
       <span class="gen">Gen {{ genes.generation }}</span>
-      <span class="phase">{{ stage }}</span>
+      <span class="phase">{{ displayStage }}</span>
       <button
         class="turn left"
         type="button"
@@ -233,7 +250,7 @@ onBeforeUnmount(() => release?.());
         v-model.number="age"
         type="range"
         aria-label="Growth stage"
-        :aria-valuetext="stage + ' · ' + age + '%'"
+        :aria-valuetext="displayStage + ' · ' + age + '%'"
         min="0"
         max="100"
         step="1"
@@ -246,10 +263,11 @@ onBeforeUnmount(() => release?.());
           type="button"
           @click="age = progress"
         >
-          {{ label }}
+          {{ label === 'Seeds' && canFruit(genes) ? 'Fruit' : label }}
         </button>
       </div>
     </div>
+    <PlantLimits :genes="genes" />
   </div>
 </template>
 <style scoped>
@@ -309,6 +327,11 @@ canvas:active {
   border-radius: 50%;
   background: radial-gradient(ellipse, #021714c2, #91dfbd12 71%);
   border: 1px solid #8ce5be47;
+}
+.plate.cushion {
+  bottom: 8%;
+  height: 35%;
+  inset-inline: 22%;
 }
 .gen,
 .phase {

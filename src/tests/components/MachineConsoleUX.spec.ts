@@ -308,10 +308,11 @@ it('gives every catalog structure a primary task and a single safe management su
     ).toHaveLength(1);
     expect(view.queryByTestId('machine-action-toggle-power'), blueprint.id).toBeNull();
     await fireEvent.click(view.getByText('Recover and dismantle'));
-    expect(view.getByTestId('salvage-quote').textContent, blueprint.id).toContain(
+    expect(view.getByTestId('salvage-preview').textContent, blueprint.id).toContain(
       'No parts to recover'
     );
-    expect(view.getByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Dismantle' }), blueprint.id).toBeTruthy();
+    expect(within(view.getByLabelText('Building management')).getByRole('button', { name: 'Pack to move' }), blueprint.id).toBeTruthy();
     await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
     expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeNull();
   }
@@ -334,4 +335,55 @@ it('blocks a retired order without forecasting water that it can no longer make'
   expect(queue.rows[0].state).toBe('Blocked');
   expect(queue.rows[0].issue).toBe('Recipe unavailable');
   expect(queue.rows[1].issue).toContain('Water');
+});
+
+
+it('keeps pack and dismantle confirmations exclusive and cancels back to both choices', async () => {
+  const { default: BuildingManagePanel } = await import('@/views/gui/BuildingManagePanel.vue');
+  const { useRecoveryStore } = await import('@/stores/recoveryStore');
+  const p = useProductionStore();
+  p.data.units[site.id] = { stock: {}, progress: 0, batches: 0 };
+  const b = useBuildingStore();
+  b.placedBuildings[0] = { ...site, paidMaterials: { Iron: 4, Wire: 2 } };
+  const recovery = useRecoveryStore();
+  const perform = vi.spyOn(recovery, 'recover').mockResolvedValue(false);
+  const view = render(BuildingManagePanel, { props: { site: b.placedBuildings[0] } });
+  await fireEvent.click(view.getByText('Recover and dismantle'));
+  expect(view.getByTestId('salvage-preview').textContent).toContain('2 Iron');
+  await fireEvent.click(view.getByRole('button', { name: 'Pack to move' }));
+  expect(view.getByRole('button', { name: 'Pack kit' })).toBeTruthy();
+  expect(view.queryByTestId('salvage-preview')).toBeNull();
+  expect(view.queryByTestId('salvage-quote')).toBeNull();
+  expect(view.queryByRole('button', { name: /Confirm dismantl/i })).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  expect(view.getByRole('button', { name: 'Pack to move' })).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Dismantle' })).toBeTruthy();
+  expect(view.getByTestId('salvage-preview').textContent).toContain('2 Iron');
+  expect(perform).not.toHaveBeenCalled();
+  await fireEvent.click(view.getByRole('button', { name: 'Dismantle' }));
+  expect(view.getByRole('button', { name: 'Confirm dismantle' })).toBeTruthy();
+  expect(view.getByTestId('salvage-preview').textContent).toContain('2 Iron');
+  expect(view.queryByRole('button', { name: 'Pack kit' })).toBeNull();
+  expect(view.queryByRole('button', { name: 'Pack to move' })).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  expect(view.getByRole('button', { name: 'Pack to move' })).toBeTruthy();
+  expect(view.getByRole('button', { name: 'Dismantle' })).toBeTruthy();
+  expect(perform).not.toHaveBeenCalled();
+  await fireEvent.click(view.getByRole('button', { name: 'Dismantle' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Confirm dismantle' }));
+  expect(perform).toHaveBeenCalledWith(site.id, 'salvage');
+  await fireEvent.click(view.getByRole('button', { name: 'Pack to move' }));
+  await fireEvent.click(view.getByRole('button', { name: 'Pack kit' }));
+  expect(perform).toHaveBeenCalledWith(site.id, 'pack');
+});
+
+it('shows the recorded crafted kit recovery quote on the management surface', async () => {
+  const { default: BuildingManagePanel } = await import('@/views/gui/BuildingManagePanel.vue');
+  const wind = { ...site, blueprintId: 'wind_turbine_01', paidMaterials: { 'Wind Turbine Kit': 1 } };
+  useBuildingStore().placedBuildings[0] = wind;
+  const view = render(BuildingManagePanel, { props: { site: wind } });
+  await fireEvent.click(view.getByText('Recover and dismantle'));
+  expect(view.getByTestId('salvage-preview').textContent).toContain('1 Rotor Blade');
+  expect(view.getByTestId('salvage-preview').textContent).toContain('1 Wire');
+  expect(view.queryByTestId('salvage-quote')).toBeNull();
 });

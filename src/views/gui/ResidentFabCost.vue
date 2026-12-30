@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { fabRecipes, fabSpare } from '@/models/building/ResidentFabs';
+import { fabCosts, fabSpare } from '@/models/building/ResidentFabs';
 import type { Furnishing } from '@/models/building/InteriorLayout';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useProductionStore } from '@/stores/productionStore';
@@ -16,7 +16,10 @@ const spare = computed(() => {
   const site = buildings.placedBuildings.find((s) => s.id === props.siteId);
   return site ? fabSpare(site, props.kind) : 0;
 });
-const bill = computed(() => props.cost ?? (props.kind ? fabRecipes[props.kind] : {}));
+const bill = computed(() => {
+  const site = buildings.placedBuildings.find((s) => s.id === props.siteId);
+  return props.cost ?? (props.kind ? fabCosts(site?.fabPricing)[props.kind] : {});
+});
 const rows = computed(() =>
   Object.entries(bill.value).map(([name, n]) => ({ name, n, have: materials.count(name) }))
 );

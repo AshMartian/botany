@@ -138,3 +138,36 @@ it.each([-0.2, 0, 0.2])(
     }
   }
 );
+
+// A standing collider can clear the surface by a few centimetres. Native
+// scooping must reach downhill ground, while loose pickups keep their own bounds.
+it.each([-0.2, -0.1, 0])(
+  'contacts native ground %s m below the boot anchor without a timer grant',
+  async (height) => {
+    let clock = 1;
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const rig = await collectionRig({}, 0, 0, 0.6, height);
+    try {
+      const floor = rig.scene.getMeshByName('audit-slope')!;
+      floor.position.y = height;
+      floor.computeWorldMatrix(true);
+      rig.hit.pickedMesh = floor;
+      expect(collectionReach(rig.hit, true)).toBe('');
+      const result = rig.request(true);
+      let granted = false;
+      void result.then((ok) => {
+        granted = ok;
+      });
+      for (let ms = 0; ms < 750; ms += 10) {
+        clock = 1 + ms;
+        rig.reset();
+        rig.motion();
+        if (ms < actionMotions.Scoop.contact) expect(granted).toBe(false);
+        rig.scene.onAfterRenderObservable.notifyObservers(rig.scene);
+      }
+      expect(await result).toBe(true);
+    } finally {
+      rig.dispose();
+    }
+  }
+);

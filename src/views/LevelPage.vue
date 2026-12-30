@@ -18,7 +18,7 @@
       <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
       <WaterSurveyOverlay v-if="!isLoading && !boring" />
       <QuestJournal />
-      <GameNotifications v-if="!isLoading" :defer="boring || (placing && !worldBuilding)" />
+      <GameNotifications v-if="!isLoading" :defer="boring || placementActive" />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -200,7 +200,10 @@ export default defineComponent({
       return !!useBuildingStore().worldBuild;
     },
     placing() {
-      return this.worldBuilding || useBuildingStore().isPlacing;
+      return this.worldBuilding || this.placementActive;
+    },
+    placementActive() {
+      return useBuildingStore().isPlacing;
     },
     boring() {
       return !!useBorerStore().activeId;

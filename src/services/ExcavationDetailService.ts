@@ -66,6 +66,14 @@ export function updateExcavationDetails(
       2
     );
     rim.setVerticesData('tbOcclusion', data.occlusion, false, 1);
+    const native = Float32Array.from(data.positions);
+    const offset = mesh.metadata.nativeTerrainOffset;
+    for (let i = 0; i < native.length; i += 3) {
+      native[i] += offset.x;
+      native[i + 1] += offset.y;
+      native[i + 2] += offset.z;
+    }
+    rim.setVerticesData('tbSurfacePosition', native, false, 3);
     rim.parent = mesh;
     rim.material = mesh.material;
     rim.isPickable = false;

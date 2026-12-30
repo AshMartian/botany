@@ -190,3 +190,41 @@ test('install a paid cinema from local storage and undo it', async ({ page }, in
   await expect(rooms).toContainText('Refit undone');
   expect(errors).toEqual([]);
 });
+
+test.describe('furniture material choice', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+  test('switches the building price immediately and leaves existing materials untouched', async ({ page }, info) => {
+    test.setTimeout(180_000);
+    const { id, depot, ui } = await openRooms(page, false, { iron: 20, regolith: 20, wire: 10, alloy_frame: 5, fiber_roll: 5 });
+    const stock = () => page.evaluate(async (depot) => {
+      const path = '/src/stores/productionStore.ts';
+      return { ...(await import(path)).useProductionStore().data.units[depot].stock };
+    }, depot);
+    const before = await stock();
+    await ui.getByTestId('open-furniture').tap();
+    const pricing = ui.getByTestId('furniture-pricing');
+    await expect(pricing).toContainText('Basic materials');
+    const sofa = ui.getByTestId('furniture-catalog').locator('[data-furnishing="sofa"]');
+    await sofa.scrollIntoViewIfNeeded();
+    await sofa.tap();
+    await expect(ui.getByTestId('fab-cost').locator('[aria-label^="Iron ·"]')).toBeVisible();
+    await pricing.locator('summary').tap();
+    await pricing.getByRole('button', { name: /Components/ }).tap();
+    await expect(pricing).toContainText('Furniture materials · Components');
+    await expect(ui.getByTestId('fab-cost').locator('[aria-label^="Alloy Frame ·"]')).toBeVisible();
+    await expect.poll(() => page.evaluate(async (id) => {
+      const path = '/src/stores/buildingStore.ts';
+      return (await import(path)).useBuildingStore().placedBuildings.find((site: { id: string }) => site.id === id)?.fabPricing;
+    }, id)).toBe('components');
+    expect(await stock()).toEqual(before);
+    await page.screenshot({ path: info.outputPath('furniture-pricing-phone.png') });
+    if (process.env.FURNITURE_AUDIT_DIR) await page.screenshot({ path: process.env.FURNITURE_AUDIT_DIR + '/furniture-pricing-phone.png' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.screenshot({ path: info.outputPath('furniture-pricing-desktop.png') });
+    if (process.env.FURNITURE_AUDIT_DIR) await page.screenshot({ path: process.env.FURNITURE_AUDIT_DIR + '/furniture-pricing-desktop.png' });
+    await pricing.locator('summary').click();
+    await pricing.getByRole('button', { name: /Basic materials/ }).click();
+    await expect(ui.getByTestId('fab-cost').locator('[aria-label^="Iron ·"]')).toBeVisible();
+    expect(await stock()).toEqual(before);
+  });
+});

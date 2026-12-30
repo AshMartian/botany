@@ -18,6 +18,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import BuildingOperatePanel from './BuildingOperatePanel.vue';
+import { SEEDER } from '@/models/machines/Irrigation';
 import BuildingInventoryPanel from './BuildingInventoryPanel.vue';
 import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
@@ -37,6 +38,8 @@ const emit = defineEmits<{
   rooms: [];
   haul: [];
   fit: [];
+  deployed: [];
+  console: [id?: string];
   spatial: [kind?: string];
   edit: [line: SiteLine];
 }>();
@@ -81,20 +84,24 @@ const tabs = computed(() => [
 ]);
 const operationOptions = computed(() => [
   { value: 'orders', label: 'Orders', icon: 'console' as const },
+  ...(caps.value.replicator &&
+  !production.data.units[props.site.id]?.goal?.remaining &&
+  !production.data.units[props.site.id]?.goal?.storage
+    ? [{ value: 'stock', label: 'Restock', icon: 'cargo' as const }]
+    : []),
   ...(caps.value.replicator ? [{ value: 'craft', label: 'Craft', icon: 'build' as const }] : []),
   { value: 'queue', label: 'Queue', icon: 'supply' as const },
 ]);
+const operation = computed(() =>
+  session.value.operation === 'orders' && session.value.stockMode
+    ? 'stock'
+    : session.value.operation
+);
 function chooseOperation(value: string | number | boolean) {
   if (operationOptions.value.some((option) => option.value === value))
-    session.value.operation = value as BuildingOperationMode;
+    inspector.chooseOperation(props.site.id, value as BuildingOperationMode | 'stock');
 }
 const scroller = ref<HTMLElement>();
-// On a short screen keep the order controls in view. Construction actions
-// remain in this inspector and scroll with the rest of the current tab.
-const shortScreen = ref(window.innerHeight <= 450);
-function measureHeight() {
-  shortScreen.value = window.innerHeight <= 450;
-}
 function tabId(id: string) {
   return `building-${props.site.id}-${id}`;
 }
@@ -175,18 +182,16 @@ function shortcut(event: KeyboardEvent) {
   event.stopImmediatePropagation();
   session.value.collapsed = false;
   select(tab);
-  if (operation) session.value.operation = operation;
+  if (operation) inspector.chooseOperation(props.site.id, operation);
   void nextTick(() =>
     document.getElementById(tabId(session.value.tab))?.focus({ preventScroll: true })
   );
 }
 onMounted(() => {
   window.addEventListener('keydown', shortcut, true);
-  window.addEventListener('resize', measureHeight);
 });
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', shortcut, true);
-  window.removeEventListener('resize', measureHeight);
 });
 watch(
   [() => props.site.id, machineSectionTarget],
@@ -207,13 +212,13 @@ watch(
       section === 'recovery-panel'
     )
       tab = 'manage';
-    if (section === 'widget-crafting-station') session.value.operation = 'craft';
-    else if (section.includes('queue')) session.value.operation = 'queue';
+    if (section === 'widget-crafting-station') inspector.chooseOperation(id, 'craft');
+    else if (section.includes('queue')) inspector.chooseOperation(id, 'queue');
     else if (
       section === 'production-panel' &&
       (caps.value.replicator || props.site.blueprintId === 'refinery_01')
     ) {
-      session.value.operation = 'orders';
+      inspector.chooseOperation(id, 'orders');
       session.value.suggestedOrder = request.orderRecipe;
     }
     session.value.tab = tab;
@@ -239,6 +244,7 @@ watch(
 );
 </script>
 <template>
+  <div class="inspector-wrapper" :data-testid="site.blueprintId === SEEDER ? 'irrigation' : undefined">
   <section
     ref="root"
     class="building-inspector"
@@ -260,7 +266,7 @@ watch(
         class="operation-picker"
         label="Building task"
         :aria-keyshortcuts="operationKeys"
-        :model-value="session.operation"
+        :model-value="operation"
         :options="operationOptions"
         @change="chooseOperation"
       />
@@ -278,7 +284,6 @@ watch(
         </button>
       </div>
     </header>
-    <slot v-if="!session.collapsed && !shortScreen" name="siteActions" />
     <nav v-show="!session.collapsed" role="tablist" aria-label="Building sections" @keydown="keys">
       <button
         v-for="tab in tabs"
@@ -326,6 +331,8 @@ watch(
           @rooms="emit('rooms')"
           @haul="emit('haul')"
           @fit="emit('fit')"
+          @deployed="emit('deployed')"
+          @console="emit('console', $event)"
         />
       </div>
       <div
@@ -353,9 +360,9 @@ watch(
         :id="tabId('manage') + '-panel'"
         :aria-labelledby="tabId('manage')"
       >
+        <slot name="siteActions" />
         <BuildingManagePanel :key="site.id" :site="site" />
       </div>
-      <slot v-if="shortScreen && !session.collapsed" name="siteActions" />
     </div>
     <footer v-show="!session.collapsed">
       <span>{{
@@ -370,6 +377,7 @@ watch(
       </button>
     </footer>
   </section>
+  </div>
 </template>
 <style scoped>
 .building-inspector {
@@ -588,6 +596,7 @@ footer span {
 </style>
 
 <style scoped>
+.inspector-wrapper { display: contents; }
 .building-inspector nav[role='tablist'] :deep(svg) {
   width: 16px;
   height: 16px;

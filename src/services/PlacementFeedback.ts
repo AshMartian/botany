@@ -9,6 +9,7 @@ import { useMaterialStore } from '@/stores/materialStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { placementReach } from './BuildingPlacementService';
 import { EXCAVATION_EARTHWORKS_MESSAGE, EXCAVATION_SUPPORT_MESSAGE } from './PlacementMessages';
+import { overlappingPipes, pipeJunctionQuote } from '@/models/building/UtilityJunction';
 
 // Only these two validation results describe the position under the cursor.
 // Other messages in placementError can be receipts or failed save/refund attempts.
@@ -109,6 +110,31 @@ export function useBlockedBuildAction() {
   return computed(() => blockedBuildAction(() => hint.value));
 }
 
+export function placementBill() {
+  const b = useBuildingStore();
+  const source = b.availableBlueprints.find((bp) => bp.id === b.selectedBlueprintId);
+  const cost: Record<string, number> =
+    source && !b.placingFromInventoryStackId
+      ? { ...b.configuredBlueprint(source).resourceCost }
+      : {};
+  const fill = b.earthworksPreview.regolithNeeded;
+  if (fill) cost.Regolith = (cost.Regolith ?? 0) + fill;
+  const aim = useColonyStore().aim;
+  const lines = useProductionStore().data.lines ?? [];
+  const cuts =
+    source?.id === 'pipe_joint_01' && aim ? overlappingPipes(aim, b.placedBuildings, lines) : [];
+  if (aim && cuts.length) {
+    const quote = pipeJunctionQuote(
+      { id: 'preview-fitting', blueprintId: 'pipe_joint_01', position: { ...aim, y: 0 } },
+      b.placedBuildings,
+      lines,
+      cuts
+    );
+    for (const [name, amount] of Object.entries(quote.cost))
+      cost[name] = (cost[name] ?? 0) + amount;
+  }
+  return { cost, fill, pipes: cuts.length };
+}
 function blockedBuildAction(hint: () => typeof leveling) {
   const b = useBuildingStore();
   const aim = aimIssue();
@@ -118,13 +144,7 @@ function blockedBuildAction(hint: () => typeof leveling) {
   if (!b.canPlan) return;
 
   // Only a settled, clear site can be blocked solely by its material bill.
-  const source = b.availableBlueprints.find((bp) => bp.id === b.selectedBlueprintId);
-  const cost =
-    source && !b.placingFromInventoryStackId
-      ? { ...b.configuredBlueprint(source).resourceCost }
-      : {};
-  const fill = b.earthworksPreview.regolithNeeded;
-  if (fill) cost.Regolith = (cost.Regolith ?? 0) + fill;
+  const { cost, fill } = placementBill();
   const materials = useMaterialStore();
   for (const [name, amount] of Object.entries(cost)) {
     const missing = amount - materials.count(name);

@@ -53,13 +53,14 @@ export function junctionQuote(
   line: SiteLine,
   hub: ProductionSite,
   sites: readonly ProductionSite[],
-  lines: readonly SiteLine[]
+  lines: readonly SiteLine[],
+  tolerance = 0.05
 ) {
   const cut = tapPoint(line, sites, hub.position);
   if (
     !cut ||
     hub.blueprintId !== junctionBlueprint(line.kind) ||
-    distance(cut.point, hub.position) > 0.05 ||
+    distance(cut.point, hub.position) > tolerance ||
     [line.from, line.to].includes(hub.id)
   )
     return;
@@ -68,8 +69,17 @@ export function junctionQuote(
     part
       .filter((p) => distance(p, hub.position) > 0.05)
       .map((p) => ({ x: p.x - origin.x, z: p.z - origin.z }));
-  const first = { ...line, to: hub.id, bends: bends(points.slice(1, index + 1), points[0]) };
-  const second = { ...line, from: hub.id, bends: bends(points.slice(index + 1, -1), hub.position) };
+  const offset = distance(cut.point, hub.position) >= 0.5;
+  const first = {
+    ...line,
+    to: hub.id,
+    bends: bends([...points.slice(1, index + 1), ...(offset ? [cut.point] : [])], points[0]),
+  };
+  const second = {
+    ...line,
+    from: hub.id,
+    bends: bends([...(offset ? [cut.point] : []), ...points.slice(index + 1, -1)], hub.position),
+  };
   delete second.split;
   const rest = lines.filter((l) => l.id !== line.id);
   const withHub = sites.some((s) => s.id === hub.id) ? sites : [...sites, hub];
@@ -81,4 +91,81 @@ export function junctionQuote(
   const cost: Record<string, number> = {};
   if (extra > 0) cost[line.kind === 'pipe' ? 'Iron' : 'Wire'] = extra;
   return { first, second, cost, issue: q1.issue || q2.issue };
+}
+
+/** The fitting footprint may cover several runs, all of which must be spliced together. */
+export function overlappingPipes(
+  point: Point2,
+  sites: readonly ProductionSite[],
+  lines: readonly SiteLine[],
+  radius = 0.64
+) {
+  return lines.filter((line) => {
+    if (line.kind !== 'pipe') return false;
+    const tap = tapPoint(line, sites, point);
+    return !!tap && distance(tap.point, point) <= radius;
+  });
+}
+
+/** Quote the complete operation against earlier splits, so fluid and duplicate checks remain effective. */
+export function pipeJunctionQuote(
+  hub: ProductionSite,
+  sites: readonly ProductionSite[],
+  lines: readonly SiteLine[],
+  expected: readonly SiteLine[],
+  radius = 0.64
+) {
+  const working = [...lines],
+    splits: { original: SiteLine; first: SiteLine; second: SiteLine }[] = [];
+  const cost: Record<string, number> = {};
+  for (const original of expected) {
+    const current = working.find((line) => line.id === original.id);
+    if (!current) return { splits, cost, issue: 'Pipe changed. Choose the location again.' };
+    const quote = junctionQuote(current, hub, sites, working, radius);
+    if (!quote || quote.issue)
+      return { splits, cost, issue: quote?.issue || 'Move the junction onto the pipe.' };
+    quote.second.id = 'preview:' + original.id;
+    for (const half of [quote.first, quote.second]) {
+      half.progress = 0;
+      delete half.status;
+      delete half.drive;
+      delete half.gasTransit;
+      if (half.from !== current.gasAutoTarget && half.to !== current.gasAutoTarget) {
+        delete half.gasAutoTarget;
+        delete half.gasAutoSeen;
+      }
+    }
+    working.splice(working.indexOf(current), 1, quote.first, quote.second);
+    splits.push({ original, first: quote.first, second: quote.second });
+    for (const [item, amount] of Object.entries(quote.cost))
+      cost[item] = (cost[item] ?? 0) + amount;
+  }
+  return { splits, cost, issue: '' };
+}
+
+/** Find a previously installed fitting that still needs to splice this run. */
+export function pendingJunction(
+  line: SiteLine,
+  sites: readonly ProductionSite[],
+  lines: readonly SiteLine[]
+) {
+  if (line.kind === 'belt') return;
+  return sites.find((site) => {
+    if (
+      site.blueprintId !== junctionBlueprint(line.kind) ||
+      site.id === line.from ||
+      site.id === line.to
+    )
+      return false;
+    if (line.kind !== 'pipe') {
+      const quote = junctionQuote(line, site, sites, lines);
+      return !!quote && !quote.issue;
+    }
+    const cuts = overlappingPipes(site.position, sites, lines).filter(
+      (run) => run.from !== site.id && run.to !== site.id
+    );
+    return (
+      cuts.some((run) => run.id === line.id) && !pipeJunctionQuote(site, sites, lines, cuts).issue
+    );
+  });
 }

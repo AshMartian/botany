@@ -3,9 +3,10 @@ import WorldManager from '@/models/terrain/WorldManager';
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
 import { openDB, IDBPDatabase } from 'idb';
-import { createNoise2D, createNoise3D } from 'simplex-noise';
+import { surfaceResourceNodes } from '@/models/terrain/SurfaceResources';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
+import { validTerrainBase } from '@/models/terrain/TerrainSource';
 
 // Database configuration
 const DB_NAME = 'game-terrain';
@@ -48,8 +49,12 @@ export interface TerrainChunkData {
   chunkId: string; // Format: "x_y"
   width: number;
   height: number;
-  // Persist only with earthworks, never for every streamed chunk.
+  // Persist only with earthworks or an outpost, never for every streamed chunk.
   baseGrid?: Float32Array;
+  // A remote outpost can retain native ground before the scene has spawned its resources.
+  resourcesPending?: boolean;
+  // In-memory revision. Two edits can share the same millisecond timestamp.
+  heightRevision?: number;
   defaultVertexData: VertexProperties;
   vertexData: Array<Partial<VertexProperties> & { x: number; y: number }>; // Override data for specific vertices
   resourceNodes: ResourceNode[];
@@ -81,7 +86,7 @@ function getTerrainDB(): Promise<IDBPDatabase> {
 }
 
 // Helper functions for IndexedDB operations
-async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
+async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData, required = false) {
   try {
     const db = await getTerrainDB();
     const rawChunk = toRaw(chunkData);
@@ -99,6 +104,7 @@ async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
 
     if (rawChunk.baseGrid) cleanData.baseGrid = rawChunk.baseGrid;
     if (rawChunk.aluminiumVersion === 1) cleanData.aluminiumVersion = 1;
+    if (rawChunk.resourcesPending) cleanData.resourcesPending = true;
 
     if (rawChunk.splatOverrides && rawChunk.splatOverrides.length > 0) {
       cleanData.splatOverrides = rawChunk.splatOverrides.map((s) => {
@@ -110,6 +116,7 @@ async function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
     await db.put(STORE_NAME, cleanData, chunkId);
     return true;
   } catch (e) {
+    if (required) throw e;
     console.error('Failed to save terrain chunk to IndexedDB:', e);
     return false;
   }
@@ -194,10 +201,6 @@ export const useTerrainStore = defineStore('terrain', {
       const width = 128;
       const height = 128;
 
-      // Create noise generators for resource placement
-      const noise2D = createNoise2D(alea(`${seed}_resources`));
-      const noise3D = createNoise3D(alea(`${seed}_deposits`));
-
       // Generate default properties for this chunk
       const defaultVertexProps = this.generateDefaultVertexProperties(seed);
 
@@ -208,53 +211,10 @@ export const useTerrainStore = defineStore('terrain', {
         height,
         defaultVertexData: defaultVertexProps,
         vertexData: [], // Will store overrides for specific vertices
-        resourceNodes: [],
+        resourceNodes: surfaceResourceNodes(x, y, width, defaultVertexProps, chunkId),
         updatedAt: new Date().toISOString(),
       };
 
-      // Spawner itself imports this store. Resolve the registry after module
-      // initialization so an HMR update can enter through either module.
-      const spawners = await import('@/models/terrain/spawners');
-      const spawnerClasses = Object.values(spawners).filter(
-        (spawner) => typeof spawner === 'function' && spawner.name !== 'Spawner'
-      );
-
-      // Use the global scene from globalThis
-      const scene = globalThis.scene;
-
-      if (!scene) {
-        console.warn('Scene not available, skipping resource generation');
-        return newChunk;
-      }
-
-      // Instantiate each spawner and use it to generate resources
-      for (const SpawnerClass of spawnerClasses) {
-        try {
-          const spawner = new SpawnerClass(scene, 'data');
-
-          // Let the spawner generate resource nodes for this chunk
-          const nodes = spawner.generateResourceNodes(x, y, width, height, seed, noise2D, noise3D);
-
-          // Process each node - let spawners affect the terrain if needed
-          for (const node of nodes) {
-            // Allow the spawner to apply effects to terrain vertices
-            spawner.applyResourceEffects(defaultVertexProps, node, width, height);
-
-            // Add the node to the chunk's resource nodes
-            if (chunkId.includes(':'))
-              node.nodeId = node.nodeId.replace(`_${x}_${y}_`, `_${chunkId}_`);
-            newChunk.resourceNodes.push(node);
-          }
-
-          // Clean up the spawner when done
-          spawner.dispose();
-        } catch (error) {
-          console.error(`Error with spawner ${SpawnerClass.name}:`, error);
-        }
-      }
-
-      if (newChunk.resourceNodes.some((node) => node.type === 'aluminium'))
-        newChunk.aluminiumVersion = 1;
       // Save the chunk to state
       this.chunks[chunkId] = newChunk;
 
@@ -326,7 +286,8 @@ export const useTerrainStore = defineStore('terrain', {
      */
     async getOrCreateChunk(chunkX: number, chunkY: number): Promise<TerrainChunkData> {
       const chunkId = WorldManager.persistenceKey(`${chunkX}_${chunkY}`);
-      if (this.chunks[chunkId]) return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
+      if (this.chunks[chunkId] && !this.chunks[chunkId].resourcesPending)
+        return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
       // Concurrent cold streaming requests must share the same loaded object and migration.
       let loads = chunkLoads.get(this);
       if (!loads) {
@@ -336,14 +297,21 @@ export const useTerrainStore = defineStore('terrain', {
       const pending = loads.get(chunkId);
       if (pending) return pending;
       const load = (async () => {
-        const loadedChunk = await loadFromIndexedDB(chunkId);
-        if (loadedChunk) {
+        const loadedChunk = await this.loadPersistedChunk(chunkId);
+        if (loadedChunk && !loadedChunk.resourcesPending) {
           this.chunks[chunkId] = loadedChunk;
           return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
         }
         const newChunk = await this.generateNewChunk(chunkX, chunkY);
-        await saveToIndexedDB(chunkId, newChunk);
-        return newChunk;
+        if (loadedChunk) {
+          loadedChunk.resourceNodes = newChunk.resourceNodes;
+          loadedChunk.defaultVertexData = newChunk.defaultVertexData;
+          delete loadedChunk.resourcesPending;
+          this.chunks[chunkId] = loadedChunk;
+        }
+        const result = loadedChunk ?? newChunk;
+        await saveToIndexedDB(chunkId, result);
+        return this.ensureAluminium(result, chunkX, chunkY);
       })();
       loads.set(chunkId, load);
       try {
@@ -418,8 +386,8 @@ export const useTerrainStore = defineStore('terrain', {
       let chunk = this.chunks[chunkId];
       if (!chunk) {
         // Try to load from IndexedDB first
-        const loadedChunk = await loadFromIndexedDB(chunkId);
-        if (loadedChunk) {
+        const loadedChunk = await this.loadPersistedChunk(chunkId);
+        if (loadedChunk && !loadedChunk.resourcesPending) {
           this.chunks[chunkId] = loadedChunk;
           chunk = loadedChunk;
         } else {
@@ -451,6 +419,7 @@ export const useTerrainStore = defineStore('terrain', {
       }
 
       // Update timestamp
+      if (properties.height !== undefined) chunk.heightRevision = (chunk.heightRevision ?? 0) + 1;
       chunk.updatedAt = new Date().toISOString();
       this.lastUpdated = chunk.updatedAt;
 
@@ -473,18 +442,42 @@ export const useTerrainStore = defineStore('terrain', {
     /**
      * Load persisted chunk data from memory cache or IndexedDB without generating new data.
      */
-    async loadPersistedChunk(chunkId: string): Promise<TerrainChunkData | null> {
+    async loadPersistedChunk(chunkId: string, retain = true): Promise<TerrainChunkData | null> {
       if (this.chunks[chunkId]) {
         return this.chunks[chunkId];
       }
 
       const loadedChunk = await loadFromIndexedDB(chunkId);
+      if (this.chunks[chunkId]) return this.chunks[chunkId];
       if (loadedChunk) {
-        this.chunks[chunkId] = loadedChunk;
+        if (retain) this.chunks[chunkId] = loadedChunk;
         return loadedChunk;
       }
 
       return null;
+    },
+
+    /** Keep exactly the source used for a new outpost, without invoking resource spawners. */
+    async pinTerrainBase(chunkId: string, baseGrid: Float32Array): Promise<void> {
+      const saved = await this.loadPersistedChunk(chunkId);
+      if (validTerrainBase(saved?.baseGrid)) return;
+      if (!validTerrainBase(baseGrid)) throw new Error('Invalid terrain source');
+      const chunk: TerrainChunkData = saved ?? {
+        chunkId,
+        width: 128,
+        height: 128,
+        defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
+        vertexData: [],
+        resourceNodes: [],
+        resourcesPending: true,
+        updatedAt: new Date().toISOString(),
+      };
+      // A paid deployment waits for a durable write. Don't mark the terrain
+      // as retained in memory on a quota or permission failure.
+      await saveToIndexedDB(chunkId, { ...toRaw(chunk), baseGrid }, true);
+      const current = this.chunks[chunkId] ?? chunk;
+      if (!validTerrainBase(current.baseGrid)) current.baseGrid = baseGrid;
+      this.chunks[chunkId] = current;
     },
 
     /**
@@ -542,6 +535,7 @@ export const useTerrainStore = defineStore('terrain', {
         }
       }
 
+      chunk.heightRevision = (chunk.heightRevision ?? 0) + 1;
       chunk.updatedAt = new Date().toISOString();
       this.lastUpdated = chunk.updatedAt;
       await saveToIndexedDB(chunkId, chunk);

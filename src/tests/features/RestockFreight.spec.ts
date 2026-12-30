@@ -103,6 +103,10 @@ it('does not drain the depot back into an idle bench and still feeds its next re
   expect(store.stock).toEqual({ wire: 10, iron: 6 });
   goal.remaining = 1;
   goal.routes.push({ from: 'store', to: 'bench', item: 'iron', amount: 2 });
+  bench.queueSlot = -1;
+  for (let i = 0; i < 8; i++) tick();
+  expect(store.stock.iron).toBe(6);
+  delete bench.queueSlot;
   for (let i = 0; i < 20; i++) tick();
   expect(store.stock).toEqual({ wire: 10, iron: 4 });
   expect(bench.stock).toEqual({ wire: 7, iron: 2 });

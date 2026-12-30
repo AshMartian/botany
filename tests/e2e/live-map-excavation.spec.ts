@@ -33,6 +33,20 @@ async function durableExcavation(page: Page) {
   });
 }
 
+async function settledPitMap(page: Page, finalStage: string) {
+  const settled = (finalStage: string) => {
+    const canvas = document.querySelector('.surface-survey canvas') as any;
+    const d = canvas?.liveMapDiagnostics?.();
+    return d && d.refinementStage === finalStage && d.stale === 0 &&
+      d.diagnostics.pending === 0 && d.diagnostics.active === 0 && d.diagnostics.queued === 0;
+  };
+  // A shader-ready ownership handoff can dirty the view before its refresh RAF
+  // has enqueued work. Queue idle alone does not establish a current map.
+  await page.waitForFunction(settled, finalStage, { timeout: 30_000 });
+  await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await page.waitForFunction(settled, finalStage, { timeout: 30_000 });
+}
+
 test('@excavation saved CSG pit maps its exposed floor and survives observation and reload exactly', async ({
   page,
 }, info) => {
@@ -306,15 +320,7 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
       'data-map-refinement',
       String(info.project.metadata.finalStage ?? 'fine')
     );
-    await page.waitForFunction(() => {
-      const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
-      return (
-        state &&
-        state.diagnostics.pending === 0 &&
-        state.diagnostics.active === 0 &&
-        state.diagnostics.queued === 0
-      );
-    });
+    await settledPitMap(page, String(info.project.metadata.finalStage ?? 'fine'));
     const map = await surface.locator('canvas').evaluate((canvas: any) => {
       const state = canvas.liveMapSnapshot();
       return {
@@ -331,6 +337,13 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
             unavailable: tile.unavailable ? Array.from(tile.unavailable) : null,
           })),
       };
+    });
+    await info.attach('pit-current-map-state', {
+      body: JSON.stringify({ fixture: { center: fixture.center, originalHeight: fixture.originalHeight }, geometryTriangles: geometry.length,
+        view: map.view, diagnostics: map.diagnostics,
+        tiles: map.tiles.map((tile: any) => ({ key: tile.key, bounds: tile.bounds, width: tile.width, height: tile.height,
+          heightMin: Math.min(...tile.heights), heightMax: Math.max(...tile.heights) })) }),
+      contentType: 'application/json',
     });
     // Independent vertical triangle intersection oracle. This reads actual CSG
     // mesh positions/indices; it never calls the map sampler or old heightfield.
@@ -407,6 +420,7 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
       'data-map-refinement',
       String(info.project.metadata.finalStage ?? 'fine')
     );
+    await settledPitMap(page, String(info.project.metadata.finalStage ?? 'fine'));
     const restoredSample = await surface.locator('canvas').evaluate((canvas: any, point) => {
       const state = canvas.liveMapSnapshot();
       const candidates = state.tiles

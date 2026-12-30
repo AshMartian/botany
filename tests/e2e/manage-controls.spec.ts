@@ -91,6 +91,7 @@ for (const screen of [
     const notices = page.getByTestId('notifications');
     await expect(notices.locator('article')).toHaveCount(1);
     await expect(notices.getByText('3 objectives complete')).toBeVisible();
+    await expect(notices.getByRole('button', { name: 'Show queued notices' })).toHaveCount(0);
     await captureUi(page, info, '01-overview-and-one-notice.png');
     await notices.getByRole('button', { name: /Open quest journal/ }).tap();
     await expect(page.getByRole('dialog', { name: 'Quest journal', exact: true })).toBeVisible();
@@ -104,6 +105,29 @@ for (const screen of [
     await seedBurst();
     await notices.getByRole('button', { name: 'Dismiss 3 objectives complete', exact: true }).tap();
     await expect(notices.locator('article')).toHaveCount(0);
+    if (screen.name === 'tablet') {
+      await page.evaluate(async () => {
+        const url = '/src/stores/notificationStore.ts';
+        const queue = (await import(/* @vite-ignore */ url)).useNotificationStore();
+        queue.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+        queue.notify('quest', 'Quest complete', 'Build storage', 'storage');
+        queue.notify('info', 'Delivery', 'Iron arrived');
+      });
+      const more = notices.getByRole('button', { name: 'Show queued notices' });
+      await expect(more).toHaveText('+1');
+      await captureUi(page, info, '01a-mixed-notices.png');
+      await more.tap();
+      await expect(notices.locator('article')).toHaveCount(3);
+      await captureUi(page, info, '01b-expanded-mixed-notices.png');
+      await notices.getByRole('button', { name: 'Collapse notices' }).tap();
+      await expect(notices.locator('article')).toHaveCount(1);
+      await notices
+        .getByRole('button', { name: 'Dismiss 2 objectives complete', exact: true })
+        .tap();
+      await expect(notices.getByText('Iron arrived', { exact: true })).toBeVisible();
+      await notices.getByRole('button', { name: 'Dismiss Delivery', exact: true }).tap();
+      await expect(notices.locator('article')).toHaveCount(0);
+    }
     await expect(world.getByTestId('building-inspector')).toHaveCount(0);
     const tools = world.getByRole('button', { name: /^Site tools/ });
     await tools.tap();
@@ -206,14 +230,13 @@ for (const screen of [
     if (screen.name === 'landscape-phone') {
       const batches = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
       const draft = await batches.inputValue();
-      const keep = inspector.getByRole('button', { name: 'Keep stocked', exact: true });
-      await keep.scrollIntoViewIfNeeded();
-      await keep.tap();
+      await task.tap();
+      await page.getByRole('option', { name: 'Restock', exact: true }).tap();
       await expect(inspector.getByTestId('storage-goal')).toBeVisible();
-      const back = inspector.getByRole('button', { name: 'Batch orders', exact: true });
-      await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(task).toBeInViewport({ ratio: 1 });
       await captureUi(page, info, '05-landscape-stock.png');
-      await back.tap();
+      await task.tap();
+      await page.getByRole('option', { name: 'Orders', exact: true }).tap();
       await expect(batches).toHaveValue(draft);
     }
     await close.tap();

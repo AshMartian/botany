@@ -1,7 +1,9 @@
+import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
+import { requiredBufferItem, bufferMismatch } from '../machines/PlanetIndustry';
 import { planRadius } from '@/models/building/FloorPlan';
 import { bioStations } from '../biology/Biosphere';
 import { BuildRegistry } from './BuildRegistry';
@@ -84,7 +86,18 @@ const buffers = [
   'sabatier_01',
 ];
 export function port(kind: LineKind, id: string, source: boolean, item = 'water') {
-  if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
+  if (kind === 'belt') {
+    const capability = AutomationRegistry.get(id);
+    const definition = MachineRegistry.get(id);
+    // An explicit MachineDefinition capability opts into its declared ports,
+    // including when it replaces a legacy built-in definition.
+    if (!definition?.automation && (buffers.includes(id) || (!source && !!requiredBufferItem(id)))) return true;
+    if (!capability || !capability.canConnect(source)) return false;
+    if (!definition) return true; // Legacy capability-only registrations.
+    return definition.ports.some((p) => p.type === 'item' &&
+      (p.direction === 'bidirectional' || p.direction === (source ? 'out' : 'in'))
+    );
+  }
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
     return (
@@ -98,7 +111,9 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
 }
 /** The automatic mode respects dedicated input ports. */
 export function beltAccepts(blueprint: string, item: string) {
-  if (blueprint === 'rover_pad_01') return item === 'maintenance_kit';
+  const capability = AutomationRegistry.get(blueprint);
+  if (capability) return capability.manualAccepts(item);
+  if (requiredBufferItem(blueprint)) return !bufferMismatch(blueprint, item);
   if (blueprint === 'refinery_01')
     return ['water', 'iron_ore', 'silica_ore', 'regolith'].includes(item);
   return true;
@@ -225,9 +240,7 @@ export function quoteLine(
     if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
-      return b.blueprintId === 'refinery_01'
-        ? 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
-        : 'Service depots accept Maintenance Kits only.';
+      return bufferMismatch(b.blueprintId, line.item) || 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.';
     if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)
       return 'Keep 0–240 whole items.';
     if (!Number.isFinite(length) || length > tool.range)

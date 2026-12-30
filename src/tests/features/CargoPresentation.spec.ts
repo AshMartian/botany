@@ -8,6 +8,14 @@ import { useMachineStore } from '@/stores/machineStore';
 import ProductionPanel from '@/views/gui/ProductionPanel.vue';
 import { expect, it } from 'vitest';
 import { cargoNarration } from '@/models/machines/CargoPresentation';
+import '@/stores/terrainStore';
+import { createPinia, setActivePinia } from 'pinia';
+import { render } from '@testing-library/vue';
+import { nextTick } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useMachineStore } from '@/stores/machineStore';
+import ProductionPanel from '@/views/gui/ProductionPanel.vue';
 
 it.each([
   'Road changed or terrain unloaded · waiting to replan',

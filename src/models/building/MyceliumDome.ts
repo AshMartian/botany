@@ -1,3 +1,4 @@
+import { bendTrunk, treeLimb } from '../biology/TreeLimb';
 import { lightGrove, type Emitter } from '../biology/GroveLight';
 import { hostTrees, type Arbor } from '../biology/ClimbingVines';
 import { glasshouseFloor, wetBank } from '../biology/ForestFloor';
@@ -232,14 +233,14 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       if (t) leaf.stitch(leaf.count - 4, 2, false);
     }
   }
-  function crown(center: Vector3, r: number, color: string) {
+  function crown(center: Vector3, r: number, color: string, count = 10) {
     const phase = foliage() * tau;
     const variant = Math.floor(3 * foliage());
-    for (let k = 0; k < 12; k++) {
+    for (let k = 0; k < count; k++) {
       const a = phase + k * 2.39996;
-      const pitch = -0.54 + (k + foliage()) * 0.16;
+      const pitch = -0.54 + (k + foliage()) * (1.92 / count);
       const len = r * (0.99 + 0.51 * foliage());
-      const light = (0.74 + k * 0.059) * (0.82 + 0.31 * foliage());
+      const light = (0.74 + k * (0.708 / count)) * (0.82 + 0.31 * foliage());
       spray(center, a, len, pitch, color, k % 5 ? variant : (variant + 1) % 3, light);
     }
   }
@@ -255,13 +256,17 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       b = lean(0.54),
       tip = lean(0.96);
     const w = h * 0.026;
-    const trunk = [base.add(v(0, -0.067, 0)), lean(0.037), lean(0.122), a, b, tip];
+    const trunk = bendTrunk(
+      [base.add(v(0, -0.067, 0)), lean(0.037), lean(0.122), a, b, lean(0.74), tip],
+      angle
+    );
     const arbor: Arbor = {
       points: trunk.map(aboveFloor),
-      radii: [w * 1.69, w * 1.23, w * 1.08, w, w * 0.76, w * 0.28],
+      radii: [w * 1.69, w * 1.23, w * 1.08, w, w * 0.76, w * 0.52, w * 0.28],
       branches: [],
     };
     arbors.push(arbor);
+    const leader = { points: trunk, radii: arbor.radii };
     wood.vein(trunk, arbor.radii, bark, h > 5.5 ? 12 : 8);
     // Flared roots and forked field threads return to the soil.
     for (let k = 0; k < 5; k++) {
@@ -272,7 +277,8 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       wood.vein(
         [base.add(v(0, w * 2.8, 0)), arch, heel, end],
         [w * 0.52, w * 0.59, w * 0.37, 0.021],
-        bark
+        bark,
+        h > 5.5 ? 5 : 4
       );
       if (k % 2 === 0 && !(end.z > -0.6 && Math.abs(end.x) < 2.56)) {
         const fork = offset(end, yaw + 0.44, 0.56, 0.022);
@@ -289,20 +295,34 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
       const sway = 0.44 * Math.sin(yaw * 3 + k);
       const elbow = offset(start, yaw + sway, r * 0.6, h * (k % 3 ? 0.08 : 0.19));
       const end = offset(elbow, yaw - 0.21, r * 0.43, h * (0.13 + 0.12 * random()));
-      const limb = [start, elbow, end],
-        radii = [w * 0.6, w * 0.31, w * 0.087];
-      if (h > 5.5) {
-        limb.splice(1, 0, offset(start, yaw - 0.4 * sway, r * 0.31, (elbow.y - start.y) * 0.36));
-        radii.splice(1, 0, w * 0.46);
-      }
-      arbor.branches.push({ points: limb.map(aboveFloor), radii });
-      wood.vein(limb, radii, bark);
-      const split = offset(elbow, yaw + 1.24, r * 0.44, h * 0.098);
-      wood.vein([elbow, split], [w * 0.35, w * 0.08], bark);
-      crown(end, r * (0.62 + random() * 0.21), shades[(hue + k) % shades.length]);
-      crown(split, r * 0.47, shades[hue]);
+      const limb = treeLimb(wood, leader, {
+        base: start,
+        tip: end,
+        width: w * 0.6,
+        taper: w * 0.087,
+        phase: yaw + k,
+        sides: branches === 8 ? 8 : h > 5.5 ? 6 : 5,
+        steps: branches === 8 ? 8 : h > 5.5 ? 6 : 4,
+        color: bark,
+      });
+      arbor.branches.push({ points: limb.points.map(aboveFloor), radii: limb.radii });
+      const fork = limb.points[limb.points.length - 3];
+      const split = offset(fork, yaw + 1.24, r * 0.44, h * 0.098);
+      treeLimb(wood, limb, {
+        base: fork,
+        tip: split,
+        width: w * 0.24,
+        taper: w * 0.059,
+        phase: yaw + 2.17,
+        sides: h > 5.5 ? 4 : 3,
+        steps: 3,
+        color: bark,
+      });
+      // Fewer overlapping sprays on short twigs pay for the rounded joins.
+      crown(end, r * (0.66 + random() * 0.21), shades[(hue + k) % shades.length]);
+      crown(split, r * 0.54, shades[hue], h > 5.5 ? 5 : 4);
     }
-    crown(tip, r * 0.94, shades[hue]);
+    crown(tip, r * 0.94, shades[hue], 10);
   }
   tree(v(-0.5, moss, -1.32), 9.83, 1.98, 8);
   for (let i = 0; i < 6; i++) {
@@ -397,7 +417,7 @@ export function buildMyceliumDome(root: TransformNode, prefix: string): void {
     // Spend extra vertices on the curved ribbon at the path edge. A
     // single triangle suffices for the shorter grass beneath the ferns.
     const near = k < 148;
-    for (let j = 0; j < (near ? 4 : 3); j++) {
+    for (let j = 0; j < (near ? 4 : 2); j++) {
       const a = 2.4 * j + k * 0.56,
         u = 0.009 + random() * 0.008;
       const c = offset(p, a, random() * 0.093, -0.01);

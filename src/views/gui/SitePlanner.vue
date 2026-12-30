@@ -5,6 +5,7 @@ import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import { gasPipe } from '@/models/machines/PipeMedia';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
+import { requiredBufferItem } from '@/models/machines/PlanetIndustry';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref } from 'vue';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -83,9 +84,7 @@ function fresh(kind: LineKind): LineDraft {
     item:
       kind === 'pipe'
         ? 'water'
-        : to && focus?.blueprintId === 'rover_pad_01'
-          ? 'maintenance_kit'
-          : 'regolith',
+        : (requiredBufferItem(to ? focus?.blueprintId : undefined) ?? 'regolith'),
     reserve: 0,
     fast: false,
   };
@@ -245,7 +244,7 @@ function choose(p: Point2) {
       if (d.to === d.from) d.to = '';
     } else if (d.from !== n.id && port(d.kind, n.type, false, d.item)) {
       d.to = n.id;
-      if (n.type === 'rover_pad_01') d.item = 'maintenance_kit';
+      d.item = requiredBufferItem(n.type) ?? d.item;
     } else if (n.id !== d.from) hint.value = 'Incompatible port. Choose a highlighted station.';
   } else if (source.value && d.bends.length < 8) d.bends.push(relative(p, source.value.position));
   else
@@ -496,7 +495,7 @@ const starter = computed(
           :options="targetOptions"
           @change="
             aim();
-            if (target?.blueprintId === 'rover_pad_01') draft.item = 'maintenance_kit';
+            draft.item = requiredBufferItem(target?.blueprintId) ?? draft.item;
           "
         />
         <PipeFluid v-if="draft.kind === 'pipe'" :draft="draft" /><template
@@ -505,7 +504,7 @@ const starter = computed(
           <IconSelect
             label="Cargo"
             v-model="draft.item"
-            :disabled="target?.blueprintId === 'rover_pad_01'"
+            :disabled="!!requiredBufferItem(target?.blueprintId)"
             :options="cargoOptions"
           />
           <div class="pair">

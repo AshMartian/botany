@@ -392,3 +392,52 @@ test('earlier build credits carry through reload and offset only the refunded XP
   expect(useColonyStore().data.xp).toBe(4);
   stop();
 });
+
+test('stale build history cannot refund a structure after its upgrade or furnishing state changes', async () => {
+  await add(3);
+  const b = useBuildingStore();
+  const building = await build();
+  building.upgradeLevel = 1;
+  building.upgradeReceipt = 'upgrade:paid:' + building.id;
+  const db = await openDB('game-buildings');
+  await db.put('placed-structures', JSON.parse(JSON.stringify(building)));
+  db.close();
+  expect(await b.undoConstruction()).toBeNull();
+  expect(b.placedBuildings).toHaveLength(1);
+  expect(total()).toBe(0);
+  expect(b.placementError).toMatch(/changed/i);
+});
+
+test('undoing an excavator move cannot orphan a successor paid by another session', async () => {
+  await add(3);
+  const b = useBuildingStore();
+  const source = {
+    id: 'quarry-history-source', blueprintId: 'excavator_01', placedByPlayerId: player,
+    position: { x: 0, y: 0, z: 5 }, globalPosition: { x: 0, y: 0, z: 5 },
+    rotation: { x: 0, y: 0, z: 0, w: 1 }, paidMaterials: { Iron: 3, Wire: 2, Regolith: 2 },
+  };
+  const db = await openDB('game-buildings');
+  await db.put('placed-structures', source);
+  b.placedBuildings.push(source);
+  b.worldBuild = { focusId: '', moving: { id: source.id, planned: false } };
+  b.selectBlueprintToBuild('excavator_01');
+  b.setPlacementStatus(true);
+  expect(await b.confirmPlacement(new Vector3(7, 0, 0), turn, flat), b.placementError ?? '').toBe(true);
+  const moved = JSON.parse(JSON.stringify(b.placedBuildings.find((site) => site.id === source.id)));
+  const successor = { ...source, id: 'paid-quarry-successor', replacesQuarryId: source.id,
+    position: { x: 20, y: 0, z: 0 }, globalPosition: { x: 20, y: 0, z: 0 } };
+  await db.put('placed-structures', successor); // Another session's already-paid deployment.
+  const beforeStock = total();
+  await useProductionStore().transact(({ production }) => {
+    unitFor(production, source.id).stock = { regolith: 5 };
+    return '';
+  });
+  expect(await b.undoConstruction()).toBeNull();
+  expect(b.placementError).toMatch(/quarry handoff/i);
+  expect(total()).toBe(beforeStock);
+  expect(useProductionStore().data.units[source.id].stock).toEqual({ regolith: 5 });
+  expect(await db.get('placed-structures', source.id)).toEqual(moved);
+  expect(await db.get('placed-structures', successor.id)).toEqual(successor);
+  expect(b.undoLabel).toMatch(/^Undo move/);
+  db.close();
+});

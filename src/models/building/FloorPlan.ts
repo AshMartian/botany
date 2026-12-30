@@ -1,10 +1,16 @@
 import { assetSettings, validSettings, type AssetSettings } from './AssetSettings';
 import { towerSpec } from './FurnitureSettings';
-import { fabQuote } from './ResidentFabs';
+import { fabQuote, type FabPricing } from './ResidentFabs';
 import type { BuildResourceCost } from './BuildObject';
 
 import { BAY, cell, CORE, GRID, neighbour } from './FloorGrid';
-import { interiorIssue, cloneInterior, type Interior } from './InteriorLayout';
+import {
+  interiorIssue,
+  cloneInterior,
+  firstInterior,
+  furnishingCost,
+  type Interior,
+} from './InteriorLayout';
 export * from './FloorGrid';
 
 export const MAX_DECKS = 6;
@@ -108,24 +114,51 @@ export function planRadius(plan: FloorPlan) {
 }
 export const area = (plan: FloorPlan) =>
   plan.floors.join('').replaceAll('.', '').length * BAY * BAY;
+// Fixed fixtures are included with untouched floors. A custom interior
+// replaces them with individually moveable inventory-funded pieces.
+export function addedFurnitureCost(plan: FloorPlan, previous?: FloorPlan) {
+  const parts = (p?: FloorPlan) =>
+    Object.values(p?.interiors ?? {}).flatMap((layout) => layout.items.map((item) => item.kind));
+  const existing = parts(previous);
+  // On the first edit of a completed storey, reuse its installed fixtures.
+  // Unchanged procedural storeys cannot donate pieces to other floors.
+  for (const level of Object.keys(plan.interiors ?? {})) {
+    const floor = previous?.floors[+level];
+    if (floor && !previous?.interiors?.[+level]) {
+      existing.push(...firstInterior(floor).items.map((item) => item.kind));
+    }
+  }
+  return furnishingCost(parts(plan), existing);
+}
 // A placed foundation buys the vertical envelope. Repartitioning or extending
 // within that envelope never generates material refunds or new resident slots.
 export function legacyPlotCost(base: BuildResourceCost, plan: FloorPlan) {
   const extra = Math.max(0, plan.floors[0].replaceAll('.', '').length - 4);
-  return {
+  const cost: BuildResourceCost = {
     ...base,
     Iron: base.Iron + extra * 2,
     Regolith: base.Regolith + extra * 3,
     Wire: base.Wire + extra,
   };
+  return cost;
+}
+
+// Imported older saves may contain the remote branch's furniture-inclusive bill.
+export function remoteLegacyPlotCost(base: BuildResourceCost, plan: FloorPlan) {
+  const cost = legacyPlotCost(base, plan);
+  for (const [name, count] of Object.entries(addedFurnitureCost(plan)))
+    cost[name] = (cost[name] ?? 0) + count;
+  return cost;
 }
 
 // Starter furnishings are included with each shell. Additional pieces from
 // a custom interior belong to the same bill, including on ghost sites.
-export function plotCost(base: BuildResourceCost, plan: FloorPlan) {
+export function plotCost(base: BuildResourceCost, plan: FloorPlan, mode?: FabPricing) {
+  if (mode !== undefined && mode !== 'basic' && mode !== 'components')
+    throw Error('Unknown furniture pricing mode.');
   const shell: BuildResourceCost = legacyPlotCost(base, plan);
   if (!plan.interiors) return shell;
-  const original = { floorPlan: { ...plan, interiors: undefined } };
+  const original = { floorPlan: { ...plan, interiors: undefined }, fabPricing: mode };
   const { cost } = fabQuote(original, { floorPlan: plan });
   for (const [k, n] of Object.entries(cost)) shell[k] = (shell[k] ?? 0) + n;
   return shell;

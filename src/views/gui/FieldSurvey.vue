@@ -51,13 +51,36 @@
         >
         <span>Evacuation in {{ shortageCountdown }} · Open Quests for recovery details</span>
       </span>
+      <button
+        v-else-if="quarryAlert && !buildings.isPlacing"
+        class="sky-monitor"
+        data-testid="quarry-alert"
+        @pointerdown.stop
+        @click.stop="machine.openMachine(quarryAlert.id, 'excavator_01')"
+      >
+        <strong>Terr-C · {{ quarryAlert.message }} ›</strong>
+      </button>
+      <span v-else-if="quests.next" class="next-objective"
+        >Next: {{ quests.next.title }} ·
+        {{ app.isMobile ? 'Build → Craft for guide' : 'Shift+B for guide' }}</span
+      >
+      <button
+        v-if="outdoors"
+        class="sky-monitor"
+        data-testid="sky-monitor"
+        :class="{ clear: outdoors.clear, breach: outdoors.breach }"
+        @pointerdown.stop
+        @click.stop="openClimate"
+      >
+        <strong>{{ outdoors.message }}</strong>
+        <span>{{ outdoors.temperature }}°C · {{ outdoors.pressure }}&nbsp;kPa ›</span>
+      </button>
       <span v-if="!buildings.isPlacementPending" class="keys">
         <span v-if="buildings.isPlacing"><kbd>B</kbd> Drone view</span>
         <template v-else>
           <span><kbd>T</kbd> Operations</span>
           <span v-if="inventory.loadout.hand?.id === 'scanner'"><kbd>R</kbd> Scan mode</span>
-          <span><kbd>B</kbd> Build</span>
-          <span><kbd>N</kbd> Manage</span>
+          <span><kbd>B</kbd> Build</span><span><kbd>N</kbd> Manage</span>
         </template>
       </span>
       <span
@@ -93,6 +116,7 @@
         {{ inventory.polarMessage }}
       </div>
       <PlacementSurvey v-if="buildings.isPlacing" />
+      <TravelWaypoint />
     </div>
     <div
       v-for="mark in markers"
@@ -116,11 +140,18 @@ import { basementAt, liftAt, roomAt, type Lift } from '@/services/StationLift';
 import { SurveyMarkerCache } from '@/models/terrain/SurveyMarkerCache';
 import { useSurveyToolStore } from '@/stores/surveyToolStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
+import { AIR, airAt, canUnseal, EXCHANGE, OPEN_SKY_AWARD } from '@/models/scene/Climate';
+import { worldPosition } from '@/models/machines/Spatial';
+import { useMaterialStore } from '@/stores/materialStore';
+import { requestMachineSection } from './hubNavigation';
+import { useQuestStore } from '@/stores/questStore';
 import { useAppStore } from '@/stores/appStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import TravelWaypoint from './TravelWaypoint.vue';
 import PlacementSurvey from './PlacementSurvey.vue';
+import { quarryReserve } from '@/models/machines/QuarrySurvey';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -130,6 +161,7 @@ import performanceService from '@/services/PerformanceService';
 import { polarSurfaceAt, POLAR_CLIMATE } from '@/models/terrain/PolarBiome';
 const production = useProductionStore();
 const guidance = useGuidanceStore();
+const quests = useQuestStore();
 const colony = useColonyStore(),
   machine = useMachineStore(),
   buildings = useBuildingStore(),
@@ -152,6 +184,56 @@ const shortageCountdown = computed(() => {
 });
 const foot = ref({ x: 0, z: 0 });
 const globalFoot = ref(WorldManager.getGlobalPlayerPosition());
+const quarryAlert = computed(() => {
+  for (const order of production.data.quarries?.orders ?? []) {
+    const id = order.sourceId;
+    const site = buildings.placedBuildings.find((s) => s.id === id);
+    if (!site || !machine.isMachineEnabled(id)) continue;
+    if (order.hold) return { id, message: 'Check replacement plan' };
+    if (!order.budget && order.candidate && quarryReserve(site, production.data)?.left === 0)
+      return { id, message: 'Review replacement' };
+  }
+  return undefined;
+});
+const outdoors = computed(() => {
+  const air = colony.data.atmosphere;
+  if (!air || air.awards < OPEN_SKY_AWARD - 1 || buildings.isPlacing) return;
+  const point = globalFoot.value;
+  const local = airAt(air, point);
+  const clear = canUnseal(air, point);
+  const breach = air.awards >= OPEN_SKY_AWARD && !clear;
+  const message = clear
+    ? 'Open sky'
+    : breach
+      ? 'Suits resealed'
+      : air.stableSeconds
+        ? 'Open sky ' + air.stableSeconds + '/' + AIR.stableSeconds + ' s'
+        : 'Helmets on';
+  return {
+    clear,
+    breach,
+    message,
+    temperature: local.temperature.toFixed(breach ? 2 : 1),
+    pressure: local.pressure.toFixed(1),
+  };
+});
+function openClimate() {
+  const origin = useMaterialStore().spatialOrigin();
+  const player = globalFoot.value;
+  let nearest = 'terr_a',
+    distance = Infinity;
+  for (const site of buildings.placedBuildings) {
+    if (site.blueprintId !== EXCHANGE) continue;
+    const p = worldPosition(site, origin);
+    const d = Math.hypot(player.x - p.x, player.z - p.z);
+    if (d < distance) {
+      nearest = site.id;
+      distance = d;
+    }
+  }
+  requestMachineSection(nearest, 'climate-panel');
+  machine.openMachine(nearest, nearest === 'terr_a' ? 'terr_a' : EXCHANGE);
+}
 const climate = POLAR_CLIMATE;
 const polar = computed(() => {
   const aim = buildings.isPlacing && colony.aim;
@@ -164,6 +246,8 @@ const scanning = computed(() => false);
 const readoutVisible = computed(
   () =>
     colony.data.shortage.active ||
+    !!quarryAlert.value ||
+    !!outdoors.value ||
     !!inventory.polarMessage ||
     !!polar.value.water.capacity ||
     !!polar.value.co2.capacity ||
@@ -549,6 +633,38 @@ onUnmounted(() => {
   color: #b2c9d8;
 }
 
+.field:has(.sky-monitor),
+.field:has(.travel-waypoint) {
+  z-index: 100;
+}
+.sky-monitor {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  column-gap: 8px;
+  row-gap: 3px;
+  width: 100%;
+  pointer-events: auto;
+  padding: 8px 6px;
+  margin-top: 6px;
+  background: #143545;
+  color: #bfeaff;
+  font: 600 12px/1.4 system-ui;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+}
+.sky-monitor.clear {
+  color: #91edcb;
+}
+.sky-monitor.breach {
+  color: #ffd19b;
+  background: #422921;
+}
+.sky-monitor:hover {
+  background: #235065;
+}
 .next-objective {
   display: block;
   font-size: 11px;
@@ -659,7 +775,7 @@ b,
 @media (pointer: coarse), (max-width: 540px) {
   .readout {
     bottom: auto;
-    top: calc(66px + env(safe-area-inset-top));
+    top: calc(var(--guidance-bottom, 76px) + 8px);
     left: max(12px, env(safe-area-inset-left));
     max-width: min(62%, 285px);
     font-size: 11px;

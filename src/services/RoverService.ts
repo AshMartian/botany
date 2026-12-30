@@ -2,6 +2,7 @@ import { geologyBounds } from '@/models/terrain/GeologyRegistration';
 import { projectTerrain, unprojectTerrain, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
 import { toRaw } from 'vue';
 import { boreLanding } from './BorerDeck';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { roadSurface } from '@/models/machines/RoadDriving';
 import { updateCargo } from '@/models/building/RoverCargo';
 import { Ray } from '@babylonjs/core';
@@ -42,6 +43,20 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
   const global = (p: { x: number; z: number }) =>
     unproject({ x: p.x + planeOrigin.x, z: p.z + planeOrigin.z });
   if (withObstacles) {
+    // Keep the original anchor reserved for cancellation and also avoid
+    // the moving hull at its live location between the two saved stops.
+    const pilot = pilotedExcavator.value;
+    const rig = pilot && scene.getTransformNodeByName(`placed_${pilot}_root`);
+    if (pilot && rig) {
+      obstacles.push({
+        id: pilot,
+        mobile: true,
+        radius: 2,
+        x: rig.position.x + origin.x,
+        y: rig.position.y,
+        z: rig.position.z + origin.z,
+      });
+    }
     for (const mesh of scene.meshes) {
       if (
         !mesh.metadata?.isResource ||

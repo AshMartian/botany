@@ -51,16 +51,17 @@ test('close equipped berths take priority and rig selection retains a distance b
   ).toEqual([1, 9]);
 });
 
-test('reuses the same two meshes as the crowd grows and shrinks, without phantom originals', () => {
+test('reuses two meshes as the sealed crowd grows and shrinks, without phantom originals', () => {
   const engine = new NullEngine();
   const scene = new Scene(engine);
   const update = crewCrowd(scene);
   const body = scene.getMeshByName('Crew silhouettes') as Mesh;
   const legs = scene.getMeshByName('Crew strides') as Mesh;
   const crowd = Array.from({ length: 208 }, (_, i) => sample(i, 36));
+  for (const { route } of crowd) route.sealed = true;
   for (const count of [0, 4, 208, 8, 0]) {
     update(crowd.slice(0, count), 224, 8, 2);
-    expect(scene.meshes).toEqual([body, legs]);
+    expect(scene.meshes.map((m) => m.name)).toEqual([body.name, legs.name]);
     expect(body.metadata).toMatchObject({
       rosterCount: 224,
       detailedCount: 8,
@@ -153,6 +154,28 @@ test('tower residents commute on the raised span and return to their own yard on
     expect(person.y).toBe(-1);
     expect(person.z).toBeGreaterThan(6.9);
   }
+  // Even an earned milestone cannot substitute for actually breathing air.
+  const { atmosphere } = colony.data;
+  Object.assign(atmosphere, {
+    awards: 4,
+    imported: 100,
+    oxygen: 210000,
+    co2: 66000,
+    sequestered: 678500,
+    solarHeat: 92,
+  });
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  colony.data.clock += 2;
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  const open = scene.getMeshByName('Crew unsealed silhouettes') as Mesh;
+  expect(open?.thinInstanceCount).toBe(4);
+  expect(mesh.thinInstanceCount).toBe(0);
+  expect(mesh.metadata.residents.every((s: { sealed: boolean }) => !s.sealed)).toBe(true);
+  atmosphere.solarHeat = 0;
+  scene.onBeforeRenderObservable.notifyObservers(scene);
+  expect(open.thinInstanceCount).toBe(0);
+  expect(mesh.thinInstanceCount).toBe(4);
+  expect(mesh.metadata.residents.every((s: { sealed: boolean }) => s.sealed)).toBe(true);
   lanes.delete(scene);
   engine.dispose();
 });

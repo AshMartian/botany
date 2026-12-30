@@ -11,6 +11,7 @@
         }}{{ role?.code ? `Terr-${role.code} · ` : ''
         }}{{
           atmosphere?.name ||
+          industry?.name ||
           role?.name ||
           (site.blueprintId === 'industrial_factory_01' ? 'Production line' : 'Base storage')
         }}
@@ -118,7 +119,7 @@
           <InfoTooltip
             v-else
             label="Autopilot information"
-            text="Autopilot supplies queued recipes from producers or their output storage. Connect storage to a factory by conveyor to receive deliveries there."
+            text="Autopilot supplies queued recipes and atmospheric stations from producers or their output storage. Connect storage to a factory by conveyor to receive deliveries there."
           />
         </section>
         <template v-if="!unit?.autopilot">
@@ -185,6 +186,16 @@
           {{ (unit.energyWh ?? 200).toFixed(1) }} Wh remaining
         </p>
       </form>
+      <PlanetSupply
+        v-else-if="industry"
+        :station="industry"
+        :unit="unit"
+        :carried="carriedQuantity"
+      >
+        <button type="button" @click="routeItem(industry.item, true)">
+          <WorldBuildIcon name="belt" />Feed {{ itemName(industry.item) }} by belt
+        </button>
+      </PlanetSupply>
       <template v-else-if="site.blueprintId === 'rover_pad_01'"
         ><div class="console-metrics">
           <span>5 kW</span><span>18 m</span
@@ -268,7 +279,7 @@
         <h4 v-else>Item buffer · {{ usedCapacity(unit) }} / {{ capacity }}</h4>
         <StockView
           :stock="unit?.stock"
-          :allowed="items.map((item) => item.id)"
+          :allowed="options.map((item) => item.id)"
           :selected="resource"
           :storage="false"
           :disabled="transferBlocked"
@@ -331,7 +342,9 @@
             }))
           "
         />
+        <RepeatOrder v-model="repeat" />
         <QuantityControl
+          v-if="!repeat"
           v-model="batches"
           label="Batches"
           :min="0"
@@ -340,7 +353,7 @@
         />
         <div class="order-actions">
           <button
-            v-if="replicator && unit?.batches && batches > 0"
+            v-if="!repeat && replicator && unit?.batches && batches > 0"
             type="button"
             :disabled="sendingOrder || (unit.upcoming?.length ?? 0) >= MAX_UPCOMING_ORDERS"
             @click="issueOrder(site.id, 'append')"
@@ -353,7 +366,11 @@
             type="submit"
           >
             <WorldBuildIcon name="save" />{{
-              batches === 0 && unit?.upcoming?.length ? 'Stop and clear queue' : 'Save batch order'
+              repeat
+                ? 'Save repeating order'
+                : batches === 0 && unit?.upcoming?.length
+                  ? 'Stop and clear queue'
+                  : 'Save batch order'
             }}
           </button>
           <InfoTooltip
@@ -391,6 +408,9 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import InfoTooltip from './InfoTooltip.vue';
+import RepeatOrder from './RepeatOrder.vue';
+import PlanetSupply from './PlanetSupply.vue';
+import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import FactoryBays from './FactoryBays.vue';
 import { computed, ref, watch } from 'vue';
@@ -410,7 +430,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeFitsProcessor } from '@/models/building/CraftingRecipe';
 import {
   bufferCapacity,
   groundDeposit,
@@ -443,7 +463,11 @@ async function issueOrder(
     if (action === 'append')
       await production.configureProcessor(id, recipeId.value, batches.value, 'append');
     else if (action === 'batch')
-      await production.configureProcessor(id, recipeId.value, batches.value);
+      await production.configureProcessor(
+        id,
+        recipeId.value,
+        repeat.value ? 'continuous' : batches.value
+      );
     else if (action === 'autopilot') {
       const current = production.data.units[id];
       await production.setAutopilot(id, !current?.autopilot || !!current.stopAfterDelivery);
@@ -486,14 +510,19 @@ const oreAccess = computed(() => {
 const role = computed(() => terrRole(site.value?.blueprintId || ''));
 const capacity = computed(() => bufferCapacity(site.value?.blueprintId || 'hauler_01'));
 const replicator = computed(() => site.value?.blueprintId === 'replicator_01');
+const industry = computed(() => planetIndustry(site.value?.blueprintId ?? ''));
 const isStorage = computed(() => site.value?.blueprintId === 'storage_depot_01');
 const recipes = computed(() =>
   CraftingRegistry.getAllRecipes().filter(
-    (r) => !r.requiresFactory || site.value?.blueprintId === 'industrial_factory_01'
+    (recipe) =>
+      recipeFitsProcessor(recipe, site.value?.blueprintId ?? '') &&
+      (site.value?.blueprintId !== 'replicator_01' ||
+        (!recipe.requiresFactory && !recipe.poweredOnly))
   )
 );
 const recipeId = ref('refine_iron_ore'),
   batches = ref(1),
+  repeat = ref(false),
   resource = ref('regolith'),
   quantity = ref(3),
   sourceId = ref(''),
@@ -520,6 +549,7 @@ async function transferItems(direction: 'deposit' | 'withdraw', stackId?: string
     transferInFlight.value = false;
   }
 }
+const carriedQuantity = computed(() => stockLimits.carried.value[resource.value] ?? 0);
 const validQuantity = computed(() => Number.isInteger(quantity.value) && quantity.value > 0);
 const stockLimits = useStockTransferLimits(
   () => unit.value?.stock,
@@ -578,6 +608,19 @@ function routeItem(item: string, inbound: boolean) {
 const items = computed(() =>
   productionItemIds().map((id) => ({ id, name: productionItem(id).name }))
 );
+const acceptedItem = computed(() =>
+  requiredBufferItem(
+    site.value?.blueprintId === 'hauler_01'
+      ? buildings.placedBuildings.find((s) => s.id === destinationId.value)?.blueprintId
+      : site.value?.blueprintId
+  )
+);
+const options = computed(() =>
+  acceptedItem.value ? items.value.filter((item) => item.id === acceptedItem.value) : items.value
+);
+watch(acceptedItem, (id) => {
+  if (id) resource.value = id;
+});
 const itemName = (id: string) => items.value.find((item) => item.id === id)?.name || id;
 const endpoints = computed(() =>
   buildings.placedBuildings.filter(
@@ -590,7 +633,7 @@ const endpoints = computed(() =>
 const endpointName = (s: ProductionSite) =>
   `${colony.data.names[s.id] || BuildRegistry.getById(s.blueprintId)?.name} · ${Math.round(s.position.x)}, ${Math.round(s.position.z)}`;
 const resourceOptions = computed(() =>
-  items.value.map((item) => ({
+  options.value.map((item) => ({
     value: item.id,
     label: item.name,
     item: item.id,
@@ -640,6 +683,7 @@ function suggestFeed(id: string) {
 function selectRecipe() {
   if (!site.value) return;
   draftEdited.value = true;
+  if (replicator.value) repeat.value = unit.value?.repeatRecipe === recipeId.value;
   rememberRecipe(site.value, unit.value?.recipeId, recipeId.value);
   suggestFeed(recipeId.value);
 }
@@ -648,7 +692,10 @@ watch(
   () => unit.value?.recipeId,
   (current, previous) => {
     if (!replicator.value || !current || !CraftingRegistry.getById(current)) return;
-    if (recipeId.value === previous || (!previous && !draftEdited.value)) recipeId.value = current;
+    if (recipeId.value === previous || (!previous && !draftEdited.value)) {
+      recipeId.value = current;
+      repeat.value = unit.value?.repeatRecipe === current;
+    }
     suggestFeed(current);
   }
 );
@@ -657,11 +704,15 @@ watch(
   async (id) => {
     if (!id) return;
     transferMessage.value = '';
+    if (production.ready) production.message = '';
     if (!production.ready) await production.load();
     if (!site.value || site.value.id !== id) return;
     const saved = production.data.units[id];
     recipeId.value = initialRecipe(site.value, saved);
     batches.value = saved?.batches || 1;
+    repeat.value = replicator.value
+      ? !!saved?.repeatRecipe && saved.repeatRecipe === recipeId.value
+      : !!saved?.continuous;
     if (replicator.value) {
       draftEdited.value = feedEdited.value = false;
       suggestFeed(recipeId.value);
@@ -675,7 +726,9 @@ watch(
       (saved?.oreDepositId
         ? production.data.ore?.deposits[saved.oreDepositId]?.itemId
         : undefined) ||
-      (site.value?.blueprintId === 'rover_pad_01' ? 'maintenance_kit' : 'regolith');
+      acceptedItem.value ||
+      'regolith';
+    if (industry.value) quantity.value = industry.value.quantity;
     if (site.value?.blueprintId === 'excavator_01' && saved?.oreDepositId) quantity.value = 1;
   },
   { immediate: true }

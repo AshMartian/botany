@@ -27,6 +27,8 @@ defineEmits<{
   rooms: [];
   haul: [];
   fit: [];
+  deployed: [];
+  console: [id?: string];
 }>();
 const p = useProductionStore(),
   m = useMachineStore(),
@@ -40,8 +42,9 @@ const serviceFirst = ref(
 );
 const suggested = ref('');
 const suggestion = computed(() => suggested.value && CraftingRegistry.getById(suggested.value));
-function reviewSuggestion() {
+function reviewSuggestion(chooseTask = true) {
   if (!suggestion.value) return;
+  if (chooseTask) inspector.chooseOperation(props.site.id, 'orders');
   const order = state.value.order;
   order.recipe = suggestion.value.id;
   order.batches = 1;
@@ -62,7 +65,7 @@ watch(
       order.baselineRecipe = unit?.recipeId ?? '';
       order.baselineBatches = 0;
       order.initialized = true;
-      reviewSuggestion();
+      reviewSuggestion(false);
     } else if (order.recipe === hint && order.batches > 0) suggested.value = '';
   },
   { immediate: true }
@@ -93,11 +96,16 @@ const queue = computed(() =>
       :data-order-recipe="caps.replicator ? state.order.recipe : undefined"
       :data-ready-to-start="readyToStart"
     >
-      <button v-if="suggestion" type="button" class="order-suggestion" @click="reviewSuggestion">
+      <button
+        v-if="suggestion"
+        type="button"
+        class="order-suggestion"
+        @click="reviewSuggestion(true)"
+      >
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
       <StorageTargets v-if="site.blueprintId === 'storage_depot_01'" :id="site.id" overview />
-      <BuildingProductionStatus :site="site" /><ServicePanel
+      <BuildingProductionStatus v-if="!caps.excavator" :site="site" /><ServicePanel
         v-if="serviceFirst"
         :site-id="site.id"
       /><ProcessorOrders
@@ -105,7 +113,7 @@ const queue = computed(() =>
         :key="site.id"
         :site="site"
         @connect="(...args) => $emit('connect', ...args)"
-        @queue="state.operation = 'queue'"
+        @queue="inspector.chooseOperation(site.id, 'queue')"
       />
       <WorldStation
         v-else
@@ -116,7 +124,9 @@ const queue = computed(() =>
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
         @fit="$emit('fit')"
-      /><ExcavatorWorkPanel v-if="caps.excavator" :site-id="site.id" /><TradePanel
+        @deployed="$emit('deployed')"
+        @console="$emit('console', $event)"
+      /><BuildingProductionStatus v-if="caps.excavator" :site="site" /><ExcavatorWorkPanel v-if="caps.excavator" :site-id="site.id" /><TradePanel
         v-if="caps.trade"
         :site-id="site.id"
       /><ServicePanel v-if="caps.hauler && !serviceFirst" :site-id="site.id" /><BuildingSdkPanel
@@ -134,7 +144,7 @@ const queue = computed(() =>
       v-show="state.operation === 'queue'"
       :site-id="site.id"
       :queue="queue"
-      @switch="state.operation = $event === 'craft' ? 'craft' : 'orders'"
+      @switch="inspector.chooseOperation(site.id, $event === 'craft' ? 'craft' : 'orders')"
     />
   </section>
 </template>

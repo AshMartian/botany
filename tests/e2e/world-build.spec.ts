@@ -47,7 +47,7 @@ test('route and manage buildings on the live scene', async ({ page }, info) => {
   await action('Center on player').click();
   await ui.locator('summary').filter({ hasText: 'Route stock' }).click();
   await ui.getByRole('button', { name: /Wire →/ }).click();
-  await expect(ui.getByLabel('Cargo')).toHaveAttribute('data-value', 'wire');
+  await expect(ui.getByRole('combobox', { name: 'Cargo', exact: true })).toHaveAttribute('data-value', 'wire');
   await action('Conveyor').click();
   await pin(ids.a).dragTo(pin(ids.dest));
   const connect = page.getByTestId('world-connect');

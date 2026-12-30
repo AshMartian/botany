@@ -43,7 +43,7 @@ test('drone features link storage and a processor on desktop and mobile', async 
   await expect(page.getByLabel('Pipe fluid')).toHaveAttribute('data-value', 'oxygen');
   await marker('belt').click();
   await page.getByRole('button', { name: 'Add outlet' }).click();
-  await expect(page.getByLabel('Cargo')).toHaveAttribute('data-value', 'iron');
+  await expect(page.getByRole('combobox', { name: 'Cargo', exact: true })).toHaveAttribute('data-value', 'iron');
   await pin.click();
   await page.getByTestId('world-connect').click();
   await pin.click();

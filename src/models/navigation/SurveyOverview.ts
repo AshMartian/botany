@@ -70,6 +70,7 @@ export class SurveyOverview {
   private refreshTimer: ReturnType<typeof setTimeout> | undefined;
   private fadeFrame = 0;
   private disposed = false;
+  private started = false;
   private readonly adapter = getLiveMapTileAdapter();
   private readonly unsubscribe: () => void;
   private latest: Pick<LiveMapTile, 'revision' | 'coverage' | 'waterMode'> | null = null;
@@ -77,6 +78,9 @@ export class SurveyOverview {
   private error = '';
   constructor(private redraw: () => void) {
     this.unsubscribe = this.adapter.subscribe(() => {
+      // The globe may own every coarse frame. A never-used 2D fallback has no
+      // image to invalidate and must not compete for global bake work or memory.
+      if (this.disposed || !this.started) return;
       clearTimeout(this.refreshTimer);
       this.refreshTimer = setTimeout(() => {
         this.requestKey = '';
@@ -87,6 +91,9 @@ export class SurveyOverview {
 
   load(options: OverviewOptions = this.options): Promise<void> {
     if (this.disposed) return Promise.resolve();
+    // Keep validation/error reporting in the adapter, but an invalid explicit
+    // request must not activate ongoing source-driven overview work.
+    if (options.seaLevel === undefined || Number.isFinite(options.seaLevel)) this.started = true;
     this.options = { ...options };
     const key = `${options.paint !== false}:${options.seaLevel ?? 'actual-terrain'}`;
     if (key === this.requestKey) return this.pending ?? Promise.resolve();

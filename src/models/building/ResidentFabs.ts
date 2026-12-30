@@ -1,6 +1,6 @@
 import type { BuildResourceCost } from './BuildObject';
 import type { FloorPlan } from './FloorPlan';
-import { firstInterior, furniture, type Item, type Furnishing } from './InteriorLayout';
+import { firstInterior, furniture, furnishingCosts, type Item, type Furnishing } from './InteriorLayout';
 
 // A recipe produces one installed fixture. All ingredients use the same
 // inventory names as structural payments and programmable processors.
@@ -20,15 +20,24 @@ export const fabRecipes: Record<Furnishing, BuildResourceCost> = {
   sink: { Iron: 2, Wire: 1, Water: 1 },
   stove: { Iron: 2, Wire: 2, 'Power Core': 1 },
 };
-export function fabLabel(kind: Furnishing) {
+export type FabPricing = 'basic' | 'components';
+
+/** The choice affects new pieces only; already-owned pieces remain reusable. */
+export function fabCosts(mode?: FabPricing): Record<Furnishing, BuildResourceCost> {
+  if (mode === undefined || mode === 'basic') return fabRecipes;
+  if (mode === 'components') return furnishingCosts;
+  throw Error('Unknown furniture pricing mode.');
+}
+
+export function fabLabel(kind: Furnishing, mode?: FabPricing) {
   return [
     furniture[kind].label,
-    ...Object.entries(fabRecipes[kind]).map(([k, q]) => q + ' ' + k),
+    ...Object.entries(fabCosts(mode)[kind]).map(([k, q]) => q + ' ' + k),
   ].join(' · ');
 }
 
 export type FabCounts = Partial<Record<Furnishing, number>>;
-type Contents = { floorPlan?: FloorPlan; domeFurniture?: Item[]; fabInventory?: FabCounts };
+type Contents = { floorPlan?: FloorPlan; domeFurniture?: Item[]; fabInventory?: FabCounts; fabPricing?: FabPricing };
 const kinds = Object.keys(furniture) as Furnishing[];
 export function installedFabs(site: Contents) {
   const counts: FabCounts = {};
@@ -59,12 +68,13 @@ export function fabSpare(site: Contents, kind: Furnishing) {
 export function fabQuote(site: Contents, next: Contents) {
   const inventory = owned(site, installedFabs(site));
   const wanted = installedFabs(next),
+    costs = fabCosts(site.fabPricing),
     cost: BuildResourceCost = {};
   for (const kind of kinds) {
     const extra = (wanted[kind] ?? 0) - (inventory[kind] ?? 0);
     if (extra <= 0) continue;
     inventory[kind] = wanted[kind];
-    for (const [name, n] of Object.entries(fabRecipes[kind]))
+    for (const [name, n] of Object.entries(costs[kind]))
       cost[name] = (cost[name] ?? 0) + extra * n;
   }
   return { inventory, cost };

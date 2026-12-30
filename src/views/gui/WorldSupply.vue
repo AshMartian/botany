@@ -16,20 +16,11 @@ const emit = defineEmits<{
   (e: 'make', recipe: string, batches: number): void;
   (e: 'survey'): void;
 }>();
-const materials = useMaterialStore(),
-  inventory = useInventoryStore(),
-  production = useProductionStore(),
-  buildings = useBuildingStore();
-const names = productionItemIds().map((id) => ({ id, name: productionItem(id).name }));
+const buildings = useBuildingStore(), materials = useMaterialStore(), inventory = useInventoryStore(), production = useProductionStore();
 const plan = computed(() => {
   const stock = materialCounts(inventory.items, production.data, materials.sources());
-  return planMaterials(
-    props.cost,
-    Object.fromEntries(names.map(({ id, name }) => [name, stock[id] ?? 0])),
-    {},
-    // Alternator-based wind construction is the silicon-free first grid.
-    props.cost.Alternator ? 'field-bootstrap' : 'deposits'
-  );
+  const named = Object.fromEntries(productionItemIds().map(id => [productionItem(id).name, stock[id] ?? 0]));
+  return planMaterials(props.cost, named, {}, props.cost.Alternator ? 'field-bootstrap' : 'deposits');
 });
 const steps = computed(() =>
   plan.value.steps.map(({ recipeId, batches }) => {

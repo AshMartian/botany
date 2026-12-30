@@ -35,6 +35,9 @@ type Stroke = {
 const rigs = new WeakMap<Scene, { root: AbstractMesh; stroke?: Stroke }>();
 const up = Vector3.Up();
 const groundPalmHeight = 0.09;
+// Collider clearance and a small downhill grade can put the surface below
+// the boot anchor. This remains inside the rig's tested crouch/contact range.
+const groundScoopDrop = 0.2;
 
 export function actionMotionPending(scene: Scene): boolean {
   return !!rigs.get(scene)?.stroke;
@@ -61,11 +64,13 @@ export function collectionReach(hit: PickingInfo, scoop = false): string {
   const offset = hit.pickedPoint.subtract(anchor);
   // Native scoop aim is the ground, while the existing gather solver seats
   // the cupped palm above that surface. Check the same supported contact pose.
-  if (scoop && hit.pickedMesh.metadata?.isTerrainChunk) offset.y += groundPalmHeight;
+  const nativeScoop = scoop && hit.pickedMesh.metadata?.isTerrainChunk;
+  if (nativeScoop) offset.y += groundPalmHeight;
   const distance = Math.hypot(offset.x, offset.z);
   if (distance < collectionMotion.minReachM) return 'Step back';
   if (offset.y > collectionMotion.maxHeightM) return 'Aim lower';
-  return distance > collectionMotion.reachM || offset.y < collectionMotion.minHeightM
+  return distance > collectionMotion.reachM ||
+    offset.y < (nativeScoop ? groundPalmHeight - groundScoopDrop : collectionMotion.minHeightM)
     ? 'Move closer'
     : '';
 }

@@ -25,6 +25,8 @@ import { productionItem } from '@/models/machines/Production';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { newExcavation, type SavedVolumePatch } from '@/models/terrain/ExcavationState';
+import { engineToOre, activeOreFrame } from '@/models/terrain/OreCoordinates';
 
 const design = BuildRegistry.getById('replicator_01')!;
 const user = 'construction-pilot';
@@ -57,6 +59,46 @@ afterEach(() => {
   engine.dispose();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+it('places a pipe fitting without earthworks in an excavated sector but still protects its support', () => {
+  const buildings = useBuildingStore(),
+    production = useProductionStore();
+  buildings.placedBuildings = [
+    { ...site('a', -8, 6), blueprintId: 'pipe_joint_01' },
+    { ...site('b', 8, 6), blueprintId: 'pipe_joint_01' },
+  ];
+  production.data.lines = [
+    {
+      id: 'pipe',
+      kind: 'pipe',
+      from: 'a',
+      to: 'b',
+      item: 'water',
+      bends: [],
+      reserve: 0,
+      fast: false,
+      paused: false,
+      progress: 0,
+      sections: 2,
+    },
+  ];
+  const point = new Vector3(0, 0, 6),
+    global = engineToOre(point),
+    state = newExcavation();
+  state.patches.test = {
+    frame: activeOreFrame(),
+    origin: { x: global.x - 4, y: -100, z: global.z - 4 },
+    width: 8,
+    depth: 8,
+    cuts: [{ id: 'deep', center: { x: global.x, y: global.y - 80, z: global.z }, radius: 1 }],
+  } as SavedVolumePatch;
+  production.data.excavation = state;
+  const validate = (placement as any).validatePosition.bind(placement);
+  expect(validate(BuildRegistry.getById('pipe_joint_01'), point)).toBe(true);
+  expect(validate(design, point)).toBe(false);
+  state.patches.test.cuts[0].center.y = global.y - 2;
+  expect(validate(BuildRegistry.getById('pipe_joint_01'), point)).toBe(false);
+  expect(buildings.placementError).toMatch(/excavation|support/i);
 });
 it('suggests clear ground within reach, consumes repeat yaw once, and never redirects a deliberate target', async () => {
   const buildings = useBuildingStore();

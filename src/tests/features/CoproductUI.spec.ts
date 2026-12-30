@@ -139,3 +139,32 @@ it('shows durable species-specific local/global budgets independently of current
   );
   expect(budget).toHaveTextContent('not tonnes or atmospheric concentration');
 });
+
+it('reflects the saved repeating recipe in both Replicator order views without carrying it to another recipe', async () => {
+  const b = { ...site, blueprintId: 'replicator_01', factoryLayout: undefined };
+  useBuildingStore().placedBuildings = [b];
+  const p = useProductionStore(), u = unitFor(p.data, b.id);
+  u.recipeId = 'craft_wire';
+  u.repeatRecipe = 'craft_wire';
+  const machines = useMachineStore();
+  machines.openMachine(b.id, b.blueprintId);
+  for (const component of [WorldStation, ProductionPanel]) {
+    localStorage.clear();
+    const view = render(component, component === WorldStation ? { props: { site: b } } : {});
+    expect(view.getByRole('checkbox', { name: 'Repeat while supplied' })).toBeChecked();
+    await fireEvent.click(view.getByRole('combobox', { name: 'Automatic recipe' }));
+    await fireEvent.click(view.getByRole('option', { name: /Mix Concrete/i }));
+    expect(view.getByRole('checkbox', { name: 'Repeat while supplied' })).not.toBeChecked();
+    view.unmount();
+  }
+});
+
+it('retains the legacy continuous indicator for an industrial factory', () => {
+  const b = { ...site, factoryLayout: undefined };
+  useBuildingStore().placedBuildings = [b];
+  const u = unitFor(useProductionStore().data, b.id);
+  u.recipeId = 'craft_wire';
+  u.continuous = true;
+  const view = render(WorldStation, { props: { site: b } });
+  expect(view.getByRole('checkbox', { name: 'Repeat while supplied' })).toBeChecked();
+});

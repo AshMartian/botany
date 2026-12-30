@@ -1,14 +1,8 @@
+import { beltSourceAvailable } from './BeltSource';
+import { automationCapability } from './MachineAutomation';
 import { goalRoutes, type GoalRoute } from './GoalRoutes';
-import {
-  goalBeltAllows,
-  goalIncoming,
-  goalInputs,
-  goalReserve,
-  settleGoalDelivery,
-  storageGoal,
-} from './GoalFreight';
+import { goalBeltAllows, goalIncoming, goalInputs, goalReserve, settleGoalDelivery, storageGoal } from './GoalFreight';
 import { storageBalance } from './StorageGoals';
-import { refineryIntake, REFINERY } from './Refinery';
 import { buildInput, buildReserve, buildBelt } from './BuildFreight';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
@@ -54,16 +48,19 @@ interface Meter {
   reverse?: boolean;
 }
 // Recheck at settlement, since two runs can feed the same last slot.
-function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[]) {
+function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[], sourceSite?: ProductionSite) {
   const d = state.buildFreight?.find((request) => buildBelt(request, line));
   const { from, to, item } = line;
   const source = state.units[from];
   if (line.kind === 'belt' && !goalBeltAllows(state, line, item))
     return { keep: line.reserve, supplied: true };
   const local =
-    d || source?.goal?.remaining || source?.supplyFor || source?.automatic
+    d || source?.goal?.remaining || source?.goal?.storage || source?.supplyFor || source?.automatic
       ? Math.max(buildReserve(source, item), goalInputs(source, item))
       : 0;
+  const inputReserve = line.auto && sourceSite
+    ? Math.max(0, (source?.stock[item] ?? 0) - beltSourceAvailable(sourceSite, source, item))
+    : 0;
   let supplied =
     !!d &&
     buildInput(d, to, item) &&
@@ -73,63 +70,58 @@ function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[]) 
     const assigned = matching.filter((r) => r.from === from);
     if (assigned.length) {
       const storage = storageGoal(source, item);
-      // Also keep the slots needed for other items already aboard a rover.
       const balance = storage && storageBalance(state, storage, item);
       const incoming = balance?.incoming ?? goalIncoming(state, to, item);
-      supplied =
-        balance?.needed === 0 || incoming >= assigned.reduce((sum, r) => sum + r.amount, 0);
+      supplied ||= balance?.needed === 0 || incoming >= assigned.reduce((sum, r) => sum + r.amount, 0);
     } else {
       // A mixed belt mustn't fill the hopper with unrelated output while
       // waiting for an ingredient. Keep explicit unrelated runs independent.
       if (matching.length || (line.auto && goals.some((r) => r.from === from && r.to === to)))
         supplied = true;
-      return { keep: Math.max(line.reserve, local + goalReserve(goals, from, item)), supplied };
+      return { keep: Math.max(line.reserve, Math.max(local, inputReserve) + goalReserve(goals, from, item, state)), supplied };
     }
   }
   return { keep: Math.max(line.reserve, local), supplied };
 }
 // Auto belts select only stock accepted by the destination; sorting keeps selection stable.
-export function beltItem(
-  state: ProductionState,
-  line: SiteLine,
-  destination: ProductionSite,
-  goals = goalRoutes(state)
-) {
+export function beltItem(state: ProductionState, line: SiteLine, destination: ProductionSite, source?: ProductionSite, atTarget?: (id: string) => boolean) {
+
   if (!line.auto) return line.item;
   return Object.keys(state.units[line.from]?.stock ?? {})
     .sort()
     .find((item) => {
-      const limits = beltLimits(state, { ...line, item }, goals);
+      const limits = beltLimits(state, { ...line, item }, goalRoutes(state), source);
       return (
-        beltAccepts(destination.blueprintId, item) &&
-        (destination.blueprintId !== REFINERY ||
-          !!refineryIntake(state.units[destination.id], item)) &&
+        automationCapability(destination.blueprintId).accepts(item) &&
+        automationCapability(destination.blueprintId).requested(destination, state.units[destination.id], item, atTarget) > 0 &&
         !limits.supplied &&
+        beltSourceAvailable(source, state.units[line.from], item) > 0 &&
         (state.units[line.from]?.stock[item] ?? 0) > limits.keep
       );
     });
 }
-export function autoBeltWait(state: ProductionState, line: SiteLine, destination: ProductionSite) {
-  const stocked = Object.entries(state.units[line.from]?.stock ?? {}).filter(
-    ([id, count]) => count > 0 && beltAccepts(destination.blueprintId, id)
-  );
-  if (!stocked.length)
-    return { label: 'Waiting for stock', detail: 'Add compatible items to the pickup buffer.' };
-  const blockedByReceiver = stocked.every(
-    ([id]) =>
-      destination.blueprintId === REFINERY && !refineryIntake(state.units[destination.id], id)
-  );
-  if (blockedByReceiver)
-    return {
-      label: 'Receiver not requesting stock',
-      detail: 'Check the refinery goal and buffered inputs.',
-    };
-  if (stocked.every(([, count]) => count <= line.reserve))
+export function autoBeltWait(state: ProductionState, line: SiteLine, destination: ProductionSite, source?: ProductionSite, atTarget?: (id: string) => boolean) {
+  const receiver = automationCapability(destination.blueprintId);
+  const producer = source && automationCapability(source.blueprintId);
+  const outputs = producer?.outputs();
+  const reason = (source && producer?.availability(source, state.units[source.id], state, 'source')) ??
+    receiver.availability(destination, state.units[destination.id], state, 'destination') ??
+    receiver.reason(destination, state.units[destination.id], atTarget);
+  if (reason) return { label: reason, detail: 'Supplies are held at the source until conditions change.' };
+  if (outputs && !outputs.some((id) => receiver.accepts(id)))
+    return { label: 'No compatible output', detail: 'Choose a receiver that accepts this machine’s products.' };
+  const unit = state.units[line.from];
+  const items = Object.keys(unit?.stock ?? {}).filter((id) => receiver.accepts(id));
+  if (producer && items.some((id) => producer.ambiguous(unit, id)))
+    return { label: 'Output origin unknown', detail: 'This older buffer has no output record. Choose a filtered conveyor to move a specific item.' };
+  const stocked = items.filter((id) => beltSourceAvailable(source, unit, id) > 0);
+  if (!stocked.length) return { label: 'Waiting for stock', detail: 'Add compatible output to the pickup buffer.' };
+  if (stocked.every((id) => receiver.requested(destination, state.units[destination.id], id, atTarget) <= 0))
+    return { label: 'Waiting for demand', detail: 'Queue work or make space for the next batch.' };
+  if (stocked.every((id) => (unit?.stock[id] ?? 0) <= line.reserve))
+
     return { label: 'Stock held at pickup', detail: 'Lower Keep at A or add more of an item.' };
-  return {
-    label: 'Stock reserved for work',
-    detail: 'Check the source orders and construction supply.',
-  };
+  return { label: 'Stock reserved for work', detail: 'Check the source orders and construction supply.' };
 }
 // Plan one tick, without moving stock. Shares and eligibility are identical in
 // the live inspector and the production transaction.
@@ -138,7 +130,8 @@ export function transferFlow(
   live: Map<string, ProductionSite>,
   power: (site: ProductionSite) => number,
   grid: number,
-  energy?: FactoryAllocation
+  energy?: FactoryAllocation,
+  atTarget?: (blueprintId: string) => boolean
 ) {
   const goals = goalRoutes(state);
   const meters = new Map<string, Meter>(),
@@ -181,23 +174,31 @@ export function transferFlow(
       m.status = 'Check gas supply and outlet';
       continue;
     }
-    const selected = beltItem(state, l, b, goals);
+    const unavailableReason = automationCapability(a.blueprintId).availability(a, state.units[a.id], state, 'source') ??
+      automationCapability(b.blueprintId).availability(b, state.units[b.id], state, 'destination');
+    if (unavailableReason) {
+      m.status = unavailableReason;
+      continue;
+    }
+    const receiverReason = automationCapability(b.blueprintId).reason(b, state.units[b.id], atTarget);
+    if (receiverReason) {
+      m.status = receiverReason;
+      continue;
+    }
+    const selected = beltItem(state, l, b, a, atTarget);
+
     if (!selected) {
-      m.status = autoBeltWait(state, l, b).label;
+      m.status = autoBeltWait(state, l, b, a, atTarget).label;
       continue;
     }
     const cargoLine = l.auto ? { ...l, item: selected } : l;
-    if (b.blueprintId === 'rover_pad_01' && selected !== 'maintenance_kit') continue;
-    if (b.blueprintId === DOME && state.biology?.beds[b.id]?.health === 0) {
-      m.status = 'Dome lost';
-      continue;
-    }
+    if (!l.auto && !beltAccepts(b.blueprintId, selected)) continue;
     const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);
     if (dedicated ? !energy.line(l.id) : grid <= 0 || !power(a) || !power(b)) {
       m.status = 'Off · check grid and ports';
       continue;
     }
-    const { keep, supplied } = beltLimits(state, cargoLine, goals);
+    const { keep, supplied } = beltLimits(state, cargoLine, goals, a);
     if (supplied) {
       m.status = 'Input supplied';
       continue;
@@ -206,7 +207,7 @@ export function transferFlow(
       m.status = 'Waiting for stock';
       continue;
     }
-    if (b.blueprintId === REFINERY && !refineryIntake(state.units[b.id], selected)) {
+    if (!l.auto && !automationCapability(b.blueprintId).manualAllows(b, state.units[b.id], selected)) {
       m.status = 'Check output goal or buffered inputs';
       continue;
     }
@@ -234,7 +235,8 @@ export function transferFlow(
     const line = actualLines.get(terminal.id)!;
     const destination = live.get(terminal.to);
     const item =
-      destination && line.kind === 'belt' ? beltItem(state, line, destination, goals) : line.item;
+      destination && line.kind === 'belt' ? beltItem(state, line, destination, live.get(line.from), atTarget) : line.item;
+
     if (item)
       moves.push({
         line,
@@ -329,7 +331,7 @@ export function transferFlow(
 
 // A received unit cannot be sent on a second run during the same tick.
 export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
-  const [state, live] = args;
+  const [state, live, , , , atTarget] = args;
   if (!state.lines?.length) return;
   for (const line of state.lines)
     if (gasPipe(line) && line.gasAutoTarget && line.gasAutoSeen !== undefined) {
@@ -351,7 +353,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     const key = (id: string) => JSON.stringify([id, item]);
     const { keep, supplied } = gasPipe(line)
       ? { keep: line.reserve, supplied: false }
-      : beltLimits(state, line.auto ? { ...line, item } : line, goals);
+      : beltLimits(state, line.auto ? { ...line, item } : line, goals, live.get(from));
     if (supplied) {
       line.status = 'Input supplied';
       line.drive = 0;
@@ -360,14 +362,26 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     if (
       !src ||
       !b ||
-      (src[item] ?? 0) - (incoming.get(key(from)) ?? 0) <= Math.max(keep, pathReserve)
+      (src[item] ?? 0) - (incoming.get(key(from)) ?? 0) <= Math.max(keep, pathReserve) ||
+      (line.auto && beltSourceAvailable(live.get(from), state.units[from], item) -
+        (incoming.get(key(from)) ?? 0) <= 0)
     ) {
       line.status = 'Waiting for stock';
       line.drive = 0;
       continue;
     }
     const receiver = (state.units[b.id] ??= { stock: {}, batches: 0, progress: 0 });
-    if (b.blueprintId === REFINERY && !refineryIntake(receiver, item)) {
+    const target = automationCapability(b.blueprintId);
+    const origin = live.get(from);
+    const unavailableReason = (origin && automationCapability(origin.blueprintId).availability(origin, state.units[from], state, 'source')) ??
+      target.availability(b, receiver, state, 'destination');
+    if (unavailableReason) {
+      line.status = unavailableReason;
+      line.drive = 0;
+      continue;
+    }
+    if ((line.auto && target.requested(b, receiver, item, atTarget) <= 0) ||
+        (!line.auto && !target.manualAllows(b, receiver, item))) {
       line.status = 'Input supplied';
       line.drive = 0;
       continue;
