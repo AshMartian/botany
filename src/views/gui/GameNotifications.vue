@@ -114,7 +114,7 @@ function position() {
   // Leave a clear path from the inspected model to its label and neighbours.
   // A toast crossing a leader takes the pointer off the map and ends the hover.
   const targets =
-    '.world .flow-toggle, .world .pin:is(.lit,.linked), .world .leaders g:is(.lit,.linked)';
+    '.world .flow-toggle, .world-flow .flow-card, .world-flow .leaders g, #drone-blockage, .world .pin:is(.lit,.linked), .world .leaders g:is(.lit,.linked)';
   const rects = Array.from(document.querySelectorAll(obstacles + ', ' + targets), (node) =>
     node.getBoundingClientRect()
   ).filter((r) => r.width && r.height);

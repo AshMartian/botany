@@ -233,6 +233,26 @@ it('keeps live drone connections clickable and releases their space when they fa
   expect(overlaps(articleBounds(view), area)).toBe(true);
 });
 
+it('leaves room for a blocked flow card, its leader and the hover explanation', async () => {
+  const flow = obstacle('world-flow', rect(0, 0, 390, 844));
+  const card = rect(32, 784, 136, 50);
+  const leader = rect(58, 720, 4, 64);
+  const warning = rect(20, 644, 240, 70);
+  const group = obstacle('leaders', leader);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  svg.getBoundingClientRect = () => leader;
+  group.append(svg);
+  const tip = obstacle('warning', warning);
+  tip.id = 'drone-blockage';
+  flow.append(group, obstacle('flow-card', card), tip);
+  const { view } = await mountNotice();
+  for (const area of [card, leader, warning])
+    expect(overlaps(articleBounds(view), area)).toBe(false);
+  flow.remove();
+  await vi.advanceTimersByTimeAsync(180);
+  expect(overlaps(articleBounds(view), card)).toBe(true);
+});
+
 it('queues extra phone notices while exploring and keeps the Flow toggle usable', async () => {
   const world = obstacle('world', rect(0, 0, 390, 844));
   const area = rect(6, 784, 152, 44);

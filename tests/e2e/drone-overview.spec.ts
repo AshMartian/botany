@@ -144,6 +144,7 @@ test('drone models and their labels share one inspection target as a colony grow
     throw Error('No unobstructed pump mesh');
   });
   const clicks = await countUiClicks(page);
+  let beforeInspect = 0;
   if (!touch) {
     await page.mouse.move(target.x, target.y);
     await expect(pump).toHaveClass(/lit/);
@@ -160,10 +161,32 @@ test('drone models and their labels share one inspection target as a colony grow
     await expect(inspector).toBeHidden();
     expect(await clicks.count()).toBe(0);
     await pump.click();
-  } else await page.touchscreen.tap(target.x, target.y);
+  } else {
+    const touch = await context.newCDPSession(page);
+    const toggleTank = () =>
+      page.evaluate(() => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        stores.get('machine').toggleMachineEnabled('tank');
+      });
+    await toggleTank();
+    const hint = ui.locator('#drone-blockage');
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [target] });
+    await expect(hint).toContainText('Destination off');
+    await expect(hint).toContainText('Enable Water Tank');
+    await expect(inspector).toBeHidden();
+    await shot('press');
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(hint).toBeHidden();
+    await expect(inspector).toBeHidden();
+    await toggleTank();
+    // Chromium dispatches a trusted click on release even for a preview hold.
+    beforeInspect = await clicks.count();
+    await page.touchscreen.tap(target.x, target.y);
+  }
   await expect(inspector).toHaveAttribute('aria-label', /Terr-F/);
   await expect.poll(glow).toEqual(['pump']);
-  expect(await clicks.count()).toBe(1);
+  expect((await clicks.count()) - beforeInspect).toBe(1);
   await shot('inspect');
   await inspector.getByLabel('Close building inspector').click();
   await expect(inspector).toBeHidden();
@@ -209,6 +232,7 @@ test('drone models and their labels share one inspection target as a colony grow
         })
       )
       .toBe(true);
+    await expect(lab).toHaveAccessibleDescription(/Full power required.*reduce power demand/);
     await shot('keyboard');
     await page.keyboard.press('Enter');
     await expect(inspector).toHaveAttribute('aria-label', /Biological Research Center/);

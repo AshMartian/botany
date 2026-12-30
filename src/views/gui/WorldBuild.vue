@@ -105,6 +105,7 @@ const buildings = useBuildingStore(),
 const inspector = useBuildingInspectorStore();
 const dockExpanded = ref(false);
 const flowOpen = ref(false);
+const flowLayer = ref<InstanceType<typeof WorldFlow>>();
 const residentPlan = ref<InstanceType<typeof ResidentPlan>>();
 const spatialMode = ref<'factory' | 'resident' | 'features'>();
 const floorOpen = computed(() => !!spatialMode.value),
@@ -1912,6 +1913,7 @@ const guidance = computed(() => {
 });
 interface Gesture {
   pointer: number;
+  previewing?: boolean;
   x: number;
   y: number;
   camera: 'pan' | 'orbit' | 'pick';
@@ -1945,12 +1947,14 @@ function ground(e: PointerEvent) {
 // Pointer motion can outpace rendering. Share the click ray with hover, pick
 // at most once per frame, and never scan the scene on idle frames.
 let hoverFrame = 0;
+let holdTimer = 0;
 let leaveTimer = 0;
 let hoverOrigin: { x: number; y: number } | undefined;
 function stopHover() {
   cancelAnimationFrame(hoverFrame);
   clearTimeout(leaveTimer);
-  hoverFrame = leaveTimer = 0;
+  clearTimeout(holdTimer);
+  hoverFrame = leaveTimer = holdTimer = 0;
   hoverOrigin = undefined;
 }
 function clearHover() {
@@ -2041,6 +2045,21 @@ function down(e: PointerEvent) {
     moved: false,
   };
   message.value = '';
+  // Touch has no hover. A stationary hold previews the same label until
+  // release. Quick taps keep their single-step inspection behaviour.
+  if (e.pointerType === 'touch' && inspecting.value && !haulOrder.value && camera === 'pick') {
+    const id =
+      pin ??
+      picked?.line ??
+      (crowded.value ? nearbyLabel(callouts.value, e.clientX, e.clientY) : undefined);
+    const pressed = gesture;
+    if (id)
+      holdTimer = window.setTimeout(() => {
+        if (gesture !== pressed || pressed.moved) return;
+        pressed.previewing = true;
+        lightSite(id);
+      }, 380);
+  }
   if (camera === 'pick' && routing.value && pin && !hit?.bend) chooseSite(pin);
 }
 function relative(p: Point2, origin: Point2) {
@@ -2049,7 +2068,7 @@ function relative(p: Point2, origin: Point2) {
 function move(e: PointerEvent) {
   if (turning.value || controls?.touchMove(e)) return;
   const g = gesture;
-  if (!g && (inspecting.value || tracked.value) && e.pointerType !== 'touch') {
+  if (!g && (inspecting.value || flowOpen.value || tracked.value) && e.pointerType !== 'touch') {
     cancelAnimationFrame(hoverFrame);
     hoverFrame = requestAnimationFrame(() => hoverAt(e));
     return;
@@ -2122,6 +2141,8 @@ function addBend(p: Point2) {
 }
 function cancelGesture() {
   const g = gesture;
+  clearTimeout(holdTimer);
+  if (g?.previewing) clearHover();
   gesture = undefined;
   hover.value = undefined;
   sizing.value = undefined;
@@ -2144,7 +2165,9 @@ function up(e: PointerEvent, cancel = false) {
   const g = gesture;
   if (!g || g.pointer !== e.pointerId) return;
   if (cancel) return cancelGesture();
+  clearTimeout(holdTimer);
   gesture = undefined;
+  if (g.previewing) return clearHover();
   hover.value = undefined;
   const size = sizing.value;
   sizing.value = undefined;
@@ -2582,6 +2605,7 @@ onBeforeUnmount(() => {
         :data-pin="pin.id"
         :data-worksite="pin.work?.building.id"
         :aria-label="pin.label"
+        :aria-describedby="flowLayer?.hintId === pin.id ? 'drone-blockage' : undefined"
         :style="callouts.get(pin.id)?.style ?? pin.style"
         @pointerenter="hoverLabel($event, pin.id)"
         @pointerleave="!inspecting && clearHover()"
@@ -2630,6 +2654,7 @@ onBeforeUnmount(() => {
         v-for="item in linePins"
         :key="item.id"
         :data-route="item.id"
+        :aria-describedby="flowLayer?.hintId === item.id ? 'drone-blockage' : undefined"
         :data-planned-run="item.planned?.line.id"
         class="pin run"
         @pointerenter="hoverLabel($event, item.id)"
@@ -3570,6 +3595,9 @@ onBeforeUnmount(() => {
     />
     <WorldFlow
       v-if="mode === 'inspect' && !floorOpen && !tracking"
+      ref="flowLayer"
+      :hovered="!haulOrder && cameraMode === 'pick' ? litSite : undefined"
+      @light="lightSite"
       :revision="revision"
       :sites="sites"
       :selected="selected"

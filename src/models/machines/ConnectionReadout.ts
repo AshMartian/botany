@@ -40,6 +40,40 @@ export function lineHeading(line: SiteLine, signal: RouteReading, a: string, b: 
     : a + (line.kind === 'pipe' && !gasPipe(line) && !signal.speed ? ' ↔ ' : ' → ') + b;
   return { title, endpoints };
 }
+type BlockedEntry = {
+  id: string;
+  title: string;
+  signal: Reading;
+  line?: SiteLine;
+  endpoints?: string;
+};
+
+// The hovered machine can be healthy even though one of its connections is
+// blocked. Name that line rather than attributing its fault to the machine.
+export function blockedFlowHint(
+  id: string,
+  problems: readonly BlockedEntry[],
+  name: (id: string) => string | undefined,
+  disabled: Readonly<Record<string, boolean>>
+) {
+  const direct = problems.find((e) => e.id === id);
+  const incident = problems.filter((e) => e.line && (e.line.from === id || e.line.to === id));
+  const cause = incident.find((e) => e.id === direct?.signal.follow);
+  const issue = direct ?? incident[0];
+  if (!issue) return;
+  const { signal, line } = issue;
+  const stopped = cause?.signal ?? signal;
+  const endpoint = stopped.follow && disabled[stopped.follow] && name(stopped.follow);
+  const fix = endpoint ? 'Enable ' + endpoint + '.' : stopped.detail;
+  return {
+    issueId: issue.id,
+    label: line ? issue.title + ' · ' + signal.label : signal.label,
+    context: line ? issue.endpoints : cause ? cause.title + ' · ' + stopped.label : undefined,
+    detail: fix !== signal.label ? fix : '',
+    more: incident.filter((e) => e !== issue && e !== cause).length,
+  };
+}
+
 export function connectionReadout(
   ctx: FlowContext,
   line: SiteLine,
