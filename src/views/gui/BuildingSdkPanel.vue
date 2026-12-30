@@ -21,6 +21,10 @@ const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
 const def = computed(() => definitionForSite(props.site));
+const visibleStatus = computed(() => {
+  const status = production.data.units[props.site.id]?.status;
+  return status === 'Select recipe and batches' ? '' : status;
+});
 const actions = computed(() =>
   def.value.widgets
     .flatMap((w) => (w.type === 'action-buttons' ? w.actions : []))
@@ -83,8 +87,8 @@ async function act(id: string) {
         Buried ice · {{ water.left.toFixed(1) }} / {{ water.capacity }} L. Extraction requires
         power; depleted lenses do not refill.
       </p>
-      <p v-if="mode === 'overview' && production.data.units[site.id]?.status" role="status">
-        {{ production.data.units[site.id]?.status }}
+      <p v-if="mode === 'overview' && visibleStatus" role="status">
+        {{ visibleStatus }}
       </p>
     </template>
     <template v-if="mode !== 'power'">

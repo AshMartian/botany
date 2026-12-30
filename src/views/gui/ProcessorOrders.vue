@@ -30,6 +30,7 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
 import StorageGoalPanel from './StorageGoalPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
+import { revealInspectorSection } from './revealInspectorSection';
 
 const props = defineProps<{ site: { id: string; blueprintId: string }; compact?: boolean }>();
 defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string]; queue: [] }>();
@@ -217,7 +218,7 @@ async function stopRestocking() {
     'Restocking stopped. Running batches finish.'
   );
   await nextTick();
-  receipt.value?.scrollIntoView?.({ block: 'nearest' });
+  revealInspectorSection(receipt.value);
 }
 function change(changes: Partial<RefinerySettings>) {
   return commit(() => p.configureRefinery(props.site.id, changes));

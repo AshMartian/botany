@@ -231,14 +231,54 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
         await expect(world.locator('.undo-target')).toContainText('Terr-B-003');
       }
       const toolbar = world.locator('.primary-toolbar');
-      const geometry = await toolbar.evaluate((node) => {
-        const r = node.getBoundingClientRect();
-        return { left: r.left, right: r.right, overflow: node.scrollWidth - node.clientWidth };
-      });
+      const measure = () =>
+        toolbar.evaluate((node) => {
+          const r = node.getBoundingClientRect();
+          const commandTops = Array.from(
+            node.querySelectorAll(':scope > button, :scope > .world-tools > button')
+          ).map((button) => button.getBoundingClientRect().top);
+          const commandWidths = Array.from(
+            node.querySelectorAll(':scope > button, :scope > .world-tools > button')
+          ).map((button) => button.getBoundingClientRect().width);
+          return {
+            left: r.left,
+            right: r.right,
+            bottom: r.bottom,
+            height: r.height,
+            commandTops,
+            commandWidths,
+            overflow: node.scrollWidth - node.clientWidth,
+          };
+        });
+      await expect
+        .poll(async () => {
+          const box = await measure();
+          return Math.max(...box.commandTops) - Math.min(...box.commandTops);
+        })
+        .toBeLessThan(1);
+      if (viewport.height > 450) {
+        await expect
+          .poll(async () => {
+            const box = await measure();
+            const inspector = await world.getByTestId('building-inspector').boundingBox();
+            return !!inspector && box.bottom <= inspector.y;
+          })
+          .toBe(true);
+      }
+      const geometry = await measure();
+      expect(geometry.commandTops).toHaveLength(6);
+      expect(Math.min(...geometry.commandWidths)).toBeGreaterThanOrEqual(44);
+      expect(geometry.height).toBeLessThanOrEqual(90);
       expect(geometry.left).toBeGreaterThanOrEqual(0);
       expect(geometry.right).toBeLessThanOrEqual(viewport.width);
       expect(geometry.overflow).toBeLessThan(2);
       await captureUi(page, info, `${viewport.width}-history.png`);
+      if (viewport.height > 450) {
+        await hit(world.getByRole('button', { name: /^Site tools/ }));
+        await page.keyboard.press('Tab');
+        await expect(world.getByRole('menu', { name: 'Site tools', exact: true })).toHaveCount(0);
+        await expect(action('Done')).toBeFocused();
+      }
       if (viewport.height < 450) {
         await hit(byId('open-inspector'));
         await hit(world.getByRole('button', { name: 'Close building inspector', exact: true }));

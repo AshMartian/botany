@@ -33,6 +33,19 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
     await task.tap();
     await page.getByRole('option', { name, exact: true }).tap();
   };
+  const escapeVisible = async () => {
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+    );
+    const inspector = page.getByTestId('building-inspector');
+    await expect(inspector.getByRole('heading', { level: 2 }).first()).toBeInViewport({ ratio: 1 });
+    await expect(
+      inspector.getByRole('button', { name: 'Close building inspector', exact: true })
+    ).toBeInViewport({ ratio: 1 });
+  };
   const clicks = await countUiClicks(page);
   await captureUi(page, info, 'entry.png');
   await orders.getByRole('combobox', { name: 'Automatic recipe' }).tap();
@@ -169,11 +182,19 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
   await button('Start restocking').tap();
   await expect(panel).toContainText('Connect a Wire belt or add Terr-D');
   await expect(panel.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await escapeVisible();
   await captureUi(page, info, 'no-route.png');
+  await page.getByRole('button', { name: 'Close building inspector', exact: true }).tap();
+  await expect(panel).toHaveCount(0);
+  await open(bench, 'replicator_01');
+  await expect(panel).toContainText('Connect a Wire belt or add Terr-D');
+  await escapeVisible();
+  await captureUi(page, info, 'no-route-reopened.png');
   await button('Stop restocking').tap();
   await expect(panel).toHaveCount(0);
   await expect(orders.getByText(/Restocking stopped/)).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Monitoring storage', { exact: true })).toHaveCount(0);
+  await escapeVisible();
   await captureUi(page, info, 'stopped.png');
   expect(errors).toEqual([]);
 });

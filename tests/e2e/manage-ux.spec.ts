@@ -71,6 +71,7 @@ for (const screen of [
         'configureProcessor',
         'setRepeatRecipe',
         'setProductionGoal',
+        'setStorageGoal',
       ] as const) {
         const original = p[method].bind(p);
         (p as any)[method] = (...args: any[]) => {

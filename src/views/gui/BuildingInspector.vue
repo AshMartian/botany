@@ -95,13 +95,8 @@ const operation = computed(() =>
     : session.value.operation
 );
 function chooseOperation(value: string | number | boolean) {
-  if (value === 'stock' && operationOptions.value.some((option) => option.value === value)) {
-    session.value.operation = 'orders';
-    session.value.stockMode = true;
-  } else if (operationOptions.value.some((option) => option.value === value)) {
-    session.value.operation = value as BuildingOperationMode;
-    if (value === 'orders') session.value.stockMode = false;
-  }
+  if (operationOptions.value.some((option) => option.value === value))
+    inspector.chooseOperation(props.site.id, value as BuildingOperationMode | 'stock');
 }
 const scroller = ref<HTMLElement>();
 function tabId(id: string) {
@@ -180,7 +175,7 @@ function shortcut(event: KeyboardEvent) {
   event.stopImmediatePropagation();
   session.value.collapsed = false;
   select(tab);
-  if (operation) session.value.operation = operation;
+  if (operation) inspector.chooseOperation(props.site.id, operation);
   void nextTick(() =>
     document.getElementById(tabId(session.value.tab))?.focus({ preventScroll: true })
   );
@@ -206,13 +201,13 @@ watch(
       section === 'recovery-panel'
     )
       tab = 'manage';
-    if (section === 'widget-crafting-station') session.value.operation = 'craft';
-    else if (section.includes('queue')) session.value.operation = 'queue';
+    if (section === 'widget-crafting-station') inspector.chooseOperation(id, 'craft');
+    else if (section.includes('queue')) inspector.chooseOperation(id, 'queue');
     else if (
       section === 'production-panel' &&
       (caps.value.replicator || props.site.blueprintId === 'refinery_01')
     ) {
-      session.value.operation = 'orders';
+      inspector.chooseOperation(id, 'orders');
       session.value.suggestedOrder = request.orderRecipe;
     }
     session.value.tab = tab;

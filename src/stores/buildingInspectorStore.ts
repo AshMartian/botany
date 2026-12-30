@@ -83,6 +83,11 @@ export const useBuildingInspectorStore = defineStore('building-inspector', {
       const key = JSON.stringify([usePlayerStore().selfPlayerId ?? 'local_player', siteId]);
       return (this.sessions[key] ??= freshSession());
     },
+    chooseOperation(siteId: string, operation: BuildingOperationMode | 'stock') {
+      const state = this.session(siteId);
+      state.operation = operation === 'stock' ? 'orders' : operation;
+      if (operation === 'stock' || operation === 'orders') state.stockMode = operation === 'stock';
+    },
     activate(siteId: string, tab?: BuildingInspectorTab) {
       this.activeId = siteId;
       const state = this.session(siteId);

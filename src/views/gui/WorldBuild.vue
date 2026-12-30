@@ -266,7 +266,7 @@ function toolKeys(event: KeyboardEvent) {
     void nextTick(() => {
       const next = event.shiftKey
         ? toolsTrigger.value
-        : toolbar.value?.querySelector<HTMLButtonElement>(':scope > button:last-child');
+        : toolbar.value?.querySelector<HTMLButtonElement>(':scope > button:last-of-type');
       next?.focus();
     });
   }
@@ -1032,6 +1032,30 @@ const linePins = computed(() =>
     : []
 );
 const toolbar = ref<HTMLElement>();
+watch(
+  toolbar,
+  (element, _, cleanup) => {
+    if (!element) return;
+    const measure = () => {
+      const world = element.closest<HTMLElement>('.world');
+      if (!world) return;
+      const top = Math.ceil(
+        element.getBoundingClientRect().bottom - world.getBoundingClientRect().top + 8
+      );
+      world.style.setProperty('--panel-top', `${top}px`);
+    };
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener('resize', measure);
+    measure();
+    cleanup(() => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    });
+  },
+  { flush: 'post' }
+);
 const callouts = computed(() => {
   revision.value;
   const markers: Marker[] = [];
@@ -5622,6 +5646,7 @@ footer :deep(.row + .row),
   justify-content: center;
   gap: 5px;
   width: auto;
+  min-width: 44px;
   min-height: 44px;
   height: 44px;
   padding: 6px 10px;
@@ -5720,9 +5745,6 @@ footer :deep(.row + .row),
   text-align: center;
   color: #cee3ee;
 }
-#level .world:has(.primary-toolbar.with-other-target) {
-  --panel-top: calc(max(5px, env(safe-area-inset-top)) + 90px);
-}
 .world > footer.command-panel:has(.site-receipt) {
   height: fit-content;
   max-height: calc(100dvh - var(--panel-top) - 70px);
@@ -5742,7 +5764,7 @@ footer :deep(.row + .row),
 @media (max-width: 580px) {
   #level .world .primary-toolbar.with-history > button:not(.history-step),
   #level .world .primary-toolbar.with-history .world-tools > button {
-    padding-inline: 5px;
+    padding-inline: 4px;
   }
 }
 @media (pointer: coarse), (max-width: 820px) {
