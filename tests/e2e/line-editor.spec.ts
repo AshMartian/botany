@@ -157,6 +157,24 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await chooseOption(dest, ids.dest);
   await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
   await expect(world.getByTestId('plan-run')).toBeEnabled();
+  const cargo = world.getByLabel('Cargo');
+  await expect(cargo).toContainText('waiting for demand');
+  const previousUnit = await page.evaluate((id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    const unit = stores.get('production').data.units[id];
+    const before = JSON.parse(JSON.stringify(unit));
+    Object.assign(unit, { stock: {}, recipeId: 'craft_silicon_wafer', batches: 1 });
+    return before;
+  }, ids.dest);
+  await expect(cargo).toContainText('compatible cargo');
+  await cargo.tap();
+  await expect(page.locator('[role="option"][data-value="silicon"]')).toContainText('requested');
+  await page.keyboard.press('Escape');
+  await page.evaluate(({ id, previous }) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    stores.get('production').data.units[id] = previous;
+  }, { id: ids.dest, previous: previousUnit });
+  await expect(cargo).toContainText('waiting for demand');
   await button('Pipe').tap();
   await chooseOption(source, ids.pump);
   await chooseOption(dest, ids.tank);

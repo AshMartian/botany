@@ -1,5 +1,5 @@
 import { beltAccepts } from '@/models/building/SitePlan';
-import { beltSourceOutputs } from '@/models/machines/BeltSource';
+import { automationCapability } from '@/models/machines/MachineAutomation';
 import { productionItemIds } from '@/models/machines/Production';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 
@@ -16,18 +16,35 @@ interface BeltCargoOption {
 export function beltCargoOptions(
   source?: string,
   destination?: string,
-  selected?: string
+  selected?: string,
+  demand?: (item: string) => number
 ): BeltCargoOption[] {
-  const outputs = source ? beltSourceOutputs(source) : undefined;
+  const outputs = source ? automationCapability(source).outputs() : undefined;
   const candidates = [...new Set(productionItemIds())];
   const compatible = (item: string) => !destination || beltAccepts(destination, item);
+  const autoCompatible = (item: string) =>
+    !destination || automationCapability(destination).accepts(item);
+  const suggested = outputs ?? candidates.filter(compatible);
+  const ranked = [...suggested].sort(
+    (left, right) =>
+      Number(autoCompatible(right) && !!demand && demand(right) > 0) -
+      Number(autoCompatible(left) && !!demand && demand(left) > 0)
+  );
   const visible = outputs
-    ? [...outputs, ...candidates.filter((item) => !outputs.includes(item) && compatible(item))]
-    : candidates.filter(compatible);
+    ? [...ranked, ...candidates.filter((item) => !outputs.includes(item) && compatible(item))]
+    : ranked;
+  const waiting =
+    !!destination &&
+    !!demand &&
+    !suggested.some((item) => autoCompatible(item) && demand(item) > 0);
   // Keep a saved manual choice legible after changing either endpoint.
   if (selected && !visible.includes(selected)) visible.push(selected);
   return [
-    { value: '__auto__', label: 'Auto · compatible cargo', icon: 'belt' as const },
+    {
+      value: '__auto__',
+      label: waiting ? 'Auto · waiting for demand' : 'Auto · compatible cargo',
+      icon: 'belt' as const,
+    },
     ...visible.map((item) => {
       const fromSource = !outputs || outputs.includes(item);
       const accepted = compatible(item);
@@ -40,9 +57,15 @@ export function beltCargoOptions(
           ? 'Not accepted by destination'
           : !fromSource
             ? 'Other stock · manual only'
-            : outputs
-              ? 'Source output'
-              : undefined,
+            : !autoCompatible(item)
+              ? 'Manual only · destination cannot use automatically'
+              : outputs
+                ? demand
+                  ? demand(item) > 0
+                    ? 'Source output · requested'
+                    : 'Source output · waiting for demand'
+                  : 'Source output'
+                : undefined,
       };
     }),
   ];

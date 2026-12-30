@@ -311,7 +311,7 @@ it('keeps the paid run intact on failed insertion and debits just the extra wire
   expect(p.data.units.a.stock.wire).toBe(0);
   expect(inv.items).toHaveLength(0);
 });
-it('allows a refinery water inlet from a tank or a water junction', () => {
+it('allows a refinery water inlet from a tank, water junction, or extractor', () => {
   const tank = site('tank', 'water_tank_01', 0),
     junction = site('junction', 'pipe_joint_01', 12),
     refinery = site('refinery', 'refinery_01', 24),
@@ -319,9 +319,7 @@ it('allows a refinery water inlet from a tank or a water junction', () => {
   const draft = { ...line('pipe', 'junction', 'refinery'), item: 'water' };
   expect(quoteLine(draft, [junction, refinery], []).issue).toBe('');
   expect(quoteLine({ ...draft, from: 'tank' }, [tank, refinery], []).issue).toBe('');
-  expect(quoteLine({ ...draft, from: 'extractor' }, [extractor, refinery], []).issue).toContain(
-    'Water Tank or water junction'
-  );
+  expect(quoteLine({ ...draft, from: 'extractor' }, [extractor, refinery], []).issue).toBe('');
 });
 
 it('rejects only new impossible refinery Auto runs while preserving paid and manual routes', async () => {
@@ -344,9 +342,9 @@ it('rejects only new impossible refinery Auto runs while preserving paid and man
   const draft = { ...line('belt', source.id, receiver.id), auto: true };
   const before = { ...production.data.units.storage.stock };
   expect(await plan.commitLine(draft)).toBe(false);
-  expect(plan.message).toMatch(/no refinery output is accepted/i);
+  expect(plan.message).toMatch(/no source output is accepted/i);
   expect(await production.planRun(draft)).toBeUndefined();
-  expect(production.message).toMatch(/no refinery output is accepted/i);
+  expect(production.message).toMatch(/no source output is accepted/i);
   expect(production.data.units.storage.stock).toEqual(before);
   expect(production.data.lineSites).toBeUndefined();
   // A saved paid route remains editable and restorable even if it cannot Auto feed.

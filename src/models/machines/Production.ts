@@ -182,6 +182,8 @@ export interface ProductionNavigation {
   ) => { itemId?: OreItemId; status: string };
 }
 export interface ProductionUnit extends ServiceVehicle, FreightOrder {
+  /** Unused powered extractor throughput accumulated for a connected refinery. */
+  waterExtractionCredit?: number;
   borer?: BorerState;
   atmosphere?: AtmosphericLedger;
   upcoming?: SupplyOrder[];
@@ -1213,6 +1215,11 @@ export function restoreProduction(value: unknown): ProductionState {
         !['to-pad', 'charging'].includes(unit.service.phase))
     )
       throw new Error('Invalid service trip.');
+    if (
+      unit.waterExtractionCredit !== undefined &&
+      (!amount(unit.waterExtractionCredit) || unit.waterExtractionCredit > 1)
+    )
+      throw new Error('Invalid extractor water credit.');
     if (
       unit.maintenanceProgress !== undefined &&
       (!amount(unit.maintenanceProgress) || unit.maintenanceProgress > 20)

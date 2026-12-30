@@ -230,9 +230,24 @@ function load(): ReturnType<typeof initial> {
       typeof draws.id === 'string' &&
       draws.id &&
       Array.isArray(draws.tanks) &&
-      draws.tanks.every((id) => typeof id === 'string' && id)
+      draws.tanks.every((id) => typeof id === 'string' && id) &&
+      (draws.wells === undefined ||
+        (Array.isArray(draws.wells) &&
+          draws.wells.every((entry) => {
+            const well = object(entry);
+            return (
+              typeof well.key === 'string' &&
+              !!well.key &&
+              typeof well.pump === 'string' &&
+              !!well.pump
+            );
+          })))
     )
-      restored.refineryDraws = { id: draws.id, tanks: draws.tanks };
+      restored.refineryDraws = {
+        id: draws.id,
+        tanks: draws.tanks,
+        ...(draws.wells ? { wells: draws.wells } : {}),
+      };
     restored.waterReceipts = entries(saved.waterReceipts, (v): v is boolean => v === true);
     restored.waterOutbox = entries(saved.waterOutbox, (v): v is WaterOutbox => {
       const o = object(v);

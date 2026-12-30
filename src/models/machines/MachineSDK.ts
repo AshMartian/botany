@@ -1,3 +1,4 @@
+import { AutomationRegistry, type AutomationCapability } from './AutomationSDK';
 import { PLANET_INDUSTRY, industryPurpose, planetIndustry } from './PlanetIndustry';
 import { bioStations } from '../biology/Biosphere';
 // src/models/machines/MachineSDK.ts
@@ -73,6 +74,8 @@ export interface MachineActionContext {
 }
 
 export interface MachineDefinition {
+  /** Runtime behavior for Auto item conveyors; never serialized. */
+  automation?: AutomationCapability;
   blueprintId: string;
   title: string;
   subtitle: string;
@@ -195,6 +198,7 @@ export class MachineRegistryStore {
     };
 
     this.definitions.set(def.blueprintId, normalized);
+    AutomationRegistry.registerDefinition(def.blueprintId, def.automation);
   }
 
   public get(blueprintId: string): MachineDefinition | undefined {
@@ -205,11 +209,17 @@ export class MachineRegistryStore {
     return Array.from(this.definitions.values());
   }
 
+  /** Auto conveyor behavior is a runtime capability, not saved machine data. */
+  public getAutomation(blueprintId: string): AutomationCapability | undefined {
+    return AutomationRegistry.get(blueprintId);
+  }
+
   public has(blueprintId: string): boolean {
     return this.definitions.has(blueprintId);
   }
 
   public unregister(blueprintId: string): boolean {
+    AutomationRegistry.registerDefinition(blueprintId);
     return this.definitions.delete(blueprintId);
   }
 }

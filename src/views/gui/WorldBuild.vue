@@ -79,6 +79,7 @@ import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
 import WorldSupply from './WorldSupply.vue';
 import { beltCargoOptions } from './BeltCargo';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
+import { autoRequested } from '@/models/machines/MachineAutomation';
 import MaterialSupplySummary from './MaterialSupplySummary.vue';
 import BranchControls from './BranchControls.vue';
 import { forkKey, sameFork } from '@/models/machines/BranchFlow';
@@ -288,6 +289,17 @@ watch(showSupply, async (open) => {
 const blockedAutoBelt = computed(() =>
   saved.value ? undefined : newAutoBeltIssue(draft.value, routeSites.value)
 );
+const cargoOptions = computed(() => {
+  const destination = b.value;
+  return beltCargoOptions(
+    a.value?.blueprintId,
+    destination?.blueprintId,
+    draft.value.auto ? undefined : draft.value.item,
+    a.value && destination
+      ? (item) => autoRequested(destination, production.data.units[destination.id], item)
+      : undefined
+  );
+});
 const editingBlockedEndpoints = ref(false);
 watch(blockedAutoBelt, () => { editingBlockedEndpoints.value = false; });
 const canRouteNow = computed(
@@ -3215,9 +3227,7 @@ onBeforeUnmount(() => {
             :disabled="locked || plan.pending"
             @update:model-value="beltSetting('cargo', $event)"
             label="Cargo"
-            :options="
-              beltCargoOptions(a?.blueprintId, b?.blueprintId, draft.auto ? undefined : draft.item)
-            "
+            :options="cargoOptions"
           />
           <p
             v-if="beltSettingError && beltSettingField === 'cargo'"
@@ -3329,7 +3339,7 @@ onBeforeUnmount(() => {
             :disabled="locked || plan.pending"
             @update:model-value="beltSetting('cargo', $event)"
             label="Cargo"
-            :options="beltCargoOptions(a?.blueprintId, b?.blueprintId, draft.auto ? undefined : draft.item)"
+            :options="cargoOptions"
           />
           <p v-if="blockedAutoBelt" class="outline-error" role="status" data-testid="belt-incompatible">
             {{ blockedAutoBelt }}

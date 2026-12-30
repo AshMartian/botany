@@ -1,6 +1,8 @@
+import { automationCapability } from './MachineAutomation';
+import { beltSourceAvailable } from './BeltSource';
 import { gasPipe, gases } from './PipeMedia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { lineTools, beltAccepts, type SiteLine } from '@/models/building/SitePlan';
+import { lineTools, type SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import type { FlowContext, Reading, RouteReading } from './AutomationFlow';
 import { bayCatalog, inletLimit, type FactoryBelt } from './FactoryBays';
@@ -62,8 +64,8 @@ export function connectionReadout(
   const add = (label: string, value: string) => result.stats.push({ label, value });
   const count = line.auto
     ? Object.entries(src?.stock ?? {})
-        .filter(([id]) => beltAccepts(b.blueprintId, id))
-        .reduce((sum, [, n]) => sum + n, 0)
+        .filter(([id]) => automationCapability(b.blueprintId).accepts(id))
+        .reduce((sum, [id]) => sum + beltSourceAvailable(a, src, id), 0)
     : (src?.stock[line.item] ?? 0);
   const room = bufferCapacity(b.blueprintId) - usedCapacity(dst);
   if (line.kind === 'belt') {

@@ -3,6 +3,9 @@ import { fireEvent, render, screen } from '@testing-library/vue';
 import { defineComponent, ref } from 'vue';
 import IconSelect from '@/views/gui/IconSelect.vue';
 import { beltCargoOptions } from '@/views/gui/BeltCargo';
+import { autoRequested } from '@/models/machines/MachineAutomation';
+import { AutomationCapability, AutomationRegistry } from '@/models/machines/AutomationSDK';
+import type { ProductionSite, ProductionUnit } from '@/models/machines/Production';
 
 describe('conveyor cargo suggestions', () => {
   it('offers refinery silicon to a replicator in Auto and manual mode', async () => {
@@ -62,5 +65,83 @@ describe('conveyor cargo suggestions', () => {
       disabled: false,
       description: 'Other stock · manual only',
     });
+  });
+  it('prioritizes currently requested outputs and explains when demand is satisfied', () => {
+    const requested = beltCargoOptions('refinery_01', 'replicator_01', undefined, (item) =>
+      item === 'silicon' ? 2 : 0
+    );
+    expect(requested[1]).toMatchObject({
+      value: 'silicon',
+      description: 'Source output · requested',
+    });
+    expect(requested[0].label).toBe('Auto · compatible cargo');
+    const waiting = beltCargoOptions('refinery_01', 'replicator_01', undefined, () => 0);
+    expect(waiting[0].label).toBe('Auto · waiting for demand');
+    expect(waiting.find((option) => option.value === 'silicon')).toMatchObject({
+      disabled: false,
+      description: 'Source output · waiting for demand',
+    });
+    expect(waiting.find((option) => option.value === 'silica_ore')?.disabled).toBe(false);
+  });
+  it('reflects a real wafer order, stock received, and an idle destination', () => {
+    const site: ProductionSite = {
+      id: 'replicator',
+      blueprintId: 'replicator_01',
+      position: { x: 0, y: 0, z: 0 },
+    };
+    const unit: ProductionUnit = { stock: {}, batches: 0, progress: 0 };
+    const options = () =>
+      beltCargoOptions('refinery_01', site.blueprintId, undefined, (item) =>
+        autoRequested(site, unit, item)
+      );
+    expect(options()[0].label).toBe('Auto · waiting for demand');
+    unit.recipeId = 'craft_silicon_wafer';
+    unit.batches = 1;
+    expect(options()[1]).toMatchObject({
+      value: 'silicon',
+      description: 'Source output · requested',
+    });
+    unit.stock.silicon = 2;
+    expect(options()[0].label).toBe('Auto · waiting for demand');
+  });
+  it('uses registered capability classes for unfamiliar structures', () => {
+    class TestMachine extends AutomationCapability {
+      outputs() {
+        return ['iron', 'silicon'];
+      }
+      accepts(item: string) {
+        return item === 'silicon';
+      }
+      requested(_site: ProductionSite, _unit: ProductionUnit | undefined, item: string) {
+        return item === 'silicon' ? 1 : 0;
+      }
+      exportable() {
+        return 0;
+      }
+    }
+    const sourceId = 'test_cargo_source';
+    const targetId = 'test_cargo_target';
+    AutomationRegistry.register(sourceId, new TestMachine());
+    AutomationRegistry.register(targetId, new TestMachine());
+    try {
+      const target: ProductionSite = {
+        id: 'target',
+        blueprintId: targetId,
+        position: { x: 0, y: 0, z: 0 },
+      };
+      const options = beltCargoOptions(sourceId, targetId, undefined, (item) =>
+        autoRequested(target, undefined, item)
+      );
+      expect(options[1]).toMatchObject({
+        value: 'silicon',
+        description: 'Source output · requested',
+      });
+      expect(options.find((option) => option.value === 'iron')?.description).toContain(
+        'Manual only'
+      );
+    } finally {
+      AutomationRegistry.unregister(sourceId);
+      AutomationRegistry.unregister(targetId);
+    }
   });
 });

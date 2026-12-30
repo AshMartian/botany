@@ -1,3 +1,4 @@
+import { automationCapability } from './MachineAutomation';
 import { autoBeltWait, beltItem } from './TransferFlow';
 import { beltSourceAvailable } from './BeltSource';
 import { waterHubStatus } from './WaterPresentation';
@@ -12,7 +13,6 @@ import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecip
 import {
   wiredSites,
   beltSpeed,
-  beltAccepts,
   BELT_TRAVEL,
   type SiteLine,
 } from '@/models/building/SitePlan';
@@ -173,10 +173,14 @@ export function readRoute(
         l.status === 'Fed 1 L reverse' ? l.from : l.to
       );
     if (dest.blueprintId === 'refinery_01') {
-      if (l.status === 'No connected tank')
-        return blocked(l.status, 'Connect and enable a tank through open water pipes.', l.from);
+      if (l.status === 'No connected tank' || l.status === 'No connected water source')
+        return blocked(
+          l.status,
+          'Connect and enable an extractor or tank through open water pipes.',
+          l.from
+        );
       if (l.status === 'Need 1 L')
-        return blocked(l.status, 'Fill the tank above its reserve.', l.from);
+        return blocked(l.status, 'Check the water supply and its reserve.', l.from);
       if (l.status === 'Buffer full') return blocked(l.status, 'Clear a slot for Water.', l.to);
       if (l.status === 'Save failed')
         return blocked(l.status, 'Free browser storage to resume.', l.to);
@@ -210,14 +214,13 @@ export function readRoute(
       'No water is crossing this span. Check demand and other connections.'
     );
   }
-  if (planetIndustry(dest.blueprintId) && data.units[l.to]?.status === TARGET_MET)
-    return reading(
-      'ready',
-      'Target met',
-      'Supplies are held at the source until conditions change.'
-    );
-  if (dest.blueprintId === DOME && data.biology?.beds[l.to]?.health === 0)
-    return blocked('Dome lost', 'Reroute the belt to another dome.', l.to);
+  const receiverReason = automationCapability(dest.blueprintId).reason(dest, data.units[dest.id]);
+  if (receiverReason)
+    return reading('ready', receiverReason, 'Supplies are held at the source until conditions change.');
+  const from = all.get(l.from);
+  const availability = (from && automationCapability(from.blueprintId).availability(from, data.units[from.id], data, 'source')) ??
+    automationCapability(dest.blueprintId).availability(dest, data.units[dest.id], data, 'destination');
+  if (availability) return blocked(availability, 'Check the connected structure.', l.to);
   const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
   if (payer) {
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
@@ -226,7 +229,7 @@ export function readRoute(
   const selectedItem = beltItem(data, l, dest, all.get(l.from));
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
-        .filter(([id]) => beltAccepts(dest.blueprintId, id))
+        .filter(([id]) => automationCapability(dest.blueprintId).accepts(id))
         .reduce((sum, [id]) => sum + beltSourceAvailable(all.get(l.from), data.units[l.from], id), 0)
     : (data.units[l.from]?.stock[l.item] ?? 0);
   const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
