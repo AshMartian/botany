@@ -9,22 +9,77 @@ import {
   type PickingInfo,
 } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
+import {
+  actionMotions,
+  collectionMotion,
+  easeMotion,
+  sampleActionMotion,
+  type ActionMotion,
+} from './ActionMotion';
+import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
+import { Ray } from '@babylonjs/core';
 
-type Action = 'Pick' | 'Dig' | 'Raise' | 'Flatten' | 'Smooth';
+type Action = ActionMotion;
 type Stroke = {
   action: Action;
   target: Vector3;
   mesh: AbstractMesh;
   start: number;
+  origin: Vector3;
   impact?: number;
   resolve: (ok: boolean) => void;
 };
 const rigs = new WeakMap<Scene, { root: AbstractMesh; stroke?: Stroke }>();
 const up = Vector3.Up();
-const ease = (t: number) => {
-  t = Math.max(0, Math.min(1, t));
-  return t * t * (3 - 2 * t);
-};
+
+/** Physical pickup range is independent of camera zoom; render-free simulations retain their adapter. */
+export function collectionReach(hit: PickingInfo): string {
+  if (!hit.pickedPoint || !hit.pickedMesh || hit.pickedMesh.isDisposed())
+    return 'Resource unavailable';
+  const rig = rigs.get(hit.pickedMesh.getScene());
+  if (!rig) return hit.pickedMesh.getScene().activeCamera ? 'Character loading' : '';
+  const foot = rig.root.name.startsWith('characterRoot_')
+    ? hit.pickedMesh
+        .getScene()
+        .getMeshByName(rig.root.name.replace('characterRoot_', 'playerFoot_'))
+    : null;
+  const anchor = foot
+    ? new Vector3(
+        foot.position.x,
+        foot.position.y - foot.getBoundingInfo().boundingBox.extendSizeWorld.y - 0.06,
+        foot.position.z
+      )
+    : rig.root.position;
+  const offset = hit.pickedPoint.subtract(anchor);
+  const distance = Math.hypot(offset.x, offset.z);
+  if (distance < collectionMotion.minReachM) return 'Step back';
+  if (offset.y > collectionMotion.maxHeightM) return 'Aim lower';
+  return distance > collectionMotion.reachM || offset.y < collectionMotion.minHeightM
+    ? 'Move closer'
+    : '';
+}
+
+export const isCollectionMotion = (action: Action) => action === 'Collect' || action === 'Scoop';
+
+export function collectResource(hit: PickingInfo, scoop = false): Promise<boolean> {
+  if (collectionReach(hit)) return Promise.resolve(false);
+  return strike(hit, scoop ? 'Scoop' : 'Collect');
+}
+
+/** Read-only telemetry for deterministic offline audits and browser capture scripts. */
+export function actionMotionSnapshot(scene: Scene) {
+  const stroke = rigs.get(scene)?.stroke;
+  if (!stroke) return null;
+  return {
+    action: stroke.action,
+    ...sampleActionMotion(
+      stroke.action,
+      performance.now() - stroke.start,
+      stroke.impact === undefined ? undefined : performance.now() - stroke.impact
+    ),
+    target: { x: stroke.target.x, y: stroke.target.y, z: stroke.target.z },
+  };
+}
 
 // Measure reach from the character, independent of camera zoom.
 export function toolReach(hit: PickingInfo, pick = false) {
@@ -48,7 +103,11 @@ export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
   if (!mesh || !hit.pickedPoint) return Promise.resolve(false);
   const rig = rigs.get(mesh.getScene());
   if (!rig) return Promise.resolve(!mesh.getScene().activeCamera); // Non-rendering simulations.
-  if (rig.stroke || toolReach(hit, action === 'Pick')) return Promise.resolve(false);
+  if (
+    rig.stroke ||
+    (isCollectionMotion(action) ? collectionReach(hit) : toolReach(hit, action === 'Pick'))
+  )
+    return Promise.resolve(false);
   const target = WorldManager.toGlobal(hit.pickedPoint);
   return new Promise((resolve) => {
     const timer = setTimeout(() => {
@@ -60,6 +119,7 @@ export function strike(hit: PickingInfo, action: Action): Promise<boolean> {
       action,
       target,
       start: performance.now(),
+      origin: WorldManager.toGlobal(rig.root.position),
       resolve(ok) {
         clearTimeout(timer);
         resolve(ok);
@@ -149,13 +209,14 @@ function plantedLeg(skeleton: Skeleton, side: string) {
   const hip = joint('UpLeg'),
     knee = joint('Leg'),
     ankle = joint('Foot');
-  return (drop: number, forward: Vector3) => {
+  return (drop: number, forward: Vector3, translation?: Vector3) => {
     const a = pos(hip),
       b = pos(knee),
       c = pos(ankle);
     const upper = Vector3.Distance(a, b),
       lower = Vector3.Distance(b, c);
     const target = c.add(up.scale(drop));
+    if (translation) target.subtractInPlace(translation);
     const line = target.subtract(a);
     const distance = line.length();
     if (distance < 0.1 || distance >= upper + lower) return;
@@ -184,6 +245,11 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
   const left = fittedArm(skeleton, 'Left');
   const legs = [plantedLeg(skeleton, 'Left'), plantedLeg(skeleton, 'Right')];
   const head = bone('Head').getTransformNode()!;
+  const fingers = ['Left', 'Right'].flatMap((side) =>
+    ['Index', 'Middle', 'Ring', 'Pinky'].map((finger) =>
+      [1, 2, 3].map((joint) => bone(side + 'Hand' + finger + joint).getTransformNode()!)
+    )
+  );
   const sliders = ['RightHandIndex1', 'RightHandRing1'].map((name, index) => {
     const joint = bone(name);
     const node = joint.getTransformNode()!;
@@ -206,8 +272,117 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     cancel();
     if (rigs.get(scene) === rig) rigs.delete(scene);
   });
+  function gather(stroke: Stroke, now: number) {
+    if (stroke.mesh.isDisposed() && stroke.impact === undefined) return cancel();
+    if (
+      Vector3.Distance(WorldManager.toGlobal(root.position), stroke.origin) >
+      collectionMotion.cancelTravelM
+    )
+      return cancel();
+    const sample = sampleActionMotion(
+      stroke.action,
+      now - stroke.start,
+      stroke.impact === undefined ? undefined : now - stroke.impact
+    );
+    if (sample.phase === 'complete') return cancel();
+    const target = WorldManager.toEngine(stroke.target);
+    // Use actual native/CSG support, not the unexcavated heightfield above a cave.
+    const floor = pickWorldRay(
+      scene,
+      new Ray(target.add(up.scale(0.12)), Vector3.Down(), 2),
+      (mesh) =>
+        !!(mesh.metadata?.isTerrainChunk || mesh.metadata?.volumetricTerrain) &&
+        mesh.isEnabled() &&
+        mesh.isVisible
+    );
+    if (floor?.pickedPoint) target.y = Math.max(target.y, floor.pickedPoint.y + 0.09);
+    const groundNormal = floor?.getNormal(true) ?? up;
+    target.addInPlace(groundNormal.scale(collectionMotion.palmPaddingM));
+    const across = planar(pos(right.shoulder).subtract(pos(left.shoulder)), up);
+    const baseForward = Vector3.Cross(across, up);
+    const toward = planar(target.subtract(root.position), up);
+    const forward = toward.lengthSquared() > 0.5 ? toward : baseForward;
+    const side = Vector3.Cross(up, forward).normalize();
+    const load = sample.load;
+    const height = target.y - root.position.y;
+    const drop = load * clamp((0.83 - height) * 0.8, 0, collectionMotion.maxDropM);
+    const shift = forward.scale(collectionMotion.weightShiftM * load);
+    for (const flex of legs) flex(drop, forward, shift);
+    root.position.addInPlace(shift);
+    root.position.y -= drop;
+    // Establish the target-facing shoulder frame before bending. A diagonal
+    // target must turn the torso, rather than becoming an asymmetric side bend.
+    const turn =
+      Math.atan2(Vector3.Dot(forward, across), Vector3.Dot(forward, baseForward)) * sample.work;
+    aim(spine, across, across.scale(Math.cos(turn)).subtract(baseForward.scale(Math.sin(turn))));
+    const bend = load * clamp(1.5 - height * 0.75, 0.12, 1.5);
+    const normal = up
+      .scale(Math.cos(bend))
+      .add(forward.scale(Math.sin(bend)))
+      .normalize();
+    aim(spine, pos(head).subtract(pos(spine)).normalize(), normal);
+    aim(head, normal, Vector3.Lerp(normal, up, 0.42 * sample.work).normalize());
+    for (const arm of [right, left]) {
+      const collar = arm.shoulder.parent as TransformNode;
+      const axis = pos(arm.shoulder).subtract(pos(collar));
+      aim(collar, axis, axis.add(forward.scale(0.12 * load)).subtract(up.scale(0.025 * load)));
+    }
+    const scoop = stroke.action === 'Scoop';
+    const rear = right.measure(),
+      lead = left.measure();
+    const center = Vector3.Center(rear.a, lead.a);
+    const ready = center.add(forward.scale(0.23)).subtract(up.scale(0.3));
+    const lift = sample.release * (1 - sample.release) * 0.8;
+    const contact = target.add(side.scale(scoop ? 0.085 : 0)).add(up.scale(lift));
+    const palm = Vector3.Lerp(ready, contact, sample.load);
+    const axis = planar(forward, groundNormal);
+    const radial = Vector3.Cross(groundNormal, axis).normalize();
+    const rightPalm = radial.negate();
+    rear.solve(palm.subtract(right.fromWrist(axis, rightPalm)), axis, rightPalm, side, forward);
+    const support = scoop
+      ? Vector3.Lerp(ready, target.subtract(side.scale(0.085)).add(up.scale(lift)), sample.load)
+      : root.position.add(side.scale(-0.26)).add(forward.scale(0.25)).add(up.scale(0.85));
+    if (!scoop) {
+      const braceFloor = pickWorldRay(
+        scene,
+        new Ray(support.add(up.scale(0.12)), Vector3.Down(), 2),
+        (mesh) =>
+          !!(mesh.metadata?.isTerrainChunk || mesh.metadata?.volumetricTerrain) &&
+          mesh.isEnabled() &&
+          mesh.isVisible
+      );
+      if (braceFloor?.pickedPoint) support.y = Math.max(support.y, braceFloor.pickedPoint.y + 0.2);
+    }
+    lead.solve(support.subtract(left.fromWrist(axis, radial)), axis, radial, side, forward);
+    const profile = actionMotions[stroke.action];
+    const curl =
+      easeMotion((now - stroke.start - profile.contact * 0.7) / (profile.contact * 0.3)) *
+      (1 - sample.release);
+    const cup = groundNormal.scale(scoop ? 1 : -1);
+    for (const chain of fingers)
+      for (let index = 0; index < chain.length; index++) {
+        const node = chain[index];
+        const line =
+          index < 2
+            ? pos(chain[index + 1]).subtract(pos(node))
+            : pos(node).subtract(pos(chain[index - 1]));
+        aim(node, line, Vector3.Lerp(line.normalize(), cup, curl * 0.5).normalize());
+      }
+    if (sample.contactDue && stroke.impact === undefined) {
+      const actual = right.point(new Vector3(-0.712, 1.335, -0.014));
+      if (Vector3.Distance(actual, contact) > collectionMotion.contactToleranceM) return cancel();
+      stroke.impact = now;
+      scene.onAfterRenderObservable.addOnce(() => {
+        if (rig.stroke === stroke && !stroke.mesh.isDisposed()) stroke.resolve(true);
+      });
+    }
+  }
   return (item?: string, interrupted = false, settling = false) => {
     const wielded = item === 'pickaxe' || item === 'shovel' || item === 'auger';
+    if (rig.stroke && isCollectionMotion(rig.stroke.action)) {
+      if (item || interrupted || settling) return cancel();
+      return gather(rig.stroke, performance.now());
+    }
     if (interrupted || !wielded) {
       if (wielded) setLength(-0.41);
       return cancel();
@@ -231,13 +406,13 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
       if (surface) point.y = Math.max(point.y, surface.y);
     }
     const elapsed = s ? now - s.start : 0;
-    const impactTime = pick ? 365 : 315;
-    const apex = pick ? 185 : 130;
-    const wind = ease(elapsed / apex);
-    const drive = ease((elapsed - apex) / (impactTime - apex));
-    const release = s?.impact ? ease((now - s.impact - 20) / 260) : 0;
-    const work = wind * (1 - release);
-    const load = drive * (1 - release);
+    const sampled = sampleActionMotion(
+      s?.action ?? (pick ? 'Pick' : 'Dig'),
+      elapsed,
+      s?.impact === undefined ? undefined : now - s.impact
+    );
+    const { drive, release, work, load } = sampled;
+    const impactTime = actionMotions[s?.action ?? (pick ? 'Pick' : 'Dig')].contact;
     const level = s?.action === 'Smooth' || s?.action === 'Flatten';
 
     // Keep the gait's boot contacts. Turn the shoulder line into the stroke,

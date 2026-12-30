@@ -21,6 +21,8 @@ import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import WorldManager from '@/models/terrain/WorldManager';
+import { crosshairService } from '@/services/CrosshairService';
+import { collectionMotion } from '@/models/common/character/ActionMotion';
 vi.mock('@/services/RoverService', () => ({
   sceneGroundNavigation: () => ({
     ground: { sample: () => 0, obstacles: [] },
@@ -42,6 +44,45 @@ afterEach(() => {
   scene.dispose();
   document.body.innerHTML = '';
   vi.restoreAllMocks();
+});
+it.each([0, 0.15, 3])('plans a real pickup stance for a resource %sm away', (distance) => {
+  const nav = new TapNavigation(scene),
+    foot = scene.getMeshByName('playerFoot_tap')!;
+  const mesh = MeshBuilder.CreateBox('loose-pile', { size: 0.1 }, scene);
+  mesh.metadata = { isWorldDrop: true };
+  const hit = new PickingInfo();
+  hit.hit = true;
+  hit.pickedMesh = mesh;
+  hit.pickedPoint = new Vector3(distance, 0, 0);
+  const pickup = vi.spyOn(crosshairService, 'pickupTapped').mockReturnValue(false);
+  expect(nav.go({ point: hit.pickedPoint, mesh, hit })).toBe(true);
+  const points = (nav as any).route.points as { x: number; y: number; z: number }[];
+  const end = points.at(-1)!;
+  expect(Math.hypot(end.x - distance, end.z)).toBeCloseTo(collectionMotion.approachM, 5);
+  expect(foot.position.length()).toBe(0);
+  expect(pickup).not.toHaveBeenCalled();
+  for (const point of points.slice(1)) {
+    foot.position.set(point.x, point.y, point.z);
+    nav.tick();
+  }
+  expect(pickup).toHaveBeenCalledExactlyOnceWith(hit);
+  nav.dispose();
+});
+it('keeps a too-near pickup intact when every approach is obstructed', () => {
+  const nav = new TapNavigation(scene);
+  const mesh = MeshBuilder.CreateBox('blocked-pile', {}, scene);
+  mesh.metadata = { isWorldDrop: true };
+  vi.spyOn(nav as any, 'environment').mockReturnValue({
+    sample: () => 0,
+    profile: { radius: 0.45, clearance: 0.15, speed: 3, maxGrade: 0.55 },
+    obstacles: [{ id: 'wall', x: 0, z: 0, radius: 20 }],
+  });
+  const pickup = vi.spyOn(crosshairService, 'pickupTapped');
+  expect(nav.go({ point: { x: 0.15, y: 0, z: 0 }, mesh })).toBe(false);
+  expect(nav.state.active).toBe(false);
+  expect(pickup).not.toHaveBeenCalled();
+  expect(mesh.isDisposed()).toBe(false);
+  nav.dispose();
 });
 it('maps an off-center tap to the same world ray at low and high render scale', () => {
   const rect = { left: 20, top: 30, width: 390, height: 844 };

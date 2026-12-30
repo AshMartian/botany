@@ -13,6 +13,8 @@ import {
   type ReportResourceChange,
 } from './ActionFeedback';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { collectionReach } from '@/models/common/character/ToolMotion';
+import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { centerViewRay } from '@/models/scene/ViewRay';
 import { pickWorldRay } from '@/models/terrain/TerrainRayPicker';
@@ -528,6 +530,7 @@ class CrosshairService {
     const foot = this.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
     if (!foot || !hit.pickedPoint || foot.position.subtract(hit.pickedPoint).length() > 3.5)
       return false;
+    if (!useInventoryStore().loadout.hand && collectionReach(hit)) return false;
     for (const handler of this.interactionHandlers) {
       if (handler === this.surveyHandler || !handler.canInteract(hit)) continue;
       const prompts: Prompts = [];
@@ -589,8 +592,15 @@ class CrosshairService {
             target: this.targetIdentity(),
             tool: inv.loadout.hand?.stackId,
           };
-      const duration =
-        shovel || inv.loadout?.hand?.id === 'pickaxe' ? 675 : this.interactionCooldown;
+      const handCollection =
+        !inv.loadout.hand &&
+        (isTapPickup(this.currentHit?.pickedMesh) ||
+          ['iron', 'aluminium'].includes(this.currentHit?.pickedMesh?.metadata?.resourceType));
+      const duration = handCollection
+        ? collectionMotion.cadenceMs
+        : shovel || inv.loadout?.hand?.id === 'pickaxe'
+          ? 675
+          : this.interactionCooldown;
       showActionFeedback(displayed, duration);
       this.cooldownTimer = setTimeout(() => {
         this.isInteractionReady = true;
