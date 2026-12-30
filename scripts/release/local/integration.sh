@@ -45,12 +45,66 @@ claim_release() {
   done
   exit 0
 }
+# Under the publisher lock, carry only overlapping, unstaged text edits across
+# a validated fast-forward. Never include local work in the index or release.
+advance_checkout() (
+  cd "$repo" || return 1
+  export LC_ALL=C GIT_LITERAL_PATHSPECS=1
+  local path save="" result=0
+  local -a files=()
+  git diff --no-renames --name-only -z --diff-filter=M "$base" "$rev" > "$tmp/incoming" || return 1
+  git diff --no-renames --name-only -z --diff-filter=M > "$tmp/modified" || return 1
+  mapfile -d '' -t files < <(comm -z -12 <(sort -z "$tmp/incoming") <(sort -z "$tmp/modified"))
+  if (( ${#files[@]} )); then
+    mkdir -p -m700 "$home/recovery" || return 1
+    save=$(mktemp -d "$home/recovery/checkout.XXXXXXXX") || return 1
+    echo "Checking overlapping edits. Recovery directory $save"
+    printf '%s\n' "$base" "$rev" > "$save/revisions" || return 1
+    git diff --no-ext-diff --no-textconv --binary -- "${files[@]}" > "$save/local.patch" || return 1
+    # Rehearse the patch on the candidate, then compare to an independent
+    # three-way merge. A same-line conflict or ambiguous patch stops here.
+    for path in "${files[@]}"; do
+      [[ -f "$path" && ! -L "$path" ]] || return 1
+      mkdir -p "$save/original/$(dirname -- "$path")" "$save/next/$(dirname -- "$path")" || return 1
+      cp -p -- "$path" "$save/original/$path" || return 1
+      git show "$rev:$path" > "$save/next/$path" || return 1
+    done
+    (cd "$save/next" && git apply --whitespace=nowarn "$save/local.patch") || return 1
+    for path in "${files[@]}"; do
+      git show "$base:$path" > "$save/base" || return 1
+      git show "$rev:$path" > "$save/rev" || return 1
+      git merge-file -p "$save/original/$path" "$save/base" "$save/rev" > "$save/merged" || return 1
+      cmp "$save/merged" "$save/next/$path" || return 1
+      cmp "$save/original/$path" "$path" || return 1
+    done
+    require_main && check_current checkout || return 1
+    # Keep a durable recovery copy if interrupted. Git applies the patch
+    # without staging, and refuses to overwrite conflicting intervening edits.
+    git apply --reverse --whitespace=nowarn "$save/local.patch" || return 1
+    trap 'git apply --whitespace=nowarn "$save/local.patch" || echo "Restore edits from $save" >&2' EXIT
+  fi
+  TERRAFORM_PROMOTING=1 git merge --ff-only --no-overwrite-ignore "$rev" || result=$?
+  if [[ -n "$save" ]]; then
+    trap - EXIT
+    git apply --whitespace=nowarn "$save/local.patch" || {
+      echo "Restore edits from $save" >&2
+      return 1
+    }
+    local expected=original
+    if [[ $(main_head) == "$rev" ]]; then expected=next; fi
+    for path in "${files[@]}"; do
+      cmp "$save/$expected/$path" "$path" || return 1
+    done
+    echo "Unpublished edits restored and verified."
+    rm -r -- "$save"
+  fi
+  return "$result"
+)
 advance_main() {
   [[ -n "$tip" ]] || return 0
   require_main || return 1
   check_current merge || return 1
-  # Git refuses overlapping edits and untracked files. No reset, stash, force or push.
-  TERRAFORM_PROMOTING=1 git -C "$repo" merge --ff-only --no-overwrite-ignore "$rev" || return 1
+  advance_checkout || return 1
   [[ $(main_head) == "$rev" ]] || return 1
   echo "Integrated $branch at $tip into main $rev"
   base="$rev"
