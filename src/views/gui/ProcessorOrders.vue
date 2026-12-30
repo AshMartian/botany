@@ -393,10 +393,11 @@ function remember(value: string | number | boolean) {
           aria-describedby="goal-hint"
           @click="commit(() => p.setProductionGoal(site.id, choice, draft.batches))"
         >
-          <WorldBuildIcon name="center" />Start goal
+          <WorldBuildIcon name="center" />Start auto goal
         </button>
         <button
           v-if="!refinery && unit?.repeatRecipe !== choice"
+          class="repeat-order"
           :disabled="locked || !selected"
           @click="commit(() => p.setRepeatRecipe(site.id, choice))"
         >
@@ -543,6 +544,9 @@ function remember(value: string | number | boolean) {
 }
 .toggle > * {
   flex: 1 1 auto;
+}
+.toggle > .repeat-order {
+  flex: 0 0 auto;
 }
 button,
 .fallback {

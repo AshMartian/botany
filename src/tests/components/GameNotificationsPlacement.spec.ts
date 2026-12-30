@@ -75,20 +75,23 @@ function articleBounds(view: ReturnType<typeof render>) {
 function overlaps(a: DOMRect, b: DOMRect) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
-it('keeps a phone quest toast outside ingredient controls and preserves its journal action', async () => {
-  const popup = rect(8, 570, 374, 260);
-  obstacle('catalog-popover', popup);
-  const { view, notices } = await mountNotice();
-  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
-  const bounds = articleBounds(view);
-  expect(overlaps(bounds, popup)).toBe(false);
-  expect(bounds.top).toBeGreaterThanOrEqual(0);
-  expect(bounds.bottom).toBeLessThanOrEqual(innerHeight);
-  const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
-  await fireEvent.click(view.getByRole('button', { name: /Open quest/ }));
-  expect(journal).toHaveBeenCalledWith('ore-survey');
-  expect(notices.queue).toHaveLength(0);
-});
+it.each(['catalog-popover', 'icon-select-popup', 'xp-flare'])(
+  'keeps a phone quest toast outside %s and preserves its journal action',
+  async (surface) => {
+    const popup = rect(8, 570, 374, 260);
+    obstacle(surface, popup);
+    const { view, notices } = await mountNotice();
+    expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+    const bounds = articleBounds(view);
+    expect(overlaps(bounds, popup)).toBe(false);
+    expect(bounds.top).toBeGreaterThanOrEqual(0);
+    expect(bounds.bottom).toBeLessThanOrEqual(innerHeight);
+    const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
+    await fireEvent.click(view.getByRole('button', { name: /Open quest/ }));
+    expect(journal).toHaveBeenCalledWith('ore-survey');
+    expect(notices.queue).toHaveLength(0);
+  }
+);
 it('defers a no-room compact popup without losing the queued quest or its visible lifetime', async () => {
   vi.stubGlobal('innerWidth', 320);
   vi.stubGlobal('innerHeight', 640);
