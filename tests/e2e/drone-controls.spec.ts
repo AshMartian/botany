@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { expect, test, type Page } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 import { chooseStructure, fundDesign } from './helpers/construction';
@@ -149,7 +150,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   await chooseStructure(page, 'water_extractor_01');
   await expect(page.getByTestId('placement-survey')).toContainText(/Buried ice|Dry lens/);
   const atPump = await state(page);
-  await page.getByTestId('craft-guide').click();
+  await chooseWorldTool(page, 'Craft');
   await page.getByRole('searchbox').fill('wire');
   await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Escape');
@@ -175,7 +176,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   await page.getByTestId('world-place').click();
   await expect.poll(async () => (await state(page)).count).toBe(initial.count + 1);
   // The site appears in the store before construction unlocks the controls.
-  await expect(drone(page).getByRole('navigation', { name: 'Replicator tasks' })).toBeVisible();
+  await expect(drone(page).getByRole('combobox', { name: 'Building task' })).toBeVisible();
   // Build can leave the pointer over a newly mounted inspector help button.
   await page.mouse.move(510, 340);
   await expect(page.locator('.command-tooltip')).toHaveCount(0);
@@ -240,7 +241,7 @@ test.describe('touch navigation', () => {
     expect(Math.abs(after.yaw - start.yaw)).toBeGreaterThan(0.2);
     await page.getByTestId('world-ground').tap({ position: { x: 117, y: 240 } });
     await expect.poll(async () => (await state(page)).aim).not.toEqual(start.aim);
-    await drone(page).getByRole('button', { name: 'Roads', exact: true }).tap();
+    await chooseWorldTool(page, 'Roads', true);
     const pins = drone(page).locator('[data-road-pin]');
     const count = await pins.count();
     await pinch();
@@ -466,7 +467,9 @@ test('tall structures view keeps a small dock, five SVG tabs and a live budget g
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(market.locator('nav button svg')).toHaveCount(5);
   // A quest notice must not intercept the second toolbar row in portrait.
-  await drone(page).getByRole('button', { name: 'Craft', exact: true }).click({ trial: true });
+  await drone(page)
+    .getByRole('button', { name: /^Site tools/ })
+    .click({ trial: true });
   expect(await market.locator('nav').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(
     true
   );

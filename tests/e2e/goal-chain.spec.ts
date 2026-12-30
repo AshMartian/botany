@@ -76,7 +76,7 @@ test('one wafer goal starts the drill, ore belt, refinery and rover', async ({ p
   const orders = page.getByTestId('replicator-orders');
   await orders.getByRole('combobox', { name: 'Automatic recipe' }).click();
   await page.locator('[role=option][data-value=craft_silicon_wafer]').click();
-  await orders.getByRole('button', { name: 'Start goal' }).click();
+  await orders.getByRole('button', { name: 'Start auto goal' }).click();
   const sample = () =>
     page.evaluate(async ({ mill, bench, truck, id, deposit }) => {
       const path = '/src/stores/productionStore.ts';

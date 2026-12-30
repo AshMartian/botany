@@ -5,6 +5,7 @@ import {
   restoreProduction,
   unitFor,
 } from '@/models/machines/Production';
+import { buildUndoIssue } from '@/models/machines/ConstructionHistory';
 import { stopGoal, validGoalRecipe } from '@/models/machines/ProductionGoals';
 
 function colony(recipeId = 'craft_wire', batches = 1) {
@@ -101,6 +102,8 @@ it('waits for ore in dry mode, uses wet fallback when enabled and keeps the acti
   expect(mill.recipeId).toBe('refine_silicon');
   expect(mill.progress).toBe(4);
   stopGoal(state, 'bench');
+  expect(bench.status).toBe('Select recipe and batches');
+  expect(mill.progress).toBe(4);
   tick(20);
   expect(state.completed.refine_silicon).toBe(1);
   expect(bench.goal).toBeUndefined();
@@ -114,6 +117,7 @@ it('preserves paused routes, powered-off and job-only machines and saved campaig
   mill.refinery = { goal: 'iron', auto: false, allowRegolith: true };
   tick();
   expect(bench.goal?.status).toContain('Refinery');
+  expect(bench.goal?.blocked).toBe(true);
   expect(mill.batches).toBe(0);
   mill.refinery.auto = true;
   state.lines![0].paused = true;
@@ -122,6 +126,7 @@ it('preserves paused routes, powered-off and job-only machines and saved campaig
   expect(state.lines![0].paused).toBe(true);
   const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
   expect(restored.units.bench.goal).toEqual(bench.goal);
+  expect(restored.units.bench.goal?.blocked).toBe(true);
   bench.goal!.remaining = 3;
   expect(() => restoreProduction(state)).toThrow();
   expect(validGoalRecipe('refine_iron')).toBe(false);
@@ -141,4 +146,12 @@ it('explains closed branches and honors the reserve before resuming an existing 
   line.reserve = 0;
   tick(50);
   expect(bench.stock.wire).toBe(3);
+});
+
+it('keeps a newly assigned goal safe from Undo even before the first batch or belt', () => {
+  const { state } = colony();
+  state.lines = [];
+  expect(buildUndoIssue(state, 'bench')).toBe('Stop the Replicator goal first.');
+  stopGoal(state, 'bench');
+  expect(buildUndoIssue(state, 'bench')).toBe('');
 });

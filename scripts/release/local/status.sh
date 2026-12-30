@@ -15,17 +15,24 @@ while :; do
   if [[ -f "$home/request" ]]; then pending=$((pending+1)); fi
   state="HEAD $tip  main $main  HTTPS ${live:-unavailable}  publisher $service  pending $pending"
   if [[ "$state" != "${last:-}" ]]; then echo "$state"; last=$state; fi
-  if [[ "$service" != activating && "$pending" == 0 ]]; then
-    if git merge-base --is-ancestor "$tip" "$main" &&
-       [[ "$live" =~ ^[a-f0-9]{40}$ ]] &&
-       cmp -s "$home/current/build-info.json" <(curl -fsS --max-time 8 "$url/build-info.json") &&
-       git diff --quiet "$live" "$main" -- src public index.html package.json package-lock.json tsconfig.json vite.app.config.ts vite.config.js habitat-tour.html scripts/release/local; then
-      if [[ "$live" != "$main" ]]; then echo "Game inputs unchanged since $live"; fi
-      echo "Integrated and live at $url/"
-      exit 0
-    fi
-    break
+  # A later submission can keep the publisher busy after this tip is live.
+  # Only ancestry and the clean, matching game can prove this release.
+  if [[ "$live" =~ ^[a-f0-9]{40}$ ]] &&
+     git merge-base --is-ancestor "$tip" "$main" &&
+     git diff --quiet "$live" "$main" -- src public index.html package.json package-lock.json tsconfig.json vite.app.config.ts vite.config.js habitat-tour.html scripts/release/local &&
+     cmp -s "$home/current/build-info.json" <(curl -fsS --max-time 8 "$url/build-info.json"); then
+    if [[ "$live" != "$main" ]]; then echo "Game inputs unchanged since $live"; fi
+    echo "Integrated and live at $url/"
+    exit 0
   fi
+  if [[ "$service" != activating && "$pending" == 0 ]]; then break; fi
+  # Treat the limit as a stall timeout while this exact submission is still
+  # queued or validating. Unrelated work cannot extend a failed tip's wait.
+  if [[ "$main" != "${previous_main:-}" ]] &&
+     grep -Fqx -- "$tip" "$home"/pending/* "$home"/build.????????/request 2>/dev/null; then
+    deadline=$((SECONDS + 1500))
+  fi
+  previous_main=$main
   [[ ${1:-} == --wait && $SECONDS -lt $deadline ]] || break
   sleep 5
 done

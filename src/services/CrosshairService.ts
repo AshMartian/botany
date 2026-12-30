@@ -332,12 +332,21 @@ class CrosshairService {
     showResourceInspection(inspectedFlag ?? hit, tool === 'scanner');
     const meta = hit?.hit && hit.pickedMesh?.metadata;
     const link = hit?.hit ? connectionTarget(hit) : undefined;
-    if (link && hit) glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run);
-    else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true);
+    const focus = hit?.pickedPoint ?? undefined;
+    if (link && hit)
+      glance.aim(link.id, hit.distance <= this.maxDistance, true, false, link.run, focus);
+    else if (meta?.spanTarget) glance.aim(meta.spanTarget, false, true, true, undefined, focus);
     else if (meta?.station && hit)
-      glance.aim(meta.station.buildingId, hit.distance <= this.maxDistance, true);
+      glance.aim(
+        meta.station.buildingId,
+        hit.distance <= this.maxDistance,
+        true,
+        false,
+        undefined,
+        focus
+      );
     else if (meta?.type === 'placedBuilding' && hit)
-      glance.aim(meta.buildingId, hit.distance <= this.maxDistance);
+      glance.aim(meta.buildingId, hit.distance <= this.maxDistance, false, false, undefined, focus);
     else if (glance.target) glance.aim();
 
     // --- Evaluate Other Handlers (when placement is not active and we have a valid hit) ---

@@ -41,7 +41,7 @@ interface Glance {
 
 // Only take finished output. Leave ingredients, cargo and scheduled pickups in place.
 function outputs(site: ProductionSite, unit: ProductionUnit) {
-  if (site.blueprintId === 'refinery_01') return ['iron','silicon','aluminium'];
+  if (site.blueprintId === 'refinery_01') return ['iron', 'silicon', 'aluminium'];
   if (site.blueprintId === COMPOSTER) return ['soil'];
   if (site.blueprintId === LAB) return ['mycelium_culture', 'dome_spore'];
   if (['excavator_01', 'polar_harvester_01'].includes(site.blueprintId))
@@ -117,6 +117,7 @@ export function machineGlance(
 export const useMachineGlanceStore = defineStore('machineGlance', () => {
   const link = ref(false),
     internal = ref('');
+  const focus = ref<{ x: number; y: number; z: number }>();
   const target = ref(''),
     indicator = ref(false),
     span = ref(false),
@@ -287,7 +288,15 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
       return;
     return machines.disabledBuildingIds[target.value] ? 'Enable' : 'Standby';
   });
-  function aim(id = '', reachable = false, signal = false, line = false, run?: string) {
+  function aim(
+    id = '',
+    reachable = false,
+    signal = false,
+    line = false,
+    run?: string,
+    point?: { x: number; y: number; z: number }
+  ) {
+    focus.value = id && point ? { x: point.x, y: point.y, z: point.z } : undefined;
     if (internal.value !== (run ?? '') || link.value !== (run !== undefined)) feedback.value = '';
     link.value = run !== undefined;
     internal.value = run ?? '';
@@ -339,6 +348,10 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     }
   }
   return {
+    readingKey: computed(() =>
+      JSON.stringify([target.value, indicator.value, span.value, link.value, internal.value])
+    ),
+    focus,
     connection,
     editConnection,
     fixConnection,

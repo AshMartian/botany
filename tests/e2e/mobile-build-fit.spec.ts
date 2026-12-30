@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { expect, test } from '@playwright/test';
 
 test.use({
@@ -109,7 +110,7 @@ test('portrait and landscape keep the placement editor between tools and actions
   await panel.getByRole('button', { name: 'Show site tools' }).tap();
   await expect(world.getByTestId('world-plan')).toBeEnabled();
   await page.setViewportSize({ width: 320, height: 568 });
-  await world.getByRole('button', { name: 'Terrain', exact: true }).tap();
+  await chooseWorldTool(page, 'Terrain', true);
   for (const action of ['Auger', 'Mix concrete']) {
     const control = panel.getByRole('button', { name: new RegExp(action) });
     await expect
