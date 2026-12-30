@@ -768,7 +768,7 @@ import {
   EXTRACTOR,
   FARM,
   PIPE,
-  separation,
+  siteSeparation,
   TANK,
   surveySite,
   SEEDER,
@@ -914,7 +914,7 @@ const inlets = computed(() => {
     .filter(
       (s) =>
         [PIPE, TANK, EXTRACTOR].includes(s.blueprintId) &&
-        separation(s.position, current.position) <= HOSE_RANGE
+        siteSeparation(s, current, colony.waterContext()) <= HOSE_RANGE
     )
     .map((s) => ({
       id: s.id,
@@ -923,7 +923,7 @@ const inlets = computed(() => {
         ' · ' +
         (buildingStore.availableBlueprints.find((b) => b.id === s.blueprintId)?.name || 'Pipe') +
         ' · ' +
-        separation(s.position, current.position).toFixed(1) +
+        siteSeparation(s, current, colony.waterContext()).toFixed(1) +
         ' m',
     }));
 });

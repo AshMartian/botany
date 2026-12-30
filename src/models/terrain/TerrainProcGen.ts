@@ -175,10 +175,14 @@ export default class TerrainProcGen {
       );
       // Polar surface ice uses the shared finite deposit ledger, including in old saves.
       // Keep legacy buried-ice vents outside the caps as a separate source.
-      if (node.type === 'water' && samplePolarBiome(globalPos).waterIce > 0.2) continue;
+      if (
+        node.type === 'water' &&
+        samplePolarBiome(WorldManager.terrainToGlobal(globalPos)).waterIce > 0.2
+      )
+        continue;
 
       // Convert to engine coordinates
-      const enginePos = WorldManager.toEngine(globalPos);
+      const enginePos = WorldManager.terrainToEngine(globalPos);
 
       try {
         await this.spawnResourceNode(node, enginePos, owner);
@@ -235,6 +239,10 @@ export default class TerrainProcGen {
             this.resourceMeshes.delete(node.nodeId);
         });
         // Store reference to the mesh
+        mesh.metadata = {
+          ...mesh.metadata,
+          nativeChunkId: owner?.name.replace('terrain_chunk_', ''),
+        };
         this.resourceMeshes.set(node.nodeId, mesh);
       }
     } catch (error) {
@@ -281,7 +289,7 @@ export default class TerrainProcGen {
   public cleanupChunk(chunkX: number, chunkY: number): void {
     const chunkId = `${chunkX}_${chunkY}`;
     for (const mesh of this.resourceMeshes.values()) {
-      if (mesh.metadata?.chunkId === chunkId) this.releaseMesh(mesh);
+      if (mesh.metadata?.nativeChunkId === chunkId) this.releaseMesh(mesh);
     }
   }
 

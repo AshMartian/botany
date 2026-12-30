@@ -776,7 +776,7 @@ export default class BuildingPlacementService {
           ...this.buildingStore.placedBuildings,
           ...Object.values(works)
             .filter((site) => site.building.id !== completing)
-            .map((site) => localBuilding(site, WorldManager.getGlobalPlayerPosition())),
+            .map((site) => localBuilding(site, WorldManager.getSpatialOrigin())),
         ]
       : this.buildingStore.placedBuildings;
     this.routeConflict = freightConflict(
@@ -800,7 +800,7 @@ export default class BuildingPlacementService {
           ? useProductionStore().data.units[placed.id]?.motion
           : undefined;
       const position = vehicle
-        ? localPosition(vehicle.position, WorldManager.getGlobalPlayerPosition())
+        ? localPosition(vehicle.position, WorldManager.getSpatialOrigin())
         : placed.position;
       const placedRadius = vehicle
         ? ROVER_DRIVE.radius
@@ -991,7 +991,7 @@ export default class BuildingPlacementService {
   }
 
   public async finishSite(site: Worksite): Promise<string> {
-    const b = localBuilding(site, WorldManager.getGlobalPlayerPosition());
+    const b = localBuilding(site, WorldManager.getSpatialOrigin());
     const previous = this.buildingStore.placedBuildings.find((p) => p.id === b.id);
     if (previous) {
       await this.buildingStore.saveFinishedSite(previous, undefined, 0);

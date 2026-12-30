@@ -72,7 +72,8 @@ beforeEach(async () => {
   engine = new NullEngine();
   scene = new Scene(engine);
   globalThis.scene = scene;
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  // Engineering mesh fixtures below use legacy raster metric addresses.
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   mesh = grid();
   TerrainModificationManager.getInstance().setScene(scene);
   player = `scoop-${time}`;
@@ -97,15 +98,21 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it('does not excavate or grant XP with empty hands or a non-digging tool', async () => {
+it('collects a real native scoop with empty hands and retains non-digging tool restrictions', async () => {
   const pack = useInventoryStore();
   pack.activeHotbarSlot = -1;
   const earn = vi.spyOn(useColonyStore(), 'earn');
+  expect(collector.canInteract(hit())).toBe(true);
+  await collector.onInteract(hit());
+  expect(height()).toBeCloseTo(9.62);
+  expect(quantity()).toBe(1);
+  expect(earn).toHaveBeenCalledExactlyOnceWith(1);
+  await pack.addItem(player, createCraftedItem('scanner'));
+  await pack.equipItem(player, pack.getItemById('scanner')!.stackId);
+  time += 2000;
   expect(collector.canInteract(hit())).toBe(false);
   await collector.onInteract(hit());
-  expect(height()).toBe(10);
-  expect(quantity()).toBe(0);
-  expect(earn).not.toHaveBeenCalled();
+  expect(quantity()).toBe(1);
 });
 
 it('provides compact signed item captions for digging and an unaffordable raise without changing its quote', async () => {
@@ -146,7 +153,7 @@ it('persists the collected depression and exact inventory through fresh terrain/
   expect(height()).toBeLessThan(10);
   const db = await openDB('game-terrain', 1);
   await vi.waitFor(async () => {
-    const saved = await db.get('terrain-chunks', '0_0');
+    const saved = await db.get('terrain-chunks', WorldManager.persistenceKey('0_0'));
     expect(saved?.vertexData.find((v: any) => v.x === 64 && v.y === 64)?.height).toBeCloseTo(
       height()
     );
@@ -158,7 +165,7 @@ it('persists the collected depression and exact inventory through fresh terrain/
   setActivePinia(pinia);
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
-  const restored = await useTerrainStore().loadPersistedChunk('0_0');
+  const restored = await useTerrainStore().loadPersistedChunk(WorldManager.persistenceKey('0_0'));
   expect(restored?.vertexData.find((v) => v.x === 64 && v.y === 64)?.height).toBeCloseTo(expected);
   expect(quantity()).toBe(1);
 });
@@ -410,4 +417,25 @@ it('rechecks capacity inside the inventory queue so another pickup cannot create
   expect(quantity()).toBe(0);
   expect(pack.getItemById('shovel')?.quantity).toBe(1);
   expect(Array.from(mesh.getVerticesData('position')!)).toEqual(before);
+});
+
+it('keeps a full-pack bare-hand blocker visible, and collects only after capacity and reach recover', async () => {
+  const pack = useInventoryStore();
+  pack.activeHotbarSlot = -1;
+  pack.maxInventorySize = 0;
+  expect(collector.canInteract(hit())).toBe(true);
+  expect(collector.getActions(hit())[0]).toMatchObject({ text: 'Inventory full', disabled: true });
+  await collector.onInteract(hit());
+  expect(height()).toBe(10);
+  expect(quantity()).toBe(0);
+  pack.maxInventorySize = 24;
+  vi.spyOn(motion, 'toolReach').mockReturnValue('Move closer');
+  expect(collector.getActions(hit())[0]).toMatchObject({ text: 'Move closer', disabled: true });
+  await collector.onInteract(hit());
+  expect(height()).toBe(10);
+  expect(quantity()).toBe(0);
+  vi.mocked(motion.toolReach).mockReturnValue('');
+  await collector.onInteract(hit());
+  expect(height()).toBeCloseTo(9.62);
+  expect(quantity()).toBe(1);
 });

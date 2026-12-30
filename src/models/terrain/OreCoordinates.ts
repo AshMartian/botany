@@ -1,3 +1,6 @@
+import { geologyGeographic, type GeologyRecord, registerPoint } from './GeologyRegistration';
+import { viewPoint } from './GeologyView';
+import { unprojectTerrain } from './PlanetTopology';
 import { Vector3 } from '@babylonjs/core';
 import WorldManager from './WorldManager';
 import type { VolumePoint } from './VolumeTypes';
@@ -41,22 +44,51 @@ export function orePointInFrame(
       }
     : { ...point };
 }
-export function oreToEngine(deposit: { center: VolumePoint; frame?: OreFrame }): Vector3 | null {
-  return (deposit.frame ?? 'raster') === activeOreFrame()
-    ? orePointToEngine(orePointInFrame(deposit.center, deposit.frame))
-    : null;
+/** All saved sites can be presented; geographic distance still limits actual work. */
+export function oreInActiveChart(
+  deposit: { center: VolumePoint; surfaceY?: number } & GeologyRecord
+): VolumePoint {
+  const record = deposit.registration
+    ? deposit
+    : {
+        ...deposit,
+        registration: registerPoint(
+          'ore-view',
+          deposit.center,
+          deposit.frame ?? 'raster',
+          deposit.surfaceY ?? deposit.center.y
+        ),
+      };
+  const p = viewPoint(deposit.center, record, activeOreFrame(), (x, z) => {
+    const e = orePointToEngine({ x, y: 0, z });
+    return globalThis.terrainManager?.sampleHeightAtEngine(e.x, e.z)?.y;
+  });
+  if ((deposit.frame ?? 'raster') !== activeOreFrame() && deposit.surfaceY !== undefined) {
+    const engine = orePointToEngine(p),
+      top = globalThis.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y;
+    if (top !== undefined) p.y = deposit.center.y + top - deposit.surfaceY;
+  }
+  return orePointInFrame(p, activeOreFrame());
+}
+export function oreToEngine(
+  deposit: { center: VolumePoint; surfaceY?: number } & GeologyRecord
+): Vector3 | null {
+  return orePointToEngine(oreInActiveChart(deposit));
 }
 export function oreGeographicPoint(deposit: {
   center: VolumePoint;
   frame?: OreFrame;
   geographicCenter?: VolumePoint;
+  registration?: GeologyRecord['registration'];
 }): VolumePoint {
+  if (deposit.registration)
+    return { ...geologyGeographic(deposit.center, deposit), y: deposit.center.y };
   if (deposit.geographicCenter) return { ...deposit.geographicCenter };
   const world = projected();
   if ((deposit.frame ?? 'raster') === activeOreFrame() && world.terrainToGlobal) {
     return { ...world.terrainToGlobal(deposit.center), y: deposit.center.y };
   }
-  return { ...deposit.center };
+  return { ...unprojectTerrain(deposit.center, deposit.frame ?? 'raster'), y: deposit.center.y };
 }
 /** Pin both addresses on discovery; inactive charts can still provide atlas waypoints. */
 export function oreGeographicAddress(point: VolumePoint): VolumePoint {

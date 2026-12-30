@@ -97,7 +97,7 @@ class RegolithCollector implements InteractionHandler {
     const held = useInventoryStore().loadout?.hand?.id;
     if (
       this.pending ||
-      (held !== 'shovel' && held !== 'pickaxe') ||
+      (held !== undefined && held !== 'shovel' && held !== 'pickaxe') ||
       (held === 'pickaxe' && useExcavationToolStore().oreOnly) ||
       hit?.pickedMesh?.metadata?.volumetricTerrain
     )
@@ -121,8 +121,8 @@ class RegolithCollector implements InteractionHandler {
     }
     if (Date.now() - this.lastCollectionTime < this.cooldownTime) return false;
 
-    // Check if there's space for regolith
-    return inventoryStore.hasSpaceForItem(this.scoop(hit).item);
+    // Keep a valid target visible when capacity blocks the command.
+    return true;
   }
 
   /**
@@ -164,9 +164,11 @@ class RegolithCollector implements InteractionHandler {
     if (plan === 'foundation') return blocked('Foundation nearby', 'Aim away from the structure.');
     if (plan === 'excavation') return blocked('Excavation nearby', 'Aim beyond the dig site.');
     if (!plan.changed) return blocked(mode === 'Flatten' ? 'Already level' : 'Try another spot');
-    if (mode && hit) {
+    if (hit) {
       const reach = toolReach(hit, inv.loadout.hand?.id === 'pickaxe');
       if (reach) return blocked(reach);
+    }
+    if (mode && hit) {
       const cost = plan.cost;
       const scoop = this.scoop(hit);
       const issue =
@@ -212,6 +214,8 @@ class RegolithCollector implements InteractionHandler {
     }
     const scoop = this.scoop(hit),
       label = scoop.label;
+    if (!inv.hasSpaceForItem(scoop.item))
+      return blocked('Inventory full', 'Store resources to collect more.');
     const warning = rootWarning(
       shovelRootVolumes(useProductionStore().data.biology, plan.lowered).size
     );
@@ -257,7 +261,7 @@ class RegolithCollector implements InteractionHandler {
     try {
       const mode = this.mode;
       const tool = inventoryStore.loadout.hand?.id;
-      const outOfReach = () => mode && toolReach(hit, tool === 'pickaxe');
+      const outOfReach = () => toolReach(hit, tool === 'pickaxe');
       const scoop = this.scoop(hit).item;
       // A tool strike must lower real ground before granting its item.
       const plan = this.plan(hit);

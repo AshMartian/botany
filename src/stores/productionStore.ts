@@ -400,7 +400,7 @@ export const useProductionStore = defineStore('production', {
       return this.transact(({ production }) => {
         const sites = useBuildingStore().placedBuildings,
           pad = sites.find((s) => s.id === padId && s.blueprintId === 'landing_pad_01'),
-          origin = WorldManager.getGlobalPlayerPosition();
+          origin = WorldManager.getSpatialOrigin();
         if (
           useColonyStore().data.flights[padId]?.waiting ||
           useColonyStore().data.flights[padId]?.enabled
@@ -749,7 +749,7 @@ export const useProductionStore = defineStore('production', {
             const sites = planningSites(
               state,
               useBuildingStore().placedBuildings,
-              WorldManager.getGlobalPlayerPosition()
+              WorldManager.getSpatialOrigin()
             );
             const q = quoteLine(initial, sites, allLines(state));
             if (q.issue) throw Error(q.issue);
@@ -818,11 +818,7 @@ export const useProductionStore = defineStore('production', {
           moved += q;
         }
         if (!moved) throw Error('No loose materials to deliver.');
-        commissionLines(
-          state,
-          useBuildingStore().placedBuildings,
-          WorldManager.getGlobalPlayerPosition()
-        );
+        commissionLines(state, useBuildingStore().placedBuildings, WorldManager.getSpatialOrigin());
         finishBuildFreight(state, useBuildingStore().placedBuildings);
         return 'Delivered ' + moved;
       });

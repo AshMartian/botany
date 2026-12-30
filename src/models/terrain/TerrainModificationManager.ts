@@ -738,9 +738,11 @@ export default class TerrainModificationManager {
       // Persist all vertex changes in a single IndexedDB transaction
       if (batchStoreUpdates.length > 0) {
         const base = mesh.metadata?.terrainChunk?.getBaseGrid?.();
-        void terrainStore.updateVerticesBatch(chunkId, batchStoreUpdates, base).catch((error) => {
-          console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
-        });
+        void terrainStore
+          .updateVerticesBatch(WorldManager.persistenceKey(chunkId), batchStoreUpdates, base)
+          .catch((error) => {
+            console.error(`Failed to persist terrain vertex updates for chunk ${chunkId}:`, error);
+          });
       }
 
       const chunk: TerrainChunk | undefined = mesh.metadata?.terrainChunk;

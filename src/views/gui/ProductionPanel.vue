@@ -10,7 +10,8 @@
         {{ site.blueprintId === 'industrial_factory_01' ? 'Factory control · ' : ''
         }}{{ role?.code ? `Terr-${role.code} · ` : ''
         }}{{
-          atmosphere?.name || role?.name ||
+          atmosphere?.name ||
+          role?.name ||
           (site.blueprintId === 'industrial_factory_01' ? 'Production line' : 'Base storage')
         }}
       </h3>
@@ -486,9 +487,11 @@ const role = computed(() => terrRole(site.value?.blueprintId || ''));
 const capacity = computed(() => bufferCapacity(site.value?.blueprintId || 'hauler_01'));
 const replicator = computed(() => site.value?.blueprintId === 'replicator_01');
 const isStorage = computed(() => site.value?.blueprintId === 'storage_depot_01');
-const recipes = computed(() => CraftingRegistry.getAllRecipes().filter(
-  (r) => !r.requiresFactory || site.value?.blueprintId === 'industrial_factory_01'
-));
+const recipes = computed(() =>
+  CraftingRegistry.getAllRecipes().filter(
+    (r) => !r.requiresFactory || site.value?.blueprintId === 'industrial_factory_01'
+  )
+);
 const recipeId = ref('refine_iron_ore'),
   batches = ref(1),
   resource = ref('regolith'),
@@ -500,7 +503,7 @@ const transferInFlight = ref(false),
 // Background commits share the durable queue, but must not disable a pointer target
 // between pointerdown/up. Only the player's own transfer locks these buttons.
 const transferBlocked = computed(() => transferInFlight.value);
-async function transferItems(direction: 'deposit' | 'withdraw',stackId?:string) {
+async function transferItems(direction: 'deposit' | 'withdraw', stackId?: string) {
   const current = site.value;
   if (!current || transferInFlight.value) return;
   transferInFlight.value = true;
@@ -531,16 +534,16 @@ function selectStock(id: string, source: 'pack' | 'here') {
   const limit = source === 'pack' ? loadLimit.value : collectLimit.value;
   quantity.value = Math.min(limit || 1, validQuantity.value ? quantity.value : 1);
 }
-function dropStock(id: string, source: 'pack' | 'here',gesture:StockMove) {
+function dropStock(id: string, source: 'pack' | 'here', gesture: StockMove) {
   if (transferBlocked.value) return;
-  const plan = stockLimits.planDrop(id, source, gesture.quantity ?? quantity.value,gesture.stack);
+  const plan = stockLimits.planDrop(id, source, gesture.quantity ?? quantity.value, gesture.stack);
   if (!plan.quantity) {
     transferMessage.value = plan.reason;
     return;
   }
   selectStock(id, source);
   quantity.value = plan.quantity;
-  void transferItems(plan.direction,gesture.stack?.stackId);
+  void transferItems(plan.direction, gesture.stack?.stackId);
 }
 const selectedRecipe = computed(() => CraftingRegistry.getById(recipeId.value));
 const processor = computed(
@@ -612,7 +615,12 @@ const routeLocked = computed(() => {
 });
 const ground = computed(() =>
   site.value
-    ? groundDeposit(site.value, production.data.groundSpent, production.data.groundCapacity)
+    ? groundDeposit(
+        site.value,
+        production.data.groundSpent,
+        production.data.groundCapacity,
+        production.data.groundAliases
+      )
     : { left: 0, capacity: 0 }
 );
 const polar = computed(() =>

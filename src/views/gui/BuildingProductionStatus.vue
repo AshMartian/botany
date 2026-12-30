@@ -18,7 +18,12 @@ const production = useProductionStore(),
   transit = useTransitStore();
 const unit = computed(() => production.data.units[props.site.id]);
 const ground = computed(() =>
-  groundDeposit(props.site, production.data.groundSpent, production.data.groundCapacity)
+  groundDeposit(
+    props.site,
+    production.data.groundSpent,
+    production.data.groundCapacity,
+    production.data.groundAliases
+  )
 );
 const polar = computed(() =>
   polarSurfaceAt(props.site.globalPosition || props.site.position, pack.polarSpent)

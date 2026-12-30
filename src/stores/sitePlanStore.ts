@@ -59,7 +59,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
           const lines = (state.production.lines ??= []);
           const quote = quoteLine(
             draft,
-            planningSites(state.production, sites, WorldManager.getGlobalPlayerPosition()),
+            planningSites(state.production, sites, WorldManager.getSpatialOrigin()),
             allLines(state.production),
             editId
           );
@@ -134,7 +134,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
           const sites = planningSites(
             state,
             useBuildingStore().placedBuildings,
-            WorldManager.getGlobalPlayerPosition()
+            WorldManager.getSpatialOrigin()
           );
           const quote = quoteLine(next, sites, allLines(state), line.id);
           if (quote.issue) throw Error(quote.issue);

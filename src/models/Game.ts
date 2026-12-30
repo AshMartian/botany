@@ -278,6 +278,9 @@ export default class Game {
         const buildingStore = useBuildingStore();
         const machineStore = useMachineStore();
         return {
+          terrainChart: WorldManager.terrainChart,
+          terrainOrigin: WorldManager.getTerrainOrigin(),
+          geographicOrigin: WorldManager.getSpatialOrigin(),
           isWorldLoading: appStore.isWorldLoading,
           isPlayerSpawned: appStore.isPlayerSpawned,
           loadingStatus: appStore.loadingStatus,

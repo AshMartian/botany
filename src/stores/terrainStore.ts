@@ -1,3 +1,4 @@
+import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
@@ -188,8 +189,8 @@ export const useTerrainStore = defineStore('terrain', {
 
     // Initialize a new chunk with procedurally generated data
     async generateNewChunk(x: number, y: number): Promise<TerrainChunkData> {
-      const chunkId = `${x}_${y}`;
-      const seed = `mars_terrain_${x}_${y}`;
+      const chunkId = WorldManager.persistenceKey(`${x}_${y}`);
+      const seed = `mars_terrain_${chunkId}`;
       const width = 128;
       const height = 128;
 
@@ -240,6 +241,8 @@ export const useTerrainStore = defineStore('terrain', {
             spawner.applyResourceEffects(defaultVertexProps, node, width, height);
 
             // Add the node to the chunk's resource nodes
+            if (chunkId.includes(':'))
+              node.nodeId = node.nodeId.replace(`_${x}_${y}_`, `_${chunkId}_`);
             newChunk.resourceNodes.push(node);
           }
 
@@ -322,7 +325,7 @@ export const useTerrainStore = defineStore('terrain', {
      * Get an existing chunk or create a new one if it doesn't exist
      */
     async getOrCreateChunk(chunkX: number, chunkY: number): Promise<TerrainChunkData> {
-      const chunkId = `${chunkX}_${chunkY}`;
+      const chunkId = WorldManager.persistenceKey(`${chunkX}_${chunkY}`);
       if (this.chunks[chunkId]) return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
       // Concurrent cold streaming requests must share the same loaded object and migration.
       let loads = chunkLoads.get(this);
@@ -364,7 +367,7 @@ export const useTerrainStore = defineStore('terrain', {
         const spawner = new AluminiumSpawner(globalThis.scene, 'data');
         const before = chunk.resourceNodes;
         try {
-          const seed = `mars_terrain_${x}_${y}`;
+          const seed = `mars_terrain_${chunk.chunkId}`;
           const nodes = spawner.generateResourceNodes(
             x,
             y,
@@ -374,6 +377,9 @@ export const useTerrainStore = defineStore('terrain', {
             () => 0,
             () => 0
           );
+          if (chunk.chunkId.includes(':'))
+            for (const node of nodes)
+              node.nodeId = node.nodeId.replace(`_${x}_${y}_`, `_${chunk.chunkId}_`);
           const ids = new Set(before.map((node) => node.nodeId));
           chunk.resourceNodes = [...before, ...nodes.filter((node) => !ids.has(node.nodeId))];
           chunk.aluminiumVersion = 1;
@@ -628,7 +634,7 @@ export const useTerrainStore = defineStore('terrain', {
       chunkY: number,
       mesh: any
     ): Promise<number> {
-      const chunkId = `${chunkX}_${chunkY}`;
+      const chunkId = WorldManager.persistenceKey(`${chunkX}_${chunkY}`);
 
       // First, ensure the chunk data is loaded from IndexedDB
       const chunk = await this.getOrCreateChunk(chunkX, chunkY);

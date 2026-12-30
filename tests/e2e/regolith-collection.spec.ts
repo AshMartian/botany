@@ -4,200 +4,286 @@ import { ready } from './helpers/excavatorReview';
 
 // Native RAW grid and one shovel are engineering fixtures. Actual targeting,
 // key/touch actions, mounted tool contact, mesh edits and saves are not mocked.
-test('Terr-A hand and shovel collection both change picked ground and survive reload', async ({
-  page,
-}, info) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  const raw = Buffer.alloc(128 * 128 * 2);
-  for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
-  await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
-    r.fulfill({ body: raw, contentType: 'application/octet-stream' })
-  );
-  await page.goto('/?quality=' + (info.project.use.hasTouch ? 'low' : 'balanced'));
-  await page.getByRole('button', { name: /^play/i }).first().click();
-  await ready(page);
-  await page.waitForFunction(() => {
-    const s = (window as any).__GAME_DEBUG__.getState(),
-      p = s.playerPosition;
-    const ground = p && window.terrainManager!.sampleHeightAtEngine(p.x, p.z)?.y;
-    return ground !== undefined && Math.abs(p.y - ground - 0.89) < 0.2;
-  });
-  await page.evaluate(async () => {
-    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
-      .$pinia._s;
-    const inv = stores.get('inventory');
-    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('shovel'));
-    await inv.moveItem(inv.currentPlayerId, inv.getItemById('shovel').stackId, {
-      type: 'hotbar',
-      index: 0,
+for (const boundary of [false, true])
+  test(`Terr-A hand and shovel collection ${boundary ? 'across a four-patch corner' : 'inside a patch'} change ground and survive reload`, async ({
+    page,
+  }, info) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const raw = Buffer.alloc(128 * 128 * 2);
+    for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+    await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
+      r.fulfill({ body: raw, contentType: 'application/octet-stream' })
+    );
+    if (boundary)
+      await page.addInitScript(() => {
+        if (!localStorage.getItem('playerGlobalPosition'))
+          localStorage.setItem(
+            'playerGlobalPosition',
+            JSON.stringify({
+              position: { x: 3840.5 / 18432, z: 3838.4 / 9216 },
+              timestamp: Date.now(),
+            })
+          );
+      });
+    await page.goto('/?quality=' + (info.project.use.hasTouch ? 'low' : 'balanced'));
+    await page.getByRole('button', { name: /^play/i }).first().click();
+    await ready(page);
+    await page.waitForFunction(() => {
+      const s = (window as any).__GAME_DEBUG__.getState(),
+        p = s.playerPosition;
+      const ground = p && window.terrainManager!.sampleHeightAtEngine(p.x, p.z)?.y;
+      return ground !== undefined && Math.abs(p.y - ground - 0.89) < 0.2;
     });
-    const p = stores.get('production').data;
-    (window as any).__regolithReview = {
-      stores,
-      baseline: JSON.parse(
-        JSON.stringify({
+    await page.evaluate(async () => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      const inv = stores.get('inventory');
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('shovel'));
+      await inv.moveItem(inv.currentPlayerId, inv.getItemById('shovel').stackId, {
+        type: 'hotbar',
+        index: 0,
+      });
+      const p = stores.get('production').data;
+      (window as any).__regolithReview = {
+        stores,
+        baseline: JSON.parse(
+          JSON.stringify({
+            excavation: p.excavation ?? null,
+            ore: p.ore ?? null,
+            spent: p.groundSpent,
+            capacity: p.groundCapacity,
+          })
+        ),
+        phases: [],
+      };
+    });
+    const empty = page.getByRole('button', { name: 'Empty hands (0)', exact: true });
+    if (info.project.use.hasTouch) await empty.tap();
+    else await empty.click();
+    for (const tool of ['hand', 'shovel']) {
+      if (tool === 'shovel') {
+        const slot = page.locator(
+          '.hotbar-container:not(.inventory-mode) [data-inventory-index="0"]'
+        );
+        if (info.project.use.hasTouch) await slot.tap();
+        else await slot.click();
+        await expect
+          .poll(() =>
+            page.evaluate(
+              () => (window as any).__regolithReview.stores.get('inventory').loadout.hand?.id
+            )
+          )
+          .toBe('shovel');
+      }
+      await page.evaluate((tool) => {
+        (window as any).camera.meshHead.rotation.x = 0.88;
+      }, tool);
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            (window as any).__regolithReview.stores
+              .get('player')
+              .interactions.map((a: any) => a.text)
+              .join('|')
+          )
+        )
+        .toMatch(tool === 'hand' ? /Collect Regolith/ : /Dig.*\+1/);
+      if (tool === 'hand') {
+        const capacity = await page.evaluate(() => {
+          const inv = (window as any).__regolithReview.stores.get('inventory');
+          const old = inv.maxInventorySize;
+          inv.maxInventorySize = 0;
+          return old;
+        });
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              (window as any).__regolithReview.stores
+                .get('player')
+                .interactions.map((a: any) => a.text)
+                .join('|')
+            )
+          )
+          .toContain('Inventory full');
+        await page.screenshot({ path: info.outputPath('hand-full-pack.png') });
+        const beforeCount = await count(page);
+        await page.keyboard.press('KeyF');
+        expect(await count(page)).toBe(beforeCount);
+        await page.evaluate(
+          (value) =>
+            ((window as any).__regolithReview.stores.get('inventory').maxInventorySize = value),
+          capacity
+        );
+        await expect
+          .poll(() =>
+            page.evaluate(() =>
+              (window as any).__regolithReview.stores
+                .get('player')
+                .interactions.map((a: any) => a.text)
+                .join('|')
+            )
+          )
+          .toContain('Collect Regolith');
+      }
+      const controls = await page.locator('button').evaluateAll((nodes) =>
+        nodes
+          .filter(
+            (el) =>
+              /^(Collect|Dig|Raise|Flatten|Smooth|Inventory full)/.test(
+                (el.textContent ?? '').trim()
+              ) && el.getBoundingClientRect().width > 0
+          )
+          .map((el) => {
+            const r = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+            return {
+              text: el.textContent?.trim(),
+              disabled: (el as HTMLButtonElement).disabled,
+              x: r.x,
+              y: r.y,
+              width: r.width,
+              height: r.height,
+              centerHit: !!hit && (hit === el || el.contains(hit)),
+            };
+          })
+      );
+      fs.writeFileSync(info.outputPath(`${tool}-controls.json`), JSON.stringify(controls, null, 2));
+      if (info.project.use.hasTouch)
+        for (const c of controls) {
+          expect(c.width).toBeGreaterThanOrEqual(44);
+          expect(c.height).toBeGreaterThanOrEqual(44);
+          expect(c.centerHit).toBe(true);
+        }
+      await page.waitForTimeout(800);
+      await page.evaluate(() => {
+        const root = document.querySelector('[data-testid="reward-flare"]')!;
+        const seen: string[] = [];
+        (window as any).__rewardFlares = seen;
+        const observer = new MutationObserver(() => {
+          root
+            .querySelectorAll('[data-testid="xp-flare"]')
+            .forEach((el) => seen.push(el.textContent || ''));
+          root
+            .querySelectorAll('[data-testid="resource-flare"] [data-item-id]')
+            .forEach((el) => seen.push(el.getAttribute('data-item-id') || ''));
+        });
+        observer.observe(root, { childList: true, subtree: true });
+        (window as any).__rewardObserver = observer;
+      });
+      const before = await capture(page, tool);
+      await page.screenshot({ path: info.outputPath(`${tool}-before.png`) });
+      if (info.project.use.hasTouch)
+        await page
+          .getByRole('button', { name: tool === 'hand' ? /^Collect Regolith/ : /^Dig.*\+1/ })
+          .tap();
+      else await page.keyboard.press('KeyF');
+      await expect.poll(() => count(page), { timeout: 15000 }).toBe(before.count + 1);
+      await expect
+        .poll(() => page.evaluate(() => (window as any).__rewardFlares))
+        .toEqual(expect.arrayContaining(['+1 XP', 'regolith']));
+      await page.evaluate(() => (window as any).__rewardObserver.disconnect());
+      const after = await measure(page, tool);
+      fs.writeFileSync(
+        info.outputPath(`${tool}-physical.json`),
+        JSON.stringify({ before, after }, null, 2)
+      );
+      expect(after.changed.length).toBeGreaterThan(0);
+      if (boundary)
+        expect(new Set(after.changed.map((v: any) => v.key)).size).toBeGreaterThanOrEqual(2);
+      expect(Math.min(...after.changed.map((v: any) => v.after - v.before))).toBeLessThan(-0.05);
+      expect(after.rayHeight).toBeLessThan(before.rayHeight - 0.02);
+      await page.screenshot({ path: info.outputPath(`${tool}-after.png`) });
+    }
+    const saved = await page.evaluate(async () => {
+      const r = (window as any).__regolithReview,
+        p = r.stores.get('production').data;
+      const byChunk = new Map<string, any[]>();
+      for (const phase of r.phases)
+        for (const c of phase.changed) {
+          const a = byChunk.get(c.key) ?? [];
+          a.push(c);
+          byChunk.set(c.key, a);
+        }
+      // Read the actual native-height IndexedDB transaction, not just the Pinia cache.
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const q = indexedDB.open('game-terrain', 1);
+        q.onsuccess = () => resolve(q.result);
+        q.onerror = () => reject(q.error);
+      });
+      const native = [] as any[];
+      for (const [key, changes] of byChunk) {
+        const record = await new Promise<any>((resolve, reject) => {
+          const q = db.transaction('terrain-chunks').objectStore('terrain-chunks').get(key);
+          q.onsuccess = () => resolve(q.result);
+          q.onerror = () => reject(q.error);
+        });
+        const mesh = window.terrainManager!.loadedChunks.get(key)!.getMesh()!,
+          positions = mesh.getVerticesData('position')!;
+        for (const c of changes) {
+          const x = c.vertex % c.resolution,
+            z = Math.floor(c.vertex / c.resolution),
+            v = record?.vertexData.find((v: any) => v.x === x && v.y === z);
+          if (!v) throw Error('Native edit not persisted');
+          native.push({
+            key,
+            vertex: c.vertex,
+            height: positions[c.vertex * 3 + 1],
+            savedHeight: v.height,
+          });
+        }
+      }
+      db.close();
+      return {
+        native,
+        items: JSON.parse(JSON.stringify(r.stores.get('inventory').items)),
+        baseline: r.baseline,
+        ledger: {
           excavation: p.excavation ?? null,
           ore: p.ore ?? null,
           spent: p.groundSpent,
           capacity: p.groundCapacity,
-        })
-      ),
-      phases: [],
-    };
-  });
-  const empty = page.getByRole('button', { name: 'Empty hands (0)', exact: true });
-  if (info.project.use.hasTouch) await empty.tap();
-  else await empty.click();
-  for (const tool of ['hand', 'shovel']) {
-    if (tool === 'shovel') {
-      const slot = page.locator(
-        '.hotbar-container:not(.inventory-mode) [data-inventory-index="0"]'
-      );
-      if (info.project.use.hasTouch) await slot.tap();
-      else await slot.click();
-      await expect
-        .poll(() =>
-          page.evaluate(
-            () => (window as any).__regolithReview.stores.get('inventory').loadout.hand?.id
-          )
-        )
-        .toBe('shovel');
-    }
-    await page.evaluate((tool) => {
-      (window as any).camera.meshHead.rotation.x = tool === 'hand' ? 0.7 : 0.88;
-    }, tool);
-    await expect
-      .poll(() =>
-        page.evaluate(() =>
-          (window as any).__regolithReview.stores
-            .get('player')
-            .interactions.map((a: any) => a.text)
-            .join('|')
-        )
-      )
-      .toMatch(tool === 'hand' ? /Collect Regolith/ : /Dig.*\+1/);
-    await page.waitForTimeout(800);
-    await page.evaluate(() => {
-      const root = document.querySelector('[data-testid="reward-flare"]')!;
-      const seen: string[] = [];
-      (window as any).__rewardFlares = seen;
-      const observer = new MutationObserver(() => {
-        root.querySelectorAll('[data-testid="xp-flare"]').forEach((el) => seen.push(el.textContent || ''));
-        root.querySelectorAll('[data-testid="resource-flare"] [data-item-id]').forEach((el) => seen.push(el.getAttribute('data-item-id') || ''));
-      });
-      observer.observe(root, { childList: true, subtree: true });
-      (window as any).__rewardObserver = observer;
+        },
+        phases: r.phases,
+      };
     });
-    const before = await capture(page, tool);
-    await page.screenshot({ path: info.outputPath(`${tool}-before.png`) });
-    if (info.project.use.hasTouch)
-      await page
-        .getByRole('button', { name: tool === 'hand' ? /^Collect Regolith/ : /^Dig.*\+1/ })
-        .tap();
-    else await page.keyboard.press('KeyF');
-    await expect.poll(() => count(page), { timeout: 15000 }).toBe(before.count + 1);
-    await expect.poll(() => page.evaluate(() => (window as any).__rewardFlares)).toEqual(expect.arrayContaining(['+1 XP', 'regolith']));
-    await page.evaluate(() => (window as any).__rewardObserver.disconnect());
-    const after = await measure(page, tool);
+    for (const v of saved.native) expect(v.savedHeight).toBeCloseTo(v.height, 5);
+    expect(saved.ledger).toEqual(saved.baseline);
+    expect(await count(page)).toBe(2);
+    await page.reload();
+    await page.getByRole('button', { name: /^play/i }).first().click();
+    await ready(page);
+    const restored = await page.evaluate((saved) => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s,
+        p = stores.get('production').data;
+      return {
+        items: JSON.parse(JSON.stringify(stores.get('inventory').items)),
+        ledger: {
+          excavation: p.excavation ?? null,
+          ore: p.ore ?? null,
+          spent: p.groundSpent,
+          capacity: p.groundCapacity,
+        },
+        native: saved.native.map((v: any) => ({
+          ...v,
+          actual: window
+            .terrainManager!.loadedChunks.get(v.key)
+            ?.getMesh()
+            ?.getVerticesData('position')?.[v.vertex * 3 + 1],
+        })),
+      };
+    }, saved);
+    expect(restored.items).toEqual(saved.items);
+    expect(restored.ledger).toEqual(saved.baseline);
+    for (const v of restored.native) expect(v.actual).toBeCloseTo(v.height, 5);
+    await page.screenshot({ path: info.outputPath('after-reload.png') });
+    expect(errors).toEqual([]);
     fs.writeFileSync(
-      info.outputPath(`${tool}-physical.json`),
-      JSON.stringify({ before, after }, null, 2)
+      info.outputPath('collection-reload.json'),
+      JSON.stringify({ saved, restored, errors }, null, 2)
     );
-    expect(after.changed.length).toBeGreaterThan(0);
-    expect(Math.min(...after.changed.map((v: any) => v.after - v.before))).toBeLessThan(-0.05);
-    expect(after.rayHeight).toBeLessThan(before.rayHeight - 0.02);
-    await page.screenshot({ path: info.outputPath(`${tool}-after.png`) });
-  }
-  const saved = await page.evaluate(async () => {
-    const r = (window as any).__regolithReview,
-      p = r.stores.get('production').data;
-    const byChunk = new Map<string, any[]>();
-    for (const phase of r.phases)
-      for (const c of phase.changed) {
-        const a = byChunk.get(c.key) ?? [];
-        a.push(c);
-        byChunk.set(c.key, a);
-      }
-    // Read the actual native-height IndexedDB transaction, not just the Pinia cache.
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const q = indexedDB.open('game-terrain', 1);
-      q.onsuccess = () => resolve(q.result);
-      q.onerror = () => reject(q.error);
-    });
-    const native = [] as any[];
-    for (const [key, changes] of byChunk) {
-      const record = await new Promise<any>((resolve, reject) => {
-        const q = db.transaction('terrain-chunks').objectStore('terrain-chunks').get(key);
-        q.onsuccess = () => resolve(q.result);
-        q.onerror = () => reject(q.error);
-      });
-      const mesh = window.terrainManager!.loadedChunks.get(key)!.getMesh()!,
-        positions = mesh.getVerticesData('position')!;
-      for (const c of changes) {
-        const x = c.vertex % c.resolution,
-          z = Math.floor(c.vertex / c.resolution),
-          v = record?.vertexData.find((v: any) => v.x === x && v.y === z);
-        if (!v) throw Error('Native edit not persisted');
-        native.push({
-          key,
-          vertex: c.vertex,
-          height: positions[c.vertex * 3 + 1],
-          savedHeight: v.height,
-        });
-      }
-    }
-    db.close();
-    return {
-      native,
-      items: JSON.parse(JSON.stringify(r.stores.get('inventory').items)),
-      baseline: r.baseline,
-      ledger: {
-        excavation: p.excavation ?? null,
-        ore: p.ore ?? null,
-        spent: p.groundSpent,
-        capacity: p.groundCapacity,
-      },
-      phases: r.phases,
-    };
   });
-  for (const v of saved.native) expect(v.savedHeight).toBeCloseTo(v.height, 5);
-  expect(saved.ledger).toEqual(saved.baseline);
-  expect(await count(page)).toBe(2);
-  await page.reload();
-  await page.getByRole('button', { name: /^play/i }).first().click();
-  await ready(page);
-  const restored = await page.evaluate((saved) => {
-    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
-        .$pinia._s,
-      p = stores.get('production').data;
-    return {
-      items: JSON.parse(JSON.stringify(stores.get('inventory').items)),
-      ledger: {
-        excavation: p.excavation ?? null,
-        ore: p.ore ?? null,
-        spent: p.groundSpent,
-        capacity: p.groundCapacity,
-      },
-      native: saved.native.map((v: any) => ({
-        ...v,
-        actual: window
-          .terrainManager!.loadedChunks.get(v.key)
-          ?.getMesh()
-          ?.getVerticesData('position')?.[v.vertex * 3 + 1],
-      })),
-    };
-  }, saved);
-  expect(restored.items).toEqual(saved.items);
-  expect(restored.ledger).toEqual(saved.baseline);
-  for (const v of restored.native) expect(v.actual).toBeCloseTo(v.height, 5);
-  await page.screenshot({ path: info.outputPath('after-reload.png') });
-  expect(errors).toEqual([]);
-  fs.writeFileSync(
-    info.outputPath('collection-reload.json'),
-    JSON.stringify({ saved, restored, errors }, null, 2)
-  );
-});
 async function count(page: Page) {
   return page.evaluate(() => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
@@ -257,7 +343,30 @@ async function measure(page: Page, tool: string) {
     ray.length = 20;
     const hit = window.scene.pickWithRay(ray, (m) => m.metadata?.isTerrainChunk === true);
     if (!hit?.pickedPoint) throw Error('Sculpted collider disappeared');
-    const after = { tool, changed, rayHeight: hit.pickedPoint.y };
+    const borders = new Map<string, number[]>();
+    for (const [key, chunk] of window.terrainManager!.loadedChunks) {
+      const mesh = chunk.getMesh(),
+        p = mesh?.getVerticesData('position'),
+        n = chunk.getResolution();
+      if (!mesh || !p) continue;
+      for (let z = 0; z < n; z++)
+        for (let x = 0; x < n; x++)
+          if (x === 0 || z === 0 || x === n - 1 || z === n - 1) {
+            const i = (z * n + x) * 3,
+              k = `${(p[i] + mesh.position.x).toFixed(4)},${(p[i + 2] + mesh.position.z).toFixed(4)}`;
+            const ys = borders.get(k) ?? [];
+            ys.push(p[i + 1] + mesh.position.y);
+            borders.set(k, ys);
+          }
+    }
+    const seamError = Math.max(
+      0,
+      ...[...borders.values()]
+        .filter((a) => a.length > 1)
+        .map((a) => Math.max(...a) - Math.min(...a))
+    );
+    if (seamError > 0.0001) throw Error(`Native patch seam ${seamError}m`);
+    const after = { tool, changed, rayHeight: hit.pickedPoint.y, seamError };
     r.phases.push(after);
     return after;
   }, tool);

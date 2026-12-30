@@ -3,7 +3,13 @@ import { gasPipe } from './PipeMedia';
 import { routeShares, type Sink } from './BranchFlow';
 import { balanceTanks } from './TankBalance';
 import type { SiteLine } from '@/models/building/SitePlan';
-import { resourcePosition, type SpatialContext } from './Spatial';
+import {
+  regionalDistance,
+  worldPosition,
+  localPosition,
+  resourcePosition,
+  type SpatialContext,
+} from './Spatial';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 export const HOSE_RANGE = 18;
 export const MATURE_LITRES = 2;
@@ -53,6 +59,14 @@ export function surveyLocal(
   return survey(context ? resourcePosition(point, context) : point, spent);
 }
 export function surveySite(site: Site, spent: Quantities = {}, context?: SpatialContext) {
+  if (context?.engineOrigin.chart)
+    return surveyLocal(
+      site.globalPosition
+        ? localPosition(site.globalPosition, context.engineOrigin)
+        : site.position,
+      spent,
+      context
+    );
   const point =
     context && site.globalPosition
       ? {
@@ -78,6 +92,12 @@ export interface Circuit {
 }
 export function separation(a: Site['position'], b: Site['position']) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+export function siteSeparation(a: Site, b: Site, context?: SpatialContext) {
+  if (!context?.engineOrigin.chart) return separation(a.position, b.position);
+  const first = worldPosition(a, context.engineOrigin),
+    second = worldPosition(b, context.engineOrigin);
+  return Math.hypot(regionalDistance(first, second, context.engineOrigin), second.y - first.y);
 }
 export function routeWater(
   sites: readonly Site[],
@@ -145,7 +165,8 @@ export function routeWater(
         !spansById.has(JSON.stringify([a.id, b.id]))
       )
         continue;
-      const d = separation(a.position, b.position);
+      const d = siteSeparation(a,b,context);
+
       if (pipes.length && spansById.has(JSON.stringify([a.id, b.id]))) spans.push({ a, b, d: 0 });
       else if (d <= HOSE_RANGE) spans.push({ a, b, d });
     }
@@ -166,7 +187,7 @@ export function routeWater(
     let distance = Infinity;
     for (const h of hubs) {
       if (inlet && inlet !== h.id) continue;
-      const d = separation(h.position, bed.position);
+      const d = siteSeparation(h, bed, context);
       if ((dedicated.has(bed.id) || d <= HOSE_RANGE) && d < distance) {
         get(bed).source = h;
         distance = d;

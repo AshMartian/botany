@@ -77,7 +77,8 @@ beforeEach(async () => {
   vi.spyOn(Date, 'now').mockImplementation(() => time);
   previousOrigin = WorldManager.getGlobalPlayerPosition();
   previousManager = window.terrainManager;
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  // Engineering mesh fixtures below use legacy raster metric addresses.
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   engine = new NullEngine();
   scene = new Scene(engine);
   vi.stubGlobal('scene', scene);

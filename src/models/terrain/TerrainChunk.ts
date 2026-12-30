@@ -1,3 +1,6 @@
+import WorldManager from './WorldManager';
+import { unprojectTerrain, projectTerrain } from './PlanetTopology';
+import { loadPolarHeightRaster, samplePolarHeight } from './PolarHeightSampler';
 import { marsPatch } from './MarsPatch';
 import type { VolumeBrush } from './VolumeTypes';
 import {
@@ -41,6 +44,7 @@ import {
 } from './HeightmapParser';
 
 export default class TerrainChunk {
+  private readonly chart = WorldManager.terrainChart;
   private mesh: Mesh | null = null;
   private scree: Mesh | null = null;
   private screeDirty = true;
@@ -112,7 +116,8 @@ export default class TerrainChunk {
     this.mesh.isPickable = false;
 
     try {
-      const saved = (await this.terrainStore.loadPersistedChunk(this.key))?.baseGrid;
+      const saved = (await this.terrainStore.loadPersistedChunk(this.getPersistenceKey()))
+        ?.baseGrid;
       const heightmapData =
         saved instanceof Float32Array &&
         saved.length === this.resolution ** 2 &&
@@ -159,15 +164,43 @@ export default class TerrainChunk {
     }
   }
 
+  public getPersistenceKey(): string {
+    return this.chart === 'raster'
+      ? `${((this.x % 144) + 144) % 144}_${this.y}`
+      : `cap-aeqd-v1:${this.chart}:${this.key}`;
+  }
+
+  private geographicAt = (point: { x: number; z: number }) => unprojectTerrain(point, this.chart);
   private async fetchHeightmapData(): Promise<Float32Array> {
+    if (this.chart !== 'raster') {
+      const raster = await loadPolarHeightRaster();
+      const data = new Float32Array(this.resolution ** 2);
+      for (let z = 0; z < this.resolution; z++)
+        for (let x = 0; x < this.resolution; x++) {
+          const px =
+            x === this.resolution - 1
+              ? (this.x + 1) * this.size
+              : this.x * this.size + (x * this.size) / (this.resolution - 1);
+          const pz =
+            z === this.resolution - 1
+              ? (this.y + 1) * this.size
+              : this.y * this.size + (z * this.size) / (this.resolution - 1);
+          data[(this.resolution - 1 - z) * this.resolution + x] = samplePolarHeight(
+            this.geographicAt({ x: px, z: pz }),
+            raster
+          );
+        }
+      return data;
+    }
+
     // Validate chunk coordinates before fetching
-    if (this.x < 0 || this.x >= 144 || this.y < 0 || this.y >= 72) {
+    if (this.y < 0 || this.y >= 72) {
       console.error(`Invalid chunk coordinates: ${this.x},${this.y}`);
       throw new Error(`Invalid chunk coordinates: ${this.x},${this.y}`); // Throw error
     }
 
     try {
-      return await marsPatch(this.x, this.y);
+      return await marsPatch(((this.x % 144) + 144) % 144, this.y);
     } catch (error) {
       console.warn(
         `Heightmap fetch unavailable for chunk ${this.x},${this.y}; using procedural fallback:`,
@@ -212,7 +245,7 @@ export default class TerrainChunk {
       });
 
       // Apply any persisted height overrides from IndexedDB before syncing skirts & normals
-      const persisted = await this.terrainStore.loadPersistedChunk(this.key);
+      const persisted = await this.terrainStore.loadPersistedChunk(this.getPersistenceKey());
       if (persisted?.vertexData?.length) {
         let appliedOverrides = false;
         for (const v of persisted.vertexData) {
@@ -325,7 +358,8 @@ export default class TerrainChunk {
         this.splatResolution,
         this.size,
         origin,
-        inventory.polarSpent
+        inventory.polarSpent,
+        this.chart === 'raster' ? undefined : this.geographicAt
       );
       this.biome = plugin;
       plugin.heightScale = this.heightScale;
@@ -351,8 +385,10 @@ export default class TerrainChunk {
           )
             return;
           const p = inventory.lastPolarChange && normalizePolarPoint(inventory.lastPolarChange);
+          if (p && this.chart === 'raster') p.x += Math.round((origin.x - p.x) / 18432) * 18432;
           const pole = p && (p.z < POLAR_CELL_SIZE || p.z > 9216 - POLAR_CELL_SIZE);
           if (
+            this.chart === 'raster' &&
             p &&
             !pole &&
             (p.x < origin.x - POLAR_CELL_SIZE ||
@@ -361,14 +397,21 @@ export default class TerrainChunk {
               p.z > origin.z + this.size + POLAR_CELL_SIZE)
           )
             return;
-          this.polarMap?.update(buildPolarMask(origin, this.size, inventory.polarSpent));
+          this.polarMap?.update(
+            buildPolarMask(
+              origin,
+              this.size,
+              inventory.polarSpent,
+              this.chart === 'raster' ? undefined : this.geographicAt
+            )
+          );
         }
       );
 
       const positions = this.getMutablePositions();
       if (positions) bakeCavity(splatBuffer, this.splatResolution, positions, this.resolution);
       // Restore any persisted splat overrides (moss R / dug regolith G)
-      const persisted = await this.terrainStore.loadPersistedChunk(this.key);
+      const persisted = await this.terrainStore.loadPersistedChunk(this.getPersistenceKey());
       if (
         this.scene.isDisposed ||
         !this.mesh ||
@@ -486,7 +529,7 @@ export default class TerrainChunk {
     if (this.pendingSplatOverrides.size === 0) return;
     const overrides = Array.from(this.pendingSplatOverrides.values());
     this.pendingSplatOverrides.clear();
-    void this.terrainStore.updateSplatBatch(this.key, overrides).catch((error) => {
+    void this.terrainStore.updateSplatBatch(this.getPersistenceKey(), overrides).catch((error) => {
       console.error(`Failed to persist splat overrides for chunk ${this.key}:`, error);
     });
   }

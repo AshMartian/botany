@@ -1,3 +1,12 @@
+import { updateExcavationDetails } from './ExcavationDetailService';
+import {
+  geologyBounds,
+  registrationInChart,
+  registerSavedGeology,
+  geologyDiscoveries,
+} from '@/models/terrain/GeologyRegistration';
+import { geologyVoids } from '@/models/terrain/GeologyView';
+import { projectTerrain, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
 import { ExcavationFallView } from './ExcavationFallView';
 import {
   BACKHOE_STROKES,
@@ -17,7 +26,7 @@ import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
 import { cutRoots } from '@/models/biology/RootNetwork';
 import { excavationRoots, excavationSitePoint } from './ExcavationRoots';
-import { oreWorkPlan } from '@/models/terrain/OreWorkPlan';
+import { oreWorkPlan, selectOreWorkCursor } from '@/models/terrain/OreWorkPlan';
 import {
   candidatesNear,
   discoverOre,
@@ -28,9 +37,11 @@ import {
   type OreDeposit,
 } from '@/models/terrain/UndergroundOre';
 import {
+  engineToOre,
   activeOreFrame,
   orePointToEngine,
   orePointInFrame,
+  oreInActiveChart,
   oreToEngine,
   oreGeographicAddress,
   ORE_MIN_DRILL_DISTANCE,
@@ -149,7 +160,7 @@ export class ExcavationService {
   }
 
   /** Snapshot native grid sectors, aligned exactly with their original triangle edges. */
-  sectors(brush: VolumeBrush, state: ExcavationState): SavedVolumePatch[] {
+  sectors(brush: VolumeBrush, state: ExcavationState, ore?: OreDeposit): SavedVolumePatch[] {
     const manager = window.terrainManager;
     if (!this.ready || !manager) throw new Error('Terrain and excavation are still preparing.');
     const size = manager.getChunkSize(),
@@ -221,11 +232,120 @@ export class ExcavationService {
       }
     }
     for (const patch of patches) {
+      if (!patch.registration) {
+        const foreign = geologyVoids(state, patch, activeOreFrame(), this.surface)[0]?.patch as
+          | SavedVolumePatch
+          | undefined;
+        const registered = foreign?.registration ? foreign : ore;
+        if (registered?.registration) {
+          const r = registered.registration,
+            anchor = projectTerrain(r.geographic, activeOreFrame());
+          patch.registration = registrationInChart(
+            r,
+            activeOreFrame(),
+            this.surface(anchor.x, anchor.z) ?? r.surfaceY
+          );
+        }
+      }
       // A graded transit bore checks depth and cover cell by cell.
       if (!brush.axis && p.y - r < Math.max(...patch.heights) - MAX_DEPTH)
         throw new Error('24 m excavation depth reached. Open another workface.');
     }
     return patches;
+  }
+
+  private surface = (x: number, z: number): number | undefined => {
+    const e = orePointToEngine({ x, y: 0, z });
+    return window.terrainManager?.sampleHeightAtEngine(e.x, e.z)?.y;
+  };
+
+  private nativePatch(
+    cx: number,
+    cz: number,
+    gx: number,
+    gz: number,
+    state?: ExcavationState
+  ): SavedVolumePatch | null {
+    const manager = window.terrainManager,
+      frame = activeOreFrame();
+    if (!manager) return null;
+    const key = `${frame === 'raster' ? '' : `cap-aeqd-v1:${frame}:`}${cx}:${cz}:${gx}:${gz}`;
+    if (state?.patches[key]) return state.patches[key];
+    const chunk = manager.loadedChunks.get(manager.getChunkKey(cx, cz)),
+      mesh = chunk?.getMesh(),
+      positions = chunk?.getMutablePositions();
+    if (!chunk || !mesh?.isVisible || !positions || mesh.isDisposed()) return null;
+    const resolution = chunk.getResolution(),
+      size = manager.getChunkSize(),
+      step = size / (resolution - 1);
+    const nx = Math.min(SECTOR_CELLS + 1, resolution - gx),
+      nz = Math.min(SECTOR_CELLS + 1, resolution - gz),
+      heights: number[] = [];
+    for (let z = 0; z < nz; z++)
+      for (let x = 0; x < nx; x++)
+        heights.push(positions[((gz + z) * resolution + gx + x) * 3 + 1] + mesh.position.y);
+    return {
+      key,
+      ...(frame === 'raster' ? {} : { frame }),
+      chunkX: cx,
+      chunkZ: cz,
+      gridX: gx,
+      gridZ: gz,
+      resolution,
+      origin: { x: cx * size + gx * step, y: Math.min(...heights) - 32, z: cz * size + gz * step },
+      width: (nx - 1) * step,
+      depth: (nz - 1) * step,
+      nx,
+      nz,
+      heights,
+      cuts: [],
+    };
+  }
+
+  /** Loaded native sectors touched by saved air in any chart. No save mutation. */
+  private viewPatches(state?: ExcavationState): SavedVolumePatch[] {
+    const manager = window.terrainManager;
+    if (!manager) return [];
+    const chart = activeOreFrame(),
+      size = manager.getChunkSize(),
+      result = new Map<string, SavedVolumePatch>();
+    const origin = engineToOre({ x: 0, y: 0, z: 0 });
+    for (const source of Object.values(state?.patches ?? {})) {
+      if (!source.cuts.length && !source.settlements?.length) continue;
+      const bounds = geologyBounds(source, chart);
+      if (chart === 'raster') {
+        const copy =
+          Math.round((origin.x - (bounds.minX + bounds.maxX) / 2) / PLANET_WIDTH) * PLANET_WIDTH;
+        bounds.minX += copy;
+        bounds.maxX += copy;
+      }
+      for (const chunk of manager.loadedChunks.values()) {
+        const [cx, cz] = chunk.key.split(/[_:]/).map(Number);
+        if (
+          bounds.maxX <= cx * size ||
+          bounds.minX >= (cx + 1) * size ||
+          bounds.maxZ <= cz * size ||
+          bounds.minZ >= (cz + 1) * size
+        )
+          continue;
+        const step = size / (chunk.getResolution() - 1);
+        for (let gz = 0; gz < chunk.getResolution() - 1; gz += SECTOR_CELLS)
+          for (let gx = 0; gx < chunk.getResolution() - 1; gx += SECTOR_CELLS) {
+            if (
+              bounds.maxX <= cx * size + gx * step ||
+              bounds.minX >=
+                cx * size + Math.min(gx + SECTOR_CELLS, chunk.getResolution() - 1) * step ||
+              bounds.maxZ <= cz * size + gz * step ||
+              bounds.minZ >=
+                cz * size + Math.min(gz + SECTOR_CELLS, chunk.getResolution() - 1) * step
+            )
+              continue;
+            const patch = this.nativePatch(cx, cz, gx, gz, state);
+            if (patch) result.set(patch.key, patch);
+          }
+      }
+    }
+    return [...result.values()];
   }
 
   supports(
@@ -265,7 +385,8 @@ export class ExcavationService {
     radius: number,
     manual: boolean,
     id: string = crypto.randomUUID(),
-    axis?: VolumeBrush['axis']
+    axis?: VolumeBrush['axis'],
+    preferredOre?: string
   ) {
     const state = production.excavation ?? newExcavation();
     const reach = radius + (axis ? Math.hypot(axis.x, axis.y, axis.z) : 0);
@@ -280,8 +401,20 @@ export class ExcavationService {
     };
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
     const { bodies, regions, beforeOre } = this.oreRegions(production, center, reach);
-    const patches = this.sectors(brush, state);
-    const result = applyExcavation(state, patches, brush, manual, regions);
+    const patches = this.sectors(
+      brush,
+      state,
+      preferredOre ? bodies.get(preferredOre) : regions[0]
+    );
+    const result = applyExcavation(
+      state,
+      patches,
+      brush,
+      manual,
+      regions,
+      (patch) => geologyVoids(state, patch, activeOreFrame(), this.surface),
+      true
+    );
     const rootVolumes = new Map<string, number>();
     if (result.removedVolume > 1e-6) {
       const zones = excavationRoots(production.biology, center, reach);
@@ -298,6 +431,7 @@ export class ExcavationService {
       .filter((d) => (result.removedRegions[d.id] ?? 0) > 1e-6)
       .map((d) => bodies.get(d.id)!);
     const ore = discoverOre(structuredClone(beforeOre), touched);
+    registerSavedGeology({ excavation: result.state, ore });
     const oreItems: Partial<Record<OreItemId, number>> = {};
     for (const d of touched) {
       bankOre(ore, d.id, result.removedRegions[d.id]);
@@ -309,20 +443,23 @@ export class ExcavationService {
   oreRegions(production: ProductionState, center: VolumeBrush['center'], radius: number) {
     const beforeOre = production.ore ?? newOreState();
     const bodies = new Map<string, OreDeposit>(
-      candidatesNear(
-        center,
-        radius,
-        (x, z) => {
-          const engine = orePointToEngine({ x, y: 0, z });
-          return window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y ?? null;
-        },
-        activeOreFrame()
+      geologyDiscoveries(
+        production,
+        candidatesNear(
+          center,
+          radius,
+          (x, z) => {
+            const engine = orePointToEngine({ x, y: 0, z });
+            return window.terrainManager?.sampleHeightAtEngine(engine.x, engine.z)?.y ?? null;
+          },
+          activeOreFrame()
+        )
       ).map((d) => [d.id, { ...d, geographicCenter: oreGeographicAddress(d.center) }])
     );
     for (const d of Object.values(beforeOre.deposits)) bodies.set(d.id, d);
     const regions = [...bodies.values()]
-      .filter((d) => (d.frame ?? 'raster') === activeOreFrame() && d.spent < d.capacity)
-      .map((d) => ({ ...d, center: orePointInFrame(d.center, d.frame, center) }))
+      .filter((d) => d.spent < d.capacity)
+      .map((d) => ({ ...d, center: oreInActiveChart(d) }))
       .filter(
         (d) =>
           Math.hypot(d.center.x - center.x, d.center.y - center.y, d.center.z - center.z) <
@@ -503,14 +640,16 @@ export class ExcavationService {
     if (!deposit || !production.ore) return { status: 'Survey and assign an underground deposit' };
     if (deposit.spent >= deposit.capacity)
       return { status: 'Ore reserve exhausted · survey a replacement vein' };
-    if (!oreToEngine(deposit)) return { status: 'Travel back to this deposit’s terrain region' };
+    const target = oreToEngine(deposit);
+    if (!target || window.terrainManager?.sampleHeightAtEngine(target.x, target.z)?.y === undefined)
+      return { status: 'Load this worksite’s terrain before drilling or collecting rubble' };
     const p = excavationSitePoint(site),
-      localDeposit = { ...deposit, center: orePointInFrame(deposit.center, deposit.frame, p) },
+      localDeposit = { ...deposit, center: oreInActiveChart(deposit) },
       distance = Math.hypot(p.x - localDeposit.center.x, p.z - localDeposit.center.z);
     if (
       distance < ORE_MIN_DRILL_DISTANCE ||
       distance > ORE_DRILL_RANGE ||
-      Math.abs(p.y - deposit.center.y) > ORE_DRILL_RANGE
+      Math.abs(p.y - localDeposit.center.y) > ORE_DRILL_RANGE
     )
       return { status: 'Ore vein out of reach · place Terr-C 6–24 m beside its marker' };
     const name = deposit.itemId === 'iron_ore' ? 'Iron Ore' : 'Silica Ore';
@@ -519,6 +658,7 @@ export class ExcavationService {
         itemId: deposit.itemId,
         status: `Collected ${name} · ${deposit.capacity - deposit.spent} units remain`,
       };
+    selectOreWorkCursor(unit, deposit, activeOreFrame());
     const plan = oreWorkPlan(p, localDeposit);
     // One powered stroke has one visual destination, including already clear rock.
     const index = unit.oreCursor ?? 0,
@@ -530,7 +670,9 @@ export class ExcavationService {
         stroke.center,
         stroke.radius,
         false,
-        `ore:${deposit.id}:${site.id}:${index}`
+        `ore:${deposit.id}:${site.id}:${index}`,
+        undefined,
+        deposit.id
       );
       if (cut.removedVolume <= 1e-6) {
         unit.oreCursor = index + 1;
@@ -672,8 +814,7 @@ export class ExcavationService {
     const live = new Set<string>();
     const nativeTops = new Set<string>();
     const byMesh = new Map<Mesh, SavedVolumePatch[]>();
-    for (const patch of Object.values(state?.patches ?? {})) {
-      if ((patch.frame ?? 'raster') !== activeOreFrame()) continue;
+    for (const patch of this.viewPatches(state)) {
       const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
       const base = chunk?.getMesh();
       if (!base || !base.isVisible || base.isDisposed()) continue;
@@ -704,12 +845,13 @@ export class ExcavationService {
         group.push(patch);
         byMesh.set(base, group);
       }
-      const sig = JSON.stringify(patch);
+      const voids = geologyVoids(state, patch, activeOreFrame(), this.surface);
+      const sig = JSON.stringify([patch, voids]);
       let entry = this.meshes.get(patch.key);
       const refreshNativeNormals = !entry || entry.signature !== sig || chunks !== this.lastChunks;
       if (!entry || entry.signature !== sig) {
         // Build first; failure never removes the existing solid surface.
-        const data = buildVolumePatch(patch);
+        const data = buildVolumePatch(patch, voids);
         const mesh = new Mesh(`volumetric-terrain:${patch.key}`, this.scene);
         const vd = new VertexData();
         vd.positions = data.positions;
@@ -764,6 +906,7 @@ export class ExcavationService {
         vd.uvs = uvs;
         vd.applyToMesh(mesh);
         mesh.setVerticesData('tbCutDepth', cutDepth, false, 1);
+        mesh.setVerticesData('tbOcclusion', new Float32Array(cutDepth.length).fill(1), false, 1);
         mesh.setVerticesData(
           'tbOreWeights',
           new Float32Array((data.positions.length / 3) * 2),
@@ -776,6 +919,9 @@ export class ExcavationService {
         mesh.receiveShadows = base.receiveShadows;
         mesh.metadata = {
           volumetricTerrain: true,
+          volumeOriginX: patch.origin.x,
+          volumeOriginZ: patch.origin.z,
+          volumeFrame: activeOreFrame(),
           volumeWidth: patch.width,
           volumeDepth: patch.depth,
           patchKey: patch.key,
@@ -925,6 +1071,15 @@ export class ExcavationService {
         .flatMap((p) => p.settlements ?? []),
       this.material,
       this.lastOrigin !== '' && originKey !== this.lastOrigin
+    );
+    this.scene.metadata = {
+      ...this.scene.metadata,
+      excavationSurfaces: [...this.meshes.values()].map((e) => e.mesh),
+    };
+    updateExcavationDetails(
+      this.scene,
+      [...this.meshes.values()].map((e) => e.mesh),
+      (x, z) => manager.sampleHeightAtEngine(x, z)?.y
     );
     this.lastLedger = state;
     this.lastState = signature;

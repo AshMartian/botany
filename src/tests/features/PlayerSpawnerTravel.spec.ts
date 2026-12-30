@@ -106,11 +106,12 @@ describe('Atlas transfer loading registration and cleanup', () => {
     expect(display).toHaveBeenCalledOnce();
     expect(hide).toHaveBeenCalledOnce();
     expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual(target.asArray());
-    expect(terrain.loadChunk).toHaveBeenCalledExactlyOnceWith(3, 4);
+    const grid = WorldManager.getChunkCoordinates(target);
+    expect(terrain.loadChunk).toHaveBeenCalledExactlyOnceWith(grid.x, grid.y);
     expect(player.position.asArray()).toEqual([0, 52, 0]);
     expect(terrain.lockForTeleport).toHaveBeenCalledWith(true);
     await vi.advanceTimersByTimeAsync(100);
-    expect(terrain.loadSurroundingChunksAsync).toHaveBeenCalledExactlyOnceWith(3, 4);
+    expect(terrain.loadSurroundingChunksAsync).toHaveBeenCalledExactlyOnceWith(grid.x, grid.y);
     expect(terrain.lockForTeleport).toHaveBeenLastCalledWith(false);
     expect(terrain.hasInitialized).toBe(true);
     expect(JSON.parse(localStorage.getItem('playerGlobalPosition')!).position).toEqual({

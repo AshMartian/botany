@@ -149,7 +149,8 @@ describe('real ore automation and physical delivery', () => {
     setActivePinia(createPinia());
     oldManager = window.terrainManager;
     oldOrigin = WorldManager.getGlobalPlayerPosition();
-    WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+    // Engineering mesh fixtures below use legacy raster metric addresses.
+    WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
     engine = new NullEngine();
     scene = new Scene(engine);
     chunks = new Map();

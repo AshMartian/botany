@@ -176,7 +176,11 @@ export async function showWorksite(scene: Scene, site: Worksite) {
   // Bridge the air beneath the tilted solar rack. This pick-only mesh shares the
   // worksite transform and lifetime and never participates in physics or drawing.
   if (b.blueprintId === 'solar_array_01') {
-    const aim = MeshBuilder.CreateBox('site-solar-aim', { width: 3.05, depth: 1.58, height: 1.88 }, scene);
+    const aim = MeshBuilder.CreateBox(
+      'site-solar-aim',
+      { width: 3.05, depth: 1.58, height: 1.88 },
+      scene
+    );
     aim.parent = root;
     aim.position.y = 0.96;
     aim.isVisible = aim.isPickable = aim.checkCollisions = false;
@@ -193,7 +197,7 @@ export async function showWorksite(scene: Scene, site: Worksite) {
   let last = -1;
   return {
     update(current: Worksite) {
-      const position = localBuilding(current, WorldManager.getGlobalPlayerPosition()).position;
+      const position = localBuilding(current, WorldManager.getSpatialOrigin()).position;
       root.position.copyFromFloats(position.x, position.y, position.z);
       const { fraction } = progressOf(current);
       const level = fraction === 0 ? start - 0.05 : start + (end - start) * fraction;
@@ -247,7 +251,7 @@ export function startWorksites(scene: Scene) {
       }
     if (!sites) return;
     for (const [id, site] of Object.entries(sites)) {
-      const position = localBuilding(site, WorldManager.getGlobalPlayerPosition()).position;
+      const position = localBuilding(site, WorldManager.getSpatialOrigin()).position;
       if (!window.terrainManager?.sampleHeightAtEngine(position.x, position.z)) {
         displays.get(id)?.display?.dispose();
         displays.delete(id);

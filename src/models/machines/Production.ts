@@ -1,7 +1,9 @@
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
 import { settleGoalDelivery } from './GoalFreight';
-import { advanceOreTarget } from './OreTargets';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
+import { chartAt, projectTerrain, unprojectTerrain } from '@/models/terrain/PlanetTopology';
+import { registerSavedGeology } from '@/models/terrain/GeologyRegistration';
+import { advanceOreTarget, ORE_CYCLE_SECONDS } from './OreTargets';
 import {
   advanceBoreFreight,
   BORE_SERVICE_WH,
@@ -106,7 +108,7 @@ import {
   validGroundMotionDynamics,
   type CargoPort,
 } from './HaulJob';
-import { worldPosition, type Point2 } from './Spatial';
+import { regionalDistance, worldPosition, type Point2 } from './Spatial';
 import {
   activeFreight,
   assignFreight,
@@ -131,6 +133,12 @@ function deferPickup(unit: ProductionUnit, reason: string) {
 
 export interface ProductionSite {
   upgradeLevel?: number;
+  legacyCapAnchor?: {
+    referenceOrigin?: { x: number; z: number };
+    position: { x: number; y: number; z: number };
+    globalPosition: { x: number; y: number; z: number };
+  };
+
   parentDomeId?: string;
   floorPlan?: FloorPlan;
   lineage?: Lineage;
@@ -198,6 +206,8 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   oreDepositId?: string;
   oreCursor?: number;
   drill?: OreDrill;
+  oreCursorFrame?: 'raster' | 'north' | 'south';
+  oreCursors?: Partial<Record<'raster' | 'north' | 'south', number>>;
   maintenanceTarget?: string;
   maintenanceProgress?: number;
 }
@@ -219,6 +229,8 @@ export interface ProductionState {
   units: Record<string, ProductionUnit>;
   groundSpent: Record<string, number>;
   groundCapacity?: Record<string, number>;
+  groundAliases?: Record<string, string>;
+  capReferenceVersion?: 2;
   completed: Record<string, number>;
   hauled: number;
   flightDeck?: { fuel: number; dispatch: boolean; flights: number; lastFlight?: string };
@@ -285,10 +297,16 @@ export function recipeInputs(recipeId: string): Record<string, number> {
 export function groundDeposit(
   site: ProductionSite,
   spent: Record<string, number>,
-  capacities: Record<string, number> = {}
+  capacities: Record<string, number> = {},
+  aliases: Record<string, string> = {}
 ) {
   const point = site.globalPosition ?? site.position;
-  const key = `regolith-v1:${Math.floor(point.x / 12)}:${Math.floor(point.z / 12)}`;
+  let key = `regolith-v1:${Math.floor(point.x / 12)}:${Math.floor(point.z / 12)}`;
+  const visited = new Set<string>();
+  while (aliases[key] && !visited.has(key)) {
+    visited.add(key);
+    key = aliases[key];
+  }
   const capacity =
     capacities[key] ??
     (Object.hasOwn(spent, key) ? LEGACY_REGOLITH_CELL_CAPACITY : REGOLITH_CELL_CAPACITY);
@@ -420,6 +438,59 @@ export function advanceProduction(
 ): void {
   finishBuildFreight(state, sites);
   const docks = constructionPorts(state, sites);
+  // Migrate positions only. Cargo, energy and finite resource counters are never replenished.
+  if (navigation?.ground.frame)
+    for (const site of sites) {
+      const backup = site.legacyCapAnchor;
+      if (!backup) continue;
+      const oldOrigin = {
+          x: backup.globalPosition.x - backup.position.x,
+          z: backup.globalPosition.z - backup.position.z,
+        },
+        chart = chartAt(oldOrigin),
+        plane = projectTerrain(oldOrigin, chart);
+      const motion = state.units[site.id]?.motion;
+      const reference = backup.referenceOrigin ?? oldOrigin,
+        target = projectTerrain(reference, chart);
+      if (
+        motion &&
+        (motion.surfaceFrameVersion !== 2 || (!state.capReferenceVersion && backup.referenceOrigin))
+      ) {
+        const wasGeographic = motion.surfaceFrameVersion === 2;
+        const convert = (p: { x: number; y: number; z: number }) => {
+          const previous = wasGeographic ? projectTerrain(p, chart) : null;
+          const legacy = previous
+            ? { x: oldOrigin.x + previous.x - plane.x, z: oldOrigin.z + previous.z - plane.z }
+            : p;
+          return {
+            ...unprojectTerrain(
+              { x: target.x + legacy.x - reference.x, z: target.z + legacy.z - reference.z },
+              chart
+            ),
+            y: p.y,
+          };
+        };
+        motion.position = convert(motion.position);
+        motion.path = motion.path.map(convert);
+        motion.surfaceFrameVersion = 2;
+      }
+      if (site.blueprintId === 'excavator_01' && site.globalPosition) {
+        const oldKey = groundDeposit(
+          { ...site, globalPosition: backup.globalPosition },
+          state.groundSpent,
+          state.groundCapacity,
+          state.groundAliases
+        ).key;
+        const key = groundDeposit(
+          site,
+          state.groundSpent,
+          state.groundCapacity,
+          state.groundAliases
+        ).key;
+        if (key !== oldKey) (state.groundAliases ??= {})[key] ??= oldKey;
+      }
+    }
+  if (navigation?.ground.frame) state.capReferenceVersion = 2;
   const live = new Map([...sites, ...docks].map((s) => [s.id, s]));
   // Claim local inlet stock before an external belt or an earlier-sorted
   // rover can pick it up. Paused machines retain existing loads only.
@@ -532,9 +603,10 @@ export function advanceProduction(
               'hauler_01',
             ].includes(s.blueprintId) &&
             (state.units[s.id]?.condition ?? 100) < 75 &&
-            Math.hypot(
-              (state.units[s.id]?.motion?.position ?? worldPosition(s, origin)).x - center.x,
-              (state.units[s.id]?.motion?.position ?? worldPosition(s, origin)).z - center.z
+            regionalDistance(
+              state.units[s.id]?.motion?.position ?? worldPosition(s, origin),
+              center,
+              origin
             ) <= 18
         )
         .sort(
@@ -856,7 +928,7 @@ export function advanceProduction(
         site.blueprintId === 'excavator_01' ? 'regolith' : polarSurfaceAt(point, polar).kind;
       const deposit =
         kind === 'regolith'
-          ? groundDeposit(site, state.groundSpent, state.groundCapacity)
+          ? groundDeposit(site, state.groundSpent, state.groundCapacity, state.groundAliases)
           : kind
             ? polarDepositAt(point, kind, polar)
             : null;
@@ -1033,6 +1105,27 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Invalid quarry capacity ledger.');
   if (state.refineryReceipt !== undefined && typeof state.refineryReceipt !== 'string')
     throw new Error('Invalid refinery water receipt.');
+  if (state.groundAliases !== undefined) {
+    if (
+      !record(state.groundAliases) ||
+      Object.entries(state.groundAliases).some(
+        ([key, value]) =>
+          !/^regolith-v1:-?\d+:-?\d+$/.test(key) ||
+          typeof value !== 'string' ||
+          !/^regolith-v1:-?\d+:-?\d+$/.test(value)
+      )
+    )
+      throw new Error('Invalid quarry address migration.');
+    for (const key of Object.keys(state.groundAliases)) {
+      const visited = new Set<string>();
+      let next: string | undefined = key;
+      while (next) {
+        if (visited.has(next)) throw new Error('Cyclic quarry address migration.');
+        visited.add(next);
+        next = state.groundAliases[next];
+      }
+    }
+  }
   if (
     state.waterCredits !== undefined &&
     (!record(state.waterCredits) ||
@@ -1206,11 +1299,31 @@ export function restoreProduction(value: unknown): ProductionState {
     )
       throw new Error('Invalid rover cargo.');
   }
+  for (const unit of Object.values(state.units)) {
+    if (
+      unit.oreCursorFrame !== undefined &&
+      !['raster', 'north', 'south'].includes(unit.oreCursorFrame)
+    )
+      throw Error('Invalid ore work frame.');
+    if (
+      unit.oreCursors !== undefined &&
+      (!record(unit.oreCursors) ||
+        Object.entries(unit.oreCursors).some(
+          ([frame, n]) =>
+            !['raster', 'north', 'south'].includes(frame) ||
+            !Number.isSafeInteger(n) ||
+            n < 0 ||
+            n > 512
+        ))
+    )
+      throw Error('Invalid ore work cursors.');
+  }
   for (const [id, unit] of Object.entries(state.units))
     if (!validBoreFreight(state, id, unit))
       throw new Error('Invalid underground haul. Bore and cargo retained for recovery.');
   for (const ledger of [state.groundSpent, state.completed])
     if (Object.values(ledger).some((q) => !amount(q) || !Number.isInteger(q)))
       throw new Error('Invalid production ledger.');
+  registerSavedGeology(state);
   return state;
 }

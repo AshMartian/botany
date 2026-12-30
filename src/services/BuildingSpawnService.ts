@@ -1,4 +1,5 @@
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
+import * as requireTopology from '@/models/terrain/PlanetTopology';
 import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
 import { animateBiosphere } from './BiosphereView';
 import { homePlanters } from '@/models/biology/HomePlanters';
@@ -23,23 +24,56 @@ export default class BuildingSpawnService {
   private static spawnedRoots = new Map<string, TransformNode>();
   private static pendingSpawns = new Map<string, symbol>();
 
+  /** Version the known legacy local cap layout once; never invent an origin for unanchored saves. */
+  static migrateCapAnchor(site: PlacedBuildingData): boolean {
+    if (
+      !site.globalPosition ||
+      (site.surfaceFrameVersion === 2 && !site.legacyCapAnchor) ||
+      site.legacyCapAnchor?.referenceOrigin
+    )
+      return false;
+    const { chartAt, projectTerrain, unprojectTerrain } = requireTopology;
+    const backup = site.legacyCapAnchor ?? {
+      position: { ...site.position },
+      globalPosition: { ...site.globalPosition },
+    };
+    const legacyOrigin = {
+        x: backup.globalPosition.x - backup.position.x,
+        z: backup.globalPosition.z - backup.position.z,
+      },
+      chart = chartAt(legacyOrigin);
+    if (chart === 'raster' || Math.hypot(backup.position.x, backup.position.z) > 2048) return false;
+    const pinned = useColonyStore().data.waterFrame?.origin;
+    const reference = pinned && chartAt(pinned) === chart ? pinned : legacyOrigin;
+    const origin = projectTerrain(reference, chart);
+    const point = unprojectTerrain(
+      {
+        x: origin.x + backup.globalPosition.x - reference.x,
+        z: origin.z + backup.globalPosition.z - reference.z,
+      },
+      chart
+    );
+    site.legacyCapAnchor = { ...backup, referenceOrigin: { ...reference } };
+    site.globalPosition = { ...point, y: site.globalPosition.y };
+    site.surfaceFrameVersion = 2;
+    return true;
+  }
+
   /** Rebase cached engine coordinates and meshes when prototype travel moves the world origin. */
   static rebaseBuildings(previousOrigin: Vector3): void {
-    const origin = WorldManager.getGlobalPlayerPosition();
     for (const building of useBuildingStore().placedBuildings) {
-      const position = building.globalPosition
-        ? WorldManager.toEngine(
-            new Vector3(
-              building.globalPosition.x,
-              building.globalPosition.y,
-              building.globalPosition.z
-            )
-          )
-        : new Vector3(
-            building.position.x + previousOrigin.x - origin.x,
-            building.position.y,
-            building.position.z + previousOrigin.z - origin.z
-          );
+      if (this.migrateCapAnchor(building))
+        void useBuildingStore()
+          .saveIrrigation([building.id])
+          .catch((error) => console.warn('Cap anchor save failed', error));
+      const { chartAt, projectTerrain, unprojectTerrain } = requireTopology;
+      const old = projectTerrain(previousOrigin, chartAt(previousOrigin));
+      const legacy = unprojectTerrain(
+        { x: old.x + building.position.x, z: old.z + building.position.z },
+        chartAt(previousOrigin)
+      );
+      const anchor = building.globalPosition ?? { ...legacy, y: building.position.y };
+      const position = WorldManager.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));
       building.position = { x: position.x, y: position.y, z: position.z };
       const root = this.spawnedRoots.get(building.id);
       if (root && !root.isDisposed()) {
@@ -50,25 +84,41 @@ export default class BuildingSpawnService {
     }
   }
 
+  /** Saved engine caches may belong to another chart until async mesh spawning completes. */
+  private static activeSupportPosition(site: PlacedBuildingData): Vector3 | null {
+    if (!site.globalPosition) {
+      return new Vector3(site.position.x, site.position.y, site.position.z);
+    }
+    const chart = requireTopology.chartAt(site.globalPosition);
+    if (chart !== WorldManager.terrainChart) return null;
+    // The original rectangular cap address is not a registered projected anchor yet.
+    if (chart !== 'raster' && site.surfaceFrameVersion !== 2) return null;
+    const anchor = site.globalPosition;
+    return WorldManager.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));
+  }
+
   private static repairLegacyAnchor(
     store: ReturnType<typeof useBuildingStore>,
     site: PlacedBuildingData
   ): boolean {
     if (site.anchorVersion === 2) return false;
+    const position = this.activeSupportPosition(site);
+    if (!position) return false;
     const foundation =
       site.blueprintId === 'terrain_pad_01'
         ? undefined
         : store.placedBuildings.find(
             (other) => other.id === site.foundationId && other.blueprintId === 'terrain_pad_01'
           );
+    const support = foundation ? this.activeSupportPosition(foundation) : position;
+    if (!support) return false;
     // Read a legacy foundation's support without marking it repaired: its own
     // mesh and durable record must be updated independently of save order.
     const base = foundation
       ? foundation.anchorVersion === 2
         ? foundation.position.y
-        : window.terrainManager?.sampleHeightAtEngine(foundation.position.x, foundation.position.z)
-            ?.y
-      : window.terrainManager?.sampleHeightAtEngine(site.position.x, site.position.z)?.y;
+        : window.terrainManager?.sampleHeightAtEngine(support.x, support.z)?.y
+      : window.terrainManager?.sampleHeightAtEngine(position.x, position.z)?.y;
     const height = base === undefined ? undefined : base + (foundation ? 0.32 : 0);
     if (height === undefined || !Number.isFinite(height)) return false;
     site.position.y = height;
@@ -95,6 +145,39 @@ export default class BuildingSpawnService {
       void store
         .saveIrrigation(repaired)
         .catch((error) => console.warn('Could not save repaired building anchors', error));
+  }
+
+  /** Keep already anchored cap structures on the same resampled support used by walking/picking. */
+  static reconcileCapGround(sample: (x: number, z: number) => { y: number } | null): void {
+    if (WorldManager.terrainChart === 'raster') return;
+    const store = useBuildingStore();
+    const changed: string[] = [];
+    const sites = [...store.placedBuildings].sort(
+      (a, b) => Number(!!a.foundationId) - Number(!!b.foundationId)
+    );
+    for (const site of sites) {
+      const position = this.activeSupportPosition(site);
+      if (!position) continue;
+      const foundation =
+        site.foundationId && store.placedBuildings.find((b) => b.id === site.foundationId);
+      if (foundation && !this.activeSupportPosition(foundation)) continue;
+      const ground = sample(position.x, position.z);
+      if (!ground || !Number.isFinite(ground.y)) continue;
+      const y = foundation ? foundation.position.y + 0.32 : ground.y;
+      if (Math.abs(site.position.y - y) < 0.001) continue;
+      site.position.y = y;
+      if (site.globalPosition) site.globalPosition.y = y;
+      const root = this.spawnedRoots.get(site.id);
+      if (root && !root.isDisposed()) {
+        root.position.y = y;
+        root.computeWorldMatrix(true);
+      }
+      changed.push(site.id);
+    }
+    if (changed.length)
+      void store
+        .saveIrrigation(changed)
+        .catch((error) => console.warn('Cap support save failed', error));
   }
 
   static despawnSingleBuilding(scene: Scene, buildingId: string): void {
@@ -191,6 +274,8 @@ export default class BuildingSpawnService {
         return;
       }
 
+      if (this.migrateCapAnchor(buildingData))
+        void buildingStore.saveIrrigation([buildingData.id]).catch(console.warn);
       // Planet-anchored saves project into the current local terrain frame.
       if (buildingData.globalPosition) {
         const global = buildingData.globalPosition;

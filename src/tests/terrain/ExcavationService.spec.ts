@@ -76,7 +76,7 @@ function makeChunk(cx = 0, cz = 0): Chunk {
   data.normals = normals;
   data.applyToMesh(mesh);
   mesh.material = new StandardMaterial(`native-material:${cx}:${cz}`, scene);
-  mesh.position.copyFrom(WorldManager.toEngine(new Vector3(cx * 16, 0, cz * 16)));
+  mesh.position.copyFrom(WorldManager.terrainToEngine(new Vector3(cx * 16, 0, cz * 16)));
   mesh.computeWorldMatrix(true);
   const chunk = {
     key: `${cx}:${cz}`,
@@ -110,7 +110,8 @@ describe('ExcavationService real NullEngine integration', () => {
     setActivePinia(createPinia());
     originalManager = window.terrainManager;
     originalOrigin = WorldManager.getGlobalPlayerPosition();
-    WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+    // Engineering mesh fixtures below use legacy raster metric addresses.
+    WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
     engine = new NullEngine();
     scene = new Scene(engine);
     chunks = new Map();
@@ -180,7 +181,9 @@ describe('ExcavationService real NullEngine integration', () => {
       boreTransit(state, line);
       expect(JSON.stringify(state)).toBe(snapshot);
       const restored = restoreProduction(JSON.parse(snapshot));
-      expect(restored.excavation).toEqual(state.excavation);
+      const geometry = (value: unknown) =>
+        JSON.parse(JSON.stringify(value, (k, v) => (k === 'registration' ? undefined : v)));
+      expect(geometry(restored.excavation)).toEqual(geometry(state.excavation));
       expect(
         intersectsExcavationSupport(restored.excavation, [
           { x: 10, z: 4, radius: 0.55, top: 3, bottom: -40 },
@@ -485,7 +488,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(volumes()[0].material).toBe(chunks.get('0:0')!.getMesh().material);
     const saved = JSON.stringify(useProductionStore().data);
     const base = chunks.get('0:0')!.getMesh();
-    WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 200));
+    WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 200), 'raster');
     base.position.set(-100, 0, -200);
     base.computeWorldMatrix(true);
     sync();
@@ -578,11 +581,11 @@ describe('ExcavationService real NullEngine integration', () => {
         return '';
       })
     ).toBe(true);
-    WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 0));
+    WorldManager.setGlobalPlayerPosition(new Vector3(100, 0, 100), 'raster');
     vi.stubGlobal('scene', scene);
     try {
       const hit = new PickingInfo();
-      hit.pickedPoint = new Vector3(-92, 0, 8);
+      hit.pickedPoint = new Vector3(-92, 0, -92);
       hit.pickedMesh = chunks.get('0:0')?.getMesh() ?? null;
       const handler = new VolumetricExcavationHandler();
       tool.ready = true;
@@ -590,7 +593,10 @@ describe('ExcavationService real NullEngine integration', () => {
       await pack.equipItem(player, pack.getItemById('auger')!.stackId);
       tool.radius = 1.5;
       expect(handler.getInteractionText(hit)[0]).toContain('roots of 2 domes');
-      expect(handler.getActions(hit)[0]).toMatchObject({ text: 'Bore', detail: expect.stringContaining('roots of 2 domes') });
+      expect(handler.getActions(hit)[0]).toMatchObject({
+        text: 'Bore',
+        detail: expect.stringContaining('roots of 2 domes'),
+      });
       const integrity = () => sites.map((s) => store.data.biology?.beds[s.id].rootIntegrity ?? 1);
       pack.maxInventorySize = 0;
       await handler.onInteract(hit);

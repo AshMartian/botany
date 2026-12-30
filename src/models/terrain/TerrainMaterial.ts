@@ -113,11 +113,14 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
 
   public prepareDefines(defines: TerrainBiomeDefines, _scene: Scene, mesh: AbstractMesh): void {
     defines.TERRAIN_BIOME = true;
-    defines.TERRAIN_VOLUME = !!mesh.metadata?.volumetricTerrain;
+    defines.TERRAIN_VOLUME = !!(
+      mesh.metadata?.volumetricTerrain || mesh.metadata?.excavationDetail
+    );
   }
 
   public getAttributes(attributes: string[], _scene: Scene, mesh: AbstractMesh): void {
-    if (mesh.metadata?.volumetricTerrain) attributes.push('tbCutDepth', 'tbOreWeights');
+    if (mesh.metadata?.volumetricTerrain || mesh.metadata?.excavationDetail)
+      attributes.push('tbCutDepth', 'tbOreWeights', 'tbOcclusion');
   }
 
   public getUniforms() {
@@ -244,6 +247,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           varying float vTerrainCutDepth;
           #ifdef TERRAIN_VOLUME
             attribute float tbCutDepth;
+            attribute float tbOcclusion;
+            varying float vTerrainOcclusion;
             attribute vec2 tbOreWeights;
             varying vec2 vTerrainOreWeights;
             varying vec3 vTerrainRockPosition;
@@ -257,6 +262,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           vTerrainCutDepth = 0.0;
           #ifdef TERRAIN_VOLUME
             vTerrainCutDepth = tbCutDepth;
+            vTerrainOcclusion = tbOcclusion;
             vTerrainOreWeights = tbOreWeights;
             vTerrainRockPosition = tbNativePosition + tbNoiseOffset;
           #endif
@@ -306,6 +312,7 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           uniform sampler2D tbCo2IceDetail;
           uniform sampler2D tbRegolith;
           #ifdef TERRAIN_VOLUME
+            varying float vTerrainOcclusion;
             varying vec3 vTerrainRockPosition;
             varying vec2 vTerrainOreWeights;
             float tbRockHash(vec3 p) {
@@ -434,6 +441,9 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           float tb_pad = 1.0 - smoothstep(.05,.98,tb_splat.a + (tb_grain.b-.5)*.24);
 
           float tb_ao = (1.0 - 0.68 * tb_splat.b) * (1.0 - .32 * tb_pad * tb_pad);
+          #ifdef TERRAIN_VOLUME
+            tb_ao *= clamp(vTerrainOcclusion, 0.28, 1.0);
+          #endif
           tb_normHeight += tb_drift * 0.09;
 
           // Procedural Mars biome weights driven by slope and elevation
@@ -626,7 +636,8 @@ export default class TerrainMaterial {
     splatResolution = 64,
     chunkSize = 128,
     origin: PolarPoint = { x: 0, z: 4608 },
-    spent: Record<string, number> = {}
+    spent: Record<string, number> = {},
+    geographicAt?: (point: PolarPoint) => PolarPoint
   ): {
     material: PBRMaterial;
     splatMap: RawTexture;
@@ -654,7 +665,7 @@ export default class TerrainMaterial {
     splatMap.wrapU = Texture.CLAMP_ADDRESSMODE;
     splatMap.wrapV = Texture.CLAMP_ADDRESSMODE;
     const polarMap = RawTexture.CreateRGBATexture(
-      buildPolarMask(origin, chunkSize, spent),
+      buildPolarMask(origin, chunkSize, spent, geographicAt),
       POLAR_MASK_SIZE,
       POLAR_MASK_SIZE,
       scene,

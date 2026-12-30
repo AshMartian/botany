@@ -249,6 +249,7 @@ function load(): ReturnType<typeof initial> {
       (value): value is boolean => value === true
     );
     restored.deliveryRecords = entries(saved.deliveryRecords, (n): n is number => finite(n) && Number.isSafeInteger(n));
+
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
@@ -401,7 +402,7 @@ export const useColonyStore = defineStore('colony', {
     waterContext(): SpatialContext {
       const origin = WorldManager.getGlobalPlayerPosition();
       return {
-        engineOrigin: { x: origin.x, z: origin.z },
+        engineOrigin: WorldManager.getSpatialOrigin(),
         resourceFrame: this.data.waterFrame ?? { version: 1, origin: { x: origin.x, z: origin.z } },
       };
     },

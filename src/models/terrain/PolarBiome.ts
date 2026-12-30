@@ -72,7 +72,8 @@ function polarCellAt(point: PolarPoint) {
 export function polarDepositAt(
   point: PolarPoint,
   kind: PolarResource,
-  spent: Record<string, number> = {}
+  spent: Record<string, number> = {},
+  geographicAt?: (point: PolarPoint) => PolarPoint
 ) {
   const { col, row } = polarCellAt(point);
   const key = `polar-v1:${kind}:${col}:${row}`;
@@ -144,22 +145,25 @@ export function filteredDustMantle(point: PolarPoint, footprint = 1): number {
 export function buildPolarMask(
   origin: PolarPoint,
   size: number,
-  spent: Record<string, number> = {}
+  spent: Record<string, number> = {},
+  geographicAt?: (point: PolarPoint) => PolarPoint
 ) {
   const data = new Uint8Array(POLAR_MASK_SIZE * POLAR_MASK_SIZE * 4);
   // Even maximum noise cannot move the 67°-5° ice line below 60°.
   // Avoid all spherical/cell queries on temperate patches.
   const margin = PLANET_HEIGHT / 6;
-  const temperate = origin.z >= margin && origin.z + size <= PLANET_HEIGHT - margin;
+  const temperate =
+    !geographicAt && origin.z >= margin && origin.z + size <= PLANET_HEIGHT - margin;
   // Cache both remaining fractions per cell. The inventory's canonical keys
   // are still produced by polarDepositAt, only once for each exposed cell.
   const deposits = new Map<number, [number, number]>();
   for (let row = 0; row < POLAR_MASK_SIZE; row++)
     for (let col = 0; col < POLAR_MASK_SIZE; col++) {
-      const point = {
+      const nativePoint = {
         x: origin.x + (col / (POLAR_MASK_SIZE - 1)) * size,
         z: origin.z + (row / (POLAR_MASK_SIZE - 1)) * size,
       };
+      const point = geographicAt ? geographicAt(nativePoint) : nativePoint;
       const i = (row * POLAR_MASK_SIZE + col) * 4;
       // Spare alpha is a world-anchored mantle of dust, independent of floating origin.
       data[i + 3] = Math.round(255 * dustMantleAt(point));

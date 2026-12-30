@@ -84,7 +84,7 @@ export const useRecoveryStore = defineStore('recovery', {
                 id: key,
                 buildingId: id,
                 blueprintId: source.blueprintId,
-                position: worldPosition(source, WorldManager.getGlobalPlayerPosition()),
+                position: worldPosition(source, WorldManager.getSpatialOrigin()),
                 stock: salvageQuote(paid, materialId),
                 phase: 'reserved',
               };

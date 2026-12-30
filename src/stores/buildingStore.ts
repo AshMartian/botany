@@ -98,6 +98,13 @@ export interface PlacedBuildingData {
   position: { x: number; y: number; z: number };
   /** Planet anchor for atlas navigation; older saves have engine coordinates only. */
   lineage?: Lineage;
+  surfaceFrameVersion?: 2;
+  legacyCapAnchor?: {
+    referenceOrigin?: { x: number; z: number };
+    position: { x: number; y: number; z: number };
+    globalPosition: { x: number; y: number; z: number };
+  };
+
   globalPosition?: { x: number; y: number; z: number };
   rotation: { x: number; y: number; z: number; w: number };
   placedByPlayerId: string;
@@ -635,6 +642,17 @@ export const useBuildingStore = defineStore('building', {
               : undefined;
           void tx.store.put({
             ...site,
+            ...(site.legacyCapAnchor
+              ? {
+                  legacyCapAnchor: {
+                    position: { ...site.legacyCapAnchor.position },
+                    globalPosition: { ...site.legacyCapAnchor.globalPosition },
+                    ...(site.legacyCapAnchor.referenceOrigin
+                      ? { referenceOrigin: { ...site.legacyCapAnchor.referenceOrigin } }
+                      : {}),
+                  },
+                }
+              : {}),
             position: { ...site.position },
             ...(site.globalPosition ? { globalPosition: { ...site.globalPosition } } : {}),
             rotation: { ...site.rotation },
@@ -1135,6 +1153,7 @@ export const useBuildingStore = defineStore('building', {
             id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
             blueprintId: blueprint.id,
             anchorVersion: 2,
+            surfaceFrameVersion: 2,
             ...this.plantedLineage(blueprint.id, inventory.items),
             ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
             position: { x: position.x, y: position.y, z: position.z },
@@ -1271,6 +1290,7 @@ export const useBuildingStore = defineStore('building', {
             id: `${blueprint.id}_${Date.now()}_${Math.random().toString(16).slice(2)}`,
             blueprintId: blueprint.id,
             anchorVersion: 2,
+            surfaceFrameVersion: 2,
             ...this.plantedLineage(blueprint.id, inventoryBefore),
             ...(blueprint.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
             position: { x: position.x, y: position.y, z: position.z },

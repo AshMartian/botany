@@ -1,3 +1,4 @@
+import { registerPoint, geologyPoint } from '@/models/terrain/GeologyRegistration';
 import { expect, it } from 'vitest';
 import { newExcavation } from '@/models/terrain/ExcavationState';
 import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
@@ -43,4 +44,29 @@ it('protects replaced-sector bounds and metre-wide border guards independently o
   expect(isExcavatedSector(state, 108.8, 206.8, 1)).toBe(false);
   expect(isExcavatedSector(state, 108.8, 206.8, 1.2)).toBe(true);
   expect(isExcavatedSector(undefined, 100, 200, 50)).toBe(false);
+});
+
+it('transports the full axis of a registered raster tunnel when checking cap supports', () => {
+  const p = { x: 4608, y: -5, z: 40 },
+    state = savedCut(p.x, p.y, p.z);
+  const patch = state.patches.sector;
+  patch.frame = 'raster';
+  patch.registration = registerPoint('rotated', p, 'raster', 0);
+  patch.cuts[0].axis = { x: 5, y: 0, z: 0 };
+  patch.cuts[0].radius = 0.3;
+  const c = geologyPoint(p, patch, 'north');
+  expect(
+    intersectsExcavationSupport(
+      state,
+      [{ x: c.x, z: c.z - 4, radius: 0.2, top: 0, bottom: -10 }],
+      'north'
+    )
+  ).toBe(true);
+  expect(
+    intersectsExcavationSupport(
+      state,
+      [{ x: c.x + 4, z: c.z, radius: 0.2, top: 0, bottom: -10 }],
+      'north'
+    )
+  ).toBe(false);
 });

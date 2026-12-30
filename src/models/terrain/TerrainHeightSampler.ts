@@ -77,6 +77,79 @@ export function sampleGridHeightBilinear(
   return Number.isFinite(height) ? height : null;
 }
 
+export function sampleGridHeightTriangle(
+  positions: ArrayLike<number>,
+  resolution: number,
+  chunkSize: number,
+  localX: number,
+  localZ: number
+): number | null {
+  return sampleGridHeight(positions, resolution, chunkSize, localX, localZ, true);
+}
+
+function sampleGridHeight(
+  positions: ArrayLike<number>,
+  resolution: number,
+  chunkSize: number,
+  localX: number,
+  localZ: number,
+  triangles: boolean
+): number | null {
+  if (
+    resolution < 2 ||
+    chunkSize <= 0 ||
+    !Number.isFinite(localX) ||
+    !Number.isFinite(localZ) ||
+    localX < 0 ||
+    localX > chunkSize ||
+    localZ < 0 ||
+    localZ > chunkSize
+  ) {
+    return null;
+  }
+
+  const requiredLength = resolution * resolution * 3;
+  if (positions.length < requiredLength) {
+    return null;
+  }
+
+  const maxIndex = resolution - 1;
+  const gx = (localX / chunkSize) * maxIndex;
+  const gz = (localZ / chunkSize) * maxIndex;
+
+  const x0 = Math.min(Math.floor(gx), resolution - 2);
+  const z0 = Math.min(Math.floor(gz), resolution - 2);
+  const x1 = x0 + 1;
+  const z1 = z0 + 1;
+
+  const fx = gx - x0;
+  const fz = gz - z0;
+
+  const row0 = z0 * resolution;
+  const row1 = z1 * resolution;
+
+  const h00 = positions[(row0 + x0) * 3 + 1];
+  const h10 = positions[(row0 + x1) * 3 + 1];
+  const h01 = positions[(row1 + x0) * 3 + 1];
+  const h11 = positions[(row1 + x1) * 3 + 1];
+
+  // HeightmapParser emits (00,10,11), then (00,11,01). A bilinear
+  // saddle is not the visible mesh plane between those vertices.
+  let height: number;
+  if (triangles) {
+    height =
+      fx >= fz
+        ? h00 + (h10 - h00) * fx + (h11 - h10) * fz
+        : h00 + (h11 - h01) * fx + (h01 - h00) * fz;
+  } else {
+    const h0 = h00 + (h10 - h00) * fx;
+    const h1 = h01 + (h11 - h01) * fx;
+    height = h0 + (h1 - h0) * fz;
+  }
+
+  return Number.isFinite(height) ? height : null;
+}
+
 /**
  * Marches along a ray in fixed `stepSize` increments until `rayY <= groundY`,
  * then performs `refineSteps` binary-search iterations to pinpoint the heightfield

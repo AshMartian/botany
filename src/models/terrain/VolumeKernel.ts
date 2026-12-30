@@ -3,6 +3,7 @@ import createManifold, { type ManifoldModule } from 'manifold-3d/manifold.js';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
 import type { Manifold } from 'manifold-3d';
 import type {
+  VolumeVoid,
   VolumeBrush,
   VolumeCutPreview,
   VolumeCutRegion,
@@ -289,21 +290,122 @@ function solidFor(patch: VolumePatch): Manifold {
   }
   let solid = createColumn(patch);
   try {
-    for (let index = 0; index <= patch.cuts.length; index++) {
+    solid = replayPatch(solid, patch);
+    rememberSolid(patch, solid);
+    return solid;
+  } catch (error) {
+    solid.delete();
+    throw error;
+  }
+}
+
+/** Historical falls must occur after the air/cuts that released them. */
+function replayPatch(solid: Manifold, patch: VolumePatch): Manifold {
+  const original = solid;
+  try {
+    // Replay bounded groups between fall events. A batch difference avoids
+    // repeatedly rebuilding an ever-growing boundary after every historical cut.
+    for (let index = 0; index <= patch.cuts.length; ) {
       for (const event of patch.settlements ?? []) {
         if (event.afterCut !== index) continue;
         const next = applySettlement(solid, patch, event, true);
-        solid.delete();
+        if (solid !== original) solid.delete();
         solid = next;
       }
-      if (index < patch.cuts.length) {
-        const next = subtractBrush(solid, patch, patch.cuts[index]);
+      if (index === patch.cuts.length) break;
+      const nextEvent = (patch.settlements ?? []).reduce(
+        (end, e) => (e.afterCut > index ? Math.min(end, e.afterCut) : end),
+        patch.cuts.length
+      );
+      const end = Math.min(index + 16, nextEvent);
+      const cutters: Manifold[] = [];
+      try {
+        for (let i = index; i < end; i++) cutters.push(cutterFor(patch, patch.cuts[i]));
+        const next = runtime().Manifold.difference([solid, ...cutters]);
+        next.volume();
+        if (solid !== original) solid.delete();
+        solid = next;
+      } finally {
+        for (const cutter of cutters) cutter.delete();
+      }
+      index = end;
+    }
+    if (solid !== original) original.delete();
+    return solid;
+  } catch (error) {
+    if (solid !== original) solid.delete();
+    throw error;
+  }
+}
+
+function gridTop(patch: VolumePatch, heights: readonly number[], px: number, pz: number): number {
+  const x = Math.max(0, Math.min(patch.nx - 1, (px / patch.width) * (patch.nx - 1))),
+    z = Math.max(0, Math.min(patch.nz - 1, (pz / patch.depth) * (patch.nz - 1)));
+  const i = Math.min(patch.nx - 2, Math.floor(x)),
+    j = Math.min(patch.nz - 2, Math.floor(z)),
+    u = x - i,
+    v = z - j;
+  const a = heights[j * patch.nx + i],
+    b = heights[j * patch.nx + i + 1],
+    c = heights[(j + 1) * patch.nx + i],
+    d = heights[(j + 1) * patch.nx + i + 1];
+  return v >= u ? a + (d - c) * u + (c - a) * v : a + (b - a) * u + (d - b) * v;
+}
+
+/** Subtract only previously excavated air, never a foreign sector's rectangular solid.
+ * Native top/edges stay native; the union prevents paying twice for chart-overlap air.
+ */
+function solidWithVoids(patch: VolumePatch, voids: readonly VolumeVoid[] = []): Manifold {
+  if (!voids.length) return solidFor(patch);
+  validatePatch(patch);
+  let solid = createColumn(patch);
+  try {
+    for (const view of voids) {
+      if (!view.patch.cuts.length && !view.patch.settlements?.length) continue;
+      // Preserve the saved cutter operations above their old sampled top too.
+      // Otherwise a higher native triangle in the destination chart caps a mouth.
+      // The footprint/floor and protected supports still bound every saved cut.
+      const source = {
+        ...view.patch,
+        heights: view.patch.heights.map(() => Math.max(...view.patch.heights) + 64),
+      };
+      const column = createColumn(source),
+        remaining = solidFor(source);
+      let air: Manifold | undefined,
+        warped: Manifold | undefined,
+        rotated: Manifold | undefined,
+        placed: Manifold | undefined;
+      try {
+        air = column.subtract(remaining);
+        if (view.targetHeights) {
+          if (view.targetHeights.length !== view.patch.heights.length)
+            throw new Error('Invalid geology surface grid.');
+          assertFinite(view.targetHeights, 'geology surface');
+          warped = air.warp((vertex) => {
+            vertex[1] +=
+              gridTop(view.patch, view.targetHeights!, vertex[0], vertex[2]) -
+              gridTop(view.patch, view.patch.heights, vertex[0], vertex[2]);
+          });
+        }
+        rotated = (warped ?? air).rotate([0, (view.angle * 180) / Math.PI, 0]);
+        placed = rotated.translate([
+          view.origin.x - patch.origin.x,
+          view.origin.y - patch.origin.y,
+          view.origin.z - patch.origin.z,
+        ]);
+        const next = solid.subtract(placed);
         solid.delete();
         solid = next;
+      } finally {
+        placed?.delete();
+        rotated?.delete();
+        warped?.delete();
+        air?.delete();
+        remaining.delete();
+        column.delete();
       }
     }
-    rememberSolid(patch, solid);
-    return solid;
+    return replayPatch(solid, patch);
   } catch (error) {
     solid.delete();
     throw error;
@@ -326,8 +428,11 @@ function meshFor(solid: Manifold): VolumeMeshData {
   return { positions, indices, volume: solid.volume() };
 }
 
-export function buildVolumePatch(patch: VolumePatch): VolumeMeshData {
-  const solid = solidFor(patch);
+export function buildVolumePatch(
+  patch: VolumePatch,
+  voids: readonly VolumeVoid[] = []
+): VolumeMeshData {
+  const solid = solidWithVoids(patch, voids);
   try {
     return meshFor(solid);
   } finally {
@@ -336,8 +441,12 @@ export function buildVolumePatch(patch: VolumePatch): VolumeMeshData {
 }
 
 /** Pure preview; a no-op does not append another persisted operation. */
-export function previewVolumeCut(patch: VolumePatch, brush: VolumeBrush): VolumeCutPreview {
-  const before = solidFor(patch);
+export function previewVolumeCut(
+  patch: VolumePatch,
+  brush: VolumeBrush,
+  voids: readonly VolumeVoid[] = []
+): VolumeCutPreview {
+  const before = solidWithVoids(patch, voids);
   let after: Manifold | undefined;
   try {
     after = subtractBrush(before, patch, brush);
@@ -345,7 +454,7 @@ export function previewVolumeCut(patch: VolumePatch, brush: VolumeBrush): Volume
     const removedVolume = Math.max(0, before.volume() - mesh.volume);
     const updatedPatch =
       removedVolume > 1e-6 ? { ...patch, cuts: [...patch.cuts, structuredClone(brush)] } : patch;
-    if (updatedPatch !== patch) rememberSolid(updatedPatch, after);
+    if (updatedPatch !== patch && !voids.length) rememberSolid(updatedPatch, after);
     return { ...mesh, removedVolume, updatedPatch };
   } finally {
     after?.delete();
@@ -353,7 +462,31 @@ export function previewVolumeCut(patch: VolumePatch, brush: VolumeBrush): Volume
   }
 }
 
-export function validateVolumeCutRegions(regions: readonly VolumeCutRegion[]): void {
+/** Accounting-only cut: shares the exact solid/cutter with previews, without exporting a render mesh. */
+export function previewVolumeCutSummary(
+  patch: VolumePatch,
+  brush: VolumeBrush,
+  voids: readonly VolumeVoid[] = []
+) {
+  const before = solidWithVoids(patch, voids);
+  let after: Manifold | undefined;
+  try {
+    after = subtractBrush(before, patch, brush);
+    const removedVolume = Math.max(0, before.volume() - after.volume());
+    const updatedPatch =
+      removedVolume > 1e-6 ? { ...patch, cuts: [...patch.cuts, structuredClone(brush)] } : patch;
+    if (updatedPatch !== patch && !voids.length) rememberSolid(updatedPatch, after);
+    return { removedVolume, updatedPatch };
+  } finally {
+    after?.delete();
+    before.delete();
+  }
+}
+
+export function validateVolumeCutRegions(
+  regions: readonly VolumeCutRegion[],
+  partitionOverlaps = false
+): void {
   if (!Array.isArray(regions) || regions.length > 256)
     throw new Error('Invalid excavation material regions.');
   const ids = new Set<string>();
@@ -373,7 +506,7 @@ export function validateVolumeCutRegions(regions: readonly VolumeCutRegion[]): v
     )
       throw new Error('Invalid excavation material region.');
     ids.add(region.id);
-    for (let j = 0; j < i; j++) {
+    for (let j = 0; !partitionOverlaps && j < i; j++) {
       const other = regions[j];
       if (
         Math.hypot(
@@ -446,18 +579,20 @@ function materialFor(patch: VolumePatch, region: VolumeCutRegion): Manifold {
 export function measureVolumeCutRegions(
   patch: VolumePatch,
   brush: VolumeBrush,
-  regions: readonly VolumeCutRegion[]
+  regions: readonly VolumeCutRegion[],
+  voids: readonly VolumeVoid[] = [],
+  partitionOverlaps = false
 ): Record<string, number> {
-  validateVolumeCutRegions(regions);
+  validateVolumeCutRegions(regions, partitionOverlaps);
   if (regions.length === 0) return {};
-  const before = solidFor(patch);
+  const before = solidWithVoids(patch, voids);
   let cutter: Manifold | undefined;
   let removed: Manifold | undefined;
   try {
     cutter = cutterFor(patch, brush);
     removed = before.intersect(cutter);
     const amounts: Record<string, number> = {};
-    for (const region of regions) {
+    for (const [index, region] of regions.entries()) {
       // Gravity changes only Y. This conservative swept bound keeps unrelated
       // veins out of cold material-provenance replay, even after several falls.
       const fall = (patch.settlements ?? []).reduce((sum, e) => sum + e.drop, 0);
@@ -479,7 +614,18 @@ export function measureVolumeCutRegions(
       let ore: Manifold | undefined, after: Manifold | undefined;
       try {
         ore = removed.intersect(body);
-        amounts[region.id] = Math.max(0, ore.volume());
+        if (partitionOverlaps)
+          for (const prior of regions.slice(0, index)) {
+            const mask = materialFor(patch, prior);
+            try {
+              const rest: Manifold = ore!.subtract(mask);
+              ore!.delete();
+              ore = rest;
+            } finally {
+              mask.delete();
+            }
+          }
+        amounts[region.id] = Math.max(0, ore!.volume());
         after = subtractBrush(body, patch, brush);
         after.volume();
         cacheMaterial({ ...patch, cuts: [...patch.cuts, brush] }, region, after);
@@ -538,8 +684,11 @@ export function measureCutColumns(
 
 /** Cheap topology gate: a single positive connected body cannot be a new
  * floating island. Negative enclosed-air shells are not rock fragments. */
-export function hasDetachedCandidates(patch: VolumePatch): boolean {
-  const solid = solidFor(patch);
+export function hasDetachedCandidates(
+  patch: VolumePatch,
+  voids: readonly VolumeVoid[] = []
+): boolean {
+  const solid = solidWithVoids(patch, voids);
   const parts = solid.decompose();
   try {
     return parts.filter((p) => p.volume() > 1e-6).length > 1;
@@ -553,7 +702,11 @@ export function hasDetachedCandidates(patch: VolumePatch): boolean {
  * faces remain attached to unedited terrain. Internal sector faces are NOT support.
  * The whole transaction refuses capacity/geometry failures before publishing credit.
  */
-export function settleVolumePatches(patches: readonly VolumePatch[], id: string): VolumePatch[] {
+export function settleVolumePatches(
+  patches: readonly VolumePatch[],
+  id: string,
+  voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => []
+): VolumePatch[] {
   if (!patches.length) return [];
   if (patches.length > 128) throw new Error('Support workface exceeds 128 sectors.');
   const origin = patches[0].origin,
@@ -564,7 +717,7 @@ export function settleVolumePatches(patches: readonly VolumePatch[], id: string)
   const events: VolumeSettlement[] = [];
   try {
     for (const p of patches) {
-      const source = solidFor(p);
+      const source = solidWithVoids(p, voidsFor(p));
       try {
         sources.push(
           source.translate([p.origin.x - origin.x, p.origin.y - origin.y, p.origin.z - origin.z])
@@ -661,7 +814,7 @@ export function settleVolumePatches(patches: readonly VolumePatch[], id: string)
     }));
     const before = combined.volume();
     let after = 0;
-    for (const p of next) after += buildVolumePatch(p).volume;
+    for (const p of next) after += buildVolumePatch(p, voidsFor(p)).volume;
     if (Math.abs(before - after) > Math.max(0.001, before * 1e-6))
       throw new Error(
         `Falling terrain failed mass conservation: ${before} -> ${after}; drops ${events.map((e) => e.drop)}`

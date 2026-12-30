@@ -62,7 +62,7 @@ describe('ore chart feature detection and persistent waypoints', () => {
       center: { x: 5, y: -8, z: 6 },
       geographicCenter: { x: 1000, y: -8, z: 2000 },
     };
-    expect(oreToEngine(inactive)).toBeNull();
+    expect(oreToEngine(inactive)).not.toBeNull();
     const waypoint = oreGeographicPoint(inactive);
     expect(waypoint).toEqual(inactive.geographicCenter);
     expect(waypoint).not.toBe(inactive.geographicCenter);
