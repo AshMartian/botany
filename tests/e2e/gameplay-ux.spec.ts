@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { chooseOption } from './helpers/selection';
 import { test, expect, type Locator } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
@@ -158,7 +159,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   };
   if (isMobile) {
     await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await page.getByTestId('craft-guide').click();
+    await chooseWorldTool(page, 'Craft');
   } else {
     await page.locator('#canvas').focus();
     await page.keyboard.press('Shift+KeyB');
@@ -183,7 +184,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await page.getByRole('button', { name: 'Close quest journal' }).click();
   if (isMobile) {
     await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await page.getByTestId('craft-guide').click();
+    await chooseWorldTool(page, 'Craft');
   } else { await page.locator('#canvas').focus(); await page.keyboard.press('Shift+KeyB'); }
   await page.getByTestId('tab-build').click();
   expect(await page.locator('.hub-content').evaluate((e) => e.clientHeight)).toBeGreaterThan(140);
@@ -416,8 +417,8 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(1);
   const inspector = page.getByTestId('building-inspector');
-  const orders = inspector.getByRole('button', { name: 'Orders', exact: true });
-  await expect(orders).toHaveAttribute('aria-pressed', 'true');
+  const orders = inspector.getByRole('combobox', { name: 'Building task', exact: true });
+  await expect(orders).toHaveAttribute('data-value', 'orders');
   await fit(inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true }));
   await page.screenshot({ path: path.join(evidence, `${testInfo.project.name}-guide-recipe.png`) });
   await inspector.getByRole('button', { name: 'Close building inspector' }).click();
@@ -427,7 +428,7 @@ test('expanded guidance, catalog and machine controls remain reachable without c
   await terrGuide.getByRole('button', { name: /Open Orders/ }).click();
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
   await expect(page.getByRole('dialog')).toHaveCount(1);
-  await expect(orders).toHaveAttribute('aria-pressed', 'true');
+  await expect(orders).toHaveAttribute('data-value', 'orders');
   await expect(inspector.locator('.quest-focus')).toBeInViewport();
 
   await openTerrA();

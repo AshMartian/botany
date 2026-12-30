@@ -427,26 +427,40 @@ export async function rimReadability(page: Page, info: TestInfo, label = '') {
     }
     return groups;
   });
-  const { PNG } = await import('pngjs');
-  const picture = PNG.sync.read(
-    await page.screenshot({ path: info.outputPath(label + 'rim-lighting.png') })
+  const picture = await page.screenshot({ path: info.outputPath(label + 'rim-lighting.png') });
+  const brightness = await page.evaluate(
+    async ({ png, points }) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + png;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const pixels = context.getImageData(0, 0, image.width, image.height);
+      const average = (samples: { x: number; y: number }[]) =>
+        samples.reduce((sum, p) => {
+          const i = (Math.round(p.y) * pixels.width + Math.round(p.x)) * 4;
+          return (
+            sum +
+            0.2126 * pixels.data[i] +
+            0.7152 * pixels.data[i + 1] +
+            0.0722 * pixels.data[i + 2]
+          );
+        }, 0) / Math.max(1, samples.length);
+      return { rim: average(points.rim), native: average(points.native) };
+    },
+    { png: picture.toString('base64'), points }
   );
-  const luminance = (p: { x: number; y: number }) => {
-    const i = (Math.round(p.y) * picture.width + Math.round(p.x)) * 4;
-    return 0.2126 * picture.data[i] + 0.7152 * picture.data[i + 1] + 0.0722 * picture.data[i + 2];
+  const result = {
+    rimSamples: points.rim.length,
+    nativeSamples: points.native.length,
+    rimLuminance: brightness.rim,
+    nativeLuminance: brightness.native,
+    ratio: brightness.rim / Math.max(1, brightness.native),
+    points,
   };
-  const average = (p: { x: number; y: number }[]) =>
-      p.reduce((sum, p) => sum + luminance(p), 0) / Math.max(1, p.length),
-    rim = average(points.rim),
-    native = average(points.native),
-    result = {
-      rimSamples: points.rim.length,
-      nativeSamples: points.native.length,
-      rimLuminance: rim,
-      nativeLuminance: native,
-      ratio: rim / Math.max(1, native),
-      points,
-    };
   fs.writeFileSync(info.outputPath(label + 'rim-lighting.json'), JSON.stringify(result, null, 2));
   expect(points.rim.length).toBeGreaterThanOrEqual(4);
   expect(points.native.length).toBeGreaterThanOrEqual(8);

@@ -99,6 +99,13 @@ const stockMode = computed({
     inspector.session(props.site.id).stockMode = value;
   },
 });
+const batchOrders = ref<HTMLButtonElement>();
+async function openStock() {
+  stockMode.value = true;
+  await nextTick();
+  // On short screens, start at the return action and destination, above the quantity.
+  batchOrders.value?.scrollIntoView?.({ block: 'nearest' });
+}
 watch(hasGoal, () => {
   stockMode.value = false;
   extraOrders.value = false;
@@ -382,6 +389,7 @@ function remember(value: string | number | boolean) {
     </template>
     <button
       v-else-if="hasGoal"
+      data-testid="other-orders"
       class="extra-orders"
       :aria-expanded="extraOrders"
       @click="extraOrders = !extraOrders"
@@ -399,14 +407,15 @@ function remember(value: string | number | boolean) {
       :disabled="locked"
       @change="remember"
     />
-    <div class="toggle" v-if="!refinery && !hasGoal">
-      <button :aria-pressed="!stockMode" @click="stockMode = false">
-        <WorldBuildIcon :name="!stockMode ? 'check' : 'supply'" />Batch orders
-      </button>
-      <button :aria-pressed="stockMode" @click="stockMode = true">
-        <WorldBuildIcon :name="stockMode ? 'check' : 'cargo'" />Keep stocked
-      </button>
-    </div>
+    <button
+      v-if="stockMode"
+      class="extra-orders"
+      ref="batchOrders"
+      data-testid="batch-orders"
+      @click="stockMode = false"
+    >
+      <WorldBuildIcon name="back" />Batch orders
+    </button>
     <StorageGoalPanel
       v-if="stockMode && selected"
       :owner="site.id"
@@ -417,9 +426,9 @@ function remember(value: string | number | boolean) {
     />
     <template v-if="showDraft && !stockMode && (!refinery || !settings.auto)">
       <QuantityControl
-        compact
         v-model="draft.batches"
         label="Batches"
+        compact
         :min="1"
         :max="100"
         :increments="[5, 10, 100]"
@@ -427,27 +436,31 @@ function remember(value: string | number | boolean) {
       />
       <div class="toggle">
         <button
-          v-if="!refinery && !hasGoal"
+          data-testid="queue-order"
           class="primary"
-          :disabled="locked || !countValid || !selected"
-          aria-describedby="goal-hint"
-          @click="commit(() => p.setProductionGoal(site.id, choice, draft.batches))"
-        >
-          <WorldBuildIcon name="center" />Start goal
-        </button>
-        <button
-          :class="{ primary: refinery || hasGoal }"
           :disabled="locked || !countValid || !selected"
           @click="queue"
         >
           <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : queueLabel }}
         </button>
         <button
+          v-if="!refinery && !hasGoal"
+          :disabled="locked || !countValid || !selected"
+          aria-describedby="goal-hint"
+          @click="commit(() => p.setProductionGoal(site.id, choice, draft.batches))"
+        >
+          <WorldBuildIcon name="center" />Start auto goal
+        </button>
+        <button
           v-if="!refinery && !goal?.storage && unit?.repeatRecipe !== choice"
+          class="repeat-order"
           :disabled="locked || !selected"
           @click="commit(() => p.setRepeatRecipe(site.id, choice))"
         >
           Repeat when idle
+        </button>
+        <button v-if="!refinery && !hasGoal" class="repeat-order" @click="openStock">
+          <WorldBuildIcon name="cargo" />Keep stocked
         </button>
       </div>
     </template>
@@ -590,6 +603,9 @@ function remember(value: string | number | boolean) {
 .toggle > * {
   flex: 1 1 auto;
 }
+.toggle > .repeat-order {
+  flex: 0 0 auto;
+}
 button,
 .fallback {
   min-height: 44px;
@@ -646,5 +662,16 @@ p {
 }
 p.error {
   color: #ffbc89;
+}
+</style>
+
+<style scoped>
+@media (max-height: 450px) {
+  .orders {
+    gap: 4px;
+  }
+  .orders :deep(.recipe-field .select-label) {
+    display: none;
+  }
 }
 </style>

@@ -94,8 +94,18 @@ it('waits for depot space, then hauls just the missing unit and parks without cr
   tick(60);
   expect(state.hauled).toBe(0);
   expect(unit('truck').cargo).toBeUndefined();
+  const goal = unit('bench').goal;
+  expect(goal).toMatchObject({ blocked: true, status: 'Make room in storage' });
   store.stock.water--;
-  tick(120);
+  // The incoming load reserves the final slot without blocking its own delivery.
+  let delivering = false;
+  for (let i = 0; i < 120; i++) {
+    tick();
+    expect(goal?.blocked).toBeUndefined();
+    delivering ||= goal?.status === 'Terr-D · delivering to storage';
+  }
+  expect(delivering).toBe(true);
+  expect(goal?.status).toBe('Stocked · watching supply');
   expect(state.hauled).toBe(1);
   expect(unit('store').stock.wire).toBe(5);
   expect(unit('bench').stock).toEqual({ iron: 4, wire: 2 });

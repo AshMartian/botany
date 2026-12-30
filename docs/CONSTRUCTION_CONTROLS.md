@@ -1,6 +1,8 @@
 # Construction and correction
 
-Use **B** or **Open construction** from the field. Select a design to see the footprint and price. Use **Structures** to switch designs. **Tools** groups the less frequent modes when space is tight. **Inspect** opens the full machine controls.
+Use **B** or **Open construction** from the field. Select a design to see the footprint and price. Use **Structures** to switch designs and **Tools** for other modes.
+
+In **Manage**, hover over a building or its label to see its connections. With more than five visible sites, labels fade until you point to a site. A blocked route shows the affected buildings and a suggested fix. On touchscreens, press and hold for a preview, then release to dismiss it. Tap once to open the inspector. On short screens, scroll to the end of the current tab for **Place another** and **Move**.
 
 | Goal | Controls from the current site | What to check |
 | --- | --- | --- |

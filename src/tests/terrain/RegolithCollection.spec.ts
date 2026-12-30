@@ -101,18 +101,19 @@ afterEach(async () => {
 it('collects a real native scoop with empty hands and retains non-digging tool restrictions', async () => {
   const pack = useInventoryStore();
   pack.activeHotbarSlot = -1;
-  const earn = vi.spyOn(useColonyStore(), 'earn');
+  const xpBefore = useColonyStore().data.xp;
   expect(collector.canInteract(hit())).toBe(true);
   await collector.onInteract(hit());
   expect(height()).toBeCloseTo(9.62);
   expect(quantity()).toBe(1);
-  expect(earn).toHaveBeenCalledExactlyOnceWith(1);
+  expect(useColonyStore().data.xp).toBe(xpBefore + 1);
   await pack.addItem(player, createCraftedItem('scanner'));
   await pack.equipItem(player, pack.getItemById('scanner')!.stackId);
   time += 2000;
   expect(collector.canInteract(hit())).toBe(false);
   await collector.onInteract(hit());
   expect(quantity()).toBe(1);
+  expect(useColonyStore().data.xp).toBe(xpBefore + 1);
 });
 
 it('provides compact signed item captions for digging and an unaffordable raise without changing its quote', async () => {
@@ -137,11 +138,11 @@ it('provides compact signed item captions for digging and an unaffordable raise 
 });
 
 it('removes actual native ground with an owned shovel, and concurrent clicks cannot award an uncut extra item', async () => {
-  const earn = vi.spyOn(useColonyStore(), 'earn');
+  const xpBefore = useColonyStore().data.xp;
   await Promise.all([collector.onInteract(hit()), collector.onInteract(hit())]);
   expect(height()).toBeCloseTo(9.62);
   expect(quantity()).toBe(1);
-  expect(earn).toHaveBeenCalledExactlyOnceWith(1);
+  expect(useColonyStore().data.xp).toBe(xpBefore + 1);
   time += 1100;
   await collector.onInteract(hit());
   expect(height()).toBeCloseTo(9.24);
@@ -182,11 +183,11 @@ it('leaves ground, inventory and XP unchanged when the pack is full', async () =
   const pack = useInventoryStore();
   pack.maxInventorySize = 1;
   await pack.addItem(player, createCraftedItem('shovel'));
-  const earn = vi.spyOn(useColonyStore(), 'earn');
+  const xpBefore = useColonyStore().data.xp;
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
-  expect(earn).not.toHaveBeenCalled();
+  expect(useColonyStore().data.xp).toBe(xpBefore);
 });
 
 it('does not grant free material from a protected foundation, unloaded target or saved volume', async () => {
@@ -225,11 +226,11 @@ it('a rejected inventory commit leaves geometry untouched and permits a later re
   vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce(async (_id, operation) =>
     operation(async () => false)
   );
-  const earn = vi.spyOn(useColonyStore(), 'earn');
+  const xpBefore = useColonyStore().data.xp;
   await collector.onInteract(hit(), 'F', report);
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
-  expect(earn).not.toHaveBeenCalled();
+  expect(useColonyStore().data.xp).toBe(xpBefore);
   expect(report).not.toHaveBeenCalled();
   await collector.onInteract(hit(), 'F', report);
   expect(height()).toBeLessThan(10);
@@ -276,11 +277,11 @@ it('refunds a granted scoop if its native quote becomes protected before apply',
       })
     )
   );
-  const earn = vi.spyOn(useColonyStore(), 'earn');
+  const xpBefore = useColonyStore().data.xp;
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
-  expect(earn).not.toHaveBeenCalled();
+  expect(useColonyStore().data.xp).toBe(xpBefore);
   await Promise.all(pendingTerrainWrites);
   pinia = createPinia();
   setActivePinia(pinia);
@@ -449,7 +450,7 @@ it.each(['contact', 'cancel', 'switch', 'full'] as const)(
     const gesture = vi
       .spyOn(motion, 'collectResource')
       .mockImplementation(() => new Promise((resolve) => (contact = resolve)));
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     const target = hit();
     const pending = collector.onInteract(target, 'F');
     await Promise.resolve();
@@ -468,6 +469,6 @@ it.each(['contact', 'cancel', 'switch', 'full'] as const)(
     const accepted = result === 'contact';
     expect(height()).toBeCloseTo(accepted ? 9.62 : 10);
     expect(quantity()).toBe(accepted ? 1 : 0);
-    expect(earn).toHaveBeenCalledTimes(accepted ? 1 : 0);
+    expect(useColonyStore().data.xp).toBe(xpBefore + (accepted ? 1 : 0));
   }
 );
