@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
 
-async function enter(page: Page) {
-  await page.locator('.play .button').first().click();
+async function enter(page: Page, touch = false) {
+  await page.locator('.play .button').first()[touch ? 'tap' : 'click']();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
   await expect(page.locator('#loading_overlay')).toBeHidden();
 }
@@ -36,8 +36,13 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   test.setTimeout(240_000);
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
+  const raw = Buffer.alloc(128 * 128 * 2);
+  for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+    route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+  );
   await page.goto('/?quality=low');
-  await enter(page);
+  await enter(page, hasTouch);
   // Seed starting materials only. Placement, correction and production use the visible controls.
   await page.evaluate(async () => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
@@ -63,8 +68,15 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
     redo = byId('construction-redo'),
     move = byId('move-structure');
   const angle = page.getByRole('spinbutton', { name: 'Building angle in degrees' });
-  if (hasTouch) await hit(page.getByRole('button', { name: 'Open construction', exact: true }));
-  else {
+  let navigationTaps = 0;
+  if (hasTouch) {
+    const navigation = page.getByRole('button', { name: 'Open navigation', exact: true });
+    if (await navigation.isVisible()) {
+      await hit(navigation);
+      navigationTaps++;
+    }
+    await hit(page.getByRole('button', { name: 'Open construction', exact: true }));
+  } else {
     await page.locator('#canvas').focus();
     await page.keyboard.press('b');
   }
@@ -73,7 +85,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await captureUi(page, info, 'preview.png');
   await hit(build);
   await expect(receipt).toBeVisible();
-  expect(await counter.count()).toBe(hasTouch ? 3 : 2);
+  expect(await counter.count()).toBe((hasTouch ? 3 : 2) + navigationTaps);
   const first = await state(page);
   expect(first.stock).toBe(6);
   expect(first.sites).toHaveLength(1);
@@ -121,7 +133,33 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   const recipe = world.getByRole('combobox', { name: 'Automatic recipe' });
   await hit(pin);
   await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+  await hit(world.getByRole('tab', { name: 'Manage', exact: true }));
   await expect(move).toBeVisible();
+  await captureUi(page, info, 'inspect-manage-actions.png');
+  await hit(move);
+  await hit(action('Cancel move'));
+  await expect(world.getByTestId('building-inspector')).toBeVisible();
+  await expect(world.getByRole('tab', { name: 'Manage', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  expect(await state(page)).toEqual(moved);
+  await captureUi(page, info, 'inspect-manage-cancel.png');
+  await hit(world.getByRole('tab', { name: 'Operate', exact: true }));
+  const beforeManageMove = await counter.count();
+  await hit(world.getByRole('tab', { name: 'Manage', exact: true }));
+  await hit(move);
+  if (hasTouch) await page.touchscreen.tap(180, 310);
+  else await page.mouse.click(360, 348);
+  await expect(build).toBeEnabled();
+  await hit(build);
+  await expect(receipt).toBeVisible();
+  expect(await counter.count()).toBe(beforeManageMove + 4);
+  const corrected = await state(page);
+  expect(corrected.stock).toBe(moved.stock - 1);
+  expect(corrected.sites[0].id).toBe(first.sites[0].id);
+  await hit(undo);
+  await expect.poll(() => state(page)).toEqual(moved);
   if (hasTouch) await hit(undo);
   else await page.keyboard.press('Control+z');
   await expect.poll(() => state(page)).toEqual(first);
@@ -170,6 +208,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   expect(triple.sites).toHaveLength(3);
   expect(triple).toMatchObject({ kits: 0, stock: 0 });
   await hit(pin);
+  await hit(world.getByRole('tab', { name: 'Operate', exact: true }));
   await expect(recipe).toHaveAttribute('aria-expanded', 'false');
   await expect(world.locator('.undo-target')).toContainText('Terr-B-003');
   await captureUi(page, info, 'history-target.png');
@@ -181,10 +220,39 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await expect.poll(() => state(page)).toMatchObject({ kits: 1, stock: 0, sites: pair.sites });
   await hit(redo);
   await expect.poll(() => state(page)).toEqual(triple);
+  if (hasTouch) {
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 844, height: 390 },
+    ]) {
+      await page.setViewportSize(viewport);
+      if (viewport.height > 450) {
+        await hit(pin);
+        await expect(world.locator('.undo-target')).toContainText('Terr-B-003');
+      }
+      const toolbar = world.locator('.primary-toolbar');
+      const geometry = await toolbar.evaluate((node) => {
+        const r = node.getBoundingClientRect();
+        return { left: r.left, right: r.right, overflow: node.scrollWidth - node.clientWidth };
+      });
+      expect(geometry.left).toBeGreaterThanOrEqual(0);
+      expect(geometry.right).toBeLessThanOrEqual(viewport.width);
+      expect(geometry.overflow).toBeLessThan(2);
+      await captureUi(page, info, `${viewport.width}-history.png`);
+      if (viewport.height < 450) {
+        await hit(byId('open-inspector'));
+        await hit(world.getByRole('button', { name: 'Close building inspector', exact: true }));
+      }
+      await hit(undo);
+      await expect.poll(() => state(page)).toMatchObject({ kits: 1, stock: 0, sites: pair.sites });
+      await hit(redo);
+      await expect.poll(() => state(page)).toEqual(triple);
+    }
+  }
   await hit(action('Done'));
   await counter.stop();
   await page.reload();
-  await enter(page);
+  await enter(page, hasTouch);
   await expect.poll(() => state(page)).toEqual(triple);
   expect(errors).toEqual([]);
 });

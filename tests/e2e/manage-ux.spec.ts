@@ -86,6 +86,7 @@ for (const screen of [
       return id;
     });
     const pin = world.locator(`button.pin[data-pin="${id}"]`);
+    await captureUi(page, info, '00-selection-entry.png');
     await expect(pin).toBeVisible();
     const state = () =>
       page.evaluate(async (id) => {
@@ -101,8 +102,50 @@ for (const screen of [
       }, id);
     const before = await state();
     const clicks = await countUiClicks(page);
-    if (screen.touch) await pin.tap();
-    else await pin.click();
+    // Crowded colonies intentionally mute unrelated labels. Select the actual
+    // exposed model, as a player does, without forcing a hidden pin.
+    const modelPoint = () =>
+      page.evaluate((id) => {
+        const scene = window.scene,
+          camera = scene.activeCamera;
+        if (!camera) return null;
+        const V = camera.position.constructor as any;
+        const M = camera.getWorldMatrix().constructor as any;
+        const boxes = scene.meshes
+          .filter(
+            (mesh) =>
+              mesh.isEnabled() &&
+              mesh.isVisible &&
+              mesh.metadata?.buildingId === id &&
+              mesh.geometry
+          )
+          .map((mesh) => mesh.getBoundingInfo().boundingBox)
+          .sort((a, b) => b.extendSizeWorld.length() - a.extendSizeWorld.length());
+        for (const box of boxes) {
+          const point = V.Project(
+            box.centerWorld,
+            M.Identity(),
+            scene.getTransformMatrix(),
+            camera.viewport.toGlobal(innerWidth, innerHeight)
+          );
+          if (!document.elementFromPoint(point.x, point.y)?.matches('.surface')) continue;
+          const hit = scene.pick(
+            point.x,
+            point.y,
+            (mesh) =>
+              mesh.isEnabled() &&
+              mesh.isVisible &&
+              !!(mesh.metadata?.buildingId || mesh.metadata?.siteLineId)
+          );
+          if (hit.pickedMesh?.metadata?.buildingId === id) return { x: point.x, y: point.y };
+        }
+        return null;
+      }, id);
+    await expect.poll(modelPoint).not.toBeNull();
+    const targetPoint = await modelPoint();
+    if (!targetPoint) throw Error('Missing exposed machine model');
+    if (screen.touch) await page.touchscreen.tap(targetPoint.x, targetPoint.y);
+    else await page.mouse.click(targetPoint.x, targetPoint.y);
     const inspector = world.getByTestId('building-inspector');
     await expect(inspector).toBeVisible();
     await expect(
@@ -118,6 +161,19 @@ for (const screen of [
     await page.keyboard.press('Escape');
     await expect(recipe).toHaveAttribute('aria-expanded', 'false');
     expect(await state()).toEqual(before);
+    // Exercise the label-boundary release probes in a small colony too. The
+    // extra excavator belongs only to fixture setup; the inspected unit and
+    // command state must remain identical while those five labels are exposed.
+    await page.evaluate(async () => {
+      const path = '/src/stores/buildingStore.ts';
+      const buildings = (await import(/* @vite-ignore */ path)).useBuildingStore();
+      buildings.placedBuildings = buildings.placedBuildings.filter(
+        (site: { blueprintId: string }) => site.blueprintId !== 'excavator_01'
+      );
+      await buildings.saveIrrigation(
+        buildings.placedBuildings.map((site: { id: string }) => site.id)
+      );
+    });
     const close = inspector.getByRole('button', { name: 'Close building inspector', exact: true });
     if (screen.touch) await close.tap();
     else await close.click();
@@ -206,6 +262,8 @@ for (const screen of [
         {
           screen,
           before,
+          crowdedModelTarget: targetPoint,
+          probeColonySites: 5,
           after: await state(),
           trustedActivations: await clicks.count(),
           keys: ['Escape', 'Enter'],

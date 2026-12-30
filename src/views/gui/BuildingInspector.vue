@@ -261,7 +261,6 @@ watch(
         </button>
       </div>
     </header>
-    <slot v-if="!session.collapsed" name="siteActions" />
     <nav v-show="!session.collapsed" role="tablist" aria-label="Building sections" @keydown="keys">
       <button
         v-for="tab in tabs"
@@ -336,6 +335,7 @@ watch(
         :id="tabId('manage') + '-panel'"
         :aria-labelledby="tabId('manage')"
       >
+        <slot name="siteActions" />
         <BuildingManagePanel :key="site.id" :site="site" />
       </div>
     </div>

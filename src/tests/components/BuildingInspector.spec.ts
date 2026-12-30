@@ -193,3 +193,18 @@ it('uses one header task picker and preserves the draft when changing tasks or c
   expect(session.order.batches).toBe(7);
   expect(write).not.toHaveBeenCalled();
 });
+
+it('keeps spatial site actions under Manage and retains the production draft', async () => {
+  const ui = render(BuildingInspector, {
+    props: { site },
+    slots: { siteActions: '<button>Move</button>' },
+  });
+  const writes = vi.spyOn(useProductionStore(), 'configureProcessor');
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  expect(ui.queryByRole('button', { name: 'Move' })).toBeNull();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Manage' }));
+  expect(ui.getByRole('button', { name: 'Move' })).toBeVisible();
+  await fireEvent.click(ui.getByRole('tab', { name: 'Operate' }));
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+  expect(writes).not.toHaveBeenCalled();
+});
