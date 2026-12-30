@@ -24,7 +24,8 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     r.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
   await page.goto('/?quality=balanced');
-  await page.getByRole('button', { name: /^play/i }).first().click();
+  if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
+  else await page.getByRole('button', { name: /^play/i }).first().click();
   await ready(page);
   // Explicit traversal gear fixture; the approach, drop and powered exit below
   // use normal keyboard or simultaneous touch controls, never pose setters.
@@ -230,7 +231,8 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     JSON.stringify({ fixture, view, before }, null, 2)
   );
   await page.reload();
-  await page.getByRole('button', { name: /^play/i }).first().click();
+  if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
+  else await page.getByRole('button', { name: /^play/i }).first().click();
   await ready(page);
   const after = await snapshot(page);
   expect(after.excavation).toEqual(before.excavation);
@@ -289,6 +291,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
         if (jump) await page.keyboard.up('Space');
       };
     }
+    await expect(page.getByLabel('Movement joystick')).toBeVisible();
     const cdp = await context.newCDPSession(page),
       r = (await page.getByLabel('Movement joystick').boundingBox())!;
     const origin = { x: r.x + r.width / 2, y: r.y + r.height / 2, id: 1 };
