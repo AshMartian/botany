@@ -34,7 +34,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
     }
     await inventory.equipItem(inventory.currentPlayerId, inventory.getItemById('scanner').stackId);
     stores.get('survey-tool').status =
-      'Directional survey complete. Iron and buried water signatures recorded. Continue surveying from a new position to compare nearby deposits and extend coverage.';
+      '2 new ore veins · 1 water readings saved. No materials collected.';
     const modulePath = '/src/services/TapNavigation.ts';
     const nav = (await import(/* @vite-ignore */ modulePath)).tapNavigation(w.scene);
     w.mobileHud = { stores, inventory, nav, holdWalk: true };
@@ -148,8 +148,120 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
         await page
           .locator('.touch-navigation')
           .evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+      if (state === 'collapsed') {
+        await page.evaluate(() => {
+          const notifications = (window as any).mobileHud.stores.get('notifications');
+          notifications.queue = [];
+          notifications.notify('info', 'Test notice', 'First notification');
+          notifications.notify('info', 'Test notice', 'Second notification');
+        });
+      }
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const cards = [...document.querySelectorAll('.game-notices article')];
+            const controls = [
+              ...document.querySelectorAll(
+                '#controller_box_move, .touch-actions button, .gameplay-action-dock button, .crosshair, .touch-hud-handle, .guidance-hud'
+              ),
+            ].filter((el) => {
+              const r = el.getBoundingClientRect();
+              return r.width > 0 && r.height > 0;
+            });
+            return cards.every((card) =>
+              controls.every((control) => {
+                const a = card.getBoundingClientRect(),
+                  b = control.getBoundingClientRect();
+                return (
+                  a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom
+                );
+              })
+            );
+          })
+        )
+        .toBe(true);
+      if (state === 'collapsed' && viewport.width === 390 && viewport.height === 844)
+        await expect(page.locator('.game-notices article').first()).toBeVisible();
       await captureUi(page, info, `${viewport.width}x${viewport.height}-${state}.png`);
       if (state === 'settings') {
+        if (
+          (viewport.width === 390 && viewport.height === 844) ||
+          (viewport.width === 375 && viewport.height === 667)
+        ) {
+          await expect(page.locator('.tool-overlay [role=status]')).toBeInViewport();
+          await expect
+            .poll(() =>
+              page
+                .locator('.tool-overlay [role=status]')
+                .evaluate(
+                  (el) =>
+                    el.scrollHeight <= el.clientHeight &&
+                    el.getBoundingClientRect().bottom <=
+                      el.parentElement!.getBoundingClientRect().bottom
+                )
+            )
+            .toBe(true);
+          await expect(page.locator('.tool-overlay [role=status]')).toContainText(
+            '+2 ore veins · 1 water'
+          );
+          await expect(page.getByRole('button', { name: 'Scan', exact: true })).toBeInViewport();
+          await page.locator('.tool-overlay .more-actions > summary').tap();
+          expect(
+            await page.evaluate(() => {
+              const cards = [...document.querySelectorAll('.game-notices article')];
+              const controls = [
+                ...document.querySelectorAll(
+                  '.tool-overlay button, .tool-overlay .more-actions > summary, #controller_box_move, .touch-actions button, .crosshair'
+                ),
+              ];
+              return cards.every((card) =>
+                controls.every((control) => {
+                  const a = card.getBoundingClientRect(),
+                    b = control.getBoundingClientRect();
+                  return (
+                    !b.width ||
+                    !b.height ||
+                    a.right <= b.left ||
+                    a.left >= b.right ||
+                    a.bottom <= b.top ||
+                    a.top >= b.bottom
+                  );
+                })
+              );
+            })
+          ).toBe(true);
+          await expect(
+            page.getByRole('button', { name: 'Discoveries', exact: true })
+          ).toBeVisible();
+          await expect(page.locator('.tool-overlay .more-actions')).toContainText(
+            '2 new ore veins · 1 water readings saved. No materials collected.'
+          );
+          await page.evaluate(() => {
+            (window as any).mobileHud.stores.get('survey-tool').status =
+              'Survey area is still loading. No charge spent.';
+          });
+          const scanStatus = page.locator('.tool-overlay [role=status]');
+          await expect(scanStatus).toContainText('No charge spent');
+          await expect
+            .poll(() =>
+              scanStatus.evaluate(
+                (el) =>
+                  el.getBoundingClientRect().bottom <=
+                    el.parentElement!.getBoundingClientRect().bottom &&
+                  el.scrollHeight <= el.clientHeight
+              )
+            )
+            .toBe(true);
+          await captureUi(page, info, `${viewport.width}x${viewport.height}-more.png`);
+          await page.evaluate(() => {
+            (window as any).mobileHud.stores.get('survey-tool').status =
+              '2 new ore veins · 1 water readings saved. No materials collected.';
+          });
+          await page.locator('.tool-overlay .scan-details > summary').tap();
+          await expect(page.locator('.tool-overlay .scan-details p')).toBeVisible();
+          await page.locator('.tool-overlay .scan-details > summary').tap();
+          await page.locator('.tool-overlay .more-actions > summary').tap();
+        }
         if (viewport.height > viewport.width) {
           const fixedBottom = await page
             .locator('.crosshair-tooltip')
@@ -181,6 +293,16 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
         ).toBeInViewport();
         await page.locator('.tool-title').scrollIntoViewIfNeeded();
         await page.locator('.tool-title').tap();
+        if (viewport.width === 375 && viewport.height === 667) {
+          await expect
+            .poll(() =>
+              page.evaluate(
+                () => (window as any).mobileHud.stores.get('notifications').queue.length
+              )
+            )
+            .toBeGreaterThan(0);
+          await expect(page.locator('.game-notices article').first()).toBeVisible();
+        }
       }
     }
   }
@@ -230,5 +352,12 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
     .poll(() => page.evaluate(() => (window as any).mobileHud.inventory.loadout.hand?.id))
     .toBe('scanner');
   await expect(page.locator('.touch-navigation')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.tool-title').tap();
+  await page.locator('.tool-overlay .more-actions > summary').tap();
+  await page.getByRole('button', { name: 'Discoveries', exact: true }).tap();
+  await expect
+    .poll(() => page.evaluate(() => (window as any).mobileHud.stores.get('terra-ui').tab))
+    .toBe('discoveries');
   expect(errors).toEqual([]);
 });
