@@ -442,146 +442,137 @@ test('@view cold/warm dwell, rapid pan and roundtrip zoom keep live tiles bounde
 
 // Large exact height/RGBA assertions are retained in the test, not duplicated
 // into Playwright action traces. Screenshots and failure output remain enabled.
-test.describe('owned shovel persistence', () => {
-  test.use({ trace: 'off' });
-  test('@edit owned pre-Play shovel: normal Dig/F changes live map height and survives exact durable reload', async ({
-    page,
-  }, info) => {
-    const errors: string[] = [];
-    page.on('pageerror', (e) => errors.push(e.message));
-    await enter(page, String(info.project.metadata.quality), true);
-    const host = await fingerprint(page, info);
-    await info.attach('owned-shovel-fixture', {
+test('@edit owned pre-Play shovel: normal Dig/F changes live map height and survives exact durable reload', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await enter(page, String(info.project.metadata.quality), true);
+  const host = await fingerprint(page, info);
+  await info.attach('owned-shovel-fixture', {
+    body: JSON.stringify({
+      scope: 'isolated pre-Play save fixture, not an earned crafting/payment claim',
+      database: 'game-inventory',
+      version: 3,
+      playerId: 'live-map-owned-shovel-fixture',
+      tool: 'shovel',
+      hotbar: 0,
+      afterPlayAuthorityWrites: false,
+    }),
+    contentType: 'application/json',
+  });
+  try {
+    await openSurface(page);
+    await expect(page.locator('.surface-survey')).toHaveAttribute(
+      'data-map-refinement',
+      String(info.project.metadata.finalStage)
+    );
+    const before = await snapshot(page, true),
+      beforeRecords = await terrainRecords(page);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Digit1');
+    const digMode = page.getByRole('button', { name: 'Dig', exact: true });
+    await digMode.click();
+    await expect(digMode).toHaveAttribute('aria-pressed', 'true');
+    const digPrompt = page.getByRole('button', { name: /^Dig · \+\d+ / }).first();
+    const viewport = page.viewportSize()!;
+    await page.mouse.click(viewport.width * 0.6, viewport.height * 0.5);
+    const aimHistory: any[] = [];
+    let aim = await shovelAim(page),
+      lockedY = viewport.height * 0.5;
+    for (let i = 0; i < 60; i++) {
+      aimHistory.push({ step: i, aim, prompt: await digPrompt.isVisible() });
+      if (aim?.reachable && (await digPrompt.isVisible())) break;
+      // Move the real look input into the shovel envelope, reversing a small step
+      // if the ray passes too near the physical feet. A prompt alone is insufficient.
+      const dy = aim && aim.horizontal < 0.6 ? -4 : !aim || aim.horizontal > 2.5 ? 16 : 8;
+      const locked = await page.evaluate(() => !!document.pointerLockElement);
+      if (locked) {
+        lockedY += dy;
+        await page.mouse.move(viewport.width * 0.6, lockedY, { steps: 2 });
+      } else {
+        // Native drag-look is the supported fallback when Chromium declines pointer lock.
+        await page.mouse.move(viewport.width * 0.6, viewport.height * 0.5);
+        await page.mouse.down({ button: 'right' });
+        await page.mouse.move(viewport.width * 0.6, viewport.height * 0.5 + dy, { steps: 2 });
+        await page.mouse.up({ button: 'right' });
+      }
+      await frames(page, 4);
+      aim = await shovelAim(page);
+    }
+    await info.attach('shovel-aim-readonly', {
       body: JSON.stringify({
-        scope: 'isolated pre-Play save fixture, not an earned crafting/payment claim',
-        database: 'game-inventory',
-        version: 3,
-        playerId: 'live-map-owned-shovel-fixture',
-        tool: 'shovel',
-        hotbar: 0,
-        afterPlayAuthorityWrites: false,
+        aimHistory,
+        final: aim,
+        scope:
+          'read-only native terrain ray and physical body distances; ordinary look only; actual strike/contact gate remains authoritative',
       }),
       contentType: 'application/json',
     });
-    try {
-      await openSurface(page);
-      await expect(page.locator('.surface-survey')).toHaveAttribute(
-        'data-map-refinement',
-        String(info.project.metadata.finalStage)
+    expect(aim?.reachable, 'Aim must be 0.6–1.2 m ahead and vertically reachable before F').toBe(
+      true
+    );
+    await expect(digPrompt).toBeVisible();
+    await page.keyboard.press('KeyF');
+    await expect
+      .poll(async () => JSON.stringify(await terrainRecords(page)))
+      .not.toBe(JSON.stringify(beforeRecords));
+    // Height commits before the normal150ms splat persistence batch. Observe
+    // both durable effects of the strike before freezing the reload comparison.
+    const priorSplats = beforeRecords.reduce((sum: number, row: any) => sum + row.splats.length, 0);
+    await expect
+      .poll(async () =>
+        (await terrainRecords(page)).reduce((sum: number, row: any) => sum + row.splats.length, 0)
+      )
+      .toBeGreaterThan(priorSplats);
+    const durable = await terrainRecords(page);
+    await openSurface(page);
+    await expect(page.locator('.surface-survey')).toHaveAttribute(
+      'data-map-refinement',
+      String(info.project.metadata.finalStage)
+    );
+    await page.waitForFunction(() => {
+      const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
+      return (
+        state &&
+        !state.view.stale &&
+        !state.diagnostics.pending &&
+        !state.diagnostics.active &&
+        !state.diagnostics.queued
       );
-      const before = await snapshot(page, true),
-        beforeRecords = await terrainRecords(page);
-      await page.keyboard.press('Escape');
-      await page.keyboard.press('Digit1');
-      const digMode = page.getByRole('button', { name: 'Dig', exact: true });
-      await digMode.click();
-      await expect(digMode).toHaveAttribute('aria-pressed', 'true');
-      const digPrompt = page.getByRole('button', { name: /^Dig · \+\d+ / }).first();
-      const viewport = page.viewportSize()!;
-      await page.mouse.click(viewport.width * 0.6, viewport.height * 0.5);
-      const aimHistory: any[] = [];
-      let aim = await shovelAim(page),
-        lockedY = viewport.height * 0.5;
-      for (let i = 0; i < 60; i++) {
-        aimHistory.push({ step: i, aim, prompt: await digPrompt.isVisible() });
-        if (aim?.reachable && (await digPrompt.isVisible())) break;
-        // Move the real look input into the shovel envelope, reversing a small step
-        // if the ray passes too near the physical feet. A prompt alone is insufficient.
-        const dy = aim && aim.horizontal < 0.6 ? -4 : !aim || aim.horizontal > 2.5 ? 16 : 8;
-        const locked = await page.evaluate(() => !!document.pointerLockElement);
-        if (locked) {
-          lockedY += dy;
-          await page.mouse.move(viewport.width * 0.6, lockedY, { steps: 2 });
-        } else {
-          // Native drag-look is the supported fallback when Chromium declines pointer lock.
-          await page.mouse.move(viewport.width * 0.6, viewport.height * 0.5);
-          await page.mouse.down({ button: 'right' });
-          await page.mouse.move(viewport.width * 0.6, viewport.height * 0.5 + dy, { steps: 2 });
-          await page.mouse.up({ button: 'right' });
-        }
-        await frames(page, 4);
-        aim = await shovelAim(page);
-      }
-      await info.attach('shovel-aim-readonly', {
-        body: JSON.stringify({
-          aimHistory,
-          final: aim,
-          scope:
-            'read-only native terrain ray and physical body distances; ordinary look only; actual strike/contact gate remains authoritative',
-        }),
-        contentType: 'application/json',
-      });
-      expect(aim?.reachable, 'Aim must be 0.6–1.2 m ahead and vertically reachable before F').toBe(
-        true
-      );
-      await expect(digPrompt).toBeVisible();
-      await page.keyboard.press('KeyF');
-      await expect
-        .poll(async () => JSON.stringify(await terrainRecords(page)))
-        .not.toBe(JSON.stringify(beforeRecords));
-      // Height commits before the normal150ms splat persistence batch. Observe
-      // both durable effects of the strike before freezing the reload comparison.
-      const priorSplats = beforeRecords.reduce(
-        (sum: number, row: any) => sum + row.splats.length,
-        0
-      );
-      await expect
-        .poll(async () =>
-          (await terrainRecords(page)).reduce((sum: number, row: any) => sum + row.splats.length, 0)
-        )
-        .toBeGreaterThan(priorSplats);
-      const durable = await terrainRecords(page);
-      await openSurface(page);
-      await expect(page.locator('.surface-survey')).toHaveAttribute(
-        'data-map-refinement',
-        String(info.project.metadata.finalStage)
-      );
-      await page.waitForFunction(() => {
-        const state = (
-          document.querySelector('.surface-survey canvas') as any
-        )?.liveMapSnapshot?.();
-        return (
-          state &&
-          !state.view.stale &&
-          !state.diagnostics.pending &&
-          !state.diagnostics.active &&
-          !state.diagnostics.queued
-        );
-      });
-      const after = await snapshot(page, true);
-      budgets(after);
-      const changed = after.tiles.filter((tile: any) => {
-        const old = before.tiles.find((row: any) => row.key === tile.key);
-        return old && JSON.stringify(old.heights) !== JSON.stringify(tile.heights);
-      });
-      expect(
-        changed.length,
-        'A normal shovel Dig must affect at least one matching native map tile'
-      ).toBeGreaterThan(0);
-      await page.screenshot({ path: info.outputPath('actual-scoop-map.png') });
-      await page.reload();
-      await enter(page, String(info.project.metadata.quality));
-      expect(await terrainRecords(page)).toEqual(durable);
-      await openSurface(page);
-      await expect(page.locator('.surface-survey')).toHaveAttribute(
-        'data-map-refinement',
-        String(info.project.metadata.finalStage)
-      );
-      const restored = await snapshot(page, true);
-      for (const tile of changed) {
-        const saved = restored.tiles.find((row: any) => row.key === tile.key);
-        expect(saved, `Reloaded tile ${tile.key}`).toBeTruthy();
-        expect(saved.heights).toEqual(tile.heights);
-        expect(saved.rgba).toEqual(tile.rgba);
-      }
-      await page.screenshot({ path: info.outputPath('reloaded-scoop-map.png') });
-      expect(errors).toEqual([]);
-    } finally {
-      await host.cdp.detach();
+    });
+    const after = await snapshot(page, true);
+    budgets(after);
+    const changed = after.tiles.filter((tile: any) => {
+      const old = before.tiles.find((row: any) => row.key === tile.key);
+      return old && JSON.stringify(old.heights) !== JSON.stringify(tile.heights);
+    });
+    expect(
+      changed.length,
+      'A normal shovel Dig must affect at least one matching native map tile'
+    ).toBeGreaterThan(0);
+    await page.screenshot({ path: info.outputPath('actual-scoop-map.png') });
+    await page.reload();
+    await enter(page, String(info.project.metadata.quality));
+    expect(await terrainRecords(page)).toEqual(durable);
+    await openSurface(page);
+    await expect(page.locator('.surface-survey')).toHaveAttribute(
+      'data-map-refinement',
+      String(info.project.metadata.finalStage)
+    );
+    const restored = await snapshot(page, true);
+    for (const tile of changed) {
+      const saved = restored.tiles.find((row: any) => row.key === tile.key);
+      expect(saved, `Reloaded tile ${tile.key}`).toBeTruthy();
+      expect(saved.heights).toEqual(tile.heights);
+      expect(saved.rgba).toEqual(tile.rgba);
     }
-  });
+    await page.screenshot({ path: info.outputPath('reloaded-scoop-map.png') });
+    expect(errors).toEqual([]);
+  } finally {
+    await host.cdp.detach();
+  }
 });
-
 // Fixed world regions, actual painter-order draws, no screenshots in this capture.
 test('@view @retention sharpened base regions survive small pan and cross-LOD zoom', async ({
   page,

@@ -11,6 +11,7 @@ if (
   ![
     '/mnt/sammy/code/.codex-terraform-qa-20261227/',
     '/mnt/sammy/code/.codex-map-cold-20261227/',
+    '/home/ash/.codex/visualizations/2026/12/21/01a299b7-c263-76b3-9ba8-8293a8f9a589/map-validation-',
   ].some((root) => outputDir.startsWith(root))
 )
   throw new Error('LIVE_MAP_QA_OUTPUT must explicitly name the external QA volume.');
@@ -43,8 +44,14 @@ export default defineConfig({
   // CDP CPU throttling is applied to the page by the test, not asserted to cover workers or GPU.
   projects: [
     {
+      name: 'desktop-edit',
+      grep: /@edit/,
+      metadata: { uiAudit: true, pageCpuRate: 1, quality: 'balanced', finalStage: 'fine' },
+      use: { viewport: { width: 1280, height: 800 }, hasTouch: false, trace: 'off' },
+    },
+    {
       name: 'desktop-native',
-      grep: /@view|@edit|@recovery|@excavation/,
+      grep: /@view|@recovery|@excavation/,
       metadata: { uiAudit: true, pageCpuRate: 1, quality: 'balanced', finalStage: 'fine' },
       use: { viewport: { width: 1280, height: 800 }, hasTouch: false },
     },

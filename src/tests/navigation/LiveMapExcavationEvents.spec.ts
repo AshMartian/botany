@@ -30,6 +30,7 @@ function setup(masked = true, registered = false) {
     meshes: [],
     onNewMeshAddedObservable: new Observable<any>(),
     onMeshRemovedObservable: new Observable<any>(),
+    onAfterRenderObservable: new Observable<any>(),
   };
   const base: any = { metadata, getScene: () => scene };
   scene.meshes.push(base);
@@ -131,6 +132,7 @@ it('detaches lifecycle observers and suppresses an already queued sync on dispos
   await flush();
   expect(scene.onNewMeshAddedObservable.observers).toHaveLength(0);
   expect(scene.onMeshRemovedObservable.observers).toHaveLength(0);
+  expect(scene.onAfterRenderObservable.observers).toHaveLength(0);
   expect(sync).not.toHaveBeenCalled();
   expect(changes).toEqual([]);
 });
@@ -142,6 +144,7 @@ it('rebinds observers when the active scene changes and leaves the old scene unt
     meshes: [],
     onNewMeshAddedObservable: new Observable<any>(),
     onMeshRemovedObservable: new Observable<any>(),
+    onAfterRenderObservable: new Observable<any>(),
   };
   const nextBase = {
     metadata: { volumeFaceMap: new Int32Array([0, -1]) },
@@ -153,10 +156,46 @@ it('rebinds observers when the active scene changes and leaves the old scene unt
   await flush();
   expect(scene.onNewMeshAddedObservable.observers).toHaveLength(0);
   expect(scene.onMeshRemovedObservable.observers).toHaveLength(0);
+  expect(scene.onAfterRenderObservable.observers).toHaveLength(0);
   expect(nextScene.onNewMeshAddedObservable.observers).toHaveLength(1);
   expect(nextScene.onMeshRemovedObservable.observers).toHaveLength(1);
+  expect(nextScene.onAfterRenderObservable.observers).toHaveLength(1);
   const sync = vi.spyOn(source, 'sync');
   addCavity(scene, 12);
   await flush();
   expect(sync).not.toHaveBeenCalled();
 });
+
+it.each(['faces', 'indices'] as const)(
+  'refreshes deferred shader-ready %s ownership on an unmoving map without another mesh event',
+  async (pointer) => {
+    const { source, scene, base, changes } = setup(false);
+    const cavity = addCavity(scene, 11);
+    await flush();
+    expect(changes).toEqual([]);
+    const sync = vi.spyOn(source, 'sync');
+    const readCavityMetadata = vi.fn(() => ({
+      volumetricTerrain: true,
+      volumeWidth: 8,
+      volumeDepth: 8,
+    }));
+    Object.defineProperty(cavity, 'metadata', { get: readCavityMetadata });
+    // Warming completed after the add-event microtask. The same replacement mesh
+    // now takes native top ownership; no scene mesh was added or removed.
+    if (pointer === 'faces') base.metadata.volumeFaceMap = new Int32Array([0, -1]);
+    else base.metadata.volumeSourceIndices = [0, 1, 3, 0, 3, 2];
+    scene.onAfterRenderObservable.notifyObservers(scene);
+    scene.onAfterRenderObservable.notifyObservers(scene);
+    expect(sync).not.toHaveBeenCalled();
+    await flush();
+    expect(sync).toHaveBeenCalledOnce();
+    expect(changes).toEqual([{ chart: 'raster', rect: { x: 0, z: 0, width: 128, height: 128 } }]);
+    expect(cavity.uniqueId).toBe(11);
+    const reads = readCavityMetadata.mock.calls.length;
+    for (let i = 0; i < 8; i++) scene.onAfterRenderObservable.notifyObservers(scene);
+    await flush();
+    expect(sync).toHaveBeenCalledOnce();
+    expect(readCavityMetadata).toHaveBeenCalledTimes(reads);
+    expect(fixture.terrain.lastUpdated).toBe('unchanged');
+  }
+);

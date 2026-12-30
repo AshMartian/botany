@@ -375,6 +375,16 @@ export class LiveMapBrowserSource implements LiveMapSource {
     // Publish after hints/cache updates so synchronous request reentry sees the new revision.
     this.changed(p.chart, p.x, p.z);
   }
+  private queueCavitySync(): void {
+    if (this.disposed || this.cavitySyncQueued) return;
+    this.cavitySyncQueued = true;
+    // Inspect after the synchronous CSG refresh has installed metadata, removed
+    // old meshes and updated the native face map. One cut emits one sync.
+    queueMicrotask(() => {
+      this.cavitySyncQueued = false;
+      if (!this.disposed) this.sync();
+    });
+  }
   private observeCavityScene(scene: Scene | null): void {
     if (scene === this.cavityScene) return;
     this.cavityObservers.splice(0).forEach((detach) => detach());
@@ -394,17 +404,27 @@ export class LiveMapBrowserSource implements LiveMapSource {
       )
         return;
       this.cavityListDirty = true;
-      if (this.cavitySyncQueued) return;
-      this.cavitySyncQueued = true;
-      // Inspect after the synchronous CSG refresh has installed metadata, removed
-      // old meshes and updated the native face map. One cut emits one sync.
-      queueMicrotask(() => {
-        this.cavitySyncQueued = false;
-        if (!this.disposed) this.sync();
-      });
+      this.queueCavitySync();
     };
     const added = scene.onNewMeshAddedObservable?.add?.(changed);
     const removed = scene.onMeshRemovedObservable?.add?.(changed);
+    const rendered = scene.onAfterRenderObservable?.add?.(() => {
+      if (this.disposed || this.cavitySyncQueued) return;
+      // A shader-warming replacement can become ready without creating another
+      // mesh. Check only the already tracked native ownership pointers; no scene
+      // search, geometry readback or cavity-list rebuild occurs per frame.
+      for (const entry of this.loaded.values()) {
+        const metadata = (entry.mesh as AbstractMesh | null)?.metadata;
+        if (
+          metadata?.volumeFaceMap !== entry.faces ||
+          metadata?.volumeSourceIndices !== entry.indices
+        ) {
+          this.queueCavitySync();
+          break;
+        }
+      }
+    });
+    if (rendered) this.cavityObservers.push(() => scene.onAfterRenderObservable.remove(rendered));
     if (added) this.cavityObservers.push(() => scene.onNewMeshAddedObservable.remove(added));
     if (removed) this.cavityObservers.push(() => scene.onMeshRemovedObservable.remove(removed));
     this.cavityNotifications = !!added && !!removed;
