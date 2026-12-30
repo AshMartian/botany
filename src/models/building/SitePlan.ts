@@ -210,12 +210,6 @@ export function quoteLine(
     if (!a || !port(line.kind, a.blueprintId, true, line.item)) return 'Choose a starting port.';
     if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
-    if (
-      line.kind === 'pipe' &&
-      b.blueprintId === 'refinery_01' &&
-      ![TANK, PIPE].includes(a.blueprintId)
-    )
-      return 'Connect a Water Tank or water junction to the Refinery.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
       return b.blueprintId === 'refinery_01'
         ? 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
