@@ -16,12 +16,33 @@ export function startColonyExperience() {
     colony = useColonyStore();
   subscriptions.get(colony)?.();
   const earn = (points = 1) => colony.earn(points);
+  function settleConstructionCredit(refund: boolean) {
+    const records = { ...colony.data.deliveryRecords };
+    const amount = records['refunded-build'] ?? 0;
+    if (!refund && !amount) return false;
+    if (!refund && amount === 1) delete records['refunded-build'];
+    else records['refunded-build'] = amount + (refund ? 1 : -1);
+    colony.savePatch({ deliveryRecords: records });
+    return true;
+  }
   const stops = [
     buildings.$onAction(({ name, args, after }) => {
-      if (name === 'confirmPlacement')
+      // Construction XP survives a correction. A refunded build has
+      // already paid its award, even if its replacement follows a reload.
+      if (name === 'confirmPlacement' && !buildings.worldBuild?.moving)
         after((ok) => {
-          if (ok) earn(2);
+          if (!ok) return;
+          if (!settleConstructionCredit(false)) earn(2);
         });
+      if (name === 'applyHistory') {
+        const redo = args[0];
+        const stack = redo ? buildings.redoStack : buildings.undoStack;
+        const entry = stack[stack.length - 1];
+        if (entry && !entry.before && !entry.plan)
+          after((result) => {
+            if (result) settleConstructionCredit(!redo);
+          });
+      }
       if (name === 'craftRecipe')
         after((result) => {
           if (result.success) earn();

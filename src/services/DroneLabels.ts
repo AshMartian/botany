@@ -15,17 +15,9 @@ export function layoutLabels(
   bottom: number,
   height = 30,
   keepClear?: Pixel & { rx: number; ry: number },
-  control?: DOMRectReadOnly
+  overlay?: Pixel & { rx: number; ry: number }
 ) {
   const used: (Pixel & { rx: number; ry: number })[] = [];
-  if (control?.width) {
-    used.push({
-      x: control.left + control.width / 2,
-      y: control.top + control.height / 2,
-      rx: control.width / 2,
-      ry: control.height / 2,
-    });
-  }
   const labels = new Map<
     string,
     { style: { left: string; top: string }; anchor: Pixel; end: Pixel }
@@ -43,7 +35,7 @@ export function layoutLabels(
     const perimeter: number[][] = [];
     // Try short diagonal leaders between close-packed structures before
     // using spillover slots far from their anchors.
-    if (control?.width) {
+    if (overlay) {
       for (const side of [-1, 1]) {
         for (const lane of [-1, 1]) {
           perimeter.push([side * dx, (lane * dy) / 2], [(side * dx) / 2, lane * dy]);
@@ -84,6 +76,7 @@ export function layoutLabels(
         Math.hypot(x - m.x, y - m.y) +
         used.reduce((n, r) => n + 100 * overlaps(r), 0) +
         (keepClear ? 10 * overlaps(keepClear) : 0) +
+        (overlay ? 1000 * overlaps(overlay) : 0) +
         markers.reduce((n, r) => n + overlaps(r), 0);
       if (cost < score) {
         score = cost;

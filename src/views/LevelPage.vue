@@ -14,10 +14,10 @@
       <WorldBuild v-if="worldBuilding && !isLoading" />
       <TopBar v-show="!inspecting && !journalOpen" />
       <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
-      <RewardFlare v-if="!isLoading" />
+      <RewardFlare v-if="!isLoading && !placing" />
       <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
       <QuestJournal />
-      <GameNotifications v-if="!isLoading" :defer="boring" />
+      <GameNotifications v-if="!isLoading" :defer="boring || placing" />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -196,6 +196,9 @@ export default defineComponent({
     },
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
+    },
+    placing() {
+      return this.worldBuilding || useBuildingStore().isPlacing;
     },
     boring() {
       return !!useBorerStore().activeId;

@@ -143,8 +143,7 @@ test('drone models and their labels share one inspection target as a colony grow
     }
     throw Error('No unobstructed pump mesh');
   });
-  const clicks = await countUiClicks(page);
-  let beforeInspect = 0;
+  const clicks = await countUiClicks(page, touch);
   if (!touch) {
     await page.mouse.move(target.x, target.y);
     await expect(pump).toHaveClass(/lit/);
@@ -179,14 +178,14 @@ test('drone models and their labels share one inspection target as a colony grow
     await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(hint).toBeHidden();
     await expect(inspector).toBeHidden();
+    expect(await clicks.count()).toBe(1);
     await toggleTank();
-    // Chromium dispatches a trusted click on release even for a preview hold.
-    beforeInspect = await clicks.count();
     await page.touchscreen.tap(target.x, target.y);
   }
   await expect(inspector).toHaveAttribute('aria-label', /Terr-F/);
   await expect.poll(glow).toEqual(['pump']);
-  expect((await clicks.count()) - beforeInspect).toBe(1);
+  // Touch includes a preview hold and the separate tap to inspect.
+  expect(await clicks.count()).toBe(touch ? 2 : 1);
   await shot('inspect');
   await inspector.getByLabel('Close building inspector').click();
   await expect(inspector).toBeHidden();
