@@ -280,7 +280,10 @@
               </template>
               <span v-else-if="activeBlueprintId === TANK"
                 >{{ (colony.data.stored[activeBuildingId || ''] || 0).toFixed(2) }} /
-                {{ CAPACITY }} L stored</span
+                {{
+                  tankCapacity(buildingStore.placedBuildings.find((b) => b.id === activeBuildingId))
+                }}
+                L stored</span
               >
               <span v-else-if="ice"
                 >{{ ice.left.toFixed(2) }} / {{ ice.capacity }} L in lens {{ ice.key }} ·
@@ -711,6 +714,7 @@
 </template>
 
 <script setup lang="ts">
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { provideInventoryDock } from './inventoryDock';
 import { describeQueue } from './replicatorQueue';
 import ReplicatorQueue from './ReplicatorQueue.vue';
@@ -779,7 +783,6 @@ import {
   PIPE,
   separation,
   TANK,
-  CAPACITY,
   surveySite,
   SEEDER,
   MATURE_LITRES,

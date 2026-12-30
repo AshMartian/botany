@@ -1,3 +1,4 @@
+import { excavationExperience } from '@/models/ExperienceRewards';
 import { soilAt, splitGround } from '@/models/biology/Biosphere';
 import { cutRoots, rootWarning } from '@/models/biology/RootNetwork';
 import { excavationRoots } from '../ExcavationRoots';
@@ -142,7 +143,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         draft.production.excavation = result.state;
         draft.production.ore = result.ore;
         const wounded = cutRoots(draft.production.biology, result.rootVolumes);
-        earned = Object.values(grants).reduce((sum, n) => sum + n, 0);
+        earned = excavationExperience(grants);
         accepted = Object.entries(grants)
           .filter(([, n]) => n > 0)
           .map(([itemId, delta]) => ({ itemId, delta }));

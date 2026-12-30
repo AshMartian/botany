@@ -1,4 +1,5 @@
 import type { WorldPoint } from './Spatial';
+import { structureUpgradeStages } from '@/models/building/StructureUpgrades';
 
 export type RecoveryMode = 'pack' | 'salvage';
 
@@ -6,6 +7,7 @@ export type RecoveryMode = 'pack' | 'salvage';
  * item never carries its own copy of the paid bill or machine state. */
 export interface PackedBuilding {
   paidMaterials: Record<string, number>;
+  upgradeLevel?: number;
   condition?: number;
   energyWh?: number;
   expanded?: true;
@@ -42,6 +44,21 @@ export function salvageQuote(
 function validKit(c: RecoveryClaim, kit: PackedBuilding) {
   const optionalAmount = (v: number | undefined, max: number) =>
     v === undefined || (Number.isFinite(v) && v >= 0 && v <= max);
+  const stages = structureUpgradeStages(c.blueprintId);
+  const level = kit?.upgradeLevel;
+  const upgradePaid =
+    level === undefined ||
+    (Number.isSafeInteger(level) &&
+      level >= 0 &&
+      !!stages &&
+      level < stages.length &&
+      Object.entries(
+        stages.slice(1, level + 1).reduce<Record<string, number>>((cost, stage) => {
+          for (const [item, amount] of Object.entries(stage.cost))
+            cost[item] = (cost[item] ?? 0) + amount;
+          return cost;
+        }, {})
+      ).every(([item, amount]) => (kit.paidMaterials?.[item] ?? 0) >= amount));
   return (
     !!kit &&
     c.id === 'building:' + c.buildingId &&
@@ -50,6 +67,7 @@ function validKit(c: RecoveryClaim, kit: PackedBuilding) {
     typeof kit.paidMaterials === 'object' &&
     !Array.isArray(kit.paidMaterials) &&
     Object.values(kit.paidMaterials).every((q) => Number.isSafeInteger(q) && q >= 0) &&
+    upgradePaid &&
     optionalAmount(kit.condition, 100) &&
     optionalAmount(kit.energyWh, 200) &&
     (kit.energyWh === undefined || c.blueprintId === 'hauler_01') &&

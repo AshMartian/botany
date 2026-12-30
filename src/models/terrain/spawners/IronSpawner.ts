@@ -732,7 +732,7 @@ export class IronSpawner extends Spawner {
         if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== mineAmount)
           return false;
         report?.([{ itemId: iron.id, delta: mineAmount }]);
-        useColonyStore().earn(1);
+        useColonyStore().earn(mineAmount);
 
         // Reduce the deposit quantity
         node.quantity -= mineAmount;

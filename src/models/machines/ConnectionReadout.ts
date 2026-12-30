@@ -1,5 +1,6 @@
 import { automationCapability } from './MachineAutomation';
 import { beltSourceAvailable } from './BeltSource';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { gasPipe, gases } from './PipeMedia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { lineTools, type SiteLine } from '@/models/building/SitePlan';
@@ -13,7 +14,7 @@ import {
   type ProductionSite,
   type ProductionUnit,
 } from './Production';
-import { TANK, CAPACITY } from './Irrigation';
+import { TANK } from './Irrigation';
 
 export type Remedy =
   | { kind: 'pause' | 'resume' | 'belt'; label: string }
@@ -85,7 +86,7 @@ export function connectionReadout(
         (site.id === (signal.reverse ? b : a).id ? 'A · ' : 'B · ') +
           (site.blueprintId === TANK ? 'Tank' : 'Clients'),
         site.blueprintId === TANK
-          ? (ctx.stored[site.id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L'
+          ? (ctx.stored[site.id] ?? 0).toFixed(1) + ' / ' + tankCapacity(site) + ' L'
           : String(c?.clients ?? 0)
       );
     }

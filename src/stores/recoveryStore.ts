@@ -219,6 +219,7 @@ export const useRecoveryStore = defineStore('recovery', {
                 r.id === id ||
                 r.id === source.lastRemodelPayment ||
                 r.id === source.fabReceipt ||
+                r.id === source.upgradeReceipt ||
                 r.storage.some((debit) => debit.source === id)
             )
           )
@@ -253,6 +254,7 @@ export const useRecoveryStore = defineStore('recovery', {
                   mode === 'pack'
                     ? {
                         paidMaterials: { ...source.paidMaterials },
+                        ...(source.upgradeLevel !== undefined ? { upgradeLevel: source.upgradeLevel } : {}),
                         condition: unit?.condition,
                         energyWh: unit?.energyWh,
                         chargeKwh: unit?.meter?.chargeKwh,

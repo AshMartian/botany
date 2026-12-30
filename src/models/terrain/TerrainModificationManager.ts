@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
@@ -91,7 +92,8 @@ export default class TerrainModificationManager {
             ? domeProfile.radius
             : site.floorPlan
               ? planRadius(site.floorPlan)
-              : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2)) + margin,
+              : (BuildRegistry.getById(site.blueprintId)?.footprintRadius ?? 2) *
+                (structureUpgrade(site)?.width ?? 1)) + margin,
       }));
     return (x, z) => {
       if (isExcavatedSector(excavation, x + origin.x, z + origin.z, margin, activeOreFrame()))

@@ -385,6 +385,9 @@ it('rejects incompatible kit receipts so corrupted saves cannot grant kits and s
   copy.recovery[key].stock = {};
   copy.recovery[key].kit.condition = 101;
   expect(() => restoreProduction(copy)).toThrow(/recovery/);
+  delete copy.recovery[key].kit.condition;
+  copy.recovery[key].kit.upgradeLevel = 1; // Haulers have no upgrade stages.
+  expect(() => restoreProduction(copy)).toThrow(/recovery/);
 });
 
 it('holds a stale rig reservation until the saved anchor is reloaded', async () => {
@@ -442,4 +445,43 @@ it('allows recovery after an old survey, and warns before draining a sub-bottle 
   expect(c.stored[id]).toBe(0.4);
   expect(await r.pack(id), r.message).toBe(true);
   expect(useColonyStore().data.stored[id]).toBeUndefined();
+});
+
+it('preserves a paid tank upgrade in its durable kit across reload and redeployment', async () => {
+  const tank = {
+    ...site('water_tank_01'),
+    upgradeLevel: 2,
+    paidMaterials: { Iron: 24, Silicon: 9 },
+  };
+  await save(tank);
+  expect(await useRecoveryStore().pack(id)).toBe(true);
+  expect(useProductionStore().data.recovery?.[key]?.kit).toMatchObject({
+    upgradeLevel: 2,
+    paidMaterials: tank.paidMaterials,
+  });
+  const tampered = JSON.parse(JSON.stringify(useProductionStore().data));
+  tampered.recovery[key].kit.paidMaterials.Silicon = 1;
+  expect(() => restoreProduction(tampered)).toThrow(/recovery/);
+  await reload();
+  expect(await useRecoveryStore().collect(key)).toBe(true);
+  await reload();
+  start();
+  expect(await place(), useBuildingStore().placementError ?? '').toBe(true);
+  await reload();
+  expect(useBuildingStore().placedBuildings[0]).toMatchObject({
+    blueprintId: 'water_tank_01',
+    upgradeLevel: 2,
+    paidMaterials: tank.paidMaterials,
+  });
+});
+
+it('keeps an upgraded anchor while its upgrade payment remains unsettled', async () => {
+  const receipt = 'upgrade:pending:' + id;
+  await save({ ...site('water_tank_01'), upgradeLevel: 1, upgradeReceipt: receipt });
+  vi.spyOn(useInventoryStore(), 'readConstructionPayments').mockResolvedValue({
+    [receipt]: { id: receipt, storage: [], personal: [] },
+  } as any);
+  expect(await useRecoveryStore().pack(id)).toBe(false);
+  expect(useRecoveryStore().message).toMatch(/settle outstanding construction payments/);
+  expect(useBuildingStore().placedBuildings.some((building) => building.id === id)).toBe(true);
 });

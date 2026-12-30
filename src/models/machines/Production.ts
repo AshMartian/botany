@@ -146,6 +146,7 @@ function deferPickup(unit: ProductionUnit, reason: string) {
 
 export interface ProductionSite {
   irrigatedLitres?: number;
+  upgradeLevel?: number;
   parentDomeId?: string;
   floorPlan?: FloorPlan;
   lineage?: Lineage;

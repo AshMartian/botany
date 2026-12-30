@@ -259,7 +259,7 @@ const machinePurpose: Record<string, string> = {
   pipe_joint_01:
     'Connects water utilities within 18 m. Extend the network with additional junctions.',
   water_tank_01:
-    'Stores up to 24 L of utility water. Bottle water for crafting or refill it from Water items.',
+    'Stores utility water. Upgrade for more capacity, or bottle water for crafting.',
 };
 function createStarterMachineDefinitions(): MachineDefinition[] {
   const services: MachineDefinition[] = [

@@ -514,3 +514,14 @@ it.each(['basic', 'components'] as const)('retains %s pricing on a classic tower
   expect(await production.load()).toBe(true);
   expect(production.data.worksites?.[id!].building.fabPricing).toBe(mode);
 });
+
+it('does not overwrite a newer classic tower pricing choice during irrigation saves', async () => {
+  const buildings = useBuildingStore();
+  const tower = { ...residence(), floorPlan: undefined, fabPricing: 'basic' as const };
+  buildings.placedBuildings.push(tower);
+  const db = await openDB('game-buildings');
+  await db.put('placed-structures', { ...tower, fabPricing: 'components' });
+  await buildings.saveIrrigation([tower.id]);
+  expect(await db.get('placed-structures', tower.id)).toMatchObject({ fabPricing: 'components' });
+  db.close();
+});

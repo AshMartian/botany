@@ -40,7 +40,7 @@
           v-model="litres"
           label="Litres"
           :min="1"
-          :max="tank.capacityLitres"
+          :max="24"
           :step="1"
           :increments="[5, 10]"
           :disabled="utilities.busy"
@@ -121,6 +121,7 @@ import StockView from './StockView.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { computed, ref } from 'vue';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { tankPresentation } from '@/models/machines/TankPresentation';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { useColonyStore } from '@/stores/colonyStore';
@@ -143,6 +144,7 @@ const site = computed(() =>
 const tank = computed(() =>
   tankPresentation({
     id: site.value?.id ?? '',
+    capacity: tankCapacity(site.value),
     stored: colony.data.stored,
     credits: production.data.waterCredits,
     receipts: colony.data.waterReceipts,
@@ -152,9 +154,9 @@ const carried = computed(() =>
   inventory.items.reduce((sum, item) => sum + (item.id === 'water' ? item.quantity : 0), 0)
 );
 const amountReason = computed(() =>
-  Number.isInteger(litres.value) && litres.value >= 1 && litres.value <= tank.value.capacityLitres
+  Number.isInteger(litres.value) && litres.value >= 1 && litres.value <= 24
     ? ''
-    : `Choose 1–${tank.value.capacityLitres} whole litres.`
+    : 'Choose 1–24 whole litres per transfer.'
 );
 const fillReason = computed(
   () =>

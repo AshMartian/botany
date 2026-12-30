@@ -13,7 +13,7 @@ import {
   type ProductionSite,
 } from '@/models/machines/Production';
 import { planBuildStaging, startBuildFreight } from '@/models/machines/BuildFreight';
-import { outstanding, progressOf, dockInUse, type Worksite } from '@/models/machines/Worksite';
+import { outstanding, progressOf, dockInUse, validWorksites, type Worksite } from '@/models/machines/Worksite';
 
 function setup() {
   const sites: ProductionSite[] = [
@@ -190,4 +190,11 @@ it.each(['basic', 'components'] as const)('retains and validates a %s priced tow
   const tampered = restored.worksites![id];
   tampered.building.fabPricing = mode === 'basic' ? 'components' : 'basic';
   expect(() => restoreProduction(restored)).toThrow(/construction site/);
+});
+
+it('rejects a fresh worksite that claims an unpaid upgrade', () => {
+  const { state, site } = setup();
+  expect(validWorksites(state.worksites, ['iron', 'regolith'])).toBe(true);
+  site.building.upgradeLevel = 1;
+  expect(validWorksites(state.worksites, ['iron', 'regolith'])).toBe(false);
 });

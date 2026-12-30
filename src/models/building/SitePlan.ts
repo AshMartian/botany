@@ -1,4 +1,5 @@
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
@@ -259,7 +260,9 @@ export function quoteLine(
           path,
           line.kind,
           s.position,
-          s.floorPlan ? planRadius(s.floorPlan) : (bp?.footprintRadius ?? 2)
+          s.floorPlan
+            ? planRadius(s.floorPlan)
+            : (bp?.footprintRadius ?? 2) * (structureUpgrade(s)?.width ?? 1)
         )
       )
         return 'Add a bend around ' + (bp?.name ?? 'the structure') + '.';

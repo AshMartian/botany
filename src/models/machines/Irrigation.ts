@@ -1,3 +1,4 @@
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { gasPipe } from './PipeMedia';
 import { routeShares, type Sink } from './BranchFlow';
 import { balanceTanks } from './TankBalance';
@@ -13,11 +14,11 @@ export const PIPE = 'pipe_joint_01';
 export const FARM = 'hydroponics_01';
 export const LANDER = 'landing_pad_01';
 export const PAD = 'terrain_pad_01';
-export const CAPACITY = 24;
+export const CAPACITY = tankCapacity();
 export const CELL = 12;
 export type Site = Pick<
   PlacedBuildingData,
-  'id' | 'position' | 'globalPosition' | 'blueprintId' | 'irrigatedLitres'
+  'id' | 'position' | 'globalPosition' | 'blueprintId' | 'irrigatedLitres' | 'upgradeLevel'
 >;
 export const MAX_PANTRY = 264;
 export const FOOD_PER_LITRE = 2;
@@ -251,7 +252,10 @@ export function routeWater(
             sinks.push({
               path: paths.get(t) ?? [],
               capacity:
-                CAPACITY - (stored[t.id] ?? 0) - (tankReservations[t.id] ?? 0) - get(t).storedDelta,
+                tankCapacity(t) -
+                (stored[t.id] ?? 0) -
+                (tankReservations[t.id] ?? 0) -
+                get(t).storedDelta,
               receive(n) {
                 get(t).storedDelta += n;
                 used += n;
@@ -282,7 +286,7 @@ export function routeWater(
     } else {
       let room = Math.max(
         0,
-        demand + CAPACITY * tanks.length - stock - sum(tanks, (t) => tankReservations[t.id] ?? 0)
+        demand + sum(tanks, tankCapacity) - stock - sum(tanks, (t) => tankReservations[t.id] ?? 0)
       );
       for (const p of pumps) {
         const ice = surveySite(p, spent, context);
@@ -305,7 +309,7 @@ export function routeWater(
         const fill = stored[t.id] ?? 0;
         const delta = Math.max(
           -fill,
-          Math.min(Math.max(0, CAPACITY - fill - (tankReservations[t.id] ?? 0)), balance)
+          Math.min(Math.max(0, tankCapacity(t) - fill - (tankReservations[t.id] ?? 0)), balance)
         );
         get(t).storedDelta = delta;
         get(t).litresPerMinute = Math.abs(delta) * 60;
@@ -319,7 +323,7 @@ export function routeWater(
         (output > 1e-9 || served > 1e-9)
       )
     )
-      balanceTanks(group, tanks, circuits, stored, tankReservations, CAPACITY, pipes);
+      balanceTanks(group, tanks, circuits, stored, tankReservations, tankCapacity, pipes);
     for (const s of group) {
       const c = get(s);
       c.clients = clients.length;

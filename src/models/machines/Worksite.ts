@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { lineCost, quoteLine, rebalance, validLine, type SiteLine } from '../building/SitePlan';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { ProductionState, ProductionSite } from './Production';
@@ -41,7 +42,8 @@ export function workRadius(b: PlacedBuildingData) {
     ? planRadius(b.floorPlan)
     : b.foundationFootprint
       ? foundationRadius(b.foundationFootprint)
-      : (BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 2.2);
+      : (BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 2.2) *
+        (structureUpgrade(b)?.width ?? 1);
 }
 export function localBuilding(site: Worksite, origin: Point2): PlacedBuildingData {
   const b = site.building;
@@ -219,6 +221,8 @@ function matchesDesign(site: Worksite) {
   const b = site.building;
   const source = BuildRegistry.getById(b.blueprintId);
   if (!source || source.id === 'living_dome_01' || !b.paidMaterials) return false;
+  // Packed kits cannot create worksites; new sites cannot claim an unpaid upgrade.
+  if (b.upgradeLevel !== undefined && b.upgradeLevel !== 0) return false;
   if (b.fabPricing !== undefined && !['basic', 'components'].includes(b.fabPricing)) return false;
   if (b.floorPlan && (source.id !== 'residential_tower_01' || planIssue(b.floorPlan))) return false;
   if (!!b.foundationFootprint !== (source.id === 'terrain_pad_01')) return false;

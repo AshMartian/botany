@@ -59,6 +59,7 @@ export const useSurveyToolStore = defineStore('survey-tool', {
     progress: 0,
     busy: false,
     status: '',
+    lastScanDiscovered: false,
     preview: null as SurveyFootprint | null,
     target: null as SurveyPoint | null,
   }),
@@ -112,6 +113,7 @@ export const useSurveyToolStore = defineStore('survey-tool', {
     },
     async scan() {
       if (this.busy) return false;
+      this.lastScanDiscovered = false;
       if (useAppStore().isMobile && globalThis.scene) tapNavigation(globalThis.scene).cancel();
       const inv = useInventoryStore(),
         production = useProductionStore(),
@@ -162,6 +164,7 @@ export const useSurveyToolStore = defineStore('survey-tool', {
             );
           this.progress = Math.min(1, (performance.now() - start) / SCANNER_MODES[mode].durationMs);
         }
+        let discovered = false;
         const ok = await production.transact((draft) => {
           const current = surveyFoot();
           if (
@@ -181,8 +184,25 @@ export const useSurveyToolStore = defineStore('survey-tool', {
             item.stackId,
             mode
           );
-          return recordFieldSurvey(draft.production, fp, item.stackId, 'scanner', useColonyStore());
+          // Compare within this serialized transaction: a scout may have
+          // discovered other sites while the scanner was warming up.
+          const ore = new Set(Object.keys(draft.production.ore?.deposits ?? {}));
+          const water = new Set(Object.keys(draft.production.surveyEquipment?.waterSignals ?? {}));
+          const message = recordFieldSurvey(
+            draft.production,
+            fp,
+            item.stackId,
+            'scanner',
+            useColonyStore()
+          );
+          discovered =
+            Object.keys(draft.production.ore?.deposits ?? {}).some((id) => !ore.has(id)) ||
+            Object.keys(draft.production.surveyEquipment?.waterSignals ?? {}).some(
+              (id) => !water.has(id)
+            );
+          return message;
         });
+        this.lastScanDiscovered = ok && discovered;
         this.status = production.message;
         this.progress = ok ? 1 : 0;
         return ok;
