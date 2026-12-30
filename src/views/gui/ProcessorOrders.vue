@@ -30,6 +30,7 @@ import ResourceItemIcon from './ResourceItemIcon.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
 import StorageGoalPanel from './StorageGoalPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
+import { revealInspectorSection } from './revealInspectorSection';
 
 const props = defineProps<{ site: { id: string; blueprintId: string }; compact?: boolean }>();
 defineEmits<{ connect: [kind: LineKind, source: boolean, item?: string]; queue: [] }>();
@@ -99,13 +100,6 @@ const stockMode = computed({
     inspector.session(props.site.id).stockMode = value;
   },
 });
-const batchOrders = ref<HTMLButtonElement>();
-async function openStock() {
-  stockMode.value = true;
-  await nextTick();
-  // On short screens, start at the return action and destination, above the quantity.
-  batchOrders.value?.scrollIntoView?.({ block: 'nearest' });
-}
 watch(hasGoal, () => {
   stockMode.value = false;
   extraOrders.value = false;
@@ -224,7 +218,7 @@ async function stopRestocking() {
     'Restocking stopped. Running batches finish.'
   );
   await nextTick();
-  receipt.value?.scrollIntoView?.({ block: 'nearest' });
+  revealInspectorSection(receipt.value);
 }
 function change(changes: Partial<RefinerySettings>) {
   return commit(() => p.configureRefinery(props.site.id, changes));
@@ -407,15 +401,6 @@ function remember(value: string | number | boolean) {
       :disabled="locked"
       @change="remember"
     />
-    <button
-      v-if="stockMode"
-      class="extra-orders"
-      ref="batchOrders"
-      data-testid="batch-orders"
-      @click="stockMode = false"
-    >
-      <WorldBuildIcon name="back" />Batch orders
-    </button>
     <StorageGoalPanel
       v-if="stockMode && selected"
       :owner="site.id"
@@ -426,9 +411,9 @@ function remember(value: string | number | boolean) {
     />
     <template v-if="showDraft && !stockMode && (!refinery || !settings.auto)">
       <QuantityControl
+        compact
         v-model="draft.batches"
         label="Batches"
-        compact
         :min="1"
         :max="100"
         :increments="[5, 10, 100]"
@@ -436,20 +421,21 @@ function remember(value: string | number | boolean) {
       />
       <div class="toggle">
         <button
-          data-testid="queue-order"
-          class="primary"
-          :disabled="locked || !countValid || !selected"
-          @click="queue"
-        >
-          <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : queueLabel }}
-        </button>
-        <button
           v-if="!refinery && !hasGoal"
+          class="primary"
           :disabled="locked || !countValid || !selected"
           aria-describedby="goal-hint"
           @click="commit(() => p.setProductionGoal(site.id, choice, draft.batches))"
         >
           <WorldBuildIcon name="center" />Start auto goal
+        </button>
+        <button
+          data-testid="queue-order"
+          :class="{ primary: refinery || hasGoal }"
+          :disabled="locked || !countValid || !selected"
+          @click="queue"
+        >
+          <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : queueLabel }}
         </button>
         <button
           v-if="!refinery && !goal?.storage && unit?.repeatRecipe !== choice"
@@ -458,9 +444,6 @@ function remember(value: string | number | boolean) {
           @click="commit(() => p.setRepeatRecipe(site.id, choice))"
         >
           Repeat when idle
-        </button>
-        <button v-if="!refinery && !hasGoal" class="repeat-order" @click="openStock">
-          <WorldBuildIcon name="cargo" />Keep stocked
         </button>
       </div>
     </template>

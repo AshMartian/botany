@@ -5,6 +5,7 @@ export default {
   metadata: { uiAudit: true },
   use: {
     ...base.use,
+    actionTimeout: 30_000,
     launchOptions: {
       ...base.use?.launchOptions,
       args: base.use?.launchOptions?.args?.map((arg) =>

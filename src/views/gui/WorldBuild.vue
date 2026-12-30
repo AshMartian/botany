@@ -279,7 +279,7 @@ function toolKeys(event: KeyboardEvent) {
     void nextTick(() => {
       const next = event.shiftKey
         ? toolsTrigger.value
-        : toolbar.value?.querySelector<HTMLButtonElement>(':scope > button:last-child');
+        : toolbar.value?.querySelector<HTMLButtonElement>(':scope > button:last-of-type');
       next?.focus();
     });
   }
@@ -1097,6 +1097,30 @@ const linePins = computed(() =>
     : []
 );
 const toolbar = ref<HTMLElement>();
+watch(
+  toolbar,
+  (element, _, cleanup) => {
+    if (!element) return;
+    const measure = () => {
+      const world = element.closest<HTMLElement>('.world');
+      if (!world) return;
+      const top = Math.ceil(
+        element.getBoundingClientRect().bottom - world.getBoundingClientRect().top + 8
+      );
+      world.style.setProperty('--panel-top', `${top}px`);
+    };
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(element);
+    window.addEventListener('resize', measure);
+    measure();
+    cleanup(() => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    });
+  },
+  { flush: 'post' }
+);
 const callouts = computed(() => {
   revision.value;
   const markers: Marker[] = [];
@@ -3354,7 +3378,7 @@ onBeforeUnmount(() => {
       <header
         ref="toolbar"
         class="glass primary-toolbar"
-        :class="{ 'with-history': historyVisible }"
+        :class="{ 'with-history': historyVisible, 'with-other-target': otherTarget }"
       >
         <button :aria-pressed="mode === 'inspect'" @click="inspect()">
           <WorldBuildIcon name="manage" />Manage
@@ -3365,6 +3389,20 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="structures" />Structures
         </button>
+        <template v-if="historyVisible">
+          <button
+            v-for="(label, i) in [undoLabel, redoLabel]"
+            :key="i"
+            class="history-step"
+            :data-testid="i ? 'construction-redo' : 'construction-undo'"
+            :aria-label="label || (i ? 'Redo' : 'Undo')"
+            :title="label"
+            :disabled="!label || locked"
+            @click="historyStep(i === 1)"
+          >
+            <WorldBuildIcon :name="i ? 'redo' : 'undo'" />
+          </button>
+        </template>
         <div class="world-tools">
           <button
             ref="toolsTrigger"
@@ -3420,20 +3458,6 @@ onBeforeUnmount(() => {
             </template>
           </nav>
         </div>
-        <template v-if="historyVisible">
-          <button
-            class="history-command"
-            v-for="(label, i) in [undoLabel, redoLabel]"
-            :key="i"
-            :data-testid="i ? 'construction-redo' : 'construction-undo'"
-            :aria-label="label || (i ? 'Redo' : 'Undo')"
-            :title="label"
-            :disabled="!label || locked"
-            @click="historyStep(i === 1)"
-          >
-            <WorldBuildIcon :name="i ? 'redo' : 'undo'" /><span>{{ i ? 'Redo' : 'Undo' }}</span>
-          </button>
-        </template>
         <button @click="finish" :disabled="locked"><WorldBuildIcon name="check" />Done</button>
         <small v-if="otherTarget" class="undo-target">{{ undoLabel }}</small>
       </header>
@@ -5934,64 +5958,6 @@ footer :deep(.row + .row),
 </style>
 
 <style scoped>
-.world > footer.command-panel:has(.site-receipt) {
-  height: fit-content;
-  max-height: calc(100dvh - var(--panel-top) - 70px);
-  overflow: auto;
-}
-.site-receipt .receipt-heading {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 6px 8px;
-  color: #8af0d1;
-}
-.receipt-heading strong {
-  flex: 1;
-  overflow-wrap: anywhere;
-}
-@media (pointer: coarse), (max-width: 820px) {
-  #level .world .command-panel .construction-actions [data-testid='place-on-foot'] {
-    flex: 0 0 44px;
-  }
-  #level .world .command-panel .construction-actions [data-testid='place-on-foot'] span,
-  #level .world .command-panel .construction-actions [data-testid='world-plan'] .build-icon {
-    display: none;
-  }
-}
-
-.world .world-toolbar .undo-target {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  max-width: 100%;
-  width: max-content;
-  padding: 2px 8px;
-  color: #cee3ee;
-  background: #0c202ef7;
-  border-radius: 0 0 6px 6px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-@media (max-width: 580px) {
-  #level .world .primary-toolbar.with-history {
-    gap: 3px;
-  }
-  #level .world .primary-toolbar.with-history button:not([role='menuitem']) {
-    min-width: 44px;
-    padding: 4px;
-    font-size: 12px;
-  }
-  #level .world .primary-toolbar .history-command :deep(.build-icon) {
-    display: inline-block;
-  }
-  .history-command span,
-  .with-history .world-tools > button :deep(.build-icon) {
-    display: none;
-  }
-}
 /* Override the former ten-column mobile toolbar while preserving its safe-area inset. */
 #level .world {
   --panel-top: calc(max(5px, env(safe-area-inset-top)) + 60px);
@@ -6019,6 +5985,7 @@ footer :deep(.row + .row),
   justify-content: center;
   gap: 5px;
   width: auto;
+  min-width: 44px;
   min-height: 44px;
   height: 44px;
   padding: 6px 10px;
@@ -6096,6 +6063,56 @@ footer :deep(.row + .row),
   }
   #level .world.has-inspector > footer.command-panel.command-panel {
     top: max(8px, env(safe-area-inset-top));
+  }
+}
+</style>
+
+<style scoped>
+#level .world .primary-toolbar > .history-step {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 6px;
+}
+#level .world .primary-toolbar > .history-step :deep(.build-icon) {
+  display: block;
+}
+#level .world .primary-toolbar.with-other-target {
+  flex-wrap: wrap;
+}
+.undo-target {
+  flex-basis: 100%;
+  text-align: center;
+  color: #cee3ee;
+}
+.world > footer.command-panel:has(.site-receipt) {
+  height: fit-content;
+  max-height: calc(100dvh - var(--panel-top) - 70px);
+  overflow: auto;
+}
+.site-receipt .receipt-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  color: #8af0d1;
+}
+.receipt-heading strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 580px) {
+  #level .world .primary-toolbar.with-history > button:not(.history-step),
+  #level .world .primary-toolbar.with-history .world-tools > button {
+    padding-inline: 4px;
+  }
+}
+@media (pointer: coarse), (max-width: 820px) {
+  #level .world .command-panel .construction-actions [data-testid='place-on-foot'] {
+    flex: 0 0 44px;
+  }
+  #level .world .command-panel .construction-actions [data-testid='place-on-foot'] span,
+  #level .world .command-panel .construction-actions [data-testid='world-plan'] .build-icon {
+    display: none;
   }
 }
 </style>

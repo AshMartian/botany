@@ -110,6 +110,9 @@ const shown = computed<DisplayNotice[]>(() => {
 function dismiss(n: DisplayNotice) {
   for (const id of n.members) notices.dismiss(id);
 }
+function extraCount(n: DisplayNotice) {
+  return notices.queue.length - n.members.length;
+}
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 onBeforeUnmount(() => {
   for (const timer of timers.values()) clearTimeout(timer);
@@ -140,8 +143,8 @@ const obstacles =
 function position() {
   const el = stack.value;
   if (!el) return;
-  // Only the drone overview has room for notices. Placement and editing
-  // reserve the whole surface for targets, even over apparently free ground.
+  // Room, furniture and belt editing use the whole surface for interactive
+  // handles. A free patch of ground can become a drag target at any time.
   if (
     document.querySelector(
       '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus])'
@@ -166,11 +169,9 @@ function position() {
   }
   const w = el.offsetWidth,
     h = window.innerHeight;
-  // Use the space above Flow on a phone so notices never interrupt a
-  // crossing between a building and a linked label. Leave extras queued.
+  // Keep one phone notice, reserving the actual Flow controls, labels and
+  // leaders above rather than blocking all usable ground below the toggle.
   const portrait = window.innerWidth <= 580 && document.querySelector('.world [data-drone-focus]');
-  const flow = portrait && document.querySelector('.world .flow-toggle')?.getBoundingClientRect();
-  if (flow && flow.width) rects.push(new DOMRect(0, flow.top, window.innerWidth, h - flow.top));
   const limit = portrait ? 1 : 3;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
   // Use the visible strip of world above a portrait journal sheet.
@@ -265,7 +266,7 @@ watch(
       <article
         v-for="(n, index) in shown"
         :key="n.id"
-        :class="[n.kind, { grouped: index === 0 && notices.queue.length > 1 && slots > 1 }]"
+        :class="[n.kind, { grouped: index === 0 && slots > 1 && (expanded || extraCount(n) > 0) }]"
         :data-notice="n.kind"
         v-notice-dismiss="{ activate: () => activate(n), dismiss: () => dismiss(n) }"
         @contextmenu.prevent.stop
@@ -294,7 +295,7 @@ watch(
           >
         </button>
         <button
-          v-if="index === 0 && notices.queue.length > 1 && slots > 1"
+          v-if="index === 0 && slots > 1 && (expanded || extraCount(n) > 0)"
           type="button"
           :aria-expanded="expanded"
           :aria-label="expanded ? 'Collapse notices' : 'Show queued notices'"
@@ -303,11 +304,7 @@ watch(
           @touchstart.stop
           @click.stop="expanded = !expanded"
         >
-          <span v-if="expanded">−</span>
-          <span v-else-if="notices.queue.length > n.members.length">
-            +{{ notices.queue.length - n.members.length }}
-          </span>
-          <WorldBuildIcon v-else name="menu" />
+          {{ expanded ? '−' : '+' + extraCount(n) }}
         </button>
         <button
           type="button"
