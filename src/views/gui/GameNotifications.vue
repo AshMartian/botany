@@ -101,7 +101,7 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .gameplay-action-dock, .catalog-popover, .building-drawer';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .catalog-popover, .building-drawer';
 function position() {
   const el = stack.value;
   if (!el) return;
@@ -161,7 +161,9 @@ function position() {
         Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
   // Wait for a free lane instead of covering the preview or a full-height inspector.
-  const canDefer = catalog || document.querySelector('.world, .building-drawer');
+  const canDefer =
+    catalog ||
+    document.querySelector('.world, .building-drawer, #controller_box_move, .touch-actions');
   slots.value = Math.max(canDefer ? 0 : 1, best.capacity);
   el.style.left = best.left + 'px';
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';
@@ -171,11 +173,28 @@ watch(
   (active, _, cleanup) => {
     if (!active) return;
     position();
-    // Drone controls also move when panels open without resizing the viewport.
+    // Reposition as controls expand or disappear, including before the next
+    // frame when the scanner opens. The interval also catches position-only moves.
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(position);
+    const observeObstacles = () => {
+      document.querySelectorAll(obstacles).forEach((node) => observer?.observe(node));
+      position();
+    };
+    const mutations = new MutationObserver(observeObstacles);
+    mutations.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open'],
+    });
+    observeObstacles();
     const interval = setInterval(position, 180);
     window.addEventListener('resize', position);
     cleanup(() => {
       clearInterval(interval);
+      observer?.disconnect();
+      mutations.disconnect();
       window.removeEventListener('resize', position);
     });
   },

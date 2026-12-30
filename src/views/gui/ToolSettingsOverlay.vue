@@ -2,6 +2,7 @@
   <aside
     v-if="id && panel"
     class="tool-overlay no_focus_game"
+    :class="{ scanner: id === 'scanner' }"
     aria-label="Tool settings"
     @pointerdown.stop
     @mousedown.stop
@@ -24,6 +25,9 @@
       <strong>{{ equipment[id].name }}</strong>
       <span aria-hidden="true">{{ expanded ? '−' : '+' }}</span>
     </button>
+    <div v-if="expanded && id === 'scanner' && panel.status" role="status">
+      {{ scannerSummary }}
+    </div>
     <div v-show="expanded" class="settings">
       <template v-for="field in panel.controls" :key="field.label">
         <label v-if="field.kind === 'range'">
@@ -66,7 +70,7 @@
         aria-label="Scan progress"
       />
       <button
-        v-for="action in panel.actions"
+        v-for="action in visibleActions"
         :key="action.label"
         :disabled="action.disabled"
         @mousedown.prevent
@@ -83,8 +87,24 @@
       >
         {{ action.label }}
       </button>
+      <details v-if="id === 'scanner'" class="more-actions">
+        <summary>More</summary>
+        <button
+          v-for="action in secondaryActions"
+          :key="action.label"
+          :disabled="action.disabled"
+          @click="action.run()"
+        >
+          {{ action.label }}
+        </button>
+        <button @click="terra.openDiscoveries()">Discoveries</button>
+        <details v-if="panel.status" class="scan-details">
+          <summary>Full status</summary>
+          <p>{{ panel.status }}</p>
+        </details>
+      </details>
       <button
-        v-if="id === 'scanner' || id === 'survey_controller'"
+        v-if="id === 'survey_controller'"
         @pointerdown="touchActions.start($event, 'discoveries')"
         @pointermove="touchActions.move($event)"
         @pointerup="touchActions.end($event, 'discoveries', () => terra.openDiscoveries())"
@@ -95,7 +115,7 @@
         Discoveries
       </button>
       <small>{{ panel.hint }}</small>
-      <div v-if="panel.status" role="status">{{ panel.status }}</div>
+      <div v-if="id !== 'scanner' && panel.status" role="status">{{ panel.status }}</div>
     </div>
     <small v-if="locked" class="unlock">Q · Show cursor</small>
   </aside>
@@ -123,9 +143,25 @@ const panel = computed(() =>
     ? toolSettings[id.value]?.()
     : undefined
 );
+// Keep the finding visible when a long completion message adds guidance.
+// The full message remains available in More.
+const scannerSummary = computed(() => {
+  const status = panel.value?.status || '';
+  const match = status.match(
+    /^([\d.]+) \/ 8 charges · (\d+) new ore veins · (\d+) water readings saved\. No materials collected\.$/
+  );
+  return match
+    ? `${Number(match[1])}/8 charge · +${match[2]} ore veins · ${match[3]} water · no items collected`
+    : status;
+});
+const visibleActions = computed(() =>
+  id.value === 'scanner' ? panel.value?.actions?.slice(0, 1) : panel.value?.actions
+);
+const secondaryActions = computed(() => panel.value?.actions?.slice(1) || []);
 const app = useAppStore();
 const expanded = ref(!app.isMobile);
 const locked = ref(false);
+
 function toggleSettings() {
   if (app.isMobile && !expanded.value) app.touchNavigationOpen = false;
   expanded.value = !expanded.value;
@@ -231,6 +267,58 @@ img {
   display: grid;
   gap: 6px;
 }
+.more-actions summary {
+  cursor: pointer;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #36566a;
+  border-radius: 7px;
+  background: #193246;
+}
+.more-actions summary::after {
+  content: ' ▾';
+}
+.more-actions[open] > summary::after,
+.scan-details[open] > summary::after {
+  content: ' ▴';
+}
+.more-actions button {
+  width: 100%;
+  margin-top: 4px;
+}
+.scanner .settings {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.scanner .settings > * {
+  grid-column: 1 / -1;
+}
+.scanner .settings > button:first-of-type {
+  grid-column: 1;
+  order: 2;
+}
+.scanner .more-actions {
+  grid-column: 2;
+  order: 3;
+}
+.scanner .more-actions[open] {
+  grid-column: 1 / -1;
+}
+.scanner .settings > button:first-of-type {
+  align-self: start;
+}
+.scanner > [role='status'] {
+  padding: 4px 6px;
+  max-height: 16vh;
+  flex: none;
+}
+.scanner progress {
+  order: 1;
+}
+.scanner .settings > small {
+  order: 5;
+}
 .choices {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -299,6 +387,12 @@ small {
   }
   .choices {
     grid-template-columns: 1fr;
+  }
+  .scanner .choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scanner .choices button {
+    padding-inline: 2px;
   }
   label {
     display: grid;
