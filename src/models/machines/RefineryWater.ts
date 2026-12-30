@@ -1,6 +1,7 @@
 import { v4 as uuid } from 'uuid';
 import type { useColonyStore } from '@/stores/colonyStore';
-import { CAPACITY, EXTRACTOR, PIPE, TANK, surveySite, type Circuit } from './Irrigation';
+import { EXTRACTOR, PIPE, TANK, surveySite, type Circuit } from './Irrigation';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { REFINERY, refineryIntake } from './Refinery';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
 import {
@@ -20,7 +21,12 @@ export interface RefineryDraws {
 }
 type Colony = ReturnType<typeof useColonyStore>;
 
-function refund(draws: RefineryDraws, colony: Colony, state: ProductionState, tanks: Set<string>) {
+function refund(
+  draws: RefineryDraws,
+  colony: Colony,
+  state: ProductionState,
+  tanks: ReadonlyMap<string, number>
+) {
   const stored = { ...colony.data.stored };
   const waterOutbox = { ...colony.data.waterOutbox };
   const spent = { ...colony.data.spent };
@@ -36,7 +42,7 @@ function refund(draws: RefineryDraws, colony: Colony, state: ProductionState, ta
         (x) => x.tankId === tankId && x.status === 'pending' && !colony.data.waterReceipts[x.id]
       )
       .reduce((n, x) => n + x.litres, 0);
-    if (tanks.has(tankId) && stock + held + 1 <= CAPACITY) stored[tankId] = stock + 1;
+    if (tanks.has(tankId) && stock + held + 1 <= tanks.get(tankId)!) stored[tankId] = stock + 1;
     // A dismantled or refilled tank has no room. Use the existing retriable bottle delivery.
     else waterOutbox[draws.id + '-' + i] = { tankId, litres: 1 };
   }
@@ -54,7 +60,9 @@ export function refineryWater(
 ) {
   const pending = colony.data.refineryDraws;
   if (!pending && !state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')) return;
-  const tanks = new Set(sites.filter((s) => s.blueprintId === TANK).map((s) => s.id));
+  const tanks = new Map(
+    sites.filter((s) => s.blueprintId === TANK).map((s) => [s.id, tankCapacity(s)])
+  );
   if (pending && pending.id !== state.refineryReceipt && !refund(pending, colony, state, tanks))
     return;
 

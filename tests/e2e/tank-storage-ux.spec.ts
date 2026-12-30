@@ -65,7 +65,7 @@ test('available liquid agrees between tank console and both world sight gauges a
     expect(r.hit).toBe(true);
     targets.push(r);
   };
-  for (const litres of [0, 12, 24]) {
+  for (const litres of [0, 48, 96]) {
     await page.evaluate(
       async ({ id, litres }) => {
         const cp = '/src/stores/colonyStore.ts',
@@ -124,12 +124,12 @@ test('available liquid agrees between tank console and both world sight gauges a
     );
     const gauge = page.getByRole('progressbar', { name: 'Available tank water' });
     await expect(gauge).toHaveAttribute('value', String(litres));
-    await expect(gauge).toHaveAttribute('max', '24');
+    await expect(gauge).toHaveAttribute('max', '96');
     await expect(page.getByTestId('utility-panel')).toContainText(
-      `Available · ${litres.toFixed(2)} / 24 L`
+      `Available · ${litres.toFixed(2)} / 96 L`
     );
     await expect(page.getByTestId('utility-panel')).toContainText(
-      `${(24 - litres).toFixed(2)} L free for refill`
+      `${(96 - litres).toFixed(2)} L free for refill`
     );
     for (const control of await page
       .locator(
@@ -157,7 +157,7 @@ test('available liquid agrees between tank console and both world sight gauges a
   await page.waitForFunction(
     (id) =>
       (window as any).scene.getTransformNodeByName(`placed_${id}_root_tank_display`)?.metadata
-        .availableLitres === 24,
+        .availableLitres === 96,
     id
   );
   await page.evaluate(
@@ -166,7 +166,7 @@ test('available liquid agrees between tank console and both world sight gauges a
   );
   await expect(page.getByRole('progressbar', { name: 'Available tank water' })).toHaveAttribute(
     'value',
-    '24'
+    '96'
   );
   await page.screenshot({ path: path.join(evidence, `${testInfo.project.name}-reload-menu.png`) });
   writeFileSync(
@@ -177,7 +177,7 @@ test('available liquid agrees between tank console and both world sight gauges a
         viewport: testInfo.project.use.viewport,
         measured,
         targets,
-        reloadLitres: 24,
+        reloadLitres: 96,
         pageErrors: errors,
         sourceHashes: Object.fromEntries(
           [

@@ -20,7 +20,6 @@ const anchored = new Set([
   'wind_turbine',
   'power_pylon',
   'storage_depot',
-  'water_tank',
   'pipe_joint',
   'landing_pad',
   'water_extractor',

@@ -2,6 +2,7 @@ import { CAPACITY } from './Irrigation';
 import type { WaterCredit } from './UtilityTransfers';
 export interface TankLedger {
   id: string;
+  capacity?: number;
   stored: Readonly<Record<string, number>>;
   credits?: Readonly<Record<string, WaterCredit>>;
   receipts?: Readonly<Record<string, boolean>>;
@@ -22,13 +23,14 @@ export function tankPresentation(ledger: TankLedger) {
         credit.litres > 0
     )
     .reduce((sum, credit) => sum + credit.litres, 0);
+  const capacity = ledger.capacity ?? CAPACITY;
   return {
     availableLitres,
     reservedLitres,
-    capacityLitres: CAPACITY,
-    freeLitres: Math.max(0, CAPACITY - availableLitres - reservedLitres),
-    overflowLitres: Math.max(0, availableLitres - CAPACITY),
-    fill: Math.min(1, availableLitres / CAPACITY),
+    capacityLitres: capacity,
+    freeLitres: Math.max(0, capacity - availableLitres - reservedLitres),
+    overflowLitres: Math.max(0, availableLitres - capacity),
+    fill: Math.min(1, availableLitres / capacity),
   };
 }
 export type TankPresentation = ReturnType<typeof tankPresentation>;

@@ -1,3 +1,4 @@
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { wiredSites } from '@/models/building/SitePlan';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import type { FlowContext } from './AutomationFlow';
@@ -15,7 +16,7 @@ import {
   type ProductionSite,
 } from './Production';
 import { ROVER_BATTERY_WH } from './ServiceJobs';
-import { CAPACITY, TANK } from './Irrigation';
+import { TANK } from './Irrigation';
 
 export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
   const { id, blueprintId: type } = site,
@@ -49,7 +50,8 @@ export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
     }
   }
   if (circuit) {
-    if (type === TANK) add('Stored', (ctx.stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L');
+    if (type === TANK)
+      add('Stored', (ctx.stored[id] ?? 0).toFixed(1) + ' / ' + tankCapacity(site) + ' L');
     add('Clients', String(circuit.clients));
   }
   if (unit?.condition != null) add('Condition', Math.round(unit.condition) + '%');
