@@ -1,3 +1,4 @@
+import { goalRemovalBlock } from './ProductionGoals';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { InventoryItemWithPosition, ProductionDraft } from '@/stores/inventoryStore';
 import type { ConstructionPaymentReceipt } from './ConstructionPayment';
@@ -111,6 +112,8 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     return 'Finish the active supply operation first.';
   const unit = state.units[id];
   if (!unit) return '';
+  const goalIssue = goalRemovalBlock(unit);
+  if (goalIssue) return goalIssue;
   if (Object.values(unit.stock).some((q) => q > 0))
     return 'Unload the building first or choose Move.';
   if (

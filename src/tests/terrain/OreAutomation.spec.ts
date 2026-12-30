@@ -19,6 +19,7 @@ import {
   type ProductionSite,
   type ProductionState,
 } from '@/models/machines/Production';
+import { drillPose } from '@/models/machines/OreDrill';
 import WorldManager from '@/models/terrain/WorldManager';
 import { ExcavationService } from '@/services/ExcavationService';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -105,6 +106,20 @@ function tick(
 ): void {
   for (let i = 0; i < seconds; i++) advanceProduction(state, sites, power, {}, navigation());
 }
+function mobileTick(
+  seconds = 1,
+  power = 1,
+  ground: ProductionNavigation['ground'] = navigation().ground
+) {
+  for (let t = 0; t < seconds; t++)
+    advanceProduction(
+      state,
+      [site],
+      () => power,
+      {},
+      { ...navigation(), ground, mobileDrill: true }
+    );
+}
 function produce(count: number): void {
   for (let t = 0; t < 1500 && (state.units[site.id].stock[deposit.itemId] ?? 0) < count; t++)
     tick();
@@ -174,6 +189,103 @@ describe('real ore automation and physical delivery', () => {
     clearVolumeKernelCache();
     window.terrainManager = oldManager;
     WorldManager.setGlobalPlayerPosition(oldOrigin);
+  });
+
+  it('drives to the shaft and cuts at the visible tip, then saves and unloads one paid unit back at the dock', () => {
+    const unit = state.units[site.id];
+    const dock = site.position.x;
+    mobileTick();
+    expect(unit.drill).toMatchObject({ phase: 'outbound', travel: 0.5 });
+    expect(drillPose(site, deposit, unit)!.base.x).toBeCloseTo(dock + 0.65);
+    mobileTick();
+    const first = drillPose(site, deposit, unit)!;
+    expect(first.base.x).toBeCloseTo(dock + 1.3);
+    expect(first.mouth.x - first.base.x).toBeCloseTo(2.7);
+    expect(first.tip).toEqual(first.mouth);
+    expect(unit.drill?.phase).toBe('boring');
+    mobileTick(5);
+    const stroke = Object.values(state.excavation!.patches).flatMap((p) => p.cuts)[0];
+    expect(stroke.center).toMatchObject({ x: first.tip.x, y: first.tip.y, z: first.tip.z });
+    const second = drillPose(site, deposit, unit)!;
+    expect(second.from).toEqual(first.tip);
+    expect(second.tip.y).toBeLessThan(first.tip.y);
+    mobileTick(5);
+    const cuts = Object.values(state.excavation!.patches).flatMap((p) => p.cuts);
+    expect(
+      cuts.some(
+        (c) =>
+          Math.hypot(
+            c.center.x - second.tip.x,
+            c.center.y - second.tip.y,
+            c.center.z - second.tip.z
+          ) < 1e-6
+      )
+    ).toBe(true);
+    for (let i = 0; i < 100 && !unit.drill?.item; i++) mobileTick();
+    expect(unit.drill).toMatchObject({ phase: 'return', travel: 1, item: deposit.itemId });
+    expect(state.ore!.deposits[deposit.id].spent).toBe(1);
+    expect(unit.stock[deposit.itemId]).toBeUndefined();
+    expect(unit.produced).toBeUndefined();
+    mobileTick(3, 0);
+    expect(unit.drill?.travel).toBe(1);
+    mobileTick();
+    expect(unit.drill?.travel).toBe(0.5);
+    state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    const saved = state.units[site.id];
+    expect(saved.drill?.item).toBe(deposit.itemId);
+    WorldManager.setGlobalPlayerPosition(new Vector3(120, 0, 40));
+    const shifted = drillPose(site, deposit, saved)!;
+    expect(shifted.mouth.x).toBeCloseTo(first.mouth.x - 120);
+    mobileTick();
+    expect(saved.drill).toBeUndefined();
+    expect(saved.stock[deposit.itemId]).toBe(1);
+    expect(saved.produced?.[deposit.itemId]).toBe(1);
+    expect(state.ore!.deposits[deposit.id].spent).toBe(1);
+    expect(state.ore!.delivered[deposit.itemId]).toBe(0);
+    expect(site.position.x).toBe(dock);
+  }, 30000);
+
+  it('holds a final load for safe clearance and output space before retiring the vein', () => {
+    const unit = state.units[site.id];
+    const vein = state.ore!.deposits[deposit.id];
+    vein.spent = 47;
+    state.ore!.loose[deposit.id] = 2;
+    const blocked = {
+      sample: () => 0,
+      obstacles: [{ ...site.position, radius: 0.5, id: 'player' }],
+    };
+    mobileTick(4, 1, blocked);
+    expect(unit.drill?.travel).toBe(0);
+    expect(unit.status).toMatch(/Clear the tracks/);
+    mobileTick(7);
+    expect(unit.drill?.item).toBe(deposit.itemId);
+    expect(vein.spent).toBe(48);
+    mobileTick(4, 1, blocked);
+    expect(unit.drill?.travel).toBe(1);
+    unit.stock.regolith = 32;
+    mobileTick(3);
+    expect(unit.drill?.item).toBe(deposit.itemId);
+    unit.stock.regolith = 0;
+    mobileTick(2);
+    expect(unit.status).toMatch(/reserve exhausted/);
+    expect(unit.stock[deposit.itemId]).toBe(1);
+    expect(unit.drill).toBeUndefined();
+    mobileTick(12);
+    expect(unit.stock[deposit.itemId]).toBe(1);
+  });
+
+  it('rejects unpaid, wrong-resource or duplicated travelling loads on restore', () => {
+    const unit = state.units[site.id];
+    unit.drill = { phase: 'return', travel: 0.5, item: deposit.itemId };
+    const restore = () => restoreProduction(JSON.parse(JSON.stringify(state)));
+    expect(restore).toThrow(/drill/);
+    state.ore!.deposits[deposit.id].spent = 1;
+    expect(restore).not.toThrow();
+    unit.drill.item = deposit.itemId === 'iron_ore' ? 'silica_ore' : 'iron_ore';
+    expect(restore).toThrow(/drill/);
+    unit.drill.item = deposit.itemId;
+    state.units.duplicate = { ...unit };
+    expect(restore).toThrow(/drill/);
   });
 
   it.each([0, 1])(
