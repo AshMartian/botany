@@ -251,7 +251,9 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     window.scene.activeCamera = camera.babylonCamera;
     camera.meshHead.rotation.x = 0.12;
     camera.meshHead.rotation.y = 0;
-    camera.meshFoot.rotation.y = 0;
+    window.scene.getMeshByName(
+      camera.meshHead.name.replace('playerHead_', 'playerFoot_')
+    )!.rotation.y = 0;
   });
   const proof = () =>
     page.evaluate(() => {
