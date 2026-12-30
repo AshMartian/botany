@@ -137,6 +137,10 @@ watch(
 const root = ref<HTMLElement>();
 const controls = useMachineControlsStore(),
   buildings = useBuildingStore();
+const operationKeys = computed(() => {
+  const { E, F, Power } = controls.bindings.key;
+  return [E, caps.value.replicator && F, Power].filter(Boolean).join(' ') || undefined;
+});
 function shortcut(event: KeyboardEvent) {
   if (
     event.repeat ||
@@ -255,6 +259,7 @@ watch(
         v-if="session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')"
         class="operation-picker"
         label="Building task"
+        :aria-keyshortcuts="operationKeys"
         :model-value="session.operation"
         :options="operationOptions"
         @change="chooseOperation"

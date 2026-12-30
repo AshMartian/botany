@@ -18,15 +18,26 @@ bin=${XDG_BIN_HOME:-$HOME/.local/bin}
 appdir=$data/terraform-together/native
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/terraform-install.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
-curl --fail --silent --show-error --location --proto "$proto" --max-filesize 1024 "$base/latest-$arch.txt" -o "$tmp/manifest"
+download() {
+  download_url=$1
+  download_output=$2
+  shift 2
+  if download_status=$(curl --fail --silent --show-error --location --proto "$proto" "$@" --write-out '%{http_code}' "$download_url" --output "$download_output"); then return; fi
+  printf 'Download failed (HTTP %s): %s\n' "${download_status:-000}" "$download_url" >&2
+  if test "$download_status" = 404 && test "$download_url" = "$base/latest-$arch.txt"; then
+    printf 'No native Linux release has been published for %s yet.\n' "$arch" >&2
+  fi
+  exit 1
+}
+download "$base/latest-$arch.txt" "$tmp/manifest" --max-filesize 1024
 version=$(sed -n '1p' "$tmp/manifest")
 sha=$(sed -n '2p' "$tmp/manifest")
 iconsha=$(sed -n '3p' "$tmp/manifest")
 case "$version" in ''|*[!0-9A-Za-z._-]*) echo 'Invalid release version.' >&2; exit 1 ;; esac
 test "${#sha}" -eq 64 && test "${#iconsha}" -eq 64 || { echo 'Invalid release checksums.' >&2; exit 1; }
 case "$sha$iconsha" in *[!0-9a-f]*) echo 'Invalid release checksums.' >&2; exit 1 ;; esac
-curl --fail --silent --show-error --location --proto "$proto" "$base/releases/$version/$arch/TerraformTogether.AppImage" -o "$tmp/TerraformTogether.AppImage"
-curl --fail --silent --show-error --location --proto "$proto" "$base/icon.png" -o "$tmp/icon.png"
+download "$base/releases/$version/$arch/TerraformTogether.AppImage" "$tmp/TerraformTogether.AppImage"
+download "$base/icon.png" "$tmp/icon.png"
 printf '%s  %s\n' "$sha" "$tmp/TerraformTogether.AppImage" "$iconsha" "$tmp/icon.png" | sha256sum --check --status
 if test -e "$bin/terraform-together" || test -L "$bin/terraform-together"; then
   test "$(readlink "$bin/terraform-together" || true)" = "$appdir/launch" || { echo 'An unrelated terraform-together command already exists; leaving it untouched.' >&2; exit 1; }

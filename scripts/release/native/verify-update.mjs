@@ -21,6 +21,8 @@ assert(
   'Usage: verify-update.mjs PROBE_APPIMAGE RELEASE_APPIMAGE SIGNATURE [TAURI_DRIVER] [OUTPUT] [loopback|live]'
 );
 assert(['loopback', 'live'].includes(mode), 'Choose loopback or live verification');
+const architecture = { x64: 'x86_64', arm64: 'aarch64' }[process.arch];
+assert(architecture, 'Updater verification requires x86_64 or ARM64 Linux');
 const output = path.resolve(outputArg);
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(tmpdir(), 'terraform-update-profile-'));
@@ -52,7 +54,7 @@ const server =
             JSON.stringify({
               version: '0.0.2',
               platforms: {
-                'linux-x86_64': {
+                [`linux-${architecture}`]: {
                   signature: corrupt ? invalidSignature : signature,
                   url: 'http://127.0.0.1:4973/release.AppImage',
                 },
@@ -69,12 +71,18 @@ if (server)
     server.listen(4973, '127.0.0.1', resolve);
   });
 const env = { ...process.env };
-for (const line of execFileSync('systemctl', ['--user', 'show-environment'], {
-  encoding: 'utf8',
-}).split('\n')) {
-  const match = /^(DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)=(.*)$/.exec(line);
-  if (match) env[match[1]] = match[2];
+try {
+  for (const line of execFileSync('systemctl', ['--user', 'show-environment'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).split('\n')) {
+    const match = /^(DISPLAY|XAUTHORITY|XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS)=(.*)$/.exec(line);
+    if (match) env[match[1]] = match[2];
+  }
+} catch {
+  // Containers and desktops without a systemd user session can supply DISPLAY.
 }
+assert(env.DISPLAY, 'Supply a graphical DISPLAY for native updater verification');
 Object.assign(env, {
   APPIMAGELAUNCHER_DISABLE: '1',
   GDK_BACKEND: 'x11',
@@ -240,6 +248,7 @@ try {
             ? 'real AppImage updater and production HTTPS feed, isolated profile; published catalog unchanged'
             : 'real AppImage updater, isolated profile, loopback-only probe endpoint; production HTTPS pending separate check',
         beforeSha256: before,
+        architecture,
         afterSha256: digest(release),
         signatureRejection: rejection,
         version,
