@@ -96,6 +96,10 @@ export class LiveMapTileAdapter {
   private rendered = 0;
   private hits = 0;
   private nativeLoads = 0;
+  private nativeJobBytes = 0;
+  private peakNativeBaseJobBytes = 0;
+  private peakNativeJobBytes = 0;
+  private geometryBudgetSkips = 0;
   private requestEpoch = 0;
   private batchBytes = 0;
   private peakBatchBytes = 0;
@@ -387,6 +391,7 @@ export class LiveMapTileAdapter {
                 (tile?.raw?.byteLength ?? 0) +
                 (tile?.baseGrid?.byteLength ?? 0) +
                 (tile?.surfaceMask?.byteLength ?? 0) +
+                (tile?.excavationTriangles?.byteLength ?? 0) +
                 128,
             };
             this.nativeCache.set(key, entry);
@@ -398,6 +403,33 @@ export class LiveMapTileAdapter {
           }
           if (entry.tile) native.push(entry.tile);
         }
+        // Cache eviction cannot free snapshots retained by this job. Reserve both
+        // payload and worst-case spatial-index storage before cloning to the worker.
+        const payloadBytes = (t: LiveMapNativeTile) =>
+          (t.positions?.byteLength ?? 0) +
+          (t.raw?.byteLength ?? 0) +
+          (t.baseGrid?.byteLength ?? 0) +
+          (t.surfaceMask?.byteLength ?? 0) +
+          128;
+        let jobBytes = native.reduce((sum, t) => sum + payloadBytes(t), 0);
+        this.peakNativeBaseJobBytes = Math.max(this.peakNativeBaseJobBytes, jobBytes);
+        let geometryBytes = 0;
+        for (let i = 0; i < native.length; i++) {
+          const triangles = native[i].excavationTriangles;
+          if (!triangles) continue;
+          const count = triangles.length / 9;
+          const reserve =
+            triangles.byteLength + (8193 + count + Math.min(262144, count * 4096)) * 4;
+          if (geometryBytes + reserve > this.maxSourceBytes) {
+            native[i] = { ...native[i], excavationTriangles: undefined };
+            this.geometryBudgetSkips++;
+          } else {
+            geometryBytes += reserve;
+            jobBytes += reserve;
+          }
+        }
+        this.nativeJobBytes = jobBytes;
+        this.peakNativeJobBytes = Math.max(this.peakNativeJobBytes, jobBytes);
         if (task.invalidated || signal.aborted) throw liveMapAbort();
         tile = await this.executor.run(
           { ...task.descriptor, native, edits, polarSpent, ...runtime, revision: this.revision },
@@ -576,6 +608,11 @@ export class LiveMapTileAdapter {
       rendered: this.rendered,
       cacheHits: this.hits,
       nativeLoads: this.nativeLoads,
+      nativeJobBytes: this.nativeJobBytes,
+      peakNativeJobBytes: this.peakNativeJobBytes,
+      maxNativeJobBytes: this.peakNativeBaseJobBytes + this.maxSourceBytes,
+      maxExcavationJobBytes: this.maxSourceBytes,
+      geometryBudgetSkips: this.geometryBudgetSkips,
       disposed: this.disposed,
       ...this.source.invalidationDiagnostics?.(),
       ...this.executor.diagnostics(),

@@ -45,11 +45,11 @@
           ref="planetCanvas"
           class="planet-canvas atlas-map-layer"
           :class="{
-            'is-active': mode === 'planet',
-            'is-backdrop': mode === 'surface' && !surfaceCovered,
+            'is-active': mode === 'planet' && !renderError,
+            'is-backdrop': mode === 'surface' && rendererReady && !surfaceCovered,
           }"
-          :aria-hidden="mode !== 'planet'"
-          :tabindex="mode === 'planet' ? 0 : -1"
+          :aria-hidden="mode !== 'planet' || !!renderError"
+          :tabindex="mode === 'planet' && !renderError ? 0 : -1"
           aria-label="Mars globe. Drag to orbit, scroll to zoom, click to select a destination."
         />
         <SurfaceSurvey
@@ -83,8 +83,10 @@
           @zoom="zoomFactor"
           @viewchange="surveyViewChanged"
         />
-        <div v-if="mode === 'planet'" class="planet-caption">
-          <span class="eyebrow">MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span>
+        <div v-if="mode === 'planet' && !renderError" class="planet-caption">
+          <span class="eyebrow"
+            >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
+          >
           <p>One planet. Every place you build.</p>
           <small
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
@@ -596,6 +598,7 @@ async function enterSurvey(point: MapPoint, span: number, automatic = false): Pr
     renderError.value = 'The surface survey could not draw on this device.';
     return;
   }
+  renderError.value = '';
   // Establish the incoming layer's first painted layout before changing its opacity.
   planetCanvas.value?.getBoundingClientRect();
   if (fadeMs)
@@ -766,6 +769,9 @@ onMounted(async () => {
       configurable: true,
       get: () => renderer?.getLiveMapDiagnostics() ?? null,
     });
+    const readiness = renderer.ready;
+    if (readiness && (await readiness) === false) return;
+    if (disposed) return;
     rendererReady.value = true;
     renderer.focus(selected.value);
     renderer.setDestination(selected.value);
@@ -773,6 +779,10 @@ onMounted(async () => {
     if (production.data.biology?.forest) renderer.setForest(toRaw(production.data.biology));
     updateSites();
   } catch {
+    if (disposed) return;
+    renderer?.dispose();
+    renderer = null;
+    rendererReady.value = false;
     renderError.value = 'The 3D globe could not start on this device.';
   }
   await terrain.loadAtlasPatches();
