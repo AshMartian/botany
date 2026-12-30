@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { readFileSync } from 'node:fs';
 import { createPinia, setActivePinia } from 'pinia';
 import {
+  FreeCamera,
   Mesh,
   NullEngine,
   PickingInfo,
@@ -529,6 +530,28 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(tops).toBeGreaterThan(0);
     expect(floors).toBeGreaterThan(0);
     expect(ceilings).toBeGreaterThan(0);
+  });
+
+  it('keeps native ground until the new bore shader can render, without another cut', () => {
+    scene.activeCamera = new FreeCamera('work camera', new Vector3(0, 3, 0), scene);
+    let ready = false;
+    const original = Mesh.prototype.isReady;
+    vi.spyOn(Mesh.prototype, 'isReady').mockImplementation(function (this: Mesh, full, instances) {
+      if (this.metadata?.volumetricTerrain && full) return ready;
+      return original.call(this, full, instances);
+    });
+    const base = chunks.get('0:0')?.getMesh();
+    if (!base) throw Error('Missing test ground');
+    commit(4, -0.45, 4, 1.4);
+    const coversMouth = () =>
+      new Ray(new Vector3(4, 2, 4), Vector3.Down(), 2.1).intersectsMesh(base).hit;
+    expect(coversMouth()).toBe(true);
+    sync();
+    expect(coversMouth()).toBe(true);
+    ready = true;
+    sync();
+    expect(coversMouth()).toBe(false);
+    expect(volumes()).toHaveLength(1);
   });
 
   it('masks two adjoining sectors and leaves identical ceiling heights across their seam', () => {

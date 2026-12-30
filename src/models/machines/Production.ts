@@ -1,4 +1,7 @@
+import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
+import { settleGoalDelivery } from './GoalFreight';
 import { advanceOreTarget, ORE_CYCLE_SECONDS } from './OreTargets';
+import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import {
   advanceBoreFreight,
   BORE_SERVICE_WH,
@@ -177,6 +180,8 @@ export interface ProductionNavigation {
   pinQuarry?: (point: Point2) => Promise<void>;
   /** Runtime terrain work is committed with the output; pure simulations can omit it. */
   excavate?: (site: ProductionSite, state: ProductionState) => boolean | ExcavationWorkResult;
+  /** Terrain-backed live simulations move the rig to the shaft and home. */
+  mobileDrill?: true;
   mineOre?: (
     site: ProductionSite,
     state: ProductionState
@@ -191,6 +196,10 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   queueSlot?: number;
   skipBlocked?: boolean;
   repeatRecipe?: string;
+  goal?: import('./GoalRoutes').ProductionGoal;
+  /** One borrowed automatic cycle. Explicit orders always win between cycles. */
+  supplyFor?: string;
+  goalDrill?: { owner: string; deposit?: string; cursor?: number; held?: boolean };
   refinery?: RefinerySettings;
   automatic?: true;
   bays?: (FactoryBay | null)[];
@@ -214,6 +223,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   excavationCursor?: number;
   oreDepositId?: string;
   oreCursor?: number;
+  drill?: OreDrill;
   maintenanceTarget?: string;
   maintenanceProgress?: number;
   /** Unspent powered seconds paid for by the last delivery. */
@@ -435,6 +445,7 @@ function advanceOrder(
   }
   wear(unit, BATCH_WEAR);
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
+  if (order === unit && unit.supplyFor) finishGoalBatch(unit, recipe.id);
   if (index !== undefined || !unit.continuous) order.batches--;
   if (order === unit) delete unit.automatic;
   order.progress = 0;
@@ -484,9 +495,10 @@ export function advanceProduction(
     )
       loadInlets(u, colonyLevel, site.id, energy);
   }
+  const origin = navigation?.engineOrigin ?? { x: 0, z: 0 };
+  planGoals(state, sites, power, origin, colonyLevel);
   advanceTransfers(state, live, power, gridEfficiency, energy, atTarget);
   advanceQuarryFreight(state, live);
-  const origin = navigation?.engineOrigin ?? { x: 0, z: 0 };
   advanceBiology(state, sites, power, origin, population);
   const pads: ServicePad[] = sites
     .filter(
@@ -640,7 +652,7 @@ export function advanceProduction(
     ) {
       if (site.blueprintId !== 'industrial_factory_01') {
         const refinery = site.blueprintId === 'refinery_01';
-        prepareProcessor(unit, refinery);
+        if (!unit.supplyFor) prepareProcessor(unit, refinery);
         if (refinery && unit.batches && !isRefineryRecipe(unit.recipeId ?? '')) {
           unit.status = 'Choose a refining order';
           continue;
@@ -749,6 +761,7 @@ export function advanceProduction(
             bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
       };
+      drive.environment.obstacles.push(...drillApproaches(sites, state, navigation, unit.motion?.position ?? drive.home));
       const sourceBorer = state.units[unit.sourceId ?? '']?.borer;
       const reserveWh = sourceBorer?.truckId === site.id ? BORE_SERVICE_WH : 0;
       if (!unit.motion?.bore && advanceRoverService(unit, drive, pads, serviceBudgets, reserveWh)) {
@@ -838,6 +851,8 @@ export function advanceProduction(
       } else {
         delivered = advanceHaulJob(unit, context, step);
       }
+      if (delivered && unit.sourceId && unit.destinationId && itemId)
+        settleGoalDelivery(state, unit.sourceId, unit.destinationId, itemId, delivered);
       if (delivered && payload?.borerId && payload.borerId === unit.sourceId && sourceBorer)
         sourceBorer.delivered += delivered;
       if (sourceBorer?.truckId === site.id && unit.boreRecall) finishBoreRecall(unit, sourceBorer);
@@ -874,12 +889,24 @@ export function advanceProduction(
         site.blueprintId === 'excavator_01' && navigation?.control?.id === site.id
           ? navigation.control
           : undefined;
+      // A previously dispatched drill owns any paid load until it reaches the dock.
+      // Return it before accepting a direct manual shot at the same vein.
+      if (control && unit.drill && unit.oreDepositId) {
+        unit.drill.phase = 'return';
+        const unloaded = advanceDrill(site, state, unit, navigation, efficiency, live);
+        if (unloaded) {
+          storeOutput(unit, unloaded, 1);
+          wear(unit, 100 / 720);
+          advanceOreTarget(site, state.ore, unit);
+        }
+        continue;
+      }
       if (control && !control.shot) {
         unit.progress = Math.min(5, unit.progress + efficiency);
         unit.status = unit.progress === 5 ? 'Tool ready' : 'Charging tool';
         continue;
       }
-      if (site.blueprintId === 'excavator_01' && unit.oreDepositId) {
+      if (control && site.blueprintId === 'excavator_01' && unit.oreDepositId) {
         if (control && control.shot?.tool !== 'vein') {
           control.result = { status: 'Vein assignment changed' };
           continue;
@@ -906,6 +933,19 @@ export function advanceProduction(
           )
             throw new Error('Ore output requires one committed reserve debit.');
           storeOutput(unit, result.itemId, 1);
+          wear(unit, 100 / 720);
+          advanceOreTarget(site, state.ore, unit);
+        }
+        continue;
+      }
+      if (unit.goalDrill?.held && unit.drill?.phase !== 'return') {
+        unit.status = 'Goal supplied · waiting at station';
+        continue;
+      }
+      if (site.blueprintId === 'excavator_01' && unit.oreDepositId) {
+        const unloaded = advanceDrill(site, state, unit, navigation, efficiency, live);
+        if (unloaded) {
+          storeOutput(unit, unloaded, 1);
           wear(unit, 100 / 720);
           advanceOreTarget(site, state.ore, unit);
         }
@@ -1133,6 +1173,7 @@ export function restoreProduction(value: unknown): ProductionState {
     (!record(state.recovery) || Object.values(state.recovery).some((c) => !validRecovery(c)))
   )
     throw new Error('Invalid recovery-cache save.');
+  const drillLoads = new Map<string, number>();
   for (const [unitId, unit] of Object.entries(state.units)) {
     if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
       throw new Error('Invalid production unit.');
@@ -1162,6 +1203,8 @@ export function restoreProduction(value: unknown): ProductionState {
       (!Number.isSafeInteger(unit.oreCursor) || unit.oreCursor < 0 || unit.oreCursor > 512)
     )
       throw new Error('Invalid ore work cursor.');
+    if (unit.drill !== undefined && !validDrill(unit, state.ore, drillLoads))
+      throw new Error('Invalid Terr-C drill or ore load. Saved stock retained for recovery.');
     if (
       unit.produced !== undefined &&
       (!record(unit.produced) ||
@@ -1239,6 +1282,7 @@ export function restoreProduction(value: unknown): ProductionState {
       !amount(unit.progress) ||
       !validUpcoming(unit.upcoming) ||
       !validAutomation(unit) ||
+      !validateGoal(unit) ||
       !validQueueSlot(unit) ||
       (!!unit.upcoming?.length && (!unit.batches || !unit.recipeId || !!unit.bays)) ||
       !Number.isInteger(unit.batches) ||

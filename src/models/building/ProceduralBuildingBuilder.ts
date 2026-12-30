@@ -957,9 +957,15 @@ export function createProceduralBuilding(
       buildIndustrial(root, namePrefix, preset);
       break;
     case 'excavator':
-      buildIndustrial(root, namePrefix, preset);
       buildBackhoe(root, namePrefix, palette.hull, palette.darkMetal);
       {
+        const crawler = new TransformNode(namePrefix + '_crawler', scene);
+        crawler.parent = root;
+        buildIndustrial(crawler, namePrefix, preset);
+        const chuck = new TransformNode(namePrefix + '_chuck', scene);
+        chuck.parent = crawler;
+        chuck.position.set(0, 2.48, 1.45);
+        buildIndustrial(chuck, chuck.name, 'chuck');
         const auger = new TransformNode(namePrefix + '_auger_drive', scene);
         auger.parent = root;
         auger.position.set(0, 0.7, 1.45);

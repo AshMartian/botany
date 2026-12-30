@@ -92,6 +92,10 @@ class ProcessorAutomation extends AutomationCapability {
       for (const next of unit.upcoming ?? []) add(next);
       if (unit.repeatRecipe && (!unit.batches || unit.recipeId !== unit.repeatRecipe)) add({ recipeId: unit.repeatRecipe, batches: 1 });
     }
+    const finalRecipe = unit.goal?.remaining && CraftingRegistry.getById(unit.goal.recipeId);
+    const finalInput = finalRecipe ? Object.entries(finalRecipe.inputs).filter(([name]) => ingredient(name) === item).reduce((n, [, q]) => n + q, 0) : 0;
+    if (unit.goal?.remaining && unit.recipeId !== unit.goal.recipeId) reserved += finalInput;
+    else reserved = Math.max(reserved, finalInput);
     return Math.max(0, (unit.stock[item] ?? 0) - reserved);
   }
   ambiguous(unit: ProductionUnit | undefined, item: string) {
@@ -107,7 +111,7 @@ class RefineryAutomation extends ProcessorAutomation {
   manualAccepts(item: string) { return this.accepts(item); }
   requested(site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
     const settings = unit?.refinery ?? starterRefinery;
-    if (unit?.batches && !unit.automatic) return super.requested(site, unit, item);
+    if (unit?.batches && (!unit.automatic || unit.supplyFor)) return super.requested(site, unit, item);
     return settings.auto ? refineryIntake(unit, item) : 0;
   }
   exportable(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {

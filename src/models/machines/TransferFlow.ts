@@ -1,5 +1,8 @@
 import { beltSourceAvailable } from './BeltSource';
 import { automationCapability } from './MachineAutomation';
+import { goalRoutes, type GoalRoute } from './GoalRoutes';
+import { goalInputs, goalReserve, settleGoalDelivery } from './GoalFreight';
+
 import { buildInput, buildReserve, buildBelt } from './BuildFreight';
 import { DOME, MAT } from '../biology/Biosphere';
 import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
@@ -39,24 +42,49 @@ interface Meter {
   status: string;
 }
 // Recheck at settlement, since two runs can feed the same last slot.
-function beltLimits(state: ProductionState, line: SiteLine) {
+function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[], sourceSite?: ProductionSite) {
   const d = state.buildFreight?.find((request) => buildBelt(request, line));
-  if (!d) return { keep: line.reserve, supplied: false };
   const { from, to, item } = line;
-  return {
-    keep: Math.max(line.reserve, buildReserve(state.units[from], item)),
-    supplied:
-      buildInput(d, to, item) &&
-      (state.units[to]?.stock[item] ?? 0) >= buildReserve(state.units[to], item),
-  };
+  const source = state.units[from];
+  const local =
+    d || source?.goal?.remaining || source?.supplyFor || source?.automatic
+      ? Math.max(buildReserve(source, item), goalInputs(source, item))
+      : 0;
+  const inputReserve = line.auto && sourceSite
+    ? Math.max(0, (source?.stock[item] ?? 0) - beltSourceAvailable(sourceSite, source, item))
+    : 0;
+  let supplied =
+    !!d &&
+    buildInput(d, to, item) &&
+    (state.units[to]?.stock[item] ?? 0) >= buildReserve(state.units[to], item);
+  if (goals.length && line.kind === 'belt') {
+    const matching = goals.filter((r) => r.to === to && r.item === item);
+    const assigned = matching.filter((r) => r.from === from);
+    if (assigned.length) {
+      const incoming = Object.values(state.units).reduce(
+        (count, u) =>
+          count + (u.destinationId === to && u.cargo?.itemId === item ? u.cargo.quantity : 0),
+        0
+      );
+      supplied ||= incoming >= assigned.reduce((sum, r) => sum + r.amount, 0);
+    } else {
+      // A mixed belt mustn't fill the hopper with unrelated output while
+      // waiting for an ingredient. Keep explicit unrelated runs independent.
+      if (matching.length || (line.auto && goals.some((r) => r.from === from && r.to === to)))
+        supplied = true;
+      return { keep: Math.max(line.reserve, Math.max(local, inputReserve) + goalReserve(goals, from, item, state)), supplied };
+    }
+  }
+  return { keep: Math.max(line.reserve, local), supplied };
 }
 // Auto belts select only stock accepted by the destination; sorting keeps selection stable.
 export function beltItem(state: ProductionState, line: SiteLine, destination: ProductionSite, source?: ProductionSite, atTarget?: (id: string) => boolean) {
+
   if (!line.auto) return line.item;
   return Object.keys(state.units[line.from]?.stock ?? {})
     .sort()
     .find((item) => {
-      const limits = beltLimits(state, { ...line, item });
+      const limits = beltLimits(state, { ...line, item }, goalRoutes(state), source);
       return (
         automationCapability(destination.blueprintId).accepts(item) &&
         automationCapability(destination.blueprintId).requested(destination, state.units[destination.id], item, atTarget) > 0 &&
@@ -85,6 +113,7 @@ export function autoBeltWait(state: ProductionState, line: SiteLine, destination
   if (stocked.every((id) => receiver.requested(destination, state.units[destination.id], id, atTarget) <= 0))
     return { label: 'Waiting for demand', detail: 'Queue work or make space for the next batch.' };
   if (stocked.every((id) => (unit?.stock[id] ?? 0) <= line.reserve))
+
     return { label: 'Stock held at pickup', detail: 'Lower Keep at A or add more of an item.' };
   return { label: 'Stock reserved for work', detail: 'Check the source orders and construction supply.' };
 }
@@ -98,6 +127,7 @@ export function transferFlow(
   energy?: FactoryAllocation,
   atTarget?: (blueprintId: string) => boolean
 ) {
+  const goals = goalRoutes(state);
   const meters = new Map<string, Meter>(),
     moves: Move[] = [];
   const forks = new Map<string, SiteLine[]>(),
@@ -144,6 +174,7 @@ export function transferFlow(
       continue;
     }
     const selected = beltItem(state, l, b, a, atTarget);
+
     if (!selected) {
       m.status = autoBeltWait(state, l, b, a, atTarget).label;
       continue;
@@ -155,7 +186,7 @@ export function transferFlow(
       m.status = 'Off · check grid and ports';
       continue;
     }
-    const { keep, supplied } = beltLimits(state, cargoLine);
+    const { keep, supplied } = beltLimits(state, cargoLine, goals, a);
     if (supplied) {
       m.status = 'Input supplied';
       continue;
@@ -190,6 +221,7 @@ export function transferFlow(
     const destination = live.get(line.to);
     const item =
       destination && line.kind === 'belt' ? beltItem(state, line, destination, live.get(line.from), atTarget) : line.item;
+
     if (item)
       moves.push({
         line,
@@ -258,6 +290,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
   const [state, live, , , , atTarget] = args;
   if (!state.lines?.length) return;
   const { meters, moves } = transferFlow(...args);
+  const goals = goalRoutes(state);
   const incoming = new Map<string, number>();
   for (const l of state.lines) {
     const m = meters.get(l.id);
@@ -267,7 +300,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     const src = state.units[from]?.stock,
       b = live.get(line.to);
     const key = (id: string) => JSON.stringify([id, item]);
-    const { keep, supplied } = beltLimits(state, line.auto ? { ...line, item } : line);
+    const { keep, supplied } = beltLimits(state, line.auto ? { ...line, item } : line, goals, live.get(from));
     if (supplied) {
       line.status = 'Input supplied';
       line.drive = 0;
@@ -310,6 +343,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     line.progress = Math.max(0, line.progress - BELT_TRAVEL);
     src[item]--;
     receiver.stock[item] = (receiver.stock[item] ?? 0) + 1;
+    if (line.kind === 'belt') settleGoalDelivery(state, from, b.id, item, 1, goals);
     incoming.set(key(b.id), (incoming.get(key(b.id)) ?? 0) + 1);
   }
 }

@@ -653,8 +653,6 @@ function excavator(p: Parts) {
   p.box([0, 1.865, 0.65], [0.38, 1.59, 0.45], steel, 0, 'steel');
   p.box([0, 1.9, 0.399], [0.192, 1.531, 0.07], orange);
   p.box([0, 2.48, 1.104], [0.48, 0.321, 1.2], orange);
-  p.drum([0, 1.861, 1.45], 0.24, 1.03, steel);
-  for (let i = 0; i < 4; i++) p.drum([0, 1.52 + 0.15 * i, 1.45], 0.305, 0.061, ink);
   p.hose(
     [
       [0.3, 1.11, 0.07],
@@ -914,6 +912,11 @@ const models = {
   terrain_pad: foundation,
   wheel,
   excavator,
+  // The chuck slides out on its own boom when the crawler reaches a vein.
+  chuck: (p: Parts) => {
+    p.drum([0, -0.619, 0], 0.24, 1.03, steel);
+    for (let i = 0; i < 4; i++) p.drum([0, -0.96 + 0.15 * i, 0], 0.305, 0.061, ink);
+  },
   hauler,
   rover_pad: serviceBay,
   maintenance_kit: (p: Parts) => repairCase(p, 0, 0),
@@ -1006,6 +1009,7 @@ export function buildIndustrial(
       const cast =
         type === 'polar_harvester' ||
         type === 'excavator' ||
+        type === 'chuck' ||
         type === 'pipe_joint' ||
         type === 'rover_pad' ||
         type === 'landing_pad' ||

@@ -347,6 +347,12 @@ it('blocks links, pending handoffs, paid work and rooted habitats', async () => 
   ];
   expect(r.blocked(id, 'pack')).toMatch(/handoff/);
   state.quarryFreight = [];
+  unitFor(state, id).supplyFor = 'active-goal';
+  expect(r.blocked(id, 'pack')).toMatch(/goal/);
+  delete state.units[id].supplyFor;
+  unitFor(state, id).goalHaul = true;
+  expect(r.blocked(id, 'pack')).toMatch(/goal delivery/);
+  delete state.units[id].goalHaul;
   unitFor(state, id).planetSeconds = 6;
   expect(r.blocked(id, 'pack')).toMatch(/cycle/);
   delete state.units[id];

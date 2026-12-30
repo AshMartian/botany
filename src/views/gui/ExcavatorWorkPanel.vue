@@ -12,7 +12,7 @@
         :model-value="savedTarget"
         label="Collection target"
         :options="targetOptions"
-        :disabled="!production.ready || saving"
+        :disabled="!production.ready || saving || locked"
         :busy="assigning"
         @change="assign"
         data-testid="excavator-resource-target"
@@ -23,7 +23,8 @@
         Full {{ stockSize(unit.stock) }} / {{ bufferCapacity('excavator_01') }} · Collect in
         Inventory
       </p>
-      <p v-if="selectedOre?.assignable" data-testid="excavator-ore-summary">
+      <p v-if="selectedOre?.assignable && !locked" data-testid="excavator-ore-summary">
+        <template v-if="selectedOre.deposit.id !== unit?.oreDepositId">Next vein · </template>
         {{ selectedOre.distance?.toFixed(1) }} m away · {{ selectedOre.burialDepth.toFixed(1) }} m
         deep
       </p>
@@ -41,7 +42,7 @@
         </button>
       </div>
     </div>
-    <form v-if="!unit?.oreDepositId" class="work-order" @submit.prevent="save">
+    <form v-if="!unit?.oreDepositId && !locked" class="work-order" @submit.prevent="save">
       <p data-testid="excavator-rubble-credit">
         {{ rubbleCredit.toFixed(2) }} m³ loose rock · 4 m³ per Regolith
       </p>
@@ -101,6 +102,7 @@ import MachineJobPanel from './MachineJobPanel.vue';
 import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -110,6 +112,7 @@ import { drillOrigin, groupedOreTargets } from '@/models/machines/OreTargets';
 import { markOreSurface, useKnownOre } from './useOreSurvey';
 import { requestMachineSection } from './hubNavigation';
 const machines = useMachineStore(),
+  colony = useColonyStore(),
   buildings = useBuildingStore(),
   production = useProductionStore();
 const props = defineProps<{ siteId?: string }>();
@@ -135,7 +138,8 @@ const mode = ref<'quarry' | 'tunnel'>('quarry'),
   assigning = ref(false),
   targetError = ref(''),
   feedback = ref('');
-const busyHere = computed(() => saving.value || assigning.value);
+const locked = computed(() => !!(unit.value?.goalDrill || unit.value?.drill?.item));
+const busyHere = computed(() => saving.value || assigning.value || locked.value);
 const savedOre = computed(() =>
   rows.value.find((row) => row.deposit.id === unit.value?.oreDepositId)
 );
@@ -213,6 +217,13 @@ const bufferFull = computed(
   () => stockSize(unit.value?.stock ?? {}) >= bufferCapacity('excavator_01')
 );
 const targetHint = computed(() => {
+  const u = unit.value;
+  if (u?.goalDrill && production.data.units[u.goalDrill.owner]?.goal?.remaining) {
+    const owner = colony.data.names[u.goalDrill.owner] || 'Replicator';
+    return 'Supplying ' + owner + '. Stop its goal to retarget.';
+  }
+  if (u?.drill?.item) return 'Retarget after unloading at the station.';
+  if (u?.goalDrill) return 'Retarget when Terr-C returns to the station.';
   if (!savedTarget.value) return !rows.value.length ? 'Find ore with a Portable Scanner.' : '';
   if (!selectedOre.value)
     return savedOre.value

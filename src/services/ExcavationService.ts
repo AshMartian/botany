@@ -20,7 +20,7 @@ import { DOME } from '@/models/biology/Biosphere';
 import { domeProfile } from '@/models/biology/DomeProfile';
 import { cutRoots } from '@/models/biology/RootNetwork';
 import { excavationRoots, excavationSitePoint } from './ExcavationRoots';
-import { oreWorkStrokes } from '@/models/terrain/OreWorkPlan';
+import { oreWorkPlan } from '@/models/terrain/OreWorkPlan';
 import {
   candidatesNear,
   discoverOre,
@@ -94,6 +94,7 @@ export class ExcavationService {
   private meshes = new Map<string, { mesh: Mesh; signature: string }>();
   // Only a change to the covered native cells requires another GPU index buffer.
   private cutFootprints = new WeakMap<Mesh, string>();
+  private warming = new Set<Mesh>();
   private originals = new Map<Mesh, number[]>();
   private material: StandardMaterial;
   private lamp: PointLight;
@@ -153,6 +154,7 @@ export class ExcavationService {
       this.originals.clear();
       for (const entry of this.meshes.values()) entry.mesh.dispose();
       this.meshes.clear();
+      this.warming.clear();
       this.material.dispose();
       this.lamp.dispose();
       clearVolumeKernelCache();
@@ -608,54 +610,51 @@ export class ExcavationService {
         itemId: deposit.itemId,
         status: `Collected ${name} · ${deposit.capacity - deposit.spent} units remain`,
       };
-    const strokes = oreWorkStrokes(p, localDeposit);
-    for (let tries = 0; tries < 12; tries++) {
-      const index = unit.oreCursor ?? 0,
-        stroke = strokes[index];
-      if (!stroke)
-        return { status: 'No exposed ore remains at this workface · choose another vein' };
-      try {
-        const cut = this.cut(
-          production,
-          stroke.center,
-          stroke.radius,
-          false,
-          `ore:${deposit.id}:${site.id}:${index}`,
-          undefined,
-          remote
-        );
-        if (cut.removedVolume <= 1e-6) {
-          unit.oreCursor = index + 1;
-          continue;
-        }
-        const key = this.workfaceKey(p);
-        const loose = (cut.state.autoRemainder ??= {});
-        const balance = (loose[key] ?? 0) + cut.regolithVolume;
-        if (balance > 4096)
-          throw new Error('Loose overburden capacity reached. Collect regolith before continuing.');
-        loose[key] = balance;
+    const plan = oreWorkPlan(p, localDeposit);
+    // One powered stroke has one visual destination, including already clear rock.
+    const index = unit.oreCursor ?? 0,
+      stroke = plan.stroke(index);
+    if (!stroke) return { status: 'No exposed ore remains at this workface · choose another vein' };
+    try {
+      const cut = this.cut(
+        production,
+        stroke.center,
+        stroke.radius,
+        false,
+        `ore:${deposit.id}:${site.id}:${index}`,
+        undefined,
+        remote
+      );
+      if (cut.removedVolume <= 1e-6) {
         unit.oreCursor = index + 1;
-        production.excavation = cut.state;
-        production.ore = cut.ore;
-        cutRoots(production.biology, cut.rootVolumes);
-        if (claimOre(cut.ore, deposit.id, 1) > 0)
-          return {
-            itemId: deposit.itemId,
-            status: `Collected ${name} · ${deposit.capacity - cut.ore.deposits[deposit.id].spent} units remain`,
-          };
-        return {
-          status:
-            stroke.phase === 'access'
-              ? `Boring access · stroke ${index + 1} · ${name}`
-              : `Exposing ${name} · work stroke ${index + 1}`,
-        };
-      } catch (error) {
-        return {
-          status: `Ore workface blocked · ${error instanceof Error ? error.message : 'retry after terrain loads'}`,
-        };
+        return { status: 'Previously excavated access cleared · continuing toward ore' };
       }
+      const key = this.workfaceKey(p);
+      const loose = (cut.state.autoRemainder ??= {});
+      const balance = (loose[key] ?? 0) + cut.regolithVolume;
+      if (balance > 4096)
+        throw new Error('Loose overburden capacity reached. Collect regolith before continuing.');
+      loose[key] = balance;
+      unit.oreCursor = index + 1;
+      production.excavation = cut.state;
+      production.ore = cut.ore;
+      cutRoots(production.biology, cut.rootVolumes);
+      if (claimOre(cut.ore, deposit.id, 1) > 0)
+        return {
+          itemId: deposit.itemId,
+          status: `Collected ${name} · ${deposit.capacity - cut.ore.deposits[deposit.id].spent} units remain`,
+        };
+      return {
+        status:
+          stroke.phase === 'access'
+            ? `Boring access · stroke ${index + 1} · ${name}`
+            : `Exposing ${name} · work stroke ${index + 1}`,
+      };
+    } catch (error) {
+      return {
+        status: `Ore workface blocked · ${error instanceof Error ? error.message : 'retry after terrain loads'}`,
+      };
     }
-    return { status: 'Previously excavated access cleared · continuing toward ore' };
   }
 
   /** Migrate only newly visible legacy workfaces. Queue through the same durable
@@ -723,6 +722,17 @@ export class ExcavationService {
     const manager = window.terrainManager;
     if (!manager) return;
     if (this.supportPending) return;
+    // The first cavity compiles a terrain shader variant. Keep native ground
+    // intact until its replacement is drawable, then recalculate the mask
+    // without needing another production tick or terrain edit.
+    for (const mesh of this.warming) {
+      if (mesh.isDisposed()) this.warming.delete(mesh);
+      else if (mesh.isReady(true)) {
+        this.warming.delete(mesh);
+        this.lastLedger = undefined;
+        this.lastState = '';
+      }
+    }
     const retrySupport = this.supportRetryAt > 0 && Date.now() >= this.supportRetryAt;
     const origin = WorldManager.getGlobalPlayerPosition();
     const originKey = `${activeOreFrame()}:${origin.x}:${origin.z}`;
@@ -938,6 +948,10 @@ export class ExcavationService {
           }
         );
         entry.mesh.setVerticesData('normal', normals, true);
+      }
+      if (!sealed && this.scene.activeCamera && !entry.mesh.isReady(true)) {
+        nativeTops.add(patch.key);
+        this.warming.add(entry.mesh);
       }
     }
     for (const [key, entry] of this.meshes)

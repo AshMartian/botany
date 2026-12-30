@@ -1,3 +1,4 @@
+import { goalRemovalBlock } from '@/models/machines/ProductionGoals';
 import { dependsOn } from '@/models/machines/Worksite';
 import { defineStore } from 'pinia';
 import { useProductionStore } from './productionStore';
@@ -169,6 +170,11 @@ export const useRecoveryStore = defineStore('recovery', {
       )
         return 'Complete or refund pending tank refills first.';
       const unit = state.units[id];
+      const goalBlock = goalRemovalBlock(unit);
+      if (goalBlock) return goalBlock;
+      if (unit?.goalHaul) return 'Finish or stop the goal delivery first.';
+      if (unit?.cargo || unit?.service || Object.values(state.units).some((u) => u.service?.padId === id))
+        return 'Finish the active vehicle delivery or service first.';
       if (unit?.bays?.some(Boolean))
         return 'Stop orders and remove bay machines for a full installation refund first.';
       if (unit?.belts?.length) return 'Remove the factory conveyors first.';

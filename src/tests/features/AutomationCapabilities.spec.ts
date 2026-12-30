@@ -254,3 +254,43 @@ it('reserves shared factory stock only for bays that can consume it', async () =
   direct.cargo = { quantity: 1, progress: 0 };
   expect(beltSourceAvailable(factory, unit, 'iron')).toBe(9);
 });
+
+it('protects final goal ingredients while making an intermediate and requests the chosen refinery batch', async () => {
+  const { automationCapability } = await import('@/models/machines/MachineAutomation');
+  const bench = site('goal-bench', 'replicator_01', 0);
+  const mill = site('goal-mill', 'refinery_01', 10);
+  const state = newProduction();
+  const unit = unitFor(state, bench.id);
+  Object.assign(unit, {
+    recipeId: 'craft_silicon_wafer', batches: 1, automatic: true, supplyFor: bench.id,
+    goal: { recipeId: 'craft_solar_cell', batches: 1, remaining: 1, routes: [] },
+    stock: { wire: 3 }, produced: { wire: 3 },
+  });
+  const capability = automationCapability(bench.blueprintId);
+  expect(capability.exportable(bench, unit, 'wire')).toBe(1);
+  const refinery = unitFor(state, mill.id);
+  Object.assign(refinery, { recipeId: 'refine_silica_ore', batches: 1, automatic: true, supplyFor: bench.id,
+    refinery: { auto: true, goal: 'iron', allowRegolith: true } });
+  const intake = automationCapability(mill.blueprintId);
+  expect(intake.requested(mill, refinery, 'silica_ore')).toBe(2);
+  expect(intake.requested(mill, refinery, 'regolith')).toBe(0);
+  expect(intake.requested(mill, refinery, 'iron_ore')).toBe(0);
+});
+
+it('holds both source inputs and promised goal cargo while allowing the assigned belt to settle', async () => {
+  const { advanceTransfers } = await import('@/models/machines/TransferFlow');
+  const source = site('source', 'replicator_01', 0);
+  const other = site('other', 'storage_depot_01', 10);
+  const promised = site('promised', 'storage_depot_01', 20);
+  const state = newProduction();
+  Object.assign(unitFor(state, source.id), { recipeId: 'craft_wire', batches: 4, stock: { iron: 10 }, produced: { iron: 10 } });
+  const goal = unitFor(state, 'owner');
+  goal.goal = { recipeId: 'craft_wire', batches: 1, remaining: 1, routes: [{ from: source.id, to: promised.id, item: 'iron', amount: 1 }] };
+  state.lines = [belt(source.id, other.id), belt(source.id, promised.id)];
+  const live = new Map([source, other, promised].map((s) => [s.id, s]));
+  for (let i = 0; i < 15; i++) advanceTransfers(state, live, () => 1, 1);
+  expect(state.units.source.stock.iron).toBe(8);
+  expect(state.units.other.stock.iron).toBe(1);
+  expect(state.units.promised.stock.iron).toBe(1);
+  expect(goal.goal.routes[0].amount).toBe(0);
+});
