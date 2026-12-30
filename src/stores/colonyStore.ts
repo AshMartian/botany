@@ -1,3 +1,4 @@
+import { MAX_TANK_CAPACITY } from '@/models/building/StructureUpgrades';
 import { levelProgress, legacyLevelCredit } from '@/models/ColonyLevels';
 import { assignVisits } from '@/services/DomeVisits';
 import {
@@ -26,7 +27,6 @@ import {
   MAX_PANTRY,
   pantryCapacity,
   FARM,
-  CAPACITY,
   LANDER,
   TANK,
   EXTRACTOR,
@@ -242,13 +242,18 @@ function load(): ReturnType<typeof initial> {
         (o.xp === undefined || finite(o.xp, 0, 24))
       );
     });
-    restored.deliveryRecords = entries(saved.deliveryRecords, (n): n is number => finite(n) && Number.isSafeInteger(n));
+    restored.deliveryRecords = entries(
+      saved.deliveryRecords,
+      (n): n is number => finite(n) && Number.isSafeInteger(n)
+    );
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
     restored.gardenReceipts = entries(saved.gardenReceipts, (v): v is number => finite(v));
     restored.spent = entries(saved.spent, (value): value is number => finite(value));
-    restored.stored = entries(saved.stored, (value): value is number => finite(value, 0, CAPACITY));
+    restored.stored = entries(saved.stored, (value): value is number =>
+      finite(value, 0, MAX_TANK_CAPACITY)
+    );
     restored.inlets = entries(saved.inlets, (value): value is string => typeof value === 'string');
     restored.names = entries(saved.names, (value): value is string => typeof value === 'string');
     restored.layouts = entries(saved.layouts, validLayout);
@@ -296,7 +301,10 @@ function load(): ReturnType<typeof initial> {
       );
     });
     const colony = restored as ReturnType<typeof initial>;
-    colony.questAwards = entries(saved.questAwards, (q): q is number => finite(q,1) && Number.isSafeInteger(q));
+    colony.questAwards = entries(
+      saved.questAwards,
+      (q): q is number => finite(q, 1) && Number.isSafeInteger(q)
+    );
     if (saved.levelCredit === undefined) colony.levelCredit = legacyLevelCredit(lifetimeXP(colony));
     Object.assign(colony, fittedFrame(colony, availableParts(colony)));
     return colony;
@@ -357,7 +365,7 @@ export const useColonyStore = defineStore('colony', {
   getters: {
     lifetimeXP: ({ data }) => lifetimeXP(data),
     level: ({ data }) => colonyLevel(data),
-    progress: ({data}) => levelProgress(lifetimeXP(data)+data.levelCredit),
+    progress: ({ data }) => levelProgress(lifetimeXP(data) + data.levelCredit),
     equipment: ({ data }) => availableParts(data),
     range: (state) => (state.data.upgrades.includes('prospecting') ? 2 : 1),
     activeCore(): string {

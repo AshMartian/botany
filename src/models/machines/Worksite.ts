@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { lineCost, quoteLine, rebalance, validLine, type SiteLine } from '../building/SitePlan';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { ProductionState, ProductionSite } from './Production';
@@ -35,7 +36,8 @@ export function workRadius(b: PlacedBuildingData) {
     ? planRadius(b.floorPlan)
     : b.foundationFootprint
       ? foundationRadius(b.foundationFootprint)
-      : (BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 2.2);
+      : (BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 2.2) *
+        (structureUpgrade(b)?.width ?? 1);
 }
 export function localBuilding(site: Worksite, origin: Point2): PlacedBuildingData {
   const b = site.building;

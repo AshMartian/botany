@@ -19,7 +19,8 @@ import {
   type ProductionSite,
   type ProductionUnit,
 } from './Production';
-import { CAPACITY, PIPE, TANK, type Circuit } from './Irrigation';
+import { PIPE, TANK, type Circuit } from './Irrigation';
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { ROVER_BATTERY_WH } from './ServiceJobs';
 import { waterSpans } from './WaterSpans';
 
@@ -384,7 +385,7 @@ export function automationFlow({
       return power();
     if (c) {
       const storage =
-        type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L · ' : '';
+        type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + tankCapacity(s) + ' L · ' : '';
       if (/No |offline|Dry/.test(c.status))
         return blocked(
           c.status,
