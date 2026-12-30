@@ -1,0 +1,174 @@
+import { expect, test } from '@playwright/test';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
+
+test.use({ hasTouch: true });
+test('a standing Wire target wakes up after a storage withdrawal', async ({ page }, info) => {
+  // Two real powered batches plus belt travel and device-size changes.
+  test.setTimeout(180_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().tap();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    undefined,
+    { timeout: 30000 }
+  );
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  const bench = await page.evaluate(async () => {
+    const base = '/src/stores/';
+    const b = (await import(base + 'buildingStore.ts')).useBuildingStore();
+    const p = (await import(base + 'productionStore.ts')).useProductionStore();
+    const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
+    await b.saveIrrigation([id]);
+    await p.load();
+    (await import(base + 'machineStore.ts')).useMachineStore().openMachine(id, 'replicator_01');
+    return id;
+  });
+  const orders = page.getByTestId('replicator-orders'),
+    panel = orders.getByTestId('storage-goal');
+  const button = (name: string) => orders.getByRole('button', { name, exact: true });
+  const clicks = await countUiClicks(page);
+  await captureUi(page, info, 'entry.png');
+  await orders.getByRole('combobox', { name: 'Automatic recipe' }).tap();
+  await page.locator('[role=option][data-value=craft_wire]').tap();
+  await button('Keep stocked').tap();
+  await expect(panel).toContainText('Build a Storage Zone');
+  await captureUi(page, info, 'no-storage.png');
+  expect(await clicks.count()).toBe(3);
+  await clicks.stop();
+  await button('Batch orders').tap();
+  const [storage, second] = await page.evaluate(async (id) => {
+    const base = '/src/stores/',
+      model = '/src/models/machines/Production.ts';
+    const b = (await import(base + 'buildingStore.ts')).useBuildingStore();
+    const p = (await import(base + 'productionStore.ts')).useProductionStore();
+    const d = (window as any).__GAME_DEBUG__;
+    const store = d.placeBuildingNearPlayer('storage_depot_01', -4, 7);
+    const wind = d.placeBuildingNearPlayer('wind_turbine_01', -10, -7);
+    const other = d.placeBuildingNearPlayer('storage_depot_01', -9, 0);
+    await b.saveIrrigation([store, wind, other]);
+    const { unitFor } = await import(model);
+    if (
+      !(await p.transact(({ production: s }: any) => {
+        unitFor(s, id).stock.iron = 4;
+        unitFor(s, store).stock.wire = 5;
+        s.lines = [
+          {
+            id: 'output',
+            kind: 'belt',
+            from: id,
+            to: store,
+            item: 'wire',
+            paused: false,
+            fast: false,
+            reserve: 0,
+            sections: 3,
+            bends: [],
+            progress: 0,
+          },
+        ];
+        return 'Connected';
+      }))
+    )
+      throw Error(p.message);
+    return [store, other];
+  }, bench);
+  const setup = await countUiClicks(page);
+  await button('Keep stocked').tap();
+  const count = panel.getByRole('spinbutton');
+  await count.fill('5');
+  await captureUi(page, info, 'desktop.png');
+  await button('Start restocking').tap();
+  await expect(panel).toContainText('Stocked');
+  expect(await setup.count()).toBe(2);
+  await setup.stop();
+  await page.setViewportSize({ width: 906, height: 566 });
+  await button('Edit target').tap();
+  await count.fill('6');
+  await captureUi(page, info, 'tablet.png');
+  await button('Cancel').tap();
+  await expect(panel).toContainText('5 / 5');
+  const open = async (id: string, kind: string) =>
+    page.evaluate(
+      async ([id, kind]) => {
+        const path = '/src/stores/machineStore.ts';
+        (await import(path)).useMachineStore().openMachine(id, kind);
+      },
+      [id, kind]
+    );
+  await open(storage, 'storage_depot_01');
+  const shelf = page.getByRole('tabpanel', { name: 'Operate' }).getByTestId('shelf-target');
+  await expect(shelf).toContainText('5 / 5');
+  await expect(shelf).toBeVisible();
+  await captureUi(page, info, 'shelf.png');
+  await page.getByRole('tab', { name: 'Inventory' }).tap();
+  const inventory = page.getByRole('tabpanel', { name: 'Inventory' }).getByTestId('shelf-target');
+  await expect(inventory).toContainText('5 / 5');
+  await captureUi(page, info, 'inventory-entry.png');
+  await inventory.scrollIntoViewIfNeeded();
+  await captureUi(page, info, 'inventory.png');
+  const transfer = await countUiClicks(page);
+  await page.getByTestId('stock-here-wire').tap();
+  await captureUi(page, info, 'selected.png');
+  await page.getByRole('button', { name: 'Take 5 Wire to pack' }).tap();
+  await expect(inventory).toContainText('0 / 5');
+  expect(await transfer.count()).toBe(2);
+  await transfer.stop();
+  await page.getByRole('tab', { name: 'Operate' }).tap();
+  await expect(shelf).toContainText('0 / 5');
+  await open(bench, 'replicator_01');
+  await expect(panel).toContainText('0 / 5');
+  await expect(panel).not.toContainText('Stocked');
+  await captureUi(page, info, 'working.png');
+  await expect(panel).toContainText('5 / 5', { timeout: 92000 });
+  await expect(panel).toContainText('Stocked');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(orders).not.toContainText('Draft routing');
+  await captureUi(page, info, 'phone.png');
+  const edit = await countUiClicks(page);
+  await button('Edit target').tap();
+  await count.fill('6');
+  await captureUi(page, info, 'update.png');
+  await button('Update target').tap();
+  await expect(panel).toContainText('6 / 6', { timeout: 12000 });
+  expect(await edit.count()).toBe(2);
+  await edit.stop();
+  await button('Stop restocking').tap();
+  await expect(panel).toHaveCount(0);
+  await expect(button('Keep stocked')).toBeVisible();
+  await open(storage, 'storage_depot_01');
+  await expect(shelf).toHaveCount(0);
+  await open(bench, 'replicator_01');
+  await button('Keep stocked').tap();
+  const zones = panel.getByRole('combobox', { name: 'Storage Zone' });
+  await zones.tap();
+  await captureUi(page, info, 'zones.png');
+  await page.keyboard.press('Escape');
+  await expect(zones).toHaveAttribute('data-value', storage);
+  await zones.tap();
+  await page.locator('[role=option][data-value="' + second + '"]').tap();
+  await expect(panel).toContainText('Pauses other Wire belt deliveries');
+  await count.fill('37');
+  await button('Batch orders').tap();
+  await open(storage, 'storage_depot_01');
+  await expect(shelf).toHaveCount(0);
+  await page.setViewportSize({ width: 906, height: 566 });
+  await open(bench, 'replicator_01');
+  await button('Keep stocked').tap();
+  await expect(count).toHaveValue('37');
+  await expect(zones).toHaveAttribute('data-value', second);
+  await captureUi(page, info, 'retained.png');
+  await expect(button('Start restocking')).toBeInViewport({ ratio: 1 });
+  await captureUi(page, info, 'tablet-create.png');
+  await button('Start restocking').tap();
+  await expect(panel).toContainText('Connect a Wire belt or add Terr-D');
+  await expect(panel.getByRole('status')).toBeInViewport({ ratio: 1 });
+  await captureUi(page, info, 'no-route.png');
+  await button('Stop restocking').tap();
+  await expect(panel).toHaveCount(0);
+  await expect(orders.getByText(/Restocking stopped/)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Monitoring storage', { exact: true })).toHaveCount(0);
+  await captureUi(page, info, 'stopped.png');
+  expect(errors).toEqual([]);
+});

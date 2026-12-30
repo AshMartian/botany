@@ -175,6 +175,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(world.getByTestId('plan-run')).toBeEnabled();
   await chooseOption(world.getByRole('combobox', { name: 'Cargo', exact: true }), '__auto__');
   await expect(world.getByTestId('plan-run')).toBeDisabled();
+  await button('Change endpoints').tap();
   await chooseOption(dest, ids.dest);
   await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
   await expect(world.getByTestId('plan-run')).toBeEnabled();
@@ -432,7 +433,26 @@ test('moving a wired Solar Array checks the paid length and keeps the same cable
   await expect(world.locator('[data-route]')).toHaveCount(1);
   const before = await stock();
   await button('Manage').tap();
-  await pin(ids.solar).tap();
+  const solarPin = pin(ids.solar);
+  await expect(solarPin).toBeAttached();
+  if (await solarPin.evaluate((element) => element.classList.contains('muted'))) {
+    // Crowded maps hide offset labels. Tap the model anchor that touch inspection uses.
+    const anchor = await solarPin.evaluate((element) => {
+      const x = Number.parseFloat(element.style.left), y = Number.parseFloat(element.style.top);
+      const surface = element.closest('[data-testid="world-ground"]');
+      const line = Array.from(surface?.querySelectorAll<SVGLineElement>('svg.leaders g line') ?? [])
+        .find((candidate) => Math.abs(Number(candidate.getAttribute('x2')) - x) < 0.1 &&
+          Math.abs(Number(candidate.getAttribute('y2')) - y) < 0.1);
+      if (!line?.ownerSVGElement) throw Error('Solar model anchor unavailable');
+      const rect = line.ownerSVGElement.getBoundingClientRect();
+      return { x: rect.left + Number(line.getAttribute('x1')), y: rect.top + Number(line.getAttribute('y1')) };
+    });
+    await page.touchscreen.tap(anchor.x, anchor.y);
+  } else await solarPin.tap();
+  await expect(world.getByTestId('building-inspector')).toHaveAttribute('aria-label', /^Solar Array(?:-\d+)? inspector$/);
+  await expect.poll(() => page.evaluate(() =>
+    (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('building-inspector').activeId
+  )).toBe(ids.solar);
   await world.getByTestId('move-structure').tap();
   await page.touchscreen.tap(55, 262);
   const confirm = button('Place here');

@@ -110,10 +110,10 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     Object.values(state.waterCredits ?? {}).some((w) => w.tankId === id && w.status === 'pending')
   )
     return 'Finish the active supply operation first.';
+  const blocked = goalRemovalBlock(state, id);
+  if (blocked) return blocked;
   const unit = state.units[id];
   if (!unit) return '';
-  const blocked = goalRemovalBlock(unit);
-  if (blocked) return blocked;
   if (Object.values(unit.stock).some((q) => q > 0))
     return 'Unload the building first or choose Move.';
   if (

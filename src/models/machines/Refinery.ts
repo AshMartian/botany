@@ -68,7 +68,9 @@ export function prepareProcessor(unit: ProductionUnit, refinery: boolean) {
       ? settings.auto
         ? refiningRecipe(settings.goal, unit.stock, settings.allowRegolith)
         : undefined
-      : unit.repeatRecipe;
+      : unit.goal?.storage
+        ? undefined
+        : unit.repeatRecipe;
     if (!next) return;
     unit.automatic = true;
     unit.recipeId = next;

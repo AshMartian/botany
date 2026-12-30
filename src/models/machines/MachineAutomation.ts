@@ -52,7 +52,13 @@ export class ProcessorAutomation extends AutomationCapability {
   }
   requested(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
     let needed = 0;
-    for (const { order, index } of this.orders(unit)) {
+    const orders = this.orders(unit);
+    // Goal routes represent already-netted, planned work even just before
+    // its borrowed automatic batch is installed on the processor.
+    if (!orders.length && unit?.queueSlot !== -1 && unit?.goal?.remaining)
+      return unit.goal.routes.reduce((sum, route) =>
+        sum + (route.to === _site.id && route.item === item ? route.amount : 0), 0);
+    for (const { order, index } of orders) {
       const recipe = order.recipeId && CraftingRegistry.getById(order.recipeId);
       if (!recipe || recipe.retired) continue;
       // A machine-to-machine inlet owns its ingredients; only its buffer-fed
@@ -92,9 +98,9 @@ export class ProcessorAutomation extends AutomationCapability {
       for (const next of unit.upcoming ?? []) add(next);
       if (unit.repeatRecipe && (!unit.batches || unit.recipeId !== unit.repeatRecipe)) add({ recipeId: unit.repeatRecipe, batches: 1 });
     }
-    const finalRecipe = unit.goal?.remaining && CraftingRegistry.getById(unit.goal.recipeId);
+    const finalRecipe = (unit.goal?.remaining || unit.goal?.storage) && CraftingRegistry.getById(unit.goal.recipeId);
     const finalInput = finalRecipe ? Object.entries(finalRecipe.inputs).filter(([name]) => ingredient(name) === item).reduce((n, [, q]) => n + q, 0) : 0;
-    if (unit.goal?.remaining && unit.recipeId !== unit.goal.recipeId) reserved += finalInput;
+    if ((unit.goal?.remaining || unit.goal?.storage) && unit.recipeId !== unit.goal.recipeId) reserved += finalInput;
     else reserved = Math.max(reserved, finalInput);
     return Math.max(0, (unit.stock[item] ?? 0) - reserved);
   }

@@ -174,7 +174,7 @@ export const useRecoveryStore = defineStore('recovery', {
       )
         return 'Complete or refund pending tank refills first.';
       const unit = state.units[id];
-      const goalBlock = goalRemovalBlock(unit);
+      const goalBlock = goalRemovalBlock(state, id);
       if (goalBlock) return goalBlock;
       if (unit?.goalHaul) return 'Finish or stop the goal delivery first.';
       if (unit?.cargo || unit?.service || Object.values(state.units).some((u) => u.service?.padId === id))
@@ -215,6 +215,7 @@ export const useRecoveryStore = defineStore('recovery', {
         const p = useProductionStore(),
           b = useBuildingStore();
         if (!p.ready && !(await p.load())) throw new Error(p.message);
+
         const key = 'building:' + id;
         const player = usePlayerStore().selfPlayerId || 'local_player';
         return await useMaterialStore().constructionLock(player, async () => {
@@ -289,6 +290,7 @@ export const useRecoveryStore = defineStore('recovery', {
             throw new Error(b.placementError ?? 'Structure removal was not saved.');
           return this.finish(key);
         });
+
       } catch (error) {
         this.message = error instanceof Error ? error.message : String(error);
         return false;

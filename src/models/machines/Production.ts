@@ -1,5 +1,5 @@
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
-import { settleGoalDelivery } from './GoalFreight';
+import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
 import { advanceOreTarget, ORE_CYCLE_SECONDS } from './OreTargets';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import {
@@ -355,7 +355,8 @@ function advanceOrder(
   factoryPowered = false
 ) {
   if (!order.recipeId || !order.batches) {
-    order.status = 'Select recipe and batches';
+    order.status =
+      order === unit && unit.goal?.storage ? 'Monitoring storage' : 'Select recipe and batches';
     return;
   }
   if (order === unit && unit.queueSlot === -1) {
@@ -816,16 +817,11 @@ export function advanceProduction(
         source: port(live.get(unit.sourceId ?? '')),
         destination: port(destination),
         itemId,
-        // A delivery already on board can still unload. Do not debit a new
-        // load for a site that has stopped requesting supplies.
+        // Preserve climate gating and cap manual storage-target pickups.
         pickupLimit:
-          destination &&
-          planetIndustry(destination.blueprintId) &&
-          atTarget?.(destination.blueprintId)
+          destination && planetIndustry(destination.blueprintId) && atTarget?.(destination.blueprintId)
             ? 0
-            : unit.autopilot
-              ? unit.dispatchQuantity
-              : undefined,
+            : unit.autopilot ? unit.dispatchQuantity : manualGoalLimit(state, unit),
       };
       // Check the second leg before taking physical custody. A truck can
       // choose a different job while empty, never with a load on board.

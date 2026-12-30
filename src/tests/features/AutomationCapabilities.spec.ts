@@ -268,6 +268,9 @@ it('protects final goal ingredients while making an intermediate and requests th
   });
   const capability = automationCapability(bench.blueprintId);
   expect(capability.exportable(bench, unit, 'wire')).toBe(1);
+  unit.goal!.storage = { id: 'zone', target: 1 };
+  unit.goal!.remaining = 0; // A stocked standing target still owns its next inputs.
+  expect(capability.exportable(bench, unit, 'wire')).toBe(1);
   const refinery = unitFor(state, mill.id);
   Object.assign(refinery, { recipeId: 'refine_silica_ore', batches: 1, automatic: true, supplyFor: bench.id,
     refinery: { auto: true, goal: 'iron', allowRegolith: true } });
