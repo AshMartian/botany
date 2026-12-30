@@ -8,7 +8,8 @@ import { isModular, type FactoryAllocation } from './FactoryEnergy';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
 import type { FreightRoute } from './FreightOrders';
 import { groundDistance, ROVER_DRIVE, type GroundEnvironment } from './GroundNavigation';
-import type { ProductionSite, ProductionState } from './Production';
+import { productionItemIds, type ProductionSite, type ProductionState } from './Production';
+import { beltAccepts } from '../building/SitePlan';
 import { worldPosition, type Point2 } from './Spatial';
 import { tradeOffer } from './Trade';
 
@@ -245,21 +246,27 @@ function connections(
   }
   for (const line of state.lines ?? []) {
     if (line.kind !== 'belt') continue;
-    outlets.add(key(line.from, line.item));
-    const target = key(line.to, line.item);
-    const inputs = inputBelts.get(target) ?? [];
-    inputBelts.set(target, inputs);
     const a = live.get(line.from),
       b = live.get(line.to);
-    if (!a || !b || line.paused) continue;
-    const running =
-      energy && (isModular(a) || isModular(b))
-        ? energy.line(line.id)
-        : gridEfficiency > 0 && (power?.(a) ?? 1) > 0 && (power?.(b) ?? 1) > 0;
-    if (!running) continue;
-    link(a.id, line.item, b.id);
-    if (depot(b) && produces(a, line.item)) outputDepots.add(target);
-    if (depot(a)) inputs.push({ dest: a, reserve: line.reserve });
+    const items =
+      line.auto && b
+        ? productionItemIds().filter((item) => beltAccepts(b.blueprintId, item))
+        : [line.item];
+    for (const item of items) {
+      outlets.add(key(line.from, item));
+      const target = key(line.to, item);
+      const inputs = inputBelts.get(target) ?? [];
+      inputBelts.set(target, inputs);
+      if (!a || !b || line.paused) continue;
+      const running =
+        energy && (isModular(a) || isModular(b))
+          ? energy.line(line.id)
+          : gridEfficiency > 0 && (power?.(a) ?? 1) > 0 && (power?.(b) ?? 1) > 0;
+      if (!running) continue;
+      link(a.id, item, b.id);
+      if (depot(b) && produces(a, item)) outputDepots.add(target);
+      if (depot(a)) inputs.push({ dest: a, reserve: line.reserve });
+    }
   }
   // A directed return belt or a repeating manual route could send the
   // delivery back to its own pickup indefinitely. Walk only this item.

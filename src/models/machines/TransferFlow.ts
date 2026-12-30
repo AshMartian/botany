@@ -1,7 +1,7 @@
 import { refineryIntake, REFINERY } from './Refinery';
 import { buildInput, buildReserve, buildBelt } from './BuildFreight';
 import { DOME, MAT } from '../biology/Biosphere';
-import { BELT_TRAVEL, beltSpeed, port, type SiteLine } from '../building/SitePlan';
+import { BELT_TRAVEL, beltSpeed, beltAccepts, port, type SiteLine } from '../building/SitePlan';
 import { gasPipe } from './PipeMedia';
 import { forkKey, routeShares, type Sink } from './BranchFlow';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
@@ -29,6 +29,7 @@ interface Move {
   from: string;
   line: SiteLine;
   drive: number;
+  item: string;
 }
 interface Meter {
   drive: number;
@@ -44,6 +45,44 @@ function beltLimits(state: ProductionState, line: SiteLine) {
     supplied:
       buildInput(d, to, item) &&
       (state.units[to]?.stock[item] ?? 0) >= buildReserve(state.units[to], item),
+  };
+}
+// Auto belts select only stock accepted by the destination; sorting keeps selection stable.
+export function beltItem(state: ProductionState, line: SiteLine, destination: ProductionSite) {
+  if (!line.auto) return line.item;
+  return Object.keys(state.units[line.from]?.stock ?? {})
+    .sort()
+    .find((item) => {
+      const limits = beltLimits(state, { ...line, item });
+      return (
+        beltAccepts(destination.blueprintId, item) &&
+        (destination.blueprintId !== REFINERY ||
+          !!refineryIntake(state.units[destination.id], item)) &&
+        !limits.supplied &&
+        (state.units[line.from]?.stock[item] ?? 0) > limits.keep
+      );
+    });
+}
+export function autoBeltWait(state: ProductionState, line: SiteLine, destination: ProductionSite) {
+  const stocked = Object.entries(state.units[line.from]?.stock ?? {}).filter(
+    ([id, count]) => count > 0 && beltAccepts(destination.blueprintId, id)
+  );
+  if (!stocked.length)
+    return { label: 'Waiting for stock', detail: 'Add compatible items to the pickup buffer.' };
+  const blockedByReceiver = stocked.every(
+    ([id]) =>
+      destination.blueprintId === REFINERY && !refineryIntake(state.units[destination.id], id)
+  );
+  if (blockedByReceiver)
+    return {
+      label: 'Receiver not requesting stock',
+      detail: 'Check the refinery goal and buffered inputs.',
+    };
+  if (stocked.every(([id, count]) => count <= line.reserve))
+    return { label: 'Stock held at pickup', detail: 'Lower Keep at A or add more of an item.' };
+  return {
+    label: 'Stock reserved for work',
+    detail: 'Check the source orders and construction supply.',
   };
 }
 // Plan one tick, without moving stock. Shares and eligibility are identical in
@@ -89,7 +128,13 @@ export function transferFlow(
       m.status = 'Check gas supply and outlet';
       continue;
     }
-    if (b.blueprintId === 'rover_pad_01' && l.item !== 'maintenance_kit') continue;
+    const selected = beltItem(state, l, b);
+    if (!selected) {
+      m.status = autoBeltWait(state, l, b).label;
+      continue;
+    }
+    const cargoLine = l.auto ? { ...l, item: selected } : l;
+    if (b.blueprintId === 'rover_pad_01' && selected !== 'maintenance_kit') continue;
     if (b.blueprintId === DOME && state.biology?.beds[b.id]?.health === 0) {
       m.status = 'Dome lost';
       continue;
@@ -99,16 +144,16 @@ export function transferFlow(
       m.status = 'Off · check grid and ports';
       continue;
     }
-    const { keep, supplied } = beltLimits(state, l);
+    const { keep, supplied } = beltLimits(state, cargoLine);
     if (supplied) {
       m.status = 'Input supplied';
       continue;
     }
-    if ((state.units[a.id]?.stock[l.item] ?? 0) <= keep) {
+    if ((state.units[a.id]?.stock[selected] ?? 0) <= keep) {
       m.status = 'Waiting for stock';
       continue;
     }
-    if (b.blueprintId === REFINERY && !refineryIntake(state.units[b.id], l.item)) {
+    if (b.blueprintId === REFINERY && !refineryIntake(state.units[b.id], selected)) {
       m.status = 'Check output goal or buffered inputs';
       continue;
     }
@@ -130,7 +175,11 @@ export function transferFlow(
         m.status = 'Moving';
       }
     }
-    moves.push({ line: path[path.length - 1], from: path[0].from, drive });
+    const line = path[path.length - 1];
+    const destination = live.get(line.to);
+    const item =
+      destination && line.kind === 'belt' ? beltItem(state, line, destination) : line.item;
+    if (item) moves.push({ line, from: path[0].from, drive, item });
   }
   for (const group of forks.values()) {
     const split = group.some((l) => l.split);
@@ -195,12 +244,11 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     const m = meters.get(l.id);
     if (m) Object.assign(l, m);
   }
-  for (const { from, line, drive } of moves) {
-    const item = line.item,
-      src = state.units[from]?.stock,
+  for (const { from, line, drive, item } of moves) {
+    const src = state.units[from]?.stock,
       b = live.get(line.to);
     const key = (id: string) => JSON.stringify([id, item]);
-    const { keep, supplied } = beltLimits(state, line);
+    const { keep, supplied } = beltLimits(state, line.auto ? { ...line, item } : line);
     if (supplied) {
       line.status = 'Input supplied';
       line.drive = 0;

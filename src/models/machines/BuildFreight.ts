@@ -122,13 +122,17 @@ export function planBuildStaging(
   function allocate(item: string, needed: number, processor?: string) {
     if (!pack[item] || needed <= 0) return;
     const feeds = processor
-      ? state.lines?.filter((l) => l.kind === 'belt' && l.to === processor && l.item === item)
+      ? state.lines?.filter(
+          (l) => l.kind === 'belt' && l.to === processor && (l.auto || l.item === item)
+        )
       : undefined;
     const eligible = stores.filter((store) =>
       feeds?.length
         ? feeds.some((l) => l.from === store.id)
         : rover &&
-          !state.lines?.some((l) => l.kind === 'belt' && l.from === store.id && l.item === item)
+          !state.lines?.some(
+            (l) => l.kind === 'belt' && l.from === store.id && (l.auto || l.item === item)
+          )
     );
     for (const depot of eligible) {
       const used = Math.min(needed, depot.stock[item] ?? 0);

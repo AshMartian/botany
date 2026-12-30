@@ -21,7 +21,10 @@ const props = withDefaults(
   }>(),
   { min: 0, step: 1, increments: () => [5, 10, 100], disabled: false }
 );
-const emit = defineEmits<{ (e: 'update:modelValue', value: number): void }>();
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: number): void;
+  (e: 'commit', value: number): void;
+}>();
 const id = `quantity-${++quantityId}`;
 const jumps = computed(() =>
   [...new Set(props.increments)].filter(
@@ -31,20 +34,29 @@ const jumps = computed(() =>
 const bounded = (value: number) =>
   Math.min(props.max ?? Infinity, Math.max(props.min, Number(value.toFixed(8))));
 function adjust(delta: number) {
-  emit(
-    'update:modelValue',
-    bounded((Number.isFinite(props.modelValue) ? props.modelValue : props.min) + delta)
-  );
+  const value = bounded((Number.isFinite(props.modelValue) ? props.modelValue : props.min) + delta);
+  emit('update:modelValue', value);
+  emit('commit', value);
+}
+let beforeEdit = props.modelValue;
+function beginEdit() {
+  beforeEdit = props.modelValue;
 }
 function input(event: Event) {
   emit('update:modelValue', (event.target as HTMLInputElement).valueAsNumber);
 }
 function normalize() {
-  if (Number.isFinite(props.modelValue))
-    emit(
-      'update:modelValue',
-      bounded(props.min + Math.round((props.modelValue - props.min) / props.step) * props.step)
+  if (!Number.isFinite(props.modelValue)) {
+    emit('update:modelValue', beforeEdit);
+    return;
+  }
+  if (Number.isFinite(props.modelValue)) {
+    const value = bounded(
+      props.min + Math.round((props.modelValue - props.min) / props.step) * props.step
     );
+    emit('update:modelValue', value);
+    emit('commit', value);
+  }
 }
 function isolate(event: KeyboardEvent) {
   if (event.key !== 'Tab' && event.key !== 'Escape') event.stopPropagation();
@@ -84,6 +96,7 @@ function isolate(event: KeyboardEvent) {
         :step="step"
         :disabled="disabled"
         :aria-describedby="hint ? id + '-hint' : undefined"
+        @focus="beginEdit"
         @input="input"
         @change="normalize"
       />

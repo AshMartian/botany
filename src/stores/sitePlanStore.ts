@@ -46,6 +46,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
         to: input.to,
         bends: input.bends.map(({ x, z }) => ({ x, z })),
         item: input.item,
+        auto: input.auto,
         reserve: input.reserve,
         fast: input.fast,
       };
@@ -77,7 +78,7 @@ export const useSitePlanStore = defineStore('sitePlan', {
             id: editId || generateUUID(),
             sections: quote.sections,
             paused: lines[index]?.paused ?? false,
-            progress: 0,
+            progress: lines[index]?.progress ?? 0,
           };
           const old = lines[index];
           if (old && sameFork(line, old) && old.split) line.split = old.split;
@@ -88,6 +89,72 @@ export const useSitePlanStore = defineStore('sitePlan', {
           if (old && !sameFork(old, line)) rebalance(lines, old);
           rebalance(lines, line);
           return editId ? 'Line updated.' : 'Line connected.';
+        });
+        this.message = production.message;
+        return ok;
+      } finally {
+        this.pending = false;
+      }
+    },
+    async setBeltSetting(
+      expected: SiteLine,
+      field: 'auto' | 'item' | 'fast' | 'reserve' | 'cargo',
+      value: boolean | string | number
+    ) {
+      const production = useProductionStore();
+      if (this.pending || !production.ready) return false;
+      this.pending = true;
+      try {
+        const ok = await production.transact(({ production: state }) => {
+          const lines = state.lines ?? [];
+          const line = lines.find((l) => l.id === expected.id);
+          if (
+            !line ||
+            line.kind !== 'belt' ||
+            line.from !== expected.from ||
+            line.to !== expected.to ||
+            line.item !== expected.item ||
+            !!line.auto !== !!expected.auto ||
+            line.fast !== expected.fast ||
+            line.reserve !== expected.reserve
+          )
+            throw Error('Belt changed. Check its current settings.');
+          if (
+            [line.from, line.to].some(
+              (id) => state.recovery?.['building:' + id]?.phase === 'reserved'
+            )
+          )
+            throw Error('This building is being dismantled.');
+          const next =
+            field === 'cargo'
+              ? value === '__auto__'
+                ? { ...line, auto: true }
+                : { ...line, auto: false, item: String(value) }
+              : { ...line, [field]: value };
+          const sites = planningSites(
+            state,
+            useBuildingStore().placedBuildings,
+            WorldManager.getGlobalPlayerPosition()
+          );
+          const quote = quoteLine(next, sites, allLines(state), line.id);
+          if (quote.issue) throw Error(quote.issue);
+          if (!validLine(next, productionItemIds())) throw Error('Check the belt settings.');
+          if (
+            field === 'cargo' &&
+            (value === '__auto__' ? !!line.auto : !line.auto && line.item === value)
+          )
+            return 'Belt unchanged.';
+          if (field === 'auto' && !!line.auto === value) return 'Belt unchanged.';
+          if (field !== 'cargo' && field !== 'auto' && line[field] === value)
+            return 'Belt unchanged.';
+          const previous = { ...line };
+          Object.assign(line, next);
+          if (!sameFork(previous, line)) {
+            delete line.split;
+            rebalance(lines, previous);
+          }
+          rebalance(lines, line);
+          return 'Belt setting saved.';
         });
         this.message = production.message;
         return ok;

@@ -1,3 +1,4 @@
+import { autoBeltWait, beltItem } from './TransferFlow';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
@@ -200,7 +201,12 @@ export function readRoute(
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
       return blocked('Belt unpowered', 'Check the factory battery and supply cable.', payer);
   } else if (!efficiency) return power();
-  const stock = data.units[l.from]?.stock[l.item] ?? 0;
+  const selectedItem = beltItem(data, l, dest);
+  const stock = l.auto
+    ? Object.entries(data.units[l.from]?.stock ?? {})
+        .filter(([id]) => dest.blueprintId !== 'rover_pad_01' || id === 'maintenance_kit')
+        .reduce((sum, [, n]) => sum + n, 0)
+    : (data.units[l.from]?.stock[l.item] ?? 0);
   const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
   if (destSize >= bufferCapacity(dest.blueprintId))
     return blocked(
@@ -208,7 +214,11 @@ export function readRoute(
       'Take items from the receiving buffer or add an output route.',
       l.to
     );
-  if (stock <= l.reserve) {
+  if (l.auto && !selectedItem) {
+    const wait = autoBeltWait(data, l, dest);
+    return reading('ready', wait.label, wait.detail, l.from);
+  }
+  if (!l.auto && stock <= l.reserve) {
     const inbound = incomingFreight(data, disabled, l.from, l.item, l.reserve - stock);
     if (inbound) return inbound;
     const source = data.units[l.from];
@@ -258,7 +268,10 @@ export function readRoute(
   return reading(
     'running',
     '1 per ' + Number(seconds.toFixed(1)) + ' s',
-    stock + ' ' + item(l.item) + ' at pickup · ' + l.reserve + ' reserved',
+    stock +
+      (l.auto
+        ? ' items at pickup'
+        : ' ' + item(l.item) + ' at pickup · ' + l.reserve + ' reserved'),
     l.to,
     l.progress / BELT_TRAVEL
   );
@@ -523,9 +536,10 @@ export function automationFlow({
               (l) =>
                 l.kind === 'belt' &&
                 l.to === id &&
-                l.item === resource &&
+                (l.auto ? beltItem(data, l, s) === resource : l.item === resource) &&
                 lineReadings.get(l.id)?.state === 'running'
-            ) ?? lines.find((l) => l.kind === 'belt' && l.to === id && l.item === resource);
+            ) ??
+            lines.find((l) => l.kind === 'belt' && l.to === id && (l.auto || l.item === resource));
           const route = feed && lineReadings.get(feed.id);
           if (used >= capacity)
             return blocked('Input buffer full', 'Clear space for ' + item(resource) + '.');
@@ -536,7 +550,7 @@ export function automationFlow({
             all.get(route.follow)?.blueprintId === 'hauler_01'
           )
             return { ...route, detail: recipe.name + ' · ' + route.detail, follow: feed?.id };
-          if (route?.state === 'running')
+          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s) === resource))
             return reading(
               'ready',
               'Incoming ' + item(resource),

@@ -146,6 +146,20 @@ it('commits storage payment with the line, rolls back failed edits and restores 
   expect(await plan.commitLine(l), plan.message).toBe(true);
   expect(p.data.units.a.stock).toEqual({ iron: 0, wire: 0 });
   const id = plan.lines[0].id;
+  await p.transact(({ production }) => {
+    production.lines![0].progress = 2;
+    return '';
+  });
+  const shown = { ...plan.lines[0] };
+  expect(await plan.setBeltSetting(shown, 'auto', true), plan.message).toBe(true);
+  expect(plan.lines[0]).toMatchObject({ auto: true, progress: 2 });
+  expect(await plan.setBeltSetting(shown, 'fast', true)).toBe(false);
+  const automatic = { ...plan.lines[0] };
+  expect(await plan.setBeltSetting(automatic, 'cargo', 'wire'), plan.message).toBe(true);
+  expect(plan.lines[0]).toMatchObject({ auto: false, item: 'wire', progress: 2 });
+  expect(await plan.setBeltSetting({ ...plan.lines[0] }, 'cargo', '__auto__')).toBe(true);
+  await p.load();
+  expect(plan.lines[0]).toMatchObject({ auto: true, item: 'wire', progress: 2 });
   expect(await plan.commitLine({ ...l, bends: [{ x: 7, z: 12 }] }, id)).toBe(false);
   expect(await plan.commitLine({ ...l, reserve: 3 }, id)).toBe(true);
   expect(await plan.changeLine(id)).toBe(true);

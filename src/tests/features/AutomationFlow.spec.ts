@@ -2,7 +2,12 @@ import '@/stores/terrainStore';
 import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { it, expect } from 'vitest';
 import { automationFlow, type FlowContext } from '@/models/machines/AutomationFlow';
-import { newProduction, unitFor, advanceProduction, recipeInputs } from '@/models/machines/Production';
+import {
+  newProduction,
+  unitFor,
+  advanceProduction,
+  recipeInputs,
+} from '@/models/machines/Production';
 import { routeWater, EXTRACTOR, TANK, PIPE, FARM } from '@/models/machines/Irrigation';
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { routeSignals } from '@/services/RouteSignals';
@@ -256,4 +261,14 @@ it('shows held Replicator work as paused even when fully supplied', () => {
   dest.stock = recipeInputs('refine_iron');
   dest.queueSlot = -1;
   expect(read().machines.get('dst')).toMatchObject({ state: 'paused', label: 'Orders paused' });
+});
+
+it('only reports an automatic belt as incoming for the item it is moving', () => {
+  const { belt, source, read } = setup();
+  belt.auto = true;
+  belt.status = 'Moving';
+  source.stock = { iron: 7 };
+  expect(read().machines.get('dst')?.label).toBe('Need 3 Regolith');
+  source.stock = { regolith: 7 };
+  expect(read().machines.get('dst')?.label).toBe('Incoming Regolith');
 });

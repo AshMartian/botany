@@ -20,7 +20,11 @@ export function sameFork(a: SiteLine, b: SiteLine) {
   return forkKey(a) === forkKey(b);
 }
 export function forkKey(l: SiteLine) {
-  return JSON.stringify([l.from, l.kind, l.kind === 'belt' || gasPipe(l) ? l.item : '']);
+  return JSON.stringify([
+    l.from,
+    l.kind,
+    l.kind === 'belt' && l.auto ? '*auto*' : l.kind === 'belt' || gasPipe(l) ? l.item : '',
+  ]);
 }
 
 // Integer percentages with largest-remainder rounding, including after adding/removing a leg.

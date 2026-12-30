@@ -48,6 +48,8 @@ export interface LineDraft {
   /** Metres from the first port, invariant under atlas travel and origin rebasing. */
   bends: Point2[];
   item: string;
+  /** Move any available item from the source buffer. Absent on legacy filtered belts. */
+  auto?: boolean;
   reserve: number;
   fast: boolean;
 }
@@ -87,6 +89,13 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
     id === pylon || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
   );
 }
+/** The automatic mode respects dedicated input ports. */
+export function beltAccepts(blueprint: string, item: string) {
+  if (blueprint === 'rover_pad_01') return item === 'maintenance_kit';
+  if (blueprint === 'refinery_01')
+    return ['water', 'iron_ore', 'silica_ore', 'regolith'].includes(item);
+  return true;
+}
 // Progress is stored in powered seconds at standard speed, even on fast belts.
 export const BELT_TRAVEL = 4;
 export function beltSpeed(line: Pick<SiteLine, 'fast'>, efficiency: number) {
@@ -117,6 +126,7 @@ export function validLine(l: SiteLine, items: string[]) {
     l.sections > 0 &&
     l.sections <= Math.ceil(lineTools[l.kind].range / lineTools[l.kind].step) &&
     typeof l.paused === 'boolean' &&
+    (l.auto === undefined || (l.kind === 'belt' && typeof l.auto === 'boolean')) &&
     typeof l.fast === 'boolean' &&
     Number.isInteger(l.reserve) &&
     l.reserve >= 0 &&
@@ -204,14 +214,10 @@ export function quoteLine(
       return 'Connect a Water Tank directly to the Refinery.';
     if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
       return 'Pumps need a junction or tank between them.';
-    if (
-      line.kind === 'belt' &&
-      b.blueprintId === 'refinery_01' &&
-      !['water', 'iron_ore', 'silica_ore', 'regolith'].includes(line.item)
-    )
-      return 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.';
-    if (line.kind === 'belt' && b.blueprintId === 'rover_pad_01' && line.item !== 'maintenance_kit')
-      return 'Service depots accept Maintenance Kits only.';
+    if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
+      return b.blueprintId === 'refinery_01'
+        ? 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
+        : 'Service depots accept Maintenance Kits only.';
     if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)
       return 'Keep 0–240 whole items.';
     if (!Number.isFinite(length) || length > tool.range)
@@ -229,7 +235,9 @@ export function quoteLine(
       if (line.kind === 'pipe' && l.to === b.id && [SEEDER, FARM].includes(b.blueprintId))
         return 'Edit the existing inlet for this building.';
       if (
-        (l.from === a.id && l.to === b.id && (line.kind !== 'belt' || line.item === l.item)) ||
+        (l.from === a.id &&
+          l.to === b.id &&
+          (line.kind !== 'belt' || line.auto || l.auto || line.item === l.item)) ||
         (l.to === a.id && l.from === b.id && line.kind !== 'belt')
       )
         return 'This connection already exists. Edit it below.';

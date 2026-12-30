@@ -61,6 +61,7 @@ import {
   kinds,
   linePath,
   lineTools,
+  beltAccepts,
   port,
   quoteLine,
   type LineKind,
@@ -236,14 +237,28 @@ const fresh = (kind: LineKind): LineDraft => ({
   to: '',
   bends: [],
   item: kind === 'pipe' ? 'water' : 'regolith',
+  auto: kind === 'belt' ? true : undefined,
   fast: false,
   reserve: 0,
 });
 const draft = ref<LineDraft>(entry.draft ? copy(entry.draft) : fresh('wire'));
+if (draft.value.kind === 'belt' && draft.value.auto === undefined) draft.value.auto = false;
 function copy<T extends LineDraft>(l: T) {
   return { ...l, bends: l.bends.map((p) => ({ ...p })) };
 }
+const routeEditing = ref(false);
+const shapeEditable = computed(() => draft.value.kind !== 'belt' || routeEditing.value);
 const beltSettings = ref(!!draft.value.fast || !!draft.value.reserve);
+let reserveBeforeEdit = draft.value.reserve;
+const beltSettingError = ref('');
+const beltSettingField = ref('');
+const routeDirty = computed(
+  () =>
+    !!saved.value &&
+    (draft.value.from !== saved.value.from ||
+      draft.value.to !== saved.value.to ||
+      JSON.stringify(draft.value.bends) !== JSON.stringify(saved.value.bends))
+);
 const routing = computed(() => mode.value === draft.value.kind);
 const pickingPorts = computed(() => routing.value || mode.value === 'haul');
 const tool = computed(() => lineTools[draft.value.kind]);
@@ -827,6 +842,7 @@ const splitSource = computed(() => {
 function addBelt(line: SiteLine) {
   continueBranch('belt', line.from, false);
   draft.value.item = line.item;
+  draft.value.auto = !!line.auto;
   draft.value.fast = line.fast;
   fitConnections();
 }
@@ -970,6 +986,8 @@ function change(next: Mode, focus = '') {
   cameraMode.value = 'pick';
   if (kinds.includes(next as LineKind)) draft.value = fresh(next as LineKind);
   beltSettings.value = false;
+  beltSettingError.value = '';
+  routeEditing.value = false;
 }
 function openConnection(kind: LineKind) {
   if (locked.value) return false;
@@ -1118,7 +1136,10 @@ function connect(kind: LineKind, source: boolean, item?: string) {
   if (!openConnection(kind)) return;
   if (source) draft.value.from = id;
   else draft.value.to = id;
-  if (item) draft.value.item = item;
+  if (item) {
+    draft.value.item = item;
+    if (kind === 'belt') draft.value.auto = false;
+  }
   if (find(id)?.blueprintId === 'rover_pad_01') draft.value.item = 'maintenance_kit';
 }
 function edit(l: SiteLine) {
@@ -1129,7 +1150,53 @@ function edit(l: SiteLine) {
   if (!openConnection(l.kind)) return;
   editId.value = l.id;
   draft.value = copy(l);
+  if (l.kind === 'belt') draft.value.auto = !!l.auto;
   beltSettings.value = !!l.reserve || !!l.fast;
+}
+async function beltSetting(
+  field: 'auto' | 'item' | 'fast' | 'reserve' | 'cargo',
+  value: boolean | string | number
+) {
+  beltSettingError.value = '';
+  message.value = '';
+  beltSettingField.value = field;
+  const line = saved.value;
+  const apply = (target: LineDraft, incoming: boolean | string | number) => {
+    if (field === 'cargo') {
+      target.auto = incoming === '__auto__';
+      if (!target.auto) target.item = String(incoming);
+    } else Object.assign(target, { [field]: incoming });
+  };
+  if (!line) {
+    apply(draft.value, value);
+    return;
+  }
+  const expected = copy(line);
+  const unchanged =
+    field === 'cargo'
+      ? value === '__auto__'
+        ? !!line.auto
+        : !line.auto && line.item === value
+      : (field === 'auto' ? !!line.auto : line[field]) === value;
+  if (unchanged) return;
+  apply(draft.value, value);
+  const ok = await plan.setBeltSetting(expected, field, value);
+  if (editId.value !== expected.id) return;
+  if (!ok) {
+    const current = saved.value ?? expected;
+    if (field === 'cargo') {
+      draft.value.auto = !!current.auto;
+      draft.value.item = current.item;
+    } else Object.assign(draft.value, { [field]: current[field] });
+  }
+  if (ok) message.value = plan.message;
+  else {
+    beltSettingError.value = plan.message || 'Could not save. Try again.';
+    await nextTick();
+    commandPanel.value
+      ?.querySelector<HTMLElement>('[data-testid="belt-setting-error"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }
 }
 const savingHaul = ref(false);
 const vehicle = computed(() => production.data.units[selected.value]);
@@ -1428,7 +1495,6 @@ watch(
   () => {
     if (routing.value) {
       showSupply.value = false;
-      message.value = '';
     }
   },
   { deep: true }
@@ -1761,14 +1827,17 @@ const guidance = computed(() => {
     return b.value
       ? 'Tap a supply for this destination.'
       : 'Tap a supply or drag to a destination.';
-  if (!b.value) return 'Tap a destination. Tap ground for bends.';
+  if (!b.value)
+    return shapeEditable.value
+      ? 'Tap a destination or add bends on the ground.'
+      : 'Tap a destination.';
   if (quote.value.issue) return quote.value.issue;
   if (ghostEnds.value) return 'Plan now. Delivery starts when both buildings are ready.';
   if (!funded.value)
     return saved.value
       ? 'Supply the missing parts to save.'
       : 'Plan now or supply the missing parts.';
-  return 'Ready. Tap ground to add a bend.';
+  return shapeEditable.value ? 'Tap ground to add a bend.' : 'Ready to connect.';
 });
 interface Gesture {
   pointer: number;
@@ -1902,7 +1971,8 @@ function move(e: PointerEvent) {
       };
     } else void position(p);
   } else if (routing.value) {
-    if (g.bend !== undefined && a.value) draft.value.bends[g.bend] = relative(p, a.value.position);
+    if (shapeEditable.value && g.bend !== undefined && a.value)
+      draft.value.bends[g.bend] = relative(p, a.value.position);
     else hover.value = p;
   }
 }
@@ -1913,7 +1983,7 @@ function addBend(p: Point2) {
   }
   const d = draft.value;
   if (d.bends.length >= 8) {
-    message.value = 'Eight bends maximum. Undo one first.';
+    message.value = 'Eight bends maximum. Remove a bend first.';
     return;
   }
   // Insert on the closest leg, so a finished route can be reshaped in either direction.
@@ -1986,7 +2056,7 @@ function up(e: PointerEvent, cancel = false) {
     return;
   }
   if (g.bend !== undefined) {
-    if (!g.moved) draft.value.bends.splice(g.bend, 1);
+    if (shapeEditable.value && !g.moved) draft.value.bends.splice(g.bend, 1);
     return;
   }
   // Retain a moving rover even when the rendered truck or tag has left the tap point.
@@ -2010,7 +2080,7 @@ function up(e: PointerEvent, cancel = false) {
     // Only a real drag may also choose a second port in the same gesture.
     if (!g.moved && g.pin) return;
     if (id) chooseSite(id);
-    else if (p && (!g.pin || g.moved)) addBend(p);
+    else if (shapeEditable.value && p && (!g.pin || g.moved)) addBend(p);
     return;
   }
   if (g.moved) return;
@@ -2098,6 +2168,18 @@ function key(e: KeyboardEvent) {
   if (e.code === 'Escape' && document.querySelector('.catalog-card.carrying')) return;
   // Let automation controls receive their own key events before the world capture handler.
   const target = e.target as HTMLElement | null;
+  if (
+    e.key === 'Escape' &&
+    target instanceof HTMLInputElement &&
+    target.hasAttribute('data-belt-reserve')
+  ) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    draft.value.reserve = reserveBeforeEdit;
+    target.value = String(reserveBeforeEdit);
+    void nextTick(() => target.blur());
+    return;
+  }
   if (target?.closest?.('.catalog-popover')) return;
   if (target?.closest?.('.building-inspector,.market,.craft-catalog') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
@@ -2443,7 +2525,7 @@ onBeforeUnmount(() => {
                   ? 'go'
                   : 'idle'
             "
-          />{{ getItemDisplayName(item.line.item) }}</template
+          />{{ item.line.auto ? 'Auto' : getItemDisplayName(item.line.item) }}</template
         >
         <template v-else
           ><WorldBuildIcon :name="item.line.paused ? 'pause' : item.line.kind" />
@@ -2456,7 +2538,7 @@ onBeforeUnmount(() => {
           }}</template
         >
       </button>
-      <template v-if="routing">
+      <template v-if="routing && shapeEditable">
         <button
           v-for="(style, i) in handles"
           :key="i"
@@ -2667,7 +2749,7 @@ onBeforeUnmount(() => {
         role="status"
       >
         <button
-          v-if="routing"
+          v-if="routing && mode !== 'belt'"
           type="button"
           class="connection-back"
           data-testid="connection-back"
@@ -2689,9 +2771,25 @@ onBeforeUnmount(() => {
                   ? 'Rover route'
                   : 'Manage'
         }}</strong>
-        <span v-if="message" class="command-message">{{ message }}</span>
+        <button
+          v-if="routing && mode === 'belt'"
+          type="button"
+          data-testid="edit-route"
+          :aria-label="routeEditing ? 'Finish editing route' : 'Edit route shape'"
+          :title="routeEditing ? 'Finish editing route' : 'Edit route shape'"
+          :aria-pressed="routeEditing"
+          @click="routeEditing = !routeEditing"
+        >
+          <WorldBuildIcon name="route" />{{ routeEditing ? 'Lock route' : 'Edit route' }}
+        </button>
+        <span v-if="plan.pending && mode === 'belt'" class="command-message">Saving…</span>
+        <span v-else-if="message" class="command-message">{{ message }}</span>
         <span
-          v-else-if="routing || mode === 'structure' || (mode === 'inspect' && !sites.length)"
+          v-else-if="
+            (routing && mode !== 'belt') ||
+            mode === 'structure' ||
+            (mode === 'inspect' && !sites.length)
+          "
           class="next-step"
           data-testid="next-build-step"
           >{{ guidance }}</span
@@ -3011,7 +3109,7 @@ onBeforeUnmount(() => {
             Adjust split
           </button>
           <button v-if="saved.kind === 'belt'" @click="addBelt(saved)">
-            Add {{ getItemDisplayName(saved.item) }} outlet
+            Add {{ saved.auto ? 'auto' : getItemDisplayName(saved.item) }} outlet
           </button>
         </div>
         <section
@@ -3050,17 +3148,37 @@ onBeforeUnmount(() => {
             @pick="selectPort"
             @highlight="lightSite"
           />
+          <p v-if="endsChosen && quote.issue" class="outline-error" role="status">
+            {{ quote.issue }}
+          </p>
+          <p v-else-if="routeEditing" class="route-hint">
+            Tap the ground to add a bend. Tap a bend to remove it.
+          </p>
           <button v-if="suggestion" @click="placeEndpoint(suggestion.id)">
             <WorldBuildIcon name="place" />Place {{ suggestion.name }}
           </button>
           <PipeFluid v-if="draft.kind === 'pipe' && !branch" :draft="draft" />
           <IconSelect
             v-if="mode === 'belt'"
-            v-model="draft.item"
+            :model-value="draft.auto ? '__auto__' : draft.item"
+            :disabled="locked || plan.pending"
+            @update:model-value="beltSetting('cargo', $event)"
             label="Cargo"
-            :disabled="b?.blueprintId === 'rover_pad_01'"
-            :options="items.map((item) => ({ value: item, label: getItemDisplayName(item), item }))"
+            :options="[
+              { value: '__auto__', label: 'Auto · compatible cargo', icon: 'belt' },
+              ...items
+                .filter((item) => !b || beltAccepts(b.blueprintId, item))
+                .map((item) => ({ value: item, label: getItemDisplayName(item), item })),
+            ]"
           />
+          <p
+            v-if="beltSettingError && beltSettingField === 'cargo'"
+            class="outline-error"
+            role="alert"
+            data-testid="belt-setting-error"
+          >
+            {{ beltSettingError }}
+          </p>
           <div class="line-tools">
             <button
               v-if="mode === 'belt'"
@@ -3077,16 +3195,16 @@ onBeforeUnmount(() => {
               }}{{ tool.range }} m
             </span>
             <button
-              v-if="draft.bends.length"
-              aria-label="Undo bend"
-              title="Undo bend"
+              v-if="shapeEditable && draft.bends.length"
+              aria-label="Remove last bend"
+              title="Remove last bend"
               @click="draft.bends.pop()"
             >
               <WorldBuildIcon name="undo" />
             </button>
             <button
-              v-if="draft.from || draft.to || saved"
-              @click="change(draft.kind)"
+              v-if="draft.kind !== 'belt' && (draft.from || draft.to || saved)"
+              @click="saved ? backFromConnection() : change(draft.kind)"
               :aria-label="saved ? 'Cancel edit' : 'Reset'"
               :title="saved ? 'Cancel edit' : 'Reset'"
             >
@@ -3096,22 +3214,52 @@ onBeforeUnmount(() => {
           <div v-if="mode === 'belt' && beltSettings" class="belt-tuning">
             <QuantityControl
               v-model="draft.reserve"
+              data-belt-reserve
+              @focusin="reserveBeforeEdit = draft.reserve"
+              :disabled="locked || plan.pending"
+              @commit="beltSetting('reserve', $event)"
               label="Keep at A"
               :min="0"
               :max="240"
-              :increments="[5, 10, 100]"
-              hint="Leave this many items at the source"
+              :increments="[]"
+              compact
+              :hint="
+                draft.auto
+                  ? 'Keep this many of each item at the source'
+                  : 'Leave this many items at the source'
+              "
             />
+            <p
+              v-if="beltSettingError && beltSettingField === 'reserve'"
+              class="outline-error"
+              role="alert"
+              data-testid="belt-setting-error"
+            >
+              {{ beltSettingError }}
+            </p>
             <IconSelect
-              v-model="draft.fast"
+              :model-value="draft.fast"
+              :disabled="locked || plan.pending"
+              @update:model-value="beltSetting('fast', $event)"
               label="Rate"
               :options="[
                 { value: false, label: '15/min · 1 kW', icon: 'belt' },
                 { value: true, label: '30/min · 2 kW', icon: 'belt' },
               ]"
             />
+            <p
+              v-if="beltSettingError && beltSettingField === 'fast'"
+              class="outline-error"
+              role="alert"
+              data-testid="belt-setting-error"
+            >
+              {{ beltSettingError }}
+            </p>
           </div>
-          <LineMaterials v-if="endsChosen" :cost="cost">
+          <LineMaterials
+            v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty)"
+            :cost="cost"
+          >
             <button
               v-if="!funded"
               class="supply-help"
@@ -3121,9 +3269,19 @@ onBeforeUnmount(() => {
               <WorldBuildIcon name="supply" />{{ showSupply ? 'Hide steps' : 'How to supply' }}
             </button>
           </LineMaterials>
-          <div v-if="endsChosen" class="line-actions">
+          <div class="line-actions">
             <button
-              v-if="!saved"
+              v-if="draft.kind === 'belt' || saved || draft.from || draft.to"
+              type="button"
+              :disabled="locked || plan.pending"
+              @click="backFromConnection"
+            >
+              {{
+                saved && draft.kind === 'belt' ? (routeDirty ? 'Discard route' : 'Done') : 'Cancel'
+              }}
+            </button>
+            <button
+              v-if="endsChosen && !saved"
               data-testid="plan-run"
               @click="queueRun"
               :class="{ primary: ghostEnds || !funded }"
@@ -3133,7 +3291,7 @@ onBeforeUnmount(() => {
               <WorldBuildIcon name="outline" />Plan {{ tool.name.toLowerCase() }}
             </button>
             <button
-              v-if="!ghostEnds"
+              v-if="endsChosen && !ghostEnds && (!saved || saved.kind !== 'belt' || routeDirty)"
               :class="{ primary: funded }"
               data-testid="world-connect"
               @click="save"
@@ -3740,6 +3898,9 @@ footer :deep(.row + .row),
   color: #ffbc91;
   flex-basis: 100%;
 }
+.command-panel > .prompt strong {
+  white-space: nowrap;
+}
 .command-panel > .prompt {
   margin: 0;
   padding: 12px 16px;
@@ -3935,6 +4096,11 @@ footer :deep(.row + .row),
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.line-editor .route-hint,
+.line-editor .outline-error {
+  margin: 0;
+  font-size: 13px;
+}
 .line-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3980,6 +4146,10 @@ footer :deep(.row + .row),
 .line-actions button {
   flex: 1 1 auto;
 }
+.line-actions button:only-child {
+  flex: 0 0 auto;
+  min-width: 88px;
+}
 .line-editor button.supply-help {
   font-size: 12px;
   padding: 0 6px;
@@ -4000,6 +4170,9 @@ footer :deep(.row + .row),
 }
 .belt-tuning :deep(.quantity-control) {
   margin-bottom: 8px;
+}
+.belt-tuning :deep(.quantity-control.compact) {
+  width: 157px;
 }
 .designs .habitat-draft {
   width: 100%;

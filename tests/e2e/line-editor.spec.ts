@@ -9,7 +9,8 @@ test.use({
 });
 test('pins and pickers share a live quote with exact shortages, storage and one save', async ({
   page,
-}, info) => {
+}) => {
+  test.setTimeout(180_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/mars/patch_*.raw', (r) =>
@@ -44,7 +45,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
     debug.openMachineMenu(source, 'storage_depot_01');
     return { source, dest, solar, pump, tank };
   });
-  await page.getByTestId('world-from-machine').tap();
+  await page.getByRole('button', { name: 'Configure in 3D' }).tap();
   const world = page.getByTestId('world-build-view');
   const button = (name: string) => world.getByRole('button', { name, exact: true });
   const pin = (id: string) => world.locator('[data-pin="' + id + '"]');
@@ -64,19 +65,39 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(quote.locator('img[data-item-id=wire]')).toBeVisible();
   await expect(connect).toBeDisabled();
   await expect(world.getByTestId('plan-run')).toBeEnabled();
-  await page.screenshot({ path: info.outputPath('wire.png') });
   await button('Clear source').tap();
   await expect(quote).toHaveCount(0);
   await expect(dest).toHaveAttribute('data-value', ids.pump);
   await chooseOption(source, ids.solar);
   await expect(quote).toContainText('Missing 1');
   await button('Conveyor').tap();
+  await expect(world.getByLabel('Cargo')).toContainText('Auto');
+  const routeEdit = world.getByTestId('edit-route');
+  await expect(routeEdit).toHaveAttribute('aria-pressed', 'false');
+  await routeEdit.tap();
+  await expect(routeEdit).toHaveAttribute('aria-pressed', 'true');
+  await routeEdit.tap();
+  await pin(ids.source).dragTo(pin(ids.dest));
+  if (process.env.CONVEYOR_CAPTURE_DIR) {
+    await page.screenshot({
+      path: process.env.CONVEYOR_CAPTURE_DIR + '/touch.png',
+      timeout: 30000,
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.screenshot({
+      path: process.env.CONVEYOR_CAPTURE_DIR + '/desktop.png',
+      timeout: 30000,
+    });
+    await page.setViewportSize({ width: 906, height: 568 });
+  }
+  await button('Cancel').tap();
+  await expect(world.getByTestId('edit-route')).toHaveCount(0);
+  await button('Conveyor').tap();
   await pin(ids.source).dragTo(pin(ids.dest));
   await expect(quote.locator('[data-material=iron]')).toContainText('Ready');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 1');
   await expect(world.getByTestId('plan-run')).toBeInViewport();
   await expect(world.getByTestId('line-direction')).toBeVisible();
-  await page.screenshot({ path: info.outputPath('conveyor.png') });
   await button('How to supply').tap();
   await expect(world.getByLabel('Supply steps')).toBeInViewport();
   await button('Hide steps').tap();
@@ -91,8 +112,77 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(connect).toBeDisabled();
   await quote.getByRole('checkbox').check();
   await expect(connect).toBeEnabled();
-  await page.screenshot({ path: info.outputPath('pipe.png') });
   await connect.tap();
   await expect(world.locator('[data-route]')).toHaveCount(1);
+  await page.evaluate(async ({ source, dest }) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    await stores.get('production').transact(({ production }: any) => {
+      production.lines.push({
+        id: 'test-auto-belt',
+        kind: 'belt',
+        from: source,
+        to: dest,
+        item: 'regolith',
+        auto: true,
+        reserve: 0,
+        fast: false,
+        bends: [],
+        sections: 2,
+        progress: 2,
+        paused: true,
+      });
+      return '';
+    });
+  }, ids);
+  await button('Conveyor').tap();
+  await button('Manage').tap();
+  await world.locator('[data-route="test-auto-belt"]').tap();
+  await expect(world.getByLabel('Cargo')).toContainText('Auto');
+  await world.getByLabel('Cargo').tap();
+  await page.keyboard.press('Escape');
+  await expect(world.getByLabel('Cargo')).toContainText('Auto');
+  await chooseOption(world.getByLabel('Cargo'), 'wire');
+  await expect(world.getByLabel('Cargo')).toContainText('Wire');
+  await expect(world.getByTestId('world-connect')).toHaveCount(0);
+  const beltState = () =>
+    page.evaluate(() => {
+      const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+        .$pinia._s;
+      return stores.get('production').data.lines.find((line: any) => line.id === 'test-auto-belt');
+    });
+  expect(await beltState()).toMatchObject({ auto: false, item: 'wire', progress: 2 });
+  await button('Belt settings').tap();
+  const reserve = world.getByRole('spinbutton', { name: 'Keep at A' });
+  await reserve.fill('9');
+  await reserve.press('Escape');
+  await expect(reserve).toHaveValue('0');
+  await expect(world.getByLabel('Cargo')).toBeVisible();
+  await page.evaluate(() => {
+    const p = (
+      document.querySelector('#app') as any
+    ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+    (window as any).__beltOriginalTransact = p.transact;
+    p.transact = async () => {
+      p.message = 'Belt could not be saved';
+      return false;
+    };
+  });
+  await chooseOption(world.getByLabel('Rate'), true);
+  await expect(world.getByTestId('belt-setting-error')).toContainText('Belt could not be saved');
+  await expect(world.getByTestId('belt-setting-error')).toBeInViewport();
+  expect(await beltState()).toMatchObject({ fast: false, progress: 2 });
+  await page.evaluate(() => {
+    const p = (
+      document.querySelector('#app') as any
+    ).__vue_app__.config.globalProperties.$pinia._s.get('production');
+    p.transact = (window as any).__beltOriginalTransact;
+  });
+  if (process.env.CONVEYOR_CAPTURE_DIR) {
+    await page.screenshot({
+      path: process.env.CONVEYOR_CAPTURE_DIR + '/installed-touch.png',
+      timeout: 30000,
+    });
+  }
   expect(errors).toEqual([]);
 });

@@ -236,3 +236,12 @@ it('hauls from a mill to a second processor and returns only the requested wire'
   expect(state.units.press.stock.wire).toBe(1);
   expect(state.buildFreight).toBeUndefined();
 });
+
+it('stages non-default ingredients through an automatic belt', () => {
+  const { state, request } = setup();
+  state.units.depot.stock.iron_ore = 0;
+  state.lines = [{ ...belt('depot', 'processor', 'regolith'), auto: true }];
+  expect(planBuildStaging(state, request, { iron_ore: 9 }, false)).toEqual([
+    { depot: 'depot', item: 'iron_ore', quantity: 4 },
+  ]);
+});

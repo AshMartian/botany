@@ -696,12 +696,13 @@ export const useProductionStore = defineStore('production', {
     },
     async planRun(input: LineDraft) {
       const id = 'site_link_' + makeRunId();
-      const { kind, from, to, item, fast, reserve } = input;
+      const { kind, from, to, item, auto, fast, reserve } = input;
       const line = {
         kind,
         from,
         to,
         item,
+        auto,
         fast,
         reserve,
         bends: input.bends.map(({ x, z }) => ({ x, z })),

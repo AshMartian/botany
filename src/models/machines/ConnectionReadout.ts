@@ -33,7 +33,7 @@ export function lineHeading(line: SiteLine, signal: RouteReading, a: string, b: 
   const title = gasPipe(line)
     ? gases[line.item].name + ' pipe'
     : line.kind === 'belt'
-      ? item(line.item) + ' belt'
+      ? (line.auto ? 'Auto' : item(line.item)) + ' belt'
       : lineTools[line.kind].name;
   const endpoints = signal.reverse
     ? b + ' → ' + a
@@ -60,7 +60,11 @@ export function connectionReadout(
     stats: [],
   };
   const add = (label: string, value: string) => result.stats.push({ label, value });
-  const count = src?.stock[line.item] ?? 0;
+  const count = line.auto
+    ? Object.entries(src?.stock ?? {})
+        .filter(([id]) => b.blueprintId !== 'rover_pad_01' || id === 'maintenance_kit')
+        .reduce((sum, [, n]) => sum + n, 0)
+    : (src?.stock[line.item] ?? 0);
   const room = bufferCapacity(b.blueprintId) - usedCapacity(dst);
   if (line.kind === 'belt') {
     add('At pickup', String(count));
@@ -105,6 +109,7 @@ export function connectionReadout(
   else if (signal.state === 'blocked') {
     if (
       line.kind === 'belt' &&
+      !line.auto &&
       count > 0 &&
       count <= line.reserve &&
       room > 0 &&

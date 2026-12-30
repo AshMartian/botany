@@ -12,7 +12,7 @@ import { routeWater, PIPE, TANK, EXTRACTOR } from '@/models/machines/Irrigation'
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { previewEnergy, dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
 import { distribute, percentages } from '@/models/machines/BranchFlow';
-import { transferFlow } from '@/models/machines/TransferFlow';
+import { transferFlow, beltItem, autoBeltWait } from '@/models/machines/TransferFlow';
 const store = 'storage_depot_01';
 const site = (id: string, blueprintId = store, x = 0, z = 0): ProductionSite => ({
   id,
@@ -157,4 +157,43 @@ it('rejects mixed fluids and invalid settings and exposes the complete gas recip
   expect(() =>
     restoreProduction({ ...newProduction(), lines: [line('wire', 'a', 'b', 101)] })
   ).toThrow();
+});
+
+it('auto belts drain mixed source stock after reload and stop at a full destination', () => {
+  const sites = [site('src'), site('a')];
+  let state = newProduction();
+  state.lines = [{ ...line('belt', 'src', 'a', undefined, 'regolith'), auto: true }];
+  unitFor(state, 'src').stock = { iron: 2, wire: 1 };
+  for (let i = 0; i < 12; i++) {
+    if (i === 5) state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    advanceProduction(state, sites, () => 1, {});
+  }
+  expect(state.units.src.stock).toEqual({ iron: 0, wire: 0 });
+  expect(state.units.a.stock).toMatchObject({ iron: 2, wire: 1 });
+  state.units.src.stock.iron = 1;
+  state.units.a.stock.regolith = 237;
+  for (let i = 0; i < 8; i++) advanceProduction(state, sites, () => 1, {});
+  expect(state.units.src.stock.iron).toBe(1);
+});
+
+it('automatic refinery belts select compatible requested cargo and explain reserve', () => {
+  const state = newProduction();
+  const refinery = site('mill', 'refinery_01');
+  const belt = { ...line('belt', 'src', 'mill'), auto: true, reserve: 2 };
+  state.lines = [belt];
+  unitFor(state, 'src').stock = { wire: 20, iron_ore: 2 };
+  expect(beltItem(state, belt, refinery)).toBeUndefined();
+  expect(autoBeltWait(state, belt, refinery).label).toBe('Stock held at pickup');
+  state.units.src.stock.iron_ore = 3;
+  expect(beltItem(state, belt, refinery)).toBe('iron_ore');
+  const moves = transferFlow(
+    state,
+    new Map([
+      ['src', site('src')],
+      ['mill', refinery],
+    ]),
+    () => 1,
+    1
+  );
+  expect(moves.moves[0]?.item).toBe('iron_ore');
 });
