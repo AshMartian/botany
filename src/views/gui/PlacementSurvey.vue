@@ -10,6 +10,9 @@ import {
   FARM,
   SEEDER,
   HOSE_RANGE,
+  CELL,
+  INTAKE_CELLS,
+  survey,
   separation,
 } from '@/models/machines/Irrigation';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -30,17 +33,32 @@ const production = useProductionStore();
 // FieldSurvey already shows its scanner while walking. In the drone view query
 // only the resource used by the selected machine, at the snapped preview.
 const stock = computed(() => {
-  const aim = colony.aim;
-  if (!buildings.worldBuild || !buildings.isPlacing || !aim) return '';
+  const aim = colony.aim ?? buildings.worldAim;
+  if (!buildings.isPlacing || !aim) return '';
   if (buildings.selectedBlueprintId === EXTRACTOR) {
     if (colony.data.waterFrameBroken)
       return 'Water survey unavailable · restore the water coordinates.';
     const ice = colony.surveyWater(aim);
-    if (!production.data.surveyEquipment?.waterSignals[activeOreFrame() + '/' + ice.key])
-      return 'Unscanned water cell · Use a scanner to reveal buried ice.';
-    return ice.left > 0
-      ? 'Buried ice · ' + ice.left.toFixed(1) + ' of ' + ice.capacity + ' L left'
-      : 'Dry lens · 0 L left';
+    const known = production.data.surveyEquipment?.waterSignals ?? {};
+    const cells = [];
+    for (let z = -INTAKE_CELLS; z <= INTAKE_CELLS; z++)
+      for (let x = -INTAKE_CELLS; x <= INTAKE_CELLS; x++) {
+        const cell = survey({ x: ice.x + x * CELL, z: ice.z + z * CELL }, colony.data.spent);
+        if (known[activeOreFrame() + '/' + cell.key]) cells.push(cell);
+      }
+    if (!cells.length) return 'No surveyed cells in reach · Scan nearby ground first.';
+    const total = cells.reduce((sum, cell) => sum + cell.left, 0);
+    const richest = cells.reduce((best, cell) => (cell.left > best.left ? cell : best));
+    return (
+      'Surveyed in reach: ' +
+      total.toFixed(1) +
+      ' L across ' +
+      cells.length +
+      ' / 9 cells · Best ' +
+      richest.left.toFixed(1) +
+      ' L' +
+      (cells.length < 9 ? ' · Scan remaining cells' : '')
+    );
   }
   if (buildings.selectedBlueprintId === 'polar_harvester_01') {
     const point = WorldManager.toGlobal(new Vector3(aim.x, 0, aim.z));

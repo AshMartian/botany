@@ -2,8 +2,9 @@ import { getItemDisplayName as label } from '../inventory/ItemIconRegistry';
 import { CraftingRegistry } from '../building/CraftingRecipe';
 import { eligibleHauler } from './BuildFreight';
 import { switchAutopilot, onFreightRoad } from './FreightOrders';
-import { goalBelt } from './GoalFreight';
+import { goalBelt, goalIncoming, manualGoalRoute } from './GoalFreight';
 import type { ProductionGoal } from './GoalRoutes';
+import { refreshStorageGoal, STOCK_CAPACITY, storageTargets } from './StorageGoals';
 import { ROVER_DRIVE } from './GroundNavigation';
 import { oreTargetAt } from './OreTargets';
 import {
@@ -40,6 +41,13 @@ export function validateGoal(unit: ProductionUnit) {
       !Number.isInteger(g.remaining) ||
       g.remaining < 0 ||
       g.remaining > g.batches ||
+      (g.storage !== undefined &&
+        (!g.storage ||
+          !id(g.storage.id) ||
+          g.batches !== 1 ||
+          !Number.isSafeInteger(g.storage.target) ||
+          g.storage.target < 1 ||
+          g.storage.target > STOCK_CAPACITY)) ||
       !Array.isArray(g.routes) ||
       g.routes.length > 64 ||
       g.routes.some(
@@ -70,13 +78,20 @@ export function validateGoal(unit: ProductionUnit) {
   );
 }
 
-export function goalRemovalBlock(u?: ProductionUnit) {
+export function goalRemovalBlock(state: ProductionState, id: string) {
+  const u = state.units[id];
+  if (storageTargets(state, id).length) return 'Stop the Replicator storage target first.';
   if (u?.drill?.item || u?.drill?.phase === 'return') return 'Wait for Terr-C to dock.';
-  if (u?.goal?.remaining || u?.goalDrill || u?.supplyFor) return 'Stop the Replicator goal first.';
+  if (u?.goal?.storage || u?.goal?.remaining || u?.goalDrill || u?.supplyFor)
+    return 'Stop the Replicator goal first.';
 }
 export function stopGoal(state: ProductionState, owner: string) {
   const unit = state.units[owner];
-  if (unit) delete unit.goal;
+  if (unit) {
+    if (unit.goal?.storage && !unit.batches && unit.status === 'Monitoring storage')
+      unit.status = 'Select recipe and batches';
+    delete unit.goal;
+  }
   for (const u of Object.values(state.units)) {
     if (u.supplyFor === owner) {
       releaseIdleOrder(u);
@@ -145,7 +160,7 @@ function nextAssembly(
 
 export function finishGoalBatch(unit: ProductionUnit, recipeId: string) {
   const g = unit.goal;
-  if (unit.supplyFor && g?.remaining && recipeId === g.recipeId) {
+  if (unit.supplyFor && g?.remaining && !g.storage && recipeId === g.recipeId) {
     g.remaining--;
     if (!g.remaining) {
       delete g.blocked;
@@ -163,7 +178,11 @@ export function planGoals(
   origin: Point2,
   level: number
 ) {
-  const active = sites.filter((s) => s.blueprintId === BENCH && state.units[s.id]?.goal?.remaining);
+  const active = sites.filter(
+    (s) =>
+      s.blueprintId === BENCH &&
+      (state.units[s.id]?.goal?.remaining || state.units[s.id]?.goal?.storage)
+  );
   const units = Object.values(state.units);
   if (!active.length && !units.some((u) => u.goalDrill || u.supplyFor || u.goalHaul)) return;
   const idle = new Set<ProductionUnit>();
@@ -197,6 +216,7 @@ export function planGoals(
         g.routes.push({ ...r, amount: 0 });
   }
   for (const u of units) {
+    if (u.goalDrill?.held && !state.units[u.goalDrill.owner]?.goal?.remaining) returnDrill(u);
     if (u.goalDrill?.held && u.drill?.travel) {
       u.drill.phase = 'return';
       u.progress = 0;
@@ -267,7 +287,7 @@ function planCycle(
   }
   const route = (a: ProductionSite, b: ProductionSite, item: string, n: number) => {
     const amount = Math.max(0, n - (state.units[b.id]?.stock[item] ?? 0));
-    g.routes.push({ from: a.id, to: b.id, item, amount });
+    if (a.id !== bench.id) g.routes.push({ from: a.id, to: b.id, item, amount });
     if (!amount || belt(a, b, item)) return true;
     if (goalBelt(state, a.id, b.id, item, true)) return false;
     const truck = rover(a, b);
@@ -281,11 +301,7 @@ function planCycle(
     g.hauling = truck.id;
     return true;
   };
-  const incoming = (to: string, item: string) =>
-    Object.values(state.units).reduce(
-      (sum, t) => sum + (t.destinationId === to && t.cargo?.itemId === item ? t.cargo.quantity : 0),
-      0
-    );
+  const incoming = (to: string, item: string) => goalIncoming(state, to, item);
   const rank = (a: ProductionSite, b: ProductionSite, item: string) =>
     belt(a, b, item) ? 0 : !goalBelt(state, a.id, b.id, item, true) && rover(a, b) ? 1 : 2;
   const stocked = (to: ProductionSite, item: string) =>
@@ -301,34 +317,35 @@ function planCycle(
       .sort(
         (a, b) => rank(a, to, item) - rank(b, to, item) || distance(a, to) - distance(b, to)
       )[0];
+  const deliveryStatus = (supply: ProductionSite, to: ProductionSite, item: string) => {
+    const line = state.lines?.find(
+      (l) =>
+        l.kind === 'belt' &&
+        !l.paused &&
+        l.from === supply.id &&
+        l.to === to.id &&
+        (l.auto || l.item === item)
+    );
+    if (line) {
+      if (line.reserve >= state.units[supply.id].stock[item])
+        return block('Lower the ' + label(item) + ' belt reserve');
+      if (
+        line.status &&
+        !line.drive &&
+        line.status !== 'Input supplied' &&
+        line.status !== 'Waiting for stock'
+      )
+        return block('Belt · ' + line.status);
+      return 'Belt · ' + label(item);
+    }
+    const t = g.hauling && state.units[g.hauling];
+    if (t && t.blockedJobs?.length) return block('Terr-D · ' + t.blockedJobs[0].reason);
+    if (t && t.service) return 'Terr-D · ' + (t.status || 'Charging');
+    return 'Terr-D · ' + label(item);
+  };
   const carry = (to: ProductionSite, item: string, n: number) => {
     const supply = stocked(to, item);
-    if (supply && route(supply, to, item, n)) {
-      const line = state.lines?.find(
-        (l) =>
-          l.kind === 'belt' &&
-          !l.paused &&
-          l.from === supply.id &&
-          l.to === to.id &&
-          (l.auto || l.item === item)
-      );
-      if (line) {
-        if (line.reserve >= state.units[supply.id].stock[item])
-          return block('Lower the ' + label(item) + ' belt reserve');
-        if (
-          line.status &&
-          !line.drive &&
-          line.status !== 'Input supplied' &&
-          line.status !== 'Waiting for stock'
-        )
-          return block('Belt · ' + line.status);
-        return 'Belt · ' + label(item);
-      }
-      const t = g.hauling && state.units[g.hauling];
-      if (t && t.blockedJobs?.length) return block('Terr-D · ' + t.blockedJobs[0].reason);
-      if (t && t.service) return 'Terr-D · ' + (t.status || 'Charging');
-      return 'Terr-D · ' + label(item);
-    }
+    if (supply && route(supply, to, item, n)) return deliveryStatus(supply, to, item);
     if (incoming(to.id, item) > 0) {
       const truck = Object.values(state.units).find(
         (t) => t.destinationId === to.id && t.cargo?.itemId === item
@@ -395,6 +412,32 @@ function planCycle(
     return 'Terr-C · ' + label(item);
   }
 
+  const balance = refreshStorageGoal(state, bench.id, g);
+  if (balance && g.storage) {
+    const depot = sites.find((s) => s.id === g.storage?.id && s.blueprintId === 'storage_depot_01');
+    if (
+      !depot ||
+      distance(bench, depot) > ROVER_DRIVE.range ||
+      state.recovery?.['building:' + depot.id]?.phase === 'reserved'
+    )
+      return block('Storage unavailable · choose another zone');
+    if (!balance.deficit) return 'Stocked · watching supply';
+    if (!balance.needed)
+      return balance.incoming ? 'Terr-D · delivering to storage' : block('Make room in storage');
+    if (!power(depot)) return block('Power the Storage Zone');
+    if (!power(bench)) return block('Power the Replicator');
+    const item = balance.item;
+    const manual =
+      !goalBelt(state, bench.id, depot.id, item, true) &&
+      manualGoalRoute(state, bench.id, depot.id, item);
+    if (!manual && rank(bench, depot, item) === 2) return block(missingRoute(bench, depot, item));
+    if ((unit.stock[item] ?? 0) > 0) {
+      if (manual) return 'Terr-D · manual delivery';
+      if (!route(bench, depot, item, g.storage.target))
+        return block(missingRoute(bench, depot, item));
+      return deliveryStatus(bench, depot, item);
+    }
+  }
   if (!power(bench)) return block('Power the Replicator');
   if (!validGoalRecipe(g.recipeId, level)) return block('Recipe locked');
   if (unit.batches && unit.supplyFor !== bench.id && !available(unit))

@@ -8,8 +8,10 @@ import {
   getMachineGenerationKw,
   getMachineInternalPowerKw,
 } from '@/models/machines/MachineSDK';
-import { surveySite } from '@/models/machines/Irrigation';
+import { surveyIntakeCells } from '@/models/machines/Irrigation';
+import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { useColonyStore } from '@/stores/colonyStore';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -20,6 +22,16 @@ const props = withDefaults(
 const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
+const inspector = useBuildingInspectorStore();
+const productionStatus = computed(() => {
+  const unit = production.data.units[props.site.id];
+  if (
+    unit?.status === 'Select recipe and batches' &&
+    (unit.goal?.storage || inspector.session(props.site.id).stockMode)
+  )
+    return '';
+  return unit?.status;
+});
 const def = computed(() => definitionForSite(props.site));
 const actions = computed(() =>
   def.value.widgets
@@ -30,7 +42,9 @@ const pending = ref(false),
   message = ref('');
 const water = computed(() =>
   props.site.blueprintId === 'water_extractor_01'
-    ? surveySite(props.site, colony.data.spent, colony.waterContext())
+    ? surveyIntakeCells(props.site, colony.data.spent, colony.waterContext()).find(
+        (cell) => production.data.surveyEquipment?.waterSignals[activeOreFrame() + '/' + cell.key]
+      )
     : undefined
 );
 async function act(id: string) {
@@ -80,11 +94,14 @@ async function act(id: string) {
         </div>
       </dl>
       <p v-if="water" data-testid="inspector-water-reserve">
-        Buried ice · {{ water.left.toFixed(1) }} / {{ water.capacity }} L. Extraction requires
-        power; depleted lenses do not refill.
+        Best surveyed lens in reach · {{ water.left.toFixed(1) }} / {{ water.capacity }} L. Extraction
+        requires power; depleted lenses do not refill.
       </p>
-      <p v-if="mode === 'overview' && production.data.units[site.id]?.status" role="status">
-        {{ production.data.units[site.id]?.status }}
+      <p v-else-if="site.blueprintId === 'water_extractor_01'">
+        Scan nearby ground to see water in reach.
+      </p>
+      <p v-if="mode === 'overview' && productionStatus" role="status">
+        {{ productionStatus }}
       </p>
     </template>
     <template v-if="mode !== 'power'">

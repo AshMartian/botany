@@ -36,6 +36,8 @@ export interface BuildingInspectorSession {
   suggestedOrder?: string;
   inventory: InventoryInspectorDraft;
   craft: CraftInspectorDraft;
+  stockMode?: boolean;
+  stockDraft?: { destination: string; count: number; editing: boolean };
   order: {
     recipe: string;
     batches: number;

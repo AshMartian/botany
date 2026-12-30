@@ -1,6 +1,6 @@
 import { v4 as uuid } from 'uuid';
 import type { useColonyStore } from '@/stores/colonyStore';
-import { EXTRACTOR, PIPE, TANK, surveySite, type Circuit } from './Irrigation';
+import { EXTRACTOR, PIPE, TANK, surveyIntakeCells, type Circuit } from './Irrigation';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { REFINERY, refineryIntake } from './Refinery';
 import { bufferCapacity, usedCapacity } from './FactoryFlow';
@@ -17,7 +17,7 @@ import {
 export interface RefineryDraws {
   id: string;
   tanks: string[];
-  wells?: { key: string; pump: string }[];
+  wells?: { key: string; pump: string; litres?: number }[];
 }
 type Colony = ReturnType<typeof useColonyStore>;
 
@@ -32,8 +32,9 @@ function refund(
   const spent = { ...colony.data.spent };
   const waterProduced = { ...colony.data.waterProduced };
   for (const well of draws.wells ?? []) {
-    spent[well.key] = Math.max(0, (spent[well.key] ?? 0) - 1);
-    waterProduced[well.pump] = Math.max(0, (waterProduced[well.pump] ?? 0) - 1);
+    const amount = well.litres ?? 1;
+    spent[well.key] = Math.max(0, (spent[well.key] ?? 0) - amount);
+    waterProduced[well.pump] = Math.max(0, (waterProduced[well.pump] ?? 0) - amount);
   }
   for (const [i, tankId] of draws.tanks.entries()) {
     const stock = stored[tankId] ?? 0;
@@ -130,8 +131,8 @@ export function refineryWater(
       for (const path of paths(feed)) if (path.pump) pumps.add(path.source);
   for (const id of pumps) {
     const site = byId.get(id)!;
-    const ice = surveySite(site, colony.data.spent, colony.waterContext());
-    if (ice.left < 1) continue;
+    const cells = surveyIntakeCells(site, colony.data.spent, colony.waterContext());
+    if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9) continue;
     const rate = 0.1 * power(site) * (colony.data.upgrades.includes('pumping') ? 1.25 : 1);
     const available = Math.max(0, rate - (circuits.get(id)?.drawn ?? 0));
     const pump = unitFor(state, id);
@@ -183,29 +184,43 @@ export function refineryWater(
       feed.status = 'Need 1 L';
       for (const path of candidates) {
         const pump = path.pump ? byId.get(path.source) : undefined;
-        const ice = pump ? surveySite(pump, colony.data.spent, colony.waterContext()) : undefined;
+        const cells = pump ? surveyIntakeCells(pump, colony.data.spent, colony.waterContext()) : [];
         const credit = pump ? (unitFor(state, pump.id).waterExtractionCredit ?? 0) : 0;
         const stock = colony.data.stored[path.source] ?? 0;
         if (
           pump
-            ? !power(pump) || credit < 1 - 1e-9 || !ice || ice.left < path.reserve + 1
+            ? !power(pump) ||
+              credit < 1 - 1e-9 ||
+              cells.reduce((sum, cell) => sum + cell.left, 0) < path.reserve + 1 - 1e-9
             : stock < path.reserve + 1
         )
           continue;
+        const spent = { ...colony.data.spent };
+        let left = 1;
+        const wells: NonNullable<RefineryDraws['wells']> = [];
+        if (pump)
+          for (const cell of cells) {
+            const litres = Math.min(left, cell.left);
+            if (litres <= 1e-9) continue;
+            spent[cell.key] = (spent[cell.key] ?? 0) + litres;
+            wells.push({ key: cell.key, pump: pump.id, litres });
+            left -= litres;
+            if (left <= 1e-9) break;
+          }
         const next: RefineryDraws = {
           id: draws?.id ?? uuid(),
           tanks: [...(draws?.tanks ?? []), ...(pump ? [] : [path.source])],
-          ...(pump && ice
-            ? { wells: [...(draws?.wells ?? []), { key: ice.key, pump: pump.id }] }
+          ...(pump
+            ? { wells: [...(draws?.wells ?? []), ...wells] }
             : draws?.wells
               ? { wells: draws.wells }
               : {}),
         };
         if (
           !colony.savePatch({
-            ...(pump && ice
+            ...(pump
               ? {
-                  spent: { ...colony.data.spent, [ice.key]: (colony.data.spent[ice.key] ?? 0) + 1 },
+                  spent,
                   waterProduced: {
                     ...colony.data.waterProduced,
                     [pump.id]: (colony.data.waterProduced[pump.id] ?? 0) + 1,

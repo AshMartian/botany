@@ -203,6 +203,19 @@ for (const screen of [
       .poll(async () => (await unit()).stock.wire ?? 0, { timeout: 45000 })
       .toBeGreaterThanOrEqual(3);
     await captureUi(page, info, '04-production-resumed.png');
+    if (screen.name === 'landscape-phone') {
+      const batches = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
+      const draft = await batches.inputValue();
+      const keep = inspector.getByRole('button', { name: 'Keep stocked', exact: true });
+      await keep.scrollIntoViewIfNeeded();
+      await keep.tap();
+      await expect(inspector.getByTestId('storage-goal')).toBeVisible();
+      const back = inspector.getByRole('button', { name: 'Batch orders', exact: true });
+      await expect(back).toBeInViewport({ ratio: 1 });
+      await captureUi(page, info, '05-landscape-stock.png');
+      await back.tap();
+      await expect(batches).toHaveValue(draft);
+    }
     await close.tap();
     await expect(
       page

@@ -144,12 +144,12 @@ export function readRoute(
     if (l.status === 'Waiting for priority' || l.status === 'Outlet closed')
       return reading('ready', l.status, 'Adjust the gas split.', l.from);
     const gas = gases[l.item].name;
-    return l.drive && l.status === 'Moving'
+    return l.drive && (l.status === 'Moving' || l.status === 'Moving reverse')
       ? reading(
           'running',
           gas + ' · ' + Number(((l.drive * 60) / BELT_TRAVEL).toFixed(2)) + '/min',
           'From source stock to receiving buffer.',
-          l.to
+          l.status === 'Moving reverse' ? l.from : l.to
         )
       : blocked(
           gas + ' · ' + (l.status ?? 'Starting'),
@@ -337,7 +337,7 @@ export function automationFlow({
       signal.state !== 'running'
         ? 0
         : gasPipe(l)
-          ? (l.drive ?? 0) / BELT_TRAVEL
+          ? ((l.status === 'Moving reverse' ? -1 : 1) * (l.drive ?? 0)) / BELT_TRAVEL
           : l.kind === 'pipe'
             ? (l.status === 'Fed 1 L reverse' ? -1 : l.status === 'Fed 1 L' ? 1 : Math.sign(flow)) *
               0.32
@@ -347,7 +347,7 @@ export function automationFlow({
     lineReadings.set(l.id, {
       ...signal,
       speed,
-      reverse: l.status === 'Fed 1 L reverse' || flow < 0,
+      reverse: l.status === 'Fed 1 L reverse' || l.status === 'Moving reverse' || flow < 0,
     });
   }
   function machine(s: ProductionSite): Reading | undefined {
@@ -497,10 +497,19 @@ export function automationFlow({
       if (unit?.queueSlot === -1)
         return reading('paused', 'Orders paused', 'Open the Replicator queue to resume an order.');
       const goal = unit?.goal;
-      if (goal?.remaining && goal.status) {
+      if (
+        (goal?.remaining || goal?.storage) &&
+        goal.status &&
+        (!unit.batches || unit.supplyFor === id)
+      ) {
         if (goal.blocked) return blocked('Goal blocked', goal.status);
-        if (!unit.batches || unit.supplyFor === id)
-          return reading('running', 'Goal active', goal.status);
+        if (
+          goal.storage &&
+          !goal.remaining &&
+          !goal.routes.some((route) => route.from === id && route.amount > 0)
+        )
+          return reading('ready', 'Stocked', goal.status);
+        return reading('running', 'Goal active', goal.status);
       }
       // Bay orders share a buffer. Allocate in slot order, on a private copy,
       // so two bays cannot both claim the same inputs.
