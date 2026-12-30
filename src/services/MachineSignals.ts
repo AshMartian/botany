@@ -323,14 +323,22 @@ export function machineSignals(scene: Scene) {
       if (!lamp) {
         const root = scene.getTransformNodeByName('placed_' + id + '_root');
         if (!root || !root.isEnabled()) continue;
-        const anchor = signalMount(root, site.blueprintId);
+        // Terr-C keeps its freight and line anchors at the dock. The lamp
+        // rides on the moving chassis, clear of the telescoping drill head.
+        const mount =
+          site.blueprintId === 'excavator_01'
+            ? scene.getTransformNodeByName('placed_' + id + '_crawler')
+            : null;
+        const anchor = mount
+          ? { seat: new Vector3(-0.64, 1.13, -0.43), rise: 1.74 }
+          : signalMount(root, site.blueprintId);
         if (!anchor) continue;
         const base = make('base', id),
           pole = make('pole', id),
           cap = make('cap', id),
           lens = make('lens', id, state),
           glow = make('glow', id, state);
-        base.parent = pole.parent = cap.parent = lens.parent = root;
+        base.parent = pole.parent = cap.parent = lens.parent = mount ?? root;
         base.position.copyFrom(anchor.seat);
         pole.position.copyFrom(anchor.seat);
         pole.scaling.y = anchor.rise;
@@ -351,7 +359,7 @@ export function machineSignals(scene: Scene) {
         lamp.state = state;
         lamp.lens = make('lens', id, state);
         lamp.glow = make('glow', id, state);
-        lamp.lens.parent = lamp.root;
+        lamp.lens.parent = lamp.cap.parent;
         lamp.lens.position.copyFrom(lamp.cap.position);
         lamp.lens.computeWorldMatrix(true);
         registerBuildingBounds(lamp.root, [lamp.lens], 'status_mount');

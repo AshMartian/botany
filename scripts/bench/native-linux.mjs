@@ -28,6 +28,7 @@ const options = {
   qualities: 'low,high',
   dpr: 2,
   mode: 'compare',
+  runtime: 'both',
 };
 for (const arg of process.argv.slice(2)) {
   const match = /^--([a-z]+)=(.+)$/.exec(arg);
@@ -42,6 +43,14 @@ for (const key of ['repeats', 'seconds', 'warmup']) {
   assert(Number.isInteger(options[key]) && options[key] > 0, `${key} must be positive`);
 }
 assert(['compare', 'verify'].includes(options.mode), 'Use mode=compare or mode=verify');
+assert(
+  ['both', 'tauri', 'chromium'].includes(options.runtime),
+  'Use runtime=both, tauri or chromium'
+);
+assert(
+  options.mode !== 'compare' || options.runtime === 'both',
+  'Performance comparison requires both runtimes'
+);
 options.dpr = Number(options.dpr);
 assert(
   Number.isFinite(options.dpr) && options.dpr > 0 && options.dpr <= 4,
@@ -517,6 +526,7 @@ try {
   for (const quality of String(options.qualities).split(','))
     for (let repeat = 0; repeat < options.repeats; repeat++) {
       for (const runtime of repeat % 2 ? ['chromium', 'tauri'] : ['tauri', 'chromium']) {
+        if (options.runtime !== 'both' && options.runtime !== runtime) continue;
         const label = `${runtime}-${quality}-${repeat + 1}`;
         const row = { runtime, quality, repeat: repeat + 1 };
         report.trials.push(row);

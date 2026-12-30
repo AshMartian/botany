@@ -20,6 +20,7 @@ export function excavatorWorkEligible(
   if (
     site.blueprintId !== 'excavator_01' ||
     !unit ||
+    (unit.goalDrill?.held && unit.drill?.phase !== 'return') ||
     production.recovery?.['building:' + site.id]?.phase === 'reserved' ||
     stockSize(unit.stock) >= bufferCapacity(site.blueprintId)
   )
@@ -47,8 +48,19 @@ export function excavatorWorkEligible(
     );
   }
   const deposit = production.ore?.deposits[unit.oreDepositId];
-  if (!deposit || deposit.spent >= deposit.capacity) return false;
   const status = unit.status ?? '';
+  if (!deposit) return false;
+  if (unit.drill) {
+    // Returning cargo has already debited the vein, including its last unit.
+    if (
+      /^(Clear the tracks|Load the local terrain|Return to the surveyed|Ore workface|No exposed|Travel back|Ore drilling is preparing|Paused)/.test(
+        status
+      )
+    )
+      return false;
+    return unit.drill.phase === 'return' || deposit.spent < deposit.capacity;
+  }
+  if (deposit.spent >= deposit.capacity) return false;
   // These are the actual work statuses emitted by advanceProduction/mineOre, not inferred output.
   if (
     /^(Extracting |Boring access|Exposing |Collected |Previously excavated access cleared)/.test(
