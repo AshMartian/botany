@@ -33,21 +33,29 @@ Terrain removal stays an atomic durable geometry/collision change per small stro
 
 ## Qualification
 
-R9 source/runtime: draft `7bbec48`, integrated through local main `cd76da8` (including map Ready `65f91d9`). Hashes and immutable compiled output are under `/tmp/terraform-terrain-boundary-audit/compiled-source-r9.json` and `compiled-r9-artifact/`. Subsequent QA-only corrections are recorded separately. Final release revision/build identity will be recorded after the ordinary publisher succeeds.
+R11 source/runtime: draft `c78de63`, integrated through local main `cd76da8` (including map Ready `65f91d9`). Hashes and immutable compiled output are under `/tmp/terraform-terrain-boundary-audit/compiled-source-r11.json` and `compiled-r11-artifact/`. Subsequent QA-only corrections are recorded separately. Final release revision/build identity will be recorded after the ordinary publisher succeeds.
 
 | Check | Evidence / current status |
 | --- | --- |
 | Types | R9 pass |
-| Terrain/registration/collection/remote-source/character regressions | R9: 416 pass, 2 existing skips |
-| Complete game unit suite | R9 running; raster-only quarry fixture must explicitly select its chart |
-| Production compilation | R9 running |
-| Desktop and constrained touch matrix | R9 queued: hand/shovel inside a patch, four-patch corner and both caps; deep cave, support fall, powered cuts, seams, chart migration and pole traversal, with reload |
-| Independent visual review | R8 rim correction passed; final R9 ground-level, reload and touch review pending |
+| Terrain/registration/collection/remote-source/character regressions | R11: 408 pass, 2 existing skips (57 files); R10 remote/quarry/kit integration: 36 pass |
+| Complete game unit suite | Immutable R10 archive `fe9badf`: 2,979 pass, 2 existing skips (429 files). Subsequent exposed-normal correction: 52 pass, 2 existing skips in focused checks. Final publisher gate pending. |
+| Production compilation | R11 pass, entry `index-0dlpA806.js`, SHA-256 `a604b8cb6f653af0474049311ba1e7d23b7c1c2f21eb3da6676d2f95fce41cbf` |
+| Desktop and constrained touch matrix | R11 queued: hand/shovel inside a patch, four-patch corner and both caps; deep cave, support fall, powered cuts, seams, chart migration and pole traversal, with reload |
+| Independent visual review | R11 desktop/touch deep bench, wall, floor, reload and powered return: bounded Pass. Remaining matrix pending. |
 | Local main / HTTPS production | Pending Ready submission and served verification |
 
-Browser fixtures explicitly seed RAW grids, tools, or old earned geometry/finite state. Subsequent inputs, rendering, collision and durable save checks run in the compiled game. They are engineering/migration tests, not a new-save paid-progression claim. Touch uses emulated Chromium on the host GPU; physical Safari/iPad remains unverified.
+The two deep cases run serially; the remaining functional matrix uses two isolated cave workers alongside one isolated collection worker. This concurrency is declared for functional testing and provides no timing acceptance.
 
-The full-rim readability oracle masks actual rim/native pixels, excludes UI/antialias edges, and compares the entire visible rim rather than its brightest half. The rejected R7 capture measures 0.186 rim/native mean luminance; the corrected R8 capture measures 0.535. Raw attempts, superseded helpers and failures remain separate. Final R9 uses the stricter full-rim oracle plus actual ground-level views and intact-surface pixel/normal checks.
+Browser fixtures explicitly seed RAW grids, tools, traversal gear, or old earned geometry/finite state. Subsequent inputs, rendering, collision and durable save checks run in the compiled game. They are engineering/migration tests, not a new-save paid-progression claim. Touch uses emulated Chromium on the host GPU; physical Safari/iPad remains unverified.
+
+Matched wall diagnostics then isolated a remaining sector normal defect. The ID break at x≈742 lies on one planar wall, while normals jump across it. Plain PBR and no-shadow views retain the band; unlit colour is largely continuous. Closed-solid normals still included hidden cap faces at unmatched boundary vertices. The correction recomputes exposed non-closure wall normals before joining shared vertices, preserves native top normals, and leaves all geometry/ledger bytes intact. An unmatched-edge regression fails before and passes after the change, including idempotence and separate nearby walls.
+
+The earlier deep-floor capture used fixture placement and settling. R11 adds an outside-rim placement fixture followed by ordinary keyboard or simultaneous joystick/jump touch inputs for descent and a powered exit, with explicitly seeded traversal gear. It is not a claim that every vertical bench is a walkable ramp. Both desktop and touch deep round trips pass on R11. The earlier immediate backward jump hit the rounded lip; the successful normal-input sequence rises in the clear shaft before steering. Runtime physics and clearances were not changed for that retry. Desktop fuel reached 37.5%, touch 42.5%; these are equipped, fueled exits, not an unpowered ramp or empty-tank recovery claim.
+
+Remote integration regressions also found that background raster work was choosing the observer's nearest wrapped copy, outside the canonical cache bounds. Background site/ore work now uses canonical saved coordinates, while visible geometry keeps the nearby physical copy. The existing unattended quarry and finite ore delivery/reload simulations pass, including new placement chart markers and unchanged balances.
+
+The full-rim readability oracle masks actual rim/native pixels, excludes UI/antialias edges, and compares the entire visible rim rather than its brightest half. The rejected R7 capture measures 0.186 rim/native mean luminance; the corrected R8 capture measures 0.535. Raw attempts, superseded helpers and failures remain separate. R9 passes the stricter full-rim oracle (0.543), and R11 retains it plus actual ground-level views and intact-surface pixel/normal checks.
 
 Earlier R3/R5/R6/R7/R8 failures remain attributed to their source and artifacts. Examples include a five-minute setup/export timeout, incorrect physical-target fixture bounds, an obsolete source-module import in a compiled fixture, telemetry mislabeling, and the real rendering/support/reach bugs described above. They are not retroactively promoted by a later diagnostic rescore.
 
