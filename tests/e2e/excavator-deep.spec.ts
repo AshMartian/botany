@@ -271,8 +271,19 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   expect(approach.y).toBeGreaterThan(fixture.source.y + 0.5);
   const input = async (back: boolean, jump: boolean) => {
     if (!info.project.use.hasTouch) {
+      if (jump) {
+        await page.keyboard.down('Space');
+        try {
+          // Rise in the clear shaft before steering beneath its rounded lip.
+          await expect
+            .poll(async () => (await proof()).y, { timeout: 8000 })
+            .toBeGreaterThan(fixture.source.y + 1.1);
+        } catch (error) {
+          await page.keyboard.up('Space');
+          throw error;
+        }
+      }
       await page.keyboard.down(back ? 'KeyS' : 'KeyW');
-      if (jump) await page.keyboard.down('Space');
       return async () => {
         await page.keyboard.up(back ? 'KeyS' : 'KeyW');
         if (jump) await page.keyboard.up('Space');
@@ -287,6 +298,17 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
       touches.push({ x: j.x + j.width / 2, y: j.y + j.height / 2, id: 2 });
     }
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: touches });
+    if (jump) {
+      try {
+        await expect
+          .poll(async () => (await proof()).y, { timeout: 8000 })
+          .toBeGreaterThan(fixture.source.y + 1.1);
+      } catch (error) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await cdp.detach();
+        throw error;
+      }
+    }
     await cdp.send('Input.dispatchTouchEvent', {
       type: 'touchMove',
       touchPoints: [{ ...origin, y: origin.y + (back ? 52 : -52) }, ...touches.slice(1)],
@@ -417,7 +439,9 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
       {
         ...inside,
         traversal: {
-          mode: info.project.use.hasTouch ? 'joystick+jump touch' : 'W then S+Space',
+          mode: info.project.use.hasTouch
+            ? 'joystick entry; jump rise then back-stick touch'
+            : 'W entry; Space rise then S exit',
           approach,
           floor,
           returned,
