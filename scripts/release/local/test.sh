@@ -195,3 +195,46 @@ test "$(main_head)" = "$base"
 test -z "$(git ls-files --unmerged)"
 test -z "$(find "$home/pending" -type f -print -quit)"
 echo 'Independent submissions, fast-forward, merge, overlap and conflict protection passed.'
+# Other agents can keep the queue busy for longer than an individual release's
+# wait limit. Verify the already integrated second worktree independently.
+(
+  export response="$tmp/https-build-info.json"
+  systemctl() { echo activating; }
+  curl() { cat "$response"; }
+  export -f systemctl curl
+  status() { (cd "$1" && bash "$tools/status.sh"); }
+  touch "$home/pending/other-job"
+  printf '{"dirty":false,"revision":"%s"}\n' "$(main_head)" > "$response"
+  cp "$response" "$home/current/build-info.json"
+  status "$tmp/second"
+  # The conflicting branch did not merge. A matching live main is insufficient.
+  if status "$tmp/agent"; then exit 1; fi
+  printf '{"dirty":true,"revision":"%s"}\n' "$(main_head)" > "$response"
+  if status "$tmp/second"; then exit 1; fi
+  cp "$home/current/build-info.json" "$response"
+  printf '\n' >> "$response"
+  if status "$tmp/second"; then exit 1; fi
+  cp "$home/current/build-info.json" "$response"
+  echo changed > index.html
+  git add index.html
+  git commit -qm 'Pending game update'
+  if status "$tmp/second"; then exit 1; fi
+  # Advance the clock past the original deadline while this tip is queued.
+  # Another release advances main, then this one reaches HTTPS on the next tick.
+  git -C "$tmp/second" rev-parse HEAD > "$home/pending/other-job"
+  export fixture_repo="$repo" fixture_home="$home"
+  sleep() {
+    if [[ -z ${advanced:-} ]]; then
+      advanced=1
+      git -C "$fixture_repo" commit --allow-empty -qm 'Other release'
+      SECONDS=1510
+    else
+      printf '{"dirty":false,"revision":"%s"}\n' "$(git rev-parse main)" > "$response"
+      cp "$response" "$fixture_home/current/build-info.json"
+      SECONDS=3200
+    fi
+  }
+  export -f sleep
+  (cd "$tmp/second" && bash "$tools/status.sh" --wait)
+)
+echo 'Verified worktree status during another release and rejection of missing or stale builds.'
