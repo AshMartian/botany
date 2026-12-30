@@ -1,5 +1,20 @@
 import { expect, type Page } from '@playwright/test';
 
+/** Reveal an occasional command without changing the active tool until chosen. */
+export async function chooseWorldTool(page: Page, name: string, touch = false) {
+  const world = page.getByTestId('world-build-view');
+  const menu = world.getByRole('menu', { name: 'Site tools', exact: true });
+  if (!(await menu.isVisible())) {
+    const trigger = world.getByRole('button', { name: /^Site tools/ });
+    if (touch) await trigger.tap();
+    else await trigger.click();
+  }
+  const item = menu.getByRole('menuitem', { name, exact: true });
+  if (touch) await item.tap();
+  else await item.click();
+  await expect(menu).toBeHidden();
+}
+
 /** Choose a design through the live marketplace, including cards below the fold. */
 export async function chooseStructure(page: Page, id: string) {
   const ui = page.getByTestId('world-build-view');

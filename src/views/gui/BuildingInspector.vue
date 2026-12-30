@@ -12,6 +12,7 @@ import { inspectorCapabilities, definitionForSite } from '@/models/machines/Buil
 import {
   useBuildingInspectorStore,
   type BuildingInspectorTab,
+  type BuildingOperationMode,
 } from '@/stores/buildingInspectorStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -21,6 +22,7 @@ import BuildingInventoryPanel from './BuildingInventoryPanel.vue';
 import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import IconSelect from './IconSelect.vue';
 const props = defineProps<{
   site: PlacedBuildingData;
   initialBay?: number;
@@ -77,6 +79,15 @@ const tabs = computed(() => [
   { id: 'connections' as const, label: 'Connections', icon: 'connect' },
   { id: 'manage' as const, label: 'Manage', icon: 'settings' },
 ]);
+const operationOptions = computed(() => [
+  { value: 'orders', label: 'Orders', icon: 'console' as const },
+  ...(caps.value.replicator ? [{ value: 'craft', label: 'Craft', icon: 'build' as const }] : []),
+  { value: 'queue', label: 'Queue', icon: 'supply' as const },
+]);
+function chooseOperation(value: string | number | boolean) {
+  if (operationOptions.value.some((option) => option.value === value))
+    session.value.operation = value as BuildingOperationMode;
+}
 const scroller = ref<HTMLElement>();
 function tabId(id: string) {
   return `building-${props.site.id}-${id}`;
@@ -228,6 +239,14 @@ watch(
         <h2>{{ title }}</h2>
         <p role="status">{{ status }}</p>
       </div>
+      <IconSelect
+        v-if="session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')"
+        class="operation-picker"
+        label="Building task"
+        :model-value="session.operation"
+        :options="operationOptions"
+        @change="chooseOperation"
+      />
       <div class="heading-actions">
         <button
           v-if="canConfigure"
@@ -436,10 +455,12 @@ nav {
 .building-inspector nav[role='tablist'] button[role='tab'] {
   padding: 2px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
+  height: 44px;
+  min-height: 44px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }
@@ -541,6 +562,45 @@ footer span {
   }
   .inventory-active footer {
     display: none;
+  }
+}
+</style>
+
+<style scoped>
+.building-inspector nav[role='tablist'] :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.operation-picker {
+  flex: 0 0 104px;
+  width: 104px;
+  align-self: center;
+}
+.operation-picker :deep(.select-label) {
+  display: none;
+}
+.operation-picker :deep(.select-trigger) {
+  height: 44px;
+  min-height: 44px;
+  padding: 4px 6px;
+  gap: 4px;
+}
+.operation-picker :deep(.select-trigger > .build-icon) {
+  display: none;
+}
+.operation-picker :deep(.select-copy b) {
+  font-size: 13px;
+}
+.operation-picker :deep(.select-chevron) {
+  width: 14px;
+  height: 14px;
+}
+@media (max-height: 450px) {
+  .inspector-heading p {
+    display: none;
+  }
+  .inspector-content {
+    padding-top: 6px;
   }
 }
 </style>

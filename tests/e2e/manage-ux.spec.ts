@@ -1,0 +1,215 @@
+import { test, expect } from '@playwright/test';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
+import { writeFile } from 'node:fs/promises';
+
+for (const screen of [
+  { name: 'desktop', width: 1280, height: 820, touch: false },
+  { name: 'tablet', width: 1280, height: 800, touch: true },
+  { name: 'phone', width: 390, height: 844, touch: true },
+  { name: 'landscape-phone', width: 844, height: 390, touch: true },
+]) {
+  test(`scene selection is isolated from the inspector on ${screen.name}`, async ({
+    browser,
+  }, info) => {
+    test.setTimeout(300000);
+    const context = await browser.newContext({
+      viewport: screen,
+      hasTouch: screen.touch,
+      isMobile: screen.touch,
+    });
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const raw = Buffer.alloc(128 * 128 * 2);
+    for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+    await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+      route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+    );
+    await page.goto('/?quality=low');
+    const play = page.locator('.play .button').first();
+    if (screen.touch) await play.tap();
+    else await play.click();
+    await page.waitForFunction(() => {
+      const s = (window as any).__GAME_DEBUG__?.getState();
+      return s?.isPlayerSpawned && !s.isWorldLoading;
+    });
+    await expect(page.locator('#loading_overlay')).toBeHidden();
+    await page.keyboard.press('KeyN');
+    const world = page.getByTestId('world-build-view');
+    const id = await page.evaluate(async () => {
+      const bUrl = '/src/stores/buildingStore.ts',
+        pUrl = '/src/stores/productionStore.ts',
+        mUrl = '/src/stores/machineStore.ts';
+      const b = (await import(/* @vite-ignore */ bUrl)).useBuildingStore(),
+        p = (await import(/* @vite-ignore */ pUrl)).useProductionStore(),
+        m = (await import(/* @vite-ignore */ mUrl)).useMachineStore();
+      const debug = (window as any).__GAME_DEBUG__;
+      const id = debug.placeBuildingNearPlayer('replicator_01', -6, 9);
+      const sites = [
+        id,
+        debug.placeBuildingNearPlayer('solar_array_01', 5, 11),
+        debug.placeBuildingNearPlayer('solar_array_01', 14, 7),
+        debug.placeBuildingNearPlayer('solar_array_01', -14, 15),
+        debug.placeBuildingNearPlayer('storage_depot_01', -12, 4),
+        debug.placeBuildingNearPlayer('excavator_01', 0, 18),
+      ];
+      await b.saveIrrigation(sites);
+      await p.load();
+      m.disabledBuildingIds[id] = true;
+      await p.transact(({ production }: any) => {
+        production.units[id] = {
+          stock: { iron: 12 },
+          recipeId: 'craft_wire',
+          batches: 2,
+          progress: 8,
+          status: 'Paused',
+        };
+        return '';
+      });
+      (window as any).__MANAGE_WRITES__ = [];
+      for (const method of ['configureProcessor', 'setRepeatRecipe'] as const) {
+        const original = p[method].bind(p);
+        (p as any)[method] = (...args: any[]) => {
+          (window as any).__MANAGE_WRITES__.push(method);
+          return (original as any)(...args);
+        };
+      }
+      const toggle = m.toggleMachineEnabled.bind(m);
+      m.toggleMachineEnabled = (...args: Parameters<typeof toggle>) => {
+        (window as any).__MANAGE_WRITES__.push('toggleMachineEnabled');
+        return toggle(...args);
+      };
+      return id;
+    });
+    const pin = world.locator(`button.pin[data-pin="${id}"]`);
+    await expect(pin).toBeVisible();
+    const state = () =>
+      page.evaluate(async (id) => {
+        const pUrl = '/src/stores/productionStore.ts',
+          mUrl = '/src/stores/machineStore.ts';
+        const p = (await import(/* @vite-ignore */ pUrl)).useProductionStore(),
+          m = (await import(/* @vite-ignore */ mUrl)).useMachineStore();
+        return {
+          unit: p.data.units[id],
+          enabled: m.isMachineEnabled(id),
+          writes: (window as any).__MANAGE_WRITES__,
+        };
+      }, id);
+    const before = await state();
+    const clicks = await countUiClicks(page);
+    if (screen.touch) await pin.tap();
+    else await pin.click();
+    const inspector = world.getByTestId('building-inspector');
+    await expect(inspector).toBeVisible();
+    await expect(
+      inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true })
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(await state()).toEqual(before);
+    await captureUi(page, info, '01-selection-isolated.png');
+    // A separate control activation still works normally, including dismissal.
+    const recipe = inspector.getByRole('combobox', { name: 'Automatic recipe', exact: true });
+    if (screen.touch) await recipe.tap();
+    else await recipe.click();
+    await expect(recipe).toHaveAttribute('aria-expanded', 'true');
+    await page.keyboard.press('Escape');
+    await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+    expect(await state()).toEqual(before);
+    const close = inspector.getByRole('button', { name: 'Close building inspector', exact: true });
+    if (screen.touch) await close.tap();
+    else await close.click();
+    await expect(page.getByTestId('command-panel')).toHaveClass(/colony-overview/);
+    await expect(world).toHaveAttribute('data-ground-width', `${screen.width}px`);
+    // Keyboard activation must still inspect the real pin without a pointer-down.
+    await pin.focus();
+    await page.keyboard.press('Enter');
+    await expect(inspector).toBeVisible();
+    await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+    expect(await state()).toEqual(before);
+    // Probe release points which become controls after selection. Only use
+    // positions actually exposed to the world in the unselected layout.
+    const targets = [
+      recipe,
+      inspector.getByRole('combobox', { name: 'Building task' }),
+      inspector.getByRole('spinbutton', { name: 'Batches' }),
+      inspector.getByRole('button', { name: 'Add to queue', exact: true }),
+    ];
+    const points = [];
+    for (const control of targets) {
+      const box = await control.boundingBox();
+      if (box)
+        points.push({
+          name: (await control.getAttribute('aria-label')) || (await control.textContent()),
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+        });
+    }
+    if (screen.touch) await close.tap();
+    else await close.click();
+    const probes = [];
+    for (const point of points) {
+      const style = await page.addStyleTag({
+        content: `.world button.pin[data-pin="${id}"] { left: ${point.x}px !important; top: ${point.y}px !important; }`,
+      });
+      const exposed = await page.evaluate(
+        ({ id, point }) =>
+          document
+            .elementFromPoint(point.x, point.y)
+            ?.closest('[data-pin]')
+            ?.getAttribute('data-pin') === id,
+        { id, point }
+      );
+      if (exposed) {
+        if (screen.touch) await pin.tap();
+        else await pin.click();
+        await expect(inspector).toBeVisible();
+        await expect(recipe).toHaveAttribute('aria-expanded', 'false');
+        await expect(inspector.getByRole('combobox', { name: 'Building task' })).toHaveAttribute(
+          'aria-expanded',
+          'false'
+        );
+        expect(await state()).toEqual(before);
+        if (screen.touch) await close.tap();
+        else await close.click();
+      }
+      probes.push({ ...point, exercised: exposed });
+      await style.evaluate((node) => { node.parentNode?.removeChild(node); });
+    }
+    if (screen.touch) {
+      const box = await pin.boundingBox();
+      if (!box) throw Error('Missing touch pin');
+      const cdp = await context.newCDPSession(page);
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      await expect(inspector).toHaveCount(0);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: point.x + 35, y: point.y + 10 }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(inspector).toHaveCount(0);
+      expect(await state()).toEqual(before);
+      await cdp.detach();
+    }
+    await writeFile(info.outputPath('release-point-probes.json'), JSON.stringify(probes, null, 2));
+    await writeFile(
+      info.outputPath('selection-actions.json'),
+      JSON.stringify(
+        {
+          screen,
+          before,
+          after: await state(),
+          trustedActivations: await clicks.count(),
+          keys: ['Escape', 'Enter'],
+          errors,
+        },
+        null,
+        2
+      )
+    );
+    await clicks.stop();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+}

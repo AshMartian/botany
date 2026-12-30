@@ -79,7 +79,7 @@ const batteries = computed(() => {
       >
       <span>Factory draw last second · {{ batteries.draw.toFixed(1) }} kW</span>
     </template>
-    <p v-if="dashboard" class="selection-hint">
+    <p v-if="dashboard && hint !== ''" class="selection-hint">
       <WorldBuildIcon name="manage" />
       {{ hint || 'Select a building or line to manage it.' }}
     </p>
