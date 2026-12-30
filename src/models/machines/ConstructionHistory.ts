@@ -3,6 +3,7 @@ import type { InventoryItemWithPosition, ProductionDraft } from '@/stores/invent
 import type { ConstructionPaymentReceipt } from './ConstructionPayment';
 import type { BuildFreight } from './BuildFreight';
 import type { ProductionState } from './Production';
+import { goalRemovalBlock } from './ProductionGoals';
 import { allLines, type Worksite } from './Worksite';
 import { refundConstructionMaterials } from './MaterialAccess';
 
@@ -111,6 +112,8 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     return 'Finish the active supply operation first.';
   const unit = state.units[id];
   if (!unit) return '';
+  const blocked = goalRemovalBlock(unit);
+  if (blocked) return blocked;
   if (Object.values(unit.stock).some((q) => q > 0))
     return 'Unload the building first or choose Move.';
   if (

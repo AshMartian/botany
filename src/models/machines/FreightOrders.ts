@@ -11,6 +11,10 @@ export interface FreightOrder extends Partial<FreightRoute> {
   /** Return from the bore and finish any committed delivery before releasing. */
   boreRecall?: true;
   buildHaul?: true;
+  /** An idle truck temporarily assigned to goal supplies only. */
+  goalHaul?: true;
+  /** The player explicitly parked this truck. Do not borrow it for a goal. */
+  goalOptOut?: true;
   manualRoute?: FreightRoute;
   stopAfterDelivery?: boolean;
   dispatchQuantity?: number;
@@ -68,6 +72,7 @@ export function setManualFreight(unit: ProductionUnit, route?: FreightRoute) {
   assignFreight(unit, route);
   delete unit.autopilot;
   delete unit.buildHaul;
+  delete unit.goalHaul;
   delete unit.manualRoute;
   delete unit.stopAfterDelivery;
   delete unit.blockedJobs;
@@ -82,6 +87,7 @@ export function switchAutopilot(unit: ProductionUnit, enabled: boolean): string 
   }
   if (enabled && unit.autopilot) {
     delete unit.buildHaul;
+    delete unit.goalHaul;
     delete unit.stopAfterDelivery;
     return 'Autopilot will continue after delivery.';
   }
@@ -114,6 +120,9 @@ export function validFreightOrder(unit: FreightOrder, items: string[]) {
   const manual = unit.manualRoute;
   const waits = unit.blockedJobs;
   return (
+    (unit.goalOptOut === undefined || unit.goalOptOut === true) &&
+    (unit.goalHaul === undefined ||
+      (unit.goalHaul === true && unit.autopilot === true && !unit.buildHaul)) &&
     (unit.buildHaul === undefined || (unit.buildHaul === true && unit.autopilot === true)) &&
     (unit.autopilot === undefined || typeof unit.autopilot === 'boolean') &&
     (unit.stopAfterDelivery === undefined ||

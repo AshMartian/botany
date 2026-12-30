@@ -72,6 +72,28 @@ it('queues, loads and takes one working kit in three actions, and protects outpu
   await useInventoryStore().initializeInventory(site.placedByPlayerId);
   expect(useInventoryStore().items[0]).toMatchObject({ id: 'replicator_kit', quantity: 1 });
 });
+it('shows the goal instead of offering a duplicate order while waiting for supplies', async () => {
+  const p = useProductionStore();
+  p.ready = true;
+  p.data.units[site.id] = {
+    stock: {},
+    batches: 0,
+    progress: 0,
+    goal: {
+      recipeId: 'craft_silicon_wafer',
+      batches: 1,
+      remaining: 1,
+      routes: [],
+      status: 'Build or power a Refinery',
+    },
+  };
+  const view = render(ProcessorOrders, { props: { site, compact: true } });
+  expect(view.getByTestId('quick-order')).toHaveTextContent(/Silicon Wafer.*Build or power/i);
+  expect(view.queryByRole('button')).toBeNull();
+  delete p.data.units[site.id].goal;
+  await nextTick();
+  expect(view.getByRole('button', { name: 'Queue 1 batch' })).toBeEnabled();
+});
 it('takes ready output from a full order panel without opening the belt route editor', async () => {
   const p = useProductionStore();
   p.ready = true;

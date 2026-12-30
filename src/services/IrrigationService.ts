@@ -66,6 +66,7 @@ export function startIrrigation(scene: Scene) {
         ...sceneGroundNavigation(scene),
         bore: (id, state, rig, power) => useBorerStore().tick(excavation, id, state, rig, power),
         excavate: (site, state) => excavation.automateWork(site, state),
+        mobileDrill: true,
         mineOre: (site, state) => excavation.mineOre(site, state),
       }),
       routes
