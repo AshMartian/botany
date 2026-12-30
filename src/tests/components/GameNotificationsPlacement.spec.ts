@@ -220,3 +220,45 @@ it('defers notices behind a full-height building drawer and shows them after it 
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
+
+it('consolidates a completion burst into one journal action without losing individual destinations', async () => {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  notices.notify('achievement', 'Achievement earned', 'Explore the basin', 'basin');
+  const view = render(GameNotifications);
+  await nextTick();
+  expect(view.getByTestId('notifications').querySelectorAll('article')).toHaveLength(1);
+  expect(view.getByText('3 objectives complete')).toBeVisible();
+  expect(notices.queue.map((n) => n.questId)).toEqual(['ore-survey', 'storage', 'basin']);
+  const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
+  await fireEvent.click(view.getByRole('button', { name: /Open quest journal/ }));
+  expect(journal).toHaveBeenCalledWith(undefined, 'list');
+  expect(notices.queue).toHaveLength(0);
+});
+
+it('dismisses the visible completion group while retaining a different pending update', async () => {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  notices.notify('level', 'Level up', 'Level 2');
+  const view = render(GameNotifications);
+  await nextTick();
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss 2 objectives complete' }));
+  expect(notices.queue.map((n) => n.kind)).toEqual(['level']);
+  expect(view.getByText('Level 2')).toBeVisible();
+});
+
+it('preserves each completion lifetime when a new objective joins the visible group', async () => {
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(4000);
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  await nextTick();
+  expect(view.getByText('2 objectives complete')).toBeVisible();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(notices.queue.map((n) => n.questId)).toEqual(['storage']);
+  await vi.advanceTimersByTimeAsync(3999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
+});

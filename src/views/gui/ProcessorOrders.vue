@@ -225,6 +225,7 @@ function remember(value: string | number | boolean) {
       <QuantityControl
         v-model="draft.batches"
         label="Batches"
+        compact
         :min="1"
         :max="100"
         :increments="[5, 10, 100]"
@@ -403,5 +404,16 @@ p {
 }
 p.error {
   color: #ffbc89;
+}
+</style>
+
+<style scoped>
+@media (max-height: 450px) {
+  .orders {
+    gap: 4px;
+  }
+  .orders :deep(.recipe-field .select-label) {
+    display: none;
+  }
 }
 </style>
