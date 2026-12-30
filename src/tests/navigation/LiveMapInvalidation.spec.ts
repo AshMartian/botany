@@ -222,7 +222,7 @@ it('accounts base-grid residency exactly, refuses over-budget copies, and releas
 
 
 it('invalidates a replacement scene cavity with the exact same top-face map and source indices', () => {
-  vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 384, z: 3840 } as any);
+  vi.spyOn(WorldManager, 'getTerrainOrigin').mockReturnValue({ x: 384, z: 3840 } as any);
   const faces = new Int32Array([0, -1]), indices = [0, 1, 3, 0, 3, 2];
   const scene: any = { meshes: [] };
   const mesh: any = { metadata: { terrainNormalRevision: 1, volumeFaceMap: faces, volumeSourceIndices: indices }, getScene: () => scene };

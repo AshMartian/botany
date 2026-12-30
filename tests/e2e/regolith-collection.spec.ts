@@ -1,7 +1,9 @@
 import { countUiClicks } from './helpers/uiAudit';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
-import { ready } from './helpers/excavatorReview';
+import { ready, failureState } from './helpers/excavatorReview';
+
+test.afterEach(async ({ page }, info) => failureState(page, info));
 
 // Native RAW grid and one shovel are engineering fixtures. Actual targeting,
 // key/touch actions, mounted tool contact, mesh edits and saves are not mocked.
@@ -12,7 +14,7 @@ async function aimPhysicalSurface(page: Page, tool: string) {
       0.7 + i * 0.025
     );
     await page.waitForTimeout(100);
-    const aim = await page.evaluate(() => {
+    const aim = await page.evaluate((tool) => {
       const w = window as any,
         ray = w.camera.babylonCamera.getForwardRay(12);
       const hit = w.terrainManager.raycastTerrainFast(ray, 12);
@@ -21,11 +23,19 @@ async function aimPhysicalSurface(page: Page, tool: string) {
         hit?.point && {
           distance: Math.hypot(hit.point.x - p.x, hit.point.z - p.z),
           point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+          offered: (
+            document.querySelector('#app') as any
+          ).__vue_app__.config.globalProperties.$pinia._s
+            .get('player')
+            .interactions.some((a: any) =>
+              (tool === 'hand' ? /^Collect Regolith/ : /^Dig/).test(a.text)
+            ),
         }
       );
-    });
+    }, tool);
     if (
       aim &&
+      aim.offered &&
       aim.distance >= (tool === 'hand' ? 0.45 : 0.85) &&
       aim.distance <= (tool === 'hand' ? 0.65 : 1.25)
     )

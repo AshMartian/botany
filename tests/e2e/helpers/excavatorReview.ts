@@ -337,6 +337,8 @@ export async function failureState(page: Page, info: TestInfo) {
         return {
           terrain: window.terrainManager?.debugStatus(),
           game: (window as any).__GAME_DEBUG__?.getState(),
+          actionMotion: (window as any).__GAME_DEBUG__?.getActionMotion?.(),
+          interactions: stores?.get('player')?.interactions?.map((a: any) => a.text),
           tool: stores?.get('excavation-tool')?.$state,
           production: stores?.get('production')?.data,
           loading: [...document.querySelectorAll('[id^="babylonjsLoadingDiv"]')].map((el) => {

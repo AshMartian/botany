@@ -15,7 +15,7 @@ beforeEach(() => {
     $onAction: () => () => undefined,
   });
   fixture.inventory = reactive({ polarSpent: {} });
-  vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 0, z: 0 } as any);
+  vi.spyOn(WorldManager, 'getTerrainOrigin').mockReturnValue({ x: 0, z: 0 } as any);
 });
 afterEach(() => {
   sources.splice(0).forEach((source) => source.dispose());
