@@ -1,4 +1,5 @@
 import { autoBeltWait, beltItem } from './TransferFlow';
+import { waterHubStatus } from './WaterPresentation';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
@@ -156,9 +157,16 @@ export function readRoute(
         );
   }
   if (l.kind === 'pipe') {
+    if (l.status === 'Fed 1 L' || l.status === 'Fed 1 L reverse')
+      return reading(
+        'running',
+        'Fed 1 L',
+        'Transferred to the refinery buffer.',
+        l.status === 'Fed 1 L reverse' ? l.from : l.to
+      );
     if (dest.blueprintId === 'refinery_01') {
-      if (l.status === 'Fed 1 L')
-        return reading('running', l.status, 'Transferred to the wet batch.', l.to);
+      if (l.status === 'No connected tank')
+        return blocked(l.status, 'Connect and enable a tank through open water pipes.', l.from);
       if (l.status === 'Need 1 L')
         return blocked(l.status, 'Fill the tank above its reserve.', l.from);
       if (l.status === 'Buffer full') return blocked(l.status, 'Clear a slot for Water.', l.to);
@@ -169,7 +177,7 @@ export function readRoute(
       return reading(
         'ready',
         l.status ?? 'On demand',
-        'One litre per wet batch. Ore needs no water.',
+        'Water fills automatically for wet refining. Ore needs no water.',
         l.to
       );
     }
@@ -326,19 +334,28 @@ export function automationFlow({
         : gasPipe(l)
           ? (l.drive ?? 0) / BELT_TRAVEL
           : l.kind === 'pipe'
-            ? (l.status === 'Fed 1 L' ? 1 : Math.sign(flow)) * 0.32
+            ? (l.status === 'Fed 1 L reverse' ? -1 : l.status === 'Fed 1 L' ? 1 : Math.sign(flow)) *
+              0.32
             : l.kind === 'wire'
               ? 0.48
               : (l.drive ?? beltSpeed(l, dedicated ? 1 : efficiency)) / BELT_TRAVEL;
-    lineReadings.set(l.id, { ...signal, speed, reverse: flow < 0 });
+    lineReadings.set(l.id, {
+      ...signal,
+      speed,
+      reverse: l.status === 'Fed 1 L reverse' || flow < 0,
+    });
   }
   function machine(s: ProductionSite): Reading | undefined {
     const { id, blueprintId: type } = s,
       unit = data.units[id],
       status = unit?.status ?? '',
-      c = circuits.get(id);
+      circuit = circuits.get(id),
+      c = circuit && {
+        ...circuit,
+        status: waterHubStatus(id, type, circuit, data.lines) ?? circuit.status,
+      };
     const spec = MachineRegistry.get(type);
-    if (!disabled[id] && siteEfficiency?.get(id) === 0)
+    if (!disabled[id] && type !== TANK && type !== PIPE && siteEfficiency?.get(id) === 0)
       return blocked('No allocation', 'Check upstream power split and priority.');
     const demand = spec ? getMachineDemandKw(spec) : 0,
       generation = spec ? getMachineGenerationKw(spec) : 0;
@@ -375,7 +392,7 @@ export function automationFlow({
         );
       const flow = type === PIPE ? (throughput.get(id) ?? 0) : c.litresPerMinute;
       return reading(
-        flow ? 'running' : 'ready',
+        flow || c.status === 'Supplying refinery' ? 'running' : 'ready',
         flow ? rate(flow) : type === TANK ? (stored[id] ?? 0).toFixed(1) + ' L' : c.status,
         storage + (flow && c.status === 'Idle' ? 'Supplying storage' : c.status)
       );

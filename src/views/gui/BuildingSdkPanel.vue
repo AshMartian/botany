@@ -63,7 +63,13 @@ async function act(id: string) {
         </div>
         <div>
           <dt>Power source</dt>
-          <dd>{{ machines.getMachinePowerMode(site.id, site.blueprintId) }}</dd>
+          <dd>
+            {{
+              ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
+                ? 'Passive · no power required'
+                : machines.getMachinePowerMode(site.id, site.blueprintId)
+            }}
+          </dd>
         </div>
       </dl>
       <p v-if="water" data-testid="inspector-water-reserve">
