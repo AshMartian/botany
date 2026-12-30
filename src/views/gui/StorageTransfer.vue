@@ -536,8 +536,16 @@ ul {
 }
 
 @media (max-height: 450px) {
-  .summary { padding-right: 50px; min-height: 44px; }
-  .group-trigger { position: absolute; right: 0; top: 0; display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 44px; min-width: 44px; padding: 4px; border: 1px solid #35546a; border-radius: 7px; background: #112e40; color: #d9eff8; font: 600 10px system-ui; }
+  .storage-transfer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .storage-transfer > :not(.summary, .group-trigger) {
+    grid-column: 1 / -1;
+  }
+  .group-trigger {
+    align-self: start;
+    padding: 4px;
+  }
   .filter-current { display: none; }
 }
 .controls {

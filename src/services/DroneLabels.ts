@@ -14,9 +14,10 @@ export function layoutLabels(
   top: number,
   bottom: number,
   height = 30,
-  keepClear?: Pixel & { rx: number; ry: number }
+  keepClear?: Pixel & { rx: number; ry: number },
+  overlay?: Pixel & { rx: number; ry: number }
 ) {
-  const used: Marker[] = [];
+  const used: (Pixel & { rx: number; ry: number })[] = [];
   const labels = new Map<
     string,
     { style: { left: string; top: string }; anchor: Pixel; end: Pixel }
@@ -32,6 +33,15 @@ export function layoutLabels(
     // Give nearby feature handles room outside their parent machine.
     // Try all four edges, with spillover slots for crowded sides.
     const perimeter: number[][] = [];
+    // Try short diagonal leaders between close-packed structures before
+    // using spillover slots far from their anchors.
+    if (overlay) {
+      for (const side of [-1, 1]) {
+        for (const lane of [-1, 1]) {
+          perimeter.push([side * dx, (lane * dy) / 2], [(side * dx) / 2, lane * dy]);
+        }
+      }
+    }
     if (keepClear) {
       const x = keepClear.x - m.x,
         y = keepClear.y - m.y;
@@ -66,6 +76,7 @@ export function layoutLabels(
         Math.hypot(x - m.x, y - m.y) +
         used.reduce((n, r) => n + 100 * overlaps(r), 0) +
         (keepClear ? 10 * overlaps(keepClear) : 0) +
+        (overlay ? 1000 * overlaps(overlay) : 0) +
         markers.reduce((n, r) => n + overlaps(r), 0);
       if (cost < score) {
         score = cost;
@@ -82,4 +93,62 @@ export function layoutLabels(
     });
   }
   return labels;
+}
+
+// Only direct neighbours belong to the current inspection. A shared power or
+// water grid can span the entire colony. Hovering one run shows both ends.
+export function connectedLabels(
+  focus: string,
+  runs: readonly { id: string; from: string; to: string }[],
+  hoses: ReadonlyMap<string, { links: readonly { id: string }[] }>,
+  passages: readonly { a: { id: string }; b: { id: string } }[],
+  haulers: readonly { id: string; sourceId?: string; destinationId?: string }[]
+) {
+  const linked = new Set<string>();
+  function link(a: string, b: string, run?: string) {
+    if (focus === run) {
+      linked.add(a);
+      linked.add(b);
+    } else if (focus === a || focus === b) {
+      linked.add(focus === a ? b : a);
+      if (run) linked.add(run);
+    }
+  }
+  for (const { id, from, to } of runs) link(from, to, id);
+  for (const [id, circuit] of hoses) for (const other of circuit.links) link(id, other.id);
+  for (const { a, b } of passages) link(a.id, b.id);
+  for (const { id, sourceId, destinationId } of haulers) {
+    if (sourceId) link(id, sourceId);
+    if (destinationId) link(id, destinationId);
+  }
+  return linked;
+}
+
+// A pointer can take several frames to cross a leader, especially at high zoom.
+export function followsLeader(
+  { anchor, end }: { anchor: Pixel; end: Pixel },
+  x: number,
+  y: number
+) {
+  const dx = end.x - anchor.x,
+    dy = end.y - anchor.y;
+  const t = ((x - anchor.x) * dx + (y - anchor.y) * dy) / (dx * dx + dy * dy);
+  return t >= 0 && t <= 1 && Math.hypot(x - anchor.x - t * dx, y - anchor.y - t * dy) <= 16;
+}
+
+// The fallback surrounds the rendered anchor, never the invisible offset button.
+export function nearbyLabel(labels: ReadonlyMap<string, { anchor: Pixel }>, x: number, y: number) {
+  let best: string | undefined;
+  let nearest = Infinity;
+  for (const [id, { anchor }] of labels) {
+    const dx = Math.abs(x - anchor.x),
+      dy = Math.abs(y - anchor.y);
+    if (dx > 22 || dy > 22) continue;
+    const distance = dx * dx + dy * dy;
+    if (distance < nearest) {
+      best = id;
+      nearest = distance;
+    }
+  }
+  return best;
 }

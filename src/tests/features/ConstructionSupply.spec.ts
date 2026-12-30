@@ -145,12 +145,12 @@ it.each(BuildRegistry.getAllBlueprints())(
   }
 );
 
-
 it('expands missing water for queued wet recovery without doubling raw debt or duplicating batches', () => {
   const state = newProduction();
   const melter = { ...replicator, id: 'melter' };
   Object.assign(unitFor(state, 'r'), { recipeId: 'refine_iron', batches: 2 });
-  const report = () => constructionSupply({ Iron: 2 }, { regolith: 1 }, state, [replicator, melter], 1);
+  const report = () =>
+    constructionSupply({ Iron: 2 }, { regolith: 1 }, state, [replicator, melter], 1);
   const before = structuredClone(state);
   const first = report();
   expect(first.planned.map(({ recipeId, batches, id }) => ({ recipeId, batches, id }))).toEqual([
@@ -162,8 +162,9 @@ it('expands missing water for queued wet recovery without doubling raw debt or d
   expect(report().planned).toEqual([]);
   expect(report().gather).toEqual(first.gather);
   const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
-  expect(constructionSupply({ Iron: 2 }, { regolith: 1 }, restored, [replicator, melter], 1).gather)
-    .toEqual(first.gather);
+  expect(
+    constructionSupply({ Iron: 2 }, { regolith: 1 }, restored, [replicator, melter], 1).gather
+  ).toEqual(first.gather);
 });
 
 it('expands only relevant queued input debt and credits staged water once', () => {
@@ -187,10 +188,15 @@ it('does not forecast water from a retired order or mutate its retained stock an
   const retired = { ...replicator, id: 'retired' };
   const melter = { ...replicator, id: 'melter' };
   Object.assign(unitFor(state, 'r'), {
-    recipeId: 'refine_iron', batches: 2, stock: { regolith: 30 },
+    recipeId: 'refine_iron',
+    batches: 2,
+    stock: { regolith: 30 },
   });
   Object.assign(unitFor(state, 'retired'), {
-    recipeId: 'extract_water', batches: 2, progress: 7, stock: { regolith: 8 },
+    recipeId: 'extract_water',
+    batches: 2,
+    progress: 7,
+    stock: { regolith: 8 },
   });
   const before = structuredClone(state);
   const report = constructionSupply({ Iron: 2 }, {}, state, [replicator, retired, melter], 1);
@@ -227,22 +233,25 @@ it.each(['replicator', 'bay'] as const)(
         ({ item }) => item === (kind === 'bay' ? 'iron' : 'wire') || item === 'water'
       )
     ).toBe(false);
-    expect(report.issues.some((message) => /retired/i.test(message) && /stop|cancel/i.test(message)))
-      .toBe(true);
+    expect(
+      report.issues.some((message) => /retired/i.test(message) && /stop|cancel/i.test(message))
+    ).toBe(true);
     expect(state).toEqual(before);
     const free = { ...replicator, id: 'free' };
     const alternative = constructionSupply(cost, {}, state, [replicator, free], 1);
-    expect(alternative.planned.map(({ id, recipeId, batches }) => ({ id, recipeId, batches })))
-      .toEqual([{ id: 'free', recipeId: head.upcoming[0].recipeId, batches: 1 }]);
+    expect(
+      alternative.planned.map(({ id, recipeId, batches }) => ({ id, recipeId, batches }))
+    ).toEqual([{ id: 'free', recipeId: head.upcoming[0].recipeId, batches: 1 }]);
     expect(state).toEqual(before);
   }
 );
 
-
 it('keeps forecasting live successors when a retired queued order was explicitly paused', () => {
   const state = newProduction();
   Object.assign(unitFor(state, 'r'), {
-    recipeId: 'refine_iron_ore', batches: 1, progress: 5,
+    recipeId: 'refine_iron_ore',
+    batches: 1,
+    progress: 5,
     stock: { iron_ore: 2, iron: 1 },
     upcoming: [
       { recipeId: 'extract_water', batches: 1, paused: true },
@@ -255,4 +264,32 @@ it('keeps forecasting live successors when a retired queued order was explicitly
   expect(report.steps.some(({ recipeId }) => recipeId === 'craft_wire')).toBe(true);
   expect(report.issues).toEqual([]);
   expect(state).toEqual(before);
+});
+
+it('previews the whole conveyor bill, consuming iron only once and leaving excess wire', () => {
+  const state = newProduction();
+  const f = unitFor(state, 'f');
+  f.bays = emptyBays();
+  f.bays[0] = { kind: 'mill', progress: 0, batches: 0 };
+  f.bays[3] = { kind: 'press', progress: 0, batches: 0 };
+  const preview = () =>
+    constructionSupply(
+      { Iron: 2, Wire: 2 },
+      { iron: 2, wire: 1, iron_ore: 4 },
+      state,
+      [factory, replicator],
+      1,
+      {},
+      {},
+      null
+    );
+  const first = preview();
+  expect(first.issues).toEqual([]);
+  expect(first.gather).toEqual({});
+  expect(first.planned).toMatchObject([
+    { id: 'r', item: 'iron', amount: 2, batches: 2 },
+    { id: 'r', item: 'wire', amount: 3, batches: 1, surplus: 2 },
+  ]);
+  enqueueSupply(state, first.planned);
+  expect(preview().planned).toEqual([]);
 });

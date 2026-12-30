@@ -1,3 +1,4 @@
+import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { Color3, FreeCamera, NullEngine, Scene, Vector3 } from '@babylonjs/core';
@@ -119,6 +120,59 @@ it('keeps a kit and rotated ghost through both camera changes and pays only at t
     expect(b.placedBuildings[0].position).toEqual({ x: 6, y: 0, z: 3 });
     expect(pack.items[0]).toMatchObject({ stackId: kit, quantity: 1 });
   } finally {
+    window.terrainManager = terrain;
+    service.dispose();
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('recovers the same drone aim after streaming and requotes a five-centimetre move', async () => {
+  const b = useBuildingStore();
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  new FreeCamera('construction-view', new Vector3(0, 15, 0), scene);
+  const service = new BuildingPlacementService(scene);
+  const terrain = window.terrainManager;
+  const frame = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+  let loaded = false;
+  try {
+    window.terrainManager = {
+      sampleHeightAtEngine: () => (loaded ? { y: 0, chunkId: '0_0' } : null),
+    } as unknown as typeof terrain;
+    const manager = TerrainModificationManager.getInstance();
+    vi.spyOn(manager, 'setScene').mockReturnValue(undefined);
+    vi.spyOn(manager, 'previewFlattenAtPoint').mockImplementation((_, x) => ({
+      targetHeight: 0,
+      fillVolume: 0,
+      cutVolume: 0,
+      netVolume: 0,
+      regolithNeeded: x > 6 ? 3 : 0,
+      regolithYield: 0,
+      vertexDeltas: [],
+    }));
+    b.openConstruction('water_tank_01');
+    b.selectBlueprintToBuild('water_tank_01');
+    b.worldAim = { x: 6, z: 1 };
+    await vi.waitFor(() => expect(service.getGhostMesh()).not.toBeNull());
+    frame();
+    expect(b.canPlan).toBe(false);
+    expect(b.placementBlock).toMatch(/Ground loading/);
+    loaded = true;
+    await vi.waitFor(() => {
+      frame();
+      expect(b.canPlan).toBe(true);
+    });
+    expect(b.placementBlock).toBe('');
+    expect(b.earthworksPreview.regolithNeeded).toBe(0);
+    b.worldAim = { x: 6.05, z: 1 };
+    frame();
+    expect(b.canPlan).toBe(false);
+    await vi.waitFor(() => expect(b.canPlan).toBe(true));
+    expect(b.earthworksPreview.regolithNeeded).toBe(3);
+    expect(b.canPlace).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
     window.terrainManager = terrain;
     service.dispose();
     scene.dispose();
