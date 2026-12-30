@@ -9,6 +9,8 @@ export interface GoalRoute {
 }
 export interface ProductionGoal {
   recipeId: string;
+  /** A standing goal rechecks its destination every tick, including while idle. */
+  storage?: import('./StorageGoals').StockTarget;
   batches: number;
   remaining: number;
   routes: GoalRoute[];

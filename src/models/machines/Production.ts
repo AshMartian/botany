@@ -1,5 +1,5 @@
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
-import { settleGoalDelivery } from './GoalFreight';
+import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import { chartAt, projectTerrain, unprojectTerrain } from '@/models/terrain/PlanetTopology';
 import { registerSavedGeology } from '@/models/terrain/GeologyRegistration';
@@ -326,7 +326,8 @@ function advanceOrder(
   factoryPowered = false
 ) {
   if (!order.recipeId || !order.batches) {
-    order.status = 'Select recipe and batches';
+    order.status =
+      order === unit && unit.goal?.storage ? 'Monitoring storage' : 'Select recipe and batches';
     return;
   }
   if (order === unit && unit.queueSlot === -1) {
@@ -853,7 +854,7 @@ export function advanceProduction(
         source: port(live.get(unit.sourceId ?? '')),
         destination: port(live.get(unit.destinationId ?? '')),
         itemId,
-        pickupLimit: unit.autopilot ? unit.dispatchQuantity : undefined,
+        pickupLimit: unit.autopilot ? unit.dispatchQuantity : manualGoalLimit(state, unit),
       };
       // Check the second leg before taking physical custody. A truck can
       // choose a different job while empty, never with a load on board.
