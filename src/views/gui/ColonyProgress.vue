@@ -58,8 +58,9 @@ const remaining = computed(
         <details>
           <summary>How XP works · {{ colony.lifetimeXP }} lifetime XP</summary>
           <p>
-            Gather, craft or connect for 1 XP. Set a new deposit record for 1 XP. Build for 2 XP and
-            mature moss for 10 XP. Turn in quests to collect the rewards shown.
+            Surface iron and regolith earn 1 XP each; underground ore earns 2. Advanced crafts,
+            directional surveys, pipes, conveyors and higher-tier buildings earn more. New deposit
+            records earn 1 XP; quests show their reward.
           </p>
           <p>
             Levels cost about 20% more each time, up to 1,000 XP per level. Buying field upgrades

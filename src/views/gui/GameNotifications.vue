@@ -101,7 +101,7 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .catalog-popover, .building-drawer';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .xp-flare, .catalog-popover, .building-drawer';
 function position() {
   const el = stack.value;
   if (!el) return;
