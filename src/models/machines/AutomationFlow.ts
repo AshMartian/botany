@@ -509,6 +509,21 @@ export function automationFlow({
         return blocked(status, 'Check the factory layout in the console.');
       if (unit?.queueSlot === -1)
         return reading('paused', 'Orders paused', 'Open the Replicator queue to resume an order.');
+      const goal = unit?.goal;
+      if (
+        (goal?.remaining || goal?.storage) &&
+        goal.status &&
+        (!unit.batches || unit.supplyFor === id)
+      ) {
+        if (goal.blocked) return blocked('Goal blocked', goal.status);
+        if (
+          goal.storage &&
+          !goal.remaining &&
+          !goal.routes.some((route) => route.from === id && route.amount > 0)
+        )
+          return reading('ready', 'Stocked', goal.status);
+        return reading('running', 'Goal active', goal.status);
+      }
       // Bay orders share a buffer. Allocate in slot order, on a private copy,
       // so two bays cannot both claim the same inputs.
       const available = { ...unit?.stock };
@@ -754,6 +769,10 @@ export function automationFlow({
     if (type === 'excavator_01' || type === 'polar_harvester_01') {
       if (used >= capacity)
         return blocked('Output full', 'Route stock to storage or move items to your pack.');
+      if (status === 'Goal supplied · waiting at station')
+        return reading('ready', 'Goal supplied', status);
+      if (/^(Clear the tracks|Load the local terrain|Return to the surveyed vein)/.test(status))
+        return blocked('Drill stopped', status);
       if (
         /exhausted|unavailable|blocked|survey|missing|unable|outside|failed|obstruct|protected|unsafe/i.test(
           status

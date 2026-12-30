@@ -18,7 +18,7 @@ const cues: Record<string, string> = {
   splice: '.bench-toggle[aria-expanded="false"], .seed-bench .splice',
 };
 let stop: (() => void) | undefined;
-export function pointTo(selectors: string[]) {
+export function pointTo(selectors: string[], order?: { siteId: string; finish: string }) {
   stop?.();
   if (typeof document === 'undefined' || !selectors.length) return;
   let highlighted: HTMLElement | undefined;
@@ -30,35 +30,56 @@ export function pointTo(selectors: string[]) {
     highlighted = undefined;
   }
   function advance() {
+    const finished = order && highlighted?.matches(order.finish);
     clear();
-    step++;
+    // A picker can be cancelled or changed with the keyboard. Re-evaluate
+    // the visible choices until the player explicitly commits the order.
+    if (!order) step++;
     tries = 0;
-    if (step === selectors.length) stop?.();
+    if (finished || step === selectors.length) stop?.();
   }
   function locate() {
-    if (highlighted && !highlighted.isConnected) return stop?.();
-    if (highlighted?.getClientRects().length) return;
-    clear();
+    if (!order && highlighted && !highlighted.isConnected) return stop?.();
+    if (!order && highlighted?.getClientRects().length) return;
+    let scope: ParentNode | null | undefined = document;
+    if (order) {
+      scope = document
+        .getElementById('building-' + order.siteId + '-operate')
+        ?.closest('[data-testid="building-inspector"]');
+      // IconSelect teleports its listbox. Never point through a popup or
+      // guide the player in a different machine's inspector.
+      if (document.querySelector('.icon-select-popup')) {
+        const trigger = scope?.querySelector('[role="combobox"][aria-expanded="true"]');
+        const list = trigger?.getAttribute('aria-controls');
+        scope = list ? document.getElementById(list)?.closest('.icon-select-popup') : null;
+      }
+    }
     // A saved inspector tab or an already-expanded panel can put the
     // player partway through a hint. Skip controls they have already opened.
     let node: HTMLElement | undefined;
-    for (let i = selectors.length - 1; i >= step; i--) {
-      node = Array.from(document.querySelectorAll<HTMLElement>(selectors[i])).find(
-        (el) => el.getClientRects().length
+    for (let i = selectors.length - 1; scope && i >= step; i--) {
+      node = Array.from(scope.querySelectorAll<HTMLElement>(selectors[i])).find(
+        (el) =>
+          !el.closest('[inert], [hidden], [aria-hidden="true"], [aria-disabled="true"]') &&
+          el.getClientRects().length
       );
       if (node) {
-        step = i;
+        if (!order) step = i;
         break;
       }
     }
+    if (node && node === highlighted) return;
+    clear();
     if (!node) {
       if (++tries > 175) stop?.();
       return;
     }
+    tries = 0;
     highlighted = node;
     node.classList.add('quest-focus');
     requestAnimationFrame(() => {
-      if (node && highlighted === node) node.scrollIntoView({ block: 'center', inline: 'nearest' });
+      if (node && highlighted === node)
+        node.scrollIntoView?.({ block: 'center', inline: 'nearest' });
     });
     node.addEventListener('click', advance, { once: true });
   }
@@ -99,7 +120,7 @@ export function pointToObjective(goal: QuestObjective) {
     const panel = '[data-testid="refinery-panel"]';
     const button = 'button[aria-label="' + product[0].toUpperCase() + product.slice(1) + '"]';
     const selected = panel + ':has(' + button + '[aria-pressed="true"])';
-    const auto = ' > .toggle:first-child > button:first-child';
+    const auto = ' > .toggle:first-of-type > button:first-child';
     // Choose the requested product before enabling Auto, so a previous
     // product cannot start consuming the player's supplies.
     const ready =
@@ -114,20 +135,24 @@ export function pointToObjective(goal: QuestObjective) {
     ]);
   }
   if (goal.orderRecipe) {
-    const draft =
-      '[data-testid="building-inspector"] [data-order-recipe="' + goal.orderRecipe + '"]';
-    return pointTo([
-      '[aria-label="Replicator tasks"] button:first-child[aria-pressed="false"]',
-      '[data-testid="replicator-orders"] button[aria-label="Automatic recipe"]',
-      ...(goal.orderRecipe
-        ? [
-            draft + ' .recipe-routes button[aria-label^="Load "]:enabled',
-            draft +
-              '[data-ready-to-start="true"] [data-testid="replicator-orders"] button.primary:enabled',
-            '[data-testid="building-inspector"] .order-suggestion',
-          ]
-        : []),
-    ]);
+    const orders = '[data-testid="replicator-orders"]';
+    const recipe = '[data-value="' + goal.orderRecipe + '"]';
+    const draft = '[data-order-recipe="' + goal.orderRecipe + '"]';
+    const queue = '[data-testid="queue-order"]';
+    return pointTo(
+      [
+        'button[aria-label="Building task"]:not([data-value="orders"]):enabled',
+        orders + ' button[aria-label="Automatic recipe"]:not(' + recipe + '):enabled',
+        draft + ' .recipe-routes button[aria-label^="Load "]:enabled',
+        draft + '[data-ready-to-start="true"] ' + queue + ':enabled',
+        '.order-suggestion:enabled',
+        orders + ' [data-testid="other-orders"][aria-expanded="false"]:enabled',
+        orders + ' [data-testid="batch-orders"]:enabled',
+        '[role="listbox"][aria-label="Building task"] [role="option"][data-value="orders"]',
+        '[role="listbox"][aria-label="Automatic recipe"] [role="option"]' + recipe,
+      ],
+      { siteId: goal.inspectId, finish: queue }
+    );
   }
   if (key === 'logistics' || key === 'ore-logistics')
     return pointTo([route, '.world ' + route, '.haul-editor button[aria-label="Pickup"]']);

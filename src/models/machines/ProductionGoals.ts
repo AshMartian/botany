@@ -60,6 +60,7 @@ export function validateGoal(unit: ProductionUnit) {
           !Number.isSafeInteger(r.amount) ||
           r.amount < 0
       ) ||
+      (g.blocked !== undefined && typeof g.blocked !== 'boolean') ||
       (g.status !== undefined && typeof g.status !== 'string') ||
       [g.miner, g.refinery, g.hauling].some((v) => v !== undefined && !id(v)))
   )
@@ -94,6 +95,7 @@ export function stopGoal(state: ProductionState, owner: string) {
   for (const u of Object.values(state.units)) {
     if (u.supplyFor === owner) {
       releaseIdleOrder(u);
+      if (!u.batches) u.status = 'Select recipe and batches';
       delete u.supplyFor;
     }
     if (u.goalDrill?.owner === owner) returnDrill(u);
@@ -161,6 +163,7 @@ export function finishGoalBatch(unit: ProductionUnit, recipeId: string) {
   if (unit.supplyFor && g?.remaining && !g.storage && recipeId === g.recipeId) {
     g.remaining--;
     if (!g.remaining) {
+      delete g.blocked;
       g.status = 'Goal complete';
       g.routes = [];
     }
@@ -201,6 +204,7 @@ export function planGoals(
     delete g.hauling;
     const previous = g.routes;
     g.routes = [];
+    delete g.blocked;
     g.status = planCycle(state, sites, site, unit, g, power, origin, level, idle);
     // Keep already satisfied inputs at the receiver until consumed.
     for (const r of previous)
@@ -236,6 +240,12 @@ function planCycle(
   level: number,
   idle: Set<ProductionUnit>
 ) {
+  // A waiting order can have healthy freight in transit. Report only a
+  // required intervention as a fault, without parsing the displayed text.
+  const block = (message: string) => {
+    g.blocked = true;
+    return message;
+  };
   const distance = (a: ProductionSite, b: ProductionSite) => {
     const p = worldPosition(a, origin),
       q = worldPosition(b, origin);
@@ -318,18 +328,18 @@ function planCycle(
     );
     if (line) {
       if (line.reserve >= state.units[supply.id].stock[item])
-        return 'Lower the ' + label(item) + ' belt reserve';
+        return block('Lower the ' + label(item) + ' belt reserve');
       if (
         line.status &&
         !line.drive &&
         line.status !== 'Input supplied' &&
         line.status !== 'Waiting for stock'
       )
-        return 'Belt · ' + line.status;
+        return block('Belt · ' + line.status);
       return 'Belt · ' + label(item);
     }
     const t = g.hauling && state.units[g.hauling];
-    if (t && t.blockedJobs?.length) return 'Terr-D · ' + t.blockedJobs[0].reason;
+    if (t && t.blockedJobs?.length) return block('Terr-D · ' + t.blockedJobs[0].reason);
     if (t && t.service) return 'Terr-D · ' + (t.status || 'Charging');
     return 'Terr-D · ' + label(item);
   };
@@ -367,10 +377,10 @@ function planCycle(
   function dig(to: ProductionSite, item: string, n: number) {
     const miner = minerFor(to, item);
     if (!miner)
-      return !miners.length
-        ? 'Build or power Terr-C'
-        : 'Survey ' + label(item) + ' 6–24 m from Terr-C';
-    if (!route(miner, to, item, n)) return missingRoute(miner, to, item);
+      return block(
+        !miners.length ? 'Build or power Terr-C' : 'Survey ' + label(item) + ' 6–24 m from Terr-C'
+      );
+    if (!route(miner, to, item, n)) return block(missingRoute(miner, to, item));
     const m = unitFor(state, miner.id);
     const deposit =
       item === 'regolith'
@@ -391,9 +401,14 @@ function planCycle(
     }
     m.goalDrill.held = false;
     g.miner = miner.id;
-    if (usedCapacity(m) >= bufferCapacity(MINER)) return 'Empty the Terr-C output buffer';
-    if (m.status && /Clear the tracks|blocked|relocate|unavailable|exhausted/i.test(m.status))
-      return 'Terr-C · ' + m.status;
+    if (usedCapacity(m) >= bufferCapacity(MINER)) return block('Empty the Terr-C output buffer');
+    if (
+      m.status &&
+      /Clear the tracks|Load the local terrain|Return to the surveyed vein|blocked|relocate|unavailable|exhausted/i.test(
+        m.status
+      )
+    )
+      return block('Terr-C · ' + m.status);
     return 'Terr-C · ' + label(item);
   }
 
@@ -405,25 +420,26 @@ function planCycle(
       distance(bench, depot) > ROVER_DRIVE.range ||
       state.recovery?.['building:' + depot.id]?.phase === 'reserved'
     )
-      return 'Storage unavailable · choose another zone';
+      return block('Storage unavailable · choose another zone');
     if (!balance.deficit) return 'Stocked · watching supply';
     if (!balance.needed)
-      return balance.incoming ? 'Terr-D · delivering to storage' : 'Make room in storage';
-    if (!power(depot)) return 'Power the Storage Zone';
-    if (!power(bench)) return 'Power the Replicator';
+      return balance.incoming ? 'Terr-D · delivering to storage' : block('Make room in storage');
+    if (!power(depot)) return block('Power the Storage Zone');
+    if (!power(bench)) return block('Power the Replicator');
     const item = balance.item;
     const manual =
       !goalBelt(state, bench.id, depot.id, item, true, sites) &&
       manualGoalRoute(state, bench.id, depot.id, item);
-    if (!manual && rank(bench, depot, item) === 2) return missingRoute(bench, depot, item);
+    if (!manual && rank(bench, depot, item) === 2) return block(missingRoute(bench, depot, item));
     if ((unit.stock[item] ?? 0) > 0) {
       if (manual) return 'Terr-D · manual delivery';
-      if (!route(bench, depot, item, g.storage.target)) return missingRoute(bench, depot, item);
+      if (!route(bench, depot, item, g.storage.target))
+        return block(missingRoute(bench, depot, item));
       return deliveryStatus(bench, depot, item);
     }
   }
-  if (!power(bench)) return 'Power the Replicator';
-  if (!validGoalRecipe(g.recipeId, level)) return 'Recipe locked';
+  if (!power(bench)) return block('Power the Replicator');
+  if (!validGoalRecipe(g.recipeId, level)) return block('Recipe locked');
   if (unit.batches && unit.supplyFor !== bench.id && !available(unit))
     return 'After current orders';
   const recipe =
@@ -438,12 +454,12 @@ function planCycle(
   automaticBatch(unit, bench.id, recipe);
   for (const [item, n] of Object.entries(recipeInputs(recipe))) {
     if ((unit.stock[item] ?? 0) >= n) continue;
-    if (usedCapacity(unit) >= bufferCapacity(BENCH)) return 'Empty the Replicator buffer';
+    if (usedCapacity(unit) >= bufferCapacity(BENCH)) return block('Empty the Replicator buffer');
     const moving = carry(bench, item, n);
     if (moving) return moving;
     if (item === 'regolith') return dig(bench, item, n);
     const metal = metals.find((m) => m === item);
-    if (!metal) return 'Supply ' + label(item) + ' to Replicator';
+    if (!metal) return block('Supply ' + label(item) + ' to Replicator');
     const refineries = local.filter((s) => s.blueprintId === REFINERY);
     const mill = refineries
       .filter((s) => {
@@ -460,8 +476,8 @@ function planCycle(
           distance(a, bench) - distance(b, bench)
       )[0];
     if (!mill)
-      return refineries.length ? 'Set a free Refinery to Auto' : 'Build or power a Refinery';
-    if (!route(mill, bench, item, n)) return missingRoute(mill, bench, item);
+      return block(refineries.length ? 'Set a free Refinery to Auto' : 'Build or power a Refinery');
+    if (!route(mill, bench, item, n)) return block(missingRoute(mill, bench, item));
     const m = unitFor(state, mill.id);
     const [primary, wet] = refineryRoutes(metal);
     const raw = metal === 'iron' ? 'iron_ore' : 'silica_ore';
@@ -476,14 +492,14 @@ function planCycle(
     g.refinery = mill.id;
     for (const [input, count] of Object.entries(recipeInputs(work))) {
       if ((m.stock[input] ?? 0) >= count) continue;
-      if (usedCapacity(m) >= bufferCapacity(REFINERY)) return 'Empty the Refinery buffer';
+      if (usedCapacity(m) >= bufferCapacity(REFINERY)) return block('Empty the Refinery buffer');
       const travel = carry(mill, input, count);
       if (travel) return travel;
-      if (input === 'water') return 'Feed Water to Refinery or survey ' + label(raw);
+      if (input === 'water') return block('Feed Water to Refinery or survey ' + label(raw));
       return dig(mill, input, count);
     }
     return 'Refinery · ' + label(item);
   }
-  if (unit.status === 'Output buffer full') return 'Empty the Replicator buffer';
+  if (unit.status === 'Output buffer full') return block('Empty the Replicator buffer');
   return 'Making ' + label(CraftingRegistry.getById(recipe)?.outputItemId ?? recipe);
 }

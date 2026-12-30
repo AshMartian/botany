@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { chooseOption } from './helpers/selection';
 import { test, expect } from '@playwright/test';
 
@@ -136,7 +137,7 @@ test('water, funded trade, service, salvage and local playtest controls survive 
   const openHub = async () => {
     if (isMobile) {
       await page.getByRole('button', { name: 'Build', exact: true }).click();
-      await page.getByTestId('craft-guide').click();
+      await chooseWorldTool(page, 'Craft');
     } else {
       await page.locator('#canvas').focus();
       await page.keyboard.press('Shift+KeyB');

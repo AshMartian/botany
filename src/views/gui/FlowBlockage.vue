@@ -23,7 +23,11 @@ watchPostEffect(() => {
   const target = props.open
     ? world.querySelector('[data-flow="' + CSS.escape(props.target) + '"]')
     : world.querySelector('.surface .pin.lit');
-  const box = (target ?? world.querySelector('.flow-toggle, .flow-dock'))?.getBoundingClientRect();
+  const flowButton = world.querySelector('.flow-toggle')?.getBoundingClientRect();
+  const box =
+    target?.getBoundingClientRect() ??
+    flowButton ??
+    world.querySelector('.flow-dock')?.getBoundingClientRect();
   if (!box) return;
   const gap = 9;
   const top =
@@ -45,6 +49,8 @@ watchPostEffect(() => {
     [middle, box.bottom + gap],
     [box.left - width - gap, center],
     [box.right + gap, center],
+    // A wrapped endpoint name may no longer fit between the toolbar and Flow.
+    [middle, flowButton ? flowButton.bottom + gap : top],
     [middle, top],
     [gap, top],
     [right, top],

@@ -75,24 +75,45 @@ function articleBounds(view: ReturnType<typeof render>) {
 function overlaps(a: DOMRect, b: DOMRect) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
-it('keeps a phone quest toast outside ingredient controls and preserves its journal action', async () => {
-  const popup = rect(8, 570, 374, 260);
-  obstacle('catalog-popover', popup);
-  const { view, notices } = await mountNotice();
-  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
-  const bounds = articleBounds(view);
-  expect(overlaps(bounds, popup)).toBe(false);
-  expect(bounds.top).toBeGreaterThanOrEqual(0);
-  expect(bounds.bottom).toBeLessThanOrEqual(innerHeight);
-  const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
-  await fireEvent.click(view.getByRole('button', { name: /Open quest/ }));
-  expect(journal).toHaveBeenCalledWith('ore-survey');
-  expect(notices.queue).toHaveLength(0);
-});
+it.each(['catalog-popover', 'icon-select-popup', 'xp-flare'])(
+  'keeps a phone quest toast outside %s and preserves its journal action',
+  async (surface) => {
+    const popup = rect(8, 570, 374, 260);
+    obstacle(surface, popup);
+    const { view, notices } = await mountNotice();
+    expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+    const bounds = articleBounds(view);
+    expect(overlaps(bounds, popup)).toBe(false);
+    expect(bounds.top).toBeGreaterThanOrEqual(0);
+    expect(bounds.bottom).toBeLessThanOrEqual(innerHeight);
+    const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
+    await fireEvent.click(view.getByRole('button', { name: /Open quest/ }));
+    expect(journal).toHaveBeenCalledWith('ore-survey');
+    expect(notices.queue).toHaveLength(0);
+  }
+);
 it('defers a no-room compact popup without losing the queued quest or its visible lifetime', async () => {
   vi.stubGlobal('innerWidth', 320);
   vi.stubGlobal('innerHeight', 640);
   const popup = obstacle('catalog-popover', rect(8, 8, 304, 624));
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(notices.queue).toHaveLength(1);
+  expect(notices.queue[0].questId).toBe('ore-survey');
+  popup.remove();
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
+});
+it('defers a no-room floating reading without losing the queued quest or its visible lifetime', async () => {
+  vi.stubGlobal('innerWidth', 320);
+  vi.stubGlobal('innerHeight', 640);
+  const popup = obstacle('floating-reading', rect(8, 8, 304, 624));
   const { view, notices } = await mountNotice();
   expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
   await vi.advanceTimersByTimeAsync(20000);
@@ -253,6 +274,23 @@ it('leaves room for a blocked flow card, its leader and the hover explanation', 
   expect(overlaps(articleBounds(view), card)).toBe(true);
 });
 
+it('holds rewards through placement and releases them when returning to Manage', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const surface = obstacle('surface', rect(0, 0, 390, 844));
+  world.append(surface);
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+  surface.dataset.droneFocus = '';
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('article')).toBeVisible();
+  delete surface.dataset.droneFocus;
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+});
+
 it('queues extra phone notices while exploring and keeps the Flow toggle usable', async () => {
   const world = obstacle('world', rect(0, 0, 390, 844));
   const area = rect(6, 784, 152, 44);
@@ -260,13 +298,13 @@ it('queues extra phone notices while exploring and keeps the Flow toggle usable'
   surface.dataset.droneFocus = '';
   world.append(surface, obstacle('flow-toggle', area));
   const { view, notices } = await mountNotice();
-  notices.notify('quest', 'Quest complete', 'Connect the pump', 'water');
+  notices.notify('info', 'Water supply', 'Connect the pump');
   await vi.advanceTimersByTimeAsync(180);
   expect(notices.queue).toHaveLength(2);
   expect(view.getAllByRole('article')).toHaveLength(1);
   expect(overlaps(articleBounds(view), area)).toBe(false);
   await vi.advanceTimersByTimeAsync(10000);
-  expect(notices.queue.map((n) => n.questId)).toEqual(['water']);
+  expect(notices.queue.map((n) => n.kind)).toEqual(['info']);
   expect(view.getByText('Connect the pump')).toBeVisible();
 });
 
@@ -277,7 +315,7 @@ it('collects successive rewards under one count and replays each after construct
   await nextTick();
   expect(view.getAllByRole('article')).toHaveLength(1);
   const more = view.getByRole('button', { name: 'Show queued notices' });
-  expect(more).toHaveTextContent('+2');
+  expect(more).toHaveTextContent('+1');
   await fireEvent.click(more);
   expect(view.getAllByRole('article')).toHaveLength(3);
   await view.rerender({ defer: true });
@@ -287,7 +325,52 @@ it('collects successive rewards under one count and replays each after construct
   await view.rerender({ defer: false });
   await nextTick();
   expect(view.getAllByRole('article')).toHaveLength(1);
-  await fireEvent.click(view.getByRole('button', { name: 'Dismiss Quest complete' }));
+  expect(view.getByText('2 objectives complete')).toBeVisible();
+  await fireEvent.click(view.getByRole('button', { name: 'Show queued notices' }));
+  await fireEvent.click(view.getAllByRole('button', { name: 'Dismiss Quest complete' })[0]);
   expect(view.getByText('Deploy Terr-B')).toBeVisible();
   expect(notices.queue).toHaveLength(2);
+});
+
+it('consolidates a completion burst into one journal action without losing individual destinations', async () => {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  notices.notify('achievement', 'Achievement earned', 'Explore the basin', 'basin');
+  const view = render(GameNotifications);
+  await nextTick();
+  expect(view.getByTestId('notifications').querySelectorAll('article')).toHaveLength(1);
+  expect(view.getByText('3 objectives complete')).toBeVisible();
+  expect(view.getByRole('button', { name: 'Show queued notices' })).not.toHaveTextContent('+2');
+  expect(notices.queue.map((n) => n.questId)).toEqual(['ore-survey', 'storage', 'basin']);
+  const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
+  await fireEvent.click(view.getByRole('button', { name: /Open quest journal/ }));
+  expect(journal).toHaveBeenCalledWith(undefined, 'list');
+  expect(notices.queue).toHaveLength(0);
+});
+
+it('dismisses the visible completion group while retaining a different pending update', async () => {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  notices.notify('level', 'Level up', 'Level 2');
+  const view = render(GameNotifications);
+  await nextTick();
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss 2 objectives complete' }));
+  expect(notices.queue.map((n) => n.kind)).toEqual(['level']);
+  expect(view.getByText('Level 2')).toBeVisible();
+});
+
+it('preserves each completion lifetime when a new objective joins the visible group', async () => {
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(4000);
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  await nextTick();
+  expect(view.getByText('2 objectives complete')).toBeVisible();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(notices.queue.map((n) => n.questId)).toEqual(['storage']);
+  await vi.advanceTimersByTimeAsync(3999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
 });

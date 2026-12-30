@@ -201,3 +201,27 @@ it('places a quarry proposal before drive and arm controls in the excavator insp
   expect(quarry.compareDocumentPosition(drive) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(view.getByTestId('quarry-next')).toBeVisible();
 });
+
+it('uses one header task picker and preserves the draft when changing tasks or cancelling', async () => {
+  const ui = render(BuildingInspector, { props: { site } });
+  const session = useBuildingInspectorStore().session(site.id);
+  const production = useProductionStore();
+  const write = vi.spyOn(production, 'configureProcessor');
+  await fireEvent.update(ui.getByRole('spinbutton', { name: 'Batches' }), '7');
+  const picker = ui.getByRole('combobox', { name: 'Building task' });
+  expect(picker.closest('.inspector-heading')).toBeTruthy();
+  expect(ui.queryByRole('navigation', { name: 'Replicator tasks' })).toBeNull();
+  await fireEvent.click(picker);
+  await fireEvent.keyDown(picker, { key: 'Escape' });
+  expect(session.operation).toBe('orders');
+  await fireEvent.click(picker);
+  await fireEvent.click(ui.getByRole('option', { name: 'Craft' }));
+  expect(session.operation).toBe('craft');
+  await fireEvent.click(picker);
+  await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
+  expect(ui.getByRole('spinbutton', { name: 'Batches' })).toHaveValue(7);
+  await fireEvent.click(picker);
+  await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
+  expect(session.order.batches).toBe(7);
+  expect(write).not.toHaveBeenCalled();
+});

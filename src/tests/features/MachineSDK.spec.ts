@@ -30,7 +30,10 @@ async function consoleTab(mode: 'manage' | 'craft' | 'connections') {
       name: mode === 'craft' ? 'Operate' : mode === 'manage' ? 'Manage' : 'Connections',
     })
   );
-  if (mode === 'craft') await fireEvent.click(screen.getByRole('button', { name: /^Craft$/ }));
+  if (mode === 'craft') {
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Building task' }));
+    await fireEvent.click(screen.getByRole('option', { name: 'Craft' }));
+  }
 }
 async function chooseManual(id: string) {
   const card = screen.getByTestId('recipe-card-' + id);

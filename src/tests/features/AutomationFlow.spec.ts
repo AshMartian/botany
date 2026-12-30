@@ -352,3 +352,67 @@ it('counts only compatible auto-belt stock for a dedicated receiver', () => {
     value: '3',
   });
 });
+
+it('clears a production goal fault once freight is in transit', () => {
+  const { ctx, read } = setup();
+  const unit = unitFor(ctx.data, 'dst');
+  unit.supplyFor = 'dst';
+  unit.goal = {
+    recipeId: unit.recipeId!,
+    batches: 1,
+    remaining: 1,
+    routes: [],
+    blocked: true,
+    status: 'Build or power a Refinery',
+  };
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'blocked',
+    label: 'Goal blocked',
+    detail: 'Build or power a Refinery',
+  });
+  delete unit.goal.blocked;
+  unit.goal.status = 'Iron in transit';
+  expect(read().machines.get('dst')).toMatchObject({ state: 'running', detail: 'Iron in transit' });
+});
+it('distinguishes stalled rigs and a supplied rig at its station from live drilling', () => {
+  const { ctx, read } = setup();
+  ctx.sites = [site('rig', 'excavator_01')];
+  const rig = unitFor(ctx.data, 'rig');
+  for (const status of [
+    'Clear the tracks between Terr-C and its shaft · check the ground',
+    'Load the local terrain to continue drilling',
+  ]) {
+    rig.status = status;
+    expect(read().machines.get('rig')).toMatchObject({
+      state: 'blocked',
+      label: 'Drill stopped',
+      detail: status,
+    });
+  }
+  rig.status = 'Goal supplied · waiting at station';
+  expect(read().machines.get('rig')?.state).toBe('ready');
+  rig.status = 'Boring access · Iron';
+  expect(read().machines.get('rig')?.state).toBe('running');
+});
+
+it('keeps a standing target visible without flagging a stocked shelf or a delivery as blocked', () => {
+  const { ctx, read } = setup();
+  const unit = unitFor(ctx.data, 'dst');
+  unit.batches = 0;
+  unit.goal = {
+    recipeId: 'craft_wire',
+    batches: 1,
+    remaining: 0,
+    routes: [],
+    storage: { id: 'src', target: 6 },
+    status: 'Stocked · watching supply',
+  };
+  const signal = () => read().machines.get('dst');
+  expect(signal()).toMatchObject({ state: 'ready', label: 'Stocked' });
+  unit.goal.routes.push({ from: 'dst', to: 'src', item: 'wire', amount: 3 });
+  unit.goal.status = 'Terr-D · delivering to storage';
+  expect(signal()).toMatchObject({ state: 'running', detail: unit.goal.status });
+  unit.goal.blocked = true;
+  unit.goal.status = 'Make room in storage';
+  expect(signal()).toMatchObject({ state: 'blocked', detail: unit.goal.status });
+});

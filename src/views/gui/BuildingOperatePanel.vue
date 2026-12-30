@@ -12,7 +12,6 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { inspectorCapabilities } from '@/models/machines/BuildingCapabilities';
-import { useMachineControlsStore } from '@/stores/machineControlsStore';
 import { describeQueue } from './replicatorQueue';
 import BuildingProductionStatus from './BuildingProductionStatus.vue';
 import WorldStation from './WorldStation.vue';
@@ -41,7 +40,6 @@ const caps = computed(() => inspectorCapabilities(props.site));
 const serviceFirst = ref(
   props.site.blueprintId === 'hauler_01' && !!p.data.units[props.site.id]?.service
 );
-const controls = useMachineControlsStore();
 const suggested = ref('');
 const suggestion = computed(() => suggested.value && CraftingRegistry.getById(suggested.value));
 function reviewSuggestion() {
@@ -90,26 +88,6 @@ const queue = computed(() =>
 </script>
 <template>
   <section aria-label="Building operation">
-    <nav
-      v-if="caps.replicator || (site.blueprintId === 'refinery_01' && state.operation === 'queue')"
-      class="modes"
-      :aria-label="caps.replicator ? 'Replicator tasks' : 'Refinery tasks'"
-    >
-      <button
-        v-for="mode in caps.replicator
-          ? (['orders', 'craft', 'queue'] as const)
-          : (['orders', 'queue'] as const)"
-        :key="mode"
-        :aria-pressed="state.operation === mode"
-        :aria-keyshortcuts="
-          controls.bindings.key[mode === 'craft' ? 'F' : mode === 'queue' ? 'Power' : 'E'] ||
-          undefined
-        "
-        @click="state.operation = mode"
-      >
-        {{ mode === 'orders' ? 'Orders' : mode === 'craft' ? 'Craft' : 'Queue' }}
-      </button>
-    </nav>
     <div
       v-show="
         (!caps.replicator && site.blueprintId !== 'refinery_01') || state.operation === 'orders'
@@ -175,27 +153,5 @@ section {
   border-color: #80e4e7;
   color: #bbf4ff;
   background: #124057;
-}
-.modes {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.modes button {
-  color: #def3ff;
-  background: #18394c;
-  border: 1px solid #42677a;
-  border-radius: 7px;
-  font: inherit;
-  cursor: pointer;
-  min-width: 44px;
-  min-height: 44px;
-  flex: 1;
-  padding: 8px;
-}
-.modes button[aria-pressed='true'] {
-  border-color: #80e4e7;
-  background: #245469;
 }
 </style>

@@ -15,6 +15,7 @@ export interface ProductionGoal {
   remaining: number;
   routes: GoalRoute[];
   status?: string;
+  blocked?: boolean;
   miner?: string;
   refinery?: string;
   hauling?: string;

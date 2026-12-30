@@ -28,22 +28,21 @@ function click(event: MouseEvent) {
   const capabilities = (
     event as MouseEvent & { sourceCapabilities?: { firesTouchEvents: boolean } }
   ).sourceCapabilities;
-  if (
-    (pointer.pointerType === 'mouse' || pointer.pointerType === 'pen') &&
-    !capabilities?.firesTouchEvents &&
-    handled.get(pointer.pointerId)?.pointerType !== pointer.pointerType
-  )
-    return;
   let match =
     pointer.pointerType && handled.get(pointer.pointerId)?.pointerType === pointer.pointerType
       ? pointer.pointerId
       : undefined;
-  if (!pointer.pointerType) {
+  // WebKit may identify a touch compatibility click as mouse. Only fall back
+  // to the recent touch when no real mouse/pen press has followed it.
+  const mouseCompatibility =
+    pointer.pointerType === 'mouse' && capabilities?.firesTouchEvents !== false;
+  if (match === undefined && (!pointer.pointerType || mouseCompatibility)) {
     match = [...handled]
       .reverse()
       .find(
         ([, item]) =>
           item.order > mouseOrder &&
+          (!mouseCompatibility || item.pointerType === 'touch') &&
           (capabilities?.firesTouchEvents !== false || item.pointerType !== 'touch') &&
           Math.hypot(event.clientX - item.x, event.clientY - item.y) <= 24
       )?.[0];
