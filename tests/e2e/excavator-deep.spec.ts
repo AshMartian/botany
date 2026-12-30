@@ -7,6 +7,7 @@ import {
   intactShading,
   failureState,
   rimReadability,
+  canonical,
 } from './helpers/excavatorReview';
 
 test.afterEach(async ({ page }, info) => failureState(page, info));
@@ -228,6 +229,52 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   await inspect();
   await ready(page);
   await page.screenshot({ path: info.outputPath('deep-reload.png') });
+  const entered = await page.evaluate(async ({ source }) => {
+    const V = window.scene.activeCamera!.position.constructor as any;
+    return window.game!.teleportToVirtualPosition(new V(source.x, 0, source.z + 4.2));
+  }, fixture);
+  expect(entered).toBe(true);
+  await ready(page);
+  await page.waitForFunction((top) => {
+    const s = (window as any).__GAME_DEBUG__.getState(),
+      p = s.playerPosition;
+    if (!p || p.y >= top - 3) return false;
+    const camera = window.scene.activeCamera!,
+      V = camera.position.constructor as any,
+      R = camera.getForwardRay(3).constructor as any,
+      hit = window.scene.pickWithRay(
+        new R(new V(p.x, p.y + 0.1, p.z), new V(0, -1, 0), 3),
+        (m) =>
+          m.isVisible &&
+          m.isEnabled() &&
+          !!(m.metadata?.volumetricTerrain || m.metadata?.isTerrainChunk)
+      );
+    return !!hit?.pickedPoint && Math.abs(p.y - 0.89 - hit.pickedPoint.y) < 0.2;
+  }, fixture.source.y);
+  await page.evaluate(() => {
+    const camera = (window as any).camera;
+    window.scene.activeCamera = camera.babylonCamera;
+    camera.meshHead.rotation.x = 0.12;
+  });
+  await ready(page);
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__.getState().ikState?.hasGroundContact
+  );
+  await page.screenshot({ path: info.outputPath('ground-level-cave.png') });
+  await page.evaluate(() => ((window as any).camera.meshHead.rotation.x = 0.85));
+  await ready(page);
+  await page.screenshot({ path: info.outputPath('ground-level-floor.png') });
+  const inside = await page.evaluate(() => ({
+    player: (window as any).__GAME_DEBUG__.getState(),
+    workLight: window.scene.getLightByName('terr-a-excavation-lamp')?.isEnabled(),
+  }));
+  expect(inside.workLight).toBe(true);
+  const final = await snapshot(page);
+  expect(canonical(final.excavation)).toEqual(canonical(after.excavation));
+  expect(final.ore).toEqual(after.ore);
+  expect(final.groundSpent).toEqual(after.groundSpent);
+  expect(final.groundCapacity).toEqual(after.groundCapacity);
+  fs.writeFileSync(info.outputPath('cave-entry.json'), JSON.stringify(inside, null, 2));
   fs.writeFileSync(
     info.outputPath('deep-state.json'),
     JSON.stringify({ fixture, cuts: planned.length, view, before, after }, null, 2)

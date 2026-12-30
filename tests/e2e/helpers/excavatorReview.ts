@@ -365,108 +365,114 @@ export async function failureState(page: Page, info: TestInfo) {
   fs.writeFileSync(info.outputPath('failure-state.json'), JSON.stringify(state, null, 2));
 }
 
-/** Compare visible, directly sunlit spoil with nearby native ground in the same
- * frame. Intact-top equivalence alone cannot catch a charcoal volume palette. */
+/** A detached object-ID render excludes GUI, thin blended edges and intact
+ * terrain from the spoil-color oracle. No save, geometry or lighting is changed. */
 export async function rimReadability(page: Page, info: TestInfo, label = '') {
-  const points = await page.evaluate(() => {
-    const s = window.scene,
-      camera = s.activeCamera!,
-      V = camera.position.constructor as any,
-      M = camera.getWorldMatrix().constructor as any,
-      viewport = camera.viewport.toGlobal(window.innerWidth, window.innerHeight),
-      light = s.lights.find((l: any) => l.direction) as any,
-      sun = light.direction.negate().normalize(),
-      groups = { rim: [] as { x: number; y: number }[], native: [] as { x: number; y: number }[] };
-    const terrain = (m: any) =>
-      m.isVisible &&
-      m.isEnabled() &&
-      (m.metadata?.isTerrainChunk || m.metadata?.volumetricTerrain || m.metadata?.excavationDetail);
-    for (const mesh of s.meshes) {
-      const category = mesh.metadata?.excavationDetail
-        ? 'rim'
-        : mesh.metadata?.isTerrainChunk
-          ? 'native'
-          : undefined;
-      if (!category || !terrain(mesh) || groups[category].length >= 64) continue;
-      const p = mesh.getVerticesData('position'),
-        n = mesh.getVerticesData('normal'),
-        ids = mesh.getIndices();
-      if (!p || !n || !ids) continue;
-      const world = mesh.computeWorldMatrix(true),
-        stride = Math.max(1, Math.floor(ids.length / 192));
-      for (let i = 0; i + 2 < ids.length && groups[category].length < 64; i += 3 * stride) {
-        const point = V.Zero(),
-          normal = V.Zero();
-        for (const id of [ids[i], ids[i + 1], ids[i + 2]]) {
-          point.addInPlace(V.FromArray(p, id * 3));
-          normal.addInPlace(V.FromArray(n, id * 3));
-        }
-        point.scaleInPlace(1 / 3);
-        normal.normalize();
-        const at = V.TransformCoordinates(point, world),
-          up = V.TransformNormal(normal, world).normalize();
-        if (up.y < 0.45 || V.Dot(up, sun) < 0.35) continue;
-        const projected = V.Project(at, M.Identity(), s.getTransformMatrix(), viewport);
-        if (
-          projected.z < 0 ||
-          projected.z > 1 ||
-          projected.x < 1 ||
-          projected.y < 1 ||
-          projected.x >= viewport.width - 1 ||
-          projected.y >= viewport.height - 1
+  const original = await page.screenshot({ path: info.outputPath(label + 'rim-lighting.png') });
+  await page.evaluate(() => {
+    const scene = window.scene,
+      rows = scene.meshes
+        .filter(
+          (m) =>
+            m.material &&
+            (m.metadata?.isTerrainChunk ||
+              m.metadata?.volumetricTerrain ||
+              m.metadata?.excavationDetail)
         )
-          continue;
-        const ray = s.createPickingRay(projected.x, projected.y, M.Identity(), camera, false),
-          hit = s.pickWithRay(ray, terrain);
-        if (hit?.pickedMesh !== mesh || !hit.pickedPoint || V.Distance(hit.pickedPoint, at) > 0.04)
-          continue;
-        const solarRay = new (ray.constructor as any)(at.add(up.scale(0.03)), sun, 40);
-        if (s.pickWithRay(solarRay, terrain)?.hit) continue;
-        groups[category].push({ x: projected.x, y: projected.y });
-      }
-    }
-    return groups;
+        .map((mesh) => ({ mesh, material: mesh.material! }));
+    const P = rows[0].material.constructor as any,
+      C = (rows[0].material as any).albedoColor.constructor;
+    const masks = [new C(0, 0, 1), new C(1, 0, 0), new C(0, 1, 0)].map((color, i) => {
+      const material = new P('QA surface ID ' + i, scene);
+      material.unlit = true;
+      material.albedoColor = color;
+      return material;
+    });
+    (window as any).__rimMask = { rows, masks };
+    for (const { mesh } of rows)
+      mesh.material =
+        masks[mesh.metadata?.excavationDetail ? 2 : mesh.metadata?.volumetricTerrain ? 1 : 0];
   });
-  const picture = await page.screenshot({ path: info.outputPath(label + 'rim-lighting.png') });
-  const brightness = await page.evaluate(
-    async ({ png, points }) => {
-      const image = new Image();
-      image.src = 'data:image/png;base64,' + png;
-      await image.decode();
-      const canvas = document.createElement('canvas');
-      canvas.width = image.width;
-      canvas.height = image.height;
-      const context = canvas.getContext('2d')!;
-      context.drawImage(image, 0, 0);
-      const pixels = context.getImageData(0, 0, image.width, image.height);
-      const average = (samples: { x: number; y: number }[]) =>
-        samples.reduce((sum, p) => {
-          const i = (Math.round(p.y) * pixels.width + Math.round(p.x)) * 4;
-          return (
-            sum +
-            0.2126 * pixels.data[i] +
-            0.7152 * pixels.data[i + 1] +
-            0.0722 * pixels.data[i + 2]
-          );
-        }, 0) / Math.max(1, samples.length);
-      return { rim: average(points.rim), native: average(points.native) };
+  let mask: Buffer;
+  try {
+    await ready(page);
+    mask = await page.screenshot({ path: info.outputPath(label + 'rim-id-mask.png') });
+  } finally {
+    await page.evaluate(() => {
+      const data = (window as any).__rimMask;
+      for (const { mesh, material } of data.rows) if (!mesh.isDisposed()) mesh.material = material;
+      for (const material of data.masks) material.dispose();
+      delete (window as any).__rimMask;
+    });
+    await ready(page);
+  }
+  const result = await page.evaluate(
+    async ({ original, mask }) => {
+      const read = async (png: string) => {
+        const image = new Image();
+        image.src = 'data:image/png;base64,' + png;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        return context.getImageData(0, 0, image.width, image.height);
+      };
+      const color = await read(original),
+        ids = await read(mask),
+        rim: number[] = [],
+        native: number[] = [];
+      const kind = (x: number, y: number) => {
+        const i = (y * ids.width + x) * 4,
+          r = ids.data[i],
+          g = ids.data[i + 1],
+          b = ids.data[i + 2];
+        return g > 50 && g > r * 1.6 && g > b * 1.6
+          ? 'rim'
+          : b > 50 && b > r * 1.6 && b > g * 1.6
+            ? 'native'
+            : '';
+      };
+      for (let y = Math.ceil(ids.height * 0.24); y < ids.height * 0.78; y++)
+        for (let x = 2; x < ids.width - 2; x++) {
+          if (x > ids.width * 0.83 && y < ids.height * 0.28) continue;
+          const category = kind(x, y);
+          if (!category) continue;
+          if (
+            category === 'rim' &&
+            [-1, 0, 1].some((dx) => [-1, 0, 1].some((dy) => kind(x + dx, y + dy) !== 'rim'))
+          )
+            continue;
+          const i = (y * color.width + x) * 4,
+            luminance =
+              0.2126 * color.data[i] + 0.7152 * color.data[i + 1] + 0.0722 * color.data[i + 2];
+          (category === 'rim' ? rim : native).push(luminance);
+        }
+      const mean = (a: number[]) => a.reduce((sum, v) => sum + v, 0) / Math.max(1, a.length);
+      rim.sort((a, b) => a - b);
+      const lit = mean(rim.slice(Math.floor(rim.length / 2))),
+        reference = mean(native);
+      return {
+        rimPixels: rim.length,
+        nativePixels: native.length,
+        rimMean: mean(rim),
+        brighterHalfRim: lit,
+        nativeMean: reference,
+        ratio: mean(rim) / Math.max(1, reference),
+      brighterHalfRatio: lit / Math.max(1, reference),
+        scope:
+          'All visible rim interiors versus native ground in the same frame; no FPS claim',
+      };
     },
-    { png: picture.toString('base64'), points }
+    { original: original.toString('base64'), mask: mask!.toString('base64') }
   );
-  const result = {
-    rimSamples: points.rim.length,
-    nativeSamples: points.native.length,
-    rimLuminance: brightness.rim,
-    nativeLuminance: brightness.native,
-    ratio: brightness.rim / Math.max(1, brightness.native),
-    points,
-  };
   fs.writeFileSync(info.outputPath(label + 'rim-lighting.json'), JSON.stringify(result, null, 2));
-  expect(points.rim.length).toBeGreaterThanOrEqual(4);
-  expect(points.native.length).toBeGreaterThanOrEqual(8);
+  expect(result.rimPixels).toBeGreaterThanOrEqual(24);
+  expect(result.nativePixels).toBeGreaterThanOrEqual(512);
   expect(
     result.ratio,
-    'Directly sunlit spoil must retain a readable material against native soil'
+    'Raised spoil must retain a readable material against native soil'
   ).toBeGreaterThan(0.22);
   return result;
 }

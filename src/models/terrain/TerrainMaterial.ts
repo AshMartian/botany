@@ -433,8 +433,10 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
               // albedo. Retain its triplanar detail in the existing warm native
               // mineral matrix instead of darkening that grayscale twice.
               float tb_wallValue = dot(tb_wallColor, vec3(0.2126, 0.7152, 0.0722));
-              vec3 tb_wallMatrix = mix(tb_sand, tb_bumpyCol, 0.55)
-                * (0.78 + 0.50 * tb_wallValue) * mix(0.91, 1.09, tb_caveNoise);
+              // Match the native ferric mineral palette without projecting its
+              // horizontal gravel image vertically down the cave walls.
+              vec3 tb_wallMatrix = mix(vec3(0.36, 0.205, 0.12), vec3(0.64, 0.40, 0.25),
+                clamp(tb_wallValue * 2.2, 0.0, 1.0)) * mix(0.91, 1.09, tb_caveNoise);
               tb_rockyCol = mix(tb_rockyCol, tb_wallMatrix, tb_cut);
               tb_grain = mix(tb_grain, tb_rockGrain, tb_cut);
               vec2 tb_dx = tb_gx.rg * 2.0 - 1.0, tb_dy = tb_gy.rg * 2.0 - 1.0, tb_dz = tb_gz.rg * 2.0 - 1.0;
