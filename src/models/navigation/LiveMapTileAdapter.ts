@@ -97,6 +97,7 @@ export class LiveMapTileAdapter {
   private hits = 0;
   private nativeLoads = 0;
   private nativeJobBytes = 0;
+  private peakNativeBaseJobBytes = 0;
   private peakNativeJobBytes = 0;
   private geometryBudgetSkips = 0;
   private requestEpoch = 0;
@@ -411,18 +412,21 @@ export class LiveMapTileAdapter {
           (t.surfaceMask?.byteLength ?? 0) +
           128;
         let jobBytes = native.reduce((sum, t) => sum + payloadBytes(t), 0);
-        if (jobBytes > this.maxSourceBytes)
-          throw new RangeError('Native map job exceeds source budget');
+        this.peakNativeBaseJobBytes = Math.max(this.peakNativeBaseJobBytes, jobBytes);
+        let geometryBytes = 0;
         for (let i = 0; i < native.length; i++) {
           const triangles = native[i].excavationTriangles;
           if (!triangles) continue;
           const count = triangles.length / 9;
           const reserve =
             triangles.byteLength + (8193 + count + Math.min(262144, count * 4096)) * 4;
-          if (jobBytes + reserve > this.maxSourceBytes) {
+          if (geometryBytes + reserve > this.maxSourceBytes) {
             native[i] = { ...native[i], excavationTriangles: undefined };
             this.geometryBudgetSkips++;
-          } else jobBytes += reserve;
+          } else {
+            geometryBytes += reserve;
+            jobBytes += reserve;
+          }
         }
         this.nativeJobBytes = jobBytes;
         this.peakNativeJobBytes = Math.max(this.peakNativeJobBytes, jobBytes);
@@ -606,7 +610,8 @@ export class LiveMapTileAdapter {
       nativeLoads: this.nativeLoads,
       nativeJobBytes: this.nativeJobBytes,
       peakNativeJobBytes: this.peakNativeJobBytes,
-      maxNativeJobBytes: this.maxSourceBytes,
+      maxNativeJobBytes: this.peakNativeBaseJobBytes + this.maxSourceBytes,
+      maxExcavationJobBytes: this.maxSourceBytes,
       geometryBudgetSkips: this.geometryBudgetSkips,
       disposed: this.disposed,
       ...this.source.invalidationDiagnostics?.(),
