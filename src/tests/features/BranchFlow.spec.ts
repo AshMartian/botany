@@ -180,6 +180,7 @@ it('joins explicitly connected extractors to supply the same tank', () => {
     line('pipe', 'p1', 'p2', undefined, 'water'),
     line('pipe', 'p2', 'tank', undefined, 'water'),
   ];
+  expect(quoteLine(lines[0], sites, []).issue).toBe('');
   const c = routeWater(sites, {}, 1, {}, {}, 1, true, {}, undefined, {}, 2, lines);
   expect(c.get('p1')!.drawn + c.get('p2')!.drawn).toBeCloseTo(0.2);
   expect(c.get('tank')!.storedDelta).toBeCloseTo(0.2);
