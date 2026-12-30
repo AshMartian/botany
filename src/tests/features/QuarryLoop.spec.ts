@@ -68,7 +68,7 @@ async function load() {
 beforeEach(async () => {
   localStorage.clear();
   strokes = 0;
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   await load();
   const inventory = await openDB('game-inventory');
   await inventory.clear('player-inventories');
