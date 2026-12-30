@@ -239,7 +239,16 @@ function toolKeys(event: KeyboardEvent) {
     event.stopPropagation();
     buttons[next]?.focus();
   }
-  if (event.key === 'Tab') closeTools(false);
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    closeTools(false);
+    void nextTick(() => {
+      const next = event.shiftKey
+        ? toolsTrigger.value
+        : toolbar.value?.querySelector<HTMLButtonElement>(':scope > button:last-child');
+      next?.focus();
+    });
+  }
 }
 const blueprint = ref(entry.blueprintId ?? 'replicator_01'),
   padId = 'terrain_pad_01';

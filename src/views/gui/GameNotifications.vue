@@ -74,7 +74,7 @@ const stack = ref<HTMLElement>();
 const slots = ref(1);
 type DisplayNotice = Notice & { members: number[]; grouped: boolean };
 // Keep individual event records and journal destinations. A burst earns one
-// surface, not one card per completion; opening it shows the completed list.
+// surface, not one card per completion; opening it shows the quest journal.
 const shown = computed<DisplayNotice[]>(() => {
   const first = notices.queue[0];
   if (props.defer || !slots.value || !first) return [];

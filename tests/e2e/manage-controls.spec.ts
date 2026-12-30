@@ -113,6 +113,14 @@ for (const screen of [
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(tools).toBeFocused();
+    await tools.tap();
+    await page.keyboard.press('Tab');
+    await expect(menu).toBeHidden();
+    await expect(world.getByRole('button', { name: 'Done', exact: true })).toBeFocused();
+    await tools.tap();
+    await page.keyboard.press('Shift+Tab');
+    await expect(menu).toBeHidden();
+    await expect(tools).toBeFocused();
     await chooseWorldTool(page, 'Wire', true);
     await world.locator(`[data-pin="${ids.solar}"]`).tap();
     const source = world.getByRole('combobox', { name: 'Line source', exact: true });
