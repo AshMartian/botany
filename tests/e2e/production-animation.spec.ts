@@ -117,6 +117,59 @@ test('production drives articulated fabrication, refining and water extraction, 
     mini: { itemId: 'wire', fallback: false },
     sparks: true,
   });
+  const parked = await page.evaluate(async () => {
+    const bm = '/src/models/building/BuildingModel.ts',
+      br = '/src/models/building/BuildRegistry.ts',
+      rp = '/src/models/building/ProductionRig.ts';
+    const { createBuildingModel } = await import(bm),
+      { BuildRegistry } = await import(br),
+      { printArmFor } = await import(rp);
+    const w = window as any,
+      preview = await createBuildingModel(
+        BuildRegistry.getById('replicator_01'),
+        'preview_animation_qa',
+        w.scene
+      );
+    const rig = printArmFor(preview),
+      V = rig.root.position.constructor;
+    const tip = V.TransformCoordinates(new V(0, -0.33, 0), rig.wrist.computeWorldMatrix(true));
+    const local = V.TransformCoordinates(
+      tip,
+      rig.root.parent.computeWorldMatrix(true).clone().invert()
+    );
+    const result = {
+      source: preview.metadata.modelSource,
+      tip: local.asArray(),
+      sparks: rig.sparks.isEnabled(),
+    };
+    w.animationQA.preview = preview;
+    preview.position.copyFrom(
+      w.scene.getTransformNodeByName('placed_' + w.animationQA.printer + '_root').position
+    );
+    preview.position.z -= 2;
+    return result;
+  });
+  expect(parked.source).toBe('prefab');
+  expect(parked.tip[0]).toBeCloseTo(0.248, 3);
+  expect(parked.tip[1]).toBeCloseTo(1.17, 3);
+  expect(parked.tip[2]).toBeCloseTo(0, 3);
+  expect(parked.sparks).toBe(false);
+  await page.evaluate(() => {
+    const w = window as any,
+      q = w.animationQA,
+      preview = q.preview,
+      camera = w.scene.getCameraByName('defaultCamera');
+    camera.setTarget(preview.position.clone().addInPlaceFromFloats(0, 1.05, 0));
+    camera.alpha = -Math.PI / 2 - 0.45;
+    camera.beta = 1.12;
+    camera.radius = innerWidth < 500 ? 4.5 : 3.2;
+    w.scene.activeCamera = camera;
+  });
+  await page.waitForTimeout(200);
+  await captureUi(page, info, 'printer-prefab-preview.png');
+  await page.evaluate(() => {
+    (window as any).animationQA.preview.dispose(false);
+  });
   const first = await sample();
   await page.waitForTimeout(500);
   const moved = await sample();
@@ -210,4 +263,120 @@ test('production drives articulated fabrication, refining and water extraction, 
     contentType: 'application/json',
   });
   expect(errors).toEqual([]);
+});
+
+test('print models reuse prefab and procedural sources and a direct refinery pump runs during credit accumulation', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name !== 'desktop',
+    'Source and throughput check is independent of viewport.'
+  );
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 60000 }
+  );
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  const models = await page.evaluate(async () => {
+    const path = '/src/services/PrintedItem.ts',
+      { createPrintedItem } = await import(path),
+      w = window as any;
+    const result = [];
+    for (const id of ['pickaxe', 'water_extractor_kit', 'iron']) {
+      const model = await createPrintedItem(id, w.scene);
+      result.push({
+        id,
+        ...model.metadata,
+        interactive: model.getChildMeshes().some((m: any) => m.isPickable || m.checkCollisions),
+      });
+      model.dispose(false);
+    }
+    return result;
+  });
+  expect(models).toMatchObject([
+    { id: 'pickaxe', fallback: false, interactive: false },
+    { id: 'water_extractor_kit', fallback: false, interactive: false },
+    { id: 'iron', fallback: true, interactive: false },
+  ]);
+  for (const model of models)
+    expect(Math.max(model.width, model.height, model.depth)).toBeCloseTo(0.42, 3);
+  await page.evaluate(async () => {
+    const bp = '/src/stores/buildingStore.ts',
+      pp = '/src/stores/productionStore.ts',
+      mp = '/src/stores/machineStore.ts',
+      cp = '/src/stores/colonyStore.ts',
+      ip = '/src/models/machines/Irrigation.ts';
+    const b = (await import(bp)).useBuildingStore(),
+      p = (await import(pp)).useProductionStore(),
+      m = (await import(mp)).useMachineStore(),
+      c = (await import(cp)).useColonyStore(),
+      { surveySite } = await import(ip),
+      w = window as any,
+      d = w.__GAME_DEBUG__;
+    const pump = d.placeBuildingNearPlayer('water_extractor_01', 3, 6),
+      well = b.placedBuildings.find((s: any) => s.id === pump);
+    for (let i = 0; i < 6 && surveySite(well, c.data.spent, c.waterContext()).left < 10; i++)
+      well.position.x += 12;
+    const foot = w.scene.meshes.find((n: any) => n.name.startsWith('playerFoot_')),
+      dx = well.position.x - foot.position.x;
+    const refinery = d.placeBuildingNearPlayer('refinery_01', dx + 4, 6),
+      wind = d.placeBuildingNearPlayer('wind_turbine_01', dx, 16);
+    await b.saveIrrigation([pump, refinery, wind]);
+    await p.load();
+    if (
+      !(await p.transact(({ production }: any) => {
+        production.units[refinery] = {
+          stock: { regolith: 30 },
+          recipeId: 'refine_iron',
+          batches: 1,
+          progress: 0,
+          refinery: { goal: 'iron', auto: false, allowRegolith: true },
+        };
+        production.lines = [
+          {
+            id: 'direct-water',
+            sections: 1,
+            fast: false,
+            kind: 'pipe',
+            from: pump,
+            to: refinery,
+            item: 'water',
+            bends: [],
+            reserve: 0,
+            paused: false,
+            progress: 0,
+          },
+        ];
+        return '';
+      }))
+    )
+      throw Error(p.message);
+    w.directQA = { pump, refinery, p, m, c };
+  });
+  const sample = () =>
+    page.evaluate(() => {
+      const w = window as any,
+        q = w.directQA,
+        drive = w.scene.getTransformNodeByName('placed_' + q.pump + '_pump_drive');
+      return {
+        credit: q.p.data.units[q.pump]?.waterExtractionCredit ?? 0,
+        state: drive?.metadata?.mechanismActivity,
+        phase: drive?.metadata?.mechanismPhase,
+        water: q.p.data.units[q.refinery]?.stock.water ?? 0,
+        produced: q.c.data.waterProduced[q.pump] ?? 0,
+      };
+    });
+  await expect.poll(sample, { timeout: 20000 }).toMatchObject({ state: 'active' });
+  const first = await sample();
+  await page.waitForTimeout(200);
+  const next = await sample();
+  expect(next.phase).toBeGreaterThan(first.phase);
+  await expect.poll(sample, { timeout: 20000 }).toMatchObject({ water: 1, produced: 1 });
+  await info.attach('direct-pump-and-models', {
+    body: JSON.stringify({ models, first, next, delivered: await sample() }, null, 2),
+    contentType: 'application/json',
+  });
 });

@@ -107,3 +107,47 @@ it('freezes mechanical movement and removes working effects when paused, and rel
   expect(scene.getTransformNodeByName('print_preview_wire')).toBeNull();
   animator.dispose();
 });
+
+it('parks a rebound glTF-style arm over the same bed as the procedural preview', () => {
+  const authored = createProceduralBuilding('replicator', 'export', scene);
+  const imported = authored.clone('asset-preview', null, false)!;
+  for (const mesh of imported.getChildMeshes())
+    if (mesh.name.endsWith('_print_sparks')) mesh.dispose();
+  const rig = printArmFor(imported)!;
+  rig.wrist.computeWorldMatrix(true);
+  const tip = Vector3.TransformCoordinates(new Vector3(0, -0.33, 0), rig.wrist.getWorldMatrix());
+  expect(Vector3.Distance(tip, new Vector3(0.248, 1.17, 0))).toBeLessThan(0.001);
+  expect(rig.sparks.isEnabled()).toBe(false);
+});
+
+it('shows a finished miniature, replaces recipes and cleans up a pending preview on removal', async () => {
+  createProceduralBuilding('replicator', 'placed_printer', scene);
+  const animator = productionAnimator(scene);
+  const site = { id: 'printer', blueprintId: 'replicator_01', position: { x: 0, y: 0, z: 0 } };
+  const unit: ProductionUnit = {
+    stock: { wire: 3 },
+    recipeId: 'craft_wire',
+    batches: 0,
+    progress: 0,
+    status: 'Batch order complete',
+  };
+  animator.update(site, unit, { state: 'idle', rate: 0 }, 0.1);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  animator.update(site, unit, { state: 'idle', rate: 0 }, 0.1);
+  const complete = scene.getTransformNodeByName('print_preview_wire')!;
+  expect(complete.isEnabled()).toBe(true);
+  expect(
+    printArmFor(scene.getTransformNodeByName('placed_printer_root')!)!.root.metadata.printFraction
+  ).toBe(1);
+  animator.update(
+    site,
+    { ...unit, recipeId: 'craft_maintenance_kit', batches: 1, status: 'Processing' },
+    { state: 'active', rate: 1 },
+    0.1
+  );
+  expect(complete.isDisposed()).toBe(true);
+  animator.retain(new Set());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(scene.getTransformNodeByName('print_preview_maintenance_kit')).toBeNull();
+  animator.dispose();
+});

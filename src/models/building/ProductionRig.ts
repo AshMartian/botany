@@ -53,6 +53,7 @@ export function printArmFor(root: TransformNode): PrintArm | undefined {
   const rig = { root: drive, upper, fore, wrist, sparks, matrices };
   arms.set(drive, rig);
   arms.set(root, rig);
+  posePrintArm(rig, new Vector3(0.248, 1.17, 0), 0, false);
   return rig;
 }
 const L1 = 0.788,
