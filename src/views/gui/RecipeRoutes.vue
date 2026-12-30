@@ -29,7 +29,7 @@ const inputs = computed(() => Object.entries(recipeInputs(props.recipeId)));
       <span>{{ draft ? 'Draft routing' : 'Routing' }}</span
       ><InfoTooltip
         label="Routing information"
-        text="Set a batch order or a repeat recipe to start production. Feed selects an input; Send selects one output. Route every co-product to keep the line moving. These controls open the existing route editor without moving inventory."
+        text="Feed connects an input. Send connects an output. Route every co-product to keep the line moving."
       />
     </header>
     <div v-for="[item, quantity] in inputs" :key="item" class="route-row" :data-resource="item">

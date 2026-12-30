@@ -35,7 +35,7 @@ export const useRecoveryStore = defineStore('recovery', {
           );
         if (stopInUse(p.data, id))
           throw new Error('Wait for the hauler to exit the road and finish its delivery first.');
-        const blocker = goalRemovalBlock(p.data.units[id]);
+        const blocker = goalRemovalBlock(p.data, id);
         if (blocker) throw Error(blocker);
         if (!p.canDismantle(id))
           throw new Error(
@@ -72,7 +72,7 @@ export const useRecoveryStore = defineStore('recovery', {
               if (dependsOn(production, id)) throw Error('Remove planned connections first.');
               if (stopInUse(production, id)) throw new Error('This stop is in use by a hauler.');
               const unit = production.units[id];
-              const blocked = goalRemovalBlock(unit);
+              const blocked = goalRemovalBlock(production, id);
               if (blocked) throw Error(blocked);
               if (unit?.bays?.some(Boolean) || unit?.belts?.length || usedCapacity(unit))
                 throw Error('Remove machines, belts and stock before dismantling.');

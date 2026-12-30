@@ -11,6 +11,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import IconSelect from './IconSelect.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import QuantityControl from './QuantityControl.vue';
+import StorageTargets from './StorageTargets.vue';
 import StockView from './StockView.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -344,6 +345,14 @@ function moveSelected() {
     />
     <template v-if="!arranging">
       <div class="feedback" data-testid="storage-transfer-hint">
+        <button
+          v-if="compact && hasSelection && (source === 'withdraw' ? !!stock[item] : !!selectedPack)"
+          type="button"
+          class="move-selected"
+          :disabled="saving || !limits[source] || (source === 'deposit' && !selectedPack)"
+          @click="moveSelected"
+        >{{ selectedMoveLabel }}</button>
+        <StorageTargets v-if="warehouse" :id="site.id" :selected="compact && !hasSelection ? undefined : item" />
         <button v-if="!compact" class="bulk" type="button" @click="bulk">
           <WorldBuildIcon name="transfer" />Bulk transfer
         </button>
@@ -357,10 +366,7 @@ function moveSelected() {
           }}</span>
         </template>
       </div>
-      <template v-if="compact">
-        <button v-if="hasSelection && (source === 'withdraw' ? !!stock[item] : !!selectedPack)" type="button" class="move-selected" :disabled="saving || !limits[source] || (source === 'deposit' && !selectedPack)" @click="moveSelected">{{ selectedMoveLabel }}</button>
-      </template>
-      <div v-else ref="controls" class="controls" role="group" aria-label="Bulk transfer">
+      <div v-if="!compact" ref="controls" class="controls" role="group" aria-label="Bulk transfer">
         <IconSelect
           :model-value="item"
           :label="compact ? 'Transfer item' : 'Resource'"

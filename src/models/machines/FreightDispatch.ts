@@ -1,4 +1,11 @@
-import { goalBelt, goalInputs, goalReserve } from './GoalFreight';
+import {
+  goalBelt,
+  goalBeltAllows,
+  goalInputs,
+  goalReserve,
+  manualGoalLimit,
+  storageGoal,
+} from './GoalFreight';
 import { goalRoutes, type GoalRoute } from './GoalRoutes';
 import { REFINERY, refineryIntake } from './Refinery';
 import { atmosphericProcess } from './AtmosphericProcessing';
@@ -169,9 +176,9 @@ function commitments(
     add(space, id, count);
   };
   const trucks = [...live.values()].filter((s) => s.blueprintId === 'hauler_01' && s.id !== ownId);
-  for (const truck of trucks) {
-    const u = state.units[truck.id];
-    if (u?.cargo && u.destinationId) reserve(u.destinationId, u.cargo.itemId, u.cargo.quantity);
+  // Loaded trucks still own real cargo even outside the local site list.
+  for (const u of Object.values(state.units)) {
+    if (u.cargo && u.destinationId) reserve(u.destinationId, u.cargo.itemId, u.cargo.quantity);
   }
   for (const trade of Object.values(state.trades ?? {})) {
     if (!trade.enabled || trade.phase === 'complete') continue;
@@ -200,7 +207,9 @@ function commitments(
     if (!dest || !live.has(u.sourceId)) continue;
     const source = key(u.sourceId, u.itemId);
     const q = Math.min(
-      u.autopilot ? (u.dispatchQuantity ?? 0) : ROVER_DRIVE.loadSize,
+      u.autopilot
+        ? (u.dispatchQuantity ?? 0)
+        : Math.min(ROVER_DRIVE.loadSize, manualGoalLimit(state, u) ?? Infinity),
       (state.units[u.sourceId]?.stock[u.itemId] ?? 0) - (outgoing.get(source) ?? 0),
       workAt(state, dest.id)
         ? ROVER_DRIVE.loadSize
@@ -243,8 +252,15 @@ function connections(
     paths.set(slot, next);
   };
   for (const site of live.values()) {
-    if (site.blueprintId !== 'hauler_01') continue;
     const u = state.units[site.id];
+    // A rover-fed goal depot is also an output depot for downstream jobs.
+    if (u?.goal?.storage) {
+      const item = CraftingRegistry.getById(u.goal.recipeId)?.outputItemId;
+      const store = live.get(u.goal.storage.id);
+      if (item && store && depot(store) && (power?.(store) ?? 1) > 0)
+        outputDepots.add(key(store.id, item));
+    }
+    if (site.blueprintId !== 'hauler_01') continue;
     if (u?.sourceId && u.itemId && u.destinationId && !u.autopilot)
       link(u.sourceId, u.itemId, u.destinationId);
   }
@@ -257,6 +273,7 @@ function connections(
         ? productionItemIds().filter((item) => beltAccepts(b.blueprintId, item))
         : [line.item];
     for (const item of items) {
+      if (!goalBeltAllows(state, line, item)) continue;
       outlets.add(key(line.from, item));
       const target = key(line.to, item);
       const inputs = inputBelts.get(target) ?? [];
@@ -354,7 +371,9 @@ export function freightDispatch(
         item,
         recipe: 'Production goal',
         routes,
-        next: Math.min(total, previous?.next ?? total),
+        // A storage target can be filled one slot at a time. Only a
+        // processor needs room for an entire batch before the first trip.
+        next: depot(site) ? 0 : Math.min(total, previous?.next ?? total),
         total,
       });
     }
@@ -399,7 +418,11 @@ export function freightDispatch(
       if (!target) continue;
       const id = key(target.id, item);
       const total = expected(target, item) + remaining;
-      if ((needs.get(id)?.total ?? 0) < total)
+      const existing = needs.get(id);
+      if (
+        !(existing?.routes && existing.total > expected(target, item)) &&
+        (existing?.total ?? 0) < total
+      )
         needs.set(id, {
           site: target,
           item,
@@ -426,7 +449,10 @@ export function freightDispatch(
           goalInputs(state.units[source.id], item)
         );
       const scoped = !pickup(source, item);
-      const reserved = goalReserve(goals, source.id, item);
+      // Keep batch surplus on the bench even when the target is full.
+      const reserved = storageGoal(state.units[source.id], item)
+        ? Infinity
+        : goalReserve(goals, source.id, item);
       if (
         available <= 0 ||
         (scoped &&
@@ -461,7 +487,12 @@ export function freightDispatch(
     skipped = false;
   for (const [id, { site, item, recipe, next, total, collection, routes }] of needs) {
     if (truck?.goalHaul && !routes) continue;
-    const stock = expected(site, item);
+    // A scheduled pickup may never leave. Only replenish storage after
+    // the goods have actually been removed, crediting all inbound loads.
+    const stock =
+      routes && depot(site)
+        ? (state.units[site.id]?.stock[item] ?? 0) + (incoming.get(id) ?? 0)
+        : expected(site, item);
     let short = total - stock;
     if (short <= 0) continue;
     // A depot may feed several factories. Allocate its projected inventory

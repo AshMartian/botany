@@ -23,6 +23,7 @@ import QuantityControl from './QuantityControl.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
+import StorageGoalPanel from './StorageGoalPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
 
 const props = defineProps<{ site: { id: string; blueprintId: string } }>();
@@ -86,10 +87,18 @@ const choice = computed(() =>
 const selected = computed(() => CraftingRegistry.getById(choice.value));
 const live = computed(() => (unit.value?.batches ? unit.value.recipeId : undefined));
 const extraOrders = ref(false);
-watch([() => props.site.id, () => !!goal.value?.remaining], () => {
+const hasGoal = computed(() => !!(goal.value?.storage || goal.value?.remaining));
+const stockMode = computed({
+  get: () => !hasGoal.value && !!inspector.session(props.site.id).stockMode,
+  set: (value: boolean) => {
+    inspector.session(props.site.id).stockMode = value;
+  },
+});
+watch(hasGoal, () => {
+  stockMode.value = false;
   extraOrders.value = false;
 });
-const showDraft = computed(() => !goal.value?.remaining || extraOrders.value);
+const showDraft = computed(() => !hasGoal.value || extraOrders.value);
 const borrowed = computed(() =>
   refinery.value && unit.value?.supplyFor && live.value
     ? CraftingRegistry.getById(live.value)
@@ -184,7 +193,11 @@ function remember(value: string | number | boolean) {
 </script>
 <template>
   <section class="orders" :data-testid="refinery ? 'refinery-panel' : 'replicator-orders'">
-    <div v-if="goal && target" class="route-row goal" data-testid="production-goal">
+    <div
+      v-if="goal && target && !goal.storage"
+      class="route-row goal"
+      data-testid="production-goal"
+    >
       <ResourceItemIcon :item="target.outputItemId" decorative />
       <span
         ><strong
@@ -198,6 +211,20 @@ function remember(value: string | number | boolean) {
         {{ goal.remaining ? 'Stop goal' : 'Dismiss' }}
       </button>
     </div>
+    <p v-if="notice && (failed || !hasGoal)" role="status" :class="{ error: failed }">
+      {{ notice }}
+    </p>
+    <StorageGoalPanel
+      v-if="goal?.storage && target"
+      :owner="site.id"
+      :recipe="target.id"
+      @stop="
+        commit(() => p.setProductionGoal(site.id), 'Restocking stopped. Running batches finish.')
+      "
+      :locked="locked"
+      :repeat="repeat?.name"
+      :item="target.outputItemId"
+    />
     <small v-if="borrowed">
       Replicator goal · {{ name(outputMetal) }} · then {{ name(settings.goal) }}
     </small>
@@ -248,7 +275,7 @@ function remember(value: string | number | boolean) {
       >
     </template>
     <button
-      v-else-if="goal?.remaining"
+      v-else-if="hasGoal"
       class="extra-orders"
       :aria-expanded="extraOrders"
       @click="extraOrders = !extraOrders"
@@ -266,7 +293,23 @@ function remember(value: string | number | boolean) {
       :disabled="locked"
       @change="remember"
     />
-    <template v-if="showDraft && (!refinery || !settings.auto)">
+    <div class="toggle" v-if="!refinery && !hasGoal">
+      <button :aria-pressed="!stockMode" @click="stockMode = false">
+        <WorldBuildIcon :name="!stockMode ? 'check' : 'supply'" />Batch orders
+      </button>
+      <button :aria-pressed="stockMode" @click="stockMode = true">
+        <WorldBuildIcon :name="stockMode ? 'check' : 'cargo'" />Keep stocked
+      </button>
+    </div>
+    <StorageGoalPanel
+      v-if="stockMode && selected"
+      :owner="site.id"
+      :recipe="selected.id"
+      :locked="locked"
+      :repeat="repeat?.name"
+      :item="selected.outputItemId"
+    />
+    <template v-if="showDraft && !stockMode && (!refinery || !settings.auto)">
       <QuantityControl
         compact
         v-model="draft.batches"
@@ -278,7 +321,7 @@ function remember(value: string | number | boolean) {
       />
       <div class="toggle">
         <button
-          v-if="!refinery && !goal?.remaining"
+          v-if="!refinery && !hasGoal"
           class="primary"
           :disabled="locked || !countValid || !selected"
           aria-describedby="goal-hint"
@@ -294,7 +337,7 @@ function remember(value: string | number | boolean) {
           <WorldBuildIcon name="add" />{{ live || refinery ? 'Add to queue' : 'Save order' }}
         </button>
         <button
-          v-if="!refinery && unit?.repeatRecipe !== choice"
+          v-if="!refinery && !goal?.storage && unit?.repeatRecipe !== choice"
           :disabled="locked || !selected"
           @click="commit(() => p.setRepeatRecipe(site.id, choice))"
         >
@@ -302,20 +345,19 @@ function remember(value: string | number | boolean) {
         </button>
       </div>
     </template>
-    <small v-if="!refinery && !goal?.remaining" id="goal-hint"
+    <small v-if="!refinery && !hasGoal && !stockMode" id="goal-hint"
       >Goals use Terr-C, automatic refineries, belts and idle Terr-D.</small
     >
-    <div v-if="!refinery && repeat && showDraft" class="toggle">
-      <small>Repeating when idle · {{ repeat.name }}</small
+    <div v-if="!refinery && repeat && showDraft && !stockMode" class="toggle">
+      <small
+        >{{ goal?.storage ? 'Repeat paused during restocking' : 'Repeating when idle' }} ·
+        {{ repeat.name }}</small
       ><button :disabled="locked" @click="commit(() => p.setRepeatRecipe(site.id))">
         Stop repeat
       </button>
     </div>
-    <p v-if="notice && (failed || !goal?.remaining)" role="status" :class="{ error: failed }">
-      {{ notice }}
-    </p>
     <ProductionFlow
-      v-if="live || (showDraft && selected)"
+      v-if="live || (showDraft && selected && !stockMode)"
       :recipe-id="live || choice"
       :unit="unit"
       :running="unit?.status === 'Processing'"
@@ -375,12 +417,12 @@ function remember(value: string | number | boolean) {
       </div>
     </template>
     <RecipeRoutes
-      v-else-if="routeRecipe"
+      v-else-if="routeRecipe && !stockMode"
       :recipe-id="routeRecipe"
       :stock="stock"
       :loads="Object.fromEntries(feeds.map((f) => [f.id, f.load]))"
       :disabled="locked"
-      :draft="live !== routeRecipe"
+      :draft="showDraft && live !== routeRecipe"
       @route="(id, inbound) => $emit('connect', 'belt', !inbound, id)"
       @load="(id, n) => transfer(id, n, 'deposit')"
     />
