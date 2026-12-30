@@ -266,6 +266,7 @@ it('reports a passive tank as available when the refinery runs without grid powe
     stored: { tank: 2.5 },
     disabled: {},
     circuits: routes,
+    siteEfficiency: new Map([['tank', 0]]),
   }).machines.get('tank');
   expect(reading).toMatchObject({ state: 'ready', label: '2.5 L' });
   expect(reading?.detail).toContain('Passive storage');

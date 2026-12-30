@@ -336,9 +336,13 @@ export function automationFlow({
     const { id, blueprintId: type } = s,
       unit = data.units[id],
       status = unit?.status ?? '',
-      c = circuits.get(id);
+      circuit = circuits.get(id),
+      c = circuit && {
+        ...circuit,
+        status: waterHubStatus(id, type, circuit, data.lines) ?? circuit.status,
+      };
     const spec = MachineRegistry.get(type);
-    if (!disabled[id] && siteEfficiency?.get(id) === 0)
+    if (!disabled[id] && type !== TANK && type !== PIPE && siteEfficiency?.get(id) === 0)
       return blocked('No allocation', 'Check upstream power split and priority.');
     const demand = spec ? getMachineDemandKw(spec) : 0,
       generation = spec ? getMachineGenerationKw(spec) : 0;
@@ -362,23 +366,22 @@ export function automationFlow({
     )
       return power();
     if (c) {
-      const waterStatus = waterHubStatus(id, type, c, data.lines) ?? c.status;
       const storage =
         type === TANK ? (stored[id] ?? 0).toFixed(1) + ' / ' + CAPACITY + ' L · ' : '';
-      if (/No |offline|Dry/.test(waterStatus))
+      if (/No |offline|Dry/.test(c.status))
         return blocked(
-          waterStatus,
+          c.status,
           storage +
-            (waterStatus === 'Dry lens'
+            (c.status === 'Dry lens'
               ? 'Relocate the pump to fresh ice.'
               : 'Check power, the water source and selected inlet.'),
           c.source?.id
         );
       const flow = type === PIPE ? (throughput.get(id) ?? 0) : c.litresPerMinute;
       return reading(
-        flow || waterStatus === 'Supplying refinery' ? 'running' : 'ready',
-        flow ? rate(flow) : type === TANK ? (stored[id] ?? 0).toFixed(1) + ' L' : waterStatus,
-        storage + (flow && waterStatus === 'Idle' ? 'Supplying storage' : waterStatus)
+        flow || c.status === 'Supplying refinery' ? 'running' : 'ready',
+        flow ? rate(flow) : type === TANK ? (stored[id] ?? 0).toFixed(1) + ' L' : c.status,
+        storage + (flow && c.status === 'Idle' ? 'Supplying storage' : c.status)
       );
     }
     const used = unit ? usedCapacity(unit) : 0,
