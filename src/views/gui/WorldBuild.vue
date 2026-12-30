@@ -570,6 +570,9 @@ const orders = computed(() =>
     'line' in o ? find(o.line.from) && find(o.line.to) : find(o.building.id)
   )
 );
+const colonyOverview = computed(
+  () => mode.value === 'inspect' && !station.value && !tracking.value && !orders.value.length
+);
 const priority = computed(() => new Map(orders.value.map((o, i) => [orderId(o), i + 1])));
 const queuePanel = ref<InstanceType<typeof ConstructionQueue>>();
 const tracker = ref<InstanceType<typeof SupplyTracker>>();
@@ -948,9 +951,24 @@ const callouts = computed(() => {
         rx: 6,
         ry: 5,
       });
-  const lower = stacked && !minimized.value ? h * 0.47 : h - 70;
+  const lower = stacked && !minimized.value && !colonyOverview.value ? h * 0.47 : h - 70;
   const upper = (toolbar.value?.getBoundingClientRect().bottom ?? (small ? 120 : 76)) + 6;
-  return layoutLabels(markers, width, upper, Math.max(upper + 44, lower), touch ? 44 : 30);
+  const card = colonyOverview.value ? commandPanel.value?.getBoundingClientRect() : undefined;
+  return layoutLabels(
+    markers,
+    width,
+    upper,
+    Math.max(upper + 44, lower),
+    touch ? 44 : 30,
+    card
+      ? {
+          x: card.x + card.width / 2,
+          y: card.y + card.height / 2,
+          rx: card.width / 2,
+          ry: card.height / 2,
+        }
+      : undefined
+  );
 });
 function cancelPlacement() {
   buildings.cancelPlacement();
@@ -2128,6 +2146,7 @@ watch(
 );
 // The optical centre follows the visible inspector. Keep the canvas full bleed.
 function workingWidth() {
+  if (colonyOverview.value && !flowOpen.value) return 1;
   if ((sharedInspector.value || featureInspector.value) && inspectorSession.value?.collapsed)
     return 1;
   const panel = flowOpen.value
@@ -2137,7 +2156,7 @@ function workingWidth() {
   // The hidden command panel shares the catalog's inset, even during fly-in and drag.
   return (panel.getBoundingClientRect().left - 12) / innerWidth;
 }
-watch([mode, floorOpen, marketOpen, flowOpen], resize, { flush: 'post' });
+watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview], resize, { flush: 'post' });
 async function manageFromFlow(id: string) {
   inspect(id);
   await nextTick();
@@ -2660,6 +2679,7 @@ onBeforeUnmount(() => {
       class="glass command-panel"
       ref="commandPanel"
       :class="{
+        'colony-overview': colonyOverview,
         expanded: sharedInspector || featureInspector ? inspectorSession?.expanded : dockExpanded,
         minimized: sharedInspector || featureInspector ? inspectorSession?.collapsed : minimized,
       }"
@@ -2668,7 +2688,7 @@ onBeforeUnmount(() => {
       data-testid="command-panel"
     >
       <div
-        v-if="!sharedInspector && !featureInspector && !routing"
+        v-if="!colonyOverview && !sharedInspector && !featureInspector && !routing"
         class="dock-bar"
         :class="{ 'design-header': designHeader }"
       >
@@ -2742,7 +2762,9 @@ onBeforeUnmount(() => {
       </div>
       <div
         v-else-if="
-          !tracking && (mode !== 'inspect' || !station || message || cameraMode !== 'pick')
+          !tracking &&
+          (!colonyOverview || message || cameraMode !== 'pick') &&
+          (mode !== 'inspect' || !station || message || cameraMode !== 'pick')
         "
         class="row prompt"
         :class="{ 'design-instruction': designHeader }"
@@ -2942,7 +2964,10 @@ onBeforeUnmount(() => {
           </template>
         </BuildingInspector>
         <div v-else class="row">
-          <FactoryPowerSummary />
+          <FactoryPowerSummary
+            :dashboard="colonyOverview"
+            :hint="!sites.length ? 'Choose Structures to begin.' : undefined"
+          />
         </div>
       </template>
       <div class="haul-editor" v-if="mode === 'haul'">
@@ -4724,5 +4749,38 @@ footer :deep(.row + .row),
   min-height: 0;
   flex: 1;
   overflow: auto;
+}
+</style>
+
+<style scoped>
+#level .world > footer.command-panel.colony-overview {
+  top: max(90px, var(--panel-top, 90px));
+  bottom: auto;
+  width: 320px;
+  max-height: calc(100dvh - 170px - env(safe-area-inset-bottom));
+  border-color: #4b7887;
+  background: linear-gradient(135deg, #112e3a, #0c202c 75%);
+}
+#level .world > .command-panel.colony-overview > .row:not(.prompt) {
+  display: block;
+  margin: 0;
+}
+@media (orientation: portrait) and (max-width: 820px) {
+  #level .world > footer.command-panel.colony-overview {
+    top: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    bottom: calc(66px + env(safe-area-inset-bottom));
+    width: min(360px, calc(100% - 16px));
+    max-height: calc(100dvh - 210px - env(safe-area-inset-bottom));
+  }
+}
+@media (orientation: landscape) and (max-height: 460px) {
+  #level .world > footer.command-panel.colony-overview {
+    top: max(68px, var(--panel-top, 68px));
+    width: 280px;
+    max-height: calc(100dvh - 140px);
+  }
 }
 </style>
