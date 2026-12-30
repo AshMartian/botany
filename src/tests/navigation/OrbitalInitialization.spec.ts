@@ -140,6 +140,8 @@ it('disarms a failed renderer so the 2D fallback and close/reopen do not touch d
     false
   );
   expect(view.queryByText('One planet. Every place you build.')).toBeNull();
+  expect(view.container.querySelector('.planet-canvas')?.getAttribute('aria-hidden')).toBe('true');
+  expect(view.container.querySelector('.planet-canvas')?.getAttribute('tabindex')).toBe('-1');
   await fireEvent.click(view.getByRole('button', { name: 'Open surface survey' }));
   await waitFor(() =>
     expect(view.getByTestId('fallback-surface').getAttribute('aria-hidden')).toBe('false')

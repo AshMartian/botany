@@ -48,8 +48,8 @@
             'is-active': mode === 'planet' && !renderError,
             'is-backdrop': mode === 'surface' && rendererReady && !surfaceCovered,
           }"
-          :aria-hidden="mode !== 'planet'"
-          :tabindex="mode === 'planet' ? 0 : -1"
+          :aria-hidden="mode !== 'planet' || !!renderError"
+          :tabindex="mode === 'planet' && !renderError ? 0 : -1"
           aria-label="Mars globe. Drag to orbit, scroll to zoom, click to select a destination."
         />
         <SurfaceSurvey
