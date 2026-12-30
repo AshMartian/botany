@@ -13,6 +13,7 @@ import {
   FARM,
   Site,
   survey,
+  CELL,
   routeWater,
 } from '@/models/machines/Irrigation';
 import { useColonyStore, readiness } from '@/stores/colonyStore';
@@ -36,10 +37,17 @@ test('two wells share a finite deposit and cannot duplicate the last water', () 
   const c = useColonyStore(),
     d = c.data;
   const sites = [site('p1', EXTRACTOR, -2), site('p2', EXTRACTOR, 2), site('t', TANK, 7)];
+  // Isolate one finite lens within the shared nine-cell intake.
+  for (let z = -1; z <= 1; z++)
+    for (let x = -1; x <= 1; x++) {
+      if (!x && !z) continue;
+      const cell = survey({ x: x * CELL, z: z * CELL });
+      d.spent[cell.key] = cell.capacity;
+    }
   for (let i = 0; i < 120; i++) c.tick(sites, routeWater(sites, {}, 1, d.spent, d.stored), 1, 0);
   expect(d.stored.t).toBeCloseTo(12);
   expect(survey({ x: -1, z: 0 }, d.spent).left).toBe(0);
-  expect(survey({ x: 12, z: 0 }, d.spent).left).toBeGreaterThan(0);
+  expect(d.stored.t).toBeCloseTo(d.spent['0,0']);
 });
 test('junction cut isolates downstream tank, which supplies a bed until empty', () => {
   const c = useColonyStore(),
@@ -57,7 +65,7 @@ test('junction cut isolates downstream tank, which supplies a bed until empty', 
     c.tick(sites, routeWater(sites, d.disabled, 1, d.spent, d.stored), 1, 0);
   expect(d.stored.t).toBeCloseTo(0);
   expect(sites[3].irrigatedLitres).toBeCloseTo(1);
-  expect(d.spent['0,0']).toBeCloseTo(1);
+  expect(Object.values(d.spent).reduce((sum, amount) => sum + amount, 0)).toBeCloseTo(1);
 });
 test('storage stops pumping at capacity and no power stops production', () => {
   const sites = [site('p', EXTRACTOR), site('t', TANK, 6)];

@@ -56,6 +56,8 @@ export interface LiveMapNativeTile {
   positions?: Float32Array;
   /** Two bits per grid cell: original first/second top triangle is still present. */
   surfaceMask?: Uint8Array;
+  /** Detached actual replacement mesh triangles: tile-local XZ, absolute native Y. */
+  excavationTriangles?: Float32Array;
   /** RAW decode and grid construction occur in the raster worker. */
   raw?: ArrayBuffer;
   baseGrid?: Float32Array;

@@ -3,9 +3,9 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 async function main(){
 const [url,output]=process.argv.slice(2);
-if(!url||!output?.startsWith('/mnt/sammy/code/.codex-terraform-qa-20261227/'))throw Error('Explicit frozen production URL and external output required.');
+if(!url||!output || !['/mnt/sammy/code/.codex-terraform-qa-20261227/','/mnt/sammy/code/.codex-map-cold-20261227/','/home/ash/.codex/visualizations/2026/12/21/01a299b7-c263-76b3-9ba8-8293a8f9a589/map-validation-'].some(root=>output.startsWith(root)))throw Error('Explicit production snapshot URL and external output required.');
 await mkdir(output,{recursive:true});
-const browser=await chromium.launch({headless:false,executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--use-gl=angle','--use-angle=gl','--enable-webgl','--ignore-gpu-blocklist']});
+const browser=await chromium.launch({headless:process.env.LIVE_MAP_HEADLESS==='1',executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--use-gl=angle',`--use-angle=${process.env.LIVE_MAP_ANGLE||'gl'}`,'--enable-webgl','--ignore-gpu-blocklist']});
 const context=await browser.newContext({viewport:{width:1280,height:800}}),page=await context.newPage();
 const errors=[],failures=[],globeAudits=[];page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>failures.push({url:r.url(),failure:r.failure()}));
 async function auditGlobe(label){
@@ -90,6 +90,14 @@ try{
  await writeFile(path.join(output,'report.json'),JSON.stringify({scope:'Real source assets, seeded saved building calibrated to actual terrain. Uncalibrated visual audit; no device FPS claim.',url,fixture,renderer,state,closeView,globeAudits,errors,failures},null,2));
  if(errors.length)throw Error(errors.join('\n'));
  console.log('Real-source visual captures completed',JSON.stringify({renderer,range:state.tiles.map(t=>t.heightMax-t.heightMin),errors:errors.length}));
+}catch(error){
+ const diagnosis=await page.evaluate(()=>{
+  const s=document.querySelector('.surface-survey'),c=s?.querySelector('canvas'),g=c?.liveMapDiagnostics,d=typeof g==='function'?g():g,v=c?.liveMapSnapshot?.();
+  return {dataset:s?{...s.dataset}:null,diagnostics:d,view:v?.view,tiles:v?.tiles.map(t=>({key:t.key,bounds:t.bounds,width:t.width,height:t.height,revision:t.revision,coverage:t.coverage,stale:t.stale,error:t.error})),viewport:{width:innerWidth,height:innerHeight},status:s?.querySelector('[role=status]')?.textContent};
+ }).catch(e=>({diagnosticError:e.message}));
+ await writeFile(path.join(output,'failure-diagnostics.json'),JSON.stringify({scope:'Uncalibrated host-concurrent functional failure evidence',error:{name:error.name,message:error.message},diagnosis,errors,failures},null,2));
+ await page.screenshot({path:path.join(output,'failure.png')}).catch(()=>undefined);
+ throw error;
 }finally{await context.close();await browser.close();}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

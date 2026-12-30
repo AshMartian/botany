@@ -1,3 +1,4 @@
+import { gainExperience } from '@/services/Experience';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -25,7 +26,7 @@ export function startColonyExperience() {
     production = useProductionStore(),
     colony = useColonyStore();
   subscriptions.get(colony)?.();
-  const earn = (points = 1) => colony.earn(points);
+  const earn = (source: string, amount = 1) => gainExperience({ source, amount });
   // A corrected build keeps earned XP. Offset the next placement by the
   // refunded points, so replacing a tier 1 site with tier 3 earns the difference.
   function constructionCredit(blueprintId: string, action: 'build' | 'undo' | 'redo') {
@@ -60,7 +61,7 @@ export function startColonyExperience() {
       if (name === 'craftRecipe') {
         const reward = craftExperience(CraftingRegistry.getById(args[0]), args[1] ?? 1);
         after((result) => {
-          if (result.success && reward) earn(reward);
+          if (result.success && reward) earn('craft.batch', reward);
         });
       }
       if (name === 'saveFinishedSite') {
@@ -75,7 +76,7 @@ export function startColonyExperience() {
     useSitePlanStore().$onAction(({ name, args, after }) => {
       if (name === 'commitLine' && !args[1])
         after((ok) => {
-          if (ok) earn(lineExperience(args[0].kind));
+          if (ok) earn('site.line', lineExperience(args[0].kind));
         });
     }, true),
     useSurveyToolStore().$onAction(({ name, after }) => {
@@ -83,11 +84,11 @@ export function startColonyExperience() {
         const survey = useSurveyToolStore(),
           mode = survey.mode;
         after((ok) => {
-          if (ok) earn(surveyExperience(mode, survey.lastScanDiscovered));
+          if (ok) earn('survey.scan', surveyExperience(mode, survey.lastScanDiscovered));
         });
       } else if (name === 'launch')
         after((ok) => {
-          if (ok) earn();
+          if (ok) earn('survey.launch');
         });
     }, true),
     production.$onAction(({ name, args, after }) => {
@@ -121,7 +122,11 @@ export function startColonyExperience() {
                   bay ? [factoryKey(id, `machine:${bay.kind}`)] : []
                 )
               : [];
-          colony.creditActivity(key, activityExperience[name], related);
+          gainExperience({
+            source: `factory.${name}`,
+            amount: activityExperience[name],
+            once: { key, relatedKeys: related },
+          });
         });
       } else if (
         name === 'repair' ||
@@ -136,7 +141,8 @@ export function startColonyExperience() {
         (name === 'managePlants' && !['spread', 'thin'].includes(args[1].kind))
       )
         after((ok) => {
-          if (ok) earn(activityExperience[name as keyof typeof activityExperience]);
+          if (ok)
+            earn(`production.${name}`, activityExperience[name as keyof typeof activityExperience]);
         });
     }, true),
   ];
