@@ -60,27 +60,28 @@ advance_checkout() (
     save=$(mktemp -d "$home/recovery/checkout.XXXXXXXX") || return 1
     echo "Checking overlapping edits. Recovery directory $save"
     printf '%s\n' "$base" "$rev" > "$save/revisions" || return 1
+    git diff --summary -- "${files[@]}" > "$save/modes" || return 1
+    [[ ! -s "$save/modes" ]] || { echo 'Local mode changes need reconciliation.' >&2; return 1; }
     git diff --no-ext-diff --no-textconv --binary -- "${files[@]}" > "$save/local.patch" || return 1
     # Rehearse the patch on the candidate, then compare to an independent
     # three-way merge. A same-line conflict or ambiguous patch stops here.
     for path in "${files[@]}"; do
       [[ -f "$path" && ! -L "$path" ]] || return 1
-      mkdir -p "$save/original/$(dirname -- "$path")" "$save/next/$(dirname -- "$path")" || return 1
+      mkdir -p "$save"/{original,next,expected}/"$(dirname -- "$path")" || return 1
       cp -p -- "$path" "$save/original/$path" || return 1
+      git show "$base:$path" > "$save/base" || return 1
       git show "$rev:$path" > "$save/next/$path" || return 1
-      # Another agent may have submitted the very same edit. Keep it in
-      # local.patch for rollback, but never apply it twice on success.
-      if ! git diff --quiet "$rev" -- "$path"; then carry+=("$path"); fi
+      git merge-file -p "$save/original/$path" "$save/base" "$save/next/$path" > "$save/expected/$path" || return 1
+      # The candidate may already include every local edit alongside other
+      # changes. Preserve the full rollback patch, but don't apply edits twice.
+      if ! cmp -s "$save/expected/$path" "$save/next/$path"; then carry+=("$path"); fi
     done
     if (( ${#carry[@]} )); then
       git diff --no-ext-diff --no-textconv --binary -- "${carry[@]}" > "$save/next.patch" || return 1
       (cd "$save/next" && git apply --whitespace=nowarn "$save/next.patch") || return 1
     fi
     for path in "${files[@]}"; do
-      git show "$base:$path" > "$save/base" || return 1
-      git show "$rev:$path" > "$save/rev" || return 1
-      git merge-file -p "$save/original/$path" "$save/base" "$save/rev" > "$save/merged" || return 1
-      cmp "$save/merged" "$save/next/$path" || return 1
+      cmp "$save/expected/$path" "$save/next/$path" || return 1
       cmp "$save/original/$path" "$path" || return 1
     done
     require_main && check_current checkout || return 1

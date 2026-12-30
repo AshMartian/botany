@@ -206,6 +206,14 @@ test('drone models and their labels share one inspection target as a colony grow
   }
   await expect(inspector).toHaveAttribute('aria-label', /Terr-F/);
   await expect.poll(glow).toEqual(['pump']);
+  const connectionLabel = inspector.getByRole('tab', { name: 'Connections' }).locator('span');
+  expect(
+    await connectionLabel.evaluate((label) => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return range.getClientRects().length;
+    })
+  ).toBe(1);
   // Touch includes a preview hold and the separate tap to inspect.
   expect(await clicks.count()).toBe(touch ? 2 : 1);
   await shot('inspect');

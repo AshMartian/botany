@@ -89,6 +89,12 @@ function chooseOperation(value: string | number | boolean) {
     session.value.operation = value as BuildingOperationMode;
 }
 const scroller = ref<HTMLElement>();
+// On a short screen keep the order controls in view. Construction actions
+// remain in this inspector and scroll with the rest of the current tab.
+const shortScreen = ref(window.innerHeight <= 450);
+function measureHeight() {
+  shortScreen.value = window.innerHeight <= 450;
+}
 function tabId(id: string) {
   return `building-${props.site.id}-${id}`;
 }
@@ -170,8 +176,14 @@ function shortcut(event: KeyboardEvent) {
     document.getElementById(tabId(session.value.tab))?.focus({ preventScroll: true })
   );
 }
-onMounted(() => window.addEventListener('keydown', shortcut, true));
-onBeforeUnmount(() => window.removeEventListener('keydown', shortcut, true));
+onMounted(() => {
+  window.addEventListener('keydown', shortcut, true);
+  window.addEventListener('resize', measureHeight);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', shortcut, true);
+  window.removeEventListener('resize', measureHeight);
+});
 watch(
   [() => props.site.id, machineSectionTarget],
   async ([id, request]) => {
@@ -261,7 +273,7 @@ watch(
         </button>
       </div>
     </header>
-    <slot v-if="!session.collapsed" name="siteActions" />
+    <slot v-if="!session.collapsed && !shortScreen" name="siteActions" />
     <nav v-show="!session.collapsed" role="tablist" aria-label="Building sections" @keydown="keys">
       <button
         v-for="tab in tabs"
@@ -338,6 +350,7 @@ watch(
       >
         <BuildingManagePanel :key="site.id" :site="site" />
       </div>
+      <slot v-if="shortScreen && !session.collapsed" name="siteActions" />
     </div>
     <footer v-show="!session.collapsed">
       <span>{{
@@ -452,6 +465,9 @@ nav {
   padding: 4px 8px 8px;
   flex: none;
 }
+nav:has(> button:nth-child(3):last-child) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1fr);
+}
 .building-inspector nav[role='tablist'] button[role='tab'] {
   padding: 2px;
   display: flex;
@@ -557,7 +573,7 @@ footer span {
   .inventory-active nav {
     padding-block: 0;
   }
-  .inventory-active .inspector-content {
+  .inspector-content {
     padding: 4px 8px 8px;
   }
   .inventory-active footer {

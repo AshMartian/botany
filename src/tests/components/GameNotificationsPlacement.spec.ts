@@ -253,6 +253,23 @@ it('leaves room for a blocked flow card, its leader and the hover explanation', 
   expect(overlaps(articleBounds(view), card)).toBe(true);
 });
 
+it('holds rewards through placement and releases them when returning to Manage', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const surface = obstacle('surface', rect(0, 0, 390, 844));
+  world.append(surface);
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+  surface.dataset.droneFocus = '';
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('article')).toBeVisible();
+  delete surface.dataset.droneFocus;
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+});
+
 it('queues extra phone notices while exploring and keeps the Flow toggle usable', async () => {
   const world = obstacle('world', rect(0, 0, 390, 844));
   const area = rect(6, 784, 152, 44);
@@ -277,7 +294,7 @@ it('collects successive rewards under one count and replays each after construct
   await nextTick();
   expect(view.getAllByRole('article')).toHaveLength(1);
   const more = view.getByRole('button', { name: 'Show queued notices' });
-  expect(more).toHaveTextContent('+2');
+  expect(more).toHaveTextContent('+1');
   await fireEvent.click(more);
   expect(view.getAllByRole('article')).toHaveLength(3);
   await view.rerender({ defer: true });
@@ -303,6 +320,7 @@ it('consolidates a completion burst into one journal action without losing indiv
   await nextTick();
   expect(view.getByTestId('notifications').querySelectorAll('article')).toHaveLength(1);
   expect(view.getByText('3 objectives complete')).toBeVisible();
+  expect(view.getByRole('button', { name: 'Show queued notices' })).not.toHaveTextContent('+2');
   expect(notices.queue.map((n) => n.questId)).toEqual(['ore-survey', 'storage', 'basin']);
   const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
   await fireEvent.click(view.getByRole('button', { name: /Open quest journal/ }));

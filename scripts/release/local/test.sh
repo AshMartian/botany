@@ -125,6 +125,7 @@ test -z "$(git status --porcelain)"
 # second incoming path first collides with an untracked file.
 name='screen reminder.txt'
 seq 12 > "$tmp/agent/$name"
+seq 12 > "$tmp/agent/included"
 submit "$tmp/agent"
 claim
 advance_main
@@ -132,6 +133,9 @@ sed -i '1s/^/mine /' "$name"
 # The second file is already byte-for-byte identical to the incoming version.
 echo identical >> feature
 echo identical >> "$tmp/agent/feature"
+# Another agent included the local change and also edited a different line.
+sed -i '1s/^/both /' included "$tmp/agent/included"
+sed -i '12s/^/agent /' "$tmp/agent/included"
 echo unrelated >> README.md
 sed -i '12s/^/shared /' "$tmp/agent/$name"
 echo release > "$tmp/agent/new file"
@@ -143,6 +147,8 @@ test "$(main_head)" = "$base"
 test "$(cat 'new file')" = private
 cmp feature "$tmp/agent/feature"
 test "$(git show main:feature)" = one
+test "$(head -1 included)" = 'both 1'
+test "$(tail -1 included)" = 12
 test "$(head -1 "$name")" = 'mine 1'
 test "$(tail -1 "$name")" = 12
 mv 'new file' "$tmp/untracked"
@@ -153,6 +159,8 @@ git restore --staged README.md
 advance_main
 test "$(head -1 "$name")" = 'mine 1'
 test "$(tail -1 "$name")" = 'shared 12'
+cmp included "$tmp/agent/included"
+git diff --quiet -- included
 test "$(git show "main:$name" | head -1)" = 1
 test "$(tail -1 README.md)" = unrelated
 test "$(cat 'new file')" = release

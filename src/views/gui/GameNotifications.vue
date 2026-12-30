@@ -140,9 +140,13 @@ const obstacles =
 function position() {
   const el = stack.value;
   if (!el) return;
-  // Room, furniture and belt editing use the whole surface for interactive
-  // handles. A free patch of ground can become a drag target at any time.
-  if (document.querySelector('.world.spatial, .world .tools-menu')) {
+  // Only the drone overview has room for notices. Placement and editing
+  // reserve the whole surface for targets, even over apparently free ground.
+  if (
+    document.querySelector(
+      '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus])'
+    )
+  ) {
     slots.value = 0;
     return;
   }
@@ -299,7 +303,11 @@ watch(
           @touchstart.stop
           @click.stop="expanded = !expanded"
         >
-          {{ expanded ? '−' : '+' + (notices.queue.length - 1) }}
+          <span v-if="expanded">−</span>
+          <span v-else-if="notices.queue.length > n.members.length">
+            +{{ notices.queue.length - n.members.length }}
+          </span>
+          <WorldBuildIcon v-else name="menu" />
         </button>
         <button
           type="button"
