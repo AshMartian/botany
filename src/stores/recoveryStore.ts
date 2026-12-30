@@ -1,3 +1,4 @@
+import { goalRemovalBlock } from '@/models/machines/ProductionGoals';
 import { dependsOn } from '@/models/machines/Worksite';
 import { defineStore } from 'pinia';
 import { useProductionStore } from './productionStore';
@@ -34,6 +35,8 @@ export const useRecoveryStore = defineStore('recovery', {
           );
         if (stopInUse(p.data, id))
           throw new Error('Wait for the hauler to exit the road and finish its delivery first.');
+        const blocker = goalRemovalBlock(p.data.units[id]);
+        if (blocker) throw Error(blocker);
         if (!p.canDismantle(id))
           throw new Error(
             'Recover buffered stock, vehicle cargo and active service trips before dismantling.'
@@ -69,6 +72,8 @@ export const useRecoveryStore = defineStore('recovery', {
               if (dependsOn(production, id)) throw Error('Remove planned connections first.');
               if (stopInUse(production, id)) throw new Error('This stop is in use by a hauler.');
               const unit = production.units[id];
+              const blocked = goalRemovalBlock(unit);
+              if (blocked) throw Error(blocked);
               if (unit?.bays?.some(Boolean) || unit?.belts?.length || usedCapacity(unit))
                 throw Error('Remove machines, belts and stock before dismantling.');
               const paid = { ...source.paidMaterials };

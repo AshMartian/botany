@@ -78,3 +78,24 @@ it('uses the actual five-second cycle for ore and regolith without changing work
   );
   expect(u.progress).toBe(2);
 });
+
+it('shows powered travel, stroke and loaded return without counting ore as inventory', async () => {
+  const p = useProductionStore();
+  unitFor(p.data, base.id);
+  const u = p.data.units[base.id];
+  u.oreDepositId = 'ore';
+  u.drill = { phase: 'outbound', travel: 0.5 };
+  const view = render(BuildingProductionStatus, { props: { site: base } });
+  expect(view.getByTestId('drill-travel')).toHaveTextContent('To shaft · 1.0 / 2 powered seconds');
+  u.drill = { phase: 'boring', travel: 1 };
+  await nextTick();
+  expect(view.getByTestId('building-extraction-status')).toHaveTextContent(
+    'Drill stroke · 0.0 / 5'
+  );
+  u.drill = { phase: 'return', travel: 0.5, item: 'silica_ore' };
+  await nextTick();
+  expect(view.getByTestId('drill-travel')).toHaveTextContent(
+    'To station · 1.0 / 2 powered seconds · 1 aboard'
+  );
+  expect(u.stock).toEqual({});
+});
