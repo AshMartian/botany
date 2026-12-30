@@ -74,6 +74,8 @@ TERRAFORM_NATIVE_WEBDRIVER=/path/to/matching-WebKitWebDriver \
 npm run test:native:update-ui
 ```
 
+For the live delivery check, build a separate older probe with the production HTTPS updater configuration (no insecure transport override), then append `live` after an explicit output directory. Live mode downloads the published update and checks replacement/storage survival without changing the public catalog. Keep tampered-signature tests confined to loopback mode.
+
 A host WebKitWebDriver from a newer WebKit can fail with `Automation.resolveBrowsingContext was not found`; use the matching builder driver's libraries, rather than interpreting that automation mismatch as a client crash. Integration reports and screenshots stay under ignored `benchmark-results/` and `test-results/`.
 
 The rendered-game UI test uses mocked native IPC over real gameplay and storage. It exercises failure/retry, completion during a menu, deferred Restart, reload into the six-building colony, one-use resume and keyboard dismissal. Desktop, 390px touch and 360px touch captures include inventories and trusted input counts. It asserts at least 44px update targets and no notice intersection with movement or Jump regions. Synthetic terrain/building fixtures are test setup, not earned progression.

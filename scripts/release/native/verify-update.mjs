@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Isolated updater integration test. The probe MUST use a loopback-only test endpoint.
+// Isolated updater integration test. Live mode uses the probe's production HTTPS endpoint.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { spawn, execFileSync } from 'node:child_process';
@@ -14,11 +14,13 @@ const [
   signatureArg,
   driver = 'tauri-driver',
   outputArg = 'benchmark-results/native-update',
+  mode = 'loopback',
 ] = process.argv.slice(2);
 assert(
   probeArg && releaseArg && signatureArg,
-  'Usage: verify-update.mjs PROBE_APPIMAGE RELEASE_APPIMAGE SIGNATURE [TAURI_DRIVER] [OUTPUT]'
+  'Usage: verify-update.mjs PROBE_APPIMAGE RELEASE_APPIMAGE SIGNATURE [TAURI_DRIVER] [OUTPUT] [loopback|live]'
 );
+assert(['loopback', 'live'].includes(mode), 'Choose loopback or live verification');
 const output = path.resolve(outputArg);
 await mkdir(output, { recursive: true });
 const profile = await mkdtemp(path.join(tmpdir(), 'terraform-update-profile-'));
@@ -42,26 +44,30 @@ const invalidSignature = Buffer.from(signatureLines.join('\n')).toString('base64
 const digest = (b) => createHash('sha256').update(b).digest('hex');
 const before = digest(await readFile(installed));
 let corrupt = true;
-const server = createServer((req, res) => {
-  if (req.url === '/latest.json')
-    res.setHeader('Content-Type', 'application/json').end(
-      JSON.stringify({
-        version: '0.0.2',
-        platforms: {
-          'linux-x86_64': {
-            signature: corrupt ? invalidSignature : signature,
-            url: 'http://127.0.0.1:4973/release.AppImage',
-          },
-        },
+const server =
+  mode === 'loopback'
+    ? createServer((req, res) => {
+        if (req.url === '/latest.json')
+          res.setHeader('Content-Type', 'application/json').end(
+            JSON.stringify({
+              version: '0.0.2',
+              platforms: {
+                'linux-x86_64': {
+                  signature: corrupt ? invalidSignature : signature,
+                  url: 'http://127.0.0.1:4973/release.AppImage',
+                },
+              },
+            })
+          );
+        else if (req.url === '/release.AppImage') res.end(release);
+        else res.writeHead(404).end();
       })
-    );
-  else if (req.url === '/release.AppImage') res.end(release);
-  else res.writeHead(404).end();
-});
-await new Promise((resolve, reject) => {
-  server.on('error', reject);
-  server.listen(4973, '127.0.0.1', resolve);
-});
+    : undefined;
+if (server)
+  await new Promise((resolve, reject) => {
+    server.on('error', reject);
+    server.listen(4973, '127.0.0.1', resolve);
+  });
 const env = { ...process.env };
 for (const line of execFileSync('systemctl', ['--user', 'show-environment'], {
   encoding: 'utf8',
@@ -176,21 +182,24 @@ try {
   });
   const offered = await evaluate(() => window.__TAURI_INTERNALS__.invoke('native_update_check'));
   assert.deepEqual(offered, { version: '0.0.2', installed: false });
-  const rejection = await evaluate(async () => {
-    try {
-      await window.__TAURI_INTERNALS__.invoke('native_update_install', { version: '0.0.2' });
-      return '';
-    } catch (error) {
-      return String(error);
-    }
-  });
-  assert(rejection, 'An invalid signature was accepted');
-  assert.equal(
-    digest(await readFile(installed)),
-    before,
-    'Rejected download changed the installed image'
-  );
-  corrupt = false;
+  let rejection = null;
+  if (server) {
+    rejection = await evaluate(async () => {
+      try {
+        await window.__TAURI_INTERNALS__.invoke('native_update_install', { version: '0.0.2' });
+        return '';
+      } catch (error) {
+        return String(error);
+      }
+    });
+    assert(rejection, 'An invalid signature was accepted');
+    assert.equal(
+      digest(await readFile(installed)),
+      before,
+      'Rejected download changed the installed image'
+    );
+    corrupt = false;
+  }
   await evaluate(() =>
     window.__TAURI_INTERNALS__.invoke('native_update_install', { version: '0.0.2' })
   );
@@ -227,7 +236,9 @@ try {
     JSON.stringify(
       {
         scope:
-          'real AppImage updater, isolated profile, loopback-only probe endpoint; production HTTPS pending separate check',
+          mode === 'live'
+            ? 'real AppImage updater and production HTTPS feed, isolated profile; published catalog unchanged'
+            : 'real AppImage updater, isolated profile, loopback-only probe endpoint; production HTTPS pending separate check',
         beforeSha256: before,
         afterSha256: digest(release),
         signatureRejection: rejection,
@@ -239,11 +250,11 @@ try {
     ) + '\n'
   );
   console.log(
-    'Signed AppImage replacement, signature rejection and persistent profile checks passed.'
+    `Signed AppImage ${mode} replacement and persistent profile checks passed${server ? '; signature rejection passed' : ''}.`
   );
 } finally {
   await close();
-  await new Promise((resolve) => server.close(resolve));
+  if (server) await new Promise((resolve) => server.close(resolve));
   await writeFile(path.join(output, 'driver.log'), driverLog);
   await rm(profile, { recursive: true, force: true });
 }
