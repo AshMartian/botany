@@ -39,7 +39,7 @@ beforeEach(() => {
 it('explains how to connect and automatically supply an empty refinery', () => {
   const view = render(BuildingConnectionsPanel, { props: { site: refinery } });
   expect(view.getByTestId('refinery-water-supply').textContent).toContain(
-    'Connect a Water Tank or water junction'
+    'Connect a Water Extractor, Water Tank or water junction'
   );
   expect(view.getByTestId('refinery-water-supply').textContent).toContain('draw 1 L automatically');
 });

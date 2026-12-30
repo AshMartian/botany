@@ -144,7 +144,7 @@ function sourceName(id: string) {
           </p>
         </template>
       </template>
-      <p v-else>Connect a Water Tank or water junction to the water inlet.</p>
+      <p v-else>Connect a Water Extractor, Water Tank or water junction to the water inlet.</p>
       <p>Wet batches draw 1 L automatically; ore uses none.</p>
     </section>
     <p v-else>Choose an inlet or outlet, then connect it in the world.</p>
