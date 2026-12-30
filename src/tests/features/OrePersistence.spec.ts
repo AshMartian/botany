@@ -93,7 +93,7 @@ async function equipAuger() {
 }
 
 describe('ore persistence and atomic mixed-material grants', () => {
-  it('commits one regolith plus two iron ore together with a three-second cooldown and three XP', async () => {
+  it('commits one regolith plus two iron ore together with a three-second cooldown and five XP', async () => {
     await equipAuger();
     fake.cut.mockImplementation(mixedResult);
     const earn = vi.spyOn(useColonyStore(), 'earn');
@@ -107,7 +107,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
     expect(production.data.excavation?.manualReadyAt).toBe(10003000);
     expect(production.data.ore!.deposits[iron().id].spent).toBe(2);
     expect(production.data.ore!.delivered.iron_ore).toBe(0);
-    expect(earn).toHaveBeenCalledExactlyOnceWith(3);
+    expect(earn).toHaveBeenCalledExactlyOnceWith(5);
     const committed = JSON.parse(JSON.stringify(production.data));
     await reload();
     expect(useProductionStore().data).toEqual(committed);
@@ -116,7 +116,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
       ['regolith', 1],
       ['iron_ore', 2],
     ]);
-    expect(useColonyStore().data.xp).toBe(3);
+    expect(useColonyStore().data.xp).toBe(5);
     console.info(
       'ORE_PERSISTENCE',
       JSON.stringify({
