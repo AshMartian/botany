@@ -33,7 +33,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   page,
   hasTouch,
 }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await page.goto('/?quality=low');

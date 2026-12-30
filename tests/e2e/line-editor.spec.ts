@@ -34,9 +34,7 @@ async function wireDraft(page: Page, auto = false) {
     const pump = debug.placeBuildingNearPlayer('water_extractor_01', 6, -5);
     const tank = debug.placeBuildingNearPlayer('water_tank_01', 16, -5);
     const truck = auto ? debug.placeBuildingNearPlayer('hauler_01', 0, 14) : '';
-    const refinery = debug.placeBuildingNearPlayer('refinery_01', -14, -6);
-    const refinery2 = debug.placeBuildingNearPlayer('refinery_01', -14, -14);
-    await b.saveIrrigation([source, dest, solar, pump, tank, truck, refinery, refinery2].filter(Boolean));
+    await b.saveIrrigation([source, dest, solar, pump, tank, truck].filter(Boolean));
     await p.load();
     await p.transact(({ production, items }: any) => {
       items.splice(0);
@@ -44,7 +42,7 @@ async function wireDraft(page: Page, auto = false) {
       return '';
     });
     debug.openMachineMenu(source, 'storage_depot_01');
-    return { source, dest, solar, pump, tank, truck, refinery, refinery2 };
+    return { source, dest, solar, pump, tank, truck };
   }, auto);
   await page.getByRole('button', { name: 'Configure in 3D' }).tap();
   const world = page.getByTestId('world-build-view');
@@ -141,8 +139,17 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await quote.getByRole('checkbox').uncheck();
   await expect(quote.locator('[data-material=iron]')).toContainText('Missing 2');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 2');
-  await chooseOption(source, ids.refinery);
-  await chooseOption(dest, ids.refinery2);
+  // Add these only after checking the genuinely missing-refinery supply guidance.
+  const refineries = await page.evaluate(async () => {
+    const debug = (window as any).__GAME_DEBUG__;
+    const buildings = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('building');
+    const source = debug.placeBuildingNearPlayer('refinery_01', -14, -6);
+    const destination = debug.placeBuildingNearPlayer('refinery_01', -14, -14);
+    await buildings.saveIrrigation([source, destination]);
+    return { source, destination };
+  });
+  await chooseOption(source, refineries.source);
+  await chooseOption(dest, refineries.destination);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(world.getByTestId('belt-incompatible')).toBeInViewport();
   await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('no compatible output');
@@ -175,8 +182,9 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(cargo).toContainText('waiting for demand');
   const previousUnit = await page.evaluate((id) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
-    const unit = stores.get('production').data.units[id];
-    const before = JSON.parse(JSON.stringify(unit));
+    const units = stores.get('production').data.units;
+    const before = units[id] ? JSON.parse(JSON.stringify(units[id])) : null;
+    const unit = units[id] ?? (units[id] = { stock: {}, progress: 0, batches: 0 });
     Object.assign(unit, { stock: {}, recipeId: 'craft_silicon_wafer', batches: 1 });
     return before;
   }, ids.dest);
@@ -186,7 +194,8 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await page.keyboard.press('Escape');
   await page.evaluate(({ id, previous }) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
-    stores.get('production').data.units[id] = previous;
+    if (previous) stores.get('production').data.units[id] = previous;
+    else delete stores.get('production').data.units[id];
   }, { id: ids.dest, previous: previousUnit });
   await expect(cargo).toContainText('waiting for demand');
   await button('Pipe').tap();
@@ -277,28 +286,48 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   expect(await beltState()).toMatchObject({ auto: false, item: 'wire', paused: false });
   await chooseOption(world.getByRole('combobox', { name: 'Cargo', exact: true }), '__auto__');
   await expect.poll(beltState).toMatchObject({ auto: true, paused: false });
+  // Stop scene ticks so the saved idle and queued phases can be checked independently.
+  await page.evaluate(() => (globalThis as any).scene.getEngine().stopRenderLoop());
   const delivery = await page.evaluate(async ({ source, dest }) => {
-    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
-      .$pinia._s;
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
     const p = stores.get('production');
-    await p.transact(({ production }: any) => {
+    const wait = async () => {
+      const started = Date.now();
+      while (p.busy) {
+        if (Date.now() - started > 30_000) throw Error('Production remained busy: ' + p.message);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    const tick = async () => { await wait(); await p.tick(); };
+    await wait();
+    if (!(await p.transact(({ production }: any) => {
       production.units[source].stock = { iron: 2, wire: 2 };
       production.units[dest] = { stock: {}, batches: 0, progress: 0 };
       return '';
-    });
-    for (let i = 0; i < 16 && !(p.data.units[dest]?.stock.iron > 0); i++) {
-      while (p.busy) await new Promise((resolve) => setTimeout(resolve, 10));
-      await p.tick();
-    }
-    return {
-      from: p.data.units[source].stock,
-      to: p.data.units[dest]?.stock,
-      line: p.data.lines.find((line: any) => line.id === 'test-auto-belt'),
+    }))) throw Error(p.message);
+    for (let i = 0; i < 8; i++) await tick();
+    const idle = { from: { ...p.data.units[source].stock }, to: { ...p.data.units[dest].stock } };
+    await wait();
+    if (!(await p.configureProcessor(dest, 'craft_wire', 1))) throw Error(p.message);
+    for (let i = 0; i < 16 && !(p.data.units[dest].stock.iron > 0); i++) await tick();
+    const queued = {
+      from: { ...p.data.units[source].stock },
+      to: { ...p.data.units[dest].stock },
+      line: { ...p.data.lines.find((line: any) => line.id === 'test-auto-belt') },
     };
+    await wait();
+    if (!(await p.load())) throw Error(p.message);
+    return { idle, queued, restored: { from: { ...p.data.units[source].stock }, to: { ...p.data.units[dest].stock } } };
   }, ids);
-  expect(delivery.line).toMatchObject({ auto: true, paused: false });
-  expect(delivery.to.iron, JSON.stringify(delivery)).toBeGreaterThan(0);
-  expect(delivery.from.iron, JSON.stringify(delivery)).toBeLessThan(2);
+  expect(delivery.idle.from).toMatchObject({ iron: 2, wire: 2 });
+  expect(delivery.idle.to.iron ?? 0).toBe(0);
+  expect(delivery.idle.to.wire ?? 0).toBe(0);
+  expect(delivery.queued.line).toMatchObject({ auto: true, paused: false });
+  expect(delivery.queued.to.iron, JSON.stringify(delivery)).toBeGreaterThan(0);
+  expect(delivery.queued.from.iron, JSON.stringify(delivery)).toBeLessThan(2);
+  expect(delivery.queued.from.wire).toBe(2);
+  expect(delivery.queued.to.wire ?? 0).toBe(0);
+  expect(delivery.restored).toEqual({ from: delivery.queued.from, to: delivery.queued.to });
   expect(errors).toEqual([]);
 });
 
