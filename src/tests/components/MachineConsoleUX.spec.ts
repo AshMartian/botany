@@ -39,14 +39,18 @@ function required<T>(value: T | null | undefined): T {
   if (value === null || value === undefined) throw new Error('Required fixture element missing');
   return value;
 }
-async function selectTask(view: ReturnType<typeof render>, name: 'Craft' | 'Queue') {
-  await fireEvent.click(view.getByRole('combobox', { name: 'Building task' }));
-  await fireEvent.click(view.getByRole('option', { name }));
-}
 async function choose(view: ReturnType<typeof render>, value: string) {
   await fireEvent.click(view.getByRole('combobox', { name: 'Automatic recipe' }));
   await fireEvent.click(
     required(view.getAllByRole('option').find((el) => el.getAttribute('data-value') === value))
+  );
+}
+async function chooseTask(view: ReturnType<typeof render>, label: string) {
+  await fireEvent.click(view.getByRole('combobox', { name: 'Building task' }));
+  await fireEvent.click(
+    within(view.getByRole('listbox', { name: 'Building task' })).getByRole('option', {
+      name: label,
+    })
   );
 }
 it('shows committed progress while edits affect only draft routing until explicit save', async () => {
@@ -155,7 +159,7 @@ it('dismisses inspector information before closing and uses item-class manual cr
   await fireEvent.keyDown(button, { key: 'Escape', code: 'Escape' });
   expect(view.queryByRole('tooltip')).toBeNull();
   expect(useMachineStore().isOpen).toBe(true);
-  await selectTask(view, 'Craft');
+  await chooseTask(view, 'Craft');
   const images = view
     .getByRole('region', { name: 'Craft catalog' })
     .querySelectorAll('img[data-item-id]');
@@ -249,7 +253,7 @@ it('preserves the automatic draft while switching manual work and live queue thr
   await fireEvent.keyDown(window, { key: 'f' });
   expect(view.getByRole('region', { name: 'Craft catalog' })).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
-  await selectTask(view, 'Queue');
+  await chooseTask(view, 'Queue');
   expect(view.getByLabelText('Production orders').textContent).toContain('Smelt Iron Ore');
   await fireEvent.keyDown(window, { key: 'e' });
   expect((view.getByRole('spinbutton', { name: 'Batches' }) as HTMLInputElement).value).toBe('7');
@@ -261,16 +265,18 @@ it('uses configured machine keys and accessible arrow navigation on the canonica
   const { useMachineControlsStore } = await import('@/stores/machineControlsStore');
   useMachineControlsStore().assign('key', 'F', 'J');
   const view = render(MachineMenu);
-  const picker = view.getByRole('combobox', { name: 'Building task' });
-  const shortcuts = picker.getAttribute('aria-keyshortcuts')?.split(' ');
+  const task = view.getByRole('combobox', { name: 'Building task' });
+  const shortcuts = task.getAttribute('aria-keyshortcuts')?.split(' ');
   expect(shortcuts).toContain('J');
   expect(shortcuts).not.toContain('F');
+  expect(task.getAttribute('data-value')).toBe('orders');
   await fireEvent.keyDown(window, { key: 'f' });
-  expect(picker.getAttribute('data-value')).toBe('orders');
+  expect(task.getAttribute('data-value')).toBe('orders');
   await fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
-  expect(picker.getAttribute('data-value')).toBe('orders');
+  expect(task.getAttribute('data-value')).toBe('orders');
   await fireEvent.keyDown(window, { key: 'j' });
-  expect(picker.getAttribute('data-value')).toBe('craft');
+  expect(task.getAttribute('data-value')).toBe('craft');
+  expect(view.getByRole('region', { name: 'Craft catalog' })).toBeTruthy();
   const operate = view.getByRole('tab', { name: 'Operate' });
   await fireEvent.keyDown(operate, { key: 'ArrowRight' });
   expect(view.getByRole('tab', { name: 'Inventory' }).getAttribute('aria-selected')).toBe('true');
