@@ -23,6 +23,7 @@ vi.mock('idb', () => ({ openDB: async () => ({
 }) }));
 import { LiveMapBrowserSource } from '@/models/navigation/LiveMapBrowserSource';
 import { getMapRuntimeFrame } from '@/models/navigation/MapRuntimeFrame';
+import WorldManager from '@/models/terrain/WorldManager';
 
 const sources: LiveMapBrowserSource[] = [];
 const originalManager = window.terrainManager;
@@ -128,4 +129,67 @@ it('bounds a copied finite-stock snapshot without allowing caller mutation or si
   expect(copied).not.toBe(fixture.inventory.polarSpent);
   expect(() => source.polarSpent(1)).toThrow(/budget/i);
   expect(fixture.inventory.polarSpent).toEqual({ 'polar-v1:water_ice:0:0': 17 });
+});
+
+
+it('copies scene excavation triangles into native tile coordinates including mesh Y without mutating authority', async () => {
+  const origin = vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 384, z: 3840 } as any);
+  const positions = new Float32Array([0, 10, 0, 128, 10, 0, 0, 10, 128, 128, 10, 128]);
+  const cavityPositions = new Float32Array([0, -4, 0, 8, -2, 0, 0, -1, 6]);
+  const cavityIndices = new Uint16Array([2, 0, 1]);
+  const faces = new Int32Array([0, -1]), sourceIndices = [0, 1, 3, 0, 3, 2];
+  const scene: any = { meshes: [] };
+  const cavity: any = {
+    uniqueId: 17, position: { x: 12, y: 7, z: 18 },
+    metadata: { volumetricTerrain: true, volumeWidth: 8, volumeDepth: 6 },
+    isDisposed: () => false, getVerticesData: () => cavityPositions, getIndices: () => cavityIndices,
+  };
+  const mesh: any = {
+    metadata: { volumeFaceMap: faces, volumeSourceIndices: sourceIndices },
+    getTotalIndices: () => 3, getScene: () => scene,
+  };
+  // Off-tile, disposed and ordinary meshes must never have their geometry read.
+  const unreadable = () => { throw Error('Unrelated scene geometry was read'); };
+  scene.meshes.push(mesh, cavity,
+    { ...cavity, uniqueId: 18, position: { x: 900, y: 0, z: 18 }, getVerticesData: unreadable },
+    { ...cavity, uniqueId: 19, isDisposed: () => true, getVerticesData: unreadable },
+    { ...cavity, uniqueId: 20, metadata: {}, getVerticesData: unreadable });
+  window.terrainManager = { loadedChunks: new Map([['3_30', {
+    getMutablePositions: () => positions, getResolution: () => 2, isFullyReady: () => true, getMesh: () => mesh,
+  }]]) } as any;
+  const before = { positions: [...positions], cavity: [...cavityPositions], indices: [...cavityIndices], metadata: JSON.stringify(mesh.metadata), cavityMetadata: JSON.stringify(cavity.metadata) };
+  try {
+    const tile = await create().native('raster', 3, 30, new AbortController().signal);
+    expect(tile?.source).toBe('live');
+    expect(tile?.surfaceMask).toEqual(new Uint8Array([1]));
+    expect(tile?.excavationTriangles).toEqual(new Float32Array([12, 6, 24, 12, 3, 18, 20, 5, 18]));
+    if (!tile?.excavationTriangles || !tile.positions || !tile.surfaceMask) throw Error('Expected detached cavity, grid and coverage');
+    tile.excavationTriangles.fill(-999); tile.positions.fill(-999); tile.surfaceMask.fill(0);
+    expect([...positions]).toEqual(before.positions);
+    expect([...cavityPositions]).toEqual(before.cavity);
+    expect([...cavityIndices]).toEqual(before.indices);
+    expect(JSON.stringify(mesh.metadata)).toBe(before.metadata);
+    expect(JSON.stringify(cavity.metadata)).toBe(before.cavityMetadata);
+    expect(fixture.modes).toEqual([]);
+  } finally { origin.mockRestore(); }
+});
+
+it('keeps a detached excavation surface when CSG no longer exposes a mutable height grid', async () => {
+  const origin = vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 0, z: 0 } as any);
+  const positions = new Float32Array([0, -3, 0, 4, -3, 0, 0, -3, 4]);
+  const scene: any = { meshes: [] };
+  const mesh: any = { metadata: { volumeFaceMap: new Int32Array([-1, -1]), volumeSourceIndices: [0, 1, 3, 0, 3, 2] }, getScene: () => scene };
+  const cavity: any = { uniqueId: 25, position: { x: 2, y: 10, z: 5 }, metadata: { volumetricTerrain: true, volumeWidth: 4, volumeDepth: 4 }, isDisposed: () => false, getVerticesData: () => positions, getIndices: () => [0, 1, 2] };
+  scene.meshes.push(mesh, cavity);
+  window.terrainManager = { loadedChunks: new Map([['0_0', { getMutablePositions: () => undefined, getResolution: () => 2, isFullyReady: () => true, getMesh: () => mesh }]]) } as any;
+  try {
+    const tile = await create().native('raster', 0, 0, new AbortController().signal);
+    expect(tile?.positions).toBeUndefined();
+    expect(tile?.surfaceMask).toEqual(new Uint8Array([0]));
+    expect(tile?.excavationTriangles).toEqual(new Float32Array([2, 7, 5, 6, 7, 5, 2, 7, 9]));
+    tile!.excavationTriangles![1] = 999;
+    expect([...positions]).toEqual([0, -3, 0, 4, -3, 0, 0, -3, 4]);
+    expect(mesh.metadata.volumeFaceMap).toEqual(new Int32Array([-1, -1]));
+    expect(fixture.modes).toEqual([]);
+  } finally { origin.mockRestore(); }
 });

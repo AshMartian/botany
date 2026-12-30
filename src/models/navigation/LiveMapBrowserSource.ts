@@ -1,4 +1,6 @@
 import { watch } from 'vue';
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
+import type { Scene } from '@babylonjs/core/scene';
 import { openDB } from 'idb';
 import { useTerrainStore, type TerrainChunkData } from '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -12,6 +14,7 @@ import type {
   LiveMapSource,
 } from './LiveMapTypes';
 import { liveMapAbort } from './LiveMapRaster';
+import { snapshotExcavationSurface } from './LiveMapExcavationSnapshot';
 import { nativeSurfaceMask } from './LiveMapSurfaceCoverage';
 
 function address(key: string): { chart: TerrainChart; x: number; z: number } | null {
@@ -193,7 +196,18 @@ export class LiveMapBrowserSource implements LiveMapSource {
   private snapshotBytes = 0;
   private snapshotFallbacks = 0;
   private readonly maxSnapshotBytes: number;
-  private loaded = new Map<string, { mesh: unknown; revision: number; faces: unknown; indices: unknown }>();
+  private loaded = new Map<
+    string,
+    { mesh: unknown; revision: number; faces: unknown; indices: unknown; cavities: string }
+  >();
+  private cavityScene: Scene | null = null;
+  private cavityList: AbstractMesh[] = [];
+  private cavityListSource: readonly AbstractMesh[] | null = null;
+  private cavityRegistryLength = -1;
+  private cavityListDirty = true;
+  private cavityNotifications = false;
+  private cavityObservers: (() => void)[] = [];
+  private cavitySyncQueued = false;
   private unwatch: () => void;
   private unaction: () => void;
   private unwatchPolar: () => void;
@@ -361,6 +375,77 @@ export class LiveMapBrowserSource implements LiveMapSource {
     // Publish after hints/cache updates so synchronous request reentry sees the new revision.
     this.changed(p.chart, p.x, p.z);
   }
+  private observeCavityScene(scene: Scene | null): void {
+    if (scene === this.cavityScene) return;
+    this.cavityObservers.splice(0).forEach((detach) => detach());
+    this.cavityScene = scene;
+    this.cavityList = [];
+    this.cavityListSource = null;
+    this.cavityRegistryLength = -1;
+    this.cavityListDirty = true;
+    this.cavityNotifications = false;
+    if (!scene) return;
+    const changed = (mesh: AbstractMesh) => {
+      // The add event runs inside Mesh's constructor, before excavation metadata
+      // is assigned. The service's stable mesh name identifies that early event.
+      if (
+        this.disposed ||
+        (!mesh.metadata?.volumetricTerrain && !mesh.name?.startsWith('volumetric-terrain:'))
+      )
+        return;
+      this.cavityListDirty = true;
+      if (this.cavitySyncQueued) return;
+      this.cavitySyncQueued = true;
+      // Inspect after the synchronous CSG refresh has installed metadata, removed
+      // old meshes and updated the native face map. One cut emits one sync.
+      queueMicrotask(() => {
+        this.cavitySyncQueued = false;
+        if (!this.disposed) this.sync();
+      });
+    };
+    const added = scene.onNewMeshAddedObservable?.add?.(changed);
+    const removed = scene.onMeshRemovedObservable?.add?.(changed);
+    if (added) this.cavityObservers.push(() => scene.onNewMeshAddedObservable.remove(added));
+    if (removed) this.cavityObservers.push(() => scene.onMeshRemovedObservable.remove(removed));
+    this.cavityNotifications = !!added && !!removed;
+  }
+  private cavityMeshes(): AbstractMesh[] {
+    const chunks = window.terrainManager?.loadedChunks;
+    const first = chunks?.values().next().value?.getMesh();
+    const scene = first?.getScene?.() ?? null;
+    // Bind even before the first cut: a stationary map must notice its first
+    // excavation without waiting for another map request or player movement.
+    this.observeCavityScene(scene);
+    if (
+      !chunks ||
+      !scene ||
+      ![...chunks.values()].some(
+        (chunk) =>
+          chunk.getMesh()?.metadata?.volumeSourceIndices || chunk.getMesh()?.metadata?.volumeFaceMap
+      )
+    )
+      return [];
+    const registry = scene.metadata?.excavationSurfaces;
+    const registered = Array.isArray(registry);
+    // The terrain service's small index avoids a scene-wide scan when available.
+    // Legacy scenes scan once, then mesh lifecycle events invalidate the cache.
+    const candidates = (registered ? registry : scene.meshes) as AbstractMesh[];
+    if (
+      !this.cavityNotifications ||
+      candidates !== this.cavityListSource ||
+      (registered && candidates.length !== this.cavityRegistryLength)
+    )
+      this.cavityListDirty = true;
+    if (this.cavityListDirty) {
+      this.cavityList = candidates.filter(
+        (mesh) => mesh.metadata?.volumetricTerrain && !mesh.isDisposed()
+      );
+      this.cavityListSource = candidates;
+      this.cavityRegistryLength = registered ? candidates.length : -1;
+      this.cavityListDirty = false;
+    }
+    return this.cavityList;
+  }
   sync(): void {
     if (this.disposed) return;
     const chart = getMapRuntimeFrame().chart,
@@ -375,16 +460,42 @@ export class LiveMapBrowserSource implements LiveMapSource {
     for (const key of priority) if (this.terrain.chunks[key]) this.syncChunk(key);
     for (const key of Object.keys(this.terrain.chunks)) if (!priority.has(key)) this.syncChunk(key);
     for (const key of this.snapshots.keys()) if (!this.terrain.chunks[key]) this.syncChunk(key);
+    const cavities = this.cavityMeshes();
+    const frame = getMapRuntimeFrame();
     for (const [key, chunk] of window.terrainManager?.loadedChunks ?? []) {
       const id = `${chart}:${key}`,
         mesh = chunk.getMesh(),
         revision = mesh?.metadata?.terrainNormalRevision ?? 0,
-        faces = mesh?.metadata?.volumeFaceMap, indices = mesh?.metadata?.volumeSourceIndices;
+        faces = mesh?.metadata?.volumeFaceMap,
+        indices = mesh?.metadata?.volumeSourceIndices;
+      const [cx, cz] = key.split('_').map(Number);
+      const cavityStamp =
+        faces || indices
+          ? cavities
+              .filter((cavity) => {
+                const p = frame.engineToNative(cavity.position);
+                return (
+                  p.x <= (cx + 1) * 128 &&
+                  p.x + cavity.metadata.volumeWidth >= cx * 128 &&
+                  p.z <= (cz + 1) * 128 &&
+                  p.z + cavity.metadata.volumeDepth >= cz * 128
+                );
+              })
+              .map((cavity) => cavity.uniqueId)
+              .join(',')
+          : '';
       present.add(id);
       const old = this.loaded.get(id);
-      if (!old || old.mesh !== mesh || old.revision !== revision || old.faces !== faces || old.indices !== indices) {
+      if (
+        !old ||
+        old.mesh !== mesh ||
+        old.revision !== revision ||
+        old.faces !== faces ||
+        old.indices !== indices ||
+        old.cavities !== cavityStamp
+      ) {
         const [x, z] = key.split('_').map(Number);
-        this.loaded.set(id, { mesh, revision, faces, indices });
+        this.loaded.set(id, { mesh, revision, faces, indices, cavities: cavityStamp });
         this.changed(chart, x, z);
       }
     }
@@ -454,16 +565,39 @@ export class LiveMapBrowserSource implements LiveMapSource {
       const chunk = window.terrainManager?.loadedChunks.get(`${x}_${z}`),
         positions = chunk?.getMutablePositions();
       const metadata = chunk?.getMesh()?.metadata;
-      if (chunk && chunk.isFullyReady() && (positions || metadata?.volumeFaceMap || metadata?.volumeSourceIndices))
+      if (
+        chunk &&
+        chunk.isFullyReady() &&
+        (positions || metadata?.volumeFaceMap || metadata?.volumeSourceIndices)
+      ) {
+        const surfaceMask = positions
+          ? nativeSurfaceMask(
+              chunk.getResolution(),
+              metadata?.volumeSourceIndices,
+              metadata?.volumeFaceMap,
+              chunk.getMesh()?.getTotalIndices?.()
+            )
+          : new Uint8Array((chunk.getResolution() - 1) ** 2);
+        const excavationTriangles = surfaceMask
+          ? await snapshotExcavationSurface(
+              this.cavityMeshes(),
+              x,
+              z,
+              getMapRuntimeFrame().engineToNative,
+              signal
+            )
+          : undefined;
         return {
           chart,
           x,
           z,
           resolution: chunk.getResolution(),
           positions: positions?.slice(),
-          surfaceMask: positions ? nativeSurfaceMask(chunk.getResolution(), metadata?.volumeSourceIndices, metadata?.volumeFaceMap, chunk.getMesh()?.getTotalIndices?.()) : new Uint8Array((chunk.getResolution() - 1) ** 2),
+          surfaceMask,
+          excavationTriangles,
           source: 'live',
         };
+      }
     }
     if (chart !== 'raster') return null;
     if (z < 0 || z >= 72) return null;
@@ -694,6 +828,7 @@ export class LiveMapBrowserSource implements LiveMapSource {
     this.snapshots.clear();
     this.snapshotBytes = 0;
     this.loaded.clear();
+    this.observeCavityScene(null);
     this.hints = new WeakMap();
   }
 }

@@ -113,16 +113,18 @@ async function main() {
     entry,
     entrySha256,
     startedAt: new Date().toISOString(),
+    headless: process.env.LIVE_MAP_HEADLESS === '1',
+    angle: process.env.LIVE_MAP_ANGLE || 'gl',
     errors: [],
   };
   try {
     browser = await chromium.launch({
-      headless: false,
+      headless: process.env.LIVE_MAP_HEADLESS === '1',
       executablePath: '/usr/bin/chromium-browser',
       args: [
         '--no-sandbox',
         '--use-gl=angle',
-        '--use-angle=gl',
+        `--use-angle=${process.env.LIVE_MAP_ANGLE || 'gl'}`,
         '--enable-webgl',
         '--ignore-gpu-blocklist',
       ],

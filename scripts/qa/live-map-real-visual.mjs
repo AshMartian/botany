@@ -5,7 +5,7 @@ async function main(){
 const [url,output]=process.argv.slice(2);
 if(!url||!output || !['/mnt/sammy/code/.codex-terraform-qa-20261227/','/mnt/sammy/code/.codex-map-cold-20261227/'].some(root=>output.startsWith(root)))throw Error('Explicit production snapshot URL and external output required.');
 await mkdir(output,{recursive:true});
-const browser=await chromium.launch({headless:false,executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--use-gl=angle','--use-angle=gl','--enable-webgl','--ignore-gpu-blocklist']});
+const browser=await chromium.launch({headless:process.env.LIVE_MAP_HEADLESS==='1',executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--use-gl=angle',`--use-angle=${process.env.LIVE_MAP_ANGLE||'gl'}`,'--enable-webgl','--ignore-gpu-blocklist']});
 const context=await browser.newContext({viewport:{width:1280,height:800}}),page=await context.newPage();
 const errors=[],failures=[],globeAudits=[];page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>failures.push({url:r.url(),failure:r.failure()}));
 async function auditGlobe(label){

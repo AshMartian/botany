@@ -16,7 +16,7 @@ if (
   throw new Error('LIVE_MAP_QA_OUTPUT must explicitly name the external QA volume.');
 export default defineConfig({
   testDir: './tests/e2e',
-  testMatch: 'live-map.spec.ts',
+  testMatch: ['live-map.spec.ts', 'live-map-excavation.spec.ts'],
   workers: 1,
   fullyParallel: false,
   timeout: 180_000,
@@ -24,7 +24,7 @@ export default defineConfig({
   outputDir,
   reporter: [['line'], ['json', { outputFile: `${outputDir}/report.json` }]],
   use: {
-    headless: false,
+    headless: process.env.LIVE_MAP_HEADLESS === '1',
     baseURL,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
@@ -34,7 +34,7 @@ export default defineConfig({
       args: [
         '--no-sandbox',
         '--use-gl=angle',
-        '--use-angle=gl',
+        `--use-angle=${process.env.LIVE_MAP_ANGLE || 'gl'}`,
         '--enable-webgl',
         '--ignore-gpu-blocklist',
       ],
@@ -44,13 +44,13 @@ export default defineConfig({
   projects: [
     {
       name: 'desktop-native',
-      grep: /@view|@edit/,
+      grep: /@view|@edit|@recovery|@excavation/,
       metadata: { uiAudit: true, pageCpuRate: 1, quality: 'balanced', finalStage: 'fine' },
       use: { viewport: { width: 1280, height: 800 }, hasTouch: false },
     },
     {
       name: 'phone-native',
-      grep: /@view/,
+      grep: /@view|@recovery|@excavation/,
       metadata: { uiAudit: true, pageCpuRate: 1, quality: 'low', finalStage: 'native' },
       use: {
         viewport: { width: 393, height: 744 },
@@ -61,13 +61,13 @@ export default defineConfig({
     },
     {
       name: 'desktop-page-cpu4.2',
-      grep: /@view/,
+      grep: /@view|@recovery|@excavation/,
       metadata: { uiAudit: true, pageCpuRate: 4.2, quality: 'low', finalStage: 'native' },
       use: { viewport: { width: 1280, height: 800 }, hasTouch: false },
     },
     {
       name: 'phone-page-cpu4.2',
-      grep: /@view/,
+      grep: /@view|@recovery|@excavation/,
       metadata: { uiAudit: true, pageCpuRate: 4.2, quality: 'low', finalStage: 'native' },
       use: {
         viewport: { width: 393, height: 744 },
