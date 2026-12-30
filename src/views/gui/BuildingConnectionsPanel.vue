@@ -97,7 +97,7 @@ function sourceName(id: string) {
 <template>
   <section aria-label="Building connections">
     <slot />
-    <section v-if="circuit" data-testid="irrigation" aria-label="Water network">
+    <section v-if="circuit" :data-testid="site.blueprintId === SEEDER ? undefined : 'irrigation'" aria-label="Water network">
       <h3>Water network</h3>
       <p v-if="site.blueprintId === TANK">
         {{ (colony.data.stored[site.id] ?? 0).toFixed(2) }} L stored · {{ tankPipes.length }}

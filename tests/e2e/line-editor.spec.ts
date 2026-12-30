@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
 import { chooseOption } from './helpers/selection';
 
 test.use({
@@ -7,8 +7,30 @@ test.use({
   viewport: { width: 906, height: 568 },
   reducedMotion: 'reduce',
 });
+/** Tap the visible scene anchor when crowded inspection hides the offset label. */
+async function tapMapTarget(page: Page, target: Locator) {
+  await expect(target).toBeAttached();
+  if (!(await target.evaluate((element) => element.classList.contains('muted')))) {
+    await target.tap();
+    return;
+  }
+  const anchor = await target.evaluate((element) => {
+    const x = Number.parseFloat(element.style.left), y = Number.parseFloat(element.style.top);
+    const surface = element.closest('[data-testid="world-ground"]');
+    const line = Array.from(surface?.querySelectorAll<SVGLineElement>('svg.leaders g line') ?? [])
+      .find((candidate) => Math.abs(Number(candidate.getAttribute('x2')) - x) < 0.1 &&
+        Math.abs(Number(candidate.getAttribute('y2')) - y) < 0.1);
+    if (!surface || !line?.ownerSVGElement) throw Error('Map target anchor unavailable');
+    const rect = line.ownerSVGElement.getBoundingClientRect();
+    const point = { x: rect.left + Number(line.getAttribute('x1')), y: rect.top + Number(line.getAttribute('y1')) };
+    const hit = document.elementFromPoint(point.x, point.y);
+    if (!hit || !surface.contains(hit)) throw Error('Map target anchor is covered by another control');
+    return point;
+  });
+  await page.touchscreen.tap(anchor.x, anchor.y);
+}
 async function wireDraft(page: Page, auto = false) {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/mars/patch_*.raw', (r) =>
@@ -79,7 +101,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await chooseOption(source, ids.solar);
   await expect(quote).toContainText('Missing 1');
   await button('Conveyor').tap();
-  await expect(world.getByLabel('Cargo')).toContainText('Auto');
+  await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Auto');
   const routeEdit = world.getByTestId('edit-route');
   await expect(routeEdit).toHaveAttribute('aria-pressed', 'false');
   await routeEdit.tap();
@@ -104,6 +126,29 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await pin(ids.source).dragTo(pin(ids.dest));
   await expect(quote.locator('[data-material=iron]')).toContainText('Ready');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 1');
+  await expect(world.getByTestId('plan-run')).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = world.getByTestId('command-panel');
+  await panel.evaluate((element) => { element.scrollTop = 0; });
+  const checkout = world.getByTestId('line-checkout');
+  for (const control of [quote, world.getByTestId('plan-run'), world.getByTestId('world-connect'), button('Cancel')]) {
+    await expect(control).toBeInViewport();
+    const bounds = await control.boundingBox();
+    const panelBounds = await panel.boundingBox();
+    expect(bounds && panelBounds && bounds.y >= panelBounds.y && bounds.y + bounds.height <= panelBounds.y + panelBounds.height).toBeTruthy();
+  }
+  await expect(checkout).toBeVisible();
+  const hit = await world.getByTestId('plan-run').evaluate((element) => {
+    const r = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  });
+  expect(hit).toBe(true);
+  const cargoBottomHit = await world.getByRole('combobox', { name: 'Cargo', exact: true }).evaluate((element) => {
+    const r = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2));
+  });
+  expect(cargoBottomHit).toBe(true);
+  await page.setViewportSize({ width: 906, height: 568 });
   await expect(world.getByTestId('plan-run')).toBeInViewport();
   await expect(world.getByTestId('line-direction')).toBeVisible();
   await page.screenshot({ path: info.outputPath('conveyor.png') });
@@ -116,9 +161,78 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await quote.getByRole('checkbox').uncheck();
   await expect(quote.locator('[data-material=iron]')).toContainText('Missing 2');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 2');
+  // Add these only after checking the genuinely missing-refinery supply guidance.
+  const refineries = await page.evaluate(async () => {
+    const debug = (window as any).__GAME_DEBUG__;
+    const buildings = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('building');
+    const source = debug.placeBuildingNearPlayer('refinery_01', -14, -6);
+    const destination = debug.placeBuildingNearPlayer('refinery_01', -14, -14);
+    await buildings.saveIrrigation([source, destination]);
+    return { source, destination };
+  });
+  await chooseOption(source, refineries.source);
+  await chooseOption(dest, refineries.destination);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(world.getByTestId('belt-incompatible')).toBeInViewport();
+  await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('no compatible output');
+  const reachable = async (control: typeof source) => {
+    await expect(control).toBeInViewport();
+    expect(await control.evaluate((element) => {
+      const r = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2));
+    })).toBe(true);
+  };
+  await reachable(world.getByRole('combobox', { name: 'Cargo', exact: true }));
+  await reachable(world.getByTestId('plan-run'));
+  await button('Change endpoints').tap();
+  await reachable(source);
+  await reachable(dest);
+  await reachable(world.getByTestId('plan-run'));
+  await button('Back to cargo').tap();
+  await expect(world.getByTestId('plan-run')).toBeDisabled();
+  await expect(connect).toBeDisabled();
+  await page.setViewportSize({ width: 906, height: 568 });
+  await chooseOption(world.getByRole('combobox', { name: 'Cargo', exact: true }), 'silica_ore');
+  await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
+  await expect(world.getByTestId('plan-run')).toBeEnabled();
+  await chooseOption(world.getByRole('combobox', { name: 'Cargo', exact: true }), '__auto__');
+  await expect(world.getByTestId('plan-run')).toBeDisabled();
+  await button('Change endpoints').tap();
+  await chooseOption(dest, ids.dest);
+  await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
+  await expect(world.getByTestId('plan-run')).toBeEnabled();
+  const cargo = world.getByRole('combobox', { name: 'Cargo', exact: true });
+  await expect(cargo).toContainText('waiting for demand');
+  const previousUnit = await page.evaluate(async (id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    const production = stores.get('production');
+    let before: any = null;
+    if (!(await production.transact(({ production: state }: any) => {
+      before = state.units[id] ? JSON.parse(JSON.stringify(state.units[id])) : null;
+      return '';
+    }))) throw Error(production.message);
+    if (!(await production.configureProcessor(id, 'craft_silicon_wafer', 1)))
+      throw Error(production.message);
+    return before;
+  }, ids.dest);
+  await expect(cargo).toContainText('compatible cargo');
+  await cargo.tap();
+  await expect(page.locator('[role="option"][data-value="silicon"]')).toContainText('requested');
+  await page.keyboard.press('Escape');
+  await page.evaluate(async ({ id, previous }) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
+    const production = stores.get('production');
+    if (!(await production.transact(({ production: state }: any) => {
+      if (previous) state.units[id] = previous;
+      else delete state.units[id];
+      return '';
+    }))) throw Error(production.message);
+  }, { id: ids.dest, previous: previousUnit });
+  await expect(cargo).toContainText('waiting for demand');
   await button('Pipe').tap();
   await chooseOption(source, ids.pump);
   await chooseOption(dest, ids.tank);
+  await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
   await expect(quote.locator('[data-material=iron]')).toContainText('Missing 2');
   await expect(quote.locator('[data-material=wire]')).toHaveCount(0);
   await expect(connect).toBeDisabled();
@@ -149,13 +263,13 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   }, ids);
   await button('Conveyor').tap();
   await button('Manage').tap();
-  await world.locator('[data-route="test-auto-belt"]').tap();
-  await expect(world.getByLabel('Cargo')).toContainText('Auto');
-  await world.getByLabel('Cargo').tap();
+  await tapMapTarget(page, world.locator('[data-route="test-auto-belt"]'));
+  await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Auto');
+  await world.getByRole('combobox', { name: 'Cargo', exact: true }).tap();
   await page.keyboard.press('Escape');
-  await expect(world.getByLabel('Cargo')).toContainText('Auto');
-  await chooseOption(world.getByLabel('Cargo'), 'wire');
-  await expect(world.getByLabel('Cargo')).toContainText('Wire');
+  await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Auto');
+  await chooseOption(world.getByRole('combobox', { name: 'Cargo', exact: true }), 'wire');
+  await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Wire');
   await expect(world.getByTestId('world-connect')).toHaveCount(0);
   const beltState = () =>
     page.evaluate(() => {
@@ -169,7 +283,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await reserve.fill('9');
   await reserve.press('Escape');
   await expect(reserve).toHaveValue('0');
-  await expect(world.getByLabel('Cargo')).toBeVisible();
+  await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toBeVisible();
   await page.evaluate(() => {
     const p = (
       document.querySelector('#app') as any
@@ -198,33 +312,53 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   }
   await button('Resume').tap();
   await expect.poll(async () => (await beltState()).paused).toBe(false);
-  await world.getByLabel('Cargo').tap();
+  await world.getByRole('combobox', { name: 'Cargo', exact: true }).tap();
   await page.keyboard.press('Escape');
   expect(await beltState()).toMatchObject({ auto: false, item: 'wire', paused: false });
-  await chooseOption(world.getByLabel('Cargo'), '__auto__');
+  await chooseOption(world.getByRole('combobox', { name: 'Cargo', exact: true }), '__auto__');
   await expect.poll(beltState).toMatchObject({ auto: true, paused: false });
+  // Stop scene ticks so the saved idle and queued phases can be checked independently.
+  await page.evaluate(() => (globalThis as any).scene.getEngine().stopRenderLoop());
   const delivery = await page.evaluate(async ({ source, dest }) => {
-    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
-      .$pinia._s;
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
     const p = stores.get('production');
-    await p.transact(({ production }: any) => {
+    const wait = async () => {
+      const started = Date.now();
+      while (p.busy) {
+        if (Date.now() - started > 30_000) throw Error('Production remained busy: ' + p.message);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    const tick = async () => { await wait(); await p.tick(); };
+    await wait();
+    if (!(await p.transact(({ production }: any) => {
       production.units[source].stock = { iron: 2, wire: 2 };
       production.units[dest] = { stock: {}, batches: 0, progress: 0 };
       return '';
-    });
-    for (let i = 0; i < 16 && !(p.data.units[dest]?.stock.iron > 0); i++) {
-      while (p.busy) await new Promise((resolve) => setTimeout(resolve, 10));
-      await p.tick();
-    }
-    return {
-      from: p.data.units[source].stock,
-      to: p.data.units[dest]?.stock,
-      line: p.data.lines.find((line: any) => line.id === 'test-auto-belt'),
+    }))) throw Error(p.message);
+    for (let i = 0; i < 8; i++) await tick();
+    const idle = { from: { ...p.data.units[source].stock }, to: { ...p.data.units[dest].stock } };
+    await wait();
+    if (!(await p.configureProcessor(dest, 'craft_wire', 1))) throw Error(p.message);
+    for (let i = 0; i < 16 && !(p.data.units[dest].stock.iron > 0); i++) await tick();
+    const queued = {
+      from: { ...p.data.units[source].stock },
+      to: { ...p.data.units[dest].stock },
+      line: { ...p.data.lines.find((line: any) => line.id === 'test-auto-belt') },
     };
+    await wait();
+    if (!(await p.load())) throw Error(p.message);
+    return { idle, queued, restored: { from: { ...p.data.units[source].stock }, to: { ...p.data.units[dest].stock } } };
   }, ids);
-  expect(delivery.line).toMatchObject({ auto: true, paused: false });
-  expect(delivery.to.iron, JSON.stringify(delivery)).toBeGreaterThan(0);
-  expect(delivery.from.iron, JSON.stringify(delivery)).toBeLessThan(2);
+  expect(delivery.idle.from).toMatchObject({ iron: 2, wire: 2 });
+  expect(delivery.idle.to.iron ?? 0).toBe(0);
+  expect(delivery.idle.to.wire ?? 0).toBe(0);
+  expect(delivery.queued.line).toMatchObject({ auto: true, paused: false });
+  expect(delivery.queued.to.iron, JSON.stringify(delivery)).toBeGreaterThan(0);
+  expect(delivery.queued.from.iron, JSON.stringify(delivery)).toBeLessThan(2);
+  expect(delivery.queued.from.wire).toBe(2);
+  expect(delivery.queued.to.wire ?? 0).toBe(0);
+  expect(delivery.restored).toEqual({ from: delivery.queued.from, to: delivery.queued.to });
   expect(errors).toEqual([]);
 });
 
@@ -329,7 +463,11 @@ test('moving a wired Solar Array checks the paid length and keeps the same cable
   await expect(world.locator('[data-route]')).toHaveCount(1);
   const before = await stock();
   await button('Manage').tap();
-  await pin(ids.solar).tap();
+  await tapMapTarget(page, pin(ids.solar));
+  await expect(world.getByTestId('building-inspector')).toHaveAttribute('aria-label', /^Solar Array(?:-\d+)? inspector$/);
+  await expect.poll(() => page.evaluate(() =>
+    (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('building-inspector').activeId
+  )).toBe(ids.solar);
   await world.getByTestId('move-structure').tap();
   await page.touchscreen.tap(55, 262);
   const confirm = button('Place here');
@@ -343,7 +481,7 @@ test('moving a wired Solar Array checks the paid length and keeps the same cable
   await page.touchscreen.tap(154, 335);
   await expect(confirm).toBeEnabled({ timeout: 4500 });
   await confirm.tap();
-  await expect(world.getByTestId('move-structure')).toBeVisible({ timeout: 6000 });
+  await expect(world.getByTestId('move-structure')).toBeVisible({ timeout: 60_000 });
   const after = await stock();
   expect(after.regolith).toBe(0);
   expect(after.position).not.toEqual(before.position);

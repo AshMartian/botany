@@ -45,17 +45,24 @@ export class Layer {
     this.vein(nodes, radii, color, n);
     this.fibreFinish(start);
   }
-  fibreFinish(start: number) {
+  fibreFinish(start: number, surface: 'root' | 'bark' | 'moss' = 'root') {
     const first = start * 2;
     const uv = this.reliefUVs();
     const length = this.uvs[this.uvs.length - 1] || 1;
     const repeats = this.uvs[this.uvs.length - 2] || 1;
+    const x = surface === 'root' ? 0.5 : 0;
+    const y = surface === 'root' ? 0 : surface === 'moss' ? 0.75 : 0.5;
+    const height = surface === 'root' ? span : 0.25 - 2 * inset;
     for (let i = first; i < uv.length; i += 2) {
-      uv[i] = 0.5 + inset + (span * this.uvs[i]) / repeats;
-      uv[i + 1] = inset + (span * this.uvs[i + 1]) / length;
+      uv[i] = x + inset + (span * this.uvs[i]) / repeats;
+      uv[i + 1] = y + inset + (height * this.uvs[i + 1]) / length;
     }
   }
   private seams: number[] = [];
+  private joints: number[] = [];
+  blendNormal(index: number, direction: Vector3, weight: number) {
+    this.joints.push(index * 3, direction.x, direction.y, direction.z, weight);
+  }
   indices: number[] = [];
   private pigments = new Map<string, Color3>();
   get count() {
@@ -144,6 +151,16 @@ export class Layer {
         .normalize();
       normal.toArray(normals, a);
       normal.toArray(normals, b);
+    }
+    const joint = this.joints;
+    for (let i = 0; i < joint.length; i += 5) {
+      const k = joint[i];
+      const normal = Vector3.Lerp(
+        Vector3.FromArray(normals, k),
+        Vector3.FromArray(joint, i + 1),
+        joint[i + 4]
+      );
+      normal.normalize().toArray(normals, k);
     }
     data.positions = p;
     data.normals = normals;

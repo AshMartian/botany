@@ -6,6 +6,7 @@ import BlueprintTurntable from './BlueprintTurntable.vue';
 import { towerSpec } from '@/models/building/FurnitureSettings';
 import type { AssetSettings } from '@/models/building/AssetSettings';
 import InteriorDesigner from './InteriorDesigner.vue';
+import FurniturePricing from './FurniturePricing.vue';
 import {
   adaptInterior,
   cloneInterior,
@@ -14,6 +15,7 @@ import {
 } from '@/models/building/InteriorLayout';
 import {
   area,
+  addedFurnitureCost,
   CORE,
   copyPlan,
   GRID,
@@ -26,7 +28,7 @@ import {
   type FloorPlan,
   type Room,
 } from '@/models/building/FloorPlan';
-import { fabQuote } from '@/models/building/ResidentFabs';
+import { fabQuote, type FabPricing } from '@/models/building/ResidentFabs';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -58,14 +60,30 @@ const history = ref<FloorPlan[]>([]),
 const floor = computed(() => plan.value.floors[level.value]);
 const stock = useMaterialStore();
 const buildings = useBuildingStore();
+const pricingBusy = ref(false);
+const draftPricing = ref<FabPricing>(buildings.worldBuild?.fabPricing ?? 'basic');
+const pricing = computed<FabPricing>({
+  get: () => props.placed
+    ? buildings.placedBuildings.find((site) => site.id === props.remodelId)?.fabPricing ?? 'basic'
+    : draftPricing.value,
+  set: (mode) => { draftPricing.value = mode; },
+});
 const price = computed(() => {
   if (props.placed) {
     const site = buildings.placedBuildings.find((b) => b.id === props.remodelId);
     return fabQuote(site ?? { floorPlan: props.initial }, { floorPlan: plan.value }).cost;
   }
   const tower = BuildRegistry.getById('residential_tower_01');
-  return tower ? plotCost(tower.resourceCost, plan.value) : {};
+  return tower ? plotCost(tower.resourceCost, plan.value, pricing.value) : {};
 });
+function useClassic() {
+  if (buildings.worldBuild) buildings.worldBuild.fabPricing = draftPricing.value;
+  emit('classic');
+}
+function applyPlan() {
+  if (!props.placed && buildings.worldBuild) buildings.worldBuild.fabPricing = draftPricing.value;
+  emit('apply', plan.value);
+}
 const issue = computed(() => planIssue(plan.value));
 const colors: Record<string, string> = {
   L: '#efb366',
@@ -332,8 +350,9 @@ function label(s: string) {
           ref="editor"
           :floor="floor"
           :layout="plan.interiors?.[level]"
-          :busy="busy"
+          :busy="busy || pricingBusy"
           :colors="colors"
+          :pricing="pricing"
           @edit="edit"
         />
         <div v-else class="workspace" :class="{ styling }">
@@ -444,6 +463,7 @@ function label(s: string) {
           </div>
         </div>
         <div class="completion">
+          <FurniturePricing v-if="!placed || remodelId" :site-id="placed ? remodelId : undefined" v-model="pricing" :disabled="busy" @busy="pricingBusy = $event" />
           <div class="info" :class="{ alert: issue || error }" role="status">
             {{
               issue ||
@@ -456,9 +476,9 @@ function label(s: string) {
             }}
           </div>
           <footer>
-            <button v-if="!placed" :disabled="busy" @click="emit('classic')">
+            <button v-if="!placed" :disabled="busy" @click="useClassic">
               Use classic tower</button
-            ><button :disabled="busy || !!issue || (placed && !stock.canFund(price))" class="save" @click="emit('apply', plan)">
+            ><button :disabled="busy || pricingBusy || !!issue || (placed && !stock.canFund(price))" class="save" @click="applyPlan">
               {{ placed ? 'Save rooms' : 'Use floor plan' }} →
             </button>
           </footer>
@@ -840,11 +860,13 @@ p,
 .completion {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   border-top: 1px solid #39505b;
   margin-top: 13px;
   padding-top: 12px;
 }
+.completion .furniture-pricing { flex: 1 1 100%; }
 .completion .info {
   margin: 0;
   padding: 0;

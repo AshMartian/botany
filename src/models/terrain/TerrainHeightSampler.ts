@@ -23,6 +23,7 @@ export interface RayMarchHit {
 /**
  * O(1) bilinear height interpolation over a terrain chunk's main grid vertices
  * (`0 .. resolution * resolution - 1`), ignoring any appended perimeter skirt vertices.
+ * Set stride to 1 for a compact heights array. Mesh positions use XYZ triples.
  * Returns `null` if `(localX, localZ)` lies outside `[0, chunkSize]` or inputs are invalid.
  */
 export function sampleGridHeightBilinear(
@@ -30,7 +31,8 @@ export function sampleGridHeightBilinear(
   resolution: number,
   chunkSize: number,
   localX: number,
-  localZ: number
+  localZ: number,
+  stride: 1 | 3 = 3
 ): number | null {
   if (
     resolution < 2 ||
@@ -45,7 +47,7 @@ export function sampleGridHeightBilinear(
     return null;
   }
 
-  const requiredLength = resolution * resolution * 3;
+  const requiredLength = resolution * resolution * stride;
   if (positions.length < requiredLength) {
     return null;
   }
@@ -65,10 +67,11 @@ export function sampleGridHeightBilinear(
   const row0 = z0 * resolution;
   const row1 = z1 * resolution;
 
-  const h00 = positions[(row0 + x0) * 3 + 1];
-  const h10 = positions[(row0 + x1) * 3 + 1];
-  const h01 = positions[(row1 + x0) * 3 + 1];
-  const h11 = positions[(row1 + x1) * 3 + 1];
+  const offset = stride === 3 ? 1 : 0;
+  const h00 = positions[(row0 + x0) * stride + offset];
+  const h10 = positions[(row0 + x1) * stride + offset];
+  const h01 = positions[(row1 + x0) * stride + offset];
+  const h11 = positions[(row1 + x1) * stride + offset];
 
   const h0 = h00 + (h10 - h00) * fx;
   const h1 = h01 + (h11 - h01) * fx;
@@ -120,7 +123,7 @@ export function rayMarchHeightfield(params: RayMarchParams): RayMarchHit | null 
   let prevT = 0;
   let t = Math.min(stepSize, maxDistance);
 
-  while (true) {
+  for (;;) {
     const px = origin.x + dx * t;
     const py = origin.y + dy * t;
     const pz = origin.z + dz * t;

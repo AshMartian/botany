@@ -12,6 +12,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useColonyStore } from '@/stores/colonyStore';
+import { useRecoveryStore } from '@/stores/recoveryStore';
 import MachineIdentity from '@/views/gui/MachineIdentity.vue';
 import ProcessorOrders from '@/views/gui/ProcessorOrders.vue';
 import { recoveryPreview } from '@/views/gui/recoveryPreview';
@@ -155,4 +156,16 @@ it('quotes exact rounded salvage, losses and collection range including machine 
   const quote = recoveryPreview(site, data);
   expect(quote?.recover).toContain('3 Iron');
   expect(quote?.lost).toContain('1 Power Core');
+});
+
+it('uses the same paid-kit breakdown for the rich preview and actual recovery quote', () => {
+  const kitName = productionItem('replicator_kit').name;
+  const builtFromKit = { ...site, paidMaterials: { [kitName]: 1 } };
+  useBuildingStore().placedBuildings = [builtFromKit];
+  const quote = recoveryPreview(builtFromKit, useProductionStore().data);
+  expect(useRecoveryStore().quote(builtFromKit.id)).toBe('1 Regolith');
+  expect(quote).toMatchObject({
+    recover: 'Recover 1 Regolith within 8 m of this site.',
+    lost: 'Lose 2 Regolith.',
+  });
 });

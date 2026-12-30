@@ -18,6 +18,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import BuildingOperatePanel from './BuildingOperatePanel.vue';
+import { SEEDER } from '@/models/machines/Irrigation';
 import BuildingInventoryPanel from './BuildingInventoryPanel.vue';
 import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
@@ -37,6 +38,8 @@ const emit = defineEmits<{
   rooms: [];
   haul: [];
   fit: [];
+  deployed: [];
+  console: [id?: string];
   spatial: [kind?: string];
   edit: [line: SiteLine];
 }>();
@@ -239,6 +242,7 @@ watch(
 );
 </script>
 <template>
+  <div class="inspector-wrapper" :data-testid="site.blueprintId === SEEDER ? 'irrigation' : undefined">
   <section
     ref="root"
     class="building-inspector"
@@ -326,6 +330,8 @@ watch(
           @rooms="emit('rooms')"
           @haul="emit('haul')"
           @fit="emit('fit')"
+          @deployed="emit('deployed')"
+          @console="emit('console', $event)"
         />
       </div>
       <div
@@ -370,6 +376,7 @@ watch(
       </button>
     </footer>
   </section>
+  </div>
 </template>
 <style scoped>
 .building-inspector {
@@ -588,6 +595,7 @@ footer span {
 </style>
 
 <style scoped>
+.inspector-wrapper { display: contents; }
 .building-inspector nav[role='tablist'] :deep(svg) {
   width: 16px;
   height: 16px;

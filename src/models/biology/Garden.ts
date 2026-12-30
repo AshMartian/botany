@@ -1,4 +1,6 @@
 import type { Biosphere, Habitat } from './Biosphere';
+import { kindOf, type FlowerPlot } from './FlowerGenes';
+import { canFruit } from './PlantClimate';
 
 // Local coordinates, looking into the dome from its +Z door. The plots sit
 // outside the swept volume of the airlock and the paths to both side buds.
@@ -69,15 +71,50 @@ function pick(g: Garden, index: number) {
   return food;
 }
 
+function garden(h: Habitat): Garden {
+  return (h.garden ??= { plots: gardenBeds.map(() => null), produce: 0 });
+}
+
+export function ripe(plot: FlowerPlot) {
+  return plot.growth === 1 && plot.health !== 0 && plot.fruit === 1 && canFruit(plot.genes);
+}
+
+export const fruitFood = (plot: Pick<FlowerPlot, 'genes'>) =>
+  kindOf(plot.genes) === 'tree' ? 2 : 1;
+
+// Picking fruit leaves the plant in place. Its new crop has to ripen
+// before the next visit, even if the pantry hasn't accepted this one yet.
+function pickFruit(plot: FlowerPlot) {
+  if (!ripe(plot)) throw Error('Wait for ripe fruit on a living plant.');
+  plot.fruit = 0;
+  return fruitFood(plot);
+}
+
+export function harvestFruit(bio: Biosphere, id: string, plot: FlowerPlot) {
+  const h = bio.beds[id];
+  if (h?.health === 0) throw Error('This dome has died.');
+  const food = pickFruit(plot);
+  if (h) garden(h).produce += food;
+  else {
+    // A home or surface seeder has no dome. Preserve the cumulative
+    // receipt even when the last individual pot is cleared.
+    const produce = (bio.planterProduce ??= {});
+    produce[id] = (produce[id] ?? 0) + food;
+  }
+  return 'Picked ' + food + ' food for the colony.';
+}
+
 export function manageGarden(bio: Biosphere, id: string, action: GardenAction) {
   const h = bio.beds[id];
   if (!h || h.growth < gardenThreshold || bio.research < 70)
     throw Error('Research forest succession and grow the dome to 72% first.');
   if (h.health === 0) throw Error('This dome has died.');
-  const g: Garden = (h.garden ??= { plots: gardenBeds.map(() => null), produce: 0 });
+  const g = garden(h);
   if (action.kind === 'crew') {
     g.manual = !action.enabled;
-    return g.manual ? 'Crops reserved for hand picking.' : 'Colonists can harvest and replant.';
+    return g.manual
+      ? 'Crops and fruit reserved for hand picking.'
+      : 'Colonists can pick fruit, harvest and replant.';
   }
   const i = action.index;
   if (!Number.isInteger(i) || !gardenBeds[i]) throw Error('Select a planting bed.');
@@ -133,7 +170,7 @@ export function advanceGarden(h: Habitat, gardener: boolean, visit?: GardenVisit
     (h.health ?? 1) >= 0.75 &&
     h.nutrients >= sowCost + 12
   ) {
-    const plots = (h.garden ??= { plots: gardenBeds.map(() => null), produce: 0 }).plots;
+    const plots = garden(h).plots;
     if (!plots[visit.index]) {
       const crop: Crop = visit.hungry ? 'cap' : (['cap', 'melon', 'berry'] as const)[visit.index];
       plots[visit.index] = { crop, growth: 0 };
@@ -141,29 +178,52 @@ export function advanceGarden(h: Habitat, gardener: boolean, visit?: GardenVisit
     }
   }
   const g = h.garden;
-  if (!g || h.health === 0 || h.growth < gardenThreshold) return 0;
+  if (h.health === 0 || h.growth < gardenThreshold) return 0;
   const work = (gardener ? 1.5 : 1) * (1 + 0.06 * h.pollinators) * (h.health ?? 1);
   let picked = 0;
-  for (const [index, plant] of g.plots.entries()) {
-    if (!plant) continue;
-    if (h.nutrients > 0 && plant.growth < 1) {
-      plant.growth += work / crops[plant.crop].seconds;
-      if (plant.growth >= 1 - 1e-10) plant.growth = 1;
-    }
-    // A visiting gardener can pick one bed per tick. Replant the player's
-    // cultivar only when there are nutrients left to sustain the dome.
-    if (
-      gardener &&
-      !g.manual &&
-      !picked &&
-      plant.growth === 1 &&
-      (!visit || visit.index === index)
-    ) {
-      picked = pick(g, index);
-      if (h.nutrients > sowCost) {
-        h.nutrients -= sowCost;
-        g.plots[index] = { crop: plant.crop, growth: 0 };
+  if (g)
+    for (const [index, plant] of g.plots.entries()) {
+      if (!plant) continue;
+      if (h.nutrients > 0 && plant.growth < 1) {
+        plant.growth += work / crops[plant.crop].seconds;
+        if (plant.growth >= 1 - 1e-10) plant.growth = 1;
       }
+      // A visiting gardener can pick one bed per tick. Replant the player's
+      // cultivar only when there are nutrients left to sustain the dome.
+      if (
+        gardener &&
+        !g.manual &&
+        !picked &&
+        plant.growth === 1 &&
+        (!visit || visit.index === index)
+      ) {
+        picked = pick(g, index);
+        if (h.nutrients > sowCost) {
+          h.nutrients -= sowCost;
+          g.plots[index] = { crop: plant.crop, growth: 0 };
+        }
+      }
+    }
+  if (!picked && gardener && !g?.manual && (!visit || visit.index !== undefined)) {
+    // At each stop tend the adjoining flower bed, then the closest
+    // ripe fruit on the floor. Still at most one harvest per tick.
+    const target = visit?.index === undefined ? undefined : gardenBeds[visit.index];
+    let choice = visit?.index === undefined ? h.flowers?.find(ripe) : h.flowers?.[visit.index];
+    if (!choice || !ripe(choice)) {
+      choice = undefined;
+      let distance = Infinity;
+      for (const p of h.plants ?? []) {
+        if (!ripe(p)) continue;
+        const d = target ? (p.x - target.x) ** 2 + (p.z - target.z) ** 2 : 0;
+        if (d < distance) {
+          distance = d;
+          choice = p;
+        }
+      }
+    }
+    if (choice) {
+      picked = pickFruit(choice);
+      garden(h).produce += picked;
     }
   }
   return picked;

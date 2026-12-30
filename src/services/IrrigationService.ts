@@ -1,6 +1,9 @@
 import { useBorerStore } from '@/stores/borerStore';
 import { startWorksites } from './WorksiteView';
 import { toRaw } from 'vue';
+import { fieldCover } from '@/models/biology/Outdoor';
+import { paintWild, paintRegions, wildView } from './WildView';
+import { outdoorView } from './OutdoorView';
 import { startExcavation } from './ExcavationService';
 import { startOrePresentation } from './OrePresentationService';
 import { startTankPresentation } from './TankPresentationService';
@@ -12,9 +15,11 @@ import { useRecoveryStore } from '@/stores/recoveryStore';
 import { startRecovery } from './RecoveryService';
 import { useUtilityStore } from '@/stores/utilityStore';
 import { Scene } from '@babylonjs/core';
-import { sceneGroundNavigation, startRovers } from './RoverService';
+import { colonyNavigation } from './ColonyNavigation';
+import { startRovers } from './RoverService';
+import WorldManager from '@/models/terrain/WorldManager';
 import { useColonyStore } from '@/stores/colonyStore';
-import { MATURE_LITRES, SEEDER } from '@/models/machines/Irrigation';
+import { SEEDER } from '@/models/machines/Irrigation';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { useBuildingStore } from '@/stores/buildingStore';
 import BuildingSpawnService from './BuildingSpawnService';
@@ -39,21 +44,21 @@ export function startIrrigation(scene: Scene) {
   startRecovery(scene);
   startOnboarding(scene);
   const renderLines = siteLineMeshes(scene);
+  const ground = (x: number, z: number) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y;
+  const fields = outdoorView(toRaw(scene), ground);
+  const forest = wildView(toRaw(scene), ground);
   const effect = BuildRegistry.getById(SEEDER)?.onPlacedEffect;
   let elapsed = 0;
   let linesPending = false;
   scene.onBeforeRenderObservable.add(() => {
-    // Keep the simulation transaction intact. Route geometry and machine
-    // indicators can consume its committed state on the next frame.
     if (linesPending) {
       linesPending = false;
-      renderLines(
-        toRaw(buildings.placedBuildings),
-        toRaw(production.data.lines ?? []),
-        machines.irrigation
-      );
+      renderLines(toRaw(buildings.placedBuildings), toRaw(production.data.lines ?? []), machines.irrigation);
     }
-    elapsed += Math.min(1000, scene.getEngine().getDeltaTime());
+    const delta = Math.min(1000, scene.getEngine().getDeltaTime());
+    fields(toRaw(buildings.placedBuildings), toRaw(production.data).biology?.stands, delta / 1000);
+    forest(toRaw(production.data).biology, WorldManager.getGlobalPlayerPosition(), delta / 1000);
+    elapsed += delta;
     if (elapsed < 1000) return;
     elapsed -= 1000;
     if (!colony.initializeWaterFrame()) return;
@@ -62,12 +67,13 @@ export function startIrrigation(scene: Scene) {
     void useRecoveryStore().reconcile();
     const routes = machines.irrigation;
     void production.tick(
-      () => ({
-        ...sceneGroundNavigation(scene),
-        bore: (id, state, rig, power) => useBorerStore().tick(excavation, id, state, rig, power),
-        excavate: (site, state) => excavation.automateWork(site, state),
+      (state) => ({
+        ...colonyNavigation(scene, state, excavation),
+        bore: (id, ledger, rig, power) => useBorerStore().tick(excavation, id, ledger, rig, power),
+        excavate: (site, ledger) => excavation.automateWork(site, ledger, true),
         mobileDrill: true,
-        mineOre: (site, state) => excavation.mineOre(site, state),
+        mineOre: (site, ledger) => excavation.mineOre(site, ledger, true),
+
       }),
       routes
     );
@@ -83,9 +89,12 @@ export function startIrrigation(scene: Scene) {
     for (const site of buildings.placedBuildings) {
       if (site.blueprintId !== SEEDER) continue;
       const { x, z } = site.position;
-      if (!effect || !site.irrigatedLitres || !window.terrainManager) continue;
+      if (!effect || !window.terrainManager) continue;
       // Reconcile newly streamed neighbours without adding another coat on reload.
-      const fraction = site.irrigatedLitres / MATURE_LITRES;
+      // A primed bed and underground mycelium alone leave bare ground.
+      // Quantize the splat to avoid churning tiles as leaves grow.
+      const fraction = Math.floor(fieldCover(production.data.biology?.stands?.[site.id]) * 8) / 8;
+      if (!fraction) continue;
       const radius = effect.radius * Math.sqrt(fraction);
       for (const chunk of window.terrainManager.loadedChunks.values()) {
         const mesh = chunk.getMesh();
@@ -102,6 +111,15 @@ export function startIrrigation(scene: Scene) {
           'minimum'
         );
       }
+    }
+    if (window.terrainManager) {
+      paintRegions(window.terrainManager.loadedChunks.values(), toRaw(production.data).biology);
+      const origin = WorldManager.getGlobalPlayerPosition();
+      paintWild(
+        window.terrainManager.loadedChunks.values(),
+        toRaw(production.data).biology?.wild,
+        origin
+      );
     }
     if (changed.length)
       void buildings

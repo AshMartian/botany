@@ -268,9 +268,9 @@ function planCycle(
   const rover = (a: ProductionSite, b: ProductionSite) =>
     trucks.find((t) => distance(t, a) <= ROVER_DRIVE.range && distance(t, b) <= ROVER_DRIVE.range);
   const belt = (a: ProductionSite, b: ProductionSite, item: string) =>
-    goalBelt(state, a.id, b.id, item);
+    goalBelt(state, a.id, b.id, item, false, sites);
   function missingRoute(a: ProductionSite, b: ProductionSite, item: string) {
-    if (goalBelt(state, a.id, b.id, item, true)) {
+    if (goalBelt(state, a.id, b.id, item, true, sites)) {
       const paused = state.lines?.some(
         (l) =>
           l.kind === 'belt' &&
@@ -289,7 +289,7 @@ function planCycle(
     const amount = Math.max(0, n - (state.units[b.id]?.stock[item] ?? 0));
     if (a.id !== bench.id) g.routes.push({ from: a.id, to: b.id, item, amount });
     if (!amount || belt(a, b, item)) return true;
-    if (goalBelt(state, a.id, b.id, item, true)) return false;
+    if (goalBelt(state, a.id, b.id, item, true, sites)) return false;
     const truck = rover(a, b);
     if (!truck) return false;
     const t = unitFor(state, truck.id);
@@ -303,7 +303,7 @@ function planCycle(
   };
   const incoming = (to: string, item: string) => goalIncoming(state, to, item);
   const rank = (a: ProductionSite, b: ProductionSite, item: string) =>
-    belt(a, b, item) ? 0 : !goalBelt(state, a.id, b.id, item, true) && rover(a, b) ? 1 : 2;
+    belt(a, b, item) ? 0 : !goalBelt(state, a.id, b.id, item, true, sites) && rover(a, b) ? 1 : 2;
   const stocked = (to: ProductionSite, item: string) =>
     local
       .filter(
@@ -428,7 +428,7 @@ function planCycle(
     if (!power(bench)) return block('Power the Replicator');
     const item = balance.item;
     const manual =
-      !goalBelt(state, bench.id, depot.id, item, true) &&
+      !goalBelt(state, bench.id, depot.id, item, true, sites) &&
       manualGoalRoute(state, bench.id, depot.id, item);
     if (!manual && rank(bench, depot, item) === 2) return block(missingRoute(bench, depot, item));
     if ((unit.stock[item] ?? 0) > 0) {

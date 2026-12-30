@@ -25,11 +25,24 @@
       v-else
       ref="dialogRef"
       class="build-menu-container"
+      :class="{ reading: !!bookPage }"
       @keydown="trapDialogFocus"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="build-menu-title"
+      :aria-labelledby="bookPage ? undefined : 'build-menu-title'"
+      :aria-label="bookPage ? 'Recipe book' : undefined"
     >
+      <RecipeBook
+        v-if="bookPage"
+        ref="book"
+        class="reader"
+        :start="bookPage"
+        return-label="Catalog"
+        :locked="!!craftCatalog?.blocked"
+        @close="closeBook"
+        @busy="bookBusy = $event"
+        @open-station="openStation"
+      />
       <!-- Header -->
       <header class="hub-header">
         <div class="hub-title-row">
@@ -153,6 +166,14 @@
         </div>
 
         <div class="toolbar-controls">
+          <button
+            type="button"
+            class="recipe-link"
+            data-testid="catalog-recipes"
+            @click="openBook({})"
+          >
+            Recipe book
+          </button>
           <div class="search-wrapper">
             <input
               v-model="searchQuery"
@@ -406,6 +427,7 @@
           v-model:batches="buildingStore.craftBatches"
           v-model:search="searchQuery"
           owner="hub"
+          @book="(recipe) => openBook(recipe ? { recipe } : {})"
         />
       </main>
     </div>
@@ -419,6 +441,8 @@ import InfoTooltip from './InfoTooltip.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import { useFabrication, type BookPage } from './useFabrication';
+import RecipeBook from './RecipeBook.vue';
 import SitePlanner from './SitePlanner.vue';
 import FoundationPlan from './FoundationPlan.vue';
 import HabitatPlan from './HabitatPlan.vue';
@@ -430,25 +454,59 @@ import {
 } from '@/models/building/FoundationFootprint';
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import WorksiteRecipe from './WorksiteRecipe.vue';
-import { hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
+import { requestMachineSection, hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
 import { useQuestPlan, focusQuestRecipe } from './questPlan';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useMaterialStore } from '@/stores/materialStore';
+import { useMachineStore } from '@/stores/machineStore';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 import { categoryIcons } from './StructureIcons';
+import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { BUILD_CATEGORIES } from '@/models/building/BuildRegistry';
 import { BuildCategory, IBuildObject } from '@/models/building/BuildObject';
 import { getItemIconByName } from '@/models/inventory/ItemIconRegistry';
 
 const buildingStore = useBuildingStore();
+function openStation(id: string) {
+  const station = buildingStore.placedBuildings.find((site) => site.id === id);
+  if (!station || bookBusy.value) return;
+  if (buildingStore.worldBuild) {
+    buildingStore.isBuildModeActive = false;
+    requestMachineSection(id, 'refinery-panel');
+  } else {
+    buildingStore.exitBuildMode();
+    useMachineStore().openMachine(station.id, station.blueprintId);
+  }
+}
+const { catalog } = useFabrication();
+const book = ref<InstanceType<typeof RecipeBook>>(),
+  bookPage = ref<BookPage>(),
+  bookBusy = ref(false);
+let previous: HTMLElement | null = null,
+  drawerPosition = 0;
+function openBook(page: BookPage) {
+  if (craftCatalog.value?.blocked) return;
+  previous = document.activeElement as HTMLElement;
+  drawerPosition = dialogRef.value?.scrollTop ?? 0;
+  const recipe = page.recipe ? CraftingRegistry.getById(page.recipe) : undefined;
+  bookPage.value = recipe && !page.item ? { ...page, item: recipe.outputItemId } : page;
+}
+async function closeBook() {
+  bookPage.value = undefined;
+  await nextTick();
+  if (dialogRef.value) dialogRef.value.scrollTop = drawerPosition;
+  previous?.focus({ preventScroll: true });
+}
+
 const plan = useSitePlanStore();
 watch(
   () => buildingStore.isBuildModeActive,
   (open) => {
     if (!open) worksiteTarget.value = null;
+    if (!open) bookPage.value = undefined;
     if (!open && buildingStore.activeTab === 'plan') buildingStore.activeTab = 'build';
   }
 );
@@ -567,29 +625,16 @@ const filteredBlueprints = computed<IBuildObject[]>(() => {
         return false;
       }
 
-      if (showAffordableOnly.value && !materials.canFund(bp.resourceCost)) {
-        return false;
-      }
+    if (showAffordableOnly.value && !materials.canFund(bp.resourceCost)) {
+      return false;
+    }
 
-      if (query) {
-        const searchable = [
-          bp.name,
-          bp.description,
-          bp.category,
-          getCategoryLabel(bp.category),
-          ...getBlueprintTags(bp),
-          ...Object.keys(bp.resourceCost ?? {}),
-        ]
-          .join(' ')
-          .toLowerCase();
-
-        if (!searchable.includes(query)) {
-          return false;
-        }
-      }
-
-      return true;
-    });
+    return (
+      !query ||
+      getCategoryLabel(bp.category).toLowerCase().includes(query) ||
+      catalog.value.matches(bp, query)
+    );
+  });
 });
 
 const showFeedback = (type: 'success' | 'error', message: string) => {
@@ -648,6 +693,11 @@ function returnToWorld() {
   else buildingStore.openConstruction();
 }
 const closeMenu = () => {
+  if (bookBusy.value) return;
+  if (bookPage.value) {
+    book.value?.back();
+    return;
+  }
   if (buildingStore.worldBuild) {
     buildingStore.isBuildModeActive = false;
     void nextTick(() =>
@@ -662,6 +712,7 @@ const closeMenu = () => {
 const handleKeyPress = (event: KeyboardEvent) => {
   if (!isBuildModeActive.value || event.defaultPrevented || event.repeat) return;
   if ((event.target as HTMLElement)?.closest?.('.catalog-popover')) return;
+  if (bookPage.value && event.key !== 'Escape') return;
   if (event.key === 'Escape') {
     event.preventDefault();
     closeMenu();
@@ -1598,6 +1649,47 @@ onUnmounted(() => {
     margin: 0;
   }
 }
+
+.build-menu-container.reading {
+  height: min(88dvh, 830px);
+  width: min(620px, 95vw);
+  overflow: hidden;
+}
+.build-menu-container.reading > :not(.reader) {
+  display: none;
+}
+.build-menu-container .reader {
+  width: 100%;
+  flex: 1;
+}
+button.resource-pill,
+.recipe-link {
+  cursor: pointer;
+}
+.recipe-link {
+  padding: 7px 12px;
+  min-height: 38px;
+  border-radius: 7px;
+  background: #17384a;
+  color: #a8e5ff;
+  border: 1px solid #42738a;
+  font: 600 13px system-ui;
+  white-space: nowrap;
+}
+button.resource-pill:hover,
+.recipe-link:hover {
+  border-color: #8ae1ff;
+  background: #20495e;
+}
+@media (pointer: coarse) {
+  button.resource-pill,
+  .recipe-link {
+    min-height: 44px;
+  }
+}
+</style>
+
+<style scoped>
 .build-menu-overlay.site-recipe {
   z-index: 155;
   justify-content: flex-end;

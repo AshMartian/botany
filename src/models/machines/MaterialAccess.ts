@@ -12,6 +12,8 @@ import {
 import { worldPosition, type Point2, type WorldPoint } from './Spatial';
 import * as Spatial from './Spatial';
 import type { ConstructionPaymentReceipt } from './ConstructionPayment';
+import { packedClaimId } from './Recovery';
+import { emptyBays } from './FactoryBays';
 export const STORAGE_ACCESS_RADIUS = 300;
 export function storageDistance(a: Point2, b: Point2, origin: Point2): number {
   const distance = Reflect.get(Spatial, 'worldDistance') as
@@ -130,7 +132,12 @@ export function payConstructionMaterials(
   draft: ProductionDraft,
   cost: Record<string, number>,
   sources: readonly ProductionSite[],
-  identity: { id: string; playerId: string; kit?: { stackId: string; blueprintId: string } }
+  identity: {
+    id: string;
+    playerId: string;
+    kit?: { stackId: string; blueprintId: string; recoveredFrom?: string };
+    storageOnly?: boolean;
+  }
 ): ConstructionPaymentReceipt {
   if (!draft.constructionPayments)
     throw new Error('Construction requires an exclusive durable payment transaction.');
@@ -138,7 +145,7 @@ export function payConstructionMaterials(
   if (!identity.id || !identity.playerId)
     throw new Error('Construction payment identity unavailable.');
   if (journal[identity.id]) throw new Error('This construction payment is already pending.');
-  const debits = debitConstructionMaterials(draft, cost, sources, identity.kit);
+  const debits = debitConstructionMaterials(draft, cost, sources, identity.kit, identity);
   const receipt = {
     id: identity.id,
     buildingId: identity.id,
@@ -155,8 +162,10 @@ export function debitConstructionMaterials(
   draft: ProductionDraft,
   cost: Record<string, number>,
   sources: readonly ProductionSite[],
-  kit?: { stackId: string; blueprintId: string }
+  kit?: { stackId: string; blueprintId: string; recoveredFrom?: string },
+  options?: { id: string; storageOnly?: boolean }
 ) {
+  const identity = { kit, id: options?.id ?? '', storageOnly: options?.storageOnly ?? false };
   let items = draft.items.map((item) => ({ ...item, position: { ...item.position } }));
   const receipt: Pick<ConstructionPaymentReceipt, 'personal' | 'storage'> = {
     personal: [],
@@ -167,12 +176,16 @@ export function debitConstructionMaterials(
     receipt.personal.push({ ...item, position: { ...item.position }, quantity });
     item.quantity -= quantity;
   };
-  if (kit) {
-    const index = items.findIndex((item) => item.stackId === kit.stackId);
+  if (identity.kit) {
+    if (identity.storageOnly)
+      throw new Error('Automated construction cannot spend a personal kit.');
+    const { stackId } = identity.kit;
+    const index = items.findIndex((item) => item.stackId === stackId);
     if (
       index < 0 ||
       items[index].quantity < 1 ||
-      items[index].placeableBlueprintId !== kit.blueprintId
+      items[index].placeableBlueprintId !== identity.kit.blueprintId ||
+      packedClaimId(items[index].id) !== identity.kit.recoveredFrom
     )
       throw new Error('The selected building kit is unavailable.');
     debitItem(index, 1);
@@ -191,7 +204,7 @@ export function debitConstructionMaterials(
   ].sort((a, b) => a.id.localeCompare(b.id));
   for (const [id, quantity] of Object.entries(normalizedMaterialCost(cost))) {
     let needed = quantity;
-    for (let index = 0; index < items.length && needed > 0; index++) {
+    for (let index = 0; !identity.storageOnly && index < items.length && needed > 0; index++) {
       if (items[index].id.toLowerCase() !== id.toLowerCase()) continue;
       const take = Math.min(needed, items[index].quantity);
       if (take > 0) {
@@ -213,10 +226,55 @@ export function debitConstructionMaterials(
       }
     }
     if (needed > 0)
-      throw new Error('Not enough materials in inventory and enabled Storage Zones within 300 m.');
+      throw new Error(
+        identity.storageOnly
+          ? 'Not enough materials in enabled Storage Zones within 300 m of the work site.'
+          : 'Not enough materials in inventory and enabled Storage Zones within 300 m.'
+      );
   }
   items = items.filter((item) => item.quantity > 0);
   // Publish the plan only after every cost and kit has been validated.
+  if (identity.kit?.recoveredFrom) {
+    const claim = draft.production.recovery?.[identity.kit.recoveredFrom];
+    if (
+      !claim?.kit ||
+      claim.phase !== 'claimed' ||
+      claim.blueprintId !== identity.kit.blueprintId ||
+      claim.kit.deployedAs ||
+      draft.production.units[identity.id]
+    )
+      throw new Error('This packed structure is unavailable or already deployed.');
+    // Reserve the unique kit in the same transaction as its inventory debit.
+    // New sites start without old routes, active orders, or production credits.
+    const kit = claim.kit;
+    kit.deployedAs = identity.id;
+    if (
+      kit.condition !== undefined ||
+      kit.energyWh !== undefined ||
+      kit.expanded ||
+      kit.chargeKwh !== undefined
+    ) {
+      const unit = unitFor(draft.production, identity.id);
+      if (kit.condition !== undefined) unit.condition = kit.condition;
+      if (kit.energyWh !== undefined) unit.energyWh = kit.energyWh;
+      if (kit.expanded) {
+        unit.expanded = true;
+        unit.bays = emptyBays(true);
+      }
+      if (kit.chargeKwh !== undefined)
+        unit.meter = {
+          chargeKwh: kit.chargeKwh,
+          usedKwh: 0,
+          inputKw: 0,
+          demandKw: 0,
+          drawKw: 0,
+          connected: false,
+          powered: [],
+          runningBelts: [],
+          runningLines: [],
+        };
+    }
+  }
   draft.items = items;
   for (const debit of receipt.storage)
     draft.production.units[debit.source].stock[debit.itemId] -= debit.quantity;
@@ -276,6 +334,15 @@ export function refundConstructionMaterials(
     )
       throw new Error('Construction recovery retained: make room in the original Storage Zone.');
   draft.items = items;
+  for (const item of receipt.personal) {
+    const key = packedClaimId(item.id);
+    if (!key) continue;
+    const kit = draft.production.recovery?.[key]?.kit;
+    if (kit?.deployedAs !== receipt.id)
+      throw new Error('Packed structure recovery needs its original payment record.');
+    delete kit.deployedAs;
+    delete draft.production.units[receipt.id];
+  }
   for (const debit of receipt.storage) {
     const stock = draft.production.units[debit.source].stock;
     stock[debit.itemId] = (stock[debit.itemId] ?? 0) + debit.quantity;

@@ -1,3 +1,4 @@
+import { orderFor } from '@/models/machines/QuarryOrders';
 import { defineStore } from 'pinia';
 import { useBuildingStore } from './buildingStore';
 import { useColonyStore } from './colonyStore';
@@ -42,7 +43,27 @@ export const useSupplyStore = defineStore('supply', {
       const occupied = occupiedGround(world);
       return this.sources
         .filter((s) => s.critical)
-        .map((source) => ({ source, point: replacementSite(source, world, occupied) }));
+        .filter(
+          (source) =>
+            !useBuildingStore().placedBuildings.some((b) => b.replacesQuarryId === source.id)
+        )
+        .map((source) => {
+          const order = orderFor(world.production, source.id);
+          const c = order?.candidate;
+          const point = c
+            ? {
+                ...c.position,
+                left: c.left,
+                capacity: c.capacity,
+                seconds: c.left * 5,
+                distance: c.distance,
+                preferred: true,
+              }
+            : order
+              ? undefined
+              : replacementSite(source, world, occupied);
+          return { source, point };
+        });
     },
   },
   actions: {

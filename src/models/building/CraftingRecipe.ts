@@ -27,6 +27,11 @@ import {
   PowerPylonKit,
   ReplicatorKit,
 } from '@/models/inventory/items';
+import {
+  IndustrialPart,
+  isIndustrialPart,
+  type IndustrialPartId,
+} from '@/models/inventory/items/components/IndustrialPart';
 import { BuildCategory, BuildResourceCost } from './BuildObject';
 
 import { gearIds, equipment, type EquipmentId } from '../inventory/Equipment';
@@ -35,6 +40,7 @@ import { Tool } from '../inventory/Tool';
 export type CraftableItemId =
   | BorerPartId
   | 'survey_scout'
+  | IndustrialPartId
   | 'concrete'
   | 'iron'
   | 'aluminium'
@@ -76,6 +82,10 @@ export interface ICraftingRecipe {
   outputItemId: CraftableItemId;
   outputQuantity: number;
   requiresBuildingId?: string;
+  /** A fitted factory uses the assembly cell unless the recipe specifies a different tool. */
+  factoryBay?: 'mill' | 'press' | 'assembler';
+  /** Only a timed machine order can make these parts. */
+  automationOnly?: 'replicator_01' | 'industrial_factory_01';
   tags: string[];
   /** Retained for save/layout validation only; cannot be crafted or processed. */
   retired?: string;
@@ -100,8 +110,29 @@ export function recipeOutputs(recipe: ICraftingRecipe): Record<string, number> {
   return result;
 }
 
+/** Legacy stand-alone processors lack the equipment of a fitted industrial bay. */
+export function recipeFitsProcessor(
+  recipe: ICraftingRecipe,
+  blueprintId: string,
+  fittedBay = false
+) {
+  // The starter refinery and established factory orders may run refining
+  // recipes; a replicator must never inherit that exception.
+  if (recipe.requiresBuildingId === 'refinery_01')
+    return blueprintId === 'refinery_01' || blueprintId === 'industrial_factory_01';
+  if ((recipe.requiresFactory || recipe.poweredOnly) &&
+      (blueprintId !== 'industrial_factory_01' || !fittedBay)) return false;
+  if (!recipe.automationOnly) return true;
+  return (
+    recipe.automationOnly === blueprintId &&
+    (recipe.automationOnly !== 'industrial_factory_01' || fittedBay)
+  );
+}
+
 export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): IInventoryItem {
   const safeQuantity = Math.max(1, Math.floor(quantity));
+  if (isIndustrialPart(outputItemId))
+    return new IndustrialPart(outputItemId, safeQuantity).serialize();
   switch (outputItemId) {
     case 'cutter_disc':
     case 'crawler_drive':
@@ -214,6 +245,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { 'Iron Ore': 2 },
+    factoryBay: 'mill',
     outputItemId: 'iron',
     outputQuantity: 1,
     tags: ['Refining', 'Ore', 'Metal'],
@@ -227,6 +259,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { 'Silica Ore': 2 },
+    factoryBay: 'mill',
     outputItemId: 'silicon',
     outputQuantity: 1,
     tags: ['Refining', 'Ore', 'Electronics'],
@@ -241,6 +274,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { Regolith: 15, Water: 1 },
+    factoryBay: 'mill',
     outputItemId: 'iron',
     outputQuantity: 1,
     tags: ['Refining', 'Metal'],
@@ -255,6 +289,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { Regolith: 15, Water: 1 },
+    factoryBay: 'mill',
     outputItemId: 'silicon',
     outputQuantity: 1,
     tags: ['Refining', 'Electronics'],
@@ -268,6 +303,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'terraforming',
     tier: 1,
     inputs: { Regolith: 4 },
+    factoryBay: 'mill',
     outputItemId: 'water',
     outputQuantity: 1,
     tags: ['Retired'],
@@ -279,6 +315,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'terrain',
     tier: 1,
     inputs: { Regolith: 3, Water: 1 },
+    factoryBay: 'mill',
     outputItemId: 'concrete',
     outputQuantity: 4,
     tags: ['Foundation', 'Construction'],
@@ -330,6 +367,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { Iron: 2 },
+    factoryBay: 'press',
     outputItemId: 'wire',
     outputQuantity: 3,
     tags: ['Component', 'Power', 'Electronics'],
@@ -341,6 +379,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { Silicon: 2 },
+    factoryBay: 'press',
     outputItemId: 'silicon_wafer',
     outputQuantity: 2,
     tags: ['Component', 'Electronics'],
@@ -352,6 +391,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 1,
     inputs: { Iron: 2, Regolith: 2 },
+    factoryBay: 'press',
     outputItemId: 'rotor_blade',
     outputQuantity: 2,
     tags: ['Component', 'Wind', 'Power'],
@@ -474,6 +514,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'terraforming',
     tier: 1,
     inputs: { 'Water Ice': 1 },
+    factoryBay: 'mill',
     outputItemId: 'water',
     outputQuantity: 1,
     tags: ['Polar', 'Ice', 'Water'],
@@ -486,6 +527,7 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     category: 'colony',
     tier: 2,
     inputs: { Silicon: 2, 'Frozen CO2': 1 },
+    factoryBay: 'press',
     outputItemId: 'silicon_wafer',
     outputQuantity: 3,
     requiresBuildingId: 'replicator_01',
@@ -551,6 +593,48 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     })
   ),
   ...borerRecipes,
+  {
+    id: 'form_alloy_frame',
+    name: 'Form Alloy Frames',
+    description:
+      'Press iron and regolith into two supporting frames for interiors and filtration racks.',
+    category: 'colony',
+    tier: 2,
+    inputs: { Iron: 3, Regolith: 1 },
+    factoryBay: 'press',
+    outputItemId: 'alloy_frame',
+    outputQuantity: 2,
+    tags: ['Furniture', 'Metal', 'Component'],
+  },
+  {
+    id: 'spin_fiber',
+    name: 'Spin Mineral Fiber',
+    description:
+      'Queue in a powered Replicator. Spin washed regolith into fiber for upholstery and gas filters.',
+    category: 'colony',
+    tier: 2,
+    inputs: { Regolith: 3, Water: 1 },
+    outputItemId: 'fiber_roll',
+    outputQuantity: 2,
+    automationOnly: 'replicator_01',
+    requiresBuildingId: 'replicator_01',
+    tags: ['Furniture', 'Sofa', 'Automation', 'Textiles'],
+  },
+  {
+    id: 'laminate_membrane',
+    name: 'Laminate Exchange Membrane',
+    description:
+      'Queue in a powered Industrial Factory assembly cell. Layer fiber from the Replicator around a silicon wafer.',
+    category: 'terraforming',
+    tier: 3,
+    inputs: { 'Fiber Roll': 2, 'Silicon Wafer': 1 },
+    factoryBay: 'assembler',
+    outputItemId: 'exchange_membrane',
+    outputQuantity: 1,
+    automationOnly: 'industrial_factory_01',
+    requiresBuildingId: 'industrial_factory_01',
+    tags: ['Atmosphere', 'Factory', 'Filter', 'Automation'],
+  },
 ];
 
 export const CraftingRegistry = new CraftingRegistryStore();

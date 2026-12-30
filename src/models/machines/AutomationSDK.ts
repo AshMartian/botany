@@ -1,0 +1,38 @@
+import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
+
+/** Runtime-only contract: saved units remain plain data. Infinity means an
+ * unrestricted buffer; zero means no current automatic demand. */
+export abstract class AutomationCapability {
+  abstract outputs(): readonly string[] | undefined;
+  abstract accepts(item: string): boolean;
+  abstract requested(site: ProductionSite, unit: ProductionUnit | undefined, item: string, atTarget?: (id: string) => boolean): number;
+  abstract exportable(site: ProductionSite, unit: ProductionUnit | undefined, item: string): number;
+  /** Only immutable source catalogs can prove a new route impossible. */
+  readonly fixedOutputs: boolean = false;
+  /** Manual lines retain explicit-cargo behavior independent of Auto demand. */
+  manualAccepts(_item: string): boolean { return true; }
+  canConnect(_source: boolean): boolean { return true; }
+  manualAllows(_site: ProductionSite, _unit: ProductionUnit | undefined, _item: string): boolean { return true; }
+  /** Pure live-state gate, evaluated against the current transaction draft. */
+  availability(_site: ProductionSite, _unit: ProductionUnit | undefined, _state: Readonly<ProductionState>, _direction: 'source' | 'destination'): string | undefined { return; }
+  reason(_site: ProductionSite, _unit: ProductionUnit | undefined, _atTarget?: (id: string) => boolean): string | undefined { return; }
+  ambiguous(_unit: ProductionUnit | undefined, _item: string): boolean { return false; }
+}
+
+export class AutomationCapabilityRegistry {
+  private capabilities = new Map<string, AutomationCapability>();
+  private definitions = new Map<string, AutomationCapability>();
+  /** Independently registered defaults survive definition replacement. */
+  register(blueprintId: string, capability: AutomationCapability): void {
+    this.capabilities.set(blueprintId, capability);
+  }
+  registerDefinition(blueprintId: string, capability?: AutomationCapability): void {
+    if (capability) this.definitions.set(blueprintId, capability);
+    else this.definitions.delete(blueprintId);
+  }
+  get(blueprintId: string): AutomationCapability | undefined {
+    return this.definitions.get(blueprintId) ?? this.capabilities.get(blueprintId);
+  }
+  unregister(blueprintId: string): boolean { return this.capabilities.delete(blueprintId); }
+}
+export const AutomationRegistry = new AutomationCapabilityRegistry();

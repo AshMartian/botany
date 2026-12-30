@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue';
 import { homePlanters, fitsSocket } from '@/models/biology/HomePlanters';
 import { originKinds } from '@/models/biology/FlowerGenes';
+import { indoorClimate } from '@/models/biology/PlantClimate';
+import PlantVitals from './PlantVitals.vue';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -28,6 +30,7 @@ const paused = computed(
     production.data.recovery?.['building:' + props.id]?.phase === 'reserved'
 );
 const powered = computed(() => !paused.value && machines.powerGridStats.efficiency >= 1);
+const climate = computed(() => indoorClimate(undefined, false, powered.value));
 const percent = computed(() => Math.floor((plot.value?.growth ?? 0) * 100));
 const sizes = computed(() =>
   fixture.value?.socket === 'Small'
@@ -50,7 +53,7 @@ watch(
   }
 );
 watch(key, () => (message.value = ''));
-async function act(plant: boolean) {
+async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
   if (paused.value || pending.value) return;
   const id = props.id,
     slot = key.value;
@@ -58,10 +61,10 @@ async function act(plant: boolean) {
   try {
     const ok = await production.managePlants(
       id,
-      plant ? { kind: 'pot', slot, stackId: packet.value } : { kind: 'pickPot', slot }
+      kind === 'pot' ? { kind, slot, stackId: packet.value } : { kind, slot }
     );
     if (id === props.id && slot === key.value) {
-      if (ok && plant) packet.value = '';
+      if (ok && kind === 'pot') packet.value = '';
       message.value = production.message;
     }
   } finally {
@@ -107,7 +110,8 @@ async function act(plant: boolean) {
             percent === 100 ? 'Mature' : percent + '%'
           }}</span>
         </div>
-        <button type="button" :disabled="paused || pending || plot.growth < 1" @click="act(false)">
+        <PlantVitals :plot="plot" :climate="climate" :disabled="paused || pending" @pick="act('fruitPot')" />
+        <button type="button" :disabled="paused || pending || plot.growth < 1 || plot.health === 0" @click="act('pickPot')">
           <WorldBuildIcon name="collect" />Harvest 2 seeds to backpack
         </button>
         <small v-if="plot.growth < 1">Seeds become available at full maturity.</small>
@@ -136,7 +140,7 @@ async function act(plant: boolean) {
         type="button"
         class="primary"
         :disabled="!packet || pending || paused"
-        @click="act(true)"
+        @click="act('pot')"
       >
         <WorldBuildIcon name="leaf" />{{
           pending ? 'Saving…' : plot ? 'Replace plant · use 1 seed' : 'Plant here · use 1 seed'

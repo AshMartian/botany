@@ -20,7 +20,8 @@ const props = defineProps<{ id: string }>();
 const production = useProductionStore(),
   pack = useInventoryStore(),
   machines = useMachineStore();
-const unlocked = computed(() => (production.data.biology?.research ?? 0) >= 96);
+const unlocked = computed(() => (production.data.biology?.research ?? 0) >= 18);
+const fullLab = computed(() => (production.data.biology?.research ?? 0) >= 96);
 const stats = computed(() => progress(production.data.biology));
 const level = computed(() => stats.value.controls);
 const customName = ref('');
@@ -43,7 +44,8 @@ const seeds = computed(() =>
     item.quantity === 1 &&
     !item.stackable &&
     item.maxStackSize === 1 &&
-    validFlower(item.flower)
+    validFlower(item.flower) &&
+    (fullLab.value || item.flower.pioneer)
       ? [{ id: item.stackId, genes: item.flower }]
       : []
   )
@@ -152,7 +154,7 @@ async function submit(study = false) {
 </script>
 <template>
   <div v-if="!unlocked" class="bench-locked">
-    Seed workbench · Finish all 96 research points to unlock.
+    Seed workbench · Complete Surface mycelium to unlock.
   </div>
   <section
     v-else
@@ -202,14 +204,18 @@ async function submit(study = false) {
             @change="choose(i, ($event.target as HTMLSelectElement).value)"
           >
             <option v-for="(seed, k) in seeds" :key="seed.id" :value="seed.id">
-              {{ seed.genes.name }} · {{ originKinds(seed.genes).join(' × ') }} · {{ k + 1 }}
+              {{ seed.genes.name }} ·
+              {{ seed.genes.pioneer ?? originKinds(seed.genes).join(' × ') }} · {{ k + 1 }}
             </option>
           </select>
         </label>
       </div>
       <div v-else class="prompt">
         <b>{{ seeds.length ? 'Find one more plant seed' : 'Collect two plant seeds' }}</b>
-        <span
+        <span v-if="!fullLab"
+          >Use starter seeds from the lab. Complete Lantern moths to splice other species.</span
+        >
+        <span v-else
           >Harvest trees, vines, mushrooms or flowers in a living dome or Glasshouse Forest. Bring
           both to a staffed, powered lab.</span
         >
@@ -227,11 +233,12 @@ async function submit(study = false) {
 
         <div class="traits">
           <small class="ancestry"
-            >{{ originKinds(hybrid).join(' × ') }} · Gen {{ hybrid.generation }} ·
+            >{{ hybrid.pioneer ?? originKinds(hybrid).join(' × ') }} · Gen {{ hybrid.generation }} ·
             {{ seedSize(hybrid) }} socket</small
           >
           <small class="hint"
-            >A sets the shape. B adds features. Swap the parents to change the result.</small
+            >A sets the shape. For a hardier strain, pair it with moss or mycelium and repeat with
+            the offspring.</small
           >
           <div class="bar">
             <b>Traits · {{ level }} / 3</b>
@@ -280,7 +287,7 @@ async function submit(study = false) {
         </div>
       </template>
       <button
-        v-if="level < controls.length"
+        v-if="fullLab && level < controls.length"
         type="button"
         class="study"
         :disabled="paused || pending || !soil"
@@ -290,7 +297,7 @@ async function submit(study = false) {
         <span>{{ soil }} in lab</span>
       </button>
       <div v-if="paused" class="hint">Enable the lab to continue.</div>
-      <div v-else-if="level < controls.length && !soil" class="hint">
+      <div v-else-if="fullLab && level < controls.length && !soil" class="hint">
         Earn Bio XP or load soil to unlock the next trait.
       </div>
       <template v-if="hybrid">
