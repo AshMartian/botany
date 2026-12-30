@@ -200,8 +200,12 @@ export function quoteLine(
     if (!a || !port(line.kind, a.blueprintId, true, line.item)) return 'Choose a starting port.';
     if (!b || !port(line.kind, b.blueprintId, false, line.item) || a === b)
       return 'Choose a different destination.';
-    if (line.kind === 'pipe' && b.blueprintId === 'refinery_01' && a.blueprintId !== TANK)
-      return 'Connect a Water Tank directly to the Refinery.';
+    if (
+      line.kind === 'pipe' &&
+      b.blueprintId === 'refinery_01' &&
+      ![TANK, PIPE].includes(a.blueprintId)
+    )
+      return 'Connect a Water Tank or water junction to the Refinery.';
     if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
       return 'Pumps need a junction or tank between them.';
     if (
