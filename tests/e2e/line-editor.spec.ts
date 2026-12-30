@@ -181,22 +181,30 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(world.getByTestId('plan-run')).toBeEnabled();
   const cargo = world.getByRole('combobox', { name: 'Cargo', exact: true });
   await expect(cargo).toContainText('waiting for demand');
-  const previousUnit = await page.evaluate((id) => {
+  const previousUnit = await page.evaluate(async (id) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
-    const units = stores.get('production').data.units;
-    const before = units[id] ? JSON.parse(JSON.stringify(units[id])) : null;
-    const unit = units[id] ?? (units[id] = { stock: {}, progress: 0, batches: 0 });
-    Object.assign(unit, { stock: {}, recipeId: 'craft_silicon_wafer', batches: 1 });
+    const production = stores.get('production');
+    let before: any = null;
+    if (!(await production.transact(({ production: state }: any) => {
+      before = state.units[id] ? JSON.parse(JSON.stringify(state.units[id])) : null;
+      return '';
+    }))) throw Error(production.message);
+    if (!(await production.configureProcessor(id, 'craft_silicon_wafer', 1)))
+      throw Error(production.message);
     return before;
   }, ids.dest);
   await expect(cargo).toContainText('compatible cargo');
   await cargo.tap();
   await expect(page.locator('[role="option"][data-value="silicon"]')).toContainText('requested');
   await page.keyboard.press('Escape');
-  await page.evaluate(({ id, previous }) => {
+  await page.evaluate(async ({ id, previous }) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
-    if (previous) stores.get('production').data.units[id] = previous;
-    else delete stores.get('production').data.units[id];
+    const production = stores.get('production');
+    if (!(await production.transact(({ production: state }: any) => {
+      if (previous) state.units[id] = previous;
+      else delete state.units[id];
+      return '';
+    }))) throw Error(production.message);
   }, { id: ids.dest, previous: previousUnit });
   await expect(cargo).toContainText('waiting for demand');
   await button('Pipe').tap();
