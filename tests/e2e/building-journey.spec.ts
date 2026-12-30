@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { captureUi } from './helpers/uiAudit';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fundDesign } from './helpers/construction';
@@ -170,7 +171,7 @@ for (const profile of profiles) {
       await expect(market.getByTestId('blueprint-moxie_01')).toBeVisible();
       await market.getByLabel('Search structures').fill('');
       await captureUi(page, info, 'journey-market.png');
-      await world.getByTestId('craft-guide')[profile.touch ? 'tap' : 'click']();
+      await chooseWorldTool(page, 'Craft', profile.touch);
       const hub = page.getByTestId('build-menu-overlay');
       await expect(hub).toBeVisible();
       await hub.getByTestId('tab-build')[profile.touch ? 'tap' : 'click']();

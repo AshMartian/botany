@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { chooseOption } from './helpers/selection';
 import { test, expect, type Page } from '@playwright/test';
 
@@ -57,7 +58,7 @@ test('first Replicator uses the real model, stays grounded after reload and runs
   });
   if (isMobile) {
     await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await page.getByTestId('craft-guide').click();
+    await chooseWorldTool(page, 'Craft');
   } else {
     await page.locator('#canvas').focus();
     await page.keyboard.press('Shift+KeyB');
@@ -71,7 +72,7 @@ test('first Replicator uses the real model, stays grounded after reload and runs
   await page.getByRole('button', { name: 'Close quest journal' }).click();
   if (isMobile) {
     await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await page.getByTestId('craft-guide').click();
+    await chooseWorldTool(page, 'Craft');
   } else { await page.locator('#canvas').focus(); await page.keyboard.press('Shift+KeyB'); }
   await page.getByTestId('tab-build').click();
   if (isMobile) {

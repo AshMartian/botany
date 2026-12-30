@@ -18,7 +18,7 @@
       <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
       <WaterSurveyOverlay v-if="!isLoading && !boring" />
       <QuestJournal />
-      <GameNotifications v-if="!isLoading" :defer="boring || placing" />
+      <GameNotifications v-if="!isLoading" :defer="boring || (placing && !worldBuilding)" />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />

@@ -113,3 +113,28 @@ it('rejects a stale prompt if a shipment arrived before the pack transaction', a
   glance.aim();
   expect(glance.card).toBeUndefined();
 });
+
+it('copies the current engine-space focus and clears it when the aimed target is lost', () => {
+  setActivePinia(createPinia());
+  const glance = useMachineGlanceStore(),
+    point = { x: 4, y: 2, z: 7 };
+  glance.aim('bench', true, false, false, undefined, point);
+  point.x = 40;
+  expect(glance.focus).toEqual({ x: 4, y: 2, z: 7 });
+  glance.aim();
+  expect(glance.focus).toBeUndefined();
+});
+
+it('keys scrolling to target context without resetting for a moving hit point', () => {
+  setActivePinia(createPinia());
+  const glance = useMachineGlanceStore();
+  glance.aim('bench', true, true, false, 'first', { x: 1, y: 2, z: 3 });
+  const key = glance.readingKey;
+  glance.aim('bench', true, true, false, 'first', { x: 2, y: 2, z: 3 });
+  expect(glance.readingKey).toBe(key);
+  glance.aim('bench', true, true, false, 'second');
+  expect(glance.readingKey).not.toBe(key);
+  const connection = glance.readingKey;
+  glance.aim('other', true, true, false, 'second');
+  expect(glance.readingKey).not.toBe(connection);
+});

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import FlowGlyph from './FlowGlyph.vue';
+import { rememberHandledPointer } from './HandledTouchClick';
 import LineEndpoints from './LineEndpoints.vue';
 import LineMaterials from './LineMaterials.vue';
 import LineDispatch from './LineDispatch.vue';
@@ -177,6 +178,7 @@ const visibleSites = computed(() =>
   routeSites.value.filter((s) => distance(home, s.position) <= 80)
 );
 const find = (id: string) => visibleSites.value.find((s) => s.id === id);
+const overviewUsed = ref(!!entry.focusId);
 const selected = ref(entry.focusId),
   station = computed(() => find(selected.value));
 const mixing = ref(false),
@@ -184,7 +186,6 @@ const mixing = ref(false),
 const planning = ref(false);
 const receipt = ref(false);
 const historyPending = ref(false);
-const toolsOpen = ref(false);
 const turning = ref(false);
 const busy = computed(
   () => buildings.isPlacementPending || plan.pending || mixing.value || !!roads.value?.busy
@@ -198,6 +199,85 @@ const marketOpen = ref(!!entry.marketplace);
 const mode = ref<Mode>(
   entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
 );
+// Keep frequent mode changes direct; reveal occasional tools without spending or editing.
+const toolsOpen = ref(false);
+const toolsTrigger = ref<HTMLButtonElement>();
+const toolsMenu = ref<HTMLElement>();
+const siteTools = computed(() => [
+  {
+    name: 'Terrain',
+    icon: 'terrain' as const,
+    active: !marketOpen.value && mode.value === 'structure' && blueprint.value === padId,
+    run: () => chooseBlueprint(padId),
+  },
+  {
+    name: 'Roads',
+    icon: 'road' as const,
+    active: mode.value === 'road',
+    run: () => change('road'),
+  },
+  ...kinds.map((kind) => ({
+    name: lineTools[kind].name,
+    icon: kind,
+    active: mode.value === kind,
+    run: () => change(kind),
+  })),
+  { name: 'Craft', icon: 'build' as const, active: false, run: catalog },
+  { name: 'Site Plan', icon: 'plan' as const, active: false, run: overview },
+]);
+const activeTool = computed(() => siteTools.value.find((tool) => tool.active));
+async function openTools(last = false) {
+  toolsOpen.value = true;
+  await nextTick();
+  const buttons = toolsMenu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]');
+  buttons?.[last ? buttons.length - 1 : 0]?.focus();
+}
+function dismissTools(event: PointerEvent) {
+  rememberHandledPointer(event.pointerId, event.clientX, event.clientY, event.pointerType);
+  closeTools(false);
+}
+function closeTools(restore = true) {
+  toolsOpen.value = false;
+  if (restore) void nextTick(() => toolsTrigger.value?.focus());
+}
+function useTool(run: () => void) {
+  closeTools(false);
+  run();
+  void nextTick(() => {
+    if (!buildings.isBuildModeActive && buildings.worldBuild) toolsTrigger.value?.focus();
+  });
+}
+function toolKeys(event: KeyboardEvent) {
+  const buttons = [
+    ...(toolsMenu.value?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []),
+  ];
+  const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const next =
+    event.key === 'ArrowDown'
+      ? (index + 1) % buttons.length
+      : event.key === 'ArrowUp'
+        ? (index - 1 + buttons.length) % buttons.length
+        : event.key === 'Home'
+          ? 0
+          : event.key === 'End'
+            ? buttons.length - 1
+            : -1;
+  if (next >= 0) {
+    event.preventDefault();
+    event.stopPropagation();
+    buttons[next]?.focus();
+  }
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    closeTools(false);
+    void nextTick(() => {
+      const next = event.shiftKey
+        ? toolsTrigger.value
+        : toolbar.value?.querySelector<HTMLButtonElement>(':scope > button:last-child');
+      next?.focus();
+    });
+  }
+}
 const blueprint = ref(entry.blueprintId ?? 'replicator_01'),
   padId = 'terrain_pad_01';
 const pad = computed(() =>
@@ -285,6 +365,9 @@ const routeEditing = ref(false);
 const shapeEditable = computed(() => draft.value.kind !== 'belt' || routeEditing.value);
 const beltSettings = ref(!!draft.value.fast || !!draft.value.reserve);
 const reserveBeforeEdit = ref(draft.value.reserve);
+function beginReserveEdit() {
+  reserveBeforeEdit.value = draft.value.reserve;
+}
 const beltSettingError = ref('');
 const beltSettingField = ref('');
 const routeDirty = computed(
@@ -1555,18 +1638,6 @@ const redoLabel = computed(() =>
   draftActive.value ? (draftHistory.canRedo.value ? 'Redo preview' : '') : historyLabel(true)
 );
 const historyVisible = computed(() => historyScope.value && !!(undoLabel.value || redoLabel.value));
-const simpleBar = computed(() => {
-  revision.value;
-  return (
-    historyVisible.value ||
-    draftActive.value ||
-    receipt.value ||
-    (marketOpen.value && innerWidth < 510)
-  );
-});
-watch(simpleBar, () => {
-  toolsOpen.value = false;
-});
 async function historyStep(redo: boolean) {
   if (!historyScope.value || locked.value || gesture || !(redo ? redoLabel.value : undoLabel.value))
     return;
@@ -2568,7 +2639,12 @@ function resetControls() {
   cancelGesture();
 }
 function up(e: PointerEvent, cancel = false) {
-  if (controls?.touchUp(e.pointerId)) return;
+  const touch = controls?.touchUp(e.pointerId);
+  // Selection can mount controls under the release point. The same gesture's
+  // compatibility click belongs to the scene, never to that new overlay.
+  if (!cancel && (touch || gesture?.pointer === e.pointerId))
+    rememberHandledPointer(e.pointerId, e.clientX, e.clientY, e.pointerType);
+  if (touch) return;
   const g = gesture;
   if (!g || g.pointer !== e.pointerId) return;
   if (cancel) return cancelGesture();
@@ -2701,6 +2777,7 @@ watch(
   () => station.value?.id,
   (id) => {
     if (id) {
+      overviewUsed.value = true;
       inspector.activate(id);
       dockExpanded.value = inspector.session(id).expanded;
     }
@@ -2752,6 +2829,15 @@ function resize() {
 }
 function key(e: KeyboardEvent) {
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
+  if (toolsOpen.value) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeTools();
+      return;
+    }
+    if ((e.target as HTMLElement)?.closest?.('.world-tools')) return;
+  }
   if (e.key === 'Escape') {
     const menu = document.querySelector<HTMLButtonElement>(
       '.site-actions .more[aria-expanded="true"]'
@@ -2780,12 +2866,6 @@ function key(e: KeyboardEvent) {
     return;
   }
   if (target?.closest?.('.catalog-popover')) return;
-  if (toolsOpen.value && e.key === 'Escape') {
-    toolsOpen.value = false;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    return;
-  }
   if (target?.closest?.('input,select,textarea,[contenteditable]')) {
     if (e.key !== 'Escape' || target.closest('.turn-dial,[data-edit-building-name]')) return;
   }
@@ -3231,92 +3311,88 @@ onBeforeUnmount(() => {
     <div class="world-toolbar">
       <header
         ref="toolbar"
-        class="glass"
-        :class="{
-          'compact-tools': simpleBar,
-          'show-tools': toolsOpen,
-          'with-history': historyVisible,
-        }"
+        class="glass primary-toolbar"
+        :class="{ 'with-history': historyVisible }"
       >
-        <div class="row">
-          <button :aria-pressed="mode === 'inspect'" @click="inspect()">
-            <WorldBuildIcon name="manage" />
-            Manage
-          </button>
+        <button :aria-pressed="mode === 'inspect'" @click="inspect()">
+          <WorldBuildIcon name="manage" />Manage
+        </button>
+        <button
+          :aria-pressed="marketOpen || (mode === 'structure' && blueprint !== padId)"
+          @click="openMarket"
+        >
+          <WorldBuildIcon name="structures" />Structures
+        </button>
+        <div class="world-tools">
           <button
-            :aria-pressed="marketOpen || (mode === 'structure' && blueprint !== padId)"
-            @click="openMarket"
-          >
-            <WorldBuildIcon name="structures" />
-            Structures
-          </button>
-          <button v-if="simpleBar" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen">
-            <WorldBuildIcon name="settings" />Tools
-          </button>
-          <button
-            v-if="simpleBar && marketOpen"
-            @click="catalog"
+            ref="toolsTrigger"
+            type="button"
+            aria-haspopup="menu"
+            :aria-expanded="toolsOpen"
+            aria-controls="site-tools-menu"
+            :aria-label="activeTool ? 'Site tools · ' + activeTool.name : 'Site tools'"
+            :aria-pressed="!!activeTool"
             :disabled="locked"
-            data-testid="craft-guide"
+            @click="toolsOpen ? closeTools() : openTools()"
+            @keydown.down.prevent="openTools()"
+            @keydown.up.prevent="openTools(true)"
           >
-            <WorldBuildIcon name="build" />Craft
+            <WorldBuildIcon :name="activeTool?.icon || 'settings'" />{{
+              activeTool?.name || 'Tools'
+            }}
+            <span aria-hidden="true">▾</span>
           </button>
-          <template v-if="historyVisible">
-            <button
-              v-for="(label, i) in [undoLabel, redoLabel]"
-              :key="i"
-              :data-testid="i ? 'construction-redo' : 'construction-undo'"
-              :aria-label="label || (i ? 'Redo' : 'Undo')"
-              :title="label"
-              :disabled="!label || locked"
-              @click="historyStep(i === 1)"
-            >
-              <WorldBuildIcon :name="i ? 'redo' : 'undo'" />{{ i ? 'Redo' : 'Undo' }}
-            </button>
-          </template>
-          <button v-if="simpleBar" @click="finish" :disabled="locked">
-            <WorldBuildIcon name="check" />Done
-          </button>
+          <div
+            v-if="toolsOpen"
+            class="tools-shade"
+            @pointerdown.stop.prevent
+            @pointerup.stop.prevent="dismissTools"
+            @click.stop
+          />
+          <nav
+            v-if="toolsOpen"
+            id="site-tools-menu"
+            ref="toolsMenu"
+            class="tools-menu"
+            role="menu"
+            aria-label="Site tools"
+            @keydown="toolKeys"
+          >
+            <template v-for="(tool, index) in siteTools" :key="tool.name">
+              <span
+                v-if="index === 0 || tool.name === 'Craft'"
+                class="tool-group"
+                role="presentation"
+                >{{ index === 0 ? 'Infrastructure' : 'Colony' }}</span
+              >
+              <button
+                role="menuitem"
+                type="button"
+                :data-active="tool.active || undefined"
+                :data-testid="tool.name === 'Craft' ? 'craft-guide' : undefined"
+                @click="tool.active ? closeTools() : useTool(tool.run)"
+              >
+                <WorldBuildIcon :name="tool.icon" />{{ tool.name }}
+                <WorldBuildIcon v-if="tool.active" name="check" class="tool-check" />
+              </button>
+            </template>
+          </nav>
         </div>
-        <div v-if="!simpleBar || toolsOpen" class="row secondary-tools" @click="toolsOpen = false">
+        <template v-if="historyVisible">
           <button
-            :aria-pressed="!marketOpen && mode === 'structure' && blueprint === padId"
-            @click="chooseBlueprint(padId)"
+            class="history-command"
+            v-for="(label, i) in [undoLabel, redoLabel]"
+            :key="i"
+            :data-testid="i ? 'construction-redo' : 'construction-undo'"
+            :aria-label="label || (i ? 'Redo' : 'Undo')"
+            :title="label"
+            :disabled="!label || locked"
+            @click="historyStep(i === 1)"
           >
-            <WorldBuildIcon name="terrain" />
-            Terrain
+            <WorldBuildIcon :name="i ? 'redo' : 'undo'" /><span>{{ i ? 'Redo' : 'Undo' }}</span>
           </button>
-          <button :aria-pressed="mode === 'road'" @click="change('road')">
-            <WorldBuildIcon name="road" /> Roads
-          </button>
-          <button
-            v-for="k in kinds"
-            :key="k"
-            :aria-pressed="mode === k"
-            :style="{ '--accent': lineTools[k].color }"
-            @click="change(k)"
-          >
-            <WorldBuildIcon :name="k" />
-            {{ lineTools[k].name }}
-          </button>
-          <button
-            v-if="!simpleBar || !marketOpen"
-            @click="catalog"
-            :disabled="locked"
-            title="Crafting and mission guide (Shift+B)"
-            data-testid="craft-guide"
-          >
-            <WorldBuildIcon name="build" /> Craft
-          </button>
-          <button @click="overview" :disabled="locked">
-            <WorldBuildIcon name="plan" />
-            Site Plan
-          </button>
-          <button v-if="!simpleBar" @click="finish" :disabled="locked">
-            <WorldBuildIcon name="check" />
-            Done
-          </button>
-        </div>
+        </template>
+        <button @click="finish" :disabled="locked"><WorldBuildIcon name="check" />Done</button>
         <small v-if="otherTarget" class="undo-target">{{ undoLabel }}</small>
       </header>
     </div>
@@ -3702,7 +3778,7 @@ onBeforeUnmount(() => {
           <RecoveryPanel />
           <FactoryPowerSummary
             :dashboard="colonyOverview"
-            :hint="!sites.length ? 'Choose Structures to begin.' : undefined"
+            :hint="!sites.length ? 'Choose Structures to begin.' : overviewUsed ? '' : undefined"
           />
         </div>
       </template>
@@ -4005,7 +4081,7 @@ onBeforeUnmount(() => {
             <QuantityControl
               v-model="draft.reserve"
               data-belt-reserve
-              @focusin="reserveBeforeEdit = draft.reserve"
+              @focusin="beginReserveEdit"
               :disabled="locked || plan.pending"
               @commit="beltSetting('reserve', $event)"
               label="Keep at A"
@@ -5646,22 +5722,6 @@ footer :deep(.row + .row),
 </style>
 
 <style scoped>
-.world .world-toolbar .undo-target {
-  grid-column: 1/-1;
-  text-align: center;
-  color: #cee3ee;
-}
-.world .world-toolbar header.compact-tools {
-  z-index: 6;
-  gap: 4px;
-  flex-direction: column;
-}
-.world .world-toolbar header.compact-tools .row {
-  gap: 4px;
-}
-.world .world-toolbar .secondary-tools {
-  gap: 6px;
-}
 .world > footer.command-panel:has(.site-receipt) {
   height: fit-content;
   max-height: calc(100dvh - var(--panel-top) - 70px);
@@ -5679,28 +5739,6 @@ footer :deep(.row + .row),
   overflow-wrap: anywhere;
 }
 @media (pointer: coarse), (max-width: 820px) {
-  #level .world .world-toolbar > header.compact-tools {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    max-width: 480px;
-  }
-  #level .world.marketplace .world-toolbar > header.compact-tools {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-  }
-  #level .world .world-toolbar > header.compact-tools.with-history {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  #level .world .world-toolbar header.compact-tools .secondary-tools {
-    display: grid;
-    grid-column: 1/-1;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-  }
-  #level .world:has(.compact-tools) {
-    --panel-top: calc(var(--tool-top) + 60px);
-  }
-  #level .world:has(.compact-tools) :deep(.flow-toggle) {
-    top: var(--panel-top);
-  }
   #level .world .command-panel .construction-actions [data-testid='place-on-foot'] {
     flex: 0 0 44px;
   }
@@ -5709,13 +5747,143 @@ footer :deep(.row + .row),
     display: none;
   }
 }
-@media (max-width: 390px) {
-  #level .world .world-toolbar header.compact-tools.with-history {
-    grid-template-columns: 1fr 1.25fr repeat(4, 1fr);
-    gap: 2px;
+
+.world .world-toolbar .undo-target {
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 100%;
+  width: max-content;
+  padding: 2px 8px;
+  color: #cee3ee;
+  background: #0c202ef7;
+  border-radius: 0 0 6px 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@media (max-width: 580px) {
+  #level .world .primary-toolbar.with-history {
+    gap: 3px;
   }
-  #level .world .world-toolbar header.compact-tools.with-history .row button {
-    font-size: 10px;
+  #level .world .primary-toolbar.with-history button:not([role='menuitem']) {
+    min-width: 44px;
+    padding: 4px;
+    font-size: 12px;
+  }
+  #level .world .primary-toolbar .history-command :deep(.build-icon) {
+    display: inline-block;
+  }
+  .history-command span,
+  .with-history .world-tools > button :deep(.build-icon) {
+    display: none;
+  }
+}
+/* Override the former ten-column mobile toolbar while preserving its safe-area inset. */
+#level .world {
+  --panel-top: calc(max(5px, env(safe-area-inset-top)) + 60px);
+}
+#level .world .world-toolbar > .primary-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  justify-content: center;
+  gap: 6px;
+  width: max-content;
+  max-width: calc(100% - 10px);
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px;
+  margin: 0;
+  z-index: 8;
+}
+#level .world .primary-toolbar > button,
+#level .world .world-tools > button {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  min-height: 44px;
+  height: 44px;
+  padding: 6px 10px;
+  white-space: nowrap;
+  font: 500 14px/1.1 system-ui;
+}
+.world-tools {
+  position: relative;
+}
+.tools-shade {
+  position: fixed;
+  inset: -100vh -100vw;
+  z-index: 1;
+}
+.tools-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 2;
+  display: grid;
+  gap: 3px;
+  width: 200px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 8px;
+  background: #102331;
+  border: 1px solid #588596;
+  border-radius: 10px;
+  box-shadow: 0 8px 24px #0006;
+}
+.tools-menu > button {
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+.tools-menu > button[data-active] {
+  background: #24596b;
+  border-color: #89e3e7;
+}
+.tool-check {
+  margin-left: auto;
+}
+.tool-group {
+  padding: 4px 6px;
+  color: #afc9d7;
+  font-size: 12px;
+}
+@media (max-width: 580px) {
+  #level .world .world-toolbar > .primary-toolbar {
+    gap: 4px;
+  }
+  #level .world .primary-toolbar > button,
+  #level .world .world-tools > button {
+    font-size: 13px;
+    padding: 5px 8px;
+  }
+  .primary-toolbar > button :deep(.build-icon) {
+    display: none;
+  }
+  .tools-menu {
+    position: fixed;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(200px, calc(100vw - 16px));
+  }
+}
+</style>
+
+<style scoped>
+@media (orientation: landscape) and (max-height: 450px) {
+  #level .world.has-inspector > .world-toolbar {
+    visibility: hidden;
+  }
+  #level .world.has-inspector > footer.command-panel.command-panel {
+    top: max(8px, env(safe-area-inset-top));
   }
 }
 </style>
