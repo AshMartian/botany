@@ -203,3 +203,10 @@ it('keeps legacy raster polar-row storage distances finite and distinct before m
   expect(worldDistance({ x: 0, z: 0 }, { x: 301, z: 0 }, origin)).toBe(301);
   expect(worldDistance({ x: 18431, z: 3000 }, { x: 1, z: 3000 }, origin)).toBe(2);
 });
+
+it('keeps a ten-metre raster seam pair adjacent even opposite the observer longitude', () => {
+  const a = { x: 0, z: 4608 },
+    b = { x: -10, z: 4608 };
+  for (const x of [0, 9216, 18431])
+    expect(worldDistance(a, b, { x, z: 4608, chart: 'raster' })).toBe(10);
+});

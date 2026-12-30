@@ -15,7 +15,10 @@ for (const pole of ['north', 'south'] as const)
       page.on('pageerror', (e) => errors.push(e.message));
       const rasterZ = pole === 'north' ? 1284 : 7932,
         capZ = pole === 'north' ? 1276 : 7940;
-      await page.goto('/?quality=' + (process.env.GEOLOGY_VISUAL_QUALITY || 'low'));
+      await page.goto(
+        '/?quality=' +
+          (process.env.GEOLOGY_VISUAL_QUALITY || (info.project.use.hasTouch ? 'low' : 'balanced'))
+      );
       await page.getByRole('button', { name: /^play/i }).first().click();
       await ready(page);
       await travel(page, 1000, source === 'raster' ? rasterZ : capZ);

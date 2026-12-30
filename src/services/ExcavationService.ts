@@ -423,7 +423,12 @@ export class ExcavationService {
       if (zones.length)
         for (const patch of patches) {
           if (result.state.patches[patch.key] === state.patches[patch.key]) continue;
-          const losses = measureCutColumns(state.patches[patch.key] ?? patch, brush, zones);
+          const losses = measureCutColumns(
+            state.patches[patch.key] ?? patch,
+            brush,
+            zones,
+            geologyVoids(state, patch, activeOreFrame(), this.surface)
+          );
           zones.forEach(({ id }, i) => rootVolumes.set(id, (rootVolumes.get(id) ?? 0) + losses[i]));
         }
     }

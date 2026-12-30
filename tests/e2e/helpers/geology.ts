@@ -428,7 +428,10 @@ export async function inspectCave(
   expect(result.rocks).toBeGreaterThan(0);
   expect(result.bankSegments).toBeGreaterThan(0);
   expect(result.minCavityAo).toBeLessThan(0.95);
-  if (process.env.GEOLOGY_VISUAL_QUALITY === 'balanced')
+  if (
+    process.env.GEOLOGY_VISUAL_QUALITY === 'balanced' ||
+    (!process.env.GEOLOGY_VISUAL_QUALITY && !info.project.use.hasTouch)
+  )
     expect(result.rimShadowCasters).toBeGreaterThan(0);
   expect(result.hit?.volume).toBe(true);
   expect(result.hit!.y).toBeLessThan(result.top - 0.5);

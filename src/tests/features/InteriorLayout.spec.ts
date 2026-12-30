@@ -1,3 +1,6 @@
+import { createPinia, setActivePinia } from 'pinia';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { useProductionStore } from '@/stores/productionStore';
 import { expect, it } from 'vitest';
 import { copyPlan, planIssue, presetPlan, snapshotPlan } from '@/models/building/FloorPlan';
 import {
@@ -84,9 +87,6 @@ it('round trips custom levels independently, including an explicitly empty room'
 });
 
 it('saves an open landing but rejects removing a commissioned storey', async () => {
-  const { createPinia, setActivePinia } = await import('pinia');
-  const { useBuildingStore } = await import('@/stores/buildingStore');
-  const { useProductionStore } = await import('@/stores/productionStore');
   setActivePinia(createPinia());
   const store = useBuildingStore();
   store.placedBuildings = ['a', 'b'].map((id, i) => ({

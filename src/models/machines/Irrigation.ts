@@ -22,6 +22,7 @@ export const LANDER = 'landing_pad_01';
 export const PAD = 'terrain_pad_01';
 export const CAPACITY = tankCapacity();
 export const CELL = 12;
+export const MAX_LENS_LITRES = 48;
 export type Site = Pick<
   PlacedBuildingData,
   'id' | 'position' | 'globalPosition' | 'blueprintId' | 'irrigatedLitres' | 'upgradeLevel'
@@ -41,7 +42,7 @@ export function survey({ x, z }: { x: number; z: number }, spent: Quantities = {
     row = Math.floor((z + CELL / 2) / CELL);
   const key = col + ',' + row;
   const seed = (Math.imul(col, 73856093) ^ Math.imul(row, 19349663)) >>> 0;
-  const capacity = seed % 5 === 4 ? 0 : 12 + (seed % 37);
+  const capacity = seed % 5 === 4 ? 0 : 12 + (seed % (MAX_LENS_LITRES - 12 + 1));
   return {
     key,
     x: col * CELL,
@@ -165,7 +166,7 @@ export function routeWater(
         !spansById.has(JSON.stringify([a.id, b.id]))
       )
         continue;
-      const d = siteSeparation(a,b,context);
+      const d = siteSeparation(a, b, context);
 
       if (pipes.length && spansById.has(JSON.stringify([a.id, b.id]))) spans.push({ a, b, d: 0 });
       else if (d <= HOSE_RANGE) spans.push({ a, b, d });

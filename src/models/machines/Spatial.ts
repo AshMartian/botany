@@ -54,7 +54,6 @@ export function localPosition(point: WorldPoint, engineOrigin: Point2): WorldPoi
   if (engineOrigin.chart) {
     const p = projectTerrain(point, engineOrigin.chart),
       origin = projectTerrain(engineOrigin, engineOrigin.chart);
-    if (engineOrigin.chart === 'raster') p.x += Math.round((origin.x - p.x) / 18432) * 18432;
     return { x: p.x - origin.x, y: point.y, z: p.z - origin.z };
   }
   return { x: point.x - engineOrigin.x, y: point.y, z: point.z - engineOrigin.z };
@@ -80,7 +79,9 @@ export function worldDistance(a: Point2, b: Point2, origin: Point2): number {
   if (!origin.chart) return Math.hypot(a.x - b.x, a.z - b.z);
   const p = localPosition({ x: a.x, y: 0, z: a.z }, origin),
     q = localPosition({ x: b.x, y: 0, z: b.z }, origin);
-  return Math.hypot(p.x - q.x, p.z - q.z);
+  let dx = p.x - q.x;
+  if (origin.chart === 'raster') dx -= Math.round(dx / 18432) * 18432;
+  return Math.hypot(dx, p.z - q.z);
 }
 /** Static/offscreen networks use one native regional metric for each pair.
  * Player-local queries continue to use worldDistance in the active chart. */

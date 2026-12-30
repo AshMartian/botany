@@ -166,6 +166,31 @@ for (const boundary of [false, true])
           )
           .toContain('Collect Regolith');
       }
+      if (tool === 'shovel') {
+        const title = page.locator('.tool-overlay .tool-title');
+        if ((await title.getAttribute('aria-expanded')) !== 'true') {
+          if (info.project.use.hasTouch) await title.tap();
+          else await title.click();
+        }
+        await expect(page.locator('.tool-overlay .choices button')).toHaveCount(4);
+        for (const mode of ['Dig', 'Raise', 'Flatten', 'Smooth'])
+          await expect(
+            page.locator('.tool-overlay').getByRole('button', { name: mode, exact: true })
+          ).toBeVisible();
+        const smooth = page
+          .locator('.tool-overlay')
+          .getByRole('button', { name: 'Smooth', exact: true });
+        const dig = page.locator('.tool-overlay').getByRole('button', { name: 'Dig', exact: true });
+        if (info.project.use.hasTouch) {
+          await smooth.tap();
+          await dig.tap();
+        } else {
+          await smooth.click();
+          await dig.click();
+        }
+        await expect(dig).toHaveAttribute('aria-pressed', 'true');
+        await page.screenshot({ path: info.outputPath('shovel-modes.png') });
+      }
       const controls = await page.locator('button').evaluateAll((nodes) =>
         nodes
           .filter(

@@ -7,6 +7,7 @@ import {
   buildVolumePatch,
   previewVolumeCut,
   settleVolumePatches,
+  measureCutColumns,
 } from '@/models/terrain/VolumeKernel';
 import { applyExcavation } from '@/models/terrain/ExcavationOperations';
 import { newExcavation, type SavedVolumePatch } from '@/models/terrain/ExcavationState';
@@ -69,3 +70,36 @@ it.each(['north', 'south'] as const)(
     );
   }
 );
+
+it('does not debit biology roots for already empty registered cave air', () => {
+  const native: SavedVolumePatch = {
+    key: 'native',
+    frame: 'north',
+    origin: { x: 0, y: -10, z: 0 },
+    width: 8,
+    depth: 8,
+    nx: 9,
+    nz: 9,
+    heights: Array(81).fill(0),
+    cuts: [],
+    chunkX: 0,
+    chunkZ: 0,
+    gridX: 0,
+    gridZ: 0,
+    resolution: 9,
+  };
+  const brush = { id: 'old-air', center: { x: 4, y: -2, z: 4 }, radius: 1 };
+  const source = { ...native, key: 'old', frame: 'raster' as const, cuts: [brush] };
+  const columns = [{ id: 'roots', x: 4, z: 4, radius: 2, top: 0, bottom: -5 }];
+  expect(measureCutColumns(native, brush, columns)[0]).toBeGreaterThan(1);
+  expect(
+    measureCutColumns(native, brush, columns, [
+      {
+        patch: source,
+        origin: source.origin,
+        angle: 0,
+        targetHeights: native.heights,
+      },
+    ])[0]
+  ).toBeLessThan(1e-6);
+});

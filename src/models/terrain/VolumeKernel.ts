@@ -648,10 +648,11 @@ export function measureVolumeCutRegions(
 export function measureCutColumns(
   patch: VolumePatch,
   brush: VolumeBrush,
-  columns: readonly VolumeProtectedColumn[]
+  columns: readonly VolumeProtectedColumn[],
+  voids: readonly VolumeVoid[] = []
 ): number[] {
   if (!columns.length) return [];
-  const before = solidFor(patch);
+  const before = solidWithVoids(patch, voids);
   let cutter: Manifold | undefined;
   let removed: Manifold | undefined;
   try {
