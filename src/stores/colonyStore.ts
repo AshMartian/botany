@@ -242,10 +242,7 @@ function load(): ReturnType<typeof initial> {
         (o.xp === undefined || finite(o.xp, 0, 24))
       );
     });
-    restored.deliveryRecords = entries(
-      saved.deliveryRecords,
-      (n): n is number => finite(n) && Number.isSafeInteger(n)
-    );
+    restored.deliveryRecords = entries(saved.deliveryRecords, (n): n is number => finite(n) && Number.isSafeInteger(n));
     restored.waterProduced = entries(saved.waterProduced, (value): value is number =>
       finite(value)
     );
