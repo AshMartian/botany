@@ -4,9 +4,12 @@ import { fireEvent, render, waitFor } from '@testing-library/vue';
 import SurfaceSurvey from '@/views/gui/SurfaceSurvey.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
-const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>(),listener:null as null|((change:any)=>void) }));
+import { LiveMapCapacityError } from '@/models/navigation/LiveMapTileAdapter';
+const liveTiles = vi.hoisted(() => ({ request: vi.fn(), cache: new Map<string, unknown>(), capacityListeners: new Set<() => void>(), CapacityError: class extends Error { constructor() { super('Procedural map queue is full'); this.name = 'LiveMapCapacityError'; } },listener:null as null|((change:any)=>void) }));
 vi.mock('@/models/navigation/LiveMapTileAdapter', () => ({
+  LiveMapCapacityError: liveTiles.CapacityError,
   getLiveMapTileAdapter: () => ({
+    onCapacityAvailable: (listener: () => void) => { liveTiles.capacityListeners.add(listener); return () => { liveTiles.capacityListeners.delete(listener); }; },
     subscribe: (listener:any) => {liveTiles.listener=listener;return ()=>{liveTiles.listener=null;};},
     peek: () => undefined,
     diagnostics: () => ({}),
@@ -33,6 +36,7 @@ beforeEach(() => {
   // Isolate the RAF scheduler from jsdom's shared interval when tests switch clocks.
   vi.stubGlobal('requestAnimationFrame',(callback:FrameRequestCallback)=>setTimeout(()=>callback(performance.now()),16));
   vi.stubGlobal('cancelAnimationFrame',(id:number)=>clearTimeout(id));
+  liveTiles.capacityListeners.clear();
   liveTiles.request.mockReset();
   liveTiles.request.mockImplementation(
     (r: { chart: string; lod: number; x: number; z: number; pixels: number }) =>
@@ -441,4 +445,135 @@ test('credits a complete denser retained viewport while all newly requested coar
  expect(view.getByRole('status').textContent).not.toContain('Loading');
  expect(Number(surface?.getAttribute('data-map-native'))).toBeGreaterThan(0);
  view.unmount();
+});
+
+
+test('retries a required fine tile only after capacity becomes available and retains its useful native image', async () => {
+  vi.useFakeTimers();
+  const state: Record<string, unknown> = { globalAlpha: 1 };
+  const ctx = new Proxy(state, { get: (target, key) => key === 'createImageData' ? (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }) : key === 'measureText' ? () => ({ width: 10 }) : Reflect.get(target, key) ?? (() => undefined), set: (target, key, value) => Reflect.set(target, key, value) });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  const make = liveTiles.request.getMockImplementation()!;
+  let blocked = true, fineAttempts = 0;
+  liveTiles.request.mockImplementation((r: any, signal: AbortSignal) => {
+    if (r.lod === -2 && r.x === 25 && r.z === 145 && r.pixels === 256) {
+      fineAttempts++;
+      if (blocked) return Promise.reject(new LiveMapCapacityError());
+    }
+    return make(r, signal);
+  });
+  const view = render(SurfaceSurvey, { props: {
+    focus: { x: 804, z: 4644 }, selected: { x: 804, z: 4644 }, sites: [], level: 0,
+    water: false, patches: false, structures: false, initialSpan: 32, entrySpan: 128,
+  } });
+  await vi.advanceTimersByTimeAsync(1000);
+  const surface = view.container.querySelector('.surface-survey')!;
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapDiagnostics: () => any };
+  expect(fineAttempts).toBe(1);
+  expect(surface.getAttribute('data-map-refinement')).not.toBe('fine');
+  expect(canvas.liveMapDiagnostics().renderedTiles.some((tile: any) =>
+    tile.width === 128 && !tile.stale && tile.opacity > 0 &&
+    tile.bounds.x <= 804 && tile.bounds.x + tile.bounds.width >= 804 &&
+    tile.bounds.z <= 4644 && tile.bounds.z + tile.bounds.height >= 4644
+  ), JSON.stringify(canvas.liveMapDiagnostics().renderedTiles)).toBe(true);
+  // Waiting alone must not create a timer retry loop while capacity stays blocked.
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(fineAttempts).toBe(1);
+  blocked = false;
+  for (const listener of liveTiles.capacityListeners) listener();
+  await vi.advanceTimersByTimeAsync(64);
+  expect(fineAttempts).toBe(2);
+  expect(surface.getAttribute('data-map-refinement')).toBe('fine');
+  expect(canvas.liveMapDiagnostics().tileCount).toBeLessThanOrEqual(16);
+  expect(canvas.liveMapDiagnostics().visibleTileCount).toBeLessThanOrEqual(9);
+  const count = liveTiles.request.mock.calls.length;
+  for (const listener of liveTiles.capacityListeners) listener();
+  await vi.advanceTimersByTimeAsync(64);
+  expect(liveTiles.request.mock.calls.length).toBe(count);
+  view.unmount();
+  expect(liveTiles.capacityListeners.size).toBe(0);
+});
+
+test('capacity events do not retry a permanent source failure or create a background retry loop', async () => {
+  vi.useFakeTimers();
+  const make = liveTiles.request.getMockImplementation()!;
+  let fineAttempts = 0;
+  liveTiles.request.mockImplementation((r: any, signal: AbortSignal) => {
+    if (r.lod === -2 && r.x === 25 && r.z === 145 && r.pixels === 256) {
+      fineAttempts++;
+      return Promise.reject(new Error('Permanent elevation source failure'));
+    }
+    return make(r, signal);
+  });
+  const view = render(SurfaceSurvey, { props: {
+    focus: { x: 804, z: 4644 }, selected: { x: 804, z: 4644 }, sites: [], level: 0,
+    water: false, patches: false, structures: false, initialSpan: 32, entrySpan: 128,
+  } });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(fineAttempts).toBe(1);
+  for (let i = 0; i < 3; i++) {
+    for (const listener of liveTiles.capacityListeners) listener();
+    await vi.advanceTimersByTimeAsync(1000);
+  }
+  expect(fineAttempts).toBe(1);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-refinement')).not.toBe('fine');
+  expect(view.getByRole('status').textContent).toContain('update incomplete');
+  view.unmount();
+});
+
+
+test('recovers without movement when source sync invalidates the first request of a new visible tile set', async () => {
+  vi.useFakeTimers();
+  const make = liveTiles.request.getMockImplementation()!;
+  let invalidated = false, abortedSignal: AbortSignal | undefined;
+  liveTiles.request.mockImplementation((r: any, signal: AbortSignal) => {
+    if (!invalidated) {
+      invalidated = true;
+      abortedSignal = signal;
+      liveTiles.listener?.({ chart: 'raster', rect: { x: 0, z: 0, width: 18432, height: 9216 }, revision: 2 });
+      return Promise.reject(Object.assign(new Error('Source invalidated during sync'), { name: 'AbortError' }));
+    }
+    return make(r, signal);
+  });
+  const view = setup({ initialSpan: 128, entrySpan: 128 });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(invalidated).toBe(true);
+  expect(abortedSignal?.aborted).toBe(true);
+  // Before the 250 ms dwell upgrade, recovery must come from the dirty refresh,
+  // not a later view/refinement change accidentally hiding the missed retry.
+  const initial = liveTiles.request.mock.calls[0][0];
+  expect(liveTiles.request.mock.calls.filter(([r]) => r.lod === initial.lod && r.x === initial.x && r.z === initial.z && r.pixels === initial.pixels).length).toBe(2);
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapSnapshot: () => any };
+  const tile = canvas.liveMapSnapshot().tiles.find((row: any) => row.key === `${initial.lod}:${initial.x}:${initial.z}:${initial.pixels}`);
+  expect(tile).toMatchObject({ stale: false, error: '' });
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-refinement')).toBe('fine');
+  view.unmount();
+});
+
+
+test('does not lose a capacity notification delivered before its rejection callback runs', async () => {
+  vi.useFakeTimers();
+  const make = liveTiles.request.getMockImplementation()!;
+  let fineAttempts = 0;
+  liveTiles.request.mockImplementation((r: any, signal: AbortSignal) => {
+    if (r.lod === -2 && r.x === 25 && r.z === 145 && r.pixels === 256) {
+      fineAttempts++;
+      if (fineAttempts === 1) {
+        for (const listener of liveTiles.capacityListeners) listener();
+        return Promise.reject(new LiveMapCapacityError());
+      }
+    }
+    return make(r, signal);
+  });
+  const view = render(SurfaceSurvey, { props: {
+    focus: { x: 804, z: 4644 }, selected: { x: 804, z: 4644 }, sites: [], level: 0,
+    water: false, patches: false, structures: false, initialSpan: 32, entrySpan: 128,
+  } });
+  await vi.advanceTimersByTimeAsync(1200);
+  expect(fineAttempts).toBe(2);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-refinement')).toBe('fine');
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(fineAttempts).toBe(2);
+  view.unmount();
 });

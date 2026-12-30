@@ -12,9 +12,32 @@ import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/brow
 // sculpt setters, Pinia imports or layout fixtures are used by these cases.
 // @edit alone seeds one owned shovel in an isolated save BEFORE Play. It does
 // not claim that the tool was crafted/paid for during this map regression.
-test.beforeEach(async ({ context, baseURL }) => {
+test.beforeEach(async ({ context, baseURL }, info) => {
   if (!baseURL) throw new Error('Frozen production URL required');
   await installBenchmarkNetwork(context, { url: baseURL, assets: await fixtureAssets() });
+  const delay = Number(process.env.LIVE_MAP_RENDER_DELAY_MS ?? 0);
+  if (delay > 0) await info.attach('synthetic-worker-delay', {
+    body: JSON.stringify({ milliseconds: delay, scope: 'Synthetic dispatch latency only; excluded from performance comparisons.' }),
+    contentType: 'application/json',
+  });
+  // Synthetic dispatch latency exercises bounded backpressure, not device speed.
+  if (delay > 0) await context.addInitScript((delay) => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function(this: Worker, message: any, ...args: any[]) {
+      if (message?.kind === 'render' && message?.job?.bounds) {
+        setTimeout(() => (post as any).call(this, message, ...args), delay);
+      } else (post as any).call(this, message, ...args);
+    } as typeof post;
+  }, delay);
+});
+// Preserve the actual tile failure rather than inferring a cause from a coarse viewport.
+test.afterEach(async ({ page }, info) => {
+  if (info.status === info.expectedStatus) return;
+  const state = await page.locator('.surface-survey canvas').evaluate((canvas: any) => {
+    const snap = canvas.liveMapSnapshot?.();
+    return snap ? { view: snap.view, diagnostics: snap.diagnostics, requests: canvas.liveMapDiagnostics?.().tileRequests, tiles: snap.tiles.map((tile: any) => ({ key: tile.key, width: tile.width, stale: tile.stale, error: tile.error, coverage: tile.coverage })) } : null;
+  }).catch(error => ({ diagnosticError: error.message }));
+  await info.attach('failed-tile-state', { body: JSON.stringify(state), contentType: 'application/json' });
 });
 async function enter(page: Page, quality = 'low', ownedShovelFixture = false) {
   await page.goto(`/?quality=${quality}`);

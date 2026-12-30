@@ -62,7 +62,7 @@ import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { clampPoint, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
-import { getLiveMapTileAdapter, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
+import { getLiveMapTileAdapter, LiveMapCapacityError, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
 import { retainedSurfacePixels, surfaceRetentionEvictions, surfaceViewportCovered } from '@/models/navigation/SurfaceTileRetention';
 import {
@@ -177,6 +177,7 @@ interface LoadedTile {
   controller?: AbortController;
   loading?: Promise<void>;
   attempted?: boolean;
+  retryOnCapacity?: boolean;
   stale?: boolean;
   error?: string;
   requestedPixels?: number;
@@ -211,6 +212,22 @@ const tileBounds = (tile: LoadedTile) => {const size=128*2**tile.lod;return {x:t
 const viewAspect = () => (canvas.value?.height ?? 1)/Math.max(1,canvas.value?.width ?? 1);
 const inView = (tile:LoadedTile) => mapTileInView(tileBounds(tile),center.value,span.value,viewAspect(),latitudeScale.value);
 let dirtyRefreshFrame = 0;
+let capacityVersion = 0;
+function refreshVisibleTiles(): void {
+  if (!props.active) return;
+  tileKey = '';
+  if (!dirtyRefreshFrame) dirtyRefreshFrame = requestAnimationFrame(() => {
+    dirtyRefreshFrame = 0;
+    void loadStage();
+  });
+}
+const unsubscribeCapacity = adapter.onCapacityAvailable?.(() => {
+  capacityVersion++;
+  if ([...visibleTileKeys].some(id => {
+    const tile = tiles.get(id);
+    return tile?.retryOnCapacity && !tile.loading;
+  })) refreshVisibleTiles();
+});
 const unsubscribeTiles = adapter.subscribe((change) => {
   if (change.chart !== 'raster') return;
   const halo={x:change.rect.x-2,z:change.rect.z-2,width:change.rect.width+4,height:change.rect.height+4};
@@ -564,7 +581,9 @@ function loadTile(tile: LoadedTile): Promise<void> {
     !tile.controller?.signal.aborted
   )
     return Promise.resolve();
+  const requestCapacityVersion = capacityVersion;
   const controller = new AbortController();
+  tile.retryOnCapacity = false;
   tile.controller = controller;
   tile.requestedPixels = requestedPixels;
   tile.stale = !!tile.invalidated || !tile.data;
@@ -611,8 +630,14 @@ function loadTile(tile: LoadedTile): Promise<void> {
     })
     .catch((error) => {
       if (!controller.signal.aborted && tile.controller === controller) {
-        tile.error = error instanceof Error ? error.message : 'Tile refresh incomplete';
-        tile.stale = true;
+        if (error instanceof LiveMapCapacityError) {
+          // Backpressure is temporary. Keep usable imagery and wait for an
+          // actual freed queue slot rather than polling or latching a failure.
+          tile.retryOnCapacity = true;
+        } else {
+          tile.error = error instanceof Error ? error.message : 'Tile refresh incomplete';
+          tile.stale = true;
+        }
         updateDiagnostics();
         draw();
       }
@@ -620,7 +645,10 @@ function loadTile(tile: LoadedTile): Promise<void> {
     .finally(() => {
       if (tile.controller === controller) {
         tile.loading = undefined;
-        tile.attempted = !controller.signal.aborted;
+        tile.attempted = !controller.signal.aborted && !tile.retryOnCapacity;
+        // A capacity event can arrive between rejection and this promise's
+        // finalizer. Do not lose that wakeup while tile.loading was still set.
+        if (tile.retryOnCapacity && capacityVersion !== requestCapacityVersion && visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) refreshVisibleTiles();
         if (accepted && !controller.signal.aborted && props.active && tile.data && tile.data.width < refinementPixels && visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) {
           tile.attempted = false; tileKey = ''; void loadStage();
         }
@@ -686,9 +714,15 @@ function loadStage(): Promise<void> {
     const id=`${lod}:${entry.x}_${entry.z}`;
     visible.add(id);
     const tile=tiles.get(id)??entry;
-    tiles.delete(id);tiles.set(id,tile);jobs.push(loadTile(tile));
+    tiles.delete(id);tiles.set(id,tile);
   }
+  // source.sync can invalidate synchronously inside the first request. Publish
+  // the complete target set first so even newly entered tiles get refreshed.
   visibleTileKeys = visible;
+  for (const id of visible) {
+    const tile = tiles.get(id);
+    if (tile) jobs.push(loadTile(tile));
+  }
   // Existing coarser imagery stays in the cache and remains visible during refinement.
   const evict = surfaceRetentionEvictions([...tiles].map(([id,tile])=>({id,inView:inView(tile),required:visible.has(id),density:(tile.data?.width ?? tile.requestedPixels ?? 0)/(128*2**tile.lod)})),MAX_CACHE_TILES);
   for (const id of evict) {const tile=tiles.get(id);if(tile) discardTile(tile);tiles.delete(id);}
@@ -966,6 +1000,10 @@ onMounted(() => {
       pixelCap: maxPixels,
       firstPaintAt,
       tileCount: tiles.size,
+      tileRequests: [...tiles].map(([id, tile]) => ({
+        id, pixels: tile.requestedPixels, loading: !!tile.loading,
+        retryOnCapacity: !!tile.retryOnCapacity, error: tile.error ?? '',
+      })),
       renderedTiles: renderedTiles.map(tile=>({...tile,bounds:{...tile.bounds}})),
       renderedView: renderedView && {...renderedView,center:{...renderedView.center}},
       visibleTileCount: visibleTileKeys.size,
@@ -1025,6 +1063,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   unsubscribeTiles();
+  unsubscribeCapacity?.();
   if (dirtyRefreshFrame) cancelAnimationFrame(dirtyRefreshFrame);
   dirtyRefreshFrame=0;
   refinement.cancel();

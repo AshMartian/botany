@@ -74,3 +74,11 @@ npx playwright test -c playwright.live-map.config.ts
 ```
 
 Use `playwright.live-map-gestures.config.ts` for the existing uninterrupted pinch/wheel cases. Headed/default GL remain available by omitting the backend overrides. A different backend or browser must be recorded as a different performance environment; flags never substitute for the actual renderer probe.
+
+## Live-host refinement follow-up (Dec30)
+
+The actual HTTPS follow-up on served `9684fb1` passed ordinary Dig/reload, desktop and page-CPU4.2 touch CSG floor/reload, and touch retention. Desktop retention failed once: a required edge tile remained stale/coarse after the queue drained. That failed report is retained in `live-host/`; its exception was not captured, so the exact cause of that occurrence is unconfirmed. Three unchanged desktop repeats and one synthetic 500ms worker-dispatch-delay repeat passed. Those repeats do not erase the failure or establish a performance improvement.
+
+A deterministic follow-up exposed two concrete recovery holes. Queue saturation rejected with an ordinary error, which consumers latched as a permanent failure. Also, source synchronization could synchronously abort a consumer after the adapter's initial signal check, while the surface had not yet published all newly visible targets. The follow-up distinguishes temporary queue pressure, wakes waiting consumers only when an actual queued slot is freed, rechecks cancellation after synchronization, and publishes the complete visible target set before starting requests. Useful imagery stays valid during pressure; permanent source failures remain bounded. No queue, image, texture or quality limits increase, and no timer retries are added.
+
+Surface diagnostics now include bounded request summaries even for tiles with no accepted data; failure-only browser attachments preserve their actual errors. The optional worker dispatch delay is explicitly synthetic and excluded from performance comparisons. Final follow-up checks, independent review and release identities are appended to the external validation summary after normal publication.
