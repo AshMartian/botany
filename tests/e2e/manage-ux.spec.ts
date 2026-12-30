@@ -62,12 +62,16 @@ for (const screen of [
           recipeId: 'craft_wire',
           batches: 2,
           progress: 8,
-          status: 'Paused',
+          status: 'Paused · standby or no power',
         };
         return '';
       });
       (window as any).__MANAGE_WRITES__ = [];
-      for (const method of ['configureProcessor', 'setRepeatRecipe'] as const) {
+      for (const method of [
+        'configureProcessor',
+        'setRepeatRecipe',
+        'setProductionGoal',
+      ] as const) {
         const original = p[method].bind(p);
         (p as any)[method] = (...args: any[]) => {
           (window as any).__MANAGE_WRITES__.push(method);
@@ -131,6 +135,7 @@ for (const screen of [
       recipe,
       inspector.getByRole('combobox', { name: 'Building task' }),
       inspector.getByRole('spinbutton', { name: 'Batches' }),
+      inspector.getByRole('button', { name: 'Start auto goal', exact: true }),
       inspector.getByRole('button', { name: 'Add to queue', exact: true }),
     ];
     const points = [];
@@ -172,7 +177,9 @@ for (const screen of [
         else await close.click();
       }
       probes.push({ ...point, exercised: exposed });
-      await style.evaluate((node) => { node.parentNode?.removeChild(node); });
+      await style.evaluate((node) => {
+        node.parentNode?.removeChild(node);
+      });
     }
     if (screen.touch) {
       const box = await pin.boundingBox();
