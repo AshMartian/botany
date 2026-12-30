@@ -134,14 +134,20 @@ const feeds = computed(() => {
       load: Math.max(0, Math.min(count - (stock.value[id] ?? 0), loadLimit(id))),
     }));
 });
-// Follow the live order in the compact receipt without modifying the inspector draft.
+// A moved Replicator can be waiting for supplies before its first batch starts.
+const waitingForGoal = computed(() => !live.value && !!goal.value?.remaining);
 const current = computed(() =>
-  live.value ? CraftingRegistry.getById(live.value) : selected.value
+  live.value
+    ? CraftingRegistry.getById(live.value)
+    : waitingForGoal.value
+      ? target.value
+      : selected.value
 );
 const collectable = computed(() => {
-  if (!selected.value || refinery.value) return {};
+  const recipe = CraftingRegistry.getById(routeRecipe.value);
+  if (!recipe || refinery.value) return {};
   return Object.fromEntries(
-    Object.keys(recipeOutputs(selected.value)).map((id) => [id, collectLimit(id)])
+    Object.keys(recipeOutputs(recipe)).map((id) => [id, collectLimit(id)])
   );
 });
 const output = computed(() => {
@@ -235,6 +241,7 @@ function remember(value: string | number | boolean) {
       <span>
         <b>{{ name(output?.id ?? current.outputItemId) }}</b>
         <small v-if="output">{{ stock[output.id] }} ready</small>
+        <small v-else-if="waitingForGoal">{{ goal?.status || 'Finding supplies' }}</small>
         <small v-else-if="!live">{{ inputCost }}</small>
         <small v-else-if="input">Needs {{ input.need }} {{ name(input.id) }}</small>
         <small v-else-if="unit?.status === 'Processing'"
@@ -253,7 +260,12 @@ function remember(value: string | number | boolean) {
       >
         {{ output.n ? 'Take ' + output.n : 'Pack full' }}
       </button>
-      <button v-else-if="!live" class="primary" :disabled="locked || !countValid" @click="queue">
+      <button
+        v-else-if="!live && !waitingForGoal"
+        class="primary"
+        :disabled="locked || !countValid"
+        @click="queue"
+      >
         {{ queueLabel }}
       </button>
       <button

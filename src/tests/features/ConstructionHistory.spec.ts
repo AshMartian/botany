@@ -85,6 +85,24 @@ test('one ID, one debit per move or build, undo twice and redo twice with exact 
   expect(useBuildingStore().undoLabel).toBe('');
   expect(await useInventoryStore().readConstructionPayments()).toEqual({});
 });
+test('moving preserves a waiting goal and undo cannot delete its machine until stopped', async () => {
+  await add(4);
+  const b = useBuildingStore(),
+    p = useProductionStore();
+  const { id } = await build();
+  expect(await p.setProductionGoal(id, 'craft_silicon_wafer')).toBe(true);
+  begin({ id, planned: false });
+  expect(await b.confirmPlacement(new Vector3(7, 0, 0), turn, flat)).toBe(true);
+  expect(p.data.units[id].goal?.remaining).toBe(1);
+  expect(await b.undoConstruction()).toMatchObject({ id, removed: false });
+  expect(await b.undoConstruction()).toBeNull();
+  expect(b.placementError).toMatch(/Stop the Replicator goal/);
+  expect(p.data.units[id].goal?.remaining).toBe(1);
+  expect(total()).toBe(1);
+  expect(await p.setProductionGoal(id)).toBe(true);
+  expect(await b.undoConstruction()).toMatchObject({ id, removed: true });
+  expect(total()).toBe(4);
+});
 test('stock, unsafe ground and payment failure protect history and a new successful edit invalidates redo', async () => {
   await add(3);
   const b = useBuildingStore(),
