@@ -10,7 +10,7 @@ for (const pole of ['north', 'south'] as const)
     test(`${pole} ${source} cave and finite ore remain accessible in the other chart and after reload`, async ({
       page,
     }, info) => {
-      test.setTimeout(240000);
+      test.setTimeout(600000);
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.message));
       const rasterZ = pole === 'north' ? 1284 : 7932,

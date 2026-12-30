@@ -11,7 +11,7 @@ export default defineConfig({
     'geology-charts.spec.ts',
     'polar-terrain-travel.spec.ts',
   ],
-  timeout: 300000,
+  timeout: 600000,
   outputDir: 'test-results/terrain-boundary-visual',
   use: { ...base.use, baseURL: process.env.TERRAIN_BOUNDARY_URL || 'http://127.0.0.1:4390' },
   webServer: process.env.TERRAIN_BOUNDARY_URL

@@ -719,9 +719,36 @@ export class ExcavationService {
     if (!state) return false;
     const manager = window.terrainManager!;
     for (const patch of Object.values(state.patches)) {
-      if ((patch.frame ?? 'raster') !== activeOreFrame()) continue;
-      const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
-      if (!chunk?.getMesh()?.isVisible) continue;
+      const frame = activeOreFrame();
+      if ((patch.frame ?? 'raster') === frame) {
+        const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
+        if (!chunk?.getMesh()?.isVisible) continue;
+      } else {
+        // A legacy raster workface can now be visible only through a cap view.
+        // Repair its own saved solid, not an ephemeral destination grid, so the
+        // same conserved landing follows it through every subsequent chart.
+        if (!patch.registration) continue;
+        const bounds = geologyBounds(patch, frame),
+          size = manager.getChunkSize();
+        if (frame === 'raster') {
+          const origin = WorldManager.getTerrainOrigin();
+          const copy =
+            Math.round((origin.x - (bounds.minX + bounds.maxX) / 2) / PLANET_WIDTH) * PLANET_WIDTH;
+          bounds.minX += copy;
+          bounds.maxX += copy;
+        }
+        const visible = [...manager.loadedChunks.values()].some((chunk) => {
+          const [cx, cz] = chunk.key.split(/[_:]/).map(Number);
+          return (
+            chunk.getMesh()?.isVisible &&
+            bounds.maxX > cx * size &&
+            bounds.minX < (cx + 1) * size &&
+            bounds.maxZ > cz * size &&
+            bounds.minZ < (cz + 1) * size
+          );
+        });
+        if (!visible) continue;
+      }
       const signature = JSON.stringify(patch);
       if (this.supportChecked.get(patch.key) === signature) continue;
       this.supportChecked.set(patch.key, signature);

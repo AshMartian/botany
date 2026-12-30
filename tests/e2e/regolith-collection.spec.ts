@@ -196,7 +196,7 @@ for (const boundary of [false, true])
           .filter(
             (el) =>
               /^(Collect|Dig|Raise|Flatten|Smooth|Inventory full)/.test(
-                (el.textContent ?? '').trim()
+                (el.getAttribute('aria-label') || el.textContent || '').trim()
               ) && el.getBoundingClientRect().width > 0
           )
           .map((el) => {

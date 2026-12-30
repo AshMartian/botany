@@ -699,75 +699,90 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(() => service.cut(newProduction(), { x: 4, y: 0, z: 4 }, 1, true)).toThrow(/preparing/);
   });
 
-  it('repairs an old unsupported island through the real save transaction without awarding resources', async () => {
-    usePlayerStore().selfPlayerId = 'support-restore';
-    const inventory = useInventoryStore();
-    await inventory.initializeInventory('support-restore');
-    const production = useProductionStore();
-    const patch = {
-      key: '0:0:0:0',
-      origin: { x: 0, y: -10, z: 0 },
-      width: 8,
-      depth: 8,
-      nx: 9,
-      nz: 9,
-      heights: Array(81).fill(0),
-      chunkX: 0,
-      chunkZ: 0,
-      resolution: 17,
-      gridX: 0,
-      gridZ: 0,
-      cuts: [
-        ...[
-          [0, -2, 0],
-          [1, 2, 0],
-          [2, 0, -2],
-          [3, 0, 2],
-        ].map(([i, dx, dz]) => ({
-          id: `legacy-trench${i}`,
-          center: { x: 4 + dx, y: -1, z: 4 + dz },
-          radius: 1.5,
-          axis: { x: 0, y: 2, z: 0 },
-        })),
-        { id: 'legacy-undercut', center: { x: 4, y: -2.5, z: 4 }, radius: 1.5 },
-      ],
-    };
-    await production.transact(({ production: p }) => {
-      p.excavation = {
-        ...newExcavation(),
-        patches: { [patch.key]: patch },
-        removedVolume: 88,
-        manualRemainder: 0.75,
-        autoOrdinal: { legacy: 37 },
-        autoRemainder: { '0:0': 2.125 },
+  it.each(['raster', 'north', 'south'] as const)(
+    'repairs an old raster island visible in %s through the real save transaction without awarding resources',
+    async (chart) => {
+      const player = `support-restore-${chart}`;
+      const baseZ = chart === 'south' ? 9208 : 0;
+      if (chart !== 'raster') {
+        for (const chunk of chunks.values()) chunk.getMesh().dispose();
+        WorldManager.setGlobalPlayerPosition(
+          new Vector3(0, 0, chart === 'north' ? 4 : 9212),
+          chart
+        );
+        chunks.clear();
+        const cz = chart === 'north' ? 0 : -1;
+        chunks.set(`0:${cz}`, makeChunk(0, cz));
+      }
+      usePlayerStore().selfPlayerId = player;
+      const inventory = useInventoryStore();
+      await inventory.initializeInventory(player);
+      const production = useProductionStore();
+      const patch = {
+        key: `0:${Math.floor(baseZ / 16)}:0:${baseZ % 16}`,
+        origin: { x: 0, y: -10, z: baseZ },
+        width: 8,
+        depth: 8,
+        nx: 9,
+        nz: 9,
+        heights: Array(81).fill(0),
+        chunkX: 0,
+        chunkZ: Math.floor(baseZ / 16),
+        resolution: 17,
+        gridX: 0,
+        gridZ: baseZ % 16,
+        cuts: [
+          ...[
+            [0, -2, 0],
+            [1, 2, 0],
+            [2, 0, -2],
+            [3, 0, 2],
+          ].map(([i, dx, dz]) => ({
+            id: `legacy-trench${i}`,
+            center: { x: 4 + dx, y: -1, z: baseZ + 4 + dz },
+            radius: 1.5,
+            axis: { x: 0, y: 2, z: 0 },
+          })),
+          { id: 'legacy-undercut', center: { x: 4, y: -2.5, z: baseZ + 4 }, radius: 1.5 },
+        ],
       };
-      p.groundSpent['regolith-v1:0:0'] = 17;
-      (p.groundCapacity ??= {})['regolith-v1:0:0'] = 48;
-      return 'Existing saved cave';
-    });
-    const before = JSON.parse(JSON.stringify(production.data));
-    const items = JSON.stringify(inventory.items);
-    sync();
-    for (
-      let i = 0;
-      i < 100 && !production.data.excavation?.patches[patch.key].settlements?.length;
-      i++
-    )
-      await new Promise((r) => setTimeout(r, 5));
-    while (production.busy) await new Promise((r) => setTimeout(r, 5));
-    expect(production.data.excavation?.patches[patch.key].settlements?.length).toBeGreaterThan(0);
-    expect(production.data.excavation?.patches[patch.key].cuts).toEqual(patch.cuts);
-    expect(production.data.excavation?.removedVolume).toBe(88);
-    expect(production.data.excavation?.manualRemainder).toBe(0.75);
-    expect(production.data.excavation?.autoOrdinal).toEqual({ legacy: 37 });
-    expect(production.data.groundSpent).toEqual(before.groundSpent);
-    expect(production.data.groundCapacity).toEqual(before.groundCapacity);
-    expect(production.data.ore).toEqual(before.ore);
-    expect(JSON.stringify(inventory.items)).toBe(items);
-    const saved = JSON.parse(JSON.stringify(production.data.excavation));
-    await production.load();
-    expect(production.data.excavation).toEqual(saved);
-  });
+      await production.transact(({ production: p }) => {
+        p.excavation = {
+          ...newExcavation(),
+          patches: { [patch.key]: patch },
+          removedVolume: 88,
+          manualRemainder: 0.75,
+          autoOrdinal: { legacy: 37 },
+          autoRemainder: { '0:0': 2.125 },
+        };
+        p.groundSpent['regolith-v1:0:0'] = 17;
+        (p.groundCapacity ??= {})['regolith-v1:0:0'] = 48;
+        return 'Existing saved cave';
+      });
+      const before = JSON.parse(JSON.stringify(production.data));
+      const items = JSON.stringify(inventory.items);
+      sync();
+      for (
+        let i = 0;
+        i < 100 && !production.data.excavation?.patches[patch.key].settlements?.length;
+        i++
+      )
+        await new Promise((r) => setTimeout(r, 5));
+      while (production.busy) await new Promise((r) => setTimeout(r, 5));
+      expect(production.data.excavation?.patches[patch.key].settlements?.length).toBeGreaterThan(0);
+      expect(production.data.excavation?.patches[patch.key].cuts).toEqual(patch.cuts);
+      expect(production.data.excavation?.removedVolume).toBe(88);
+      expect(production.data.excavation?.manualRemainder).toBe(0.75);
+      expect(production.data.excavation?.autoOrdinal).toEqual({ legacy: 37 });
+      expect(production.data.groundSpent).toEqual(before.groundSpent);
+      expect(production.data.groundCapacity).toEqual(before.groundCapacity);
+      expect(production.data.ore).toEqual(before.ore);
+      expect(JSON.stringify(inventory.items)).toBe(items);
+      const saved = JSON.parse(JSON.stringify(production.data.excavation));
+      await production.load();
+      expect(production.data.excavation).toEqual(saved);
+    }
+  );
 
   it('does no cave serialization or geometry allocation on unchanged render frames', () => {
     commit(4, -4, 4, 2);
