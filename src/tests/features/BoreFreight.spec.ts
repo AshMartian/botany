@@ -309,7 +309,7 @@ it('renders all six wheels on the laid floor under a hillside', async () => {
   const original = globalThis.scene;
   try {
     globalThis.scene = scene;
-    WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+    WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
     const buildings = useBuildingStore();
     buildings.placedBuildings.push({
       ...q.sites[1],
@@ -357,7 +357,7 @@ it('uses the steel landing to bridge a voxel cut only while installed', () => {
     scene = new Scene(engine);
   const oldOrigin = WorldManager.getGlobalPlayerPosition();
   try {
-    WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+    WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
     vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0, chunkId: '0:0' }) });
     const q = scenario();
     q.drill(8);

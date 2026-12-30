@@ -1,3 +1,4 @@
+import { countUiClicks } from './helpers/uiAudit';
 import { test, expect, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import { ready } from './helpers/excavatorReview';
@@ -27,7 +28,8 @@ for (const boundary of [false, true])
           );
       });
     await page.goto('/?quality=' + (info.project.use.hasTouch ? 'low' : 'balanced'));
-    await page.getByRole('button', { name: /^play/i }).first().click();
+    if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
+    else await page.getByRole('button', { name: /^play/i }).first().click();
     await ready(page);
     await page.waitForFunction(() => {
       const s = (window as any).__GAME_DEBUG__.getState(),
@@ -44,6 +46,13 @@ for (const boundary of [false, true])
         type: 'hotbar',
         index: 0,
       });
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('pickaxe'));
+      await inv.moveItem(inv.currentPlayerId, inv.getItemById('pickaxe').stackId, {
+        type: 'hotbar',
+        index: 1,
+      });
+      await inv.addItem(inv.currentPlayerId, inv.createItemFromId('jetpack'));
+      await inv.equipItem(inv.currentPlayerId, inv.getItemById('jetpack').stackId);
       const p = stores.get('production').data;
       (window as any).__regolithReview = {
         stores,
@@ -58,8 +67,35 @@ for (const boundary of [false, true])
         phases: [],
       };
     });
+    const clickCounter = await countUiClicks(page);
+    if (info.project.use.hasTouch) {
+      const geometry = await page.evaluate(() => {
+        const bar = document
+            .querySelector('.hotbar-container:not(.inventory-mode)')!
+            .getBoundingClientRect(),
+          status = document.querySelector('.gear-status')!.getBoundingClientRect(),
+          xp = document.querySelector('[data-testid="xp-bar"]')!.getBoundingClientRect();
+        return { bar: bar.toJSON(), status: status.toJSON(), xp: xp.toJSON() };
+      });
+      fs.writeFileSync(
+        info.outputPath('touch-hud-clearance.json'),
+        JSON.stringify(geometry, null, 2)
+      );
+      expect(geometry.status.bottom).toBeLessThanOrEqual(geometry.bar.top - 4);
+      expect(geometry.bar.bottom).toBeLessThanOrEqual(geometry.xp.top - 4);
+    }
     const empty = page.getByRole('button', { name: 'Empty hands (0)', exact: true });
-    if (info.project.use.hasTouch) await empty.tap();
+    const initialTarget = await empty.evaluate((el) => {
+      const r = el.getBoundingClientRect(),
+        hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return { bounds: r.toJSON(), centerHit: hit === el || (!!hit && el.contains(hit)) };
+    });
+    fs.writeFileSync(
+      info.outputPath('empty-hands-target.json'),
+      JSON.stringify(initialTarget, null, 2)
+    );
+    expect(initialTarget.centerHit).toBe(true);
+    if (info.project.use.hasTouch) await empty.tap({ timeout: 10000 });
     else await empty.click();
     for (const tool of ['hand', 'shovel']) {
       if (tool === 'shovel') {
@@ -108,7 +144,11 @@ for (const boundary of [false, true])
           .toContain('Inventory full');
         await page.screenshot({ path: info.outputPath('hand-full-pack.png') });
         const beforeCount = await count(page);
-        await page.keyboard.press('KeyF');
+        if (info.project.use.hasTouch) {
+          const r = await page.getByRole('button', { name: /^Inventory full/ }).boundingBox();
+          expect(r).not.toBeNull();
+          await page.touchscreen.tap(r!.x + r!.width / 2, r!.y + r!.height / 2);
+        } else await page.keyboard.press('KeyF');
         expect(await count(page)).toBe(beforeCount);
         await page.evaluate(
           (value) =>
@@ -195,6 +235,20 @@ for (const boundary of [false, true])
       expect(after.rayHeight).toBeLessThan(before.rayHeight - 0.02);
       await page.screenshot({ path: info.outputPath(`${tool}-after.png`) });
     }
+    const inputCount = {
+      device: info.project.use.hasTouch ? 'touch' : 'desktop',
+      trustedClicks: await clickCounter.count(),
+      digCommands: 2,
+      blockedCommands: 1,
+      keyboardCommands: info.project.use.hasTouch ? 0 : 3,
+      setup:
+        'RAW/shovel/pickaxe/jetpack fixtures and view pitch; capacity failure is a fixture; no saved grants or earned-progression claim',
+    };
+    await clickCounter.stop();
+    fs.writeFileSync(
+      info.outputPath('collection-actions.json'),
+      JSON.stringify(inputCount, null, 2)
+    );
     const saved = await page.evaluate(async () => {
       const r = (window as any).__regolithReview,
         p = r.stores.get('production').data;
@@ -251,7 +305,8 @@ for (const boundary of [false, true])
     expect(saved.ledger).toEqual(saved.baseline);
     expect(await count(page)).toBe(2);
     await page.reload();
-    await page.getByRole('button', { name: /^play/i }).first().click();
+    if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
+    else await page.getByRole('button', { name: /^play/i }).first().click();
     await ready(page);
     const restored = await page.evaluate((saved) => {
       const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties

@@ -197,3 +197,9 @@ it('reads Babylon Vector3 accessors when converting a live cap avatar into a res
   cache.refresh(new Vector3(0, 0, 0), 1, origin, 0, () => ({ y: 0 }), {}, context.resourceFrame);
   expect(cache.points.find((p) => p.key === '0,0')?.z).toBeCloseTo(0, 8);
 });
+
+it('keeps legacy raster polar-row storage distances finite and distinct before migration', () => {
+  const origin = { x: 0, z: 0, chart: 'raster' as const };
+  expect(worldDistance({ x: 0, z: 0 }, { x: 301, z: 0 }, origin)).toBe(301);
+  expect(worldDistance({ x: 18431, z: 3000 }, { x: 1, z: 3000 }, origin)).toBe(2);
+});

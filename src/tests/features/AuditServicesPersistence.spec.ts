@@ -24,7 +24,7 @@ const site = (id: string, blueprintId: string, x = 0, z = 0) => ({
 beforeEach(async () => {
   localStorage.clear();
   setActivePinia(createPinia());
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   usePlayerStore().setPlayerId('audit-services');
   const inventory = useInventoryStore();
   await inventory.initializeInventory('audit-services');

@@ -454,9 +454,16 @@ export default defineComponent({
     width: 100%;
   }
 }
+@media (pointer: coarse) {
+  .gear-status {
+    bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+}
 /* Inventory keeps every drop target. In play, leave the viewport clear until a tool is equipped. */
 @media (pointer: coarse) {
   .hotbar-container:not(.inventory-mode) {
+    /* Reserve the XP control's full 44 px touch area, not just its 6 px track. */
+    bottom: calc(52px + env(safe-area-inset-bottom));
     display: flex;
     width: max-content;
     max-width: calc(100% - 24px);

@@ -1,3 +1,10 @@
+import { recordFieldSurvey } from '@/services/SurveyOperations';
+import {
+  scannerFootprint,
+  ensureSurveyDevice,
+  newSurveyEquipment,
+} from '@/models/terrain/SurveyEquipment';
+import { createCraftedItem } from '@/models/building/CraftingRecipe';
 import { beforeAll, afterEach, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { Vector3 } from '@babylonjs/core';
@@ -319,3 +326,53 @@ it('keeps new cross-chart cuts as additional canonical records and preserves the
     withoutRegistration(state)
   );
 });
+
+it.each(['north', 'south'] as const)(
+  'field scans in %s cannot generate replacement ore over a paid migrated worksite',
+  (chart) => {
+    const oldManager = window.terrainManager;
+    try {
+      const state = legacy('raster', chart === 'north' ? 32 : 9184);
+      registerSavedGeology(state);
+      const known = Object.values(state.ore!.deposits)[0];
+      known.spent = 48;
+      state.ore!.loose[known.id] = 0;
+      WorldManager.initialize(
+        new Vector3(known.registration!.geographic.x, 0, known.registration!.geographic.z)
+      );
+      window.terrainManager = { sampleHeightAtEngine: () => ({ y: 0 }) } as any;
+      const item = {
+        ...createCraftedItem('scanner'),
+        stackId: 'migration-scanner',
+        position: { type: 'inventory' as const, index: 0 },
+      };
+      state.surveyEquipment = ensureSurveyDevice(newSurveyEquipment(), [item], item.stackId);
+      const center = geologyPoint(known.center, known, chart),
+        fp = scannerFootprint('Nearby', { ...center, y: 0 }, undefined, chart);
+      const original = structuredClone(state);
+      const colony = {
+        range: 1,
+        activeCore: 'Standard',
+        data: {
+          spent: {},
+          waterFrame: { version: 1 as const, origin: WorldManager.getSpatialOrigin() },
+        },
+      };
+      recordFieldSurvey(state, fp, item.stackId, 'scanner', colony);
+      recordFieldSurvey(state, fp, item.stackId, 'scanner', colony);
+      for (const [id, deposit] of Object.entries(original.ore!.deposits))
+        expect(state.ore!.deposits[id]).toEqual(deposit);
+      expect(state.excavation).toEqual(original.excavation);
+      expect(state.ore!.loose[known.id]).toBe(0);
+      for (const d of Object.values(state.ore!.deposits))
+        if (!original.ore!.deposits[d.id])
+          expect(Math.hypot(d.center.x - center.x, d.center.z - center.z)).toBeGreaterThanOrEqual(
+            24
+          );
+      const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
+      expect(restored.ore).toEqual(state.ore);
+    } finally {
+      window.terrainManager = oldManager;
+    }
+  }
+);

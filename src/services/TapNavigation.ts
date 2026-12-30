@@ -1,3 +1,4 @@
+import { localGround } from '@/models/machines/GroundNavigation';
 import {
   Color3,
   MeshBuilder,
@@ -201,8 +202,8 @@ export class TapNavigation {
     if (!force && now < this.nextEnvironment && this.cachedEnvironment)
       return this.cachedEnvironment;
     this.nextEnvironment = now + 250;
-    const env = sceneGroundNavigation(this.scene).ground;
-    const origin = WorldManager.getGlobalPlayerPosition();
+    const env = localGround(sceneGroundNavigation(this.scene).ground);
+    const origin = WorldManager.getTerrainOrigin();
     const foot = this.foot();
     const boxes = obstacles(useBuildingStore().placedBuildings);
     return (this.cachedEnvironment = {
@@ -229,8 +230,8 @@ export class TapNavigation {
     this.cancel();
     const foot = this.foot();
     if (!foot || isGameplayInputBlocked()) return false;
-    const origin = WorldManager.toGlobal(foot.position),
-      destination = WorldManager.toGlobal(
+    const origin = WorldManager.toTerrain(foot.position),
+      destination = WorldManager.toTerrain(
         new Vector3(target.point.x, target.point.y, target.point.z)
       );
     const from = { x: origin.x, y: origin.y, z: origin.z };
@@ -247,7 +248,7 @@ export class TapNavigation {
         this.state.status = 'That structure is no longer available.';
         return false;
       }
-      const center = WorldManager.toGlobal(
+      const center = WorldManager.toTerrain(
         new Vector3(site.position.x, site.position.y, site.position.z)
       );
       const radius = Math.max(
@@ -278,7 +279,7 @@ export class TapNavigation {
   private showRoute() {
     if (!this.route) return;
     const points = this.route.points.map((p) =>
-      WorldManager.toEngine(new Vector3(p.x, p.y + 0.12, p.z))
+      WorldManager.terrainToEngine(new Vector3(p.x, p.y + 0.12, p.z))
     );
     if (points.length < 2) return;
     this.line = MeshBuilder.CreateLines('tap-navigation-route', { points }, this.scene);
@@ -297,7 +298,7 @@ export class TapNavigation {
       this.cancel();
       return;
     }
-    const position = WorldManager.toGlobal(foot.position);
+    const position = WorldManager.toTerrain(foot.position);
     const waypoint = this.route.points[this.index];
     if (!waypoint) {
       this.arrive();

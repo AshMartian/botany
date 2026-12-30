@@ -98,7 +98,8 @@ beforeEach(async () => {
   oldScene = globalThis.scene;
   oldManager = window.terrainManager;
   oldOrigin = WorldManager.getGlobalPlayerPosition();
-  WorldManager.setGlobalPlayerPosition(Vector3.Zero());
+  // Existing scanner fixtures explicitly exercise raster metric coordinates.
+  WorldManager.setGlobalPlayerPosition(Vector3.Zero(), 'raster');
   player = `ore-store-${++serial}`;
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
@@ -241,7 +242,7 @@ describe('ore survey and assignment store transactions', () => {
           : failure === 'exhausted'
             ? /exhausted/
             : failure === 'different-chart'
-              ? /terrain region/
+              ? /6–24/
               : /6–24/
       );
       expect(store.data).toEqual(before);

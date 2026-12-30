@@ -43,6 +43,14 @@ export function worldPosition(site: SpatialSite, engineOrigin: Point2): WorldPoi
   };
 }
 export function localPosition(point: WorldPoint, engineOrigin: Point2): WorldPoint {
+  // Raster coordinates are a metric legacy chart, including its old polar rows.
+  // Collapsing their longitude through geographic pole normalization would make
+  // distant depots share one point before their registered cap migration.
+  if (engineOrigin.chart === 'raster') {
+    let x = point.x - engineOrigin.x;
+    x -= Math.round(x / 18432) * 18432;
+    return { x, y: point.y, z: point.z - engineOrigin.z };
+  }
   if (engineOrigin.chart) {
     const p = projectTerrain(point, engineOrigin.chart),
       origin = projectTerrain(engineOrigin, engineOrigin.chart);

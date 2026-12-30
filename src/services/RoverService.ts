@@ -1,3 +1,4 @@
+import { geologyBounds } from '@/models/terrain/GeologyRegistration';
 import { projectTerrain, unprojectTerrain, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
 import { toRaw } from 'vue';
 import { boreLanding } from './BorerDeck';
@@ -113,7 +114,21 @@ export function sceneGroundNavigation(scene: Scene, withObstacles = true): Produ
             z <= b.maximumWorld.z
           );
         });
-        if (!nearby.length) return top;
+        const covered = Object.values(toRaw(production.data).excavation?.patches ?? {}).some(
+          (p) => {
+            if ((p.frame ?? 'raster') !== frame && !p.registration) return false;
+            const b = geologyBounds(p, frame);
+            const px =
+              frame === 'raster'
+                ? terrainPoint.x -
+                  Math.round((terrainPoint.x - (b.minX + b.maxX) / 2) / 18432) * 18432
+                : terrainPoint.x;
+            return (
+              px >= b.minX && px <= b.maxX && terrainPoint.z >= b.minZ && terrainPoint.z <= b.maxZ
+            );
+          }
+        );
+        if (!nearby.length && !covered) return top;
         if (frame === 'raster') {
           landings ??= Object.values(toRaw(production.data).units).flatMap((u) => {
             const deck = u.borer && boreLanding(u.borer);

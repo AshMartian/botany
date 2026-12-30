@@ -1,3 +1,4 @@
+import { geologyDiscoveries, registerSavedGeology } from '@/models/terrain/GeologyRegistration';
 import { Vector3 } from '@babylonjs/core';
 import type { InventoryItemWithPosition } from '@/stores/inventoryStore';
 import type { ProductionState, ProductionSite } from '@/models/machines/Production';
@@ -106,7 +107,11 @@ export function recordFieldSurvey(
     .filter((d) => containsSurveyPoint(fp, d.center))
     .map((d) => ({ ...d, geographicCenter: oreGeographicAddress(d.center) }));
   const previous = Object.keys(production.ore?.deposits ?? {}).length;
-  production.ore = discoverOre(production.ore ?? newOreState(), candidates);
+  registerSavedGeology(production);
+  production.ore = discoverOre(
+    production.ore ?? newOreState(),
+    geologyDiscoveries(production, candidates)
+  );
   const waterFp: SurveyFootprint =
     source === 'scanner' && fp.kind === 'circle'
       ? { ...fp, radius: nearbyWaterRadius(colony) }

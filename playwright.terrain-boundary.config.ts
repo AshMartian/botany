@@ -9,6 +9,7 @@ export default defineConfig({
     'excavator-deep.spec.ts',
     'excavator-gravity.spec.ts',
     'geology-charts.spec.ts',
+    'polar-terrain-travel.spec.ts',
   ],
   timeout: 300000,
   outputDir: 'test-results/terrain-boundary-visual',

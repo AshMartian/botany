@@ -124,7 +124,9 @@ export class OrePresentationService {
     const active = deposits.flatMap((deposit) => {
       if (deposit.spent >= deposit.capacity) return [];
       const center = oreToEngine(deposit);
-      return center ? [{ ...deposit, center }] : [];
+      return center
+        ? [{ ...deposit, center, surfaceY: deposit.surfaceY + center.y - deposit.center.y }]
+        : [];
     });
     const signature = JSON.stringify([activeOreFrame(), active]);
     if (signature !== this.signature) {

@@ -6,6 +6,7 @@ import { updateExcavationDetails } from '@/services/ExcavationDetailService';
 // Geometry is deterministic and tiny; the service, mesh parenting and observer
 // lifecycles are real. CSG/ambient visibility geometry has separate coverage.
 vi.mock('@/models/terrain/ExcavationDetail', () => ({
+  excavationRimSupport: (_surfaces: unknown[], sample: unknown) => sample,
   surfaceOcclusion: (surfaces: unknown[]) => surfaces.map(() => new Float32Array(3).fill(1)),
   buildRimGeometry: () => ({
     positions: [0, 0, 0, 1, 0, 0, 0, 0, 1],
