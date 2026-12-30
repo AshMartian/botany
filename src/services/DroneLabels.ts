@@ -14,7 +14,8 @@ export function layoutLabels(
   top: number,
   bottom: number,
   height = 30,
-  keepClear?: Pixel & { rx: number; ry: number }
+  keepClear?: Pixel & { rx: number; ry: number },
+  overlay?: Pixel & { rx: number; ry: number }
 ) {
   const used: Marker[] = [];
   const labels = new Map<
@@ -66,6 +67,7 @@ export function layoutLabels(
         Math.hypot(x - m.x, y - m.y) +
         used.reduce((n, r) => n + 100 * overlaps(r), 0) +
         (keepClear ? 10 * overlaps(keepClear) : 0) +
+        (overlay ? 1000 * overlaps(overlay) : 0) +
         markers.reduce((n, r) => n + overlaps(r), 0);
       if (cost < score) {
         score = cost;

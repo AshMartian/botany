@@ -4,10 +4,20 @@ import { activePlacement } from '@/services/BuildingPlacementService';
 import { degree, turnStep, turnToDegrees, wholeDegrees } from '@/services/PlacementRotation';
 
 const props = defineProps<{ disabled: boolean; field?: boolean }>();
-const emit = defineEmits<{ turn: [delta: number] }>();
+const emit = defineEmits<{ turn: [delta: number]; editing: [active: boolean] }>();
 const yaw = computed(() => activePlacement()?.placementYaw ?? 0);
 const angle = computed(() => wholeDegrees(yaw.value));
 
+let original = 0;
+function begin(event: Event) {
+  original = yaw.value;
+  emit('editing', true);
+  (event.target as HTMLInputElement).select();
+}
+function revert(event: Event) {
+  if (original !== yaw.value) emit('turn', original - yaw.value);
+  (event.target as HTMLInputElement).blur();
+}
 function edit(event: Event) {
   const input = event.target as HTMLInputElement;
   if (!props.disabled && Number.isFinite(input.valueAsNumber)) {
@@ -16,6 +26,7 @@ function edit(event: Event) {
   }
 }
 function finish(event: Event) {
+  emit('editing', false);
   (event.target as HTMLInputElement).value = String(angle.value);
 }
 </script>
@@ -47,7 +58,8 @@ function finish(event: Event) {
         step="1"
         :value="angle"
         :disabled="disabled"
-        @focus="($event.target as HTMLInputElement).select()"
+        @focus="begin"
+        @keydown.esc.stop.prevent="revert"
         @input="edit"
         @blur="finish"
         @wheel.prevent

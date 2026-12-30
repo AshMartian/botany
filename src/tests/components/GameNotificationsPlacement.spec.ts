@@ -220,3 +220,25 @@ it('defers notices behind a full-height building drawer and shows them after it 
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
+
+it('collects successive rewards under one count and replays each after construction', async () => {
+  const { view, notices } = await mountNotice();
+  notices.notify('quest', 'Quest complete', 'Deploy Terr-B', 'replicator');
+  notices.notify('info', 'Delivery', 'Iron arrived');
+  await nextTick();
+  expect(view.getAllByRole('article')).toHaveLength(1);
+  const more = view.getByRole('button', { name: 'Show queued notices' });
+  expect(more).toHaveTextContent('+2');
+  await fireEvent.click(more);
+  expect(view.getAllByRole('article')).toHaveLength(3);
+  await view.rerender({ defer: true });
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryAllByRole('article')).toHaveLength(0);
+  expect(notices.queue).toHaveLength(3);
+  await view.rerender({ defer: false });
+  await nextTick();
+  expect(view.getAllByRole('article')).toHaveLength(1);
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss Quest complete' }));
+  expect(view.getByText('Deploy Terr-B')).toBeVisible();
+  expect(notices.queue).toHaveLength(2);
+});

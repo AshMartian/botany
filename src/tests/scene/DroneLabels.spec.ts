@@ -53,3 +53,18 @@ it('fits six touch controls around a shared machine footprint', () => {
     used.push({ ...end, rx, ry: 22 });
   }
 });
+
+it('keeps the pin outside the Flow button when selecting a moved building', () => {
+  const flow = { x: 52, y: 217, rx: 46, ry: 22 };
+  const labels = layoutLabels(
+    [{ id: 'moved', x: 90, y: 287, rx: 18, ry: 28, width: 87 }],
+    390,
+    64,
+    396,
+    44,
+    undefined,
+    flow
+  );
+  const end = labels.get('moved')!.end;
+  expect(Math.abs(end.y - flow.y) >= 44 || Math.abs(end.x - flow.x) >= 90).toBe(true);
+});

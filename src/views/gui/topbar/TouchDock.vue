@@ -2,8 +2,8 @@
   <div v-show="!blocked" class="touch-dock no_focus_game" @keydown.esc.stop="closeNavigation">
     <div
       class="touch-hud-handle"
-      :class="{ placing: buildings.isPlacing }"
-      aria-label="Map and navigation"
+      :class="{ expanded: buildings.isPlacing || !app.touchNavigationOpen }"
+      aria-label="Construction, map and navigation"
     >
       <button
         v-if="buildings.isPlacing"
@@ -12,6 +12,13 @@
         @click="activate(() => buildings.openConstruction())"
       >
         <WorldBuildIcon name="drone" />Drone
+      </button>
+      <button
+        v-else-if="!app.touchNavigationOpen"
+        aria-label="Open construction"
+        @click="activate(() => buildings.openConstruction())"
+      >
+        <WorldBuildIcon name="structures" />Build
       </button>
       <button
         :aria-label="app.miniMapExpanded ? 'Hide local map' : 'Show local map'"
@@ -195,7 +202,7 @@ button {
 .touch-navigation button {
   min-height: 48px;
 }
-.touch-hud-handle.placing {
+.touch-hud-handle.expanded {
   width: 156px;
 }
 .touch-hud-handle button:disabled {

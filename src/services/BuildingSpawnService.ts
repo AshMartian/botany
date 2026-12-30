@@ -22,6 +22,17 @@ export default class BuildingSpawnService {
   private static spawnedRoots = new Map<string, TransformNode>();
   private static pendingSpawns = new Map<string, symbol>();
 
+  // Keep the same instances, interaction metadata and physics membership alive during a move.
+  // Babylon updates child bounds lazily. A pick or rover ray can run before the next render.
+  private static applyPose(root: TransformNode, data: PlacedBuildingData) {
+    const { position, rotation } = data;
+    root.position.copyFromFloats(position.x, position.y, position.z);
+    root.rotationQuaternion ??= Quaternion.Identity();
+    root.rotationQuaternion.copyFromFloats(rotation.x, rotation.y, rotation.z, rotation.w);
+    root.computeWorldMatrix(true);
+    for (const mesh of root.getChildMeshes()) mesh.computeWorldMatrix(true);
+  }
+
   /** Rebase cached engine coordinates and meshes when prototype travel moves the world origin. */
   static rebaseBuildings(previousOrigin: Vector3): void {
     const origin = WorldManager.getGlobalPlayerPosition();
@@ -41,11 +52,7 @@ export default class BuildingSpawnService {
           );
       building.position = { x: position.x, y: position.y, z: position.z };
       const root = this.spawnedRoots.get(building.id);
-      if (root && !root.isDisposed()) {
-        root.position.copyFrom(position);
-        root.computeWorldMatrix(true);
-        for (const mesh of root.getChildMeshes()) mesh.computeWorldMatrix(true);
-      }
+      if (root && !root.isDisposed()) this.applyPose(root, building);
     }
   }
 
@@ -84,11 +91,7 @@ export default class BuildingSpawnService {
       if (!this.repairLegacyAnchor(store, site)) continue;
       repaired.push(site.id);
       const root = this.spawnedRoots.get(site.id);
-      if (root && !root.isDisposed()) {
-        root.position.y = site.position.y;
-        root.computeWorldMatrix(true);
-        for (const mesh of root.getChildMeshes()) mesh.computeWorldMatrix(true);
-      }
+      if (root && !root.isDisposed()) this.applyPose(root, site);
     }
     if (repaired.length)
       void store
@@ -98,16 +101,18 @@ export default class BuildingSpawnService {
 
   static despawnSingleBuilding(scene: Scene, buildingId: string): void {
     this.pendingSpawns.delete(buildingId);
-    const tracked = this.spawnedRoots.get(buildingId);
-    if (tracked && !tracked.isDisposed()) {
-      tracked.dispose(false, false);
-    }
-    this.spawnedRoots.delete(buildingId);
+    // Babylon clears metadata during disposal, so detach collision references first.
     const collisions = globalThis.collisions;
     if (collisions)
       collisions.listCollisions = collisions.listCollisions.filter(
         (mesh) => mesh.metadata?.buildingId !== buildingId || mesh.getScene() !== toRaw(scene)
       );
+
+    const tracked = this.spawnedRoots.get(buildingId);
+    if (tracked && !tracked.isDisposed()) {
+      tracked.dispose(false, false);
+    }
+    this.spawnedRoots.delete(buildingId);
 
     // Fallback cleanup if any scene nodes carry matching buildingId metadata
     const matchingNodes = scene.transformNodes.filter(
@@ -163,7 +168,10 @@ export default class BuildingSpawnService {
 
     scene = toRaw(scene);
     const existing = this.spawnedRoots.get(buildingData.id);
-    if (existing && !existing.isDisposed() && existing.getScene() === scene) return;
+    if (existing && !existing.isDisposed() && existing.getScene() === scene) {
+      this.applyPose(existing, buildingData);
+      return;
+    }
     const token = Symbol(buildingData.id);
     this.pendingSpawns.set(buildingData.id, token);
     try {
@@ -201,22 +209,6 @@ export default class BuildingSpawnService {
           .saveIrrigation([buildingData.id])
           .catch((error) => console.warn('Could not save repaired building anchor', error));
       }
-      instanceRoot.position = new Vector3(
-        buildingData.position.x,
-        buildingData.position.y,
-        buildingData.position.z
-      );
-
-      if (!instanceRoot.rotationQuaternion) {
-        instanceRoot.rotationQuaternion = Quaternion.Identity();
-      }
-      instanceRoot.rotationQuaternion.copyFromFloats(
-        buildingData.rotation.x,
-        buildingData.rotation.y,
-        buildingData.rotation.z,
-        buildingData.rotation.w
-      );
-
       const buildingMetadata = {
         buildingId: buildingData.id,
         type: 'placedBuilding',
@@ -270,10 +262,7 @@ export default class BuildingSpawnService {
       }
 
       // Compute world matrices on root and all children before registering collisions
-      instanceRoot.computeWorldMatrix(true);
-      for (const mesh of childMeshes) {
-        mesh.computeWorldMatrix(true);
-      }
+      this.applyPose(instanceRoot, buildingData);
 
       if (!blueprint.prefabPath)
         registerBuildingBounds(instanceRoot, meshesForCollision, blueprint.proceduralPreset);

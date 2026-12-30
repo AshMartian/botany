@@ -19,6 +19,16 @@ export default defineConfig({
   metadata: { uiAudit: true },
   outputDir: 'test-results/ui-audit',
   projects: [
+    {
+      name: 'build-loop',
+      testMatch: 'construction-loop.spec.ts',
+      use: { viewport: { width: 1280, height: 820 } },
+    },
+    {
+      name: 'build-loop-touch',
+      testMatch: 'construction-loop.spec.ts',
+      use: { hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } },
+    },
     { name: 'hud', testMatch: 'compact-mobile-hud.spec.ts' },
     { name: 'inspector', testMatch: 'building-inspector.spec.ts' },
     { name: 'collection', testMatch: 'terr-c-groups.spec.ts', use: { hasTouch: false } },

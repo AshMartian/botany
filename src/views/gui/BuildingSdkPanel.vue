@@ -61,7 +61,7 @@ async function act(id: string) {
           <dt>Internal supply</dt>
           <dd>{{ getMachineInternalPowerKw(def) }} kW</dd>
         </div>
-        <div>
+        <div v-if="mode !== 'power'">
           <dt>Power source</dt>
           <dd>
             {{
