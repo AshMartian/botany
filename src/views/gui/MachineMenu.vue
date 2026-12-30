@@ -744,7 +744,7 @@ import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
 import { MAX_UPCOMING_ORDERS } from '@/models/machines/FactoryBays';
 import { useProductionStore } from '@/stores/productionStore';
-import { salvageQuote } from '@/models/machines/Recovery';
+import { recoveryPreview } from './recoveryPreview';
 import { useBuildingStore } from '@/stores/buildingStore';
 import {
   MachinePortDirection,
@@ -800,15 +800,10 @@ const materials = useMaterialStore();
 const buildingStore = useBuildingStore();
 const salvagePreview = computed(() => {
   const site = buildingStore.placedBuildings.find((s) => s.id === machineStore.activeBuildingId);
-  if (!site?.paidMaterials) return 'No payment record: this older structure returns no parts.';
-  try {
-    const parts = Object.entries(salvageQuote(site.paidMaterials, (name) => name));
-    return parts.length
-      ? `Reclaims ${parts.map(([name, q]) => `${q} ${name}`).join(' · ')} in a nearby cache. Half of paid materials, rounded down; earthworks excluded.`
-      : 'No whole parts recoverable after rounding down. Earthworks are excluded.';
-  } catch {
-    return 'Payment record needs recovery before this structure can be dismantled.';
-  }
+  if (!site) return '';
+  const quote = recoveryPreview(site, production.data);
+  if (!quote) return 'Check the payment record before dismantling.';
+  return quote.recover + ' ' + quote.lost + ' Earthworks excluded.';
 });
 
 const {

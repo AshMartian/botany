@@ -294,10 +294,12 @@ it('gives every catalog structure a primary task and a single safe management su
     ).toHaveLength(1);
     expect(view.queryByTestId('machine-action-toggle-power'), blueprint.id).toBeNull();
     await fireEvent.click(view.getByText('Recover and dismantle'));
-    expect(view.getByRole('button', { name: 'Dismantle building…' }), blueprint.id).toBeTruthy();
-    expect(view.queryByRole('button', { name: 'Confirm dismantling' })).toBeNull();
+    expect(view.getByTestId('salvage-quote').textContent, blueprint.id).toContain(
+      'No parts to recover'
+    );
+    expect(view.getByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeTruthy();
     await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
-    expect(view.queryByRole('button', { name: 'Dismantle building…' }), blueprint.id).toBeNull();
+    expect(view.queryByRole('button', { name: 'Confirm dismantling' }), blueprint.id).toBeNull();
   }
 }, 20000);
 

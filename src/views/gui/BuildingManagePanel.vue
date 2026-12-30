@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import {
   structureUpgrade,
   nextStructureUpgrade,
@@ -9,6 +9,8 @@ import {
 import { useBuildingStore } from '@/stores/buildingStore';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { recoveryPreview } from './recoveryPreview';
+import { useProductionStore } from '@/stores/productionStore';
 import { useRecoveryStore } from '@/stores/recoveryStore';
 import MachineIdentity from './MachineIdentity.vue';
 import BuildingSdkPanel from './BuildingSdkPanel.vue';
@@ -17,6 +19,8 @@ import RecoveryPanel from './RecoveryPanel.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
 const props = defineProps<{ site: PlacedBuildingData }>();
+const production = useProductionStore();
+const quote = computed(() => recoveryPreview(props.site, production.data));
 const recovery = useRecoveryStore(),
   buildings = useBuildingStore();
 const current = computed(() => structureUpgrade(props.site));
@@ -37,20 +41,12 @@ async function upgrade() {
     pending.value = false;
   }
 }
-const confirming = ref(false),
-  pending = ref(false);
-watch(
-  () => props.site.id,
-  () => {
-    confirming.value = false;
-  }
-);
+const pending = ref(false);
 async function dismantle() {
-  if (pending.value) return;
+  if (!quote.value || pending.value) return;
   pending.value = true;
   try {
     await recovery.dismantle(props.site.id);
-    confirming.value = false;
   } finally {
     pending.value = false;
   }
@@ -98,15 +94,21 @@ async function dismantle() {
     <TransitDesigner v-if="district(site)" :site="site" />
     <details>
       <summary>Recover and dismantle</summary>
-      <p>
-        Orders, cargo, paid materials and connections are checked before dismantling. Confirm only
-        after reviewing this site.
-      </p>
-      <button v-if="!confirming" @click="confirming = true">Dismantle building…</button>
-      <div v-else>
-        <button :disabled="pending" @click="dismantle">Confirm dismantling</button
-        ><button :disabled="pending" @click="confirming = false">Keep building</button>
-      </div>
+      <template v-if="quote">
+        <p data-testid="salvage-quote">{{ quote.recover }} {{ quote.lost }}</p>
+        <small v-if="quote.links"
+          >Removes {{ quote.links }} {{ quote.links === 1 ? 'connection' : 'connections' }}.</small
+        >
+        <small>Earthworks are excluded.</small>
+        <button
+          class="danger"
+          :disabled="pending || recovery.busy || !production.ready"
+          @click="dismantle"
+        >
+          Confirm dismantling
+        </button>
+      </template>
+      <p v-else role="alert">Check the payment record before dismantling.</p>
       <p role="status">{{ recovery.message }}</p>
     </details>
     <RecoveryPanel />
@@ -130,9 +132,18 @@ button {
   padding: 10px;
   box-sizing: border-box;
 }
-div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+summary {
+  cursor: pointer;
+}
+small {
+  display: block;
+  color: #c0d5de;
+}
+details button.danger {
+  margin-top: 6px;
+  color: #ffd2b8;
+  background: #452a27;
+  border: 1px solid #a96859;
+  border-radius: 7px;
 }
 </style>

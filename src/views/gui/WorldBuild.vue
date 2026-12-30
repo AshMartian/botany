@@ -2,6 +2,7 @@
 import FlowGlyph from './FlowGlyph.vue';
 import LineEndpoints from './LineEndpoints.vue';
 import LineMaterials from './LineMaterials.vue';
+import LineDispatch from './LineDispatch.vue';
 import PipeFluid from './PipeFluid.vue';
 import { gases, gasPipe } from '@/models/machines/PipeMedia';
 import { junctionBlueprint, junctionQuote, tapPoint } from '@/models/building/UtilityJunction';
@@ -12,13 +13,14 @@ import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, planRadius, type FloorPlan } from '@/models/building/FloorPlan';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
+import RecoveryPanel from './RecoveryPanel.vue';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import PlacementTurn from './PlacementTurn.vue';
 import { placementTurnKey } from '@/services/PlacementRotation';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
 import { ConstructionView } from '@/services/ConstructionView';
 import { activePlacement, placementReach } from '@/services/BuildingPlacementService';
 import { DroneControls } from '@/services/DroneControls';
@@ -27,14 +29,19 @@ import SupplyTracker from './SupplyTracker.vue';
 import StructureMarket from './StructureMarket.vue';
 import BlueprintTurntable from './BlueprintTurntable.vue';
 import PlacementSurvey from './PlacementSurvey.vue';
+import ConstructionIce from './ConstructionIce.vue';
+import { EXTRACTOR } from '@/models/machines/Irrigation';
+import { useMaterialQuote } from './useMaterialQuote';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import ResidentPlan from './ResidentPlan.vue';
 import ConstructionQueue from './ConstructionQueue.vue';
+import { moveCost, MOVE_FEE } from '@/models/machines/Relocation';
 import {
   progressOf,
   queueOf,
@@ -82,7 +89,17 @@ import { forkKey, sameFork } from '@/models/machines/BranchFlow';
 import JunctionPorts from './JunctionPorts.vue';
 import FactoryRouting from './FactoryRouting.vue';
 import { droneGlow } from '@/services/DroneHighlight';
-import { layoutLabels, type Marker } from '@/services/DroneLabels';
+import { lanes } from '@/services/DistrictRoutes';
+import {
+  connectedLabels,
+  followsLeader,
+  layoutLabels,
+  nearbyLabel,
+  type Marker,
+} from '@/services/DroneLabels';
+import ConstructionActions from './ConstructionActions.vue';
+import ProcessorOrders from './ProcessorOrders.vue';
+import { usePlacementHistory } from './usePlacementHistory';
 import BuildingInspector from './BuildingInspector.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import WorldFlow from './WorldFlow.vue';
@@ -98,6 +115,7 @@ const buildings = useBuildingStore(),
 const inspector = useBuildingInspectorStore();
 const dockExpanded = ref(false);
 const flowOpen = ref(false);
+const flowLayer = ref<InstanceType<typeof WorldFlow>>();
 const residentPlan = ref<InstanceType<typeof ResidentPlan>>();
 const spatialMode = ref<'factory' | 'resident' | 'features'>();
 const floorOpen = computed(() => !!spatialMode.value),
@@ -156,11 +174,15 @@ const selected = ref(entry.focusId),
   station = computed(() => find(selected.value));
 const mixing = ref(false),
   showSupply = ref(false);
+const planning = ref(false);
+const receipt = ref(false);
+const historyPending = ref(false);
+const toolsOpen = ref(false);
 const turning = ref(false);
 const busy = computed(
   () => buildings.isPlacementPending || plan.pending || mixing.value || !!roads.value?.busy
 );
-const locked = computed(() => busy.value || turning.value);
+const locked = computed(() => busy.value || turning.value || historyPending.value);
 const message = ref(''),
   cameraMode = ref<'pan' | 'orbit' | 'pick'>('pick');
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
@@ -181,6 +203,7 @@ const outlineError = computed(() => outlineIssue(corners.value));
 const outline = computed(() =>
   drawing.value && !outlineError.value ? outlinePlan(corners.value) : undefined
 );
+const moving = computed(() => buildings.worldBuild?.moving);
 const isPad = computed(() => mode.value === 'structure' && blueprint.value === padId);
 const cornerHandles = computed(() => corners.value.map((p) => project(p, 0.38)));
 function mark(p: Point2) {
@@ -249,7 +272,7 @@ function copy<T extends LineDraft>(l: T) {
 const routeEditing = ref(false);
 const shapeEditable = computed(() => draft.value.kind !== 'belt' || routeEditing.value);
 const beltSettings = ref(!!draft.value.fast || !!draft.value.reserve);
-let reserveBeforeEdit = draft.value.reserve;
+const reserveBeforeEdit = ref(draft.value.reserve);
 const beltSettingError = ref('');
 const beltSettingField = ref('');
 const routeDirty = computed(
@@ -275,6 +298,11 @@ const quote = computed(() =>
 const endsChosen = computed(() => !!a.value && !!b.value);
 const funded = computed(() => materials.canFund(quote.value.cost));
 const planningRun = ref(false);
+const dispatchItem = ref('');
+function previewDispatch(id: string) {
+  showSupply.value = false;
+  dispatchItem.value = dispatchItem.value === id ? '' : id;
+}
 watch(showSupply, async (open) => {
   if (!open || !routing.value) return;
   await nextTick();
@@ -295,6 +323,11 @@ const measure = computed(() =>
 );
 const cost = computed(() => {
   if (routing.value) return quote.value.cost;
+  if (moving.value)
+    return moveCost(
+      buildings.earthworksPreview.regolithNeeded,
+      production.data.worksites?.[moving.value.id]
+    );
   if (drawing.value || sizing.value) {
     const base = BuildRegistry.getById(padId);
     return measure.value && base ? foundationCost(base.resourceCost, measure.value) : {};
@@ -314,7 +347,7 @@ const needsConcrete = computed(
 );
 const fitting = ref<{ line: SiteLine; merge: boolean }>();
 const designHeader = computed(
-  () => mode.value === 'structure' && !marketOpen.value && !fitting.value
+  () => mode.value === 'structure' && !marketOpen.value && !fitting.value && !moving.value
 );
 const branch = ref<{ hub: string; merge: boolean }>();
 // UI-only navigation: leaving an unfinished line never commits its quote or stock.
@@ -369,7 +402,10 @@ watch(
 );
 const plannable = computed(
   () =>
-    !fitting.value && !buildings.placingFromInventoryStackId && blueprint.value !== 'living_dome_01'
+    !moving.value &&
+    !fitting.value &&
+    !buildings.placingFromInventoryStackId &&
+    blueprint.value !== 'living_dome_01'
 );
 let staking = false;
 async function stakeSite() {
@@ -385,9 +421,10 @@ async function stakeSite() {
 const readyToBuild = computed(
   () =>
     buildings.canPlace &&
+    buildings.canPlan &&
     !sizing.value &&
-    (!fitting.value ||
-      (!!fittingQuote.value && !fittingQuote.value.issue && materials.canFund(cost.value)))
+    materials.canFund(cost.value) &&
+    (!fitting.value || (!!fittingQuote.value && !fittingQuote.value.issue))
 );
 const relay = computed(() => {
   const l = saved.value;
@@ -493,6 +530,12 @@ const altitude = ref(0);
 const flying = ref(false);
 const revision = ref(0);
 function refresh() {
+  if (
+    inspecting.value &&
+    litSite.value &&
+    !surfaceElement.value?.querySelector('.pin:focus-visible')
+  )
+    clearHover();
   revision.value++;
   altitude.value = Math.max(0, Math.round(view?.height ?? 0));
   flying.value = !!view?.flying;
@@ -582,12 +625,12 @@ function plannedPortName(id: string) {
   return (rank ? '#' + rank + ' ' : '') + name(id);
 }
 function siteLabel(w: Worksite) {
+  const change = production.siteGround[w.building.id];
   return (
     (orders.value.length > 1 ? '#' + priority.value.get(w.building.id) + ' ' : '') +
     (BuildRegistry.getById(w.building.blueprintId)?.name ?? 'Site') +
     ' · ' +
-    Math.floor(progressOf(w).fraction * 100) +
-    '%'
+    (change ? '+' + change.extra + ' Regolith' : Math.floor(progressOf(w).fraction * 100) + '%')
   );
 }
 // Wait for the save lock to release before navigating to the completed building.
@@ -667,7 +710,6 @@ function lightSite(id?: string, reveal = false) {
     id = undefined;
   if (id === litSite.value) return;
   litSite.value = id;
-  illuminate(id);
   if (id && reveal) (tracked.value ? tracker.value : queuePanel.value)?.reveal(id);
 }
 function supplyName(id: string) {
@@ -931,14 +973,15 @@ const callouts = computed(() => {
     ].map(([dx, dz]) => view?.screenPoint({ x: p.x + dx, z: p.z + dz }, 0, p.y));
     const rx = Math.max(10, ...extent.map((k) => Math.abs((k?.x ?? x) - x)));
     const ry = Math.max(12, ...extent.map((k) => Math.abs((k?.y ?? y) - y)));
-    const compact = (small && pin.id !== selected.value) || !!haulOrder.value;
+    // Reserve the name before hover so expanding an icon never moves its hit target.
+    const compact = (small && !inspecting.value && pin.id !== selected.value) || !!haulOrder.value;
     markers.push({
       id: pin.id,
       x,
       y,
       rx,
       ry,
-      width: compact ? 44 : Math.min(210, 36 + 8 * (pin.label?.length ?? 0)),
+      width: compact ? 44 : Math.min(small ? 156 : 210, 36 + 8 * (pin.label?.length ?? 0)),
     });
   }
   for (const p of linePins.value)
@@ -952,14 +995,21 @@ const callouts = computed(() => {
         ry: 5,
       });
   const lower = stacked && !minimized.value && !colonyOverview.value ? h * 0.47 : h - 70;
-  const upper = (toolbar.value?.getBoundingClientRect().bottom ?? (small ? 120 : 76)) + 6;
+  const toolbarBottom = (toolbar.value?.getBoundingClientRect().bottom ?? (small ? 120 : 76)) + 6;
   const card = colonyOverview.value ? commandPanel.value?.getBoundingClientRect() : undefined;
+  const flow = inspecting.value
+    ? surfaceElement.value?.parentElement?.querySelector('.flow-toggle')?.getBoundingClientRect()
+    : undefined;
+  // Leave the gap below the portrait toolbar for notices. A label above
+  // Flow would send the pointer through that button on its way to the model.
+  const portraitFlow = small && flow?.width && flow.top > toolbarBottom ? flow : undefined;
+  const upper = portraitFlow?.top ?? toolbarBottom;
   return layoutLabels(
     markers,
     width,
     upper,
     Math.max(upper + 44, lower),
-    touch ? 44 : 30,
+    touch || small ? 44 : 30,
     card
       ? {
           x: card.x + card.width / 2,
@@ -967,19 +1017,62 @@ const callouts = computed(() => {
           rx: card.width / 2,
           ry: card.height / 2,
         }
+      : undefined,
+    flow?.width
+      ? {
+          x: flow.x + flow.width / 2,
+          y: flow.y + flow.height / 2,
+          rx: flow.width / 2,
+          ry: flow.height / 2,
+        }
       : undefined
   );
 });
+// Count only projected labels. Keep task-specific targets available while
+// tracing supplies, choosing ports or assigning a rover.
+const inspecting = computed(
+  () => mode.value === 'inspect' && !tracked.value && !floorOpen.value && !flowOpen.value
+);
+const crowded = computed(() => inspecting.value && !haulOrder.value && callouts.value.size > 5);
+const focusId = computed(() => litSite.value || (inspecting.value ? selected.value : undefined));
+watch(focusId, illuminate, { immediate: true });
+const linked = computed(() => {
+  const id = focusId.value;
+  if (!id || !inspecting.value) return new Set<string>();
+  const related = connectedLabels(
+    id,
+    layoutLines.value,
+    machines.irrigation,
+    lanes.get(toRaw(window.scene)) ?? [],
+    sites.value
+      .filter((s) => s.blueprintId === 'hauler_01')
+      .map(({ id }) => {
+        const unit = production.data.units[id];
+        return { id, sourceId: unit?.sourceId, destinationId: unit?.destinationId };
+      })
+  );
+  // Keep room for names on narrow screens and at busy junctions.
+  // The run itself remains a direct target and reveals both ends.
+  if (crowded.value && (innerWidth <= 580 || related.size > 4))
+    for (const run of layoutLines.value) related.delete(run.id);
+  return related;
+});
+function muted(id: string) {
+  return crowded.value && focusId.value !== id && !linked.value.has(id);
+}
+
 function cancelPlacement() {
+  draftHistory.clear();
   buildings.cancelPlacement();
   buildings.worldAim = null;
   sizing.value = undefined;
 }
 function change(next: Mode, focus = '') {
   if (locked.value) return;
+  receipt.value = false;
+  toolsOpen.value = false;
   connectionHistory.value = [];
-  illuminate();
-  litSite.value = undefined;
+  clearHover();
   tracking.value = '';
   if (floorOpen.value) leaveSpatial();
   initialBay.value = undefined;
@@ -1140,6 +1233,80 @@ function selectPort(first: boolean, id: string, reframe = true) {
     refresh();
   } else fitConnections();
 }
+const movable = computed(
+  () => !!station.value && !['hauler_01', 'living_dome_01'].includes(station.value.blueprintId)
+);
+let fromReceipt = false;
+function cancelMove() {
+  const id = moving.value?.id;
+  if (!id || locked.value) return;
+  inspect(id);
+  receipt.value = fromReceipt;
+}
+const inventory = useInventoryStore();
+const repeatKit = computed(() =>
+  station.value?.blueprintId === 'replicator_01'
+    ? inventory.items.find(
+        (item) => item.quantity > 0 && item.placeableBlueprintId === 'replicator_01'
+      )
+    : undefined
+);
+async function repeatSite() {
+  const site = buildings.placedBuildings.find((s) => s.id === selected.value);
+  if (!site || locked.value || !buildings.worldBuild) return;
+  const stack = repeatKit.value?.stackId;
+  const yaw = rotationYaw(site.rotation);
+  change('structure');
+  blueprint.value = site.blueprintId;
+  if (site.blueprintId === 'residential_tower_01')
+    buildings.worldBuild.floorPlan = copyPlan(site.floorPlan);
+  if (site.foundationFootprint) {
+    const shape = normalizeFoundation(site.foundationFootprint);
+    if (shape.shape === 'polygon') buildings.worldBuild.outline = shape;
+    else buildings.configureFoundation(shape);
+  }
+  surfaceElement.value?.focus({ preventScroll: true });
+  await nextTick();
+  if (mode.value !== 'structure' || !buildings.worldBuild || site.blueprintId !== blueprint.value)
+    return;
+  const service = activePlacement();
+  if (stack) {
+    if (!buildings.startPlacementFromInventory(stack, site.blueprintId)) {
+      inspect(site.id);
+      message.value = 'Kit unavailable. Check your pack.';
+      return;
+    }
+    service?.setNextYaw(yaw);
+  }
+  previewStructure(null, yaw, true);
+}
+function relocate(id: string) {
+  if (locked.value || !buildings.worldBuild) return;
+  const site = find(id);
+  if (!site) return;
+  fromReceipt = receipt.value;
+  change('structure');
+  buildings.worldBuild.moving = { id, planned: !!production.data.worksites?.[id] };
+  blueprint.value = site.blueprintId;
+  // Keep the current camera and let the first deliberate point start the move.
+  message.value = '';
+  surfaceElement.value?.focus({ preventScroll: true });
+  void nextTick(() => commandPanel.value?.scrollTo(0, 0));
+}
+// Return to the very same site only once both the database and the scene are ready.
+let movingId = '';
+watch(
+  () => buildings.isPlacementPending,
+  (pending) => {
+    if (pending) movingId = moving.value?.id ?? '';
+    else if (movingId && !moving.value && buildings.worldBuild && !buildings.isPlacing) {
+      const id = movingId;
+      movingId = '';
+      inspect(id);
+      receipt.value = !tracking.value;
+    }
+  }
+);
 function inspect(id = '') {
   if (id && workAt(production.data, id)) {
     trackSupply(id);
@@ -1299,9 +1466,102 @@ const trailWidth = computed(() => {
   revision.value;
   return (view?.viewportWidth ?? innerWidth) + 'px';
 });
+const draftHistory = usePlacementHistory(
+  () => {
+    const aim = buildings.worldAim;
+    if (!aim || !buildings.isPlacing || isPad.value || fitting.value) return;
+    return { aim: { ...aim }, yaw: activePlacement()?.placementYaw ?? 0 };
+  },
+  ({ aim, yaw }) => {
+    const service = activePlacement();
+    void position(aim);
+    if (service && service.placementYaw !== yaw) service.rotateGhost(yaw - service.placementYaw);
+    refresh();
+  }
+);
+let editingAngle = false;
+function angleEdit(on: boolean) {
+  editingAngle = on;
+  if (on) draftHistory.begin();
+  else draftHistory.finish();
+}
+function handleTurn(on: boolean) {
+  turning.value = on;
+  if (on) draftHistory.begin();
+  else draftHistory.finish();
+}
+const draftActive = computed(() => mode.value === 'structure' && !marketOpen.value);
+const historyScope = computed(
+  () =>
+    !planning.value &&
+    !floorOpen.value &&
+    !flowOpen.value &&
+    !marketOpen.value &&
+    (mode.value === 'inspect' || (draftActive.value && !isPad.value && !fitting.value))
+);
+function historyLabel(redo: boolean) {
+  const entry = (redo ? buildings.redoStack : buildings.undoStack).at(-1);
+  const label = redo ? buildings.redoLabel : buildings.undoLabel;
+  const siteName = entry && colony.data.names[entry.after.id];
+  return siteName ? label.split(' · ')[0] + ' · ' + siteName : label;
+}
+const otherTarget = computed(() => {
+  const id = buildings.undoStack.at(-1)?.after.id;
+  return (
+    historyVisible.value &&
+    !draftActive.value &&
+    id &&
+    (selected.value || tracking.value) &&
+    id !== (selected.value || tracking.value)
+  );
+});
+const undoLabel = computed(() =>
+  draftActive.value ? (draftHistory.canUndo.value ? 'Undo preview' : '') : historyLabel(false)
+);
+const redoLabel = computed(() =>
+  draftActive.value ? (draftHistory.canRedo.value ? 'Redo preview' : '') : historyLabel(true)
+);
+const historyVisible = computed(() => historyScope.value && !!(undoLabel.value || redoLabel.value));
+const simpleBar = computed(() => {
+  revision.value;
+  return (
+    historyVisible.value ||
+    draftActive.value ||
+    receipt.value ||
+    (marketOpen.value && innerWidth < 510)
+  );
+});
+watch(simpleBar, () => {
+  toolsOpen.value = false;
+});
+async function historyStep(redo: boolean) {
+  if (!historyScope.value || locked.value || gesture || !(redo ? redoLabel.value : undoLabel.value))
+    return;
+  toolsOpen.value = false;
+  if (draftActive.value) {
+    draftHistory.step(redo);
+    return;
+  }
+  historyPending.value = true;
+  try {
+    const result = await (redo ? buildings.redoConstruction() : buildings.undoConstruction());
+    historyPending.value = false;
+    if (!result) {
+      message.value = buildings.placementError || 'Cannot reverse this change.';
+      return;
+    }
+    inspect(result.removed ? '' : result.id);
+    receipt.value = !result.removed && !result.planned;
+    refresh();
+  } finally {
+    historyPending.value = false;
+  }
+}
 function rotatePreview(delta?: number) {
   if (locked.value || !buildings.isPlacing || marketOpen.value || drawing.value) return;
+  if (!editingAngle) draftHistory.begin();
   activePlacement()?.rotateGhost(delta);
+  if (!editingAngle) draftHistory.finish();
   refresh();
 }
 // Use the snapped ground position and yaw from the placement service, even on a raised pad.
@@ -1340,35 +1600,54 @@ const footprint = computed(() => {
   );
   if (!center || !direction) return;
   const pilot = view.screenPoint(home, 1, home.y);
-  let x = center.x;
-  if (pilot && Math.abs(pilot.x - x) < 85 && Math.abs(pilot.y - bottom - 20) < 50)
-    x = pilot.x + (pilot.x + 153 < view.viewportWidth ? 90 : -90);
-  // Keep the 118 × 24 readout in the usable part of the map. On portrait
-  // screens a short bill can still leave too little room below the footprint.
+  const title = placementHint.value?.label ?? 'Ready';
+  const reading = ice.value;
+  const suffix = reading
+    ? reading.left > 0
+      ? reading.left.toFixed(1) + ' L'
+      : '0 L'
+    : distance(home, p).toFixed(1) + ' m';
+  // A clearance warning has its own distance. Don't pair it with the unrelated
+  // distance from the player, or shift the caption across the whole viewport.
+  const caption = !reading && placementHint.value ? title : title + ' · ' + suffix;
+  const width = Math.min(view.viewportWidth - 8, Math.max(112, caption.length * 7.4 + 20));
+  const half = width / 2;
+  const x = Math.min(view.viewportWidth - half - 4, Math.max(half + 4, center.x));
+  let yLabel = bottom + 20;
   const limit = inspectorLayout?.matches
-    ? innerHeight
-    : (commandPanel.value?.getBoundingClientRect().top ?? innerHeight);
-  const inset = 64;
-  const right = view.viewportWidth - inset;
-  let labelY = bottom + 20;
-  if (labelY + 16 > limit) {
-    const leftEdge = Math.min(...ring.map((point) => point?.x ?? center.x)) - inset;
-    const rightEdge = Math.max(...ring.map((point) => point?.x ?? center.x)) + inset;
-    if (rightEdge <= right || leftEdge >= inset) {
-      x = rightEdge <= right ? rightEdge : leftEdge;
-      labelY = Math.min(bottom, limit - 16);
-    } else {
-      labelY = Math.min(...ring.map((point) => point?.y ?? center.y)) - 32;
-    }
-  }
-  x = Math.max(inset, Math.min(right, x));
+    ? innerHeight - 84
+    : (commandPanel.value?.getBoundingClientRect().top ?? innerHeight) - 20;
+  if (pilot && Math.abs(pilot.x - x) < half + 12 && Math.abs(pilot.y - yLabel) < 32)
+    yLabel = pilot.y + 32;
+  if (yLabel > limit) yLabel = Math.min(...ring.map((point) => point?.y ?? bottom)) - 20;
+  const old = moving.value && find(moving.value.id)?.position;
+  const start = old && view.screenPoint(old, 0.2, old.y);
   return {
     path,
+    relocation: start && { start, center },
     heading: { center, direction, pivot: p, height: y, yaw, radius: r },
-    label: 'translate(' + x + ',' + labelY + ')',
-    distance: distance(home, p).toFixed(1),
+    label: 'translate(' + x + ',' + yLabel + ')',
+    caption,
+    width,
+    x,
+    yLabel,
   };
 });
+function iceLabel(point: Point2) {
+  revision.value;
+  if (!view || flying.value || marketOpen.value || distance(point, home) < 2) return;
+  const p = view.screenPoint(point, 0.15);
+  if (!p || p.x < 32 || p.x > view.viewportWidth - 32 || p.y < 134 || p.y > innerHeight - 84)
+    return;
+  if (!inspectorLayout?.matches) {
+    if (innerWidth <= 580 && p.y < 185) return;
+    if (p.y > (commandPanel.value?.getBoundingClientRect().top ?? innerHeight) - 16) return;
+  }
+  const pin = footprint.value;
+  if (pin && Math.abs(p.x - pin.x) < pin.width / 2 + 34 && Math.abs(p.y - pin.yLabel) < 30) return;
+  if (colony.aim && distance(point, colony.aim) < 3) return;
+  return p;
+}
 const orderLine = computed(() => trail(haulEnds.value));
 const liveLine = computed(() =>
   station.value && drivePath.value.length
@@ -1512,6 +1791,7 @@ watch(
   [draft, () => materials.useStorage],
   () => {
     if (routing.value) {
+      dispatchItem.value = '';
       showSupply.value = false;
     }
   },
@@ -1564,6 +1844,7 @@ function consoleFor(id = selected.value) {
 }
 function catalog() {
   if (locked.value) return;
+  toolsOpen.value = false;
   resetControls();
   buildings.activeTab = 'craft';
   buildings.searchQuery = '';
@@ -1588,6 +1869,9 @@ async function position(p: Point2, shape?: FoundationFootprint) {
   }
   if (!buildings.worldBuild || mode.value !== 'structure') return;
   if (shape) buildings.configureFoundation(shape);
+  if (!buildings.pendingPlacementRefund) buildings.placementError = null;
+  message.value = '';
+  buildings.placementBlock = '';
   if (!buildings.isPlacing) buildings.selectBlueprintToBuild(blueprint.value);
   buildings.worldAim = fitting.value
     ? (tapPoint(fitting.value.line, buildings.placedBuildings, p)?.point ?? null)
@@ -1595,7 +1879,7 @@ async function position(p: Point2, shape?: FoundationFootprint) {
   buildings.canPlace = false;
   buildings.canPlan = false;
 }
-const planning = ref(false);
+
 const remodeling = computed(() => mode.value === 'inspect');
 const planError = ref('');
 function openPlan() {
@@ -1625,30 +1909,29 @@ async function usePlan(plan?: FloorPlan) {
   await nextTick();
   if (aim) await position(aim);
 }
-function previewStructure(aim?: Point2 | null) {
-  if (!view || drawing.value || mode.value !== 'structure' || isPad.value) return;
-  const point = aim ?? view.surface(view.viewportWidth / 2, window.innerHeight * 0.38);
-  if (!point) return;
-  // Large facilities need enough room between the near wall and the suit.
-  const radius = Math.min(reach.value - 0.4, (design.value.footprintRadius ?? 2) + 1.5);
-  const d = distance(home, point);
-  if (d && d < radius && !buildings.isPlacing)
-    void position({
-      x: home.x + ((point.x - home.x) * radius) / d,
-      z: home.z + ((point.z - home.z) * radius) / d,
-    });
-  else void position(point);
+function previewStructure(aim?: Point2 | null, yaw = 0, repeat = false) {
+  if (!view || drawing.value || mode.value !== 'structure' || (isPad.value && !repeat)) return;
+  const center = view.surface(view.viewportWidth / 2, window.innerHeight * 0.38);
+  const service = activePlacement();
+  const point = aim ?? (center && service?.suggestAim(design.value, center, yaw));
+  if (!point) {
+    message.value = 'Choose clear ground inside the build ring.';
+    return;
+  }
+  if (!buildings.isPlacing) service?.setNextYaw(yaw);
+  void position(point);
 }
 function openMarket() {
   if (locked.value) return;
-  if (mode.value !== 'structure') change('structure');
+  toolsOpen.value = false;
+  if (mode.value !== 'structure' || moving.value) change('structure');
   view?.finishFlight();
   marketOpen.value = true;
   minimized.value = dockExpanded.value = false;
   resetControls();
 }
 let carryVersion = 0;
-let carryingDesign = '';
+const carryingDesign = ref('');
 async function carryStructure(id: string, event: CatalogDrag) {
   if (!view || locked.value || !marketOpen.value) return;
   const version = ++carryVersion;
@@ -1657,33 +1940,33 @@ async function carryStructure(id: string, event: CatalogDrag) {
     document.elementFromPoint(event.x, event.y)?.closest('[data-testid="world-ground"]');
   const point = hit ? view.surface(event.x, event.y) : undefined;
   if (!point) {
-    if (event.phase !== 'move' && carryingDesign) {
+    if (event.phase !== 'move' && carryingDesign.value) {
       cancelPlacement();
-      carryingDesign = '';
+      carryingDesign.value = '';
     }
     return;
   }
-  if (carryingDesign !== id) {
+  if (carryingDesign.value !== id) {
     cancelPlacement();
     drawing.value = false;
     corners.value = [];
     fitting.value = undefined;
     if (buildings.worldBuild) buildings.worldBuild.junctionLine = undefined;
-    carryingDesign = id;
+    carryingDesign.value = id;
     blueprint.value = id;
     await nextTick();
     if (version !== carryVersion) return;
   }
   await position(point);
   if (event.phase === 'drop' && version === carryVersion) {
-    carryingDesign = '';
+    carryingDesign.value = '';
     marketOpen.value = false;
     surfaceElement.value?.focus({ preventScroll: true });
     await nextTick();
     resize();
   }
 }
-function chooseBlueprint(id: string) {
+function chooseBlueprint(id: string, yaw = 0) {
   if (locked.value) return;
   const resuming =
     marketOpen.value &&
@@ -1700,7 +1983,7 @@ function chooseBlueprint(id: string) {
   if (id !== padId)
     void nextTick(() => {
       if (!buildings.worldAim && id === blueprint.value && mode.value === 'structure') {
-        previewStructure(previous);
+        previewStructure(previous, yaw);
         if (fromBuild && buildings.worldAim && !view?.userAdjusted) {
           const p = buildings.worldAim as Point2;
           const large = (design.value.footprintRadius ?? 0) >= 6;
@@ -1716,6 +1999,18 @@ function chooseBlueprint(id: string) {
       }
     });
 }
+watch(
+  () => buildings.worldBuild?.catalogChoice,
+  (id) => {
+    if (!id || !buildings.worldBuild) return;
+    delete buildings.worldBuild.catalogChoice;
+    if (id === blueprint.value && (buildings.isPlacing || drawing.value)) {
+      marketOpen.value = false;
+      return;
+    }
+    chooseBlueprint(id);
+  }
+);
 function toggleShape() {
   if (locked.value) return;
   if (drawing.value || pad.value.shape === 'polygon') {
@@ -1734,6 +2029,9 @@ watch(
   (n, before) => {
     if (
       !staking &&
+      !historyPending.value &&
+      !movingId &&
+      !moving.value &&
       n > 0 &&
       n > before &&
       !buildings.isPlacing &&
@@ -1742,8 +2040,10 @@ watch(
       !production.data.worksites?.[tracking.value]
     ) {
       const site = buildings.placedBuildings[n - 1];
+      // Use the same unique marker and history label even before the next colony tick.
+      colony.identify(site.id, site.blueprintId);
       void nextTick(() => {
-        if (buildings.worldBuild && !buildings.isPlacing) {
+        if (buildings.worldBuild && mode.value === 'structure' && !buildings.isPlacing) {
           const tap = fitting.value;
           if (
             tap &&
@@ -1760,13 +2060,67 @@ watch(
             draft.value = run.draft;
             editId.value = run.editId;
             chooseSite(site.id);
-          } else inspect(site.id);
+          } else {
+            inspect(site.id);
+            receipt.value = true;
+          }
           message.value = buildings.placementError || '';
         }
       });
     }
   }
 );
+const surveyingIce = computed(
+  () =>
+    mode.value === 'structure' &&
+    blueprint.value === EXTRACTOR &&
+    (!marketOpen.value || carryingDesign.value === EXTRACTOR) &&
+    !buildings.isBuildModeActive
+);
+const ice = computed(() =>
+  surveyingIce.value && colony.aim && !colony.data.waterFrameBroken
+    ? colony.surveyWater(colony.aim)
+    : undefined
+);
+const { rows: placementCosts } = useMaterialQuote(() => cost.value);
+const placementHint = computed(() => {
+  if (mode.value !== 'structure' || drawing.value) return;
+  if (busy.value || historyPending.value) return { label: 'Working…', reason: 'Saving changes…' };
+  if (sizing.value) return { label: 'Sizing', reason: 'Release to check the fill cost.' };
+  if (buildings.placementBlock) {
+    const reason = buildings.placementBlock;
+    const brief = reason.split(' · ')[0];
+    return { label: brief.length <= 32 ? brief : 'Site blocked', reason };
+  }
+  if (buildings.placementError) return { label: 'Check site', reason: buildings.placementError };
+  if (fitting.value && !fittingQuote.value)
+    return { label: 'Line changed', reason: 'Line changed. Reopen it to place a fitting.' };
+  if (fittingQuote.value?.issue)
+    return { label: 'Check fitting', reason: fittingQuote.value.issue };
+  if (!buildings.worldAim)
+    return {
+      label: 'Choose a site',
+      reason: message.value || 'Tap the ground inside the dashed ring.',
+    };
+  if (!buildings.canPlan) return { label: 'Checking…', reason: 'Checking ground and fill cost…' };
+  if (!materials.canFund(cost.value)) {
+    const missing = placementCosts.value
+      .filter((row) => row.missing > 0)
+      .map((row) => row.missing + ' ' + getItemDisplayName(row.id));
+    return {
+      label: plannable.value ? 'Plan only' : 'Need supplies',
+      reason: 'Need ' + missing.join(', '),
+    };
+  }
+  if (!buildings.canPlace) {
+    return buildings.placingFromInventoryStackId
+      ? { label: 'Kit unavailable', reason: 'Check the building kit in your pack.' }
+      : { label: 'Checking…', reason: 'Checking construction supply…' };
+  }
+  if (ice.value?.left === 0)
+    return { label: 'Dry', reason: 'No water here · move to a blue patch.' };
+  return undefined;
+});
 const guidance = computed(() => {
   if (mode.value === 'road')
     return 'Freight roads carry haulers in both directions. Add an arm to a junction or draw across a road for a roundabout. Raise the span to pass over it. Switch to Pan or hold Shift to move the view.';
@@ -1806,34 +2160,25 @@ const guidance = computed(() => {
         'Drag corners to adjust. Tap the first to close, or another to remove it.'
       );
     if (sizing.value) return 'Release to preview the pad and check the fill cost.';
+    if (moving.value && !buildings.worldAim)
+      return 'Tap new ground within ' + reach.value + ' m. The original stays until you confirm.';
     if (!buildings.worldAim)
       return blueprint.value === padId
         ? 'Drag opposite corners on the terrain to level a pad.'
         : 'Choose a site within ' + reach.value + ' m.';
-    if (buildings.placementError) return buildings.placementError;
-    if (fitting.value && !fittingQuote.value) return 'Line changed. Reopen it to place a fitting.';
-    if (fittingQuote.value?.issue) return fittingQuote.value.issue;
-    if (distance(home, buildings.worldAim) > reach.value)
-      return 'Move the preview inside the dashed ' + reach.value + ' m ring.';
-    if (plannable.value && !buildings.canPlan)
-      return (
-        activePlacement()?.routeConflict ||
-        'Move to clear ground away from your suit and other structures.'
-      );
-    if (plannable.value && !materials.canFund(cost.value))
-      return 'Place a blueprint to supply later.';
-    if (isPad.value && materials.count('Concrete') < (cost.value.Concrete ?? 0))
-      return 'Mix concrete here or supply it from storage.';
-    if (!materials.canFund(cost.value))
-      return 'Move the preview on the ground. Supply missing materials to build.';
-    if (!buildings.canPlace)
-      return (
-        activePlacement()?.routeConflict ||
-        'Find clear ground within ' + reach.value + ' m and away from your suit.'
-      );
+    if (ice.value && !ice.value.left && readyToBuild.value)
+      return 'This pump would start empty. Brighter blue means more water.';
+    if (placementHint.value) {
+      if (plannable.value && buildings.canPlan && !materials.canFund(cost.value))
+        return 'Place a blueprint to supply later.';
+      return placementHint.value.reason;
+    }
+    if (ice.value)
+      return 'Tap a brighter blue cell for more water. Pumps in one cell share its ice.';
     if (fitting.value)
       return 'Drag along the line or tap a bend. Install here to keep both ends connected.';
-    return 'Choose a spot, then select Build.';
+    if (moving.value) return 'Ready to move';
+    return plannable.value ? 'Plan can queue supplies and dispatch Terr-D.' : 'Confirm to place.';
   }
   if (branch.value && (!a.value || !b.value) && !suggestion.value)
     return branch.value.merge
@@ -1854,11 +2199,12 @@ const guidance = computed(() => {
   if (!funded.value)
     return saved.value
       ? 'Supply the missing parts to save.'
-      : 'Plan now or supply the missing parts.';
+      : 'Tap a missing part to queue delivery.';
   return shapeEditable.value ? 'Tap ground to add a bend.' : 'Ready to connect.';
 });
 interface Gesture {
   pointer: number;
+  previewing?: boolean;
   x: number;
   y: number;
   camera: 'pan' | 'orbit' | 'pick';
@@ -1889,8 +2235,66 @@ function roadTarget(e: PointerEvent, g: Gesture) {
 function ground(e: PointerEvent) {
   return view?.surface(e.clientX, e.clientY);
 }
+// Pointer motion can outpace rendering. Share the click ray with hover, pick
+// at most once per frame, and never scan the scene on idle frames.
+let hoverFrame = 0;
+let holdTimer = 0;
+let leaveTimer = 0;
+let hoverOrigin: { x: number; y: number } | undefined;
+function stopHover() {
+  cancelAnimationFrame(hoverFrame);
+  clearTimeout(leaveTimer);
+  clearTimeout(holdTimer);
+  hoverFrame = leaveTimer = holdTimer = 0;
+  hoverOrigin = undefined;
+}
+function clearHover() {
+  stopHover();
+  lightSite();
+}
+function pickTarget(e: PointerEvent, hit = target(e)) {
+  if (hit?.pin || hit?.route) return { site: hit.pin, line: hit.route };
+  return view?.pick(e.clientX, e.clientY);
+}
+function hoverAt(e: PointerEvent) {
+  hoverFrame = 0;
+  if (!view || cameraMode.value !== 'pick' || locked.value || gesture) return;
+  const hit = pickTarget(e);
+  const id = hit?.site ?? hit?.line;
+  if (id) {
+    stopHover();
+    hoverOrigin = { x: e.clientX, y: e.clientY };
+    lightSite(id, true);
+  } else if (litSite.value) {
+    // Preserve a slow crossing to any revealed button. Leaving the corridor
+    // or stopping on open ground dismisses the group after a short grace period.
+    if (leaveTimer) {
+      const origin = hoverOrigin;
+      if (
+        !origin ||
+        ![litSite.value, ...linked.value].some((key) => {
+          const label = callouts.value.get(key);
+          return label && followsLeader({ anchor: origin, end: label.end }, e.clientX, e.clientY);
+        })
+      )
+        return;
+      clearTimeout(leaveTimer);
+    }
+    leaveTimer = window.setTimeout(clearHover, 240);
+  }
+}
+function hoverLabel(e: PointerEvent, id: string) {
+  if (e.pointerType === 'touch' || gesture || cameraMode.value !== 'pick' || locked.value) return;
+  stopHover();
+  hoverOrigin = { x: e.clientX, y: e.clientY };
+  lightSite(id, true);
+}
+watch([inspecting, cameraMode], clearHover);
+
 function down(e: PointerEvent) {
+  toolsOpen.value = false;
   if (locked.value || !view || !controls || e.button > 2) return;
+  stopHover();
   surfaceElement.value?.focus({ preventScroll: true });
   if (gesture && e.pointerType !== 'touch') return;
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -1908,20 +2312,20 @@ function down(e: PointerEvent) {
         ? 'pan'
         : cameraMode.value;
   if (mode.value === 'road' && camera === 'pick') roads.value?.record();
+  if (mode.value === 'structure' && camera === 'pick') draftHistory.begin();
   const start = ground(e);
-  const pin = floorOpen.value
-    ? undefined
-    : (hit?.pin ??
-      (camera === 'pick' && (pickingPorts.value || (mode.value === 'inspect' && !hit?.route))
-        ? view.pick(e.clientX, e.clientY).site
-        : undefined));
+  const picked =
+    !floorOpen.value && camera === 'pick' && (pickingPorts.value || mode.value === 'inspect')
+      ? pickTarget(e, hit)
+      : undefined;
+  const pin = picked?.site;
   gesture = {
     pointer: e.pointerId,
     x: e.clientX,
     y: e.clientY,
     camera,
     pin,
-    line: hit?.route,
+    line: mode.value === 'inspect' ? picked?.line : undefined,
     corner: hit?.corner !== undefined ? Number(hit.corner) : undefined,
     originalCorner: hit?.corner !== undefined ? corners.value[Number(hit.corner)] : undefined,
     bend: hit?.bend !== undefined ? Number(hit.bend) : undefined,
@@ -1934,6 +2338,21 @@ function down(e: PointerEvent) {
     moved: false,
   };
   message.value = '';
+  // Touch has no hover. A stationary hold previews the same label until
+  // release. Quick taps keep their single-step inspection behaviour.
+  if (e.pointerType === 'touch' && inspecting.value && !haulOrder.value && camera === 'pick') {
+    const id =
+      pin ??
+      picked?.line ??
+      (crowded.value ? nearbyLabel(callouts.value, e.clientX, e.clientY) : undefined);
+    const pressed = gesture;
+    if (id)
+      holdTimer = window.setTimeout(() => {
+        if (gesture !== pressed || pressed.moved) return;
+        pressed.previewing = true;
+        lightSite(id);
+      }, 380);
+  }
   if (camera === 'pick' && routing.value && pin && !hit?.bend) chooseSite(pin);
 }
 function relative(p: Point2, origin: Point2) {
@@ -1942,21 +2361,16 @@ function relative(p: Point2, origin: Point2) {
 function move(e: PointerEvent) {
   if (turning.value || controls?.touchMove(e)) return;
   const g = gesture;
-  if (
-    !g &&
-    (tracked.value || (mode.value === 'inspect' && !station.value && orders.value.length)) &&
-    view &&
-    e.pointerType === 'mouse'
-  ) {
-    const hit = target(e);
-    const mesh = hit?.pin || hit?.route ? undefined : view.pick(e.clientX, e.clientY);
-    lightSite(hit?.pin ?? hit?.route ?? mesh?.line ?? mesh?.site, true);
+  if (!g && (inspecting.value || flowOpen.value || tracked.value) && e.pointerType !== 'touch') {
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = requestAnimationFrame(() => hoverAt(e));
     return;
   }
   if (!view || !g || g.pointer !== e.pointerId) return;
   const dx = e.clientX - g.x,
     dy = e.clientY - g.y;
   if (!g.moved && Math.hypot(dx, dy) < 5) return;
+  if (!g.moved) clearHover();
   g.moved = true;
   if (g.camera !== 'pick' || (mode.value === 'inspect' && !g.pin && !g.line)) {
     if (g.camera === 'orbit') view.orbit(dx, dy);
@@ -1977,7 +2391,7 @@ function move(e: PointerEvent) {
       if (g.corner !== undefined) corners.value[g.corner] = mark(p);
       return;
     }
-    if (blueprint.value === padId && g.start && pad.value.shape !== 'polygon') {
+    if (!moving.value && blueprint.value === padId && g.start && pad.value.shape !== 'polygon') {
       const { x, z } = g.start;
       sizing.value = {
         point: { x: (x + p.x) / 2, z: (z + p.z) / 2 },
@@ -2020,6 +2434,8 @@ function addBend(p: Point2) {
 }
 function cancelGesture() {
   const g = gesture;
+  clearTimeout(holdTimer);
+  if (g?.previewing) clearHover();
   gesture = undefined;
   hover.value = undefined;
   sizing.value = undefined;
@@ -2028,11 +2444,17 @@ function cancelGesture() {
   if (g.corner !== undefined && g.originalCorner) corners.value[g.corner] = g.originalCorner;
   if (mode.value === 'structure' && g.aim !== buildings.worldAim) {
     if (g.aim) void position(g.aim);
-    else cancelPlacement();
+    else if (moving.value || buildings.placingFromInventoryStackId) {
+      // A canceled drag or a pinch discards its destination, never the source.
+      buildings.worldAim = null;
+      buildings.canPlan = buildings.canPlace = false;
+      buildings.placementBlock = '';
+    } else cancelPlacement();
   }
   draft.value = g.before;
 }
 function resetControls() {
+  clearHover();
   controls?.reset();
   cancelGesture();
 }
@@ -2041,7 +2463,9 @@ function up(e: PointerEvent, cancel = false) {
   const g = gesture;
   if (!g || g.pointer !== e.pointerId) return;
   if (cancel) return cancelGesture();
+  clearTimeout(holdTimer);
   gesture = undefined;
+  if (g.previewing) return clearHover();
   hover.value = undefined;
   const size = sizing.value;
   sizing.value = undefined;
@@ -2069,21 +2493,38 @@ function up(e: PointerEvent, cancel = false) {
       return;
     }
     if (size) void position(size.point, size.shape);
-    else if (p) void position(p);
-    else message.value = 'Choose loaded terrain within reach.';
+    else if (p) {
+      void position(p);
+      draftHistory.finish();
+    } else {
+      // A missed tap must not leave Build armed at the previous point.
+      buildings.worldAim = null;
+      buildings.canPlace = buildings.canPlan = false;
+      buildings.placementBlock = '';
+      message.value = 'Choose loaded terrain within reach.';
+    }
     return;
   }
   if (g.bend !== undefined) {
     if (shapeEditable.value && !g.moved) draft.value.bends.splice(g.bend, 1);
     return;
   }
-  // Retain a moving rover even when the rendered truck or tag has left the tap point.
-  if (!g.moved && mode.value === 'inspect' && g.pin) {
-    inspect(g.pin);
+  if (mode.value === 'inspect') {
+    if (g.moved) return;
+    // Retain the pressed target even if a rover or its label moves under the finger.
+    // Only expand small touch targets after a tap, never while panning.
+    const id =
+      g.pin ??
+      g.line ??
+      (crowded.value && e.pointerType === 'touch'
+        ? nearbyLabel(callouts.value, e.clientX, e.clientY)
+        : undefined);
+    const line = id && layoutLines.value.find((l) => l.id === id);
+    if (line) edit(line);
+    else inspect(id);
     return;
   }
-  const mesh = view.pick(e.clientX, e.clientY);
-  const id = hit?.pin ?? mesh.site;
+  const id = pickTarget(e, hit)?.site;
   if (mode.value === 'haul') {
     const start = stops.value.find((s) => s.id === g.pin);
     if (g.moved && start && id && id !== start.id && stops.value.some((s) => s.id === id)) {
@@ -2101,13 +2542,14 @@ function up(e: PointerEvent, cancel = false) {
     else if (shapeEditable.value && p && (!g.pin || g.moved)) addBend(p);
     return;
   }
-  if (g.moved) return;
-  const line = layoutLines.value.find((l) => l.id === (hit?.route ?? mesh.line));
-  if (line) edit(line);
-  else inspect(id);
 }
 const sharedInspector = computed(
-  () => mode.value === 'inspect' && !!station.value && !tracked.value && !spatialMode.value
+  () =>
+    mode.value === 'inspect' &&
+    !receipt.value &&
+    !!station.value &&
+    !tracked.value &&
+    !spatialMode.value
 );
 const featureInspector = computed(
   () =>
@@ -2184,6 +2626,18 @@ function resize() {
 }
 function key(e: KeyboardEvent) {
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
+  if (e.key === 'Escape') {
+    const menu = document.querySelector<HTMLButtonElement>(
+      '.site-actions .more[aria-expanded="true"]'
+    );
+    if (menu) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      menu.click();
+      menu.focus();
+      return;
+    }
+  }
   if (e.code === 'Escape' && document.querySelector('.catalog-card.carrying')) return;
   // Let automation controls receive their own key events before the world capture handler.
   const target = e.target as HTMLElement | null;
@@ -2194,12 +2648,32 @@ function key(e: KeyboardEvent) {
   ) {
     e.preventDefault();
     e.stopImmediatePropagation();
-    draft.value.reserve = reserveBeforeEdit;
-    target.value = String(reserveBeforeEdit);
+    draft.value.reserve = reserveBeforeEdit.value;
+    target.value = String(reserveBeforeEdit.value);
     void nextTick(() => target.blur());
     return;
   }
   if (target?.closest?.('.catalog-popover')) return;
+  if (toolsOpen.value && e.key === 'Escape') {
+    toolsOpen.value = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return;
+  }
+  if (target?.closest?.('input,select,textarea,[contenteditable]')) {
+    if (e.key !== 'Escape' || target.closest('.turn-dial,[data-edit-building-name]')) return;
+  }
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    historyScope.value &&
+    ['KeyZ', 'KeyY'].includes(e.code)
+  ) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat) void historyStep(e.code === 'KeyY' || e.shiftKey);
+    return;
+  }
   if (target?.closest?.('.building-inspector,.market,.craft-catalog') && e.key !== 'Escape') return;
   const picker = target?.closest?.('.icon-select');
   if (
@@ -2235,6 +2709,11 @@ function key(e: KeyboardEvent) {
   if (routing.value && e.code === 'Escape') {
     e.preventDefault();
     backFromConnection();
+    return;
+  }
+  if (moving.value && e.key === 'Escape') {
+    e.preventDefault();
+    cancelMove();
     return;
   }
   if (floorOpen.value && e.code === 'Escape') {
@@ -2295,6 +2774,7 @@ onMounted(() => {
   window.addEventListener('keydown', key, true);
 });
 onBeforeUnmount(() => {
+  stopHover();
   illuminate();
   window.clearInterval(roverTimer);
   window.removeEventListener('keydown', key, true);
@@ -2328,6 +2808,8 @@ onBeforeUnmount(() => {
   >
     <div
       class="surface"
+      :data-drone-focus="inspecting ? (focusId ?? '') : undefined"
+      :class="{ targeting: inspecting && litSite && cameraMode === 'pick' }"
       ref="surfaceElement"
       tabindex="-1"
       aria-label="Construction terrain"
@@ -2337,7 +2819,8 @@ onBeforeUnmount(() => {
       @wheel.prevent="!turning && controls?.wheel($event)"
       @pointerdown.prevent="down"
       @pointermove="move"
-      @pointerleave="tracking && lightSite()"
+      @pointerleave="clearHover"
+      @touchend.prevent
       @pointerup="up"
       @pointercancel="up($event, true)"
       @lostpointercapture="up($event, true)"
@@ -2346,10 +2829,29 @@ onBeforeUnmount(() => {
         v-if="footprint"
         aria-hidden="true"
         class="footprint"
-        :class="{ valid: buildings.canPlace || (buildings.canPlan && plannable) }"
+        :class="{
+          valid: !placementHint || (buildings.canPlan && plannable && !materials.canFund(cost)),
+        }"
         :style="{ width: trailWidth }"
         data-testid="world-footprint"
       >
+        <g v-if="footprint.relocation" stroke="#fdd7a3" fill="none">
+          <line
+            :x1="footprint.relocation.start.x"
+            :y1="footprint.relocation.start.y"
+            :x2="footprint.relocation.center.x"
+            :y2="footprint.relocation.center.y"
+            stroke-width="2"
+            stroke-dasharray="4 5"
+          />
+          <circle
+            :cx="footprint.relocation.start.x"
+            :cy="footprint.relocation.start.y"
+            r="5"
+            stroke-width="2"
+            fill="#102431"
+          />
+        </g>
         <polygon
           :points="footprint.path"
           fill="none"
@@ -2362,13 +2864,19 @@ onBeforeUnmount(() => {
           :heading="footprint.heading"
           :view="view"
           :disabled="busy || marketOpen || planning || cameraMode !== 'pick'"
-          @turning="turning = $event"
+          @turning="handleTurn"
         />
         <g :transform="footprint.label">
-          <rect x="-59" y="-12" width="118" height="24" rx="6" fill="#081723" />
+          <rect
+            :x="-footprint.width / 2"
+            y="-12"
+            :width="footprint.width"
+            height="24"
+            rx="6"
+            fill="#081723"
+          />
           <text text-anchor="middle" y="4" fill="currentColor">
-            {{ buildings.canPlace ? 'Ready' : buildings.canPlan && plannable ? 'Plan' : 'Preview' }}
-            · {{ footprint.distance }} m
+            {{ footprint.caption }}
           </text>
         </g>
       </svg>
@@ -2456,7 +2964,11 @@ onBeforeUnmount(() => {
         />
       </svg>
       <svg class="leaders" aria-hidden="true" v-if="!flowOpen && callouts.size">
-        <g v-for="[id, c] in callouts" :key="id">
+        <g
+          v-for="[id, c] in callouts"
+          :key="id"
+          :class="{ muted: muted(id), linked: linked.has(id), lit: litSite === id }"
+        >
           <line :x1="c.anchor.x" :y1="c.anchor.y" :x2="c.end.x" :y2="c.end.y" />
           <circle :cx="c.anchor.x" :cy="c.anchor.y" r="3" />
         </g>
@@ -2467,15 +2979,17 @@ onBeforeUnmount(() => {
         :data-pin="pin.id"
         :data-worksite="pin.work?.building.id"
         :aria-label="pin.label"
-        :title="pin.label"
+        :aria-describedby="flowLayer?.hintId === pin.id ? 'drone-blockage' : undefined"
         :style="callouts.get(pin.id)?.style ?? pin.style"
-        @mouseenter="lightSite(pin.id, true)"
-        @mouseleave="lightSite()"
+        @pointerenter="hoverLabel($event, pin.id)"
+        @pointerleave="!inspecting && clearHover()"
         @focus="lightSite(pin.id, true)"
-        @blur="lightSite()"
+        @blur="clearHover"
         class="pin"
         :class="{
           lit: litSite === pin.id,
+          linked: linked.has(pin.id),
+          muted: muted(pin.id),
           branching: !!branch,
           vehicle: pin.mobile,
           compact: (haulOrder && !pin.mobile) || (forks.length && pin.id === selected),
@@ -2487,7 +3001,12 @@ onBeforeUnmount(() => {
         }"
         @click="!$event.detail && chooseSite(pin.id)"
       >
-        <WorldBuildIcon v-if="pin.work" name="build" />
+        <FlowGlyph
+          v-if="pin.work && production.siteGround[pin.id]"
+          kind="blocked"
+          style="color: #ffc07e"
+        />
+        <WorldBuildIcon v-else-if="pin.work" name="build" />
         <FlowGlyph
           v-else-if="tracked?.routes.has(pin.id)"
           :style="supplyTrails.find((r) => r.id === pin.id)?.angle"
@@ -2514,13 +3033,18 @@ onBeforeUnmount(() => {
         v-for="item in linePins"
         :key="item.id"
         :data-route="item.id"
+        :aria-describedby="flowLayer?.hintId === item.id ? 'drone-blockage' : undefined"
         :data-planned-run="item.planned?.line.id"
         class="pin run"
-        @mouseenter="lightSite(item.id, true)"
-        @mouseleave="lightSite()"
+        @pointerenter="hoverLabel($event, item.id)"
+        @pointerleave="!inspecting && clearHover()"
         @focus="lightSite(item.id, true)"
-        @blur="lightSite()"
-        :class="{ lit: litSite === item.id }"
+        @blur="clearHover"
+        :class="{
+          lit: litSite === item.id,
+          linked: linked.has(item.id),
+          muted: muted(item.id),
+        }"
         :style="{
           ...(callouts.get(item.id)?.style ?? item.style),
           '--accent': gasPipe(item.line)
@@ -2571,8 +3095,23 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </div>
+    <ConstructionIce
+      v-if="surveyingIce"
+      :home="home"
+      :reach="reach"
+      :focus="ice?.key"
+      :project="iceLabel"
+    />
     <div class="world-toolbar">
-      <header ref="toolbar" class="glass">
+      <header
+        ref="toolbar"
+        class="glass"
+        :class="{
+          'compact-tools': simpleBar,
+          'show-tools': toolsOpen,
+          'with-history': historyVisible,
+        }"
+      >
         <div class="row">
           <button :aria-pressed="mode === 'inspect'" @click="inspect()">
             <WorldBuildIcon name="manage" />
@@ -2585,6 +3124,35 @@ onBeforeUnmount(() => {
             <WorldBuildIcon name="structures" />
             Structures
           </button>
+          <button v-if="simpleBar" :aria-expanded="toolsOpen" @click="toolsOpen = !toolsOpen">
+            <WorldBuildIcon name="settings" />Tools
+          </button>
+          <button
+            v-if="simpleBar && marketOpen"
+            @click="catalog"
+            :disabled="locked"
+            data-testid="craft-guide"
+          >
+            <WorldBuildIcon name="build" />Craft
+          </button>
+          <template v-if="historyVisible">
+            <button
+              v-for="(label, i) in [undoLabel, redoLabel]"
+              :key="i"
+              :data-testid="i ? 'construction-redo' : 'construction-undo'"
+              :aria-label="label || (i ? 'Redo' : 'Undo')"
+              :title="label"
+              :disabled="!label || locked"
+              @click="historyStep(i === 1)"
+            >
+              <WorldBuildIcon :name="i ? 'redo' : 'undo'" />{{ i ? 'Redo' : 'Undo' }}
+            </button>
+          </template>
+          <button v-if="simpleBar" @click="finish" :disabled="locked">
+            <WorldBuildIcon name="check" />Done
+          </button>
+        </div>
+        <div v-if="!simpleBar || toolsOpen" class="row secondary-tools" @click="toolsOpen = false">
           <button
             :aria-pressed="!marketOpen && mode === 'structure' && blueprint === padId"
             @click="chooseBlueprint(padId)"
@@ -2606,6 +3174,7 @@ onBeforeUnmount(() => {
             {{ lineTools[k].name }}
           </button>
           <button
+            v-if="!simpleBar || !marketOpen"
             @click="catalog"
             :disabled="locked"
             title="Crafting and mission guide (Shift+B)"
@@ -2613,17 +3182,16 @@ onBeforeUnmount(() => {
           >
             <WorldBuildIcon name="build" /> Craft
           </button>
-        </div>
-        <div class="row">
           <button @click="overview" :disabled="locked">
             <WorldBuildIcon name="plan" />
             Site Plan
           </button>
-          <button @click="finish" :disabled="locked">
+          <button v-if="!simpleBar" @click="finish" :disabled="locked">
             <WorldBuildIcon name="check" />
             Done
           </button>
         </div>
+        <small v-if="otherTarget" class="undo-target">{{ undoLabel }}</small>
       </header>
     </div>
     <aside class="glass navigation" aria-label="Drone controls">
@@ -2669,7 +3237,7 @@ onBeforeUnmount(() => {
         :current="blueprint"
         :open="marketOpen"
         :locked="locked"
-        @choose="chooseBlueprint"
+        @choose="chooseBlueprint($event)"
         @make="craft"
         @survey="consoleFor('')"
       />
@@ -2688,7 +3256,7 @@ onBeforeUnmount(() => {
       data-testid="command-panel"
     >
       <div
-        v-if="!colonyOverview && !sharedInspector && !featureInspector && !routing"
+        v-if="!receipt && !colonyOverview && !sharedInspector && !featureInspector && !routing"
         class="dock-bar"
         :class="{ 'design-header': designHeader }"
       >
@@ -2754,7 +3322,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <div
-        v-if="mode === 'inspect' && haulOrder && message && cameraMode === 'pick'"
+        v-if="mode === 'inspect' && (haulOrder || tracking) && message && cameraMode === 'pick'"
         class="dispatch-note"
         role="status"
       >
@@ -2763,6 +3331,11 @@ onBeforeUnmount(() => {
       <div
         v-else-if="
           !tracking &&
+          !moving &&
+          !(
+            placementHint &&
+            (guidance === placementHint.reason || message === placementHint.reason)
+          ) &&
           (!colonyOverview || message || cameraMode !== 'pick') &&
           (mode !== 'inspect' || !station || message || cameraMode !== 'pick')
         "
@@ -2786,7 +3359,9 @@ onBeforeUnmount(() => {
           mode === 'road'
             ? 'Freight roads'
             : mode === 'structure'
-              ? design.name
+              ? moving
+                ? 'Move'
+                : design.name
               : routing
                 ? tool.name
                 : mode === 'haul'
@@ -2851,6 +3426,8 @@ onBeforeUnmount(() => {
           :lit="litSite"
           @light="lightSite"
           @choose="trackSupply"
+          @center="focusSupply"
+          @relocate="relocate"
         />
         <SupplyTracker
           v-if="tracked"
@@ -2863,6 +3440,7 @@ onBeforeUnmount(() => {
           :site-name="supplyName"
           :highlight="litSite"
           @light="lightSite"
+          @relocate="relocate"
           @route="manageSupplyRoute"
           @center="focusSupply"
           @manage="inspect"
@@ -2916,6 +3494,28 @@ onBeforeUnmount(() => {
           :focus="entry.focusId === station.id ? entry.floorBelt : undefined"
           @back="leaveSpatial"
         />
+        <section v-else-if="receipt && station" class="site-receipt" data-testid="site-receipt">
+          <div class="receipt-heading">
+            <WorldBuildIcon name="ready" />
+            <strong>{{ name(station.id) }}</strong>
+            <button data-testid="open-inspector" @click="inspect(station.id)">
+              <WorldBuildIcon name="console" />Inspect
+            </button>
+          </div>
+          <ProcessorOrders
+            v-if="station.blueprintId === 'replicator_01'"
+            :key="station.id"
+            :site="station"
+            compact
+          />
+          <ConstructionActions
+            :kit="!!repeatKit"
+            :movable="movable"
+            :locked="locked"
+            @move="relocate(station.id)"
+            @repeat="repeatSite"
+          />
+        </section>
         <BuildingInspector
           v-else-if="station"
           :site="station"
@@ -2935,6 +3535,15 @@ onBeforeUnmount(() => {
           @haul="haul"
           @fit="fitRoute"
         >
+          <template #siteActions>
+            <ConstructionActions
+              :kit="!!repeatKit"
+              :movable="movable"
+              :locked="locked"
+              @move="relocate(station.id)"
+              @repeat="repeatSite"
+            />
+          </template>
           <template #spatial>
             <button
               v-if="station.factoryLayout === 1"
@@ -2964,6 +3573,7 @@ onBeforeUnmount(() => {
           </template>
         </BuildingInspector>
         <div v-else class="row">
+          <RecoveryPanel />
           <FactoryPowerSummary
             :dashboard="colonyOverview"
             :hint="!sites.length ? 'Choose Structures to begin.' : undefined"
@@ -3050,7 +3660,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <template v-if="mode === 'structure'">
-        <div class="row" v-if="fitting">
+        <div class="row move-quote" v-if="moving">
+          <button :disabled="locked" @click="cancelMove">
+            <WorldBuildIcon name="back" />Cancel move
+          </button>
+          <strong>{{ design.name }}</strong>
+          <span>{{ MOVE_FEE }} Regolith</span>
+          <span v-if="cost.Regolith > MOVE_FEE"
+            >Fill · {{ cost.Regolith - MOVE_FEE }} Regolith</span
+          >
+        </div>
+        <div class="row" v-else-if="fitting">
           <span
             >{{ fitting.merge ? 'Merge supply' : 'Split flow' }} · {{ name(fitting.line.from) }} →
             {{ name(fitting.line.to) }}</span
@@ -3284,12 +3904,29 @@ onBeforeUnmount(() => {
           <LineMaterials
             v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty)"
             :cost="cost"
+            :interactive="!saved && canRouteNow"
+            :selected="dispatchItem"
+            @preview="previewDispatch"
+            v-slot="{ missing }"
           >
+            <LineDispatch
+              v-if="dispatchItem && missing.length && !saved"
+              :cost="cost"
+              :missing="missing"
+              :selected="dispatchItem"
+              :site-name="supplyName"
+              :disabled="!canRouteNow"
+              @close="dispatchItem = ''"
+              @queue="queueRun"
+            />
             <button
               v-if="!funded"
               class="supply-help"
               :aria-expanded="showSupply"
-              @click="showSupply = !showSupply"
+              @click="
+                dispatchItem = '';
+                showSupply = !showSupply;
+              "
             >
               <WorldBuildIcon name="supply" />{{ showSupply ? 'Hide steps' : 'How to supply' }}
             </button>
@@ -3306,7 +3943,7 @@ onBeforeUnmount(() => {
               }}
             </button>
             <button
-              v-if="endsChosen && !saved"
+              v-if="endsChosen && (!dispatchItem || funded || saved) && !saved"
               data-testid="plan-run"
               @click="queueRun"
               :class="{ primary: ghostEnds || !funded }"
@@ -3316,7 +3953,12 @@ onBeforeUnmount(() => {
               <WorldBuildIcon name="outline" />Plan {{ tool.name.toLowerCase() }}
             </button>
             <button
-              v-if="endsChosen && !ghostEnds && (!saved || saved.kind !== 'belt' || routeDirty)"
+              v-if="
+                endsChosen &&
+                (!dispatchItem || funded || saved) &&
+                !ghostEnds &&
+                (!saved || saved.kind !== 'belt' || routeDirty)
+              "
               :class="{ primary: funded }"
               data-testid="world-connect"
               @click="save"
@@ -3359,14 +4001,16 @@ onBeforeUnmount(() => {
       <div
         v-if="
           mode === 'structure' &&
-          (buildings.earthworksPreview.regolithYield || !materials.canFund(cost) || packOnly)
+          (buildings.earthworksPreview.regolithYield ||
+            !materials.canFund(cost) ||
+            (!moving && packOnly))
         "
         class="row supply-actions"
       >
         <span v-if="buildings.earthworksPreview.regolithYield"
           >+{{ buildings.earthworksPreview.regolithYield }} Regolith</span
         >
-        <span v-if="packOnly">Pack only</span>
+        <span v-if="!moving && packOnly">Pack only</span>
         <button
           v-if="!materials.canFund(cost)"
           :aria-expanded="showSupply"
@@ -3376,7 +4020,11 @@ onBeforeUnmount(() => {
           {{ showSupply ? 'Hide steps' : 'How to supply' }}
         </button>
       </div>
-      <MaterialSupplySummary v-if="mode === 'structure'" :cost="cost" compact />
+      <MaterialSupplySummary
+        v-if="mode === 'structure' && (!moving || !materials.canFund(cost))"
+        :cost="cost"
+        compact
+      />
       <WorldSupply
         v-if="showSupply && (routing || mode === 'structure') && !materials.canFund(cost)"
         :cost="cost"
@@ -3385,12 +4033,22 @@ onBeforeUnmount(() => {
         @survey="consoleFor('')"
       />
       <div v-if="mode === 'structure' && !drawing" class="construction-actions">
+        <div
+          v-if="placementHint"
+          id="placement-reason"
+          data-testid="placement-reason"
+          role="status"
+        >
+          <WorldBuildIcon name="warning" />{{ placementHint.reason }}
+        </div>
         <PlacementTurn
           :disabled="!buildings.isPlacing || locked || marketOpen"
           @turn="rotatePreview"
+          @editing="angleEdit"
         />
         <button
           v-if="
+            !moving &&
             !fitting &&
             canPlaceOnFoot(blueprint) &&
             (materials.canFund(cost) || buildings.placingFromInventoryStackId)
@@ -3400,10 +4058,11 @@ onBeforeUnmount(() => {
             (!buildings.placingFromInventoryStackId && !materials.canFund(design.resourceCost))
           "
           @click="shoulder"
+          aria-label="On foot"
           data-testid="place-on-foot"
           title="Continue from your suit"
         >
-          <WorldBuildIcon name="helmet" />On foot
+          <WorldBuildIcon name="helmet" /><span>On foot</span>
         </button>
         <button
           v-if="plannable"
@@ -3414,23 +4073,22 @@ onBeforeUnmount(() => {
           :disabled="locked || !buildings.canPlan || !!sizing"
           @click="stakeSite"
         >
-          <WorldBuildIcon name="outline" /><span v-if="!materials.canFund(cost)"
-            >Place blueprint</span
-          >
+          <WorldBuildIcon name="outline" />Plan
         </button>
         <button
           class="primary"
           v-if="!drawing"
           data-testid="world-place"
+          :aria-describedby="placementHint ? 'placement-reason' : undefined"
           :disabled="locked || !readyToBuild"
           @click="activePlacement()?.confirmPlacementAttempt()"
         >
           <WorldBuildIcon name="build" />
-          {{ fitting ? 'Install fitting' : 'Build' }}
+          {{ moving ? 'Place here' : fitting ? 'Install fitting' : 'Build' }}
         </button>
       </div>
       <button
-        v-if="mode === 'inspect' && !floorOpen && station?.floorPlan"
+        v-if="mode === 'inspect' && !receipt && !floorOpen && station?.floorPlan"
         @click="openPlan"
         :disabled="locked"
       >
@@ -3450,6 +4108,9 @@ onBeforeUnmount(() => {
     />
     <WorldFlow
       v-if="mode === 'inspect' && !floorOpen && !tracking"
+      ref="flowLayer"
+      :hovered="!haulOrder && cameraMode === 'pick' ? litSite : undefined"
+      @light="lightSite"
       :revision="revision"
       :sites="sites"
       :selected="selected"
@@ -3877,7 +4538,7 @@ footer :deep(.row + .row),
     width: 17px;
     height: 17px;
   }
-  .world .pin:not(.room):not(.handle):not(.chosen) span,
+  .world .pin:not(.room):not(.handle):not(.chosen):not(.lit):not(.linked) span,
   .desktop {
     display: none;
   }
@@ -3887,6 +4548,16 @@ footer :deep(.row + .row),
   .world .pin span {
     text-overflow: ellipsis;
     overflow: hidden;
+  }
+  .world .surface .pin[data-pin]:is(.lit, .linked, .chosen) {
+    width: max-content;
+    max-width: 156px;
+    min-height: 44px;
+  }
+  .world .surface .pin[data-pin]:is(.lit, .linked, .chosen) span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.2;
   }
   .world .pin.room {
     min-height: 44px;
@@ -3940,7 +4611,17 @@ footer :deep(.row + .row),
 .command-panel > :deep(.station) {
   margin-top: 0;
 }
+#placement-reason {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+  color: #ffce94;
+  font: 600 12px/1.35 system-ui;
+}
 .command-panel > .construction-actions {
+  flex-wrap: wrap;
   position: sticky;
   bottom: 0;
   z-index: 3;
@@ -4347,11 +5028,11 @@ footer :deep(.row + .row),
   border-right: 1px solid #487081;
   font-variant-numeric: tabular-nums;
 }
-.world:has(.command-panel.expanded) > .navigation {
-  visibility: hidden;
-}
 @media (orientation: portrait) and (pointer: coarse),
   (orientation: portrait) and (max-width: 820px) {
+  .world:has(.command-panel.expanded) > .navigation {
+    visibility: hidden;
+  }
   .world > .navigation {
     bottom: max(4px, env(safe-area-inset-bottom));
     left: 50%;
@@ -4525,7 +5206,41 @@ footer :deep(.row + .row),
 </style>
 
 <style scoped>
+.surface.targeting {
+  cursor: pointer;
+}
+.surface .leaders g,
+.world .surface .pin[data-pin],
+.world .surface .pin[data-route] {
+  transition: opacity 140ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .surface .leaders g,
+  .world .surface .pin[data-pin],
+  .world .surface .pin[data-route] {
+    transition: none;
+  }
+}
+.surface .leaders g.muted,
+.world .surface .pin.muted:not(:focus) {
+  opacity: 0;
+  pointer-events: none;
+}
+.leaders g.linked,
+.leaders g.lit {
+  stroke: #72ffda;
+  stroke-width: 2;
+}
+.leaders g.linked {
+  stroke-dasharray: 4 3;
+}
+.world .surface .pin.linked:not(.chosen) {
+  background: #143e4b;
+  border-color: #72ffda;
+  color: #b5fff2;
+}
 .world .surface .pin.lit {
+  z-index: 3;
   outline: 2px solid #72ffda;
   background: #135469;
   color: #e0ffff;
@@ -4781,6 +5496,81 @@ footer :deep(.row + .row),
     top: max(68px, var(--panel-top, 68px));
     width: 280px;
     max-height: calc(100dvh - 140px);
+  }
+}
+</style>
+
+<style scoped>
+.world .world-toolbar .undo-target {
+  grid-column: 1/-1;
+  text-align: center;
+  color: #cee3ee;
+}
+.world .world-toolbar header.compact-tools {
+  z-index: 6;
+  gap: 4px;
+  flex-direction: column;
+}
+.world .world-toolbar header.compact-tools .row {
+  gap: 4px;
+}
+.world .world-toolbar .secondary-tools {
+  gap: 6px;
+}
+.world > footer.command-panel:has(.site-receipt) {
+  height: fit-content;
+  max-height: calc(100dvh - var(--panel-top) - 70px);
+  overflow: auto;
+}
+.site-receipt .receipt-heading {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  color: #8af0d1;
+}
+.receipt-heading strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse), (max-width: 820px) {
+  #level .world .world-toolbar > header.compact-tools {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    max-width: 480px;
+  }
+  #level .world.marketplace .world-toolbar > header.compact-tools {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  #level .world .world-toolbar > header.compact-tools.with-history {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  #level .world .world-toolbar header.compact-tools .secondary-tools {
+    display: grid;
+    grid-column: 1/-1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+  }
+  #level .world:has(.compact-tools) {
+    --panel-top: calc(var(--tool-top) + 60px);
+  }
+  #level .world:has(.compact-tools) :deep(.flow-toggle) {
+    top: var(--panel-top);
+  }
+  #level .world .command-panel .construction-actions [data-testid='place-on-foot'] {
+    flex: 0 0 44px;
+  }
+  #level .world .command-panel .construction-actions [data-testid='place-on-foot'] span,
+  #level .world .command-panel .construction-actions [data-testid='world-plan'] .build-icon {
+    display: none;
+  }
+}
+@media (max-width: 390px) {
+  #level .world .world-toolbar header.compact-tools.with-history {
+    grid-template-columns: 1fr 1.25fr repeat(4, 1fr);
+    gap: 2px;
+  }
+  #level .world .world-toolbar header.compact-tools.with-history .row button {
+    font-size: 10px;
   }
 }
 </style>

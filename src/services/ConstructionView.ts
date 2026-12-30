@@ -453,7 +453,7 @@ export class ConstructionView {
     return { x: hit.point.x, z: hit.point.z };
   }
   pick(x: number, y: number) {
-    // Only pick on a click or drop. Per-frame scene traversal is costly in mature colonies.
+    // The caller coalesces pointer motion. Never traverse the scene on idle frames.
     const hit = this.scene.pickWithRay(
       this.ray(x, y),
       (m) => m.isEnabled() && m.isVisible && !!(m.metadata?.buildingId || m.metadata?.siteLineId)
