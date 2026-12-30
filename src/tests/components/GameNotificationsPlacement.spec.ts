@@ -110,6 +110,24 @@ it('defers a no-room compact popup without losing the queued quest or its visibl
   await vi.advanceTimersByTimeAsync(1);
   expect(notices.queue).toHaveLength(0);
 });
+it('defers a no-room floating reading without losing the queued quest or its visible lifetime', async () => {
+  vi.stubGlobal('innerWidth', 320);
+  vi.stubGlobal('innerHeight', 640);
+  const popup = obstacle('floating-reading', rect(8, 8, 304, 624));
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(notices.queue).toHaveLength(1);
+  expect(notices.queue[0].questId).toBe('ore-survey');
+  popup.remove();
+  window.dispatchEvent(new Event('resize'));
+  await nextTick();
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
+});
 it('keeps both portrait toolbar rows usable and restores the quest beside a wider market', async () => {
   const world = obstacle('world marketplace', rect(0, 0, 390, 844));
   // The toolbar wrapper uses display: contents. Only its header has a box.
@@ -297,6 +315,23 @@ it('leaves room for a blocked flow card, its leader and the hover explanation', 
   flow.remove();
   await vi.advanceTimersByTimeAsync(180);
   expect(overlaps(articleBounds(view), card)).toBe(true);
+});
+
+it('holds rewards through placement and releases them when returning to Manage', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const surface = obstacle('surface', rect(0, 0, 390, 844));
+  world.append(surface);
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+  surface.dataset.droneFocus = '';
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('article')).toBeVisible();
+  delete surface.dataset.droneFocus;
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
 });
 
 it.each([68, 784])(

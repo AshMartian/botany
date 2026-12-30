@@ -141,6 +141,10 @@ watch(
 const root = ref<HTMLElement>();
 const controls = useMachineControlsStore(),
   buildings = useBuildingStore();
+const operationKeys = computed(() => {
+  const { E, F, Power } = controls.bindings.key;
+  return [E, caps.value.replicator && F, Power].filter(Boolean).join(' ') || undefined;
+});
 function shortcut(event: KeyboardEvent) {
   if (
     event.repeat ||
@@ -180,8 +184,12 @@ function shortcut(event: KeyboardEvent) {
     document.getElementById(tabId(session.value.tab))?.focus({ preventScroll: true })
   );
 }
-onMounted(() => window.addEventListener('keydown', shortcut, true));
-onBeforeUnmount(() => window.removeEventListener('keydown', shortcut, true));
+onMounted(() => {
+  window.addEventListener('keydown', shortcut, true);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', shortcut, true);
+});
 watch(
   [() => props.site.id, machineSectionTarget],
   async ([id, request]) => {
@@ -253,6 +261,7 @@ watch(
         v-if="session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')"
         class="operation-picker"
         label="Building task"
+        :aria-keyshortcuts="operationKeys"
         :model-value="operation"
         :options="operationOptions"
         @change="chooseOperation"
@@ -462,6 +471,9 @@ nav {
   padding: 4px 8px 8px;
   flex: none;
 }
+nav:has(> button:nth-child(3):last-child) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.22fr) minmax(0, 1fr);
+}
 .building-inspector nav[role='tablist'] button[role='tab'] {
   padding: 2px;
   display: flex;
@@ -567,7 +579,7 @@ footer span {
   .inventory-active nav {
     padding-block: 0;
   }
-  .inventory-active .inspector-content {
+  .inspector-content {
     padding: 4px 8px 8px;
   }
   .inventory-active footer {

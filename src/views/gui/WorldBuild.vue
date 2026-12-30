@@ -1634,18 +1634,6 @@ const redoLabel = computed(() =>
   draftActive.value ? (draftHistory.canRedo.value ? 'Redo preview' : '') : historyLabel(true)
 );
 const historyVisible = computed(() => historyScope.value && !!(undoLabel.value || redoLabel.value));
-const simpleBar = computed(() => {
-  revision.value;
-  return (
-    historyVisible.value ||
-    draftActive.value ||
-    receipt.value ||
-    (marketOpen.value && innerWidth < 510)
-  );
-});
-watch(simpleBar, () => {
-  toolsOpen.value = false;
-});
 async function historyStep(redo: boolean) {
   if (!historyScope.value || locked.value || gesture || !(redo ? redoLabel.value : undoLabel.value))
     return;
@@ -2781,12 +2769,6 @@ function key(e: KeyboardEvent) {
     return;
   }
   if (target?.closest?.('.catalog-popover')) return;
-  if (toolsOpen.value && e.key === 'Escape') {
-    toolsOpen.value = false;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    return;
-  }
   if (target?.closest?.('input,select,textarea,[contenteditable]')) {
     if (e.key !== 'Escape' || target.closest('.turn-dial,[data-edit-building-name]')) return;
   }

@@ -176,7 +176,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   await page.getByTestId('world-place').click();
   await expect.poll(async () => (await state(page)).count).toBe(initial.count + 1);
   // The site appears in the store before construction unlocks the controls.
-  await expect(drone(page).getByRole('navigation', { name: 'Replicator tasks' })).toBeVisible();
+  await expect(drone(page).getByRole('combobox', { name: 'Building task' })).toBeVisible();
   // Build can leave the pointer over a newly mounted inspector help button.
   await page.mouse.move(510, 340);
   await expect(page.locator('.command-tooltip')).toHaveCount(0);

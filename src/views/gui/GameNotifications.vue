@@ -139,7 +139,7 @@ watch(
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin:not(.muted), .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin:not(.muted), .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .floating-reading, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer';
 function position() {
   const el = stack.value;
   if (!el) return;
@@ -213,7 +213,9 @@ function position() {
   // Wait for a free lane instead of covering the preview or a full-height inspector.
   const canDefer =
     catalog ||
-    document.querySelector('.world, .building-drawer, #controller_box_move, .touch-actions');
+    document.querySelector(
+      '.world, .building-drawer, .floating-reading, .icon-select-popup, #controller_box_move, .touch-actions'
+    );
   slots.value = Math.max(canDefer ? 0 : 1, best.capacity);
   el.style.left = best.left + 'px';
   el.style.bottom = Math.max(0, Math.min(h - 54, best.bottom) - margin) + 'px';

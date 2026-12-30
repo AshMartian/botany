@@ -100,6 +100,60 @@ describe('handled touch click capture', () => {
     touchClick(target, 0, '');
     expect(run).toHaveBeenCalledTimes(1);
   });
+  it('consumes a mouse-style WebKit compatibility click only until a real mouse press', () => {
+    const target = document.createElement('button'),
+      run = vi.fn();
+    target.addEventListener('click', run);
+    document.body.append(target);
+    rememberHandledTouch(941, 10, 10);
+    // WebKit can label the touch's click as mouse without a mouse pointerdown.
+    expect(touchClick(target, 1, 'mouse').defaultPrevented).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    rememberHandledTouch(942, 10, 10);
+    target.dispatchEvent(
+      Object.assign(new Event('pointerdown', { bubbles: true }), {
+        pointerId: 1,
+        pointerType: 'mouse',
+      })
+    );
+    expect(touchClick(target, 1, 'mouse').defaultPrevented).toBe(false);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+  it('keeps explicit hardware, pen, keyboard and distant clicks independent of a handled touch', () => {
+    const target = document.createElement('button'),
+      run = vi.fn();
+    target.addEventListener('click', run);
+    document.body.append(target);
+    rememberHandledTouch(943, 10, 10);
+    const hardware = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: 10,
+      clientY: 10,
+    });
+    Object.defineProperties(hardware, {
+      pointerId: { value: 1 },
+      pointerType: { value: 'mouse' },
+      sourceCapabilities: { value: { firesTouchEvents: false } },
+    });
+    target.dispatchEvent(hardware);
+    touchClick(target, 1, 'pen');
+    touchClick(target, 1, 'mouse', 0);
+    const distant = new MouseEvent('click', {
+      bubbles: true,
+      cancelable: true,
+      detail: 1,
+      clientX: 100,
+      clientY: 100,
+    });
+    Object.defineProperties(distant, { pointerId: { value: 1 }, pointerType: { value: 'mouse' } });
+    target.dispatchEvent(distant);
+    expect(run).toHaveBeenCalledTimes(4);
+    // None of the independent inputs should consume the pending touch guard.
+    expect(touchClick(target, 943).defaultPrevented).toBe(true);
+    expect(run).toHaveBeenCalledTimes(4);
+  });
   it('consumes only the matching pointer and preserves another handled finger', () => {
     const target = document.createElement('button'),
       run = vi.fn();

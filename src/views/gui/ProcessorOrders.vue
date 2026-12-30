@@ -383,6 +383,7 @@ function remember(value: string | number | boolean) {
     </template>
     <button
       v-else-if="hasGoal"
+      data-testid="other-orders"
       class="extra-orders"
       :aria-expanded="extraOrders"
       @click="extraOrders = !extraOrders"
@@ -429,6 +430,7 @@ function remember(value: string | number | boolean) {
           <WorldBuildIcon name="center" />Start auto goal
         </button>
         <button
+          data-testid="queue-order"
           :class="{ primary: refinery || hasGoal }"
           :disabled="locked || !countValid || !selected"
           @click="queue"

@@ -45,11 +45,12 @@ for (const screen of [
         m = (await import(/* @vite-ignore */ mUrl)).useMachineStore();
       const debug = (window as any).__GAME_DEBUG__;
       const id = debug.placeBuildingNearPlayer('replicator_01', -6, 9);
+      // Keep five pins visible for pointer-release probes. The crowded
+      // model and press-to-preview paths are covered by drone-overview.
       const sites = [
         id,
         debug.placeBuildingNearPlayer('solar_array_01', 5, 11),
         debug.placeBuildingNearPlayer('solar_array_01', 14, 7),
-        debug.placeBuildingNearPlayer('solar_array_01', -14, 15),
         debug.placeBuildingNearPlayer('storage_depot_01', -12, 4),
         debug.placeBuildingNearPlayer('excavator_01', 0, 18),
       ];
@@ -89,6 +90,7 @@ for (const screen of [
     const pin = world.locator(`button.pin[data-pin="${id}"]`);
     await captureUi(page, info, '00-selection-entry.png');
     await expect(pin).toBeVisible();
+    await expect(pin).not.toHaveClass(/muted/);
     const state = () =>
       page.evaluate(async (id) => {
         const pUrl = '/src/stores/productionStore.ts',

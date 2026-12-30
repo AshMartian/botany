@@ -61,6 +61,9 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
   await orders.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('7');
   await chooseTask('Restock');
   await expect(panel).toContainText('Build a Storage Zone');
+  await expect(
+    page.getByTestId('building-inspector').getByText('Select recipe and batches', { exact: true })
+  ).toHaveCount(0);
   await captureUi(page, info, 'no-storage.png');
   expect(await clicks.count()).toBe(4);
   await clicks.stop();
