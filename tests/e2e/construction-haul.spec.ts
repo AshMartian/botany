@@ -34,14 +34,19 @@ for (const belt of [false, true])
         const ids = {
           source: place('storage_depot_01', -12, 7),
           truck: place('hauler_01', -2, -9),
-          factory: place('replicator_01', 12, 7),
+          factory: place('refinery_01', 12, 7),
           grid: place('solar_array_01', -20, -8),
         };
         await b.saveIrrigation(Object.values(ids));
         await p.load();
         await inv.addItem(
           inv.currentPlayerId,
-          (await import(files[3])).productionItem('regolith', 8)
+          (await import(files[3])).productionItem('regolith', 2)
+        );
+        // Two batches smelt four ore into the two Iron required by the Storage Zone.
+        await inv.addItem(
+          inv.currentPlayerId,
+          (await import(files[3])).productionItem('iron_ore', 4)
         );
         if (belt) {
           const sp = '/src/stores/sitePlanStore.ts';
@@ -57,7 +62,7 @@ for (const belt of [false, true])
           if (
             !(await plan.commitLine({
               kind: 'belt',
-              item: 'regolith',
+              item: 'iron_ore',
               from: ids.source,
               to: ids.factory,
               bends: [],
@@ -78,8 +83,11 @@ for (const belt of [false, true])
       await market.getByTestId('blueprint-storage_depot_01').hover();
       await page.mouse.down();
       await page.mouse.up();
-      await expect(market.getByLabel('Auto haul')).toBeChecked();
-      await market.getByRole('button', { name: 'Queue missing materials' }).click();
+      // The shared catalog popover is teleported outside the scrollable market.
+      const quote = page.getByTestId('blueprint-cost');
+      await expect(quote).toHaveAttribute('data-blueprint-id', 'storage_depot_01');
+      await expect(quote.getByRole('checkbox', { name: 'Auto haul' })).toBeChecked();
+      await quote.getByRole('button', { name: 'Queue missing materials' }).click();
       const tracker = world.getByTestId('supply-tracker');
       await expect(tracker).toBeVisible();
       const tick = (until: string) =>
@@ -121,7 +129,7 @@ for (const belt of [false, true])
         await expect(world.locator('[data-route] .flow-glyph.go')).toBeVisible();
         await page.screenshot({ path: info.outputPath('belt.png') });
       }
-      for (const id of belt ? ['iron'] : ['regolith', 'iron']) {
+      for (const id of belt ? ['iron'] : ['iron_ore', 'iron']) {
         const result = await tick(id);
         expect(result, JSON.stringify(result)).toMatchObject({ truck: { cargo: { itemId: id } } });
         const row = tracker.locator('[data-supply-site="' + ids.truck + '"]');
@@ -131,7 +139,7 @@ for (const belt of [false, true])
       }
       expect(await tick('done')).toMatchObject({
         depot: { stock: { iron: 2 } },
-        hauled: belt ? 2 : 8,
+        hauled: belt ? 2 : 6,
       });
       const ready = tracker.getByRole('button', { name: 'Ready to place' });
       await expect(ready).toBeVisible();

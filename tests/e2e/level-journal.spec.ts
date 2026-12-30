@@ -91,8 +91,11 @@ test('notices stay clear of the hotbar and drone controls and expire independent
   await expect(stack.locator('article')).toHaveCount(0);
   await page.evaluate(async () => {
     const q = '/src/stores/questStore.ts';
-    (await import(q)).useQuestStore().completed = ['gather', 'recycling'];
+    // Gathering feedstock also completes the shovel quest, so seed just two independent notices.
+    (await import(q)).useQuestStore().completed = ['starter-shovel', 'recycling'];
   });
+  await expect(stack.locator('article')).toHaveCount(1);
+  await stack.getByRole('button', { name: 'Show queued notices' }).click();
   await expect(stack.locator('article')).toHaveCount(2);
   async function clearOf(selector: string) {
     await expect(page.locator(selector).first()).toBeVisible();
@@ -119,7 +122,6 @@ test('notices stay clear of the hotbar and drone controls and expire independent
       .toBe(true);
   }
   await clearOf('.hotbar-container:not(.inventory-mode)');
-  await page.screenshot({ path: info.outputPath('notices.png') });
   await stack.getByRole('button', { name: 'Dismiss Quest complete' }).click();
   await expect(stack.locator('article')).toHaveCount(1);
   await page.keyboard.press('KeyN');
@@ -128,12 +130,18 @@ test('notices stay clear of the hotbar and drone controls and expire independent
     const c = '/src/stores/colonyStore.ts';
     (await import(c)).useColonyStore().earn(10);
   });
-  await expect(stack).toContainText('Level 2');
-  await expect(stack).toContainText('Unlocked');
+  await expect(stack.locator('article')).toHaveCount(0);
+  await expect(page.getByTestId('xp-flare')).toHaveCount(0);
   await clearOf('.world .navigation');
   await page.screenshot({ path: info.outputPath('drone.png') });
   await page.setViewportSize({ width: 390, height: 844 });
   await clearOf('.world .navigation');
   await page.screenshot({ path: info.outputPath('drone-mobile.png') });
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.setViewportSize({ width: 1080, height: 720 });
+  await stack.getByRole('button', { name: 'Show queued notices' }).click();
+  await expect(stack).toContainText('Level 2');
+  await expect(stack).toContainText('Unlocked');
+  await page.screenshot({ path: info.outputPath('notices.png') });
   await expect(stack.locator('article')).toHaveCount(0, { timeout: 13000 });
 });

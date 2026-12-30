@@ -10,6 +10,12 @@ async function start(page: Page) {
   return cards;
 }
 
+async function expandNotices(page: Page) {
+  const stack = page.getByTestId('notifications');
+  await expect(stack.locator('article')).toHaveCount(1);
+  await stack.getByRole('button', { name: 'Show queued notices' }).click();
+}
+
 async function addNotices(page: Page) {
   await page.evaluate(async () => {
     const path = '/src/stores/notificationStore.ts';
@@ -53,6 +59,11 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
       { productionItem } = await import(item);
     await inventory.addItem(player.selfPlayerId, productionItem('regolith', 3));
   });
+  await expect.poll(savedTrack).toBeNull();
+  await expect(cards).toHaveCount(0);
+  await drone.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(drone).toBeHidden();
+  await expandNotices(page);
   await expect(cards.filter({ hasText: 'Gather your first feedstock' })).toHaveCount(1);
   await cards
     .filter({ hasText: 'Craft your first shovel' })
@@ -61,8 +72,8 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
   await expect(cards).toHaveCount(1);
   await expect.poll(savedTrack).toBeNull();
   await addNotices(page);
+  await expandNotices(page);
   await expect(cards).toHaveCount(3);
-  const initial = await altitude.innerText();
   const target = cards.last();
   await target.hover();
   await page.mouse.wheel(0, 140);
@@ -104,9 +115,9 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
   await expect(submit).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(journal).toBeHidden();
-  await expect(altitude).toHaveText(initial);
-  await expect(drone).toBeVisible();
+  await expect(drone).toBeHidden();
   await addNotices(page);
+  await expandNotices(page);
   await expect(cards).toHaveCount(2);
   await cards.last().click();
   await expect(cards).toHaveCount(1);
@@ -123,7 +134,14 @@ test('simultaneous quests retain their own destinations and wheel and X only dis
     (await import(path)).useQuestStore().completed = ['gather', 'replicator', 'power'];
   });
   const journal = page.getByTestId('quest-journal');
+  await expandNotices(page);
   await expect(cards).toHaveCount(3);
+  // The fourth earned quest takes the first available slot. Don't wait for the shovel to expire.
+  await cards
+    .filter({ hasText: 'Craft your first shovel' })
+    .getByRole('button', { name: /Dismiss/ })
+    .click();
+  await expect(cards.filter({ hasText: 'Build your first wind generator' })).toHaveCount(1);
   const gather = cards.filter({ hasText: 'Gather your first feedstock' });
   await gather.hover();
   await page.mouse.wheel(-150, 0);
@@ -170,6 +188,7 @@ test.describe('Touch notices', () => {
       const path = '/src/stores/questStore.ts';
       (await import(path)).useQuestStore().completed = ['gather', 'replicator'];
     });
+    await expandNotices(page);
     await expect(cards.filter({ hasText: 'Gather your first feedstock' })).toHaveCount(1);
     await expect(cards.filter({ hasText: 'Deploy Terr-B' })).toHaveCount(1);
     await cards
@@ -212,6 +231,7 @@ test('a notification replaces a filtered journal and never claims XP on its own'
     const path = '/src/stores/questStore.ts';
     (await import(path)).useQuestStore().completed = ['gather', 'power'];
   });
+  await expandNotices(page);
   await expect(cards).toHaveCount(2);
   await cards
     .filter({ hasText: 'Gather your first feedstock' })

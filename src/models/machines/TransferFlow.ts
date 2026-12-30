@@ -1,5 +1,13 @@
 import { goalRoutes, type GoalRoute } from './GoalRoutes';
-import { goalInputs, goalReserve, settleGoalDelivery } from './GoalFreight';
+import {
+  goalBeltAllows,
+  goalIncoming,
+  goalInputs,
+  goalReserve,
+  settleGoalDelivery,
+  storageGoal,
+} from './GoalFreight';
+import { storageBalance } from './StorageGoals';
 import { refineryIntake, REFINERY } from './Refinery';
 import { buildInput, buildReserve, buildBelt } from './BuildFreight';
 import { DOME, MAT } from '../biology/Biosphere';
@@ -44,6 +52,8 @@ function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[]) 
   const d = state.buildFreight?.find((request) => buildBelt(request, line));
   const { from, to, item } = line;
   const source = state.units[from];
+  if (line.kind === 'belt' && !goalBeltAllows(state, line, item))
+    return { keep: line.reserve, supplied: true };
   const local =
     d || source?.goal?.remaining || source?.supplyFor || source?.automatic
       ? Math.max(buildReserve(source, item), goalInputs(source, item))
@@ -56,12 +66,12 @@ function beltLimits(state: ProductionState, line: SiteLine, goals: GoalRoute[]) 
     const matching = goals.filter((r) => r.to === to && r.item === item);
     const assigned = matching.filter((r) => r.from === from);
     if (assigned.length) {
-      const incoming = Object.values(state.units).reduce(
-        (count, u) =>
-          count + (u.destinationId === to && u.cargo?.itemId === item ? u.cargo.quantity : 0),
-        0
-      );
-      supplied = incoming >= assigned.reduce((sum, r) => sum + r.amount, 0);
+      const storage = storageGoal(source, item);
+      // Also keep the slots needed for other items already aboard a rover.
+      const balance = storage && storageBalance(state, storage, item);
+      const incoming = balance?.incoming ?? goalIncoming(state, to, item);
+      supplied =
+        balance?.needed === 0 || incoming >= assigned.reduce((sum, r) => sum + r.amount, 0);
     } else {
       // A mixed belt mustn't fill the hopper with unrelated output while
       // waiting for an ingredient. Keep explicit unrelated runs independent.

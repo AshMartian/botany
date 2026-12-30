@@ -124,7 +124,11 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
                 const r = e.getBoundingClientRect();
                 return r.width >= 44 && r.height >= 44;
               }),
-              compact: handle.width <= 110 && handle.height >= 44,
+              compact:
+                handle.width <= (nav ? 110 : 156) &&
+                handle.height >= 44 &&
+                handle.height <= 52 &&
+                !!document.querySelector('.touch-dock [aria-label="Open construction"]'),
               nearThumb:
                 innerHeight < innerWidth ||
                 Math.abs(

@@ -1,3 +1,4 @@
+import { checkTarget, refreshStorageGoal } from '@/models/machines/StorageGoals';
 import { goalRemovalBlock, stopGoal, validGoalRecipe } from '@/models/machines/ProductionGoals';
 import { finishBoreRecall, releaseBoreTruck } from '@/models/machines/BoreFreight';
 import { chargeSurveyAtStations, advanceFieldScouts } from '@/services/SurveyOperations';
@@ -25,6 +26,9 @@ import {
   allLines,
   planningSites,
   orderId,
+  reviseGround,
+  type GroundRepair,
+  type GroundChange,
   type ConstructionOrder,
   type Worksite,
 } from '@/models/machines/Worksite';
@@ -204,6 +208,7 @@ export const useProductionStore = defineStore('production', {
   state: () => ({
     data: newProduction(),
     siteMessages: {} as Record<string, string>,
+    siteGround: {} as Record<string, GroundChange | undefined>,
     ready: false,
     pending: 0,
     message: '',
@@ -240,12 +245,37 @@ export const useProductionStore = defineStore('production', {
         'Equip a Portable Scanner and press F in the field. Saved veins remain available here.';
       return false;
     },
+    async setStorageGoal(id: string, recipeId: string, depotId: string, target: number) {
+      return this.transact(({ production }) => {
+        const bench = this.site(id),
+          depot = this.site(depotId);
+        if (bench.blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
+        const recipe = CraftingRegistry.getById(recipeId);
+        if (!recipe || !validGoalRecipe(recipeId, useColonyStore().level))
+          throw Error('Choose an unlocked Replicator recipe.');
+        const unit = unitFor(production, id);
+        const g = unit.goal;
+        if ((g?.storage || g?.remaining) && (g.recipeId !== recipeId || !g.storage))
+          throw Error('Stop the current goal first.');
+        checkTarget(production, bench, depot, recipe.outputItemId, target);
+        unit.goal = {
+          recipeId,
+          batches: 1,
+          remaining: 1,
+          storage: { id: depot.id, target },
+          routes: [],
+          status: 'Checking stock',
+        };
+        refreshStorageGoal(production, id, unit.goal);
+        return 'Storage target set.';
+      });
+    },
     async setProductionGoal(id: string, recipeId?: string, batches = 1) {
       return this.transact(({ production }) => {
         if (this.site(id).blueprintId !== 'replicator_01') throw Error('Choose a Replicator.');
         const u = unitFor(production, id);
         if (recipeId === undefined) {
-          const active = u.goal?.remaining;
+          const active = u.goal?.storage || u.goal?.remaining;
           stopGoal(production, id);
           return active ? 'Goal stopped. Running batches finish.' : 'Goal cleared.';
         }
@@ -253,7 +283,7 @@ export const useProductionStore = defineStore('production', {
           throw Error('Choose an unlocked Replicator recipe.');
         if (!Number.isInteger(batches) || batches < 1 || batches > 100)
           throw Error('Choose 1–100 batches.');
-        if (u.goal?.remaining) throw Error('Stop your current goal first.');
+        if (u.goal?.remaining || u.goal?.storage) throw Error('Stop your current goal first.');
         u.goal = { recipeId, batches, remaining: batches, routes: [], status: 'Finding supplies' };
         return 'Production goal started.';
       });
@@ -302,7 +332,7 @@ export const useProductionStore = defineStore('production', {
     },
     canDismantle(id: string): boolean {
       const unit = this.data.units[id];
-      if (goalRemovalBlock(unit)) return false;
+      if (goalRemovalBlock(this.data, id)) return false;
       if (unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
         return false;
       const inTransit = stopInUse(this.data, id);
@@ -737,8 +767,8 @@ export const useProductionStore = defineStore('production', {
       };
       return (await this.supplyWorksite(id, line)) ? id : undefined;
     },
-    async supplyWorksite(id: string, initial?: Worksite | LineDraft) {
-      return this.transact((draft) => {
+    async supplyWorksite(id: string, initial?: Worksite | LineDraft, repair?: GroundRepair) {
+      const ok = await this.transact((draft) => {
         const state = draft.production;
         if (initial) {
           if (workAt(state, id)) throw Error('Site already planned.');
@@ -771,6 +801,20 @@ export const useProductionStore = defineStore('production', {
         }
         const site = workAt(state, id);
         if (!site || site.sealing) throw Error('Site changed.');
+        if (repair) {
+          if (initial || !('building' in site) || dockInUse(state, id))
+            throw Error('Wait for deliveries to finish.');
+          reviseGround(site, repair);
+          if (repair.action === 'level') return 'Leveling at ground height.';
+          if (repair.action === 'supply') {
+            const extra = repair.shown.extra;
+            payConstruction(draft, { regolith: extra });
+            site.delivered.regolith = (site.delivered.regolith ?? 0) + extra;
+            finishBuildFreight(state, useBuildingStore().placedBuildings);
+            return 'Fill delivered. Leveling ground.';
+          }
+          // A queued top-up uses the ordinary freight plan and existing site ID.
+        }
         const plan = this.worksitePlan(site, draft);
         if (plan.canScheduleSite && plan.planned.length) enqueueSupply(state, plan.planned);
         const request = {
@@ -802,6 +846,11 @@ export const useProductionStore = defineStore('production', {
         );
         return plan.issues[0] ?? 'Site queued.';
       });
+      if (ok && repair) {
+        delete this.siteGround[id];
+        delete this.siteMessages[id];
+      }
+      return ok;
     },
     async deliverWorksite(id: string, inventoryOnly = false) {
       return this.transact((draft) => {
@@ -828,7 +877,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async cancelWorksite(id: string) {
-      return this.transact((draft) => {
+      const ok = await this.transact((draft) => {
         const state = draft.production,
           site = workAt(state, id);
         if (!site || site.sealing) throw Error('Construction already finishing.');
@@ -840,6 +889,8 @@ export const useProductionStore = defineStore('production', {
         finishBuildFreight(state, useBuildingStore().placedBuildings);
         return 'Site removed. Delivered stock returned to pack.';
       });
+      if (ok) useBuildingStore().retireConstruction(id);
+      return ok;
     },
     async queueSupply(cost: Record<string, number>, auto = true) {
       return this.transact((draft) => {

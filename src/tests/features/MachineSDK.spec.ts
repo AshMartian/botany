@@ -366,7 +366,9 @@ describe('MachineMenu.vue', () => {
       'Station power'
     );
     expect(power).toHaveTextContent('Internal supply5 kW');
-    expect(power).toHaveTextContent('auxiliary');
+    // Manage shows capacity here. The active supply stays visible across tabs.
+    expect(power).not.toHaveTextContent('Power source');
+    expect(view.getByText('Power: auxiliary')).toBeVisible();
     await consoleTab('craft');
     expect(view.queryByRole('button', { name: /portable kits/i })).toBeNull();
     expect(view.getByTestId('recipe-card-craft_solar_cell')).toBeInTheDocument();
@@ -392,7 +394,8 @@ describe('MachineMenu.vue', () => {
     await consoleTab('manage');
     expect(
       within(view.getByRole('tabpanel', { name: 'Manage' })).getByLabelText('Station power')
-    ).toHaveTextContent('unpowered');
+    ).toHaveTextContent('Demand');
+    expect(view.getByText('Power: unpowered')).toBeVisible();
   });
   test('shares atomic explicit batch crafting across auxiliary and external power modes', async () => {
     const { view, buildings, machines } = await open(['replicator_01'], { iron: 6 });

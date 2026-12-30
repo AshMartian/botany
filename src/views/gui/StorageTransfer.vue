@@ -11,6 +11,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import IconSelect from './IconSelect.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import QuantityControl from './QuantityControl.vue';
+import StorageTargets from './StorageTargets.vue';
 import StockView from './StockView.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
@@ -344,6 +345,14 @@ function moveSelected() {
     />
     <template v-if="!arranging">
       <div class="feedback" data-testid="storage-transfer-hint">
+        <button
+          v-if="compact && hasSelection && (source === 'withdraw' ? !!stock[item] : !!selectedPack)"
+          type="button"
+          class="move-selected"
+          :disabled="saving || !limits[source] || (source === 'deposit' && !selectedPack)"
+          @click="moveSelected"
+        >{{ selectedMoveLabel }}</button>
+        <StorageTargets v-if="warehouse" :id="site.id" :selected="compact && !hasSelection ? undefined : item" />
         <button v-if="!compact" class="bulk" type="button" @click="bulk">
           <WorldBuildIcon name="transfer" />Bulk transfer
         </button>
@@ -357,10 +366,7 @@ function moveSelected() {
           }}</span>
         </template>
       </div>
-      <template v-if="compact">
-        <button v-if="hasSelection && (source === 'withdraw' ? !!stock[item] : !!selectedPack)" type="button" class="move-selected" :disabled="saving || !limits[source] || (source === 'deposit' && !selectedPack)" @click="moveSelected">{{ selectedMoveLabel }}</button>
-      </template>
-      <div v-else ref="controls" class="controls" role="group" aria-label="Bulk transfer">
+      <div v-if="!compact" ref="controls" class="controls" role="group" aria-label="Bulk transfer">
         <IconSelect
           :model-value="item"
           :label="compact ? 'Transfer item' : 'Resource'"
@@ -536,8 +542,16 @@ ul {
 }
 
 @media (max-height: 450px) {
-  .summary { padding-right: 50px; min-height: 44px; }
-  .group-trigger { position: absolute; right: 0; top: 0; display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 44px; min-width: 44px; padding: 4px; border: 1px solid #35546a; border-radius: 7px; background: #112e40; color: #d9eff8; font: 600 10px system-ui; }
+  .storage-transfer {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .storage-transfer > :not(.summary, .group-trigger) {
+    grid-column: 1 / -1;
+  }
+  .group-trigger {
+    align-self: start;
+    padding: 4px;
+  }
   .filter-current { display: none; }
 }
 .controls {

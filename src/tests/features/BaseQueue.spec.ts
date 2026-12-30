@@ -1,3 +1,5 @@
+import { Vector3 } from '@babylonjs/core';
+import { moveCost, moveIssue, moveBlueprint } from '@/models/machines/Relocation';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { setActivePinia, createPinia } from 'pinia';
@@ -240,3 +242,109 @@ it('pre-pays a run, protects both unfinished ends and refunds a cancelled reserv
   expect(inv.items.map((i) => [i.id, i.quantity])).toEqual([['wire', 2]]);
   expect(await p.cancelWorksite(from)).toBe(true);
 });
+
+it('rechecks a changed grade, keeps the paid bill on failure and refunds a top-up once', async () => {
+  setActivePinia(createPinia());
+  const player = 'site-fill';
+  usePlayerStore().setPlayerId(player);
+  const inv = useInventoryStore(),
+    p = useProductionStore();
+  await inv.initializeInventory(player);
+  await p.load();
+  const { a, from } = setup();
+  expect(await p.supplyWorksite(from, a)).toBe(true);
+  await inv.addItem(player, productionItem('regolith', 3));
+  expect(await p.deliverWorksite(from)).toBe(true);
+  const before = JSON.stringify(p.data.worksites?.[from]);
+  const shown = { extra: 2, levelY: -1 };
+  const apply = (now = shown) =>
+    p.supplyWorksite(from, undefined, { action: 'supply', shown, measure: () => now });
+  expect(await apply()).toBe(false);
+  expect(JSON.stringify(p.data.worksites?.[from])).toBe(before);
+  await inv.addItem(player, productionItem('regolith', 2));
+  expect(await apply({ ...shown, extra: 3 })).toBe(false);
+  expect(
+    await p.supplyWorksite(from, undefined, {
+      action: 'level',
+      shown,
+      measure: () => ({ ...shown, levelY: -2 }),
+    })
+  ).toBe(false);
+  expect(JSON.stringify(p.data.worksites?.[from])).toBe(before);
+  expect(await apply(), p.message).toBe(true);
+  await p.load();
+  expect(p.data.worksites?.[from]).toMatchObject({
+    fill: 2,
+    required: { regolith: 5 },
+    delivered: { regolith: 5 },
+  });
+  expect(await p.cancelWorksite(from)).toBe(true);
+  expect(await p.cancelWorksite(from)).toBe(false);
+  expect(inv.items.filter((i) => i.id === 'regolith').reduce((n, i) => n + i.quantity, 0)).toBe(5);
+});
+
+it('moves a partially delivered blueprint without losing rank, paid fill or freight', () => {
+  const { state, a, from, order } = setup();
+  a.required.regolith = 7;
+  a.fill = 4;
+  a.delivered.regolith = 5;
+  a.rank = 3;
+  startBuildFreight(state, [], {
+    siteId: from,
+    stores: [],
+    area: [from],
+    cost: a.required,
+    jobs: [],
+    pack: {},
+  });
+  const pose = {
+    position: { x: -5, y: 0, z: -9 },
+    globalPosition: { x: -5, y: 0, z: -9 },
+    rotation: a.building.rotation,
+  };
+  expect(moveCost(3, a)).toEqual({ Regolith: 2 });
+  moveBlueprint(state, a, 3, pose);
+  const saved = restoreProduction(JSON.parse(JSON.stringify(state)));
+  expect(saved.worksites?.[from]).toMatchObject({
+    rank: 3,
+    fill: 3,
+    delivered: { regolith: 6 },
+    required: { regolith: 6 },
+  });
+  expect(saved.buildFreight?.[0].cost.regolith).toBe(6);
+  expect(saved.lineSites?.[order.line.id].line.from).toBe(from);
+});
+it('keeps paid lines on a shorter move, and rejects extensions, occupied supports and loaded trucks', () => {
+  const { state, a, b, from, order } = setup();
+  const move = { id: from, planned: true };
+  expect(moveIssue(state, [], move, origin, { x: -4, z: -9 })).toBe('');
+  expect(moveIssue(state, [], move, origin, new Vector3(-35, 0, -9))).toBeTruthy();
+  const truck = unitFor(state, 'truck');
+  truck.destinationId = from;
+  truck.cargo = { itemId: 'regolith', quantity: 1, remaining: 1 };
+  expect(moveIssue(state, [], move, origin)).toMatch(/truck/);
+  delete state.units.truck;
+  delete state.worksites;
+  const live = [a.building, b.building];
+  b.building.foundationId = from;
+  expect(moveIssue(state, live, { id: from, planned: false }, origin)).toMatch(/supported/);
+  delete b.building.foundationId;
+  a.building.position = { x: -4, y: 0, z: -9 };
+  order.delivered = { ...order.required };
+  commissionLines(state, live, origin);
+  expect(state.lines?.[0].id).toBe(order.line.id);
+});
+
+it.each(['wire', 'pipe', 'belt'] as const)(
+  'uses the engine hit position for a paid %s when moving a finished structure',
+  (kind) => {
+    const { state, a, b, from, order } = setup(kind);
+    delete state.worksites;
+    delete state.lineSites;
+    state.lines = [order.line];
+    const move = { id: from, planned: false };
+    const live = [a.building, b.building];
+    expect(moveIssue(state, live, move, origin, new Vector3(-5, 0, -9))).toBe('');
+    expect(moveIssue(state, live, move, origin, new Vector3(-14, 0, -9))).toMatch(/closer|Shorten/);
+  }
+);
