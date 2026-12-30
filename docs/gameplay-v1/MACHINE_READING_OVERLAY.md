@@ -23,3 +23,7 @@ A WebKit regression prevents a touch release followed by its mouse-style compati
 The notification regression also verifies a no-room reading defers its quest for 20 seconds, then gives it its full visible lifetime after the reading closes. Physical iPad performance and broader resource progression are not certified by these checks.
 
 Evidence is retained locally under `playtest-results/tool-overlay-layering/`, outside the commit.
+
+Independent Astra review: **Pass** for the bounded tool/readout task across desktop, WebKit tablet, phone, compact and landscape. The review inspected rendered default/busy/escape states, three whys, physical input counts and six-row visual inventories. Final relevant units: 39 passed. Browser coverage: all five actual-game profiles passed; corrected WebKit fixture setup passed both affected cases. Failed predecessors remain separate in the evidence.
+
+Known adjacent debt: the unchanged 54px desktop action face exceeds the ordinary density guide. The compact progression hit strip overlaps part of the empty-hand hotbar and was reported to the XP coordinator. This is not an all-HUD approval.

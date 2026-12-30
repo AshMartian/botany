@@ -122,7 +122,7 @@ it('reserves fill capacity without making pending water available to irrigation'
     { id: 'pump', blueprintId: 'water_extractor_01', position: { x: 0, y: 0, z: 0 } },
     tank,
   ];
-  const routes = routeWater(sites, {}, 1, {}, { tank: 22 }, 1, true, {}, undefined, { tank: 2 });
+  const routes = routeWater(sites, {}, 1, {}, { tank: 94 }, 1, true, {}, undefined, { tank: 2 });
   expect(routes.get('pump')?.drawn).toBe(0);
   expect(routes.get('tank')?.storedDelta).toBe(0);
 });

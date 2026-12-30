@@ -2,11 +2,17 @@ import { test, expect } from '@playwright/test';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
 import { writeFileSync } from 'node:fs';
 test('feedback stays inside its action row and below tool settings', async ({ page }, info) => {
-  await page.goto('/tests/fixtures/tool-overlay-layering.html');
+  await page.goto(
+    '/tests/fixtures/tool-overlay-layering.html?touch=' + (info.project.use.hasTouch ? '1' : '0')
+  );
   const tool = page.getByRole('complementary', { name: 'Tool settings' }),
     row = page.getByRole('group', { name: 'Target actions', exact: true });
   await expect(tool).toBeVisible();
-  if (info.project.use.hasTouch) await tool.locator('.tool-title').tap();
+  const title = tool.locator('.tool-title');
+  if ((await title.getAttribute('aria-expanded')) === 'false') {
+    if (info.project.use.hasTouch) await title.tap();
+    else await title.click();
+  }
   await expect(tool.getByRole('slider', { name: 'Dig radius' })).toBeVisible();
   await expect(row).toBeVisible();
   const measure = async () =>
@@ -24,7 +30,15 @@ test('feedback stays inside its action row and below tool settings', async ({ pa
       };
     });
   const bounds = await measure();
-  console.log(JSON.stringify(bounds));
+  console.log(
+    JSON.stringify({
+      ...bounds,
+      fixtureTouch: await page.evaluate(() => ({
+        maxTouchPoints: navigator.maxTouchPoints,
+        mode: new URLSearchParams(location.search).get('touch'),
+      })),
+    })
+  );
   expect(bounds.row.y).toBeGreaterThanOrEqual(bounds.tool.y + bounds.tool.h);
   expect(bounds.feedback.y).toBeGreaterThanOrEqual(bounds.button.y);
   expect(bounds.feedback.y + bounds.feedback.h).toBeLessThanOrEqual(
@@ -404,10 +418,16 @@ test('actual game preserves radius and unobscured controls through cooldown and 
 });
 
 test('machine readings float beside the target outside the tool dock', async ({ page }, info) => {
-  await page.goto('/tests/fixtures/tool-overlay-layering.html');
+  await page.goto(
+    '/tests/fixtures/tool-overlay-layering.html?touch=' + (info.project.use.hasTouch ? '1' : '0')
+  );
   const tool = page.getByRole('complementary', { name: 'Tool settings' });
   await expect(tool).toBeVisible();
-  if (info.project.use.hasTouch) await tool.locator('.tool-title').tap();
+  const title = tool.locator('.tool-title');
+  if ((await title.getAttribute('aria-expanded')) === 'false') {
+    if (info.project.use.hasTouch) await title.tap();
+    else await title.click();
+  }
   await page.evaluate(() => (window as any).overlayFixture.mode('machine'));
   const glance = page.getByTestId('machine-glance');
   await expect(glance).toBeVisible();

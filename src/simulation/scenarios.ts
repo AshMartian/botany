@@ -193,14 +193,14 @@ const dryLensExhaustion: SimScenario = {
 
     const after = survey({ x: ice.x, z: ice.z }, sim.colony.data.spent);
     const stored = tank.id ? (sim.colony.data.stored[tank.id] ?? 0) : 0;
-    if (after.left > 0.01 && stored < 23.99) {
+    if (after.left > 0.01 && stored < 95.99) {
       sim.recordFinding(
         'water-extraction-stalled',
         'warning',
         `Ice still had ${after.left.toFixed(2)} L left while tank held only ${stored.toFixed(2)} L.`
       );
     }
-    if (stored > Math.min(24, ice.capacity) + 1e-4) {
+    if (stored > Math.min(96, ice.capacity) + 1e-4) {
       sim.recordFinding(
         'water-duplicated',
         'error',

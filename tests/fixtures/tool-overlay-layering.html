@@ -39,7 +39,8 @@
         inv = useInventoryStore(),
         player = usePlayerStore();
       app.isWorldLoading = false;
-      app.isMobile = navigator.maxTouchPoints > 0;
+      const touch = new URLSearchParams(location.search).get('touch');
+      app.isMobile = touch === null ? navigator.maxTouchPoints > 0 : touch === '1';
       app.touchControls = app.isMobile;
       player.setPlayerId('overlay-fixture');
       await inv.initializeInventory('overlay-fixture');

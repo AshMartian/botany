@@ -77,13 +77,13 @@ it('distinguishes bottles, committed liquid and reserved refill space before eit
     c = useColonyStore(),
     inv = useInventoryStore();
   inv.items = planInventoryAddition([], productionItem('water', 8), inv.maxInventorySize).items;
-  c.data.stored[tank.id] = 18;
+  c.data.stored[tank.id] = 90;
   p.data.waterCredits = {
     pending: { id: 'pending', tankId: tank.id, litres: 4, status: 'pending' },
   };
   const transfer = vi.spyOn(useUtilityStore(), 'transfer').mockResolvedValue(true);
   const view = setupWater();
-  expect((view.getByLabelText('Available tank water') as HTMLProgressElement).value).toBe(18);
+  expect((view.getByLabelText('Available tank water') as HTMLProgressElement).value).toBe(90);
   await fireEvent.click(view.getByRole('button', { name: 'Increase Litres by 5' }));
   expect((view.getByTestId('water-litres') as HTMLInputElement).value).toBe('6');
   expect(view.getByTestId('water-fill').hasAttribute('disabled')).toBe(true);

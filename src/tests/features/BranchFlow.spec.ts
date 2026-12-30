@@ -68,14 +68,18 @@ it('allocates actual water into two tanks and redistributes when one is full', (
     flow = waterSpans(c);
   expect(flow('j', 'a')).toBeCloseTo(4.5);
   expect(flow('j', 'b')).toBeCloseTo(1.5);
-  expect(step(24).get('b')?.storedDelta).toBeCloseTo(0.1);
+  expect(step(96).get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split = { weight: 25, priority: 2 };
   expect(step().get('b')?.storedDelta).toBeCloseTo(0.1);
   lines[2].split.weight = 0;
-  expect(step(24).get('pump')?.drawn).toBe(0);
+  expect(step(96).get('pump')?.drawn).toBe(0);
 });
 it('balances connected tanks without inventing water and respects closed branches and reserved space', () => {
-  const sites = [site('a', TANK, 0), site('j', PIPE, 30), site('b', TANK, 60)];
+  const sites = [
+    site('a', TANK, 0),
+    site('j', PIPE, 30),
+    { ...site('b', TANK, 60), upgradeLevel: 1 },
+  ];
   const lines = [
     line('pipe', 'a', 'j', undefined, 'water'),
     line('pipe', 'j', 'b', undefined, 'water'),
@@ -87,7 +91,7 @@ it('balances connected tanks without inventing water and respects closed branche
     stored.b += c.get('b')!.storedDelta;
     expect(stored.a + stored.b).toBeCloseTo(20);
   }
-  expect(stored.a / 24).toBeCloseTo(stored.b / 20);
+  expect(stored.a / 96).toBeCloseTo(stored.b / 236);
   lines[1].split = { weight: 0, priority: 1 };
   const closed = routeWater(
     sites,
