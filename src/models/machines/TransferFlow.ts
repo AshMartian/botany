@@ -339,7 +339,9 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     const src = state.units[from]?.stock,
       b = live.get(to);
     const key = (id: string) => JSON.stringify([id, item]);
-    const { keep, supplied } = beltLimits(state, line.auto ? { ...line, item } : line, goals);
+    const { keep, supplied } = gasPipe(line)
+      ? { keep: line.reserve, supplied: false }
+      : beltLimits(state, line.auto ? { ...line, item } : line, goals);
     if (supplied) {
       line.status = 'Input supplied';
       line.drive = 0;

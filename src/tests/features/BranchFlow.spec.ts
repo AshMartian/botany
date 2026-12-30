@@ -14,6 +14,7 @@ import { previewEnergy, dispatchFactoryEnergy } from '@/models/machines/FactoryE
 import { distribute, percentages } from '@/models/machines/BranchFlow';
 import {
   transferFlow,
+  advanceTransfers,
   productionPower,
   beltItem,
   autoBeltWait,
@@ -201,6 +202,19 @@ it.each(['oxygen', 'hydrogen', 'methane'])(
     expect(state.units.b.stock[item]).toBe(1);
   }
 );
+it('does not apply a receiving factory goal as a reverse gas source reserve', () => {
+  const sites = [site('a'), site('b')];
+  const state = newProduction();
+  state.lines = [line('pipe', 'a', 'b', undefined, 'hydrogen')];
+  unitFor(state, 'a').goal = {
+    recipeId: 'synthesize_methane', batches: 1, remaining: 1, routes: [],
+  };
+  unitFor(state, 'b').stock.hydrogen = 1;
+  const live = new Map(sites.map((s) => [s.id, s]));
+  for (let i = 0; i < 8; i++) advanceTransfers(state, live, () => 1, 1);
+  expect(state.units.a.stock.hydrogen).toBe(1);
+  expect(state.units.b.stock.hydrogen).toBe(0);
+});
 it('respects gas direction locks and closed reverse branches', () => {
   const sites = [site('a'), site('j', PIPE), site('b')];
   const state = newProduction();
