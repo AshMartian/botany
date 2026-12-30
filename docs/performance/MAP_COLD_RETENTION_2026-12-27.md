@@ -28,14 +28,14 @@ The immediate blocker is losing recognizable terrain while navigating, or mistak
 
 The input sequence remains M/Atlas → zoom or Inspect → pan/zoom → Return to player if needed → Escape/Close. First-use waits are separate from clicks. Repeat refinement adds zero inputs. Recovery uses one tap on Open surface survey; a trusted-click counter verifies that activation. Continuous wheel/pinch, close/reopen and failure fixtures are separate cases. Fault-injected timings are excluded from performance observations. Construction/payment/world undo are outside this map milestone.
 
-| Inventory | Observed evidence and decision |
-| --- | --- |
-| Text | Existing globe/legend/water prose remains dense; no new explanatory blocks or repeated quality controls are added. Optional prose consolidation is existing debt. |
-| Buttons | Measured atlas/zoom faces are 44 CSS px with valid hit centers. Preserve those targets. |
-| Stacks | Two direct zoom commands, recenter and close remain; no quality/apply stack. |
-| Navigation | Zoom remains the single globe/surface transition. Existing duplicate Locate/Return-to-player wording is unrelated debt. |
-| Space | The canvas keeps its existing viewport area; refinement and excavation need no extra panel. Constrained touch evidence includes the surrounding HUD/sidebar. |
-| Noise/reuse | Native terrain, CSG, shared palette and existing controls are reused. Actual round/irregular cut geometry replaces false rectangular missing-sector shapes. |
+| Inventory   | Observed evidence and decision                                                                                                                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Text        | Existing globe/legend/water prose remains dense; no new explanatory blocks or repeated quality controls are added. Optional prose consolidation is existing debt. |
+| Buttons     | Measured atlas/zoom faces are 44 CSS px with valid hit centers. Preserve those targets.                                                                           |
+| Stacks      | Two direct zoom commands, recenter and close remain; no quality/apply stack.                                                                                      |
+| Navigation  | Zoom remains the single globe/surface transition. Existing duplicate Locate/Return-to-player wording is unrelated debt.                                           |
+| Space       | The canvas keeps its existing viewport area; refinement and excavation need no extra panel. Constrained touch evidence includes the surrounding HUD/sidebar.      |
+| Noise/reuse | Native terrain, CSG, shared palette and existing controls are reused. Actual round/irregular cut geometry replaces false rectangular missing-sector shapes.       |
 
 Independent reviewer: `/root/map_ui_audit`. Initial review identified the whole-viewport edge hole and failed-renderer recovery gap; both are addressed and regression-covered. Final rendered/recovery/gesture verdict is recorded with the final gates rather than inferred from unit success.
 
@@ -51,4 +51,26 @@ The fixed-input v2 runner's host-activity, CPU-reference, foreground-clock, clea
 
 ## Final gates
 
-Final candidate runtime: `1660e69bc90b525e0b47bf1bcd12845a52fae2f7`, built with production `resources/`. Build dirty flag reflects QA-only edits during build; runtime files were committed and unchanged. Navigation: 280 cases passed in the combined run; the single new native-budget compatibility failure was corrected, and both affected suites pass22/22 with unchanged assertions. Type checking passes and targeted runtime lint has zero errors (nine warnings). Nine QA-script tests pass. Final production, visual, recovery and served revision results are appended after execution.
+The validated map runtime is `b236022`; production artifact is `final-20261230/recovery-final-build` (entry `assets/index-CNUNXtIN.js`). Map/navigation modules and both Vue map layers remain byte-identical after integrating current local main's production goals, ARM delivery and construction loop. The normal publisher validates/builds the combined main; merged/served identities and actual-host results belong to the external validation summary.
+
+- All 283 navigation tests across 51 files pass. Focused source/invalidation/lifecycle checks pass 33/33, including deferred shader readiness. Corrected initialization/transition checks pass 11/11. Combined TypeScript passes after adding the existing renderer probe's missing declaration; runtime lint has no errors.
+- The unchanged normal-path matrix passes all four native/page-CPU 4.2 mouse/touch profiles for warm/cold viewing, pan, actual cross-LOD retention and bounds. Ordinary Dig/F exact height/RGBA reload and desktop/touch saved-CSG floor/reload also pass. The initial run retained one demonstrated fallback-banner failure; it was stopped before repeating that known failure on the old artifact. It is not described as a green whole-suite run.
+- On the corrected artifact, six production cases pass: desktop and CPU 4.2 touch floor/reload, allocation failure→one fallback tap→working zoom→close/fresh reopen, and close-before-ready cancellation→fresh reopen. The banner is removed on successful fallback; the failed canvas loses active/backdrop/caption and keyboard focusability.
+- Existing continuous gesture tests pass 3/3, with one intentional desktop-only pinch skip covered by touch. Both fingers remain down across the handoff. Destination/waypoint and body-position assertions remain unchanged.
+- Real-source saved-habitat wheel replay passes with zero page errors. The footprint, entrance and body marker stay coherent; full viewport coverage and globe return pass. Return to player intentionally recenters the close shot. Independent rendered review is **Pass for the bounded map changes**. Forty-four-pixel touch controls and valid hit centers are confirmed.
+- Nine QA-script tests pass. The original trace-writing failure and incompatible/throttled GL observations remain retained. The large exact pixel assertions now run in their own trace-off project, preserving all assertions and screenshots; other projects retain traces.
+
+Final evidence uses `/home/ash/.codex/visualizations/2026/12/21/01a299b7-c263-76b3-9ba8-8293a8f9a589/map-validation-20261230/` after the external QA writer reported ENOSPC despite available volume space. `functional/` retains the original failure and successful normal paths; `corrected-recovery/`, `corrected-recovery-gestures/` and `real-base/` contain the corrected exact-build evidence and DOM inventories.
+
+Nonblocking visual limits remain: loaded terrain can show a rectangular change in grain/detail against surrounding imagery. This is not an uncovered gap; uniformly seamless source-detail blending is not claimed. The compact phone capture hides its minimap, so desktop minimap and touch atlas/3D rendering are visually verified, while a visible compact-phone minimap is not. Existing duplicate recenter controls and repeated legend/water prose remain separate layout debt. No physical-iPad certification, accepted cold-budget clearance or calibrated baseline promotion is claimed.
+
+Run against an already-built artifact; no source server or shared-job pause is needed:
+
+```sh
+LIVE_MAP_QA_URL=http://127.0.0.1:4491 \
+LIVE_MAP_QA_OUTPUT=/mnt/sammy/code/.codex-map-cold-20261227/qa-repeat \
+LIVE_MAP_HEADLESS=1 LIVE_MAP_ANGLE=gl-egl LIVE_MAP_EXPECT_HARDWARE=1 \
+npx playwright test -c playwright.live-map.config.ts
+```
+
+Use `playwright.live-map-gestures.config.ts` for the existing uninterrupted pinch/wheel cases. Headed/default GL remain available by omitting the backend overrides. A different backend or browser must be recorded as a different performance environment; flags never substitute for the actual renderer probe.
