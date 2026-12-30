@@ -771,6 +771,9 @@ onMounted(async () => {
     updateSites();
   } catch {
     if (disposed) return;
+    renderer?.dispose();
+    renderer = null;
+    rendererReady.value = false;
     renderError.value = 'The 3D globe could not start on this device.';
   }
   await terrain.loadAtlasPatches();

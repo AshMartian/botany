@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { render, waitFor } from '@testing-library/vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
 import OrbitalMap from '@/views/gui/OrbitalMap.vue';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
@@ -10,6 +10,8 @@ const renderer = vi.hoisted(() => ({
   focus: vi.fn(),
   setSites: vi.fn(),
   dispose: vi.fn(),
+  getGroundView: vi.fn(),
+  setGroundView: vi.fn(),
 }));
 vi.mock('@/models/navigation/PlanetRenderer', () => ({
   default: class {
@@ -33,11 +35,22 @@ vi.mock('@/models/navigation/PlanetRenderer', () => ({
       renderer.dispose();
     }
     getGroundView() {
-      return { point: { x: 0, z: 0 }, span: 768 };
+      return renderer.getGroundView();
+    }
+    setGroundView(...args: unknown[]) {
+      renderer.setGroundView(...args);
     }
   },
 }));
-vi.mock('@/views/gui/SurfaceSurvey.vue', () => ({ default: { template: '<div />' } }));
+vi.mock('@/views/gui/SurfaceSurvey.vue', () => ({
+  default: {
+    mounted() {
+      (this as any).$emit('ready');
+    },
+    methods: { prepareView: () => Promise.resolve(), getSpan: () => 64 },
+    template: '<div data-testid="fallback-surface" />',
+  },
+}));
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
@@ -46,6 +59,9 @@ beforeEach(() => {
   renderer.focus.mockClear();
   renderer.setSites.mockClear();
   renderer.dispose.mockClear();
+  renderer.getGroundView.mockReset();
+  renderer.getGroundView.mockReturnValue({ point: { x: 0, z: 0 }, span: 768 });
+  renderer.setGroundView.mockReset();
 });
 afterEach(() => {
   renderer.ready = undefined;
@@ -104,4 +120,34 @@ it('reports a live deferred initialization failure, but not a failure after clos
   await Promise.resolve();
   await Promise.resolve();
   expect(renderer.dispose).toHaveBeenCalledTimes(2);
+});
+
+it('disarms a failed renderer so the 2D fallback and close/reopen do not touch disposed camera state', async () => {
+  let reject!: (error: Error) => void;
+  renderer.ready = new Promise((_resolve, r) => {
+    reject = r;
+  });
+  const view = render(OrbitalMap);
+  renderer.getGroundView.mockImplementation(() => {
+    throw new Error('Disposed camera');
+  });
+  renderer.setGroundView.mockImplementation(() => {
+    throw new Error('Disposed camera');
+  });
+  reject(new Error('Deferred allocation failed'));
+  await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
+  await fireEvent.click(view.getByRole('button', { name: 'Open surface survey' }));
+  await waitFor(() =>
+    expect(view.getByTestId('fallback-surface').getAttribute('aria-hidden')).toBe('false')
+  );
+  expect(renderer.getGroundView).not.toHaveBeenCalled();
+  expect(renderer.setGroundView).not.toHaveBeenCalled();
+  view.unmount();
+  renderer.ready = Promise.resolve(true);
+  renderer.getGroundView.mockReturnValue({ point: { x: 0, z: 0 }, span: 768 });
+  renderer.setGroundView.mockReset();
+  const reopened = render(OrbitalMap);
+  await waitFor(() => expect(renderer.focus).toHaveBeenCalledOnce());
+  expect(reopened.queryByRole('alert')).toBeNull();
+  reopened.unmount();
 });
