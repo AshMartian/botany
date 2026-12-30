@@ -71,9 +71,17 @@ watch(unlocked, (current, previous) => {
 
 const stack = ref<HTMLElement>();
 const slots = ref(3);
-// Keep recording achievements in the cab. Give them a full display
-// interval when the player returns to the walking HUD.
-const shown = computed(() => (props.defer ? [] : notices.queue.slice(0, slots.value)));
+// Preserve each quest destination and its full reading time while building.
+const expanded = ref(false);
+watch(
+  () => props.defer || notices.queue.length < 2,
+  (reset) => {
+    if (reset) expanded.value = false;
+  }
+);
+const shown = computed(() =>
+  props.defer ? [] : notices.queue.slice(0, expanded.value ? slots.value : Math.min(1, slots.value))
+);
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 // Start each clock when a slot becomes available, including on small screens.
 onBeforeUnmount(() => {
@@ -111,7 +119,11 @@ function position() {
     slots.value = 0;
     return;
   }
-  const rects = Array.from(document.querySelectorAll(obstacles), (node) =>
+  // Leave a clear path from the inspected model to its label and neighbours.
+  // A toast crossing a leader takes the pointer off the map and ends the hover.
+  const targets =
+    '.world .flow-toggle, .world-flow .flow-card, .world-flow .leaders g, #drone-blockage, .world .pin:is(.lit,.linked), .world .leaders g:is(.lit,.linked)';
+  const rects = Array.from(document.querySelectorAll(obstacles + ', ' + targets), (node) =>
     node.getBoundingClientRect()
   ).filter((r) => r.width && r.height);
   // The SVG covers the whole scene. Reserve the actual ring plus headroom
@@ -123,6 +135,12 @@ function position() {
   }
   const w = el.offsetWidth,
     h = window.innerHeight;
+  // Use the space above Flow on a phone so notices never interrupt a
+  // crossing between a building and a linked label. Leave extras queued.
+  const portrait = window.innerWidth <= 580 && document.querySelector('.world [data-drone-focus]');
+  const flow = portrait && document.querySelector('.world .flow-toggle')?.getBoundingClientRect();
+  if (flow && flow.width) rects.push(new DOMRect(0, flow.top, window.innerWidth, h - flow.top));
+  const limit = portrait ? 1 : 3;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
   // Use the visible strip of world above a portrait journal sheet.
   const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
@@ -152,13 +170,13 @@ function position() {
       4,
       ...blocks.filter((r) => r.bottom <= h - bottom).map((r) => r.bottom + 6)
     );
-    const capacity = Math.min(3, Math.floor((h - bottom - top + 6) / 56));
+    const capacity = Math.min(limit, Math.floor((h - bottom - top + 6) / 56));
     return { left, bottom, capacity };
   });
   const best = candidates.sort(
     (a, b) =>
-      Math.min(3, notices.queue.length, b.capacity) -
-        Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
+      Math.min(limit, notices.queue.length, b.capacity) -
+        Math.min(limit, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
   // Wait for a free lane instead of covering the preview or a full-height inspector.
   const canDefer =
@@ -186,7 +204,7 @@ watch(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['open'],
+      attributeFilter: ['open', 'data-drone-focus'],
     });
     observeObstacles();
     const interval = setInterval(position, 180);
@@ -211,9 +229,9 @@ watch(
       data-testid="notifications"
     >
       <article
-        v-for="n in shown"
+        v-for="(n, index) in shown"
         :key="n.id"
-        :class="n.kind"
+        :class="[n.kind, { grouped: index === 0 && notices.queue.length > 1 && slots > 1 }]"
         :data-notice="n.kind"
         v-notice-dismiss="{ activate: () => activate(n), dismiss: () => notices.dismiss(n.id) }"
         @contextmenu.prevent.stop
@@ -234,6 +252,18 @@ watch(
             ><strong>{{ n.title }}</strong
             ><span class="detail">{{ n.detail }}</span></span
           >
+        </button>
+        <button
+          v-if="index === 0 && notices.queue.length > 1 && slots > 1"
+          type="button"
+          :aria-expanded="expanded"
+          :aria-label="expanded ? 'Collapse notices' : 'Show queued notices'"
+          @pointerdown.stop
+          @mousedown.stop
+          @touchstart.stop
+          @click.stop="expanded = !expanded"
+        >
+          {{ expanded ? '−' : '+' + (notices.queue.length - 1) }}
         </button>
         <button
           type="button"
@@ -286,6 +316,13 @@ article {
   border-radius: 9px;
   box-shadow: 0 3px 10px #00152155;
   animation: expire 10s linear both;
+}
+article.grouped {
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+}
+article.grouped [aria-expanded] {
+  color: var(--accent);
+  background: #18394c;
 }
 .quest {
   --accent: #88edbb;

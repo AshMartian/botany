@@ -20,8 +20,22 @@ function finitePoint(point: VolumePoint): boolean {
   );
 }
 
-/** Stable strokes are indexed by the machine's persisted next-stroke cursor. */
-export function oreWorkStrokes(source: VolumePoint, deposit: OreDeposit): OreWorkStroke[] {
+// Every vein uses the same centre-out order, truncated at its own radius.
+const sortedOffsets = (() => {
+  const offsets: Array<{ x: number; y: number; z: number; distance: number }> = [];
+  for (const x of MINING_OFFSETS)
+    for (const y of MINING_OFFSETS)
+      for (const z of MINING_OFFSETS) {
+        const distance = Math.hypot(x, y, z);
+        offsets.push({ x, y, z, distance });
+      }
+  offsets.sort((a, b) => a.distance - b.distance || a.x - b.x || a.y - b.y || a.z - b.z);
+  return offsets;
+})();
+
+/** The rig and cutter read the same indexed workface without allocating all
+ * strokes every time a frame is rendered. */
+export function oreWorkPlan(source: VolumePoint, deposit: OreDeposit) {
   if (
     !finitePoint(source) ||
     !deposit ||
@@ -51,38 +65,46 @@ export function oreWorkStrokes(source: VolumePoint, deposit: OreDeposit): OreWor
     deposit.center.z - start.z
   );
   const steps = Math.max(1, Math.ceil(distance / ACCESS_SPACING));
-  const strokes: OreWorkStroke[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    strokes.push({
-      center: {
-        x: start.x + (deposit.center.x - start.x) * t,
-        y: start.y + (deposit.center.y - start.y) * t,
-        z: start.z + (deposit.center.z - start.z) * t,
-      },
-      radius: 1.4,
-      phase: 'access',
-    });
-  }
-  const offsets: Array<{ x: number; y: number; z: number; distance: number }> = [];
-  for (const x of MINING_OFFSETS)
-    for (const y of MINING_OFFSETS)
-      for (const z of MINING_OFFSETS) {
-        const distance = Math.hypot(x, y, z);
-        if (distance <= deposit.radius + 0.8) offsets.push({ x, y, z, distance });
+  const firstOutside = sortedOffsets.findIndex((offset) => offset.distance > deposit.radius + 0.8);
+  const length = steps + 1 + (firstOutside < 0 ? sortedOffsets.length : firstOutside);
+  if (length > ORE_WORK_MAX_STROKES) throw new Error('Ore work order exceeds its stroke budget.');
+  return {
+    mouth: start,
+    length,
+    stroke(i: number): OreWorkStroke | undefined {
+      if (!Number.isSafeInteger(i) || i < 0 || i >= length) return;
+      if (i <= steps) {
+        const t = i / steps;
+        return {
+          center: {
+            x: start.x + (deposit.center.x - start.x) * t,
+            y: start.y + (deposit.center.y - start.y) * t,
+            z: start.z + (deposit.center.z - start.z) * t,
+          },
+          radius: 1.4,
+          phase: 'access',
+        };
       }
-  offsets.sort((a, b) => a.distance - b.distance || a.x - b.x || a.y - b.y || a.z - b.z);
-  for (const offset of offsets)
-    strokes.push({
-      center: {
-        x: deposit.center.x + offset.x,
-        y: deposit.center.y + offset.y,
-        z: deposit.center.z + offset.z,
-      },
-      radius: 1.35,
-      phase: 'ore',
-    });
-  if (strokes.length > ORE_WORK_MAX_STROKES)
-    throw new Error('Ore work order exceeds its stroke budget.');
+      const offset = sortedOffsets[i - steps - 1];
+      return {
+        center: {
+          x: deposit.center.x + offset.x,
+          y: deposit.center.y + offset.y,
+          z: deposit.center.z + offset.z,
+        },
+        radius: 1.35,
+        phase: 'ore',
+      };
+    },
+  };
+}
+
+export function oreWorkStrokes(source: VolumePoint, deposit: OreDeposit): OreWorkStroke[] {
+  const plan = oreWorkPlan(source, deposit);
+  const strokes: OreWorkStroke[] = [];
+  for (let i = 0; i < plan.length; i++) {
+    const stroke = plan.stroke(i);
+    if (stroke) strokes.push(stroke);
+  }
   return strokes;
 }

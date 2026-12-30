@@ -97,9 +97,9 @@
             class="mode-tab"
             :class="{ active: activeTab === 'plan' }"
             :aria-selected="activeTab === 'plan'"
-            v-if="!buildingStore.worldBuild"
+            v-if="!buildingStore.worldBuild || activeTab === 'build'"
             data-testid="tab-plan"
-            @click="plan.open()"
+            @click="sitePlan"
           >
             <WorldBuildIcon name="plan" />
             Site Plan
@@ -372,7 +372,7 @@
                     class="action-button place-button"
                     :disabled="materials.pending || buildingStore.isPlacementPending"
                     :data-testid="`${canPlaceOnFoot(blueprint.id) ? 'preview' : 'place'}-button-${blueprint.id}`"
-                    @click="buildingStore.openConstruction(blueprint.id)"
+                    @click="previewInDrone(blueprint.id)"
                   >
                     <WorldBuildIcon name="drone" /> Build in 3D
                   </button>
@@ -612,6 +612,12 @@ const dismissFeedback = () => {
 };
 
 const placeFromCatalog = (blueprintId: string) => {
+  // Explicitly switching to a different active tool replaces its preview.
+  if (
+    buildingStore.worldBuild &&
+    (buildingStore.selectedBlueprintId !== blueprintId || buildingStore.worldBuild.moving)
+  )
+    buildingStore.exitWorldBuild();
   // The catalog supports a funded shoulder preview of a configured design.
   // Only compact starters can also switch cameras with an existing ghost.
   if (!canPlaceOnFoot(blueprintId)) {
@@ -624,11 +630,18 @@ const placeFromCatalog = (blueprintId: string) => {
   }
 };
 
-// Crafting is a temporary drawer while flying. Returning keeps the draft,
-// held kit and camera, whereas opening the full catalog ends the drone session.
+// Browsing must not cancel a kit, a custom outline or a placement in progress.
 function openCatalog() {
-  if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
   buildingStore.activeTab = 'build';
+}
+function previewInDrone(id: string) {
+  if (!buildingStore.worldBuild) return buildingStore.openConstruction(id);
+  buildingStore.worldBuild.catalogChoice = id;
+  closeMenu();
+}
+function sitePlan() {
+  if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
+  plan.open();
 }
 function returnToWorld() {
   if (buildingStore.worldBuild) closeMenu();

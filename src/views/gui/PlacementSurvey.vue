@@ -36,6 +36,8 @@ const stock = computed(() => {
   const aim = colony.aim ?? buildings.worldAim;
   if (!buildings.isPlacing || !aim) return '';
   if (buildings.selectedBlueprintId === EXTRACTOR) {
+    if (colony.data.waterFrameBroken)
+      return 'Water survey unavailable · restore the water coordinates.';
     const ice = colony.surveyWater(aim);
     const known = production.data.surveyEquipment?.waterSignals ?? {};
     const cells = [];

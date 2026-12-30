@@ -223,3 +223,26 @@ it('keeps immutable excavation-sector heights and shared border vertices unchang
   expect(positions[index(62, 64) + 1]).toBe(12);
   expect(useProductionStore().data.excavation?.patches.sector.heights).toEqual(heights);
 });
+
+it('quotes the same fill after a short move as the vacated terrain requires', () => {
+  const terrain = TerrainModificationManager.getInstance();
+  const x = center + 1;
+  const placed = useBuildingStore().placedBuildings;
+  const protectedQuote = terrain.previewFlattenAtPoint('0_0', x, center, 11, 2, 4.5);
+  const moveQuote = terrain.previewFlattenAtPoint(
+    '0_0',
+    x,
+    center,
+    11,
+    2,
+    4.5,
+    undefined,
+    'support'
+  );
+  expect(moveQuote.fillVolume).toBeGreaterThan(protectedQuote.fillVolume);
+  expect(placed[0].position.x).toBe(center);
+  placed[0].position.x = x;
+  const actual = terrain.flattenTerrainAtPoint('0_0', x, center, 11, 2, 4.5);
+  expect(actual.fillVolume).toBeCloseTo(moveQuote.fillVolume);
+  expect(actual.regolithNeeded).toBe(moveQuote.regolithNeeded);
+});
