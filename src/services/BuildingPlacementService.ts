@@ -6,6 +6,7 @@ import {
   type GroundChange,
   type Worksite,
 } from '@/models/machines/Worksite';
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { runClearance } from '@/models/building/RunPath';
 import { junctionBlueprint, tapPoint } from '@/models/building/UtilityJunction';
@@ -967,7 +968,7 @@ export default class BuildingPlacementService {
           : placed.foundationFootprint
             ? foundationRadius(placed.foundationFootprint)
             : (BuildRegistry.getById(placed.blueprintId)?.footprintRadius ??
-              DEFAULT_FOOTPRINT_RADIUS);
+                DEFAULT_FOOTPRINT_RADIUS) * (structureUpgrade(placed)?.width ?? 1);
       // Ground-level modules need one terrain vertex-spacing between their
       // foundations. Deck modules do not perform earthworks and keep tight spacing.
       const clearance =

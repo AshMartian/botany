@@ -16,6 +16,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { activePlacement } from '@/services/BuildingPlacementService';
 import { DOME, soilAt } from '@/models/biology/Biosphere';
 import { maxDomeSpacing } from '@/models/biology/DomeSpacing';
@@ -35,6 +36,8 @@ const stock = computed(() => {
     if (colony.data.waterFrameBroken)
       return 'Water survey unavailable · restore the water coordinates.';
     const ice = colony.surveyWater(aim);
+    if (!production.data.surveyEquipment?.waterSignals[activeOreFrame() + '/' + ice.key])
+      return 'Unscanned water cell · Use a scanner to reveal buried ice.';
     return ice.left > 0
       ? 'Buried ice · ' + ice.left.toFixed(1) + ' of ' + ice.capacity + ' L left'
       : 'Dry lens · 0 L left';

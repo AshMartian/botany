@@ -8,7 +8,7 @@ export function balanceTanks(
   circuits: Map<string, Circuit>,
   stored: Quantities,
   reservations: Quantities,
-  capacity: number,
+  capacity: (site: Site) => number,
   lines: readonly SiteLine[]
 ) {
   const neighbours = new Map(group.map((s) => [s.id, [] as string[]]));
@@ -23,7 +23,8 @@ export function balanceTanks(
     }
   const remaining = new Set(tanks.map((t) => t.id));
   const amount = (id: string) => (stored[id] ?? 0) + circuits.get(id)!.storedDelta;
-  const room = (id: string) => Math.max(0, capacity - (reservations[id] ?? 0));
+  const byId = new Map(tanks.map((tank) => [tank.id, tank]));
+  const room = (id: string) => Math.max(0, capacity(byId.get(id)!) - (reservations[id] ?? 0));
   while (remaining.size) {
     const first = remaining.values().next().value as string;
     const seen = new Set([first]);

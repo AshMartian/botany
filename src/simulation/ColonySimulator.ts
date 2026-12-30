@@ -1,3 +1,4 @@
+import { tankCapacity } from '@/models/building/StructureUpgrades';
 // src/simulation/ColonySimulator.ts
 import { createPinia, setActivePinia, Pinia } from 'pinia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -14,7 +15,6 @@ import {
   getMachineInternalPowerKw,
 } from '@/models/machines/MachineSDK';
 import {
-  CAPACITY,
   MAX_PANTRY,
   EXTRACTOR,
   MATURE_LITRES,
@@ -590,7 +590,11 @@ export class ColonySimulator {
 
     // 2. Non-negative bounds & storage caps
     if (d.food < -1e-6 || d.food > MAX_PANTRY + 1e-6) {
-      this.recordFinding('invariant-food-bounds', 'error', `Food out of bounds [0, ${MAX_PANTRY}]: ${d.food}`);
+      this.recordFinding(
+        'invariant-food-bounds',
+        'error',
+        `Food out of bounds [0, ${MAX_PANTRY}]: ${d.food}`
+      );
     }
     if (d.charge < -1e-6 || d.charge > 120 + 1e-6) {
       this.recordFinding(
@@ -614,11 +618,11 @@ export class ColonySimulator {
     for (const b of this.buildings.placedBuildings) {
       if (b.blueprintId === TANK) {
         const stored = d.stored[b.id] ?? 0;
-        if (stored < -1e-6 || stored > CAPACITY + 1e-6) {
+        if (stored < -1e-6 || stored > tankCapacity(b) + 1e-6) {
           this.recordFinding(
             'invariant-tank-bounds',
             'error',
-            `Tank "${b.id}" water out of bounds [0, ${CAPACITY}]: ${stored}`
+            `Tank "${b.id}" water out of bounds [0, ${tankCapacity(b)}]: ${stored}`
           );
         }
       }

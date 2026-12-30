@@ -190,6 +190,16 @@ it('shares one extractor credit across refineries and retains it after a failed 
   expect(unitFor(state, b.id).stock.water ?? 0).toBe(0);
   expect(Object.values(c.data.spent).reduce((x, y) => x + y, 0)).toBe(1);
 });
+it('refunds an interrupted refinery draw into the actual upgraded tank capacity', () => {
+  const c = useColonyStore();
+  expect(
+    c.savePatch({ stored: { tank: 200 }, refineryDraws: { id: 'pending', tanks: ['tank'] } })
+  ).toBe(true);
+  refineryWater(newProduction(), [{ ...tank, upgradeLevel: 2 }, sites[1]], c);
+  expect(c.data.stored.tank).toBe(201);
+  expect(c.data.waterOutbox).toEqual({});
+  expect(c.data.refineryDraws).toBeNull();
+});
 it('draws one litre per powered wet batch, exposes flow and respects the remaining reserve', async () => {
   await seed((u, l) => {
     u.refinery = { goal: 'silicon', auto: true, allowRegolith: true };

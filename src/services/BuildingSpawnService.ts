@@ -1,3 +1,4 @@
+import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
 import { animateBiosphere } from './BiosphereView';
 import { homePlanters } from '@/models/biology/HomePlanters';
@@ -227,6 +228,19 @@ export default class BuildingSpawnService {
         );
         home.onDisposeObservable.addOnce(() => stop());
         mountDomeFurniture(home, buildingData);
+      }
+      if (structureUpgrade(buildingData)) {
+        const stop = watch(
+          () =>
+            structureUpgrade(
+              buildingStore.placedBuildings.find((s) => s.id === buildingData.id) ?? buildingData
+            ),
+          (stage) => {
+            if (stage) instanceRoot.scaling.set(stage.width, stage.height, stage.width);
+          },
+          { immediate: true }
+        );
+        instanceRoot.onDisposeObservable.addOnce(stop);
       }
       instanceRoot.setEnabled(true);
 

@@ -16,6 +16,7 @@
       <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
       <RewardFlare v-if="!isLoading && !placing" />
       <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
+      <WaterSurveyOverlay v-if="!isLoading && !boring" />
       <QuestJournal />
       <GameNotifications v-if="!isLoading" :defer="boring || placing" />
       <MenuLevel />
@@ -118,6 +119,7 @@
 import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
+import WaterSurveyOverlay from '@/views/gui/WaterSurveyOverlay.vue';
 import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
 import TopBar from '@/views/gui/topbar/TopBar.vue';
 import GuidanceHud from '@/views/gui/GuidanceHud.vue';
@@ -237,6 +239,7 @@ export default defineComponent({
     QuestJournal,
     GameNotifications,
     FieldSurvey,
+    WaterSurveyOverlay,
     GameplayActionDock,
     MenuLevel,
     PerformancePanel,
