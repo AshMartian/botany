@@ -93,6 +93,8 @@ function verifyStructure(
       current.irrigatedLitres
     )
       throw Error('Building already in use. Choose Move instead.');
+    if (current.pendingPipeSplice?.length)
+      throw Error('Finish connecting the junction before undoing construction.');
     const issue = buildUndoIssue(state, id);
     if (issue) throw Error(issue);
   }

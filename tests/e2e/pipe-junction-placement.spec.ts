@@ -1,0 +1,215 @@
+import { test, expect, type Page } from '@playwright/test';
+
+async function setup(page: Page, mode: 'quick' | 'structure') {
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 180_000 }
+  );
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  return page.evaluate(async (mode) => {
+    const w = window as any,
+      bp = '/src/stores/buildingStore.ts',
+      pp = '/src/stores/productionStore.ts',
+      ip = '/src/stores/inventoryStore.ts',
+      mp = '/src/models/machines/Production.ts',
+      sp = '/src/stores/sitePlanStore.ts';
+    const b = (await import(bp)).useBuildingStore(),
+      p = (await import(pp)).useProductionStore(),
+      inv = (await import(ip)).useInventoryStore(),
+      plan = (await import(sp)).useSitePlanStore();
+    const source = w.__GAME_DEBUG__.placeBuildingNearPlayer('water_extractor_01', -8, 8);
+    const target = w.__GAME_DEBUG__.placeBuildingNearPlayer('water_tank_01', 8, 8);
+    const crossA =
+      mode === 'quick' ? w.__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 2.4, -3) : '';
+    const crossB =
+      mode === 'quick' ? w.__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 2.4, 19) : '';
+    await b.saveIrrigation([source, target, crossA, crossB]);
+    await p.load();
+    await inv.addItem(inv.currentPlayerId, (await import(mp)).productionItem('iron', 30));
+    await inv.addItem(inv.currentPlayerId, (await import(mp)).productionItem('wire', 30));
+    if (
+      !(await plan.commitLine({
+        kind: 'pipe',
+        from: source,
+        to: target,
+        item: 'water',
+        bends: [],
+        reserve: 0,
+        fast: false,
+      }))
+    )
+      throw Error(plan.message);
+    if (
+      mode === 'quick' &&
+      !(await plan.commitLine({
+        kind: 'belt',
+        from: crossA,
+        to: crossB,
+        item: 'regolith',
+        bends: [],
+        reserve: 0,
+        fast: false,
+      }))
+    )
+      throw Error(plan.message);
+    const a = b.placedBuildings.find((s: any) => s.id === source).position;
+    const z = b.placedBuildings.find((s: any) => s.id === target).position;
+    const point = { x: a.x * 0.35 + z.x * 0.65, z: a.z * 0.35 + z.z * 0.65 };
+    const clearPoint = { x: a.x * 0.6 + z.x * 0.4, z: a.z * 0.6 + z.z * 0.4 };
+    if (mode === 'quick') b.enterWorldBuild();
+    else b.openConstruction('pipe_joint_01');
+    return {
+      source,
+      target,
+      line: plan.lines[0].id,
+      point,
+      clearPoint,
+      lineCount: mode === 'quick' ? 3 : 2,
+    };
+  }, mode);
+}
+
+async function screenPoint(page: Page, point: { x: number; z: number }) {
+  return page.evaluate((point) => {
+    const w = window as any,
+      scene = w.scene,
+      camera = scene.activeCamera;
+    const V = camera.position.constructor,
+      M = camera.getWorldMatrix().constructor;
+    const ground = w.terrainManager.sampleHeightAtEngine(point.x, point.z);
+    const projected = V.Project(
+      new V(point.x, ground.y + 0.24, point.z),
+      M.Identity(),
+      scene.getTransformMatrix(),
+      camera.viewport.toGlobal(innerWidth, innerHeight)
+    );
+    return { x: projected.x, y: projected.y };
+  }, point);
+}
+
+for (const entry of [
+  { name: 'quick pipe tap', mode: 'quick' as const, touch: false },
+  { name: 'quick pipe touch', mode: 'quick' as const, touch: true },
+  { name: 'junction placement on a pipe', mode: 'structure' as const, touch: true },
+  { name: 'junction placement short touch', mode: 'structure' as const, touch: true, height: 600 },
+])
+  test.describe(entry.name, () => {
+    test.use({ hasTouch: entry.touch });
+    test('connects and persists', async ({ page }, info) => {
+      test.setTimeout(240_000);
+      if (entry.touch)
+        await page.setViewportSize({
+          width: 820,
+          height: 'height' in entry ? (entry.height ?? 1180) : 1180,
+        });
+      const ids = await setup(page, entry.mode);
+      const ui = page.getByTestId('world-build-view');
+      await expect(ui).toBeVisible();
+      if (entry.mode === 'quick') {
+        const tool = ui.getByRole('button', { name: 'Pipe', exact: true }).first();
+        if (entry.touch) {
+          const rect = await tool.boundingBox();
+          if (!rect) throw Error('Missing Pipe tool');
+          await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        } else await tool.click();
+      }
+      await page.waitForTimeout(1500);
+      let point = await screenPoint(page, ids.point);
+      const inventoryBefore = await page.evaluate(async () => {
+        const ip = '/src/stores/inventoryStore.ts';
+        return (await import(ip))
+          .useInventoryStore()
+          .items.map((item: any) => [item.stackId, item.quantity]);
+      });
+      await page.screenshot({ path: info.outputPath('before.png') });
+      if (entry.touch && entry.mode === 'quick') {
+        await page.touchscreen.tap(point.x, point.y + 48);
+        await expect(page.getByTestId('junction-pipe-count')).toHaveCount(0);
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchStart',
+          touchPoints: [{ x: point.x, y: point.y + 12 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', {
+          type: 'touchMove',
+          touchPoints: [{ x: point.x + 55, y: point.y + 12 }],
+        });
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        await expect(page.getByTestId('junction-pipe-count')).toHaveCount(0);
+        await cdp.detach();
+        point = await screenPoint(page, ids.point);
+        await page.touchscreen.tap(point.x, point.y + 14);
+      } else if (entry.touch) await page.touchscreen.tap(point.x, point.y);
+      else await page.mouse.click(point.x, point.y);
+      await expect(page.getByTestId('junction-pipe-count')).toBeVisible({ timeout: 20_000 });
+      if (entry.mode === 'quick') {
+        await expect(page.getByTestId('world-place')).toBeDisabled();
+        expect(
+          await page.evaluate(async () => {
+            const ip = '/src/stores/inventoryStore.ts';
+            return (await import(ip))
+              .useInventoryStore()
+              .items.map((item: any) => [item.stackId, item.quantity]);
+          })
+        ).toEqual(inventoryBefore);
+        await page.screenshot({ path: info.outputPath('conveyor-blocked.png') });
+        const clear = await screenPoint(page, ids.clearPoint);
+        if (entry.touch) await page.touchscreen.tap(clear.x, clear.y);
+        else await page.mouse.click(clear.x, clear.y);
+      }
+      await expect(page.getByTestId('world-place')).toBeEnabled({ timeout: 20_000 });
+      await page.screenshot({ path: info.outputPath('preview.png') });
+      if (entry.touch) {
+        const rect = await page.getByTestId('world-place').boundingBox();
+        if (!rect) throw Error('Missing Build button');
+        await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      } else await page.getByTestId('world-place').click();
+      await expect
+        .poll(
+          () =>
+            page.evaluate(async () => {
+              const sp = '/src/stores/sitePlanStore.ts';
+              return (await import(sp)).useSitePlanStore().lines.length;
+            }),
+          { timeout: 20_000 }
+        )
+        .toBe(ids.lineCount);
+      if (entry.mode === 'structure') {
+        await expect(ui.locator('.building-inspector.collapsed')).toBeVisible({ timeout: 20_000 });
+        const target = await screenPoint(page, ids.point);
+        const panel = await ui.locator('.building-inspector.collapsed').boundingBox();
+        expect(target.x).toBeGreaterThan(0);
+        expect(target.x).toBeLessThan(page.viewportSize()!.width);
+        expect(target.y).toBeGreaterThan(0);
+        expect(target.y).toBeLessThan(page.viewportSize()!.height);
+        if (panel)
+          expect(
+            target.x < panel.x ||
+              target.x > panel.x + panel.width ||
+              target.y < panel.y ||
+              target.y > panel.y + panel.height
+          ).toBe(true);
+      }
+      await page.screenshot({ path: info.outputPath('connected.png') });
+      await page.reload();
+      await page.locator('.play .button').first().click();
+      await page.waitForFunction(
+        () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+        null,
+        { timeout: 180_000 }
+      );
+      await expect
+        .poll(
+          () =>
+            page.evaluate(async () => {
+              const pp = '/src/stores/productionStore.ts';
+              return (await import(pp)).useProductionStore().data.lines?.length;
+            }),
+          { timeout: 20_000 }
+        )
+        .toBe(ids.lineCount);
+    });
+  });

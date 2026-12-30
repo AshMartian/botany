@@ -12,6 +12,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { useProductionStore } from '@/stores/productionStore';
 import { productionItem } from '@/models/machines/Production';
 function renderHud() {
   return render({
@@ -27,6 +28,55 @@ function refresh() {
     handler.getActions().map((action) => ({ ...action, priority: handler.priority }))
   );
 }
+it('shows the complete walking fitting price and the missing extra pipe material', async () => {
+  const b = useBuildingStore(),
+    inv = useInventoryStore();
+  const position = (x: number) => ({ x, y: 0, z: 0 });
+  b.selectedBlueprintId = 'pipe_joint_01';
+  b.placementError = null;
+  b.canPlan = true;
+  b.placedBuildings = [-8, 10].map((x, i) => ({
+    id: String(i),
+    blueprintId: 'pipe_joint_01',
+    position: position(x),
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+    placedByPlayerId: 'test',
+  }));
+  useColonyStore().aim = { x: 0, z: 0 };
+  useProductionStore().data.lines = [
+    {
+      id: 'run',
+      kind: 'pipe',
+      from: '0',
+      to: '1',
+      item: 'water',
+      bends: [],
+      reserve: 0,
+      fast: false,
+      paused: false,
+      progress: 0,
+      sections: 2,
+    },
+  ];
+  inv.items = [
+    { ...productionItem('iron', 1), stackId: 'iron', position: { type: 'hotbar', index: 0 } },
+  ];
+  const handler = new BuildingPlacementInteractionHandler({
+    routeConflict: '',
+  } as BuildingPlacementService);
+  expect(handler.getActions()[0].text).toContain('Need 1 more Iron');
+  refresh();
+  const view = renderHud();
+  expect(view.getByRole('button', { name: 'Need 1 more Iron' })).toBeTruthy();
+  inv.items[0].quantity = 2;
+  b.canPlace = true;
+  expect(handler.getActions()[0].detail).toContain('2 Iron · Connect 1 pipe');
+  refresh();
+  await nextTick();
+  expect(view.getByText('2 Iron · Connect 1 pipe')).toBeTruthy();
+  b.placingFromInventoryStackId = 'kit';
+  expect(handler.getActions()[0].detail).toContain('1 kit + 1 Iron · Connect 1 pipe');
+});
 beforeEach(() => {
   setActivePinia(createPinia());
   const b = useBuildingStore();

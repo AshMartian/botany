@@ -28,7 +28,9 @@ export function startIrrigation(scene: Scene) {
   const colony = useColonyStore();
   const production = useProductionStore();
   colony.initializeWaterFrame();
-  void production.load();
+  void production.load().then((ready) => {
+    if (ready) void buildings.recoverPipeSplices();
+  });
   const excavation = startExcavation(scene);
   startOrePresentation(scene);
   startRovers(scene);

@@ -5,7 +5,14 @@ import LineMaterials from './LineMaterials.vue';
 import LineDispatch from './LineDispatch.vue';
 import PipeFluid from './PipeFluid.vue';
 import { gases, gasPipe } from '@/models/machines/PipeMedia';
-import { junctionBlueprint, junctionQuote, tapPoint } from '@/models/building/UtilityJunction';
+import {
+  junctionBlueprint,
+  junctionQuote,
+  tapPoint,
+  overlappingPipes,
+  pipeJunctionQuote,
+  pendingJunction,
+} from '@/models/building/UtilityJunction';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -381,10 +388,24 @@ const connectionHistory = ref<ConnectionScreen[]>(
     : []
 );
 
+const pipeCuts = computed(() => {
+  const point = buildings.worldAim;
+  return mode.value === 'structure' && blueprint.value === 'pipe_joint_01' && point && !moving.value
+    ? overlappingPipes(point, buildings.placedBuildings, plan.lines)
+    : [];
+});
 const fittingQuote = computed(() => {
   const tap = fitting.value,
     pos = buildings.worldAim;
-  if (!tap || !pos) return;
+  if (!pos) return;
+  if (pipeCuts.value.length)
+    return pipeJunctionQuote(
+      { id: 'preview-fitting', blueprintId: 'pipe_joint_01', position: { ...pos, y: 0 } },
+      buildings.placedBuildings,
+      plan.lines,
+      pipeCuts.value
+    );
+  if (!tap) return;
   const line = plan.lines.find((l) => l.id === tap.line.id);
   if (
     !line ||
@@ -409,6 +430,7 @@ const plannable = computed(
   () =>
     !moving.value &&
     !fitting.value &&
+    !pipeCuts.value.length &&
     !buildings.placingFromInventoryStackId &&
     blueprint.value !== 'living_dome_01'
 );
@@ -429,7 +451,8 @@ const readyToBuild = computed(
     buildings.canPlan &&
     !sizing.value &&
     materials.canFund(cost.value) &&
-    (!fitting.value || (!!fittingQuote.value && !fittingQuote.value.issue))
+    (!(fitting.value || pipeCuts.value.length) ||
+      (!!fittingQuote.value && !fittingQuote.value.issue))
 );
 const relay = computed(() => {
   const l = saved.value;
@@ -440,11 +463,7 @@ const relay = computed(() => {
 const waitingHub = computed(() => {
   const line = saved.value;
   if (!line || line.kind === 'belt') return;
-  return sites.value.find(
-    (s) =>
-      s.blueprintId === junctionBlueprint(line.kind) &&
-      junctionQuote(line, s, buildings.placedBuildings, plan.lines)
-  );
+  return pendingJunction(line, sites.value, plan.lines);
 });
 const hubKind = computed(() =>
   station.value?.blueprintId === junctionBlueprint('pipe')
@@ -464,7 +483,16 @@ function continueBranch(kind: LineKind, hub: string, merge: boolean) {
   fitConnections();
 }
 async function attach(line: SiteLine, hub: string, merge: boolean) {
-  const ok = await plan.insertJunction(line, hub);
+  const station = find(hub);
+  const cuts =
+    station && line.kind === 'pipe'
+      ? overlappingPipes(station.position, buildings.placedBuildings, plan.lines)
+          .filter((run) => run.from !== hub && run.to !== hub)
+          .map((run) => copy(run))
+      : [];
+  const ok = cuts.length
+    ? await plan.insertPipeJunction(cuts, hub)
+    : await plan.insertJunction(line, hub);
   if (!buildings.worldBuild) return;
   if (ok) continueBranch(line.kind, hub, merge);
   else {
@@ -472,13 +500,13 @@ async function attach(line: SiteLine, hub: string, merge: boolean) {
     message.value = plan.message + ' Original line retained. Retry with the installed fitting.';
   }
 }
-function beginBranch(merge: boolean, existing = false) {
-  const line = saved.value;
+function beginBranch(merge: boolean, existing = false, picked?: { line: SiteLine; point: Point2 }) {
+  const line = picked?.line ?? saved.value;
   if (!line || locked.value || !buildings.worldBuild) return;
   if (existing && relay.value) return continueBranch(line.kind, relay.value.id, merge);
   if (waitingHub.value) return void attach(line, waitingHub.value.id, merge);
   const type = junctionBlueprint(line.kind),
-    cut = tapPoint(line, buildings.placedBuildings);
+    cut = tapPoint(line, buildings.placedBuildings, picked?.point);
   if (!type || !cut) return;
   chooseBlueprint(type);
   fitting.value = { line: copy(line), merge };
@@ -2050,6 +2078,27 @@ watch(
       void nextTick(() => {
         if (buildings.worldBuild && mode.value === 'structure' && !buildings.isPlacing) {
           const tap = fitting.value;
+          const cuts = site.pendingPipeSplice ?? [];
+          if (site.blueprintId === 'pipe_joint_01' && cuts.length) {
+            void buildings.finishPipeSplice(site.id).then(async (ok) => {
+              if (!buildings.worldBuild) return;
+              if (ok && tap) continueBranch('pipe', site.id, tap.merge);
+              else {
+                inspect(site.id);
+                if (ok) {
+                  await nextTick();
+                  inspector.session(site.id).collapsed = true;
+                  await nextTick();
+                  resize();
+                  frame(site.position, 18);
+                }
+                message.value = ok
+                  ? 'Junction connected.'
+                  : buildings.placementError || 'Original pipes retained.';
+              }
+            });
+            return;
+          }
           if (
             tap &&
             site.blueprintId === blueprint.value &&
@@ -2182,6 +2231,7 @@ const guidance = computed(() => {
       return 'Tap a brighter blue cell for more water. Pumps in one cell share its ice.';
     if (fitting.value)
       return 'Drag along the line or tap a bend. Install here to keep both ends connected.';
+    if (pipeCuts.value.length) return 'Build to connect the overlapping pipes.';
     if (moving.value) return 'Ready to move';
     return plannable.value ? 'Plan can queue supplies and dispatch Terr-D.' : 'Confirm to place.';
   }
@@ -2194,7 +2244,9 @@ const guidance = computed(() => {
   if (!a.value)
     return b.value
       ? 'Tap a supply for this destination.'
-      : 'Tap a supply or drag to a destination.';
+      : mode.value === 'pipe'
+        ? 'Tap a pipe to add a junction, or choose a supply.'
+        : 'Tap a supply or drag to a destination.';
   if (!b.value)
     return shapeEditable.value
       ? 'Tap a destination or add bends on the ground.'
@@ -2215,6 +2267,7 @@ interface Gesture {
   camera: 'pan' | 'orbit' | 'pick';
   pin?: string;
   line?: string;
+  ambiguousPipe?: boolean;
   bend?: number;
   roadHandle?: string;
   roadHeight?: number;
@@ -2296,6 +2349,38 @@ function hoverLabel(e: PointerEvent, id: string) {
 }
 watch([inspecting, cameraMode], clearHover);
 
+// Accept the nearest unambiguous pipe even when a crossing conveyor is above it.
+// Dragging remains a camera/route gesture.
+function nearbyPipe(x: number, y: number) {
+  if (!view) return;
+  const matches: { id: string; distance: number }[] = [];
+  for (const line of plan.lines) {
+    if (line.kind !== 'pipe') continue;
+    const a = find(line.from),
+      b = find(line.to);
+    if (!a || !b) continue;
+    const points = linePath(line, a.position, b.position).map((point) =>
+      view!.screenPoint(point, 0.25)
+    );
+    let best = Infinity;
+    for (let i = 1; i < points.length; i++) {
+      const start = points[i - 1],
+        end = points[i];
+      if (!start || !end) continue;
+      const dx = end.x - start.x,
+        dy = end.y - start.y;
+      const t = Math.max(
+        0,
+        Math.min(1, ((x - start.x) * dx + (y - start.y) * dy) / (dx * dx + dy * dy || 1))
+      );
+      best = Math.min(best, Math.hypot(x - start.x - t * dx, y - start.y - t * dy));
+    }
+    if (best <= 22) matches.push({ id: line.id, distance: best });
+  }
+  matches.sort((a, b) => a.distance - b.distance);
+  if (matches[1] && matches[1].distance - matches[0].distance < 4) return { ambiguous: true };
+  return matches[0] ? { id: matches[0].id, ambiguous: false } : undefined;
+}
 function down(e: PointerEvent) {
   toolsOpen.value = false;
   if (locked.value || !view || !controls || e.button > 2) return;
@@ -2324,13 +2409,32 @@ function down(e: PointerEvent) {
       ? pickTarget(e, hit)
       : undefined;
   const pin = picked?.site;
+  const directPipe =
+    picked?.line && plan.lines.some((line) => line.id === picked.line && line.kind === 'pipe')
+      ? picked.line
+      : undefined;
+  const nearPipe =
+    mode.value === 'pipe' &&
+    !pin &&
+    !directPipe &&
+    !draft.value.from &&
+    !draft.value.to &&
+    !editId.value
+      ? nearbyPipe(e.clientX, e.clientY)
+      : undefined;
   gesture = {
     pointer: e.pointerId,
     x: e.clientX,
     y: e.clientY,
     camera,
     pin,
-    line: mode.value === 'inspect' ? picked?.line : undefined,
+    line:
+      mode.value === 'inspect'
+        ? picked?.line
+        : mode.value === 'pipe'
+          ? (directPipe ?? nearPipe?.id)
+          : undefined,
+    ambiguousPipe: nearPipe?.ambiguous,
     corner: hit?.corner !== undefined ? Number(hit.corner) : undefined,
     originalCorner: hit?.corner !== undefined ? corners.value[Number(hit.corner)] : undefined,
     bend: hit?.bend !== undefined ? Number(hit.bend) : undefined,
@@ -2540,6 +2644,23 @@ function up(e: PointerEvent, cancel = false) {
     return;
   }
   if (routing.value) {
+    if (mode.value === 'pipe' && !g.moved && g.ambiguousPipe) {
+      message.value = 'Several pipes overlap here. Zoom in and choose a pipe.';
+      return;
+    }
+    if (
+      mode.value === 'pipe' &&
+      !g.moved &&
+      !g.pin &&
+      g.line &&
+      p &&
+      !draft.value.from &&
+      !draft.value.to &&
+      !editId.value
+    ) {
+      const line = plan.lines.find((item) => item.id === g.line && item.kind === 'pipe');
+      if (line) return beginBranch(false, false, { line, point: p });
+    }
     // A source tap can relayout the destination labels before pointer-up.
     // Only a real drag may also choose a second port in the same gesture.
     if (!g.moved && g.pin) return;
@@ -3680,9 +3801,15 @@ onBeforeUnmount(() => {
             >{{ fitting.merge ? 'Merge supply' : 'Split flow' }} · {{ name(fitting.line.from) }} →
             {{ name(fitting.line.to) }}</span
           >
+          <span v-if="pipeCuts.length" data-testid="junction-pipe-count"
+            >Connect {{ pipeCuts.length }} {{ pipeCuts.length === 1 ? 'pipe' : 'pipes' }}</span
+          >
           <button :disabled="locked" @click="edit(fitting.line)">Cancel fitting</button>
         </div>
         <div v-else class="row designs">
+          <span v-if="pipeCuts.length" data-testid="junction-pipe-count" role="status"
+            >Connect {{ pipeCuts.length }} {{ pipeCuts.length === 1 ? 'pipe' : 'pipes' }}</span
+          >
           <span class="kit" v-if="buildings.placingFromInventoryStackId"
             >Using 1 kit from your pack</span
           >
