@@ -16,6 +16,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore, type WorldAction } from '@/stores/playerStore';
 import crosshairService, { InteractionHandler } from '@/services/CrosshairService';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
+import { collectResource, collectionReach } from '@/models/common/character/ToolMotion';
 
 interface GroundDropMetadata {
   isWorldDrop: true;
@@ -24,14 +25,14 @@ interface GroundDropMetadata {
   dropId: string;
 }
 
-class WorldDropInteractionHandler implements InteractionHandler {
+export class WorldDropInteractionHandler implements InteractionHandler {
   readonly icon = 'cargo';
   public priority = 6;
   private pending = new WeakSet<GroundDropMetadata>();
 
   public canInteract(hit: PickingInfo | null): boolean {
     const meta = hit?.pickedMesh?.metadata as GroundDropMetadata | undefined;
-    return meta?.isWorldDrop === true && !this.pending.has(meta);
+    return meta?.isWorldDrop === true;
   }
 
   public getInteractionText(hit: PickingInfo | null): [string, string?, number?] {
@@ -49,14 +50,22 @@ class WorldDropInteractionHandler implements InteractionHandler {
   public getActions(hit: PickingInfo | null): WorldAction[] {
     const [text] = this.getInteractionText(hit);
     const meta = hit?.pickedMesh?.metadata as GroundDropMetadata | undefined;
+    const reason = !useInventoryStore().loadout.hand && hit ? collectionReach(hit) : '';
+    const item = meta && useInventoryStore().createItemFromId(meta.itemType, 1);
+    const full = !!item && !useInventoryStore().hasSpaceForItem(item);
+    const blocked = full ? 'Inventory full' : reason;
+    const pending = !!meta && this.pending.has(meta);
     return [
       {
-        text,
+        text: blocked ? blocked + ' · ' + text : text,
         key: 'F',
         icon: this.icon,
         resourceItemId: meta?.itemType,
-        displayText: meta?.isWorldDrop ? 'Pick up' : text,
+        resourceIntent: 'pickup',
+        displayText: blocked || (meta?.isWorldDrop ? 'Pick up' : text),
         resourceDelta: meta?.quantity,
+        disabled: pending || !!reason || full,
+        cooldown: pending ? { readyAt: 0, durationMs: 0, pending: true } : undefined,
       },
     ];
   }
@@ -73,12 +82,23 @@ class WorldDropInteractionHandler implements InteractionHandler {
     const inventoryStore = useInventoryStore();
     const playerStore = usePlayerStore();
     const playerId = playerStore.selfPlayerId || 'local_player';
+    const item = inventoryStore.createItemFromId(meta.itemType, 1);
+    if (item && !inventoryStore.hasSpaceForItem(item)) return;
 
     const root = mesh.getScene().getTransformNodeByName(meta.dropId) ?? mesh;
     let gained = 0;
     this.pending.add(meta);
     try {
+      const emptyHands = !inventoryStore.loadout.hand;
+      if (
+        emptyHands &&
+        (!hit ||
+          !(await collectResource(hit, meta.itemType === 'regolith')) ||
+          inventoryStore.loadout.hand)
+      )
+        return;
       while (meta.quantity > 0 && !root.isDisposed()) {
+        if (emptyHands && inventoryStore.loadout.hand) break;
         const accepted = await inventoryStore.addItem(
           playerId,
           meta.itemType === 'iron_ore'

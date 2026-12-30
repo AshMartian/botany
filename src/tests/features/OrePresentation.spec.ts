@@ -252,8 +252,11 @@ it('renders raw ore drops and serializes pickup across all rock submeshes withou
   const meshes = root.getChildMeshes();
   expect(meshes.length).toBeGreaterThan(1);
   expect(meshes.every((m) => m.metadata === meshes[0].metadata)).toBe(true);
-  const first = { pickedMesh: meshes[0] } as any,
-    second = { pickedMesh: meshes[1] } as any;
+  const first = {
+      pickedMesh: meshes[0],
+      pickedPoint: meshes[0].getAbsolutePosition().clone(),
+    } as any,
+    second = { pickedMesh: meshes[1], pickedPoint: meshes[1].getAbsolutePosition().clone() } as any;
   const handler = (crosshair as any).interactionHandlers.find((h: any) => h.canInteract(first));
   expect(handler.getInteractionText(first)[0]).toBe('Pick up Silica Ore (x2)');
   const credits: string[] = [];
@@ -284,7 +287,7 @@ it('reports only the accepted part of a loose ore pickup, preserving the unaccep
   const root = WorldDropService.spawnOreDrop(scene, Vector3.Zero(), 'iron_ore', 5);
   if (!root) throw Error('Expected a loose ore fixture');
   const mesh = root.getChildMeshes()[0],
-    hit = { pickedMesh: mesh } as any;
+    hit = { pickedMesh: mesh, pickedPoint: mesh.getAbsolutePosition().clone() } as any;
   const handler = (crosshair as any).interactionHandlers.find((h: any) => h.canInteract(hit));
   const report = vi.fn();
   const grant = vi

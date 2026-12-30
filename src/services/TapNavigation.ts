@@ -17,6 +17,8 @@ import {
   type GroundRoute,
 } from '@/models/machines/GroundNavigation';
 import { usePlayerStore, type Forward } from '@/stores/playerStore';
+import { useInventoryStore } from '@/stores/inventoryStore';
+import { collectionMotion } from '@/models/common/character/ActionMotion';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -259,7 +261,21 @@ export class TapNavigation {
       );
       route = planDockRoute(from, { x: center.x, z: center.z, radius }, env);
     } else if (isTapPickup(target.mesh)) {
-      route = planDockRoute(from, { x: to.x, z: to.z, radius: 0.3 }, env);
+      if (!useInventoryStore().loadout.hand) {
+        const length = Math.hypot(from.x - to.x, from.z - to.z);
+        const standOff = collectionMotion.approachM;
+        const awayX = length ? (from.x - to.x) / length : -Math.sin(foot.rotation.y);
+        const awayZ = length ? (from.z - to.z) / length : -Math.cos(foot.rotation.y);
+        route = planGroundRoute(
+          from,
+          {
+            x: to.x + awayX * standOff,
+            y: to.y,
+            z: to.z + awayZ * standOff,
+          },
+          env
+        );
+      } else route = planDockRoute(from, { x: to.x, z: to.z, radius: 0.3 }, env);
     } else route = planGroundRoute(from, to, env);
     if (route.status !== 'ready') {
       this.state.status =
@@ -306,7 +322,9 @@ export class TapNavigation {
     }
     const dx = waypoint.x - position.x,
       dz = waypoint.z - position.z;
-    if (Math.hypot(dx, dz) < 0.5) {
+    const collecting = isTapPickup(this.target.mesh) && !useInventoryStore().loadout.hand;
+    const last = this.index === this.route.points.length - 1;
+    if (Math.hypot(dx, dz) < (collecting && last ? collectionMotion.arrivalToleranceM : 0.5)) {
       this.index++;
       if (this.index >= this.route.points.length) this.arrive();
       return;
