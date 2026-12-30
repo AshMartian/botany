@@ -1,5 +1,80 @@
 import { test, expect } from '@playwright/test';
 
+test('an extractor feeds a refinery directly and the delivery survives reload', async ({
+  page,
+}) => {
+  test.setTimeout(300_000);
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 180000 }
+  );
+  const ids = await page.evaluate(async () => {
+    const bp = '/src/stores/buildingStore.ts',
+      pp = '/src/stores/productionStore.ts',
+      cp = '/src/stores/colonyStore.ts',
+      playerPath = '/src/stores/playerStore.ts',
+      modelPath = '/src/models/machines/Production.ts';
+    const b = (await import(bp)).useBuildingStore(),
+      p = (await import(pp)).useProductionStore(),
+      c = (await import(cp)).useColonyStore(),
+      player = (await import(playerPath)).usePlayerStore(),
+      model = await import(modelPath);
+    const game = (window as any).__GAME_DEBUG__,
+      scene = (window as any).scene;
+    const foot = scene.getMeshByName('playerFoot_' + player.selfPlayerId).position;
+    const offset = [-18, -6, 6, 18].find(
+      (x) => c.surveyWater({ x: foot.x + x, z: foot.z + 9 }).left >= 2
+    );
+    if (offset === undefined) throw Error('No usable test water lens');
+    const pump = game.placeBuildingNearPlayer('water_extractor_01', offset, 9);
+    const refinery = game.placeBuildingNearPlayer('refinery_01', 7, 9);
+    const solar = game.placeBuildingNearPlayer('solar_array_01', 8, -5);
+    await b.saveIrrigation([pump, refinery, solar]);
+    await p.load();
+    const ok = await p.transact(({ production }: any) => {
+      production.lines = [
+        ...(production.lines || []),
+        {
+          id: 'direct-extractor-feed',
+          kind: 'pipe',
+          from: pump,
+          to: refinery,
+          item: 'water',
+          bends: [],
+          reserve: 0,
+          paused: false,
+          fast: false,
+          sections: 1,
+          progress: 0,
+        },
+      ];
+      const unit = model.unitFor(production, refinery);
+      unit.stock = {};
+      unit.refinery = { goal: 'iron', auto: true, allowRegolith: true };
+      return '';
+    });
+    if (!ok) throw Error(p.message);
+    return { refinery };
+  });
+  const supplied = async ({ refinery }: { refinery: string }) => {
+    const pp = '/src/stores/productionStore.ts';
+    const p = (await import(pp)).useProductionStore();
+    return p.ready && p.data.units[refinery]?.stock.water === 1;
+  };
+  await page.waitForFunction(supplied, ids, { timeout: 60000 });
+  await page.reload();
+  await page.locator('.play .button').first().click();
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    null,
+    { timeout: 180000 }
+  );
+  await page.waitForFunction(supplied, ids, { timeout: 30000 });
+});
+
 test('connected tanks share water automatically and retain it on reload', async ({ page }) => {
   test.setTimeout(180_000);
   await page.goto('/?quality=low');
