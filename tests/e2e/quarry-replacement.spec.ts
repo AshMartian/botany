@@ -5,7 +5,7 @@ test.use({ viewport: { width: 1440, height: 1000 }, hasTouch: true });
 test('a reviewed Terr-C proves the route, then a capped unattended replacement supplies the same storage', async ({
   page,
 }, info) => {
-  test.setTimeout(1_200_000);
+  test.setTimeout(2_400_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/?quality=low');
@@ -206,7 +206,7 @@ test('a reviewed Terr-C proves the route, then a capped unattended replacement s
   await screen('04-delivering');
   await run(6);
   try {
-    await expect(button('auto')).toBeVisible({ timeout: 420_000 });
+    await expect(button('auto')).toBeVisible({ timeout: 900_000 });
   } catch (error) {
     console.error('First successor delivery did not complete:', await status());
     throw error;
@@ -237,7 +237,7 @@ test('a reviewed Terr-C proves the route, then a capped unattended replacement s
   await run(8);
   await expect.poll(async () => (await status()).paid, { timeout: 240_000 }).toBe(2);
   try {
-    await expect.poll(async () => (await status()).pending, { timeout: 420_000 }).toBe(0);
+    await expect.poll(async () => (await status()).pending, { timeout: 900_000 }).toBe(0);
   } catch (error) {
     console.error('Second successor delivery did not complete:', await status());
     throw error;

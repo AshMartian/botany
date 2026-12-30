@@ -1,0 +1,305 @@
+{
+  "registryAudit": {
+    "blueprintCount": 14,
+    "recipeCount": 13,
+    "machineCount": 13,
+    "findings": [
+      {
+        "code": "registry-missing-machine-def",
+        "severity": "warning",
+        "tick": 0,
+        "message": "Blueprint \"rover_pad_01\" (Rover Charging Pad) has no explicit MachineRegistry entry (will use fallback console)."
+      }
+    ]
+  },
+  "reports": [
+    {
+      "id": "bootstrap_to_first_settler",
+      "title": "Bootstrap to First Settler",
+      "description": "Enforces all crafting, building cost, overlap, power, irrigation, and readiness rules from zero buildings to first settler arrival.",
+      "ticksRun": 300,
+      "durationMs": 124.72,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": 1,
+        "firstMatureMossTick": 60,
+        "firstFoodTick": 1,
+        "firstCargoReadyTick": 60,
+        "firstSettlerTick": 69,
+        "firstBrownoutTick": null,
+        "firstUpgradeTick": 300
+      },
+      "final": {
+        "tick": 300,
+        "buildingCount": 11,
+        "generationKw": 48,
+        "demandKw": 40,
+        "netPowerKw": 8,
+        "efficiency": 1,
+        "totalStoredWater": 20.537,
+        "totalSpentIce": 30,
+        "food": 7.537,
+        "charge": 120,
+        "xp": 5,
+        "settlers": 4,
+        "settlerCapacity": 4,
+        "matureMossBeds": 1,
+        "upgrades": [
+          "prospecting"
+        ],
+        "inventory": {
+          "regolith": 9,
+          "wire": 6,
+          "silicon": 3,
+          "silicon_wafer": 2,
+          "pickaxe": 1
+        }
+      },
+      "findings": []
+    },
+    {
+      "id": "dry_lens_exhaustion",
+      "title": "Shared Ice Lens Exhaustion",
+      "description": "Two extractors share one finite 12 m ice lens; verifies total extracted water never exceeds deposit capacity.",
+      "ticksRun": 600,
+      "durationMs": 59.31,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": 1,
+        "firstMatureMossTick": null,
+        "firstFoodTick": null,
+        "firstCargoReadyTick": null,
+        "firstSettlerTick": null,
+        "firstBrownoutTick": null,
+        "firstUpgradeTick": null
+      },
+      "final": {
+        "tick": 600,
+        "buildingCount": 5,
+        "generationKw": 24,
+        "demandKw": 16,
+        "netPowerKw": 8,
+        "efficiency": 1,
+        "totalStoredWater": 12,
+        "totalSpentIce": 12,
+        "food": 0,
+        "charge": 120,
+        "xp": 0,
+        "settlers": 0,
+        "settlerCapacity": 0,
+        "matureMossBeds": 0,
+        "upgrades": [],
+        "inventory": {}
+      },
+      "findings": []
+    },
+    {
+      "id": "junction_reroute_and_storage",
+      "title": "Pipe Junction Isolation & Tank Fallback",
+      "description": "Fills a downstream tank through a pipe junction, disables the junction, and verifies the tank drains cleanly to finish irrigating.",
+      "ticksRun": 120,
+      "durationMs": 19.19,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": 1,
+        "firstMatureMossTick": 60,
+        "firstFoodTick": null,
+        "firstCargoReadyTick": null,
+        "firstSettlerTick": null,
+        "firstBrownoutTick": null,
+        "firstUpgradeTick": null
+      },
+      "final": {
+        "tick": 120,
+        "buildingCount": 5,
+        "generationKw": 18,
+        "demandKw": 12,
+        "netPowerKw": 6,
+        "efficiency": 1,
+        "totalStoredWater": 1,
+        "totalSpentIce": 3,
+        "food": 0,
+        "charge": 120,
+        "xp": 10,
+        "settlers": 0,
+        "settlerCapacity": 0,
+        "matureMossBeds": 1,
+        "upgrades": [],
+        "inventory": {}
+      },
+      "findings": []
+    },
+    {
+      "id": "brownout_and_settler_power_gap",
+      "title": "Brownout & Settler Life-Support Audit",
+      "description": "Establishes a staffed colony, cuts all power generators for 120 s, and audits whether settlers respond to total power loss.",
+      "ticksRun": 190,
+      "durationMs": 31.77,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": 1,
+        "firstMatureMossTick": null,
+        "firstFoodTick": 1,
+        "firstCargoReadyTick": null,
+        "firstSettlerTick": 30,
+        "firstBrownoutTick": 71,
+        "firstUpgradeTick": null
+      },
+      "final": {
+        "tick": 190,
+        "buildingCount": 7,
+        "generationKw": 0,
+        "demandKw": 23,
+        "netPowerKw": -23,
+        "efficiency": 0,
+        "totalStoredWater": 17.86,
+        "totalSpentIce": 0,
+        "food": 11.36,
+        "charge": 120,
+        "xp": 0,
+        "settlers": 2,
+        "settlerCapacity": 0,
+        "matureMossBeds": 0,
+        "upgrades": [],
+        "inventory": {}
+      },
+      "findings": [
+        {
+          "code": "gap-settlers-ignore-blackout",
+          "severity": "warning",
+          "tick": 190,
+          "message": "Colony had 2 settlers remain after 120 s at 0% power (settlers currently only depart when water or food hits 0)."
+        }
+      ]
+    },
+    {
+      "id": "free_cargo_exploit_check",
+      "title": "Earth Cargo Free-Resource Audit",
+      "description": "Places only a Wind Turbine and Earth Landing Pad with zero mining or exports, and measures free resources generated in 5 minutes.",
+      "ticksRun": 300,
+      "durationMs": 81.69,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": null,
+        "firstMatureMossTick": null,
+        "firstFoodTick": null,
+        "firstCargoReadyTick": 60,
+        "firstSettlerTick": null,
+        "firstBrownoutTick": null,
+        "firstUpgradeTick": null
+      },
+      "final": {
+        "tick": 300,
+        "buildingCount": 2,
+        "generationKw": 18,
+        "demandKw": 6,
+        "netPowerKw": 12,
+        "efficiency": 1,
+        "totalStoredWater": 0,
+        "totalSpentIce": 0,
+        "food": 0,
+        "charge": 120,
+        "xp": 0,
+        "settlers": 0,
+        "settlerCapacity": 0,
+        "matureMossBeds": 0,
+        "upgrades": [],
+        "inventory": {
+          "iron": 20
+        }
+      },
+      "findings": [
+        {
+          "code": "exploit-free-cargo-loop",
+          "severity": "warning",
+          "tick": 300,
+          "message": "Landing pad generated 20 Iron in 300 s at zero resource/export cost (free recurring cargo loophole).",
+          "details": {
+            "ironGained": 20,
+            "seconds": 300
+          }
+        }
+      ]
+    },
+    {
+      "id": "full_inventory_backpressure",
+      "title": "Full-Inventory Backpressure Safety",
+      "description": "Verifies unloading cargo or excavating subsurface cells with zero inventory space preserves waiting cargo and drill battery charge.",
+      "ticksRun": 60,
+      "durationMs": 6.7,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": null,
+        "firstMatureMossTick": null,
+        "firstFoodTick": null,
+        "firstCargoReadyTick": 60,
+        "firstSettlerTick": null,
+        "firstBrownoutTick": null,
+        "firstUpgradeTick": null
+      },
+      "final": {
+        "tick": 60,
+        "buildingCount": 3,
+        "generationKw": 18,
+        "demandKw": 6,
+        "netPowerKw": 12,
+        "efficiency": 1,
+        "totalStoredWater": 0,
+        "totalSpentIce": 0,
+        "food": 0,
+        "charge": 120,
+        "xp": 0,
+        "settlers": 0,
+        "settlerCapacity": 0,
+        "matureMossBeds": 0,
+        "upgrades": [],
+        "inventory": {}
+      },
+      "findings": []
+    },
+    {
+      "id": "registry_smoke_coverage",
+      "title": "Live Registry Auto-Coverage",
+      "description": "Dynamically places every blueprint in BuildRegistry and checks every recipe in CraftingRegistry so newly added game mechanics are automatically exercised.",
+      "ticksRun": 60,
+      "durationMs": 7.9,
+      "passed": true,
+      "milestones": {
+        "firstGridPowerTick": 1,
+        "firstWaterFlowTick": null,
+        "firstMatureMossTick": null,
+        "firstFoodTick": null,
+        "firstCargoReadyTick": null,
+        "firstSettlerTick": null,
+        "firstBrownoutTick": 1,
+        "firstUpgradeTick": null
+      },
+      "final": {
+        "tick": 60,
+        "buildingCount": 14,
+        "generationKw": 30,
+        "demandKw": 40,
+        "netPowerKw": -10,
+        "efficiency": 0.75,
+        "totalStoredWater": 0,
+        "totalSpentIce": 0,
+        "food": 0,
+        "charge": 0,
+        "xp": 0,
+        "settlers": 0,
+        "settlerCapacity": 0,
+        "matureMossBeds": 0,
+        "upgrades": [],
+        "inventory": {}
+      },
+      "findings": []
+    }
+  ],
+  "passed": true
+}
