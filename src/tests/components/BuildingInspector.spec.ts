@@ -255,8 +255,14 @@ it.each(['keyboard', 'queue', 'request'])(
     await fireEvent.click(ui.getByRole('option', { name: 'Restock' }));
     expect(session.stockMode).toBe(true);
     expect(ui.queryByText('Select recipe and batches')).toBeNull();
-    if (entry === 'keyboard') await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
-    else if (entry === 'queue') {
+    if (entry === 'keyboard') {
+      await fireEvent.keyDown(ui.getByRole('combobox', { name: 'Building task' }), {
+        key: 'e',
+        code: 'KeyE',
+      });
+      expect(session.stockMode).toBe(true);
+      await fireEvent.keyDown(window, { key: 'e', code: 'KeyE' });
+    } else if (entry === 'queue') {
       await fireEvent.click(ui.getByRole('combobox', { name: 'Building task' }));
       await fireEvent.click(ui.getByRole('option', { name: 'Queue' }));
       await fireEvent.click(ui.getByRole('button', { name: 'Choose a recipe' }));

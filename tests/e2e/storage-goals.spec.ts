@@ -22,6 +22,14 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
     await b.saveIrrigation([id]);
     await p.load();
+    (window as any).__RESTOCK_COMMANDS__ = [];
+    for (const method of ['configureProcessor', 'setProductionGoal', 'setStorageGoal'] as const) {
+      const original = p[method].bind(p);
+      p[method] = (...args: any[]) => {
+        (window as any).__RESTOCK_COMMANDS__.push(method);
+        return original(...args);
+      };
+    }
     (await import(base + 'machineStore.ts')).useMachineStore().openMachine(id, 'replicator_01');
     return id;
   });
@@ -50,12 +58,26 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
   await captureUi(page, info, 'entry.png');
   await orders.getByRole('combobox', { name: 'Automatic recipe' }).tap();
   await page.locator('[role=option][data-value=craft_wire]').tap();
+  await orders.getByRole('spinbutton', { name: 'Batches', exact: true }).fill('7');
   await chooseTask('Restock');
   await expect(panel).toContainText('Build a Storage Zone');
   await captureUi(page, info, 'no-storage.png');
   expect(await clicks.count()).toBe(4);
   await clicks.stop();
-  await chooseTask('Orders');
+  // The focused picker owns letter keys. The Orders shortcut applies after
+  // keyboard focus leaves that input control.
+  await page.keyboard.press('KeyE');
+  await expect(task).toHaveAttribute('data-value', 'stock');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('KeyE');
+  await expect(task).toHaveAttribute('data-value', 'orders');
+  await expect(orders.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue('7');
+  await chooseTask('Restock');
+  await chooseTask('Queue');
+  await page.getByRole('button', { name: 'Choose a recipe', exact: true }).tap();
+  await expect(task).toHaveAttribute('data-value', 'orders');
+  await expect(orders.getByRole('spinbutton', { name: 'Batches', exact: true })).toHaveValue('7');
+  expect(await page.evaluate(() => (window as any).__RESTOCK_COMMANDS__)).toEqual([]);
   const [storage, second] = await page.evaluate(async (id) => {
     const base = '/src/stores/',
       model = '/src/models/machines/Production.ts';
@@ -196,5 +218,12 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
   await expect(page.getByText('Monitoring storage', { exact: true })).toHaveCount(0);
   await escapeVisible();
   await captureUi(page, info, 'stopped.png');
+  expect(await page.evaluate(() => (window as any).__RESTOCK_COMMANDS__)).toEqual([
+    'setStorageGoal',
+    'setStorageGoal',
+    'setProductionGoal',
+    'setStorageGoal',
+    'setProductionGoal',
+  ]);
   expect(errors).toEqual([]);
 });
