@@ -1,3 +1,4 @@
+import { buildExcavationSurface, type ExcavationSurface } from './LiveMapExcavationSurface';
 import { mapRasterRows } from './MapRasterRows';
 import { nativeSurfaceAvailable } from './LiveMapSurfaceCoverage';
 import {
@@ -14,7 +15,7 @@ import {
   PLANET_HEIGHT,
   type TerrainChart,
 } from '@/models/terrain/PlanetTopology';
-import { liveMapHeightSampler } from './LiveMapHeightSampler';
+import { liveMapHeightSampler, sampleGridHeightTriangle } from './LiveMapHeightSampler';
 import {
   buildTerrainMeshBuffers,
   parseRaw16BitHeightmap,
@@ -136,8 +137,24 @@ export async function renderLiveMap(
   }
   const native = new Map<string, { positions: Float32Array; resolution: number }>();
   const surfaces = new Map<string, { mask: Uint8Array; resolution: number }>();
+  const excavation = new Map<string, ExcavationSurface>();
   for (const tile of job.native) {
-    if (tile.surfaceMask) surfaces.set(address(tile.chart, tile.x, tile.z), { mask: tile.surfaceMask, resolution: tile.resolution });
+    if (tile.excavationTriangles) {
+      try {
+        excavation.set(
+          address(tile.chart, tile.x, tile.z),
+          await buildExcavationSurface(tile.excavationTriangles, yieldControl, cancelled)
+        );
+      } catch (error) {
+        if ((error as Error).name === 'AbortError')
+          throw error; /* Unverified geometry stays unavailable. */
+      }
+    }
+    if (tile.surfaceMask)
+      surfaces.set(address(tile.chart, tile.x, tile.z), {
+        mask: tile.surfaceMask,
+        resolution: tile.resolution,
+      });
     let positions = tile.positions,
       resolution = tile.resolution;
     if (!positions && tile.baseGrid)
@@ -230,7 +247,13 @@ export async function renderLiveMap(
   const sample = (
     outputX: number,
     outputZ: number
-  ): { height: number | null; detailed: boolean; moss: number; dug: number; unavailable?: boolean } => {
+  ): {
+    height: number | null;
+    detailed: boolean;
+    moss: number;
+    dug: number;
+    unavailable?: boolean;
+  } => {
     const geographic = job.geographic
       ? normalizeGeographic({ x: outputX, z: outputZ })
       : unprojectTerrain({ x: outputX, z: outputZ }, job.chart);
@@ -248,14 +271,24 @@ export async function renderLiveMap(
       tile = native.get(key),
       patch = patches.get(key);
     const surface = surfaces.get(key);
-    if (surface && !nativeSurfaceAvailable(surface.mask, surface.resolution, localX, localZ))
+    const replaced =
+      !!surface && !nativeSurfaceAvailable(surface.mask, surface.resolution, localX, localZ);
+    const exposed = replaced ? excavation.get(key)?.sample(localX, localZ) : null;
+    if (replaced && !Number.isFinite(exposed))
       return { height: null, detailed: false, moss: 0, dug: 0, unavailable: true };
-    let height = tile
+    const originalHeight = tile
       ? sampleHeight(tile.positions, tile.resolution, 128, localX, localZ)
       : base(chart, p.x, p.z);
+    let height = replaced ? exposed! : originalHeight;
+    const nativeRoof =
+      replaced && tile
+        ? sampleGridHeightTriangle(tile.positions, tile.resolution, 128, localX, localZ)
+        : originalHeight;
+    const excavated = replaced && (nativeRoof === null || height! < nativeRoof - 0.002);
     // Coarse overview reconstruction preserves each saved vertex in its original chart. Its unsaved base remains explicitly approximate.
     if (
       !tile &&
+      !replaced &&
       patch &&
       (patch.vertices.length || patch.baseGrid) &&
       (height !== null || patch.baseGrid)
@@ -307,37 +340,71 @@ export async function renderLiveMap(
       wd = fx * fz;
     return {
       height,
-      detailed: !!tile || !!patch?.baseGrid,
-      moss: job.paint
-        ? ((a?.r ?? 0) * wa + (b?.r ?? 0) * wb + (c?.r ?? 0) * wc + (d?.r ?? 0) * wd) / 255
-        : 0,
-      dug: job.paint
-        ? ((a?.g ?? 0) * wa + (b?.g ?? 0) * wb + (c?.g ?? 0) * wc + (d?.g ?? 0) * wd) / 255
-        : 0,
+      detailed: replaced || !!tile || !!patch?.baseGrid,
+      moss:
+        !excavated && job.paint
+          ? ((a?.r ?? 0) * wa + (b?.r ?? 0) * wb + (c?.r ?? 0) * wc + (d?.r ?? 0) * wd) / 255
+          : 0,
+      dug: excavated
+        ? 1
+        : job.paint
+          ? ((a?.g ?? 0) * wa + (b?.g ?? 0) * wb + (c?.g ?? 0) * wc + (d?.g ?? 0) * wd) / 255
+          : 0,
     };
   };
   const dx = job.bounds.width / job.width,
     dz = job.bounds.height / job.height;
   let unavailable: Uint8Array | undefined;
-  await mapRasterRows(job.bounds,job.width,job.height,(x,z)=>sample(x,z),(col,row,height,moss,dug,detailed,left,right,top,bottom)=>{
-      const x=job.bounds.x+(col+.5)*dx,z=job.bounds.z+(row+.5)*dz,i=row*job.width+col;
-      heights[i]=height;
-      coverage[detailed?'native':'overview']++;
-      if(paintCapture){paintCapture.moss[i]=moss;paintCapture.dug[i]=dug;}
-      const sx=(right-left)/(2*dx),sz=(bottom-top)/(2*dz),length=Math.hypot(sx,sz,1);
-      const slope=1-1/length,light=.64+.36*clamp((-.5*sx-.6*sz+.65)/length);
-      const geographic=job.geographic?normalizeGeographic({x,z}):unprojectTerrain({x,z},job.chart);
-      const color=liveMapSurfacePalette(height,slope,geographic,moss,dug,job.polarSpent,Math.max(dx,dz));
-      const preview=job.seaLevel!==undefined&&height<=job.seaLevel;
-      for(let c=0;c<3;c++)rgba[i*4+c]=preview?color[c]*light*.35+[35,148,207][c]*.65:color[c]*light;
-      rgba[i*4+3]=255;
-  },yieldControl,cancelled,(col,row)=>{
-    unavailable ??= new Uint8Array(job.width*job.height);
-    const i=row*job.width+col;unavailable[i]=1;
-    // Opaque unknown surface, never an old roof or a fabricated cave floor.
-    rgba.set([28,36,44,255],i*4);
-  });
-  coverage.missing=job.width*job.height-coverage.native-coverage.overview;
+  await mapRasterRows(
+    job.bounds,
+    job.width,
+    job.height,
+    (x, z) => sample(x, z),
+    (col, row, height, moss, dug, detailed, left, right, top, bottom) => {
+      const x = job.bounds.x + (col + 0.5) * dx,
+        z = job.bounds.z + (row + 0.5) * dz,
+        i = row * job.width + col;
+      heights[i] = height;
+      coverage[detailed ? 'native' : 'overview']++;
+      if (paintCapture) {
+        paintCapture.moss[i] = moss;
+        paintCapture.dug[i] = dug;
+      }
+      const sx = (right - left) / (2 * dx),
+        sz = (bottom - top) / (2 * dz),
+        length = Math.hypot(sx, sz, 1);
+      const slope = 1 - 1 / length,
+        light = 0.64 + 0.36 * clamp((-0.5 * sx - 0.6 * sz + 0.65) / length);
+      const geographic = job.geographic
+        ? normalizeGeographic({ x, z })
+        : unprojectTerrain({ x, z }, job.chart);
+      const color = liveMapSurfacePalette(
+        height,
+        slope,
+        geographic,
+        moss,
+        dug,
+        job.polarSpent,
+        Math.max(dx, dz)
+      );
+      const preview = job.seaLevel !== undefined && height <= job.seaLevel;
+      for (let c = 0; c < 3; c++)
+        rgba[i * 4 + c] = preview
+          ? color[c] * light * 0.35 + [35, 148, 207][c] * 0.65
+          : color[c] * light;
+      rgba[i * 4 + 3] = 255;
+    },
+    yieldControl,
+    cancelled,
+    (col, row) => {
+      unavailable ??= new Uint8Array(job.width * job.height);
+      const i = row * job.width + col;
+      unavailable[i] = 1;
+      // Opaque unknown surface, never an old roof or a fabricated cave floor.
+      rgba.set([28, 36, 44, 255], i * 4);
+    }
+  );
+  coverage.missing = job.width * job.height - coverage.native - coverage.overview;
   if (cancelled()) throw liveMapAbort();
   return {
     key: job.key,

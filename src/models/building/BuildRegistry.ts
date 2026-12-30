@@ -1,3 +1,4 @@
+import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
 import { REGOLITH_CELL_CAPACITY } from '@/models/machines/ResourceBudgets';
 // src/models/building/BuildRegistry.ts
 import { Vector3 } from '@babylonjs/core';
@@ -425,7 +426,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'moss_seeder_01',
       'Moss Seeder',
-      'Terr-G biosystem. Draws 4 kW; delivers a mature 10 m moss bed after 2 L of irrigation within 18 m.',
+      'Draws 4 kW. Spray lab spores and water to build soil before sowing moss. Prime the bed with 2 L from a pump within 18 m for wider irrigation.',
       { Regolith: 2, Water: 1 },
       '',
       Vector3.Zero(),
@@ -457,6 +458,33 @@ function createStarterBlueprints(): IBuildObject[] {
         powerDrawKw: 5,
         footprintRadius: 3.2,
       }
+    ),
+    new BuildObject(
+      'atmosphere_exchange_01',
+      'Atmospheric Exchange',
+      'Draws 6 kW to boost CO₂ capture and O₂ release near an active garden, forest, living dome or moss bed. Install within 120 m.',
+      { 'Exchange Membrane': 4, 'Alloy Frame': 3, Wire: 4, 'Power Core': 2 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'terraforming',
+        tier: 3,
+        tags: ['Atmosphere', 'Oxygen', 'Climate', 'Factory', 'Filtration'],
+        proceduralPreset: 'atmosphere_exchange',
+        powerDrawKw: 6,
+        footprintRadius: 2.4,
+      }
+    ),
+    ...PLANET_INDUSTRY.map(
+      (s) =>
+        new BuildObject(s.id, s.name, industryPurpose(s), s.cost, '', Vector3.Zero(), {
+          category: 'terraforming',
+          tier: 3,
+          tags: s.tags,
+          proceduralPreset: s.preset,
+          powerDrawKw: s.kw,
+          footprintRadius: s.radius,
+        })
     ),
   ];
 }

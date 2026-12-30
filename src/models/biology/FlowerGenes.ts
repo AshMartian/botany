@@ -6,7 +6,12 @@ import { inheritArt, validArt, type PlantArt } from './PlantArt';
 const forms = ['spire', 'vine', 'fan'] as const;
 export const plantKinds = ['flower', 'tree', 'vine', 'mushroom'] as const;
 export type PlantKind = (typeof plantKinds)[number];
+export type Pioneer = 'moss' | 'mycelium';
 export interface FlowerGenes {
+  // Surface founder morphology and inherited resistance are independent.
+  // A tree with a pioneer donor keeps its trunk.
+  pioneer?: Pioneer;
+  hardiness?: number;
   key: string;
   name: string;
   generation: number;
@@ -23,6 +28,9 @@ export interface FlowerGenes {
   art?: PlantArt;
 }
 export const kindOf = (g: FlowerGenes): PlantKind => g.kinds?.[0] ?? 'flower';
+// Wild and legacy plants express modest natural variation without needing
+// a migration. Their first cross freezes the inherited value in the seed.
+export const resistance = (g: FlowerGenes) => g.hardiness ?? (4 + (g.shapeSeed % 13)) / 100;
 export const originKinds = (g: FlowerGenes): PlantKind[] => g.kinds?.slice() ?? ['flower'];
 function validKinds(kinds: unknown) {
   if (kinds === undefined) return true;
@@ -32,6 +40,9 @@ function validKinds(kinds: unknown) {
 }
 export type Dials = Partial<Pick<FlowerGenes, 'size' | 'petals' | 'curl'>> & { art?: PlantArt };
 export interface FlowerPlot {
+  health?: number;
+  fruit?: number;
+  wither?: number;
   genes: FlowerGenes;
   growth: number;
 }
@@ -62,15 +73,31 @@ export function validFlower(value: unknown): value is FlowerGenes {
     inRange(g.petals, 4, 14) &&
     inRange(g.curl, 0, 1) &&
     forms.includes(g.form) &&
+    (g.hardiness === undefined || inRange(g.hardiness, 0, 1)) &&
+    (g.pioneer === undefined ||
+      (g.hardiness !== undefined &&
+        ((g.pioneer === 'moss' && kindOf(g) === 'flower') ||
+          (g.pioneer === 'mycelium' && kindOf(g) === 'mushroom')))) &&
     validArt(g.art) &&
     validKinds(g.kinds)
+  );
+}
+export const witherSeconds = 18;
+export function validPlot(p: FlowerPlot) {
+  return (
+    !!p &&
+    validFlower(p.genes) &&
+    inRange(p.growth, 0, 1) &&
+    (p.health === undefined || inRange(p.health, 0, 1)) &&
+    (p.fruit === undefined || inRange(p.fruit, 0, 1)) &&
+    (p.wither === undefined || (Number.isInteger(p.wither) && inRange(p.wither, 0, witherSeconds)))
   );
 }
 export function validPlots(plots: FlowerPlot[]) {
   return (
     Array.isArray(plots) &&
     plots.length === flowerBeds.length &&
-    flowerBeds.every((_, i) => validFlower(plots[i]?.genes) && inRange(plots[i].growth, 0, 1))
+    flowerBeds.every((_, i) => validPlot(plots[i]))
   );
 }
 const round = (x: number) => Math.round(x * 100) / 100;
@@ -87,12 +114,14 @@ function describe(seed: number, traits: Omit<FlowerGenes, 'seed' | 'name' | 'key
     'Mauve',
     'Coral',
   ][Math.floor((traits.hue + 18) / 36) % 10];
-  const stem = traits.kinds
-    ? traits.kinds
-        .slice(0, 2)
-        .map((kind) => ({ tree: 'crown', mushroom: 'cap', flower: 'bloom', vine: 'coil' })[kind])
-        .join(' ')
-    : { spire: 'spire', vine: 'lace', fan: 'fan' }[traits.form];
+  const stem =
+    traits.pioneer ??
+    (traits.kinds
+      ? traits.kinds
+          .slice(0, 2)
+          .map((kind) => ({ tree: 'crown', mushroom: 'cap', flower: 'bloom', vine: 'coil' })[kind])
+          .join(' ')
+      : { spire: 'spire', vine: 'lace', fan: 'fan' }[traits.form]);
   // Keep the short seed suffix for siblings with the same visible traits.
   const trait =
     traits.size <= 0.83
@@ -147,6 +176,27 @@ export function wildPlant(siteId: string, index: number, kind: PlantKind): Flowe
   });
 }
 
+export const plantLabel = (g: FlowerGenes) => g.pioneer ?? kindOf(g);
+
+export function pioneerSeed(kind: Pioneer): FlowerGenes {
+  const moss = kind === 'moss';
+  const seed = alea('surface-founder-v2', kind).uint32();
+  const genes = describe(seed, {
+    generation: 1,
+    shapeSeed: seed,
+    hue: moss ? 94 : 34,
+    size: moss ? 0.91 : 0.78,
+    petals: moss ? 11 : 7,
+    curl: moss ? 0.19 : 0.58,
+    form: 'fan',
+    pioneer: kind,
+    hardiness: moss ? 0.91 : 0.99,
+    ...(moss ? {} : { kinds: ['mushroom'] }),
+  });
+  genes.name = moss ? 'Frostveil moss' : 'Dawnthread mycelium';
+  return genes;
+}
+
 export function varyPlant(parent: FlowerGenes, salt: string): FlowerGenes {
   if (!validFlower(parent)) throw Error('Select a viable seed.');
   const rand = alea('offspring', parent.key, salt);
@@ -159,6 +209,8 @@ export function varyPlant(parent: FlowerGenes, salt: string): FlowerGenes {
     size: round(Math.max(0.65, Math.min(1.45, parent.size + 0.1 * rand() - 0.05))),
     petals: Math.max(4, Math.min(14, parent.petals + Math.floor(3 * rand()) - 1)),
     curl: round(Math.max(0, Math.min(1, parent.curl + 0.16 * rand() - 0.08))),
+    ...(parent.pioneer ? { pioneer: parent.pioneer } : {}),
+    hardiness: round(Math.min(1, Math.max(0, resistance(parent) + 0.04 * rand() - 0.016))),
     ...(parent.art ? { art: parent.art } : {}),
     ...(parent.kinds ? { kinds: originKinds(parent) } : {}),
   });
@@ -197,6 +249,8 @@ export function crossFlower(a: FlowerGenes, b: FlowerGenes, dials: Dials = {}): 
     ...(kinds.length === 1 && kinds[0] === 'flower' ? {} : { kinds }),
     // Adjusting the dials must not rotate the whole plant or reroll the stem.
     shapeSeed: rand.uint32(),
+    ...(a.pioneer ? { pioneer: a.pioneer } : {}),
+    hardiness: inheritedResistance(a, b),
     ...(art ? { art } : {}),
     hue: round(hue),
     size,
@@ -204,4 +258,13 @@ export function crossFlower(a: FlowerGenes, b: FlowerGenes, dials: Dials = {}): 
     curl,
     form,
   });
+}
+
+// Backcrossing with a hardy donor brings a larger plant progressively
+// closer to the donor. Two distinct pioneer habits complement one another.
+function inheritedResistance(a: FlowerGenes, b: FlowerGenes) {
+  const x = resistance(a),
+    y = resistance(b);
+  const boost = a.pioneer && b.pioneer && a.pioneer !== b.pioneer ? 0.05 : 0;
+  return round(Math.min(1, 0.7 * Math.max(x, y) + 0.3 * Math.min(x, y) + boost));
 }

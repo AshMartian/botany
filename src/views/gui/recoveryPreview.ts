@@ -1,4 +1,4 @@
-import { EXPANSION_COST } from '@/models/machines/FactoryBays';
+import { recoveryPaidMaterials } from '@/stores/recoveryStore';
 import { salvageQuote } from '@/models/machines/Recovery';
 import { materialId } from '@/models/machines/MaterialAccess';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
@@ -6,10 +6,7 @@ import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { ProductionState } from '@/models/machines/Production';
 
 export function recoveryPreview(site: PlacedBuildingData, production: ProductionState) {
-  const paid = { ...site.paidMaterials };
-  if (production.units[site.id]?.expanded) {
-    for (const [name, n] of Object.entries(EXPANSION_COST)) paid[name] = (paid[name] ?? 0) + n;
-  }
+  const paid = recoveryPaidMaterials(site, production);
   const links = [...(production.lines ?? []), ...(production.transitPlans ?? [])].filter(
     (line) => line.from === site.id || line.to === site.id
   ).length;

@@ -2,6 +2,8 @@ import '@/stores/terrainStore';
 import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
 import { it, expect } from 'vitest';
 import { automationFlow, type FlowContext } from '@/models/machines/AutomationFlow';
+import { connectionReadout } from '@/models/machines/ConnectionReadout';
+import { AIR_TERMINAL } from '@/models/machines/PlanetIndustry';
 import {
   newProduction,
   unitFor,
@@ -45,7 +47,7 @@ const setup = () => {
   source.stock.regolith = 7;
   data.lines = [belt];
   const ctx: FlowContext = {
-    sites: [site('src', 'storage_depot_01'), site('dst', 'replicator_01', 12)],
+    sites: [site('src', 'storage_depot_01'), site('dst', 'refinery_01', 12)],
     data,
     disabled: {},
     circuits: new Map(),
@@ -391,4 +393,26 @@ it('keeps a standing target visible without flagging a stocked shelf or a delive
   unit.goal.blocked = true;
   unit.goal.status = 'Make room in storage';
   expect(signal()).toMatchObject({ state: 'blocked', detail: unit.goal.status });
+});
+
+it('counts only compatible auto-belt stock for a dedicated receiver', () => {
+  const { ctx, belt, source, dest, route } = setup();
+  ctx.sites[1].blueprintId = AIR_TERMINAL;
+  belt.auto = true;
+  belt.status = 'Moving';
+  source.stock = { regolith: 40 };
+  dest.stock = {};
+  let signal = route()!;
+  expect(signal.detail).not.toContain('40 items at pickup');
+  expect(connectionReadout(ctx, belt, signal, {})?.stats).toContainEqual({
+    label: 'At pickup',
+    value: '0',
+  });
+  source.stock.wire = 3;
+  signal = route()!;
+  expect(signal.detail).toContain('3 items at pickup');
+  expect(connectionReadout(ctx, belt, signal, {})?.stats).toContainEqual({
+    label: 'At pickup',
+    value: '3',
+  });
 });

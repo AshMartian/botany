@@ -1,5 +1,7 @@
 import { constructionSupply, enqueueSupply } from '@/models/machines/ConstructionSupply';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { plotCost, presetPlan } from '@/models/building/FloorPlan';
+import { installRoomFab, roomFabs } from '@/models/building/ResidentRooms';
 import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
 import { foundationCost, normalizeFoundation } from '@/models/building/FoundationFootprint';
 import { it, expect } from 'vitest';
@@ -11,7 +13,7 @@ import {
   type ProductionSite,
 } from '@/models/machines/Production';
 import { planBuildStaging, startBuildFreight } from '@/models/machines/BuildFreight';
-import { outstanding, progressOf, dockInUse, type Worksite } from '@/models/machines/Worksite';
+import { outstanding, progressOf, dockInUse, validWorksites, type Worksite } from '@/models/machines/Worksite';
 
 function setup() {
   const sites: ProductionSite[] = [
@@ -170,4 +172,29 @@ it('refreshing supplies does not stage a second copy of depot or loaded inputs',
     cargo: { itemId: 'iron_ore', quantity: 2 },
   });
   expect(stage()).toEqual([]);
+});
+
+
+it.each(['basic', 'components'] as const)('retains and validates a %s priced tower worksite across reload', (mode) => {
+  const { state, site, id } = setup();
+  const tower = BuildRegistry.getById('residential_tower_01');
+  const plan = installRoomFab(presetPlan(), 1, 6, roomFabs[1]);
+  if (!tower || !plan) throw Error('Tower design unavailable');
+  const price = plotCost(tower.resourceCost, plan, mode);
+  Object.assign(site.building, { blueprintId: tower.id, floorPlan: plan, fabPricing: mode, paidMaterials: price });
+  site.fabVersion = 1;
+  site.required = normalizedMaterialCost(price);
+  site.delivered = {};
+  const restored = restoreProduction(JSON.parse(JSON.stringify(state)));
+  expect(restored.worksites?.[id].building).toMatchObject({ fabPricing: mode, paidMaterials: price });
+  const tampered = restored.worksites![id];
+  tampered.building.fabPricing = mode === 'basic' ? 'components' : 'basic';
+  expect(() => restoreProduction(restored)).toThrow(/construction site/);
+});
+
+it('rejects a fresh worksite that claims an unpaid upgrade', () => {
+  const { state, site } = setup();
+  expect(validWorksites(state.worksites, ['iron', 'regolith'])).toBe(true);
+  site.building.upgradeLevel = 1;
+  expect(validWorksites(state.worksites, ['iron', 'regolith'])).toBe(false);
 });

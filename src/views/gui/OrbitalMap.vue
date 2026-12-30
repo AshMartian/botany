@@ -45,11 +45,11 @@
           ref="planetCanvas"
           class="planet-canvas atlas-map-layer"
           :class="{
-            'is-active': mode === 'planet',
-            'is-backdrop': mode === 'surface' && !surfaceCovered,
+            'is-active': mode === 'planet' && !renderError,
+            'is-backdrop': mode === 'surface' && rendererReady && !surfaceCovered,
           }"
-          :aria-hidden="mode !== 'planet'"
-          :tabindex="mode === 'planet' ? 0 : -1"
+          :aria-hidden="mode !== 'planet' || !!renderError"
+          :tabindex="mode === 'planet' && !renderError ? 0 : -1"
           aria-label="Mars globe. Drag to orbit, scroll to zoom, click to select a destination."
         />
         <SurfaceSurvey
@@ -83,8 +83,10 @@
           @zoom="zoomFactor"
           @viewchange="surveyViewChanged"
         />
-        <div v-if="mode === 'planet'" class="planet-caption">
-          <span class="eyebrow">MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span>
+        <div v-if="mode === 'planet' && !renderError" class="planet-caption">
+          <span class="eyebrow"
+            >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
+          >
           <p>One planet. Every place you build.</p>
           <small
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
@@ -223,7 +225,7 @@
 <script setup lang="ts">
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import performanceService from '@/services/PerformanceService';
-import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { computed, toRaw, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { Vector3 } from '@babylonjs/core';
 import PlanetRenderer from '@/models/navigation/PlanetRenderer';
 import { latitudeScale, type AtlasView } from '@/models/navigation/AtlasViewScale';
@@ -236,6 +238,8 @@ import {
   type MapPoint,
 } from '@/models/navigation/AtlasCoordinates';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { period } from '@/models/biology/ForestGrid';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -250,6 +254,10 @@ import SurfaceSurvey from './SurfaceSurvey.vue';
 const app = useAppStore();
 const buildings = useBuildingStore();
 const terrain = useTerrainStore();
+const production = useProductionStore();
+const vegetation = computed(() =>
+  Math.floor((production.data.biology?.forest?.time ?? -1) / period)
+);
 const navigation = useNavigationStore();
 const guidance = useGuidanceStore();
 const origin = WorldManager.getGlobalPlayerPosition();
@@ -590,6 +598,7 @@ async function enterSurvey(point: MapPoint, span: number, automatic = false): Pr
     renderError.value = 'The surface survey could not draw on this device.';
     return;
   }
+  renderError.value = '';
   // Establish the incoming layer's first painted layout before changing its opacity.
   planetCanvas.value?.getBoundingClientRect();
   if (fadeMs)
@@ -731,6 +740,7 @@ watch(mode, (value) => {
     value === 'surface' && rendererReady.value && (!surfaceCovered.value || transitioning.value)
   );
 });
+watch(vegetation, () => renderer?.setForest(toRaw(production.data.biology)));
 watch([seaLevel, water], () => renderer?.setWaterLevel(seaLevel.value, water.value));
 watch(() => terrain.lastUpdated, updateSites);
 watch([selected, seaLevel], () => {
@@ -759,12 +769,20 @@ onMounted(async () => {
       configurable: true,
       get: () => renderer?.getLiveMapDiagnostics() ?? null,
     });
+    const readiness = renderer.ready;
+    if (readiness && (await readiness) === false) return;
+    if (disposed) return;
     rendererReady.value = true;
     renderer.focus(selected.value);
     renderer.setDestination(selected.value);
     renderer.setWaterLevel(seaLevel.value, water.value);
+    if (production.data.biology?.forest) renderer.setForest(toRaw(production.data.biology));
     updateSites();
   } catch {
+    if (disposed) return;
+    renderer?.dispose();
+    renderer = null;
+    rendererReady.value = false;
     renderError.value = 'The 3D globe could not start on this device.';
   }
   await terrain.loadAtlasPatches();

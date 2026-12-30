@@ -1,3 +1,10 @@
+import type { WaterTable } from './PlantClimate';
+import { advanceStands, validStands, type OutdoorStand } from './Outdoor';
+import { rotationYaw } from '../building/FoundationFootprint';
+import { type Forest, standAt, validForest } from './ForestGrid';
+import { ground, decompose, patchKey, validWild, type Wilderness } from './Wilderness';
+import type { Atmosphere } from '../scene/AirSample';
+import type { PlantKind } from './FlowerGenes';
 import { type Botany, validBook, discoverGrove, labTick } from './Botany';
 import { type FlowerPlot, validPlots, wildFlower, flowerBeds } from './FlowerGenes';
 import { budStart } from './DomeProfile';
@@ -6,7 +13,6 @@ import {
   type GroundPlant,
   type Planters,
   advanceGrove,
-  growPlant,
   advancePlanters,
   validPlanters,
   validPlants,
@@ -26,7 +32,11 @@ export const DOME = 'living_dome_01';
 export const GLASSHOUSE = 'mycelium_dome_01';
 export const bioStations = [LAB, COMPOSTER, MAT, DOME, GLASSHOUSE];
 export const studies = [
-  { name: 'Surface mycelium', work: 18, unlock: 'Grow a network from a Mycelium Culture.' },
+  {
+    name: 'Surface mycelium',
+    work: 18,
+    unlock: 'Grow mycelium and breed cold-hardy starter seeds.',
+  },
   { name: 'Vault spores', work: 42, unlock: 'Plant a Dome Spore to grow a living shelter.' },
   { name: 'Forest succession', work: 70, unlock: 'Soil sustains vines, flowers and canopy trees.' },
   { name: 'Lantern moths', work: 96, unlock: 'Pollinators accelerate fruiting in mature forests.' },
@@ -43,6 +53,7 @@ export const budReserve = 24;
 // A lateral daughter has already joined one of its two lobes to its parent.
 export const budCapacity = (s?: { parentDomeId?: string }) => (s?.parentDomeId ? 1 : 2);
 export interface Habitat {
+  lostSources?: PlantKind[];
   budding?: number;
   contained?: boolean;
   garden?: Garden;
@@ -77,6 +88,10 @@ export interface Biosphere {
   flowerStudy?: number;
   botany?: Botany;
   planters?: Planters;
+  planterProduce?: Record<string, number>;
+  stands?: Record<string, OutdoorStand>;
+  wild?: Wilderness;
+  forest?: Forest;
   waste: number;
   beds: Record<string, Habitat>;
   patches: Record<string, SoilPatch>;
@@ -144,6 +159,11 @@ export function validBiosphere(b: Biosphere) {
     (b.spliced === undefined || typeof b.spliced === 'boolean') &&
     (b.botany === undefined || validBook(b.botany)) &&
     (b.flowerStudy === undefined || whole(b.flowerStudy, 3)) &&
+    (b.stands === undefined || validStands(b.stands)) &&
+    (b.forest === undefined || validForest(b.forest, b.botany)) &&
+    (b.wild === undefined || validWild(b.wild)) &&
+    (b.planterProduce === undefined ||
+      (record(b.planterProduce) && Object.values(b.planterProduce).every((n) => whole(n)))) &&
     (b.planters === undefined || validPlanters(b.planters)) &&
     range(b.waste, 24) &&
     record(b.beds) &&
@@ -189,22 +209,31 @@ export function validBiosphere(b: Biosphere) {
 // The field lives in the same fixed Mars coordinates as the saved buildings.
 // Overlaps use the richer soil, never two payouts for one scoop.
 export function soilAt(bio: Biosphere | undefined, point: Point2) {
-  let quality = 0;
-  let patch: SoilPatch | undefined;
+  let patch: SoilPatch | undefined = bio?.wild?.[patchKey(point)];
+  const stand = standAt(bio?.forest, point);
+  let quality = Math.max(patch?.quality ?? 0, stand?.soil ?? 0);
+  let rooted = !!stand?.rooted;
   if (bio)
     for (const p of Object.values(bio.patches)) {
       const d = Math.hypot(point.x - p.x, point.z - p.z);
       if (d >= p.radius) continue;
       const local = p.quality * Math.min(1, (1 - d / p.radius) * 1.6);
+      // Beds, living domes, fallen spores and inoculated fields build
+      // fungal soil. Dig balances and decomposed plants alone do not.
+      if (local > 0) rooted = true;
       if (local > quality) {
         quality = local;
         patch = p;
       }
     }
-  return { quality, fraction: quality * 0.75, patch };
+  return { quality, fraction: quality * 0.75, patch, rooted };
 }
 export function splitGround(bio: Biosphere | undefined, point: Point2, count: number) {
-  const { fraction, patch } = soilAt(bio, point);
+  const sample = soilAt(bio, point);
+  const fraction = sample.fraction;
+  // Only digging allocates a fine-grained exception. Climate probes and
+  // reads of remote terrain must never enlarge a save.
+  const patch = sample.patch ?? (fraction && bio && count ? ground(bio, point) : undefined);
   if (!patch || !count) return { regolith: count, soil: 0 };
   const mix = count * fraction + patch.carry;
   const soil = Math.floor(mix);
@@ -323,10 +352,6 @@ function succession(
     if (h.forest >= 0.25 && !h.flowers) {
       h.flowers = flowerBeds.map((_, i) => ({ genes: wildFlower(id, i), growth: 0 }));
     }
-    if (h.flowers && h.nutrients > 0) {
-      const rate = (h.health ?? 1) * (gardener ? 1.25 : 1) * (1 + 0.08 * h.pollinators);
-      for (const plot of h.flowers) growPlant(plot, rate);
-    }
   }
   if (h.forest >= 0.65 && bio.research >= 96 && h.nutrients > 0) {
     h.fruit += 1 + h.pollinators * 0.12;
@@ -405,11 +430,12 @@ export function advanceBiology(
   sites: readonly ProductionSite[],
   powered: (site: ProductionSite) => number,
   origin: Point2,
-  population?: Population
+  population?: Population & WaterTable & { atmosphere?: Atmosphere }
 ) {
   const stations = sites.filter((s) => bioStations.includes(s.blueprintId));
   if (!stations.length && !state.biology) return;
   const b = (state.biology ??= newBiosphere());
+  advanceStands(b, sites, powered, origin, population?.atmosphere, population);
   settleSpores(b);
   advancePlanters(b, sites, powered, state);
   const living = new Set(stations.map((s) => s.id));
@@ -438,7 +464,22 @@ export function advanceBiology(
     if (state.recovery?.['building:' + id]?.phase === 'reserved') continue;
     const unit: ProductionUnit = (state.units[id] ??= { stock: {}, batches: 0, progress: 0 });
     const stock = unit.stock;
+    const decay = (local: Point2, plot: FlowerPlot) => {
+      const base = worldPosition(s, origin),
+        yaw = rotationYaw(s.rotation);
+      decompose(
+        b,
+        {
+          x: base.x + local.x * Math.cos(yaw) + local.z * Math.sin(yaw),
+          z: base.z + local.z * Math.cos(yaw) - local.x * Math.sin(yaw),
+        },
+        plot
+      );
+    };
     if (powered(s) < 1) {
+      const bed = b.beds[id];
+      if (bed && (type === DOME || type === GLASSHOUSE))
+        advanceGrove(s, sites, bed, type === GLASSHOUSE, false, false, decay);
       unit.status = 'Paused · enable and restore power';
       continue;
     }
@@ -511,7 +552,7 @@ export function advanceBiology(
     const gardener = gardeners.get(id);
     succession(id, h, b, glass, quality, gardener);
     if (glass || (h.growth >= 0.72 && b.research >= 70))
-      advanceGrove(s, sites, h, glass, !!gardener);
+      advanceGrove(s, sites, h, glass, !!gardener, true, decay);
     discoverGrove(b, h);
     if (!glass && h.health === 0) {
       unit.status = 'Dome lost · dismantle and replant';

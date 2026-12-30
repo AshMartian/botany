@@ -6,6 +6,7 @@ import { render, fireEvent, cleanup } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import BuildingInspector from '@/views/gui/BuildingInspector.vue';
 import WorldStation from '@/views/gui/WorldStation.vue';
+import MachineMenu from '@/views/gui/MachineMenu.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -192,4 +193,34 @@ it('uses one header task picker and preserves the draft when changing tasks or c
   await fireEvent.click(ui.getByRole('option', { name: 'Orders' }));
   expect(session.order.batches).toBe(7);
   expect(write).not.toHaveBeenCalled();
+});
+
+it('opens a replacement quarry from both the on-foot host and the shared 3D inspector', async () => {
+  const original = { ...site, id: 'quarry-old', blueprintId: 'excavator_01' };
+  const replacement = { ...original, id: 'quarry-new', replacesQuarryId: original.id };
+  useBuildingStore().placedBuildings = [original, replacement];
+  const machines = useMachineStore();
+  machines.openMachine(original.id, original.blueprintId);
+  const onFoot = render(MachineMenu);
+  await fireEvent.click(onFoot.getByTestId('quarry-next'));
+  await nextTick();
+  expect(machines.activeBuildingId).toBe(replacement.id);
+  expect(machines.activeBlueprintId).toBe(replacement.blueprintId);
+  expect(onFoot.getByTestId('quarry-panel')).toBeVisible();
+  onFoot.unmount();
+
+  const world = render(BuildingInspector, { props: { site: original, spatial: true } });
+  await fireEvent.click(world.getByTestId('quarry-next'));
+  expect(world.emitted('console')).toEqual([[replacement.id]]);
+});
+
+it('places a quarry proposal before drive and arm controls in the excavator inspector', () => {
+  const original = { ...site, id: 'priority-old', blueprintId: 'excavator_01' };
+  const replacement = { ...original, id: 'priority-new', replacesQuarryId: original.id };
+  useBuildingStore().placedBuildings = [original, replacement];
+  const view = render(BuildingInspector, { props: { site: original } });
+  const quarry = view.getByTestId('quarry-panel');
+  const drive = view.getByTestId('excavator-drive');
+  expect(quarry.compareDocumentPosition(drive) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(view.getByTestId('quarry-next')).toBeVisible();
 });

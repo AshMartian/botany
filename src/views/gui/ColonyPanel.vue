@@ -1,4 +1,9 @@
 <template>
+  <AtmospherePanel
+    v-if="id === 'terr_a' || (type && climateTypes.includes(type))"
+    :site-id="id"
+    :key="id"
+  />
   <section
     v-if="
       id === 'terr_a' ||
@@ -107,8 +112,8 @@
     <template v-if="type === PAD">
       <header>Foundation · {{ d.names[id] }}</header>
       <p>
-        Aim at the surface deck to snap a supported module onto it. For physical quarries,
-        caverns and tunnels, craft a Field Auger at the Replicator and select it on your hotbar.
+        Aim at the surface deck to snap a supported module onto it. For physical quarries, caverns
+        and tunnels, craft a Field Auger at the Replicator and equip it, or use the Terr-A · 3D excavation controls above, then return to the world and dig at your reticle.
       </p>
       <details v-if="mine" data-testid="legacy-survey-record">
         <summary>Legacy survey record · {{ mine.cells.length }} recorded cells</summary>
@@ -141,9 +146,9 @@
           <div>
             <b>Saved survey history</b>
             <p>
-              These cells are records from an older save and do not represent physical tunnels.
-              Gold marks the old survey origin; white marks its last recorded position.
-              Equip the Field Auger to excavate the actual terrain.
+              These cells are records from an older save and do not represent physical tunnels. Gold
+              marks the old survey origin; white marks its last recorded position. Use the 3D auger
+              above to excavate the actual terrain.
             </p>
           </div>
         </div>
@@ -263,6 +268,10 @@
   </section>
 </template>
 <script setup lang="ts">
+import { PLANET_INDUSTRY } from '@/models/machines/PlanetIndustry';
+import AtmospherePanel from './AtmospherePanel.vue';
+import { EXCHANGE } from '@/models/scene/Climate';
+import { DOME, GLASSHOUSE } from '@/models/biology/Biosphere';
 import { paints } from '@/models/common/character/Workshop';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import HabitatPlan from './HabitatPlan.vue';
@@ -275,7 +284,18 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { LANDER, PAD, FARM } from '@/models/machines/Irrigation';
+import { LANDER, PAD, FARM, SEEDER } from '@/models/machines/Irrigation';
+const climateTypes = [
+  ...PLANET_INDUSTRY.map((s) => s.id),
+  EXCHANGE,
+  SEEDER,
+  FARM,
+  LANDER,
+  GLASSHOUSE,
+  DOME,
+  'habitat_dome_01',
+  'residential_tower_01',
+];
 const colony = useColonyStore(),
   d = colony.data,
   machine = useMachineStore(),

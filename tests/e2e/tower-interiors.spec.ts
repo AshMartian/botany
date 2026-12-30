@@ -60,6 +60,8 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
       power_core: 4,
       water: 5,
       silicon_wafer: 4,
+      alloy_frame: 1,
+      fiber_roll: 2,
     })) {
       if ((await inventory.addItem(inventory.currentPlayerId, productionItem(id, n))) !== n)
         throw Error(id);
@@ -145,7 +147,7 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
   await press('Save rooms →');
   await expect(dialog).toBeHidden();
   const saved = await read();
-  expect(saved.materials).toEqual(before.materials);
+  expect(saved.materials).toEqual({ ...before.materials, Iron: before.materials.Iron + 1 });
   expect(saved.plan.interiors[0].items[3]).toEqual({ kind: 'seat', x: -3, z: 4.25, turn: 3 });
   await world.getByRole('button', { name: 'Done' }).click();
   await page.reload();
@@ -215,6 +217,7 @@ test('furnish a paid tower, redraw its partition, save and restore the interior'
     if (width === 390) {
       await press('Chair');
       await tap(-4, -4);
+      await expect(dialog.locator('.completion .info')).toHaveText('1 Iron');
       const rotate = dialog.getByRole('button', { name: 'Rotate' });
       // Leave a full tap target even when the selection label shares a row.
       expect(await rotate.evaluate((el) => el.clientWidth)).toBeGreaterThan(44);

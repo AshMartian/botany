@@ -13,7 +13,7 @@ import {
 } from '@babylonjs/core';
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import type { Species } from '@/models/biology/Botany';
-import { kindOf } from '@/models/biology/FlowerGenes';
+import { plantLabel } from '@/models/biology/FlowerGenes';
 import { buildSpecimen } from '@/models/biology/Specimen';
 import { setSurfaceQuality } from '@/models/scene/SurfaceMaterials';
 
@@ -91,7 +91,7 @@ onMounted(() => {
         let m = models.get(genes.key);
         if (!m) {
           const node = new TransformNode(genes.key, scene);
-          buildSpecimen(node, genes, 0.94);
+          buildSpecimen(node, genes, 1, false, undefined, undefined, 1);
           const { min, max } = node.getHierarchyBoundingVectors(true);
           m = {
             node,
@@ -107,10 +107,12 @@ onMounted(() => {
         m.node.scaling.setAll(k);
         m.node.position.set(
           bounds.width / 2 - (slot.left - bounds.left + slot.width / 2),
-          bounds.height / 2 - (slot.bottom - bounds.top) + 0.07 * slot.height,
+          bounds.height / 2 -
+            (slot.bottom - bounds.top) +
+            (genes.pioneer === 'moss' ? 0.24 : 0.07) * slot.height,
           0
         );
-        m.node.rotation.x = 0.16;
+        m.node.rotation.x = genes.pioneer === 'moss' ? 0.36 : 0.16;
       });
     }
     ambient.intensity = props.night ? 0.13 : 0.93;
@@ -188,7 +190,7 @@ onBeforeUnmount(() => dispose?.());
       >
       <span class="stage"><span v-if="unavailable">3D unavailable</span></span>
       <b>{{ genes.name }}</b
-      ><small>{{ kindOf(genes) }}</small>
+      ><small>{{ plantLabel(genes) }}</small>
     </button>
   </div>
 </template>

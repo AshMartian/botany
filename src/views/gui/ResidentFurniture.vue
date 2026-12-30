@@ -20,6 +20,7 @@ import { createFurnishing } from '@/models/building/ModularTower';
 import type { ConstructionView } from '@/services/ConstructionView';
 import { editFurnishing, furnishingAt, localDeckPoint } from '@/services/FurniturePlacement';
 import { fabLabel } from '@/models/building/ResidentFabs';
+import { useBuildingStore } from '@/stores/buildingStore';
 import ResidentFabCost from './ResidentFabCost.vue';
 import AssetControls from './AssetControls.vue';
 import BlueprintTurntable from './BlueprintTurntable.vue';
@@ -41,6 +42,7 @@ const props = defineProps<{
   revision: number;
 }>();
 const emit = defineEmits<{ save: [items: Item[]] }>();
+const pricing = computed(() => useBuildingStore().placedBuildings.find((site) => site.id === props.id)?.fabPricing);
 const tools = ref<HTMLElement>();
 const catalog = ref<HTMLElement>();
 let catalogTop: number | undefined;
@@ -394,7 +396,7 @@ onBeforeUnmount(() => {
       :data-furnishing="card.kind"
       :model="card.model"
       :aria-label="card.label"
-      :title="fabLabel(card.kind)"
+      :title="fabLabel(card.kind, pricing)"
       :preview-id="'furnishing-' + card.kind"
       :disabled="busy"
       :aria-pressed="kind === card.kind && !moving"

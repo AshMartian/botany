@@ -10,7 +10,9 @@ import {
 import { activeOreFrame, orePointToEngine } from '@/models/terrain/OreCoordinates';
 import { excavationSitePoint } from './ExcavationRoots';
 import { toRaw } from 'vue';
+import { operator } from '@/models/machines/ToolControl';
 import type { Scene } from '@babylonjs/core';
+import { pilotedExcavator } from '@/models/machines/ExcavatorDrive';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -46,8 +48,8 @@ export function startMachineActivity(scene: Scene) {
         previousCursor !== undefined && cursor !== undefined && cursor > previousCursor;
       oreCursors.set(site.id, cursor);
       const activity = machineActivity({
-        enabled: !unit?.borer && machines.isMachineEnabled(site.id),
-        powerFraction: machines.powerGridStats.efficiency,
+        enabled: !unit?.borer && operator.value?.id !== site.id && pilotedExcavator.value !== site.id && machines.isMachineEnabled(site.id),
+        powerFraction: machines.powerDispatch?.siteEfficiency?.get(site.id) ?? machines.powerGridStats.efficiency,
         condition: unit?.condition,
         canWork: production.ready && excavatorWorkEligible(site, data, oreCursorAdvanced),
       });

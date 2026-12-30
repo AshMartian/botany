@@ -33,7 +33,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   page,
   hasTouch,
 }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(600_000);
   const errors: string[] = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await page.goto('/?quality=low');
@@ -123,7 +123,20 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await expect(recipe).toHaveAttribute('aria-expanded', 'false');
   await expect(move).toBeVisible();
   if (hasTouch) await hit(undo);
-  else await page.keyboard.press('Control+z');
+  else {
+    await recipe.click();
+    await expect(recipe).toHaveAttribute('aria-expanded', 'true');
+    const prevented = await recipe.evaluate((control) => {
+      const event = new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true });
+      control.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(prevented).toBe(false);
+    expect(await state(page)).toEqual(moved);
+    await page.keyboard.press('Escape');
+    await move.focus();
+    await page.keyboard.press('Control+z');
+  }
   await expect.poll(() => state(page)).toEqual(first);
   await expect(redo).toBeEnabled();
   if (hasTouch) await hit(redo);

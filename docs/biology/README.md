@@ -1,6 +1,6 @@
 # Growing a forest on Mars
 
-[Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
+[Watch a region turn green from orbit](regional-forest.mp4) · [See how forest simulation scales](#regional-forests) · [Grow a tree outdoors](#grow-a-tree-outdoors) · [Compare the glasshouse lighting](sunlight.html) · [Walk through both forests](sunlight.mp4)
 
 [Watch one spore grow into a connected forest](generations.mp4) · [Cross a tree with a vine or mushroom](hybrids.mp4) · [Plant a grove](#plant-a-grove) · [Compare growth around obstacles](growing-space.mp4) · [Watch vines climb](vines.mp4) · [Breed a glowing hybrid](encyclopedia.mp4)
 
@@ -90,6 +90,105 @@ A mature dome adds one job and, at 50% forest, six recreation spaces. Leave a cl
 
 [Garden and visiting colonist](garden.jpg) · [Colony surrounded by domes](colony.jpg)
 
+## Grow a tree outdoors
+
+[Watch a field grow, fruit and dry out in 27 seconds](hardiness.mp4) · [Inspect the lab preview](hardiness-lab.jpg) · [Open the family view](pioneers.jpg) · [Look up into the branches](curved-forks.jpg)
+
+![A fourth-generation fruit tree growing beside a Moss Seeder on Mars](outdoor-harvest.jpg)
+
+1. Finish **Surface mycelium** at 18 research points. Pack **Dawnthread spores** at a staffed, powered Biological Research Center for one water. The lab also offers **Frostveil moss** for breeding. The construction culture for a Mycelium Bed remains a separate item.
+2. On a powered Moss Seeder, choose **Spray spores** for one water. Dawnthread has 99% hardiness, grows on bare regolith and needs 6% moisture. Keep the bed watered. Each unit covers 90 simulation seconds. A reserve holds up to 12 units. Piping in two litres primes the bed, earns 10 XP and extends the reach of each watering from 24 to 32 m. It also slows drying when the power or reserve runs out.
+3. Select Frostveil to compare its requirements with the local readings. It has 91% hardiness and needs rooted mycelium, 18% soil and 24% moisture. The initial spray supplies the first watering. On cold starting Mars, one spore packet and three waterings reached the soil threshold in about 3½ minutes in our test. Automatic fungal reproduction leaves half the plot free. **Spray seed** to introduce moss. Living green cover contributes to atmospheric conversion. A half-covered field qualifies as mature for a nearby Atmosphere Exchange.
+
+[See the bare site](bare-regolith.png) · [See the same bed after 210 seconds](spore-bed.png)
+
+### Breeding for the surface
+
+1. Complete **Lantern moths** to splice other growth habits. Try a tree as Parent A and a moss–mycelium hybrid as Parent B. Cross the resulting tree with another packet of the hybrid. The lab shows the new hardiness, soil and moisture minima, temperature and pressure ranges below the rotating preview. Check these before spending either packet. The encyclopedia keeps them with the lineage.
+2. At **Bio level 7**, take the tree to a suitable field. In this example the fourth generation has 92% hardiness and needs at least 33% soil. It tolerates the starting daily low of −70 °C and 0.61 kPa. Imported air, carbon storage and solar mirrors change which species can live here. The daily low is seven degrees below the local air reading. The game uses the seeder as the sampling point for its whole field.
+
+### Beyond the sprayer
+
+The seeder helps nearby ground hold moisture. Sprays taper with distance. After the air warms and thickens, local ice lenses help sustain wild growth. Richer soil holds more moisture. A depleted lens provides no support. Sampling the remaining ice helps predict growth without drawing extra water from the colony's inventory.
+
+Underground mycelium gradually conditions soil where it spreads. On the survey map its advancing edge is pale ochre. Moss follows in green where its own tolerances permit. The fungal network remains underneath. Mature plants can disperse outside the watered area, but a new seedling needs a little more moisture than a surviving adult. Favourable sites spread faster. After **Forest succession**, a moss mat with at least 45% soil can recruit taller plants if local conditions and research permit. Flowers and fungi need Bio level 3, vines need level 5 and trees need level 7. A hardy workbench strain can colonize suitable ground directly. The encyclopedia records up to six generations of variation per wild lineage.
+
+In a [one-hour simulation](../../src/tests/features/Wilderness.spec.ts) on warm Mars, we planted spores at a primed seeder, optionally added moss at four minutes and removed the seeder at twelve minutes. All three runs used the same location, research, heat and air pressure. These are estimated populations for this site.
+
+| Local water | Planting | Living wild stands | Wild plants | Trees included |
+| --- | --- | ---: | ---: | ---: |
+| Depleted lenses | Spores and moss | 0 | 0 | 0 |
+| Undisturbed lenses | Spores alone | 70 | 748 | 0 |
+| Undisturbed lenses | Spores and moss | 72 | 851 | 84 |
+
+Mycelium builds soil up to 68% quality in the managed field and 74% in wild stands. Withering returns nutrients up to 100% quality. In a managed plot, a fully grown pioneer adds nine percentage points, a tree adds 24 and other plants add 14 to the four-metre square beneath their roots. Smaller plants give less. Wild stands recycle litter across the stand, weighted by population and growth. Excavating either kind of ground recovers soil.
+
+### Regional forests
+
+[Watch the earlier regional timelapse](regional-forest.mp4) · [View the woodland](wild-forest.jpg)
+
+This historical stress test predates local water limits and the spore-first progression. Its population and performance figures describe that earlier build.
+
+The recording starts with one Frostveil packet at Bio level 7. The tank empties after 90 simulation seconds. At 0:11 the camera switches to the orbital atlas and the recording releases all individual wild plant meshes. The white dot marks the colony. At 0:20 the camera descends over the grouped canopy, then enters the trees on foot.
+
+The run uses the game's atmosphere, forest, atlas and plant renderers with accelerated clocks, scripted cameras and staged terrain. Two solar mirrors and two air terminals receive continuous operating credit. Their resource supply chain is omitted. The numbers are specific to this colony and placement.
+
+| At 71 minutes 40 seconds | Result |
+| --- | ---: |
+| Chunks reached | 112 |
+| Occupied stands | 5,697 |
+| Estimated wild population | 119,142 |
+| Estimated trees included | 25,238 |
+| Regional forest JSON | 137,996 bytes |
+| Complete biology JSON including the shared species catalog | 147,177 bytes |
+| Individual plant instances in the final high-quality view | 606 |
+| Distant groups sharing one canopy mesh | 431 |
+
+The complete biology object survived an IndexedDB write and read unchanged. In a separate 64-second sample starting at this point the atmosphere and outdoor simulation averaged 1.56 ms per simulated second, with a 95th percentile of 2.4 ms. This local Chromium measurement excludes rendering, storage and the other colony systems.
+
+#### What the game saves
+
+- A terrain chunk spans 128 m. Its 8 × 8 grid of 16 m stands follows the surface. The game stores only occupied or previously enriched stands. A stand holds two populations, a pioneer mat and a taller layer, across up to sixteen four-metre root sites.
+- Each record uses 18 bytes, encoded as 24 characters in the JSON save. It stores the stand index, an underground network flag in a spare bit, fertility, a 16-bit clearance mask and the two populations' species IDs, ages and health. A full chunk uses 1,536 characters plus its key. The encyclopedia holds each strain's genes once. Individual managed plants, dig remainders and precise local compost remain separate.
+- During active play, each second advances a different group of chunks by 16 simulation seconds. Local climate, moisture, available soil, research and a deterministic shelter field control survival and recruitment. Wind carries descendants into neighbouring stands. Camera position never drives succession. The shelter field uses world coordinates so no terrain mesh has to be loaded.
+- The old 384-cell ceiling is gone. CPU and save size still increase with the number of occupied stands. Offscreen populations are estimates. The game preserves their dominant strain and growth phase. It does not track each wild tree's exact history. On migration the oldest living strain in each layer leads the stand, other discoveries stay in the encyclopedia, and the fine soil records survive. Individual wild plants can move on this first conversion.
+
+#### What the client reconstructs
+
+| Quality | Individual plant range | Grouped canopy range |
+| --- | ---: | ---: |
+| Low | 14 m | 84 m |
+| Balanced | 27 m | 152 m |
+| High | 40 m | 245 m |
+
+These are nominal distances to stand centres. The transition to grouped trees varies by up to 7 m between stands, and the outer edge fades. Balanced and High show detailed growth and fruit within 9 m. Farther away, strains share instanced meshes, then a whole stand becomes one canopy instance. The atlas and terrain use stand coverage. Adjacent terrain tiles share an interpolation border. The generated colour layer stays out of the persisted terrain edit queue.
+
+Two disposable caches hold up to 192 decoded chunk payloads and 2,048 summaries. Deterministic world coordinates reconstruct root locations after travel or reload. The tests in [ForestGrid.spec.ts](../../src/tests/features/ForestGrid.spec.ts) exercise eviction, regional saves, old save conversion, map projection, climate loss and tile seams. [Wilderness.spec.ts](../../src/tests/features/Wilderness.spec.ts) covers a complete growing colony after removal of its seeder.
+
+#### Earlier field study
+
+[Watch the original 35-second run](wild-forest.mp4)
+
+This earlier capture used the original individual-plant simulation. The recording follows 56 minutes and 40 seconds of accelerated gameplay in a staged Bio level 7 colony. The lab made one packet and the seeder sprayed it once. The camera follows a scripted route over level terrain. Two air terminals and two solar mirrors receive continuous operating credit for the climate simulation. The recording skips their resource supply chain. Plant counts, soil readings and the changing atmosphere come from the game.
+
+| Film time | Observation |
+| --- | --- |
+| 0:04 | The tank empties. The first wild mat is growing. |
+| 0:08 | The founder decomposes. Wild moss continues to enrich its soil. |
+| 0:12 | Moss has spread over 50 m from the seeder, past the 10 m bed. |
+| 0:14 | The first trees establish as the surface warms and pressure rises. |
+| 0:27 | The camera drops below the canopy. The run ends with 757 wild plants, including 191 trees. |
+
+### Stress and fruit
+
+Plants stop growing and ripening under stress. Inspect the plant to see the limiting condition. Restore water, power or nutrients while there is still health left. Severe stress kills a plant faster, and hardier plants lose health more slowly. At zero health a plant loses its fruit and withers over 18 simulation seconds. Wild sources can return when conditions improve. A permanent flower bed gets a native seed, while a lost player strain needs another packet.
+
+**Pick fruit** adds two food from a mature tree or one from a vine. A healthy tree can ripen another crop in 60 seconds and a vine in 45. A visiting gardener can harvest fruit in a living dome when automatic harvesting is enabled. The pantry keeps a record of food already credited and accepts overflow when space opens. **Harvest seeds** or **Harvest spores** gives two packets, clears fruit and takes the plant back to 55% growth.
+
+The film uses a staged glasshouse and a separate flat test site. The camera, clock and captions are scripted. The recording advances the game simulation, grants the later research and Bio level for the tree demonstration, runs the actual splice and spray actions, picks fruit and jumps ahead to an empty reserve. The counter shows simulated time. The terrain keeps its enriched patch after the last plants die.
+
+The [branch generator](../../src/models/biology/TreeLimb.ts) bends each seeded axis, flares the bark into a curved collar and blends normals at the fork. Climbing vines follow the resulting branches. Meshes are generated on the client. Saves keep the plant description, growth and condition.
+
 ## Breed a flower
 
 [Watch Amber lace grow from a cross to a seed-bearing flower](seed-workbench.mp4)
@@ -124,13 +223,13 @@ The colony earns **25 Bio XP** the first time a splice produces a new species. R
 
 | Level | Total XP | Control |
 | --- | ---: | --- |
-| 1 | 0 | Splice seeds after Lantern moths research |
+| 1 | 0 | Outdoor pioneers after Surface mycelium and full splicing after Lantern moths |
 | 2 | 25 | Size |
-| 3 | 55 | Foliage, lobes and petals |
+| 3 | 55 | Foliage, lobes and petals, outdoor flowers and fungi |
 | 4 | 90 | Curl |
-| 5 | 140 | Flower and mushroom cap gradients and patterns |
+| 5 | 140 | Flower and mushroom cap gradients and patterns, outdoor vines |
 | 6 | 200 | Leaf gradients and patterns |
-| 7 | 275 | Stem and root gradients and patterns |
+| 7 | 275 | Stem and root gradients and patterns, outdoor trees |
 | 8 | 365 | Bioluminescence and emission patterns |
 | 9 | 480 | Glow colour |
 

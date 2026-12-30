@@ -687,7 +687,8 @@ export default class TerrainModificationManager {
 
     try {
       const rawPositions = mesh.getVerticesData(VertexBuffer.PositionKind);
-      const indices = mesh.getIndices();
+      const indices =
+        (mesh.metadata?.volumeSourceIndices as number[] | undefined) ?? mesh.getIndices();
 
       if (!rawPositions || !rawPositions.length || !indices) {
         this.isProcessing = false;

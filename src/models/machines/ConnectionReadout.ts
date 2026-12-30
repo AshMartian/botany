@@ -1,3 +1,5 @@
+import { automationCapability } from './MachineAutomation';
+import { beltSourceAvailable } from './BeltSource';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { gasPipe, gases } from './PipeMedia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -97,8 +99,8 @@ export function connectionReadout(
   const add = (label: string, value: string) => result.stats.push({ label, value });
   const count = line.auto
     ? Object.entries(src?.stock ?? {})
-        .filter(([id]) => b.blueprintId !== 'rover_pad_01' || id === 'maintenance_kit')
-        .reduce((sum, [, n]) => sum + n, 0)
+        .filter(([id]) => automationCapability(b.blueprintId).accepts(id))
+        .reduce((sum, [id]) => sum + beltSourceAvailable(a, src, id), 0)
     : (src?.stock[line.item] ?? 0);
   const room = bufferCapacity(b.blueprintId) - usedCapacity(dst);
   if (line.kind === 'belt') {

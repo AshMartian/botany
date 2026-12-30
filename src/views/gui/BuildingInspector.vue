@@ -18,6 +18,7 @@ import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import BuildingOperatePanel from './BuildingOperatePanel.vue';
+import { SEEDER } from '@/models/machines/Irrigation';
 import BuildingInventoryPanel from './BuildingInventoryPanel.vue';
 import BuildingConnectionsPanel from './BuildingConnectionsPanel.vue';
 import BuildingManagePanel from './BuildingManagePanel.vue';
@@ -37,6 +38,8 @@ const emit = defineEmits<{
   rooms: [];
   haul: [];
   fit: [];
+  deployed: [];
+  console: [id?: string];
   spatial: [kind?: string];
   edit: [line: SiteLine];
 }>();
@@ -239,137 +242,151 @@ watch(
 );
 </script>
 <template>
-  <section
-    ref="root"
-    class="building-inspector"
-    :class="{
-      collapsed: session.collapsed,
-      expanded: session.expanded,
-      'inventory-active': session.tab === 'inventory',
-    }"
-    data-testid="building-inspector"
-    :aria-label="title + ' inspector'"
+  <div
+    class="inspector-wrapper"
+    :data-testid="site.blueprintId === SEEDER ? 'irrigation' : undefined"
   >
-    <header class="inspector-heading">
-      <div>
-        <h2>{{ title }}</h2>
-        <p role="status">{{ status }}</p>
-      </div>
-      <IconSelect
-        v-if="session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')"
-        class="operation-picker"
-        label="Building task"
-        :aria-keyshortcuts="operationKeys"
-        :model-value="session.operation"
-        :options="operationOptions"
-        @change="chooseOperation"
-      />
-      <div class="heading-actions">
-        <button
-          v-if="canConfigure"
-          type="button"
-          aria-label="Configure in 3D"
-          title="Configure in 3D"
-          @click="emit('configure')"
-        >
-          <WorldBuildIcon name="manage" /></button
-        ><button aria-label="Close building inspector" @click="emit('close')">
-          <WorldBuildIcon name="cancel" />
-        </button>
-      </div>
-    </header>
-    <slot v-if="!session.collapsed && !shortScreen" name="siteActions" />
-    <nav v-show="!session.collapsed" role="tablist" aria-label="Building sections" @keydown="keys">
-      <button
-        v-for="tab in tabs"
-        :key="tab.id"
-        role="tab"
-        :id="tabId(tab.id)"
-        :aria-controls="tabId(tab.id) + '-panel'"
-        :aria-selected="session.tab === tab.id"
-        :aria-keyshortcuts="
-          tab.id === 'manage' ? 'M' : tab.id === 'operate' ? controls.bindings.key.E : undefined
-        "
-        :tabindex="session.tab === tab.id ? 0 : -1"
-        @click="select(tab.id)"
-      >
-        <WorldBuildIcon :name="tab.icon" /><span>{{ tab.label }}</span>
-      </button>
-    </nav>
-    <div
-      ref="scroller"
-      class="inspector-content"
-      v-show="!session.collapsed"
-      @scroll.passive="session.scroll[session.tab] = scroller?.scrollTop || 0"
+    <section
+      ref="root"
+      class="building-inspector"
+      :class="{
+        collapsed: session.collapsed,
+        expanded: session.expanded,
+        'inventory-active': session.tab === 'inventory',
+      }"
+      data-testid="building-inspector"
+      :aria-label="title + ' inspector'"
     >
-      <div
-        v-show="session.tab === 'operate'"
-        role="tabpanel"
-        :id="tabId('operate') + '-panel'"
-        :aria-labelledby="tabId('operate')"
-      >
-        <slot name="spatial" />
-        <!-- A standard dome has room slots but no floor plan to configure. -->
-        <button
-          v-if="spatial && site.blueprintId === 'habitat_dome_01' && !site.floorPlan"
-          class="dome-rooms"
-          type="button"
-          @click="emit('rooms')"
-        >
-          <WorldBuildIcon name="rooms" />Arrange rooms
-        </button>
-        <BuildingOperatePanel
-          :key="site.id"
-          :site="site"
-          :initial-bay="initialBay"
-          @connect="(...args) => emit('connect', ...args)"
-          @rooms="emit('rooms')"
-          @haul="emit('haul')"
-          @fit="emit('fit')"
+      <header class="inspector-heading">
+        <div>
+          <h2>{{ title }}</h2>
+          <p role="status">{{ status }}</p>
+        </div>
+        <IconSelect
+          v-if="
+            session.tab === 'operate' && (caps.replicator || site.blueprintId === 'refinery_01')
+          "
+          class="operation-picker"
+          label="Building task"
+          :aria-keyshortcuts="operationKeys"
+          :model-value="session.operation"
+          :options="operationOptions"
+          @change="chooseOperation"
         />
-      </div>
-      <div
-        v-if="caps.inventory"
-        v-show="session.tab === 'inventory'"
-        role="tabpanel"
-        :id="tabId('inventory') + '-panel'"
-        :aria-labelledby="tabId('inventory')"
+        <div class="heading-actions">
+          <button
+            v-if="canConfigure"
+            type="button"
+            aria-label="Configure in 3D"
+            title="Configure in 3D"
+            @click="emit('configure')"
+          >
+            <WorldBuildIcon name="manage" /></button
+          ><button aria-label="Close building inspector" @click="emit('close')">
+            <WorldBuildIcon name="cancel" />
+          </button>
+        </div>
+      </header>
+      <slot v-if="!session.collapsed && !shortScreen" name="siteActions" />
+      <nav
+        v-show="!session.collapsed"
+        role="tablist"
+        aria-label="Building sections"
+        @keydown="keys"
       >
-        <BuildingInventoryPanel :key="site.id" :site="site" />
-      </div>
+        <button
+          v-for="tab in tabs"
+          :key="tab.id"
+          role="tab"
+          :id="tabId(tab.id)"
+          :aria-controls="tabId(tab.id) + '-panel'"
+          :aria-selected="session.tab === tab.id"
+          :aria-keyshortcuts="
+            tab.id === 'manage' ? 'M' : tab.id === 'operate' ? controls.bindings.key.E : undefined
+          "
+          :tabindex="session.tab === tab.id ? 0 : -1"
+          @click="select(tab.id)"
+        >
+          <WorldBuildIcon :name="tab.icon" /><span>{{ tab.label }}</span>
+        </button>
+      </nav>
       <div
-        v-show="session.tab === 'connections'"
-        role="tabpanel"
-        :id="tabId('connections') + '-panel'"
-        :aria-labelledby="tabId('connections')"
+        ref="scroller"
+        class="inspector-content"
+        v-show="!session.collapsed"
+        @scroll.passive="session.scroll[session.tab] = scroller?.scrollTop || 0"
       >
-        <BuildingConnectionsPanel :site="site" @connect="(...args) => emit('connect', ...args)"
-          ><slot name="connections"
-        /></BuildingConnectionsPanel>
+        <div
+          v-show="session.tab === 'operate'"
+          role="tabpanel"
+          :id="tabId('operate') + '-panel'"
+          :aria-labelledby="tabId('operate')"
+        >
+          <slot name="spatial" />
+          <!-- A standard dome has room slots but no floor plan to configure. -->
+          <button
+            v-if="spatial && site.blueprintId === 'habitat_dome_01' && !site.floorPlan"
+            class="dome-rooms"
+            type="button"
+            @click="emit('rooms')"
+          >
+            <WorldBuildIcon name="rooms" />Arrange rooms
+          </button>
+          <BuildingOperatePanel
+            :key="site.id"
+            :site="site"
+            :initial-bay="initialBay"
+            @connect="(...args) => emit('connect', ...args)"
+            @rooms="emit('rooms')"
+            @haul="emit('haul')"
+            @fit="emit('fit')"
+            @deployed="emit('deployed')"
+            @console="emit('console', $event)"
+          />
+        </div>
+        <div
+          v-if="caps.inventory"
+          v-show="session.tab === 'inventory'"
+          role="tabpanel"
+          :id="tabId('inventory') + '-panel'"
+          :aria-labelledby="tabId('inventory')"
+        >
+          <BuildingInventoryPanel :key="site.id" :site="site" />
+        </div>
+        <div
+          v-show="session.tab === 'connections'"
+          role="tabpanel"
+          :id="tabId('connections') + '-panel'"
+          :aria-labelledby="tabId('connections')"
+        >
+          <BuildingConnectionsPanel :site="site" @connect="(...args) => emit('connect', ...args)"
+            ><slot name="connections"
+          /></BuildingConnectionsPanel>
+        </div>
+        <div
+          v-show="session.tab === 'manage'"
+          role="tabpanel"
+          :id="tabId('manage') + '-panel'"
+          :aria-labelledby="tabId('manage')"
+        >
+          <BuildingManagePanel :key="site.id" :site="site" />
+        </div>
+        <slot v-if="shortScreen && !session.collapsed" name="siteActions" />
       </div>
-      <div
-        v-show="session.tab === 'manage'"
-        role="tabpanel"
-        :id="tabId('manage') + '-panel'"
-        :aria-labelledby="tabId('manage')"
-      >
-        <BuildingManagePanel :key="site.id" :site="site" />
-      </div>
-      <slot v-if="shortScreen && !session.collapsed" name="siteActions" />
-    </div>
-    <footer v-show="!session.collapsed">
-      <span>{{
-        ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
-          ? 'Passive · no power required'
-          : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
-      }}</span
-      ><button :disabled="!production.ready" @click="machines.toggleMachineEnabled(site.id)">
-        <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />{{
-          enabled ? 'Pause building' : 'Resume building'
-        }}
-      </button>
-    </footer>
-  </section>
+      <footer v-show="!session.collapsed">
+        <span>{{
+          ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
+            ? 'Passive · no power required'
+            : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
+        }}</span
+        ><button :disabled="!production.ready" @click="machines.toggleMachineEnabled(site.id)">
+          <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />{{
+            enabled ? 'Pause building' : 'Resume building'
+          }}
+        </button>
+      </footer>
+    </section>
+  </div>
 </template>
 <style scoped>
 .building-inspector {
@@ -623,5 +640,9 @@ footer span {
   .inspector-content {
     padding-top: 6px;
   }
+}
+
+.inspector-wrapper {
+  display: contents;
 }
 </style>

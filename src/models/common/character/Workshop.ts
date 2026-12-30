@@ -75,7 +75,7 @@ export function equipment(level: number, dug: boolean, green: boolean, landed: b
     core: {
       Standard: '',
       Seismic: dug ? '' : 'Excavate a basement',
-      Nursery: green ? '' : 'Mature a moss bed',
+      Nursery: green ? '' : 'Prime a seeder bed',
       Orbital: landed ? '' : 'Unload Earth cargo',
     },
     optics: {
@@ -92,7 +92,7 @@ export function equipment(level: number, dug: boolean, green: boolean, landed: b
       Satin: '',
       Carbon: '',
       Hazard: '',
-      Lichen: green ? '' : 'Mature a moss bed',
+      Lichen: green ? '' : 'Prime a seeder bed',
       Chevron: level >= 4 ? '' : 'Level 4',
       Honeycomb: level >= 5 ? '' : 'Level 5',
     },

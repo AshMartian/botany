@@ -175,3 +175,106 @@ it('includes the unavailable mask in the owned worker reply transfer list', asyn
   expect(reply?.transfer).toContain(reply?.value.tile.unavailable.buffer);
   expect(reply?.value.tile.coverage.missing).toBe(4096);
 });
+
+const floor = (y: number) =>
+  new Float32Array([0, y, 0, 128, y, 0, 128, y, 128, 0, y, 0, 128, y, 128, 0, y, 128]);
+it('renders actual replacement ground and floor rather than the rectangular ownership mask', async () => {
+  const input = job([0]);
+  input.edits = [];
+  const triangles = floor(4);
+  // A sloped exposed floor, rising from 4 to 8 across the native tile.
+  for (let i = 0; i < triangles.length; i += 3) triangles[i + 1] += triangles[i] / 32;
+  input.native[0].excavationTriangles = triangles;
+  const tile = await renderLiveMap(input, null, async () => {});
+  expect(tile.coverage).toEqual({ native: 4096, overview: 0, missing: 0 });
+  expect(tile.unavailable).toBeUndefined();
+  expect(tile.heights[32 * 64 + 16]).toBeCloseTo(4 + 33 / 32);
+  expect(Array.from(tile.rgba.slice((32 * 64 + 16) * 4, (32 * 64 + 16) * 4 + 3))).not.toEqual([
+    28, 36, 44,
+  ]);
+});
+it('keeps intact replacement roof visible above an enclosed cavity and reuses native surface material', async () => {
+  const input = job([0]);
+  input.edits = [];
+  input.native[0].excavationTriangles = new Float32Array([...floor(1), ...floor(10)]);
+  const replacement = await renderLiveMap(input, null, async () => {});
+  input.native[0].surfaceMask = undefined;
+  input.native[0].excavationTriangles = undefined;
+  const original = await renderLiveMap(input, null, async () => {});
+  expect(replacement.heights).toEqual(original.heights);
+  expect(replacement.rgba).toEqual(original.rgba);
+});
+it('native retained triangles win and an uncovered replacement opening stays unavailable', async () => {
+  const input = job([1]);
+  input.edits = [];
+  input.native[0].excavationTriangles = new Float32Array([0, 4, 0, 128, 4, 0, 128, 4, 128]);
+  const tile = await renderLiveMap(input, null, async () => {});
+  expect(tile.heights[10 * 64 + 50]).toBe(10);
+  expect(Number.isNaN(tile.heights[50 * 64 + 10])).toBe(true);
+  expect(tile.coverage.missing).toBe(2016);
+});
+it('counts copied replacement geometry against the source budget', async () => {
+  const input = job([0]);
+  input.edits = [];
+  input.native[0].excavationTriangles = floor(4);
+  const adapter = new LiveMapTileAdapter({
+    source: {
+      native: async () => input.native[0],
+      edits: async () => [],
+      overview: async () => null,
+    },
+    useWorker: false,
+    yieldControl: async () => {},
+  });
+  try {
+    await adapter.request({ chart: 'raster', x: 0, z: 0, lod: 0, pixels: 64 });
+    expect(adapter.diagnostics().sourceBytes).toBe(
+      input.native[0].positions!.byteLength +
+        input.native[0].surfaceMask!.byteLength +
+        input.native[0].excavationTriangles!.byteLength +
+        128
+    );
+  } finally {
+    adapter.dispose();
+  }
+});
+
+it('bounds retained native job geometry independently of source-cache eviction without resurrecting a roof', async () => {
+  const input = job([0]);
+  input.edits = [];
+  input.native[0].excavationTriangles = floor(4);
+  const adapter = new LiveMapTileAdapter({
+    source: {
+      native: async () => input.native[0],
+      edits: async () => [],
+      overview: async () => null,
+    },
+    maxSourceBytes: 1024,
+    useWorker: false,
+    yieldControl: async () => {},
+  });
+  try {
+    const tile = await adapter.request({ chart: 'raster', x: 0, z: 0, lod: 0, pixels: 64 });
+    expect(tile.coverage.missing).toBe(4096);
+    expect(Array.from(tile.heights).every(Number.isNaN)).toBe(true);
+    expect(adapter.diagnostics().geometryBudgetSkips).toBe(1);
+    expect(adapter.diagnostics().peakNativeJobBytes).toBeLessThanOrEqual(1024);
+  } finally {
+    adapter.dispose();
+  }
+});
+it('compares intact nonplanar replacement roofs against native triangles rather than bilinear material depth', async () => {
+  const input = job([0]);
+  input.edits = [];
+  input.native[0].positions = new Float32Array([0, 10, 0, 128, 20, 0, 0, 30, 128, 128, 12, 128]);
+  input.native[0].excavationTriangles = new Float32Array([
+    0, 10, 0, 128, 20, 0, 128, 12, 128, 0, 10, 0, 128, 12, 128, 0, 30, 128,
+  ]);
+  const replacement = await renderLiveMap(input, null, async () => {});
+  input.interpolation = 'triangle';
+  input.native[0].surfaceMask = undefined;
+  input.native[0].excavationTriangles = undefined;
+  const native = await renderLiveMap(input, null, async () => {});
+  expect(replacement.heights).toEqual(native.heights);
+  expect(replacement.rgba).toEqual(native.rgba);
+});

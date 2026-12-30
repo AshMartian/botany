@@ -19,6 +19,7 @@ import {
   type Wall,
 } from '@/models/building/InteriorLayout';
 import AssetControls from './AssetControls.vue';
+import { fabCosts, type FabPricing } from '@/models/building/ResidentFabs';
 import { furnitureSpec } from '@/models/building/FurnitureSettings';
 import type { AssetSettings } from '@/models/building/AssetSettings';
 import PlanFurnishing from './PlanFurnishing.vue';
@@ -27,6 +28,7 @@ const props = defineProps<{
   layout?: Interior;
   busy: boolean;
   colors: Record<string, string>;
+  pricing?: FabPricing;
 }>();
 const emit = defineEmits<{ edit: [layout: Interior, bay?: number, room?: Kit] }>();
 type Tool = 'move' | 'wall' | 'door' | 'erase' | 'item' | 'kit';
@@ -169,14 +171,25 @@ const focusTitle = computed(() => {
     return (preview.value?.draft.walls.at(-1)?.length ?? 0) + ' m';
   return '';
 });
+function price(parts: Furnishing[]) {
+  const costs: Record<string, number> = {};
+  const recipes = fabCosts(props.pricing);
+  for (const part of parts) for (const [name, quantity] of Object.entries(recipes[part]))
+    costs[name] = (costs[name] ?? 0) + quantity;
+  return 'New pieces before reuse: ' + Object.entries(costs).map(([name, quantity]) => quantity + ' ' + name).join(' · ');
+}
 const tip = computed(() => {
   if (blocked.value.size) return 'Open a door or move furniture to reach the striped area.';
   const touch = window.matchMedia?.('(pointer: coarse)').matches;
   if (tool.value === 'item')
-    return touch
-      ? 'Tap a clear spot. Use Rotate before or after placement.'
-      : 'Tap a clear spot. R rotates before or after placement.';
-  if (tool.value === 'kit') return 'Tap a bay to replace its furnishings. Each piece can be moved.';
+    return (
+      price([kind.value]) +
+      (touch ? ' · Tap to place. Use Rotate to turn.' : ' · Tap to place. R rotates.')
+    );
+  if (tool.value === 'kit')
+    return kit.value === 'empty'
+      ? 'Tap a bay to clear its furnishings.'
+      : price(kits[kit.value]) + ' · Tap to replace a bay.';
   if (tool.value === 'wall')
     return anchor.value
       ? 'Tap the end point or release to finish.'
@@ -488,6 +501,7 @@ function clear(which: 'walls' | 'items') {
       <div class="catalog" v-if="tab === 'objects'">
         <button
           v-for="(part, k) in furniture"
+          :title="price([k])"
           :key="k"
           :aria-pressed="tool === 'item' && kind === k"
           @click="
@@ -505,6 +519,7 @@ function clear(which: 'walls' | 'items') {
       <div class="catalog kits" v-else>
         <button
           v-for="(parts, k) in kits"
+          :title="price(parts)"
           :key="k"
           :aria-pressed="tool === 'kit' && kit === k"
           @click="

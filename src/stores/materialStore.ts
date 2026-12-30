@@ -39,11 +39,11 @@ export const useMaterialStore = defineStore('materials', {
       const global = WorldManager.toGlobal(foot?.position ?? Vector3.Zero());
       return { x: global.x, y: global.y, z: global.z };
     },
-    sources() {
+    sources(center?: WorldPoint) {
       return this.useStorage
         ? localStorageSites(
             useBuildingStore().placedBuildings,
-            this.center(),
+            center ?? this.center(),
             this.spatialOrigin(),
             useColonyStore().data.disabled
           )
@@ -178,7 +178,10 @@ export const useMaterialStore = defineStore('materials', {
         id: string;
         playerId: string;
         cost: Record<string, number>;
-        kit?: { stackId: string; blueprintId: string };
+        kit?: { stackId: string; blueprintId: string; recoveredFrom?: string };
+        center?: WorldPoint;
+        storageOnly?: boolean;
+        validate?: (production: ProductionDraft['production']) => string | null;
         replay?: { undo: boolean; debits: Debits; validate: (draft: ProductionDraft) => void };
         capture?: (receipt: Debits) => void;
       },
@@ -207,6 +210,8 @@ export const useMaterialStore = defineStore('materials', {
             if (replay && (await exists(payment.id)))
               throw Error('Structure changed. Reopen Manage.');
             const paid = await update((draft) => {
+              const blocked = payment.validate?.(draft.production);
+              if (blocked) throw new Error(blocked);
               if (replay) {
                 replay.validate(draft);
                 const receipt: ConstructionPaymentReceipt = {
@@ -216,7 +221,7 @@ export const useMaterialStore = defineStore('materials', {
                   personal: copy(replay.debits.personal),
                   storage: copy(replay.debits.storage),
                 };
-                const sources = new Set(this.sources().map((s) => s.id));
+                const sources = new Set(this.sources(payment.center).map((s) => s.id));
                 if (replay.undo) {
                   // Reserve the refund without making it spendable until the
                   // separate building database confirms the inverse operation.
@@ -227,7 +232,7 @@ export const useMaterialStore = defineStore('materials', {
                 const receipt = payConstructionMaterials(
                   draft,
                   payment.cost,
-                  this.sources(),
+                  this.sources(payment.center),
                   payment
                 );
                 payment.capture?.({ personal: receipt.personal, storage: receipt.storage });
@@ -274,7 +279,7 @@ export const useMaterialStore = defineStore('materials', {
                 refundConstructionMaterials(
                   draft,
                   held,
-                  new Set(this.sources().map((s) => s.id)),
+                  new Set(this.sources(payment.center).map((s) => s.id)),
                   useInventoryStore().maxInventorySize
                 );
                 return 'Payment returned to the original sources.';

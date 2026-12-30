@@ -247,3 +247,39 @@ it('rejects adjacent placement whose leveling area would overlap protected suppo
     service.dispose();
   }
 });
+
+it('previews an upgraded packed tank at its paid size and rejects insufficient clearance', async () => {
+  const { default: BuildingPlacementService } = await import('@/services/BuildingPlacementService');
+  const { useProductionStore } = await import('@/stores/productionStore');
+  const { useInventoryStore } = await import('@/stores/inventoryStore');
+  const { createBuildingModel } = await import('@/models/building/BuildingModel');
+  const store = useBuildingStore();
+  const tank = BuildRegistry.getById('water_tank_01')!;
+  const existing = site('water_tank_01', 'neighbour');
+  existing.position = { x: 0, y: 0, z: 0 };
+  store.placedBuildings.push(existing);
+  const key = 'building:original';
+  useProductionStore().data.recovery = {
+    [key]: { id: key, buildingId: 'original', blueprintId: tank.id, phase: 'claimed',
+      position: { x: 0, y: 0, z: 0 }, stock: {},
+      kit: { upgradeLevel: 2, paidMaterials: { Iron: 24, Silicon: 9 } } },
+  };
+  useInventoryStore().items.push({ id: 'packed:' + key, stackId: 'packed-tank',
+    name: 'Packed tank', iconPath: '', quantity: 1, stackable: false, maxStackSize: 1,
+    placeableBlueprintId: tank.id, position: { x: 0, y: 0 } } as any);
+  store.placingFromInventoryStackId = 'packed-tank';
+  const upgraded = store.configuredBlueprint(tank);
+  expect(upgraded.footprintRadius).toBeCloseTo(tank.footprintRadius! * 1.2);
+  const preview = await createBuildingModel(upgraded, 'ghost_tank_test', scene);
+  expect(preview.scaling.asArray()).toEqual([1.2, 1.7, 1.2]);
+  const service = new BuildingPlacementService(scene);
+  try {
+    const placement = service as any;
+    placement.targetGhostPosition = new Vector3(4.1, 0, 0);
+    expect(placement.validatePosition(tank)).toBe(true);
+    expect(placement.validatePosition(upgraded)).toBe(false);
+  } finally {
+    service.dispose();
+    preview.dispose(false, false);
+  }
+});

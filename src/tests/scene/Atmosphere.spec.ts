@@ -17,6 +17,8 @@ import { installAtmosphere, localClimate } from '@/models/scene/Atmosphere';
 import { updateFogBanks } from '@/models/scene/FogBanks';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { planted } from '../seededFields';
 import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
 import WorldManager from '@/models/terrain/WorldManager';
 import Environment from '@/models/scene/Environment';
@@ -207,6 +209,7 @@ it('publishes the climate on the surface clock and limits local volumes to High'
       rotation: { x: 0, y: 0, z: 0, w: 1 },
       placedByPlayerId: 'site',
     });
+    useProductionStore().data.biology = planted(useBuildingStore().placedBuildings);
     quality.mode = 'balanced';
     scene.onBeforeRenderObservable.notifyObservers(scene);
     expect(scene.metadata.climate).toEqual({ dust: 1, moss: 1, basin: 1 });

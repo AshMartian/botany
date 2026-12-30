@@ -9,8 +9,8 @@ import {
 import alea from 'alea';
 import { periodicNoise } from '../common/PeriodicNoise';
 
-// Two padded regions in a single detail sampler. The lower half stays
-// neutral for leaves, buds and stems sharing the same draw call.
+// The upper half holds caps and root fibres. Two short strips below
+// carry bark and moss. Plain petals and buds use the blank fourth tile.
 const side = 512;
 const half = side / 2;
 export const inset = 12 / side;
@@ -24,7 +24,7 @@ export function plantReliefPixels() {
     skin = periodicNoise(rng, 37),
     grain = periodicNoise(rng, 91);
   const pixels = new Uint8Array(side * side * 4).fill(128);
-  const heights = new Float32Array(side * half);
+  const heights = new Float32Array(side * side);
   for (let y = 0; y < half; y++)
     for (let x = 0; x < side; x++) {
       const root = x >= half;
@@ -55,10 +55,33 @@ export function plantReliefPixels() {
       pixels[i * 4] = clamp(128 + pigment);
       pixels[i * 4 + 2] = clamp(130 + 125 * relief - 24 * spot);
     }
+  // Fine, broken fissures on bark. The moss strip shares the coarse
+  // noise but uses a dense carpet of brighter, rounded filament tips.
+  const flecks = periodicNoise(rng, 194);
+  for (let y = half + 2; y < side - 2; y++)
+    for (let x = 1; x < half - 1; x++) {
+      const moss = y >= half * 1.5;
+      const u = (x - side * inset) / (side * span);
+      const v = (y - side * (moss ? 0.75 : 0.5) - side * inset) / (half * 0.5 - 2 * side * inset);
+      const wave = bend(u, v);
+      const warp = u + wave * 0.051;
+      const mottling = skin(warp, v);
+      const speck = grain(u, v * 0.5),
+        fine = flecks(u, v * 0.5);
+      const ridge = fleck(warp * 2, v) + mottling * 0.25;
+      const crack = Math.max(0, 1 - 12 * Math.abs(ridge)) ** 2;
+      const height = moss
+        ? 0.19 * speck + 0.33 * fine + 0.12 * mottling
+        : 0.18 * ridge + 0.14 * mottling + 0.09 * speck + 0.085 * fine - 0.36 * crack;
+      const i = y * side + x;
+      heights[i] = height;
+      pixels[4 * i] = clamp(128 + 28 * wave + height * (moss ? 241 : 154));
+      pixels[4 * i + 2] = clamp((moss ? 158 : 135) - height * 116);
+    }
   // Babylon PBR detail layout: half-grey pigment, normal Y,
   // roughness and normal X. Derive both slopes from the same relief.
-  for (let y = 1; y < half - 1; y++)
-    for (let x = 1; x < side - 1; x++) {
+  for (let y = 1; y < side - 1; y++)
+    for (let x = 1; x < (y < half ? side : half) - 1; x++) {
       const i = y * side + x;
       const dx = heights[i - 1] - heights[i + 1],
         dy = heights[i - side] - heights[i + side];
@@ -82,7 +105,7 @@ export function plantRelief(scene: Scene) {
       false,
       Texture.TRILINEAR_SAMPLINGMODE
     );
-    base.name = 'Cap pores and root fibres';
+    base.name = 'Cap pores, root fibres, bark and moss';
     base.gammaSpace = false;
     base.wrapU = base.wrapV = Texture.CLAMP_ADDRESSMODE;
     surfaces.set(scene, base);
