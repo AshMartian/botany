@@ -230,14 +230,13 @@ for (const screen of [
     if (screen.name === 'landscape-phone') {
       const batches = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
       const draft = await batches.inputValue();
-      const keep = inspector.getByRole('button', { name: 'Keep stocked', exact: true });
-      await keep.scrollIntoViewIfNeeded();
-      await keep.tap();
+      await task.tap();
+      await page.getByRole('option', { name: 'Restock', exact: true }).tap();
       await expect(inspector.getByTestId('storage-goal')).toBeVisible();
-      const back = inspector.getByRole('button', { name: 'Batch orders', exact: true });
-      await expect(back).toBeInViewport({ ratio: 1 });
+      await expect(task).toBeInViewport({ ratio: 1 });
       await captureUi(page, info, '05-landscape-stock.png');
-      await back.tap();
+      await task.tap();
+      await page.getByRole('option', { name: 'Orders', exact: true }).tap();
       await expect(batches).toHaveValue(draft);
     }
     await close.tap();
