@@ -4,7 +4,7 @@ import { writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { Vector3 } from '@babylonjs/core';
-import { collectionRig } from './collection-audit';
+import { collectionRig } from '../../src/tests/helpers/CollectionRig';
 import { actionMotions, collectionMotion } from '../../src/models/common/character/ActionMotion';
 
 const outputIndex = process.argv.indexOf('--out');
@@ -101,7 +101,10 @@ function sourceFiles(dir) {
 }
 sourceFiles('src/models/common/character');
 sourceFiles('scripts/animation');
-sources.push('public/resources/graphics/characters/Terr-A.rig');
+sources.push(
+  'src/tests/helpers/CollectionRig.ts',
+  'public/resources/graphics/characters/Terr-A.rig'
+);
 writeFileSync(
   output,
   JSON.stringify(
