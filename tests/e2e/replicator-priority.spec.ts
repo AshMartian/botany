@@ -54,7 +54,7 @@ test('queue a blocked order and a ready one, then repeat automatically when idle
     await expect(picker).toHaveAttribute('data-value', recipe);
   }
   await choose('craft_wire');
-  await orders.getByRole('button', { name: 'Save order' }).tap();
+  await orders.getByRole('button', { name: 'Queue 1 batch' }).tap();
   await expect.poll(read).toMatchObject({ recipe: 'craft_wire', skip: true });
   await expect(
     orders.getByRole('status').filter({ hasText: 'Queued 1 batch · 3 Wire' })

@@ -1,10 +1,6 @@
 <template>
   <MachineJobPanel v-if="claims.length" class="recovery" data-testid="recovery-panel">
-    <h3>Reclaimed materials and pending dismantling</h3>
-    <p>
-      Recycling returns half of recorded paid materials, rounded down. Older structures without
-      payment records return no parts. Caches remain at the former site until collected.
-    </p>
+    <h3>Recovery caches</h3>
     <div v-for="claim in claims" :key="claim.id">
       <p>
         {{ BuildRegistry.getById(claim.blueprintId)?.name || 'Former structure' }} ·
@@ -23,8 +19,7 @@
         </button></template
       >
       <small v-if="claim.phase === 'ready'"
-        >{{ Math.round(cacheDistance(claim.position)) }} m away · collection requires 8 m
-        proximity.</small
+        >{{ Math.round(cacheDistance(claim.position)) }} m away</small
       >
       <template v-if="claim.phase === 'ready'"
         ><button @click="navigation.setWaypoint(claim.position)">Mark recovery cache</button
