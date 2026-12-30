@@ -1,6 +1,6 @@
 # Terrain boundaries, hand collection and registered caves
 
-The task forward-ports the archived polar charts and registered geology into current local main, rather than replacing the game with an old build. Current map/gesture, automation/payment, construction, forestry, remote terrain, pipe, XP and humanoid collection releases are retained. The final served identity and final browser acceptance are pending below; a draft or preview is not a production release.
+The task forward-ports the archived polar charts and registered geology into current local main, rather than replacing the game with an old build. Current map/gesture, automation/payment, construction, forestry, remote terrain, pipe, XP and humanoid collection releases are retained. The normal publisher integrated Ready `463db0c` into local main and HTTPS 4175. Final browser acceptance and served identity are recorded below; separate 4174 and other previews were preserved.
 
 ## Resulting behavior
 
@@ -27,23 +27,25 @@ Three real WASM stress simulations complete the full bench plan at yaw 0 and pi/
 
 Accounting no longer exports mesh buffers for every quote. Cold replay batches at most sixteen cutters between conserved landing events and preserves operation order and material provenance. Unchanged frames do not serialize/rebuild caves; distant native edits do not invalidate unrelated local geometry. Registered foreign views remain in the local invalidation set.
 
-R9 concurrent stress diagnostics measured p95 operations around 4.3–5.0 ms, with cold operations still reaching 145–235 ms. These are shared-host Node/WASM observations, **not** a calibrated speedup, frame-time budget, or physical-iPad certification. Cold geometry work remains a performance limit.
+The final publisher stress run measured p95 operations around 4.0–4.8 ms, with cold operations still reaching 138–217 ms. These are shared-host Node/WASM observations, **not** a calibrated speedup, frame-time budget, or physical-iPad certification. Cold geometry work remains a performance limit.
 
 Terrain removal stays an atomic durable geometry/collision change per small stroke. Falling material has presentation animation. Rebuilding/morphing collision CSG every animation frame would add work and show unsupported visual ground; this release does not claim a smooth arbitrary mesh-morph system or angular rigid-body fracture physics.
 
 ## Qualification
 
-R14 source/runtime: draft `9a5571f`, integrated through local main `cd76da8` (including map Ready `65f91d9`). Hashes and immutable compiled output are under `/tmp/terraform-terrain-boundary-audit/compiled-source-r14.json` and `compiled-r14-artifact/`. Subsequent QA-only corrections are recorded separately. Final release revision/build identity will be recorded after the ordinary publisher succeeds.
+Frozen R14 runtime source: `9a5571f`, built on local main `cd76da8` (including map Ready `65f91d9`), released as `463db0c1a6ffa22c658fa9e5a4b1a52bbbc2d53d`. Hashes and immutable compiled output are under `/tmp/terraform-terrain-boundary-audit/compiled-source-r14.json` and `compiled-r14-artifact/`. Subsequent QA-only corrections are recorded separately. The public game is [HTTPS 4175](https://ashbox.tailb01c12.ts.net:4175/).
 
 | Check | Evidence / current status |
 | --- | --- |
 | Types | R14 pass |
 | Terrain/registration/collection/remote-source/character regressions | R14 affected set: 119 pass, 2 existing skips (12 files). Earlier combined terrain/character and remote-source checks are retained in the evidence history. |
-| Complete game unit suite | Immutable R10 archive `fe9badf`: 2,979 pass, 2 existing skips (429 files). Subsequent exposed-normal correction: 52 pass, 2 existing skips in focused checks. Final publisher gate pending. |
+| Complete game unit suite | Publisher release archive: 2,989 pass, 2 existing skips, 431 files; types pass. |
 | Production compilation | R14 pass, entry `index-UHaoJ7M2.js`, SHA-256 `01d0077ec9b08ca55f9e87ed9f8c333392a7840ce41f11b3607949e54b422e31` |
 | Desktop and constrained touch matrix | R14: all 30 cases pass serially, plus the targeted floating-scenery replay. Actual EGL renderer recorded. |
 | Independent visual review | Independent game UI reviewer: bounded Pass for completed R14 source, desktop/touch interactions, rendered matrix and known floating-scenery repair; no remaining demonstrated visual/input blocker. |
-| Local main / HTTPS production | Pending Ready submission and served verification |
+| Local main / HTTPS production | Ready `463db0c` integrated and served. Publisher production/PWA checks pass; four additional public-host gameplay checks pass. |
+
+Public entry: `assets/index-9PLG6fjG.js`, SHA-256 `7af64ccac72c377cfc7dddfefe069ae4c12a80c93f8875dcd2dd14fe5d7775fc`. Before/after public revision and asset checks agree; committed game/QA inputs match the frozen R14 source. The four public checks cover desktop/touch four-patch hand/shovel digging, South cap→raster cave/support/reload, and equipped desktop deep entry/reload/return. Their isolated contexts retain engineering-fixture attribution and do not modify the user's existing browser save. Logs and live identities are under `/tmp/terraform-terrain-boundary-audit/live-{http-identity,validation}.json` and `test-results/terrain-live-{hand,geology,deep}/`.
 
 The final R14 matrix uses one browser worker with Linux EGL and records its actual AMD ANGLE/radeonsi renderer. The four earlier R12 seam cases used two isolated browser workers. The earlier R12 other 26 functional cases used three workers; the additional deep-approach diagnostic records actual movement input, focus and collision rays. This concurrency provides no timing acceptance. Failed and diagnostic attempts remain separate from acceptance.
 
