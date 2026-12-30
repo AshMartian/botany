@@ -23,7 +23,7 @@ From an already visible, configured worksite, observing work takes zero addition
 - A separate scenario checks prefab, procedural and 2D fallback miniature sources and direct pump-to-refinery credit accumulation/delivery.
 - Captures and DOM inventories stay outside commits. The independent game UI audit checks all six inventory categories and distinguishes existing HUD debt from these effects.
 
-Physical device frame rates, every craftable item's artistic appearance and instant manual-craft sequences are outside this verification. Existing notification stacks can cover machine bases on touch, and an existing progression strip overlaps the hand control. This change adds no HUD text, controls, navigation or overlays.
+Physical device frame rates, every craftable item's artistic appearance and instant manual-craft sequences are outside this verification. Upstream main now consolidates quest notifications into one card and a count disclosure. An existing progression strip still overlaps the hand control. This change adds no HUD text, controls, navigation or overlays.
 
 ## Independent review
 
@@ -33,9 +33,11 @@ Verdict: **Pass** after fixing the imported GLB preview's parked pose. The indep
 | --- | --- | --- |
 | Text | No added copy; longest visible task/notification is 7 words on 2 lines. | Keep physical feedback in the world. |
 | Button size | No new controls; desktop ordinary controls ≤49 px high, touch 44–48 px. | Keep peripheral controls. |
-| Stacks | Three existing quest cards occupy about 162 px and cover machine bases. | Existing debt: consolidate into the journal in separate HUD work. |
-| Navigation | Existing desktop 3-command toolbar and mixed 5-control guidance row; touch Map/Menu. | Existing debt: group occasional visibility controls separately. |
+| Stacks | Upstream main now shows one 50 px quest card with a +N disclosure, recovering about 112 px. | Keep the consolidated notification; the machine base is clearer. |
+| Navigation | Existing desktop 3-command toolbar and mixed 5-control guidance row; touch Build/Map/Menu as three 44 px peers. | Existing debt: group occasional visibility controls separately. |
 | Space | Header reaches about 163/800 px desktop and 113/844 px touch; bed/nozzle/reticle remain visible. | Keep effects on the worksite; add no panel. |
 | Noise and reuse | Shared MachineParts, activity service, palette and item-model sources; sparks confined to nozzle. | Worksite → working mechanism/miniature → roof light → contextual remedy. |
 
 The preview repair is verified with the actual GLB and a local nozzle-tip assertion at `(0.248, 1.17, 0)`. The direct supply check verifies sub-litre pumping followed by one litre delivered to the refinery. Existing HUD debt and physical-device performance limits remain as described above.
+
+Rechecked after merging published local main `9684fb1`: TypeScript and all fifteen focused unit checks passed again; desktop gameplay passed in 42.2 s, touch in 38.4 s and model-source/direct-water checks in 24.3 s. Motion sampling waits for a rendered frame and verifies advancing phases for all three mechanisms and a moving nozzle, avoiding a fixed half-second timing assumption under host load. The independent auditor refreshed the verdict to **Pass** for this combined revision.

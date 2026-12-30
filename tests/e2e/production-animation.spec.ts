@@ -86,6 +86,7 @@ test('production drives articulated fabrication, refining and water extraction, 
           .getChildTransformNodes(false)
           .find((n: any) => n.name.endsWith('_print_wrist'));
       return {
+        frame: w.scene.getFrameId(),
         source: root(q.printer)?.metadata.modelSource,
         states: [
           arm?.metadata?.mechanismActivity,
@@ -171,12 +172,32 @@ test('production drives articulated fabrication, refining and water extraction, 
     (window as any).animationQA.preview.dispose(false);
   });
   const first = await sample();
-  await page.waitForTimeout(500);
+  await expect
+    .poll(
+      async () => {
+        const moved = await sample();
+        return {
+          states: moved.states,
+          rendered: moved.frame > first.frame,
+          mechanismsMoved: moved.phases.every(
+            (phase: number, i: number) => phase > first.phases[i]
+          ),
+          wristMoved: JSON.stringify(moved.wrist) !== JSON.stringify(first.wrist),
+        };
+      },
+      { timeout: 8000 }
+    )
+    .toEqual({
+      states: ['active', 'active', 'active'],
+      rendered: true,
+      mechanismsMoved: true,
+      wristMoved: true,
+    });
   const moved = await sample();
-  moved.phases.forEach((phase: number, i: number) =>
-    expect(phase).toBeGreaterThan(first.phases[i])
-  );
-  expect(moved.wrist).not.toEqual(first.wrist);
+  await info.attach('initial-motion', {
+    body: JSON.stringify({ first, moved }, null, 2),
+    contentType: 'application/json',
+  });
   async function view(key: string) {
     await page.evaluate((key) => {
       const w = window as any,
