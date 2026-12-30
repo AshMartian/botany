@@ -142,6 +142,34 @@ test('actual game preserves radius and unobscured controls through cooldown and 
   const tool = page.getByRole('complementary', { name: 'Tool settings' }),
     title = tool.locator('.tool-title'),
     row = page.getByRole('group', { name: 'Target actions', exact: true });
+  await page.evaluate(() => {
+    const w = window as any;
+    w.overlayInputs = [];
+    for (const type of [
+      'pointerdown',
+      'pointerup',
+      'pointercancel',
+      'lostpointercapture',
+      'click',
+    ]) {
+      window.addEventListener(
+        type,
+        (e: any) => {
+          if (e.target?.closest?.('.tool-title, .tool-overlay input'))
+            w.overlayInputs.push({
+              type,
+              detail: e.detail,
+              pointerType: e.pointerType,
+              expanded: e.target.closest('.tool-title')?.getAttribute('aria-expanded'),
+              trusted: e.isTrusted,
+              x: e.clientX,
+              y: e.clientY,
+            });
+        },
+        true
+      );
+    }
+  });
   const counts = await countUiClicks(page);
   const keyboardUnlock = await page.evaluate(() => !!document.pointerLockElement);
   if (keyboardUnlock) {
@@ -150,8 +178,20 @@ test('actual game preserves radius and unobscured controls through cooldown and 
   }
   const touch = !!info.project.use.hasTouch;
   const toggleTool = () => (touch ? title.tap() : title.click());
-  if ((await title.getAttribute('aria-expanded')) === 'false') await toggleTool();
+  const openedTool = (await title.getAttribute('aria-expanded')) === 'false';
+  if (openedTool) await toggleTool();
   const radius = tool.getByRole('slider', { name: 'Dig radius' });
+  writeFileSync(
+    info.outputPath('tool-inputs.json'),
+    JSON.stringify(
+      await page.evaluate(() => ({
+        inputs: (window as any).overlayInputs,
+        expanded: document.querySelector('.tool-title')?.getAttribute('aria-expanded'),
+      })),
+      null,
+      2
+    )
+  );
   await expect(radius).toBeVisible();
   if (touch) await radius.tap({ position: { x: 55, y: 18 } });
   else await radius.click({ position: { x: 55, y: 18 } });
@@ -289,8 +329,17 @@ test('actual game preserves radius and unobscured controls through cooldown and 
       const previousScroll = await floating.evaluate((el) => el.scrollTop);
       await page.waitForTimeout(200);
       expect(await floating.evaluate((el) => el.scrollTop)).toBe(previousScroll);
+      const previousHeader = await floating.locator('header').innerText();
       await page.evaluate(() => ((window as any).overlayGame.mode = 'other'));
-      await expect(floating.locator('header')).toContainText('Terr-B-002');
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const f = (window as any).overlayGame;
+            return f.stores.get('machineGlance').target === f.second;
+          })
+        )
+        .toBe(true);
+      await expect(floating.locator('header')).not.toHaveText(previousHeader);
       await expect.poll(() => floating.evaluate((el) => el.scrollTop)).toBe(0);
       await captureUi(page, info, 'game-next-target.png');
     }
@@ -330,6 +379,13 @@ test('actual game preserves radius and unobscured controls through cooldown and 
       {
         clicks,
         keyboardUnlock,
+        openedTool,
+        trustedTouchReleases: await page.evaluate(
+          () =>
+            (window as any).overlayInputs.filter(
+              (e: any) => e.type === 'pointerup' && e.pointerType === 'touch' && e.trusted
+            ).length
+        ),
         scrolls,
         setting: chosen,
         machineBounds,

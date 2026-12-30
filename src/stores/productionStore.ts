@@ -46,6 +46,7 @@ import {
 } from '@/models/machines/FactoryJunctions';
 import type { Split as FactoryShare } from '@/models/machines/BranchFlow';
 import { refineryWater } from '@/models/machines/RefineryWater';
+import type { Circuit } from '@/models/machines/Irrigation';
 import { productionPower } from '@/models/machines/TransferFlow';
 import { starterLine, type FactoryStarter } from '@/models/machines/FactoryStarters';
 import * as flowers from './flowerActions';
@@ -1181,7 +1182,10 @@ export const useProductionStore = defineStore('production', {
         return direction === 'deposit' ? 'Items loaded.' : 'Items collected.';
       });
     },
-    async tick(navigation?: () => ProductionNavigation): Promise<void> {
+    async tick(
+      navigation?: () => ProductionNavigation,
+      irrigation?: ReadonlyMap<string, Circuit>
+    ): Promise<void> {
       if (!this.ready || this.busy) return;
       const colony = useColonyStore();
       const sites = useBuildingStore().placedBuildings;
@@ -1242,7 +1246,13 @@ export const useProductionStore = defineStore('production', {
           efficiency,
           energy,
           colony.data,
-          refineryWater(draft.production, sites, colony)
+          refineryWater(
+            draft.production,
+            sites,
+            colony,
+            basePower,
+            irrigation ?? machines.irrigation
+          )
         );
         return '';
       }, true);

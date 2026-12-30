@@ -40,14 +40,14 @@ onBeforeUnmount(() => timers.forEach(clearTimeout));
 </template>
 
 <style scoped>
-.reward-flare { position: fixed; inset: 0; z-index: 150; pointer-events: none; overflow: hidden; }
+.reward-flare { pointer-events: none; }
 .xp-flare {
-  position: absolute; left: max(24px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom));
+  position: fixed; z-index: 100001; left: max(24px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom));
   color: #a7ffd8; font: 800 clamp(20px, 3vw, 28px)/1 system-ui, sans-serif;
   text-shadow: 0 2px 5px #09272b, 0 0 14px #41dba9; animation: xp-rise 2s ease-out both;
 }
 .resource-flight {
-  position: absolute; top: 46%; right: clamp(100px, 17vw, 250px);
+  position: fixed; z-index: 150; top: 46%; right: clamp(100px, 17vw, 250px);
   animation: fly-right 1.65s ease-in both;
 }
 .resource-arc { animation: fly-down 1.65s cubic-bezier(.35, 0, .8, .5) both; }
