@@ -70,7 +70,7 @@ export default class TerrainModificationManager {
    * scoops and placement blend skirts cannot undermine their foundations.
    */
   private protectedSurface(
-    ignoreCenter?: { x: number; z: number },
+    ignoreCenter?: { x: number; z: number; relocating?: string },
     dig = false
   ): (x: number, z: number) => false | 'excavation' | 'foundation' {
     const margin = this.chunkSize / (this.resolution - 1);
@@ -80,6 +80,7 @@ export default class TerrainModificationManager {
       .placedBuildings.filter(
         (site) =>
           site.blueprintId !== 'hauler_01' &&
+          site.id !== ignoreCenter?.relocating &&
           (!ignoreCenter ||
             Math.hypot(site.position.x - ignoreCenter.x, site.position.z - ignoreCenter.z) > 0.001)
       )
@@ -360,7 +361,8 @@ export default class TerrainModificationManager {
     targetHeight: number,
     innerRadius: number,
     blendRadius: number,
-    footprint?: FlattenFootprint
+    footprint?: FlattenFootprint,
+    relocating?: string
   ): EarthworksPlan {
     return this.buildMultiChunkFlattenPlan(
       chunkId,
@@ -369,7 +371,8 @@ export default class TerrainModificationManager {
       targetHeight,
       innerRadius,
       blendRadius,
-      footprint
+      footprint,
+      relocating
     ).combinedPlan;
   }
 
@@ -450,7 +453,8 @@ export default class TerrainModificationManager {
     targetHeight: number,
     innerRadius: number,
     blendRadius: number,
-    footprint?: FlattenFootprint
+    footprint?: FlattenFootprint,
+    relocating?: string
   ): {
     combinedPlan: EarthworksPlan;
     chunkPlans: Array<{ chunkId: string; mesh: Mesh; plan: EarthworksPlan }>;
@@ -511,7 +515,9 @@ export default class TerrainModificationManager {
       }
     }
 
-    const protectedSurface = this.protectedSurface({ x: engineX, z: engineZ });
+    // While quoting a move the original structure still occupies its old footprint.
+    // At commit it has vacated that ground. Charge for the same vertices in both passes.
+    const protectedSurface = this.protectedSurface({ x: engineX, z: engineZ, relocating });
     const maxIdx = this.resolution - 1;
     const seenGlobalVertices = new Set<string>();
     const combinedVertexDeltas: FlattenVertexDelta[] = [];

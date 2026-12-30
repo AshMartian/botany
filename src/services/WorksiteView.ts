@@ -199,6 +199,16 @@ export async function showWorksite(scene: Scene, site: Worksite) {
     update(current: Worksite) {
       const position = localBuilding(current, WorldManager.getSpatialOrigin()).position;
       root.position.copyFromFloats(position.x, position.y, position.z);
+      const { x, y, z, w } = current.building.rotation;
+      const rotation = root.rotationQuaternion;
+      if (rotation && !rotation.equalsToFloats(x, y, z, w)) {
+        rotation.copyFromFloats(x, y, z, w);
+        // The cutaway and completed section must turn with the model, even at fixed progress.
+        axis.set(1, 0.72, 0).normalize().applyRotationQuaternionInPlace(rotation);
+        plane.normal.copyFrom(axis);
+        holo.setVector3('axis', axis);
+        slice.setVector3('axis', axis);
+      }
       const { fraction } = progressOf(current);
       const level = fraction === 0 ? start - 0.05 : start + (end - start) * fraction;
       plane.d = -(Vector3.Dot(root.position, axis) + level);
@@ -248,6 +258,7 @@ export function startWorksites(scene: Scene) {
         record.display?.dispose();
         displays.delete(id);
         delete store.siteMessages[id];
+        delete store.siteGround[id];
       }
     if (!sites) return;
     for (const [id, site] of Object.entries(sites)) {
@@ -255,6 +266,8 @@ export function startWorksites(scene: Scene) {
       if (!window.terrainManager?.sampleHeightAtEngine(position.x, position.z)) {
         displays.get(id)?.display?.dispose();
         displays.delete(id);
+        delete store.siteGround[id];
+        store.siteMessages[id] = 'Return to site';
         continue;
       }
       let entry = displays.get(id);
@@ -276,14 +289,30 @@ export function startWorksites(scene: Scene) {
       }
       entry.display?.update(site);
       const placement = activePlacement();
-      if (check && placement && progressOf(site).complete && !store.busy && !saving.has(id)) {
+      if (
+        check &&
+        placement &&
+        buildings.worldBuild?.moving?.id !== id &&
+        progressOf(site).complete &&
+        !store.busy &&
+        !saving.has(id)
+      ) {
         saving.add(id);
         void placement
           .finishSite(site)
           .then((reason) => {
-            store.siteMessages[id] = reason;
+            if (typeof reason === 'string') {
+              delete store.siteGround[id];
+              store.siteMessages[id] = reason;
+            } else {
+              const last = store.siteGround[id];
+              if (last?.extra !== reason.extra || last.levelY !== reason.levelY)
+                store.siteGround[id] = reason;
+              store.siteMessages[id] = 'Level ground · ' + reason.extra + ' more Regolith';
+            }
           })
           .catch(() => {
+            delete store.siteGround[id];
             store.siteMessages[id] = 'Save failed · retrying';
           })
           .finally(() => saving.delete(id));

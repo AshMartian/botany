@@ -2,7 +2,6 @@
 import {
   outstanding,
   progressOf,
-  dockInUse,
   orderId,
   type ConstructionOrder,
 } from '@/models/machines/Worksite';
@@ -10,6 +9,8 @@ import { useSitePlanStore } from '@/stores/sitePlanStore';
 import FlowGlyph from './FlowGlyph.vue';
 import { computed, ref } from 'vue';
 import { useProductionStore } from '@/stores/productionStore';
+import LineDispatch from './LineDispatch.vue';
+import WorksiteActions from './WorksiteActions.vue';
 import WorksiteMaterials from './WorksiteMaterials.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
@@ -30,6 +31,7 @@ const props = defineProps<{
   highlight?: string;
 }>();
 defineEmits<{
+  relocate: [id: string];
   light: [id?: string];
   center: [id: string];
   route: [id: string];
@@ -44,10 +46,26 @@ const ready = computed(() => !props.work && materials.canFund(props.cost));
 const receipt = computed(() => props.work && progressOf(props.work));
 const inventory = useInventoryStore();
 const delivery = computed(() =>
-  props.work ? worksiteDelivery(props.work, production.data, inventory.items, materials.sources()) : []
+  props.work
+    ? worksiteDelivery(props.work, production.data, inventory.items, materials.sources())
+    : []
 );
-const canDeliver = computed(() => delivery.value.some(row => row.send > 0));
-const removing = ref(false);
+const dispatchItem = ref('');
+const grid = ref<InstanceType<typeof WorksiteMaterials>>();
+const short = computed(() =>
+  delivery.value
+    .filter((row) => row.need > row.send)
+    .map((row) => ({ id: row.item, missing: row.need - row.send }))
+);
+const selectedRow = computed(() =>
+  delivery.value.find((row) => row.item === dispatchItem.value && row.need > row.send)
+);
+async function refreshDelivery() {
+  await run(() => production.supplyWorksite(workId.value));
+  if (!error.value) dispatchItem.value = '';
+}
+const canDeliver = computed(() => delivery.value.some((row) => row.send > 0));
+
 const workId = computed(() => (props.work ? orderId(props.work) : ''));
 const notice = computed(() => {
   if (!props.work) return '';
@@ -66,6 +84,15 @@ const notice = computed(() => {
     return 'Waiting for pickup';
   return '';
 });
+const blocked = computed(
+  () =>
+    !!(
+      props.work &&
+      (('line' in props.work && props.work.issue) ||
+        (production.siteMessages[workId.value] &&
+          production.siteMessages[workId.value] !== 'Finishing…'))
+    )
+);
 const overrides = ref(false);
 const automatic = computed(
   () => !!props.report.request && !overrides.value && (!props.work || props.report.rover)
@@ -117,8 +144,11 @@ async function run(fn: () => Promise<boolean>) {
           <WorldBuildIcon name="center" />
           <span class="delivered-label">Delivered</span>
         </button>
-        <progress :value="receipt.received" :max="receipt.total" aria-label="Site deliveries" />
-        <strong>{{ Math.floor(receipt.fraction * 100) }}%</strong>
+        <strong v-if="blocked && receipt.complete" class="blocked">Blocked</strong>
+        <template v-else>
+          <progress :value="receipt.received" :max="receipt.total" aria-label="Site deliveries" />
+          <strong>{{ Math.floor(receipt.fraction * 100) }}%</strong>
+        </template>
       </div>
     </header>
     <slot />
@@ -130,11 +160,37 @@ async function run(fn: () => Promise<boolean>) {
         @mouseenter="$emit('light', workId)"
         @mouseleave="$emit('light')"
       >
-        <WorksiteMaterials :rows="delivery" :site-id="workId" />
-        <small v-if="notice" role="status"
-          ><FlowGlyph :kind="receipt.complete ? 'work' : 'idle'" /> {{ notice }}</small
+        <WorksiteMaterials
+          ref="grid"
+          :rows="delivery"
+          :site-id="workId"
+          :inline="'line' in work"
+          @preview="dispatchItem = dispatchItem === $event ? '' : $event"
+        />
+        <LineDispatch
+          v-if="selectedRow && 'line' in work"
+          :existing="report"
+          :cost="cost"
+          :selected="dispatchItem"
+          :missing="short"
+          :site-name="siteName"
+          :disabled="pending"
+          @queue="refreshDelivery"
+          @close="dispatchItem = ''"
         >
-        <div v-if="!work.sealing" class="actions">
+          <button :disabled="pending" @click="grid?.openMaterial(selectedRow)">
+            <WorldBuildIcon name="build" />Craft {{ name(dispatchItem) }} by hand
+          </button>
+        </LineDispatch>
+        <WorksiteActions
+          :work="work"
+          :title="title"
+          :disabled="pending"
+          detail
+          @relocate="$emit('relocate', $event)"
+          @choose="$emit('manage', $event)"
+          @center="$emit('center', $event)"
+        >
           <button
             v-if="canDeliver"
             class="deliver"
@@ -143,40 +199,21 @@ async function run(fn: () => Promise<boolean>) {
           >
             <FlowGlyph kind="load" decorative />Deliver now
           </button>
-          <button
-            v-if="!receipt.complete"
-            aria-label="Refresh supplies"
-            title="Include new depots and rovers, stage pack inputs and queue missing batches"
-            :disabled="pending"
-            @click="run(() => production.supplyWorksite(workId))"
-          >
-            <WorldBuildIcon name="reset" />
-          </button>
-          <button
-            v-if="report.rover && report.request && !receipt.complete"
-            aria-label="Manual controls"
-            title="Show manual loading and collection"
-            :aria-pressed="overrides"
-            @click="overrides = !overrides"
-          >
-            <WorldBuildIcon name="transfer" />
-          </button>
-          <button
-            :disabled="pending || dockInUse(production.data, workId)"
-            aria-label="Remove site"
-            title="Cancel and return delivered materials to your pack after trucks unload"
-            @click="removing = !removing"
-          >
-            <WorldBuildIcon name="remove" />
-          </button>
-          <button
-            v-if="removing"
-            :disabled="pending"
-            @click="run(() => production.cancelWorksite(workId))"
-          >
-            Refund &amp; remove
-          </button>
-        </div>
+          <small v-if="notice" role="status" :class="{ blocked }">
+            <FlowGlyph :kind="blocked ? 'blocked' : receipt.complete ? 'work' : 'idle'" />
+            {{ notice }}
+          </small>
+          <small v-else-if="!canDeliver">Supplies</small>
+          <template #controls>
+            <button
+              v-if="report.rover && report.request && !receipt.complete"
+              :aria-pressed="overrides"
+              @click="overrides = !overrides"
+            >
+              <WorldBuildIcon name="transfer" />Manual controls
+            </button>
+          </template>
+        </WorksiteActions>
       </article>
     </template>
     <template v-else>
@@ -421,10 +458,18 @@ async function run(fn: () => Promise<boolean>) {
   </section>
 </template>
 <style scoped>
-.actions {
+.work-order small[role='status'] {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tracker .blocked {
+  color: #ffc07e;
+}
+.work-order .deliver {
+  flex: none;
 }
 .tracker,
 article {
@@ -515,6 +560,7 @@ article {
   gap: 6px;
   align-items: center;
   margin-left: auto;
+  justify-content: flex-end;
   max-width: 280px;
   min-width: 110px;
   flex: 1;
@@ -524,6 +570,9 @@ article {
   min-width: 0;
   flex: 1;
   height: 7px;
+}
+.work-order .dispatch {
+  grid-column: 1 / -1;
 }
 .tracker .work-order {
   padding: 6px 9px;
@@ -545,7 +594,9 @@ article {
   border-color: #63d6af;
 }
 @container (max-width: 420px) {
-  .delivered-label { display: none; }
+  .delivered-label {
+    display: none;
+  }
 }
 @container (min-width: 570px) {
   .work-order:has(.delivery-preview) {
@@ -558,10 +609,9 @@ article {
     padding-right: 12px;
     border-right: 1px solid #bcecff28;
   }
-  .work-order .actions, .work-order small {
+  .work-order .site-actions {
     grid-column: 2;
-    justify-content: flex-end;
-    text-align: right;
+    grid-row: 1;
   }
 }
 </style>

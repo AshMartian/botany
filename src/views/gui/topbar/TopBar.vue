@@ -79,7 +79,7 @@ const showFps = ref(Settings.getValueByName('show_fps'));
 .touch #fps_counter {
   position: absolute;
   top: calc(8px + env(safe-area-inset-top));
-  right: calc(120px + max(12px, env(safe-area-inset-right)));
+  right: calc(166px + max(12px, env(safe-area-inset-right)));
   border-radius: 10px;
 }
 </style>

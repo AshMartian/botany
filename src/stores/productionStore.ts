@@ -25,6 +25,9 @@ import {
   allLines,
   planningSites,
   orderId,
+  reviseGround,
+  type GroundRepair,
+  type GroundChange,
   type ConstructionOrder,
   type Worksite,
 } from '@/models/machines/Worksite';
@@ -204,6 +207,7 @@ export const useProductionStore = defineStore('production', {
   state: () => ({
     data: newProduction(),
     siteMessages: {} as Record<string, string>,
+    siteGround: {} as Record<string, GroundChange | undefined>,
     ready: false,
     pending: 0,
     message: '',
@@ -737,8 +741,8 @@ export const useProductionStore = defineStore('production', {
       };
       return (await this.supplyWorksite(id, line)) ? id : undefined;
     },
-    async supplyWorksite(id: string, initial?: Worksite | LineDraft) {
-      return this.transact((draft) => {
+    async supplyWorksite(id: string, initial?: Worksite | LineDraft, repair?: GroundRepair) {
+      const ok = await this.transact((draft) => {
         const state = draft.production;
         if (initial) {
           if (workAt(state, id)) throw Error('Site already planned.');
@@ -771,6 +775,20 @@ export const useProductionStore = defineStore('production', {
         }
         const site = workAt(state, id);
         if (!site || site.sealing) throw Error('Site changed.');
+        if (repair) {
+          if (initial || !('building' in site) || dockInUse(state, id))
+            throw Error('Wait for deliveries to finish.');
+          reviseGround(site, repair);
+          if (repair.action === 'level') return 'Leveling at ground height.';
+          if (repair.action === 'supply') {
+            const extra = repair.shown.extra;
+            payConstruction(draft, { regolith: extra });
+            site.delivered.regolith = (site.delivered.regolith ?? 0) + extra;
+            finishBuildFreight(state, useBuildingStore().placedBuildings);
+            return 'Fill delivered. Leveling ground.';
+          }
+          // A queued top-up uses the ordinary freight plan and existing site ID.
+        }
         const plan = this.worksitePlan(site, draft);
         if (plan.canScheduleSite && plan.planned.length) enqueueSupply(state, plan.planned);
         const request = {
@@ -802,6 +820,11 @@ export const useProductionStore = defineStore('production', {
         );
         return plan.issues[0] ?? 'Site queued.';
       });
+      if (ok && repair) {
+        delete this.siteGround[id];
+        delete this.siteMessages[id];
+      }
+      return ok;
     },
     async deliverWorksite(id: string, inventoryOnly = false) {
       return this.transact((draft) => {
@@ -824,7 +847,7 @@ export const useProductionStore = defineStore('production', {
       });
     },
     async cancelWorksite(id: string) {
-      return this.transact((draft) => {
+      const ok = await this.transact((draft) => {
         const state = draft.production,
           site = workAt(state, id);
         if (!site || site.sealing) throw Error('Construction already finishing.');
@@ -836,6 +859,8 @@ export const useProductionStore = defineStore('production', {
         finishBuildFreight(state, useBuildingStore().placedBuildings);
         return 'Site removed. Delivered stock returned to pack.';
       });
+      if (ok) useBuildingStore().retireConstruction(id);
+      return ok;
     },
     async queueSupply(cost: Record<string, number>, auto = true) {
       return this.transact((draft) => {

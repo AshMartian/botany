@@ -2,40 +2,87 @@
 import { useMaterialQuote } from './useMaterialQuote';
 import { useMaterialStore } from '@/stores/materialStore';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
-import ResourceItemIcon from './ResourceItemIcon.vue';
+import { computed } from 'vue';
+import InventoryTile from './InventoryTile.vue';
+import ItemTooltip from './ItemTooltip.vue';
+import { useItemTooltip } from './useItemTooltip';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-const props = defineProps<{ cost: Record<string, number> }>();
+const props = defineProps<{
+  cost: Record<string, number>;
+  interactive?: boolean;
+  selected?: string;
+}>();
+defineEmits<{ preview: [id: string] }>();
+const { tip, show, hide } = useItemTooltip();
 const materials = useMaterialStore();
 const { rows } = useMaterialQuote(() => props.cost);
+const missing = computed(() => rows.value.filter((row) => row.missing > 0));
+const entry = computed(() => {
+  const row = rows.value.find((row) => row.id === tip.value?.key);
+  return (
+    row && {
+      id: row.id,
+      name: row.name,
+      quantity: row.needed,
+      description:
+        row.personal +
+        ' in pack · ' +
+        row.storage +
+        ' in storage' +
+        (row.missing && props.interactive ? ' · Preview automatic delivery' : ''),
+    }
+  );
+});
 </script>
 <template>
   <section class="line-materials" aria-label="Connection materials" data-testid="line-materials">
     <div class="requirements" aria-live="polite">
-      <div
+      <component
+        :is="row.missing && interactive ? 'button' : 'div'"
         v-for="row in rows"
         :key="row.id"
         :data-material="row.id"
         :class="{ short: row.missing }"
-        :title="row.personal + ' in pack · ' + row.storage + ' in nearby storage'"
+        :aria-expanded="row.missing && interactive ? selected === row.id : undefined"
+        :aria-label="
+          row.missing && interactive
+            ? 'Queue ' + row.missing + ' ' + row.name + ' for connection'
+            : undefined
+        "
+        @pointerdown="show($event, row.id)"
+        @pointerenter="show($event, row.id)"
+        @pointerleave="hide"
+        @focus="show($event, row.id)"
+        @blur="hide"
+        @click="
+          hide();
+          row.missing && interactive && $emit('preview', row.id);
+        "
       >
-        <ResourceItemIcon :item="row.id" decorative />
+        <InventoryTile
+          :id="row.id"
+          :name="row.name"
+          :quantity="row.missing || row.needed"
+          decorative
+        />
         <span
           ><b>{{ row.name }} · {{ row.needed - row.missing }}/{{ row.needed }}</b>
           <small
-            ><WorldBuildIcon :name="row.missing ? 'warning' : 'check'" />{{
+            ><WorldBuildIcon :name="row.missing ? (interactive ? 'add' : 'warning') : 'check'" />{{
               row.missing ? 'Missing ' + row.missing : 'Ready'
             }}</small
           ></span
         >
-      </div>
+      </component>
+      <ItemTooltip v-if="tip && entry" :entry="entry" :target-rect="tip.rect" show />
       <small v-if="!rows.length"><WorldBuildIcon name="check" />No extra materials</small>
     </div>
     <label v-if="rows.length"
       ><input type="checkbox" v-model="materials.useStorage" />Nearby storage ·
       {{ STORAGE_ACCESS_RADIUS }} m</label
     >
-    <slot />
+    <slot :missing="missing" />
   </section>
 </template>
 <style scoped>
@@ -54,7 +101,10 @@ const { rows } = useMaterialQuote(() => props.cost);
   gap: 6px;
   flex-basis: 100%;
 }
-.requirements > div {
+.requirements > :is(button, div) {
+  text-align: left;
+  font: inherit;
+  justify-content: flex-start;
   display: flex;
   gap: 7px;
   align-items: center;
@@ -68,9 +118,20 @@ const { rows } = useMaterialQuote(() => props.cost);
   border-color: #885831;
   background: #362a22;
 }
-.requirements img {
-  width: 32px;
-  height: 32px;
+.requirements button {
+  -webkit-touch-callout: none;
+  user-select: none;
+  cursor: pointer;
+  min-height: 48px;
+}
+.requirements button:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: #ffc787;
+  box-shadow: inset 0 0 0 1px #ffc787;
+}
+.requirements .item-image-container {
+  width: 38px;
+  height: 38px;
+  flex: none;
 }
 small,
 label {
