@@ -33,19 +33,19 @@ Terrain removal stays an atomic durable geometry/collision change per small stro
 
 ## Qualification
 
-R13 source/runtime: draft `1319c45`, integrated through local main `cd76da8` (including map Ready `65f91d9`). Hashes and immutable compiled output are under `/tmp/terraform-terrain-boundary-audit/compiled-source-r13.json` and `compiled-r13-artifact/`. Subsequent QA-only corrections are recorded separately. Final release revision/build identity will be recorded after the ordinary publisher succeeds.
+R14 source/runtime: draft `9a5571f`, integrated through local main `cd76da8` (including map Ready `65f91d9`). Hashes and immutable compiled output are under `/tmp/terraform-terrain-boundary-audit/compiled-source-r14.json` and `compiled-r14-artifact/`. Subsequent QA-only corrections are recorded separately. Final release revision/build identity will be recorded after the ordinary publisher succeeds.
 
 | Check | Evidence / current status |
 | --- | --- |
-| Types | R13 pass |
-| Terrain/registration/collection/remote-source/character regressions | R13 affected material/AO/normal/service/stress/migration/collection checks: 105 pass, 2 existing skips (10 files). Earlier R11 combined checks: 408 pass, 2 existing skips (57 files); R10 remote/quarry/kit integration: 36 pass. |
+| Types | R14 pass |
+| Terrain/registration/collection/remote-source/character regressions | R14 affected set: 119 pass, 2 existing skips (12 files). Earlier combined terrain/character and remote-source checks are retained in the evidence history. |
 | Complete game unit suite | Immutable R10 archive `fe9badf`: 2,979 pass, 2 existing skips (429 files). Subsequent exposed-normal correction: 52 pass, 2 existing skips in focused checks. Final publisher gate pending. |
-| Production compilation | R13 pass, entry `index-C5cnHMlp.js`, SHA-256 `09950932880e9860821b24dbd134a0286633c60933bf4b887a86eacca58621b6` |
-| Desktop and constrained touch matrix | R13 serial EGL matrix running: 2 gravity cases and desktop deep pass. Earlier R12 software matrix: 4 seams plus 25 other passes, one retained desktop deep timeout. |
-| Independent visual review | R12 four rendered seam cases and desktop chunk reload: bounded Pass. R11 equipped desktop/touch deep round trips: bounded Pass. Remaining R12 matrix pending. |
+| Production compilation | R14 pass, entry `index-UHaoJ7M2.js`, SHA-256 `01d0077ec9b08ca55f9e87ed9f8c333392a7840ce41f11b3607949e54b422e31` |
+| Desktop and constrained touch matrix | R14: all 30 cases pass serially, plus the targeted floating-scenery replay. Actual EGL renderer recorded. |
+| Independent visual review | Independent game UI reviewer: bounded Pass for completed R14 source, desktop/touch interactions, rendered matrix and known floating-scenery repair; no remaining demonstrated visual/input blocker. |
 | Local main / HTTPS production | Pending Ready submission and served verification |
 
-The final R13 matrix uses one browser worker with Linux EGL and records its actual AMD ANGLE/radeonsi renderer. The four earlier R12 seam cases used two isolated browser workers. The other 26 functional cases use three workers; the additional deep-approach diagnostic records actual movement input, focus and collision rays. This concurrency provides no timing acceptance. Failed and diagnostic attempts remain separate from acceptance.
+The final R14 matrix uses one browser worker with Linux EGL and records its actual AMD ANGLE/radeonsi renderer. The four earlier R12 seam cases used two isolated browser workers. The earlier R12 other 26 functional cases used three workers; the additional deep-approach diagnostic records actual movement input, focus and collision rays. This concurrency provides no timing acceptance. Failed and diagnostic attempts remain separate from acceptance.
 
 Browser fixtures explicitly seed RAW grids, tools, traversal gear, or old earned geometry/finite state. Subsequent inputs, rendering, collision and durable save checks run in the compiled game. They are engineering/migration tests, not a new-save paid-progression claim. Desktop and touch use emulated Chromium. The R12 browser subprocess was confirmed to use SwiftShader software WebGL despite the requested GL flags; these are functional/rendering checks, not hardware-GPU or physical Safari/iPad performance qualification.
 
@@ -57,9 +57,9 @@ The AO broad phase also excludes distant sectors. Structural regressions with 16
 
 The earlier deep-floor capture used fixture placement and settling. R11 adds an outside-rim placement fixture followed by ordinary keyboard or simultaneous joystick/jump touch inputs for descent and a powered exit, with explicitly seeded traversal gear. It is not a claim that every vertical bench is a walkable ramp. Both desktop and touch deep round trips pass on R11. The earlier immediate backward jump hit the rounded lip; the successful normal-input sequence rises in the clear shaft before steering. Runtime physics and clearances were not changed for that retry. Desktop fuel reached 37.5%, touch 42.5%; these are equipped, fueled exits, not an unpowered ramp or empty-tank recovery claim.
 
-Independent review then caught narrow vertical coloured bands on legacy curved gravity walls, outside the planar seam oracle. They remain with shadows/AO disabled and under unlit rendering; a plain material largely removes them. The triplanar texture weights used smoothed lighting normals, including upward rim/floor contributions, so physical vertical faces could select an XZ projection. A new rendered regression changes only shading normals under unlit rendering and compares fully cut wall pixels (actual ray-interpolated depth): old R12 fails with 702 samples, mean RGB change 1.703704 and maximum 28. The shader now derives projection weights from physical face derivatives outside the conditional cut branch. Lighting normals, source/vertex positions, cuts, texture count and depletion are unchanged. R13 passes the same rendered invariant on desktop (702 samples) and touch (90 samples), both mean/max RGB difference zero. Independent rendered re-review and the remaining final matrix are pending.
+Independent review then caught narrow vertical coloured bands on legacy curved gravity walls, outside the planar seam oracle. They remain with shadows/AO disabled and under unlit rendering; a plain material largely removes them. The triplanar texture weights used smoothed lighting normals, including upward rim/floor contributions, so physical vertical faces could select an XZ projection. A new rendered regression changes only shading normals under unlit rendering and compares fully cut wall pixels (actual ray-interpolated depth): old R12 fails with 702 samples, mean RGB change 1.703704 and maximum 28. The shader now derives projection weights from physical face derivatives outside the conditional cut branch. Lighting normals, source/vertex positions, cuts, texture count and depletion are unchanged. R13 passes the same rendered invariant on desktop (702 samples) and touch (90 samples), both mean/max RGB difference zero. Independent rendered re-review cleared the bands; R14 retains this invariant in both gravity cases.
 
-Powered cases also gain an actual paused after-four-strokes view. The earlier working image showed arm motion, not the resulting trench. That camera is explicitly a review fixture aimed at the actual workface, rather than hiding the gameplay UI. Play/reload use taps on the touch project.
+Powered cases also gain an actual paused after-four-strokes view. The earlier working image showed arm motion, not the resulting trench. That camera is explicitly a review fixture aimed at the actual workface, rather than hiding the gameplay UI. Play/reload use taps on the touch project. The ordinary right-drag or touch look-away clears the contextual card before the fixture review camera frames the work; no UI elements are hidden.
 
 The first R12 desktop deep approach timed out during the three-worker matrix. A separate read-only diagnostic retained all 16 input samples: forward remained held, focus/visibility remained true, there were no blur events, and nine forward collision rays found no blocker. It moved 3.187 m in 19.393 s while visible simulation steps arrived roughly once per second. A later process check confirmed Chromium’s GPU subprocess used SwiftShader software WebGL; the requested GL flag had not forced hardware. This establishes slow rendering/simulation progress and software-renderer attribution, not proof that the terrain itself blocked movement. R13 passes the desktop deep round trip serially on the recorded EGL renderer in 21.3 s total. No approach timeout, collision or movement threshold was relaxed. This is functional recovery from the diagnostic, not a calibrated application speedup. The R12 touch deep case already passes its ordinary-input round trip, reload and wall checks, with minimum fuel 51.25%.
 
@@ -75,7 +75,26 @@ Independent R13 review flagged a slab inside the South cap→raster cavity. Visi
 
 The existing main scatter hook was retained, but only read native patch cuts and refreshed after a sector-footprint change. Virtual sectors for registered caves have no native cuts; a second native cut can also open an already replaced sector without changing its footprint. Opening clearances now include transformed registered source cuts and refresh before the mask fast path. Covered roofs retain their original scatter, and unchanged clearances retain their identity. These are conservative cosmetic exclusions, not new excavation or item credits.
 
-Two real service→scatter regressions fail before and pass after the repair. They preserve covered roofs, verify a new opening in the same sector, preserve every remaining seeded transform, restore JSON exactly and remove stale metadata on unload. Four pure cases check exposed/covered strokes, flat-ended vertical shafts, rotation and raster wrapping. The affected combined unit set passes 51 tests with two existing skips. Final compiled scenery acceptance is pending below.
+Two real service→scatter regressions fail before and pass after the repair. They preserve covered roofs, verify a new opening in the same sector, preserve every remaining seeded transform, restore JSON exactly and remove stale metadata on unload. Four pure cases check exposed/covered strokes, flat-ended vertical shafts, rotation and raster wrapping. The affected combined unit set passes 51 tests with two existing skips. The old R13 browser fails at the measured 3.44258 m gap. R14 targeted replay and full matrix pass; the slab is excluded before/after reload. All 32 chart-view support reports contain zero nearby outcrop candidates, so they prove conservative exclusion, not measured support for retained instances. Remaining distant seeded transforms are independently retained by unit regression.
+
+Evidence: final compiled gates and source/QA manifests are in `/tmp/terraform-terrain-boundary-audit/compiled-{r14,browser-r14}-status.json`, `compiled-source-r14.json` and `r14-executed-qa.json`. The linked worktree retains `test-results/terrain-r14-complete/` (30 cases), `terrain-r14-support/` (known defect), and prior red/diagnostic runs. Source and QA bytes stayed frozen throughout the final matrix. Scoped lint reports no errors; existing non-null/test and unused-parameter warnings remain.
+
+## Interaction and independent review
+
+Independent review found no remaining demonstrated terrain visual/input blocker in the final fixtures. Gathering enables crafting, visible deformation confirms its award, readable footing supports traversal, and automatic support repair needs no extra command. Existing controls provide each action without another Save/Apply.
+
+Desktop gathering uses four task clicks plus three F commands (including one refusal), with two Play clicks outside the task counter. Touch uses seven trusted clicks plus one blocked-target tap and two separate Play taps. Smooth→Dig is two mode selections. Deep entry/return uses ordinary movement and powered jump after outside-only setup; fully fueled MK2 gear is supplied. Final return fuel is approximately 11.8% desktop / 35.3% touch. Powered-result review includes seeded rig/inspector setup, actual Manage→Pause/dismissal, a real look-away gesture and a disclosed review camera; it establishes the first four strokes, while the complete 216-stroke plan is covered by simulation.
+
+| Shared surface | Evidence and decision |
+| --- | --- |
+| Text | Short action/reward and full-pack remedy retained; existing duplicated quest guidance is separate debt. |
+| Button size | Touch modes meet 44 px; desktop modes 94.5×34. Existing shared action is 200×54; no new enlargement. |
+| Stacks | Four grading modes remain in the existing disclosure, with Dig direct. |
+| Navigation | Existing compact desktop/tablet navigation; no new confirmation. |
+| Space | Reticle, deformation, footing and separated movement controls remain visible. |
+| Noise/reuse | Shared controls/material repairs; no extra explanatory overlays. |
+
+First view stays navigation/guidance → world target → contextual action/hotbar. Building Move/undo/redo, unrelated settings and paid new-save progression were not recertified by this terrain review.
 
 ## Scope limits
 
