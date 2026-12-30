@@ -3,6 +3,7 @@ import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
 import type { Lineage } from '../biology/Biosphere';
 import { buildArcology } from './Arcology';
 import { buildRefinery } from './RefineryModel';
+import { buildPrintArm, buildPumpDrive } from './ProductionRig';
 import { buildAtmospheric } from './AtmosphericModels';
 import { buildMyceliumDome } from './MyceliumDome';
 import { MachineParts, batchStaticParts, type Point } from './MachineParts';
@@ -206,51 +207,8 @@ function buildReplicator(
       p.drum(oxide, [bed + x * 0.342, 1.008, z * 0.342], 0.058, 0.019, 0.058, 6);
     }
   }
-  p.drum(iron, [bed, 0.965, 0], 0.358, 0.08, 0.31, 16);
-  p.drum(oxide, [bed, 1.052, 0], 0.221, 0.129, 0.21, 16);
-  p.drum(steel, [bed, 1.127, 0], 0.282, 0.036, 0.282, 16);
-  p.drum(iron, [bed, 1.151, 0], 0.16, 0.018, 0.16, 16);
-
-  // A three-axis pick-and-place arm with opposed bearing covers, actuator and feed line.
-  const shoulder: Point = [-0.54, 1.042, 0],
-    elbow: Point = [-0.275, 1.784, 0],
-    wrist: Point = [bed, 1.55, 0];
-  p.drum(iron, [-0.54, 0.865, 0], 0.475, 0.134, 0.425, 16);
-  p.drum(oxide, [-0.54, 0.958, 0], 0.39, 0.072);
-  p.casing(oxide, [-0.4075, 1.413, 0], [0.226, 0.769, 0.219], 0.058, -0.343);
-  p.casing(white, [-0.0135, 1.667, 0], [0.582, 0.201, 0.179], 0.05, -0.421);
-  p.link(iron, [-0.717, 1.04, 0], [-0.414, 1.787, 0], 0.061);
-  p.link(steel, [-0.717, 1.04, 0], [-0.535, 1.486, 0], 0.096);
-  p.link(iron, [-0.72, 1.04, 0], shoulder, 0.075);
-  p.link(iron, [-0.414, 1.787, 0], elbow, 0.075);
-  for (const s of [-1, 1]) {
-    p.casing(iron, [-0.4075, 1.413, s * 0.114], [0.097, 0.429, 0.021], 0.027, -0.343);
-    p.casing(steel, [-0.4075, 1.413, s * 0.128], [0.036, 0.344, 0.014], 0.012, -0.343);
-    p.casing(oxide, [-0.0135, 1.667, s * 0.092], [0.238, 0.063, 0.018], 0.017, -0.421);
-  }
-  for (const [x, y] of [shoulder, elbow, wrist]) {
-    const radius = x === bed ? 0.109 : 0.155;
-    p.drum(iron, [x, y, 0], radius * 2, 0.296, radius * 2, 18, face);
-    for (const s of [-1, 1]) {
-      p.drum(steel, [x, y, s * 0.155], radius * 1.68, 0.032, radius * 1.59, 16, face);
-      p.drum(white, [x, y, s * 0.177], radius * 1.33, 0.028, radius * 1.25, 16, face);
-      p.drum(iron, [x, y, s * 0.197], radius * 0.64, 0.019, radius * 0.64, 8, face);
-      p.drum(light, [x, y, s * 0.209], radius * 0.35, 0.01, radius * 0.35, 12, face);
-    }
-  }
-  const cable: Point[] = [
-    [-0.313, 1.87, 0],
-    [-0.235, 1.972, 0],
-    [-0.08, 1.957, 0],
-    [0.202, 1.818, 0],
-    [bed, 1.599, 0],
-  ];
-  for (let i = 1; i < cable.length; i++) p.link(iron, cable[i - 1], cable[i], 0.039);
-  p.drum(white, [bed, 1.427, 0], 0.202, 0.146, 0.209);
-  p.drum(iron, [bed, 1.334, 0], 0.159, 0.058);
-  p.drum(oxide, [bed, 1.277, 0], 0.055, 0.091, 0.146);
-  p.drum(light, [bed, 1.225, 0], 0.048, 0.032);
   p.finish('forge');
+  buildPrintArm(root, prefix, m);
 }
 
 function buildSolarArray(
@@ -655,7 +613,8 @@ function buildWaterExtractor(
   p.casing(base, [axis, 3.144, 0], [0.743, 0.241, 0.709]);
   p.casing(safety, [axis, 3.267, 0], [0.654, 0.091, 0.623], 0.038);
   p.drum(base, [axis, 0.407, 0], 0.554, 0.302, 0.481);
-  p.drum(hull, [axis, 1.711, 0], 0.225, 2.738);
+  // The polished rod and crosshead move inside the fixed derrick guides.
+  buildPumpDrive(root, prefix, m);
   for (const y of [0.61, 1.38, 2.191, 2.909]) {
     p.drum(base, [axis, y, 0], 0.349, 0.166);
     p.drum(safety, [axis, y, 0], 0.36, 0.045);

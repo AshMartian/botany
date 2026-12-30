@@ -1,0 +1,109 @@
+import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { createProceduralBuilding } from '@/models/building/ProceduralBuildingBuilder';
+import { posePrintArm, printArmFor } from '@/models/building/ProductionRig';
+import { processorWorkEligible } from '@/services/MachineActivity';
+import { createPrintedItem, revealPrintedLayers } from '@/services/PrintedItem';
+import { productionAnimator } from '@/services/ProductionAnimation';
+import type { ProductionUnit } from '@/models/machines/Production';
+let engine: NullEngine, scene: Scene;
+beforeEach(() => {
+  engine = new NullEngine();
+  scene = new Scene(engine);
+});
+afterEach(() => {
+  scene.dispose();
+  engine.dispose();
+});
+
+it('keeps the nozzle on the print layer across the complete reachable work bed', () => {
+  const root = createProceduralBuilding('replicator', 'placed_printer', scene);
+  const rig = printArmFor(root)!;
+  expect(rig).toBeTruthy();
+  for (const x of [0.048, 0.248, 0.448])
+    for (const z of [-0.2, 0, 0.2])
+      for (const y of [0.956, 1.15, 1.376]) {
+        const target = new Vector3(x, y, z);
+        posePrintArm(rig, target, 1, true);
+        rig.wrist.computeWorldMatrix(true);
+        const tip = Vector3.TransformCoordinates(
+          new Vector3(0, -0.33, 0),
+          rig.wrist.getWorldMatrix()
+        );
+        expect(Vector3.Distance(tip, target)).toBeLessThan(0.001);
+      }
+  posePrintArm(rig, new Vector3(0.248, 1.1, 0), 2, false);
+  expect(rig.sparks.isEnabled()).toBe(false);
+  expect(rig.sparks.metadata.decorative).toBe(true);
+});
+
+it('requires a live committed batch, available stock and space before showing processor work', () => {
+  const unit: ProductionUnit = {
+    stock: { iron: 3 },
+    recipeId: 'craft_wire',
+    batches: 2,
+    progress: 4,
+    status: 'Processing',
+  };
+  // Use the actual registry recipe and its input quantities.
+  expect(processorWorkEligible(unit, 100)).toBe(true);
+  const patches: Partial<ProductionUnit>[] = [
+    { batches: 0 },
+    { queueSlot: -1 },
+    { status: 'Waiting for ingredients' },
+    { stock: {} },
+    { stock: { iron: 64 } },
+  ];
+  for (const patch of patches) {
+    expect(processorWorkEligible({ ...unit, ...patch }, 100)).toBe(false);
+  }
+});
+
+it('normalizes a real item model and clips the layers in the rotated building frame', async () => {
+  const parent = createProceduralBuilding('water_extractor', 'well', scene);
+  parent.position.set(14, 8, -6);
+  parent.rotation.y = 0.7;
+  parent.rotation.z = 0.1;
+  const model = await createPrintedItem('wire', scene);
+  expect(model.metadata.fallback).toBe(false);
+  expect(Math.max(model.metadata.width, model.metadata.depth, model.metadata.height)).toBeCloseTo(
+    0.42
+  );
+  model.parent = parent;
+  model.position.set(0.248, 0.94, 0);
+  const height = model.metadata.height / 2;
+  revealPrintedLayers(model, height);
+  const point = Vector3.TransformCoordinates(new Vector3(0, height, 0), model.getWorldMatrix());
+  const material = model.getChildMeshes()[0].material!;
+  expect(Math.abs(material.clipPlane!.signedDistanceTo(point))).toBeLessThan(0.001);
+  expect(model.getChildMeshes().every((m) => !m.isPickable && !m.checkCollisions)).toBe(true);
+  const materials = model.getChildMeshes().map((m) => m.material);
+  model.dispose(false);
+  expect(scene.materials.some((m) => materials.includes(m))).toBe(false);
+});
+
+it('freezes mechanical movement and removes working effects when paused, and releases print previews', async () => {
+  const root = createProceduralBuilding('replicator', 'placed_printer', scene);
+  const animator = productionAnimator(scene);
+  const site = { id: 'printer', blueprintId: 'replicator_01', position: { x: 0, y: 0, z: 0 } };
+  const unit: ProductionUnit = {
+    stock: { iron: 3 },
+    recipeId: 'craft_wire',
+    batches: 2,
+    progress: 8,
+    status: 'Processing',
+  };
+  animator.update(site, unit, { state: 'active', rate: 1 }, 0.1);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  animator.update(site, unit, { state: 'active', rate: 1 }, 0.1);
+  const rig = printArmFor(root)!;
+  const phase = rig.root.metadata.mechanismPhase;
+  expect(rig.sparks.isEnabled()).toBe(true);
+  animator.update(site, unit, { state: 'paused', rate: 0 }, 1);
+  expect(rig.root.metadata.mechanismPhase).toBe(phase);
+  expect(rig.sparks.isEnabled()).toBe(false);
+  expect(scene.getTransformNodeByName('print_preview_wire')).toBeTruthy();
+  animator.retain(new Set());
+  expect(scene.getTransformNodeByName('print_preview_wire')).toBeNull();
+  animator.dispose();
+});

@@ -1,4 +1,4 @@
-import type { PBRMaterial, TransformNode } from '@babylonjs/core';
+import { TransformNode, type PBRMaterial } from '@babylonjs/core';
 import { MachineParts } from './MachineParts';
 
 interface RefineryMaterials {
@@ -71,4 +71,18 @@ export function buildRefinery(root: TransformNode, m: RefineryMaterials) {
   for (const z of [-0.65, 0.18]) p.box(frame, [0.79, 2.25, z], [0.2, 0.2, 0.2]);
   p.link(steel, [0.79, 0.94, 0.18], [0.1, 0.94, 0.18], 0.17);
   p.finish('refinery');
+  const drive = new TransformNode(
+    root.name.replace(/_root$/, '') + '_refinery_drive',
+    root.getScene()
+  );
+  drive.parent = root;
+  drive.position.set(x, 2.64, 0);
+  drive.metadata = { machineMechanism: 'refinery-agitator' };
+  const rotor = new MachineParts(drive);
+  rotor.drum(steel, [0, 0, 0], 0.15, 0.36);
+  for (let i = 0; i < 3; i++) {
+    const angle = (i * Math.PI * 2) / 3;
+    rotor.link(frame, [0, 0, 0], [Math.sin(angle) * 0.58, 0, Math.cos(angle) * 0.58], 0.09);
+  }
+  rotor.finish('agitator');
 }

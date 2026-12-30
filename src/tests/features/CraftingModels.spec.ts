@@ -9,11 +9,11 @@ it('keeps fabrication assemblies bounded and supplies valid mapping for every ba
   const scene = new Scene(engine);
   try {
     for (const [preset, batches, triangleBudget] of [
-      ['replicator', 5, 4600],
+      ['replicator', 16, 3600],
       ['solar_array', 7, 1200],
       ['wind_turbine', 10, 2100],
       ['power_pylon', 8, 1400],
-      ['water_extractor', 5, 1950],
+      ['water_extractor', 7, 2100],
       ['moss_seeder', 5, 2600],
       ['water_tank', 3, 3500],
       ['hydroponics', 5, 7500],
@@ -59,12 +59,15 @@ it('ships the textured Terr-B with the same geometry as the procedural fallback 
   const scene = new Scene(engine);
   try {
     const fallback = createProceduralBuilding('replicator', 'test', scene);
-    const parts = gltf.meshes[0].primitives;
-    expect(parts.length).toBe(fallback.getChildMeshes().length + 1);
-    for (const [i, mesh] of fallback.getChildMeshes().entries()) {
+    const parts = gltf.meshes.flatMap((m: { primitives: any[] }) => m.primitives);
+    const meshes = fallback.getChildMeshes().filter((m) => !m.name.endsWith('_print_sparks'));
+    expect(parts.length).toBe(meshes.length + 1);
+    for (const [i, mesh] of meshes.entries()) {
       expect(gltf.accessors[parts[i].attributes.POSITION].count).toBe(mesh.getTotalVertices());
       expect(gltf.accessors[parts[i].indices].count).toBe(mesh.getTotalIndices());
     }
+    for (const suffix of ['print_drive', 'print_upper', 'print_fore', 'print_wrist'])
+      expect(gltf.nodes.some((n: { name: string }) => n.name.endsWith('_' + suffix))).toBe(true);
     const marking = parts[parts.length - 1];
     expect(gltf.accessors[marking.indices].count).toBe(12);
     expect(gltf.materials[marking.material].pbrMetallicRoughness.baseColorTexture.index).toBe(0);

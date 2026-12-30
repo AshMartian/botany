@@ -90,8 +90,8 @@ function primitive(
   if (pos.length / 3 >= 65536) throw Error('16-bit index budget exceeded');
   // Convert the engine's left handed mesh basis to glTF.
   for (let i = 0; i < pos.length; i += 3) {
-    pos[i] *= -1;
-    normals[i] *= -1;
+    pos[i + 2] *= -1;
+    normals[i + 2] *= -1;
   }
   primitives.push({
     attributes: {
@@ -100,11 +100,42 @@ function primitive(
       TEXCOORD_0: accessor(uv, 2),
       ...(colors ? { COLOR_0: accessor(colors, 4) } : {}),
     },
-    indices: accessor(indices, 1),
+    indices: accessor(
+      Array.from(indices).reduce<number[]>((out, _, i, a) => {
+        if (i % 3 === 0) out.push(a[i], a[i + 2], a[i + 1]);
+        return out;
+      }, []),
+      1
+    ),
     material: materials.length - 1,
   });
 }
-for (const mesh of machine.getChildMeshes()) {
+const meshes: { primitives: object[] }[] = [];
+const nodes: {
+  name: string;
+  mesh?: number;
+  children?: number[];
+  translation?: number[];
+  rotation?: number[];
+  scale?: number[];
+}[] = [];
+const sources = [machine, ...machine.getDescendants(false)].filter(
+  (n) => !n.name.endsWith('_print_sparks')
+);
+for (const source of sources) {
+  const n = source as import('@babylonjs/core').TransformNode;
+  const q =
+    n.rotationQuaternion ??
+    (await import('@babylonjs/core')).Quaternion.FromEulerVector(n.rotation);
+  nodes.push({
+    name: n.name,
+    translation: [n.position.x, n.position.y, -n.position.z],
+    rotation: [-q.x, -q.y, q.z, q.w],
+    scale: n.scaling.asArray(),
+    children: sources.map((child, i) => (child.parent === n ? i : -1)).filter((i) => i >= 0),
+  });
+}
+for (const mesh of machine.getChildMeshes().filter((m) => !m.name.endsWith('_print_sparks'))) {
   const m = mesh.material as PBRMaterial;
   materials.push({
     name: m.name,
@@ -125,6 +156,8 @@ for (const mesh of machine.getChildMeshes()) {
     triangles,
     mesh.getVerticesData(VertexBuffer.ColorKind) ?? undefined
   );
+  nodes[sources.indexOf(mesh)].mesh = meshes.length;
+  meshes.push({ primitives: [primitives.pop()!] });
 }
 materials.push({
   name: 'Terr-B identification',
@@ -153,13 +186,16 @@ for (const s of [1, -1]) {
   indices.push(i, i + 1, i + 2, i, i + 2, i + 3);
 }
 primitive(pos, normals, uv, indices);
+nodes.push({ name: 'Terr-B identification', mesh: meshes.length });
+nodes[0].children!.push(nodes.length - 1);
+meshes.push({ primitives: [primitives.pop()!] });
 const image = view(await nameplate());
 const model = {
   asset: { version: '2.0', generator: 'Terraform Together / build-replicator.ts' },
   scene: 0,
   scenes: [{ nodes: [0] }],
-  nodes: [{ name: 'Terr-B', mesh: 0 }],
-  meshes: [{ primitives }],
+  nodes,
+  meshes,
   materials,
   textures: [{ source: 0 }],
   images: [{ mimeType: 'image/png', bufferView: image }],
