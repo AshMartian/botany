@@ -46,7 +46,7 @@ import {
 import { nextDaughter } from '@/models/biology/Budding';
 import { DOME, validLineage, type Lineage } from '@/models/biology/Biosphere';
 import type { PolygonPad } from '@/models/building/PadPolygon';
-import { intersectsRun, linePath, type LineDraft } from '@/models/building/SitePlan';
+import { intersectsRun, linePath, type LineDraft, type SiteLine } from '@/models/building/SitePlan';
 import { localRoads } from '@/services/RoadWorks';
 import { roadBarriers } from '@/services/RoadSurvey';
 import type { Point2 } from '@/models/machines/Spatial';
@@ -123,6 +123,8 @@ export interface PlacedBuildingData {
   irrigatedLitres?: number;
   foundationId?: string;
   paidMaterials?: Record<string, number>;
+  /** Durable receipt until the paid fitting has connected its original pipes. */
+  pendingPipeSplice?: SiteLine[];
   lastRemodelPayment?: string;
   /** One paid Terr-C successor per exhausted quarry, even before freight handoff completes. */
   replacesQuarryId?: string;
@@ -309,6 +311,7 @@ async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise
   const db = await getBuildingDb();
   await db.put(STORE_NAME, buildingData);
 }
+const pipeSpliceJobs = new Map<string, Promise<boolean>>();
 
 /** A drive changes one existing anchor. Never recreate a packed rig or undo
  * another driver's deployment while waiting for the world save. */
@@ -892,6 +895,9 @@ export const useBuildingStore = defineStore('building', {
           const moved = latest?.moveReceipt && latest.moveReceipt !== site.moveReceipt;
           void tx.store.put({
             ...site,
+            ...(site.pendingPipeSplice
+              ? { pendingPipeSplice: JSON.parse(JSON.stringify(site.pendingPipeSplice)) }
+              : {}),
             position: { ...site.position },
             ...(site.globalPosition ? { globalPosition: { ...site.globalPosition } } : {}),
             rotation: { ...site.rotation },
@@ -995,6 +1001,68 @@ export const useBuildingStore = defineStore('building', {
         );
         if (!recovered) this.placementError = useMaterialStore().message;
       }
+    },
+
+    async finishPipeSplice(id: string): Promise<boolean> {
+      const running = pipeSpliceJobs.get(id);
+      if (running) return running;
+      const job = this.completePipeSplice(id);
+      pipeSpliceJobs.set(id, job);
+      try {
+        return await job;
+      } finally {
+        pipeSpliceJobs.delete(id);
+      }
+    },
+    async completePipeSplice(id: string): Promise<boolean> {
+      const site = this.placedBuildings.find((building) => building.id === id);
+      const expected = site?.pendingPipeSplice;
+      if (!site || !expected?.length) return true;
+      const production = useProductionStore();
+      if (!production.ready) return false;
+      const lines = production.data.lines ?? [];
+      const complete = expected.every(
+        (old) =>
+          lines.some((line) => line.id === old.id && line.from === old.from && line.to === id) &&
+          lines.some((line) => line.from === id && line.to === old.to && line.item === old.item)
+      );
+      if (!complete) {
+        const { useSitePlanStore } = await import('./sitePlanStore');
+        const plan = useSitePlanStore();
+        if (!(await plan.insertPipeJunction(expected, id))) {
+          this.placementError =
+            plan.message + ' Original pipes retained; retry the installed junction.';
+          return false;
+        }
+      }
+      try {
+        const db = await getBuildingDb();
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const latest = await tx.store.get(id);
+        if (
+          !latest ||
+          (latest.pendingPipeSplice &&
+            JSON.stringify(latest.pendingPipeSplice) !== JSON.stringify(expected))
+        ) {
+          await tx.done;
+          throw Error('Junction receipt changed.');
+        }
+        if (latest.pendingPipeSplice) {
+          delete latest.pendingPipeSplice;
+          await tx.store.put(latest);
+        }
+        await tx.done;
+        if (JSON.stringify(site.pendingPipeSplice) === JSON.stringify(expected))
+          delete site.pendingPipeSplice;
+        return true;
+      } catch {
+        this.placementError = 'Junction connected; its recovery receipt will be cleared on reload.';
+        return false;
+      }
+    },
+    async recoverPipeSplices() {
+      for (const site of this.placedBuildings.filter((item) => item.pendingPipeSplice?.length))
+        await this.finishPipeSplice(site.id);
     },
 
     registerBlueprint(bp: IBuildObject) {
@@ -1556,6 +1624,7 @@ export const useBuildingStore = defineStore('building', {
         regolithYield: number;
         foundationId?: string;
         flattenTerrain?: () => void;
+        pipeSplice?: SiteLine[];
       }
     ): Promise<boolean> {
       if (this.isPlacementPending || !this.isPlacing || !this.canPlace || !this.selectedBlueprintId)
@@ -1613,6 +1682,7 @@ export const useBuildingStore = defineStore('building', {
             paidMaterials: kitId
               ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
               : FabricationCatalog.bill(blueprint),
+            ...(earthworks?.pipeSplice?.length ? { pendingPipeSplice: earthworks.pipeSplice } : {}),
             foundationId: earthworks?.foundationId,
             ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
             ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
@@ -1650,7 +1720,15 @@ export const useBuildingStore = defineStore('building', {
             return false;
           }
           this.placedBuildings.push(building);
-          rememberConstruction(this, { after: building, debits, ...(recoveredFrom ? { blocked: 'Packed structures must be recovered using Dismantle.' } : {}) }, earthworks);
+          rememberConstruction(
+            this,
+            {
+              after: { ...building, pendingPipeSplice: undefined },
+              debits,
+              ...(recoveredFrom ? { blocked: 'Packed structures must be recovered using Dismantle.' } : {}),
+            },
+            earthworks
+          );
           this.placementError = null;
           if (
             blueprint.id === 'habitat_dome_01' &&
@@ -1770,6 +1848,7 @@ export const useBuildingStore = defineStore('building', {
             paidMaterials: kitId
               ? { [inventoryBefore.find((i) => i.stackId === kitId)!.name]: 1 }
               : FabricationCatalog.bill(blueprint),
+            ...(earthworks?.pipeSplice?.length ? { pendingPipeSplice: earthworks.pipeSplice } : {}),
             foundationId: earthworks?.foundationId,
             ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
             ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
@@ -1781,7 +1860,10 @@ export const useBuildingStore = defineStore('building', {
           this.placedBuildings.push(building);
           rememberConstruction(
             this,
-            { after: building, debits: personalPayment(inventoryBefore, next) },
+            {
+              after: { ...building, pendingPipeSplice: undefined },
+              debits: personalPayment(inventoryBefore, next),
+            },
             earthworks
           );
           if (

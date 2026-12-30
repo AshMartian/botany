@@ -1,7 +1,7 @@
 // src/services/interactionHandlers/BuildingPlacementInteractionHandler.ts
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { turnStep } from '@/services/PlacementRotation';
-import { useBlockedBuildAction } from '@/services/PlacementFeedback';
+import { placementBill, useBlockedBuildAction } from '@/services/PlacementFeedback';
 import { PickingInfo } from '@babylonjs/core';
 import { InteractionHandler } from '@/services/CrosshairService';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -32,8 +32,18 @@ export class BuildingPlacementInteractionHandler implements InteractionHandler {
         document.pointerLockElement ||
         document.getElementById('canvas')?.dataset.lookMode === 'drag'
       );
-    const detail =
-      regolithNeeded > 0
+    const bill = placementBill();
+    const pipeCost = Object.entries(bill.cost)
+      .map(([item, amount]) => amount + ' ' + item)
+      .join(', ');
+    const detail = bill.pipes
+      ? (this.buildingStore.placingFromInventoryStackId
+          ? '1 kit' + (pipeCost ? ' + ' + pipeCost : '')
+          : pipeCost || 'No extra materials') +
+        ' · Connect ' +
+        bill.pipes +
+        (bill.pipes === 1 ? ' pipe' : ' pipes')
+      : regolithNeeded > 0
         ? 'Use ' + regolithNeeded + ' Regolith for fill'
         : regolithYield > 0
           ? 'Recover ' + regolithYield + ' Regolith'

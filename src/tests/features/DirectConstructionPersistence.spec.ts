@@ -90,6 +90,37 @@ function begin() {
 function place() {
   return useBuildingStore().confirmPlacement(new Vector3(40, 0, 0), Quaternion.Identity());
 }
+it('durably records the pipe splice before completing a paid junction placement', async () => {
+  await seed();
+  const build = useBuildingStore();
+  build.selectBlueprintToBuild('pipe_joint_01');
+  build.setPlacementStatus(true);
+  const run = {
+    id: 'pipe',
+    kind: 'pipe' as const,
+    from: 'a',
+    to: 'b',
+    item: 'water',
+    reserve: 0,
+    fast: false,
+    paused: false,
+    progress: 0,
+    sections: 2,
+    bends: [],
+  };
+  expect(
+    await build.confirmPlacement(new Vector3(40, 0, 0), Quaternion.Identity(), {
+      regolithNeeded: 0,
+      regolithYield: 0,
+      pipeSplice: [run],
+    })
+  ).toBe(true);
+  const site = build.placedBuildings.find((item) => item.blueprintId === 'pipe_joint_01')!;
+  const d = await openDB('game-buildings');
+  const saved = await d.get('placed-structures', site.id);
+  d.close();
+  expect(saved.pendingPipeSplice).toEqual([run]);
+});
 it('builds from eligible storage with a full pack and persists exact debit and no material staging', async () => {
   await seed();
   const inventory = useInventoryStore();
