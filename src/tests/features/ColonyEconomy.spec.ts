@@ -11,7 +11,7 @@ import { furnishingCost, furnishingCosts, kits } from '@/models/building/Interio
 import { quoteLine, type LineDraft } from '@/models/building/SitePlan';
 import { bayCatalog, emptyBays } from '@/models/machines/FactoryBays';
 import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
-import { routeWater, survey } from '@/models/machines/Irrigation';
+import { routeWater, survey, surveyIntake, surveyIntakeCells } from '@/models/machines/Irrigation';
 import { materialId } from '@/models/machines/MaterialAccess';
 import {
   AIR_TERMINAL,
@@ -306,7 +306,7 @@ function settle(
     colony.tick(sites, routes, grid.efficiency, grid.netPowerKw);
     if (d.settlers > initialSettlers + arrivals.length) arrivals.push(d.clock);
     if (d.atmosphere.awards > previousAwards + awards.length) awards.push(d.clock);
-    if (!continued && !depleted && pumps.every((s) => survey(s.position, d.spent).left <= 1e-6))
+    if (!continued && !depleted && pumps.every((s) => surveyIntake(s, d.spent).left <= 1e-6))
       depleted = d.clock;
     if (!shortage && d.shortageReasons.length) {
       shortage = d.clock;
@@ -369,9 +369,24 @@ it.each([0, 132])('checks ice reserves after ten minutes with a pump at x=%i', (
     ...Array(4).fill('solar_array_01'),
   ];
   const sites = ids.map((bp, i) => site(String(i), bp, x + i * 12));
+  // The scarce case starts with eight previously exhausted neighbours; the
+  // pump may still draw from all nine cells and must deplete the real ledger.
+  const center = survey(sites[0].position);
+  const initialSpent: Record<string, number> = {};
+  if (x === 0) {
+    for (const lens of surveyIntakeCells(sites[0]))
+      if (lens.key !== center.key) initialSpent[lens.key] = lens.capacity;
+    useColonyStore().data.spent = { ...initialSpent };
+  }
   const { d, arrivals, depleted, shortage } = settle(sites, 600);
+  const consumed = Object.entries(d.spent).reduce(
+    (sum, [key, quantity]) => sum + quantity - (initialSpent[key] ?? 0), 0
+  );
+  expect(consumed).toBeCloseTo(d.waterProduced['0'] ?? 0, 8);
   expect(arrivals).toHaveLength(4);
   if (x === 0) {
+    expect(d.spent[center.key]).toBeCloseTo(center.capacity, 8);
+    expect(surveyIntake(sites[0], d.spent).left).toBeCloseTo(0, 8);
     expect(depleted).toBeGreaterThan(0);
     expect(shortage).toBeGreaterThan(depleted);
     expect(d.settlers).toBe(0);

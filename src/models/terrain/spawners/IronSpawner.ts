@@ -1,6 +1,6 @@
 import { registerDistancePickup } from '@/models/building/BuildingBounds';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
-import { useColonyStore } from '@/stores/colonyStore';
+import { gainExperience } from '@/services/Experience';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
 import {
@@ -706,7 +706,7 @@ export class IronSpawner extends Spawner {
       // Add to player inventory
       if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== 1) return false;
       report?.([{ itemId: iron.id, delta: 1 }]);
-      useColonyStore().earn(1);
+      gainExperience({ source: 'terrain.iron', amount: 1 });
 
       // Mark as mined so it disappears
       node.mined = true;
@@ -732,7 +732,7 @@ export class IronSpawner extends Spawner {
         if ((await this.inventoryStore.addItem(playerId, iron.serialize())) !== mineAmount)
           return false;
         report?.([{ itemId: iron.id, delta: mineAmount }]);
-        useColonyStore().earn(mineAmount);
+        gainExperience({ source: 'terrain.iron', amount: mineAmount });
 
         // Reduce the deposit quantity
         node.quantity -= mineAmount;

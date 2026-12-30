@@ -75,7 +75,7 @@ describe('manual excavation interaction safeguards', () => {
   it('persists cooldown proportional to exact output volume and enforces it after reload', async () => {
     const production = useProductionStore();
     const inventory = useInventoryStore();
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     const transact = vi.spyOn(production, 'transact').mockImplementation(async (operation) => {
       const draft = {
         production: JSON.parse(JSON.stringify(production.data)),
@@ -124,7 +124,7 @@ describe('manual excavation interaction safeguards', () => {
     await reloaded.onInteract(hit());
     expect(transact).toHaveBeenCalledTimes(1);
     expect(fake.cut).toHaveBeenCalledTimes(1);
-    expect(earn).toHaveBeenCalledExactlyOnceWith(3);
+    expect(useColonyStore().data.xp).toBe(xpBefore + 3);
   });
 
   it('rechecks durable cooldown inside a queued transaction before previewing or granting stock', async () => {
@@ -179,7 +179,7 @@ describe('manual excavation interaction safeguards', () => {
 
   it('awards no progression XP when a previewed grant fails to commit', async () => {
     const production = useProductionStore();
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     fake.cut.mockReturnValue({
       state: { ...newExcavation(), removedVolume: 12 },
       removedVolume: 12,
@@ -200,7 +200,7 @@ describe('manual excavation interaction safeguards', () => {
     const report = vi.fn();
     await new VolumetricExcavationHandler().onInteract(hit(), 'F', report);
     expect(report).not.toHaveBeenCalled();
-    expect(earn).not.toHaveBeenCalled();
+    expect(useColonyStore().data.xp).toBe(xpBefore);
     expect(production.data.excavation).toBeUndefined();
   });
 });

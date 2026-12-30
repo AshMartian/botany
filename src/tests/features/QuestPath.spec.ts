@@ -11,6 +11,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { startColonyExperience } from '@/services/ColonyExperience';
+import { onExperienceGain, type ExperienceGain } from '@/services/Experience';
 import { productionItem, unitFor } from '@/models/machines/Production';
 import { allocateBeds } from '@/services/Residents';
 import { LAB, MAT, DOME, advanceBiology } from '@/models/biology/Biosphere';
@@ -203,16 +204,24 @@ it('credits each committed crafting batch equally and never rewards a rejected o
   await inv.initializeInventory(player);
   await useProductionStore().load();
   const stop = startColonyExperience();
+  const events: Readonly<ExperienceGain>[] = [];
+  const stopEvents = onExperienceGain((gain) => events.push(gain));
   try {
     await inv.addItem(player, productionItem('iron', 4));
     expect((await b.craftRecipe('craft_wire', 2)).success).toBe(true);
     expect(c.data.xp).toBe(2);
     expect((await b.craftRecipe('craft_wire', 1)).success).toBe(false);
     expect(c.data.xp).toBe(2);
+    expect(events).toEqual([{ source: 'craft.batch', amount: 2 }]);
     await inv.addItem(player, productionItem('iron', 2));
     expect((await b.craftRecipe('craft_wire')).success).toBe(true);
     expect(c.data.xp).toBe(3);
+    expect(events).toEqual([
+      { source: 'craft.batch', amount: 2 },
+      { source: 'craft.batch', amount: 1 },
+    ]);
   } finally {
+    stopEvents();
     stop();
   }
 });
