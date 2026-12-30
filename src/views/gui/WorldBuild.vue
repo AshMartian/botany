@@ -255,6 +255,11 @@ const items = [...new Set(productionItemIds())];
 const editId = ref(entry.editId ?? ''),
   removing = ref(false);
 const saved = computed(() => plan.lines.find((l) => l.id === editId.value));
+async function setGasDirection(value: string | number | boolean) {
+  if (!saved.value || !['auto', 'forward', 'reverse'].includes(String(value))) return;
+  await plan.setGasDirection({ ...saved.value }, value as 'auto' | 'forward' | 'reverse');
+  message.value = plan.message;
+}
 const fresh = (kind: LineKind): LineDraft => ({
   kind,
   from: '',
@@ -3750,6 +3755,19 @@ onBeforeUnmount(() => {
       </template>
       <PlacementSurvey v-if="mode === 'structure' && !drawing" />
       <template v-if="routing">
+        <div v-if="saved && gasPipe(saved)" class="row" data-testid="gas-direction-control">
+          <IconSelect
+            :model-value="saved.gasDirection ?? 'auto'"
+            :disabled="locked || plan.pending"
+            label="Gas direction"
+            :options="[
+              { value: 'auto', label: 'Automatic' },
+              { value: 'forward', label: 'A → B · ' + name(saved.from) + ' to ' + name(saved.to) },
+              { value: 'reverse', label: 'B → A · ' + name(saved.to) + ' to ' + name(saved.from) },
+            ]"
+            @update:model-value="setGasDirection"
+          />
+        </div>
         <div class="row" v-if="saved && (splitSource || saved.kind === 'belt')">
           <button v-if="splitSource" data-testid="edit-split" @click="inspect(splitSource)">
             Adjust split

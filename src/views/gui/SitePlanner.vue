@@ -126,6 +126,11 @@ const rateOptions: IconSelectOption[] = [
   { value: true, label: '30/min · 2 kW', icon: 'belt' },
 ];
 const quote = computed(() => quoteLine(draft.value, sites.value, plan.lines, editId.value));
+const saved = computed(() => plan.lines.find((line) => line.id === editId.value));
+async function setGasDirection(value: string | number | boolean) {
+  if (!saved.value || !['auto', 'forward', 'reverse'].includes(String(value))) return;
+  await plan.setGasDirection({ ...saved.value }, value as 'auto' | 'forward' | 'reverse');
+}
 const lines = computed(() =>
   plan.lines.filter((l) => local.value.some((s) => l.from === s.id || l.to === s.id))
 );
@@ -508,6 +513,19 @@ const starter = computed(
             <IconSelect label="Rate" v-model="draft.fast" :options="rateOptions" />
           </div>
         </template>
+        <IconSelect
+          v-if="saved && gasPipe(saved)"
+          data-testid="gas-direction-control"
+          label="Gas direction"
+          :model-value="saved.gasDirection ?? 'auto'"
+          :disabled="plan.pending"
+          :options="[
+            { value: 'auto', label: 'Automatic' },
+            { value: 'forward', label: 'A → B · ' + label(saved.from) + ' to ' + label(saved.to) },
+            { value: 'reverse', label: 'B → A · ' + label(saved.to) + ' to ' + label(saved.from) },
+          ]"
+          @update:model-value="setGasDirection"
+        />
         <div v-if="!sources.length || !targets.length" class="starter">
           <p>Build compatible stations within 80 m. Try this pair.</p>
           <button v-for="id in starter" :key="id" @click="buildings.openConstruction(id)">

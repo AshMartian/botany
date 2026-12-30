@@ -4,6 +4,7 @@ import {
   worldPosition,
   localPosition,
   resourcePosition,
+  resourceToLocal,
   worldDistance,
   type Point2,
 } from '@/models/machines/Spatial';
@@ -209,4 +210,36 @@ it('keeps a ten-metre raster seam pair adjacent even opposite the observer longi
     b = { x: -10, z: 4608 };
   for (const x of [0, 9216, 18431])
     expect(worldDistance(a, b, { x, z: 4608, chart: 'raster' })).toBe(10);
+});
+
+it.each(['north', 'south', 'raster'] as const)(
+  'keeps survey resource-cell outlines in the %s native chart through the inverse transform',
+  (chart) => {
+    const origin =
+      chart === 'raster' ? { x: 18431, z: 4608, chart } : { ...geo(13, -9, chart), chart };
+    const context = {
+      engineOrigin: origin,
+      resourceFrame: { version: 1 as const, origin: { ...origin } },
+    };
+    const before = JSON.stringify(context);
+    for (const point of [
+      { x: -24, z: -24 },
+      { x: 24, z: 24 },
+      { x: 0, z: 0 },
+    ]) {
+      const resource = resourcePosition(point, context),
+        restored = resourceToLocal(resource, context);
+      expect(restored.x).toBeCloseTo(point.x, 7);
+      expect(restored.z).toBeCloseTo(point.z, 7);
+    }
+    expect(JSON.stringify(context)).toBe(before);
+  }
+);
+it('retains legacy no-chart water-cell outline offsets', () => {
+  const context = {
+    engineOrigin: { x: 40, z: 90 },
+    resourceFrame: { version: 1 as const, origin: { x: 30, z: 60 } },
+  };
+  expect(resourceToLocal({ x: 12, z: 34 }, context)).toEqual({ x: 2, z: 4 });
+  expect(resourcePosition({ x: 2, z: 4 }, context)).toEqual({ x: 12, z: 34 });
 });

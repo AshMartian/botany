@@ -75,6 +75,20 @@ export function resourcePosition(point: Point2, context: SpatialContext): Point2
     z: point.z + context.engineOrigin.z - context.resourceFrame.origin.z,
   };
 }
+/** Inverse resource chart transform for native survey geometry; no ledger writes. */
+export function resourceToLocal(point: Point2, context: SpatialContext): Point2 {
+  if (context.engineOrigin.chart) {
+    const chart = chartAt(context.resourceFrame.origin),
+      origin = projectTerrain(context.resourceFrame.origin, chart),
+      geographic = unprojectTerrain({ x: origin.x + point.x, z: origin.z + point.z }, chart),
+      local = localPosition({ ...geographic, y: 0 }, context.engineOrigin);
+    return { x: local.x, z: local.z };
+  }
+  return {
+    x: point.x + context.resourceFrame.origin.x - context.engineOrigin.x,
+    z: point.z + context.resourceFrame.origin.z - context.engineOrigin.z,
+  };
+}
 export function worldDistance(a: Point2, b: Point2, origin: Point2): number {
   if (!origin.chart) return Math.hypot(a.x - b.x, a.z - b.z);
   const p = localPosition({ x: a.x, y: 0, z: a.z }, origin),
