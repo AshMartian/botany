@@ -198,6 +198,23 @@ async function snapshot(page: Page, arrays = false) {
     };
   }, arrays);
 }
+// Compare the final target grid, not optional parent/intermediate cache history.
+// Reload may go straight to a cached sharper stage and legitimately omit parents.
+async function settledNativeSnapshot(page: Page) {
+  await page.waitForFunction(() => {
+    const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
+    return state && !state.view.stale && !state.diagnostics.pending &&
+      !state.diagnostics.active && !state.diagnostics.queued;
+  });
+  const surface = page.locator('.surface-survey');
+  const lod = Number(await surface.getAttribute('data-map-lod'));
+  const pixelCap = await surface.locator('canvas').evaluate((canvas: any) => canvas.liveMapDiagnostics().pixelCap);
+  const state = await snapshot(page, true);
+  budgets(state);
+  return { ...state, tiles: state.tiles.filter((tile: any) =>
+    !tile.stale && tile.width === pixelCap && tile.bounds.width === 128 * 2 ** lod
+  ) };
+}
 function budgets(state: any) {
   const d = state.diagnostics;
   for (const key of [
@@ -492,7 +509,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       'data-map-refinement',
       String(info.project.metadata.finalStage)
     );
-    const before = await snapshot(page, true),
+    const before = await settledNativeSnapshot(page),
       beforeRecords = await terrainRecords(page);
     await page.keyboard.press('Escape');
     await page.keyboard.press('Digit1');
@@ -556,17 +573,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       'data-map-refinement',
       String(info.project.metadata.finalStage)
     );
-    await page.waitForFunction(() => {
-      const state = (document.querySelector('.surface-survey canvas') as any)?.liveMapSnapshot?.();
-      return (
-        state &&
-        !state.view.stale &&
-        !state.diagnostics.pending &&
-        !state.diagnostics.active &&
-        !state.diagnostics.queued
-      );
-    });
-    const after = await snapshot(page, true);
+    const after = await settledNativeSnapshot(page);
     budgets(after);
     const changed = after.tiles.filter((tile: any) => {
       const old = before.tiles.find((row: any) => row.key === tile.key);
@@ -576,6 +583,10 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       changed.length,
       'A normal shovel Dig must affect at least one matching native map tile'
     ).toBeGreaterThan(0);
+    await info.attach('edited-final-grid', {
+      body: JSON.stringify({ keys: changed.map((tile: any) => tile.key), scope: 'Final target LOD/pixel cap; exact heights and RGBA compared after durable reload.' }),
+      contentType: 'application/json',
+    });
     await page.screenshot({ path: info.outputPath('actual-scoop-map.png') });
     await page.reload();
     await enter(page, String(info.project.metadata.quality));
@@ -585,7 +596,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
       'data-map-refinement',
       String(info.project.metadata.finalStage)
     );
-    const restored = await snapshot(page, true);
+    const restored = await settledNativeSnapshot(page);
     for (const tile of changed) {
       const saved = restored.tiles.find((row: any) => row.key === tile.key);
       expect(saved, `Reloaded tile ${tile.key}`).toBeTruthy();

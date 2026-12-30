@@ -229,11 +229,14 @@ const unsubscribeCapacity = adapter.onCapacityAvailable?.(() => {
   })) refreshVisibleTiles();
 });
 const unsubscribeTiles = adapter.subscribe((change) => {
-  if (change.chart !== 'raster') return;
+  // Cap rectangles use native chart coordinates. The adapter conservatively
+  // invalidates all geographic requests for these changes; mirror that contract
+  // so internally superseded work cannot latch as a permanent consumer failure.
+  const geographicChange = change.chart === 'raster';
   const halo={x:change.rect.x-2,z:change.rect.z-2,width:change.rect.width+4,height:change.rect.height+4};
   let visibleChanged=false;
   for (const tile of tiles.values()) {
-    if (!mapTilesOverlap(tileBounds(tile),halo)) continue;
+    if (geographicChange && !mapTilesOverlap(tileBounds(tile),halo)) continue;
     tile.attempted=false;tile.stale=true;tile.invalidated=true;tile.controller?.abort();
     if (visibleTileKeys.has(`${tile.lod}:${tile.x}_${tile.z}`)) visibleChanged=true;
   }

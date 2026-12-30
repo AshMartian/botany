@@ -577,3 +577,41 @@ test('does not lose a capacity notification delivered before its rejection callb
   expect(fineAttempts).toBe(2);
   view.unmount();
 });
+
+
+test.each(['north', 'south'] as const)('a %s chart change aborts and refreshes geographic tiles without movement or a guessed rectangle', async (chart) => {
+  vi.useFakeTimers();
+  const make = liveTiles.request.getMockImplementation()!;
+  const signals: AbortSignal[] = [];
+  liveTiles.request.mockImplementation((r: any, signal: AbortSignal) => {
+    if (r.lod === -2 && r.x === 25 && r.z === 145 && r.pixels === 128) {
+      signals.push(signal);
+      if (signals.length === 1) return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Object.assign(new Error('Superseded source'), { name: 'AbortError' })), { once: true });
+      });
+    }
+    return make(r, signal);
+  });
+  const view = render(SurfaceSurvey, { props: {
+    focus: { x: 804, z: 4644 }, selected: { x: 804, z: 4644 }, sites: [], level: 0,
+    water: false, patches: false, structures: false, initialSpan: 32, entrySpan: 128,
+  } });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(signals).toHaveLength(1);
+  expect(signals[0].aborted).toBe(false);
+  // This rectangle belongs to a cap's native coordinate frame. Treating it as
+  // geographic would miss the visible map; the adapter invalidates all geographic tiles.
+  liveTiles.listener?.({ chart, rect: { x: -64, z: -64, width: 16, height: 16 }, revision: 2 });
+  expect(signals[0].aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(64);
+  expect(signals).toHaveLength(2);
+  expect(signals[1].aborted).toBe(false);
+  const canvas = view.getByLabelText(/Surface survey/) as HTMLCanvasElement & { liveMapSnapshot: () => any; liveMapDiagnostics: () => any };
+  expect(canvas.liveMapSnapshot().tiles.find((row: any) => row.key === '-2:25:145:128')).toMatchObject({ stale: false, error: '' });
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-refinement')).toBe('native');
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(view.container.querySelector('.surface-survey')?.getAttribute('data-map-refinement')).toBe('fine');
+  expect(canvas.liveMapDiagnostics().tileCount).toBeLessThanOrEqual(16);
+  expect(view.getByRole('status').textContent).not.toContain('update incomplete');
+  view.unmount();
+});
