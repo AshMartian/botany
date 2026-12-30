@@ -1,6 +1,10 @@
 import { expect, test } from '@playwright/test';
 import { setupScenario, getBenchmarkState } from '../../scripts/bench/scenarios.mjs';
-import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
+import {
+  fixtureAssets,
+  installBenchmarkNetwork,
+  rendererInfo,
+} from '../../scripts/bench/browser.mjs';
 
 test('one uninterrupted pinch crosses globe and survey in both directions', async ({
   page,
@@ -20,6 +24,12 @@ test('one uninterrupted pinch crosses globe and survey in both directions', asyn
     quality: 'low',
     isolatedContext: true,
   });
+  const renderer = await rendererInfo(page);
+  await info.attach('actual-renderer', {
+    body: JSON.stringify(renderer),
+    contentType: 'application/json',
+  });
+  if (process.env.LIVE_MAP_EXPECT_HARDWARE === '1') expect(renderer.kind).toBe('hardware');
   await page.keyboard.press('m');
   const atlas = page.locator('.orbital-map');
   const box = await page.locator('.planet-canvas').boundingBox();
@@ -86,6 +96,12 @@ test('zoom gestures crossfade both views without changing the destination or mov
     quality: 'low',
     isolatedContext: true,
   });
+  const renderer = await rendererInfo(page);
+  await info.attach('actual-renderer', {
+    body: JSON.stringify(renderer),
+    contentType: 'application/json',
+  });
+  if (process.env.LIVE_MAP_EXPECT_HARDWARE === '1') expect(renderer.kind).toBe('hardware');
   await page.keyboard.press('m');
   const atlas = page.locator('.orbital-map');
   await expect(atlas).toHaveAttribute('data-view', 'planet');

@@ -9,6 +9,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock('@/stores/terrainStore', () => ({ useTerrainStore: () => fixture.terrain }));
 vi.mock('@/stores/inventoryStore', () => ({ useInventoryStore: () => fixture.inventory }));
 import { LiveMapBrowserSource } from '@/models/navigation/LiveMapBrowserSource';
+import WorldManager from '@/models/terrain/WorldManager';
 const sources: LiveMapBrowserSource[] = [];
 const manager = window.terrainManager;
 function chunk(): TerrainChunkData {
@@ -217,4 +218,39 @@ it('accounts base-grid residency exactly, refuses over-budget copies, and releas
   expect(tiny.changes).toHaveLength(1);
   result.dispose();
   expect(result.invalidationDiagnostics().snapshotBytes).toBe(0);
+});
+
+
+it('invalidates a replacement scene cavity with the exact same top-face map and source indices', () => {
+  vi.spyOn(WorldManager, 'getGlobalPlayerPosition').mockReturnValue({ x: 384, z: 3840 } as any);
+  const faces = new Int32Array([0, -1]), indices = [0, 1, 3, 0, 3, 2];
+  const scene: any = { meshes: [] };
+  const mesh: any = { metadata: { terrainNormalRevision: 1, volumeFaceMap: faces, volumeSourceIndices: indices }, getScene: () => scene };
+  const cavity: any = { uniqueId: 11, position: { x: 16, y: 6, z: 24 }, metadata: { volumetricTerrain: true, volumeWidth: 8, volumeDepth: 8 }, isDisposed: () => false };
+  const farCavity: any = { ...cavity, uniqueId: 50, position: { x: 800, y: 6, z: 24 } };
+  scene.meshes.push(mesh, cavity, farCavity);
+  window.terrainManager = { loadedChunks: new Map([['3_30', { getMesh: () => mesh }]]) } as any;
+  const { result, changes } = source();
+  result.subscribe(() => result.sync());
+  result.sync();
+  expect(changes).toEqual([]);
+  // CSG replacement can retain every grid/top-mask identity while changing its
+  // lower terrain geometry. The cavity identity is therefore a visual revision.
+  scene.meshes[1] = { ...cavity, uniqueId: 12 };
+  result.sync();
+  expect(changes).toEqual([{ chart: 'raster', rect: { x: 384, z: 3840, width: 128, height: 128 } }]);
+  result.sync();
+  expect(changes).toHaveLength(1);
+  scene.meshes[2] = { ...farCavity, uniqueId: 51 };
+  result.sync();
+  expect(changes).toHaveLength(1);
+  scene.meshes[1] = { ...cavity, uniqueId: 12, isDisposed: () => true };
+  result.sync();
+  expect(changes).toHaveLength(2);
+  expect(mesh.metadata.volumeFaceMap).toBe(faces);
+  expect(mesh.metadata.volumeSourceIndices).toBe(indices);
+  expect(faces).toEqual(new Int32Array([0, -1]));
+  expect(indices).toEqual([0, 1, 3, 0, 3, 2]);
+  expect(mesh.metadata.terrainNormalRevision).toBe(1);
+  expect(cavity.position).toEqual({ x: 16, y: 6, z: 24 });
 });
