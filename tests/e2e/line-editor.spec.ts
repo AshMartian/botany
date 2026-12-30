@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
 import { chooseOption } from './helpers/selection';
 
 test.use({
@@ -7,6 +7,28 @@ test.use({
   viewport: { width: 906, height: 568 },
   reducedMotion: 'reduce',
 });
+/** Tap the visible scene anchor when crowded inspection hides the offset label. */
+async function tapMapTarget(page: Page, target: Locator) {
+  await expect(target).toBeAttached();
+  if (!(await target.evaluate((element) => element.classList.contains('muted')))) {
+    await target.tap();
+    return;
+  }
+  const anchor = await target.evaluate((element) => {
+    const x = Number.parseFloat(element.style.left), y = Number.parseFloat(element.style.top);
+    const surface = element.closest('[data-testid="world-ground"]');
+    const line = Array.from(surface?.querySelectorAll<SVGLineElement>('svg.leaders g line') ?? [])
+      .find((candidate) => Math.abs(Number(candidate.getAttribute('x2')) - x) < 0.1 &&
+        Math.abs(Number(candidate.getAttribute('y2')) - y) < 0.1);
+    if (!surface || !line?.ownerSVGElement) throw Error('Map target anchor unavailable');
+    const rect = line.ownerSVGElement.getBoundingClientRect();
+    const point = { x: rect.left + Number(line.getAttribute('x1')), y: rect.top + Number(line.getAttribute('y1')) };
+    const hit = document.elementFromPoint(point.x, point.y);
+    if (!hit || !surface.contains(hit)) throw Error('Map target anchor is covered by another control');
+    return point;
+  });
+  await page.touchscreen.tap(anchor.x, anchor.y);
+}
 async function wireDraft(page: Page, auto = false) {
   test.setTimeout(600_000);
   const errors: string[] = [];
@@ -241,7 +263,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   }, ids);
   await button('Conveyor').tap();
   await button('Manage').tap();
-  await world.locator('[data-route="test-auto-belt"]').tap();
+  await tapMapTarget(page, world.locator('[data-route="test-auto-belt"]'));
   await expect(world.getByRole('combobox', { name: 'Cargo', exact: true })).toContainText('Auto');
   await world.getByRole('combobox', { name: 'Cargo', exact: true }).tap();
   await page.keyboard.press('Escape');
@@ -441,22 +463,7 @@ test('moving a wired Solar Array checks the paid length and keeps the same cable
   await expect(world.locator('[data-route]')).toHaveCount(1);
   const before = await stock();
   await button('Manage').tap();
-  const solarPin = pin(ids.solar);
-  await expect(solarPin).toBeAttached();
-  if (await solarPin.evaluate((element) => element.classList.contains('muted'))) {
-    // Crowded maps hide offset labels. Tap the model anchor that touch inspection uses.
-    const anchor = await solarPin.evaluate((element) => {
-      const x = Number.parseFloat(element.style.left), y = Number.parseFloat(element.style.top);
-      const surface = element.closest('[data-testid="world-ground"]');
-      const line = Array.from(surface?.querySelectorAll<SVGLineElement>('svg.leaders g line') ?? [])
-        .find((candidate) => Math.abs(Number(candidate.getAttribute('x2')) - x) < 0.1 &&
-          Math.abs(Number(candidate.getAttribute('y2')) - y) < 0.1);
-      if (!line?.ownerSVGElement) throw Error('Solar model anchor unavailable');
-      const rect = line.ownerSVGElement.getBoundingClientRect();
-      return { x: rect.left + Number(line.getAttribute('x1')), y: rect.top + Number(line.getAttribute('y1')) };
-    });
-    await page.touchscreen.tap(anchor.x, anchor.y);
-  } else await solarPin.tap();
+  await tapMapTarget(page, pin(ids.solar));
   await expect(world.getByTestId('building-inspector')).toHaveAttribute('aria-label', /^Solar Array(?:-\d+)? inspector$/);
   await expect.poll(() => page.evaluate(() =>
     (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('building-inspector').activeId
