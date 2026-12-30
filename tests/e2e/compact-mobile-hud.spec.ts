@@ -1,4 +1,5 @@
 import { captureUi } from './helpers/uiAudit';
+import { writeFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 
 test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -66,6 +67,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
     { width: 768, height: 1024 },
     { width: 1024, height: 768 },
     { width: 844, height: 390 },
+    { width: 667, height: 375 },
   ]) {
     await page.setViewportSize(viewport);
     await page.evaluate(() => {
@@ -82,7 +84,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
       if (state === 'settings') await page.locator('.tool-title').tap();
       await expect
         .poll(() =>
-          page.evaluate(() => {
+          page.evaluate((state) => {
             const rect = (s: string) => document.querySelector(s)!.getBoundingClientRect();
             const dock = rect('.gameplay-action-dock'),
               jump = rect('.touch-jump'),
@@ -105,7 +107,9 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
               flowing:
                 document.querySelector('.tool-overlay')!.parentElement ===
                   document.querySelector('.crosshair-tooltip')!.parentElement &&
-                actions.top >= tools.bottom + 6,
+                (innerWidth > innerHeight && state === 'settings'
+                  ? !overlaps(tools, actions)
+                  : actions.top >= tools.bottom + 6),
               clearThumbs:
                 ![jump, stop, move].some((r) => overlaps(dock, r)) &&
                 ![jump, stop, move].some((r) => overlaps(belt, r)),
@@ -131,7 +135,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
               lowerLandscape:
                 innerHeight > 540 || innerWidth < innerHeight || innerHeight - jump.bottom <= 14,
             };
-          })
+          }, state)
         )
         .toEqual({
           flowing: true,
@@ -184,6 +188,127 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
         await expect(page.locator('.game-notices article').first()).toBeVisible();
       await captureUi(page, info, `${viewport.width}x${viewport.height}-${state}.png`);
       if (state === 'settings') {
+        if (viewport.width > viewport.height) {
+          const scanner = page.locator('.tool-overlay');
+          for (const name of ['Nearby', 'Directional', 'Scan']) {
+            const button = scanner.getByRole('button', { name, exact: true });
+            await expect(button).toBeInViewport();
+            const usable = await button.evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+              const parent = el.closest('.tool-overlay')!.getBoundingClientRect();
+              return (
+                r.width >= 44 &&
+                r.height >= 44 &&
+                r.top >= parent.top &&
+                r.bottom <= parent.bottom &&
+                !!hit &&
+                el.contains(hit)
+              );
+            });
+            expect(usable, `${name} must be visible and tappable`).toBe(true);
+          }
+          const status = scanner.getByRole('status');
+          await expect(status).toBeInViewport();
+          await expect(status).toContainText('+2 ore veins · 1 water');
+          await scanner.getByRole('button', { name: 'Directional', exact: true }).tap();
+          await expect(
+            scanner.getByRole('button', { name: 'Directional', exact: true })
+          ).toHaveAttribute('aria-pressed', 'true');
+          await scanner.getByRole('button', { name: 'Nearby', exact: true }).tap();
+          await expect(
+            scanner.getByRole('button', { name: 'Nearby', exact: true })
+          ).toHaveAttribute('aria-pressed', 'true');
+          if (viewport.height <= 540) {
+            const title = scanner.locator('.tool-title');
+            await title.tap();
+            await expect(title).toHaveAttribute('aria-expanded', 'false');
+            await title.tap();
+            await expect(title).toHaveAttribute('aria-expanded', 'true');
+            const geometry = async (name: string) => {
+              const data = await scanner.evaluate((panel) => {
+                const selectors =
+                  '.tool-title, .choices button, .settings > button, .more-trigger, .more-actions.open > button, .scan-details > summary';
+                return [...panel.querySelectorAll(selectors)]
+                  .map((el) => {
+                    const r = el.getBoundingClientRect();
+                    const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+                    return {
+                      label: (el as HTMLElement).innerText,
+                      x: r.x,
+                      y: r.y,
+                      width: r.width,
+                      height: r.height,
+                      centerHit: !!hit && el.contains(hit),
+                    };
+                  })
+                  .filter((r) => r.width && r.height);
+              });
+              await writeFile(
+                info.outputPath(`${viewport.width}x${viewport.height}-${name}-geometry.json`),
+                JSON.stringify(data, null, 2)
+              );
+              expect(
+                data.every((item) => item.width >= 44 && item.height >= 44 && item.centerHit),
+                name
+              ).toBe(true);
+            };
+            await geometry('scanner');
+            if (viewport.width === 844) {
+              await page.evaluate(() => {
+                (window as any).mobileHud.stores.get('survey-tool').status = 'Ready for scan';
+              });
+              await scanner.getByRole('button', { name: 'Scan', exact: true }).tap();
+              await expect
+                .poll(() =>
+                  page.evaluate(() => (window as any).mobileHud.stores.get('survey-tool').status)
+                )
+                .not.toBe('Ready for scan');
+              await expect
+                .poll(() =>
+                  page.evaluate(() => (window as any).mobileHud.stores.get('survey-tool').busy)
+                )
+                .toBe(false);
+              await captureUi(page, info, `${viewport.width}x${viewport.height}-scan-outcome.png`);
+              await page.evaluate(() => {
+                (window as any).mobileHud.stores.get('survey-tool').status =
+                  '2 new ore veins · 1 water readings saved. No materials collected.';
+              });
+            }
+            const more = scanner.locator('.more-trigger');
+            await more.tap();
+            await geometry('more');
+            await captureUi(page, info, `${viewport.width}x${viewport.height}-landscape-more.png`);
+            if (viewport.width === 667) {
+              const recharge = scanner.getByRole('button', {
+                name: 'Recharge at station',
+                exact: true,
+              });
+              await expect(recharge).toBeEnabled();
+              const previousStatus = await status.innerText();
+              await recharge.tap();
+              await expect.poll(() => status.innerText()).not.toBe(previousStatus);
+              await geometry('recharge-feedback');
+              await captureUi(
+                page,
+                info,
+                `${viewport.width}x${viewport.height}-recharge-feedback.png`
+              );
+            }
+            await more.tap();
+            await expect(scanner.getByRole('button', { name: 'Scan', exact: true })).toBeVisible();
+          } else {
+            const more = scanner.locator('.more-trigger');
+            await more.tap();
+
+            await expect(
+              scanner.getByRole('button', { name: 'Discoveries', exact: true })
+            ).toBeVisible();
+            await captureUi(page, info, `${viewport.width}x${viewport.height}-landscape-more.png`);
+            await expect(more).toBeInViewport();
+            await more.tap();
+          }
+        }
         if (
           (viewport.width === 390 && viewport.height === 844) ||
           (viewport.width === 375 && viewport.height === 667)
@@ -205,13 +330,13 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
             '+2 ore veins · 1 water'
           );
           await expect(page.getByRole('button', { name: 'Scan', exact: true })).toBeInViewport();
-          await page.locator('.tool-overlay .more-actions > summary').tap();
+          await page.locator('.tool-overlay .more-trigger').tap();
           expect(
             await page.evaluate(() => {
               const cards = [...document.querySelectorAll('.game-notices article')];
               const controls = [
                 ...document.querySelectorAll(
-                  '.tool-overlay button, .tool-overlay .more-actions > summary, #controller_box_move, .touch-actions button, .crosshair'
+                  '.tool-overlay button, .tool-overlay .more-trigger, #controller_box_move, .touch-actions button, .crosshair'
                 ),
               ];
               return cards.every((card) =>
@@ -260,7 +385,7 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
           await page.locator('.tool-overlay .scan-details > summary').tap();
           await expect(page.locator('.tool-overlay .scan-details p')).toBeVisible();
           await page.locator('.tool-overlay .scan-details > summary').tap();
-          await page.locator('.tool-overlay .more-actions > summary').tap();
+          await page.locator('.tool-overlay .more-trigger').tap();
         }
         if (viewport.height > viewport.width) {
           const fixedBottom = await page
@@ -352,9 +477,9 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
     .poll(() => page.evaluate(() => (window as any).mobileHud.inventory.loadout.hand?.id))
     .toBe('scanner');
   await expect(page.locator('.touch-navigation')).toHaveCount(0);
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 667, height: 375 });
   await page.locator('.tool-title').tap();
-  await page.locator('.tool-overlay .more-actions > summary').tap();
+  await page.locator('.tool-overlay .more-trigger').tap();
   await page.getByRole('button', { name: 'Discoveries', exact: true }).tap();
   await expect
     .poll(() => page.evaluate(() => (window as any).mobileHud.stores.get('terra-ui').tab))

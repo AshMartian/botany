@@ -87,22 +87,26 @@
       >
         {{ action.label }}
       </button>
-      <details v-if="id === 'scanner'" class="more-actions">
-        <summary>More</summary>
-        <button
-          v-for="action in secondaryActions"
-          :key="action.label"
-          :disabled="action.disabled"
-          @click="action.run()"
-        >
-          {{ action.label }}
+      <div v-if="id === 'scanner'" class="more-actions" :class="{ open: moreOpen }">
+        <button class="more-trigger" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen">
+          More <span aria-hidden="true">{{ moreOpen ? '▴' : '▾' }}</span>
         </button>
-        <button @click="terra.openDiscoveries()">Discoveries</button>
-        <details v-if="panel.status" class="scan-details">
-          <summary>Full status</summary>
-          <p>{{ panel.status }}</p>
-        </details>
-      </details>
+        <template v-if="moreOpen">
+          <button
+            v-for="action in secondaryActions"
+            :key="action.label"
+            :disabled="action.disabled"
+            @click="action.run()"
+          >
+            {{ action.label }}
+          </button>
+          <button @click="terra.openDiscoveries()">Discoveries</button>
+          <details v-if="panel.status" class="scan-details">
+            <summary>Full status</summary>
+            <p>{{ panel.status }}</p>
+          </details>
+        </template>
+      </div>
       <button
         v-if="id === 'survey_controller'"
         @pointerdown="touchActions.start($event, 'discoveries')"
@@ -160,6 +164,7 @@ const visibleActions = computed(() =>
 const secondaryActions = computed(() => panel.value?.actions?.slice(1) || []);
 const app = useAppStore();
 const expanded = ref(!app.isMobile);
+const moreOpen = ref(false);
 const locked = ref(false);
 
 function toggleSettings() {
@@ -173,6 +178,7 @@ watch(
   }
 );
 watch(id, () => {
+  moreOpen.value = false;
   expanded.value = !app.isMobile;
 });
 function releaseSlider() {
@@ -280,13 +286,16 @@ img {
 .more-actions summary::after {
   content: ' ▾';
 }
-.more-actions[open] > summary::after,
 .scan-details[open] > summary::after {
   content: ' ▴';
 }
 .more-actions button {
   width: 100%;
   margin-top: 4px;
+}
+.more-actions > .more-trigger {
+  margin-top: 0;
+  min-height: 44px;
 }
 .scanner .settings {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -302,7 +311,7 @@ img {
   grid-column: 2;
   order: 3;
 }
-.scanner .more-actions[open] {
+.scanner .more-actions.open {
   grid-column: 1 / -1;
 }
 .scanner .settings > button:first-of-type {
