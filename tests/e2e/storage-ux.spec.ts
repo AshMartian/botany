@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { test, expect, type Locator } from '@playwright/test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -363,7 +364,7 @@ test('storage inventory and world gauges share stock, capacity and custody witho
     await page.keyboard.press('Shift+KeyB');
   } else {
     await page.getByRole('button', { name: 'Build', exact: true }).click();
-    await page.getByTestId('craft-guide').click();
+    await chooseWorldTool(page, 'Craft');
   }
   await page.getByTestId('tab-build').click();
   const foundation = page.getByTestId('foundation-controls');

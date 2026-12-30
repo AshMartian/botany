@@ -238,3 +238,136 @@ it('defers notices behind a full-height building drawer and shows them after it 
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
+
+it('keeps live drone connections clickable and releases their space when they fade', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const area = rect(48, 784, 116, 44);
+  const label = obstacle('pin linked', area);
+  world.append(label);
+  const { view } = await mountNotice();
+  expect(overlaps(articleBounds(view), area)).toBe(false);
+  label.className = 'pin muted';
+  await vi.advanceTimersByTimeAsync(180);
+  expect(overlaps(articleBounds(view), area)).toBe(true);
+});
+
+it('leaves room for a blocked flow card, its leader and the hover explanation', async () => {
+  const flow = obstacle('world-flow', rect(0, 0, 390, 844));
+  const card = rect(32, 784, 136, 50);
+  const leader = rect(58, 720, 4, 64);
+  const warning = rect(20, 644, 240, 70);
+  const group = obstacle('leaders', leader);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  svg.getBoundingClientRect = () => leader;
+  group.append(svg);
+  const tip = obstacle('warning', warning);
+  tip.id = 'drone-blockage';
+  flow.append(group, obstacle('flow-card', card), tip);
+  const { view } = await mountNotice();
+  for (const area of [card, leader, warning])
+    expect(overlaps(articleBounds(view), area)).toBe(false);
+  flow.remove();
+  await vi.advanceTimersByTimeAsync(180);
+  expect(overlaps(articleBounds(view), card)).toBe(true);
+});
+
+it('holds rewards through placement and releases them when returning to Manage', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const surface = obstacle('surface', rect(0, 0, 390, 844));
+  world.append(surface);
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+  surface.dataset.droneFocus = '';
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('article')).toBeVisible();
+  delete surface.dataset.droneFocus;
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryByRole('article')).toBeNull();
+  expect(notices.queue).toHaveLength(1);
+});
+
+it('queues extra phone notices while exploring and keeps the Flow toggle usable', async () => {
+  const world = obstacle('world', rect(0, 0, 390, 844));
+  const area = rect(6, 784, 152, 44);
+  const surface = obstacle('surface', rect(0, 0, 390, 844));
+  surface.dataset.droneFocus = '';
+  world.append(surface, obstacle('flow-toggle', area));
+  const { view, notices } = await mountNotice();
+  notices.notify('info', 'Water supply', 'Connect the pump');
+  await vi.advanceTimersByTimeAsync(180);
+  expect(notices.queue).toHaveLength(2);
+  expect(view.getAllByRole('article')).toHaveLength(1);
+  expect(overlaps(articleBounds(view), area)).toBe(false);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(notices.queue.map((n) => n.kind)).toEqual(['info']);
+  expect(view.getByText('Connect the pump')).toBeVisible();
+});
+
+it('collects successive rewards under one count and replays each after construction', async () => {
+  const { view, notices } = await mountNotice();
+  notices.notify('quest', 'Quest complete', 'Deploy Terr-B', 'replicator');
+  notices.notify('info', 'Delivery', 'Iron arrived');
+  await nextTick();
+  expect(view.getAllByRole('article')).toHaveLength(1);
+  const more = view.getByRole('button', { name: 'Show queued notices' });
+  expect(more).toHaveTextContent('+1');
+  await fireEvent.click(more);
+  expect(view.getAllByRole('article')).toHaveLength(3);
+  await view.rerender({ defer: true });
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(view.queryAllByRole('article')).toHaveLength(0);
+  expect(notices.queue).toHaveLength(3);
+  await view.rerender({ defer: false });
+  await nextTick();
+  expect(view.getAllByRole('article')).toHaveLength(1);
+  expect(view.getByText('2 objectives complete')).toBeVisible();
+  await fireEvent.click(view.getByRole('button', { name: 'Show queued notices' }));
+  await fireEvent.click(view.getAllByRole('button', { name: 'Dismiss Quest complete' })[0]);
+  expect(view.getByText('Deploy Terr-B')).toBeVisible();
+  expect(notices.queue).toHaveLength(2);
+});
+
+it('consolidates a completion burst into one journal action without losing individual destinations', async () => {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  notices.notify('achievement', 'Achievement earned', 'Explore the basin', 'basin');
+  const view = render(GameNotifications);
+  await nextTick();
+  expect(view.getByTestId('notifications').querySelectorAll('article')).toHaveLength(1);
+  expect(view.getByText('3 objectives complete')).toBeVisible();
+  expect(view.getByRole('button', { name: 'Show queued notices' })).not.toHaveTextContent('+2');
+  expect(notices.queue.map((n) => n.questId)).toEqual(['ore-survey', 'storage', 'basin']);
+  const journal = vi.spyOn(useGuidanceStore(), 'openJournal');
+  await fireEvent.click(view.getByRole('button', { name: /Open quest journal/ }));
+  expect(journal).toHaveBeenCalledWith(undefined, 'list');
+  expect(notices.queue).toHaveLength(0);
+});
+
+it('dismisses the visible completion group while retaining a different pending update', async () => {
+  const notices = useNotificationStore();
+  notices.notify('quest', 'Quest complete', 'Survey ore', 'ore-survey');
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  notices.notify('level', 'Level up', 'Level 2');
+  const view = render(GameNotifications);
+  await nextTick();
+  await fireEvent.click(view.getByRole('button', { name: 'Dismiss 2 objectives complete' }));
+  expect(notices.queue.map((n) => n.kind)).toEqual(['level']);
+  expect(view.getByText('Level 2')).toBeVisible();
+});
+
+it('preserves each completion lifetime when a new objective joins the visible group', async () => {
+  const { view, notices } = await mountNotice();
+  await vi.advanceTimersByTimeAsync(4000);
+  notices.notify('quest', 'Quest complete', 'Build storage', 'storage');
+  await nextTick();
+  expect(view.getByText('2 objectives complete')).toBeVisible();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(notices.queue.map((n) => n.questId)).toEqual(['storage']);
+  await vi.advanceTimersByTimeAsync(3999);
+  expect(notices.queue).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(notices.queue).toHaveLength(0);
+});

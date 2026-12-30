@@ -12,6 +12,7 @@ import {
 import { lineTools } from '@/models/building/SitePlan';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import WorksiteActions from './WorksiteActions.vue';
 import FlowGlyph from './FlowGlyph.vue';
 const props = defineProps<{
   orders: ConstructionOrder[];
@@ -19,11 +20,14 @@ const props = defineProps<{
   active: string;
   lit?: string;
 }>();
-defineEmits<{ choose: [id: string]; light: [id?: string] }>();
+defineEmits<{
+  relocate: [id: string];
+  choose: [id: string];
+  center: [id: string];
+  light: [id?: string];
+}>();
 const buildings = useBuildingStore(),
-  production = useProductionStore(),
-  pending = ref(false),
-  error = ref('');
+  production = useProductionStore();
 function portName(id: string) {
   const i = props.orders.findIndex((o) => orderId(o) === id);
   return (i >= 0 ? '#' + (i + 1) + ' ' : '') + props.name(id);
@@ -70,10 +74,11 @@ const rows = computed(() =>
     const text = status();
     return {
       id,
-      title,
+      order,
+      title: title || 'Construction site',
       kind: line?.kind ?? ('build' as const),
       text,
-      blocked: !!(route?.blocked || issue),
+      blocked: !!(route?.blocked || (issue && issue !== 'Finishing…')),
       moving: !!route?.active && !waiting,
       percent: Math.floor(stats.fraction * 100),
     };
@@ -87,18 +92,6 @@ function reveal(id: string) {
   entries[i]?.scrollIntoView({ block: 'nearest' });
 }
 defineExpose({ reveal });
-async function move(i: number, by: number) {
-  if (pending.value) return;
-  pending.value = true;
-  try {
-    const neighbour = rows.value[i + by]?.id;
-    // Keep distant colonies in place when the last two local orders trade places.
-    const ok = await production.prioritize(rows.value[i].id, neighbour, by > 0);
-    error.value = ok ? '' : production.message;
-  } finally {
-    pending.value = false;
-  }
-}
 </script>
 <template>
   <details ref="panel" class="queue" :open="!active" data-testid="construction-queue">
@@ -116,43 +109,34 @@ async function move(i: number, by: number) {
       @mouseenter="$emit('light', r.id)"
       @mouseleave="$emit('light')"
     >
-      <button
-        class="select"
-        @click="$emit('choose', r.id)"
-        @focus="$emit('light', r.id)"
-        @blur="$emit('light')"
+      <WorksiteActions
+        :work="r.order"
         :title="r.title"
+        :previous="rows[i - 1]?.id"
+        :next="rows[i + 1]?.id"
+        @relocate="$emit('relocate', $event)"
+        @choose="$emit('choose', $event)"
+        @center="$emit('center', $event)"
       >
-        <b>{{ i + 1 }}</b
-        ><WorldBuildIcon :name="r.kind" /><span
-          >{{ r.title
-          }}<small v-if="r.text" :class="{ blocked: r.blocked }"
-            ><FlowGlyph :kind="r.blocked ? 'blocked' : r.moving ? 'go' : 'idle'" />{{
-              r.text
-            }}</small
-          ></span
-        ><strong>{{ r.percent }}%</strong>
-      </button>
-      <template v-if="rows.length > 1">
         <button
-          :aria-label="'Move up ' + r.title"
-          title="Move up"
-          :disabled="pending || !i"
-          @click="move(i, -1)"
+          class="select"
+          @click="$emit('choose', r.id)"
+          @focus="$emit('light', r.id)"
+          @blur="$emit('light')"
+          :title="r.title"
         >
-          <WorldBuildIcon class="up" name="back" />
+          <b>{{ i + 1 }}</b
+          ><WorldBuildIcon :name="r.kind" /><span
+            >{{ r.title
+            }}<small v-if="r.text" :class="{ blocked: r.blocked }"
+              ><FlowGlyph :kind="r.blocked ? 'blocked' : r.moving ? 'go' : 'idle'" />{{
+                r.text
+              }}</small
+            ></span
+          ><strong v-if="!r.blocked || r.percent < 100">{{ r.percent }}%</strong>
         </button>
-        <button
-          :aria-label="'Move down ' + r.title"
-          title="Move down"
-          :disabled="pending || i === rows.length - 1"
-          @click="move(i, 1)"
-        >
-          <WorldBuildIcon class="down" name="back" />
-        </button>
-      </template>
+      </WorksiteActions>
     </div>
-    <small v-if="error" role="alert">{{ error }}</small>
   </details>
 </template>
 <style scoped>
@@ -237,12 +221,6 @@ button:enabled:hover {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.up {
-  transform: rotate(90deg);
-}
-.down {
-  transform: rotate(-90deg);
 }
 .blocked,
 [role='alert'] {

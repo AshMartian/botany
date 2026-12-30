@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import FlowBlockage from './FlowBlockage.vue';
 import IconSelect, { type IconSelectOption } from './IconSelect.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import { lineHeading, stationName } from '@/models/machines/ConnectionReadout';
+import { blockedFlowHint, lineHeading, stationName } from '@/models/machines/ConnectionReadout';
 import { distance, linePath, type SiteLine } from '@/models/building/SitePlan';
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { type Reading } from '@/models/machines/AutomationFlow';
@@ -17,6 +18,7 @@ import { useSitePlanStore } from '@/stores/sitePlanStore';
 const props = defineProps<{
   sites: readonly ProductionSite[];
   selected: string;
+  hovered?: string;
   revision: number;
   project: (p: Point2, height: number, y?: number) => { left?: string; top?: string };
 }>();
@@ -24,6 +26,7 @@ const emit = defineEmits<{
   (e: 'frame', p: Point2, radius: number): void;
   (e: 'visibility', visible: boolean): void;
   (e: 'manage', id: string): void;
+  (e: 'light', id?: string): void;
   (e: 'edit', l: SiteLine): void;
 }>();
 const production = useProductionStore(),
@@ -109,6 +112,22 @@ const focusOptions = computed<IconSelectOption[]>(() => [
 ]);
 const follow = computed(() => entries.value.find((e) => e.id === active.value?.signal.follow));
 const problems = computed(() => entries.value.filter((e) => e.signal.state === 'blocked'));
+// Reuse the very same local readings and endpoints counted by the Flow toggle.
+const hint = computed(() =>
+  props.hovered
+    ? blockedFlowHint(
+        props.hovered,
+        problems.value,
+        (id) => {
+          const site = local.value.get(id);
+          return site && name(site);
+        },
+        machines.disabledBuildingIds
+      )
+    : undefined
+);
+const hintId = computed(() => hint.value && props.hovered);
+defineExpose({ hintId });
 const paused = computed(() => entries.value.filter((e) => e.signal.state === 'paused'));
 const links = computed(
   () => entries.value.filter((e) => e.line && e.signal.state === 'running').length
@@ -217,6 +236,14 @@ const cards = computed(() => {
 });
 </script>
 <template>
+  <FlowBlockage
+    v-if="hint && hintId"
+    :target="hintId"
+    :hint="hint"
+    :summary-shown="open && hint.issueId === hintId && cards.some((r) => r.entry.id === hintId)"
+    :revision="revision"
+    :open="open"
+  />
   <button
     v-if="!open && sites.length"
     class="flow-toggle"
@@ -258,7 +285,12 @@ const cards = computed(() => {
       :data-flow="e.id"
       :data-state="e.signal.state"
       :aria-pressed="focus === e.id"
-      :title="e.signal.detail"
+      :title="e.signal.state === 'blocked' || hintId === e.id ? undefined : e.signal.detail"
+      :aria-describedby="hintId === e.id ? 'drone-blockage' : undefined"
+      @pointerenter="$event.pointerType !== 'touch' && emit('light', e.id)"
+      @pointerleave="emit('light')"
+      @focus="emit('light', e.id)"
+      @blur="emit('light')"
       @click="pick(e.id)"
     >
       <WorldBuildIcon :name="signalIcons[e.signal.state]" />

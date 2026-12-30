@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { BACKHOE_CYCLE_SECONDS } from '@/models/terrain/BackhoeWorkPlan';
+import { DRILL_TRAVEL_SECONDS } from '@/models/machines/OreDrill';
 import { ORE_CYCLE_SECONDS } from '@/models/machines/OreTargets';
 import { oreItemName } from '@/models/machines/OreSurveyPresentation';
 import { ORE_VOLUME_PER_UNIT } from '@/models/terrain/UndergroundOre';
@@ -25,6 +26,16 @@ const polar = computed(() =>
 const ore = computed(() =>
   unit.value?.oreDepositId ? production.data.ore?.deposits[unit.value.oreDepositId] : undefined
 );
+const trip = computed(() => {
+  const d = unit.value?.drill;
+  if (!d || d.phase === 'boring') return;
+  const returning = d.phase === 'return';
+  return {
+    label: returning ? 'To station' : 'To shaft',
+    elapsed: ((returning ? 1 - d.travel : d.travel) * DRILL_TRAVEL_SECONDS).toFixed(1),
+    item: d.item,
+  };
+});
 const pending = ref(false),
   message = ref('');
 async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
@@ -66,8 +77,12 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
       </p></template
     >
     <p v-else>{{ ground.left }} / {{ ground.capacity }} regolith remaining · shared 12 m cell</p>
-    <p>
-      Work cycle · {{ (unit?.progress ?? 0).toFixed(1) }} /
+    <p v-if="trip" data-testid="drill-travel">
+      {{ trip.label }} · {{ trip.elapsed }} / {{ DRILL_TRAVEL_SECONDS }} powered seconds
+      <template v-if="trip.item"> · 1 aboard</template>
+    </p>
+    <p v-else>
+      {{ unit?.drill ? 'Drill stroke' : 'Work cycle' }} · {{ (unit?.progress ?? 0).toFixed(1) }} /
       {{ unit?.oreDepositId ? ORE_CYCLE_SECONDS : BACKHOE_CYCLE_SECONDS }} powered seconds · 6 kW
     </p>
   </section>

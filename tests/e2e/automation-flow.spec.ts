@@ -1,10 +1,16 @@
 import { expect, test } from '@playwright/test';
+import { captureUi } from './helpers/uiAudit';
 test.use({ viewport: { width: 1280, height: 820 } });
 test('trace a starved recipe in the world, restart its supply and see the actual transfer', async ({
   page,
 }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const ground = Buffer.alloc(128 * 128 * 2);
+  for (let i = 0; i < 128 ** 2; i++) ground.writeUInt16LE(32768, i * 2);
+  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+    route.fulfill({ body: ground, contentType: 'application/octet-stream' })
+  );
   await page.goto('/?quality=low');
   await page.locator('.play .button').first().click();
   await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
@@ -24,9 +30,13 @@ test('trace a starved recipe in the world, restart its supply and see the actual
       mine = build('excavator_01', 8, -5);
     await b.saveIrrigation([source, dest, solar, mine]);
     await p.load();
+    // Exercise a three-unit shortage whatever the recipe costs this season.
+    const recipes = '/src/models/machines/Production.ts';
+    const stock = (await import(recipes)).recipeInputs('refine_iron');
+    stock.regolith -= 3;
     const ok = await p.transact(({ production }: any) => {
       production.units[source] = { stock: { regolith: 24 }, batches: 0, progress: 0 };
-      production.units[dest] = { stock: {}, recipeId: 'refine_iron', batches: 2, progress: 0 };
+      production.units[dest] = { stock, recipeId: 'refine_iron', batches: 2, progress: 0 };
       const common = {
         reserve: 0,
         sections: 3,
@@ -56,12 +66,58 @@ test('trace a starved recipe in the world, restart its supply and see the actual
       const mesh = (window as any).scene.getMeshByName('route-signal-feed');
       return mesh?.position.x ?? null;
     });
+  // Six pins start hidden. Hit the actual machine, follow the belt to its
+  // stopped source and check the same explanation from keyboard focus.
+  await expect(world).toHaveAttribute('data-camera', 'drone');
+  const target = (id: string) => world.locator('[data-pin="' + id + '"]');
+  const tip = world.locator('#drone-blockage');
+  const point = await page.evaluate((id) => {
+    const scene = window.scene,
+      camera = scene.activeCamera!;
+    const V = camera.position.constructor as any,
+      M = camera.getWorldMatrix().constructor as any;
+    for (const m of scene.meshes) {
+      if (!m.isEnabled() || !m.geometry || m.metadata?.buildingId !== id) continue;
+      const p = V.Project(
+        m.getBoundingInfo().boundingBox.centerWorld,
+        M.Identity(),
+        scene.getTransformMatrix(),
+        camera.viewport.toGlobal(innerWidth, innerHeight)
+      );
+      if (document.elementFromPoint(p.x, p.y)?.matches('.surface')) return { x: p.x, y: p.y };
+    }
+    throw Error('Missing visible replicator');
+  }, ids.dest);
+  await page.mouse.move(point.x, point.y);
+  await expect(tip).toContainText('Need 3 Regolith');
+  await expect(tip).toContainText('Source off');
+  await expect(tip).toContainText('Enable Storage Zone');
+  await expect(tip).toHaveCSS('pointer-events', 'none');
+  await expect(target(ids.dest)).toHaveAttribute('aria-describedby', 'drone-blockage');
+  await captureUi(page, info, 'blocked-model.jpg', 94);
+  await target(ids.source).hover();
+  await expect(tip).toContainText('Regolith belt · Source off');
+  await expect(target(ids.source)).toHaveAccessibleDescription(/Enable Storage Zone/);
+  await captureUi(page, info, 'blocked-link.jpg', 94);
+  await page.mouse.move(3, 3);
+  await expect(tip).toBeHidden();
+  await target(ids.dest).focus();
+  await expect(tip).toContainText('Need 3 Regolith');
+  await target(ids.solar).focus();
+  await expect(tip).toBeHidden();
   await page.getByTestId('world-flow').click();
   await expect(pin(ids.dest)).toContainText('Need 3 Regolith');
   await expect(pin('feed')).toContainText('Source off');
-  await expect(pin('power')).toContainText('Live');
+  await expect(pin('power')).toHaveAttribute('data-state', 'running');
   await expect(world.locator('[data-pin]').first()).toBeHidden();
   expect(await signal()).toBeNull();
+  await pin('feed').hover();
+  await expect(tip).toContainText('Enable Storage Zone');
+  await expect(tip).not.toContainText('Regolith belt');
+  await captureUi(page, info, 'blocked-belt.jpg', 94);
+  await pin(ids.dest).hover();
+  await expect(tip).toContainText('Source off');
+  await captureUi(page, info, 'blocked-flow.jpg', 94);
   await pin(ids.dest).click();
   await expect(flow).toContainText('Feed conveyor · Source off');
   await page.screenshot({ path: info.outputPath('blocked.png') });
@@ -70,6 +126,8 @@ test('trace a starved recipe in the world, restart its supply and see the actual
   await button('Enable').click();
   await world.getByRole('button', { name: 'Center on player' }).click();
   await expect(pin('feed')).toHaveAttribute('data-state', 'running');
+  await pin('feed').hover();
+  await expect(tip).toBeHidden();
   await expect.poll(signal).not.toBeNull();
   const before = await signal();
   await expect.poll(async () => Math.abs((await signal()) - before)).toBeGreaterThan(0.3);
@@ -85,6 +143,16 @@ test('trace a starved recipe in the world, restart its supply and see the actual
   await page.setViewportSize({ width: 390, height: 844 });
   await button(/1 paused/).click();
   await expect(button('Resume line')).toBeVisible();
+  await expect
+    .poll(() =>
+      flow.locator('[data-flow]').evaluateAll((nodes) =>
+        nodes.every((node) => {
+          const r = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        })
+      )
+    )
+    .toBe(true);
   await page.screenshot({ path: info.outputPath('mobile-flow.png') });
   const clashes = await flow.locator('[data-flow]').evaluateAll((nodes) => {
     const bounds = nodes.map((n) => n.getBoundingClientRect());

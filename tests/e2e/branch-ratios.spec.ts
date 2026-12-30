@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { test, expect } from '@playwright/test';
 for (const kind of ['gas', 'belt', 'wire', 'water'] as const)
   test('live ' + kind + ' outlet shares and priority persist', async ({ page }, info) => {
@@ -65,7 +66,7 @@ for (const kind of ['gas', 'belt', 'wire', 'water'] as const)
     }, kind);
     const ui = page.getByTestId('world-build-view');
     if (kind === 'gas') {
-      await ui.getByRole('button', { name: 'Pipe', exact: true }).first().click();
+      await chooseWorldTool(page, 'Pipe');
       await ui.getByRole('combobox', { name: 'Pipe fluid' }).click();
       await page.screenshot({ path: info.outputPath('fluid-picker.png') });
       await page.getByRole('option', { name: /Oxygen/ }).click();

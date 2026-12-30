@@ -1,3 +1,4 @@
+import { chooseWorldTool } from './helpers/construction';
 import { captureUi } from './helpers/uiAudit';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { fundDesign } from './helpers/construction';
@@ -126,8 +127,9 @@ for (const profile of profiles) {
         .evaluateAll((cards) =>
           cards.map((card) => (card.getAttribute('data-testid') ?? '').slice('blueprint-'.length))
         );
-      expect(marketOrder.slice(0, 5)).toEqual([
+      expect(marketOrder.slice(0, 6)).toEqual([
         'replicator_01',
+        'refinery_01',
         'wind_turbine_01',
         'solar_array_01',
         'power_pylon_01',
@@ -169,7 +171,7 @@ for (const profile of profiles) {
       await expect(market.getByTestId('blueprint-moxie_01')).toBeVisible();
       await market.getByLabel('Search structures').fill('');
       await captureUi(page, info, 'journey-market.png');
-      await world.getByTestId('craft-guide')[profile.touch ? 'tap' : 'click']();
+      await chooseWorldTool(page, 'Craft', profile.touch);
       const hub = page.getByTestId('build-menu-overlay');
       await expect(hub).toBeVisible();
       await hub.getByTestId('tab-build')[profile.touch ? 'tap' : 'click']();
@@ -207,8 +209,8 @@ for (const profile of profiles) {
         'craft_shovel',
         'craft_wire',
         'craft_scanner',
-        'refine_iron_ore',
-        'refine_silica_ore',
+        'craft_alternator',
+        'craft_rotor_blade',
       ]);
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toHaveCount(0);
       const search = hub.getByLabel('Search recipes');

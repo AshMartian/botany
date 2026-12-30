@@ -1,3 +1,4 @@
+import { updateOreRig } from '@/models/building/OreRig';
 import { Vector3 } from '@babylonjs/core';
 import { getBackhoeRig, poseBackhoe, ensureAuger } from '@/models/building/BackhoeRig';
 import {
@@ -143,11 +144,11 @@ export function startMachineActivity(scene: Scene) {
           }
         }
       }
-      drive.rotation.y = advanceMechanismPhase(
-        drive.rotation.y,
-        activity.rate,
-        scene.getEngine().getDeltaTime() / 1000
-      );
+      const dt = Math.min(0.1, scene.getEngine().getDeltaTime() / 1000);
+      const deposit = unit?.oreDepositId ? data.ore?.deposits[unit.oreDepositId] : undefined;
+      updateOreRig(drive, site, unit, deposit, dt * activity.rate);
+      const spinning = !unit?.drill || unit.drill.phase === 'boring';
+      drive.rotation.y = advanceMechanismPhase(drive.rotation.y, spinning ? activity.rate : 0, dt);
       drive.metadata = {
         ...drive.metadata,
         mechanismActivity: activity.state,

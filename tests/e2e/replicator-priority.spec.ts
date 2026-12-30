@@ -54,7 +54,7 @@ test('queue a blocked order and a ready one, then repeat automatically when idle
     await expect(picker).toHaveAttribute('data-value', recipe);
   }
   await choose('craft_wire');
-  await orders.getByRole('button', { name: 'Save order' }).tap();
+  await orders.getByRole('button', { name: 'Queue 1 batch' }).tap();
   await expect.poll(read).toMatchObject({ recipe: 'craft_wire', skip: true });
   await expect(
     orders.getByRole('status').filter({ hasText: 'Queued 1 batch · 3 Wire' })
@@ -66,13 +66,15 @@ test('queue a blocked order and a ready one, then repeat automatically when idle
   ).toBeVisible();
   await orders.getByRole('button', { name: 'Repeat when idle' }).tap();
   await expect.poll(read).toMatchObject({ repeat: 'craft_silicon_wafer' });
-  await inspector.getByRole('button', { name: 'Queue', exact: true }).tap();
+  await inspector.getByRole('combobox', { name: 'Building task', exact: true }).tap();
+  await page.getByRole('option', { name: 'Queue', exact: true }).tap();
   const skip = inspector.getByRole('button', { name: 'Skip blocked orders' });
   await skip.tap();
   await expect(skip).toHaveAttribute('aria-pressed', 'false');
   await inspector.getByRole('button', { name: 'Add order', exact: true }).tap();
   await orders.getByRole('button', { name: 'Load 2 Silicon', exact: true }).tap();
-  await inspector.getByRole('button', { name: 'Queue', exact: true }).tap();
+  await inspector.getByRole('combobox', { name: 'Building task', exact: true }).tap();
+  await page.getByRole('option', { name: 'Queue', exact: true }).tap();
   const list = inspector.getByRole('list', { name: 'Production orders' });
   const jobs = list.getByRole('listitem');
   await expect(jobs).toHaveCount(2);
@@ -93,7 +95,8 @@ test('queue a blocked order and a ready one, then repeat automatically when idle
     .toMatchObject({ auto: true, runs: 1, stock: { silicon_wafer: 2, silicon: 0 } });
   await expect(jobs.first()).toContainText('Auto');
   await expect(jobs.first()).toContainText('Need 2 Silicon');
-  await inspector.getByRole('button', { name: 'Orders', exact: true }).tap();
+  await inspector.getByRole('combobox', { name: 'Building task', exact: true }).tap();
+  await page.getByRole('option', { name: 'Orders', exact: true }).tap();
   await orders.getByRole('button', { name: 'Stop repeat' }).tap();
   await expect.poll(read).toMatchObject({ auto: false, repeat: '', runs: 1 });
   expect(errors).toEqual([]);

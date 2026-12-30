@@ -11,6 +11,7 @@ import {
 import { routeWater, EXTRACTOR, TANK, PIPE, FARM } from '@/models/machines/Irrigation';
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { routeSignals } from '@/services/RouteSignals';
+import { blockedFlowHint } from '@/models/machines/ConnectionReadout';
 import type { SiteLine } from '@/models/building/SitePlan';
 
 const site = (id: string, blueprintId: string, x = 0) => ({
@@ -61,6 +62,61 @@ const setup = () => {
     route: () => automationFlow(ctx).lines.get(belt.id),
   };
 };
+it('distinguishes a lab waiting for full power from a disabled lab', () => {
+  const { ctx, read } = setup();
+  ctx.sites = [site('lab', 'biology_lab_01')];
+  const lab = unitFor(ctx.data, 'lab');
+  lab.status = 'Paused · enable and restore power';
+  ctx.efficiency = 0.7;
+  const signal = () => read().machines.get('lab');
+  expect(signal()).toMatchObject({
+    state: 'blocked',
+    label: 'Full power required',
+    detail: 'Add generation or reduce power demand.',
+  });
+  ctx.disabled.lab = true;
+  expect(signal()).toMatchObject({ state: 'paused', label: 'Standby' });
+  ctx.disabled.lab = false;
+  ctx.siteEfficiency = new Map([['lab', 1]]);
+  lab.status = 'Waiting for a rested, housed colonist';
+  expect(signal()?.detail).toBe(lab.status);
+});
+
+it('explains a blocked line at both endpoints, follows the recipe shortage and clears on repair', () => {
+  const { ctx, belt, read } = setup();
+  ctx.disabled.src = true;
+  const hint = (id: string) => {
+    const flow = read();
+    const problems = [
+      {
+        id: belt.id,
+        title: 'Regolith belt',
+        signal: flow.lines.get(belt.id)!,
+        line: belt,
+        endpoints: 'Store → Mill',
+      },
+      { id: 'dst', title: 'Mill', signal: flow.machines.get('dst')! },
+    ].filter((e) => e.signal.state === 'blocked');
+    return blockedFlowHint(id, problems, (key) => (key === 'src' ? 'Store' : 'Mill'), ctx.disabled);
+  };
+  expect(hint('src')).toEqual(hint(belt.id));
+  expect(hint('src')).toMatchObject({
+    label: 'Regolith belt · Source off',
+    context: 'Store → Mill',
+    detail: 'Enable Store.',
+  });
+  expect(hint('dst')).toMatchObject({ label: 'Need 3 Regolith', detail: 'Enable Store.', more: 0 });
+  expect(hint('unrelated')).toBeUndefined();
+  ctx.disabled.src = false;
+  expect(hint('src')).toBeUndefined();
+  // The feed restarts first. Its order is still short until supplies move.
+  expect(hint('dst')?.detail).toContain('Starting');
+  for (let i = 0; i < 12; i++) advanceProduction(ctx.data, ctx.sites, () => 1, {});
+  expect(hint('dst')).toBeUndefined();
+  belt.paused = true;
+  expect(hint('src')).toBeUndefined();
+});
+
 it('traces an actual stalled recipe and follows powered progress without changing anything', () => {
   const { ctx, belt, read, route } = setup();
   ctx.disabled.src = true;
@@ -271,4 +327,46 @@ it('only reports an automatic belt as incoming for the item it is moving', () =>
   expect(read().machines.get('dst')?.label).toBe('Need 3 Regolith');
   source.stock = { regolith: 7 };
   expect(read().machines.get('dst')?.label).toBe('Incoming Regolith');
+});
+
+it('clears a production goal fault once freight is in transit', () => {
+  const { ctx, read } = setup();
+  const unit = unitFor(ctx.data, 'dst');
+  unit.supplyFor = 'dst';
+  unit.goal = {
+    recipeId: unit.recipeId!,
+    batches: 1,
+    remaining: 1,
+    routes: [],
+    blocked: true,
+    status: 'Build or power a Refinery',
+  };
+  expect(read().machines.get('dst')).toMatchObject({
+    state: 'blocked',
+    label: 'Goal blocked',
+    detail: 'Build or power a Refinery',
+  });
+  delete unit.goal.blocked;
+  unit.goal.status = 'Iron in transit';
+  expect(read().machines.get('dst')).toMatchObject({ state: 'running', detail: 'Iron in transit' });
+});
+it('distinguishes stalled rigs and a supplied rig at its station from live drilling', () => {
+  const { ctx, read } = setup();
+  ctx.sites = [site('rig', 'excavator_01')];
+  const rig = unitFor(ctx.data, 'rig');
+  for (const status of [
+    'Clear the tracks between Terr-C and its shaft · check the ground',
+    'Load the local terrain to continue drilling',
+  ]) {
+    rig.status = status;
+    expect(read().machines.get('rig')).toMatchObject({
+      state: 'blocked',
+      label: 'Drill stopped',
+      detail: status,
+    });
+  }
+  rig.status = 'Goal supplied · waiting at station';
+  expect(read().machines.get('rig')?.state).toBe('ready');
+  rig.status = 'Boring access · Iron';
+  expect(read().machines.get('rig')?.state).toBe('running');
 });

@@ -405,6 +405,14 @@ export function automationFlow({
     const used = unit ? usedCapacity(unit) : 0,
       capacity = bufferCapacity(type),
       space = used + ' / ' + capacity;
+    // Grid-powered biology stations stop at partial supply. A saved pause
+    // message cannot distinguish this from a switch the player turned off.
+    if (
+      (type === LAB || type === GLASSHOUSE || type === COMPOSTER) &&
+      (siteEfficiency?.get(id) ?? efficiency) < 1 &&
+      status.startsWith('Paused')
+    )
+      return blocked('Full power required', 'Add generation or reduce power demand.');
     if (type === LAB) {
       const work = data.biology?.research ?? 0;
       return reading(
@@ -488,6 +496,12 @@ export function automationFlow({
         return blocked(status, 'Check the factory layout in the console.');
       if (unit?.queueSlot === -1)
         return reading('paused', 'Orders paused', 'Open the Replicator queue to resume an order.');
+      const goal = unit?.goal;
+      if (goal?.remaining && goal.status) {
+        if (goal.blocked) return blocked('Goal blocked', goal.status);
+        if (!unit.batches || unit.supplyFor === id)
+          return reading('running', 'Goal active', goal.status);
+      }
       // Bay orders share a buffer. Allocate in slot order, on a private copy,
       // so two bays cannot both claim the same inputs.
       const available = { ...unit?.stock };
@@ -733,6 +747,10 @@ export function automationFlow({
     if (type === 'excavator_01' || type === 'polar_harvester_01') {
       if (used >= capacity)
         return blocked('Output full', 'Route stock to storage or move items to your pack.');
+      if (status === 'Goal supplied · waiting at station')
+        return reading('ready', 'Goal supplied', status);
+      if (/^(Clear the tracks|Load the local terrain|Return to the surveyed vein)/.test(status))
+        return blocked('Drill stopped', status);
       if (
         /exhausted|unavailable|blocked|survey|missing|unable|outside|failed|obstruct|protected|unsafe/i.test(
           status

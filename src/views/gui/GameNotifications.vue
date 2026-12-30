@@ -47,10 +47,11 @@ watch(completed, (_, previous) => {
 function opensProgress(n: Notice) {
   return n.kind === 'level' || n.kind === 'unlock';
 }
-function activate(n: Notice) {
-  if (n.questId) guidance.openJournal(n.questId);
+function activate(n: DisplayNotice) {
+  if (n.grouped) guidance.openJournal(undefined, 'list');
+  else if (n.questId) guidance.openJournal(n.questId);
   else if (opensProgress(n)) guidance.openProgress();
-  notices.dismiss(n.id);
+  dismiss(n);
 }
 watch(
   () => colony.level,
@@ -71,47 +72,89 @@ watch(unlocked, (current, previous) => {
 
 const stack = ref<HTMLElement>();
 const slots = ref(3);
-// Keep recording achievements in the cab. Give them a full display
-// interval when the player returns to the walking HUD.
-const shown = computed(() => (props.defer ? [] : notices.queue.slice(0, slots.value)));
+// Preserve each quest destination and its full reading time while building.
+const expanded = ref(false);
+watch(
+  () => props.defer || notices.queue.length < 2,
+  (reset) => {
+    if (reset) expanded.value = false;
+  }
+);
+type DisplayNotice = Notice & { members: number[]; grouped: boolean };
+// Keep individual event records and journal destinations. A burst earns one
+// surface, not one card per completion; opening it shows the quest journal.
+const shown = computed<DisplayNotice[]>(() => {
+  const first = notices.queue[0];
+  if (props.defer || !slots.value || !first) return [];
+  if (expanded.value && slots.value > 1)
+    return notices.queue
+      .slice(0, slots.value)
+      .map((n) => ({ ...n, members: [n.id], grouped: false }));
+  const objectives = notices.queue.filter((n) => n.kind === 'quest' || n.kind === 'achievement');
+  const group = (first.kind === 'quest' || first.kind === 'achievement') && objectives.length > 1;
+  return [
+    {
+      ...first,
+      ...(group
+        ? {
+            title: objectives.length + ' objectives complete',
+            detail: 'Review quests and achievements',
+            questId: undefined,
+          }
+        : {}),
+      members: group ? objectives.map((n) => n.id) : [first.id],
+      grouped: group,
+    },
+  ];
+});
+function dismiss(n: DisplayNotice) {
+  for (const id of n.members) notices.dismiss(id);
+}
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
-// Start each clock when a slot becomes available, including on small screens.
 onBeforeUnmount(() => {
   for (const timer of timers.values()) clearTimeout(timer);
 });
 watch(
   shown,
   (items) => {
-    for (const item of items) {
-      if (!timers.has(item.id))
+    const visible = new Set(items.flatMap((item) => item.members));
+    // Each original event keeps its own visible lifetime, even inside a burst.
+    for (const id of visible)
+      if (!timers.has(id))
         timers.set(
-          item.id,
-          setTimeout(() => notices.dismiss(item.id), 10000)
+          id,
+          setTimeout(() => notices.dismiss(id), 10000)
         );
-    }
-    for (const [id, timer] of timers) {
-      if (!items.some((item) => item.id === id)) {
+    for (const [id, timer] of timers)
+      if (!visible.has(id)) {
         clearTimeout(timer);
         timers.delete(id);
       }
-    }
   },
   { immediate: true, flush: 'post' }
 );
 
 // The toolbar uses display: contents, so measure the header that holds its controls.
 const obstacles =
-  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin.chosen, .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .floating-reading, .xp-flare, .catalog-popover, .building-drawer';
+  '.hotbar-container:not(.inventory-mode), .world .navigation, .world .command-panel, .world .world-toolbar > header, .world .market-frame, .world .footprint > g, .flow-dock, .release-notice, .world .pin:not(.muted), .touch-navigation, .touch-hud-handle, .guidance-hud, .crosshair, #controller_box_move, .touch-actions, .gameplay-action-dock, .tool-overlay, .floating-reading, .xp-flare, .catalog-popover, .icon-select-popup, .building-drawer';
 function position() {
   const el = stack.value;
   if (!el) return;
-  // Room, furniture and belt editing use the whole surface for interactive
-  // handles. A free patch of ground can become a drag target at any time.
-  if (document.querySelector('.world.spatial')) {
+  // Only the drone overview has room for notices. Placement and editing
+  // reserve the whole surface for targets, even over apparently free ground.
+  if (
+    document.querySelector(
+      '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus])'
+    )
+  ) {
     slots.value = 0;
     return;
   }
-  const rects = Array.from(document.querySelectorAll(obstacles), (node) =>
+  // Leave a clear path from the inspected model to its label and neighbours.
+  // A toast crossing a leader takes the pointer off the map and ends the hover.
+  const targets =
+    '.world .flow-toggle, .world-flow .flow-card, .world-flow .leaders g, #drone-blockage, .world .pin:is(.lit,.linked), .world .leaders g:is(.lit,.linked)';
+  const rects = Array.from(document.querySelectorAll(obstacles + ', ' + targets), (node) =>
     node.getBoundingClientRect()
   ).filter((r) => r.width && r.height);
   // The SVG covers the whole scene. Reserve the actual ring plus headroom
@@ -123,6 +166,12 @@ function position() {
   }
   const w = el.offsetWidth,
     h = window.innerHeight;
+  // Use the space above Flow on a phone so notices never interrupt a
+  // crossing between a building and a linked label. Leave extras queued.
+  const portrait = window.innerWidth <= 580 && document.querySelector('.world [data-drone-focus]');
+  const flow = portrait && document.querySelector('.world .flow-toggle')?.getBoundingClientRect();
+  if (flow && flow.width) rects.push(new DOMRect(0, flow.top, window.innerWidth, h - flow.top));
+  const limit = portrait ? 1 : 3;
   const margin = Math.max(14, parseFloat(getComputedStyle(el).paddingBottom) || 0);
   // Use the visible strip of world above a portrait journal sheet.
   const journal = document.querySelector<HTMLElement>('.quest-journal-dialog');
@@ -131,11 +180,11 @@ function position() {
     const room = window.innerWidth <= 700 ? journal.getBoundingClientRect().top - margin : 0;
     el.style.left = (window.innerWidth - w) / 2 + 'px';
     if (room >= 56) {
-      slots.value = Math.min(3, Math.floor(room / 56));
+      slots.value = Math.min(1, Math.floor(room / 56));
       el.style.bottom = h - room - margin + 'px';
     } else {
       // Leave the journal footer and all of its hit targets unobstructed.
-      slots.value = Math.min(3, Math.max(1, Math.floor(h / 260)));
+      slots.value = Math.min(1, Math.max(1, Math.floor(h / 260)));
       el.style.bottom = '0px';
     }
     return;
@@ -152,19 +201,19 @@ function position() {
       4,
       ...blocks.filter((r) => r.bottom <= h - bottom).map((r) => r.bottom + 6)
     );
-    const capacity = Math.min(3, Math.floor((h - bottom - top + 6) / 56));
+    const capacity = Math.min(limit, Math.floor((h - bottom - top + 6) / 56));
     return { left, bottom, capacity };
   });
   const best = candidates.sort(
     (a, b) =>
-      Math.min(3, notices.queue.length, b.capacity) -
-        Math.min(3, notices.queue.length, a.capacity) || a.bottom - b.bottom
+      Math.min(limit, notices.queue.length, b.capacity) -
+        Math.min(limit, notices.queue.length, a.capacity) || a.bottom - b.bottom
   )[0];
   // Wait for a free lane instead of covering the preview or a full-height inspector.
   const canDefer =
     catalog ||
     document.querySelector(
-      '.world, .building-drawer, .floating-reading, #controller_box_move, .touch-actions'
+      '.world, .building-drawer, .floating-reading, .icon-select-popup, #controller_box_move, .touch-actions'
     );
   slots.value = Math.max(canDefer ? 0 : 1, best.capacity);
   el.style.left = best.left + 'px';
@@ -188,7 +237,7 @@ watch(
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['open'],
+      attributeFilter: ['open', 'data-drone-focus'],
     });
     observeObstacles();
     const interval = setInterval(position, 180);
@@ -209,15 +258,16 @@ watch(
       ref="stack"
       class="game-notices no_focus_game"
       aria-live="polite"
-      aria-relevant="additions"
+      aria-relevant="additions text"
+      aria-atomic="true"
       data-testid="notifications"
     >
       <article
-        v-for="n in shown"
+        v-for="(n, index) in shown"
         :key="n.id"
-        :class="n.kind"
+        :class="[n.kind, { grouped: index === 0 && notices.queue.length > 1 && slots > 1 }]"
         :data-notice="n.kind"
-        v-notice-dismiss="{ activate: () => activate(n), dismiss: () => notices.dismiss(n.id) }"
+        v-notice-dismiss="{ activate: () => activate(n), dismiss: () => dismiss(n) }"
         @contextmenu.prevent.stop
       >
         <button
@@ -225,17 +275,39 @@ watch(
           data-notice-action
           class="notice-action"
           :aria-label="
-            (n.questId ? 'Open quest' : opensProgress(n) ? 'Open Progress' : 'Clear notice') +
+            (n.grouped
+              ? 'Open quest journal'
+              : n.questId
+                ? 'Open quest'
+                : opensProgress(n)
+                  ? 'Open Progress'
+                  : 'Clear notice') +
             ' · ' +
             n.detail
           "
-          :aria-haspopup="n.questId || opensProgress(n) ? 'dialog' : undefined"
+          :aria-haspopup="n.grouped || n.questId || opensProgress(n) ? 'dialog' : undefined"
         >
           <WorldBuildIcon :name="icons[n.kind]" />
           <span class="copy"
             ><strong>{{ n.title }}</strong
             ><span class="detail">{{ n.detail }}</span></span
           >
+        </button>
+        <button
+          v-if="index === 0 && notices.queue.length > 1 && slots > 1"
+          type="button"
+          :aria-expanded="expanded"
+          :aria-label="expanded ? 'Collapse notices' : 'Show queued notices'"
+          @pointerdown.stop
+          @mousedown.stop
+          @touchstart.stop
+          @click.stop="expanded = !expanded"
+        >
+          <span v-if="expanded">−</span>
+          <span v-else-if="notices.queue.length > n.members.length">
+            +{{ notices.queue.length - n.members.length }}
+          </span>
+          <WorldBuildIcon v-else name="menu" />
         </button>
         <button
           type="button"
@@ -245,7 +317,7 @@ watch(
           @pointerdown.stop
           @mousedown.stop
           @touchstart.stop
-          @click.stop="notices.dismiss(n.id)"
+          @click.stop="dismiss(n)"
         >
           <WorldBuildIcon name="cancel" />
         </button>
@@ -288,6 +360,13 @@ article {
   border-radius: 9px;
   box-shadow: 0 3px 10px #00152155;
   animation: expire 10s linear both;
+}
+article.grouped {
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+}
+article.grouped [aria-expanded] {
+  color: var(--accent);
+  background: #18394c;
 }
 .quest {
   --accent: #88edbb;

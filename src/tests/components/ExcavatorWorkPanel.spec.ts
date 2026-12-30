@@ -6,6 +6,7 @@ import { nextTick } from 'vue';
 import { newOreState, type OreDeposit } from '@/models/terrain/UndergroundOre';
 import ExcavatorWorkPanel from '@/views/gui/ExcavatorWorkPanel.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useColonyStore } from '@/stores/colonyStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 vi.mock('@/models/terrain/OreCoordinates', async (original) => ({
@@ -212,4 +213,36 @@ it('repairs a stranded order once even when the reachable vein supplies the same
   await chooseIron();
   expect(write).toHaveBeenCalledTimes(1);
   expect(unit.progress).toBe(2);
+});
+
+it('explains who owns collection, hides unavailable edits, and restores them after unloading', async () => {
+  const p = useProductionStore();
+  const u = p.data.units['work-c'];
+  p.data.units.bench = {
+    stock: {},
+    progress: 0,
+    batches: 0,
+    goal: { recipeId: 'craft_wire', batches: 3, remaining: 3, routes: [] },
+  };
+  u.goalDrill = { owner: 'bench' };
+  useColonyStore().data.names.bench = 'Terr-B-001';
+  const view = render(ExcavatorWorkPanel);
+  const picker = view.getByRole('combobox', { name: 'Collection target' }) as HTMLButtonElement;
+  expect(picker.disabled).toBe(true);
+  expect(view.getByTestId('excavator-target-hint').textContent).toContain('Supplying Terr-B-001');
+  expect(view.queryByTestId('save-excavator-work-order')).toBeNull();
+  delete p.data.units.bench.goal;
+  u.drill = { phase: 'return', travel: 1 };
+  await nextTick();
+  expect(picker.disabled).toBe(true);
+  expect(view.getByTestId('excavator-target-hint').textContent).toContain('returns to the station');
+  delete u.goalDrill;
+  u.drill = { phase: 'return', travel: 1, item: 'iron_ore' };
+  await nextTick();
+  expect(picker.disabled).toBe(true);
+  expect(view.getByTestId('excavator-target-hint').textContent).toContain('after unloading');
+  delete u.drill;
+  await nextTick();
+  expect(picker.disabled).toBe(false);
+  expect(view.getByTestId('save-excavator-work-order')).toBeTruthy();
 });
