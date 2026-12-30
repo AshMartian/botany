@@ -384,6 +384,57 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
     await page.getByRole('button', { name: /^play/i }).first().click();
     await ready(page);
     expect(await durableExcavation(page)).toEqual(before);
+    const reopenAtlas = page.getByRole('button', { name: 'Open orbital atlas' });
+    if (!(await reopenAtlas.isVisible()))
+      await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+    await reopenAtlas.click();
+    await page.getByRole('button', { name: 'Inspect surface ↗' }).click();
+    await page.getByRole('checkbox', { name: 'Show potential inundation' }).uncheck();
+    for (
+      let step = 0;
+      step < 24 && Number(await surface.getAttribute('data-detail-span')) > 32;
+      step++
+    )
+      await page.getByRole('button', { name: 'Zoom in on surface' }).click();
+    await expect(surface).toHaveAttribute(
+      'data-map-refinement',
+      String(info.project.metadata.finalStage ?? 'fine')
+    );
+    const restoredSample = await surface.locator('canvas').evaluate((canvas: any, point) => {
+      const state = canvas.liveMapSnapshot();
+      const candidates = state.tiles
+        .filter(
+          (t: any) =>
+            !t.stale &&
+            point.x >= t.bounds.x &&
+            point.z >= t.bounds.z &&
+            point.x < t.bounds.x + t.bounds.width &&
+            point.z < t.bounds.z + t.bounds.height
+        )
+        .sort((a: any, b: any) => b.width / b.bounds.width - a.width / a.bounds.width);
+      const tile = candidates[0];
+      if (!tile) throw Error('Restored pit has no map tile');
+      const dx = tile.bounds.width / tile.width,
+        dz = tile.bounds.height / tile.height;
+      const col = Math.min(tile.width - 1, Math.floor((point.x - tile.bounds.x) / dx)),
+        row = Math.min(tile.height - 1, Math.floor((point.z - tile.bounds.z) / dz)),
+        i = row * tile.width + col;
+      return {
+        x: tile.bounds.x + (col + 0.5) * dx,
+        z: tile.bounds.z + (row + 0.5) * dz,
+        height: tile.heights[i],
+        unavailable: tile.unavailable?.[i] ?? 0,
+        diagnostics: state.diagnostics,
+      };
+    }, samples[0]);
+    expect(restoredSample.unavailable).toBe(0);
+    expect(
+      Math.abs(restoredSample.height - highest(restoredSample.x, restoredSample.z)!)
+    ).toBeLessThan(0.02);
+    expect(restoredSample.diagnostics.peakNativeJobBytes).toBeLessThanOrEqual(
+      restoredSample.diagnostics.maxNativeJobBytes
+    );
+    await captureUi(page, info, 'pit-atlas-after-reload.png');
     expect(errors).toEqual([]);
     await info.attach('pit-map-geometry-proof', {
       body: JSON.stringify({

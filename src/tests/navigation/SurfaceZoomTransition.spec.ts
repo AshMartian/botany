@@ -437,6 +437,8 @@ test('credits a complete denser retained viewport while all newly requested coar
  const surface=view.container.querySelector('.surface-survey');
  expect(surface?.getAttribute('data-map-lod')).toBe('-1');
  expect(surface?.getAttribute('data-map-refinement')).toBe('fine');
+ expect(view.getByRole('status').textContent).toContain('Surface ready');
+ expect(view.getByRole('status').textContent).not.toContain('Loading');
  expect(Number(surface?.getAttribute('data-map-native'))).toBeGreaterThan(0);
  view.unmount();
 });

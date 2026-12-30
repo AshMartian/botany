@@ -241,6 +241,13 @@ function updateDiagnostics() {
   };
   const baseDensity=1/(128*2**visibleLod.value);
   acceptedRefinementStage.value=maxPixels===256&&viewportCovered(256*baseDensity)?'fine':viewportCovered(128*baseDensity)?'native':valid.length?'coarse':'loading';
+  // Readiness describes what is already visible, independent of optional
+  // neighbour/refinement requests which may still be running.
+  status.value = detailSpan.value > 768 ? 'Surface ready · zoom closer for detail'
+    : mapDiagnostics.value.unavailable ? 'Surface partly unavailable'
+    : ['fine', 'native'].includes(acceptedRefinementStage.value) ? 'Surface ready'
+    : required.some(tile => tile.error) ? 'Surface retained · update incomplete'
+    : valid.length ? 'Refining surface' : 'Loading surface detail';
 }
 
 function screen(point: MapPoint, width: number, height: number): { x: number; y: number } {
@@ -665,12 +672,12 @@ function loadStage(): Promise<void> {
   const chunk = { x: Math.floor(center.value.x / size), z: Math.floor(center.value.z / size) };
   const key = `${lod}:${refinementPixels}:${chunk.x}_${chunk.z}:${props.patches}:${props.water ? props.level : 'none'}`;
   if (tileKey === key) {
+    updateDiagnostics();
     draw();
     return pendingLoad;
   }
   tileKey = key;
   const currentRevision = ++revision;
-  status.value = 'Loading surface detail';
   const visible = new Set<string>(),
     jobs: Promise<void>[] = [];
   const ordered = Array.from({length:9},(_,i)=>({x:wrap(chunk.x+(i%3)-1,Math.ceil(WorldManager.WORLD_WIDTH/size)),z:chunk.z+Math.floor(i/3)-1,lod})).filter(tile=>tile.z>=0&&tile.z<Math.ceil(WorldManager.WORLD_HEIGHT/size));
@@ -689,9 +696,6 @@ function loadStage(): Promise<void> {
   draw();
   pendingLoad = Promise.allSettled(jobs).then(() => {
     if (revision !== currentRevision || !props.active) return;
-    const ready = [...visible].filter((id) => tiles.get(id)?.image).length;
-    const stale = [...visible].filter((id) => tiles.get(id)?.stale).length;
-    status.value = mapDiagnostics.value.unavailable ? 'Surface partly unavailable' : stale ? 'Surface retained · update incomplete' : ready === visible.size ? 'Surface ready' : 'Refining surface';
     updateDiagnostics();
     draw();
   });
