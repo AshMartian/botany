@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import { ready, snapshot, failureState } from './helpers/excavatorReview';
+import { ready, snapshot, failureState, cutProjectionInvariant } from './helpers/excavatorReview';
 
 // Compiled saved-state engineering fixture: real automatic support repair,
 // native collision and WASM. No paid-progression or physical-device FPS claim.
@@ -164,6 +164,7 @@ test('a legacy unsupported cross-sector island falls, reforms and restores witho
   expect(frames.at(-1).bodies[0].y).toBeLessThan(frames[0].bodies[0].y);
   const after = await snapshot(page),
     patches = Object.values(after.excavation.patches) as any[];
+  await cutProjectionInvariant(page, info);
   expect(patches.flatMap((p) => p.settlements ?? []).length).toBeGreaterThan(1);
   expect(after.excavation.removedVolume).toBe(before.excavation.removedVolume);
   expect(after.excavation.autoOrdinal).toEqual(before.excavation.autoOrdinal);

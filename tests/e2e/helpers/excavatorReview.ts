@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { expect, type Page, type TestInfo } from '@playwright/test';
+const loggedRenderers = new WeakSet<Page>();
 export async function ready(page: Page) {
   await page.waitForFunction(
     () =>
@@ -52,6 +53,117 @@ export async function ready(page: Page) {
         )
         .every((m) => m.isReady(true))
   );
+  if (!loggedRenderers.has(page)) {
+    console.log(
+      'TERRAIN_RENDERER',
+      await page.evaluate(() => (window.scene.getEngine() as any).getGlInfo?.())
+    );
+    loggedRenderers.add(page);
+  }
+}
+
+/** Fully exposed, unlit rock colour must depend on its physical surface, not
+ * the smoothing normals shared with the native rim. Presentation controls only. */
+export async function cutProjectionInvariant(page: Page, info: TestInfo) {
+  const samples = await page.evaluate(() => {
+    const scene = window.scene,
+      camera = scene.activeCamera!,
+      canvas = scene.getEngine().getRenderingCanvas()!;
+    const points: { x: number; y: number }[] = [];
+    for (let y = Math.round(canvas.height * 0.3); y < canvas.height * 0.64; y += 6)
+      for (let x = Math.round(canvas.width * 0.3); x < canvas.width * 0.75; x += 6) {
+        const hit = scene.pickWithRay(
+          scene.createPickingRay(x, y, null, camera),
+          (m) => !!m.metadata?.volumetricTerrain
+        );
+        const mesh = hit?.pickedMesh,
+          face = hit?.faceId ?? -1,
+          normal = hit?.getNormal(true, false);
+        if (!mesh || face < 0 || !normal || Math.abs(normal.y) > 0.25) continue;
+        const ids = mesh.getIndices()!,
+          depths = mesh.getVerticesData('tbCutDepth')!;
+        const depth =
+          depths[ids[face * 3]] * hit!.bu +
+          depths[ids[face * 3 + 1]] * hit!.bv +
+          depths[ids[face * 3 + 2]] * (1 - hit!.bu - hit!.bv);
+        if (depth > 0.5) points.push({ x, y });
+      }
+    const rows = scene.meshes
+      .filter((m) => m.metadata?.volumetricTerrain)
+      .map((mesh) => ({ mesh, normals: mesh.getVerticesData('normal')! }));
+    const materials = [...new Set(rows.map((r) => r.mesh.material as any))].map((material) => ({
+      material,
+      unlit: material.unlit,
+    }));
+    for (const row of materials) row.material.unlit = true;
+    (window as any).__cutProjection = { rows, materials };
+    return points;
+  });
+  try {
+    await ready(page);
+    const before = await page.screenshot({
+      path: info.outputPath('wall-projection-reference.png'),
+    });
+    await page.evaluate(() => {
+      const state = (window as any).__cutProjection;
+      state.observer = window.scene.onBeforeRenderObservable.add(() => {
+        for (const { mesh, normals } of state.rows) {
+          const up = new Float32Array(normals.length);
+          for (let i = 1; i < up.length; i += 3) up[i] = 1;
+          mesh.setVerticesData('normal', up, true);
+        }
+      });
+    });
+    await ready(page);
+    const after = await page.screenshot({
+      path: info.outputPath('wall-projection-up-normals.png'),
+    });
+    const result = await page.evaluate(
+      async ({ a, b, samples }) => {
+        const read = async (png: string) => {
+          const image = new Image();
+          image.src = 'data:image/png;base64,' + png;
+          await image.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext('2d')!;
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, canvas.width, canvas.height);
+        };
+        const before = await read(a),
+          after = await read(b);
+        const differences = samples.map(({ x, y }) => {
+          const offset = (y * before.width + x) * 4;
+          return (
+            [0, 1, 2].reduce(
+              (sum, k) => sum + Math.abs(before.data[offset + k] - after.data[offset + k]),
+              0
+            ) / 3
+          );
+        });
+        return {
+          samples: samples.length,
+          meanRGB: differences.reduce((a, b) => a + b, 0) / differences.length,
+          maxRGB: Math.max(...differences),
+        };
+      },
+      { a: before.toString('base64'), b: after.toString('base64'), samples }
+    );
+    fs.writeFileSync(info.outputPath('wall-projection.json'), JSON.stringify(result, null, 2));
+    expect(result.samples).toBeGreaterThan(40);
+    expect(result.meanRGB).toBeLessThan(0.5);
+  } finally {
+    await page.evaluate(() => {
+      const state = (window as any).__cutProjection;
+      if (!state) return;
+      if (state.observer) window.scene.onBeforeRenderObservable.remove(state.observer);
+      for (const { mesh, normals } of state.rows) mesh.setVerticesData('normal', normals, true);
+      for (const { material, unlit } of state.materials) material.unlit = unlit;
+      delete (window as any).__cutProjection;
+    });
+    await ready(page);
+  }
 }
 export async function travel(page: Page, x: number, z: number) {
   expect(
@@ -460,9 +572,8 @@ export async function rimReadability(page: Page, info: TestInfo, label = '') {
         brighterHalfRim: lit,
         nativeMean: reference,
         ratio: mean(rim) / Math.max(1, reference),
-      brighterHalfRatio: lit / Math.max(1, reference),
-        scope:
-          'All visible rim interiors versus native ground in the same frame; no FPS claim',
+        brighterHalfRatio: lit / Math.max(1, reference),
+        scope: 'All visible rim interiors versus native ground in the same frame; no FPS claim',
       };
     },
     { original: original.toString('base64'), mask: mask!.toString('base64') }

@@ -421,9 +421,16 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             * (.94+.12*tb_grain.b);
 
           #ifdef TERRAIN_VOLUME
+            // Rim/floor smoothing normals can point upward on a vertical cut.
+            // Project rock on the physical face instead: XZ there collapses
+            // into vertical bands. Evaluate derivatives outside the cut branch.
+            vec3 tb_rockFace = cross(dFdx(vTerrainRockPosition), dFdy(vTerrainRockPosition));
+            float tb_rockFaceLength2 = dot(tb_rockFace, tb_rockFace);
+            tb_rockFace = tb_rockFaceLength2 > 1.e-20
+              ? tb_rockFace * inversesqrt(tb_rockFaceLength2) : normalize(vNormalW);
             if (tb_cut > 0.001) {
               // World-anchored triplanar mapping avoids stretched walls and phase jumps.
-              vec3 tb_weights = pow(abs(normalize(vNormalW)), vec3(4.0));
+              vec3 tb_weights = pow(abs(tb_rockFace), vec3(4.0));
               tb_weights /= max(dot(tb_weights, vec3(1.0)), 0.0001);
               vec3 tb_uvRock = vTerrainRockPosition * 0.125;
               vec3 tb_wallColor = texture2D(tbRockyTex, tb_uvRock.zy).rgb * tb_weights.x

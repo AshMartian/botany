@@ -15,7 +15,7 @@ export default defineConfig({
       args: [
         '--no-sandbox',
         '--use-gl=angle',
-        '--use-angle=gl',
+        process.platform === 'linux' ? '--use-angle=gl-egl' : '--use-angle=gl',
         '--enable-webgl',
         '--ignore-gpu-blocklist',
       ],
