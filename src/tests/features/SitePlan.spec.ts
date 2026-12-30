@@ -56,6 +56,30 @@ it('quotes bends, validates obstacles, limits and endpoints, and preserves offse
   expect(quoteLine({ ...l, bends: [{ x: 2, z: 50 }] }, sites, []).issue).toContain('48 m');
   expect(quoteLine({ ...l, reserve: -1 }, sites, []).issue).toContain('whole');
 });
+it('saves gas direction overrides and rejects stale edits', async () => {
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId('gas-direction-plan');
+  await useInventoryStore().initializeInventory('gas-direction-plan');
+  const db = await openDB('game-inventory');
+  await db.delete('player-inventories', 'terraform-production-v1');
+  db.close();
+  const p = useProductionStore(),
+    plan = useSitePlanStore();
+  await p.load();
+  const gas = { ...line('pipe'), item: 'oxygen' };
+  expect(
+    await p.transact(({ production }) => {
+      production.lines = [gas];
+      return '';
+    })
+  ).toBe(true);
+  expect(await plan.setGasDirection({ ...plan.lines[0] }, 'reverse')).toBe(true);
+  expect(await p.load()).toBe(true);
+  expect(plan.lines[0].gasDirection).toBe('reverse');
+  expect(await plan.setGasDirection(gas, 'forward')).toBe(false);
+  expect(await plan.setGasDirection({ ...plan.lines[0] }, 'auto')).toBe(true);
+  expect(plan.lines[0].gasDirection).toBeUndefined();
+});
 it('relays power through enabled pylons only and accounts for belt load', () => {
   const sites = [
     site('a', 'solar_array_01', 0),

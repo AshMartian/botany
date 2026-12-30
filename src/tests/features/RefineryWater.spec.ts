@@ -18,6 +18,7 @@ import {
   type ProductionUnit,
 } from '@/models/machines/Production';
 import { refineryWater } from '@/models/machines/RefineryWater';
+import { CELL, survey } from '@/models/machines/Irrigation';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
 import { quoteLine } from '@/models/building/SitePlan';
 import type { SiteLine } from '@/models/building/SitePlan';
@@ -122,6 +123,37 @@ it('feeds a refinery from a powered extractor through a junction and refunds an 
   refineryWater(state, network, recovered, () => 1);
   expect(Object.values(recovered.data.spent).reduce((a, b) => a + b, 0)).toBe(0);
   expect(recovered.data.refineryDraws).toBeNull();
+});
+it('combines fractional water from touching cells and refunds each lens after an interrupted draw', () => {
+  const c = useColonyStore();
+  const pump = {
+    ...tank,
+    id: 'pump',
+    blueprintId: 'water_extractor_01',
+    position: { x: 0, y: 0, z: 0 },
+  };
+  const plant = sites[1],
+    state = newProduction();
+  state.lines = [{ ...pipe(), from: pump.id, to: plant.id }];
+  const unit = unitFor(state, plant.id);
+  unit.recipeId = 'refine_silicon';
+  unit.batches = 1;
+  const spent: Record<string, number> = {};
+  for (let z = -1; z <= 1; z++)
+    for (let x = -1; x <= 1; x++) {
+      const cell = survey({ x: x * CELL, z: z * CELL });
+      spent[cell.key] = cell.capacity;
+    }
+  spent['0,0'] -= 0.6;
+  spent['1,0'] -= 0.4;
+  expect(c.savePatch({ spent })).toBe(true);
+  for (let i = 0; i < 10; i++) refineryWater(state, [pump, plant], c, () => 1)?.(plant, unit);
+  expect(unit.stock.water).toBe(1);
+  expect(c.data.refineryDraws?.wells).toHaveLength(2);
+  state.refineryReceipt = undefined;
+  refineryWater(state, [pump, plant], c, () => 1);
+  expect(c.data.spent['0,0']).toBeCloseTo(spent['0,0']);
+  expect(c.data.spent['1,0']).toBeCloseTo(spent['1,0']);
 });
 it('does not build extractor throughput when the path is closed, unpowered, or already allocated', () => {
   const c = useColonyStore();

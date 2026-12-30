@@ -770,13 +770,14 @@ import {
   PIPE,
   separation,
   TANK,
-  surveySite,
+  surveyIntakeCells,
   SEEDER,
   MATURE_LITRES,
   HOSE_RANGE,
 } from '@/models/machines/Irrigation';
 
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 const inventory = useInventoryStore();
 const feeding = ref(false);
 async function feedMoss() {
@@ -953,7 +954,9 @@ const inletOptions = computed<IconSelectOption[]>(() => [
 const ice = computed(() => {
   const site = buildingStore.placedBuildings.find((b) => b.id === activeBuildingId.value);
   return site?.blueprintId === EXTRACTOR
-    ? surveySite(site, colony.data.spent, colony.waterContext())
+    ? surveyIntakeCells(site, colony.data.spent, colony.waterContext()).find(
+        (cell) => production.data.surveyEquipment?.waterSignals[activeOreFrame() + '/' + cell.key]
+      )
     : null;
 });
 const plan = useSitePlanStore();

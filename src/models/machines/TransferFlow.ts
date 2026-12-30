@@ -8,6 +8,9 @@ import { bufferCapacity, usedCapacity } from './FactoryFlow';
 import type { FactoryAllocation } from './FactoryEnergy';
 import type { ProductionState, ProductionSite } from './Production';
 import { PIPE } from './Irrigation';
+import { CraftingRegistry, recipeOutputs } from '../building/CraftingRecipe';
+import { atmosphericProcess } from './AtmosphericProcessing';
+import { ingredientId } from './FactoryBays';
 
 export function productionPower(
   disabled: Readonly<Record<string, boolean>>,
@@ -32,10 +35,13 @@ interface Move {
   drive: number;
   item: string;
   pathReserve: number;
+  to: string;
+  reverse: boolean;
 }
 interface Meter {
   drive: number;
   status: string;
+  reverse?: boolean;
 }
 // Recheck at settlement, since two runs can feed the same last slot.
 function beltLimits(state: ProductionState, line: SiteLine) {
@@ -100,6 +106,7 @@ export function transferFlow(
     moves: Move[] = [];
   const forks = new Map<string, SiteLine[]>(),
     pipes = new Map<string, SiteLine[]>();
+  const actualLines = new Map((state.lines ?? []).map((line) => [line.id, line]));
   const room = (s: ProductionSite) =>
     usedCapacity(state.units[s.id]) < bufferCapacity(s.blueprintId);
   const unavailable = (s: ProductionSite) =>
@@ -125,8 +132,13 @@ export function transferFlow(
         continue;
       }
       const list = pipes.get(l.from) ?? [];
-      list.push(l);
+      if (l.gasDirection !== 'reverse') list.push(l);
       pipes.set(l.from, list);
+      if (l.gasDirection !== 'forward') {
+        const reverse = pipes.get(l.to) ?? [];
+        reverse.push({ ...l, from: l.to, to: l.from });
+        pipes.set(l.to, reverse);
+      }
       m.status = 'Check gas supply and outlet';
       continue;
     }
@@ -173,18 +185,23 @@ export function transferFlow(
     for (const l of path) {
       const m = meters.get(l.id);
       if (m) {
+        const original = actualLines.get(l.id)!;
+        m.reverse = original.from !== l.from;
         m.drive += drive;
-        m.status = 'Moving';
+        m.status = m.reverse ? 'Moving reverse' : 'Moving';
       }
     }
-    const line = path[path.length - 1];
-    const destination = live.get(line.to);
+    const terminal = path[path.length - 1];
+    const line = actualLines.get(terminal.id)!;
+    const destination = live.get(terminal.to);
     const item =
       destination && line.kind === 'belt' ? beltItem(state, line, destination) : line.item;
     if (item)
       moves.push({
         line,
         from: path[0].from,
+        to: terminal.to,
+        reverse: line.from !== terminal.from,
         drive,
         item,
         pathReserve: Math.max(...path.map((edge) => edge.reserve)),
@@ -210,6 +227,18 @@ export function transferFlow(
   for (const [id, starts] of pipes) {
     if (live.get(id)?.blueprintId === PIPE) continue;
     for (const item of new Set(starts.map((l) => l.item))) {
+      const source = live.get(id)!;
+      const sourceUnit = state.units[id];
+      const sourceRecipe = sourceUnit?.recipeId && CraftingRegistry.getById(sourceUnit.recipeId);
+      const sourceNeeds =
+        sourceRecipe && sourceUnit?.batches
+          ? (Object.entries(sourceRecipe.inputs).find(
+              ([name]) => ingredientId(name) === item
+            )?.[1] ?? 0)
+          : 0;
+      const producer =
+        !!atmosphericProcess(source.blueprintId)?.outputs[item] ||
+        !!(sourceRecipe && recipeOutputs(sourceRecipe)[item]);
       const paths = new Map<string, SiteLine[]>([[id, []]]);
       const sinks: Sink[] = [];
       for (const [at, path] of paths) {
@@ -218,11 +247,26 @@ export function transferFlow(
           const b = live.get(l.to);
           if (!b) continue;
           const next = [...path, l];
+          const first = actualLines.get(next[0].id)!;
+          const sourceStock = state.units[id]?.stock[item] ?? 0;
+          const heldArrival =
+            !producer &&
+            first.gasDirection !== 'forward' &&
+            first.gasDirection !== 'reverse' &&
+            first.gasAutoTarget === id &&
+            sourceStock <= (first.gasAutoSeen ?? 0);
           const stocked =
-            (state.units[id]?.stock[item] ?? 0) > Math.max(...next.map((edge) => edge.reserve));
+            !heldArrival &&
+            sourceStock > Math.max(sourceNeeds, ...next.map((edge) => edge.reserve));
           paths.set(l.to, next);
           if (b.blueprintId === PIPE) continue;
-          const capacity = Math.min(...next.map((edge) => 1 - (meters.get(edge.id)?.drive ?? 0)));
+          const capacity = Math.min(
+            ...next.map((edge) => {
+              const meter = meters.get(edge.id)!;
+              const reverse = actualLines.get(edge.id)!.from !== edge.from;
+              return meter.drive && meter.reverse !== reverse ? 0 : 1 - meter.drive;
+            })
+          );
           for (const edge of next) {
             const m = meters.get(edge.id);
             if (m && !m.drive)
@@ -248,15 +292,22 @@ export function transferFlow(
 export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
   const [state, live] = args;
   if (!state.lines?.length) return;
+  for (const line of state.lines)
+    if (gasPipe(line) && line.gasAutoTarget && line.gasAutoSeen !== undefined) {
+      line.gasAutoSeen = Math.min(
+        line.gasAutoSeen,
+        state.units[line.gasAutoTarget]?.stock[line.item] ?? 0
+      );
+    }
   const { meters, moves } = transferFlow(...args);
   const incoming = new Map<string, number>();
   for (const l of state.lines) {
     const m = meters.get(l.id);
     if (m) Object.assign(l, m);
   }
-  for (const { from, line, drive, item, pathReserve } of moves) {
+  for (const { from, to, line, drive, item, pathReserve, reverse } of moves) {
     const src = state.units[from]?.stock,
-      b = live.get(line.to);
+      b = live.get(to);
     const key = (id: string) => JSON.stringify([id, item]);
     const { keep, supplied } = beltLimits(state, line.auto ? { ...line, item } : line);
     if (supplied) {
@@ -284,11 +335,20 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.drive = 0;
       continue;
     }
+    if (gasPipe(line)) {
+      const direction = reverse ? 'reverse' : 'forward';
+      if (line.gasTransit && line.gasTransit !== direction) line.progress = 0;
+      line.gasTransit = direction;
+    }
     line.progress += drive;
     if (line.progress + 1e-9 < BELT_TRAVEL) continue;
     line.progress = Math.max(0, line.progress - BELT_TRAVEL);
     src[item]--;
     receiver.stock[item] = (receiver.stock[item] ?? 0) + 1;
+    if (gasPipe(line) && (!line.gasDirection || line.gasDirection === 'auto')) {
+      line.gasAutoTarget = to;
+      line.gasAutoSeen = receiver.stock[item];
+    }
     incoming.set(key(b.id), (incoming.get(key(b.id)) ?? 0) + 1);
   }
 }

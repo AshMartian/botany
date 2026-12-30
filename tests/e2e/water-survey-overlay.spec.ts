@@ -51,10 +51,37 @@ test('water menus and extractor placement show only recorded survey cells', asyn
   await page.getByRole('button', { name: 'Close building inspector' }).click();
   await expect(page.getByTestId('water-survey-legend')).toBeHidden();
   await page.evaluate(async () => {
+    const inventoryModule = '/src/stores/inventoryStore.ts',
+      playerModule = '/src/stores/playerStore.ts';
+    const inventory = (await import(inventoryModule)).useInventoryStore();
+    const player = (await import(playerModule)).usePlayerStore();
+    const scanner = inventory.createItemFromId('scanner');
+    if (!scanner || (await inventory.addItem(player.selfPlayerId, scanner)) !== 1)
+      throw Error('Cannot equip test scanner');
+    const item = inventory.getItemById('scanner');
+    if (!item || !(await inventory.equipItem(player.selfPlayerId, item.stackId)))
+      throw Error('Cannot equip test scanner');
+  });
+  await expect(page.getByTestId('water-survey-legend')).toBeVisible();
+  await page.evaluate(async () => {
+    const inventoryModule = '/src/stores/inventoryStore.ts';
+    (await import(inventoryModule)).useInventoryStore().activeHotbarSlot = -1;
+  });
+  await expect(page.getByTestId('water-survey-legend')).toBeHidden();
+  await page.evaluate(async () => {
     const buildingModule = '/src/stores/buildingStore.ts';
     const b = (await import(buildingModule)).useBuildingStore();
+    const colonyModule = '/src/stores/colonyStore.ts';
+    const c = (await import(colonyModule)).useColonyStore();
+    const tank = b.placedBuildings.find((site: any) => site.blueprintId === 'water_tank_01');
+    b.worldBuild = { focusId: '', blueprintId: 'water_extractor_01' };
+    b.worldAim = { x: tank.position.x, z: tank.position.z };
+    c.aim = { ...b.worldAim };
     b.isPlacing = true;
     b.selectedBlueprintId = 'water_extractor_01';
   });
   await expect(page.getByTestId('water-survey-legend')).toBeVisible();
+  await page.waitForFunction(
+    () => !!(window as any).scene.getMeshByName('Extractor intake extent')
+  );
 });

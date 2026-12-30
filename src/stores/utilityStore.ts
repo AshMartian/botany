@@ -8,7 +8,7 @@ import { useInventoryStore, planInventoryAddition } from './inventoryStore';
 import { consumeItems } from '@/models/machines/MaterialAccess';
 import { productionItem } from '@/models/machines/Production';
 import { waterAmount } from '@/models/machines/UtilityTransfers';
-import { surveySite, TANK } from '@/models/machines/Irrigation';
+import { surveyIntakeCells, TANK } from '@/models/machines/Irrigation';
 export const useUtilityStore = defineStore('utilities', {
   state: () => ({ busy: false, message: '' }),
   actions: {
@@ -178,12 +178,22 @@ export const useUtilityStore = defineStore('utilities', {
           (s) => s.id === id && s.blueprintId === 'water_extractor_01'
         );
         if (!site) throw new Error('Extractor unavailable.');
-        const cell = surveySite(site, c.data.spent, c.waterContext());
-        if (cell.left < 1) throw new Error('Insufficient ice for a 1 L canister.');
+        const cells = surveyIntakeCells(site, c.data.spent, c.waterContext());
+        if (cells.reduce((sum, cell) => sum + cell.left, 0) < 1 - 1e-9)
+          throw new Error('Insufficient ice for a 1 L canister.');
+        const spent = { ...c.data.spent };
+        let remaining = 1;
+        for (const cell of cells) {
+          const amount = Math.min(remaining, cell.left);
+          if (amount <= 1e-9) continue;
+          spent[cell.key] = (spent[cell.key] ?? 0) + amount;
+          remaining -= amount;
+          if (remaining <= 1e-9) break;
+        }
         const token = generateUUID();
         if (
           !c.savePatch({
-            spent: { ...c.data.spent, [cell.key]: (c.data.spent[cell.key] ?? 0) + 1 },
+            spent,
             waterOutbox: { ...c.data.waterOutbox, [token]: { tankId: id, litres: 1, xp: 1 } },
           })
         )
