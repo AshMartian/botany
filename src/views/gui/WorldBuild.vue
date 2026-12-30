@@ -63,7 +63,6 @@ import {
   kinds,
   linePath,
   lineTools,
-  beltAccepts,
   port,
   quoteLine,
   type LineKind,
@@ -78,6 +77,8 @@ import { MAX_CORNERS, outlineIssue, outlinePlan } from '@/models/building/PadPol
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
 import WorldSupply from './WorldSupply.vue';
+import { beltCargoOptions } from './BeltCargo';
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import MaterialSupplySummary from './MaterialSupplySummary.vue';
 import BranchControls from './BranchControls.vue';
 import { forkKey, sameFork } from '@/models/machines/BranchFlow';
@@ -284,13 +285,19 @@ watch(showSupply, async (open) => {
   await nextTick();
   commandPanel.value?.querySelector('.supply-help')?.scrollIntoView({ block: 'start' });
 });
+const blockedAutoBelt = computed(() =>
+  saved.value ? undefined : newAutoBeltIssue(draft.value, routeSites.value)
+);
+const editingBlockedEndpoints = ref(false);
+watch(blockedAutoBelt, () => { editingBlockedEndpoints.value = false; });
 const canRouteNow = computed(
   () =>
     endsChosen.value &&
     !locked.value &&
     !planningRun.value &&
     production.ready &&
-    !quote.value.issue
+    !quote.value.issue &&
+    !blockedAutoBelt.value
 );
 const glance = useMachineGlanceStore();
 const lineState = computed(() => glance.network.lines.get(editId.value));
@@ -3183,6 +3190,7 @@ onBeforeUnmount(() => {
         </section>
         <div class="line-editor">
           <LineEndpoints
+            v-if="!blockedAutoBelt"
             :draft="draft"
             :sources="sources"
             :destinations="destinations"
@@ -3202,17 +3210,14 @@ onBeforeUnmount(() => {
           </button>
           <PipeFluid v-if="draft.kind === 'pipe' && !branch" :draft="draft" />
           <IconSelect
-            v-if="mode === 'belt'"
+            v-if="mode === 'belt' && !blockedAutoBelt"
             :model-value="draft.auto ? '__auto__' : draft.item"
             :disabled="locked || plan.pending"
             @update:model-value="beltSetting('cargo', $event)"
             label="Cargo"
-            :options="[
-              { value: '__auto__', label: 'Auto · compatible cargo', icon: 'belt' },
-              ...items
-                .filter((item) => !b || beltAccepts(b.blueprintId, item))
-                .map((item) => ({ value: item, label: getItemDisplayName(item), item })),
-            ]"
+            :options="
+              beltCargoOptions(a?.blueprintId, b?.blueprintId, draft.auto ? undefined : draft.item)
+            "
           />
           <p
             v-if="beltSettingError && beltSettingField === 'cargo'"
@@ -3300,8 +3305,37 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div class="line-checkout" data-testid="line-checkout">
+          <LineEndpoints
+            v-if="blockedAutoBelt && editingBlockedEndpoints"
+            :draft="draft"
+            :sources="sources"
+            :destinations="destinations"
+            :fixed="branch?.hub"
+            :locked="locked || planningRun"
+            @pick="selectPort"
+            @highlight="lightSite"
+          />
+          <button
+            v-if="blockedAutoBelt"
+            type="button"
+            :aria-expanded="editingBlockedEndpoints"
+            @click="editingBlockedEndpoints = !editingBlockedEndpoints"
+          >
+            {{ editingBlockedEndpoints ? 'Back to cargo' : 'Change endpoints' }}
+          </button>
+          <IconSelect
+            v-if="blockedAutoBelt && !editingBlockedEndpoints"
+            :model-value="draft.auto ? '__auto__' : draft.item"
+            :disabled="locked || plan.pending"
+            @update:model-value="beltSetting('cargo', $event)"
+            label="Cargo"
+            :options="beltCargoOptions(a?.blueprintId, b?.blueprintId, draft.auto ? undefined : draft.item)"
+          />
+          <p v-if="blockedAutoBelt" class="outline-error" role="status" data-testid="belt-incompatible">
+            {{ blockedAutoBelt }}
+          </p>
           <LineMaterials
-            v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty)"
+            v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty) && !(blockedAutoBelt && editingBlockedEndpoints)"
             :cost="cost"
           >
             <button

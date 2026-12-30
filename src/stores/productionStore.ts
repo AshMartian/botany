@@ -1,3 +1,4 @@
+import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
 import { finishBoreRecall, releaseBoreTruck } from '@/models/machines/BoreFreight';
 import { chargeSurveyAtStations, advanceFieldScouts } from '@/services/SurveyOperations';
 import { isRefineryRecipe } from '@/models/building/CraftingRecipe';
@@ -746,6 +747,8 @@ export const useProductionStore = defineStore('production', {
             );
             const q = quoteLine(initial, sites, allLines(state));
             if (q.issue) throw Error(q.issue);
+            const autoIssue = newAutoBeltIssue(initial, sites);
+            if (autoIssue) throw Error(autoIssue);
             if (
               [initial.from, initial.to].some(
                 (s) => state.recovery?.['building:' + s]?.phase === 'reserved'

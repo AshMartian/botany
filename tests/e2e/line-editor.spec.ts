@@ -35,7 +35,9 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
     const solar = debug.placeBuildingNearPlayer('solar_array_01', -6, -5);
     const pump = debug.placeBuildingNearPlayer('water_extractor_01', 6, -5);
     const tank = debug.placeBuildingNearPlayer('water_tank_01', 16, -5);
-    await b.saveIrrigation([source, dest, solar, pump, tank]);
+    const refinery = debug.placeBuildingNearPlayer('refinery_01', -4, 4);
+    const refinery2 = debug.placeBuildingNearPlayer('refinery_01', 4, 4);
+    await b.saveIrrigation([source, dest, solar, pump, tank, refinery, refinery2]);
     await p.load();
     await p.transact(({ production, items }: any) => {
       items.splice(0);
@@ -43,7 +45,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       return '';
     });
     debug.openMachineMenu(source, 'storage_depot_01');
-    return { source, dest, solar, pump, tank };
+    return { source, dest, solar, pump, tank, refinery, refinery2 };
   });
   await page.getByRole('button', { name: 'Configure in 3D' }).tap();
   const world = page.getByTestId('world-build-view');
@@ -126,9 +128,39 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await quote.getByRole('checkbox').uncheck();
   await expect(quote.locator('[data-material=iron]')).toContainText('Missing 2');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 2');
+  await chooseOption(source, ids.refinery);
+  await chooseOption(dest, ids.refinery2);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(world.getByTestId('belt-incompatible')).toBeInViewport();
+  const reachable = async (control: typeof source) => {
+    await expect(control).toBeInViewport();
+    expect(await control.evaluate((element) => {
+      const r = element.getBoundingClientRect();
+      return element.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2));
+    })).toBe(true);
+  };
+  await reachable(world.getByLabel('Cargo'));
+  await reachable(world.getByTestId('plan-run'));
+  await button('Change endpoints').tap();
+  await reachable(source);
+  await reachable(dest);
+  await reachable(world.getByTestId('plan-run'));
+  await button('Back to cargo').tap();
+  await expect(world.getByTestId('plan-run')).toBeDisabled();
+  await expect(connect).toBeDisabled();
+  await page.setViewportSize({ width: 906, height: 568 });
+  await chooseOption(world.getByLabel('Cargo'), 'silica_ore');
+  await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
+  await expect(world.getByTestId('plan-run')).toBeEnabled();
+  await chooseOption(world.getByLabel('Cargo'), '__auto__');
+  await expect(world.getByTestId('plan-run')).toBeDisabled();
+  await chooseOption(dest, ids.dest);
+  await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
+  await expect(world.getByTestId('plan-run')).toBeEnabled();
   await button('Pipe').tap();
   await chooseOption(source, ids.pump);
   await chooseOption(dest, ids.tank);
+  await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
   await expect(quote.locator('[data-material=iron]')).toContainText('Missing 2');
   await expect(quote.locator('[data-material=wire]')).toHaveCount(0);
   await expect(connect).toBeDisabled();

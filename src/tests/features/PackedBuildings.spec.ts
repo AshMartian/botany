@@ -47,9 +47,14 @@ async function reload() {
   expect(await useProductionStore().load()).toBe(true);
 }
 async function save(...buildings: PlacedBuildingData[]) {
-  const b = useBuildingStore();
-  b.placedBuildings = buildings;
-  await b.saveIrrigation(buildings.map((s) => s.id));
+  // Fixtures intentionally reuse an ID for different blueprints and paid bills.
+  // Seed independent records directly instead of overwriting durable receipts.
+  const db = await openDB('game-buildings');
+  const tx = db.transaction('placed-structures', 'readwrite');
+  for (const building of buildings) await tx.store.put(building);
+  await tx.done;
+  db.close();
+  useBuildingStore().placedBuildings = buildings;
 }
 beforeEach(async () => {
   localStorage.clear();

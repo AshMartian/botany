@@ -1,4 +1,5 @@
 import { autoBeltWait, beltItem } from './TransferFlow';
+import { beltSourceAvailable } from './BeltSource';
 import { waterHubStatus } from './WaterPresentation';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
@@ -222,11 +223,11 @@ export function readRoute(
     if (!data.units[payer]?.meter?.runningLines.includes(l.id))
       return blocked('Belt unpowered', 'Check the factory battery and supply cable.', payer);
   } else if (!efficiency) return power();
-  const selectedItem = beltItem(data, l, dest);
+  const selectedItem = beltItem(data, l, dest, all.get(l.from));
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
         .filter(([id]) => beltAccepts(dest.blueprintId, id))
-        .reduce((sum, [, n]) => sum + n, 0)
+        .reduce((sum, [id]) => sum + beltSourceAvailable(all.get(l.from), data.units[l.from], id), 0)
     : (data.units[l.from]?.stock[l.item] ?? 0);
   const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
   if (destSize >= bufferCapacity(dest.blueprintId))
@@ -236,7 +237,7 @@ export function readRoute(
       l.to
     );
   if (l.auto && !selectedItem) {
-    const wait = autoBeltWait(data, l, dest);
+    const wait = autoBeltWait(data, l, dest, all.get(l.from));
     return reading('ready', wait.label, wait.detail, l.from);
   }
   if (!l.auto && stock <= l.reserve) {
@@ -566,7 +567,7 @@ export function automationFlow({
               (l) =>
                 l.kind === 'belt' &&
                 l.to === id &&
-                (l.auto ? beltItem(data, l, s) === resource : l.item === resource) &&
+                (l.auto ? beltItem(data, l, s, all.get(l.from)) === resource : l.item === resource) &&
                 lineReadings.get(l.id)?.state === 'running'
             ) ??
             lines.find((l) => l.kind === 'belt' && l.to === id && (l.auto || l.item === resource));
@@ -580,7 +581,7 @@ export function automationFlow({
             all.get(route.follow)?.blueprintId === 'hauler_01'
           )
             return { ...route, detail: recipe.name + ' · ' + route.detail, follow: feed?.id };
-          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s) === resource))
+          if (route?.state === 'running' && (!feed?.auto || beltItem(data, feed, s, all.get(feed.from)) === resource))
             return reading(
               'ready',
               'Incoming ' + item(resource),
