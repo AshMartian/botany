@@ -7,7 +7,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { usePlayerStore } from '@/stores/playerStore';
-import { Regolith, Water } from '@/models/inventory/items';
+import { Iron, Regolith, Water } from '@/models/inventory/items';
 
 beforeEach(async () => {
   localStorage.clear();
@@ -176,4 +176,87 @@ it('transfers only the requested pack stack and rejects stale or oversized stack
   expect(inventory.items.find((item) => item.stackId === first.stackId)?.quantity).toBe(first.quantity);
   expect(inventory.items.find((item) => item.stackId === second.stackId)?.quantity).toBe(second.quantity - 1);
   expect(production.data.units.b.stock.regolith).toBe(1);
+});
+
+it('restores a repeating processor, consumes every batch and stops without deleting its stock', async () => {
+  const production = useProductionStore(),
+    inventory = useInventoryStore();
+  await production.load();
+  expect(await production.configureProcessor('b', 'craft_wire', 'continuous')).toBe(true);
+  await inventory.addItem('production-console', new Iron(7));
+  expect(await production.transfer('b', 'iron', 4, 'deposit')).toBe(true);
+  for (let i = 0; i < 20; i++) await production.tick();
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b.repeatRecipe).toBe('craft_wire');
+  expect(production.data.units.b.continuous).toBeUndefined();
+  for (let i = 0; i < 50; i++) await production.tick();
+  expect(production.data.units.b.stock.wire).toBe(6);
+  expect(production.data.units.b.batches).toBe(1);
+  expect(await production.configureProcessor('b', 'craft_wire', 0)).toBe(true);
+  expect(await production.transfer('b', 'iron', 3, 'deposit')).toBe(true);
+  for (let i = 0; i < 25; i++) await production.tick();
+  expect(production.data.units.b.continuous).toBeUndefined();
+  expect(production.data.units.b.stock).toMatchObject({ wire: 6, iron: 3 });
+});
+
+
+it('migrates a saved repeat, finishes its batch, runs queued work and stops repeat safely', async () => {
+  const production = useProductionStore(), inventory = useInventoryStore();
+  await production.load();
+  await inventory.addItem('production-console', new Iron(8));
+  expect(await production.transfer('b', 'iron', 8, 'deposit')).toBe(true);
+  expect(await production.transact(({ production: state }) => {
+    Object.assign(state.units.b, { recipeId: 'craft_wire', batches: 1, progress: 5, continuous: true });
+    return '';
+  })).toBe(true);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b).toMatchObject({ recipeId: 'craft_wire', repeatRecipe: 'craft_wire', automatic: true, batches: 1, progress: 5 });
+  expect(production.data.units.b.continuous).toBeUndefined();
+  expect(await production.configureProcessor('b', 'craft_wire', 1, 'append')).toBe(true);
+  expect(await production.load()).toBe(true);
+  for (let i = 0; i < 40; i++) await production.tick();
+  expect(production.data.completed.craft_wire).toBe(2);
+  expect(production.data.units.b.progress).toBe(5);
+  expect(await production.setRepeatRecipe('b')).toBe(true);
+  expect(await production.load()).toBe(true);
+  for (let i = 0; i < 40; i++) await production.tick();
+  expect(production.data.completed.craft_wire).toBe(3);
+  expect(production.data.units.b.stock).toMatchObject({ iron: 2, wire: 9 });
+  expect(production.data.units.b.repeatRecipe).toBeUndefined();
+  expect(production.data.units.b.continuous).toBeUndefined();
+  expect(await production.load()).toBe(true);
+});
+
+it('restores a stopped legacy continuous order without discarding its stock', async () => {
+  const production = useProductionStore();
+  await production.load();
+  expect(await production.transact(({ production: state }) => {
+    state.units.b = { stock: { iron: 2 }, recipeId: 'craft_wire', batches: 0, progress: 0, continuous: true };
+    return '';
+  })).toBe(true);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b.stock.iron).toBe(2);
+  expect(production.data.units.b.continuous).toBeUndefined();
+});
+
+
+it('preserves an existing repeat selection when migrating a different legacy running batch', async () => {
+  const production = useProductionStore();
+  await production.load();
+  expect(await production.transact(({ production: state }) => {
+    state.units.b = {
+      stock: { iron: 4 }, recipeId: 'craft_wire', batches: 1, progress: 7,
+      continuous: true, repeatRecipe: 'craft_silicon_wafer',
+    };
+    return '';
+  })).toBe(true);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b).toMatchObject({
+    recipeId: 'craft_wire', repeatRecipe: 'craft_silicon_wafer', progress: 7, automatic: true,
+  });
+  expect(production.data.units.b.continuous).toBeUndefined();
+  expect(await production.configureProcessor('b', 'craft_wire', 2)).toBe(true);
+  expect(await production.load()).toBe(true);
+  expect(production.data.units.b).toMatchObject({ recipeId: 'craft_wire', batches: 2, progress: 0 });
+  expect(production.data.units.b.repeatRecipe).toBeUndefined();
 });

@@ -28,9 +28,17 @@ test('terrain edits and neighbour reloads preserve surface shading across patch 
       return state?.isPlayerSpawned && !state.isWorldLoading && window.scene.isReady();
     });
   await ready();
-  await page.evaluate(async () => {
+  const arrived = await page.evaluate(async () => {
     const V = window.scene.activeCamera!.position.constructor as any;
-    await window.game!.teleportToVirtualPosition(new V(1096, 0, 4616));
+    return window.game!.teleportToVirtualPosition(new V(1096, 0, 4616));
+  });
+  expect(arrived).toBe(true);
+  // The center mesh is ready before the first streaming update publishes
+  // the player's new tile. Locking the manager sooner freezes the old address.
+  await page.waitForFunction(() => {
+    const manager = window.terrainManager!;
+    const { x, y } = manager.debugStatus().playerChunk;
+    return !manager.isTeleporting && x === 8 && y === 36;
   });
   await ready();
   await page.evaluate(async () => {

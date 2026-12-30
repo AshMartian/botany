@@ -75,7 +75,18 @@ export function prepareProcessor(unit: ProductionUnit, refinery: boolean) {
   }
   if (refinery && unit.recipeId && isRefineryRecipe(unit.recipeId)) {
     const metal = CraftingRegistry.getById(unit.recipeId)!.outputItemId as Metal;
-    unit.recipeId = refiningRecipe(metal, unit.stock, settings.allowRegolith);
+    const ore = metal === 'iron' ? 'iron_ore' : 'silica_ore';
+    // A finite order owns its selected input while deliveries are incomplete.
+    // Otherwise an empty wet order changes to ore and never requests its feed.
+    // Switch only when a complete alternative is available, or the player
+    // disables the wet fallback. Automatic goals remain free to select a feed.
+    if (
+      unit.automatic ||
+      !settings.allowRegolith ||
+      (unit.stock[ore] ?? 0) >= 2 ||
+      ((unit.stock.regolith ?? 0) >= 15 && (unit.stock.water ?? 0) >= 1)
+    )
+      unit.recipeId = refiningRecipe(metal, unit.stock, settings.allowRegolith);
   }
 }
 

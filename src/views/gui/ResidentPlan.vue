@@ -17,6 +17,7 @@ import {
 } from '@/models/building/InteriorLayout';
 import { domeIssue, domeItems } from '@/models/building/DomeFurniture';
 import ResidentFabCost from './ResidentFabCost.vue';
+import FurniturePricing from './FurniturePricing.vue';
 import { fabQuote } from '@/models/building/ResidentFabs';
 import { useMaterialStore } from '@/stores/materialStore';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -50,6 +51,7 @@ const layout = computed(() => colony.data.layouts[props.site.id] ?? defaultLayou
 const undoLayout = ref<string>(),
   undoPlan = shallowRef<{ plan: FloorPlan; level: number }>();
 const furnishing = ref(false);
+const pricingBusy = ref(false);
 const editor = ref<InstanceType<typeof ResidentFurniture>>();
 const undoDome = shallowRef<Item[]>();
 const interior = computed(() =>
@@ -74,7 +76,7 @@ function cancel() {
 }
 defineExpose({ cancel });
 async function saveItems(next: Item[], undo = false) {
-  if (busy.value) return;
+  if (busy.value || pricingBusy.value) return;
   const error = issue(next);
   if (error) {
     notice.value = error;
@@ -214,7 +216,7 @@ function select(id: string) {
   else drop(selected.value, id);
 }
 async function commit(next: FloorPlan, undo = false) {
-  if (busy.value || !plan.value) return;
+  if (busy.value || pricingBusy.value || !plan.value) return;
   const site = props.site,
     previous = plan.value;
   busy.value = true;
@@ -271,7 +273,7 @@ const fabChoice = computed(() => {
 });
 async function applyFab() {
   const quote = fabChoice.value?.quote;
-  if (!quote || busy.value) return;
+  if (!quote || busy.value || pricingBusy.value) return;
   await commit(quote.next);
   if (!buildings.placementError) selectedFab.value = undefined;
 }
@@ -306,12 +308,12 @@ function refit(kit: Kit) {
       <button
         v-if="furnishing"
         type="button"
-        :disabled="busy || !(plan ? undoPlan : undoDome)"
+        :disabled="busy || pricingBusy || !(plan ? undoPlan : undoDome)"
         @click="undoEdit"
       >
         <WorldBuildIcon name="undo" />Undo
       </button>
-      <button v-else-if="plan" type="button" :disabled="busy" @click="$emit('design')">
+      <button v-else-if="plan" type="button" :disabled="busy || pricingBusy" @click="$emit('design')">
         <WorldBuildIcon name="rooms" />Floor plan
       </button>
       <button
@@ -325,12 +327,13 @@ function refit(kit: Kit) {
       <span v-if="furnishing" class="feedback" role="status">{{ notice }}</span>
     </template>
     <template #before>
+      <FurniturePricing v-if="plan || furnishing" :site-id="site.id" :disabled="busy" @busy="pricingBusy = $event" />
       <div v-if="plan" class="floors">
         <button
           v-for="(_, i) in plan.floors"
           :key="i"
           type="button"
-          :disabled="busy"
+          :disabled="busy || pricingBusy"
           :aria-pressed="level === i"
           @click="level = i"
         >
@@ -342,7 +345,7 @@ function refit(kit: Kit) {
         type="button"
         class="furniture"
         data-testid="open-furniture"
-        :disabled="busy"
+        :disabled="busy || pricingBusy"
         @click="menu(true)"
       >
         <WorldBuildIcon name="grid" />Furniture<WorldBuildIcon name="place" />
@@ -359,7 +362,7 @@ function refit(kit: Kit) {
       :id="site.id"
       :dome="!plan"
       :deck="cutaway?.deck"
-      :busy="busy"
+      :busy="busy || pricingBusy"
       :items="items"
       :issue="issue"
       :surface="surface"
@@ -378,7 +381,7 @@ function refit(kit: Kit) {
           type="button"
           :aria-pressed="floor[Number(selected)] === kit"
           :aria-label="roomNames[kit]"
-          :disabled="busy || !quote || !materials.canFund(quote.cost)"
+          :disabled="busy || pricingBusy || !quote || !materials.canFund(quote.cost)"
           @click="refit(kit)"
         >
           <WorldBuildIcon :name="icons[kit]" /><span
@@ -403,7 +406,7 @@ function refit(kit: Kit) {
             v-for="(fab, i) in roomFabs"
             :key="fab.label"
             :aria-pressed="selectedFab === i"
-            :disabled="busy"
+            :disabled="busy || pricingBusy"
             @click="selectedFab = i"
           >
             {{ fab.label }}
@@ -415,7 +418,7 @@ function refit(kit: Kit) {
           }}</span>
           <template v-if="fabChoice.quote">
             <ResidentFabCost :cost="fabChoice.quote.cost" />
-            <button :disabled="busy || !materials.canFund(fabChoice.quote.cost)" @click="applyFab">
+            <button :disabled="busy || pricingBusy || !materials.canFund(fabChoice.quote.cost)" @click="applyFab">
               <WorldBuildIcon name="build" />Replace furnishings
             </button>
           </template>

@@ -1,8 +1,9 @@
-import { fabQuote, type FabCounts } from '@/models/building/ResidentFabs';
+import { fabQuote, type FabCounts, type FabPricing } from '@/models/building/ResidentFabs';
 import { type Worksite, dockInUse, progressOf } from '@/models/machines/Worksite';
 import { normalizedMaterialCost } from '@/models/machines/MaterialAccess';
 import { domeIssue, domeItems } from '@/models/building/DomeFurniture';
 import type { Item as DomeItem } from '@/models/building/InteriorLayout';
+import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import {
   type FloorPlan,
   copyPlan,
@@ -34,6 +35,7 @@ import { useMaterialStore } from './materialStore';
 import { useMachineStore } from './machineStore';
 import { useProductionStore } from './productionStore';
 import { useRecoveryStore } from './recoveryStore';
+import { packedClaimId } from '@/models/machines/Recovery';
 import { defineStore } from 'pinia';
 import { BuildCategory, BuildResourceCost, IBuildObject } from '@/models/building/BuildObject';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
@@ -68,6 +70,7 @@ export interface PlacedBuildingData {
   floorPlan?: FloorPlan;
   domeFurniture?: DomeItem[];
   fabInventory?: FabCounts;
+  fabPricing?: FabPricing;
   fabReceipt?: string;
   id: string;
   blueprintId: string;
@@ -84,6 +87,9 @@ export interface PlacedBuildingData {
   irrigatedLitres?: number;
   foundationId?: string;
   paidMaterials?: Record<string, number>;
+  lastRemodelPayment?: string;
+  /** One paid Terr-C successor per exhausted quarry, even before freight handoff completes. */
+  replacesQuarryId?: string;
   foundationFootprint?: FoundationFootprint;
 }
 
@@ -146,6 +152,7 @@ export interface BuildingState {
     drawPad?: boolean;
     outline?: PolygonPad;
     floorPlan?: FloorPlan;
+    fabPricing?: FabPricing;
   } | null;
   worldAim: Point2 | null;
   isBuildModeActive: boolean;
@@ -186,12 +193,12 @@ async function getBuildingDb(): Promise<IDBPDatabase> {
 
 // Refits need a unique completion marker. Checking the existing building ID
 // would claim success on rollback and lose paid materials after a crash.
-async function constructionExists(key: string) {
+export async function hasSavedConstruction(key: string) {
   const db = await getBuildingDb();
-  const edit = /^fab:[^:]+:(.+)$/.exec(key);
-  return edit
-    ? (await db.get(STORE_NAME, edit[1]))?.fabReceipt === key
-    : !!(await db.get(STORE_NAME, key));
+  const edit = /^(fab|remodel):[^:]+:(.+)$/.exec(key);
+  if (!edit) return !!(await db.get(STORE_NAME, key));
+  const saved = await db.get(STORE_NAME, edit[2]);
+  return edit[1] === 'fab' ? saved?.fabReceipt === key : saved?.lastRemodelPayment === key;
 }
 
 type Fabrics = { floorPlan: FloorPlan } | { domeFurniture: DomeItem[] };
@@ -203,6 +210,9 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
       b.blueprintId,
       b.fabReceipt,
       b.fabInventory,
+      b.fabPricing,
+      b.paidMaterials,
+      b.lastRemodelPayment,
       'floorPlan' in patch ? copyPlan(b.floorPlan) : domeItems(b),
     ]);
   const original = baseline(site);
@@ -214,7 +224,10 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
   const id = paid
     ? 'fab:' + Date.now() + '-' + Math.random().toString(16).slice(2) + ':' + site.id
     : site.fabReceipt;
-  const update = { ...patch, fabInventory: inventory, ...(id ? { fabReceipt: id } : {}) };
+  const paidMaterials = { ...site.paidMaterials };
+  for (const [name, count] of Object.entries(cost))
+    paidMaterials[name] = (paidMaterials[name] ?? 0) + count;
+  const update = { ...patch, fabInventory: inventory, ...(paid ? { paidMaterials } : {}), ...(id ? { fabReceipt: id } : {}) };
   let conflict = false;
   const persist = async () => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -236,7 +249,7 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
       !(await materials.withConstructionPayment(
         { id, cost, playerId },
         persist,
-        constructionExists
+        hasSavedConstruction
       ))
     ) {
       throw Error(conflict ? stale : materials.message || 'Could not save furniture payment.');
@@ -248,6 +261,72 @@ async function saveFabs(site: PlacedBuildingData, patch: Fabrics) {
 async function savePlacedBuildingToDB(buildingData: PlacedBuildingData): Promise<void> {
   const db = await getBuildingDb();
   await db.put(STORE_NAME, buildingData);
+}
+
+/** A drive changes one existing anchor. Never recreate a packed rig or undo
+ * another driver's deployment while waiting for the world save. */
+export async function saveMovedExcavator(
+  original: PlacedBuildingData,
+  target: Required<Pick<PlacedBuildingData, 'position' | 'globalPosition' | 'rotation'>>,
+  validate: (sites: readonly PlacedBuildingData[]) => string | null
+) {
+  const db = await getBuildingDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
+  const sites: PlacedBuildingData[] = await tx.store.getAll();
+  const saved = sites.find((site) => site.id === original.id);
+  const anchor = (site: PlacedBuildingData) => {
+    const p = site.globalPosition ?? site.position,
+      q = site.rotation;
+    return [!!site.globalPosition, p.x, p.y, p.z, q.x, q.y, q.z, q.w, site.foundationId];
+  };
+  if (
+    !saved ||
+    saved.blueprintId !== 'excavator_01' ||
+    JSON.stringify(anchor(saved)) !== JSON.stringify(anchor(original))
+  )
+    throw new Error('Terr-C moved or was removed in another session. Reload the site.');
+  const blocked = validate(sites);
+  if (blocked) throw new Error(blocked);
+  // A paid handoff belongs to the old stop. Once freight has cleared and
+  // the source drives to a different stop, its next plan must start fresh.
+  const old = saved.globalPosition ?? saved.position;
+  const next = saved.globalPosition ? target.globalPosition : target.position;
+  const successor = sites.find((s) => s.replacesQuarryId === original.id);
+  const detach = successor && Math.hypot(old.x - next.x, old.z - next.z) > 0.01;
+  if (detach) {
+    delete successor.replacesQuarryId;
+    await tx.store.put(successor);
+  }
+  await tx.store.put({ ...saved, ...target, anchorVersion: 2 });
+  await tx.done;
+  return detach ? successor.id : undefined;
+}
+
+/** Recheck the saved fleet in the same transaction as the insert. Another tab may
+ * already have replaced or dismantled the source since the last local survey. */
+export async function saveQuarryReplacement(
+  site: PlacedBuildingData,
+  validate: (saved: readonly PlacedBuildingData[]) => string | null
+): Promise<void> {
+  const db = await getBuildingDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
+  const saved: PlacedBuildingData[] = await tx.store.getAll();
+  if (saved.some((s) => s.replacesQuarryId === site.replacesQuarryId))
+    throw new Error('Replacement excavator already saved.');
+  const blocked = validate(saved);
+  if (blocked) throw new Error(blocked);
+  await tx.store.add(site);
+  await tx.done;
+}
+
+export async function savedQuarryReplacement(
+  previousId: string
+): Promise<PlacedBuildingData | undefined> {
+  const db = await getBuildingDb();
+  const saved: PlacedBuildingData[] = await db.getAll(STORE_NAME);
+  return saved.find((s) => s.replacesQuarryId === previousId && s.blueprintId === 'excavator_01');
 }
 
 async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
@@ -274,15 +353,37 @@ async function loadPlacedBuildingsFromDB(): Promise<PlacedBuildingData[]> {
   }
 }
 
-async function removePlacedBuildingFromDB(buildingInstanceId: string): Promise<void> {
-  try {
-    const db = await getBuildingDb();
-    await db.delete(STORE_NAME, buildingInstanceId);
-    console.log(`Removed building ${buildingInstanceId} from DB`);
-  } catch (e) {
-    console.error(`Failed to remove building ${buildingInstanceId} from IndexedDB:`, e);
-    throw e;
-  }
+async function removePlacedBuildingFromDB(site: PlacedBuildingData): Promise<string | undefined> {
+  const db = await getBuildingDb();
+  const tx = db.transaction(STORE_NAME, 'readwrite');
+  void tx.done.catch(() => undefined);
+  // Another tab can move a rig, remodel a tower, or add a supported module
+  // between opening the inspector and confirming removal.
+  const saved: PlacedBuildingData[] = await tx.store.getAll();
+  if (saved.some((s) => s.foundationId === site.id))
+    return 'A module still relies on this foundation. Reload and remove it first.';
+  const previous = saved.find((s) => s.id === site.id);
+  const signature = (s: PlacedBuildingData) => {
+    const p = s.globalPosition ?? s.position;
+    return JSON.stringify([
+      s.blueprintId,
+      p.x,
+      p.y,
+      p.z,
+      s.foundationId,
+      Object.entries(s.paidMaterials ?? {}).sort(),
+      s.fabPricing,
+      s.fabReceipt,
+      s.fabInventory,
+      s.floorPlan,
+      s.domeFurniture,
+      s.lastRemodelPayment,
+    ]);
+  };
+  if (previous && signature(previous) !== signature(site))
+    return 'Structure changed in another session. Cancel recovery and reload before retrying.';
+  await tx.store.delete(site.id);
+  await tx.done;
 }
 
 export const useBuildingStore = defineStore('building', {
@@ -377,7 +478,7 @@ export const useBuildingStore = defineStore('building', {
             ...blueprint,
             floorPlan,
             footprintRadius: planRadius(floorPlan),
-            resourceCost: plotCost(blueprint.resourceCost, floorPlan),
+            resourceCost: plotCost(blueprint.resourceCost, floorPlan, this.worldBuild?.fabPricing),
           };
       }
       if (blueprint.id !== 'terrain_pad_01') return blueprint;
@@ -391,6 +492,34 @@ export const useBuildingStore = defineStore('building', {
         footprintRadius: foundationRadius(shape),
         resourceCost: foundationCost(blueprint.resourceCost, shape),
       };
+    },
+    async setFurniturePricing(id: string, mode: FabPricing): Promise<boolean> {
+      const site = this.placedBuildings.find((b) => b.id === id);
+      if (!site || this.isPlacementPending || !['basic', 'components'].includes(mode)) return false;
+      this.isPlacementPending = true;
+      try {
+        const player = usePlayerStore().selfPlayerId || useInventoryStore().currentPlayerId || resolvePlayerId();
+        await useMaterialStore().constructionLock(player, async () => {
+          if (useProductionStore().data.recovery?.['building:' + id]?.phase === 'reserved')
+            throw Error('Complete or cancel dismantling first.');
+          const db = await getBuildingDb();
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          const saved: PlacedBuildingData | undefined = await tx.store.get(id);
+          if (!saved || saved.fabPricing !== site.fabPricing) {
+            await tx.done;
+            throw Error('Furniture pricing changed. Reload before editing.');
+          }
+          await Promise.all([tx.store.put({ ...saved, fabPricing: mode }), tx.done]);
+          site.fabPricing = mode;
+        });
+        this.placementError = null;
+        return true;
+      } catch (error) {
+        this.placementError = error instanceof Error ? error.message : 'Could not save furniture pricing.';
+        return false;
+      } finally {
+        this.isPlacementPending = false;
+      }
     },
     async refurnish(id: string, draft: DomeItem[]): Promise<boolean> {
       const site = this.placedBuildings.find((b) => b.id === id);
@@ -482,12 +611,18 @@ export const useBuildingStore = defineStore('building', {
             ...(site.globalPosition ? { globalPosition: { ...site.globalPosition } } : {}),
             rotation: { ...site.rotation },
             ...(site.lineage ? { lineage: { ...site.lineage } } : {}),
-            ...(site.paidMaterials ? { paidMaterials: { ...site.paidMaterials } } : {}),
+            ...(latest?.paidMaterials || site.paidMaterials
+              ? { paidMaterials: { ...(latest?.paidMaterials ?? site.paidMaterials) } }
+              : {}),
+            ...(latest?.lastRemodelPayment ? { lastRemodelPayment: latest.lastRemodelPayment } : {}),
             ...(site.floorPlan ? { floorPlan: copyPlan(latest?.floorPlan ?? site.floorPlan) } : {}),
             ...(latest?.fabInventory || site.fabInventory
               ? { fabInventory: { ...(latest?.fabInventory ?? site.fabInventory) } }
               : {}),
             ...(latest?.fabReceipt ? { fabReceipt: latest.fabReceipt } : {}),
+            ...(latest?.fabPricing || site.fabPricing
+              ? { fabPricing: latest?.fabPricing ?? site.fabPricing }
+              : {}),
             ...(site.domeFurniture || latest?.domeFurniture
               ? { domeFurniture: domeItems(latest ?? site) }
               : {}),
@@ -552,7 +687,7 @@ export const useBuildingStore = defineStore('building', {
       if (inventory.isInitialized && inventory.currentPlayerId) {
         const recovered = await useMaterialStore().recoverConstructionPayments(
           inventory.currentPlayerId,
-          constructionExists
+          hasSavedConstruction
         );
         if (!recovered) this.placementError = useMaterialStore().message;
       }
@@ -605,22 +740,14 @@ export const useBuildingStore = defineStore('building', {
         return { ok: false, reason: `Recipe "${recipeId}" not found.` };
       }
 
-      if (recipe.level && recipe.level > useColonyStore().level)
-        return { ok: false, reason: 'Requires colony level ' + recipe.level + '.' };
-      if (recipe.requiresBuildingId && !this.hasPlacedBuilding(recipe.requiresBuildingId)) {
-        const requiredBlueprint = this.availableBlueprints.find(
-          (bp) => bp.id === recipe.requiresBuildingId
-        );
-        const requiredName = requiredBlueprint?.name ?? recipe.requiresBuildingId;
-        return {
-          ok: false,
-          reason: `Requires a placed ${requiredName}.`,
-        };
-      }
-
-      const cost = Object.fromEntries(
-        Object.entries(recipe.inputs).map(([name, quantity]) => [name, quantity * batches])
+      const requirement = FabricationCatalog.handRequirement(
+        recipe,
+        useColonyStore().level,
+        (id) => this.hasPlacedBuilding(id),
+        (id) => this.availableBlueprints.find((bp) => bp.id === id)?.name ?? id
       );
+      if (requirement) return { ok: false, reason: requirement };
+      const cost = FabricationCatalog.bill(recipe, batches);
       if (!useMaterialStore().canFund(cost)) {
         return {
           ok: false,
@@ -655,10 +782,9 @@ export const useBuildingStore = defineStore('building', {
       const preliminary = this.canCraftRecipe(recipeId, batches);
       if (!preliminary.ok)
         return { success: false, message: preliminary.reason ?? 'Cannot craft this order.' };
-      const selected = this.availableRecipes.find((r) => r.id === recipeId)!;
-      const totalCost = Object.fromEntries(
-        Object.entries(selected.inputs).map(([name, q]) => [name, q * batches])
-      );
+      const selected = this.availableRecipes.find((r) => r.id === recipeId);
+      if (!selected) return { success: false, message: 'Recipe unavailable.' };
+      const totalCost = FabricationCatalog.bill(selected, batches);
       if (
         !hasRequiredResources(inventory.items, totalCost) &&
         !(await useMaterialStore().stage(totalCost))
@@ -669,9 +795,7 @@ export const useBuildingStore = defineStore('building', {
         if (!check.ok) return { success: false, message: check.reason ?? 'Cannot craft recipe.' };
         const recipe = this.availableRecipes.find((entry) => entry.id === recipeId);
         if (!recipe) return { success: false, message: 'Recipe unavailable.' };
-        const cost = Object.fromEntries(
-          Object.entries(recipe.inputs).map(([name, quantity]) => [name, quantity * batches])
-        );
+        const cost = FabricationCatalog.bill(recipe, batches);
         const paid = planResourceConsumption(inventory.items, cost);
         if (!paid) return { success: false, message: 'Insufficient resources.' };
         const output = createCraftedItem(recipe.outputItemId, recipe.outputQuantity * batches);
@@ -684,6 +808,8 @@ export const useBuildingStore = defineStore('building', {
             message:
               'Could not save crafting. Materials were not charged. Check browser storage and retry.',
           };
+        if (cost['Frozen CO2'])
+          useColonyStore().ventCoolant(cost['Frozen CO2'], useMaterialStore().center());
         return { success: true, message: `Crafted ${output.quantity}x ${output.name}.` };
       });
     },
@@ -826,6 +952,7 @@ export const useBuildingStore = defineStore('building', {
       const source = this.availableBlueprints.find((b) => b.id === this.selectedBlueprintId);
       if (!source || source.id === DOME) return;
       const bp = this.configuredBlueprint(source);
+      const fabPricing = this.worldBuild?.fabPricing ?? 'basic';
       const global = WorldManager.toGlobal(position);
       const id = 'site_' + bp.id + '_' + Date.now() + '_' + Math.random().toString(16).slice(2);
       const b: PlacedBuildingData = {
@@ -839,6 +966,7 @@ export const useBuildingStore = defineStore('building', {
         paidMaterials: { ...bp.resourceCost },
         foundationId,
         ...(bp.id === 'industrial_factory_01' ? { factoryLayout: 1 as const } : {}),
+        ...(bp.id === 'residential_tower_01' ? { fabPricing } : {}),
         ...(bp.floorPlan ? { floorPlan: copyPlan(bp.floorPlan) } : {}),
         ...(bp.foundationFootprint
           ? { foundationFootprint: normalizeFoundation(bp.foundationFootprint) }
@@ -943,15 +1071,21 @@ export const useBuildingStore = defineStore('building', {
       const source = this.availableBlueprints.find((bp) => bp.id === this.selectedBlueprintId);
       const blueprint = source ? this.configuredBlueprint(source) : undefined;
       if (!blueprint) return false;
+      const fabPricing = this.worldBuild?.fabPricing ?? 'basic';
       const inventory = useInventoryStore();
       const playerId = resolvePlayerId();
       this.isPlacementPending = true;
       const stagedCost: BuildResourceCost = this.placingFromInventoryStackId
         ? {}
-        : { ...blueprint.resourceCost };
+        : FabricationCatalog.bill(blueprint);
       if (earthworks?.regolithNeeded)
         stagedCost.Regolith = (stagedCost.Regolith ?? 0) + earthworks.regolithNeeded;
-      if (!hasRequiredResources(inventory.items, stagedCost)) {
+      const recoveredFrom = packedClaimId(
+        inventory.items.find((i) => i.stackId === this.placingFromInventoryStackId)?.id
+      );
+      // A packed structure uses the durable payment journal even on flat ground.
+      // A crash after removing the kit must leave either a deployment or a refund.
+      if (recoveredFrom || !hasRequiredResources(inventory.items, stagedCost)) {
         try {
           if (this.pendingPlacementRefund) {
             const restored = await inventory.withExclusiveAccess(playerId, (commit) =>
@@ -982,8 +1116,9 @@ export const useBuildingStore = defineStore('building', {
             placedByPlayerId: playerId,
             paidMaterials: kitId
               ? { [inventory.items.find((i) => i.stackId === kitId)?.name ?? blueprint.name]: 1 }
-              : { ...blueprint.resourceCost },
+              : FabricationCatalog.bill(blueprint),
             foundationId: earthworks?.foundationId,
+            ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
             ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
             ...(blueprint.foundationFootprint
               ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
@@ -994,10 +1129,20 @@ export const useBuildingStore = defineStore('building', {
               id: building.id,
               playerId,
               cost: stagedCost,
-              ...(kitId ? { kit: { stackId: kitId, blueprintId: blueprint.id } } : {}),
+              ...(kitId
+                ? { kit: { stackId: kitId, blueprintId: blueprint.id, recoveredFrom } }
+                : {}),
             },
-            () => savePlacedBuildingToDB(building),
-            constructionExists
+            () => {
+              if (recoveredFrom) {
+                const kit = useProductionStore().data.recovery?.[recoveredFrom]?.kit;
+                if (kit?.deployedAs !== building.id)
+                  throw new Error('Could not verify the original packed structure.');
+                building.paidMaterials = { ...kit.paidMaterials };
+              }
+              return savePlacedBuildingToDB(building);
+            },
+            hasSavedConstruction
           );
           if (!placed) {
             this.placementError = useMaterialStore().message;
@@ -1068,7 +1213,7 @@ export const useBuildingStore = defineStore('building', {
             position: { ...item.position },
           }));
           const kitId = this.placingFromInventoryStackId;
-          const cost: BuildResourceCost = kitId ? {} : { ...blueprint.resourceCost };
+          const cost: BuildResourceCost = kitId ? {} : FabricationCatalog.bill(blueprint);
           if (earthworks && earthworks.regolithNeeded > 0)
             cost.Regolith = (cost.Regolith ?? 0) + earthworks.regolithNeeded;
           let next = planResourceConsumption(inventoryBefore, cost);
@@ -1078,7 +1223,12 @@ export const useBuildingStore = defineStore('building', {
           }
           if (kitId) {
             const kit = next.find((item) => item.stackId === kitId);
-            if (!kit || kit.quantity < 1 || kit.placeableBlueprintId !== blueprint.id) {
+            if (
+              !kit ||
+              kit.quantity < 1 ||
+              kit.placeableBlueprintId !== blueprint.id ||
+              packedClaimId(kit.id)
+            ) {
               this.placementError = 'The selected building kit is unavailable.';
               return false;
             }
@@ -1117,8 +1267,9 @@ export const useBuildingStore = defineStore('building', {
             placedByPlayerId: playerId,
             paidMaterials: kitId
               ? { [inventoryBefore.find((i) => i.stackId === kitId)!.name]: 1 }
-              : { ...blueprint.resourceCost },
+              : FabricationCatalog.bill(blueprint),
             foundationId: earthworks?.foundationId,
+            ...(blueprint.id === 'residential_tower_01' ? { fabPricing } : {}),
             ...(blueprint.floorPlan ? { floorPlan: copyPlan(blueprint.floorPlan) } : {}),
             ...(blueprint.foundationFootprint
               ? { foundationFootprint: normalizeFoundation(blueprint.foundationFootprint) }
@@ -1191,29 +1342,31 @@ export const useBuildingStore = defineStore('building', {
       }
     },
 
-    async removeBuilding(buildingInstanceId: string): Promise<boolean> {
+    async removeBuilding(buildingInstanceId: string, reservation?: string): Promise<boolean> {
       const site = this.placedBuildings.find((s) => s.id === buildingInstanceId);
       if (!site) return true;
-      if (site.factoryLayout === 1) {
-        // A reservation closes all bay and stock transactions before the
-        // building is removed from its separate database.
-        const production = useProductionStore();
-        if (production.data.recovery?.['building:' + site.id]?.phase !== 'reserved') {
-          const recovery = useRecoveryStore();
-          const removed = await recovery.dismantle(site.id);
-          if (!removed) this.placementError = recovery.message;
-          return removed;
-        }
-        if (!production.canDismantle(site.id)) {
-          this.placementError =
-            'Remove installed machines and empty the factory before dismantling.';
-          return false;
-        }
+      // All removal paths must reserve the structure before deleting its anchor.
+      const recovery = useRecoveryStore();
+      const p = useProductionStore();
+      const claim = p.data.recovery?.['building:' + buildingInstanceId];
+      if (!recovery.busy || claim?.phase !== 'reserved' || reservation !== claim.id) {
+        const removed = await recovery.dismantle(site.id);
+        if (!removed) this.placementError = recovery.message;
+        return removed;
+      }
+      const issue = recovery.blocked(site.id, claim.kit ? 'pack' : 'salvage');
+      if (issue) {
+        this.placementError = issue;
+        return false;
       }
       try {
-        await removePlacedBuildingFromDB(buildingInstanceId);
+        const blocked = await removePlacedBuildingFromDB(site);
+        if (blocked) {
+          this.placementError = blocked;
+          return false;
+        }
       } catch {
-        this.placementError = 'Dismantling was not saved. Structure and recovery claim retained.';
+        this.placementError = 'Removal was not saved. Structure and recovery claim retained.';
         return false;
       }
       const index = this.placedBuildings.findIndex((s) => s.id === buildingInstanceId);

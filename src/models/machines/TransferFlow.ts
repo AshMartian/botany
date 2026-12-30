@@ -1,3 +1,4 @@
+import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { refineryIntake, REFINERY } from './Refinery';
 import { buildInput, buildReserve, buildBelt } from './BuildFreight';
 import { DOME, MAT } from '../biology/Biosphere';
@@ -92,7 +93,8 @@ export function transferFlow(
   live: Map<string, ProductionSite>,
   power: (site: ProductionSite) => number,
   grid: number,
-  energy?: FactoryAllocation
+  energy?: FactoryAllocation,
+  atTarget?: (blueprintId: string) => boolean
 ) {
   const meters = new Map<string, Meter>(),
     moves: Move[] = [];
@@ -128,13 +130,17 @@ export function transferFlow(
       m.status = 'Check gas supply and outlet';
       continue;
     }
+    if (planetIndustry(b.blueprintId) && atTarget?.(b.blueprintId)) {
+      m.status = TARGET_MET;
+      continue;
+    }
     const selected = beltItem(state, l, b);
     if (!selected) {
       m.status = autoBeltWait(state, l, b).label;
       continue;
     }
     const cargoLine = l.auto ? { ...l, item: selected } : l;
-    if (b.blueprintId === 'rover_pad_01' && selected !== 'maintenance_kit') continue;
+    if (!beltAccepts(b.blueprintId, selected)) continue;
     if (b.blueprintId === DOME && state.biology?.beds[b.id]?.health === 0) {
       m.status = 'Dome lost';
       continue;

@@ -1,6 +1,6 @@
 import { gasPipe, gases } from './PipeMedia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { lineTools, type SiteLine } from '@/models/building/SitePlan';
+import { lineTools, beltAccepts, type SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import type { FlowContext, Reading, RouteReading } from './AutomationFlow';
 import { bayCatalog, inletLimit, type FactoryBelt } from './FactoryBays';
@@ -62,7 +62,7 @@ export function connectionReadout(
   const add = (label: string, value: string) => result.stats.push({ label, value });
   const count = line.auto
     ? Object.entries(src?.stock ?? {})
-        .filter(([id]) => b.blueprintId !== 'rover_pad_01' || id === 'maintenance_kit')
+        .filter(([id]) => beltAccepts(b.blueprintId, id))
         .reduce((sum, [, n]) => sum + n, 0)
     : (src?.stock[line.item] ?? 0);
   const room = bufferCapacity(b.blueprintId) - usedCapacity(dst);

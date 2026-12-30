@@ -8,6 +8,8 @@ import { junctionBlueprint, junctionQuote, tapPoint } from '@/models/building/Ut
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
+import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
+import ResourceItemIcon from './ResourceItemIcon.vue';
 import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, planRadius, type FloorPlan } from '@/models/building/FloorPlan';
@@ -85,6 +87,7 @@ import { droneGlow } from '@/services/DroneHighlight';
 import { layoutLabels, type Marker } from '@/services/DroneLabels';
 import BuildingInspector from './BuildingInspector.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
+import { machineSectionTarget } from './hubNavigation';
 import WorldFlow from './WorldFlow.vue';
 
 const roads = ref<InstanceType<typeof RoadTools>>();
@@ -165,6 +168,7 @@ const message = ref(''),
   cameraMode = ref<'pan' | 'orbit' | 'pick'>('pick');
 const fromBuild = Boolean(entry.blueprintId || entry.marketplace);
 let widePreview = false;
+const market = ref<InstanceType<typeof StructureMarket>>();
 const marketOpen = ref(!!entry.marketplace);
 const mode = ref<Mode>(
   entry.blueprintId || entry.marketplace ? 'structure' : (entry.draft?.kind ?? 'inspect')
@@ -1129,7 +1133,8 @@ function selectPort(first: boolean, id: string, reframe = true) {
     if (d.from !== id) d.bends = [];
     d.from = id;
   } else d.to = id;
-  if (find(d.to)?.blueprintId === 'rover_pad_01') d.item = 'maintenance_kit';
+  const required = requiredBufferItem(find(d.to)?.blueprintId);
+  if (required && d.kind === 'belt') d.item = required;
   message.value = '';
   if (!reframe) return;
   if (a.value && b.value) {
@@ -1158,7 +1163,7 @@ function connect(kind: LineKind, source: boolean, item?: string) {
     draft.value.item = item;
     if (kind === 'belt') draft.value.auto = false;
   }
-  if (find(id)?.blueprintId === 'rover_pad_01') draft.value.item = 'maintenance_kit';
+  draft.value.item = requiredBufferItem(find(id)?.blueprintId) ?? draft.value.item;
 }
 function edit(l: SiteLine) {
   if (production.data.lineSites?.[l.id]) {
@@ -1464,7 +1469,7 @@ function setStop(from: boolean, id: string) {
       Object.entries(source?.stock ?? {}).find(([key, q]) => q > 0 && items.includes(key))?.[0] ||
       d.item;
   } else d.to = id;
-  if (delivery.value?.blueprintId === 'rover_pad_01') d.item = 'maintenance_kit';
+  d.item = requiredBufferItem(delivery.value?.blueprintId) ?? d.item;
 }
 async function saveHaul() {
   if (locked.value || savingHaul.value || !production.ready || haulIssue.value) return;
@@ -1562,6 +1567,10 @@ function consoleFor(id = selected.value) {
   finish();
   machines.openMachine('terr_a', 'terr_a');
 }
+watch(machineSectionTarget, (target) => {
+  if (target?.section === 'refinery-panel' && !buildings.isBuildModeActive && find(target.buildingId))
+    consoleFor(target.buildingId);
+});
 function catalog() {
   if (locked.value) return;
   resetControls();
@@ -1691,6 +1700,7 @@ function chooseBlueprint(id: string) {
     id === blueprint.value &&
     (buildings.isPlacing || drawing.value);
   marketOpen.value = false;
+  void nextTick(() => commandPanel.value?.scrollTo(0, 0));
   surfaceElement.value?.focus({ preventScroll: true });
   if (resuming) return;
   const previous = mode.value === 'structure' ? buildings.worldAim : null;
@@ -1794,6 +1804,7 @@ const guidance = computed(() => {
     };
     return (
       tips[station.value.blueprintId] ||
+      planetIndustry(station.value.blueprintId)?.pipeline ||
       BuildRegistry.getById(station.value.blueprintId)?.name ||
       'Select a station control.'
     );
@@ -2183,6 +2194,7 @@ function resize() {
   refresh();
 }
 function key(e: KeyboardEvent) {
+  if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
   if (e.code === 'Escape' && document.querySelector('.catalog-card.carrying')) return;
   // Let automation controls receive their own key events before the world capture handler.
@@ -2232,6 +2244,7 @@ function key(e: KeyboardEvent) {
     roads.value?.undo();
     return;
   }
+  if (marketOpen.value && e.key === 'Escape' && market.value?.backFromBook()) { e.preventDefault(); return; }
   if (routing.value && e.code === 'Escape') {
     e.preventDefault();
     backFromConnection();
@@ -2664,8 +2677,11 @@ onBeforeUnmount(() => {
       class="market-frame"
     >
       <StructureMarket
+        ref="market"
+        @busy="mixing = $event"
         @carry="carryStructure"
         @track="trackSupply"
+        @open-station="consoleFor"
         :current="blueprint"
         :open="marketOpen"
         :locked="locked"
@@ -2934,6 +2950,8 @@ onBeforeUnmount(() => {
           @rooms="openSpatial('resident')"
           @haul="haul"
           @fit="fitRoute"
+          @deployed="frame(station?.position)"
+          @console="consoleFor"
         >
           <template #spatial>
             <button
@@ -3004,7 +3022,7 @@ onBeforeUnmount(() => {
             class="haul-cargo"
             v-model="draft.item"
             label="Rover cargo"
-            :disabled="delivery?.blueprintId === 'rover_pad_01'"
+            :disabled="!!requiredBufferItem(delivery?.blueprintId)"
             :options="
               items.map((item) => ({
                 value: item,
@@ -3281,6 +3299,7 @@ onBeforeUnmount(() => {
               {{ beltSettingError }}
             </p>
           </div>
+          <div class="line-checkout" data-testid="line-checkout">
           <LineMaterials
             v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty)"
             :cost="cost"
@@ -3326,6 +3345,7 @@ onBeforeUnmount(() => {
                 saved ? 'Save changes' : 'Connect'
               }}
             </button>
+          </div>
           </div>
         </div>
         <div class="row" v-if="saved">
@@ -4165,6 +4185,20 @@ footer :deep(.row + .row),
 .line-tools button {
   width: 44px;
 }
+.world > footer.command-panel:has(.line-checkout) {
+  scroll-padding-bottom: 190px;
+}
+.line-checkout {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: grid;
+  gap: 6px;
+  margin: 0 -12px -10px;
+  padding: 8px 12px max(10px, env(safe-area-inset-bottom));
+  background: #0c202c;
+  border-top: 1px solid #345361;
+}
 .line-actions {
   flex-wrap: wrap;
 }
@@ -4209,6 +4243,39 @@ footer :deep(.row + .row),
 .kit {
   color: #a4f5cb;
 }
+.flight-strip {
+  position: absolute;
+  left: max(14px, env(safe-area-inset-left));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 14px;
+  border: 1px solid #a3d3ea55;
+  border-radius: 9px;
+  background: #081723e3;
+  color: #d5e4ed;
+  font-size: 12px;
+  pointer-events: none;
+}
+.drone {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #8ceaff;
+}
+.drone b {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.flight-strip kbd {
+  color: #f3faff;
+  font: 600 11px system-ui;
+  letter-spacing: 0.06em;
+}
+.touch-help {
+  display: none;
+}
 @media (max-width: 1060px) {
   .world header {
     gap: 6px;
@@ -4217,6 +4284,50 @@ footer :deep(.row + .row),
     font-size: 12px;
     padding-inline: 6px;
   }
+  .mouse-help {
+    display: none;
+  }
+}
+@media (pointer: coarse), (max-width: 820px) {
+  .mouse-help {
+    display: none;
+  }
+  .flight-strip {
+    /* Leave the top left available for Flow and its issue counter. */
+    left: min(195px, 32vw);
+    bottom: auto;
+    top: 94px;
+  }
+}
+@media (pointer: coarse) {
+  .touch-help {
+    display: inline;
+  }
+}
+@media (max-width: 580px) and (orientation: portrait) {
+  .flight-strip {
+    position: static;
+    margin-left: 106px;
+    gap: 8px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+  .flight-strip .build-icon {
+    width: 15px;
+    height: 15px;
+  }
+}
+@media (max-height: 540px), (max-width: 320px) {
+  .flight-strip {
+    display: none;
+  }
+}
+.world .next-step {
+  flex: 1 1 155px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: #c2f3f7;
+  text-align: left;
 }
 .surface:focus {
   outline: none;
@@ -4234,6 +4345,25 @@ footer :deep(.row + .row),
   (orientation: portrait) and (max-width: 820px) {
   .world.freight > footer.command-panel:not(.expanded) {
     max-height: 38dvh;
+  }
+}
+@media (min-width: 700px) and (max-height: 540px) {
+  .world.freight > footer.command-panel:not(.expanded) {
+    max-height: none;
+  }
+}
+/* Keep the selected rig visible at screen centre on wide touch displays. */
+@media (pointer: coarse) and (min-width: 1120px) and (min-height: 660px) {
+  .world:has(.quarry) .navigation {
+    top: 94px;
+    right: 14px;
+    width: 396px;
+  }
+  .world > footer.command-panel:has(.quarry):not(.expanded):not(.minimized) {
+    inset: 156px 14px 14px auto;
+    transform: none;
+    width: 396px;
+    max-height: calc(100dvh - 170px);
   }
 }
 .footprint {
@@ -4361,6 +4491,13 @@ footer :deep(.row + .row),
     bottom: calc(60px + env(safe-area-inset-bottom));
     max-height: calc(51dvh - 54px);
   }
+  .world > footer.command-panel:not(.expanded):has(.line-checkout) {
+    max-height: calc(52dvh - 54px);
+  }
+  .world .line-editor {
+    margin-top: 6px;
+    gap: 2px;
+  }
   .world.constructing > footer.command-panel:not(.expanded) {
     max-height: clamp(130px, calc(36dvh - 54px), 36dvh);
   }
@@ -4463,6 +4600,8 @@ footer :deep(.row + .row),
   line-height: 1.15;
 }
 .world .selected-design .market-back {
+  white-space: nowrap;
+  flex-shrink: 0;
   padding-inline: 7px;
   border: 0;
   background: #18384c;
@@ -4500,6 +4639,8 @@ footer :deep(.row + .row),
     display: none;
   }
   .world .selected-design .market-back {
+    white-space: nowrap;
+    flex-shrink: 0;
     font-size: 12px;
   }
   .world .chosen-model {

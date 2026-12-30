@@ -1,4 +1,6 @@
 import { QUALITY_PRESETS } from '@/models/performance/QualityProfiles';
+import { atlasWidth, atlasHeight, forestAtlas } from './ForestAtlas';
+import type { Biosphere } from '../biology/Biosphere';
 import {
   Engine,
   Scene,
@@ -15,6 +17,7 @@ import {
   MeshBuilder,
   StandardMaterial,
   Texture,
+  RawTexture,
   HemisphericLight,
   DirectionalLight,
   VertexData,
@@ -118,7 +121,11 @@ export function createAtlasScene(engine: AbstractEngine): Scene {
 
 /** StandardMaterial adds emissiveTexture to emissiveColor. Use one color sample
  * so the map's already-shaded RGB is displayed without clipping or squaring it. */
-export function createAtlasMapMaterial(name: string, scene: Scene, texture: Texture): StandardMaterial {
+export function createAtlasMapMaterial(
+  name: string,
+  scene: Scene,
+  texture: Texture
+): StandardMaterial {
   const material = new StandardMaterial(name, scene);
   material.diffuseTexture = texture;
   material.emissiveColor = Color3.White();
@@ -271,6 +278,7 @@ export default class PlanetRenderer {
   private markerBatches = new Map<string, PlanetMarkerBatch>();
   private markerSignatures = new Map<string, string>();
   private footprints: Mesh | null = null;
+  private forestLayer?: { mesh: Mesh; map: RawTexture };
   private destination: Mesh;
   private terrainTexture: DynamicTexture;
   private overview: SurveyOverview;
@@ -319,7 +327,12 @@ export default class PlanetRenderer {
     // Start at the selected pixel budget: avoid allocating a full-resolution back buffer
     // only to resize it immediately in bindQuality. Further resizes follow CSS quality.
     const scale = QUALITY_PRESETS[usePerformanceStore().quality].renderScale;
-    this.engine = new Engine(canvas, true, { stencil: true, limitDeviceRatio: 1 / scale, loseContextOnDispose: true }, true);
+    this.engine = new Engine(
+      canvas,
+      true,
+      { stencil: true, limitDeviceRatio: 1 / scale, loseContextOnDispose: true },
+      true
+    );
     this.engine.adaptToDeviceRatio = false;
     this.scene = createAtlasScene(this.engine);
     performanceService.attach(this.scene, 'globe');
@@ -482,7 +495,11 @@ export default class PlanetRenderer {
     );
     texture.wrapU = texture.wrapV = Texture.CLAMP_ADDRESSMODE;
     texture.hasAlpha = true;
-    const material = createAtlasMapMaterial(`atlas-tile-material-${lod}-${x}-${z}`, this.scene, texture);
+    const material = createAtlasMapMaterial(
+      `atlas-tile-material-${lod}-${x}-${z}`,
+      this.scene,
+      texture
+    );
     material.backFaceCulling = false;
     material.alpha = 0;
     material.useAlphaFromDiffuseTexture = true;
@@ -531,7 +548,10 @@ export default class PlanetRenderer {
     if (this.disposed || !this.visible) return;
     const now = performance.now();
     for (const entry of this.terrainTiles.values())
-      if (entry.ready) entry.material.alpha = entry.hasUnavailable ? 1 : Math.min(1, (now - entry.acceptedAt) / 180);
+      if (entry.ready)
+        entry.material.alpha = entry.hasUnavailable
+          ? 1
+          : Math.min(1, (now - entry.acceptedAt) / 180);
     if (now - this.lastTerrainStream < 200) return;
     this.lastTerrainStream = now;
     const view = this.getGroundView();
@@ -756,6 +776,45 @@ export default class PlanetRenderer {
     this.destination.setEnabled(true);
     this.destination.isPickable = false;
     this.destination.position.copyFromFloats(...this.xyz(toGlobe(point, ATLAS_MARKER_RADIUS)));
+  }
+  setForest(bio?: Biosphere) {
+    if (!bio?.forest) {
+      this.forestLayer?.mesh.setEnabled(false);
+      return;
+    }
+    const pixels = forestAtlas(bio);
+    if (this.forestLayer) {
+      this.forestLayer.mesh.setEnabled(true);
+      this.forestLayer.map.update(pixels);
+      return;
+    }
+    const mesh = MeshBuilder.CreateSphere(
+      'atlasVegetation',
+      { diameter: GLOBE_RADIUS * 2, segments: 96 },
+      this.scene
+    );
+    mesh.isPickable = false;
+    const map = RawTexture.CreateRGBATexture(
+      pixels,
+      atlasWidth,
+      atlasHeight,
+      this.scene,
+      false,
+      false,
+      Texture.BILINEAR_SAMPLINGMODE
+    );
+    map.hasAlpha = true;
+    map.wrapV = Texture.CLAMP_ADDRESSMODE;
+    const material = new StandardMaterial('atlasVegetation', this.scene);
+    material.diffuseTexture = map;
+    material.emissiveTexture = map;
+    material.emissiveColor = new Color3(0.13, 0.16, 0.12);
+    material.useAlphaFromDiffuseTexture = true;
+    material.specularColor = Color3.Black();
+    material.zOffset = -0.5;
+    mesh.alphaIndex = -1;
+    mesh.material = material;
+    this.forestLayer = { mesh, map };
   }
   setWaterLevel(level: number, visible: boolean): void {
     if (this.planningLevel === level && this.planningWater === visible) return;

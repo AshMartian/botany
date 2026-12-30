@@ -1,3 +1,4 @@
+import { PLANET_INDUSTRY, industryPurpose, planetIndustry } from './PlanetIndustry';
 import { bioStations } from '../biology/Biosphere';
 // src/models/machines/MachineSDK.ts
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
@@ -228,6 +229,9 @@ const machinePurpose: Record<string, string> = {
   rover_pad_01:
     'Recharges rovers and uses manufactured Maintenance Kits to repair nearby machines.',
   landing_pad_01: 'Supports resident arrivals and exchanges paid exports for imported resources.',
+  ...Object.fromEntries(PLANET_INDUSTRY.map((s) => [s.id, industryPurpose(s)])),
+  atmosphere_exchange_01:
+    'Boost CO₂ capture near active gardens, forests, living domes and moss beds. Requires 6 kW.',
   hydroponics_01:
     'Grows food using piped water and power. Keep a drinking-water reserve for residents.',
   industrial_factory_01:
@@ -258,6 +262,8 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     ['rover_pad_01', 'Terr-H Service Depot', 5, 'vehicles'],
     ['landing_pad_01', 'Earth Landing Pad', 6, 'vehicles'],
     ['hydroponics_01', 'Hydroponic Garden', 4, 'terraforming'],
+    ['atmosphere_exchange_01', 'Atmospheric Exchange', 6, 'terraforming'],
+    ...PLANET_INDUSTRY.map((s) => [s.id, s.name, s.kw, 'terraforming']),
     ['industrial_factory_01', 'Industrial Factory', 18, 'colony'],
     ['residential_tower_01', 'Residential Tower', 12, 'colony'],
     ['biology_lab_01', 'Biological Research Center', 5, 'terraforming'],
@@ -279,6 +285,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       ...bioStations,
       'moxie_01',
       'sabatier_01',
+      ...PLANET_INDUSTRY.map((s) => s.id),
       'industrial_factory_01',
       'excavator_01',
       'hauler_01',
@@ -288,7 +295,16 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     ].includes(String(id))
       ? [
           { id: 'itemIn', label: 'Local Item Buffer In', type: 'item', direction: 'in' },
-          { id: 'itemOut', label: 'Local Item Buffer Out', type: 'item', direction: 'out' },
+          ...(planetIndustry(String(id))
+            ? []
+            : [
+                {
+                  id: 'itemOut',
+                  label: 'Local Item Buffer Out',
+                  type: 'item' as const,
+                  direction: 'out' as const,
+                },
+              ]),
           ...(id === 'sabatier_01'
             ? [
                 {
@@ -594,7 +610,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     {
       blueprintId: 'moss_seeder_01',
       title: 'Biological Moss Seeder',
-      subtitle: 'Bio-aerosol unit cultivating hardy pioneer moss across Martian regolith.',
+      subtitle: 'Spray spores to build soil, then sow moss. Prime with 2 L for wider irrigation.',
       category: 'terraforming',
       powerDemandKw: 4,
       powerProfile: { demandKw: 4 },

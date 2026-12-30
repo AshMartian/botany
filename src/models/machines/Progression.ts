@@ -1,4 +1,4 @@
-import { BuildRegistry } from '@/models/building/BuildRegistry';
+import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import { productionItem } from './Production';
 
@@ -26,11 +26,11 @@ export function planConstruction(
   buffered: Record<string, number> = {},
   mode: PlanningMode = 'deposits'
 ) {
-  const blueprint = BuildRegistry.getById(blueprintId);
+  const catalog = new FabricationCatalog();
+  const blueprint = catalog.structure(blueprintId);
   if (!blueprint) throw new Error('Blueprint unavailable.');
   return planMaterials(blueprint.resourceCost, inventory, buffered, mode);
 }
-
 export function planMaterials(
   cost: Record<string, number>,
   inventory: Record<string, number>,

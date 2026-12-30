@@ -20,6 +20,7 @@ import {
   Vector3,
   VertexData,
 } from '@babylonjs/core';
+import TerrainChunk from '@/models/terrain/TerrainChunk';
 import { buildTerrainMeshBuffers } from '@/models/terrain/HeightmapParser';
 import { clearVolumeKernelCache, initVolumeKernel } from '@/models/terrain/VolumeKernel';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -33,6 +34,7 @@ import { boreTransit } from '@/services/TransitBore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { toolTarget, type ToolSession } from '@/models/machines/ToolControl';
 import { newExcavation } from '@/models/terrain/ExcavationState';
 import {
   advanceProduction,
@@ -73,7 +75,7 @@ function makeChunk(cx = 0, cz = 0): Chunk {
   data.uvs = buffers.uvs;
   const normals = computeTerrainSurfaceNormals(buffers.positions, buffers.indices, 17);
   data.normals = normals;
-  data.applyToMesh(mesh);
+  data.applyToMesh(mesh, true);
   mesh.material = new StandardMaterial(`native-material:${cx}:${cz}`, scene);
   mesh.position.copyFrom(WorldManager.toEngine(new Vector3(cx * 16, 0, cz * 16)));
   mesh.computeWorldMatrix(true);
@@ -131,6 +133,82 @@ describe('ExcavationService real NullEngine integration', () => {
     window.terrainManager = originalManager;
     WorldManager.setGlobalPlayerPosition(originalOrigin);
     clearVolumeKernelCache();
+  });
+
+  it('charges the manual arm, cuts once, changes pitch at the same mouth and preserves the cave after reload', () => {
+    const anchor = { x: 7, y: 0, z: 4 };
+    const site = {
+      id: 'excavator',
+      blueprintId: 'excavator_01',
+      position: anchor,
+      globalPosition: anchor,
+    };
+    let p = newProduction();
+    const shot = { tool: 'bore' as const, heading: 180, reach: 5, pitch: 30 };
+    const control: ToolSession = { id: site.id };
+    const tick = (power = 1) =>
+      advanceProduction(
+        p,
+        [site],
+        () => power,
+        {},
+        {
+          engineOrigin: { x: 0, z: 0 },
+          ground: { sample: () => 0, obstacles: [] },
+          control,
+          operate: (s, state, aim) => service.operate(s, state, aim),
+        }
+      );
+    for (let i = 0; i < 6; i++) tick(0);
+    expect(p.units[site.id].progress).toBe(0);
+    for (let i = 0; i < 8; i++) tick();
+    expect(p.units[site.id].progress).toBe(5);
+    expect(p.groundSpent).toEqual({});
+    control.shot = shot;
+    tick();
+    expect(control.result?.credited).toBe(true);
+    expect(p.units[site.id].stock.regolith).toBe(1);
+    p = restoreProduction(JSON.parse(JSON.stringify(p)));
+    const tilted = { ...shot, pitch: 50 };
+    const next = toolTarget(anchor, p, site.id, tilted)!;
+    expect(next.index).toBe(1);
+    expect(next.center.y).toBeLessThan(-1.4);
+    control.shot = tilted;
+    for (let i = 0; i < 5; i++) tick();
+    expect(p.units[site.id].stock.regolith).toBe(2);
+    expect(Object.values(p.groundSpent)).toEqual([2]);
+    expect(toolTarget(anchor, p, site.id, tilted)?.index).toBe(2);
+    const volume = p.excavation!.removedVolume;
+    p.units[site.id].stock.regolith = 32;
+    for (let i = 0; i < 10; i++) tick();
+    expect(p.excavation!.removedVolume).toBe(volume);
+  });
+
+  it('clips automated brushes at the raster edge and still waits for absent in-bounds grids', () => {
+    const p = newProduction();
+    const edge = service.cut(p, { x: 0.5, y: -0.5, z: 0.5 }, 1.4, false, 'edge', undefined, true);
+    expect(edge.removedVolume).toBeGreaterThan(0);
+    expect(edge.regolithVolume).toBeCloseTo(edge.removedVolume, 6);
+    expect(Object.values(edge.state.patches).every((s) => s.chunkX >= 0 && s.chunkZ >= 0)).toBe(
+      true
+    );
+    p.excavation = edge.state;
+    const before = JSON.stringify(p);
+    expect(() =>
+      service.cut(p, { x: 15.5, y: -0.5, z: 8 }, 1.4, false, 'missing', undefined, true)
+    ).toThrow();
+    expect(JSON.stringify(p)).toBe(before);
+
+    const site = { id: 'miner', blueprintId: 'excavator_01', position: { x: 6, y: 0, z: 6 } };
+    const work = newProduction();
+    const stroke = service.automateWork(site, work, true);
+    expect(stroke.worked).toBe(true);
+    expect(work.excavation!.removedVolume).toBeGreaterThan(0);
+    const spoil = Object.values(work.excavation!.autoRemainder ?? {}).reduce((sum, n) => sum + n, 0);
+    expect(spoil + (stroke.itemReady ? REGOLITH_VOLUME : 0)).toBeCloseTo(
+      work.excavation!.removedVolume,
+      6
+    );
   });
 
   describe('B1 transit bore', () => {
@@ -347,6 +425,40 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(count).toBeGreaterThan(10);
     expect(maxError).toBeLessThan(0.0001);
     expect(maxAOError).toBeLessThan(0.0001);
+  });
+
+  it('relights the intact top when a neighbour stitches between two quarry cuts', () => {
+    const base = chunks.get('0:0');
+    if (!base) throw new Error('Missing native terrain');
+    commit(4, -0.45, 4, 1.4);
+    const mesh = base.getMesh();
+    const drawCount = mesh.getTotalIndices();
+    const chunk = Object.assign(Object.create(TerrainChunk.prototype), { mesh, resolution: 17 });
+    chunk.commitStitchedPositions(base.getMutablePositions());
+    expect(mesh.getTotalIndices()).toBe(drawCount);
+    commit(6, -0.45, 4, 1.4);
+    const top = volumes()[0];
+    const normals = top.getVerticesData('normal');
+    const depth = top.getVerticesData('tbCutDepth');
+    if (!normals || !depth) throw new Error('Missing volume lighting');
+    let count = 0;
+    for (let i = 0; i < depth.length; i++) {
+      if (depth[i] >= 0.002) continue;
+      count++;
+      expect(normals[3 * i + 1]).toBeCloseTo(1, 5);
+    }
+    expect(count).toBeGreaterThan(5);
+  });
+
+  it('clears surface rocks at an open shaft, leaving the roof over a buried cavity untouched', () => {
+    const base = chunks.get('0:0')!.getMesh();
+    commit(4, -4, 4, 1.4);
+    expect(base.metadata.excavationOpenings).toEqual([]);
+    commit(8, -0.35, 8, 1.4);
+    expect(base.metadata.excavationOpenings).toEqual([{ x: 8, z: 8, radius: 1.4 }]);
+    useProductionStore().data.excavation = newExcavation();
+    sync();
+    expect(base.metadata.excavationOpenings).toBeUndefined();
   });
 
   it('masks replaced top triangles and their boundary skirts and picks a retained cave ceiling', () => {
@@ -567,7 +679,10 @@ describe('ExcavationService real NullEngine integration', () => {
       await pack.equipItem(player, pack.getItemById('auger')!.stackId);
       tool.radius = 1.5;
       expect(handler.getInteractionText(hit)[0]).toContain('roots of 2 domes');
-      expect(handler.getActions(hit)[0]).toMatchObject({ text: 'Bore', detail: expect.stringContaining('roots of 2 domes') });
+      expect(handler.getActions(hit)[0]).toMatchObject({
+        text: 'Bore',
+        detail: expect.stringContaining('roots of 2 domes'),
+      });
       const integrity = () => sites.map((s) => store.data.biology?.beds[s.id].rootIntegrity ?? 1);
       pack.maxInventorySize = 0;
       await handler.onInteract(hit);

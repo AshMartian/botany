@@ -1,6 +1,7 @@
 import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
 import { percentages, sameFork, validSplit, type Split } from '../machines/BranchFlow';
 import { runPath, runClearance } from './RunPath';
+import { requiredBufferItem, bufferMismatch } from '../machines/PlanetIndustry';
 import { planRadius } from '@/models/building/FloorPlan';
 import { bioStations } from '../biology/Biosphere';
 import { BuildRegistry } from './BuildRegistry';
@@ -77,7 +78,7 @@ const buffers = [
   'sabatier_01',
 ];
 export function port(kind: LineKind, id: string, source: boolean, item = 'water') {
-  if (kind === 'belt') return buffers.includes(id) || (!source && id === 'rover_pad_01');
+  if (kind === 'belt') return buffers.includes(id) || (!source && !!requiredBufferItem(id));
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
   if (kind === 'pipe')
     return (
@@ -91,7 +92,7 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
 }
 /** The automatic mode respects dedicated input ports. */
 export function beltAccepts(blueprint: string, item: string) {
-  if (blueprint === 'rover_pad_01') return item === 'maintenance_kit';
+  if (requiredBufferItem(blueprint)) return !bufferMismatch(blueprint, item);
   if (blueprint === 'refinery_01')
     return ['water', 'iron_ore', 'silica_ore', 'regolith'].includes(item);
   return true;
@@ -219,9 +220,7 @@ export function quoteLine(
     if (line.kind === 'pipe' && a.blueprintId === EXTRACTOR && b.blueprintId === EXTRACTOR)
       return 'Pumps need a junction or tank between them.';
     if (line.kind === 'belt' && !line.auto && !beltAccepts(b.blueprintId, line.item))
-      return b.blueprintId === 'refinery_01'
-        ? 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.'
-        : 'Service depots accept Maintenance Kits only.';
+      return bufferMismatch(b.blueprintId, line.item) || 'Feed Iron Ore, Silica Ore, Regolith or Water to the Refinery.';
     if (!Number.isInteger(line.reserve) || line.reserve < 0 || line.reserve > 240)
       return 'Keep 0–240 whole items.';
     if (!Number.isFinite(length) || length > tool.range)

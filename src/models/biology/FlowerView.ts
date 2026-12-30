@@ -5,11 +5,14 @@ import { flowerBeds, kindOf, type FlowerPlot } from './FlowerGenes';
 import type { GroundPlan } from './GroundPlan';
 import { groveCrowns, growingRoom, groveObstacles, type GrowingRoom } from './PlantSpace';
 import { buildSpecimen } from './Specimen';
+import { applyCondition, fruitStage } from './PlantCondition';
 
 interface Instance {
   node: TransformNode;
   key: string;
   stage: number;
+  fruit: number;
+  dead: boolean;
   far: boolean;
   frame: number;
   space: string;
@@ -65,23 +68,30 @@ export function flowerView(
     const runner = routes.get(id);
     const steps = runner ? (far ? 14 : 72) : far ? 4 : 12;
     const stage = Math.floor(plot.growth * steps);
+    const fruit = fruitStage(plot);
+    const dead = plot.health === 0;
     const entry = rooms.get(id);
     const space = (entry?.key ?? '') + '/' + (runner?.key ?? '');
     if (
       old &&
       old.key === plot.genes.key &&
       old.stage === stage &&
+      old.fruit === fruit &&
       old.far === far &&
       old.space === space
     ) {
+      if (old.dead !== dead && hostTrees.has(old.node)) dirty = true;
+      old.dead = dead;
+      applyCondition(old.node, plot);
       old.frame = frame;
       return;
     }
     if ((old && hostTrees.has(old.node)) || kindOf(plot.genes) === 'tree') dirty = true;
     old?.node.dispose();
-    const node = buildSpecimen(root, plot.genes, stage / steps, far, entry?.room, runner);
+    const node = buildSpecimen(root, plot.genes, stage / steps, far, entry?.room, runner, fruit);
+    applyCondition(node, plot);
     node.position.set(x, glass ? 0.135 : 0.11, z);
-    visible.set(id, { node, key: plot.genes.key, stage, far, frame, space });
+    visible.set(id, { node, key: plot.genes.key, stage, fruit, dead, far, frame, space });
   }
   let canopyScale = -1;
   function supports(mature: boolean, scaleY: number) {
@@ -93,7 +103,7 @@ export function flowerView(
           hosts.push({ axis, base: { x: 0, z: 0 }, scaleY, key: 'native/' + i + '/' + scaleY })
         );
     for (const instance of visible.values()) {
-      if (instance.frame !== frame) continue;
+      if (instance.frame !== frame || instance.dead) continue;
       const node = instance.node;
       hostTrees
         .get(node)

@@ -60,7 +60,10 @@
 import {mapImageRect,mapTileInView,mapTilesOverlap,mapTilePriority} from '@/models/navigation/MapViewTiles';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import performanceService from '@/services/PerformanceService';
-import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { computed, toRaw, ref, watch, onMounted, onBeforeUnmount } from 'vue';
+import { useProductionStore } from '@/stores/productionStore';
+import { period, stride } from '@/models/biology/ForestGrid';
+import { paintForestTile } from '@/models/navigation/ForestAtlas';
 import { clampPoint, type MapPoint, wrap } from '@/models/navigation/AtlasCoordinates';
 import { getLiveMapTileAdapter, type LiveMapTile } from '@/models/navigation/LiveMapTileAdapter';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -180,6 +183,9 @@ interface LoadedTile {
 const tiles = new Map<string, LoadedTile>();
 let visibleTileKeys = new Set<string>();
 const MAX_CACHE_TILES = 16;
+const production = useProductionStore();
+const vegetation = new Map<string, { data: string; image: HTMLCanvasElement }>();
+watch(() => Math.floor((production.data.biology?.forest?.time ?? -1) / period), draw);
 const maxPixels =
   usePerformanceStore().quality === 'low' ||
   window.matchMedia?.('(pointer: coarse)')?.matches ||
@@ -338,6 +344,35 @@ function drawMeasured(): void {
     if (tile.previousImage && !tile.hasUnavailable) ctx.drawImage(tile.previousImage, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
     ctx.globalAlpha = opacity * Math.max(0, fade);
     ctx.drawImage(tile.image, imageRect.left, imageRect.top, imageRect.width, imageRect.height);
+    const bio = toRaw(production.data.biology);
+    if (bio?.forest) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, top, sizeX, size);
+      ctx.clip();
+      for (const [key, data] of Object.entries(bio.forest.chunks)) {
+        const [x, z] = key.split('_').map(Number);
+        const forestLeft = x * 128, forestTop = z * 128;
+        if (forestLeft + 128 <= tile.x * tileSize || forestLeft >= (tile.x + 1) * tileSize ||
+            forestTop + 128 <= tile.z * tileSize || forestTop >= (tile.z + 1) * tileSize) continue;
+        let cached = vegetation.get(key);
+        if (!cached || cached.data !== data) {
+          const image = document.createElement('canvas');
+          image.width = image.height = stride;
+          const context = image.getContext('2d');
+          if (!context) continue;
+          const pixels = context.createImageData(stride, stride);
+          paintForestTile(bio, data, pixels.data);
+          context.putImageData(pixels, 0, 0);
+          cached = { data, image };
+          vegetation.set(key, cached);
+        }
+        const forestPoint = screen({ x: forestLeft, z: forestTop }, width, height);
+        const forestSize = 128 / span.value * width;
+        ctx.drawImage(cached.image, forestPoint.x, forestPoint.y, forestSize * latitudeScale.value, forestSize);
+      }
+      ctx.restore();
+    }
     if (fade < 1) fading = true;
     else tile.previousImage = undefined;
   }

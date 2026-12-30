@@ -223,7 +223,7 @@
 <script setup lang="ts">
 import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeyboard';
 import performanceService from '@/services/PerformanceService';
-import { computed, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { computed, toRaw, ref, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { Vector3 } from '@babylonjs/core';
 import PlanetRenderer from '@/models/navigation/PlanetRenderer';
 import { latitudeScale, type AtlasView } from '@/models/navigation/AtlasViewScale';
@@ -236,6 +236,8 @@ import {
   type MapPoint,
 } from '@/models/navigation/AtlasCoordinates';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useProductionStore } from '@/stores/productionStore';
+import { period } from '@/models/biology/ForestGrid';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useAppStore } from '@/stores/appStore';
 import { useNavigationStore } from '@/stores/navigationStore';
@@ -250,6 +252,10 @@ import SurfaceSurvey from './SurfaceSurvey.vue';
 const app = useAppStore();
 const buildings = useBuildingStore();
 const terrain = useTerrainStore();
+const production = useProductionStore();
+const vegetation = computed(() =>
+  Math.floor((production.data.biology?.forest?.time ?? -1) / period)
+);
 const navigation = useNavigationStore();
 const guidance = useGuidanceStore();
 const origin = WorldManager.getGlobalPlayerPosition();
@@ -731,6 +737,7 @@ watch(mode, (value) => {
     value === 'surface' && rendererReady.value && (!surfaceCovered.value || transitioning.value)
   );
 });
+watch(vegetation, () => renderer?.setForest(toRaw(production.data.biology)));
 watch([seaLevel, water], () => renderer?.setWaterLevel(seaLevel.value, water.value));
 watch(() => terrain.lastUpdated, updateSites);
 watch([selected, seaLevel], () => {
@@ -763,6 +770,7 @@ onMounted(async () => {
     renderer.focus(selected.value);
     renderer.setDestination(selected.value);
     renderer.setWaterLevel(seaLevel.value, water.value);
+    if (production.data.biology?.forest) renderer.setForest(toRaw(production.data.biology));
     updateSites();
   } catch {
     renderError.value = 'The 3D globe could not start on this device.';

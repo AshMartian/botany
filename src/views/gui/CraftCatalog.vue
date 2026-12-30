@@ -27,6 +27,7 @@ const emit = defineEmits<{
   'update:selected': [id: string];
   'update:batches': [count: number];
   'update:search': [text: string];
+  book: [recipe?: string];
 }>();
 const buildings = useBuildingStore(),
   materials = useMaterialStore();
@@ -219,7 +220,7 @@ async function reveal(id: string) {
   tile?.scrollIntoView?.({ block: 'nearest' });
   tile?.querySelector<HTMLElement>('.recipe-select')?.focus();
 }
-defineExpose({ reveal });
+defineExpose({ reveal, blocked });
 function outside(event: PointerEvent) {
   const target = event.target as Node;
   const panel = document.getElementById('craft-info-' + props.owner);
@@ -241,6 +242,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <section ref="root" class="craft-catalog" :data-craft-owner="owner" aria-label="Craft catalog">
+    <button v-if="owner === 'hub'" type="button" data-testid="catalog-recipes" @click="emit('book')">Recipe book</button>
     <div class="search-row">
       <label
         ><span class="sr-only">Search recipes</span
@@ -305,6 +307,7 @@ onBeforeUnmount(() => {
             ></span
           ><span class="caption">{{ caption(r) }}</span>
         </button>
+        <button v-if="owner === 'hub'" class="book-action" type="button" :disabled="blocked" :data-testid="'inspect-recipe-' + r.id" :aria-label="'Recipe book: ' + r.name" @click="emit('book', r.id)"><WorldBuildIcon name="supply" /></button>
         <button
           class="craft-action"
           type="button"
@@ -516,6 +519,14 @@ article {
   min-height: 29px;
   overflow-wrap: anywhere;
 }
+.book-action {
+  position: absolute; left: 0; top: 32px; width: 44px; height: 44px;
+  display: grid; place-items: center; opacity: 0; visibility: hidden; pointer-events: none;
+}
+article:hover .book-action, article:focus-within .book-action, article.selected .book-action {
+  opacity: 1; visibility: visible; pointer-events: auto;
+}
+.book-action :deep(svg) { width: 16px; height: 16px; }
 .craft-action {
   position: absolute;
   right: 0;
@@ -537,7 +548,15 @@ article {
 }
 article:hover .craft-action,
 article:focus-within .craft-action,
-article.selected .craft-action {
+article.selected .book-action {
+  position: absolute; left: 0; top: 32px; width: 44px; height: 44px;
+  display: grid; place-items: center; opacity: 0; visibility: hidden; pointer-events: none;
+}
+article:hover .book-action, article:focus-within .book-action, article.selected .book-action {
+  opacity: 1; visibility: visible; pointer-events: auto;
+}
+.book-action :deep(svg) { width: 16px; height: 16px; }
+.craft-action {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;

@@ -69,6 +69,14 @@ it.each(CraftingRegistry.getAllRecipes())(
     const state = newProduction();
     const unit = install(state, 'a', line(recipe.id));
     unit.stock = recipeInputs(recipe.id);
+    if (recipe.automationOnly === 'replicator_01') {
+      run(state, PRODUCTION_CYCLE_SECONDS);
+      expect(state.completed[recipe.id]).toBeUndefined();
+      expect(unit.stock).toEqual(recipeInputs(recipe.id));
+      expect(unit.bays?.[0]?.status).toMatch(/different machinery/);
+      expect(() => reload(state)).toThrow(/factory bays/i);
+      return;
+    }
     if (!recipe.poweredOnly && (recipe.level ?? 1) > 1) {
       run(state, 20);
       expect(unit.stock).toEqual(recipeInputs(recipe.id));
@@ -181,6 +189,26 @@ it('moves refined metal to a second factory by belt, then shares finished wire w
   expect(state.units.a.stock).toEqual({ iron_ore: 0, iron: 0 });
 });
 
+it('honours saved refinery jobs on replicators, refineries and factories', () => {
+  const state = newProduction();
+  const sites = [
+    { ...factory('rep'), blueprintId: 'replicator_01', factoryLayout: undefined },
+    { ...factory('ref'), blueprintId: 'refinery_01', factoryLayout: undefined },
+    factory('a'),
+  ];
+  const stock = { iron_ore: 2 };
+  const replicator = unitFor(state, 'rep');
+  Object.assign(replicator, { recipeId: 'refine_iron_ore', batches: 1, stock: { ...stock } });
+  const refinery = unitFor(state, 'ref');
+  Object.assign(refinery, { recipeId: 'refine_iron_ore', batches: 1, stock: { ...stock }, refinery: { goal: 'iron', auto: false, allowRegolith: false } });
+  const factoryUnit = install(state, 'a', line('refine_iron_ore'));
+  factoryUnit.stock = { ...stock };
+  run(state, 20, sites);
+  expect(replicator.stock).toEqual({ iron_ore: 0, iron: 1 });
+  expect(refinery.stock.iron).toBe(1);
+  expect(factoryUnit.stock.iron).toBe(1);
+});
+
 it('preserves unmarked factory orders and refuses malformed or mixed saves without dropping stock', () => {
   const state = newProduction();
   const a = unitFor(state, 'a');
@@ -243,6 +271,43 @@ async function setup() {
   expect(await p.load()).toBe(true);
   return { p, inv, player };
 }
+
+it('rechecks factory restrictions and competing remote orders inside the durable queue', async () => {
+  const { p } = await setup();
+  useBuildingStore().placedBuildings.push({
+    ...factory('spool'),
+    blueprintId: 'replicator_01',
+    factoryLayout: undefined,
+  });
+  expect(await p.configureProcessor('old', 'refine_iron', 1)).toBe(true);
+  expect(await p.configureProcessor('old', 'refine_iron', 0)).toBe(true);
+  expect(await p.configureProcessor('old', 'spin_fiber', 1)).toBe(false);
+  expect(await p.configureProcessor('old', 'laminate_membrane', 1)).toBe(false);
+  expect(await p.configureProcessor('spool', 'laminate_membrane', 1)).toBe(false);
+  expect(
+    await Promise.all([
+      p.configureProcessor('spool', 'spin_fiber', 2, true),
+      p.configureProcessor('spool', 'craft_wire', 1, true),
+    ])
+  ).toEqual([true, false]);
+  expect(p.message).toMatch(/Finish the current order/);
+  await p.load();
+  expect(p.data.units.spool).toMatchObject({ recipeId: 'spin_fiber', batches: 2 });
+  expect(await p.configureProcessor('spool', 'spin_fiber', 0)).toBe(true);
+  expect(await p.configureProcessor('spool', 'craft_wire', 1, true)).toBe(true);
+});
+
+it('keeps legacy factory continuous orders independent of Replicator repeat', async () => {
+  const { p } = await setup();
+  expect(await p.configureProcessor('old', 'craft_wire', 'continuous')).toBe(true);
+  expect(await p.load()).toBe(true);
+  expect(p.data.units.old).toMatchObject({ recipeId: 'craft_wire', batches: 1, continuous: true });
+  expect(p.data.units.old.repeatRecipe).toBeUndefined();
+  expect(await p.configureProcessor('old', 'craft_wire', 0)).toBe(true);
+  expect(await p.load()).toBe(true);
+  expect(p.data.units.old.continuous).toBeUndefined();
+  expect(p.data.units.old.batches).toBe(0);
+});
 
 it('blocks a remote install around a suit inside each rotated bay without charging materials', async () => {
   const { p, player } = await setup();

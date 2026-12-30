@@ -27,6 +27,8 @@ defineEmits<{
   rooms: [];
   haul: [];
   fit: [];
+  deployed: [];
+  console: [id?: string];
 }>();
 const p = useProductionStore(),
   m = useMachineStore(),
@@ -117,7 +119,7 @@ const queue = computed(() =>
       <button v-if="suggestion" type="button" class="order-suggestion" @click="reviewSuggestion">
         <WorldBuildIcon name="build" /> Draft 1 × {{ suggestion.name }}
       </button>
-      <BuildingProductionStatus :site="site" /><ServicePanel
+      <BuildingProductionStatus v-if="!caps.excavator" :site="site" /><ServicePanel
         v-if="serviceFirst"
         :site-id="site.id"
       /><ProcessorOrders
@@ -136,7 +138,9 @@ const queue = computed(() =>
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
         @fit="$emit('fit')"
-      /><ExcavatorWorkPanel v-if="caps.excavator" :site-id="site.id" /><TradePanel
+        @deployed="$emit('deployed')"
+        @console="$emit('console', $event)"
+      /><BuildingProductionStatus v-if="caps.excavator" :site="site" /><ExcavatorWorkPanel v-if="caps.excavator" :site-id="site.id" /><TradePanel
         v-if="caps.trade"
         :site-id="site.id"
       /><ServicePanel v-if="caps.hauler && !serviceFirst" :site-id="site.id" /><BuildingSdkPanel

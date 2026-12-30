@@ -32,8 +32,9 @@ beforeEach(() => {
   usePlayerStore().setPlayerId('economy-' + ++serial);
 });
 const bench = [{ id: 'b', blueprintId: 'replicator_01', position: { x: 0, y: 0, z: 0 } }];
-const run = (state: ReturnType<typeof newProduction>, seconds = 20) => {
-  for (let i = 0; i < seconds; i++) advanceProduction(state, bench, () => 1, {});
+const refinery = [{ ...bench[0], blueprintId: 'refinery_01' }];
+const run = (state: ReturnType<typeof newProduction>, seconds = 20, sites = bench) => {
+  for (let i = 0; i < seconds; i++) advanceProduction(state, sites, () => 1, {});
 };
 
 it('makes wet regolith a 15-unit, one-litre fallback while keeping vein refining water-free', () => {
@@ -50,21 +51,21 @@ it('makes wet regolith a 15-unit, one-litre fallback while keeping vein refining
 it('does not consume dry regolith or make metal while water is missing', () => {
   const state = newProduction();
   state.units.b = { stock: { regolith: 15 }, recipeId: 'refine_iron', batches: 1, progress: 0 };
-  run(state, 200);
+  run(state, 200, refinery);
   expect(state.units.b.stock).toEqual({ regolith: 15 });
   expect(state.units.b.batches).toBe(1);
   expect(state.units.b.status).toMatch(/ingredients/i);
   state.units.b.stock.water = 1;
-  run(state, 19);
+  run(state, 19, refinery);
   expect(state.units.b.stock).toEqual({ regolith: 15, water: 1 });
-  run(state, 1);
+  run(state, 1, refinery);
   expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 1 });
 });
 
 it('keeps the more efficient ore route usable without any water', () => {
   const state = newProduction();
   state.units.b = { stock: { iron_ore: 2 }, recipeId: 'refine_iron_ore', batches: 1, progress: 0 };
-  run(state);
+  run(state, 20, refinery);
   expect(state.units.b.stock).toEqual({ iron_ore: 0, iron: 1 });
 });
 
@@ -185,9 +186,9 @@ it('guides fresh players from field tools to ore, power and finite ice', () => {
 });
 
 it('physically hauls both wet-process ingredients and never creates an unpaid output', () => {
-  const state = newProduction();
+  let state = newProduction();
   const sites = [
-    bench[0],
+    refinery[0],
     { id: 'bank', blueprintId: 'replicator_01', position: { x: 20, y: 0, z: 0 } },
     { id: 'c', blueprintId: 'excavator_01', position: { x: -20, y: 0, z: 0 } },
     { id: 'truck', blueprintId: 'hauler_01', position: { x: 12, y: 0, z: 8 } },
@@ -208,6 +209,10 @@ it('physically hauls both wet-process ingredients and never creates an unpaid ou
       0
     );
   for (let t = 0; t < 350; t++) {
+    if (t === 40) {
+      expect(state.units.b.recipeId).toBe('refine_iron');
+      state = restoreProduction(JSON.parse(JSON.stringify(state)));
+    }
     advanceProduction(
       state,
       sites,

@@ -63,11 +63,11 @@ export class FlowerSeed extends Resource {
   }
   override getDescription() {
     const traits = this.flower
-      ? `Generation ${this.flower.generation} · ${originKinds(this.flower).join(' × ')}. `
+      ? `Generation ${this.flower.generation} · ${this.flower.pioneer ?? originKinds(this.flower).join(' × ')}. `
       : '';
     return (
       traits +
-      'Plant in a grove, glasshouse or indoor planter. Splice two seeds at a Biological Research Center.'
+      'Plant indoors or spray hardy seeds from a Moss Seeder. Splice two seeds at a Biological Research Center.'
     );
   }
 }

@@ -19,6 +19,8 @@ export type Site = Pick<
   'id' | 'position' | 'globalPosition' | 'blueprintId' | 'irrigatedLitres'
 >;
 export const MAX_PANTRY = 264;
+export const FOOD_PER_LITRE = 2;
+export const RATION_SECONDS = 300;
 export function pantryCapacity(sites: readonly Pick<Site, 'blueprintId'>[]) {
   return Math.min(
     MAX_PANTRY,
@@ -84,7 +86,8 @@ export function routeWater(
   spent: Quantities = {},
   stored: Quantities = {},
   boost = 1,
-  farmDemand = true,
+  // Food space left this tick. Boolean callers can still preview full flow or idle.
+  farmDemand: number | boolean = true,
   inlets: Record<string, string> = {},
   context?: SpatialContext,
   tankReservations: Quantities = {},
@@ -99,6 +102,12 @@ export function routeWater(
     pipes.flatMap((l) => [JSON.stringify([l.from, l.to]), JSON.stringify([l.to, l.from])])
   );
   const dedicated = new Map(pipes.map((l) => [l.to, l.from]));
+  const farmLitres =
+    typeof farmDemand === 'boolean'
+      ? farmDemand
+        ? Infinity
+        : 0
+      : Math.max(0, farmDemand) / FOOD_PER_LITRE;
   const circuits = new Map<string, Circuit>();
   const eligible = sites
     .filter(
@@ -122,8 +131,8 @@ export function routeWater(
     if (s.blueprintId === SEEDER || s.blueprintId === FARM) {
       c.status = 'No pump in range';
       if (s.blueprintId === SEEDER && (s.irrigatedLitres ?? 0) >= MATURE_LITRES)
-        c.status = 'Mature · flow stopped';
-      else if (s.blueprintId === FARM && !farmDemand) c.status = 'Pantry full';
+        c.status = 'Primed · flow stopped';
+      else if (s.blueprintId === FARM && !farmLitres) c.status = 'Pantry full';
       else beds.push(s);
     } else hubs.push(s);
   }
@@ -179,6 +188,17 @@ export function routeWater(
   // One-second material balance. Reserve shared ice across disconnected grids too.
   const reserved: Quantities = {};
   const sum = (arr: Site[], f: (s: Site) => number) => arr.reduce((n, s) => n + f(s), 0);
+  // A single shared pantry should only be refilled once, even across separate hoses.
+  // Dry networks and orphaned beds cannot claim a share of the available space.
+  let farms = 0;
+  for (const group of groups.values()) {
+    const supplied = group.some(
+      (s) =>
+        (s.blueprintId === TANK && stored[s.id] > 0) ||
+        (s.blueprintId === EXTRACTOR && surveySite(s, spent, context).left > 0)
+    );
+    if (supplied) farms += group.filter((s) => s.blueprintId === FARM).length;
+  }
   for (const group of groups.values()) {
     const pumps = group.filter((s) => s.blueprintId === EXTRACTOR);
     const tanks = group.filter((s) => s.blueprintId === TANK);
@@ -186,7 +206,7 @@ export function routeWater(
     const stock = sum(tanks, (t) => stored[t.id] ?? 0);
     const need = (s: Site) =>
       s.blueprintId === FARM
-        ? power(s) / 60
+        ? Math.min(power(s) / 60, farmLitres / Math.max(1, farms))
         : Math.min(MATURE_LITRES - (s.irrigatedLitres ?? 0), (mossRate * power(s)) / 60);
     const demand = sum(clients, need);
     let output = 0,

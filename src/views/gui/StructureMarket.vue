@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { useFabrication, type BookPage } from './useFabrication';
+import RecipeBook from './RecipeBook.vue';
 import { orderBlueprints, blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
 import { materialId } from '@/models/machines/MaterialAccess';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -22,9 +24,12 @@ const emit = defineEmits<{
   choose: [id: string];
   make: [recipe: string, batches: number];
   survey: [];
+  busy: [boolean];
+  openStation: [id: string];
 }>();
 const buildings = useBuildingStore();
 const materials = useMaterialStore();
+const { catalog, stock } = useFabrication();
 const groups = [
   ['all', 'All'],
   ['colony', 'Colony'],
@@ -115,22 +120,44 @@ const cards = computed(() =>
       stock: available.value[materialId(name)] ?? 0,
     }));
     // Returning to the kit being carried resumes that exact stack. Fill is quoted on site.
+    const funded = materials.canFund(bp.resourceCost);
     const usingKit =
       !!buildings.placingFromInventoryStackId && buildings.selectedBlueprintId === bp.id;
-    return { bp, cost, usingKit, funded: usingKit || cost.every((row) => row.stock >= row.amount) };
+    return { bp, cost, usingKit, funded: usingKit || funded };
   })
 );
+const book = ref<InstanceType<typeof RecipeBook>>(),
+  bookPage = ref<BookPage>();
+const bookId = ref<string>();
+const bookTarget = computed(() => cards.value.find((c) => c.bp.id === bookId.value)?.bp);
+let restoreFocus: HTMLElement | null = null;
+let savedScroll = 0;
+function openBook(page: BookPage, id?: string) {
+  if (props.locked) return;
+  savedScroll = rack.value?.scrollTop ?? 0;
+  restoreFocus = document.activeElement as HTMLElement;
+  bookId.value = id;
+  bookPage.value = page;
+}
+async function closeBook() {
+  bookPage.value = undefined;
+  await nextTick();
+  if (rack.value) rack.value.scrollTop = savedScroll;
+  if (props.open) restoreFocus?.focus({ preventScroll: true });
+}
+function backFromBook() {
+  if (!bookPage.value) return false;
+  book.value?.back();
+  return true;
+}
+defineExpose({ backFromBook });
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase();
   return cards.value.filter(
     ({ bp, funded }) =>
       (group.value === 'all' || group.value === bp.category) &&
       (!availableOnly.value || funded) &&
-      (!term ||
-        [bp.name, bp.description, ...(bp.tags ?? []), ...Object.keys(bp.resourceCost)]
-          .join(' ')
-          .toLowerCase()
-          .includes(term))
+      catalog.value.matches(bp, term)
   );
 });
 const active = computed(
@@ -244,10 +271,11 @@ function clear() {
 <template>
   <section
     class="market"
-    :class="{ dragging }"
+    :class="{ dragging, reading: !!bookPage }"
     aria-label="Structure marketplace"
     data-testid="structure-market"
   >
+    <RecipeBook v-if="bookPage" ref="book" class="reader" :start="bookPage" :target="bookTarget" :locked="locked" return-label="Structures" @close="closeBook" @busy="emit('busy', $event)" @preview="plan" @open-station="emit('openStation', $event)" />
     <div class="browse" :class="{ filtersOpen }">
       <div class="heading">
         <h2>
@@ -258,25 +286,13 @@ function clear() {
           budget</label
         >
       </div>
-      <label class="search">
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          aria-hidden="true"
-        >
-          <circle cx="10" cy="10" r="6.6" />
-          <path d="m15 15 6 6" />
-        </svg>
-        <input
-          type="search"
-          aria-label="Search structures"
-          placeholder="Search structures"
-          v-model="search"
-          :disabled="ingredientPending"
-        />
-      </label>
+      <div class="search-row">
+        <label class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="10" r="6.6" /><path d="m15 15 6 6" /></svg>
+          <input type="search" aria-label="Search structures" placeholder="Search structures" v-model="search" :disabled="ingredientPending" />
+        </label>
+        <button type="button" class="open-book" data-testid="open-recipe-book" :disabled="locked" @click="openBook({})">Recipe book</button>
+      </div>
       <button v-if="group !== 'all' || availableOnly" class="reset" type="button" @click="clear">
         Show all
       </button>
@@ -695,7 +711,8 @@ function clear() {
 }
 .market .search {
   position: relative;
-  margin-top: 8px;
+  flex: 1;
+  min-width: 0;
 }
 .market .search svg {
   position: absolute;
@@ -932,12 +949,12 @@ function clear() {
 .bill {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 16px;
+  gap: 4px 6px;
   margin-top: 5px;
   min-height: 62px;
   align-content: start;
 }
-.bill > span {
+.market .bill > * {
   display: flex;
   gap: 6px;
   align-items: center;
@@ -1059,7 +1076,7 @@ function clear() {
   .market .rack {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .bill > span {
+  .market .bill > * {
     font-size: 11px;
     gap: 4px;
   }
@@ -1179,6 +1196,8 @@ function clear() {
     pointer-events: none;
   }
 }
+.market.reading > :not(.reader) { display: none; }
+.market .reader { position: absolute; inset: 0; }
 </style>
 
 <style scoped>

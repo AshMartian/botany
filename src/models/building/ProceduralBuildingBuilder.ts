@@ -777,6 +777,54 @@ function buildGeneric(
   );
 }
 
+// Four removable membrane cartridges feed the staggered exhaust stacks.
+function atmosphericExchange(root: TransformNode, m: PaletteMaterials) {
+  const p = new MachineParts(root);
+  const { hull, darkMetal: frame, accentMetal: steel, cyanGlow: cyan, greenGlow: green } = m;
+  for (const x of [-1.43, 1.43]) {
+    p.casing(frame, [x, 0.09, 0], [0.44, 0.18, 2.61], 0.06);
+    for (const z of [-1.07, 1.07]) p.drum(steel, [x, 0.21, z], 0.3, 0.19);
+  }
+  p.casing(steel, [0, 0.35, 0], [3.75, 0.24, 2.36], 0.09);
+  p.casing(frame, [0, 0.58, 0], [3.53, 0.28, 2.18], 0.1);
+  for (const x of [-1.21, 0, 1.21]) {
+    const height = x ? 2.72 : 3.48;
+    const z = x ? -0.09 : -0.54;
+    p.drum(hull, [x, (height + 0.35) / 2, z], 1, height - 0.93, 1, 20);
+    p.drum(frame, [x, 0.88, z], 1.09, 0.38, 1.09, 20);
+    p.drum(steel, [x, height - 0.63, z], 1.08, 0.13, 1.08, 20);
+    p.drum(green, [x, height - 0.51, z], 1.05, 0.09, 1.05, 20);
+    p.drum(frame, [x, height - 0.29, z], 1.05, 0.35, 1.21, 20);
+    p.drum(steel, [x, height - 0.07, z], 1.23, 0.12, 1.23, 20);
+    p.drum(frame, [x, height - 0.01, z], 1.08, 0.02, 1.08, 20);
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI) / 5;
+      p.box(
+        steel,
+        [x + Math.sin(a) * 0.31, height + 0.03, z + Math.cos(a) * 0.31],
+        [0.11, 0.045, 0.39],
+        [0, a + 0.25, 0.36]
+      );
+    }
+    p.drum(hull, [x, height + 0.042, z], 0.3, 0.11, 0.22);
+  }
+  for (const side of [-1, 1] as const) {
+    const x = side * 0.7;
+    p.link(steel, [x, 1.35, 0.42], [x, 2.42, 0.42], 0.15);
+    p.elbow(steel, [side * 0.48, 2.42, 0.42], side, 0.22, 0.15);
+    p.link(steel, [side * 0.48, 2.64, 0.42], [side * 0.19, 2.64, 0.42], 0.15);
+    p.link(steel, [side * 0.2, 2.64, 0.48], [side * 0.2, 2.64, -0.25], 0.15);
+  }
+  p.casing(hull, [0, 1.23, 0.78], [2.81, 1.35, 0.72], 0.14);
+  p.casing(frame, [0, 1.24, 1.12], [2.54, 1.11, 0.21], 0.1);
+  for (const x of [-0.87, -0.29, 0.29, 0.87]) {
+    p.casing(steel, [x, 1.23, 1.25], [0.49, 0.96, 0.17], 0.06);
+    for (let i = 0; i < 6; i++) p.box(frame, [x, 0.88 + i * 0.11, 1.34], [0.39, 0.058, 0.045]);
+    p.box(cyan, [x, 1.59, 1.34], [0.29, 0.053, 0.042]);
+  }
+  p.finish('exchange');
+}
+
 function biologyStation(root: TransformNode, lab: boolean, m: PaletteMaterials) {
   const p = new MachineParts(root);
   const {
@@ -875,6 +923,9 @@ export function createProceduralBuilding(
     case 'sabatier':
       buildAtmospheric(root, preset, palette);
       break;
+    case 'atmosphere_exchange':
+      atmosphericExchange(root, palette);
+      break;
     case 'biology_lab':
     case 'soil_reclaimer':
       biologyStation(root, preset === 'biology_lab', palette);
@@ -899,6 +950,9 @@ export function createProceduralBuilding(
     case 'hydroponics':
     case 'pipe_joint':
     case 'polar_harvester':
+    case 'air_terminal':
+    case 'carbon_vault':
+    case 'solar_mirror':
     case 'landing_pad':
       buildIndustrial(root, namePrefix, preset);
       break;

@@ -103,6 +103,9 @@ const portraits: Partial<Record<ProceduralBuildingPreset, number>> = {
   habitat_dome: 0.46,
   solar_array: 0.51,
   replicator: -0.85,
+  air_terminal: 0.63,
+  carbon_vault: -0.5,
+  solar_mirror: 0.36,
 };
 
 class Exhibit {
@@ -203,6 +206,7 @@ class Exhibit {
     ctx.fillStyle = shadow;
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
+    ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(buffer, 0, 0, width, h);
     this.last = now;
     if (this.card.dataset.preview !== 'ready') this.card.dataset.preview = 'ready';
@@ -252,7 +256,7 @@ class Gallery {
     this.request();
   }
   constructor() {
-    this.engine.setSize(352, 240);
+    this.engine.setSize(704, 480);
     this.still.addEventListener('change', this.request);
   }
   private request = () => {

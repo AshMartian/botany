@@ -18,9 +18,11 @@
       @haul="worldFromMachine"
       @fit="worldFromMachine"
       @spatial="worldFromMachine"
+      @console="openInspectedBuilding"
     >
     </BuildingInspector>
-    <div v-else class="missing-building" role="status">
+    <p v-if="inspectorNavigationError" class="missing-building" role="status">{{ inspectorNavigationError }}</p>
+    <div v-else-if="!inspectedSite" class="missing-building" role="status">
       This building is no longer available.<button @click="closeMenu">Close inspector</button>
     </div>
   </aside>
@@ -179,11 +181,38 @@
           />
           <div v-show="automation" class="operation-sections">
             <ServicePanel v-if="serviceFirst" />
+            <OutpostBoard v-if="activeBlueprintId === 'terr_a'" />
             <ExcavationPanel
               v-if="activeBlueprintId === 'terr_a' || activeBlueprintId === 'terrain_pad_01'"
             />
             <OreSurveyPanel v-if="activeBlueprintId === 'terr_a'" />
             <BiologyPanel v-if="activeBuildingId" :key="activeBuildingId" :id="activeBuildingId" />
+            <OutdoorStandPanel
+              v-if="activeBuildingId && activeBlueprintId === SEEDER"
+              :key="'field-' + activeBuildingId"
+              :id="activeBuildingId"
+              :powered="
+                isActiveMachinePowered &&
+                powerGridStats.efficiency >= 1 &&
+                powerGridStats.totalGenerationKw > 0
+              "
+            />
+            <ExcavatorDrive
+              v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
+              :key="'drive-' + activeBuildingId"
+              :id="activeBuildingId"
+            />
+            <WorkArm
+              v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
+              :key="'arm-' + activeBuildingId"
+              :id="activeBuildingId"
+            />
+            <QuarryPanel
+              v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
+              :id="activeBuildingId"
+              :key="'quarry-' + activeBuildingId"
+              @open="machineStore.openMachine($event, 'excavator_01')"
+            />
             <ProductionPanel :shared-queue="isReplicator" />
             <ExcavatorWorkPanel v-if="activeBlueprintId === 'excavator_01'" />
           </div>
@@ -590,58 +619,37 @@
               </div>
 
               <div class="actions-list">
-                <div v-for="action in widget.actions" :key="action.id" class="action-row">
-                  <div class="action-copy">
-                    <span class="action-name">{{ getActionLabel(action.id, action.label) }}</span>
-                    <InfoTooltip
-                      v-if="action.description"
-                      :label="getActionLabel(action.id, action.label) + ' information'"
-                      :text="action.description"
-                    />
-                    <small
-                      v-if="action.id === 'dismantle'"
-                      class="salvage-quote"
-                      data-testid="salvage-quote"
-                      >{{ salvagePreview }}</small
+                <template v-for="action in widget.actions" :key="action.id">
+                  <RecoveryActions
+                    v-if="action.id === 'dismantle' && activeBuildingId"
+                    :building-id="activeBuildingId"
+                  />
+                  <div v-else class="action-row">
+                    <div class="action-copy">
+                      <span class="action-name">{{ getActionLabel(action.id, action.label) }}</span>
+                      <InfoTooltip
+                        v-if="action.description"
+                        :label="getActionLabel(action.id, action.label) + ' information'"
+                        :text="action.description"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      class="sdk-action-button"
+                      :class="action.variant || 'secondary'"
+                      :disabled="busyActionId === action.id"
+                      :data-testid="`machine-action-${action.id}`"
+                      @click="handleAction(action.id)"
                     >
-                  </div>
-                  <button
-                    v-if="action.id === 'dismantle' && confirmingRemoval"
-                    class="sdk-action-button"
-                    @click="confirmingRemoval = false"
-                  >
-                    Keep
-                  </button>
-                  <button
-                    type="button"
-                    class="sdk-action-button"
-                    :class="action.variant || 'secondary'"
-                    :disabled="busyActionId === action.id"
-                    :data-testid="`machine-action-${action.id}`"
-                    @click="
-                      action.id === 'dismantle' && !confirmingRemoval
-                        ? (confirmingRemoval = true)
-                        : handleAction(action.id)
-                    "
-                  >
-                    <WorldBuildIcon
-                      :name="
-                        action.id === 'dismantle'
-                          ? 'remove'
-                          : action.id === 'toggle-power'
-                            ? 'power'
-                            : 'build'
-                      "
-                    />
-                    {{
-                      busyActionId === action.id
-                        ? 'Working...'
-                        : confirmingRemoval && action.id === 'dismantle'
-                          ? 'Confirm dismantle'
+                      <WorldBuildIcon :name="action.id === 'toggle-power' ? 'power' : 'build'" />
+                      {{
+                        busyActionId === action.id
+                          ? 'Working...'
                           : getActionLabel(action.id, action.label)
-                    }}
-                  </button>
-                </div>
+                      }}
+                    </button>
+                  </div>
+                </template>
               </div>
             </section>
 
@@ -713,6 +721,7 @@ import QuantityControl from './QuantityControl.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import BiologyPanel from './BiologyPanel.vue';
+import OutdoorStandPanel from './OutdoorStandPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
 import BuildingInspector from './BuildingInspector.vue';
@@ -728,6 +737,11 @@ import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeybo
 import ExcavationPanel from './ExcavationPanel.vue';
 import OreSurveyPanel from './OreSurveyPanel.vue';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
+import RecoveryActions from './RecoveryActions.vue';
+import OutpostBoard from './OutpostBoard.vue';
+import WorkArm from './WorkArm.vue';
+import ExcavatorDrive from './ExcavatorDrive.vue';
+import QuarryPanel from './QuarryPanel.vue';
 import ExcavatorWorkPanel from './ExcavatorWorkPanel.vue';
 import TradePanel from './TradePanel.vue';
 import ServicePanel from './ServicePanel.vue';
@@ -740,7 +754,6 @@ import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useMaterialStore } from '@/stores/materialStore';
 import { MAX_UPCOMING_ORDERS } from '@/models/machines/FactoryBays';
 import { useProductionStore } from '@/stores/productionStore';
-import { salvageQuote } from '@/models/machines/Recovery';
 import { useBuildingStore } from '@/stores/buildingStore';
 import {
   MachinePortDirection,
@@ -795,19 +808,6 @@ const machineStore = useMachineStore();
 const terra = useTerraUiStore();
 const materials = useMaterialStore();
 const buildingStore = useBuildingStore();
-const salvagePreview = computed(() => {
-  const site = buildingStore.placedBuildings.find((s) => s.id === machineStore.activeBuildingId);
-  if (!site?.paidMaterials) return 'No payment record: this older structure returns no parts.';
-  try {
-    const parts = Object.entries(salvageQuote(site.paidMaterials, (name) => name));
-    return parts.length
-      ? `Reclaims ${parts.map(([name, q]) => `${q} ${name}`).join(' · ')} in a nearby cache. Half of paid materials, rounded down; earthworks excluded.`
-      : 'No whole parts recoverable after rounding down. Earthworks are excluded.';
-  } catch {
-    return 'Payment record needs recovery before this structure can be dismantled.';
-  }
-});
-
 const {
   isOpen,
   activeBuildingId,
@@ -824,6 +824,16 @@ const buildingSession = computed(() =>
   inspectedSite.value ? inspector.session(inspectedSite.value.id) : null
 );
 const buildingDrawer = ref<HTMLElement | null>(null);
+const inspectorNavigationError = ref('');
+function openInspectedBuilding(id?: string) {
+  const target = buildingStore.placedBuildings.find((site) => site.id === id);
+  if (!target) {
+    inspectorNavigationError.value = 'That building is no longer available.';
+    return;
+  }
+  inspectorNavigationError.value = '';
+  machineStore.openMachine(target.id, target.blueprintId);
+}
 useDialogFocus(
   computed(() => isOpen.value && activeBlueprintId.value !== 'terr_a'),
   buildingDrawer
@@ -1335,6 +1345,7 @@ const closeMenu = () => {
 };
 
 const handleKeyDown = (event: KeyboardEvent) => {
+  if (document.querySelector('[data-testid="excavator-cab"]')) return;
   const code = gameplayCode(event);
   if (
     isOpen.value &&
@@ -2601,12 +2612,6 @@ onUnmounted(() => {
 .action-row button {
   max-width: 100%;
   white-space: normal;
-}
-.salvage-quote {
-  display: block;
-  margin-top: 8px;
-  color: #f2d29b;
-  line-height: 1.45;
 }
 .recipe-title-row,
 .panel-header-row {

@@ -96,6 +96,28 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await pin(ids.source).dragTo(pin(ids.dest));
   await expect(quote.locator('[data-material=iron]')).toContainText('Ready');
   await expect(quote.locator('[data-material=wire]')).toContainText('Missing 1');
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = world.getByTestId('command-panel');
+  await panel.evaluate((element) => { element.scrollTop = 0; });
+  const checkout = world.getByTestId('line-checkout');
+  for (const control of [quote, world.getByTestId('plan-run'), world.getByTestId('world-connect'), button('Cancel')]) {
+    await expect(control).toBeInViewport();
+    const bounds = await control.boundingBox();
+    const panelBounds = await panel.boundingBox();
+    expect(bounds && panelBounds && bounds.y >= panelBounds.y && bounds.y + bounds.height <= panelBounds.y + panelBounds.height).toBeTruthy();
+  }
+  await expect(checkout).toBeVisible();
+  const hit = await world.getByTestId('plan-run').evaluate((element) => {
+    const r = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  });
+  expect(hit).toBe(true);
+  const cargoBottomHit = await world.getByLabel('Cargo').evaluate((element) => {
+    const r = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 2));
+  });
+  expect(cargoBottomHit).toBe(true);
+  await page.setViewportSize({ width: 906, height: 568 });
   await expect(world.getByTestId('plan-run')).toBeInViewport();
   await expect(world.getByTestId('line-direction')).toBeVisible();
   await button('How to supply').tap();

@@ -6,6 +6,9 @@ import { livingObjectives } from './livingObjectives';
 import { useInventoryStore } from './inventoryStore';
 import { activeOreFrame, oreGeographicPoint } from '@/models/terrain/OreCoordinates';
 import { requestMachineSection } from '@/views/gui/hubNavigation';
+import { AIR, OPEN_SKY_AWARD, airAt, atClimateTarget } from '@/models/scene/Climate';
+import { PLANET_INDUSTRY, industryPurpose } from '@/models/machines/PlanetIndustry';
+import { orderFor } from '@/models/machines/QuarryOrders';
 import { useSupplyStore } from './supplyStore';
 import { worldPosition, type WorldPoint } from '@/models/machines/Spatial';
 import { duration } from '@/models/machines/SupplyRunway';
@@ -369,6 +372,72 @@ export const useQuestStore = defineStore('quests', {
         },
         ...living,
         {
+          id: 'exchange-line',
+          title: 'Automate an exchange membrane',
+          detail:
+            'In the recipe book, queue mineral fiber at a Replicator. Send two Fiber Rolls and a Silicon Wafer to an Assembly cell inside a powered Industrial Factory. A conveyor can keep the factory supplied.',
+          optional: true,
+          blueprintId: !has('industrial_factory_01')
+            ? 'industrial_factory_01'
+            : 'atmosphere_exchange_01',
+          inspectId: first('industrial_factory_01'),
+          complete: (production.data.completed.laminate_membrane ?? 0) > 0,
+        },
+        {
+          id: 'exchange-network',
+          title: 'Connect two living districts',
+          detail:
+            'Build an Atmospheric Exchange in each of two settlements at least 600 m apart. The Exchange console shows power, water, greenery and housing requirements. Maintain them for 60 seconds to earn 10 XP.',
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= 1,
+        },
+        {
+          id: 'oxygen-network',
+          title: 'Grow a 1% oxygen reserve',
+          detail:
+            'Sustain a third district. Feed Glasshouse Forests from Soil Reclaimers and keep the grid powered. Open an Exchange to compare local air with the planet.',
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= 2,
+        },
+        ...PLANET_INDUSTRY.map((station) => ({
+          id: 'planet-' + station.id,
+          title: 'Supply the ' + station.name,
+          detail: station.pipeline + '. Connect a belt or hauler. ' + industryPurpose(station),
+          optional: true,
+          blueprintId: station.id,
+          inspectId: first(station.id),
+          complete:
+            data.atmosphere.awards >= OPEN_SKY_AWARD ||
+            sites.some(
+              (site) =>
+                site.blueprintId === station.id &&
+                (production.data.planetCycles?.[site.id] ?? 0) > 0
+            ),
+        })),
+        {
+          id: 'oxygen-goal',
+          title: 'Grow a 20% oxygen reserve',
+          detail:
+            'Keep three occupied districts supplied. Grow forests, moss and living domes around Exchanges. Imported air boosts growth but only oxygen made on Mars counts toward this reserve.',
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= 3,
+        },
+        {
+          id: 'planet-open-sky',
+          title: 'Open sky · let residents go outside unsealed',
+          detail: `Maintain breathable air across Mars and three occupied, sustained districts for ${AIR.stableSeconds} seconds. Check the Exchange for local gas pressures and temperature. Keep solar mirrors supplied after the award.`,
+          optional: true,
+          blueprintId: 'atmosphere_exchange_01',
+          inspectId: first('atmosphere_exchange_01'),
+          complete: data.atmosphere.awards >= OPEN_SKY_AWARD,
+        },
+        {
           id: 'service',
           title: 'Keep haulers charged',
           detail:
@@ -426,7 +495,7 @@ export const useQuestStore = defineStore('quests', {
           detail:
             'Optional: empty a spare structure, then dismantle it from its console. Collect its recovery cache within 8 m. Half of recorded paid materials is returned, rounded down; older unrecorded structures grant no parts. Pending reservations must be completed or cancelled.',
           complete: Object.values(production.data.recovery ?? {}).some(
-            (claim) => claim.phase === 'claimed'
+            (claim) => !claim.kit && claim.phase === 'claimed'
           ),
         },
         {
@@ -585,13 +654,27 @@ export const useQuestStore = defineStore('quests', {
                 : 'water_ice';
           return !!item && (units[candidate.id]?.produced?.[item] ?? 0) > 0;
         });
+        const quarry =
+          source.blueprintId === 'excavator_01' &&
+          units[source.id]?.excavationPlan?.mode !== 'tunnel';
+        const order = orderFor(production.data, source.id);
+        const quarryDetail =
+          order?.hold ||
+          (order?.budget
+            ? 'Automatic replacement is armed. Keep the Service Depot powered and reserve supplies in Storage.'
+            : order?.candidate
+              ? 'Review the site and approve the new Terr-C after the last pickup.'
+              : order
+                ? 'The scout is checking fresh ground and delivery routes.'
+                : 'Open Quarry replacement to scout for a new Terr-C and keep your delivery route. You can also build and reconnect manually.');
         rows.push({
           id: 'replace:' + source.key,
+          inspectId: quarry ? source.id : undefined,
           title: 'Renew ' + source.kind + ' supply',
-          detail: `${source.left.toFixed(1)} remaining · ${duration(source.seconds)} at full extraction.${point ? ` Suggested site: ${point.left.toFixed(1)} ${source.kind === 'Buried water' ? 'L' : 'units'} · ${duration(point.seconds)} at full extraction · ${Math.round(point.distance)} m away.${point.preferred ? '' : ' Limited nearby reserve; survey for a stronger source if practical.'}` : ''} Build in a fresh cell, reconnect utilities or update the rover route, then observe new output. Pause the old collector if generation cannot cover both sites.`,
+          detail: `${source.left.toFixed(1)} remaining · ${duration(source.seconds)} at full extraction.${point ? ` Suggested site: ${point.left.toFixed(1)} ${source.kind === 'Buried water' ? 'L' : 'units'} · ${duration(point.seconds)} at full extraction · ${Math.round(point.distance)} m away.${point.preferred ? '' : ' Limited nearby reserve; survey for a stronger source if practical.'}` : ''} ${quarry ? quarryDetail : 'Build in a fresh cell, reconnect utilities or update the rover route, then observe new output. Pause the old collector if generation cannot cover both sites.'}`,
           blueprintId: source.blueprintId,
           waypoint: point,
-          complete: replacement,
+          complete: !order && replacement,
           optional: true,
         });
       }
@@ -684,7 +767,16 @@ export const useQuestStore = defineStore('quests', {
         }
         return next;
       }
-      return rows.find((row) => row.id.startsWith('replace:') && !row.complete);
+      return (
+        rows.find((row) => row.id.startsWith('replace:') && !row.complete) ??
+        rows.find(
+          (row) =>
+            (row.id.startsWith('exchange-') ||
+              row.id.startsWith('oxygen-') ||
+              row.id.startsWith('planet-')) &&
+            !row.complete
+        )
+      );
     },
     warnings(): string[] {
       const machines = useMachineStore(),
@@ -695,7 +787,14 @@ export const useQuestStore = defineStore('quests', {
         warnings.push(
           `Grid shortfall: ${Math.max(0, grid.totalDemandKw - grid.totalGenerationKw).toFixed(1)} kW. Build generation or pause a consumer.`
         );
-      for (const source of useSupplyStore().sources.filter((s) => s.critical)) {
+      for (const { source } of useSupplyStore().replacements) {
+        const activeOrder = orderFor(production.data, source.id);
+        if (activeOrder) {
+          if (activeOrder.hold) warnings.push(source.kind + ' · ' + activeOrder.hold);
+          else if (!activeOrder.budget && activeOrder.candidate && !source.left)
+            warnings.push(source.kind + ' · Review the replacement site in the Terr-C console.');
+          continue;
+        }
         if (this.objectives.find((row) => row.id === 'replace:' + source.key)?.complete) continue;
         warnings.push(
           `${source.kind}${source.active ? '' : ' (paused source)'}: ${source.left.toFixed(1)} remaining (${duration(source.seconds)} at full extraction). Prepare a replacement outpost before depletion.`
@@ -722,6 +821,28 @@ export const useQuestStore = defineStore('quests', {
         warnings.push(
           'Stored food or drinking-water reserves cover less than five minutes without supply. Restore pumping or food production.'
         );
+      const air = c.data.atmosphere;
+      if (air.awards >= OPEN_SKY_AWARD && !airAt(air).breathable)
+        warnings.push(
+          'Outdoor suits resealed. Check pressure, CO₂ and heating at an Atmospheric Exchange.'
+        );
+      for (const station of PLANET_INDUSTRY) {
+        const sites = useBuildingStore().placedBuildings.filter(
+          (s) => s.blueprintId === station.id
+        );
+        if ((!sites.length && air.awards < OPEN_SKY_AWARD) || atClimateTarget(air, station.id))
+          continue;
+        if (
+          !sites.some(
+            (s) =>
+              machines.isMachineEnabled(s.id) &&
+              production.data.units[s.id]?.status === station.activity
+          )
+        )
+          warnings.push(
+            `${station.name} offline. Check power and deliveries. ${station.pipeline}.`
+          );
+      }
       if (!production.ready && production.message) warnings.push(production.message);
       return warnings;
     },
@@ -751,7 +872,7 @@ export const useQuestStore = defineStore('quests', {
         /* Presentation checkpoints do not block gameplay. */
       }
     },
-    openTarget(objective: QuestObjective) {
+    openTarget(objective: Pick<QuestObjective, 'inspectId' | 'blueprintId'> | QuestObjective) {
       const buildings = useBuildingStore();
       if (buildings.isPlacementPending) return;
       if (buildings.worldBuild) buildings.exitWorldBuild();
@@ -763,12 +884,14 @@ export const useQuestStore = defineStore('quests', {
         biology: 'irrigation',
         food: 'irrigation',
       };
-      const section = objective.section ?? sections[objective.id];
+      const full = objective as Partial<QuestObjective>;
+      const section = full.section ?? (full.id ? sections[full.id] : undefined);
       if (section && objective.inspectId) {
-        const recipe = section === 'factory-bays' && objective.recipeId
-          ? { id: objective.recipeId, batches: objective.recipeBatches ?? 1 }
-          : undefined;
-        requestMachineSection(objective.inspectId, section, recipe ?? objective.orderRecipe);
+        const recipe =
+          section === 'factory-bays' && full.recipeId
+            ? { id: full.recipeId, batches: full.recipeBatches ?? 1 }
+            : undefined;
+        requestMachineSection(objective.inspectId, section, recipe ?? full.orderRecipe);
       }
       if (objective.inspectId === 'terr_a') {
         buildings.exitBuildMode();

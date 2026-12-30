@@ -4,10 +4,17 @@ import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
+import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
-import { wiredSites, beltSpeed, BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
+import {
+  wiredSites,
+  beltSpeed,
+  beltAccepts,
+  BELT_TRAVEL,
+  type SiteLine,
+} from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
 import { getMachineDemandKw, getMachineGenerationKw, MachineRegistry } from './MachineSDK';
 import {
@@ -202,6 +209,12 @@ export function readRoute(
       'No water is crossing this span. Check demand and other connections.'
     );
   }
+  if (planetIndustry(dest.blueprintId) && data.units[l.to]?.status === TARGET_MET)
+    return reading(
+      'ready',
+      'Target met',
+      'Supplies are held at the source until conditions change.'
+    );
   if (dest.blueprintId === DOME && data.biology?.beds[l.to]?.health === 0)
     return blocked('Dome lost', 'Reroute the belt to another dome.', l.to);
   const payer = isModular(all.get(l.from)) ? l.from : isModular(dest) ? l.to : null;
@@ -212,7 +225,7 @@ export function readRoute(
   const selectedItem = beltItem(data, l, dest);
   const stock = l.auto
     ? Object.entries(data.units[l.from]?.stock ?? {})
-        .filter(([id]) => dest.blueprintId !== 'rover_pad_01' || id === 'maintenance_kit')
+        .filter(([id]) => beltAccepts(dest.blueprintId, id))
         .reduce((sum, [, n]) => sum + n, 0)
     : (data.units[l.from]?.stock[l.item] ?? 0);
   const destSize = data.units[l.to] ? usedCapacity(data.units[l.to]) : 0;
@@ -742,6 +755,31 @@ export function automationFlow({
         (status ? status.replace(/_/g, ' ') + ' · ' : '') + space + ' items',
         undefined,
         (unit?.progress ?? 0) / (type === 'excavator_01' ? 5 : 10)
+      );
+    }
+    const industry = planetIndustry(type);
+    if (industry) {
+      if (status === TARGET_MET) return reading('ready', 'Target met', industry.effect);
+      const { item: resource, quantity, activity, seconds } = industry;
+      const remaining = unit?.planetSeconds ?? 0;
+      const stock = unit?.stock[resource] ?? 0;
+      if (!remaining && stock < quantity) {
+        const delivery = incomingFreight(data, disabled, id, resource);
+        if (delivery) return delivery;
+        return {
+          ...blocked(
+            'Need ' + item(resource),
+            'Connect a belt, send a hauler or load from your pack.'
+          ),
+          need: { itemId: resource, quantity: quantity - stock },
+        };
+      }
+      return reading(
+        remaining ? 'running' : 'ready',
+        remaining ? activity : 'Supplied',
+        `${Math.ceil(remaining)} s prepaid · ${stock} ${item(resource)} in reserve`,
+        undefined,
+        remaining / seconds
       );
     }
     if (type === 'rover_pad_01') {

@@ -11,6 +11,7 @@ import {
   VertexBuffer,
   UniformBuffer,
 } from '@babylonjs/core';
+import { sunDirection } from './SunShadows';
 import { Cladding, type CoatingFinish } from './Cladding';
 import { toRaw } from 'vue';
 import type { QualityLevel } from '@/models/performance/QualityProfiles';
@@ -128,8 +129,18 @@ export function surfaceTile(grain: Grain) {
 class SurfaceLighting extends MaterialPluginBase {
   rim = false;
 
-  constructor(material: PBRMaterial) {
-    super(material, 'SurfaceLighting', 160, { TT_SURFACE_RIM: false }, true, true);
+  constructor(
+    material: PBRMaterial,
+    private readonly reflector: boolean
+  ) {
+    super(
+      material,
+      'SurfaceLighting',
+      160,
+      { TT_SURFACE_RIM: false, TT_SOLAR_MIRROR: false },
+      true,
+      true
+    );
     this.doNotSerialize = true;
   }
 
@@ -137,8 +148,9 @@ class SurfaceLighting extends MaterialPluginBase {
     return 'SurfaceLighting';
   }
 
-  prepareDefines(defines: MaterialDefines & { TT_SURFACE_RIM: boolean }) {
+  prepareDefines(defines: MaterialDefines & { TT_SURFACE_RIM: boolean; TT_SOLAR_MIRROR: boolean }) {
     defines.TT_SURFACE_RIM = this.rim;
+    defines.TT_SOLAR_MIRROR = this.reflector;
   }
 
   getCustomCode(stage: string) {
@@ -152,6 +164,16 @@ class SurfaceLighting extends MaterialPluginBase {
             finalIrradiance *= ttVisibility;
             finalRadianceScaled *= mix(1.0, ttVisibility, roughness);
           #endif
+        #endif
+        #ifdef TT_SOLAR_MIRROR
+          // A polished reflector samples the sky above the horizon and the
+          // darker ground below it. No screen-space feedback or animated UVs.
+          vec3 reflectedRay = reflect(-viewDirectionW, normalize(normalW));
+          float skyLight = smoothstep(-0.06, 0.22, reflectedRay.y);
+          float glow = max(0.0, dot(reflectedRay, -vec3(${sunDirection.asArray().join(',')})));
+          float haze = exp(-max(0.0, reflectedRay.y) * 3.4);
+          finalEmissive += vec3(0.67,0.46,0.2) * skyLight * (0.1 + haze * 0.55)
+                       + vec3(1.0,0.85,0.56) * (0.38 * pow(glow, 9.) + 2.6 * pow(glow, 190.));
         #endif
         #ifdef TT_SURFACE_RIM
           float ttGrazing = 1.0 - clamp(abs(dot(normalW, viewDirectionW)), 0.0, 1.0);
@@ -302,14 +324,17 @@ function tile(scene: Scene, grain: Grain) {
 
 export function detailSurface(
   source: PBRMaterial,
-  finish: Finish,
+  surface: Finish | 'reflector',
   tissue?: (scene: Scene) => Texture
 ) {
+  const finish = surface === 'reflector' ? 'glazing' : surface;
   const material = toRaw(source);
   const scene = toRaw(material.getScene());
   const entry = library(scene);
   if (entry.materials.has(material) || material.unlit || material.detailMap.texture) return;
-  const lighting = scene.getEngine().isWebGPU ? null : new SurfaceLighting(material);
+  const lighting = scene.getEngine().isWebGPU
+    ? null
+    : new SurfaceLighting(material, surface === 'reflector');
   const coating = exposed(finish);
   const plates = coating && lighting ? new Cladding(material, finish) : null;
   const detail = material.detailMap;

@@ -9,7 +9,8 @@ type Home = Pick<ProductionSite, 'blueprintId' | 'floorPlan'>;
 export const socketSizes = ['Small', 'Medium', 'Large'] as const;
 export type SocketSize = (typeof socketSizes)[number];
 const stature = { mushroom: 0.45, flower: 0.56, vine: 0.82, tree: 1.5 };
-export const indoorHeight = (genes: FlowerGenes) => stature[kindOf(genes)] * genes.size;
+export const indoorHeight = (genes: FlowerGenes) =>
+  (genes.pioneer === 'moss' ? 0.19 : stature[kindOf(genes)]) * genes.size;
 export function seedSize(genes: FlowerGenes): SocketSize {
   const height = indoorHeight(genes);
   return height <= 0.67 ? 'Small' : height <= 1.27 ? 'Medium' : 'Large';

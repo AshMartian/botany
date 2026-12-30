@@ -1,3 +1,4 @@
+import { airTerminal, carbonVault, solarMirror } from './PlanetIndustryModels';
 import {
   Color3,
   CreateBoxVertexData,
@@ -17,7 +18,7 @@ import { ROVER_WHEEL_RADIUS } from '@/services/RoverVisualMotion';
 import { ringSlots, type PlanterSpan } from '../biology/HomePlanters';
 
 type XYZ = [number, number, number];
-type Surface = 'enamel' | 'steel' | 'light' | 'leaf' | 'glass';
+type Surface = 'enamel' | 'steel' | 'light' | 'leaf' | 'glass' | 'mirror';
 const porcelain = '#e1dfd3',
   cool = '#a4b6be',
   ink = '#242e39',
@@ -907,6 +908,9 @@ export function buildWheels(root: TransformNode, prefix: string) {
 }
 
 const models = {
+  air_terminal: airTerminal,
+  carbon_vault: carbonVault,
+  solar_mirror: solarMirror,
   terrain_pad: foundation,
   wheel,
   excavator,
@@ -953,7 +957,12 @@ export function buildIndustrial(
     mesh.material = mat;
     mat.metallic = surface === 'steel' ? 0.68 : surface === 'enamel' ? 0.17 : 0;
     mat.roughness = surface === 'steel' ? 0.42 : 0.54;
-    if (surface === 'glass') {
+    if (surface === 'mirror') {
+      mat.metallic = 0.74;
+      mat.roughness = 0.18;
+      mat.emissiveColor = new Color3(0.065, 0.029, 0.008);
+      detailSurface(mat, 'reflector');
+    } else if (surface === 'glass') {
       mat.alpha = 0.21;
       mat.roughness = 0.18;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;

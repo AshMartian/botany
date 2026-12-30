@@ -37,11 +37,11 @@ export const useMaterialStore = defineStore('materials', {
       const global = WorldManager.toGlobal(foot?.position ?? Vector3.Zero());
       return { x: global.x, y: global.y, z: global.z };
     },
-    sources() {
+    sources(center?: WorldPoint) {
       return this.useStorage
         ? localStorageSites(
             useBuildingStore().placedBuildings,
-            this.center(),
+            center ?? this.center(),
             this.spatialOrigin(),
             useColonyStore().data.disabled
           )
@@ -173,7 +173,10 @@ export const useMaterialStore = defineStore('materials', {
         id: string;
         playerId: string;
         cost: Record<string, number>;
-        kit?: { stackId: string; blueprintId: string };
+        kit?: { stackId: string; blueprintId: string; recoveredFrom?: string };
+        center?: WorldPoint;
+        storageOnly?: boolean;
+        validate?: (production: ProductionDraft['production']) => string | null;
       },
       persist: () => Promise<void>,
       exists: (id: string) => Promise<boolean>
@@ -197,7 +200,9 @@ export const useMaterialStore = defineStore('materials', {
             if (!(await this.recoverConstructionInside(payment.playerId, exists, update)))
               return false;
             const paid = await update((draft) => {
-              payConstructionMaterials(draft, payment.cost, this.sources(), payment);
+              const blocked = payment.validate?.(draft.production);
+              if (blocked) throw new Error(blocked);
+              payConstructionMaterials(draft, payment.cost, this.sources(payment.center), payment);
               return (
                 'Construction paid directly from inventory and enabled Storage Zones within ' +
                 STORAGE_ACCESS_RADIUS +
