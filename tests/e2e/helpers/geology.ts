@@ -416,6 +416,60 @@ export async function inspectCave(
   }, fixture);
   await ready(page);
   const picture = await page.screenshot({ path: info.outputPath(name + '.png') });
+  const scatter = await page.evaluate(({ x, z }) => {
+    const scene = window.scene,
+      V = scene.activeCamera!.position.constructor as any,
+      R = scene.activeCamera!.getForwardRay(1).constructor as any;
+    const probes: { name: string; index: number; bottom: number; ground: number; gap: number }[] =
+      [];
+    for (const mesh of scene.meshes) {
+      if (!mesh.name.startsWith('outcrop_') || !mesh.hasThinInstances) continue;
+      const positions = mesh.getVerticesData('position')!;
+      const local = V.Zero();
+      for (let i = 0; i < positions.length; i += 3)
+        local.addInPlaceFromFloats(
+          positions[i] / (positions.length / 3),
+          positions[i + 1] / (positions.length / 3),
+          positions[i + 2] / (positions.length / 3)
+        );
+      for (const [index, instance] of (mesh as any).thinInstanceGetWorldMatrices().entries()) {
+        const matrix = instance.multiply(mesh.getWorldMatrix()),
+          point = V.TransformCoordinates(local, matrix);
+        if (Math.hypot(point.x - x, point.z - z) > 5.5) continue;
+        let bottom = Infinity,
+          top = -Infinity;
+        for (let i = 0; i < positions.length; i += 3) {
+          const p = V.TransformCoordinates(
+            new V(positions[i], positions[i + 1], positions[i + 2]),
+            matrix
+          );
+          bottom = Math.min(bottom, p.y);
+          top = Math.max(top, p.y);
+        }
+        const hit = scene.pickWithRay(
+          new R(new V(point.x, top + 5, point.z), new V(0, -1, 0), 100),
+          (m) =>
+            m.isEnabled() &&
+            m.isVisible &&
+            !!(m.metadata?.isTerrainChunk || m.metadata?.volumetricTerrain)
+        );
+        if (hit?.pickedPoint)
+          probes.push({
+            name: mesh.name,
+            index,
+            bottom,
+            ground: hit.pickedPoint.y,
+            gap: bottom - hit.pickedPoint.y,
+          });
+      }
+    }
+    return { checked: probes.length, maxGap: Math.max(0, ...probes.map((p) => p.gap)), probes };
+  }, result.engine);
+  fs.writeFileSync(
+    info.outputPath(name + '-scatter-support.json'),
+    JSON.stringify(scatter, null, 2)
+  );
+  expect(scatter.maxGap).toBeLessThan(0.2);
   if (name === 'other-chart') await intactShading(page, info, result.engine, picture);
   await page.evaluate(() => {
     const a = (window as any).__geoCamera;

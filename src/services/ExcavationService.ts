@@ -5,7 +5,7 @@ import {
   registerSavedGeology,
   geologyDiscoveries,
 } from '@/models/terrain/GeologyRegistration';
-import { geologyVoids } from '@/models/terrain/GeologyView';
+import { geologyVoids, geologyScatterOpenings } from '@/models/terrain/GeologyView';
 import { projectTerrain, PLANET_WIDTH } from '@/models/terrain/PlanetTopology';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import { ExcavationFallView } from './ExcavationFallView';
@@ -961,6 +961,7 @@ export class ExcavationService {
     const live = new Set<string>();
     const nativeTops = new Set<string>();
     const byMesh = new Map<Mesh, SavedVolumePatch[]>();
+    const scatterOpenings = new Map<Mesh, Map<string, { x: number; z: number; radius: number }>>();
     for (const patch of local) {
       const chunk = manager.loadedChunks.get(manager.getChunkKey(patch.chunkX, patch.chunkZ));
       const base = chunk?.getMesh();
@@ -993,6 +994,17 @@ export class ExcavationService {
         byMesh.set(base, group);
       }
       const voids = geologyVoids(state, patch, activeOreFrame(), this.surface);
+      const openings = scatterOpenings.get(base) ?? new Map();
+      for (const opening of geologyScatterOpenings(patch, voids)) {
+        const x = opening.x - patch.chunkX * manager.getChunkSize(),
+          z = opening.z - patch.chunkZ * manager.getChunkSize();
+        openings.set(`${opening.id}:${x.toFixed(4)}:${z.toFixed(4)}`, {
+          x,
+          z,
+          radius: opening.radius,
+        });
+      }
+      scatterOpenings.set(base, openings);
       const sig = JSON.stringify([patch, voids]);
       let entry = this.meshes.get(patch.key);
       const refreshNativeNormals = !entry || entry.signature !== sig || chunks !== this.lastChunks;
@@ -1184,6 +1196,21 @@ export class ExcavationService {
         }));
       }
       const original = this.originals.get(base)!;
+      // A new cut can open a previously covered sector without changing the
+      // native index footprint. Refresh scatter before that mask's fast path.
+      const openings = [...(scatterOpenings.get(base)?.values() ?? [])];
+      const oldOpenings: typeof openings | undefined = base.metadata?.excavationOpenings;
+      if (
+        !oldOpenings ||
+        oldOpenings.length !== openings.length ||
+        oldOpenings.some(
+          (p, i) =>
+            p.x !== openings[i].x || p.z !== openings[i].z || p.radius !== openings[i].radius
+        )
+      ) {
+        base.metadata ??= {};
+        base.metadata.excavationOpenings = openings;
+      }
       const footprint = patches
         .map((p) => [p.resolution, p.gridX, p.gridZ, p.nx, p.nz, +nativeTops.has(p.key)].join(','))
         .join('|');
@@ -1231,25 +1258,10 @@ export class ExcavationService {
         faceMap[i / 3] = indices.length / 3;
         indices.push(a, b, c);
       }
-      // Scatter is generated on the native height field. Only open cuts
-      // displace gravel and outcrops. A tunnel with cover leaves them alone.
-      const openings = new Map<string, { x: number; z: number; radius: number }>();
-      for (const patch of patches) {
-        const low = Math.min(...patch.heights);
-        for (const { id, axis, center, radius } of patch.cuts) {
-          if (axis || center.y + radius < low) continue;
-          openings.set(id, {
-            x: center.x - patch.chunkX * manager.getChunkSize(),
-            z: center.z - patch.chunkZ * manager.getChunkSize(),
-            radius,
-          });
-        }
-      }
       base.metadata = {
         ...base.metadata,
         volumeSourceIndices: original,
         volumeFaceMap: faceMap,
-        excavationOpenings: [...openings.values()],
       };
       base.setIndices(indices);
       this.cutFootprints.set(base, footprint);

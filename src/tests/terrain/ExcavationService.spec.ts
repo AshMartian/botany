@@ -22,6 +22,7 @@ import {
   VertexData,
 } from '@babylonjs/core';
 import TerrainChunk from '@/models/terrain/TerrainChunk';
+import { screeTransforms } from '@/models/terrain/Scree';
 import { buildTerrainMeshBuffers } from '@/models/terrain/HeightmapParser';
 import { clearVolumeKernelCache, initVolumeKernel } from '@/models/terrain/VolumeKernel';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -137,6 +138,94 @@ describe('ExcavationService real NullEngine integration', () => {
     clearVolumeKernelCache();
   });
 
+  it.each(['native', 'registered'] as const)(
+    'keeps %s opening scatter exclusions live across repeated cuts and JSON restore',
+    (frame) => {
+      const base = chunks.get('0:0')!.getMesh(),
+        positions = chunks.get('0:0')!.getMutablePositions();
+      const splat = new Uint8Array(64 * 64 * 4);
+      const scatter = (clearances = base.metadata?.excavationOpenings ?? []) =>
+        screeTransforms('0_0', positions, 17, splat, 64, clearances);
+      const initial = scatter(),
+        candidates = [];
+      for (let i = 0; i < initial.length; i += 16)
+        if (
+          initial[i + 12] >= 4 &&
+          initial[i + 12] <= 6 &&
+          initial[i + 14] >= 4 &&
+          initial[i + 14] <= 6
+        )
+          candidates.push({ x: initial[i + 12], z: initial[i + 14] });
+      expect(candidates.length).toBeGreaterThan(0);
+      const target = candidates[0],
+        production = useProductionStore();
+      if (frame === 'native') {
+        commit(target.x, -5, target.z, 1.5);
+        expect(scatter()).toEqual(initial); // A covered roof keeps its original stones.
+        commit(target.x, -0.5, target.z, 1.5); // Same native sector; footprint alone is unchanged.
+      } else {
+        const source = {
+          key: 'old-cap',
+          frame: 'north' as const,
+          chunkX: -1,
+          chunkZ: 0,
+          gridX: 12,
+          gridZ: 0,
+          resolution: 17,
+          origin: { x: -4, y: -32, z: 0 },
+          width: 8,
+          depth: 8,
+          nx: 9,
+          nz: 9,
+          heights: Array(81).fill(0),
+          cuts: [{ id: 'paid-open-sphere', center: { x: 0, y: -0.5, z: 4 }, radius: 1.5 }],
+          registration: {
+            version: 1 as const,
+            id: 'old-anchor',
+            origin: { x: 0, z: 4 },
+            geographic: { ...target },
+            surfaceY: 0,
+          },
+        };
+        production.data.excavation = {
+          ...newExcavation(),
+          patches: { [source.key]: source },
+          removedVolume: 17.25,
+          manualRemainder: 0.75,
+        };
+        sync();
+      }
+      const saved = JSON.stringify(production.data),
+        before = Array.from(initial),
+        after = Array.from(scatter());
+      expect(
+        base.metadata?.excavationOpenings?.some(
+          (p: { x: number; z: number; radius: number }) =>
+            Math.hypot(p.x - target.x, p.z - target.z) < 0.001 && p.radius >= 1.5
+        )
+      ).toBe(true);
+      expect(after.length).toBeGreaterThan(0);
+      expect(after.length).toBeLessThan(before.length);
+      const originals = new Set(
+        Array.from({ length: before.length / 16 }, (_, i) =>
+          before.slice(i * 16, i * 16 + 16).join(',')
+        )
+      );
+      for (let i = 0; i < after.length; i += 16)
+        expect(originals.has(after.slice(i, i + 16).join(','))).toBe(true);
+      const identity = base.metadata.excavationOpenings;
+      sync();
+      expect(base.metadata.excavationOpenings).toBe(identity);
+      production.data = JSON.parse(saved);
+      sync();
+      expect(Array.from(scatter())).toEqual(after);
+      expect(JSON.stringify(production.data)).toBe(saved);
+      production.data.excavation = newExcavation();
+      sync();
+      expect(base.metadata.excavationOpenings).toBeUndefined();
+    }
+  );
+
   it('charges the manual arm, cuts once, changes pitch at the same mouth and preserves the cave after reload', () => {
     const anchor = { x: 7, y: 0, z: 4 };
     const site = {
@@ -206,7 +295,10 @@ describe('ExcavationService real NullEngine integration', () => {
     const stroke = service.automateWork(site, work, true);
     expect(stroke.worked).toBe(true);
     expect(work.excavation!.removedVolume).toBeGreaterThan(0);
-    const spoil = Object.values(work.excavation!.autoRemainder ?? {}).reduce((sum, n) => sum + n, 0);
+    const spoil = Object.values(work.excavation!.autoRemainder ?? {}).reduce(
+      (sum, n) => sum + n,
+      0
+    );
     expect(spoil + (stroke.itemReady ? REGOLITH_VOLUME : 0)).toBeCloseTo(
       work.excavation!.removedVolume,
       6

@@ -5,6 +5,34 @@ import { geologyBounds, geologyPoint, type GeologyRecord } from './GeologyRegist
 import type { VolumePoint, VolumeVoid } from './VolumeTypes';
 
 export type GeologySurface = (x: number, z: number) => number | undefined;
+
+/** Cosmetic native scatter must not bridge an opening in a registered view.
+ * Keep covered tunnels untouched; this changes no cut, mesh or resource stock. */
+export function geologyScatterOpenings(target: SavedVolumePatch, voids: readonly VolumeVoid[]) {
+  const openings: { id: string; x: number; z: number; radius: number }[] = [];
+  for (const view of [{ patch: target, origin: target.origin, angle: 0 }, ...voids]) {
+    const low = Math.min(...view.patch.heights),
+      c = Math.cos(view.angle),
+      s = Math.sin(view.angle);
+    for (const cut of view.patch.cuts) {
+      const axis = cut.axis;
+      const top = axis
+        ? Math.abs(axis.y) +
+          (cut.radius * Math.hypot(axis.x, axis.z)) / (Math.hypot(axis.x, axis.y, axis.z) || 1)
+        : cut.radius;
+      if (cut.center.y + top < low) continue;
+      const dx = cut.center.x - view.patch.origin.x,
+        dz = cut.center.z - view.patch.origin.z;
+      openings.push({
+        id: cut.id,
+        x: view.origin.x + c * dx + s * dz,
+        z: view.origin.z - s * dx + c * dz,
+        radius: cut.radius + (axis ? Math.hypot(axis.x, axis.z) : 0),
+      });
+    }
+  }
+  return openings;
+}
 export function viewPoint(
   point: VolumePoint,
   record: GeologyRecord,

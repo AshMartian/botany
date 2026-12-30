@@ -179,6 +179,30 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       );
     }, id);
   const before = await snapshot();
+  // The contextual glance follows the player's own gaze, independently of
+  // the declared review camera. Look away normally before framing the work.
+  const viewport = page.viewportSize()!;
+  const start = { x: viewport.width * 0.85, y: viewport.height * 0.65 };
+  const end = { x: viewport.width * 0.5, y: start.y };
+  if (info.project.use.hasTouch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ ...start, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...end, id: 1 }],
+    });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down({ button: 'right' });
+    await page.mouse.move(end.x, end.y, { steps: 8 });
+    await page.mouse.up({ button: 'right' });
+  }
+  await expect(page.getByTestId('machine-glance')).toBeHidden();
   // The first working frame proves arm motion, not the resulting excavation.
   // Observe the actual paused cuts from a declared review-camera fixture;
   // aiming at the workface keeps the contextual machine card off that result.
