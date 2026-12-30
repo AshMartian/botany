@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 const baseURL = process.env.LIVE_MAP_QA_URL;
 if (!baseURL) throw new Error('LIVE_MAP_QA_URL must identify a frozen, already-served build. No source server is started.');
 const outputDir = process.env.LIVE_MAP_QA_OUTPUT;
-if (!outputDir?.startsWith('/mnt/sammy/code/.codex-terraform-qa-20261227/')) throw new Error('LIVE_MAP_QA_OUTPUT must explicitly name the external QA volume.');
+if (!outputDir || !['/mnt/sammy/code/.codex-terraform-qa-20261227/', '/mnt/sammy/code/.codex-map-cold-20261227/'].some(root => outputDir.startsWith(root))) throw new Error('LIVE_MAP_QA_OUTPUT must explicitly name the external QA volume.');
 export default defineConfig({
   testDir: './tests/e2e', testMatch: 'live-map.spec.ts', workers: 1, fullyParallel: false,
   timeout: 180_000, expect: { timeout: 30_000 }, outputDir,

@@ -1,0 +1,25 @@
+# Map opening and detail retention
+
+This milestone fixes useful-detail eviction and a cold WebGL backing-buffer reset. It preserves source coordinates, terrain authority, antialiasing, 96-segment globe geometry, 64/128/256 refinement and the selected render scale. No other development lane is paused for validation.
+
+Surface and globe refinement now retain useful visible and pending resolution per world unit. Small movement no longer requires all nine adapter entries to be cached before retaining detail. Useful requests finish before an upgrade; offscreen entries are evicted before visible detail. Visible parent imagery remains composed while a new LOD loads. The surface retains at most sixteen entries and the globe at most nine GPU patches; globe retirement happens before replacement allocation. Actual painter-order telemetry backs the fixed-world-region tests.
+
+Real terrain and layer changes still invalidate imagery. A stale globe patch is disabled until fresh data is accepted, so an old fine child cannot cover a corrected parent or an unavailable-surface mask. Failed or missing fine upgrades do not start an automatic retry loop. Unavailable top surfaces remain opaque and do not reveal an old roof through a fade.
+
+The new canvas is sized to Babylon's initial CSS/device-ratio calculation before Engine obtains its WebGL context. Babylon's constructor then sees the final backing size and skips resetting it after context creation. Normal later viewport resizing remains enabled. The overview also coalesces repeated redraw callbacks into one frame, and replacing an existing globe patch does not fade back to the blurry overview. Bounded startup counters retain engine, mesh, texture, starfield and upload attribution plus first-frame latency.
+
+## Saved-build evidence
+
+The matched source base is local main `f912285cbd4740d5710f5433a45e7f74ae3efd64`; candidate runtime is `77da760a7f5298a59ae5691f0fc8dc62ee4a9eb3`. Both production artifacts are saved under `/mnt/sammy/code/.codex-map-cold-20261227/`. The baseline was copied from its verified release directory, rather than a mutable live URL. App resources and dependencies are unchanged.
+
+Two native desktop diagnostic observations independently verified ANGLE/NVIDIA RTX 3060. The baseline assigned width and height after WebGL context creation; the width assignment took about 152.8 ms and height 1.4 ms in that observation. The candidate assigned both before context creation, each below the observation clock resolution, and made no after-context assignments. Both final buffers were 633×446 for the same 950×668.953 CSS canvas at Low. Context creation was about 5.6 ms baseline and 18.3 ms candidate; synchronous API timings do not measure GPU completion. Sampling/instrumentation and concurrent host work preclude a normalized speedup claim. Full raw API/profile reports remain in `qa/baseline-f912-cold/` and `qa/candidate-r1-cold/`. The earlier R9 attribution report did not independently verify hardware and is retained separately without relabelling.
+
+## Correctness and remaining budget
+
+The navigation run passed 230 cases before the final two review fixes; the targeted globe/mask/geometry rerun passed thirteen after those fixes, and integrated project types and targeted root lint pass. Engine tests fail without the pre-context size assignments and pass with them. The actual-method globe cases fail with the previous motion/dirty/retry behavior and pass with the fixes. Surface cases cover one-unit panning, useful pending work, lower-result upgrades, dirty refresh, drawn parent fallback and the cache bound.
+
+Eight production view/retention cases pass, covering mouse and DPR-2 touch at native and page-CPU 4.2 rates. Nine fixed world anchors are checked through small movement and actual cross-LOD zoom using visibly composed source density, not cache residency. The owned-shovel Dig/F edit and exact durable height/RGBA reload case also passes on the same artifact. Its original failed text selector is retained in `functional-r1/`: the modern action renders an icon and accessible button label. The corrected test uses that same Dig button's accessible name; physical reach, ordinary F input and exact persistence assertions are unchanged.
+
+Cold phase maxima in the retention observations were 194.4 ms desktop native, 132 ms phone native, 291.6 ms desktop page-CPU 4.2 and 423.7 ms phone page-CPU 4.2. Warm pan/zoom phase maxima were below 100 ms in those observations. These functional runs are host-concurrent diagnostics. They do not clear the complete cold-opening 250 ms budget under CPU throttling and do not qualify a global FPS baseline. A following small initialization milestone will separate the remaining synchronous globe setup work across paint opportunities while retaining visual quality.
+
+The fixed-input v2 comparison's CPU-reference, foreground/frame-clock, host-activity, cleanup, raw-evidence and performance gates remain unchanged. Page CPU throttling does not emulate an A16 GPU, worker throttling, Safari or thermal behavior. No physical-device certification or baseline promotion is claimed.

@@ -1,4 +1,6 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
+import { referenceAnchors, retentionFailures } from '../../scripts/qa/map-retention-evidence.mjs';
+import { installMapColdDiagnostic, markMapColdPhase, finishMapColdDiagnostic } from '../../scripts/qa/map-cold-diagnostic.mjs';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 
 // Synthetic hashed terrain isolates network variance. No runtime grants, teleports,
@@ -117,9 +119,9 @@ async function terrainRecords(page: Page) {
       .filter(chunk => chunk.vertices.length || chunk.splats.length).sort((a, b) => a.key.localeCompare(b.key));
   });
 }
-async function pan(page: Page, touch: boolean) {
+async function pan(page: Page, touch: boolean, fraction = .2) {
   const r = (await page.locator('.surface-survey canvas').boundingBox())!;
-  const from = { x: r.x + r.width * .45, y: r.y + r.height * .55 }, to = { x: r.x + r.width * .65, y: r.y + r.height * .6 };
+  const from = { x: r.x + r.width * .45, y: r.y + r.height * .55 }, to = { x: r.x + r.width * (.45 + fraction), y: r.y + r.height * (fraction === .2 ? .6 : .55) };
   if (touch) {
     const cdp = await page.context().newCDPSession(page);
     let active = false;
@@ -225,7 +227,7 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
     const digMode = page.getByRole('button', { name: 'Dig', exact: true });
     await digMode.click();
     await expect(digMode).toHaveAttribute('aria-pressed', 'true');
-    const digPrompt = page.getByText(/^Dig · \+\d+ /).first();
+    const digPrompt = page.getByRole('button', { name: /^Dig · \+\d+ / }).first();
     const viewport = page.viewportSize()!; await page.mouse.click(viewport.width * .6, viewport.height * .5);
     const aimHistory: any[] = [];
     let aim = await shovelAim(page), lockedY = viewport.height * .5;
@@ -278,4 +280,121 @@ test('@edit owned pre-Play shovel: normal Dig/F changes live map height and surv
     await page.screenshot({ path: info.outputPath('reloaded-scoop-map.png') });
     expect(errors).toEqual([]);
   } finally { await host.cdp.detach(); }
+});
+
+// Fixed world regions, actual painter-order draws, no screenshots in this capture.
+test('@view @retention sharpened base regions survive small pan and cross-LOD zoom', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await enter(page, String(info.project.metadata.quality));
+  const host = await fingerprint(page, info);
+  await installMapColdDiagnostic(page);
+  try {
+    await markMapColdPhase(page, 'open');
+    const surface = await openSurface(page);
+    await expect(surface).toHaveAttribute(
+      'data-map-refinement',
+      String(info.project.metadata.finalStage)
+    );
+    await frames(page, 16);
+    const read = () =>
+      surface.locator('canvas').evaluate((c: any) => {
+        const getter = c.liveMapDiagnostics;
+        const d = typeof getter === 'function' ? getter() : getter;
+        if (!Array.isArray(d?.renderedTiles))
+          throw Error('Actual renderedTiles diagnostics required; resident cache is insufficient');
+        return { renderedTiles: d.renderedTiles, requestEpoch: d.diagnostics?.requestEpoch };
+      });
+    const base = {
+      x: Number(await surface.getAttribute('data-player-x')),
+      z: Number(await surface.getAttribute('data-player-z')),
+    };
+    const span = Number(await surface.getAttribute('data-detail-span'));
+    const initial = await read(),
+      anchors = referenceAnchors(initial.renderedTiles, base, span * 0.025),
+      evidence: any[] = [];
+    const measureMotion = async (label: string, action: () => Promise<void>) => {
+      await page.evaluate(() => {
+        const w = window as any,
+          rows: any[] = [];
+        let raf = 0,
+          running = true;
+        const tick = () => {
+          if (!running) return;
+          const c = document.querySelector('.surface-survey canvas') as any;
+          const g = c?.liveMapDiagnostics,
+            d = typeof g === 'function' ? g() : g;
+          if (rows.length < 256)
+            rows.push({ at: performance.now(), renderedTiles: d?.renderedTiles ?? [] });
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+        w.__MAP_RETENTION_MOTION__ = {
+          stop: () => {
+            running = false;
+            cancelAnimationFrame(raf);
+            delete w.__MAP_RETENTION_MOTION__;
+            return rows;
+          },
+        };
+      });
+      let rows: any[] = [];
+      try {
+        await action();
+        await frames(page, 24);
+      } finally {
+        rows = await page.evaluate(() => (window as any).__MAP_RETENTION_MOTION__?.stop() ?? []);
+      }
+      expect(rows.length).toBeGreaterThan(0);
+      for (const state of rows) {
+        const failures = retentionFailures(state.renderedTiles, anchors);
+        evidence.push({ label, ...state, failures });
+        expect(
+          failures,
+          `${label}: useful detail at fixed base anchors must remain visibly composed`
+        ).toEqual([]);
+      }
+    };
+    await markMapColdPhase(page, 'small-pan');
+    await measureMotion('small-pan', () => pan(page, !!info.project.use.hasTouch, 0.04));
+    await markMapColdPhase(page, 'cross-lod-out');
+    const oldLod = await surface.getAttribute('data-map-lod');
+    let zoomSteps = 0;
+    await measureMotion('cross-lod-out', async () => {
+      do {
+        await page.getByRole('button', { name: 'Zoom out on surface' }).click();
+        zoomSteps++;
+      } while ((await surface.getAttribute('data-map-lod')) === oldLod && zoomSteps < 4);
+    });
+    expect(
+      await surface.getAttribute('data-map-lod'),
+      'Workload must actually cross a LOD boundary'
+    ).not.toBe(oldLod);
+    await markMapColdPhase(page, 'cross-lod-return');
+    await measureMotion('cross-lod-return', async () => {
+      for (let i = 0; i < zoomSteps; i++)
+        await page.getByRole('button', { name: 'Zoom in on surface' }).click();
+    });
+    budgets(await snapshot(page));
+    expect(errors).toEqual([]);
+    await info.attach('fixed-base-retention', {
+      body: JSON.stringify({
+        anchors,
+        initial,
+        evidence,
+        scope:
+          'Functional touch/mouse composition proof; actual rendered texel density, not lit-PBR perceptual sharpness or timing acceptance',
+      }),
+      contentType: 'application/json',
+    });
+  } finally {
+    const cold = await finishMapColdDiagnostic(page);
+    await info.attach('phase-marked-cold-diagnostic', {
+      body: JSON.stringify(cold),
+      contentType: 'application/json',
+    });
+    await host.cdp.detach();
+  }
 });
