@@ -1,3 +1,4 @@
+import { buildUndoIssue } from '@/models/machines/ConstructionHistory';
 import { it, expect } from 'vitest';
 import { advanceProduction, newProduction, unitFor } from '@/models/machines/Production';
 import {
@@ -82,11 +83,14 @@ it('protects the sleeping destination and releases both ends when stopped', () =
   expect(storageTargets(s, b.id)).toMatchObject([{ owner: a.id, item: 'wire', target: 5 }]);
   expect(goalRemovalBlock(s, a.id)).toBeTruthy();
   expect(goalRemovalBlock(s, b.id)).toBeTruthy();
+  expect(buildUndoIssue(s, b.id)).toMatch(/storage target/);
   stopGoal(s, a.id);
+  expect(bench.status).not.toBe('Monitoring storage');
   depot.stock.wire = 0;
   tick();
   expect(goalRemovalBlock(s, a.id)).toBeUndefined();
   expect(goalRemovalBlock(s, b.id)).toBeUndefined();
+  expect(buildUndoIssue(s, b.id)).toBe('');
   expect(bench.batches).toBeFalsy();
 });
 

@@ -3,11 +3,17 @@ import { captureUi, countUiClicks } from './helpers/uiAudit';
 
 test.use({ hasTouch: true });
 test('a standing Wire target wakes up after a storage withdrawal', async ({ page }, info) => {
+  // Two real powered batches plus belt travel and device-size changes.
+  test.setTimeout(180_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/?quality=low');
   await page.locator('.play .button').first().tap();
-  await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+  await page.waitForFunction(
+    () => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned,
+    undefined,
+    { timeout: 30000 }
+  );
   await expect(page.locator('#loading_overlay')).toBeHidden();
   const bench = await page.evaluate(async () => {
     const base = '/src/stores/';
@@ -162,6 +168,7 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
   await button('Stop restocking').tap();
   await expect(panel).toHaveCount(0);
   await expect(orders.getByText(/Restocking stopped/)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('Monitoring storage', { exact: true })).toHaveCount(0);
   await captureUi(page, info, 'stopped.png');
   expect(errors).toEqual([]);
 });

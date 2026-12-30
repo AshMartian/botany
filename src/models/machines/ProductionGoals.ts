@@ -86,7 +86,11 @@ export function goalRemovalBlock(state: ProductionState, id: string) {
 }
 export function stopGoal(state: ProductionState, owner: string) {
   const unit = state.units[owner];
-  if (unit) delete unit.goal;
+  if (unit) {
+    if (unit.goal?.storage && !unit.batches && unit.status === 'Monitoring storage')
+      unit.status = 'Select recipe and batches';
+    delete unit.goal;
+  }
   for (const u of Object.values(state.units)) {
     if (u.supplyFor === owner) {
       releaseIdleOrder(u);
