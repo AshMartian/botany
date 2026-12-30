@@ -10,7 +10,7 @@ test.use({
 test('pins and pickers share a live quote with exact shortages, storage and one save', async ({
   page,
 }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/mars/patch_*.raw', (r) =>
@@ -184,5 +184,33 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       timeout: 30000,
     });
   }
+  await button('Resume').tap();
+  await expect.poll(async () => (await beltState()).paused).toBe(false);
+  await world.getByLabel('Cargo').tap();
+  await page.keyboard.press('Escape');
+  expect(await beltState()).toMatchObject({ auto: false, item: 'wire', paused: false });
+  await chooseOption(world.getByLabel('Cargo'), '__auto__');
+  const delivery = await page.evaluate(async ({ source, dest }) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const p = stores.get('production');
+    await p.transact(({ production }: any) => {
+      production.units[source].stock = { iron: 2, wire: 2 };
+      production.units[dest] = { stock: {}, batches: 0, progress: 0 };
+      return '';
+    });
+    for (let i = 0; i < 16 && !(p.data.units[dest]?.stock.iron > 0); i++) {
+      while (p.busy) await new Promise((resolve) => setTimeout(resolve, 10));
+      await p.tick();
+    }
+    return {
+      from: p.data.units[source].stock,
+      to: p.data.units[dest]?.stock,
+      line: p.data.lines.find((line: any) => line.id === 'test-auto-belt'),
+    };
+  }, ids);
+  expect(delivery.line).toMatchObject({ auto: true, paused: false });
+  expect(delivery.to.iron, JSON.stringify(delivery)).toBeGreaterThan(0);
+  expect(delivery.from.iron, JSON.stringify(delivery)).toBeLessThan(2);
   expect(errors).toEqual([]);
 });
