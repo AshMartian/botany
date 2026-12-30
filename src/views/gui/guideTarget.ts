@@ -147,6 +147,7 @@ export function pointToObjective(goal: QuestObjective) {
         draft + '[data-ready-to-start="true"] ' + queue + ':enabled',
         '.order-suggestion:enabled',
         orders + ' [data-testid="other-orders"][aria-expanded="false"]:enabled',
+        orders + ' [data-testid="batch-orders"]:enabled',
         '[role="listbox"][aria-label="Building task"] [role="option"][data-value="orders"]',
         '[role="listbox"][aria-label="Automatic recipe"] [role="option"]' + recipe,
       ],

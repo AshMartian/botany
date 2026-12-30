@@ -700,6 +700,10 @@ export function advanceHaulJob(
     destination.capacity - size(destination)
   );
   if (quantity <= 0) {
+    if (context.pickupLimit === 0) {
+      vehicle.status = 'Waiting for delivery demand or space';
+      return 0;
+    }
     vehicle.status =
       (source.stock[context.itemId] ?? 0) > 0
         ? 'Delivery buffer full · pickup paused'

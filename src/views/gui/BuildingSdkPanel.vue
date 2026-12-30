@@ -10,6 +10,7 @@ import {
 } from '@/models/machines/MachineSDK';
 import { surveySite } from '@/models/machines/Irrigation';
 import { useColonyStore } from '@/stores/colonyStore';
+import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -20,6 +21,16 @@ const props = withDefaults(
 const machines = useMachineStore(),
   production = useProductionStore(),
   colony = useColonyStore();
+const inspector = useBuildingInspectorStore();
+const productionStatus = computed(() => {
+  const unit = production.data.units[props.site.id];
+  if (
+    unit?.status === 'Select recipe and batches' &&
+    (unit.goal?.storage || inspector.session(props.site.id).stockMode)
+  )
+    return '';
+  return unit?.status;
+});
 const def = computed(() => definitionForSite(props.site));
 const actions = computed(() =>
   def.value.widgets
@@ -83,8 +94,8 @@ async function act(id: string) {
         Buried ice · {{ water.left.toFixed(1) }} / {{ water.capacity }} L. Extraction requires
         power; depleted lenses do not refill.
       </p>
-      <p v-if="mode === 'overview' && production.data.units[site.id]?.status" role="status">
-        {{ production.data.units[site.id]?.status }}
+      <p v-if="mode === 'overview' && productionStatus" role="status">
+        {{ productionStatus }}
       </p>
     </template>
     <template v-if="mode !== 'power'">

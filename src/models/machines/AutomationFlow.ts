@@ -497,10 +497,19 @@ export function automationFlow({
       if (unit?.queueSlot === -1)
         return reading('paused', 'Orders paused', 'Open the Replicator queue to resume an order.');
       const goal = unit?.goal;
-      if (goal?.remaining && goal.status) {
+      if (
+        (goal?.remaining || goal?.storage) &&
+        goal.status &&
+        (!unit.batches || unit.supplyFor === id)
+      ) {
         if (goal.blocked) return blocked('Goal blocked', goal.status);
-        if (!unit.batches || unit.supplyFor === id)
-          return reading('running', 'Goal active', goal.status);
+        if (
+          goal.storage &&
+          !goal.remaining &&
+          !goal.routes.some((route) => route.from === id && route.amount > 0)
+        )
+          return reading('ready', 'Stocked', goal.status);
+        return reading('running', 'Goal active', goal.status);
       }
       // Bay orders share a buffer. Allocate in slot order, on a private copy,
       // so two bays cannot both claim the same inputs.
