@@ -45,8 +45,8 @@
           ref="planetCanvas"
           class="planet-canvas atlas-map-layer"
           :class="{
-            'is-active': mode === 'planet',
-            'is-backdrop': mode === 'surface' && !surfaceCovered,
+            'is-active': mode === 'planet' && !renderError,
+            'is-backdrop': mode === 'surface' && rendererReady && !surfaceCovered,
           }"
           :aria-hidden="mode !== 'planet'"
           :tabindex="mode === 'planet' ? 0 : -1"
@@ -83,7 +83,7 @@
           @zoom="zoomFactor"
           @viewchange="surveyViewChanged"
         />
-        <div v-if="mode === 'planet'" class="planet-caption">
+        <div v-if="mode === 'planet' && !renderError" class="planet-caption">
           <span class="eyebrow"
             >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
           >
@@ -592,6 +592,7 @@ async function enterSurvey(point: MapPoint, span: number, automatic = false): Pr
     renderError.value = 'The surface survey could not draw on this device.';
     return;
   }
+  renderError.value = '';
   // Establish the incoming layer's first painted layout before changing its opacity.
   planetCanvas.value?.getBoundingClientRect();
   if (fadeMs)

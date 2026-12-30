@@ -136,10 +136,15 @@ it('disarms a failed renderer so the 2D fallback and close/reopen do not touch d
   });
   reject(new Error('Deferred allocation failed'));
   await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
+  expect(view.container.querySelector('.planet-canvas')?.classList.contains('is-active')).toBe(
+    false
+  );
+  expect(view.queryByText('One planet. Every place you build.')).toBeNull();
   await fireEvent.click(view.getByRole('button', { name: 'Open surface survey' }));
   await waitFor(() =>
     expect(view.getByTestId('fallback-surface').getAttribute('aria-hidden')).toBe('false')
   );
+  expect(view.queryByRole('alert')).toBeNull();
   expect(renderer.getGroundView).not.toHaveBeenCalled();
   expect(renderer.setGroundView).not.toHaveBeenCalled();
   view.unmount();
