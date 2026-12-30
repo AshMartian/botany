@@ -90,7 +90,7 @@ it('uses the drone target for maintenance without switching the open machine', a
   const repair = vi.spyOn(p, 'repair').mockResolvedValue(true);
   unitFor(p.data, 'station').condition = 80;
   const { ui, select } = await mount('excavator_01');
-  expect(ui.getByTestId('save-excavator-resource-target')).toBeTruthy();
+  expect(ui.getByRole('combobox', { name: 'Collection target' })).toBeTruthy();
   await select('service');
   expect(repair).not.toHaveBeenCalled();
   await fireEvent.click(ui.getByText(/Repair \+25/));

@@ -26,6 +26,7 @@ const props = withDefaults(
     options: IconSelectOption[];
     placeholder?: string;
     disabled?: boolean;
+    busy?: boolean;
   }>(),
   { placeholder: 'Choose an option', disabled: false }
 );
@@ -83,7 +84,7 @@ function move(delta: number) {
   reveal();
 }
 async function show(last = false) {
-  if (props.disabled) return;
+  if (props.disabled || props.busy) return;
   query.value = '';
   open.value = true;
   active.value = filtered.value.findIndex(
@@ -167,7 +168,7 @@ watch(query, () => {
   move(1);
 });
 watch(
-  () => props.disabled,
+  () => props.disabled || props.busy,
   (value) => {
     if (value) close();
   }
@@ -206,6 +207,8 @@ onBeforeUnmount(() => {
       :aria-controls="id + '-options'"
       :aria-activedescendant="open && active >= 0 ? id + '-option-' + active : undefined"
       :disabled="disabled"
+      :aria-busy="busy || undefined"
+      :aria-disabled="busy || undefined"
       @click="open ? close() : show()"
       @keydown="keydown"
       @keyup.stop

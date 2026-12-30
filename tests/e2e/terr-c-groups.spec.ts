@@ -1,14 +1,28 @@
-import { test, expect } from '@playwright/test';
+import { writeFile } from 'node:fs/promises';
+import { captureUi, countUiClicks } from './helpers/uiAudit';
+import { test, expect, type Locator } from '@playwright/test';
 
-test.use({ viewport: { width: 906, height: 566 }, hasTouch: true });
+// Preserve the landscape touch fixture outside dedicated review projects.
+test.use({
+  viewport: async ({}, use, info) => {
+    await use(
+      info.project.metadata.uiAudit ? info.project.use.viewport! : { width: 906, height: 566 }
+    );
+  },
+  hasTouch: async ({}, use, info) => {
+    await use(info.project.use.hasTouch ?? true);
+  },
+});
 test('Terr-C drains reachable veins of one selected resource without another order', async ({
   page,
+  hasTouch,
 }, info) => {
   test.setTimeout(120000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/?quality=low');
-  await page.locator('.play .button').first().tap();
+  const activate = (control: Locator) => (hasTouch ? control.tap() : control.click());
+  await activate(page.locator('.play .button').first());
   await page.waitForFunction(() => {
     const s = (window as any).__GAME_DEBUG__?.getState();
     return s?.isPlayerSpawned && !s.isWorldLoading;
@@ -67,6 +81,7 @@ test('Terr-C drains reachable veins of one selected resource without another ord
         ore.loose[row.d.id] = left * core.ORE_VOLUME_PER_UNIT;
       }
       production.ore = ore;
+      production.units[id] = { stock: {}, batches: 0, progress: 1 };
       return '';
     });
     if (!ok) throw Error(p.message);
@@ -80,6 +95,7 @@ test('Terr-C drains reachable veins of one selected resource without another ord
       const unit = state.units[id];
       return {
         target: unit?.oreDepositId,
+        progress: unit?.progress,
         stock: unit?.stock.iron_ore ?? 0,
         first: state.ore.deposits[first].spent,
         second: state.ore.deposits[second].spent,
@@ -88,21 +104,82 @@ test('Terr-C drains reachable veins of one selected resource without another ord
     }, fixture);
   const panel = page.getByTestId('excavator-work-panel');
   const target = panel.getByRole('combobox', { name: 'Collection target' });
-  await target.tap();
+  if (info.project.metadata.uiAudit) await captureUi(page, info, 'collection-entry.png');
+  await target.scrollIntoViewIfNeeded();
+  await expect(target).toBeInViewport();
+  const clicks = await countUiClicks(page);
+  const inputs: string[] = [];
+  const step = async (name: string, control: Locator) => {
+    await activate(control);
+    inputs.push(name);
+  };
+  await step('Open collection target', target);
   const rows = page.getByRole('option', { name: /Iron Ore/ });
   await expect(rows).toHaveCount(1);
   await expect(rows).toContainText('3 left · 2 reachable veins');
-  await page.screenshot({ path: info.outputPath('grouped-ore.png') });
-  await rows.tap();
-  await panel.getByTestId('save-excavator-resource-target').tap();
-  await expect.poll(read).toMatchObject({ target: fixture.first, stock: 0 });
-  await page.getByRole('button', { name: 'Resume building', exact: true }).tap();
+  await expect(rows).toContainText('Restarts cycle');
+  await captureUi(page, info, 'grouped-ore.png');
+  await step('Choose Iron Ore', rows);
+  await expect(panel.getByRole('button', { name: /save collection target/i })).toHaveCount(0);
+  await expect(target).toBeFocused();
+  await expect.poll(read).toMatchObject({ target: fixture.first, stock: 0, progress: 0 });
+  await expect(target).toContainText('Iron Ore');
+  await expect(target).toHaveAttribute('aria-expanded', 'false');
+  if (info.project.metadata.uiAudit) await captureUi(page, info, 'collection-applied.png');
+  const count = await clicks.count();
+  expect(count).toBe(2);
+  await step('Resume building', page.getByRole('button', { name: 'Resume building', exact: true }));
   await expect
     .poll(read, { timeout: 30000 })
     .toMatchObject({ target: fixture.second, stock: 1, first: 48, second: 46 });
   await expect(target).toContainText('2 left · 1 reachable vein');
-  await page.screenshot({ path: info.outputPath('next-vein.png') });
+  await captureUi(page, info, 'next-vein.png');
   await expect.poll(read, { timeout: 45000 }).toMatchObject({ stock: 3, first: 48, second: 48 });
-  await expect(panel.getByTestId('excavator-target-hint')).toContainText('exhausted');
+  await expect(panel.getByTestId('excavator-target-hint')).toContainText('Switch resources');
+  const toProduce = await clicks.count();
+  expect(toProduce).toBe(3);
+  if (info.project.metadata.uiAudit) {
+    await captureUi(page, info, 'collection-exhausted.png');
+    const output = await read();
+
+    await step('Open collection target', target);
+    await step('Choose Local regolith', page.getByRole('option', { name: /Local regolith/ }));
+    await expect(target).toHaveAttribute('data-value', '');
+    await expect.poll(async () => (await read()).target).toBeUndefined();
+    expect((await read()).stock).toBe(3);
+    await captureUi(page, info, 'collection-return.png');
+    const toCorrect = (await clicks.count()) - toProduce;
+    expect(toCorrect).toBe(2);
+    if (hasTouch) {
+      const restart = panel.getByRole('button', { name: 'Restart quarry' });
+      await expect(restart).toBeInViewport({ ratio: 1 });
+      expect(
+        await restart.evaluate((button) => {
+          const box = button.getBoundingClientRect();
+          return button.contains(document.elementFromPoint(box.x + box.width / 2, box.bottom - 1));
+        })
+      ).toBe(true);
+    }
+    await step('Inspect output', page.getByRole('tab', { name: 'Inventory', exact: true }));
+    const ore = page.getByTestId('stock-here-iron_ore');
+    await expect(ore).toBeVisible();
+    await expect(ore).toHaveAccessibleName(/Iron Ore · 3\b/);
+    await captureUi(page, info, 'inventory.png');
+    const result = {
+      start: 'Seeded paused Terr-C, Operate open, collection picker scrolled into view',
+      device: hasTouch ? 'tap' : 'click',
+      viewport: page.viewportSize(),
+      inputs: inputs.slice(0, toProduce),
+      inputsToApply: count,
+      inputsToProduce: toProduce,
+      output,
+      returnToRegolith: inputs.slice(toProduce, toProduce + toCorrect),
+      inspectOutput: (await clicks.count()) - toProduce - toCorrect,
+      inputsToReturn: toCorrect,
+      ironRetained: (await read()).stock,
+    };
+    await writeFile(info.outputPath('collection-actions.json'), JSON.stringify(result, null, 2));
+  }
+  await clicks.stop();
   expect(errors).toEqual([]);
 });

@@ -77,3 +77,26 @@ export async function captureUi(page: Page, info: TestInfo, name: string, qualit
   }
   await page.screenshot({ path: info.outputPath(name), quality });
 }
+
+// Count trusted pointer activations from the visible control to the verified effect.
+// A tap emits both touch and click events. Count just the click, never field contents.
+export async function countUiClicks(page: Page) {
+  const counter = await page.evaluateHandle(() => {
+    let clicks = 0;
+    const onClick = (event: MouseEvent) => {
+      if (event.isTrusted && event.detail > 0) clicks++;
+    };
+    window.addEventListener('click', onClick, true);
+    return {
+      count: () => clicks,
+      stop: () => window.removeEventListener('click', onClick, true),
+    };
+  });
+  return {
+    count: () => counter.evaluate((state) => state.count()),
+    async stop() {
+      await counter.evaluate((state) => state.stop());
+      await counter.dispose();
+    },
+  };
+}

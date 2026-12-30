@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Actual-host paid-save continuation. Evaluations read game/DOM state; game mutations use UI input. */
-import { chromium, devices } from '@playwright/test';
+import { chromium, devices, expect } from '@playwright/test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -295,7 +295,7 @@ async function pick(control, value) {
     .locator('[role="option"][data-value=' + JSON.stringify(String(value)) + ']');
   assert.notEqual(await row.getAttribute('aria-disabled'), 'true', 'Locked picker option');
   await press(row);
-  assert.equal(await control.getAttribute('data-value'), String(value));
+  await expect(control).toHaveAttribute('data-value', String(value), { timeout: 15000 });
   log('picker selected', { label: await control.getAttribute('aria-label'), value: String(value) });
 }
 const world = () => page.getByTestId('world-build-view'),
@@ -834,7 +834,7 @@ try {
       );
       assert.equal(
         await page.getByTestId('excavator-resource-target').getAttribute('data-value'),
-        vein
+        'iron_ore'
       );
       await audit(page.getByTestId('excavator-work-panel'), 'C retained target and order');
       await focusPanel(page.getByTestId('excavator-work-panel'));
@@ -848,8 +848,7 @@ try {
         note: 'Earlier actual touch extraction is retained; no additional mining or reserve reset.',
       });
     } else {
-      await pick(page.getByTestId('excavator-resource-target'), vein);
-      await press(page.getByTestId('save-excavator-resource-target'));
+      await pick(page.getByTestId('excavator-resource-target'), 'iron_ore');
       await wait(
         'target saved',
         (s) => !s.busy && s.production.units[ids.miner].oreDepositId === vein,

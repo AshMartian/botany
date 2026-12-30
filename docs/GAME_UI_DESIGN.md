@@ -2,6 +2,42 @@
 
 **Let the player see the work.** A field tool should feel like an instrument. A building inspector should feel like a control panel for one machine. If a player has to read instructions to find the action, reorganize the controls before adding more words.
 
+## Ask three whys before adding or keeping a control
+
+For each player task, work from an observable outcome back to the smallest interface. Apply these questions to the existing controls as well as the proposed change. Keep the reasoning in the review. The screen only needs the answer the player can use.
+
+1. **Why now?** What is the player trying to achieve, and what blocks them in this state?
+2. **Why does that matter to the next action?** Which resource, decision, skill, recovery or unlock becomes possible? For settings, identify the activity they make easier to see, control or resume.
+3. **Why does this step deserve a separate input or space on screen?** What breaks if we delete it, apply the choice directly or combine it with the previous step? Remove steps that add no decision, feedback or protection.
+
+For example, a player needs Iron Ore because the Refinery lacks feedstock. A working Terr-C can supply the ore that becomes Iron for Wire. Picking the resource already states the desired outcome. A second Save contributes no decision. Show the chosen resource and remaining supply, then let the player resume work.
+
+## Count the path to a result
+
+Measure from a named starting state to a **visible, working result**. Count each click or tap including opening, selection, mandatory dismissal, return and refinding the target. Record keystrokes, drags, scrolls, typing and waits separately. Count one touch once even when the browser emits both pointer and click events. Separate fixture setup and test-only assertions from player input. Never describe a pre-opened menu as the whole path from the world.
+
+Compare the first use, the next repetition, and recovery from a mistake on the same device. Show the input sequence, before and after counts, and any added navigation. Label inferred or proposed numbers. If a dropdown saves three rows but adds a tap on every harvest, keep the frequent action direct or remember the last choice. For repeated construction, preserve the selected blueprint, camera, rotation and valid snap when appropriate, with an obvious way to exit.
+
+| Intent | Target from a visible control | Expected result |
+| --- | --- | --- |
+| Toggle a preference | One tap | The effect and state change together. |
+| Choose a menu setting | Open → choose, two taps total | Selection takes effect and the menu closes. No Save, Apply or dismissal step. |
+| Edit text or a continuous value | Edit → finish with Enter, blur or gesture end | Preview where useful, persist a valid edit once, let Escape abandon the draft. |
+| Issue a consequential command | Configure → one named action | Show exact cost, affected target or lost progress before committing. Avoid a second generic confirmation. |
+
+Open, hover, arrow navigation, Escape and reselecting an unchanged value must have no side effects. Show a pending state for slow writes, avoid duplicate submissions and preserve focus. Check the real effect, persistence after reopening or reloading when applicable, and recovery on failure. Keep the last confirmed value or restore it with a local, actionable error. Never let a late result change another site's display.
+
+Separate settings from commands. A resource selection can directly retarget a machine. Warn about any restarted cycle at the choice. Planning a multi-field drill path, paying for a building, replacing a queue or dismantling a site needs an intentional action with a clear verb. Never trigger those operations by browsing a picker.
+
+## Check recovery and the next build
+
+For each construction change, test the fastest safe correction and identify where play resumes. Treat these as design targets. Verify which actions actually exist before claiming support.
+
+- **Move.** From a selected building, prefer Move → preview → place. Keep the original intact until the destination is valid and accepted. Show invalid ground, connection limits and any fee in the preview. Cancel returns to the same site without spending. Compare this path against dismantling, rebuilding and restoring links.
+- **Undo and redo.** Prefer one action each when safe. Give the active editor priority over world history and preserve text editing shortcuts. One completed gesture should make one history entry. Test cancel, undo → redo, and undo → different edit, which clears redo. A rejected edit consumes no history.
+- **A running world.** For committed changes, recheck occupancy, links, inventory, production, deliveries and receipts. Preserve building identity, stock, orders and progression. Never rewind unrelated simulation time or duplicate payments, refunds or rewards. When reversal is unsafe, explain the blocker and provide a specific recovery route. A paid move is a new command and must show its cost.
+- **Close the loop.** After the action, verify a meaningful result such as ore reaching output, a connected machine receiving power or the next site becoming placeable. Identify wasted trips through menus, lost context and forced repetition. Offer the next useful action only when it is available.
+
 ## Decide what deserves space
 
 | Surface | Keep in sight | Reveal on demand |

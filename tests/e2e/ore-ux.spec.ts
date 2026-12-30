@@ -23,15 +23,31 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     { timeout: 90000 }
   );
   await expect(page.locator('#loading_overlay')).toBeHidden();
-  await page.evaluate(() => (window as any).__GAME_DEBUG__.openMachineMenu('terr_a', 'terr_a'));
-  const surveyPanel = page.getByTestId('ore-survey-panel'),
-    survey = page.getByTestId('ore-survey-button');
+  // Discoveries is now a journal. Equip a fixture scanner and scan in the field.
   const before = await page.evaluate(async () => {
     const ip = '/src/stores/inventoryStore.ts';
-    return (await import(ip)).useInventoryStore().items.map((i: any) => [i.id, i.quantity]);
+    const inv = (await import(ip)).useInventoryStore();
+    await inv.addItem(inv.currentPlayerId, inv.createItemFromId('scanner'));
+    await inv.equipItem(inv.currentPlayerId, inv.getItemById('scanner').stackId);
+    return inv.items.map((i: any) => [i.id, i.quantity]);
   });
-  await survey.click();
-  await expect(page.getByTestId('ore-survey-status')).not.toHaveText('');
+  if (info.project.use.hasTouch)
+    await page.getByRole('button', { name: 'Nearby scan', exact: true }).tap();
+  else await page.getByRole('button', { name: 'Scan', exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const pp = '/src/stores/productionStore.ts';
+        return (await import(pp)).useProductionStore().data.surveyEquipment?.history.length;
+      })
+    )
+    .toBe(1);
+  const surveyPanel = page.getByTestId('ore-survey-panel');
+  const discoveries = async () => {
+    await page.evaluate(() => (window as any).__GAME_DEBUG__.openMachineMenu('terr_a', 'terr_a'));
+    await page.getByRole('button', { name: 'Discoveries', exact: true }).click();
+  };
+  await discoveries();
   await expect.poll(() => surveyPanel.locator('.veins > li').count()).toBeGreaterThan(0);
   const discovery = await page.evaluate(async () => {
     const pp = '/src/stores/productionStore.ts',
@@ -111,17 +127,29 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     fixture.id
   );
   const work = page.getByTestId('excavator-work-panel');
+  const checkFull = async () => {
+    const notice = work.getByTestId('excavator-ore-full');
+    await expect(notice).toContainText('32 / 32 · Collect in Inventory');
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    const legible = await notice.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return [r.top + 1, r.bottom - 1].every((y) =>
+        el.contains(document.elementFromPoint(r.x + r.width / 2, y))
+      );
+    });
+    expect(legible).toBe(true);
+  };
   await chooseOption(work.getByLabel('Collection target'), fixture.itemId);
-  await work.getByTestId('save-excavator-resource-target').click();
   await expect(page.getByTestId('ore-production-reserve')).toContainText('48 / 48 raw units');
-  await expect(work.getByTestId('excavator-ore-full')).toContainText('32 / 32');
+  await checkFull();
   fixture.depositId = await page.evaluate(async (id) => {
     const pp = '/src/stores/productionStore.ts';
     return (await import(pp)).useProductionStore().data.units[id].oreDepositId;
   }, fixture.id);
   await expect(work.getByLabel('Excavation pattern')).toHaveCount(0);
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-assigned-full.png`) });
-  await page.getByTestId('machine-close-button').click();
+  const closeInspector = page.getByRole('button', { name: 'Close building inspector' });
+  await closeInspector.click();
   await page.reload();
   await page.locator('.play .button').first().click();
   await page.waitForFunction(
@@ -139,8 +167,12 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
   await expect(work.getByTestId('excavator-ore-full')).toContainText('32 / 32');
   const targets: any[] = [];
   const fit = async (control: Locator) => {
+    // Quest notifications can overlap this panel for up to 10 seconds.
+    // Check eventual reachability and record the wait separately from input.
+    const started = Date.now();
     await expect(async () => {
-      await control.scrollIntoViewIfNeeded();
+      // Bring the target clear of the fixed header and footer before hit testing.
+      await control.evaluate((el) => el.scrollIntoView({ block: 'center' }));
       const r = await control.evaluate((e) => {
         const b = e.getBoundingClientRect(),
           hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
@@ -162,8 +194,8 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
       expect(r.bottom, JSON.stringify(r)).toBeLessThanOrEqual(r.vh + 1);
       expect(r.height, JSON.stringify(r)).toBeGreaterThanOrEqual(43.9);
       expect(r.hit, JSON.stringify(r)).toBe(true);
-      targets.push(r);
-    }).toPass({ timeout: 5000 });
+      targets.push({ ...r, waitMs: Date.now() - started });
+    }).toPass({ timeout: 12000 });
   };
   for (const control of await work.locator('input:visible,select:visible,button:visible').all())
     await fit(control);
@@ -202,14 +234,15 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     });
     return JSON.stringify(p.data.ore);
   }, fixture);
-  await expect(work.getByTestId('excavator-target-hint')).toContainText('exhausted');
+  await expect(work.getByTestId('excavator-target-hint')).toContainText('Switch resources');
   await expect(page.getByTestId('ore-production-reserve')).toContainText('0 / 48 raw units');
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-exhausted.png`) });
   await chooseOption(work.getByLabel('Collection target'), '');
-  await work.getByTestId('save-excavator-resource-target').click();
   await expect(work.getByLabel('Excavation pattern')).toBeVisible();
+  await page.screenshot({ path: path.join(evidence, `${info.project.name}-return-full.png`) });
+  await checkFull();
   await chooseOption(work.getByLabel('Excavation pattern'), 'tunnel');
-  await work.getByRole('spinbutton', {name:'Heading (degrees)',exact:true}).fill('91');
+  await work.getByRole('spinbutton', { name: 'Heading (degrees)', exact: true }).fill('91');
   await work.getByRole('slider').focus();
   await work.getByRole('slider').press('Home');
   await work.getByRole('slider').press('ArrowRight');
@@ -220,16 +253,16 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     return JSON.stringify((await import(pp)).useProductionStore().data.ore);
   });
   expect(afterReturn).toBe(seededOre);
-  await work.getByRole('button', { name: 'Open Terr-A ore survey' }).click();
-  await expect(page.locator('#ore-survey-title')).toBeFocused();
+  await closeInspector.click();
+  await discoveries();
+  await expect(surveyPanel).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(1);
   await expect(surveyPanel).toContainText('Vein exhausted');
   const showAll = surveyPanel.getByRole('button', { name: /^Show all/ });
   if (await showAll.count()) await showAll.click();
   await expect(surveyPanel).toContainText('Another region');
   const guide = surveyPanel.getByTestId('ore-pipeline-guide');
-  await guide.locator('summary').click();
-  await expect(guide).toContainText('Four raw ore units actually unloaded into storage');
+  await expect(guide.getByTestId('ore-pipeline-progress')).toContainText('/ 4');
   for (const control of await surveyPanel.locator('button:visible,summary:visible').all())
     await fit(control);
   const overflow = await page
@@ -238,18 +271,18 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
   expect(overflow).toBeLessThanOrEqual(1);
   await guide.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-ore-chapter.png`) });
-  await guide.getByRole('button', { name: 'Show Iron Ore recipe' }).click();
-  const card = page.getByTestId('recipe-card-refine_iron_ore');
-  await expect(card).toBeFocused();
-  await expect(card).toContainText('Iron Ore');
+  await guide.getByRole('button', { name: 'Ore refining recipes' }).click();
+  const details = page.getByTestId('quest-detail');
+  await expect(details.getByRole('heading', { name: /Refine both ore types/ })).toBeVisible();
+  await expect(details).toContainText('2 Iron Ore into Iron');
+  await expect(details).toContainText('2 Silica Ore into Silicon');
   await expect(page.getByRole('dialog')).toHaveCount(1);
-  await fit(card.locator('button').last());
   await page.screenshot({ path: path.join(evidence, `${info.project.name}-ore-recipe.png`) });
   const mainGoals = await page.evaluate(async () => {
     const qp = '/src/stores/questStore.ts';
     return (await import(qp)).useQuestStore().objectives.filter((q: any) => !q.optional).length;
   });
-  expect(mainGoals).toBe(11);
+  expect(mainGoals).toBe(37);
   const sourceFiles = [
     'src/views/gui/OreSurveyPanel.vue',
     'src/views/gui/OrePipelineGuide.vue',
@@ -307,9 +340,9 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
         returnedLocalMode: true,
         oreLedgerPreservedOnReturn: true,
         waypointCorrect,
-        surveySectionFocused: true,
+        discoveriesVisible: true,
         oneDialog: true,
-        recipeCardFocused: true,
+        refiningQuestVisible: true,
         mainGoals,
         overflow,
         pageErrors: errors,

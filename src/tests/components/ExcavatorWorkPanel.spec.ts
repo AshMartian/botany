@@ -1,7 +1,7 @@
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { fireEvent, render } from '@testing-library/vue';
+import { fireEvent, render, waitFor } from '@testing-library/vue';
 import { nextTick } from 'vue';
 import { newOreState, type OreDeposit } from '@/models/terrain/UndergroundOre';
 import ExcavatorWorkPanel from '@/views/gui/ExcavatorWorkPanel.vue';
@@ -93,7 +93,7 @@ it('offers explicit bounded angle jumps without applying an unsaved work order',
   ).toBe('regolith');
 });
 
-it('groups surveyed stock by resource, excludes unusable veins and keeps a draft across automatic switches', async () => {
+it('groups surveyed stock by resource, excludes unusable veins and keeps the confirmed target through a failed switch', async () => {
   const p = useProductionStore();
   p.data.ore = newOreState();
   const deposits = p.data.ore.deposits;
@@ -119,6 +119,14 @@ it('groups surveyed stock by resource, excludes unusable veins and keeps a draft
   put('silica', 21, 44, { itemId: 'silica_ore' });
   const u = p.data.units['work-c'];
   u.oreDepositId = 'first';
+  u.progress = 2;
+  let finish!: (ok: boolean) => void;
+  const assign = vi.spyOn(p, 'assignOre').mockReturnValueOnce(
+    new Promise<boolean>((resolve) => {
+      finish = resolve;
+    })
+  );
+
   const view = render(ExcavatorWorkPanel);
   const picker = view.getByRole('combobox', { name: 'Collection target' });
   await fireEvent.click(picker);
@@ -126,21 +134,82 @@ it('groups surveyed stock by resource, excludes unusable veins and keeps a draft
   expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).toContain(
     '11 left · 2 reachable veins'
   );
+  expect(view.getByRole('option', { name: /Silica Ore/ }).textContent).toContain('Restarts cycle');
+  expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).not.toContain(
+    'Restarts cycle'
+  );
+  await fireEvent.keyDown(picker, { key: 'ArrowDown' });
+  await fireEvent.keyDown(picker, { key: 'Escape' });
+  expect(picker.getAttribute('aria-expanded')).toBe('false');
+  expect(assign).not.toHaveBeenCalled();
+  await fireEvent.click(picker);
   await fireEvent.click(view.getByRole('option', { name: /Silica Ore/ }));
+  expect(assign).toHaveBeenCalledWith('work-c', 'silica_ore');
+  expect(view.getByRole('status').textContent).toContain('Switching');
+  expect(document.activeElement).toBe(picker);
+  await fireEvent.click(picker);
+  expect(picker.getAttribute('aria-expanded')).toBe('false');
   deposits.first.spent = 48;
   u.oreDepositId = 'second';
   await nextTick();
-  expect(picker.textContent).toContain('Silica Ore');
-  expect(view.getByTestId('excavator-active-target').textContent).toContain('Iron Ore');
+  finish(false);
+  await view.findByRole('alert');
+  expect(picker.textContent).toContain('Iron Ore');
+  expect(view.getByRole('alert').textContent).toContain('Choose again');
+  expect(u.stock).toEqual({ regolith: 2 });
   await fireEvent.click(picker);
   expect(view.getByRole('option', { name: /Iron Ore/ }).textContent).toContain(
     '9 left · 1 reachable vein'
   );
   await fireEvent.click(view.getByRole('option', { name: /Iron Ore/ }));
+  expect(assign).toHaveBeenCalledTimes(1);
   expect(view.getByTestId('excavator-ore-summary').textContent).toContain('12.0 m away');
   deposits.second.spent = 48;
   await nextTick();
   await fireEvent.click(picker);
   expect(view.getByRole('option', { name: /Iron Ore/ }).getAttribute('aria-disabled')).toBe('true');
   expect(picker.textContent).toContain('No veins in reach');
+});
+
+it('repairs a stranded order once even when the reachable vein supplies the same ore', async () => {
+  const p = useProductionStore();
+  const unit = p.data.units['work-c'];
+  unit.oreDepositId = 'far';
+  p.data.ore = newOreState();
+  for (const [id, x] of [
+    ['far', 36],
+    ['first', 18],
+  ] as const) {
+    p.data.ore.deposits[id] = {
+      id,
+      center: { x, y: -8, z: 20 },
+      capacity: 48,
+      spent: 0,
+      radius: 3.7,
+      surfaceY: 0,
+      itemId: 'iron_ore',
+    };
+  }
+  const write = vi.spyOn(p, 'transact').mockImplementation(async (operation) => {
+    operation({ production: p.data, items: [], polarSpent: {} });
+    return true;
+  });
+  const view = render(ExcavatorWorkPanel);
+  const picker = view.getByRole('combobox', { name: 'Collection target' });
+  expect(picker.textContent).toContain('Saved vein unavailable');
+  expect(view.getByTestId('excavator-target-hint').textContent).toContain('reachable Iron Ore');
+  expect(view.queryByText('Mark vein surface')).toBeNull();
+  const chooseIron = async () => {
+    await fireEvent.click(picker);
+    await fireEvent.click(view.getByRole('option', { name: /Iron Ore/ }));
+  };
+  await chooseIron();
+  await waitFor(() => expect(picker.hasAttribute('aria-busy')).toBe(false));
+  expect(unit.oreDepositId).toBe('first');
+  expect(unit.stock).toEqual({ regolith: 2 });
+  expect(view.getByTestId('excavator-ore-summary').textContent).toContain('8.0 m away');
+  unit.progress = 2;
+  await chooseIron();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(unit.progress).toBe(2);
 });

@@ -21,6 +21,12 @@ export default defineConfig({
   projects: [
     { name: 'hud', testMatch: 'compact-mobile-hud.spec.ts' },
     { name: 'inspector', testMatch: 'building-inspector.spec.ts' },
+    { name: 'collection', testMatch: 'terr-c-groups.spec.ts', use: { hasTouch: false } },
+    {
+      name: 'collection-touch',
+      testMatch: 'terr-c-groups.spec.ts',
+      use: { isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } },
+    },
     { name: 'catalog', testMatch: 'building-journey.spec.ts' },
     { name: 'placement', testMatch: placement },
     {

@@ -5,11 +5,11 @@ description: Review or change Terraform Together player interfaces, HUD, icons, 
 
 # Game UI audit
 
-Read the [design guide](../../../docs/GAME_UI_DESIGN.md) before designing or reviewing. Use its density checks even if everything fits and all tests pass.
+Read the [design guide](../../../docs/GAME_UI_DESIGN.md) before designing or reviewing. Use its three whys, interaction counts and density checks even if everything fits and all tests pass.
 
 ## Implementer
 
-1. Name the player's immediate decision, the feedback they need and what must stay visible in the world. Find the nearest existing interaction and its component before adding controls. Use the resource index to select only relevant references.
+1. Answer the three whys and record the current input sequence before changing it. Name the player's immediate decision, the feedback they need and what must stay visible in the world. Find the nearest existing interaction and its component before adding controls. Use the resource index to select only relevant references.
 2. Capture the changed state and its most likely failure or escape path. Include the surrounding game at desktop and constrained touch sizes when layout is involved. Compare with the previous state or an established sibling. Keep evidence outside commits.
 3. Before a ready commit or handoff, **spawn an independent `game_ui_auditor` subagent**. Give it the absolute worktree path, relevant diff/base and new files, player task, evidence paths and checks run. Include staged and unstaged work. Ask for the review below without suggesting a verdict. If named roles aren't available, give a general reviewer this file and the same inputs.
 4. Fix in-scope blockers, rerun affected checks and return the updated evidence for review. Repeat after material UI edits. Record the verdict, fixes and residual risks in the handoff. If delegation is unavailable, do a separate self-review and label it as such. Never claim independent approval without it.
@@ -17,6 +17,15 @@ Read the [design guide](../../../docs/GAME_UI_DESIGN.md) before designing or rev
 ## Reviewer
 
 For a direct audit or delegated review, stay read-only. Don't delegate again. Review the supplied worktree, including new files. Start with the rendered game. Identify the current mode, next action, likely consequence and way back **without reading the implementation first**. Then trace those guesses through the code. A passing test alone cannot establish visual clarity.
+
+### Required gameplay review
+
+For every affected task, include the following alongside the visual inventory. Start with the most frequent path.
+
+- **Three whys.** Name the immediate blocker, the next gameplay outcome it affects, and why each extra step earns its place. Challenge existing steps too. Give a concrete deletion or a reason to retain the step.
+- **Input count.** Report start → actions → observable outcome, current versus proposed or measured before/after, and device. Separate first use, repeat and correction. Include navigation, saves, dismissals and return to play. Report scrolls, drags, typing, keys and waits separately. Label setup and estimates. A screenshot alone cannot prove a click count or a persisted change.
+- **Immediate settings.** Exercise open → choose, cancel, same choice, failure and reopen or reload. Reject extra Save or Apply steps for settings. Verify actual state, a single write, feedback and recovery. Distinguish intentionally issuing a costly or multi-field command. Explain any lost progress before selection.
+- **Progression and recovery.** Follow through to the next useful game action. For building tasks, check repeat placement, Move, cancel, undo and redo against the guide, including costs and dependent state. Distinguish available actions, missing capabilities and proposed improvements. Never infer working world undo from an editor's local history.
 
 ### Required visual inventory
 
@@ -60,7 +69,7 @@ The implementer runs the relevant Playwright projects against this worktree with
 BENCH_QA_RENDERER=hardware BUILDING_QA_PORT=4875 npx playwright test -c playwright.ui-audit.config.ts --project=hud --project=inspector
 ```
 
-Omit `BENCH_QA_RENDERER=hardware` on hosts without accelerated WebGL. Use `catalog` for discovery, `placement` and `placement-touch` for construction. Inspect the images and measurements in `test-results/ui-audit/` before a later run replaces them. Use distinct `--output` paths to compare runs. Start with the `-entry` captures before the fixture scrolls. Read each matching `.png.json` or `.jpg.json` inventory alongside its image. Inspect `large` controls, `centerHit` misses, `groups` with three or more siblings, `prose` counts and `navigation` bounds. The helper samples DOM elements, not canvas content or every text node. Partially visible elements can include offscreen text and buttons. Check the screenshot, count rendered lines, and look for semantic groups across containers that the helper missed.
+Omit `BENCH_QA_RENDERER=hardware` on hosts without accelerated WebGL. Use `catalog` for discovery, `placement` and `placement-touch` for construction. Use `collection` and `collection-touch` for an immediate setting, live production and correction. Read `collection-actions.json` alongside the captures. For new tasks, use `countUiClicks(page)` in `tests/e2e/helpers/uiAudit.ts` around pointer actions, assert the effect and stop the counter before navigation. It counts trusted click events only. Record keyboard, drag and scroll actions separately. Inspect the images and measurements in `test-results/ui-audit/` before a later run replaces them. Use distinct `--output` paths to compare runs. Start with the `-entry` captures before the fixture scrolls. Read each matching `.png.json` or `.jpg.json` inventory alongside its image. Inspect `large` controls, `centerHit` misses, `groups` with three or more siblings, `prose` counts and `navigation` bounds. The helper samples DOM elements, not canvas content or every text node. Partially visible elements can include offscreen text and buttons. Check the screenshot, count rendered lines, and look for semantic groups across containers that the helper missed.
 
 These seeded scenarios cover specific interfaces. Exercise any missing changed state directly. Describe what was emulated, seeded, actually played or untested.
 
@@ -68,4 +77,4 @@ These seeded scenarios cover specific interfaces. Exercise any missing changed s
 
 Lead with **Revise** for a demonstrated blocking problem, **Unverified** for missing critical evidence, or **Pass** when the reviewed task works without blockers. State the task, viewports and inputs covered. For each finding give severity, location and reproducible state → consequence for the player → smallest repair or reuse candidate → how to retest.
 
-Return **Revise** for an unjustified density violation in the reviewed design, even when the buttons work. A missing inventory cannot pass. For implementation reviews, list unrelated existing debt separately from the verdict on the diff. Block impaired core actions, misleading state, lost drafts, input conflicts and unjustified forks of shared controls. Separate cosmetic suggestions and pre-existing issues from regressions. Explain why a change helps the player. Do not reject a style on taste alone or invent a problem to fill a quota.
+Return **Revise** for an unjustified density violation in the reviewed design, even when the buttons work. Reject redundant inputs, unnecessary settings confirmations and avoidable repeat work. Missing three whys, input counts or visual inventory cannot pass. Mark any untested critical path Unverified. For implementation reviews, list unrelated existing debt separately from the verdict on the diff. Block impaired core actions, misleading state, lost drafts, input conflicts and unjustified forks of shared controls. Separate cosmetic suggestions and pre-existing issues from regressions. Explain why a change helps the player. Do not reject a style on taste alone or invent a problem to fill a quota.

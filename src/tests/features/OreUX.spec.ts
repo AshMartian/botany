@@ -255,24 +255,19 @@ it('assigns ore with own-flight controls, reports a full/depleted buffer, then r
   const view = render(ExcavatorWorkPanel);
   await fireEvent.click(view.getByRole('combobox', { name: 'Collection target' }));
   await fireEvent.click(view.getByRole('option', { name: /Iron Ore/ }));
-  expect((view.getByTestId('save-excavator-resource-target') as HTMLButtonElement).disabled).toBe(
-    false
-  );
-  await fireEvent.submit(
-    view.getByTestId('save-excavator-resource-target').closest('form') as HTMLFormElement
-  );
+  expect(view.queryByRole('button', { name: /save collection target/i })).toBeNull();
+  expect(assign).toHaveBeenCalledTimes(1);
   expect(assign).toHaveBeenCalledWith('c', 'iron_ore');
   expect(view.queryByLabelText('Excavation pattern')).toBeNull();
   expect(view.getByTestId('excavator-ore-full').textContent).toContain('32 / 32');
   p.data.ore.deposits[deposit().id].spent = 48;
   await nextTick();
-  expect(view.getByTestId('excavator-target-hint').textContent).toContain('exhausted');
+  expect(view.getByTestId('excavator-target-hint').textContent).toContain('Switch resources');
   await fireEvent.click(view.getByRole('combobox', { name: 'Collection target' }));
   await fireEvent.click(view.getByRole('option', { name: /Local regolith/ }));
-  await fireEvent.submit(
-    view.getByTestId('save-excavator-resource-target').closest('form') as HTMLFormElement
-  );
+  expect(assign).toHaveBeenCalledTimes(2);
   expect(assign).toHaveBeenLastCalledWith('c', null);
+  expect(view.getByTestId('excavator-ore-full').textContent).toContain('Collect in Inventory');
   expect(view.getByLabelText('Excavation pattern')).toBeTruthy();
   expect(p.data.units.c.stock).toEqual({ iron_ore: 32 });
 });

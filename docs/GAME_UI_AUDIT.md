@@ -12,6 +12,12 @@ The [resource index](../RESOURCE_INDEX.md) and [source instructions](../src/AGEN
 
 [Codex skills](https://developers.openai.com/codex/skills/) support explicit and implicit selection. [Project subagents](https://developers.openai.com/codex/subagents/) provide the reviewer role. The instructions tell the author to delegate once the combined change is playable. This is an agent workflow. Git and the Ashbox publisher do not start an AI session or verify a verdict. A tool that ignores project instructions can skip this review.
 
+## Trace a setting into gameplay
+
+Start with a paused Terr-C, Operate open and the collection picker in view. Ask why the player is here (collect ore), why it matters (feed the Refinery), and why each input is necessary. Opening exposes the available materials and choosing commits the target. A second Save adds no information. Resume is separate because changing a target must respect a deliberate pause.
+
+Run the `collection` and `collection-touch` review projects. Expect two clicks or taps to assign Iron Ore. Check the active vein and cycle reset, then resume once and wait for three units across two veins without more input. Switch back to local regolith in two inputs and verify the three units remain. The setup supplies surveyed ore and wind power. This measures the picker and production loop, excluding travel, scanning and finding the inspector. Use the separate ore UI test for a field scan and a reload.
+
 ## What to borrow
 
 | Reference | Useful practice | How to apply it here |

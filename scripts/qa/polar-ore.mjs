@@ -434,8 +434,7 @@ export async function runPolarOre(api) {
     await toggle(r.miner, false);
     await toggle(r.rover, false);
     await inspect(r.miner);
-    await chooseOption(page.getByTestId('excavator-resource-target'), r.vein);
-    await page.getByTestId('save-excavator-resource-target').click();
+    await chooseOption(page.getByTestId('excavator-resource-target'), r.item);
     await waitState((s) => !s.productionBusy && unit(s, r.miner)?.oreDepositId === r.vein, 10000);
     await close();
     await inspect(r.rover);

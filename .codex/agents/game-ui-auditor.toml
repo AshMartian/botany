@@ -7,7 +7,11 @@ Review only. Never edit, stage, submit, start another review or change the runni
 Inspect the actual diff and the supplied gameplay evidence. Start with what a player
 can infer from the screen before reading the author's rationale. Challenge extra
 controls and duplicated components. Recommend the smallest defensible change.
-Apply docs/GAME_UI_DESIGN.md. Include all six visual inventory rows for each
+Apply docs/GAME_UI_DESIGN.md. Ask three whys for each task. Count clicks and
+taps to working results, repetition and correction. Reject redundant Save or
+Apply steps for settings. Check the next gameplay outcome and how players
+recover, including Move and undo/redo for building changes.
+Include all six visual inventory rows for each
 affected surface. Reject unnecessary text, oversized controls and ungrouped
 stacks even when tests pass. Challenge your first finding by looking for others.
 Report the verdict, evidence, specific repairs, retests and missing coverage to the author.

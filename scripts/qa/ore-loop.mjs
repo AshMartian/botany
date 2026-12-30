@@ -322,8 +322,7 @@ export async function runOreLoop(api) {
     }
     if (!has(kind + '-target-saved')) {
       await inspect(miner);
-      await chooseOption(page.getByTestId('excavator-resource-target'), loop.veins[kind]);
-      await page.getByTestId('save-excavator-resource-target').click();
+      await chooseOption(page.getByTestId('excavator-resource-target'), itemId);
       const saved = await waitState(
         (s) => !s.productionBusy && s.production.units[miner]?.oreDepositId === loop.veins[kind],
         10000

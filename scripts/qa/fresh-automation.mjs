@@ -184,8 +184,7 @@ export async function runFreshAutomation(api, ids) {
     }, ids.miner);
     if (!audit.veinId) throw Error('Starter Terr-C has no surveyed Iron Ore within 6–24 m; relocation is needed.');
     await inspect(ids.miner);
-    await chooseOption(page.getByTestId('excavator-resource-target'), audit.veinId);
-    await page.getByTestId('save-excavator-resource-target').click();
+    await chooseOption(page.getByTestId('excavator-resource-target'), 'iron_ore');
     await waitState((s) => !s.productionBusy && s.production.units[ids.miner]?.oreDepositId === audit.veinId, 15000);
     await closeMachine();
     const before = await state();
