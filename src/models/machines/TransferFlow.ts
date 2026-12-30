@@ -16,6 +16,7 @@ export function productionPower(
 ) {
   return (site: ProductionSite) => {
     if (disabled[site.id]) return 0;
+    if (site.blueprintId === PIPE) return 1;
     const delivered = energy?.siteEfficiency?.get(site.id);
     if (delivered !== undefined) return delivered;
     return [MAT, DOME, 'replicator_01', 'refinery_01', 'hauler_01'].includes(site.blueprintId) ||
@@ -30,6 +31,7 @@ interface Move {
   line: SiteLine;
   drive: number;
   item: string;
+  pathReserve: number;
 }
 interface Meter {
   drive: number;
@@ -179,7 +181,14 @@ export function transferFlow(
     const destination = live.get(line.to);
     const item =
       destination && line.kind === 'belt' ? beltItem(state, line, destination) : line.item;
-    if (item) moves.push({ line, from: path[0].from, drive, item });
+    if (item)
+      moves.push({
+        line,
+        from: path[0].from,
+        drive,
+        item,
+        pathReserve: Math.max(...path.map((edge) => edge.reserve)),
+      });
   }
   for (const group of forks.values()) {
     const split = group.some((l) => l.split);
@@ -201,7 +210,6 @@ export function transferFlow(
   for (const [id, starts] of pipes) {
     if (live.get(id)?.blueprintId === PIPE) continue;
     for (const item of new Set(starts.map((l) => l.item))) {
-      const stocked = (state.units[id]?.stock[item] ?? 0) > 0;
       const paths = new Map<string, SiteLine[]>([[id, []]]);
       const sinks: Sink[] = [];
       for (const [at, path] of paths) {
@@ -210,6 +218,8 @@ export function transferFlow(
           const b = live.get(l.to);
           if (!b) continue;
           const next = [...path, l];
+          const stocked =
+            (state.units[id]?.stock[item] ?? 0) > Math.max(...next.map((edge) => edge.reserve));
           paths.set(l.to, next);
           if (b.blueprintId === PIPE) continue;
           const capacity = Math.min(...next.map((edge) => 1 - (meters.get(edge.id)?.drive ?? 0)));
@@ -244,7 +254,7 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
     const m = meters.get(l.id);
     if (m) Object.assign(l, m);
   }
-  for (const { from, line, drive, item } of moves) {
+  for (const { from, line, drive, item, pathReserve } of moves) {
     const src = state.units[from]?.stock,
       b = live.get(line.to);
     const key = (id: string) => JSON.stringify([id, item]);
@@ -254,7 +264,11 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.drive = 0;
       continue;
     }
-    if (!src || !b || (src[item] ?? 0) - (incoming.get(key(from)) ?? 0) <= keep) {
+    if (
+      !src ||
+      !b ||
+      (src[item] ?? 0) - (incoming.get(key(from)) ?? 0) <= Math.max(keep, pathReserve)
+    ) {
       line.status = 'Waiting for stock';
       line.drive = 0;
       continue;
