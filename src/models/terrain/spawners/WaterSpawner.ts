@@ -1,4 +1,4 @@
-import { useColonyStore } from '@/stores/colonyStore';
+import { gainExperience } from '@/services/Experience';
 import { registerObjectShadow } from '@/models/scene/ObjectShadows';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
 import type { AbstractMesh } from '@babylonjs/core';
@@ -252,7 +252,7 @@ export class WaterSpawner extends Spawner {
     if ((await this.inventoryStore.addItem(playerId, water.serialize())) !== waterAmount)
       return false;
     report?.([{ itemId: water.id, delta: waterAmount }]);
-    useColonyStore().earn(1);
+    gainExperience({ source: 'terrain.water', amount: 1 });
 
     return true;
   }

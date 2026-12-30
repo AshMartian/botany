@@ -13,7 +13,7 @@ import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
 import { productionItem } from '@/models/machines/Production';
-import { useColonyStore } from '@/stores/colonyStore';
+import { gainExperience } from '@/services/Experience';
 
 export class VolumetricExcavationHandler implements InteractionHandler {
   readonly icon = 'auger' as const;
@@ -174,7 +174,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
       if (success) {
         this.cooling = cooling;
         if (accepted.length) report?.(accepted);
-        if (earned > 0) useColonyStore().earn(earned);
+        if (earned > 0) gainExperience({ source: 'terrain.excavation', amount: earned });
       }
     } finally {
       this.pending = false;

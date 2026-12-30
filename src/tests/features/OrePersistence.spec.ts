@@ -96,7 +96,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
   it('commits one regolith plus two iron ore together with a three-second cooldown and five XP', async () => {
     await equipAuger();
     fake.cut.mockImplementation(mixedResult);
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     await new VolumetricExcavationHandler().onInteract(hit());
     expect(useInventoryStore().items.map((item) => [item.id, item.quantity])).toEqual([
       ['auger', 1],
@@ -107,7 +107,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
     expect(production.data.excavation?.manualReadyAt).toBe(10003000);
     expect(production.data.ore!.deposits[iron().id].spent).toBe(2);
     expect(production.data.ore!.delivered.iron_ore).toBe(0);
-    expect(earn).toHaveBeenCalledExactlyOnceWith(5);
+    expect(useColonyStore().data.xp).toBe(xpBefore + 5);
     const committed = JSON.parse(JSON.stringify(production.data));
     await reload();
     expect(useProductionStore().data).toEqual(committed);
@@ -142,14 +142,14 @@ describe('ore persistence and atomic mixed-material grants', () => {
     });
     const before = JSON.parse(JSON.stringify(production.data));
     useInventoryStore().maxInventorySize = 1;
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     await equipAuger();
     fake.cut.mockImplementation(mixedResult);
     await new VolumetricExcavationHandler().onInteract(hit());
     expect(production.message).toMatch(/Inventory full/);
     expect(production.data).toEqual(before);
     expect(useInventoryStore().items.map((i) => i.id)).toEqual(['auger']);
-    expect(earn).not.toHaveBeenCalled();
+    expect(useColonyStore().data.xp).toBe(xpBefore);
     expect(await saved()).toEqual(before);
     await reload();
     expect(useProductionStore().data).toEqual(before);
@@ -169,7 +169,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
   it('retains the old solid, ore reserve and items when a transaction aborts after preparing both grants', async () => {
     const before = await saved(),
       inventory = useInventoryStore();
-    const earn = vi.spyOn(useColonyStore(), 'earn');
+    const xpBefore = useColonyStore().data.xp;
     const result = await inventory.productionTransaction(player, (draft) => {
       const mixed = mixedResult();
       draft.production.ore = mixed.ore;
@@ -186,7 +186,7 @@ describe('ore persistence and atomic mixed-material grants', () => {
     expect(result.message).toMatch(/commit abort/);
     expect(await saved()).toEqual(before);
     expect(inventory.items).toEqual([]);
-    expect(earn).not.toHaveBeenCalled();
+    expect(useColonyStore().data.xp).toBe(xpBefore);
   });
 
   it('rejects damaged ore without overwriting stocked production and accepts older saves with no ore field', async () => {
