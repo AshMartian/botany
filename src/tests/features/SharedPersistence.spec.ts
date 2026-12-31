@@ -37,6 +37,42 @@ describe('shared colony persistence boundary', () => {
       key: 'terraform-colony-v1',
     });
   });
+  it('isolates personal ship fuel and waypoints between solo and separate rooms without broadcasting them', () => {
+    const keys = ['terraform-personal-starship-v1', 'terraform-navigation-v1'];
+    const originalCode = scope.worldScope.code;
+    try {
+      for (const key of keys) {
+        original.set.call(localStorage, key, 'solo-' + key);
+        expect(localStorage.getItem(key)).toBeNull();
+        expect(scope.sharedStorageKey(key)).toBe(false);
+        localStorage.setItem(key, 'first-room-' + key);
+      }
+      scope.worldScope.code = 'JKLMNPQR';
+      for (const key of keys) {
+        expect(localStorage.getItem(key)).toBeNull();
+        localStorage.setItem(key, 'second-room-' + key);
+        localStorage.removeItem(key);
+        expect(localStorage.getItem(key)).toBeNull();
+        expect(original.get.call(localStorage, key)).toBe('solo-' + key);
+      }
+      scope.worldScope.code = originalCode;
+      for (const key of keys) {
+        expect(localStorage.getItem(key)).toBe('first-room-' + key);
+        expect([...scope.worldScope.dirty.values()].some((record) => record.key === key)).toBe(
+          false
+        );
+        localStorage.removeItem(key);
+        expect(original.get.call(localStorage, key)).toBe('solo-' + key);
+      }
+    } finally {
+      scope.worldScope.code = originalCode;
+      for (const key of keys) {
+        original.remove.call(localStorage, key);
+        original.remove.call(localStorage, 'terraform-room-' + originalCode + ':' + key);
+        original.remove.call(localStorage, 'terraform-room-JKLMNPQR:' + key);
+      }
+    }
+  });
   it('tracks both direct and transactional writes, and rejects writes without ownership', async () => {
     const db = await database.openDB('game-inventory', 3, {
       upgrade(db) {

@@ -150,7 +150,12 @@ test('shared ship dock preserves tool settings and scroll access', async ({ page
   await captureUi(page, info, 'ship-actions-reachable.png');
   await page.evaluate(() => (window as any).overlayFixture.ship(true));
   const watch = ship.getByRole('button', { name: 'Return to robot', exact: true });
-  await reachable(watch);
+  await expect(title).not.toBeVisible();
+  for (const button of [watch, ship.getByRole('button', { name: 'Camera: Chase', exact: true })]) {
+    const g = await reachable(button);
+    expect(g.w).toBeGreaterThanOrEqual(44);
+    expect(g.h).toBeGreaterThanOrEqual(44);
+  }
   await expect(ship.getByRole('alert')).toContainText('Methane');
   await reachable(ship.getByRole('alert'));
   expect(await ship.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);

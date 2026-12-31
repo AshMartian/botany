@@ -7,7 +7,11 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
-      <div :inert="cinematic || undefined" v-show="!cinematic" class="game-hud">
+      <div
+        :inert="cinematic || watching || undefined"
+        v-show="!cinematic && !watching"
+        class="game-hud"
+      >
         <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
           Drag any mouse button to look · Left click to use the crosshair
         </div>
@@ -35,10 +39,10 @@
         <!-- Add our new components -->
         <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
         <Inventory />
-        <GameplayActionDock v-if="!isLoading && !inspecting && !journalOpen" />
         <Crosshair v-show="!inspecting && !journalOpen" />
         <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
       </div>
+      <GameplayActionDock v-if="!cinematic && !isLoading && !inspecting && !journalOpen" />
       <ArrivalOverlay v-if="cinematic && !selectingLanding && !piloting" />
       <OrbitalMap v-if="selectingLanding" arrival />
       <OrbitalMap v-else-if="piloting && mapOpen" />
@@ -224,6 +228,9 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    watching() {
+      return useStarshipStore().watching;
+    },
     piloting() {
       return useStarshipStore().piloting;
     },

@@ -76,6 +76,8 @@
             useStarshipStore().$patch({
               busy,
               watching: busy,
+              cameraAvailable: busy,
+              cameraMode: 'Chase',
               landingTarget: busy ? { x: 0, y: 0, z: 0 } : null,
               status: busy ? 'Returning to the colony' : 'Parked',
               error: busy

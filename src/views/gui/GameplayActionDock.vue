@@ -5,7 +5,7 @@
     role="group"
     aria-label="Tools and target actions"
   >
-    <div v-if="actionError" class="action-error" role="alert">
+    <div v-if="!ship.watching && actionError" class="action-error" role="alert">
       <span>{{ actionError }}</span>
       <button
         v-if="!buildings.pendingPlacementRefund"
@@ -16,9 +16,13 @@
         ×
       </button>
     </div>
-    <ToolSettingsOverlay />
-    <ResourceInspection />
-    <CrosshairTooltip docked :placement="buildings.isPlacing && !buildings.worldBuild" />
+    <ToolSettingsOverlay v-show="!ship.watching" />
+    <ResourceInspection v-show="!ship.watching" />
+    <CrosshairTooltip
+      v-if="!ship.watching"
+      docked
+      :placement="buildings.isPlacing && !buildings.worldBuild"
+    />
     <ShipPanel />
   </div>
 </template>
@@ -27,12 +31,14 @@ import { computed } from 'vue';
 import { siteIssue } from '@/services/PlacementFeedback';
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
+import { useStarshipStore } from '@/stores/starshipStore';
 import ToolSettingsOverlay from './ToolSettingsOverlay.vue';
 import ResourceInspection from './ResourceInspection.vue';
 import CrosshairTooltip from './CrosshairTooltip.vue';
 import ShipPanel from './ShipPanel.vue';
 const buildings = useBuildingStore();
 const app = useAppStore();
+const ship = useStarshipStore();
 // A failed save needs attention even after the preview closes. It must not
 // change the current tool or hide the machine under the reticle.
 const actionError = computed(() => {

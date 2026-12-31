@@ -436,10 +436,11 @@ export default class PlayerIKController {
           this.scene,
           this.ray,
           (m) =>
-            m.isVisible &&
             m.isEnabled() &&
             !m.metadata?.presentationOnly &&
-            (m.metadata?.isTerrainChunk === true || m.metadata?.volumetricTerrain === true)
+            ((m.metadata?.pioneerStair === true && m.checkCollisions) ||
+              (m.isVisible &&
+                (m.metadata?.isTerrainChunk === true || m.metadata?.volumetricTerrain === true)))
         );
       } finally {
         performanceService.end('ik.ground', start);
