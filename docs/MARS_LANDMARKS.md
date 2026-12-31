@@ -54,3 +54,45 @@ The physical footprint uses a spherical mean radius of 3389.5 km from the [NASA/
 ### Touch recovery discovered during validation
 
 A full reverse pinch followed by Set waypoint exposed a pre-existing Babylon input edge: the viewport consumes the pinch's pointer-up events, but the scene may retain the first finger. Focusing a DOM button can synthesize a stale tap from that finger, changing selection immediately before the waypoint command. Gesture cancellation and view freezing now mark the sequence consumed and blur the canvas to drain the old finger through Babylon's public input handler; its synthetic tap/double-tap is ignored until a fresh canvas pointer-down. A guard alone prevented the stale save but swallowed the first subsequent tap before blur, so an actual browser case covers that immediate recovery too. No private pointer bookkeeping is modified. The real scene-observer regression fails before the guard and passes afterward, including an ordinary fresh selection and double-tap after cancellation. Browser recovery also checks the actual saved waypoint, waits for the existing saved feedback, reloads it exactly, and makes a fresh selection without changing the saved waypoint.
+
+## Validation — 2026-12-31
+
+One QA owner selected Olympus Mons and Gale and inspected their live 3D terrain, then played the atlas through normal controls. These were **engineering saved-location fixtures installed before Play**, not earned travel, funded construction or strategy experiments. Heightmaps were not intercepted with artificial terrain. The regional captures visibly place Olympus Mons over its massif and Gale inside its crater. Numerical tests additionally cover Valles Marineris, hemispheres, antimeridian wrapping, poles, relief offsets and independent Babylon camera projection.
+
+Final runtime source: `ee86d1872d2ed5e7a379eb6d8d5151c35bc15e2c`. The compiled artifact records that revision with `dirty: false`. Types pass; all **357 navigation tests** and **21 importer tests** pass. Scoped lint has zero errors and six test-only non-null assertion warnings. The generated catalog's read-only `--check` reproduces all 619 entries exactly.
+
+The compiled `playwright.mars-landmarks.config.ts` run passes **five cases**, with one desktop skip for the touch-only case. Both 1280×800 mouse and 393×744 touch/DPR2 run the same Olympus and Gale roundtrip: actual name admission, zoom to local terrain, reverse zoom, Set waypoint, saved feedback, close, reload, Play, reopen, exact waypoint readback, and a fresh selection that leaves the saved waypoint unchanged. A separate real-touch case verifies the first single tap immediately after pinch, before focusing another control. No page errors occur. Screen bounds, label/exclusion collisions, memory/count budgets, idle layout/repaint cessation and body-position retention are asserted.
+
+Measured main traversal loops are 10 inward wheel gestures, 12 local wheels and 11 outward wheels on desktop; touch uses 2 inward pinches, 12 local pinches and 3 outward pinches. Gale additionally needs a closer size-admission view before its regional capture. Set waypoint → return consumes one trusted click plus Escape on desktop, or two trusted clicks on touch. The names add **zero** clicks. Reopening the atlas and correction remain ordinary existing controls. Inputs, setup and saved-state checks are recorded separately; there is no new setting or Apply step.
+
+### Performance scope
+
+These are **host-concurrent diagnostics**, not a calibrated baseline or a physical iPad/Safari claim. The clean production artifact uses Low quality and actual Chromium ANGLE AMD EGL hardware. CDP throttles only the page CPU by 4.2×; dedicated workers and the GPU are unthrottled. Layout includes projection, text measurement/caching, collision selection and protected DOM bounds. Canvas text submission is measured separately; GPU completion is not measured. The p95 column uses the final returned-view rolling buffer of at most 128 layouts; captured maxima additionally include earlier views, so they need not match that buffer's maximum.
+
+| Site/input | Returned layout p95 | Maximum captured layout | Maximum captured paint | Canvas bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Olympus / mouse | 9.4 ms | 34.5 ms | 11.1 ms | 2,538,400 |
+| Gale / mouse | 9.2 ms | 14.4 ms | 1.8 ms | 2,538,400 |
+| Olympus / touch | 6.2 ms | 21.5 ms | 6.8 ms | 696,672 |
+| Gale / touch | 6.4 ms | 12.4 ms | 7.6 ms | 696,672 |
+
+First captured cold layout costs are 0.4–1.5 ms; this is the label layout only, not total atlas opening time. At rest the test allows at most one layout and two paints over 900 ms to accommodate final settling; it rejects continuous rebuilding/repainting. Maximum observed names are 24 desktop and five touch in these locations; unit tests separately exercise the hard 24/12 cap, retiring labels, resizing and a huge viewport's memory budget. No planet-wide FPS, GPU throttling, device certification or before/after baseline promotion is inferred from these numbers.
+
+Evidence is external to Git under `/home/ash/.codex/visualizations/2026/12/21/01a299b7-c263-76b3-9ba8-8293a8f9a589/map-validation-mars-landmarks-20261231/`. `compiled-r3-cpu4` holds images, DOM inventories, canvas diagnostics, exact waypoint saves and action counters; `label-performance-summary.json` holds the scoped metrics. Original failed runs and the unit red/green logs are retained rather than relabeled as passes. The original unguarded touch run proves the shifted waypoint; `immediate-touch-source` proves the guard-only first-tap failure; `immediate-touch-source-r3` proves recovery after public blur drainage.
+
+The older `atlas-zoom.spec.ts` run passes its desktop navigation case, but its two touch cases stop **before opening the atlas**, because the historical benchmark starter asserts four inventory stacks and the current mobile game restores six. Its benchmark fixture and inventory assertion are deliberately unchanged; no benchmark acceptance is claimed from that failed precondition. A new permanent held-pinch case in `mars-landmarks.spec.ts` instead uses the normal saved-location fixture and real terrain: **one uninterrupted gesture crosses globe → surface → globe → surface, continues changing span while fingers stay down, and retains exact destination/body position**. That compiled case passes separately (`held-pinch-r3`, native page CPU). Together the focused final compiled checks have six passes plus the earlier intentional desktop touch skip.
+
+### Independent UI review
+
+The independent `game_ui_auditor` reviewed rendered desktop/phone states, paired DOM/canvas inventories, saved-waypoint readbacks and the final source; it ran no browsers or tests, preserving one gameplay QA owner. Verdict: **Pass for the bounded landmark UI and pinch recovery**, with no unresolved in-scope visual blocker. Three whys: passive names unblock geographic recognition, their scale hierarchy supports selecting a useful destination, and correct cancellation prevents a waypoint from being saved at the wrong point. A separate name menu would add no useful decision and was rejected.
+
+| Inventory | Reviewed outcome / proposed layout |
+| --- | --- |
+| Text | Short 12/13 px names remain readable over bright terrain; keep a single treatment. Existing caption/toolbar prose is separate density debt. |
+| Button size | No new buttons; existing zoom and return controls retain 44 px hit height. |
+| Stacks | No label-action stack or new disclosure; retain passive annotation. |
+| Navigation | No new tabs or confirmations. Existing duplicate locate-body actions are separate cleanup work. |
+| Space | The overlay consumes zero layout height; protect toolbar, status, body and destination instead of moving controls. |
+| Visual noise / reuse | One shared globe/surface label treatment, bounded decluttering and no per-name cards or glyphs. |
+
+Recommended reading order remains map/names → destination coordinates → Set waypoint → optional planning controls. Existing atlas copy/duplicate controls were not expanded in this feature. The zoom counters are traversal **subtotals**: the adaptive size-admission loop can add up to four gestures and is not included in those counters. Physical-device, Safari, full-GPU and funded-gameplay certification remain outside this bounded review.

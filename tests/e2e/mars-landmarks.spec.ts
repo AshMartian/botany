@@ -309,3 +309,74 @@ test('a fresh single tap works immediately after a pinch without focusing a DOM 
   await page.getByRole('button', { name: 'Close atlas', exact: true }).tap();
   await cdp.detach();
 });
+
+test('one held pinch crosses the real-terrain globe and survey in both directions', async ({
+  page,
+  context,
+}, info) => {
+  test.skip(!info.project.use.hasTouch, 'Continuous multi-touch regression');
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'playerGlobalPosition',
+      JSON.stringify({
+        position: { x: 2365.311657472 / 18432, z: 3652.97874481664 / 9216 },
+        timestamp: Date.now(),
+      })
+    )
+  );
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().click();
+  await ready(page);
+  const body = await page.evaluate(() => (window as any).__GAME_DEBUG__.getState().playerPosition);
+  const cdp = await context.newCDPSession(page);
+  await page.keyboard.press('m');
+  await page.waitForFunction(
+    () => !(document.querySelector('.planet-canvas') as any)?.liveMapDiagnostics?.initializing
+  );
+  const atlas = page.locator('.orbital-map'),
+    box = await page.locator('.planet-canvas').boundingBox();
+  if (!box) throw Error('Missing globe');
+  const coordinates = await page.locator('.coords').innerText(),
+    x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.wheel(0, -200);
+    await page.waitForTimeout(200);
+  }
+  await expect(atlas).toHaveAttribute('data-view', 'planet');
+  const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', distance: number) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints:
+        type === 'touchEnd'
+          ? []
+          : [
+              { x: x - distance, y, id: 1 },
+              { x: x + distance, y, id: 2 },
+            ],
+    });
+  await touch('touchStart', 16);
+  await touch('touchMove', 150);
+  await expect(atlas).toHaveAttribute('data-view', 'surface');
+  await page.waitForTimeout(700);
+  const before = Number(await page.locator('.surface-survey').getAttribute('data-span'));
+  await touch('touchMove', 175);
+  await expect
+    .poll(async () => Number(await page.locator('.surface-survey').getAttribute('data-span')))
+    .toBeLessThan(before * 0.9);
+  await touch('touchMove', 8);
+  await expect(atlas).toHaveAttribute('data-view', 'planet');
+  await page.waitForTimeout(700);
+  await touch('touchMove', 175);
+  await expect(atlas).toHaveAttribute('data-view', 'surface');
+  await touch('touchEnd', 0);
+  await expect(atlas).toHaveAttribute('data-transitioning', 'false');
+  await expect.poll(() => page.locator('.coords').innerText()).toBe(coordinates);
+  expect(
+    await page.evaluate(() => (window as any).__GAME_DEBUG__.getState().playerPosition)
+  ).toEqual(body);
+  await capture(page, info, 'held-pinch');
+  await page.getByRole('button', { name: 'Close atlas', exact: true }).tap();
+  await cdp.detach();
+});
