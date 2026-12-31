@@ -61,6 +61,27 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
   await expect(page.getByRole('button', { name: 'Show local map', exact: true })).toBeVisible();
   await expect(page.locator('.touch-navigation')).toHaveCount(0);
   await expect(page.locator('.tool-title')).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByText('Push farther to run')).toHaveCount(0);
+  const shortage = (active: boolean) =>
+    page.evaluate((active) => {
+      const colony = (window as any).mobileHud.stores.get('colony');
+      colony.data.shortage.active = active;
+      colony.data.shortage.remaining = 120;
+    }, active);
+  await shortage(true);
+  await expect(page.getByTestId('essential-shortage-alert')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const alert = document.querySelector('.field .readout')!.getBoundingClientRect();
+        const legend = document.querySelector('.water-legend.field')!.getBoundingClientRect();
+        return legend.top >= alert.bottom + 7;
+      })
+    )
+    .toBe(true);
+  await captureUi(page, info, 'scanner-shortage.png');
+  await shortage(false);
+  await expect(page.getByTestId('essential-shortage-alert')).toBeHidden();
   for (const viewport of [
     { width: 390, height: 844 },
     { width: 375, height: 667 },
@@ -92,7 +113,10 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
               move = rect('#controller_box_move'),
               belt = rect('.hotbar-container:not(.inventory-mode)'),
               quest = rect('.guidance-hud'),
-              handle = rect('.touch-hud-handle');
+              handle = rect('.touch-hud-handle'),
+              legend = rect('.water-legend.field'),
+              xp = rect('[data-testid="xp-bar"]'),
+              track = rect('.xp-track');
             const overlaps = (a: DOMRect, b: DOMRect) =>
               a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
             const nav = document.querySelector('.touch-navigation')?.getBoundingClientRect();
@@ -114,6 +138,18 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
                 ![jump, stop, move].some((r) => overlaps(dock, r)) &&
                 ![jump, stop, move].some((r) => overlaps(belt, r)),
               clearReadout: !overlaps(dock, quest) && (!nav || !overlaps(nav, quest)),
+              sharedRow: Math.abs(quest.top - handle.top) < 1 && quest.right <= handle.left - 8,
+              scannerSpace:
+                !overlaps(legend, quest) &&
+                !overlaps(legend, handle) &&
+                !overlaps(legend, tools) &&
+                (!nav || !overlaps(legend, nav)),
+              beltSpace:
+                track.top - belt.bottom === 8 &&
+                xp.width >= 44 &&
+                xp.height >= 44 &&
+                belt.right <= xp.left - 4 &&
+                !overlaps(xp, jump),
               clearGuidanceThumbs: ![jump, stop, move].some((r) => overlaps(quest, r)),
               inBounds:
                 dock.left >= 0 &&
@@ -145,6 +181,9 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
           flowing: true,
           clearThumbs: true,
           clearReadout: true,
+          sharedRow: true,
+          scannerSpace: true,
+          beltSpace: true,
           clearGuidanceThumbs: true,
           inBounds: true,
           touchTargets: true,
@@ -168,9 +207,10 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
         .poll(() =>
           page.evaluate(() => {
             const cards = [...document.querySelectorAll('.game-notices article')];
+            // Measure the scroll viewport, not offscreen buttons clipped by the dock.
             const controls = [
               ...document.querySelectorAll(
-                '#controller_box_move, .touch-actions button, .gameplay-action-dock button, .crosshair, .touch-hud-handle, .guidance-hud'
+                '#controller_box_move, .touch-actions button, .gameplay-action-dock, .tool-overlay, .water-legend.field, .crosshair, .touch-hud-handle, .guidance-hud'
               ),
             ].filter((el) => {
               const r = el.getBoundingClientRect();
@@ -489,4 +529,49 @@ test('compact mobile navigation preserves reachable actions and clear thumb spac
     .poll(() => page.evaluate(() => (window as any).mobileHud.stores.get('terra-ui').tab))
     .toBe('discoveries');
   expect(errors).toEqual([]);
+});
+
+test('quests, tools and progression stay independently tappable on a phone', async ({
+  page,
+}, info) => {
+  await page.goto('/?quality=low');
+  await page.locator('.play .button').first().tap();
+  await expect(page.locator('#loading_overlay')).toBeHidden();
+  const quest = page.getByTestId('tracked-quest');
+  const list = page.getByTestId('open-quest-journal');
+  const xp = page.getByTestId('xp-bar');
+  const close = page.getByRole('button', { name: 'Close quest journal' });
+  const hand = page.getByRole('button', { name: 'Empty hands (0)' });
+  await expect(quest).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 568 });
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const bounds = (selector: string) =>
+            document.querySelector(selector)!.getBoundingClientRect();
+          const hud = bounds('.guidance-hud');
+          const menu = bounds('.touch-hud-handle');
+          return hud.top === menu.top && hud.right <= menu.left - 8;
+        })
+      )
+      .toBe(true);
+    await captureUi(page, info, 'phone-' + width + '.png');
+    await quest.tap();
+    await expect(page.getByTestId('quest-guide')).toHaveAttribute('data-mobile-view', 'detail');
+    await close.tap();
+    await list.tap();
+    await expect(page.getByTestId('quest-guide')).toHaveAttribute('data-mobile-view', 'browse');
+    await close.tap();
+    await hand.tap();
+    await expect(hand).toHaveAttribute('aria-pressed', 'true');
+    await expect(close).toBeHidden();
+    await xp.tap();
+    await expect(page.getByTestId('level-guide')).toBeVisible();
+    await close.tap();
+    await xp.getByRole('progressbar').tap();
+    await expect(page.getByTestId('level-guide')).toBeVisible();
+    await close.tap();
+    await expect(quest).toBeVisible();
+  }
 });

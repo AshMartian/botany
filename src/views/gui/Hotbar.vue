@@ -455,18 +455,14 @@ export default defineComponent({
   }
 }
 @media (pointer: coarse) {
-  .gear-status {
-    bottom: calc(112px + env(safe-area-inset-bottom));
-  }
-}
-/* Inventory keeps every drop target. In play, leave the viewport clear until a tool is equipped. */
-@media (pointer: coarse) {
   .hotbar-container:not(.inventory-mode) {
-    /* Reserve the XP control's full 44 px touch area, not just its 6 px track. */
-    bottom: calc(52px + env(safe-area-inset-bottom));
+    /* Center when possible. A full belt shifts left to keep the XP button reachable. */
+    --xp-space: calc(var(--belt-edge) + 44px + 4px);
+    bottom: var(--belt-bottom);
     display: flex;
     width: max-content;
-    max-width: calc(100% - 24px);
+    max-width: calc(100% - var(--belt-edge) - var(--xp-space));
+    transform: translateX(min(-50%, 50vw - 100% - var(--xp-space)));
     overflow-x: auto;
     overscroll-behavior-x: contain;
     background: #091b29d9;
@@ -491,11 +487,6 @@ export default defineComponent({
     border-color: #95edff;
     background: #95edff40;
     box-shadow: inset 0 0 0 1px #95edff;
-  }
-}
-@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
-  .hotbar-container:not(.inventory-mode) {
-    max-width: calc(100% - 304px);
   }
 }
 .hands-slot {

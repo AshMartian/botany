@@ -8,7 +8,7 @@
       compact: app.isMobile,
       'journal-only': app.isMobile && (!guidance.questsVisible || !objective),
     }"
-    :style="{ top: `${top}px` }"
+    :style="{ top: `${top}px`, '--quest-room': questRoom }"
     aria-label="Quest and waypoint guidance"
     data-testid="guidance-hud"
   >
@@ -119,6 +119,7 @@ const journalTitle = computed(() => {
 });
 const panel = ref<HTMLElement | null>(null),
   top = ref(68);
+const questRoom = ref<string>();
 const position = ref<MapPoint | null>(null);
 const materials = useMaterialStore();
 watch(() => position.value && materials.sources().map(site => site.id).join(','), area => {
@@ -206,13 +207,20 @@ function measure() {
   if (!visible.value || !panel.value) return;
   level = panel.value.closest<HTMLElement>('#level');
   const levelTop = level?.getBoundingClientRect().top ?? 0;
-  const bar = document.querySelector('.touch-hud-handle') ?? document.getElementById('top_bar');
-  const bottom = bar?.getBoundingClientRect().bottom;
-  const nextTop =
-    typeof bottom === 'number' && Number.isFinite(bottom) && bottom > levelTop
-      ? bottom - levelTop + 8
-      : 68;
-  if (top.value !== nextTop) {
+  const handle = document.querySelector('.touch-hud-handle')?.getBoundingClientRect();
+  const bar = handle ?? document.getElementById('top_bar')?.getBoundingClientRect();
+  const fps = document.getElementById('fps_counter')?.getBoundingClientRect();
+  const room = handle
+    ? (fps?.width ? fps.left : handle.left) - panel.value.getBoundingClientRect().left - 8
+    : 0;
+  // Allow both quest targets beside navigation, falling back below it on very narrow screens.
+  const beside = handle && room >= 128;
+  const width = beside ? `${room}px` : undefined;
+  const nextTop = beside
+    ? handle.top - levelTop
+    : bar && bar.bottom > levelTop ? bar.bottom - levelTop + 8 : 68;
+  if (top.value !== nextTop || questRoom.value !== width) {
+    questRoom.value = width;
     top.value = nextTop;
     queueMeasure();
     return;
@@ -263,7 +271,11 @@ onMounted(() => {
   observer = new ResizeObserver(queueMeasure);
   if (panel.value) observer.observe(panel.value);
   const bar = document.getElementById('top_bar');
-  if (bar) observer.observe(bar);
+  if (bar) {
+    observer.observe(bar);
+    for (const control of bar.querySelectorAll('.touch-hud-handle, #fps_counter'))
+      observer.observe(control);
+  }
   window.addEventListener('resize', queueMeasure);
   window.visualViewport?.addEventListener('resize', queueMeasure);
   window.addEventListener('keydown', shortcut);
@@ -307,9 +319,22 @@ onBeforeUnmount(() => {
   overflow: hidden;
 }
 .guidance-hud.compact {
-  width: min(310px, calc(100vw - 108px));
+  width: min(310px, var(--quest-room, calc(100vw - 108px)), var(--survey-quest-width, 100vw));
+  container-type: inline-size;
   max-height: none;
   border-radius: 13px;
+}
+.compact header {
+  gap: 0;
+  padding: 0 2px;
+}
+.compact header .journal-icon {
+  flex-basis: 44px;
+}
+.compact header .ready { top: 0; }
+.compact .compact-quest-open {
+  padding: 0 4px;
+  justify-content: flex-start;
 }
 .compact-quest-open {
   flex: 1;
@@ -324,12 +349,20 @@ onBeforeUnmount(() => {
 .compact-quest-open small {
   color: #b8d8e1;
   font-size: 10px;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
-.current-quest-copy { display: grid; min-width: 0; gap: 2px; }
+@container (max-width: 156px) {
+  .compact .compact-quest-open { padding-inline: 1px; }
+}
+@container (max-width: 198px) {
+  .compact .compact-quest-open :deep(.resource-item-icon), .compact .quest-icon { display: none; }
+}
+.current-quest-copy { display: grid; min-width: 0; }
 .compact-quest-open :deep(.resource-item-icon), .quest-icon { width: 20px; height: 20px; flex: 0 0 20px; background: transparent; }
 .journal-icon { flex: 0 0 44px; width: 44px; padding: 10px; background: #102c3a88; }
 .journal-icon svg { display: block; width: 22px; height: 22px; }
-.guidance-hud.journal-only { width: max-content; }
+.guidance-hud.journal-only { width: 50px; }
 .compact-quest-open strong {
   overflow: hidden;
   text-overflow: ellipsis;
