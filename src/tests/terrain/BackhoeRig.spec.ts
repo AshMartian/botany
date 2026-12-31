@@ -1,3 +1,4 @@
+import { backhoeMotion } from '@/models/terrain/BackhoeMotion';
 import { describe, expect, it } from 'vitest';
 import {
   Mesh,
@@ -77,6 +78,42 @@ describe('articulated bucket rig', () => {
         expect(floor).toBeCloseTo(point.y, 4);
       }
     }
+    scene.dispose();
+    engine.dispose();
+  });
+  it('keeps the real wrist continuous while the lowest steel support changes during curl', () => {
+    const engine = new NullEngine(),
+      scene = new Scene(engine),
+      root = new TransformNode('rig', scene);
+    const material = new StandardMaterial('metal', scene),
+      rig = buildBackhoe(root, 'C', material, material);
+    let previous: Vector3 | undefined,
+      maxStep = 0;
+    for (let i = 0; i <= 500; i++) {
+      poseBackhoeContact(rig, new Vector3(0, -1, 5), i / 500);
+      rig.bucket.computeWorldMatrix(true);
+      const wrist = rig.bucket.getAbsolutePosition().clone();
+      if (previous) maxStep = Math.max(maxStep, Vector3.Distance(previous, wrist));
+      previous = wrist;
+    }
+    console.info('BUCKET_WRIST_MAX_CURL_STEP', maxStep);
+    expect(maxStep).toBeLessThan(0.02);
+    previous = undefined;
+    let maxUnloadStep = 0;
+    const stroke = { start: { x: -1, y: -3, z: 5 }, end: { x: -1, y: -3, z: 3.9 } };
+    for (let i = 0; i <= 120; i++) {
+      const motion = backhoeMotion(0.4 + i / 1000, stroke, stroke);
+      poseBackhoeContact(
+        rig,
+        new Vector3(motion.contact.x, motion.contact.y, motion.contact.z),
+        motion.curl
+      );
+      rig.bucket.computeWorldMatrix(true);
+      const wrist = rig.bucket.getAbsolutePosition().clone();
+      if (previous) maxUnloadStep = Math.max(maxUnloadStep, Vector3.Distance(previous, wrist));
+      previous = wrist;
+    }
+    expect(maxUnloadStep).toBeLessThan(0.05);
     scene.dispose();
     engine.dispose();
   });

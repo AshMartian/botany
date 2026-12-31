@@ -12,7 +12,7 @@ export interface BucketMotion {
   stage: BucketStage;
   unload: number;
 }
-export const BACKHOE_HOPPER = { x: 0.15, y: 1.65, z: -1.35 };
+export const BACKHOE_HOPPER = { x: 0.15, y: 1.65, z: -1.3 };
 const blend = (a: VolumePoint, b: VolumePoint, t: number): VolumePoint => {
   const u = Math.max(0, Math.min(1, t)),
     s = u * u * (3 - 2 * u);
@@ -74,4 +74,18 @@ export function backhoeMotion(
     };
   const t = (p - 0.84) / 0.16;
   return { contact: blend(next.start, next.end, t), curl: t, load: 0, stage: 'cut', unload: 0 };
+}
+
+/** A short ballistic shower from the moving lip to the inside of the hopper.
+ * Age is normalized flight time; horizontal discharge velocity aims at the bin. */
+export function backhoeGrain(lip: VolumePoint, age: number, seed: number): VolumePoint {
+  const t = Math.max(0, Math.min(1, age));
+  const floor = 1.1,
+    gravity = 3.71;
+  const seconds = t * Math.sqrt((2 * Math.max(0, lip.y - floor)) / gravity);
+  return {
+    x: lip.x + (BACKHOE_HOPPER.x - lip.x + Math.sin(seed * 2.4) * 0.19) * t,
+    y: Math.max(floor, lip.y - (gravity * seconds * seconds) / 2),
+    z: lip.z + (BACKHOE_HOPPER.z - lip.z + Math.cos(seed * 1.7) * 0.14) * t,
+  };
 }

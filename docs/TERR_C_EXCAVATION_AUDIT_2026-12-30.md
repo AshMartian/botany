@@ -35,8 +35,14 @@ Before/after: once powered with a regolith target, observing the next cycle requ
 
 ## Validation and evidence
 
-Evidence is kept outside Git under `/tmp/terr-c-before-verified` (immutable baseline export of 7d4e949b) and `/tmp/terr-c-after-r2`. Engineering rigs are seeded; powered runtime strokes, cut cadence, finite ledgers, paused motion and exact reload use the real game. Viewports: 1280 × 800 balanced desktop and 1024 × 768 low-quality touch emulation, accelerated Chromium. This does not establish physical iPad performance.
+Evidence is kept outside Git under `/tmp/terr-c-before-verified` (immutable baseline export of 7d4e949b) and `/tmp/terr-c-reviewed-final`. Engineering rigs are seeded; powered runtime strokes, cut cadence, finite ledgers, paused motion and exact reload use the real game. Viewports: 1280 × 800 balanced desktop and 1024 × 768 low-quality touch emulation, accelerated Chromium. This does not establish physical iPad performance.
 
 Type checking, focused terrain/transaction/component tests, existing procedural model budgets and desktop/touch gameplay checks are required before release. The stress fixture logs powered time separately from CPU time. New tests cover contact-floor alignment at depth and slew, continuous cycle boundaries, no invented loads, malformed receipts, and receipt/terrain restore together.
 
-Independent review and final check results are recorded below after rendered evidence is available.
+Independent review requested closer loaded-bucket/hopper evidence, smooth real-wrist motion and correct paused receipt visibility. The implementation now includes those captures and checks. The former support-edge switch produced a 0.6713 m wrist discontinuity at curl increments of 0.002; blended support reduces that maximum to 0.001825 m while retaining exact minimum steel height. Unload-path wrist motion has a separate bound. The rear hopper fits inside the existing 2 m placement radius, checked against all stationary body vertices. The soil mound has a seated base and uses the existing rough stone finish; a ballistic discharge aims grains inside the hopper rather than outside its rear wall.
+
+Paused reload reconstructs the cosmetic pose from saved powered progress. Frame interpolation is not persisted and can differ by less than one powered second; terrain, output, depletion and the scoop receipt restore exactly. A paused order-change probe uses the real transaction and verifies that the old receipt/load clears without changing terrain or stock. The following Resume uses real desktop/touch inputs and waits for a fresh physical cut. That engineering probe is separate from player input counts.
+
+The six-row rendered inventory and independent verdict are recorded below after the final captures are reviewed.
+
+Realism references used for the design recommendation: [Cat digging and trenching guidance](https://www.cat.com/en_US/articles/for-owners/tips-for-digging-and-trenching-with-your-excavator.html) supports working within effective reach and repositioning between passes; [Cat bench-loading guidance](https://www.cat.com/en_US/articles/for-owners/tips-for-truck-loading-from-a-bench.html) informs top-down layers and the visible unload destination. These inform the game choreography, not a claim of engineering accuracy for Martian soil.

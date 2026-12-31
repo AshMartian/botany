@@ -158,6 +158,29 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
     ) {
       captured.add(sample.bucketStage);
       await captureUi(page, info, `bucket-${sample.bucketStage}.png`);
+      if (['carry', 'unload'].includes(sample.bucketStage)) {
+        // Declared review-camera closeup, not a hidden inspector/animation switch.
+        const previous = await page.evaluate((id) => {
+          const review = window.scene.activeCamera as any;
+          const previous = {
+            position: review.position.asArray(),
+            target: review.getTarget().asArray(),
+          };
+          const bucket = window.scene.getTransformNodeByName(`placed_${id}_bucket`)!;
+          bucket.computeWorldMatrix(true);
+          const point = bucket.getAbsolutePosition();
+          review.position.set(point.x + 3, point.y + 2.8, point.z - 3);
+          review.setTarget(point);
+          return previous;
+        }, id);
+        await captureUi(page, info, `bucket-${sample.bucketStage}-detail.png`);
+        await page.evaluate((previous) => {
+          const review = window.scene.activeCamera as any,
+            V = review.position.constructor;
+          review.position.set(...previous.position);
+          review.setTarget(new V(...previous.target));
+        }, previous);
+      }
     }
     if (i === 60) await captureUi(page, info, 'bucket-working.png');
     const initial = samples[0].cuts.length;
@@ -277,6 +300,54 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   else await reloadPlay.click();
   await ready(page);
   expect(await snapshot()).toEqual(before);
+  const expectedPausedLoad = !!before.unit.excavationScoop && before.unit.progress / 5 < 0.518;
+  await page.waitForFunction(
+    ({ id, loaded }) =>
+      !!window.scene.getMeshByName(`placed_${id}_backhoe_soil_load`)?.isEnabled() === loaded,
+    { id, loaded: expectedPausedLoad }
+  );
+  // Engineering lifecycle probe through the real work-order transaction while paused.
+  // It changes no terrain/stock and is excluded from the player's resume input count.
+  await page.evaluate(async (id) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    const production = stores.get('production');
+    if (!(await production.configureExcavation(id, { mode: 'quarry', yaw: 0, pitch: 0 })))
+      throw Error(production.message);
+  }, id);
+  await page.waitForFunction(
+    (id) => !window.scene.getMeshByName(`placed_${id}_backhoe_soil_load`)?.isEnabled(),
+    id
+  );
+  const cleared = await snapshot();
+  expect(cleared.unit.excavationScoop).toBeUndefined();
+  expect(cleared.excavation).toEqual(before.excavation);
+  expect(cleared.unit.stock).toEqual(before.unit.stock);
+  await page.evaluate(
+    (id) => (window as any).__GAME_DEBUG__.openMachineMenu(id, 'excavator_01'),
+    id
+  );
+  const resumeCounter = await countUiClicks(page, !!info.project.use.hasTouch);
+  if (info.project.use.hasTouch) await manage.tap();
+  else await manage.click();
+  const resume = page.getByRole('button', { name: 'Resume building', exact: true });
+  if (info.project.use.hasTouch) {
+    await resume.tap();
+    await page.getByRole('button', { name: 'Close building inspector', exact: true }).tap();
+  } else {
+    await resume.click();
+    await page.keyboard.press('Escape');
+  }
+  const resumeInputs = {
+    clicks: await resumeCounter.count(),
+    keys: info.project.use.hasTouch ? [] : ['Escape'],
+  };
+  await resumeCounter.stop();
+  await page.waitForFunction((volume) => {
+    const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+      .$pinia._s;
+    return stores.get('production').data.excavation.removedVolume > volume;
+  }, before.excavation.removedVolume);
   expect(errors).toEqual([]);
   fs.writeFileSync(
     info.outputPath('runtime.json'),
@@ -284,6 +355,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       {
         camera,
         pauseInputs,
+        resumeInputs,
         elapsed: Date.now() - began,
         samples,
         events: events.map((e) => ({ at: e.at, cuts: e.cuts.length })),

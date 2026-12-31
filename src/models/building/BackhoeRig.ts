@@ -119,21 +119,39 @@ const cuttingProfiles = new WeakMap<BackhoeRig, number[]>();
 export function poseBackhoeContact(rig: BackhoeRig, contact: Vector3, curl: number) {
   let profile = cuttingProfiles.get(rig);
   if (!profile) {
-    profile = Array.from(
-      (rig.bucket.getChildMeshes(true)[0] as Mesh).getVerticesData(VertexBuffer.PositionKind) ?? []
-    );
+    const positions = (rig.bucket.getChildMeshes(true)[0] as Mesh).getVerticesData(
+      VertexBuffer.PositionKind
+    )!;
+    const seen = new Set<string>();
+    profile = [];
+    for (let i = 0; i < positions.length; i += 3) {
+      const y = positions[i + 1],
+        z = positions[i + 2],
+        key = `${y}:${z}`;
+      if (!seen.has(key)) {
+        profile.push(y, z);
+        seen.add(key);
+      }
+    }
     cuttingProfiles.set(rig, profile);
   }
   const pitch = 0.3 - Math.max(0, Math.min(1, curl)) * 1.15;
-  let minY = Infinity,
-    edgeZ = 0;
-  for (let i = 0; i < profile.length; i += 3) {
-    const y = profile[i + 1] * Math.cos(pitch) - profile[i + 2] * Math.sin(pitch);
-    if (y < minY) {
-      minY = y;
-      edgeZ = profile[i + 1] * Math.sin(pitch) + profile[i + 2] * Math.cos(pitch);
-    }
+  const sin = Math.sin(pitch),
+    cos = Math.cos(pitch);
+  let minY = Infinity;
+  for (let i = 0; i < profile.length; i += 2)
+    minY = Math.min(minY, profile[i] * cos - profile[i + 1] * sin);
+  // The exact minimum height stays on the cut floor. Blend the horizontal
+  // support between nearby edges so switching lowest vertices cannot snap IK.
+  let edgeZ = 0,
+    weight = 0;
+  for (let i = 0; i < profile.length; i += 2) {
+    const y = profile[i] * cos - profile[i + 1] * sin;
+    const w = Math.exp(-(y - minY) / 0.12);
+    edgeZ += w * (profile[i] * sin + profile[i + 1] * cos);
+    weight += w;
   }
+  edgeZ /= weight;
   const yaw = Math.atan2(contact.x - rig.root.position.x, contact.z - rig.root.position.z);
   poseBackhoe(
     rig,

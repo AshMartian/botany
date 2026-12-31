@@ -42,7 +42,10 @@ export function startMachineActivity(scene: Scene) {
   const colony = useColonyStore();
   const pumpCredits = new Map<string, { credit: number; age: number }>();
   const oreCursors = new Map<string, number | undefined>();
-  const clocks = new Map<string, { progress: number; elapsed: number; key: string }>();
+  const clocks = new Map<
+    string,
+    { progress: number; elapsed: number; key: string; rigId: number }
+  >();
   const soils = new Map<string, BackhoeSoilView>();
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
@@ -123,7 +126,19 @@ export function startMachineActivity(scene: Scene) {
         };
         drive.setEnabled(boring);
         soils.get(site.id)?.pause();
-        if (!boring && activity.rate > 0 && unit) {
+        if (
+          !unit?.excavationScoop ||
+          boring ||
+          operator.value?.id === site.id ||
+          pilotedExcavator.value === site.id
+        )
+          soils.get(site.id)?.clear();
+        if (
+          !boring &&
+          unit &&
+          operator.value?.id !== site.id &&
+          pilotedExcavator.value !== site.id
+        ) {
           const source = excavationSitePoint(site),
             key = backhoeWorkKey(
               site.id,
@@ -138,6 +153,8 @@ export function startMachineActivity(scene: Scene) {
             index,
             source.y
           );
+          const savedScoop = unit.excavationScoop?.key === key ? unit.excavationScoop : undefined;
+          if (!savedScoop) soils.get(site.id)?.clear();
           if (probe) {
             const point = orePointToEngine(probe.center),
               top = window.terrainManager?.sampleHeightAtEngine(point.x, point.z)?.y;
@@ -150,13 +167,23 @@ export function startMachineActivity(scene: Scene) {
                     index,
                     top
                   );
-            if (stroke?.reachable) {
+            const targetStroke = stroke?.reachable ? stroke : savedScoop;
+            if (
+              targetStroke &&
+              (activity.rate > 0 || clocks.get(site.id)?.rigId !== rig.root.uniqueId)
+            ) {
               let clock = clocks.get(site.id);
-              if (!clock || clock.progress !== unit.progress || clock.key !== key) {
+              if (
+                !clock ||
+                clock.progress !== unit.progress ||
+                clock.key !== key ||
+                clock.rigId !== rig.root.uniqueId
+              ) {
                 clock = {
                   progress: unit.progress,
                   elapsed: 0,
                   key,
+                  rigId: rig.root.uniqueId,
                 };
                 clocks.set(site.id, clock);
               }
@@ -188,10 +215,10 @@ export function startMachineActivity(scene: Scene) {
                   );
                 return { start: point(1), end: point(-1) };
               };
-              const scoop = unit.excavationScoop?.key === key ? unit.excavationScoop : undefined;
+              const scoop = savedScoop;
               const motion = backhoeMotion(
                 phase,
-                contacts(stroke),
+                contacts(targetStroke),
                 scoop ? contacts(scoop) : undefined
               );
               poseBackhoeContact(
@@ -207,6 +234,7 @@ export function startMachineActivity(scene: Scene) {
                 }
                 soil.update(motion, scoop.volume);
               } else soils.get(site.id)?.update(motion, 0);
+              if (activity.rate <= 0) soils.get(site.id)?.pause();
               rig.root.metadata = {
                 ...rig.root.metadata,
                 mechanismActivity: activity.state,
