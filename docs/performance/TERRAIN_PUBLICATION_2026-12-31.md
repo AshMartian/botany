@@ -145,7 +145,7 @@ The shared-host performance samples remain imperfect:
 Desktop windows retained 50–159 ms browser LongTasks; touch first retained a
 392 ms task. These are not smoothness passes. In the touch first-cut CPU profile,
 approximately 157.6 ms of getUniformLocation/getUniformBlockIndex samples are
-under ExcavationService.sync → mesh.isReady → ShaderMaterial.isReadyForSubMesh →
+under ExcavationService.sync → mesh.isReady → material.isReadyForSubMesh →
 effect readiness → _fillEffectInformation. This identifies a remaining synchronous
 shader-finalization boundary, rather than worker AO or falling-terrain computation.
 The peak sync frame contains only 0.5 ms attachment / 4.6 ms mask upload / 0 ms
