@@ -797,3 +797,121 @@ it('exports clean shared feedback read-only, merges unrelated samples and fences
     feedback: 'Fresh',
   });
 });
+
+async function holdFirstFeedback() {
+  const play = usePlaytestStore();
+  expect(await play.start()).toBe(true);
+  const held = gate(),
+    release = gate();
+  let commits = 0;
+  intercept = async (send) => {
+    const response = await send();
+    if (++commits === 1) {
+      held.signal();
+      await release.wait;
+    }
+    return response;
+  };
+  play.editFeedback('first');
+  const first = play.persist();
+  await held.wait;
+  return { play, first, release: release.signal, commits: () => commits };
+}
+
+it.each(['second', '', 'first'])(
+  'confirms successive room feedback %j before export and rejoin',
+  async (text) => {
+    const { play, first, release, commits } = await holdFirstFeedback();
+    const clicked = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => undefined);
+    const create = vi.fn<(blob: Blob) => string>().mockReturnValue('blob:feedback');
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = create;
+        static revokeObjectURL = () => undefined;
+      }
+    );
+    const earlyExport = text === 'second' ? play.download() : undefined;
+    play.editFeedback(text);
+    const second = play.persist();
+    const repeated = play.persist();
+    const exporting = earlyExport ?? play.download();
+    const early = await Promise.race([
+      second,
+      repeated,
+      new Promise<void>((resolve) => setTimeout(resolve, 0)),
+    ]);
+    release();
+    expect(early).toBeUndefined();
+    expect(await Promise.all([first, second, repeated])).toEqual([true, true, true]);
+    await exporting;
+    expect(clicked).toHaveBeenCalledTimes(1);
+    expect(commits()).toBe(text === 'first' ? 1 : 2);
+    expect(play.record?.feedback).toBe(text);
+    expect(play.feedbackBase).toBe(text);
+    expect(play.conflict).toBeNull();
+    expect(play.storageMessage).toBe('');
+    const reader = new FileReader();
+    const contents = new Promise<string>((resolve) => {
+      reader.onload = () => resolve(String(reader.result));
+      reader.readAsText(create.mock.calls[0][0]);
+    });
+    expect(JSON.parse(await contents).feedback).toBe(text);
+    await enter();
+    expect(usePlaytestStore().record?.feedback).toBe(text);
+  }
+);
+
+it('preserves an unblurred clear across room feedback hydration', async () => {
+  const { play, first, release } = await holdFirstFeedback();
+  play.editFeedback('');
+  release();
+  expect(await first).toBe(true);
+  expect(play.record?.feedback).toBe('');
+  expect(play.feedbackBase).toBe('first');
+  expect(play.conflict).toBeNull();
+  expect(await play.persist()).toBe(true);
+  await enter();
+  expect(usePlaytestStore().record?.feedback).toBe('');
+});
+
+it.each(['peer', 'replacement'])(
+  'fences queued feedback from an intervening %s',
+  async (change) => {
+    const { play, first, release } = await holdFirstFeedback();
+    if (!play.record) throw Error('Missing measurement.');
+    const old = play.record.id;
+    play.editFeedback('');
+    const second = play.persist();
+    // Separate browser, independent of the local IndexedDB lock. SQL committed
+    // first before the held response, so this change precedes the second save.
+    const other = await RoomNetwork.join({ code });
+    const { fence, revision } = await other.begin(0, 'action');
+    const id = change === 'peer' ? old : 'replacement';
+    const patch = toPatch(
+      {
+        db: inventorySchema.name,
+        store: 'game-json',
+        key: 'terraform-playtest-v1',
+        value: JSON.stringify({ ...play.record, id, feedback: 'Competing' }),
+      },
+      other.identity.playerId,
+      gameValidators
+    );
+    await other.commit(fence, revision, [patch]);
+    release();
+    expect(await Promise.all([first, second])).toEqual([true, false]);
+    if (change === 'peer') {
+      expect(play.conflict).toBe('Competing');
+      expect(play.record?.feedback).toBe('');
+      expect(await play.persist()).toBe(false);
+    } else {
+      expect(play.priorDraft).toEqual({ id: old, feedback: '' });
+      expect(play.record).toMatchObject({ id, feedback: 'Competing' });
+    }
+    await enter();
+    expect(usePlaytestStore().record).toMatchObject({ id, feedback: 'Competing' });
+  }
+);

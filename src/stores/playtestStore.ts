@@ -17,6 +17,7 @@ type Sample = { seconds: number; reason: string; previous: string; completed: st
 type Periodic = {
   client: ReturnType<typeof gameSaves>;
   inFlight?: Promise<boolean>;
+  feedback?: { id: string; text: string; done: Promise<boolean> };
   pending?: Sample;
   creating?: boolean;
   paused: number;
@@ -65,7 +66,15 @@ export const usePlaytestStore = defineStore('playtest', {
     },
     acceptRecord(saved?: PlaytestRecord) {
       const draft = this.record;
-      const dirty = draft && draft.feedback !== this.feedbackBase;
+      const pending = draft && periodicFor(this.$state).feedback?.id === draft.id;
+      // Room hydration can run before our local receipt. An edit back to
+      // feedbackBase is still a draft until the outstanding writes settle.
+      if (saved && pending && draft.id === saved.id) {
+        this.record = { ...saved, feedback: draft.feedback };
+        return;
+      }
+      const dirty =
+        draft && (pending || this.conflict !== null || draft.feedback !== this.feedbackBase);
       if (saved && draft?.id === saved.id && dirty && draft.feedback !== saved.feedback) {
         this.record = { ...saved, feedback: draft.feedback };
         this.conflict = saved.feedback === this.feedbackBase ? null : saved.feedback;
@@ -113,37 +122,79 @@ export const usePlaytestStore = defineStore('playtest', {
         this.starting = false;
       }
     },
+    async persistFeedback() {
+      const { record } = this;
+      if (!record || this.conflict !== null) return false;
+      const { id, feedback } = record;
+      const state = periodicFor(this.$state);
+      const { client } = state;
+      const previous = state.feedback?.id === id ? state.feedback : undefined;
+      if (previous?.text === feedback) return previous.done;
+      if (!previous && feedback === this.feedbackBase) return true;
+
+      // Only this player's confirmed predecessor can advance the CAS base.
+      // Keep deferred writes visible to flush even before they enter the client.
+      const base = previous?.text ?? this.feedbackBase;
+      const finish = client.trackAction();
+      const save = async () => {
+        if (previous && !(await previous.done)) return false;
+        if (client !== gameSaves() || this.record?.id !== id) return false;
+        try {
+          const next = await updateRecord<PlaytestRecord>(KEY, (value) => {
+            if (value?.id !== id || value.feedback !== base) return unchangedRecord;
+            value.feedback = feedback;
+            return value;
+          });
+          if (client !== gameSaves() || this.record?.id !== id) return false;
+          // A replay can already have hydrated a newer peer record.
+          const latest = savedRecord<PlaytestRecord>(KEY);
+          this.acceptRecord(latest);
+          if (latest?.id !== id) return false;
+          if (next?.id !== id || next.feedback !== feedback || latest.feedback !== feedback) {
+            this.conflict = latest.feedback;
+            return false;
+          }
+          this.feedbackBase = feedback;
+          this.conflict = null;
+          this.storageMessage = '';
+          return true;
+        } catch {
+          if (client === gameSaves() && this.record?.id === id)
+            this.storageMessage = 'Could not save this measurement. Check storage and try again.';
+          return false;
+        }
+      };
+      const done = save().finally(() => {
+        if (state.feedback?.done === done) state.feedback = undefined;
+        finish();
+      });
+      state.feedback = { id, text: feedback, done };
+      return done;
+    },
     async persist(
       edit?: (record: PlaytestRecord) => void | PlaytestRecord,
       mode: 'edit' | 'create' = 'edit',
       onAbort?: () => void
     ) {
+      if (!edit) return this.persistFeedback();
       const client = gameSaves();
       const record = this.record;
       if (!record) return false;
-      const { id, feedback } = record;
-      const base = this.feedbackBase;
-      if (!edit && (feedback === base || this.conflict !== null)) return this.conflict === null;
+      const { id } = record;
       try {
         const next = await updateRecord<PlaytestRecord>(KEY, (previous) => {
           if (previous?.id !== id && (mode !== 'create' || previous)) return unchangedRecord;
           const value =
             previous ?? newPlaytest(id, record.started, record.controlMode, record.baseline);
-          if (edit) return edit(value) ?? value;
-          if (value.feedback !== base) return unchangedRecord;
-          value.feedback = feedback;
-          return value;
+          return edit(value) ?? value;
         });
         if (client !== gameSaves()) return false;
         // A replay may already have hydrated a newer peer record.
         const latest = savedRecord<PlaytestRecord>(KEY);
-        if (this.record?.id === id) {
-          if (!edit && next?.id === id && next.feedback === feedback) this.feedbackBase = feedback;
-          this.acceptRecord(latest);
-        }
+        if (this.record?.id === id) this.acceptRecord(latest);
         if (!next || next.id !== id || latest?.id !== id) return false;
-        if (!edit || mode === 'create') this.storageMessage = '';
-        return !!edit || latest.feedback === feedback;
+        if (mode === 'create') this.storageMessage = '';
+        return true;
       } catch (error) {
         if (client === gameSaves() && this.record?.id === id) {
           if (client.isConfirmedAbort(error)) onAbort?.();
@@ -248,10 +299,18 @@ export const usePlaytestStore = defineStore('playtest', {
     async download() {
       const id = this.record?.id;
       if (!id || this.starting || this.conflict !== null) return;
-      if (this.record?.feedback !== this.feedbackBase && !(await this.persist())) return;
+      const state = periodicFor(this.$state);
+      const { client } = state;
+      if (state.feedback?.id === id || this.record?.feedback !== this.feedbackBase) {
+        if (!(await this.persist())) return;
+        // A later blur may have queued another save during the first receipt.
+        while (state.feedback?.id === id) {
+          if (!(await state.feedback.done)) return;
+        }
+        if (client !== gameSaves() || this.record?.id !== id) return;
+      }
       let encoded: string | undefined;
       try {
-        const client = gameSaves();
         if (client.roomRevision !== undefined) await client.refreshRoom();
         if (client !== gameSaves() || this.record?.id !== id) return;
         encoded = await client.database(inventorySchema).transaction(async (tx) => {
@@ -259,9 +318,11 @@ export const usePlaytestStore = defineStore('playtest', {
           if (current?.id === id) return tx.objectStore('game-json').get<string>(KEY);
         });
       } catch {
-        this.storageMessage = 'Could not export this measurement. Try again.';
+        if (client === gameSaves() && this.record?.id === id)
+          this.storageMessage = 'Could not export this measurement. Try again.';
       }
-      if (!encoded || this.record?.id !== id || this.conflict !== null) return;
+      if (!encoded || client !== gameSaves() || this.record?.id !== id || this.conflict !== null)
+        return;
       const blob = new Blob([encoded], { type: 'application/json' }),
         url = URL.createObjectURL(blob),
         a = document.createElement('a');
