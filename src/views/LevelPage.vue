@@ -7,7 +7,7 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
-      <div :inert="cinematic || undefined" v-show="!cinematic" class="game-hud">
+      <div :inert="cinematic || watching || undefined" v-show="!cinematic && !watching" class="game-hud">
         <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
           Drag any mouse button to look · Left click to use the crosshair
         </div>
@@ -226,6 +226,9 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    watching() {
+      return useStarshipStore().watching;
+    },
     piloting() {
       return useStarshipStore().piloting;
     },

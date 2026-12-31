@@ -85,7 +85,7 @@ test('started overviews retain coalesced dirty refresh and do not retry a perman
     await vi.advanceTimersByTimeAsync(1);
     expect(adapter.overview).toHaveBeenCalledTimes(2);
     expect(adapter.overview).toHaveBeenLastCalledWith(
-      { width: 1152, height: 576, paint: false, seaLevel: 12 },
+      { width: 1152, height: 576, paint: false },
       expect.any(AbortSignal)
     );
     await vi.advanceTimersByTimeAsync(1000);
@@ -120,4 +120,89 @@ test('invalid or disposed explicit loads do not activate source-driven overview 
     overview.dispose();
     vi.useRealTimers();
   }
+});
+
+test('updates flood pixels immediately through rapid choices while a dry source refresh is pending', async () => {
+  vi.useFakeTimers();
+  const putImageData = vi.fn();
+  const drawImage = vi.fn();
+  const ctx = {
+    createImageData: (width: number, height: number) => ({
+      data: new Uint8ClampedArray(width * height * 4),
+    }),
+    putImageData,
+    drawImage,
+    globalAlpha: 1,
+  } as unknown as CanvasRenderingContext2D;
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx);
+  const heights = new Float32Array(16 * 8).fill(300);
+  heights[0] = 100;
+  heights[2] = NaN;
+  const tile = {
+    width: 16,
+    height: 8,
+    heights,
+    rgba: new Uint8ClampedArray(16 * 8 * 4).fill(200),
+    coverage: { native: 0, overview: 128, missing: 0 },
+    revision: 1,
+    waterMode: 'none',
+  };
+  adapter.overview.mockResolvedValueOnce(tile);
+  const overview = new SurveyOverview(() => undefined);
+  const options = {
+    center: { x: 9216, z: 4608 },
+    span: 18432,
+    latitudeScale: 1,
+    width: 16,
+    height: 8,
+    water: true,
+    level: 512,
+    patches: false,
+  };
+  const mask = () => putImageData.mock.lastCall?.[0].data as Uint8ClampedArray;
+  try {
+    await overview.load({ paint: false, seaLevel: 256 });
+    expect(adapter.overview.mock.lastCall?.[0]).not.toHaveProperty('seaLevel');
+    overview.draw(ctx, options);
+    expect([...mask().slice(0, 8)]).toEqual([35, 148, 207, 166, 35, 148, 207, 166]);
+    expect(mask()[11]).toBe(0); // Missing elevation is never reported as water.
+    overview.draw(ctx, { ...options, level: 0 });
+    expect([...mask().slice(0, 8)]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    overview.draw(ctx, { ...options, level: 200 });
+    expect(mask()[3]).toBe(166);
+    expect(mask()[7]).toBe(0);
+    expect(adapter.overview).toHaveBeenCalledOnce();
+
+    let finish!: (value: typeof tile) => void;
+    adapter.overview.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    adapter.listener?.();
+    await vi.advanceTimersByTimeAsync(120);
+    expect(overview.getDiagnostics().pending).toBe(true);
+    for (const level of [512, 0, 512, 0]) overview.draw(ctx, { ...options, level });
+    expect(mask()[3]).toBe(0);
+    expect(mask()[7]).toBe(0);
+    expect(adapter.overview).toHaveBeenCalledTimes(2);
+    finish({ ...tile, revision: 2 });
+    await Promise.resolve();
+    await Promise.resolve();
+    overview.draw(ctx, { ...options, level: 0 });
+    expect(mask()[3]).toBe(0);
+    expect(mask()[7]).toBe(0);
+    drawImage.mockClear();
+    overview.draw(ctx, { ...options, water: false });
+    expect(
+      drawImage.mock.calls.every(([source]) => source !== Reflect.get(overview, 'waterMask'))
+    ).toBe(true);
+    expect(overview.getDiagnostics().waterMode).toBe('none');
+    expect(overview.getDiagnostics().retainedRGBAHeightBytes).toBe(heights.byteLength);
+  } finally {
+    overview.dispose();
+    canvas.mockRestore();
+    vi.useRealTimers();
+  }
+  expect(overview.getDiagnostics().retainedRGBAHeightBytes).toBe(0);
 });

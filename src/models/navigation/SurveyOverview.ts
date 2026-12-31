@@ -62,6 +62,9 @@ export class MapDwellRefinement {
 export class SurveyOverview {
   private color: HTMLCanvasElement | null = null;
   private previousColor: HTMLCanvasElement | null = null;
+  private heights: Float32Array | null = null;
+  private waterMask: HTMLCanvasElement | null = null;
+  private maskLevel: number | null = null;
   private acceptedAt = 0;
   private pending: Promise<void> | null = null;
   private request: AbortController | null = null;
@@ -95,7 +98,8 @@ export class SurveyOverview {
     // request must not activate ongoing source-driven overview work.
     if (options.seaLevel === undefined || Number.isFinite(options.seaLevel)) this.started = true;
     this.options = { ...options };
-    const key = `${options.paint !== false}:${options.seaLevel ?? 'actual-terrain'}`;
+    const invalidLevel = options.seaLevel !== undefined && !Number.isFinite(options.seaLevel);
+    const key = `${options.paint !== false}:${invalidLevel ? 'invalid' : 'dry-base'}`;
     if (key === this.requestKey) return this.pending ?? Promise.resolve();
     this.requestKey = key;
     this.incomplete = true;
@@ -104,7 +108,15 @@ export class SurveyOverview {
     const request = new AbortController();
     this.request = request;
     const pending = this.adapter
-      .overview({ width: 1152, height: 576, ...options }, request.signal)
+      .overview(
+        {
+          width: 1152,
+          height: 576,
+          paint: options.paint !== false,
+          ...(invalidLevel ? { seaLevel: options.seaLevel } : {}),
+        },
+        request.signal
+      )
       .then((tile) => {
         if (this.disposed || request.signal.aborted || this.request !== request) return;
         if (!tile.coverage.native && !tile.coverage.overview) {
@@ -122,6 +134,9 @@ export class SurveyOverview {
         ctx.putImageData(pixels, 0, 0);
         this.previousColor = this.color;
         this.color = bitmap;
+        this.heights = tile.heights.slice();
+        this.waterMask = null;
+        this.maskLevel = null;
         this.latest = {
           revision: tile.revision,
           coverage: { ...tile.coverage },
@@ -152,16 +167,43 @@ export class SurveyOverview {
       source: 'procedural-elevation',
       revision: this.latest?.revision ?? 0,
       coverage: this.latest?.coverage ?? { native: 0, overview: 0, missing: 0 },
-      waterMode: this.latest?.waterMode ?? 'none',
+      waterMode: this.options.seaLevel !== undefined ? 'sea-preview' : 'none',
       stale: this.incomplete,
       pending: !!this.pending,
       error: this.error,
-      retainedRGBAHeightBytes: 0,
-      canvasCount: Number(!!this.color) + Number(!!this.previousColor),
+      retainedRGBAHeightBytes: this.heights?.byteLength ?? 0,
+      canvasCount: Number(!!this.color) + Number(!!this.previousColor) + Number(!!this.waterMask),
       canvasBytes:
         (this.color ? this.color.width * this.color.height * 4 : 0) +
-        (this.previousColor ? this.previousColor.width * this.previousColor.height * 4 : 0),
+        (this.previousColor ? this.previousColor.width * this.previousColor.height * 4 : 0) +
+        (this.waterMask ? this.waterMask.width * this.waterMask.height * 4 : 0),
     };
+  }
+
+  /** Planning water is presentation over a retained dry source, never stale baked RGB. */
+  private previewMask(level: number): HTMLCanvasElement | null {
+    if (!this.color || !this.heights || !Number.isFinite(level)) return null;
+    if (this.waterMask && this.maskLevel === level) return this.waterMask;
+    const mask = this.waterMask ?? document.createElement('canvas');
+    mask.width = this.color.width;
+    mask.height = this.color.height;
+    const ctx = mask.getContext('2d');
+    if (!ctx) return null;
+    const pixels = ctx.createImageData(mask.width, mask.height);
+    for (let i = 0; i < this.heights.length; i++) {
+      const h = this.heights[i];
+      if (Number.isFinite(h) && h <= level) {
+        const offset = i * 4;
+        pixels.data[offset] = 35;
+        pixels.data[offset + 1] = 148;
+        pixels.data[offset + 2] = 207;
+        pixels.data[offset + 3] = 166;
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+    this.waterMask = mask;
+    this.maskLevel = level;
+    return mask;
   }
 
   draw(
@@ -179,6 +221,7 @@ export class SurveyOverview {
   ): void {
     const { center, span, latitudeScale, width, height, water, level } = options;
     void this.load({ paint: options.patches !== false, ...(water ? { seaLevel: level } : {}) });
+    const mask = water ? this.previewMask(level) : null;
     const worldWidth = WorldManager.WORLD_WIDTH,
       worldHeight = WorldManager.WORLD_HEIGHT;
     const pixelsPerUnit = width / span;
@@ -205,6 +248,8 @@ export class SurveyOverview {
         context.drawImage(this.previousColor, left, top, drawWidth, drawHeight);
       context.globalAlpha = alpha * fade;
       if (this.color) context.drawImage(this.color, left, top, drawWidth, drawHeight);
+      context.globalAlpha = alpha;
+      if (mask) context.drawImage(mask, left, top, drawWidth, drawHeight);
     }
     context.globalAlpha = alpha;
     if (fade === 1) this.previousColor = null;
@@ -223,5 +268,7 @@ export class SurveyOverview {
     if (this.fadeFrame) cancelAnimationFrame(this.fadeFrame);
     this.color = this.previousColor = null;
     this.latest = null;
+    this.heights = null;
+    this.waterMask = null;
   }
 }
