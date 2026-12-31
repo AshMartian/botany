@@ -29,6 +29,7 @@ type Stroke = {
   chart: typeof WorldManager.terrainChart;
   terrainOrigin: { x: number; z: number };
   impact?: number;
+  recoveryOrigin?: Vector3;
   appliedSample?: ReturnType<typeof sampleActionMotion>;
   resolve: (ok: boolean) => void;
 };
@@ -43,24 +44,26 @@ export function actionMotionPending(scene: Scene): boolean {
   return !!rigs.get(scene)?.stroke;
 }
 
+function contactAnchor(scene: Scene, root: AbstractMesh): Vector3 {
+  const foot = root.name.startsWith('characterRoot_')
+    ? scene.getMeshByName(root.name.replace('characterRoot_', 'playerFoot_'))
+    : null;
+  return foot
+    ? new Vector3(
+        foot.position.x,
+        foot.position.y - foot.getBoundingInfo().boundingBox.extendSizeWorld.y - 0.06,
+        foot.position.z
+      )
+    : root.position;
+}
+
 /** Physical pickup range is independent of camera zoom; render-free simulations retain their adapter. */
 export function collectionReach(hit: PickingInfo, scoop = false): string {
   if (!hit.pickedPoint || !hit.pickedMesh || hit.pickedMesh.isDisposed())
     return 'Resource unavailable';
   const rig = rigs.get(hit.pickedMesh.getScene());
   if (!rig) return hit.pickedMesh.getScene().activeCamera ? 'Character loading' : '';
-  const foot = rig.root.name.startsWith('characterRoot_')
-    ? hit.pickedMesh
-        .getScene()
-        .getMeshByName(rig.root.name.replace('characterRoot_', 'playerFoot_'))
-    : null;
-  const anchor = foot
-    ? new Vector3(
-        foot.position.x,
-        foot.position.y - foot.getBoundingInfo().boundingBox.extendSizeWorld.y - 0.06,
-        foot.position.z
-      )
-    : rig.root.position;
+  const anchor = contactAnchor(hit.pickedMesh.getScene(), rig.root);
   const offset = hit.pickedPoint.subtract(anchor);
   // Native scoop aim is the ground, while the existing gather solver seats
   // the cupped palm above that surface. Check the same supported contact pose.
@@ -76,6 +79,22 @@ export function collectionReach(hit: PickingInfo, scoop = false): string {
 }
 
 export const isCollectionMotion = (action: Action) => action === 'Collect' || action === 'Scoop';
+
+/** A shallow support gap is not a fall: keep the physical reach/release on nearby ground. */
+export function settlingCollection(scene: Scene) {
+  const rig = rigs.get(scene);
+  if (!rig?.stroke || !isCollectionMotion(rig.stroke.action)) return false;
+  const anchor = contactAnchor(scene, rig.root);
+  const floor = pickWorldRay(
+    scene,
+    new Ray(anchor.add(up.scale(0.4)), Vector3.Down(), 0.8),
+    (mesh) =>
+      !!(mesh.metadata?.isTerrainChunk || mesh.metadata?.volumetricTerrain) &&
+      mesh.isEnabled() &&
+      mesh.isVisible
+  );
+  return !!floor?.pickedPoint && Math.abs(anchor.y + 0.06 - floor.pickedPoint.y) < 0.25;
+}
 
 export function collectResource(hit: PickingInfo, scoop = false): Promise<boolean> {
   if (collectionReach(hit, scoop)) return Promise.resolve(false);
@@ -300,14 +319,16 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     if (rigs.get(scene) === rig) rigs.delete(scene);
   });
   function gather(stroke: Stroke, now: number) {
+    const locomotionOrigin = root.position.clone();
     if (stroke.mesh.isDisposed() && stroke.impact === undefined) return cancel();
     const origin = WorldManager.getTerrainOrigin();
     if (
       WorldManager.terrainChart !== stroke.chart ||
       origin.x !== stroke.terrainOrigin.x ||
       origin.z !== stroke.terrainOrigin.z ||
-      Vector3.Distance(root.position, WorldManager.toEngine(stroke.origin)) >
-        collectionMotion.cancelTravelM
+      (stroke.impact === undefined &&
+        Vector3.Distance(root.position, WorldManager.toEngine(stroke.origin)) >
+          collectionMotion.cancelTravelM)
     )
       return cancel();
     const sample = sampleActionMotion(
@@ -317,6 +338,9 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     );
     if (sample.phase === 'complete') return cancel();
     const target = WorldManager.toEngine(stroke.target);
+    // Once accepted, lift the hands with the moving body while the overlay fades.
+    // The collision body keeps walking; recovery must not snap off at 32 cm.
+    if (stroke.recoveryOrigin) target.addInPlace(locomotionOrigin.subtract(stroke.recoveryOrigin));
     // Use actual native/CSG support, not the unexcavated heightfield above a cave.
     const floor = pickWorldRay(
       scene,
@@ -364,14 +388,14 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
     const center = Vector3.Center(rear.a, lead.a);
     const ready = center.add(forward.scale(0.23)).subtract(up.scale(0.3));
     const lift = sample.release * (1 - sample.release) * 0.8;
-    const contact = target.add(side.scale(scoop ? 0.085 : 0)).add(up.scale(lift));
-    const palm = Vector3.Lerp(ready, contact, sample.load);
     const axis = planar(forward, groundNormal);
     const radial = Vector3.Cross(groundNormal, axis).normalize();
+    const contact = target.add(radial.scale(scoop ? 0.085 : 0)).add(up.scale(lift));
+    const palm = Vector3.Lerp(ready, contact, sample.load);
     const rightPalm = radial.negate();
     rear.solve(palm.subtract(right.fromWrist(axis, rightPalm)), axis, rightPalm, side, forward);
     const support = scoop
-      ? Vector3.Lerp(ready, target.subtract(side.scale(0.085)).add(up.scale(lift)), sample.load)
+      ? Vector3.Lerp(ready, target.subtract(radial.scale(0.085)).add(up.scale(lift)), sample.load)
       : root.position.add(side.scale(-0.26)).add(forward.scale(0.25)).add(up.scale(0.85));
     if (!scoop) {
       const braceFloor = pickWorldRay(
@@ -404,6 +428,7 @@ export function mountToolMotion(root: AbstractMesh, skeleton: Skeleton) {
       const actual = right.point(new Vector3(-0.712, 1.335, -0.014));
       if (Vector3.Distance(actual, contact) > collectionMotion.contactToleranceM) return cancel();
       stroke.impact = now;
+      stroke.recoveryOrigin = locomotionOrigin;
       scene.onAfterRenderObservable.addOnce(() => {
         if (rig.stroke === stroke && !stroke.mesh.isDisposed()) stroke.resolve(true);
       });
