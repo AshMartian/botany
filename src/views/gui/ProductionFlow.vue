@@ -15,6 +15,7 @@ const props = defineProps<{
   running: boolean;
   preview?: boolean;
   hideUpcoming?: boolean;
+  compact?: boolean;
 }>();
 const figure = ref<HTMLElement>();
 const inView = ref(true),
@@ -47,7 +48,7 @@ const progress = computed(() =>
   <figure
     ref="figure"
     class="production-flow"
-    :class="{ 'is-running': running && !preview && inView && pageVisible }"
+    :class="{ compact, 'is-running': running && !preview && inView && pageVisible }"
     data-testid="production-flow"
     aria-label="Production input, powered cycle and output"
   >
@@ -96,16 +97,20 @@ const progress = computed(() =>
         <path d="M0 12h21m-5-5 5 5-5 5" />
       </svg>
       <div class="flow-outputs">
-        <div v-for="[id, quantity] in outputs" :key="id" class="flow-item" :data-output="id">
-          <ResourceItemIcon :item="id" decorative /><span
-            >{{ getItemDisplayName(id) }} × {{ quantity }}</span
-          >
-          <strong>{{ unit?.stock[id] ?? 0 }}</strong
-          ><small>Output buffer</small>
-        </div>
+        <template v-for="[id, quantity] in outputs" :key="id">
+          <slot name="output" :id="id" :quantity="quantity">
+            <div class="flow-item" :data-output="id">
+              <ResourceItemIcon :item="id" decorative /><span
+                >{{ getItemDisplayName(id) }} × {{ quantity }}</span
+              >
+              <strong>{{ unit?.stock[id] ?? 0 }}</strong
+              ><small>Output buffer</small>
+            </div>
+          </slot>
+        </template>
       </div>
     </div>
-    <p v-if="outputs.length > 1" class="coproduct-hint">
+    <p v-if="outputs.length > 1 && !compact" class="coproduct-hint">
       All co-products need output space before a batch can finish.
     </p>
     <UpcomingOrders v-if="!hideUpcoming" :jobs="unit?.upcoming" />
@@ -284,5 +289,28 @@ figcaption b {
   .flow-item > small {
     display: none;
   }
+}
+.compact .flow-inputs,
+.compact .flow-outputs {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.compact .flow-item {
+  grid-template-columns: 28px 1fr;
+  text-align: left;
+  justify-items: start;
+  align-items: center;
+  gap: 0 4px;
+}
+.compact .flow-item :deep(img) {
+  grid-row: 1 / 3;
+  width: 28px;
+  height: 28px;
+}
+.compact .flow-item > small {
+  display: none;
+}
+.compact .flow-item strong {
+  font-size: 14px;
 }
 </style>

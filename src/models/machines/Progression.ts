@@ -1,5 +1,5 @@
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import { productionItem } from './Production';
 
 /** Expand missing construction materials through live recipes, retaining batch leftovers.
@@ -96,7 +96,13 @@ export function planMaterials(
     const batches = Math.ceil(needed / recipe.outputQuantity);
     for (const [input, amount] of Object.entries(recipe.inputs)) require(input, amount * batches);
     visiting.delete(recipe.id);
-    available.set(key, (available.get(key) ?? 0) + batches * recipe.outputQuantity - needed);
+    // Credit co-products once, before expanding the next dependency.
+    // A lithium batch can meet the battery's iron cost too.
+    for (const [id, quantity] of Object.entries(recipeOutputs(recipe))) {
+      const output = productionItem(id).name.toLowerCase();
+      available.set(output, (available.get(output) ?? 0) + batches * quantity);
+    }
+    available.set(key, (available.get(key) ?? 0) - needed);
     const step = steps.find((step) => step.recipeId === recipe.id);
     if (step) step.batches += batches;
     else steps.push({ recipeId: recipe.id, batches });
@@ -106,10 +112,12 @@ export function planMaterials(
   // displayed surplus. Never round up the construction order itself.
   const surplus: Record<string, number> = {};
   for (const { recipeId } of steps) {
-    const id = CraftingRegistry.getById(recipeId)?.outputItemId;
-    if (!id) continue;
-    const left = available.get(productionItem(id).name.toLowerCase()) ?? 0;
-    if (left > 0) surplus[id] = left;
+    const recipe = CraftingRegistry.getById(recipeId);
+    if (!recipe) continue;
+    for (const id of Object.keys(recipeOutputs(recipe))) {
+      const left = available.get(productionItem(id).name.toLowerCase()) ?? 0;
+      if (left > 0) surplus[id] = left;
+    }
   }
   return { gather, collect, steps, surplus };
 }

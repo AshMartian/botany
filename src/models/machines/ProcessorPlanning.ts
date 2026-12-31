@@ -1,7 +1,7 @@
-import { isRefineryRecipe, CraftingRegistry } from '../building/CraftingRecipe';
+import { isRefineryRecipe } from '../building/CraftingRecipe';
 import { constructionSupply } from './ConstructionSupply';
 import { MAX_UPCOMING_ORDERS } from './FactoryBays';
-import { REFINERY, releaseIdleOrder } from './Refinery';
+import { REFINERY, releaseIdleOrder, isWetFallback } from './Refinery';
 
 // A standing goal isn't a promise to deliver the next item. Only funded,
 // running batches and actual finite orders can offset a construction bill.
@@ -49,17 +49,16 @@ export function planProcessorOrders(...args: Parameters<typeof constructionSuppl
       .filter(
         (s) =>
           (s.blueprintId === REFINERY) === refining &&
-          !(
-            units[s.id]?.refinery?.allowRegolith === false &&
-            CraftingRegistry.getById(step.recipeId)?.inputs.Water
-          )
+          !(units[s.id]?.refinery?.allowRegolith === false && isWetFallback(step.recipeId))
       )
       .sort((a, b) => loads.get(a.id)! - loads.get(b.id)!)[0];
     if (!target) {
       unmatched.add(step);
       plan.issues.push(
         refining
-          ? 'Build or enable a Refinery. Wet recovery needs Regolith mode on.'
+          ? isWetFallback(step.recipeId)
+            ? 'Build or enable a Refinery. Wet recovery needs Regolith mode on.'
+            : 'Build or enable a Refinery.'
           : 'Build or enable a Replicator.'
       );
       continue;

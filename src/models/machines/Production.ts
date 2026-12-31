@@ -61,7 +61,12 @@ import {
   type Lineage,
 } from '../biology/Biosphere';
 import type { Population } from '@/services/Residents';
-import { validMeter, type FactoryMeter, type FactoryAllocation } from './FactoryEnergy';
+import {
+  GRID_BATTERY,
+  validMeter,
+  type FactoryMeter,
+  type FactoryAllocation,
+} from './FactoryEnergy';
 import {
   advanceFactoryBelts,
   outputPaths,
@@ -210,6 +215,8 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   supplyFor?: string;
   goalDrill?: { owner: string; deposit?: string; cursor?: number; held?: boolean };
   refinery?: RefinerySettings;
+  /** Absent until a lithium bank is installed at this Power Pylon. */
+  reserveKwh?: number;
   automatic?: true;
   bays?: (FactoryBay | null)[];
   expanded?: boolean;
@@ -1280,6 +1287,13 @@ export function restoreProduction(value: unknown): ProductionState {
   for (const [unitId, unit] of Object.entries(state.units)) {
     if (!record(unit) || (unit.meter !== undefined && !validMeter(unit.meter)))
       throw new Error('Invalid production unit.');
+    if (
+      unit.reserveKwh !== undefined &&
+      (!Number.isFinite(unit.reserveKwh) ||
+        unit.reserveKwh < 0 ||
+        unit.reserveKwh > GRID_BATTERY.capacityKwh)
+    )
+      throw new Error('Invalid grid battery charge.');
     // Older queue edits could leave a stopped order with its repeat bit set.
     if (unit.continuous === true && unit.batches === 0 && !unit.upcoming?.length)
       delete unit.continuous;

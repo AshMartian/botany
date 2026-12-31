@@ -29,9 +29,11 @@ import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import PlacementHeading from './PlacementHeading.vue';
+import { projectBoundary, siteBoundary } from '@/models/building/StructureBoundaries';
 import PlacementTurn from './PlacementTurn.vue';
 import { placementTurnKey } from '@/services/PlacementRotation';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, toRaw, watch } from 'vue';
+import { ConstructionRunner } from '@/services/ConstructionRunner';
 import { ConstructionView } from '@/services/ConstructionView';
 import { activePlacement, placementReach } from '@/services/BuildingPlacementService';
 import { DroneControls } from '@/services/DroneControls';
@@ -172,7 +174,8 @@ const entry = buildings.worldBuild;
 if (!entry) throw new Error('Cannot start the camera outside build mode.');
 const origin = WorldManager.getSpatialOrigin(),
   center = materials.center();
-const home = localPosition(center, origin);
+const home = reactive(localPosition(center, origin));
+let runner: ConstructionRunner | undefined;
 const sites = computed(() =>
   buildings.placedBuildings.filter((s) => distance(home, s.position) <= 80)
 );
@@ -453,7 +456,10 @@ const measure = computed(() =>
   drawing.value ? outline.value?.shape : (sizing.value?.shape ?? pad.value)
 );
 const cost = computed(() => {
-  if (routing.value) return quote.value.cost;
+  // A running operator can cross the supply radius without editing the preview.
+  void home.x;
+  void home.z;
+  if (routing.value) return { ...quote.value.cost };
   if (moving.value)
     return moveCost(
       buildings.earthworksPreview.regolithNeeded,
@@ -1772,6 +1778,17 @@ function rotatePreview(delta?: number) {
   if (!editingAngle) draftHistory.finish();
   refresh();
 }
+function boundaryPoint(point: Point2, deck?: number) {
+  return view?.screenPoint(point, 0.12, deck);
+}
+const highlightedBoundary = computed(() => {
+  revision.value;
+  if (!view || flying.value || floorOpen.value || mode.value !== 'inspect') return;
+  const site = focusId.value && find(focusId.value);
+  if (!site) return;
+  const ring = projectBoundary(siteBoundary(site, production.data, origin), boundaryPoint);
+  return ring && { id: site.id, path: ring.path };
+});
 // Use the snapped ground position and yaw from the placement service, even on a raised pad.
 const footprint = computed(() => {
   revision.value;
@@ -1786,20 +1803,21 @@ const footprint = computed(() => {
     drawing.value
   )
     return;
-  const service = activePlacement();
-  const y = service?.getGhostMesh()?.position.y;
-  const yaw = service?.placementYaw ?? 0;
-  const r = design.value.footprintRadius ?? 2;
-  const outline = footprintPolygon(
-    design.value.foundationFootprint ?? { shape: 'round', width: 2 * r, depth: 2 * r },
-    p.x,
-    p.z,
-    yaw
-  );
-  const ring = outline.map((point) => view?.screenPoint(point, 0.15, y));
-  if (ring.some((point) => !point)) return;
-  const path = ring.map((point) => point?.x.toFixed(1) + ',' + point?.y.toFixed(1)).join(' ');
-  const bottom = Math.max(...ring.map((point) => point?.y ?? 0));
+  const placement = activePlacement()?.placementBoundaries();
+  if (!placement) return;
+  const { candidate, blockers } = placement;
+  const {
+    radius: r,
+    yaw,
+    position: { y },
+  } = candidate;
+  const ring = projectBoundary(candidate, boundaryPoint);
+  if (!ring) return;
+  const { path, top, bottom } = ring;
+  const conflicts = blockers.flatMap((boundary) => {
+    const rim = projectBoundary(boundary, boundaryPoint);
+    return rim ? [{ id: boundary.id, path: rim.path }] : [];
+  });
   const center = view.screenPoint(p, 0.15, y);
   const direction = view.screenPoint(
     { x: p.x + r * Math.sin(yaw), z: p.z + r * Math.cos(yaw) },
@@ -1808,7 +1826,10 @@ const footprint = computed(() => {
   );
   if (!center || !direction) return;
   const pilot = view.screenPoint(home, 1, home.y);
-  const title = placementHint.value?.label ?? 'Ready';
+  const title =
+    blockers.length > 1 && buildings.placementBlock?.startsWith('Too close to ')
+      ? blockers.length + ' structures too close'
+      : (placementHint.value?.label ?? 'Ready');
   const reading = ice.value;
   const suffix = reading
     ? reading.left > 0
@@ -1827,11 +1848,12 @@ const footprint = computed(() => {
     : (commandPanel.value?.getBoundingClientRect().top ?? innerHeight) - 20;
   if (pilot && Math.abs(pilot.x - x) < half + 12 && Math.abs(pilot.y - yLabel) < 32)
     yLabel = pilot.y + 32;
-  if (yLabel > limit) yLabel = Math.min(...ring.map((point) => point?.y ?? bottom)) - 20;
+  if (yLabel > limit) yLabel = top - 20;
   const old = moving.value && find(moving.value.id)?.position;
   const start = old && view.screenPoint(old, 0.2, old.y);
   return {
     path,
+    conflicts,
     relocation: start && { start, center },
     heading: { center, direction, pivot: p, height: y, yaw, radius: r },
     label: 'translate(' + x + ',' + yLabel + ')',
@@ -2323,6 +2345,8 @@ const placementHint = computed(() => {
   if (busy.value || historyPending.value) return { label: 'Working…', reason: 'Saving changes…' };
   if (sizing.value) return { label: 'Sizing', reason: 'Release to check the fill cost.' };
   if (buildings.placementBlock) {
+    if (runner?.clearing.value)
+      return { label: 'Moving clear', reason: 'Terr-A is moving clear of the site.' };
     const reason = buildings.placementBlock;
     const brief = reason.split(' · ')[0];
     return { label: brief.length <= 32 ? brief : 'Site blocked', reason };
@@ -3112,11 +3136,19 @@ function key(e: KeyboardEvent) {
 let roverTimer: number;
 onMounted(() => {
   roverTimer = window.setInterval(() => {
+    const position = localPosition(materials.center(), origin);
+    if (distance(position, home) > 0.01) {
+      Object.assign(home, position);
+      if (!marketOpen.value && (mode.value === 'structure' || mode.value === 'road'))
+        view?.showReach(mode.value === 'road' ? 80 : reach.value);
+    }
     if (mode.value === 'inspect' && sites.value.some((s) => s.blueprintId === 'hauler_01'))
       roverTick.value++;
   }, 100);
   surfaceElement.value?.focus({ preventScroll: true });
   view = new ConstructionView(window.scene, home);
+  runner = new ConstructionRunner(window.scene, () => activePlacement()?.droneSite());
+  view.onPan = runner.pan;
   window.miniMap?.hide();
   view.setViewport(workingWidth());
   if (a.value && b.value) {
@@ -3149,6 +3181,7 @@ onBeforeUnmount(() => {
   stopHover();
   illuminate();
   window.clearInterval(roverTimer);
+  runner?.dispose();
   window.removeEventListener('keydown', key, true);
   inspectorLayout?.removeEventListener('change', resize);
   window.removeEventListener('resize', resize);
@@ -3198,6 +3231,21 @@ onBeforeUnmount(() => {
       @lostpointercapture="up($event, true)"
     >
       <svg
+        v-if="highlightedBoundary"
+        class="site-boundary"
+        aria-hidden="true"
+        :style="{ width: trailWidth }"
+      >
+        <polygon
+          :data-site-boundary="highlightedBoundary.id"
+          :points="highlightedBoundary.path"
+          fill="#66f7ff"
+          fill-opacity="0.1"
+          stroke="#89f7ff"
+          stroke-width="2.5"
+        />
+      </svg>
+      <svg
         v-if="footprint"
         aria-hidden="true"
         class="footprint"
@@ -3224,12 +3272,36 @@ onBeforeUnmount(() => {
             fill="#102431"
           />
         </g>
+        <defs v-if="footprint.conflicts.length">
+          <pattern id="occupied-ground" width="12" height="12" patternUnits="userSpaceOnUse">
+            <path
+              d="M-1 1L1 -1M0 12L12 0M11 13L13 11"
+              stroke="#ff8068"
+              stroke-width="3"
+              opacity=".55"
+            />
+          </pattern>
+        </defs>
+        <g v-if="footprint.conflicts.length">
+          <polygon
+            v-for="conflict in footprint.conflicts"
+            :key="conflict.id"
+            :data-blocking-site="conflict.id"
+            :points="conflict.path"
+            fill="url(#occupied-ground)"
+            stroke="#ff7863"
+            stroke-width="3"
+            stroke-linejoin="round"
+          />
+        </g>
         <polygon
           :points="footprint.path"
-          fill="none"
+          fill="currentColor"
+          fill-opacity="0.08"
           stroke="currentColor"
-          stroke-width="2"
-          stroke-dasharray="8 4"
+          stroke-width="3"
+          stroke-linejoin="round"
+          stroke-dasharray="10 4"
         />
         <PlacementHeading
           v-if="view"
@@ -3591,7 +3663,7 @@ onBeforeUnmount(() => {
       </button>
       <InfoTooltip
         label="Camera controls"
-        text="Pan with WASD, arrows or right drag. Middle drag to orbit. Scroll to zoom. On touch, move two fingers together, pinch or twist."
+        text="Pan with WASD, arrows, right drag or two fingers. Terr-A follows. Middle drag or twist to orbit. Scroll or pinch to zoom."
       />
     </aside>
     <div
@@ -5461,6 +5533,7 @@ footer :deep(.row + .row),
     max-height: calc(100dvh - 170px);
   }
 }
+.site-boundary,
 .footprint {
   position: absolute;
   inset: 0;

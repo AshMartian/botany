@@ -10,6 +10,7 @@ import {
   Concrete,
   Iron,
   Aluminium,
+  Lithium,
   Alternator,
   IronOre,
   SilicaOre,
@@ -44,6 +45,7 @@ export type CraftableItemId =
   | 'concrete'
   | 'iron'
   | 'aluminium'
+  | 'lithium'
   | 'alternator'
   | 'iron_ore'
   | 'silica_ore'
@@ -156,6 +158,8 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
     case 'silica_ore':
       return new SilicaOre(safeQuantity).serialize();
     case 'survey_scout': return new SurveyScout(safeQuantity).serialize();
+    case 'lithium':
+      return new Lithium(safeQuantity).serialize();
     case 'aluminium':
       return new Aluminium(safeQuantity).serialize();
     case 'alternator':
@@ -406,6 +410,21 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputItemId: 'solar_cell',
     outputQuantity: 1,
     tags: ['Component', 'Solar', 'Power'],
+  },
+  {
+    id: 'recover_lithium',
+    requiresBuildingId: 'refinery_01',
+    requiresFactory: true,
+    name: 'Recover Lithium',
+    description: 'Separate trace Lithium for Power Pylon batteries. Recover Iron and Silicon from the same batch.',
+    category: 'colony',
+    tier: 1,
+    level: 1,
+    inputs: { Regolith: 45, Water: 3 },
+    outputItemId: 'lithium',
+    outputQuantity: 1,
+    byproducts: { iron: 1, silicon: 1 },
+    tags: ['Refining', 'Metal', 'Battery', 'Power'],
   },
   {
     id: 'recover_aluminium',

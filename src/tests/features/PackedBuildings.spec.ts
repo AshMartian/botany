@@ -246,6 +246,25 @@ it('reconciles a kit after a committed deletion, before a final claim was saved'
   expect(useInventoryStore().items[0].placeableBlueprintId).toBe('hauler_01');
 });
 
+it.each([0, 0.37])(
+  'redeploys a pylon bank with %s kWh and counts its parts only once',
+  async (charge) => {
+    await save({ ...site('power_pylon_01'), paidMaterials: { Iron: 2, Wire: 3 } });
+    await useProductionStore().transact(({ production }) => {
+      unitFor(production, id).reserveKwh = charge;
+      return '';
+    });
+    expect(useRecoveryStore().quote(id)).toBe('1 Iron · 2 Wire');
+    await carry();
+    start();
+    expect(await place()).toBe(true);
+    await reload();
+    const [pylon] = useBuildingStore().placedBuildings;
+    expect(useProductionStore().data.units[pylon.id].reserveKwh).toBe(charge);
+    expect(useRecoveryStore().quote(pylon.id)).toBe('1 Iron · 2 Wire');
+  }
+);
+
 it('keeps paid expansion and battery, without counting expansion twice on salvage', async () => {
   await save({ ...site('industrial_factory_01'), factoryLayout: 1, paidMaterials: { Iron: 10 } });
   await useProductionStore().transact(({ production }) => {

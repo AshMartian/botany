@@ -64,7 +64,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'refinery_01',
       'Refinery',
-      'Refine ore into Iron or Silicon, or recover Aluminium from Regolith. Wet refining uses Regolith and Water when ore runs out. Built-in 5 kW RTG · 64 items · 20 seconds per batch.',
+      'Refine ore into Iron or Silicon, or recover Aluminium from Regolith. Add water for Lithium or low-grade Iron and Silicon. Built-in 5 kW RTG · 64 items · 20 seconds per batch.',
       { Regolith: 5 },
       '',
       Vector3.Zero(),
@@ -303,14 +303,14 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'power_pylon_01',
       'Power Pylon',
-      'Use Site Plan to relay wires in 24 m spans. Connected machines draw 10% less power.',
+      'Relay wires in 24 m spans for 10% lower demand. Install a lithium battery here to store spare power.',
       { Iron: 2, Wire: 3 },
       '',
       Vector3.Zero(),
       {
         category: 'colony',
         tier: 1,
-        tags: ['Power', 'Relay', 'Automation'],
+        tags: ['Power', 'Relay', 'Automation', 'Battery', 'Lithium'],
         proceduralPreset: 'power_pylon',
         footprintRadius: 1.0,
         powerRelayRadius: 24,

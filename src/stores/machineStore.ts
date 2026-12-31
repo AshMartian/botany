@@ -9,6 +9,7 @@ import {
   isModular,
   motorDemand,
   regulatedPower,
+  hasGridBattery,
   previewEnergy,
   type FactoryAllocation,
 } from '@/models/machines/FactoryEnergy';
@@ -181,7 +182,7 @@ export const useMachineStore = defineStore('machine', {
     },
     powerDispatch(): FactoryAllocation | undefined {
       const data = useProductionStore().data;
-      return regulatedPower(data.lines)
+      return regulatedPower(data.lines) || hasGridBattery(data)
         ? previewEnergy(data, useBuildingStore().placedBuildings, this.disabledBuildingIds)
         : undefined;
     },
@@ -194,7 +195,14 @@ export const useMachineStore = defineStore('machine', {
         useProductionStore().data.lines,
         useProductionStore().data
       );
-      if (this.powerDispatch) stats.efficiency = this.powerDispatch.gridEfficiency;
+      if (this.powerDispatch) {
+        stats.efficiency = this.powerDispatch.gridEfficiency;
+        for (const kw of this.powerDispatch.batteryKw?.values() ?? []) {
+          if (kw > 0) stats.totalGenerationKw += kw;
+          else stats.totalDemandKw -= kw;
+        }
+        stats.netPowerKw = stats.totalGenerationKw - stats.totalDemandKw;
+      }
       return stats;
     },
 
@@ -234,14 +242,7 @@ export const useMachineStore = defineStore('machine', {
           return 'grid';
         }
 
-        const stats = computePowerGridStats(
-          buildingStore.placedBuildings,
-          state.disabledBuildingIds,
-          MachineRegistry,
-          useProductionStore().data.lines,
-          useProductionStore().data
-        );
-
+        const stats = this.powerGridStats;
         if (this.powerDispatch?.siteEfficiency?.get(buildingId) === 0) return 'unpowered';
         if (stats.totalGenerationKw > 0) {
           return 'grid';
@@ -262,21 +263,14 @@ export const useMachineStore = defineStore('machine', {
       };
     },
 
-    isMachineGridBoosted(state): (buildingId: string, blueprintId?: string) => boolean {
+    isMachineGridBoosted(): (buildingId: string, blueprintId?: string) => boolean {
       return (buildingId: string, blueprintId?: string): boolean => {
         const mode = this.getMachinePowerMode(buildingId, blueprintId);
         if (mode !== 'grid') {
           return false;
         }
 
-        const buildingStore = useBuildingStore();
-        const stats = computePowerGridStats(
-          buildingStore.placedBuildings,
-          state.disabledBuildingIds,
-          MachineRegistry,
-          useProductionStore().data.lines,
-          useProductionStore().data
-        );
+        const stats = this.powerGridStats;
         return stats.totalGenerationKw > 0 && stats.netPowerKw >= 0;
       };
     },

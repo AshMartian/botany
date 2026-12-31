@@ -149,7 +149,6 @@ export function refineryWater(
       !unit.recipeId ||
       !unit.batches ||
       unit.queueSlot === -1 ||
-      unit.refinery?.allowRegolith === false ||
       refineryIntake(unit, 'water') < 1
     )
       return;
@@ -162,7 +161,7 @@ export function refineryWater(
       Object.entries(inputs).some(([id, n]) => id.endsWith('_ore') && (unit.stock[id] ?? 0) >= n)
     )
       return;
-    if (unit.stock.water >= 1) {
+    if (unit.stock.water >= (inputs.water || 1)) {
       for (const line of feeds) line.status = 'Water buffered';
       return;
     }
@@ -236,7 +235,7 @@ export function refineryWater(
         draws = next;
         if (pump) unitFor(state, pump.id).waterExtractionCredit = 0;
         state.refineryReceipt = next.id;
-        unit.stock.water = 1;
+        unit.stock.water = (unit.stock.water ?? 0) + 1;
         let downstream = site.id;
         for (const line of path.lines) {
           line.status = line.to === downstream ? 'Fed 1 L' : 'Fed 1 L reverse';
