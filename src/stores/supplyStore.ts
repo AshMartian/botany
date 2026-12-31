@@ -39,7 +39,7 @@ export const useSupplyStore = defineStore('supply', {
     food(): ReturnType<typeof availableRations> {
       const machines = useMachineStore();
       return availableRations(
-        useColonyStore().data,
+        { ...useColonyStore().data, disabled: machines.disabledBuildingIds },
         useBuildingStore().placedBuildings,
         useProductionStore().data,
         (s) => machines.powerDispatch.siteEfficiency?.get(s.id) ?? machines.powerGridStats.efficiency

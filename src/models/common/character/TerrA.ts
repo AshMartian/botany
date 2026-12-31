@@ -164,7 +164,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
           mesh.material = coating;
           if (channel !== 'light' && channel !== 'glass')
             finishes.set(channel, new FoundryFinish(coating));
-          else new LensTint(coating);
+          else new LensTint(coating, channel === 'glass');
           // Small display features need crisp emission. Blurring them in
           // the world glow pass bleeds the hidden face through the helmet.
           glow?.addExcludedMesh(mesh);
@@ -177,6 +177,7 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
         if (coating) {
           coating.dust = d.dust / 100;
           coating.wear = d.wear / 100;
+          coating.signal = channel === 'paint' ? d.brightness / 100 : 0;
           mat.detailMap.bumpLevel =
             channel === 'paint' ? 0.27 + 0.51 * coating.wear : channel === 'trim' ? 0.38 : 0.5;
           mat.detailMap.diffuseBlendLevel = 0.07 + 0.16 * coating.wear;

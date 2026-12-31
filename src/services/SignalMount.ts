@@ -3,6 +3,8 @@ import { Ray, Vector3, type TransformNode } from '@babylonjs/core';
 // Work in model coordinates so a rotated or travelling station keeps its mount.
 // Probe the casing, skipping cargo, moving wheels and turbine blades.
 export function signalMount(root: TransformNode, blueprint: string) {
+  // A second status beacon on the luminaire would obscure its beam and glow even when off.
+  if (blueprint === 'floodlight_01') return;
   // The mirror face must stay clear. Mount on the right service cabinet.
   if (blueprint === 'solar_mirror_01') return { seat: new Vector3(1.99, 1.08, 0.7), rise: 0.48 };
   // Organic walls move as buds inflate. Anchor the lamp on the ground beside the entrance.

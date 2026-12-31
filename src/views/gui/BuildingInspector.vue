@@ -62,7 +62,8 @@ const title = computed(
     BuildRegistry.getById(props.site.blueprintId)?.name ||
     definitionForSite(props.site).title
 );
-const enabled = computed(() => machines.isMachineEnabled(props.site.id));
+const enabled = computed(() => !machines.manuallyDisabled[props.site.id]);
+const waiting = computed(() => enabled.value && machines.scheduledOff.has(props.site.id));
 const foodStatus = computed(() => {
   const { id, blueprintId } = props.site;
   if (blueprintId !== DIGESTER && blueprintId !== 'freezer_01' && !servesMeals(blueprintId)) return;
@@ -76,7 +77,9 @@ const foodStatus = computed(() => {
 const machineStatus = computed(() =>
   !production.ready
     ? 'Loading saved building…'
-    : !enabled.value
+    : waiting.value
+      ? 'Outside active hours'
+      : !enabled.value
       ? 'Paused'
       : props.site.blueprintId === METHANE_GENERATOR.host
         ? methaneStatus(
@@ -396,7 +399,9 @@ watch(
     </div>
     <footer v-show="!session.collapsed">
       <span>{{
-        ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
+        waiting && site.activeHours
+          ? 'Starts at ' + String(site.activeHours.startHour).padStart(2, '0') + ':00 local'
+          : ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
           ? 'Passive · no power required'
           : machines.powerDispatch.generationKw.has(site.id)
             ? 'Grid output · ' + machines.powerDispatch.generationKw.get(site.id)?.toFixed(1) + ' kW'

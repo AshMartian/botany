@@ -1,5 +1,6 @@
 <script lang="ts">
 const icons = {
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6v6l4 2',
   rover:
     'M2 16V9h12v7M5 9V5h7v4m2 2h4l4 4v2h-2m-5 0H9m-6 0H2v-1m6 1a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0m12 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
   drone:

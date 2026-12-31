@@ -105,7 +105,9 @@ export function progressKey(s) {
     .digest('hex');
 }
 export function buildAllowed(s, zone) {
-  if (!within(s.position, zone)) throw Error('Walk to the outpost zone before construction.');
+  if (!within(s.position, zone)) throw Error('Walk to the outpost zone before spending materials.');
+  if (s.materials?.sources.some((source) => !source.owned))
+    throw Error('Nearby shared storage is excluded from this player’s campaign budget.');
   if (
     s.sites.some(
       (b) =>
