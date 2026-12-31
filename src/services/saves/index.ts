@@ -404,8 +404,12 @@ export class SaveClient {
 
   private recordFailure(error: unknown) {
     this.failureRevision++;
-    // A recoverable abort must never mask a different kind of failure.
-    if (!this.failure || this.confirmedAborts.has(this.failure))
+    // A recoverable failure must never mask a newer, unrecoverable one.
+    if (
+      !this.failure ||
+      this.confirmedAborts.has(this.failure) ||
+      this.room?.recoveredRejection(this.failure)
+    )
       this.failure = error instanceof Error ? error : Error('Save failed.');
   }
 
@@ -443,12 +447,14 @@ export class SaveClient {
   // A successful explicit retry may acknowledge it, never a newer failure.
   checkpointRetry() {
     const revision = this.failureRevision;
+    const actions = this.room?.acknowledgedActions ?? 0;
     return () => {
       if (
         !this.terminal &&
         revision === this.failureRevision &&
         this.failure &&
-        this.confirmedAborts.has(this.failure)
+        (this.confirmedAborts.has(this.failure) ||
+          (this.room?.recoveredRejection(this.failure) && this.room.acknowledgedActions > actions))
       )
         this.acknowledgeFailure();
     };

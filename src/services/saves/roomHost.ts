@@ -195,7 +195,9 @@ export class RoomHost {
       patches = [...this.dirty.values()].map((row) => toPatch(row, this.player, this.validators));
     } catch (error) {
       // Serialization failed before any submission. Restore the old view.
-      throw new Rejected(400, error instanceof Error ? error.message : 'Invalid colony data.');
+      throw Object.assign(Error(error instanceof Error ? error.message : 'Invalid colony data.'), {
+        name: 'RoomCandidateError',
+      });
     }
     this.check();
     if (!this.fence) throw Error('Missing colony fence.');

@@ -641,3 +641,53 @@ it('never invokes planning on a malformed lease or exposes a mutating hydration 
   const next = await join(a.id.code, a.id.token);
   expect(await next.db.readJSON(shipKey)).toBeUndefined();
 });
+
+it('recovers a confirmed room rejection only on explicit checkpoint retry without clearing a newer failure', async () => {
+  let resets = 0;
+  const a = await join(undefined, undefined, async (change) => {
+    if (change.reset) resets++;
+  });
+  const savePosition = async (expire = false) =>
+    a.client.withRoomCommand(async (owner) => {
+      await a.client.database(inventory, owner).saveJSON(pos, { x: 0.1, z: 0.2 });
+      if (expire) time += 15000; // Lease ends at 15s. The peer expires only after 15s.
+    });
+  const rejected = await savePosition(true).catch((e) => e);
+  expect(rejected.name).toBe('RoomRejected');
+  expect(a.client.isConfirmedAbort(rejected)).toBe(false);
+  expect(resets).toBe(2);
+  await expect(a.client.flush()).rejects.toBe(rejected);
+  const stale = a.client.checkpointRetry();
+  const newer = await savePosition(true).catch((e) => e);
+  expect(newer.name).toBe('RoomRejected');
+  expect(resets).toBe(3);
+  await savePosition();
+  stale();
+  await expect(a.client.flush()).rejects.toBe(newer);
+  const retry = a.client.checkpointRetry();
+  retry();
+  await expect(a.client.flush()).rejects.toBe(newer);
+  await savePosition();
+  retry();
+  await a.client.flush();
+  expect(await a.db.readJSON(pos)).toEqual({ x: 0.1, z: 0.2 });
+
+  await expect(savePosition(true)).rejects.toMatchObject({ name: 'RoomRejected' });
+  const retryAfterLoss = a.client.checkpointRetry();
+  const bodies: string[] = [];
+  intercept = async (path, init, send) => {
+    if (!path.endsWith('/commit')) return send();
+    bodies.push(String(init.body));
+    if (bodies.length === 1) {
+      await send();
+      throw Error('acknowledgement lost');
+    }
+    return new Response('{"rejected":true}', { status: 409 });
+  };
+  await expect(savePosition()).rejects.toThrow();
+  retryAfterLoss();
+  expect(bodies).toHaveLength(2);
+  expect(bodies[1]).toBe(bodies[0]);
+  expect(a.client.unavailable).toBe(true);
+  await expect(a.client.flush()).rejects.toThrow('Reload');
+});

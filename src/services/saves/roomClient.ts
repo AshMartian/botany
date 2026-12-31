@@ -74,6 +74,14 @@ export class RoomQueue {
   private closed = false;
   private cancel?: (error: Error) => void;
   private saved = 0;
+  private successfulActions = 0;
+  private readonly recovered = new WeakSet<Error>();
+  get acknowledgedActions() {
+    return this.successfulActions;
+  }
+  recoveredRejection(error: Error) {
+    return this.recovered.has(error);
+  }
   constructor(
     private send: Send,
     private fatal: () => void,
@@ -134,6 +142,7 @@ export class RoomQueue {
     const control = <U>(step: 'commit' | 'rollback' | 'end' | 'plan') =>
       this.send<U>({ op: 'room', step, owner });
     let value: T | undefined;
+    let rejection: Error | undefined;
     let failure: unknown,
       failed = false;
     try {
@@ -164,7 +173,9 @@ export class RoomQueue {
           try {
             update = await control<RoomChange>('commit');
           } catch (error) {
-            if (!(error instanceof Error) || error.name !== 'RoomRejected') throw error;
+            if (!(error instanceof Error)) throw error;
+            if (error.name === 'RoomRejected') rejection = error;
+            else if (error.name !== 'RoomCandidateError') throw error;
             failure = error;
             failed = true;
           }
@@ -185,7 +196,11 @@ export class RoomQueue {
       this.fatal();
       throw error;
     }
+    // Only this path proves a first-attempt HTTP rejection followed by
+    // complete restoration, view hydration and lock release.
+    if (rejection) this.recovered.add(rejection);
     if (failed) throw failure;
+    if (mode === 'action') this.successfulActions++;
     return value as T;
   }
   private queue<T>(mode: RoomMode, work?: (owner: RoomOwner) => Promise<T>, legacy?: RoomLegacy) {
