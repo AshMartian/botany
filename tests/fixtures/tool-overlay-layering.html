@@ -34,102 +34,107 @@
       import { usePlayerStore } from '/src/stores/playerStore.ts';
       import { useInventoryStore } from '/src/stores/inventoryStore.ts';
       import { useStarshipStore } from '/src/stores/starshipStore.ts';
-      const pinia = createPinia();
-      setActivePinia(pinia);
-      const app = useAppStore(),
-        inv = useInventoryStore(),
-        player = usePlayerStore();
-      app.isWorldLoading = false;
-      const touch = new URLSearchParams(location.search).get('touch');
-      app.isMobile = touch === null ? navigator.maxTouchPoints > 0 : touch === '1';
-      app.touchControls = app.isMobile;
-      player.setPlayerId('overlay-fixture');
-      await inv.initializeInventory('overlay-fixture');
-      await inv.addItem('overlay-fixture', inv.createItemFromId('auger'));
-      await inv.equipItem('overlay-fixture', inv.getItemById('auger').stackId);
-      const shipFixture = new URLSearchParams(location.search).has('ship');
-      if (shipFixture) {
-        await inv.addItem('overlay-fixture', inv.createItemFromId('scanner'));
-        useStarshipStore().$patch({ nearby: true, fuel: 0.5 });
-        document.body.style.setProperty('--minimap-bottom', app.isMobile ? '56px' : '162px');
-        document.body.style.setProperty('--guidance-bottom', '104px');
-      }
-      const action = {
-        key: 'F',
-        text: 'Bore',
-        displayText: 'Regolith · 1 batch',
-        resourceItemId: 'regolith',
-        targetId: 'fixture-ground',
-        priority: 100,
-        icon: 'collect',
-        disabled: true,
-        cooldown: { durationMs: 60000, readyAt: Date.now() + 30000, pending: false },
-      };
-      player.publishInteractions([action]);
-      window.overlayFixture = {
-        async tool(id) {
-          await inv.equipItem('overlay-fixture', inv.getItemById(id).stackId);
-          await nextTick();
-        },
-        async ship(busy) {
-          useStarshipStore().$patch({
-            busy,
-            watching: busy,
-            landingTarget: busy ? { x: 0, y: 0, z: 0 } : null,
-            status: busy ? 'Returning to the colony' : 'Parked',
-            error: busy ? 'Need 1 Methane and 4 Oxygen in your pack or nearby Storage Zones.' : '',
-          });
-          await nextTick();
-        },
-        async mode(mode) {
-          if (mode === 'machine') {
-            const buildings = useBuildingStore(),
-              production = useProductionStore();
-            buildings.placedBuildings = [
-              {
-                id: 'bench',
-                blueprintId: 'replicator_01',
-                position: { x: 0, y: 0, z: 0 },
-                rotation: { x: 0, y: 0, z: 0, w: 1 },
-                placedByPlayerId: 'overlay-fixture',
-              },
-            ];
-            production.ready = true;
-            Object.assign(unitFor(production.data, 'bench'), {
-              recipeId: 'craft_wire',
-              batches: 1,
-              progress: 0.4,
-              stock: { iron: 2 },
-            });
-            useMachineGlanceStore().aim('bench', true);
+      async function bootstrap() {
+        const pinia = createPinia();
+        setActivePinia(pinia);
+        const app = useAppStore(),
+          inv = useInventoryStore(),
+          player = usePlayerStore();
+        app.isWorldLoading = false;
+        const touch = new URLSearchParams(location.search).get('touch');
+        app.isMobile = touch === null ? navigator.maxTouchPoints > 0 : touch === '1';
+        app.touchControls = app.isMobile;
+        player.setPlayerId('overlay-fixture');
+        await inv.initializeInventory('overlay-fixture');
+        await inv.addItem('overlay-fixture', inv.createItemFromId('auger'));
+        await inv.equipItem('overlay-fixture', inv.getItemById('auger').stackId);
+        const shipFixture = new URLSearchParams(location.search).has('ship');
+        if (shipFixture) {
+          await inv.addItem('overlay-fixture', inv.createItemFromId('scanner'));
+          useStarshipStore().$patch({ nearby: true, fuel: 0.5 });
+          document.body.style.setProperty('--minimap-bottom', app.isMobile ? '56px' : '162px');
+          document.body.style.setProperty('--guidance-bottom', '104px');
+        }
+        const action = {
+          key: 'F',
+          text: 'Bore',
+          displayText: 'Regolith · 1 batch',
+          resourceItemId: 'regolith',
+          targetId: 'fixture-ground',
+          priority: 100,
+          icon: 'collect',
+          disabled: true,
+          cooldown: { durationMs: 60000, readyAt: Date.now() + 30000, pending: false },
+        };
+        player.publishInteractions([action]);
+        window.overlayFixture = {
+          async tool(id) {
+            await inv.equipItem('overlay-fixture', inv.getItemById(id).stackId);
             await nextTick();
-            return;
-          }
-          useMachineGlanceStore().aim();
-          player.publishInteractions([
-            {
-              ...action,
-              ...(mode === 'blocked'
-                ? {
-                    disabled: true,
-                    resourceItemId: undefined,
-                    text: 'Terrain blocked',
-                    displayText: undefined,
-                    detail: 'Move clear of the structure',
-                    cooldown: undefined,
-                  }
-                : { cooldown: { ...action.cooldown, readyAt: Date.now() + 30000 } }),
-            },
-          ]);
-          await nextTick();
-        },
-      };
-      createApp({
-        render: () =>
-          h('div', { id: 'level' }, [h('div', { class: 'ground' }), h(GameplayActionDock)]),
-      })
-        .use(pinia)
-        .mount('#app');
+          },
+          async ship(busy) {
+            useStarshipStore().$patch({
+              busy,
+              watching: busy,
+              landingTarget: busy ? { x: 0, y: 0, z: 0 } : null,
+              status: busy ? 'Returning to the colony' : 'Parked',
+              error: busy
+                ? 'Need 1 Methane and 4 Oxygen in your pack or nearby Storage Zones.'
+                : '',
+            });
+            await nextTick();
+          },
+          async mode(mode) {
+            if (mode === 'machine') {
+              const buildings = useBuildingStore(),
+                production = useProductionStore();
+              buildings.placedBuildings = [
+                {
+                  id: 'bench',
+                  blueprintId: 'replicator_01',
+                  position: { x: 0, y: 0, z: 0 },
+                  rotation: { x: 0, y: 0, z: 0, w: 1 },
+                  placedByPlayerId: 'overlay-fixture',
+                },
+              ];
+              production.ready = true;
+              Object.assign(unitFor(production.data, 'bench'), {
+                recipeId: 'craft_wire',
+                batches: 1,
+                progress: 0.4,
+                stock: { iron: 2 },
+              });
+              useMachineGlanceStore().aim('bench', true);
+              await nextTick();
+              return;
+            }
+            useMachineGlanceStore().aim();
+            player.publishInteractions([
+              {
+                ...action,
+                ...(mode === 'blocked'
+                  ? {
+                      disabled: true,
+                      resourceItemId: undefined,
+                      text: 'Terrain blocked',
+                      displayText: undefined,
+                      detail: 'Move clear of the structure',
+                      cooldown: undefined,
+                    }
+                  : { cooldown: { ...action.cooldown, readyAt: Date.now() + 30000 } }),
+              },
+            ]);
+            await nextTick();
+          },
+        };
+        createApp({
+          render: () =>
+            h('div', { id: 'level' }, [h('div', { class: 'ground' }), h(GameplayActionDock)]),
+        })
+          .use(pinia)
+          .mount('#app');
+      }
+      void bootstrap();
     </script>
   </body>
 </html>

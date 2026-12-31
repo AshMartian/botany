@@ -45,6 +45,7 @@ export default {
           const scrollOwner = owner ?? boundary,
             d = scrollOwner.getBoundingClientRect();
           let swipePoint = null;
+          const direction = r.y < top ? -1 : 1;
           for (const candidate of scrollOwner.querySelectorAll(
             '.settings label,.ship-reading,p,.action-feedback,.settings > small'
           )) {
@@ -61,8 +62,8 @@ export default {
               target?.closest('.gameplay-action-dock') &&
               !target.closest('button,input,select,textarea')
             ) {
-              swipePoint = { x, y };
-              break;
+              if (!swipePoint || (direction > 0 ? y > swipePoint.y : y < swipePoint.y))
+                swipePoint = { x, y };
             }
           }
           return {

@@ -247,7 +247,7 @@ export default function scenario(options = {}) {
         ['pylon', 'processor'],
       ]) {
         if (
-          (await state()).production.lines.some(
+          ((await state()).production.lines ?? []).some(
             (l) => l.kind === 'wire' && l.from === id[from] && l.to === id[to]
           )
         ) {
@@ -302,7 +302,7 @@ export default function scenario(options = {}) {
       }
       const connectBelt = async (from, to) => {
         if (
-          (await state()).production.lines.some(
+          ((await state()).production.lines ?? []).some(
             (l) => l.kind === 'belt' && l.from === id[from] && l.to === id[to]
           )
         ) {
