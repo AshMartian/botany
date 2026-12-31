@@ -261,6 +261,7 @@ export function debitConstructionMaterials(
       if (kit.energyWh !== undefined) unit.energyWh = kit.energyWh;
       if (kit.residue) unit.residue = { ...kit.residue };
       if (kit.reserveKwh !== undefined) unit.reserveKwh = kit.reserveKwh;
+      if (kit.powerpackModules !== undefined) unit.powerpackModules = kit.powerpackModules;
       if (kit.expanded) {
         unit.expanded = true;
         unit.bays = emptyBays(true);

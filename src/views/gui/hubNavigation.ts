@@ -40,3 +40,6 @@ export interface WorksiteTarget {
   packOnly: boolean;
 }
 export const worksiteTarget = shallowRef<WorksiteTarget | null>(null);
+
+/** While the catalog makes the drone UI inert, only its camera can still receive drags. */
+export const droneMenuOrbit = shallowRef<(dx: number, dy: number) => void>();

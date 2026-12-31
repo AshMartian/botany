@@ -472,6 +472,7 @@ export const useColonyStore = defineStore('colony', {
     },
   },
   actions: {
+    reloadSharedSnapshot() { this.data = presentationData(); },
     // Pure planners also power isolated previews. Only the explicit in-memory
     // adapter skips the inventory command and durable transaction.
     async edit(

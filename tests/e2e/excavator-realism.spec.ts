@@ -2,7 +2,7 @@ import { assertTerrainAlbedo } from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
-import { ready } from './helpers/excavatorReview';
+import { seedLegacyTerrainLocation, ready } from './helpers/excavatorReview';
 
 // Engineering fixture, not a paid economy playthrough: only the rigs are seeded.
 // Work, power cadence, physical cuts, fractional credits and reload use the live runtime.
@@ -17,6 +17,7 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
   await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
     route.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
+  await seedLegacyTerrainLocation(page);
   await page.goto('/?quality=' + (info.project.name.includes('low') ? 'low' : 'balanced'));
   const play = page.getByRole('button', { name: /^play/i }).first();
   if (info.project.use.hasTouch) await play.tap();

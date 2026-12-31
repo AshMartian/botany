@@ -16,9 +16,10 @@
       <MachineControls @back="controls = false" />
     </div>
     <div class="mission-card" v-else>
-      <p class="mission-eyebrow">TERRAFORM TOGETHER / MISSION CONTROL</p>
-      <h1 id="mission-menu-title">A new world, together.</h1>
-      <p>Survey the surface. Build your network. Bring Mars to life.</p>
+      <p v-if="!shared" class="mission-eyebrow">TERRAFORM TOGETHER / MISSION CONTROL</p>
+      <h1 id="mission-menu-title" :class="{ 'shared-title': shared }">{{ shared ? 'Shared colony' : 'A new world, together.' }}</h1>
+      <SharedColonyInfo v-if="shared" />
+      <p v-else>Survey the surface. Build your network. Bring Mars to life.</p>
       <button class="atlas-link" @click="openAtlas">
         <WorldBuildIcon name="orbit" />
         <span>Orbital atlas</span
@@ -48,7 +49,7 @@
         Resume mission
       </button>
       <p v-if="failure" role="alert">Save failed. Check storage and try again.</p>
-      <button @click="exit" :disabled="saving">
+      <button @click="exit" :disabled="saving || (shared && sharedStatus.connection === 'saving')">
         <WorldBuildIcon name="home" />
         {{ saving ? 'Saving…' : 'Return to main menu' }}
       </button>
@@ -57,6 +58,10 @@
 </template>
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import SharedColonyInfo from './SharedColonyInfo.vue';
+import { sharedActive } from '@/services/shared/WorldScope';
+import { sharedStatus } from '@/services/shared/SharedClient';
+const shared = sharedActive();
 import { usePerformanceStore } from '@/stores/performanceStore';
 import MachineControls from './MachineControls.vue';
 import { ref, watch, nextTick } from 'vue';
@@ -113,11 +118,18 @@ async function exit() {
     saving.value = false;
   }
   if (!app.menuOpen) return;
+  if (shared) {
+    const url = new URL(location.href);
+    for (const key of ['colony','crew','play']) url.searchParams.delete(key);
+    location.assign(url.href);
+    return;
+  }
   app.setMenuOpen(false);
   app.goToMainPage();
 }
 </script>
 <style scoped>
+.shared-title { font-size:18px; margin:0 0 8px; }
 .mission-menu {
   text-transform: none;
   letter-spacing: normal;

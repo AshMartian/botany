@@ -160,7 +160,7 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     unit.bays?.some(Boolean) ||
     unit.belts?.length ||
     unit.expanded ||
-    unit.reserveKwh !== undefined ||
+    (unit.reserveKwh !== undefined && (unit.powerpackModules !== 1 || unit.reserveKwh > 0)) ||
     unit.borer ||
     unit.excavationWorkKey ||
     unit.maintenanceTarget ||

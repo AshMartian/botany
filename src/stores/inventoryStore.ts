@@ -31,6 +31,7 @@ import {
   type RecordTerrainChange,
 } from '@/services/GameSaves';
 import type { SaveObjectStore, SaveTransaction } from '@/services/saves';
+import { withSharedMutation } from '@/services/shared/SharedClient';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
 import {
@@ -63,7 +64,7 @@ export function withInventoryCommand<T>(
   colony: InventoryCommand['colony'] = useColonyStore()
 ) {
   const client = gameSaves();
-  return client.withCommand('inventory', async () => {
+  return withSharedMutation(() => client.withCommand('inventory', async () => {
     if (client !== gameSaves()) throw Error('Save connection changed.');
     await settleTerrainChange(undefined, colony);
     if (client !== gameSaves()) throw Error('Save connection changed.');
@@ -90,7 +91,7 @@ export function withInventoryCommand<T>(
     } finally {
       open = false;
     }
-  });
+  }));
 }
 function enqueueInventory<T>(store: InventoryState, operation: (command: InventoryCommand) => Promise<T>) {
   return withInventoryCommand(async (command) => {

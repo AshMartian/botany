@@ -101,7 +101,8 @@ it('welds the real shells at both moving daughter rims and clears the interior w
     engine.dispose();
     vi.restoreAllMocks();
   }
-});
+  // Real shell construction and cold scene setup need headroom on the shared QA host.
+}, 15000);
 
 it('carries a player across the soil at equator-only contact between independently planted domes', async () => {
   setActivePinia(createPinia());

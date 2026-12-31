@@ -67,6 +67,7 @@ import { useMaterialStore } from './materialStore';
 import { useMachineStore } from './machineStore';
 import { useProductionStore } from './productionStore';
 import { useRecoveryStore } from './recoveryStore';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { packedClaimId } from '@/models/machines/Recovery';
 import { defineStore } from 'pinia';
 import { BuildCategory, BuildResourceCost, IBuildObject } from '@/models/building/BuildObject';
@@ -485,6 +486,16 @@ export const useBuildingStore = defineStore('building', {
   }),
 
   getters: {
+    powerpackTarget(state): PlacedBuildingData | undefined {
+      const aim = state.worldAim;
+      if (!aim || !state.worldBuild || state.worldBuild.moving || state.placingFromInventoryStackId ||
+        !state.isPlacing || state.selectedBlueprintId !== POWERPACK.host) return;
+      const radius = BuildRegistry.getById(POWERPACK.host)?.footprintRadius ?? 0;
+      return state.placedBuildings.find(
+        site => site.blueprintId === POWERPACK.host &&
+          Math.hypot(site.position.x - aim.x, site.position.z - aim.z) <= radius
+      );
+    },
     undoLabel(state): string {
       const entry = state.undoStack[state.undoStack.length - 1];
       return entry
@@ -615,6 +626,9 @@ export const useBuildingStore = defineStore('building', {
       if (source && blueprint.id === source.blueprintId)
         return {
           ...blueprint,
+          ...(source.blueprintId === POWERPACK.host
+            ? { previewPowerpackModules: powerpackModules(useProductionStore().data.units[source.id]) }
+            : {}),
           floorPlan: source.floorPlan,
           foundationFootprint: source.foundationFootprint,
           footprintRadius: workRadius(source),
@@ -632,6 +646,8 @@ export const useBuildingStore = defineStore('building', {
       );
       const claimId = packedClaimId(stack?.id);
       const claim = claimId ? useProductionStore().data.recovery?.[claimId] : undefined;
+      if (blueprint.id === POWERPACK.host && claim?.blueprintId === POWERPACK.host)
+        return { ...blueprint, previewPowerpackModules: powerpackModules(claim.kit) };
       const stage =
         claim?.blueprintId === blueprint.id && claim.kit?.upgradeLevel !== undefined
           ? structureUpgrade({ blueprintId: blueprint.id, upgradeLevel: claim.kit.upgradeLevel })

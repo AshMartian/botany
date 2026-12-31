@@ -1,3 +1,7 @@
+import './services/shared/WorldScope';
+import { prepareSharedColony, sharedStatus } from './services/shared/SharedClient';
+import { sharedActive } from './services/shared/WorldScope';
+import { sharedActionPlugin } from './services/shared/SharedActions';
 import { createApp, h, ref } from 'vue';
 import SaveLoading from './views/gui/SaveLoading.vue';
 import { hydrateRecords } from './services/GameRecords';
@@ -55,6 +59,7 @@ const i18n = createI18n({
   messages, // set locale messages
 });
 const pinia = createPinia();
+pinia.use(sharedActionPlugin);
 
 const ready = ref(false),
   failed = ref(false);
@@ -67,10 +72,13 @@ createApp({
 
 async function boot() {
   try {
+    // Room replicas must never hydrate against the solo databases.
+    if (sharedActive()) throw Error('Shared saves require a room-scoped worker.');
+    await prepareSharedColony();
     await hydrateRecords();
-    const resume = await consumeNativeResume();
+    const resume = !sharedActive() && await consumeNativeResume();
     const entry = new URL(location.href);
-    if (entry.searchParams.get('play') === '1' || resume) {
+    if (sharedActive() ? sharedStatus.connection === 'connected' : entry.searchParams.get('play') === '1' || resume) {
       entry.searchParams.delete('play');
       history.replaceState(history.state, '', entry);
       useAppStore(pinia).goToLevelPage('1');

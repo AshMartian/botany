@@ -7,6 +7,7 @@ import {
 } from '@/stores/inventoryStore';
 import type { IInventoryItem } from '@/models/inventory/InventoryItem';
 import type { ReportResourceChange } from '@/services/ActionFeedback';
+import { withSharedMutation } from '@/services/shared/SharedClient';
 
 /**
  * Base abstract Spawner class that all specific spawners will extend.
@@ -90,6 +91,15 @@ export abstract class Spawner {
    * @returns True if interaction was successful
    */
   public async interactWithResource(
+    nodeId: string,
+    playerId: string,
+    mesh: AbstractMesh,
+    hitPoint?: Vector3,
+    report?: ReportResourceChange
+  ): Promise<boolean> {
+    return withSharedMutation(() => this.interactSharedResource(nodeId,playerId,mesh,hitPoint,report));
+  }
+  private async interactSharedResource(
     nodeId: string,
     playerId: string,
     mesh: AbstractMesh,

@@ -18,16 +18,29 @@ for (const touch of [false, true]) {
         if (e.type() === 'error' && /shader|WebGL|GL_INVALID/i.test(e.text()))
           errors.push(e.text());
       });
+      await page.addInitScript(() => {
+        if (!localStorage.getItem('terraform-personal-starship-v1'))
+          localStorage.setItem(
+            'terraform-personal-starship-v1',
+            JSON.stringify({ version: 1, arrivalSeen: true })
+          );
+      });
       await page.goto('/?quality=low');
       await page.locator('.play .button').first().click();
       await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
       await expect(page.locator('#loading_overlay')).toBeHidden();
-      // Fixture owns a scanner but no discoveries. Only a real scan may reveal a contour.
+      // Fixture owns a pickaxe and scanner but no discoveries. Only a real scan may reveal a contour.
       await page.evaluate(async () => {
         const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
           .$pinia._s;
         const inv = stores.get('inventory');
-        await inv.addItem(inv.currentPlayerId, inv.createItemFromId('scanner'));
+        for (const [index, id] of ['pickaxe', 'scanner'].entries()) {
+          await inv.addItem(inv.currentPlayerId, inv.createItemFromId(id));
+          await inv.moveItem(inv.currentPlayerId, inv.getItemById(id).stackId, {
+            type: 'hotbar',
+            index,
+          });
+        }
         await inv.equipItem(inv.currentPlayerId, inv.getItemById('scanner').stackId);
       });
       const layers = () =>
@@ -41,8 +54,42 @@ for (const touch of [false, true]) {
                 m.getTotalIndices() > 0
             ).length
         );
+      const flags = () =>
+        page.evaluate(
+          () =>
+            (window as any).scene.meshes.filter(
+              (m: any) =>
+                m.name.endsWith('_survey_flag') && m.isEnabled() && m.isVisible && m.visibility > 0
+            ).length
+        );
+      const hand = () =>
+        page.evaluate(
+          () =>
+            (
+              document.querySelector('#app') as any
+            ).__vue_app__.config.globalProperties.$pinia._s.get('inventory').loadout.hand?.id
+        );
+      const hidden = async () => {
+        // Wait for the next paint only. A 1 Hz timer must never be responsible for hiding the map.
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+            )
+        );
+        expect(await layers()).toBe(0);
+        expect(await page.getByTestId('survey-tip').count()).toBe(0);
+        expect(await page.getByTestId('water-survey-legend').count()).toBe(0);
+        expect(await page.locator('[data-survey-key]').count()).toBe(0);
+        expect(await flags()).toBe(0);
+      };
+      const belt = page.locator('.hotbar-container:not(.inventory-mode)');
+      const chooseSlot = (index: number) => {
+        const slot = belt.locator('[data-inventory-index="' + index + '"]');
+        return touch ? slot.tap() : slot.click();
+      };
       const legend = page.getByTestId('water-survey-legend');
-      await expect(legend).toContainText('Scan nearby');
+      await expect(legend).toContainText('Scan for deposits');
       expect(await layers()).toEqual(0);
       const clicks = await countUiClicks(page, touch);
       if (touch) await page.getByRole('button', { name: 'Nearby scan', exact: true }).tap();
@@ -50,21 +97,39 @@ for (const touch of [false, true]) {
       await expect.poll(layers).toBe(2);
       await expect(legend).toContainText('Iron Ore');
       await expect(legend).toContainText('Silica Ore');
+      await expect.poll(flags).toBeGreaterThan(0);
       await captureUi(page, info, 'scanner.png');
       if (touch && info.project.metadata.uiAudit) {
         await page.setViewportSize({ width: 390, height: 844 });
         await captureUi(page, info, 'portrait-scanner.png');
         await page.setViewportSize({ width: 906, height: 568 });
       }
+      await chooseSlot(0);
+      expect(await hand()).toBe('pickaxe');
+      await captureUi(page, info, 'pickaxe.png');
+      await hidden();
+      await chooseSlot(1);
+      expect(await hand()).toBe('scanner');
+      await expect.poll(layers).toBe(2);
+      await expect.poll(flags).toBeGreaterThan(0);
+      // Rapid stow and re-equip should leave exactly one layer per resource.
+      for (const key of [0, 1, 0, 1]) {
+        if (touch) await chooseSlot(key);
+        else await page.keyboard.press('Digit' + (key + 1));
+      }
+      expect(await hand()).toBe('scanner');
+      await expect.poll(layers).toBe(2);
       if (touch) await page.getByRole('button', { name: 'Empty hands (0)' }).tap();
       else await page.keyboard.press('Digit0');
-      await expect.poll(layers).toBe(0);
+      expect(await hand()).toBeUndefined();
+      await hidden();
       if (touch) {
         await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
         await page.getByRole('button', { name: 'Manage', exact: true }).tap();
       } else await page.keyboard.press('KeyN');
       await expect(page.getByTestId('world-build-view')).toHaveAttribute('data-camera', 'drone');
       await expect.poll(layers).toBe(2);
+      await expect.poll(flags).toBeGreaterThan(0);
       await captureUi(page, info, 'build.png');
       // Project an actual saved vein to an unobstructed patch of terrain.
       const vein = await page.evaluate(async () => {
@@ -145,7 +210,8 @@ for (const touch of [false, true]) {
       else await done.click();
       await expect(page.getByTestId('world-build-view')).toBeHidden();
       await expect.poll(layers).toBe(0);
-      expect(await clicks.count()).toBe(touch ? 6 : 2);
+      await hidden();
+      expect(await clicks.count()).toBe(touch ? 12 : 4);
       await clicks.stop();
       if (touch) await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
       else await page.keyboard.press('KeyN');
@@ -193,6 +259,74 @@ for (const touch of [false, true]) {
         await expect(page.locator('.ice-reading').first()).toBeVisible();
         await done.click();
         await expect.poll(layers).toBe(0);
+      }
+      // Reopening a save must redraw the recorded contours without another paid scan.
+      await page.reload();
+      await page.locator('.play .button').first().click();
+      await page.waitForFunction(() => (window as any).__GAME_DEBUG__?.getState().isPlayerSpawned);
+      await expect(page.locator('#loading_overlay')).toBeHidden();
+      if (touch) {
+        await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+        await page.getByRole('button', { name: 'Manage', exact: true }).tap();
+      } else await page.keyboard.press('KeyN');
+      await expect(page.getByTestId('world-build-view')).toHaveAttribute('data-camera', 'drone');
+      await expect.poll(layers).toBe(2);
+      await expect
+        .poll(() =>
+          page.evaluate((id) => {
+            const stores = (document.querySelector('#app') as any).__vue_app__.config
+              .globalProperties.$pinia._s;
+            return stores.get('production').data.ore?.deposits[id]?.spent;
+          }, vein.id)
+        )
+        .toBe(touch ? 0 : 41);
+      await captureUi(page, info, 'restored.png');
+      if (touch) await done.tap();
+      else await done.click();
+      await hidden();
+      if (!touch) {
+        await chooseSlot(1);
+        await expect.poll(layers).toBe(2);
+        const start = await page.evaluate(
+          () => (window as any).__GAME_DEBUG__.getState().playerPosition
+        );
+        await page.locator('#canvas').focus();
+        await page.keyboard.down('w');
+        try {
+          await page.waitForFunction(
+            (p) => {
+              const now = (window as any).__GAME_DEBUG__.getState().playerPosition;
+              return Math.hypot(now.x - p.x, now.z - p.z) > 0.5;
+            },
+            start,
+            { timeout: 5000 }
+          );
+          expect(await layers()).toBe(2);
+        } finally {
+          await page.keyboard.up('w');
+        }
+        await captureUi(page, info, 'walking.png');
+        await chooseSlot(0);
+        await hidden();
+
+        // Closing the drone directly from an inspected tank must not keep
+        // the water layer alive through a remembered inspector selection.
+        const tank = await page.evaluate(() =>
+          (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('water_tank_01', -6, 6)
+        );
+        await page.locator('#canvas').focus();
+        await page.keyboard.press('KeyN');
+        const world = page.getByTestId('world-build-view');
+        await expect(world).toHaveAttribute('data-camera', 'drone');
+        await world.locator('[data-pin="' + tank + '"]').click();
+        await expect(legend).toContainText('Water');
+        await expect.poll(layers).toBe(2);
+        await captureUi(page, info, 'drone-tank.png');
+        await done.click();
+        await expect(world).toBeHidden();
+        await hidden();
+        await expect(legend).toBeHidden();
+        await captureUi(page, info, 'tank-exit.png');
       }
       expect(errors).toEqual([]);
     });

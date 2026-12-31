@@ -1,0 +1,306 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createColonies } from '../../src/server/colonies.mjs';
+
+async function host(filename, now) {
+  const colonies = createColonies({ filename, now });
+  const server = createServer((req, res) => {
+    void colonies.handle(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/api/colonies`;
+  async function request(route, data, player) {
+    const response = await fetch(base + route, {
+      method: data === undefined ? 'GET' : 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(player
+          ? { authorization: 'Bearer ' + player.token, 'x-colony-connection': player.connection }
+          : {}),
+      },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    return { status: response.status, ...(await response.json()) };
+  }
+  return {
+    colonies,
+    request,
+    async close() {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      colonies.close();
+    },
+  };
+}
+const connection = (n) => 'test-connection-' + n;
+const patch = (key, value) => ({ db: 'game-buildings', store: 'placed-structures', key, value });
+test('atomic edits survive restart; stale owners and duplicate commands cannot overwrite them', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'terraform-colonies-'));
+  const file = path.join(dir, 'save.sqlite');
+  let time = 10_000,
+    h = await host(file, () => time);
+  try {
+    const first = await h.request('', { connection: connection(1) });
+    const second = await h.request('/' + first.code + '/join', { connection: connection(2) });
+    const route = '/' + first.code;
+    const a = await h.request(route + '/begin', { region: 'home', after: first.revision }, first);
+    assert.equal(a.status, 200);
+    assert.equal(
+      (await h.request(route + '/begin', { region: 'home', after: 0 }, second)).status,
+      423
+    );
+    const edit = {
+      fence: a.fence,
+      base: a.revision,
+      requestId: 'place-storage-once',
+      patches: [
+        patch('storage', { id: 'storage', paid: { iron: 2 } }),
+        { db: 'game-inventory', store: 'player-inventories', key: 'stock', value: { iron: 0 } },
+      ],
+    };
+    const committed = await h.request(route + '/commit', edit, first);
+    assert.equal(committed.status, 200);
+    assert.equal((await h.request(route + '/commit', edit, first)).replay, true);
+    const stale = await h.request(
+      route + '/begin',
+      { region: 'home', after: committed.revision },
+      first
+    );
+    time += 16_000;
+    const resumed = await h.request(route + '/join', {
+      token: second.token,
+      connection: connection(3),
+    });
+    const fresh = await h.request(
+      route + '/begin',
+      { region: 'home', after: committed.revision },
+      resumed
+    );
+    assert(fresh.fence > stale.fence);
+    assert.equal(
+      (
+        await h.request(
+          route + '/commit',
+          { ...edit, fence: stale.fence, requestId: 'stale-write-rejected' },
+          first
+        )
+      ).status,
+      401
+    );
+    const invalid = await h.request(
+      route + '/commit',
+      {
+        fence: fresh.fence,
+        base: fresh.revision,
+        requestId: 'invalid-atomic-write',
+        patches: [
+          patch('bad', {}),
+          { db: 'personal-settings', store: 'private', key: 'a', value: {} },
+        ],
+      },
+      resumed
+    );
+    assert.equal(invalid.status, 400);
+    assert(
+      !(await h.request(route + '/state?after=0', undefined, resumed)).patches.some(
+        (p) => p.key === 'bad'
+      )
+    );
+    await h.close();
+    h = await host(file, () => time);
+    const rejoined = await h.request(route + '/join', {
+      token: first.token,
+      connection: connection(4),
+    });
+    assert.equal(rejoined.playerId, first.playerId);
+    assert.equal(rejoined.revision, committed.revision);
+    assert(rejoined.patches.some((p) => p.key === 'storage' && p.value.paid.iron === 2));
+    assert(rejoined.patches.some((p) => p.key === 'stock' && p.value.iron === 0));
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('32 connected clients share one simulation owner with no server entity tick', async () => {
+  const h = await host(':memory:');
+  try {
+    const players = [await h.request('', { connection: connection(0) })];
+    const route = '/' + players[0].code;
+    for (let i = 1; i < 32; i++)
+      players.push(await h.request(route + '/join', { connection: connection(i) }));
+    assert.equal((await h.request(route + '/join', { connection: connection(33) })).status, 409);
+    for (let i = 0; i < 32; i++) {
+      const result = await h.request(
+        route + '/pulse',
+        { ready: true, visible: true, pose: { x: 3744 + i, y: 270, z: 3744, yaw: 0 } },
+        players[i]
+      );
+      assert.equal(result.simulator, players[0].playerId);
+    }
+    assert.equal(
+      (await h.request(route + '/begin', { region: 'home', kind: 'tick', after: 0 }, players[1]))
+        .status,
+      423
+    );
+    assert.equal(
+      (await h.request(route + '/begin', { region: 'home', kind: 'tick', after: 0 }, players[0]))
+        .status,
+      200
+    );
+    const health = await h.request('/health');
+    assert.equal(health.metrics.entityTicks, 0);
+    assert.equal(health.metrics.poseMessages, 32);
+    await h.request(route + '/leave', {}, players[0]);
+    assert.equal(
+      (await h.request(route + '/pulse', { ready: true, visible: true }, players[1])).simulator,
+      players[1].playerId
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test('32 active writers conserve a shared counter through durable localized commits', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'terraform-colony-load-'));
+  const h = await host(path.join(dir, 'load.sqlite'));
+  try {
+    const crew = [await h.request('', { connection: connection(0) })];
+    const route = '/' + crew[0].code;
+    for (let i = 1; i < 32; i++)
+      crew.push(await h.request(route + '/join', { connection: connection(i) }));
+    const start = performance.now(),
+      cpu = process.cpuUsage(),
+      latencies = [];
+    await Promise.all(
+      crew.map(async (player, index) => {
+        for (let n = 0; n < 4; n++) {
+          const entered = performance.now();
+          let lease;
+          for (;;) {
+            lease = await h.request(
+              route + '/begin',
+              { region: 'home', wait: true, after: 0 },
+              player
+            );
+            if (lease.status === 200) break;
+            assert.equal(lease.status, 423);
+            await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 15));
+          }
+          const before = lease.patches.find((p) => p.key === 'counter')?.value ?? 0;
+          const result = await h.request(
+            route + '/commit',
+            {
+              fence: lease.fence,
+              base: lease.revision,
+              requestId: `load-player-${index}-command-${n}`,
+              patches: [
+                {
+                  db: 'game-inventory',
+                  store: 'player-inventories',
+                  key: 'counter',
+                  value: before + 1,
+                },
+                patch('active-site-' + index, {
+                  id: 'active-site-' + index,
+                  detail: 'x'.repeat(6000),
+                  step: n,
+                }),
+              ],
+            },
+            player
+          );
+          assert.equal(result.status, 200);
+          latencies.push(performance.now() - entered);
+        }
+      })
+    );
+    const snapshot = await h.request(route + '/state?after=0', undefined, crew[0]);
+    assert.equal(snapshot.patches.find((p) => p.key === 'counter').value, 128);
+    assert.equal(snapshot.patches.filter((p) => p.db === 'game-buildings').length, 32);
+    const elapsed = performance.now() - start,
+      used = process.cpuUsage(cpu);
+    latencies.sort((a, b) => a - b);
+    t.diagnostic(
+      JSON.stringify({
+        clients: 32,
+        commits: 128,
+        recordBytes: 6000,
+        elapsedMs: Math.round(elapsed),
+        p50Ms: Math.round(latencies[64]),
+        p95Ms: Math.round(latencies[121]),
+        processCpuMs: Math.round((used.user + used.system) / 1000),
+        sqliteCommitMs: Math.round(h.colonies.metrics.commitMilliseconds),
+        entityTicks: h.colonies.metrics.entityTicks,
+      })
+    );
+  } finally {
+    await h.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('nearby peers receive live poses and committed changes over the event stream', async () => {
+  const colonies = createColonies({ filename: ':memory:' });
+  const server = createServer((req, res) => {
+    void colonies.handle(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/api/colonies`;
+  const call = async (route, body, player) =>
+    (
+      await fetch(base + route, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(player
+            ? { Authorization: 'Bearer ' + player.token, 'X-Colony-Connection': player.connection }
+            : {}),
+        },
+        body: JSON.stringify(body),
+      })
+    ).json();
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 5000);
+  try {
+    const a = await call('', { connection: connection(1) });
+    const route = '/' + a.code;
+    const b = await call(route + '/join', { connection: connection(2) });
+    const response = await fetch(base + route + '/events', {
+      headers: { Authorization: 'Bearer ' + b.token, 'X-Colony-Connection': b.connection },
+      signal: controller.signal,
+    });
+    const reader = response.body.getReader(),
+      decoder = new TextDecoder();
+    assert.match(decoder.decode((await reader.read()).value), /changed/);
+    await call(route + '/pulse', { pose: { x: 3744, y: 270, z: 3744, yaw: 0 } }, a);
+    await call(route + '/pulse', { pose: { x: 3745, y: 270, z: 3744, yaw: 0 } }, b);
+    await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
+    assert.match(decoder.decode((await reader.read()).value), /"type":"pose"/);
+    const messages = colonies.metrics.poseMessages;
+    await call(route + '/pulse', { pose: { x: 3746, y: 270, z: 3744, yaw: 0 } }, a);
+    assert.equal(colonies.metrics.poseMessages, messages);
+    const lease = await call(route + '/begin', { region: 'home', after: 0 }, a);
+    await call(
+      route + '/commit',
+      {
+        fence: lease.fence,
+        base: lease.revision,
+        requestId: 'stream-commit-command',
+        patches: [patch('stream-site', { id: 'stream-site' })],
+      },
+      a
+    );
+    assert.match(decoder.decode((await reader.read()).value), /"type":"changed"/);
+  } finally {
+    clearTimeout(deadline);
+    controller.abort();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    colonies.close();
+  }
+});

@@ -60,6 +60,7 @@ import * as CANNON from 'cannon';
 import { startIrrigation } from '@/services/IrrigationService';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
 import PlayerInitService from '@/services/PlayerInitService';
+import { startSharedView } from '@/services/shared/SharedView';
 import CrosshairInitService from '@/services/CrosshairInitService';
 import TerrainInitService from '@/services/TerrainInitService';
 
@@ -177,6 +178,7 @@ export default class Game {
       await startArrivalSequence(this.scene!, personalShip, !savedPosition && !legacyHome);
       if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
+      startSharedView(this.scene!);
 
       this.scene!.registerBeforeRender(() => {
         const store = usePlayerStore();

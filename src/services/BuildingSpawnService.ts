@@ -9,6 +9,8 @@ import { mountHomePlanters } from './HomePlanterView';
 import { toRaw, watch, watchEffect } from 'vue';
 import { registerBuildingBounds } from '@/models/building/BuildingBounds';
 import { FactoryFloor } from '@/models/building/FactoryFloor';
+import { syncPowerpack } from '@/models/building/PowerpackModel';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { arrangeStorage } from '@/models/building/StorageCargo';
 import { createPlacedArcology } from '@/models/building/Arcology';
 import { useProductionStore } from '@/stores/productionStore';
@@ -393,6 +395,31 @@ export default class BuildingSpawnService {
           });
           instanceRoot.onDisposeObservable.addOnce(stop);
         }
+      }
+      if (buildingData.blueprintId === POWERPACK.host) {
+        const production = useProductionStore();
+        const unit = () => production.data.units[buildingData.id];
+        const stop = watch(
+          [() => powerpackModules(unit()), () => unit()?.reserveKwh],
+          ([count, reserveKwh]) => {
+            instanceRoot.metadata.powerpackModules = count;
+            syncPowerpack(instanceRoot, { powerpackModules: count, reserveKwh }, (parts) => {
+              for (const mesh of parts) {
+                mesh.isPickable = mesh.checkCollisions = !mesh.metadata.decorative;
+                registerObjectShadow(mesh);
+              }
+              const collisions = globalThis.collisions;
+              if (!collisions) return;
+              collisions.appendCollisionByMeshes(parts, true);
+              // Reverting a stack must release the upper collision entries too.
+              parts[0].onDisposeObservable.addOnce(() => {
+                collisions.listCollisions = collisions.listCollisions.filter((m) => !parts.includes(m));
+              });
+            });
+          },
+          { immediate: true }
+        );
+        instanceRoot.onDisposeObservable.addOnce(stop);
       }
       if (modular || buildingData.blueprintId === 'storage_depot_01') {
         const production = useProductionStore();

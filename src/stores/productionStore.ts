@@ -83,6 +83,7 @@ import {
   hasGridBattery,
   regulatedPower,
 } from '@/models/machines/FactoryEnergy';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
 import {
   defaultPose,
@@ -593,6 +594,23 @@ export const useProductionStore = defineStore('production', {
         unit.belts = plan.belts;
         unit.status = 'Queued · check inputs and power';
         return 'Line installed and queued. Connect power and load the shared buffer.';
+      });
+    },
+    async addPowerpackModule(id: string) {
+      // A second click queued against the same stack must not buy another module.
+      const expected = powerpackModules(this.data.units[id]);
+      return this.transact((draft) => {
+        const host = useBuildingStore().placedBuildings.find((s) => s.id === id);
+        if (host?.blueprintId !== POWERPACK.host || draft.production.recovery?.['building:' + id])
+          throw Error('Choose an available Powerpack.');
+        const unit = unitFor(draft.production, id);
+        const count = powerpackModules(unit);
+        if (count >= POWERPACK.maxModules) throw Error('Powerpack stack is full.');
+        if (count !== expected) throw Error('Powerpack stack changed. Check the module count.');
+        payConstruction(draft, POWERPACK.cost);
+        unit.powerpackModules = count + 1;
+        unit.reserveKwh ??= 0;
+        return 'Powerpack module installed.';
       });
     },
     async installBattery(id: string) {
@@ -1426,7 +1444,7 @@ export const useProductionStore = defineStore('production', {
         !Object.values(this.data.soy ?? {}).some((tray) => tray.planted) &&
         !Object.keys(this.data.lineSites ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length &&
-        !hasGridBattery(this.data) &&
+        !hasGridBattery(this.data, sites) &&
         !this.data.surveyEquipment &&
         !owner.data.refineryDraws
       )
@@ -1469,7 +1487,7 @@ export const useProductionStore = defineStore('production', {
         }
         const energy =
           sites.some((s) => s.factoryLayout === 1) ||
-          hasGridBattery(draft.production) ||
+          hasGridBattery(draft.production, sites) ||
           regulatedPower(draft.production.lines)
             ? dispatchFactoryEnergy(draft.production, sites, colony.data.disabled)
             : undefined;
