@@ -167,7 +167,8 @@ async function state() {
     const inv = stores.get('inventory'),
       b = stores.get('building'),
       p = stores.get('production'),
-      c = stores.get('colony');
+      c = stores.get('colony'),
+      access = stores.get('materials')?.accessSnapshot();
     const position = {
       x: g.playerPosition.x + g.terrainOrigin.x,
       z: g.playerPosition.z + g.terrainOrigin.z,
@@ -195,6 +196,16 @@ async function state() {
       sites,
       owned,
       pack,
+      materials: access
+        ? {
+            personal: access.personal,
+            nearbyStorage: access.storage,
+            available: access.available,
+            sources: access.sources.map((source) => ({
+              id: source.id, distance: source.distance, owned: owned.includes(source.id),
+            })),
+          }
+        : null,
       units: Object.fromEntries(
         owned.filter((id) => p.data.units[id]).map((id) => [id, p.data.units[id]])
       ),
@@ -271,6 +282,7 @@ async function observe(focus = '') {
     ),
     owned: s.owned,
     pack: s.pack,
+    materials: s.materials,
     units: s.units,
     shared: s.shared,
     ui: s.ui,
@@ -324,8 +336,13 @@ async function act(input) {
   const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
   if (goal.paused) throw Error('Campaign paused by its operator.');
   if (['key', 'hold'].includes(a.action)) {
-    if (['KeyE', 'KeyQ', 'KeyF'].includes(a.key) && !within(s.position, config.zone))
-      throw Error('Interaction is restricted to the outpost zone.');
+    if (['KeyE', 'KeyQ', 'KeyF'].includes(a.key)) {
+      if (!within(s.position, config.zone))
+        throw Error('Interaction is restricted to the outpost zone.');
+      if (s.sites.some((b) => !b.owned && Math.hypot(b.x - s.position.x, b.z - s.position.z) < 20))
+        throw Error('Move clear of other players’ structures before interacting.');
+      if (s.placing && a.key === 'KeyF') buildAllowed(s, config.zone);
+    }
     await page.locator('#canvas').focus();
     if (a.action === 'key') await page.keyboard.press(a.key);
     else {
@@ -336,7 +353,7 @@ async function act(input) {
         await page.keyboard.up(a.key);
       }
     }
-  } else if (a.action === 'click' || a.action === 'scroll') {
+  } else if (['click', 'scroll', 'fill'].includes(a.action)) {
     const item = await page.evaluate((ref) => {
       const el = window.__localRefs?.get(ref);
       if (!el?.isConnected) return null;
@@ -367,7 +384,12 @@ async function act(input) {
       await page.keyboard.press('ControlOrMeta+A');
       await page.keyboard.type(a.text);
     } else if (a.action === 'click') {
-      if (/\b(place|construct|plan|build here)\b/i.test(item.name)) buildAllowed(s, config.zone);
+      if (
+        /\b(place|construct|plan|build|craft|make|queue|dispatch|stage|install|stack)\b/i.test(
+          item.name
+        )
+      )
+        buildAllowed(s, config.zone);
       if (
         /dismantle|pause building|stop order|turn off|upgrade|deliver|feed|harvest|plant|collect|refill/i.test(
           item.name

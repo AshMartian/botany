@@ -3,7 +3,6 @@ import { ref, onBeforeUnmount } from 'vue';
 import type { IBuildObject } from '@/models/building/BuildObject';
 import type { PreviewModel } from '@/services/BlueprintTurntable';
 import BlueprintTurntable from './BlueprintTurntable.vue';
-import WorldBuildIcon from './WorldBuildIcon.vue';
 import type { CatalogDrag } from './CatalogDrag';
 
 defineProps<{ blueprint?: IBuildObject; previewId?: string; model?: PreviewModel }>();
@@ -89,9 +88,8 @@ onBeforeUnmount(cancel);
     <span class="stage"
       ><BlueprintTurntable :blueprint="blueprint" :preview-id="previewId" :model="model"
     /></span>
-    <span class="handle" title="Drag into the world" aria-hidden="true"
-      ><WorldBuildIcon name="pan"
-    /></span>
+    <!-- Preserve vertical drag on touch while the rest of the card scrolls the list. -->
+    <span class="handle" aria-hidden="true" />
     <slot />
   </button>
 </template>
@@ -123,23 +121,20 @@ onBeforeUnmount(cancel);
   width: 44px;
   height: 44px;
   display: none;
-  align-items: center;
-  justify-content: center;
-  color: #c9f5ff;
   touch-action: none;
-}
-.handle :deep(.build-icon) {
-  background: #091d29de;
-  border: 1px solid #49697c;
-  border-radius: 7px;
-  padding: 4px;
-  box-sizing: content-box;
-  width: 16px;
-  height: 16px;
 }
 @media (pointer: coarse), (hover: none) {
   .handle {
-    display: flex;
+    display: block;
+  }
+  .handle::before {
+    content: '';
+    display: block;
+    width: 18px;
+    height: 3px;
+    margin: 9px 8px 0 auto;
+    border-radius: 3px;
+    background: #bce4ef99;
   }
 }
 </style>

@@ -2,11 +2,14 @@ import { isFactoryShell } from '@/models/building/Arcology';
 import type { FloorPoint } from '@/models/building/FactoryLayout';
 import { setCutaway } from '@/models/building/FactoryVisibility';
 import {
+  Color3,
   Mesh,
+  SelectionOutlineLayer,
   ShaderMaterial,
   Constants,
   VertexData,
   type AbstractMesh,
+  type Observer,
   type Scene,
 } from '@babylonjs/core';
 import { toRaw } from 'vue';
@@ -19,8 +22,42 @@ function overlay(source: AbstractMesh, name: string) {
   return mesh;
 }
 
-// An instance and its siblings share a material. Render a depth-tested
-// additive pass on just the inspected geometry instead of tinting the master.
+// Draw one edge around the union of the shell, glazing and moving parts.
+// A single selection ID fits a byte. Avoid a second depth pass over the
+// whole colony and keep the silhouette legible behind foreground equipment.
+function outlineSite(scene: Scene, id: string, meshes: AbstractMesh[]) {
+  const layer = new SelectionOutlineLayer('drone-outline', scene, {
+    useDepthOcclusion: false,
+    mainTextureType: Constants.TEXTURETYPE_UNSIGNED_BYTE,
+    outlineMethod: Constants.OUTLINELAYER_SAMPLING_OCTADIRECTIONAL,
+  });
+  layer.outlineColor = new Color3(0.25, 0.93, 1);
+  layer.outlineThickness = 1;
+  layer.addSelection(meshes);
+
+  // A selected site can replace its model during an upgrade or completion.
+  // Coalesce all of its newly added parts into one group before drawing.
+  let refresh: Observer<Scene> | null = null;
+  const additions = scene.onNewMeshAddedObservable.add((mesh) => {
+    if (refresh || !sitePart(mesh, id) || layer.hasMesh(mesh)) return;
+    refresh = scene.onBeforeRenderObservable.addOnce(() => {
+      refresh = null;
+      layer.clearSelection();
+      layer.addSelection(scene.meshes.filter((m) => sitePart(m, id)));
+    });
+  });
+  return () => {
+    scene.onNewMeshAddedObservable.remove(additions);
+    scene.onBeforeRenderObservable.remove(refresh);
+    layer.dispose();
+  };
+}
+
+function sitePart(m: AbstractMesh, id: string) {
+  return m.metadata?.buildingId === id && !m.metadata.surveyAim && !!m.geometry && !m.isDisposed();
+}
+
+// Routes and isolated interior parts retain their local, depth-tested cues.
 export function droneGlow(
   scene: Scene,
   id: string,
@@ -29,16 +66,23 @@ export function droneGlow(
   targets?: readonly AbstractMesh[]
 ) {
   scene = toRaw(scene);
-  const meshes = (targets ?? scene.meshes).filter(
-    (m) =>
+  const wholeSite = !targets && !path && bay === undefined;
+  const meshes = (targets ?? scene.meshes).filter((m) => {
+    // Let the outline pass handle visibility as LOD changes at runtime.
+    if (wholeSite && m.metadata?.buildingId === id) return sitePart(m, id);
+    return (
+      (targets || m.metadata?.buildingId === id || m.metadata?.siteLineId === id) &&
       m.isVisible &&
       m.isEnabled() &&
       m.geometry &&
-      (targets || m.metadata?.buildingId === id || m.metadata?.siteLineId === id) &&
       (!path || m.metadata?.internalConveyor) &&
       (bay === undefined || m.metadata?.factoryBay === bay)
-  );
+    );
+  });
   if (!meshes.length) return;
+  if (wholeSite && meshes.some((m) => m.metadata?.buildingId === id))
+    return outlineSite(scene, id, meshes);
+
   const material = new ShaderMaterial(
     'drone-rim',
     scene,

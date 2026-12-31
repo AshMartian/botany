@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { FARM } from '@/models/machines/Irrigation';
 import { COMPOSTER } from '@/models/biology/Biosphere';
 import { recipeInputs } from '@/models/machines/Production';
@@ -140,7 +141,7 @@ const queue = computed(() =>
         :site="site"
         :initial-bay="initialBay"
         embedded
-        :hide-recovery="cropPanel || site.blueprintId === METHANE_GENERATOR.host"
+        :hide-recovery="cropPanel || site.blueprintId === FLOODLIGHT.id || site.blueprintId === METHANE_GENERATOR.host"
         @connect="(...args) => $emit('connect', ...args)"
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
