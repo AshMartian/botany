@@ -1,3 +1,4 @@
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { METHANE_GENERATOR, methaneStatus, methanePowerKw } from './MethaneGenerator';
 import { conveyorCargo, conveyorSites, networkSpan } from './ConveyorNetwork';
 import { conveyorSeconds } from './ConveyorRouting';
@@ -92,9 +93,10 @@ export interface FlowContext {
   circuits: ReadonlyMap<string, Circuit>;
   stored: Record<string, number>;
   disabled: Record<string, boolean>;
+  scheduledOff?: ReadonlySet<string>;
   efficiency: number;
   wireKw?: ReadonlyMap<string, number>;
-  growLights?: ReadonlyMap<string, { demandKw: number }>;
+  growLights?: ReadonlyMap<string, { demandKw: number; idle?: 'Lights off' }>;
   generationKw?: ReadonlyMap<string, number>;
   batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
@@ -375,6 +377,7 @@ export function automationFlow({
   circuits,
   stored,
   disabled,
+  scheduledOff,
   efficiency,
   wireKw,
   generationKw,
@@ -456,7 +459,19 @@ export function automationFlow({
         ? methanePowerKw(unit, 1, false) : rated);
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
+    if (scheduledOff?.has(id)) return reading('paused', 'Outside active hours', 'Change active hours in Manage.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
+    if (type === FLOODLIGHT.id) {
+      const lamp = growLights?.get(id);
+      if (lamp?.idle === 'Lights off')
+        return reading('paused', lamp.idle, 'Set brightness and choose an operating mode.');
+      if (lamp?.demandKw === 0)
+        return reading('ready', 'Daylight', 'Switches on automatically at dusk.');
+      const supply = siteEfficiency?.get(id) ?? efficiency;
+      if (!supply) return blocked('No power', 'Charge a Powerpack or restore grid supply.');
+      const kw = lamp?.demandKw ?? demand;
+      return reading('running', 'Floodlight', +(kw * supply).toFixed(2) + ' kW supplied');
+    }
     if (type === FARM && data.soy) {
       if (!data.soy[id]?.planted)
         return reading('ready', 'Sow soy', 'Open the garden to plant.');

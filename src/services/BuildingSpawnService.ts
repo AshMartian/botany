@@ -1,3 +1,5 @@
+import { followFloodlight } from './ColonyLighting';
+import { mountFixture } from '@/models/scene/ColonyLights';
 import { lampKw } from '@/models/machines/GrowLights';
 import { localGrowLight, setGrowLights } from '@/models/building/GrowLamps';
 import { growLightLevel } from '@/stores/growLights';
@@ -407,12 +409,16 @@ export default class BuildingSpawnService {
       animateBiosphere(instanceRoot, buildingData);
       const planters = homePlanters(buildingData);
       if (lampKw(buildingData.blueprintId)) {
-        const stop = watch(
-          () => growLightLevel(buildingData.id),
-          (level) => setGrowLights(instanceRoot, level),
-          { immediate: true }
-        );
-        instanceRoot.onDisposeObservable.addOnce(stop);
+        const mount = mountFixture(instanceRoot, buildingData.id, buildingData.blueprintId);
+        if (mount) followFloodlight(instanceRoot, buildingData, mount);
+        else {
+          const stop = watch(
+            () => growLightLevel(buildingData.id),
+            (level) => setGrowLights(instanceRoot, level),
+            { immediate: true }
+          );
+          instanceRoot.onDisposeObservable.addOnce(stop);
+        }
       }
       if (planters.length) {
         const production = useProductionStore();

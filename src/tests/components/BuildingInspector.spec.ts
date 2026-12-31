@@ -338,3 +338,93 @@ it('opens Orders only after explicitly accepting a suggested one-batch draft fro
   expect(JSON.stringify(production.data)).toBe(before);
   expect(writes).not.toHaveBeenCalled();
 });
+
+it('sets local shifts in Manage and keeps a separate master switch', async () => {
+  const buildings = useBuildingStore();
+  const save = vi.spyOn(buildings, 'configureActiveHours').mockImplementation(async (id, hours) => {
+    buildings.sitesById.get(id)!.activeHours = hours;
+    return true;
+  });
+  buildings.placedBuildings = [{ ...site }];
+  const view = render(BuildingInspector, { props: { site: buildings.placedBuildings[0] } });
+  await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
+  const schedule = view.getByRole('switch', { name: 'Schedule active hours' });
+  expect(schedule).toHaveAttribute('aria-checked', 'false');
+  await fireEvent.click(schedule);
+  expect(save).toHaveBeenCalledWith(site.id, { startHour: 6, endHour: 18 });
+  await fireEvent.click(view.getByRole('combobox', { name: 'Start' }));
+  await fireEvent.click(view.getByRole('option', { name: '20:00' }));
+  expect(save).toHaveBeenLastCalledWith(site.id, { startHour: 20, endHour: 18 });
+  expect(view.getByText(/Overnight/)).toBeVisible();
+  expect(view.getByRole('button', { name: 'Pause building' })).toBeVisible();
+  await fireEvent.click(schedule);
+  expect(save).toHaveBeenLastCalledWith(site.id, undefined);
+  expect(view.queryByRole('combobox', { name: 'Start' })).toBeNull();
+  save.mockRestore();
+});
+
+it('presets a night shift for floodlights and saves each head edit independently', async () => {
+  const buildings = useBuildingStore();
+  const post = { ...site, id: 'pole', blueprintId: 'floodlight_01' };
+  buildings.placedBuildings = [post];
+  const shift = vi.spyOn(buildings, 'configureActiveHours').mockResolvedValue(true);
+  const apply = vi.spyOn(buildings, 'configureFloodlight').mockResolvedValue(true);
+  const view = render(BuildingInspector, { props: { site: post } });
+  await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
+  await fireEvent.click(view.getByRole('switch', { name: 'Schedule active hours' }));
+  expect(shift).toHaveBeenCalledWith('pole', { startHour: 18, endHour: 6 });
+  await fireEvent.click(view.getByRole('button', { name: 'Ice blue' }));
+  expect(apply).toHaveBeenCalledWith('pole', expect.objectContaining({ color: '#65d6ff' }));
+  const slider = view.getByRole('slider', { name: 'Brightness' });
+  await fireEvent.input(slider, { target: { value: '45' } });
+  expect(apply).toHaveBeenCalledTimes(1);
+  await fireEvent.change(slider);
+  expect(apply).toHaveBeenLastCalledWith('pole', expect.objectContaining({ strength: 0.45 }));
+  shift.mockRestore();
+  apply.mockRestore();
+});
+
+it('warns before taking beds offline and starts a new housing schedule with 24-hour coverage', async () => {
+  const buildings = useBuildingStore();
+  const home = { ...site, id: 'home', blueprintId: 'habitat_dome_01' };
+  buildings.placedBuildings = [home];
+  const save = vi.spyOn(buildings, 'configureActiveHours').mockResolvedValue(true);
+  const view = render(BuildingInspector, { props: { site: home } });
+  await fireEvent.click(view.getByRole('tab', { name: 'Manage' }));
+  expect(view.getByText(/can cause evacuation/)).toBeVisible();
+  await fireEvent.click(view.getByRole('switch', { name: 'Schedule active hours' }));
+  expect(save).toHaveBeenCalledWith('home', { startHour: 0, endHour: 0 });
+  save.mockRestore();
+});
+
+it('shows delivery state instead of asking for another food belt', async () => {
+  const market = { ...site, blueprintId: 'grocery_01' };
+  const source = { ...site, id: 'depot', blueprintId: 'storage_depot_01' };
+  useBuildingStore().placedBuildings = [market, source];
+  const production = useProductionStore();
+  const view = render(BuildingInspector, { props: { site: market } });
+  expect(view.getByText('Load food or connect a belt')).toBeVisible();
+  production.data.lines = [
+    {
+      id: 'line',
+      kind: 'belt',
+      from: source.id,
+      to: market.id,
+      bends: [],
+      item: 'food',
+      reserve: 0,
+      fast: false,
+      sections: 1,
+      progress: 0,
+      paused: false,
+    },
+  ];
+  await nextTick();
+  expect(view.getByText('Waiting for food')).toBeVisible();
+  production.data.lines[0].paused = true;
+  await nextTick();
+  expect(view.getByText('Food belt paused')).toBeVisible();
+  Object.assign(production.data.lines[0], { paused: false, auto: true, item: '' });
+  await nextTick();
+  expect(view.getByText('Waiting for food')).toBeVisible();
+});

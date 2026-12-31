@@ -36,7 +36,7 @@ export const BUILD_STAGES = [
 ] as const;
 const stages = [
   ['replicator_01', 'refinery_01'],
-  ['wind_turbine_01', 'solar_array_01', 'power_pylon_01', 'powerpack_01'],
+  ['wind_turbine_01', 'solar_array_01', 'power_pylon_01', 'floodlight_01', 'powerpack_01'],
   ['water_extractor_01', 'water_tank_01', 'storage_depot_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
   ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01', 'restaurant_01', 'grocery_01', 'freezer_01'],
@@ -58,6 +58,7 @@ const stages = [
 const firstTools =
   'Hand-craft a Survey Shovel from 2 loose Iron. After Terr-B, craft Wire and a Portable Scanner; the Field Auger unlocks at level 3.';
 const hints: Record<string, string> = {
+  floodlight_01: 'Rotate to aim the beam. Keep spare grid power for night lighting.',
   powerpack_01: 'Recover Lithium at the Refinery. Craft 12 Batteries at a Replicator, then place a Powerpack. Stack modules to expand it.',
   replicator_01: firstTools,
   refinery_01:
@@ -114,6 +115,7 @@ export function blueprintPower(bp: IBuildObject): string {
   const generation = bp.powerOutputKw ?? (machine ? getMachineGenerationKw(machine) : 0);
   const draw = bp.powerDrawKw ?? (machine ? getMachineDemandKw(machine) : 0);
   const internal = machine ? getMachineInternalPowerKw(machine) : 0;
+  if (bp.id === 'floodlight_01') return `Up to ${draw} kW at night`;
   if (bp.id === 'industrial_factory_01') return 'Variable bay and conveyor demand';
   if (['solar_array_01', 'wind_turbine_01'].includes(bp.id)) return `${generation} kW peak`;
   if (generation) return `${generation} kW generation`;

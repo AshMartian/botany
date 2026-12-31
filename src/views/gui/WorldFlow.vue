@@ -338,7 +338,7 @@ const cards = computed(() => {
         </div>
         <div class="row">
           <button
-            v-if="active.site && machines.disabledBuildingIds[active.id]"
+            v-if="active.site && machines.manuallyDisabled[active.id]"
             @click="machines.toggleMachineEnabled(active.id)"
           >
             <WorldBuildIcon name="power" />

@@ -1,3 +1,4 @@
+import { FLOODLIGHT } from '../building/FloodlightSpec';
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { AutomationRegistry, type AutomationCapability } from './AutomationSDK';
 import { PLANET_INDUSTRY, industryPurpose, planetIndustry } from './PlanetIndustry';
@@ -567,6 +568,18 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
         { type: 'power-grid-panel' },
         { type: 'automation-ports' },
         { type: 'action-buttons', actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS] },
+      ],
+    },
+    {
+      ...createFallbackMachineDefinition(FLOODLIGHT.id, {
+        title: 'Floodlight',
+        subtitle: 'Auto dims in daylight.',
+        category: 'colony',
+      }),
+      powerDemandKw: FLOODLIGHT.kw,
+      powerProfile: { demandKw: FLOODLIGHT.kw },
+      ports: [
+        { id: 'powerIn', label: 'Grid input', type: 'power', direction: 'in', maxRate: '0.3 kW' },
       ],
     },
     {

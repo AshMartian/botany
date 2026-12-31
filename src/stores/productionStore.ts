@@ -1,3 +1,4 @@
+import { runDuringActiveHours } from '@/models/machines/ActiveHours';
 import { gameSaves } from '@/services/GameSaves';
 import { afterCommit, withSharedMutation, type RoomOwner } from '@/services/shared/SharedActions';
 import {
@@ -1594,16 +1595,16 @@ export const useProductionStore = defineStore('production', {
       // Keep the same weather as this step's irrigation, before the transaction awaits.
       const factors = machines.renewableFactors;
       const lightTargets = machines.growLightTargets;
+      const scheduledOff = machines.scheduledOff;
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       const session = operator.value;
-      const advanced = await this.transact(
-        (draft) => {
+      const simulate = (draft: ProductionDraft) =>
+        runDuringActiveHours(draft.colony.data, scheduledOff, () => {
           const colony = draft.colony;
           const state = draft.production;
           agePack(draft, useInventoryStore().maxInventorySize);
           if (irrigation === 'colony') ageReserve(draft, sites);
-          retireQuarries(colony, commissionQuarries(state, sites));
           ground = navigation?.(state);
           const driving = pilotedExcavator.value;
           if (ground && driving) ground = { ...ground, drivingId: driving };
@@ -1719,6 +1720,13 @@ export const useProductionStore = defineStore('production', {
           if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)
             colony.stage({ refineryDraws: null });
           return '';
+        });
+      const advanced = await this.transact(
+        (draft) => {
+          // Retirement changes the saved master switch. Do it before applying
+          // the temporary off-shift mask so the next sol cannot revive a quarry.
+          retireQuarries(draft.colony, commissionQuarries(draft.production, sites));
+          return simulate(draft);
         },
         true,
         room

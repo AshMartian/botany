@@ -4,6 +4,7 @@ export default { inheritAttrs: false };
 </script>
 <script setup lang="ts">
 import { computed, useAttrs } from 'vue';
+import WorldBuildIcon from './WorldBuildIcon.vue';
 const attrs = useAttrs();
 const controlAttrs = () =>
   Object.fromEntries(Object.entries(attrs).filter(([key]) => key !== 'class' && key !== 'style'));
@@ -18,6 +19,7 @@ const props = withDefaults(
     disabled?: boolean;
     hint?: string;
     compact?: boolean;
+    resettable?: boolean;
   }>(),
   { min: 0, step: 1, increments: () => [5, 10, 100], disabled: false }
 );
@@ -25,6 +27,10 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: number): void;
   (e: 'commit', value: number): void;
 }>();
+function reset() {
+  emit('update:modelValue', props.min);
+  emit('commit', props.min);
+}
 const id = `quantity-${++quantityId}`;
 const jumps = computed(() =>
   [...new Set(props.increments)].filter(
@@ -65,10 +71,10 @@ function isolate(event: KeyboardEvent) {
 <template>
   <div
     class="quantity-control"
-    :class="[$attrs.class, { compact }]"
+    :class="[$attrs.class, { compact, resettable }]"
     :style="[
       $attrs.style,
-      compact
+      compact && !resettable
         ? { gridTemplateColumns: '44px minmax(44px,1fr) 44px' + jumps.map(() => ' 44px').join('') }
         : {},
     ]"
@@ -77,6 +83,16 @@ function isolate(event: KeyboardEvent) {
   >
     <label :for="id">{{ label }}</label>
     <div class="quantity-entry">
+      <button
+        v-if="resettable"
+        type="button"
+        :aria-label="'Reset ' + label + ' to ' + min"
+        :title="'Reset ' + label + ' to ' + min"
+        :disabled="disabled || modelValue === min"
+        @click="reset"
+      >
+        <WorldBuildIcon name="cancel" />
+      </button>
       <button
         type="button"
         :aria-label="`Decrease ${label} by ${step}`"
@@ -161,6 +177,28 @@ function isolate(event: KeyboardEvent) {
   display: grid;
   grid-template-columns: 44px minmax(56px, 1fr) 44px;
   gap: 4px;
+}
+.quantity-control.resettable:not(.compact) .quantity-entry {
+  grid-template-columns: 44px 44px minmax(44px, 1fr) 44px;
+}
+.quantity-control.resettable.compact {
+  display: flex;
+  flex-wrap: wrap;
+}
+.quantity-control.resettable.compact > label,
+.quantity-control.resettable.compact > small {
+  width: 100%;
+}
+.quantity-control.resettable.compact .quantity-entry button {
+  width: 44px;
+}
+.quantity-control.resettable.compact .quantity-entry input {
+  flex: 1 0 44px;
+}
+.quantity-control.resettable.compact .quantity-jumps {
+  display: flex;
+  gap: 2px;
+  flex: 1 0 136px;
 }
 .quantity-control .quantity-entry input {
   width: 100%;
