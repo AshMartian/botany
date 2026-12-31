@@ -6,6 +6,7 @@ import type { SiteLine } from '@/models/building/SitePlan';
 import { AutomationRegistry, type AutomationConveyorPort } from '@/models/machines/AutomationSDK';
 import { StorageAutomation } from '@/models/machines/MachineAutomation';
 import LineEndpoints from '@/views/gui/LineEndpoints.vue';
+import { conveyorRate, nominalRate } from '@/views/gui/ConveyorRates';
 import ConveyorHeight from '@/views/gui/ConveyorHeight.vue';
 
 const line: SiteLine = {
@@ -96,4 +97,18 @@ it('height changes are separate from Ground and explicit removal', async () => {
   await fireEvent.click(ui.getByText('Remove'));
   expect(ui.emitted().remove).toHaveLength(1);
   ui.unmount();
+});
+
+it('separates full-drive span limits from live rates and unsurveyed fittings', () => {
+  const short = { ...line, surveyLength: 6 };
+  const long = { ...line, surveyLength: 12 };
+  expect(nominalRate(false, true, short)).toBe('Max 20/min');
+  expect(nominalRate(false, true, long)).toBe('Max 10/min');
+  expect(nominalRate(true, true, long)).toBe('Max 20/min');
+  expect(nominalRate(false, false, long)).toBe('Max 15/min');
+  expect(nominalRate(true, false, long)).toBe('Max 30/min');
+  expect(nominalRate(false, true)).toBe('Standard');
+  expect(conveyorRate(0, short)).toBe(0);
+  expect(conveyorRate(0.5, long)).toBe(5);
+  expect(conveyorRate(0)).toBe(0);
 });

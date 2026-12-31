@@ -230,6 +230,18 @@ it('retains ordinary journal positioning and expiry with no catalog popup', asyn
   expect(notices.queue).toHaveLength(0);
 });
 
+it('holds a queued quest clear of Site Plan checkout until the player leaves', async () => {
+  const plan = obstacle('planner', rect(8, 100, 374, 728));
+  plan.dataset.testid = 'site-planner';
+  const { view, notices } = await mountNotice();
+  expect(view.queryByRole('button', { name: /Open quest/ })).toBeNull();
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(notices.queue[0].questId).toBe('ore-survey');
+  plan.remove();
+  await vi.advanceTimersByTimeAsync(180);
+  expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
+});
+
 it('defers notices behind a full-height building drawer and shows them after it closes', async () => {
   const drawer = obstacle('building-drawer', rect(8, 8, 374, 828));
   const { view, notices } = await mountNotice();

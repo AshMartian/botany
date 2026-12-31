@@ -11,6 +11,7 @@ import WorldBuildIcon from './WorldBuildIcon.vue';
 const props = defineProps<{
   cost: Record<string, number>;
   interactive?: boolean;
+  pending?: boolean;
   selected?: string;
 }>();
 defineEmits<{ preview: [id: string] }>();
@@ -79,7 +80,7 @@ const entry = computed(() => {
       <small v-if="!rows.length"><WorldBuildIcon name="check" />No extra materials</small>
     </div>
     <label v-if="rows.length"
-      ><input type="checkbox" v-model="materials.useStorage" />Nearby storage ·
+      ><input type="checkbox" v-model="materials.useStorage" :disabled="pending" />Nearby storage ·
       {{ STORAGE_ACCESS_RADIUS }} m</label
     >
     <slot :missing="missing" />

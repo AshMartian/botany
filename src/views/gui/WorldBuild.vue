@@ -378,7 +378,8 @@ function copy<T extends LineDraft>(l: T) {
   return { ...l, bends: l.bends.map((p) => ({ ...p })) };
 }
 const conveyor = useConveyorEditor(draft, editId, find, origin);
-const { selected: selectedBend, bendHeight, planned: plannedBelt, repeating, expected } = conveyor;
+const { selected: selectedBend, bendHeight, planned: plannedBelt, repeating, expected,
+  recheck, rateOptions } = conveyor;
 if (draft.value.kind === 'belt' && saved.value) conveyor.reset(saved.value);
 const routeEditing = ref(false);
 const shapeLocked = computed(() => mode.value === 'belt' && !!editId.value && !routeEditing.value);
@@ -1705,7 +1706,7 @@ async function beltSetting(
       draft.value.item = current.item;
     } else Object.assign(draft.value, { [field]: current[field] });
   }
-  if (ok) message.value = plan.message;
+  if (ok) message.value = 'Saved';
   else {
     beltSettingError.value = plan.message || 'Could not save. Try again.';
     await nextTick();
@@ -4118,10 +4119,11 @@ onBeforeUnmount(() => {
           <WorldBuildIcon name="back" />
         </button>
         <strong v-if="mode === 'belt' && repeating && !endsChosen && message">{{ message }}</strong>
+        <strong v-else-if="mode === 'belt' && recheck" data-testid="line-length">Recheck route</strong>
         <strong v-else-if="mode === 'belt'" data-testid="line-length"
           :class="{ exceeds: quote.length > tool.range }">{{
             endsChosen ? quote.length.toFixed(1) + ' / ' : 'Up to '
-          }}{{ tool.range }} m<template v-if="selectedBend !== undefined || blockedAutoBelt"> · {{ draft.fast ? 30 : 15 }}/min</template></strong>
+          }}{{ tool.range }} m<template v-if="selectedBend !== undefined || blockedAutoBelt"> · {{ conveyor.rate(draft.fast) }}</template></strong>
         <strong v-else-if="!designHeader">{{
           mode === 'road'
             ? 'Freight roads'
@@ -4601,7 +4603,7 @@ onBeforeUnmount(() => {
             @pick="selectPort"
             @highlight="lightSite"
           />
-          <p v-if="endsChosen && quote.issue && !blockedAutoBelt" class="outline-error" role="status">
+          <p v-if="(endsChosen || recheck) && quote.issue && !blockedAutoBelt" class="outline-error" role="status">
             {{ quote.issue }}
           </p>
           <button v-if="suggestion" @click="placeEndpoint(suggestion.id)">
@@ -4631,7 +4633,7 @@ onBeforeUnmount(() => {
               :disabled="locked"
               @click="beltSettings = !beltSettings"
             >
-              <WorldBuildIcon name="settings" />{{ draft.fast ? 30 : 15 }}/min
+              <WorldBuildIcon name="settings" />{{ conveyor.rate(draft.fast) }}
             </button>
             <InfoTooltip
               label="How automatic cargo works"
@@ -4700,10 +4702,7 @@ onBeforeUnmount(() => {
               :disabled="locked || plan.pending"
               @update:model-value="beltSetting('fast', $event)"
               label="Rate"
-              :options="[
-                { value: false, label: '15/min · 1 kW', icon: 'belt' },
-                { value: true, label: '30/min · 2 kW', icon: 'belt' },
-              ]"
+              :options="rateOptions"
             />
             <p
               v-if="beltSettingError && beltSettingField === 'fast'"
@@ -4754,8 +4753,9 @@ onBeforeUnmount(() => {
             {{ blockedAutoBelt }}
           </p>
           <LineMaterials
-            v-if="endsChosen && (!saved || saved.kind !== 'belt' || routeDirty) && !(blockedAutoBelt && editingBlockedEndpoints)"
+            v-if="endsChosen && !recheck && (!saved || saved.kind !== 'belt' || routeDirty) && !(blockedAutoBelt && editingBlockedEndpoints)"
             :cost="cost"
+            :pending="locked"
             :interactive="canPlanLine && canRouteNow"
             :selected="dispatchItem"
             @preview="previewDispatch"
@@ -6078,7 +6078,8 @@ footer :deep(.row + .row),
   .world.conveying .line-editor:has(.outline-error) {
     margin-top: 2px;
   }
-  .world.conveying .line-editor:has(.outline-error) .line-checkout {
+  /* Reserve room for two-line cargo choices above the sticky invoice. */
+  .world.conveying .line-editor .line-checkout {
     gap: 2px;
     padding-block: 2px max(4px, env(safe-area-inset-bottom));
   }

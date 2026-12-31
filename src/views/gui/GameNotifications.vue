@@ -147,7 +147,7 @@ function position() {
   // handles. A free patch of ground can become a drag target at any time.
   if (
     document.querySelector(
-      '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus])'
+      '.world.spatial, .world .tools-menu, .world > .surface:not([data-drone-focus]), [data-testid=site-planner]'
     )
   ) {
     slots.value = 0;

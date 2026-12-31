@@ -197,6 +197,37 @@ for (const touch of [false, true])
       reducedMotion: 'reduce',
       viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 800 },
     });
+    test('installed Cargo keeps compact manual choices and a stable Saved header', async ({
+      page,
+    }, info) => {
+      const ids = await seed(page, 'repeat');
+      const ui = controls(page, info, touch);
+      await ui.start();
+      await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+      await ui.activate(ui.connect);
+      await expect(ui.dest).toHaveAttribute('data-value', '');
+      await ui.activate(ui.button('Cancel'));
+      await page.waitForFunction(() =>
+        (window as any).scene.meshes.some(
+          (m: any) => m.metadata?.siteLineId && m.isVisible && m.isEnabled()
+        )
+      );
+      await ui.tap(await point(page, ids.source, 6, 0, true));
+      const header = ui.world.locator('.prompt').filter({ has: page.getByTestId('edit-route') });
+      const before = await bounds(header);
+      await ui.activate(ui.cargo);
+      const manual = page.getByRole('option').filter({ hasText: 'Manual only' }).first();
+      await expect(manual).toBeVisible();
+      const row = await bounds(manual);
+      await ui.capture('manual-options');
+      expect(row.height).toBeLessThanOrEqual(60);
+      await ui.activate(page.locator('[role=option][data-value=iron]'));
+      await expect(header).toContainText('Saved');
+      await ui.capture('saved-header');
+      const after = await bounds(header);
+      await writeFile(info.outputPath('saved.json'), JSON.stringify({ before, after, row }));
+      expect(after.height).toBe(before.height);
+    });
     test('wrong manual cargo explains the remedy and remains correctable', async ({
       page,
     }, info) => {
@@ -445,13 +476,16 @@ for (const touch of [false, true])
         ).__vue_app__.config.globalProperties.$pinia._s.get('production');
         const run = p.planRun;
         p.planRun = async (...args: any[]) => {
+          if ((window as any).releasePlan) return run(...args);
           await new Promise((resolve) => ((window as any).releasePlan = resolve));
-          return run(...args);
+          p.message = 'Plan failed. Retry.';
+          return undefined;
         };
       });
       const plan = ui.world.getByTestId('plan-run');
       await ui.activate(plan);
       await expect(plan).toBeDisabled();
+      await expect(ui.world.getByRole('checkbox', { name: /Nearby storage/ })).toBeDisabled();
       await expect(ui.button('Cancel')).toBeDisabled();
       await expect(ui.world.getByRole('button', { name: /^Site tools/ })).toBeDisabled();
       await expect(ui.button('Done')).toBeDisabled();
@@ -461,6 +495,12 @@ for (const touch of [false, true])
       await expect(ui.dest).toHaveAttribute('data-value', ids.dest);
       await ui.capture('pending-plan');
       await page.evaluate(() => (window as any).releasePlan());
+      await expect(ui.world).toContainText('Plan failed. Retry.');
+      await expect(ui.dest).toHaveAttribute('data-value', ids.dest);
+      const storage = ui.world.getByRole('checkbox', { name: /Nearby storage/ });
+      await expect(storage).toBeEnabled();
+      await expect(storage).toBeChecked();
+      await ui.activate(plan);
       await expect(ui.source).toHaveAttribute('data-value', ids.source);
       await expect(ui.dest).toHaveAttribute('data-value', '');
       await expect(ui.button('Track')).toBeVisible();
@@ -493,6 +533,18 @@ for (const touch of [false, true])
       await reachable(ui.connect);
       await expect(ui.connect).toBeDisabled();
       await expect(ui.world).toContainText('1.4 m');
+      if (touch) {
+        await ui.activate(ui.cargo);
+        await ui.activate(page.locator('[role=option][data-value=mycelium_culture]'));
+        await expect(ui.cargo).toContainText('Mycelium Culture');
+        await expect(ui.world).toContainText('1.4 m');
+        await ui.capture('crossing-long');
+        expect((await bounds(ui.cargo)).height).toBeGreaterThan(44);
+        for (const el of [ui.source, ui.dest, ui.cargo, ui.button('Belt settings'), ui.connect])
+          await reachable(el);
+        await ui.activate(ui.cargo);
+        await ui.activate(page.locator('[role=option][data-value=__auto__]'));
+      }
       await ui.activate(ui.edit);
       for (const dz of [8, 16]) {
         await ui.tap(await point(page, ids.second, 0, dz));
@@ -656,6 +708,8 @@ test.describe('checkout safety', () => {
     });
     await ui.connect.tap();
     await expect(ui.connect).toBeDisabled();
+    await ui.capture('pending-connect');
+    await expect(ui.world.getByRole('checkbox', { name: /Nearby storage/ })).toBeDisabled();
     await ui.tap(tap);
     await page.evaluate(() => (window as any).releasePayment());
     await expect(ui.dest).toHaveAttribute('data-value', '');
@@ -695,4 +749,191 @@ test('a raised world draft survives Site Plan and paid editing reopens locked', 
   await expect(ui.edit).toHaveCount(0);
   await expect(ui.world).toBeVisible();
   expect((await state(page)).lines[0].bends).toEqual(line.bends);
+});
+
+for (const touch of [false, true])
+  test.describe(touch ? 'phone Site Plan' : 'desktop Site Plan', () => {
+    test.use({
+      hasTouch: touch,
+      isMobile: touch,
+      viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+    });
+    test('raised checkout locks its draft and storage through failure, retry and handoff', async ({
+      page,
+    }, info) => {
+      const ids = await seed(page, 'repeat'),
+        ui = controls(page, info, touch);
+      await ui.start();
+      await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+      await ui.activate(ui.edit);
+      await ui.tap(await point(page, ids.source, 6, 0));
+      await ui.activate(ui.button('Raise bend by 0.5 m'));
+      const counter = await countUiClicks(page, 'pointerup');
+      await chooseWorldTool(page, 'Site Plan', touch);
+      const panel = page.getByTestId('site-planner');
+      const a = panel.getByLabel('A · From'),
+        b = panel.getByLabel('B · To');
+      const connect = panel.getByRole('button', { name: 'Connect ports' }),
+        pay = panel.getByRole('checkbox', { name: /Nearby storage/ });
+      await expect(a).toHaveAttribute('data-value', ids.source);
+      await expect(page.getByTestId('notifications').locator('article')).toHaveCount(0);
+      await ui.capture('planner-entry');
+      const entry = await counter.count();
+      const handoff = page.getByRole('button', { name: /Continue in 3D/ });
+      await expect(page.getByRole('button', { name: 'Build in 3D' })).toHaveCount(0);
+      await expect(handoff).toHaveCount(1);
+      for (const control of [a, b, handoff, connect, pay.locator('..')]) await reachable(control);
+      expect(
+        await connect.evaluate((el) => {
+          const r = el.getBoundingClientRect();
+          return [r.left + 6, r.right - 6].every((x) =>
+            [r.top + 6, r.bottom - 6].every((y) => el.contains(document.elementFromPoint(x, y)))
+          );
+        })
+      ).toBe(true);
+      const geometry = panel.getByTestId('site-map').locator('[marker-end]');
+      const points = await geometry.getAttribute('points');
+      if (!points) throw Error('Raised line did not render');
+      const invoice = await panel.getByTestId('line-materials').innerText();
+      for (const [picker, id] of [
+        [a, ids.source],
+        [b, ids.dest],
+      ] as const) {
+        await ui.activate(picker);
+        await page.keyboard.press('Escape');
+        await ui.activate(picker);
+        await ui.activate(page.locator('[role=option][data-value="' + id + '"]'));
+        await expect(geometry).toHaveAttribute('points', points);
+        expect(await panel.getByTestId('line-materials').innerText()).toBe(invoice);
+      }
+      await ui.activate(panel.getByRole('button', { name: 'More tools' }));
+      for (const name of ['Shape terrain', 'Dig tunnels', 'Plan rooms'])
+        await expect(panel.getByText(name, { exact: false }).first()).toBeVisible();
+      await ui.capture('planner-tools');
+      await page.keyboard.press('Escape');
+      await expect(a).toBeVisible();
+      await ui.activate(panel.getByRole('button', { name: 'Belt settings' }));
+      await ui.capture('planner-settings');
+      await panel.locator('input[type=number]').focus();
+      await page.keyboard.press('b');
+      await expect(panel).toBeVisible();
+      await ui.activate(panel.getByRole('button', { name: 'Belt settings' }));
+      if (touch) await ui.activate(handoff);
+      else await page.keyboard.press('b');
+      await expect(ui.source).toHaveAttribute('data-value', ids.source);
+      await ui.activate(ui.edit);
+      await expect(ui.world.locator('[data-bend]')).toHaveCount(1);
+      await chooseWorldTool(page, 'Site Plan', touch);
+      await expect(geometry).toHaveAttribute('points', points);
+      await page.evaluate(() => {
+        const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
+          .$pinia._s;
+        const p = stores.get('production'),
+          plan = stores.get('sitePlan'),
+          transact = p.transact,
+          w = window as any;
+        w.submissions = 0;
+        p.transact = async (...args: any[]) => {
+          if (plan.pending && !args[1] && ++w.submissions === 1) {
+            await new Promise((resolve) => (w.releaseOrder = resolve));
+            p.message = 'Payment unavailable. Retry.';
+            return false;
+          }
+          return transact(...args);
+        };
+      });
+      const box = await bounds(connect);
+      await ui.activate(connect);
+      await expect(connect).toBeDisabled();
+      for (const el of [
+        a,
+        b,
+        pay,
+        handoff,
+        panel.getByRole('button', { name: 'Wire', exact: true }),
+        panel.getByRole('button', { name: 'Reset' }),
+        page.getByTestId('tab-build'),
+        page.getByRole('button', { name: 'Close build menu' }),
+      ])
+        await expect(el).toBeDisabled();
+      await ui.tap({ x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('b');
+      await expect(pay).toBeChecked();
+      await expect(geometry).toHaveAttribute('points', points);
+      await ui.capture('planner-pending');
+      await page.evaluate(() => (window as any).releaseOrder());
+      await expect(panel).toContainText('Payment unavailable');
+      await expect(pay).toBeEnabled();
+      await expect(geometry).toHaveAttribute('points', points);
+      await ui.capture('planner-retry');
+      await reachable(connect);
+      expect((await state(page)).lines).toHaveLength(0);
+      const count = await counter.count();
+      await ui.activate(connect);
+      await expect(b).toHaveAttribute('data-value', '');
+      const retry = (await counter.count()) - count;
+      await counter.stop();
+      const paid = await state(page);
+      expect(await page.evaluate(() => (window as any).submissions)).toBe(2);
+      expect(paid.lines).toHaveLength(1);
+      expect(paid.lines[0]).toMatchObject({
+        fromPort: 'buffer',
+        toPort: 'buffer',
+        bends: [{ y: expect.any(Number) }],
+      });
+      expect(paid.units[ids.source].stock.wire + paid.units[ids.second].stock.wire).toBe(28);
+      await expect(panel).toContainText('Line connected');
+      await ui.capture('planner-paid');
+      await ui.activate(page.getByRole('button', { name: 'Close build menu' }));
+      await expect(page.getByTestId('notifications').locator('article').first()).toBeVisible();
+      await ui.capture('planner-resumed');
+      await writeFile(info.outputPath('planner-paid.json'), JSON.stringify({ entry, retry, paid }));
+      expect({ entry, retry }).toEqual({ entry: 2, retry: 1 });
+      await launch(page);
+      await expect
+        .poll(async () => (await state(page)).lines[0]?.bends)
+        .toEqual(paid.lines[0].bends);
+    });
+  });
+test('stale tap hides the failed survey and reselecting restores shared rates and cost', async ({
+  page,
+}, info) => {
+  const ids = await seed(page, 'network'),
+    ui = controls(page, info, false);
+  await ui.start();
+  await ui.drag(ui.pin(ids.source), ui.pin(ids.dest));
+  const settings = ui.button('Belt settings');
+  await expect(settings).toContainText('Max 15/min');
+  await ui.connect.click();
+  await expect(ui.dest).toHaveAttribute('data-value', '');
+  await ui.button('Clear source').click();
+  await ui.tap(await point(page, ids.source, 6, 0, true));
+  await ui.pin(ids.target).click();
+  await expect(settings).toContainText('Max 10/min');
+  await page.evaluate(async () => {
+    const plan = (
+      document.querySelector('#app') as any
+    ).__vue_app__.config.globalProperties.$pinia._s.get('sitePlan');
+    if (!(await plan.changeLine(plan.lines[0].id, false, plan.lines[0]))) throw Error(plan.message);
+  });
+  await expect(ui.connect).toBeDisabled();
+  await expect(ui.world).toContainText('Belt changed. Select it again.');
+  await ui.capture('stale');
+  await expect(ui.world.getByTestId('line-length')).toContainText('Recheck route');
+  await expect(ui.world.getByTestId('line-materials')).toHaveCount(0);
+  await ui.button('Clear source').click();
+  await ui.tap(await point(page, ids.source, 6, 0, true));
+  await expect(ui.connect).toBeEnabled();
+  await expect(ui.world.getByTestId('line-materials')).toContainText('3/3');
+  await settings.click();
+  await chooseOption(ui.world.getByLabel('Rate', { exact: true }), 'true');
+  await expect(settings).toContainText('Max 20/min');
+  await ui.capture('reselected');
+  await ui.button('Cancel').click();
+  const result = await state(page);
+  expect(result.nodes).toHaveLength(0);
+  expect(result.lines).toHaveLength(1);
+  expect(result.lines[0].paused).toBe(true);
+  expect(result.units[ids.source].stock.wire + result.units[ids.second].stock.wire).toBe(28);
 });

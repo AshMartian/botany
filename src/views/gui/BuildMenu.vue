@@ -6,6 +6,7 @@
       'in-drone': buildingStore.worldBuild,
       'site-recipe': worksiteTarget,
       'crafting-catalog': activeTab === 'craft',
+      'planning-site': activeTab === 'plan',
     }"
     data-testid="build-menu-overlay"
     @click.self="closeMenu"
@@ -51,24 +52,32 @@
               >ARES COLONY FABRICATION NETWORK</span
             >
             <h2 id="build-menu-title">
-              {{ activeTab === 'craft' ? 'Craft' : 'Colony Build & Craft Hub' }}
+              {{
+                activeTab === 'plan'
+                  ? 'Site Plan'
+                  : activeTab === 'craft'
+                    ? 'Craft'
+                    : 'Colony Build & Craft Hub'
+              }}
             </h2>
           </div>
           <button
             type="button"
             class="world-launch"
-            :aria-label="buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D'"
-            :title="buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D'"
+            :aria-label="worldAction"
+            :title="worldAction"
+            :disabled="planBusy"
             data-testid="world-build"
             @click="returnToWorld"
           >
             <WorldBuildIcon name="manage" />
-            <span>{{ buildingStore.worldBuild ? 'Back to drone' : 'Build in 3D' }}</span>
+            <span>{{ worldAction }}</span>
           </button>
           <button
             type="button"
             class="close-button"
             aria-label="Close build menu"
+            :disabled="planBusy"
             @click="closeMenu"
           >
             <WorldBuildIcon name="cancel" />
@@ -85,6 +94,7 @@
             :class="{ active: activeTab === 'build' }"
             :aria-selected="activeTab === 'build'"
             data-testid="tab-build"
+            :disabled="planBusy"
             @click="openCatalog"
           >
             <WorldBuildIcon name="structures" />
@@ -98,6 +108,7 @@
             :class="{ active: activeTab === 'craft' }"
             :aria-selected="activeTab === 'craft'"
             data-testid="tab-craft"
+            :disabled="planBusy"
             @click="activeTab = 'craft'"
           >
             <WorldBuildIcon name="build" />
@@ -112,6 +123,7 @@
             :aria-selected="activeTab === 'plan'"
             v-if="!buildingStore.worldBuild || activeTab === 'build'"
             data-testid="tab-plan"
+            :disabled="planBusy"
             @click="sitePlan"
           >
             <WorldBuildIcon name="plan" />
@@ -236,7 +248,7 @@
       <!-- Content Area -->
       <main class="hub-content">
         <!-- Build Structures Tab -->
-        <SitePlanner v-if="activeTab === 'plan'" />
+        <SitePlanner v-if="activeTab === 'plan'" ref="planner" />
         <div v-else-if="activeTab === 'build'" class="card-grid" data-testid="build-grid">
           <template v-for="(blueprint, index) in filteredBlueprints" :key="blueprint.id">
             <h3
@@ -538,6 +550,15 @@ const {
   showAffordableOnly,
 } = storeToRefs(buildingStore);
 
+const planner = ref<InstanceType<typeof SitePlanner>>();
+const planBusy = computed(() => activeTab.value === 'plan' && plan.pending);
+const worldAction = computed(() =>
+  activeTab.value === 'plan'
+    ? 'Continue in 3D'
+    : buildingStore.worldBuild
+      ? 'Back to drone'
+      : 'Build in 3D'
+);
 const materials = useMaterialStore();
 const craftCatalog = ref<InstanceType<typeof CraftCatalog> | null>(null);
 const inspector = useBuildingInspectorStore();
@@ -685,15 +706,18 @@ function previewInDrone(id: string) {
   closeMenu();
 }
 function sitePlan() {
+  if (activeTab.value === 'plan') return;
   if (buildingStore.worldBuild) buildingStore.exitWorldBuild();
   plan.open();
 }
 function returnToWorld() {
+  if (planBusy.value) return;
+  if (activeTab.value === 'plan') return planner.value?.continueIn3D();
   if (buildingStore.worldBuild) closeMenu();
   else buildingStore.openConstruction();
 }
 const closeMenu = () => {
-  if (bookBusy.value) return;
+  if (bookBusy.value || planBusy.value) return;
   if (bookPage.value) {
     book.value?.back();
     return;
@@ -715,6 +739,7 @@ const handleKeyPress = (event: KeyboardEvent) => {
   if (bookPage.value && event.key !== 'Escape') return;
   if (event.key === 'Escape') {
     event.preventDefault();
+    if (planner.value?.dismissTools()) return;
     closeMenu();
   } else if (
     event.code === 'KeyB' &&
@@ -1587,6 +1612,33 @@ onUnmounted(() => {
   background: #0c202c;
   border-color: #46687c;
   scrollbar-width: thin;
+}
+.planning-site .build-menu-container {
+  width: min(960px, 100%);
+}
+.planning-site .hub-title-group {
+  flex: 1;
+}
+.planning-site .hub-title-row {
+  flex-wrap: nowrap;
+}
+@media (max-width: 600px) {
+  .creation-dock.planning-site .mode-tab {
+    padding: 4px;
+  }
+  .planning-site .mode-tab :deep(svg) {
+    display: none;
+  }
+}
+@media (max-width: 440px) {
+  .planning-site .close-button {
+    width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+  .planning-site .close-button span {
+    display: none;
+  }
 }
 .creation-dock .hub-header {
   position: sticky;

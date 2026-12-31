@@ -14,6 +14,7 @@ import {
   type ConveyorDraft,
   type ConveyorEndpoint,
 } from '@/models/machines/ConveyorNetwork';
+import { nominalRate } from './ConveyorRates';
 import { spanDemand } from '@/models/machines/ConveyorRouting';
 import type { ProductionSite } from '@/models/machines/Production';
 import { worldPosition, type Point2, type WorldPoint } from '@/models/machines/Spatial';
@@ -89,6 +90,20 @@ export function useConveyorEditor(
   );
   const directOnly = computed(
     () => !!points.value.from || !!points.value.to || networkSpan(production.data, draft.value)
+  );
+  const recheck = computed(() => {
+    const q = quote.value;
+    if (!q) return draft.value.kind === 'belt' && !!draft.value.from && !!draft.value.to;
+    return !!q.issue && (!q.path.length || !Number.isFinite(q.length) || q.length <= 0);
+  });
+  // directOnly also covers provisional deck taps and new ground fittings.
+  const rate = (fast: boolean) => nominalRate(fast, directOnly.value, quote.value?.line);
+  const rateOptions = computed(() =>
+    [false, true].map((fast) => ({
+      value: fast,
+      label: rate(fast) + (fast ? ' · 2 kW' : ' · 1 kW'),
+      icon: 'belt' as const,
+    }))
   );
   const demand = computed(() => {
     const q = quote.value,
@@ -253,6 +268,9 @@ export function useConveyorEditor(
     input,
     quote,
     directOnly,
+    rate,
+    rateOptions,
+    recheck,
     demand,
     selected,
     planned,

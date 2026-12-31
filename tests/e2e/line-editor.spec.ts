@@ -203,7 +203,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
   await expect(world.getByTestId('belt-incompatible')).toHaveCount(0);
   await expect(world.getByTestId('plan-run')).toBeEnabled();
   const cargo = world.getByRole('combobox', { name: 'Cargo', exact: true });
-  await expect(cargo).toContainText('waiting for demand');
+  await expect(cargo).toHaveText('Auto · no demand');
   const previousUnit = await page.evaluate(async (id) => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s;
     const production = stores.get('production');
@@ -216,7 +216,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       throw Error(production.message);
     return before;
   }, ids.dest);
-  await expect(cargo).toContainText('compatible cargo');
+  await expect(cargo).toHaveText('Auto');
   await cargo.tap();
   await expect(page.locator('[role="option"][data-value="silicon"]')).toContainText('requested');
   await page.keyboard.press('Escape');
@@ -229,7 +229,7 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
       return '';
     }))) throw Error(production.message);
   }, { id: ids.dest, previous: previousUnit });
-  await expect(cargo).toContainText('waiting for demand');
+  await expect(cargo).toHaveText('Auto · no demand');
   await chooseWorldTool(page, 'Pipe', true);
   await chooseOption(source, ids.pump);
   await chooseOption(dest, ids.tank);

@@ -4,6 +4,7 @@ import {
   conveyorPorts,
   resolveConveyorPort,
 } from '@/models/building/ConveyorGeometry';
+import InfoTooltip from './InfoTooltip.vue';
 import ConveyorPort from './ConveyorPort.vue';
 import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { useConveyorEditor } from './useConveyorEditor';
@@ -148,10 +149,19 @@ const cargoOptions = computed(() =>
     conveyor.demand.value
   )
 );
-const rateOptions: IconSelectOption[] = [
-  { value: false, label: '15/min · 1 kW', icon: 'belt' },
-  { value: true, label: '30/min · 2 kW', icon: 'belt' },
-];
+const { rateOptions, recheck } = conveyor;
+const moreTools = ref(false);
+const showSettings = ref(false);
+function dismissTools() {
+  if (!moreTools.value) return false;
+  moreTools.value = false;
+  return true;
+}
+function continueIn3D() {
+  if (!plan.pending && !drag)
+    buildings.enterWorldBuild(draft.value.from || draft.value.to, draft.value, editId.value);
+}
+defineExpose({ continueIn3D, dismissTools });
 const quote = computed(
   () => conveyor.quote.value ?? quoteLine(draft.value, sites.value, plan.lines, editId.value)
 );
@@ -169,7 +179,12 @@ function status(l: SiteLine) {
 }
 const pending = ref<Point2>();
 const hint = ref('');
+const statusText = computed(
+  () => hint.value || (draft.value.from && draft.value.to && quote.value.issue) || plan.message
+);
 function reset(kind = draft.value.kind) {
+  moreTools.value = showSettings.value = false;
+  conveyor.reset();
   editId.value = '';
   draft.value = fresh(kind);
   pending.value = undefined;
@@ -177,6 +192,7 @@ function reset(kind = draft.value.kind) {
   removing.value = '';
 }
 function select(kind: LineKind) {
+  if (plan.pending) return;
   reset(kind);
   plan.message = '';
 }
@@ -205,6 +221,7 @@ if (plan.incoming) {
   aim();
 }
 function edit(l: SiteLine) {
+  if (plan.pending) return;
   // Open paid conveyors in the locked world editor, keeping its stale snapshot
   // and immediate settings contract instead of flattening a 3D route on the map.
   if (l.kind === 'belt') return buildings.enterWorldBuild(l.from, l, l.id);
@@ -215,6 +232,8 @@ function edit(l: SiteLine) {
   svg.value?.scrollIntoView({ block: 'nearest' });
 }
 async function save() {
+  if (plan.pending || drag) return;
+  plan.message = '';
   if (draft.value.kind === 'belt') {
     if (await plan.commitConveyor(conveyor.input.value)) conveyor.repeat();
   } else if (await plan.commitLine(draft.value, editId.value)) reset();
@@ -272,24 +291,45 @@ function point(e: PointerEvent) {
     z: center.value.z + (p.y - 198) / zoom.value,
   };
 }
+// Convert a 44 CSS-pixel tap target to map coordinates after viewBox scaling.
+function hitRadius() {
+  return 22 / (svg.value?.getScreenCTM()?.a || 1);
+}
 function nearest(p: Point2) {
+  const radius = hitRadius();
   return nodes.value
-    .filter((s) => distance(p, s.position) * zoom.value <= Math.max(16, s.radius))
+    .filter((s) => distance(p, s.position) * zoom.value <= Math.max(radius, s.radius))
     .sort((a, b) => distance(p, a.position) - distance(p, b.position))[0];
+}
+// The picker emits even on reselect. Preserve the exact 3D port and all
+// source-relative bends until the player actually changes an endpoint.
+function pickEndpoint(first: boolean, id: string, reframe = true) {
+  const d = draft.value;
+  if (plan.pending || id === (first ? d.from : d.to)) return;
+  if (first) {
+    d.from = id;
+    d.fromPort = undefined;
+    d.bends = [];
+    if (d.to === id) {
+      d.to = '';
+      d.toPort = undefined;
+    }
+  } else {
+    d.to = id;
+    d.toPort = undefined;
+    d.item = requiredBufferItem(find(id)?.blueprintId) ?? d.item;
+  }
+  plan.message = hint.value = '';
+  if (reframe) aim();
 }
 function choose(p: Point2) {
   const n = nearest(p);
   const d = draft.value;
   if (n) {
-    if (!source.value && eligible(d.kind, n.site, true, d.item)) {
-      d.from = n.id;
-      d.fromPort = undefined;
-      if (d.to === d.from) d.to = '';
-    } else if (d.from !== n.id && eligible(d.kind, n.site, false, d.item)) {
-      d.to = n.id;
-      d.toPort = undefined;
-      d.item = requiredBufferItem(n.type) ?? d.item;
-    } else if (n.id !== d.from) hint.value = 'Incompatible port. Choose a highlighted station.';
+    if (!source.value && eligible(d.kind, n.site, true, d.item)) pickEndpoint(true, n.id, false);
+    else if (d.from !== n.id && eligible(d.kind, n.site, false, d.item))
+      pickEndpoint(false, n.id, false);
+    else if (n.id !== d.from) hint.value = 'Incompatible port. Choose a highlighted station.';
   } else if (sourcePoint.value && d.bends.length < 8) d.bends.push(relative(p, sourcePoint.value));
   else
     hint.value = source.value
@@ -305,9 +345,18 @@ function down(e: PointerEvent) {
     d = draft.value;
   if (!start || !svg.value) return;
   const origin = sourcePoint.value;
-  const index = origin
-    ? d.bends.findIndex((b) => distance(b, relative(start, origin)) * zoom.value < 14)
-    : -1;
+  let index = -1;
+  if (origin) {
+    const offset = relative(start, origin);
+    let radius = hitRadius();
+    d.bends.forEach((b, i) => {
+      const pixels = distance(b, offset) * zoom.value;
+      if (pixels <= radius) {
+        index = i;
+        radius = pixels;
+      }
+    });
+  }
   drag = { id: e.pointerId, start, index, old: { ...d, bends: d.bends.slice() } };
   svg.value.setPointerCapture(e.pointerId);
   if (index === -1) choose(start);
@@ -346,25 +395,38 @@ const starter = computed(
 );
 </script>
 <template>
-  <section class="planner" :style="{ '--accent': tool.color }" data-testid="site-planner">
+  <fieldset
+    :disabled="plan.pending"
+    class="planner"
+    :style="{ '--accent': tool.color }"
+    data-testid="site-planner"
+  >
     <div class="toolset">
       <button
         v-for="kind in kinds"
         :key="kind"
         :style="{ '--accent': lineTools[kind].color }"
         :aria-pressed="draft.kind === kind"
-        @click="select(kind)"
+        @click="draft.kind !== kind && select(kind)"
       >
         <WorldBuildIcon :name="kind" />
         {{ lineTools[kind].name }}
       </button>
-      <button
-        :disabled="plan.pending"
-        @click="buildings.enterWorldBuild(draft.from || draft.to, draft, editId)"
-      >
-        <WorldBuildIcon name="manage" />
-        Continue in 3D&nbsp;↗
+      <button aria-label="More tools" :aria-expanded="moreTools" @click="moreTools = !moreTools">
+        More ▾
       </button>
+      <InfoTooltip
+        label="Site Plan help"
+        :text="
+          'Drag between ports or choose A then B. Tap the map to add bends and drag to reshape. Grid squares span 5 m. ' +
+          tool.guide +
+          (draft.kind === 'belt'
+            ? ' Continue in 3D to adjust height relative to A. Max is the full-power span rate before downstream delays.'
+            : '')
+        "
+      />
+    </div>
+    <div v-if="moreTools" class="extra-tools" role="group" aria-label="Other construction tools">
       <button @click="buildings.openConstruction('terrain_pad_01')">
         <WorldBuildIcon name="terrain" />
         Shape terrain&nbsp;↗
@@ -390,19 +452,28 @@ const starter = computed(
     <div v-else class="workspace">
       <div class="drawing">
         <div class="bar">
-          <strong>Local plan · 5 m grid</strong>
-          <div>
-            <button @click="zoom = Math.max(2, zoom - 3)" aria-label="Zoom out">
-              <WorldBuildIcon name="zoomOut" />
-            </button>
-            <button @click="aim">
-              <WorldBuildIcon name="center" />
-              Fit ports
-            </button>
-            <button @click="zoom = Math.min(30, zoom + 3)" aria-label="Zoom in">
-              <WorldBuildIcon name="zoomIn" />
-            </button>
-          </div>
+          <button @click="zoom = Math.max(2, zoom - 3)" aria-label="Zoom out" title="Zoom out">
+            <WorldBuildIcon name="zoomOut" />
+          </button>
+          <button @click="aim" aria-label="Fit ports" title="Fit ports">
+            <WorldBuildIcon name="center" />
+          </button>
+          <button @click="zoom = Math.min(30, zoom + 3)" aria-label="Zoom in" title="Zoom in">
+            <WorldBuildIcon name="zoomIn" />
+          </button>
+          <button
+            :disabled="!draft.bends.length"
+            @click="draft.bends.pop()"
+            aria-label="Undo bend"
+            title="Undo bend"
+          >
+            <WorldBuildIcon name="undo" /><span>Undo bend</span>
+          </button>
+          <button @click="select(draft.kind)">
+            <WorldBuildIcon :name="editId ? 'cancel' : 'reset'" />{{
+              editId ? 'Cancel edit' : 'Reset'
+            }}
+          </button>
         </div>
         <svg
           ref="svg"
@@ -506,69 +577,65 @@ const starter = computed(
             />
           </template>
         </svg>
-        <p>Drag between ports or tap A then B. Tap ground to add bends and drag to reshape.</p>
-        <div class="bar">
-          <button :disabled="!draft.bends.length" @click="draft.bends.pop()">
-            <WorldBuildIcon name="undo" />
-            Undo bend</button
-          ><button @click="select(draft.kind)">
-            <WorldBuildIcon :name="editId ? 'cancel' : 'reset'" />
-            {{ editId ? 'Cancel edit' : 'Reset' }}
-          </button>
-        </div>
       </div>
       <div class="settings">
-        <strong
-          >{{ editId ? 'Edit' : 'New' }} {{ tool.name.toLowerCase() }} · {{ tool.range }} m
-          max</strong
-        >
-        <p>{{ tool.guide }}</p>
-        <IconSelect
-          label="A · From"
-          v-model="draft.from"
-          :options="sourceOptions"
-          @change="
-            draft.bends = [];
-            draft.fromPort = undefined;
-            if (draft.to === draft.from) draft.to = '';
-            aim();
-          "
-        />
-        <IconSelect
-          label="B · To"
-          v-model="draft.to"
-          :options="targetOptions"
-          @change="
-            draft.toPort = undefined;
-            aim();
-            draft.item = requiredBufferItem(target?.blueprintId) ?? draft.item;
-          "
-        />
+        <div v-for="first in [true, false]" :key="String(first)" class="endpoint">
+          <b aria-hidden="true">{{ first ? 'A' : 'B' }}</b>
+          <IconSelect
+            :label="first ? 'A · From' : 'B · To'"
+            :model-value="first ? draft.from : draft.to"
+            :options="first ? sourceOptions : targetOptions"
+            :disabled="plan.pending"
+            @change="(value) => pickEndpoint(first, String(value))"
+          />
+          <ConveyorPort
+            v-if="draft.kind === 'belt'"
+            :source="first"
+            :site="first ? source : target"
+            :port="first ? draft.fromPort : draft.toPort"
+            :disabled="plan.pending"
+            @change="(id) => (draft[first ? 'fromPort' : 'toPort'] = id)"
+          />
+        </div>
         <PipeFluid v-if="draft.kind === 'pipe'" :draft="draft" /><template
           v-if="draft.kind === 'belt'"
         >
-          <template v-for="first in [true, false]" :key="String(first)">
-            <ConveyorPort
-              :source="first"
-              :site="first ? source : target"
-              :port="first ? draft.fromPort : draft.toPort"
-              @change="(id) => (draft[first ? 'fromPort' : 'toPort'] = id)"
+          <div class="cargo">
+            <IconSelect
+              label="Cargo"
+              :model-value="draft.auto ? '__auto__' : draft.item"
+              @change="
+                (item) => {
+                  draft.auto = item === '__auto__';
+                  if (!draft.auto) draft.item = String(item);
+                }
+              "
+              :options="cargoOptions"
+              :disabled="plan.pending"
             />
-          </template>
-          <IconSelect
-            label="Cargo"
-            :model-value="draft.auto ? '__auto__' : draft.item"
-            @change="
-              (item) => {
-                draft.auto = item === '__auto__';
-                if (!draft.auto) draft.item = String(item);
-              }
-            "
-            :options="cargoOptions"
-          />
-          <div class="pair">
-            <QuantityControl label="Keep at A" v-model="draft.reserve" :min="0" :max="240" />
-            <IconSelect label="Rate" v-model="draft.fast" :options="rateOptions" />
+            <button
+              aria-label="Belt settings"
+              :aria-expanded="showSettings"
+              @click="showSettings = !showSettings"
+            >
+              <WorldBuildIcon name="settings" />{{ conveyor.rate(draft.fast) }}
+            </button>
+          </div>
+          <div v-if="showSettings" class="pair">
+            <QuantityControl
+              label="Keep at A"
+              compact
+              :disabled="plan.pending"
+              v-model="draft.reserve"
+              :min="0"
+              :max="240"
+            />
+            <IconSelect
+              label="Rate"
+              :disabled="plan.pending"
+              v-model="draft.fast"
+              :options="rateOptions"
+            />
           </div>
         </template>
         <IconSelect
@@ -592,19 +659,18 @@ const starter = computed(
           </button>
         </div>
         <div v-else class="invoice">
-          <strong
-            >{{ quote.length.toFixed(1) }} m ·
-            {{ Object.keys(quote.cost).length ? 'Materials' : 'No extra cost' }}</strong
+          <strong v-if="recheck">Recheck route</strong>
+          <strong v-else-if="draft.from && draft.to"
+            >{{ quote.length.toFixed(1) }} / {{ tool.range }} m</strong
           >
-          <LineMaterials v-if="draft.from && draft.to" :cost="quote.cost" />
-          <p role="status">
-            {{
-              hint ||
-              quote.issue ||
-              (!materials.canFund(quote.cost)
-                ? 'Supply the highlighted materials.'
-                : 'Ready to connect.')
-            }}
+          <strong v-else>Up to {{ tool.range }} m</strong>
+          <LineMaterials
+            v-if="draft.from && draft.to && !recheck"
+            :cost="quote.cost"
+            :pending="plan.pending"
+          />
+          <p v-if="statusText" role="status" :class="{ notice: !hint && !draft.to }">
+            {{ statusText }}
           </p>
           <button
             class="confirm"
@@ -626,7 +692,9 @@ const starter = computed(
         Retry
       </button>
     </p>
-    <p v-if="plan.message" role="status" class="notice">{{ plan.message }}</p>
+    <p v-if="plan.message && (!sources.length || !targets.length)" role="status" class="notice">
+      {{ plan.message }}
+    </p>
     <h3 v-if="local.length">Nearby lines · {{ lines.length }}</h3>
     <div
       v-for="l in lines"
@@ -674,7 +742,7 @@ const starter = computed(
         </button></template
       >
     </div>
-  </section>
+  </fieldset>
 </template>
 <style scoped>
 .planner {
@@ -683,22 +751,25 @@ const starter = computed(
     sans-serif;
   color: #d9e6f1;
   min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
 }
 .planner * {
   box-sizing: border-box;
 }
 .toolset,
+.extra-tools,
 .row,
-.bar,
-.pair,
-.check {
+.bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
-.toolset {
-  margin-bottom: 14px;
+.toolset,
+.extra-tools {
+  margin-bottom: 8px;
 }
 .toolset button {
   --build-icon-color: var(--accent);
@@ -711,7 +782,8 @@ select {
   background: #162436;
   color: #e1ecf5;
   min-height: 44px;
-  padding: 8px 12px;
+  min-width: 44px;
+  padding: 6px 9px;
   font: inherit;
   cursor: pointer;
   max-width: 100%;
@@ -728,8 +800,8 @@ button:disabled {
 }
 .workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(275px, 1fr);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1.4fr) minmax(324px, 1fr);
+  gap: 16px;
 }
 .first-run {
   background: #0a1827;
@@ -744,11 +816,8 @@ button:disabled {
 .settings {
   min-width: 0;
 }
-.bar {
-  justify-content: space-between;
-}
-.bar button {
-  margin-left: 3px;
+.bar button:nth-child(4) {
+  margin-left: auto;
 }
 .drawing > svg {
   display: block;
@@ -781,44 +850,54 @@ p {
   margin: 5px 0 10px;
   color: #b7cada;
 }
-.settings label {
-  display: block;
-  margin-bottom: 8px;
+.settings {
+  display: grid;
+  gap: 6px;
+  align-content: start;
 }
-.settings > .icon-select {
-  margin-bottom: 8px;
+.endpoint,
+.cargo {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
-.settings select,
-.settings input:not([type='checkbox']) {
-  display: block;
-  width: 100%;
-  margin-top: 3px;
+.endpoint > b {
+  width: 22px;
+  text-align: center;
+  color: var(--accent);
+}
+.cargo button {
+  flex: none;
+  padding-inline: 6px;
+}
+.endpoint :deep(.select-label),
+.cargo :deep(.select-label),
+.cargo :deep(.select-copy small) {
+  display: none;
+}
+.endpoint :deep(.select-trigger),
+.cargo :deep(.select-trigger) {
+  min-height: 44px;
+  padding: 5px 8px;
+  gap: 6px;
 }
 .pair {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-  align-items: start;
-}
-.pair label {
-  min-width: 0;
-}
-.settings .check {
-  display: flex;
-  min-height: 40px;
-  margin: 0;
-}
-.check input {
-  min-height: 18px;
-  accent-color: var(--accent);
+  gap: 6px;
 }
 .invoice,
 .starter,
 .row {
   border-top: 1px solid #344456;
-  padding: 10px 0;
+  padding: 6px 0;
 }
-.invoice span {
-  margin-left: 8px;
+.invoice {
+  display: grid;
+  gap: 4px;
+}
+.invoice p:not(.notice) {
+  margin: 0;
+  color: #ffcf99;
 }
 .confirm {
   width: 100%;
@@ -832,49 +911,32 @@ p {
 .row p {
   margin: 2px 0;
 }
-@media (min-width: 761px) and (max-height: 900px) {
-  .planner {
-    font-size: 13px;
-    line-height: 1.3;
-  }
-  .settings label {
-    margin-bottom: 5px;
-  }
-  .settings input:not([type='checkbox']),
-  .settings select,
-  button {
-    min-height: 36px;
-    padding: 6px 9px;
-  }
-  .settings .check {
-    min-height: 28px;
-  }
-  .toolset {
-    margin-bottom: 8px;
-  }
-  .drawing > svg {
-    max-height: 39vh;
-    margin: 6px 0;
-  }
-}
 @media (max-width: 760px) {
+  text {
+    font-size: 22px;
+  }
   .workspace {
     grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .toolset,
+  .bar {
+    gap: 4px;
+  }
+  .toolset button,
+  .bar button {
+    padding-inline: 5px;
   }
   .toolset {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 5px;
+    justify-content: space-between;
   }
-  .planner button {
-    padding: 6px 9px;
+  .toolset button :deep(svg),
+  .bar button span {
+    display: none;
   }
-  .toolset button {
-    flex-direction: column;
-    gap: 2px;
-    font-size: 13px;
-    padding: 5px 2px;
-    white-space: normal;
+  .drawing > svg {
+    margin: 5px 0 0;
+    max-height: min(23vh, 190px);
   }
 }
 </style>

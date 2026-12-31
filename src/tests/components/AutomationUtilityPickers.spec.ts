@@ -1,4 +1,6 @@
 import '@/stores/terrainStore';
+import { AutomationRegistry, type AutomationConveyorPort } from '@/models/machines/AutomationSDK';
+import { StorageAutomation } from '@/models/machines/MachineAutomation';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { fireEvent, render } from '@testing-library/vue';
@@ -134,6 +136,7 @@ it('keeps endpoint/cargo/rate choices as a draft, bounds reserve and commits the
   const commit = vi.spyOn(plan, 'commitConveyor').mockResolvedValue(false),
     before = JSON.stringify(production.data),
     view = render(SitePlanner);
+  await fireEvent.click(view.getByRole('button', { name: 'Belt settings' }));
   for (const label of ['A · From', 'B · To', 'Cargo', 'Rate']) {
     const control = view.getByRole('combobox', { name: label });
     await fireEvent.click(control);
@@ -212,4 +215,92 @@ it('changing the source clears old bends and the matching destination without sa
       bends: [],
     })
   );
+});
+
+it('keeps same A and B sockets, height and quote on selection and Escape', async () => {
+  const tower = 'test-planner-tower';
+  class Tower extends StorageAutomation {
+    conveyorPorts(): AutomationConveyorPort[] {
+      return ['floor', 'roof'].map((id, i) => ({
+        id,
+        label: id,
+        direction: 'bidirectional',
+        offset: { x: 0, y: 0.29 + i, z: 0 },
+      }));
+    }
+  }
+  AutomationRegistry.register(tower, new Tower());
+  try {
+    const buildings = useBuildingStore(),
+      production = useProductionStore(),
+      plan = useSitePlanStore(),
+      materials = useMaterialStore();
+    buildings.placedBuildings = [
+      site('source', tower, 0),
+      site('target', tower, 8),
+      site('alternate', tower, 12),
+    ];
+    production.ready = true;
+    plan.incoming = {
+      editId: '',
+      draft: {
+        kind: 'belt',
+        from: 'source',
+        to: 'target',
+        fromPort: 'roof',
+        toPort: 'roof',
+        auto: true,
+        item: 'iron',
+        bends: [{ x: 4, y: 0.5, z: 1 }],
+        reserve: 0,
+        fast: false,
+      },
+    };
+    vi.spyOn(materials, 'center').mockReturnValue({ x: 0, y: 0, z: 0 });
+    vi.spyOn(materials, 'canFund').mockReturnValue(true);
+    vi.spyOn(materials, 'count').mockReturnValue(100);
+    vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 0 }) });
+    const commit = vi.spyOn(plan, 'commitConveyor').mockResolvedValue(false),
+      before = JSON.stringify(production.data),
+      view = render(SitePlanner);
+    const invoice = view.getByTestId('line-materials').textContent;
+    for (const [label, value] of [
+      ['A · From', 'source'],
+      ['B · To', 'target'],
+    ]) {
+      const control = view.getByLabelText(label);
+      await fireEvent.click(control);
+      await fireEvent.keyDown(control, { key: 'Escape' });
+      await choose(view, label, value);
+      expect(view.getByLabelText('Source port').getAttribute('data-value')).toBe('roof');
+      expect(view.getByLabelText('Destination port').getAttribute('data-value')).toBe('roof');
+      expect(view.getByTestId('line-materials').textContent).toEqual(invoice);
+    }
+    expect(commit).not.toHaveBeenCalled();
+    expect(JSON.stringify(production.data)).toEqual(before);
+    await fireEvent.click(view.getByRole('button', { name: 'Connect ports' }));
+    expect(commit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        from: { site: 'source', port: 'roof' },
+        to: { site: 'target', port: 'roof' },
+        bends: [{ x: 4, y: 0.5, z: 1 }],
+      })
+    );
+    await choose(view, 'B · To', 'alternate');
+    expect(view.getByLabelText('Destination port').getAttribute('data-value')).toBe('floor');
+    expect(view.getByLabelText('Source port').getAttribute('data-value')).toBe('roof');
+    await choose(view, 'B · To', 'target');
+    await choose(view, 'A · From', 'alternate');
+    expect(view.getByLabelText('Source port').getAttribute('data-value')).toBe('floor');
+    await fireEvent.click(view.getByRole('button', { name: 'Connect ports' }));
+    expect(commit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        from: { site: 'alternate', port: 'floor' },
+        to: { site: 'target', port: 'floor' },
+        bends: [],
+      })
+    );
+  } finally {
+    AutomationRegistry.unregister(tower);
+  }
 });

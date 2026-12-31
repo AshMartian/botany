@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { conveyorSites,networkSpan } from '@/models/machines/ConveyorNetwork';
-import { conveyorSeconds } from '@/models/machines/ConveyorRouting';
+import { conveyorRate } from './ConveyorRates';
 import WorldManager from '@/models/terrain/WorldManager';
 import { computed, ref, watch } from 'vue';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
@@ -14,7 +14,7 @@ import { percentages, type Split } from '@/models/machines/BranchFlow';
 import { waterSpans } from '@/models/machines/WaterSpans';
 import { transferFlow, productionPower } from '@/models/machines/TransferFlow';
 import { gasPipe, gases } from '@/models/machines/PipeMedia';
-import { BELT_TRAVEL, type SiteLine } from '@/models/building/SitePlan';
+import type { SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -97,7 +97,7 @@ const rows = computed(() => {
         ? flow(l.from, l.to)
         : kind === 'wire'
           ? (energy?.wireKw?.get(l.id) ?? 0)
-          : ((meter?.drive ?? 0) * 60) / (networkSpan(data,l) ? conveyorSeconds(l) : BELT_TRAVEL);
+          : conveyorRate(meter?.drive ?? 0, networkSpan(data, l) ? l : undefined);
     const unit = water
       ? ' L/min'
       : kind === 'wire'
