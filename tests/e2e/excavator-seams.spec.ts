@@ -1,7 +1,12 @@
 import { assertTerrainAlbedo } from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import { ready, snapshot, intactShading } from './helpers/excavatorReview';
+import {
+  seedLegacyTerrainLocation,
+  ready,
+  snapshot,
+  intactShading,
+} from './helpers/excavatorReview';
 
 // Seeded renderer regression: actual native meshes/material/CSG, not a paid economy test.
 for (const boundary of ['sector', 'chunk'] as const)
@@ -20,6 +25,7 @@ for (const boundary of ['sector', 'chunk'] as const)
     await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
       route.fulfill({ body: raw, contentType: 'application/octet-stream' })
     );
+    await seedLegacyTerrainLocation(page);
     await page.goto('/?quality=' + (info.project.name.includes('low') ? 'low' : 'balanced'));
     await page.getByRole('button', { name: /^play/i }).first().click();
     await ready(page);
