@@ -1,4 +1,5 @@
 import { sceneGroundNavigation } from './RoverService';
+import { startWeather } from './PlanetWeather';
 import { useBorerStore } from '@/stores/borerStore';
 import { postRenderTask } from './PostRenderTask';
 import { sharedSimulationOwner, withSharedMutation } from './shared/SharedClient';
@@ -38,6 +39,7 @@ export function startIrrigation(scene: Scene) {
   const colony = useColonyStore();
   const production = useProductionStore();
   colony.initializeWaterFrame();
+  startWeather(scene, colony);
   void production.load(buildings.placedBuildings.slice()).then((ready) => {
     if (ready) void buildings.recoverPipeSplices();
   });
@@ -79,7 +81,13 @@ export function startIrrigation(scene: Scene) {
       linesPending = true;
       const grid = machines.powerGridStats;
       const changed = performanceService.measure('simulation.colony', () =>
-        colony.tick(buildings.placedBuildings, routes, grid.efficiency, grid.netPowerKw)
+        colony.tick(
+          buildings.placedBuildings,
+          routes,
+          grid.efficiency,
+          grid.netPowerKw,
+          machines.powerDispatch?.generationKw
+        )
       );
       for (const site of buildings.placedBuildings) {
         if (site.blueprintId !== SEEDER) continue;

@@ -1,5 +1,6 @@
 import '@/stores/terrainStore';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { bindClimate } from '@/models/MarsClimate';
 import { createPinia, setActivePinia } from 'pinia';
 import { nextTick, reactive } from 'vue';
 import {
@@ -175,4 +176,34 @@ it('shares wind turbine geometry and rotor time while keeping each site independ
   expect(a.every((m) => m.isDisposed())).toBe(true);
   expect(b.every((m) => m.getTotalVertices() > 0)).toBe(true);
   BuildingSpawnService.despawnSingleBuilding(scene, 'east');
+});
+
+it('stops a becalmed turbine independently of a second machine in a windy pass', async () => {
+  const point = new Vector3(250, 0, 4608);
+  WorldManager.setGlobalPlayerPosition(point);
+  let calm = true;
+  const release = bindClimate({
+    landing: () => point,
+    observer: () => point,
+    clock: () => 1203,
+    dustFactor: () => 1,
+    channel: ({ z }) => (z > 4630 || !calm ? 1 : 0),
+  });
+  const time = vi.spyOn(performance, 'now').mockReturnValue(10);
+  try {
+    await place('plain', 10, 'wind_turbine_01');
+    await place('pass', 40, 'wind_turbine_01');
+    const hub = (id: string) => scene.getTransformNodeByName('placed_' + id + '_rotorHub')!;
+    const start = hub('plain').rotation.z;
+    frame(0);
+    expect(hub('plain').rotation.z).toBe(start);
+    expect(hub('pass').rotation.z).toBeGreaterThan(0);
+    calm = false;
+    time.mockReturnValue(1100);
+    frame(0);
+    expect(hub('plain').rotation.z).toBeGreaterThan(start);
+  } finally {
+    time.mockRestore();
+    release();
+  }
 });

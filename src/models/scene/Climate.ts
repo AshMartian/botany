@@ -267,6 +267,7 @@ interface Inputs {
   routes: ReadonlyMap<string, Circuit>;
   efficiency: number;
   production: ProductionState;
+  generationKw?: ReadonlyMap<string, number>;
   productionReady?: boolean;
   disabled: Record<string, boolean>;
   stored: Record<string, number>;
@@ -279,7 +280,9 @@ function flux(site: Site, input: Inputs, wired: Set<string>) {
   const enabled = !input.disabled[id];
   const nameplate = enabled && def ? getMachineDemandKw(def) * (wired.has(id) ? 0.9 : 1) : 0;
   const internal = enabled && def ? getMachineInternalPowerKw(def) : 0;
-  const generation = enabled && def ? getMachineGenerationKw(def) : 0;
+  const generation = enabled && def
+    ? input.generationKw ? input.generationKw.get(id) ?? 0 : getMachineGenerationKw(def)
+    : 0;
   const fraction = enabled ? clamp(input.efficiency) : 0;
   const meter =
     enabled && type === 'industrial_factory_01' ? input.production.units[id]?.meter : undefined;

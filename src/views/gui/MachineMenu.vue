@@ -369,7 +369,7 @@
                 <div class="power-metric">
                   <span class="metric-label">Generation</span>
                   <span class="metric-value positive" data-testid="grid-total-generation">
-                    {{ powerGridStats.totalGenerationKw }} kW
+                    {{ +machineStore.powerDispatch.generatedKw.toFixed(2) }} kW
                   </span>
                   <span class="metric-sub">{{ powerGridStats.generatorCount }} active gen</span>
                 </div>
@@ -377,7 +377,7 @@
                 <div class="power-metric">
                   <span class="metric-label">Demand</span>
                   <span class="metric-value demand" data-testid="grid-total-demand">
-                    {{ powerGridStats.totalDemandKw }} kW
+                    {{ +machineStore.powerDispatch.demandKw.toFixed(2) }} kW
                   </span>
                   <span class="metric-sub">{{ powerGridStats.consumerCount }} active load</span>
                 </div>
@@ -409,8 +409,8 @@
                 <div class="power-bar-labels">
                   <span>Grid Supply vs Demand</span>
                   <span
-                    >{{ powerGridStats.totalGenerationKw }} /
-                    {{ powerGridStats.totalDemandKw }} kW</span
+                    >{{ +machineStore.powerDispatch.generatedKw.toFixed(2) }} /
+                    {{ +machineStore.powerDispatch.demandKw.toFixed(2) }} kW</span
                   >
                 </div>
                 <div
@@ -1158,7 +1158,8 @@ const machinePowerSummary = computed(() => {
   if (activeBlueprintId.value === 'hauler_01')
     return '200 Wh battery · 2 kW traction · Service Depot charging';
   if (machineGenerationKw.value > 0) {
-    return `Generates +${machineGenerationKw.value} kW`;
+    const kw = machineStore.powerDispatch.generationKw.get(activeBuildingId.value ?? '') ?? 0;
+    return `Generating ${+kw.toFixed(2)} / ${machineGenerationKw.value} kW`;
   }
   if (machineDemandKw.value > 0) {
     return `Draws ${machineDemandKw.value} kW`;
@@ -1193,7 +1194,7 @@ const efficiencyLabel = computed(() => {
 
 const formattedNetPower = computed(() => {
   const net = powerGridStats.value.netPowerKw;
-  return `${net >= 0 ? '+' : ''}${net} kW`;
+  return `${net >= 0 ? '+' : ''}${+net.toFixed(2)} kW`;
 });
 
 const displayFeedback = computed(() => {

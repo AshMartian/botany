@@ -71,7 +71,8 @@ export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
     const demand = getMachineDemandKw(def),
       generation = getMachineGenerationKw(def),
       internal = getMachineInternalPowerKw(def);
-    if (generation) add('Generation', kw(ctx.disabled[id] ? 0 : generation));
+    if (generation)
+      add('Generation', kw(ctx.disabled[id] ? 0 : ctx.generationKw?.get(id) ?? generation));
     if (demand)
       add(
         'Demand',

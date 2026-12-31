@@ -15,6 +15,7 @@ export type ProceduralBuildingPreset =
   | 'habitat_dome'
   | 'moxie'
   | 'sabatier'
+  | 'methane_generator'
   | 'water_extractor'
   | 'moss_seeder'
   | 'terrain_pad'

@@ -784,7 +784,14 @@ export function renderRoads(
     caster.material = mesh.material;
     caster.layerMask = 0;
     caster.isPickable = false;
-    sunDirection.scaleToRef(0.27, caster.position);
+    const trackSun = () => {
+      const sun = scene.metadata?.toSun;
+      if (sun) sun.scaleToRef(-0.27, caster.position);
+      else sunDirection.scaleToRef(0.27, caster.position);
+    };
+    trackSun();
+    const observer = scene.onBeforeRenderObservable.add(trackSun);
+    caster.onDisposeObservable.addOnce(() => scene.onBeforeRenderObservable.remove(observer));
     caster.computeWorldMatrix(true);
     registerObjectShadow(caster);
   }

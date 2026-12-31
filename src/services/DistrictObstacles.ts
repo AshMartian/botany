@@ -34,6 +34,7 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   refinery: [1.36, 1.11, 2.83],
   moxie: [1.66, 1.36, 2.23],
   sabatier: [1.66, 1.36, 2.53],
+  methane_generator: [1.66, 1.36, 2.73],
   residential_tower: [4.4, 5.15, 33.2, 0.82],
   industrial_factory: [6.8, 7.3, 12.4, 0.37],
   mycelium_dome: [10.65, 10.65, 13.1],

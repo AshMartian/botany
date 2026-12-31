@@ -17,7 +17,7 @@ import {
 
 import LightPoints from '@/models/scene/LightPoints';
 import { installAtmosphere } from './Atmosphere';
-import { focusShadows, sunDirection } from './SunShadows';
+import { daylightLevels, focusShadows, sunDirection } from './SunShadows';
 
 // Match the material shader when deciding which meshes can generate bloom.
 // PBR modulates its map by color and intensity. Standard adds the texture.
@@ -62,7 +62,7 @@ export interface EnvironmentSettings {
 const environmentSettings = {
   hdr: {
     rotation: 0,
-    intensity: 0.6,
+    intensity: daylightLevels.bounce,
     gammaSpace: false,
   },
   glow: {
@@ -70,7 +70,7 @@ const environmentSettings = {
     blurKernelSize: 8,
     intensity: 0.27,
   },
-  directionalLight: { intensity: 2.62 },
+  directionalLight: { intensity: daylightLevels.direct },
   shadowGenerator: {
     mapSize: 1024,
     bias: 0.00018,

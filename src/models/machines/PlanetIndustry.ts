@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR, generatorFuel } from '@/models/machines/MethaneGenerator';
 import type { BuildResourceCost, ProceduralBuildingPreset } from '../building/BuildObject';
 import type { ProductionState, ProductionUnit } from './Production';
 
@@ -85,6 +86,8 @@ export function requiredBufferItem(blueprintId?: string) {
 }
 
 export function bufferMismatch(blueprintId: string, item: string) {
+  if (blueprintId === METHANE_GENERATOR.host && !generatorFuel(item))
+    return 'Load Methane and Oxygen only.';
   const expected = requiredBufferItem(blueprintId);
   if (!expected || item === expected) return;
   if (blueprintId === 'rover_pad_01') return 'Service depots accept Maintenance Kits only.';

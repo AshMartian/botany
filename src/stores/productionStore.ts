@@ -1,4 +1,5 @@
 import { terrCWorkSite } from '@/models/machines/TerrCLocal';
+import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
@@ -82,7 +83,6 @@ import {
   dispatchFactoryEnergy,
   GRID_BATTERY,
   hasGridBattery,
-  regulatedPower,
 } from '@/models/machines/FactoryEnergy';
 import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
@@ -1397,6 +1397,8 @@ export const useProductionStore = defineStore('production', {
         if (direction === 'deposit') {
           const mismatch = bufferMismatch(site.blueprintId, itemId);
           if (mismatch) throw new Error(mismatch);
+          if (site.blueprintId === METHANE_GENERATOR.host && generatorRoom(unit.stock, itemId) < quantity)
+            throw new Error('Not enough room in this gas tank.');
           if (site.blueprintId === DOME && draft.production.biology?.beds[id]?.health === 0)
             throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
@@ -1482,6 +1484,8 @@ export const useProductionStore = defineStore('production', {
       )
         return;
       const machines = useMachineStore();
+      // Keep the same weather as this step's irrigation, before the transaction awaits.
+      const factors = machines.renewableFactors;
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       let retired: string[] = [];
@@ -1517,13 +1521,10 @@ export const useProductionStore = defineStore('production', {
             materials.sources()
           );
         }
-        const energy =
-          sites.some((s) => s.factoryLayout === 1) ||
-          hasGridBattery(draft.production, sites) ||
-          regulatedPower(draft.production.lines)
-            ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
-            : undefined;
-        const efficiency = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
+        const energy = dispatchFactoryEnergy(
+          draft.production, sites, machines.disabledBuildingIds, factors
+        );
+        const efficiency = energy.gridEfficiency;
         const basePower = productionPower(machines.disabledBuildingIds, efficiency, energy);
         const foot =
           globalThis.scene?.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId)

@@ -123,7 +123,7 @@ export function siteLineMeshes(scene: Scene) {
       const path =
         line.kind === 'belt'
           ? terrainPath(points, 0.29)
-          : utilityPath(scene, line.kind, points, a, b, expanded);
+          : utilityPath(scene, line.kind, points, a, b, expanded, gasPipe(line) ? line.item : undefined);
       if (!path) continue;
       const meshes = installed(keyFor(line.id, line.kind, path), path, line.kind, line.id);
       const medium = gasPipe(line) ? line.item : line.kind;

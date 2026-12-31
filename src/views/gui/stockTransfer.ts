@@ -19,7 +19,7 @@ const MAX_TRANSFER = 240;
 
 export function useStockTransferLimits(
   stock: () => Record<string, number> | undefined,
-  free: () => number
+  free: (item: string) => number
 ) {
   const inventory = useInventoryStore();
   const carried = computed(() => {
@@ -33,7 +33,7 @@ export function useStockTransferLimits(
 
   function loadLimit(id: string) {
     if (id === 'dome_spore' && protectedSpores.value) return 0;
-    return Math.max(0, Math.min(carried.value[id] ?? 0, free(), MAX_TRANSFER));
+    return Math.max(0, Math.min(carried.value[id] ?? 0, free(id), MAX_TRANSFER));
   }
 
   function collectLimit(id: string) {

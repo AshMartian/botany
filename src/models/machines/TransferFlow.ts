@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { beltSourceAvailable } from './BeltSource';
 import { automationCapability } from './MachineAutomation';
 import { goalRoutes, type GoalRoute } from './GoalRoutes';
@@ -23,7 +24,7 @@ export function productionPower(
 ) {
   return (site: ProductionSite) => {
     if (disabled[site.id]) return 0;
-    if (site.blueprintId === PIPE) return 1;
+    if (site.blueprintId === PIPE || site.blueprintId === METHANE_GENERATOR.host) return 1;
     const delivered = energy?.siteEfficiency?.get(site.id);
     if (delivered !== undefined) return delivered;
     return [MAT, DOME, 'replicator_01', 'refinery_01', 'hauler_01'].includes(site.blueprintId) ||
@@ -159,14 +160,18 @@ export function transferFlow(
     )
       continue;
     if (gasPipe(l)) {
-      if (!power(a) || !power(b)) {
+      // Pressurized canisters can restart an empty grid. Only stored gas
+      // moves: the plant still requires electricity to produce the next unit.
+      const passive = b.blueprintId === METHANE_GENERATOR.host &&
+        !!energy?.disabled && !energy.disabled[a.id] && !energy.disabled[b.id];
+      if (!passive && (!power(a) || !power(b))) {
         m.status = 'Port offline';
         continue;
       }
       const list = pipes.get(l.from) ?? [];
       if (l.gasDirection !== 'reverse') list.push(l);
       pipes.set(l.from, list);
-      if (l.gasDirection !== 'forward') {
+      if (l.gasDirection !== 'forward' && b.blueprintId !== METHANE_GENERATOR.host) {
         const reverse = pipes.get(l.to) ?? [];
         reverse.push({ ...l, from: l.to, to: l.from });
         pipes.set(l.to, reverse);
@@ -301,6 +306,8 @@ export function transferFlow(
             sourceStock > Math.max(sourceNeeds, ...next.map((edge) => edge.reserve));
           paths.set(l.to, next);
           if (b.blueprintId === PIPE) continue;
+          const accepting = room(b) &&
+            automationCapability(b.blueprintId).manualAllows(b, state.units[b.id], item);
           const capacity = Math.min(
             ...next.map((edge) => {
               const meter = meters.get(edge.id)!;
@@ -313,13 +320,13 @@ export function transferFlow(
             if (m && !m.drive)
               m.status = !stocked
                 ? 'Waiting for ' + item
-                : !room(b)
+                : !accepting
                   ? 'Destination full'
                   : edge.split?.weight === 0
                     ? 'Outlet closed'
                     : 'Waiting for priority';
           }
-          if (stocked && room(b))
+          if (stocked && accepting)
             sinks.push({ capacity, path: next, receive: (n) => send(next, n) });
         }
       }

@@ -880,6 +880,7 @@ export function createProceduralBuilding(
       buildRefinery(root, palette);
       break;
     case 'moxie':
+    case 'methane_generator':
     case 'sabatier':
       buildAtmospheric(root, preset, palette);
       break;

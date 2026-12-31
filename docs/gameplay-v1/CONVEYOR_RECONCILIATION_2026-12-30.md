@@ -84,3 +84,11 @@ Vitest hoisting. The two-line cleanupView alias fixes the test initialization
 without changing real components or assertions. Exact merged-source reruns
 pass five watch tests, 46 grouped tests, types and lint. The rejected full-run
 log (3,265 other tests passed) remains separate from the corrected release.
+
+The shader-lighting main release is reconciled without retaining its obsolete
+standalone ship-position media query: the approved dock/ship components stay
+byte-identical, while shader fixes and notification ship avoidance remain.
+Astra reaffirmed Ready. Current-lock dependencies match exactly; types and
+78 merged tests pass. Thirty selected material/ore/haul/transfer modules are
+byte-identical to public 65ea85ab, allowing clearly attributed material trials
+during publication and separate final public HUD/reload checks afterward.

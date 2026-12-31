@@ -6,6 +6,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useMaterialQuote } from './useMaterialQuote';
 import ResidentFabCost from './ResidentFabCost.vue';
+import GridOutlook from './GridOutlook.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const props = defineProps<{ id: string; stack?: boolean }>();
@@ -65,6 +66,7 @@ const flow = computed(() => {
         <span>{{ rate }} kW max</span>
       </header>
     </template>
+    <GridOutlook v-if="stack && machines.isMachineEnabled(id)" :site-id="id" />
     <template v-if="!full && (stack || charge === undefined)">
       <span v-if="!stack">Store spare power to cover grid shortages.</span>
       <ResidentFabCost named :cost="cost" />

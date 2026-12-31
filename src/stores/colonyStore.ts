@@ -740,7 +740,13 @@ export const useColonyStore = defineStore('colony', {
         this.earn(1);
       }
     },
-    tick(sites: Site[], routes: Map<string, Circuit>, efficiency: number, surplus: number) {
+    tick(
+      sites: Site[],
+      routes: Map<string, Circuit>,
+      efficiency: number,
+      surplus: number,
+      generationKw?: ReadonlyMap<string, number>
+    ) {
       const d = this.data,
         changed: string[] = [];
       d.charge = Math.min(120, d.charge + Math.max(0, surplus));
@@ -823,6 +829,7 @@ export const useColonyStore = defineStore('colony', {
         routes,
         efficiency,
         production: useProductionStore().data,
+        generationKw,
         productionReady: useProductionStore().ready,
         disabled: d.disabled,
         stored: d.stored,

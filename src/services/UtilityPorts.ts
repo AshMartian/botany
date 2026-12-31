@@ -26,9 +26,15 @@ function seat(
   const root = scene.getTransformNodeByName('placed_' + site.id + '_root');
   const fallback = { depth: Math.max(0.14, radius * 0.56), height: wire ? 0.32 : 0.42 };
   if (!root) return fallback;
-  const key = [wire, expanded, Math.round(dx * 1000), Math.round(dz * 1000), site.rotation?.y].join(
-    '/'
-  );
+  const key = [
+    wire,
+    expanded,
+    Math.round(dx * 1000),
+    Math.round(dz * 1000),
+    site.rotation?.y,
+    site.position.x - root.position.x,
+    site.position.z - root.position.z,
+  ].join('/');
   const cache = casingCache.get(root) ?? new Map<string, Seat>();
   const saved = cache.get(key);
   if (saved) return saved;
@@ -129,8 +135,24 @@ export function utilityPath(
   anchors: Point2[],
   a: ProductionSite,
   b: ProductionSite,
-  expanded: (id: string) => boolean = () => false
+  expanded: (id: string) => boolean = () => false,
+  gas?: string
 ) {
+  // The Sabatier plant has two product pipes to the same generator.
+  // Seat them on separate sockets rather than drawing one over the other.
+  if (
+    kind === 'pipe' &&
+    b.blueprintId === 'methane_generator_01' &&
+    (gas === 'methane' || gas === 'oxygen')
+  ) {
+    const lane = (gas === 'oxygen' ? 0.21 : -0.21) / Math.max(1, distance(a.position, b.position));
+    const x = lane * (b.position.z - a.position.z),
+      z = -lane * (b.position.x - a.position.x);
+    const shift = <P extends Point2>(p: P) => ({ ...p, x: p.x + x, z: p.z + z });
+    anchors = anchors.map(shift);
+    a = { ...a, position: shift(a.position) };
+    b = { ...b, position: shift(b.position) };
+  }
   const wire = kind === 'wire',
     hose = kind === 'hose',
     points = anchors.slice();
