@@ -56,6 +56,7 @@ export async function runColonyScenario(scenario, options = {}) {
         ? 'Prepared colony feature test; no progression claim'
         : 'Fresh-save input playtest',
     setup: {
+      terrain: scenario.terrain ?? 'natural',
       location: scenario.location ?? null,
       layout: scenario.layout ?? [],
       inventory: scenario.inventory ?? {},
@@ -91,6 +92,15 @@ export async function runColonyScenario(scenario, options = {}) {
     if (!options['prior-report']) throw Error('Resume requires --prior-report');
     const previous = JSON.parse(await fs.readFile(continuation.report, 'utf8'));
     retainedStorage = JSON.parse(await fs.readFile(continuation.save, 'utf8'));
+    // Isolated QA ports are interchangeable; browser storage is origin-scoped.
+    // Preserve every saved record while restoring the one local QA origin.
+    const targetOrigin = new URL(publicUrl ?? `http://127.0.0.1:${options.port ?? 4192}`).origin;
+    const localOrigins = retainedStorage.origins.filter((o) =>
+      ['127.0.0.1', 'localhost'].includes(new URL(o.origin).hostname)
+    );
+    const originMapping =
+      localOrigins.length === 1 ? { from: localOrigins[0].origin, to: targetOrigin } : undefined;
+    if (originMapping) localOrigins[0].origin = targetOrigin;
     Object.assign(aliases, previous.aliases);
     report.setup.continuation = {
       ...continuation,
@@ -98,6 +108,7 @@ export async function runColonyScenario(scenario, options = {}) {
       reportSha256: hash(await fs.readFile(continuation.report)),
       newGrants: 0,
       newStructures: 0,
+      originMapping,
     };
   }
   const abort = (reason) => {
@@ -280,48 +291,84 @@ export async function runColonyScenario(scenario, options = {}) {
     // pointer input so the selected model stays visible beside its controls.
     await page.getByTestId('building-inspector').waitFor({ state: 'visible' });
     for (let step = 0; step < (touch ? 12 : 6); step++) {
-      const pan = await page.evaluate(async ({ id, touch }) => {
-        const b = window.__colonyStores().get('building');
-        const site = b.placedBuildings.find((s) => s.id === id);
-        const s = window.scene,
-          c = s.activeCamera;
-        const V = c.position.constructor,
-          M = s.getTransformMatrix().constructor;
-        const viewport = c.viewport.toGlobal(innerWidth, innerHeight);
-        const point = V.Project(
-          new V(site.position.x, site.position.y + 1, site.position.z),
-          M.Identity(),
-          c.getTransformationMatrix(),
-          viewport
-        );
-        const width =
-          typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
-        let left = viewport.x, top = viewport.y, right = left + width, bottom = innerHeight;
-        if (touch) {
-          const panel = document.querySelector('[data-testid="building-inspector"]').getBoundingClientRect();
-          if (panel.width > innerWidth * 0.6) bottom = Math.min(bottom, panel.top);
-          else if (panel.x > left) right = Math.min(right, panel.x);
-        }
-        const targetX = (left + right) / 2, targetY = top + (bottom - top) * 0.55;
-        const dx = Math.max(-150, Math.min(150, targetX - point.x));
-        const dy = Math.max(-150, Math.min(150, targetY - point.y));
-        const clear = (x, y) => {
-          const offsets = touch ? [[0, 0], [-16, -16], [16, 16]] : [[0, 0]];
-          return offsets.every(([ox, oy]) => !!document.elementFromPoint(x + ox, y + oy)?.closest('[data-testid="world-ground"]'));
-        };
-        if (touch) {
-          // Use a real, unobscured two-finger pan above the bottom sheet.
-          const xs = dx < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.2, 0.35, 0.5, 0.65];
-          const ys = dy < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.35, 0.5, 0.65, 0.8];
-          for (const fx of xs) for (const fy of ys) {
-            const x = left + (right - left) * fx, y = top + (bottom - top) * fy;
-            if (!clear(x, y)) continue;
-            for (const scale of [1, 0.5, 0.25, 0.125]) if (clear(x + dx * scale, y + dy * scale))
-              return { x, y, dx: dx * scale, dy: dy * scale, error: Math.hypot(targetX - point.x, targetY - point.y), clear: true };
+      const pan = await page.evaluate(
+        async ({ id, touch }) => {
+          const b = window.__colonyStores().get('building');
+          const site = b.placedBuildings.find((s) => s.id === id);
+          const s = window.scene,
+            c = s.activeCamera;
+          const V = c.position.constructor,
+            M = s.getTransformMatrix().constructor;
+          const viewport = c.viewport.toGlobal(innerWidth, innerHeight);
+          const point = V.Project(
+            new V(site.position.x, site.position.y + 1, site.position.z),
+            M.Identity(),
+            c.getTransformationMatrix(),
+            viewport
+          );
+          const width =
+            typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
+          let left = viewport.x,
+            top = viewport.y,
+            right = left + width,
+            bottom = innerHeight;
+          const panel = document
+            .querySelector('[data-testid="building-inspector"]')
+            ?.getBoundingClientRect();
+          const bottomPanel = panel && panel.width > innerWidth * 0.6;
+          if (bottomPanel) {
+            top = Math.max(top, 72);
+            bottom = Math.min(bottom, panel.top);
+          } else if (touch && panel?.x > left) right = Math.min(right, panel.x);
+          const targetX = (left + right) / 2;
+          const targetY = bottomPanel && !touch ? (top + bottom) / 2 : top + (bottom - top) * 0.55;
+          const dx = Math.max(-150, Math.min(150, targetX - point.x));
+          const dy = Math.max(-150, Math.min(150, targetY - point.y));
+          const clear = (x, y) => {
+            const offsets = touch
+              ? [
+                  [0, 0],
+                  [-16, -16],
+                  [16, 16],
+                ]
+              : [[0, 0]];
+            return offsets.every(
+              ([ox, oy]) =>
+                !!document.elementFromPoint(x + ox, y + oy)?.closest('[data-testid="world-ground"]')
+            );
+          };
+          if (touch) {
+            // Use a real, unobscured two-finger pan above the bottom sheet.
+            const xs = dx < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.2, 0.35, 0.5, 0.65];
+            const ys = dy < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.35, 0.5, 0.65, 0.8];
+            for (const fx of xs)
+              for (const fy of ys) {
+                const x = left + (right - left) * fx,
+                  y = top + (bottom - top) * fy;
+                if (!clear(x, y)) continue;
+                for (const scale of [1, 0.5, 0.25, 0.125])
+                  if (clear(x + dx * scale, y + dy * scale))
+                    return {
+                      x,
+                      y,
+                      dx: dx * scale,
+                      dy: dy * scale,
+                      error: Math.hypot(targetX - point.x, targetY - point.y),
+                      clear: true,
+                    };
+              }
           }
-        }
-        return { x: targetX, y: targetY, dx, dy, error: Math.hypot(targetX - point.x, targetY - point.y), clear: clear(targetX, targetY) };
-      }, { id, touch });
+          return {
+            x: targetX,
+            y: targetY,
+            dx,
+            dy,
+            error: Math.hypot(targetX - point.x, targetY - point.y),
+            clear: clear(targetX, targetY),
+          };
+        },
+        { id, touch }
+      );
       if (pan.error < 25) break;
       if (!pan.clear) throw Error('Inspection camera pan is covered by another control');
       await drag(pan.x, pan.y, pan.dx, pan.dy, true);
@@ -368,37 +415,40 @@ export async function runColonyScenario(scenario, options = {}) {
     await market.waitFor({ state: 'hidden' });
     const prior = await state();
     // Projection reads the live camera; the actual pick, quote and payment use UI input.
-    const project = () => page.evaluate(
-      async ({ anchor, x, z }) => {
-        const Vector3 = window.scene.activeCamera.position.constructor;
-        const Matrix = window.scene.getTransformMatrix().constructor;
-        const W = (await import('/src/models/terrain/WorldManager.ts')).default;
-        const enginePoint = W.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));
-        enginePoint.x += x;
-        enginePoint.z += z;
-        const ground = window.terrainManager.sampleHeightAtEngine(enginePoint.x, enginePoint.z);
-        if (!ground) throw Error('Requested placement terrain is not loaded');
-        enginePoint.y = ground.y;
-        const s = window.scene,
-          e = s.getEngine(),
-          c = s.activeCamera;
-        const projected = Vector3.Project(
-          enginePoint,
-          Matrix.Identity(),
-          s.getTransformMatrix(),
-          c.viewport.toGlobal(e.getRenderWidth(), e.getRenderHeight())
-        );
-        const canvas = e.getRenderingCanvas().getBoundingClientRect();
-        return {
-          x: canvas.x + (projected.x * canvas.width) / e.getRenderWidth(),
-          y: canvas.y + (projected.y * canvas.height) / e.getRenderHeight(),
-        };
-      },
-      { anchor, x, z }
-    );
-    const clear = point => page.evaluate(
-      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'), point
-    );
+    const project = () =>
+      page.evaluate(
+        async ({ anchor, x, z }) => {
+          const Vector3 = window.scene.activeCamera.position.constructor;
+          const Matrix = window.scene.getTransformMatrix().constructor;
+          const W = (await import('/src/models/terrain/WorldManager.ts')).default;
+          const enginePoint = W.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));
+          enginePoint.x += x;
+          enginePoint.z += z;
+          const ground = window.terrainManager.sampleHeightAtEngine(enginePoint.x, enginePoint.z);
+          if (!ground) throw Error('Requested placement terrain is not loaded');
+          enginePoint.y = ground.y;
+          const s = window.scene,
+            e = s.getEngine(),
+            c = s.activeCamera;
+          const projected = Vector3.Project(
+            enginePoint,
+            Matrix.Identity(),
+            s.getTransformMatrix(),
+            c.viewport.toGlobal(e.getRenderWidth(), e.getRenderHeight())
+          );
+          const canvas = e.getRenderingCanvas().getBoundingClientRect();
+          return {
+            x: canvas.x + (projected.x * canvas.width) / e.getRenderWidth(),
+            y: canvas.y + (projected.y * canvas.height) / e.getRenderHeight(),
+          };
+        },
+        { anchor, x, z }
+      );
+    const clear = (point) =>
+      page.evaluate(
+        ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
+        point
+      );
     let point = await project();
     if (touch && !(await clear(point))) {
       await activate(ui.getByRole('button', { name: 'Center on player', exact: true }));
@@ -415,11 +465,19 @@ export async function runColonyScenario(scenario, options = {}) {
     if (touch) await page.touchscreen.tap(point.x, point.y);
     else await page.mouse.click(point.x, point.y);
     for (let i = 0; i < Math.abs(turns); i++)
-      await activate(ui.getByRole('button', { name: turns > 0 ? 'Rotate right' : 'Rotate left', exact: true }));
+      await activate(
+        ui.getByRole('button', { name: turns > 0 ? 'Rotate right' : 'Rotate left', exact: true })
+      );
     const button = ui.getByTestId('world-place');
     await button.waitFor({ state: 'visible' });
     // The terrain/clearance quote may finish after the ground tap returns.
-    await page.waitForFunction(() => document.querySelector('[data-testid="world-place"]')?.matches(':enabled'), null, { timeout: 10000 }).catch(() => {});
+    await page
+      .waitForFunction(
+        () => document.querySelector('[data-testid="world-place"]')?.matches(':enabled'),
+        null,
+        { timeout: 10000 }
+      )
+      .catch(() => {});
     if (!(await button.isEnabled()))
       throw Error('Placement rejected; inspect preview costs, terrain and clearance');
     await activate(button);
@@ -573,6 +631,17 @@ export async function runColonyScenario(scenario, options = {}) {
     });
     await context.tracing.start({ screenshots: true, snapshots: true });
     page = await context.newPage();
+    if (scenario.terrain === 'flat') {
+      const raw = Buffer.alloc(128 * 128 * 2);
+      for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, i * 2);
+      await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+        route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+      );
+      log('seed-flat-terrain', {
+        rawHeight: 32768,
+        scope: 'Declared fixture; not planetary terrain acceptance',
+      });
+    }
     page.setDefaultTimeout(30_000);
     // Cold isolated Vite optimizers can take over two minutes on a busy host.
     // This only affects loading the game, never the scenario's real-time play budget.
@@ -600,11 +669,14 @@ export async function runColonyScenario(scenario, options = {}) {
         throw Error('Public game must identify a clean release');
     }
     if (scenario.location && !continuation) {
-      await page.addInitScript(({latitude,longitude})=>{
-        if(!localStorage.getItem('playerGlobalPosition'))
-          localStorage.setItem('playerGlobalPosition', JSON.stringify({
-            position:{x:(longitude+180)/360,z:(90-latitude)/180}
-          }));
+      await page.addInitScript(({ latitude, longitude }) => {
+        if (!localStorage.getItem('playerGlobalPosition'))
+          localStorage.setItem(
+            'playerGlobalPosition',
+            JSON.stringify({
+              position: { x: (longitude + 180) / 360, z: (90 - latitude) / 180 },
+            })
+          );
       }, scenario.location);
       log('seed-location', scenario.location);
     }

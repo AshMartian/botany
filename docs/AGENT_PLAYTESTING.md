@@ -35,6 +35,9 @@ storage and aliases, skips new fixture grants and structures, and exposes
 `qa.resumed`. The scenario must retain paid work and finite depletion instead
 of blindly repeating earlier commands. Keep failed runs and original source
 identities; a continuation is a new result, not a replacement for a failure.
+The runner maps a single saved loopback origin to the selected QA port and records
+that mapping; saved database contents remain unchanged. Retain any declared
+terrain assistance when continuing a prepared terrain fixture.
 
 Choose a different site with `--latitude=70 --longitude=30`. Latitude is north-positive in [-90,90], longitude is east-positive in [-180,180). The runner translates this into the game's normalized saved landing address before pressing Play. World dimensions and polar projections come from the game. Placement offsets use local terrain-chart metres relative to arrival, rather than degrees or orbital-map pixels. Yaw is degrees about the up axis. This permits polar and seam tests without treating latitude as physical distance.
 
@@ -48,6 +51,8 @@ Choose a different site with `--latitude=70 --longitude=30`. Latitude is north-p
 Fresh scenarios must use the atlas UI to travel. Its transfer is currently a prototype player action, and should be recorded as such. For long funded campaigns and exact-save continuations, retain `scripts/playtest-progression.mjs`, `scripts/qa/fresh-automation.mjs` and `scripts/qa/late-game.mjs`; do not replace their economy and conservation evidence with a fixture.
 
 Fixture setup bypasses costs, placement validation and progression locks. It does **not** verify that a player can construct that layout. Test construction through `qa.place` or the normal build UI separately, including rejected placement, costs and correction. No hidden grants, direct store writes, teleport, clock replacement or injected simulation ticks are allowed after setup. The runner blocks developer debug mutations and permits trusted atlas UI travel during play. That guard is diagnostic, not a security sandbox: review the scenario source and trace for direct imports or other mutations before accepting a fresh-save claim.
+
+A fixture may declare `terrain: 'flat'` for repeatable clearance checks. The runner replaces incoming RAW terrain with a constant height before loading the scene and records that assistance. Omit it for natural planetary terrain. Fresh scenarios reject this option; a flat fixture cannot establish natural-site suitability.
 
 ## Write a scenario
 

@@ -188,7 +188,7 @@ const marked = computed(
 
 <template>
   <section
-    v-if="production.ready && (reserve || successor)"
+    v-if="production.ready && !data.units[id]?.mine && (reserve || successor)"
     class="quarry"
     data-testid="quarry-panel"
   >

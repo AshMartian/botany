@@ -1,5 +1,7 @@
 import { startColonyLighting } from './ColonyLighting';
 import { sceneGroundNavigation } from './RoverService';
+import { mineWorldPoint, mineRigClear, mineLiftRouteIssue } from './MineNavigation';
+import { startMineLifts } from './MineLiftView';
 import { startWeather } from './PlanetWeather';
 import { useBorerStore } from '@/stores/borerStore';
 import { postRenderTask } from './PostRenderTask';
@@ -41,6 +43,7 @@ export async function reconcileBeforeTick(room?: RoomOwner) {
 }
 
 export function startIrrigation(scene: Scene) {
+  startMineLifts(scene);
   const buildings = useBuildingStore();
   const machines = useMachineStore();
   const colony = useColonyStore();
@@ -81,6 +84,11 @@ export function startIrrigation(scene: Scene) {
               excavate: (site, ledger) => excavation.automateWork(site, ledger, true),
               mobileDrill: true,
               localRigGround: (height) => sceneGroundNavigation(scene, true, () => height).ground,
+              minePoint: mineWorldPoint,
+              rigClear: (point, height) => mineRigClear(scene, point, height),
+              mineLiftClear: (site, state) => mineLiftRouteIssue(scene, site, state),
+              extendMineLift: (site, state, from, to) =>
+                excavation.extendMineLift(site, state, from, to),
               mineOre: (site, ledger) => excavation.mineOre(site, ledger, true),
             }),
             'colony',
