@@ -1,6 +1,6 @@
 # Pioneer flight UI audit · 31 December 2026
 
-**Independent Astra verdict: Pass.** The separate auditor reviewed normal-input captures, reports, code and new files. It stayed read-only and ran no second browser. One QA owner operated all trials. Final follow-ups appear below. The candidate includes local main `b16831df`; source hashes and dirty state are in each run's provenance.
+**Independent Astra verdict: Pass.** The separate auditor reviewed normal-input captures, reports, code and new files. It stayed read-only and ran no second browser. One QA owner operated all trials. Final follow-ups appear below. The candidate includes local main `9e20d763`; source hashes and dirty state are in each run's provenance.
 
 ## Evidence
 
@@ -77,7 +77,18 @@ Return-04's first Autoland attempt at about 4 km did not engage; its second at 2
 
 Keyboard focus through every picker state, physical-device ergonomics, gamepad input and a complete fresh-save orbital economy remain unverified. Construction Move/undo/redo and settings confirmations were not changed and are inapplicable. The first view remains fitted path/key, immediate values/shortage, command, then optional assumptions. Manual flight retains the ship, left stick, right propulsion/roll and direct takeover.
 
-
-## Final independent confirmation
+## Earlier flight and camera confirmation
 
 Astra confirmed Pass after the bounded follow-ups. Native click-03 passed 8/8: one trusted click during a periodic save made one service call and entered braking about 44 ms later. Camera-02 passed 16/16: the full hull stays above the HUD in all three views and both mobile orientations; signed pitch crossing causes no camera flip, and the stick returns to neutral. Cancellation and ownership checks remain intact. No demonstrated release blocker remains.
+
+## Combined landmark integration confirmation
+
+**Independent Astra verdict: Pass.** The newer atlas labels exposed two issues in map-03/04: a place name touched Pe, and both paths disappeared during repeated refreshes despite the meshes existing. The failed evidence is retained. The layer now updates fixed, bounded GPU buffers and keeps its materials alive; it hides inactive paths and disposes resources only on teardown. Automatic names remain in the ground/arrival atlas and surface survey, while the piloted globe gives the coast, planned burn and apsides priority.
+
+Astra verified frozen hashes OrbitalMap `1a2666814b81` and FlightTrajectoryLayer `8786f42cba62`, then reviewed map-05 desktop and map-06 landscape/portrait captures. Both paths remained visible in all 15 spaced repeat samples, in addition to the three initial previews. Ship, Ap and Pe are clear. Close returns to flight without an extra action. Desktop passed 11/11. The touch run completed with 15/15 including reload after the independent capture review. The earlier inventory, three whys and input counts stand. No remaining visual blocker was observed.
+
+## Circularization command confirmation
+
+**Independent Astra verdict: Pass.** The first Circularize attempt coincided with a periodic save and did not activate. The service now retains one selected command behind that known save, coalesces duplicate requests, recomputes eligibility and rejects stale ownership, cancellation or failed saves. The funded action stays available during checkpoints. While a command waits, the picker locks and the same action becomes Cancel maneuver; this is one optional cancellation click, without a new control or required step. Active guidance owns the displayed forecast.
+
+Astra reviewed Circularize-02: one trusted click during the save made one service call, then activated 636 ms later. It used 0.185 percentage points of fuel, reduced eccentricity from 0.015789 to 0.006666, returned to manual zero-throttle coast and retained the corrected orbit on reload. QA logged all 12 checks before report cleanup; ten were available at the independent review's last read. The final pending Cancel label loaded after the native component request, so that label/cancellation path relies on held-promise component and service-generation regressions rather than a native capture. The prior inventory stands. No remaining demonstrated blocker was found.

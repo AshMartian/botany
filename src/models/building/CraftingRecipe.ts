@@ -7,6 +7,8 @@ import { IInventoryItem } from '@/models/inventory/InventoryItem';
 import {
   Soil,
   SoySeed,
+  Nutrients,
+  Food,
   Biomass,
   MyceliumCulture,
   DomeSpore,
@@ -63,6 +65,8 @@ export type CraftableItemId =
   | 'regolith'
   | 'soil'
   | 'soy_seed'
+  | 'nutrients'
+  | 'food'
   | 'biomass'
   | 'mycelium_culture'
   | 'dome_spore'
@@ -198,6 +202,10 @@ export function createCraftedItem(outputItemId: CraftableItemId, quantity = 1): 
       return new Water(safeQuantity).serialize();
     case 'soy_seed':
       return new SoySeed(safeQuantity).serialize();
+    case 'nutrients':
+      return new Nutrients(safeQuantity).serialize();
+    case 'food':
+      return new Food(safeQuantity).serialize();
     case 'biomass':
       return new Biomass(safeQuantity).serialize();
     case 'soil':
@@ -624,6 +632,41 @@ const STARTER_RECIPES: ICraftingRecipe[] = [
     outputItemId: 'methane',
     outputQuantity: 1,
     tags: ['Gas', 'Fuel', 'Recycling'],
+  },
+  ...(['Biomass', 'Food'] as const).map(
+    (feed): ICraftingRecipe => ({
+      id: feed === 'Food' ? 'digest_soy_food' : 'digest_crop_residue',
+      name: 'Digest ' + feed.toLowerCase(),
+      description: 'Use water to turn ' + feed.toLowerCase() + ' into nutrients and methane.',
+      category: 'terraforming',
+      tier: 2,
+      inputs: { [feed]: 1, Water: 1 },
+      outputItemId: 'nutrients',
+      outputQuantity: 1,
+      byproducts: { methane: 1 },
+      factoryBay: 'mill',
+      poweredOnly: true,
+      requiresFactory: true,
+      requiresBuildingId: 'industrial_factory_01',
+      batchPowerKw: 4,
+      tags: ['Gas', 'Methane', 'Recycling', 'Compost'],
+    })
+  ),
+  {
+    id: 'enrich_soil',
+    name: 'Enrich regolith',
+    description: 'Combine regolith and nutrients for two portions of garden soil.',
+    category: 'terraforming',
+    tier: 2,
+    inputs: { Regolith: 1, Nutrients: 1 },
+    outputItemId: 'soil',
+    outputQuantity: 2,
+    factoryBay: 'mill',
+    poweredOnly: true,
+    requiresFactory: true,
+    requiresBuildingId: 'industrial_factory_01',
+    batchPowerKw: 2,
+    tags: ['Soil', 'Recycling', 'Compost'],
   },
   {
     id: 'mix_slag_concrete', name: 'Mix Slag Concrete',

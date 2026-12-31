@@ -17,6 +17,38 @@ export class SoySeed extends Resource {
   }
 }
 
+export class Nutrients extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'nutrients',
+      name: 'Nutrients',
+      quantity,
+      stackable: true,
+      maxStackSize: 30,
+      iconPath: '/resources/graphics/textures/items/nutrients.svg',
+    });
+  }
+  override getDescription() {
+    return 'Mix with regolith in a Soil Reclaimer for double soil.';
+  }
+}
+
+export class Food extends Resource {
+  constructor(quantity = 1) {
+    super({
+      id: 'food',
+      name: 'Food',
+      quantity,
+      stackable: true,
+      maxStackSize: 30,
+      iconPath: '/resources/graphics/textures/items/food.svg',
+    });
+  }
+  override getDescription() {
+    return 'Stock a restaurant or grocery. Send surplus meals to a Bio Digester.';
+  }
+}
+
 export class Biomass extends Resource {
   constructor(quantity = 1) {
     super({

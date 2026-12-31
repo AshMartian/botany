@@ -254,6 +254,7 @@ export function researchers(population: Population) {
   return population.residents.filter(
     (r) =>
       r.home &&
+      !r.meal &&
       r.bed >= 0 &&
       Math.min(r.nutrition, r.hydration, r.energy) >= 10 &&
       schedule(r, population.clock).task !== 'rest'
@@ -425,12 +426,15 @@ function feedBranches(domes: Map<string, ProductionSite>, beds: Biosphere['beds'
   for (const [bed, change] of changes) bed.nutrients += change;
 }
 
+export const AWAIT_NUTRIENTS = 'Waiting for nutrients';
+
 export function advanceBiology(
   state: ProductionState,
   sites: readonly ProductionSite[],
   powered: (site: ProductionSite) => number,
   origin: Point2,
-  population?: Population & WaterTable & { atmosphere?: Atmosphere }
+  population?: Population & WaterTable & { atmosphere?: Atmosphere },
+  nutrientInlets?: ReadonlySet<string>
 ) {
   const stations = sites.filter((s) => bioStations.includes(s.blueprintId));
   if (!stations.length && !state.biology) return;
@@ -506,15 +510,21 @@ export function advanceBiology(
     }
     if (type === COMPOSTER) {
       if (!stock.regolith) unit.status = stock.soil ? 'Soil ready' : 'Load regolith';
-      else if (!stock.biomass && b.waste < 1) unit.status = 'Add biomass or wait for waste';
+      else if (!stock.nutrients && !stock.biomass && nutrientInlets?.has(id))
+        unit.status = AWAIT_NUTRIENTS;
+      else if (!stock.nutrients && !stock.biomass && b.waste < 1)
+        unit.status = 'Load nutrients or biomass, or wait for waste';
       else {
         unit.status = 'Reclaiming soil';
         if (++unit.progress >= 8) {
-          // Explicitly loaded crop residue replaces one unit of shared habitat waste.
-          if (stock.biomass) stock.biomass--;
+          // Concentrated nutrients double the yield. Use only one source of
+          // organic material, leaving the shared habitat reserve for last.
+          const enriched = !!stock.nutrients;
+          if (enriched) stock.nutrients--;
+          else if (stock.biomass) stock.biomass--;
           else b.waste--;
           stock.regolith--;
-          stock.soil = (stock.soil ?? 0) + 1;
+          stock.soil = (stock.soil ?? 0) + (enriched ? 2 : 1);
           unit.status = 'Soil ready';
           unit.progress = 0;
         }

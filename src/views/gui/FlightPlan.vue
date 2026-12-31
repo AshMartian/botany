@@ -6,7 +6,7 @@
       label="Maneuver"
       :model-value="selected"
       :options="options"
-      :disabled="ship.mode === 'autopilot'"
+      :disabled="ship.mode === 'autopilot' || engaging"
       @update:model-value="choose"
     />
     <dl class="flight-values">
@@ -42,13 +42,13 @@
       {{ percent(ship.fuel) }}
     </p>
     <button
-      v-if="ship.mode === 'autopilot'"
+      v-if="ship.mode === 'autopilot' || engaging"
       class="plan-action"
       @click="service()?.setAutopilot(false)"
     >
-      Take manual control
+      {{ ship.mode === 'autopilot' ? 'Take manual control' : 'Cancel maneuver' }}
     </button>
-    <button v-else class="plan-action" :disabled="!plan.feasible || ship.busy" @click="engage">
+    <button v-else class="plan-action" :disabled="!plan.feasible" @click="engage">
       {{
         selected === 'launch'
           ? 'Launch to orbit'
@@ -128,7 +128,7 @@ import IconSelect, { type IconSelectValue } from './IconSelect.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { getPersonalStarship } from '@/services/PersonalStarship';
 import type { usePioneerFlightPlan } from './usePioneerFlightPlan';
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 const props = defineProps<{ flightPlan: ReturnType<typeof usePioneerFlightPlan> }>();
 const selected = computed(() => props.flightPlan.selected.value);
 const snapshot = computed(() => props.flightPlan.snapshot.value);
@@ -136,6 +136,7 @@ const telemetry = computed(() => props.flightPlan.telemetry.value);
 const plan = computed(() => props.flightPlan.plan.value);
 const prediction = computed(() => props.flightPlan.prediction.value);
 const ship = useStarshipStore();
+const engaging = ref(false);
 const service = () => getPersonalStarship();
 const options = [
   { value: 'launch', label: 'Launch to orbit' },
@@ -154,8 +155,14 @@ function altitude(value: number | null) {
   return Math.abs(value) >= 1000 ? `${(value / 1000).toFixed(2)} km` : `${value.toFixed(0)} m`;
 }
 async function engage() {
-  props.flightPlan.refresh();
-  await service()?.executeManeuver(selected.value);
+  if (engaging.value) return;
+  engaging.value = true;
+  try {
+    props.flightPlan.refresh();
+    await service()?.executeManeuver(selected.value);
+  } finally {
+    engaging.value = false;
+  }
 }
 function revealDetails(event: Event) {
   const details = event.currentTarget as HTMLDetailsElement;

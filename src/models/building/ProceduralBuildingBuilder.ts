@@ -906,6 +906,10 @@ export function createProceduralBuilding(
       break;
     case 'terrain_pad':
     case 'rover_pad':
+    case 'restaurant':
+    case 'grocery':
+    case 'freezer':
+    case 'digester':
     case 'storage_depot':
     case 'water_tank':
     case 'hydroponics':

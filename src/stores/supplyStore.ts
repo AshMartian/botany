@@ -1,3 +1,4 @@
+import { availableRations } from '@/services/Dining';
 import { orderFor } from '@/models/machines/QuarryOrders';
 import { defineStore } from 'pinia';
 import { useBuildingStore } from './buildingStore';
@@ -35,8 +36,17 @@ export const useSupplyStore = defineStore('supply', {
     sources(): SupplySource[] {
       return supplySources(supplyWorld());
     },
+    food(): ReturnType<typeof availableRations> {
+      const machines = useMachineStore();
+      return availableRations(
+        useColonyStore().data,
+        useBuildingStore().placedBuildings,
+        useProductionStore().data,
+        (s) => machines.powerDispatch.siteEfficiency?.get(s.id) ?? machines.powerGridStats.efficiency
+      );
+    },
     reserves(): ReturnType<typeof storedRunway> {
-      return storedRunway(supplyWorld());
+      return storedRunway({ ...supplyWorld(), food: this.food.total });
     },
     replacements(): Array<{ source: SupplySource; point: ReplacementSuggestion | undefined }> {
       const world = supplyWorld();

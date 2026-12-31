@@ -68,7 +68,7 @@
 import { computed, ref } from 'vue';
 import { siteSolar, SOL_SECONDS } from '@/models/MarsClimate';
 import { useColonyStore } from '@/stores/colonyStore';
-import { type Resident, type CrewPower, supplied, SOL, duties, schedule, solTime, swapRole } from '@/services/Residents';
+import { type Resident, type CrewPower, supplied, MEAL_RETURN, SOL, duties, schedule, solTime, swapRole } from '@/services/Residents';
 const props = defineProps<{ home?: string; powered: CrewPower }>();
 const colony = useColonyStore(),
   data = colony.data;
@@ -118,6 +118,16 @@ async function change(r: Resident) {
 }
 function current(r: Resident) {
   if (!r.home) return 'Displaced';
+  if (r.meal) {
+    const elapsed = data.clock - r.meal.started;
+    if (r.meal.takeaway)
+      return !r.meal.served
+        ? 'To grocery'
+        : elapsed < MEAL_RETURN
+          ? 'Taking food home'
+          : 'Eating at home';
+    return !r.meal.served ? 'To restaurant' : elapsed < MEAL_RETURN ? 'Dining' : 'Returning home';
+  }
   if (!supplied(props.powered, r.home)) return 'Power outage';
   const { task, active, phase } = schedule(r, data.clock);
   if (task === 'patrol') return duties.patrol;

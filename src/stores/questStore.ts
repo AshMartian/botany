@@ -114,7 +114,7 @@ export const useQuestStore = defineStore('quests', {
         sites,
         data.disabled,
         data.stored,
-        data.food,
+        useSupplyStore().food.admission,
         machines.powerGridStats.efficiency,
         production.data.biology
       );
@@ -132,7 +132,7 @@ export const useQuestStore = defineStore('quests', {
       const powerShort = machines.powerGridStats.efficiency < 1;
       const living = livingObjectives();
       const arrived = data.settlers > 0 || data.nextResident > 1;
-      const reserve = tankLitres >= 2 && data.food >= 1;
+      const reserve = tankLitres >= 2 && support.food >= 1;
       const stored = Math.max(
         0,
         ...sites

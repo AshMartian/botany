@@ -54,7 +54,11 @@ export function beltItem(state: ProductionState, line: SiteLine, destination: Pr
 
   if (!line.auto) return line.item;
   return Object.keys(state.units[line.from]?.stock ?? {})
-    .sort()
+    .sort((a, b) => {
+      const first = destination.blueprintId === 'soil_reclaimer_01' ? 'nutrients'
+        : source?.blueprintId === 'hydroponics_01' && destination.blueprintId !== 'digester_01' ? 'food' : '';
+      return Number(b === first) - Number(a === first) || (a < b ? -1 : a > b ? 1 : 0);
+    })
     .find((item) => {
       const limits = beltLimits(state, { ...line, item }, goalRoutes(state), source);
       return (
@@ -178,7 +182,9 @@ export function transferFlow(
     const cargoLine = l.auto ? { ...l, item: selected } : l;
     if (!l.auto && !beltAccepts(b.blueprintId, selected)) continue;
     const dedicated = energy && (a.factoryLayout === 1 || b.factoryLayout === 1);
-    if (dedicated ? !energy.line(l.id) : grid <= 0 || !power(a) || !power(b)) {
+    if ((dedicated ? !energy.line(l.id) : grid <= 0 || !power(a) || !power(b)) ||
+        (a.blueprintId === 'freezer_01' && !power(a)) ||
+        (b.blueprintId === 'freezer_01' && !power(b))) {
       m.status = 'Off · check grid and ports';
       continue;
     }

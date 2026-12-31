@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { SOY_POTS, SOY_SECONDS, newSoyTray, soySlots } from '@/models/biology/Soy';
+import { useColonyStore } from '@/stores/colonyStore';
+import { foodReserve, SOY_POTS, SOY_SECONDS, newSoyTray, soySlots } from '@/models/biology/Soy';
 import { soyCups, soyStage } from '@/models/biology/SoyView';
 import { ringSlots } from '@/models/biology/HomePlanters';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -53,9 +54,14 @@ const harvest = computed(() =>
     tray.value.lastSeeds + (tray.value.lastReplanted ? ' replanted' : ' seeds saved'),
   ].join(' · ')
 );
+const colony = useColonyStore();
+const surplus = computed(() => Math.max(0, Math.floor(colony.data.food) - foodReserve(colony.data.settlers)));
+const output = computed(() => production.data.units[props.id]?.stock);
+const biomass = computed(() => tray.value.biomass + (output.value?.biomass ?? 0));
 const collect = computed(() =>
   [
-    tray.value.biomass && tray.value.biomass + ' biomass',
+    biomass.value && biomass.value + ' biomass',
+    output.value?.food && output.value.food + ' food',
     tray.value.savedSeeds && tray.value.savedSeeds + ' seeds',
   ]
     .filter(Boolean)
@@ -182,9 +188,14 @@ async function toggle(e: Event) {
         / crop · O₂ to air</span
       >
     </div>
-    <button v-if="collect" type="button" :disabled="locked" @click="act(production.collectSoy)">
+    <div v-if="collect || surplus || tray.harvests" class="controls">
+      <button v-if="collect" type="button" :disabled="locked" @click="act(production.collectSoy)">
       <WorldBuildIcon name="collect" />Collect {{ collect }}
     </button>
+      <button :disabled="locked || !surplus" @click="act(production.packSoyFood)">
+        <ResourceItemIcon item="food" decorative />Pack 1 food · {{surplus}} spare
+      </button>
+    </div>
   </section>
   <details class="specialty">
     <summary>Specialty plants · {{ SOY_POTS - slots }} / {{ ringSlots.length }}</summary>
@@ -246,6 +257,7 @@ header span,
   width: 100%;
   max-width: 40px;
 }
+.soy button img,
 .cost img {
   width: 24px;
   height: 24px;
@@ -266,6 +278,7 @@ progress {
 }
 .soy button {
   justify-self: start;
+  min-height: 44px;
   font-weight: 600;
 }
 .soy .sow {

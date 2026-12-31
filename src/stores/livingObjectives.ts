@@ -1,4 +1,4 @@
-import { COMPOSTER, DOME, LAB, MAT, researchers, studies } from '@/models/biology/Biosphere';
+import { AWAIT_NUTRIENTS, COMPOSTER, DOME, LAB, MAT, researchers, studies } from '@/models/biology/Biosphere';
 import { validFlower } from '@/models/biology/FlowerGenes';
 import { useInventoryStore } from './inventoryStore';
 import { useBuildingStore } from './buildingStore';
@@ -90,13 +90,16 @@ export function livingObjectives(): QuestObjective[] {
           };
     }
     const loaded = !!units[recycler.id]?.stock.regolith;
-    const needsFeed = !units[recycler.id]?.stock.biomass && (bio?.waste ?? 0) < 1;
+    const stock = units[recycler.id]?.stock;
+    const waiting = units[recycler.id]?.status === AWAIT_NUTRIENTS;
+    const needsFeed = !stock?.nutrients && !stock?.biomass && (waiting || (bio?.waste ?? 0) < 1);
+    const feed = has('nutrients') ? 'nutrients' : has('biomass') ? 'biomass' : undefined;
     return {
       inspectId: recycler.id,
       section: 'biology-panel',
       cue: !loaded && has('regolith')
         ? 'regolith'
-        : loaded && powered && needsFeed && has('biomass') ? 'biomass' : undefined,
+        : loaded && powered && needsFeed ? feed : undefined,
       detail: !loaded
         ? has('regolith')
           ? 'Load 1 Regolith into the Soil Reclaimer.'
@@ -104,9 +107,13 @@ export function livingObjectives(): QuestObjective[] {
         : !powered
           ? 'Restore full power for the Soil Reclaimer.'
           : needsFeed
-            ? has('biomass')
-              ? 'Load 1 Biomass into the Soil Reclaimer.'
-              : 'Collect Biomass from a soy harvest or wait for habitat waste.'
+            ? feed === 'nutrients'
+              ? 'Load nutrients for double soil.'
+              : feed === 'biomass'
+                ? 'Load 1 Biomass into the Soil Reclaimer.'
+                : waiting
+                  ? 'Supply nutrients or pause the nutrient belt for habitat waste.'
+                  : 'Collect Biomass from a soy harvest or wait for habitat waste.'
             : 'Take 1 Soil after 8 powered seconds.',
     };
   };

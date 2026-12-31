@@ -130,14 +130,14 @@
             label="Pickup buffer"
             placeholder="Choose source"
             :disabled="routeLocked"
-            :options="endpointOptions"
+            :options="endpointOptions.map(o => ({ ...o, disabled: servesMeals(o.blueprintId) }))"
           />
           <IconSelect
             v-model="destinationId"
             label="Drop-off buffer"
             placeholder="Choose destination"
             :disabled="routeLocked"
-            :options="endpointOptions.map((o) => ({ ...o, disabled: o.value === sourceId }))"
+            :options="endpointOptions.map((o) => ({ ...o, disabled: o.value === sourceId || o.blueprintId === 'hydroponics_01' }))"
           />
           <IconSelect
             v-model="resource"
@@ -415,7 +415,7 @@ import QuantityControl from './QuantityControl.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import RepeatOrder from './RepeatOrder.vue';
 import PlanetSupply from './PlanetSupply.vue';
-import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
+import { planetIndustry, requiredBufferItem, servesMeals } from '@/models/machines/PlanetIndustry';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import FactoryBays from './FactoryBays.vue';
 import { computed, ref, watch } from 'vue';
@@ -649,10 +649,10 @@ const resourceOptions = computed(() =>
   }))
 );
 const endpointOptions = computed(() => [
-  { value: '', label: 'Choose a buffer', icon: 'pin' as const },
+  { value: '', blueprintId: '', label: 'Choose a buffer', icon: 'pin' as const },
   ...endpoints.value.map((s) => ({
     value: s.id,
-    label: endpointName(s),
+    label: endpointName(s), blueprintId: s.blueprintId,
     icon: 'structures' as const,
     description: `${usedCapacity(production.data.units[s.id])} / ${bufferCapacity(s.blueprintId)} items · ${production.data.units[s.id]?.stock[resource.value] ?? 0} ${itemName(resource.value)}`,
   })),
