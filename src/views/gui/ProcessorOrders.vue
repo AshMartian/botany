@@ -113,6 +113,10 @@ const borrowed = computed(() =>
 const outputMetal = computed(
   () => metals.find((m) => m === borrowed.value?.outputItemId) ?? metal.value
 );
+const yields = computed(() => {
+  const recipe = borrowed.value ?? selected.value;
+  return recipe ? recipeOutputs(recipe) : {};
+});
 const routeRecipe = computed(() =>
   !showDraft.value ? live.value || goal.value?.recipeId || choice.value : choice.value
 );
@@ -221,6 +225,12 @@ async function stopRestocking() {
   revealInspectorSection(receipt.value);
 }
 function change(changes: Partial<RefinerySettings>) {
+  if (
+    (Object.keys(changes) as (keyof RefinerySettings)[]).every(
+      (key) => changes[key] === settings.value[key]
+    )
+  )
+    return true;
   return commit(() => p.configureRefinery(props.site.id, changes));
 }
 async function chooseMetal(value: Metal) {
@@ -351,7 +361,7 @@ function remember(value: string | number | boolean) {
           <WorldBuildIcon name="supply" />Queue {{ pendingOrders || '' }}
         </button>
       </div>
-      <div class="toggle">
+      <div class="toggle metals">
         <button
           v-for="m in metals"
           :key="m"
@@ -367,7 +377,7 @@ function remember(value: string | number | boolean) {
           >{{ name(m) }}
         </button>
       </div>
-      <label v-if="outputMetal !== 'aluminium'" class="fallback"
+      <label v-if="refineryRoutes(outputMetal).length > 1" class="fallback"
         ><input
           type="checkbox"
           :checked="settings.allowRegolith"
@@ -375,6 +385,7 @@ function remember(value: string | number | boolean) {
           @change="change({ allowRegolith: !settings.allowRegolith })"
         />Use Regolith + Water if ore runs short</label
       >
+      <small v-else-if="outputMetal === 'lithium'">For Power Pylon batteries</small>
       <small v-else>Dry recovery · 8 Regolith per Aluminium</small>
       <small v-if="settings.auto && pendingOrders"
         >{{ name(settings.goal) }} after {{ pendingOrders }}
@@ -464,15 +475,33 @@ function remember(value: string | number | boolean) {
       :unit="unit"
       :running="unit?.status === 'Processing'"
       :preview="!live"
+      :compact="refinery"
       hide-upcoming
-    />
+    >
+      <template v-if="refinery" #output="{ id, quantity }">
+        <component
+          :is="stock[id] ? 'button' : 'div'"
+          class="yield"
+          :data-output="id"
+          :disabled="locked || !collectLimit(id)"
+          :aria-label="stock[id] ? 'Collect ' + name(id) : undefined"
+          @click="stock[id] && collectLimit(id) && transfer(id, collectLimit(id), 'withdraw')"
+        >
+          <ResourceItemIcon :item="id" decorative />
+          <span>{{ name(id) }} × {{ quantity }}</span>
+          <strong>{{
+            stock[id] ? (collectLimit(id) ? 'Collect ' + collectLimit(id) : 'Pack full') : '0 ready'
+          }}</strong>
+        </component>
+      </template>
+    </ProductionFlow>
     <small v-if="showDraft && !borrowed && live && live !== choice"
       >Editing {{ selected?.name }} · the current order is separate.</small
     >
     <template v-if="refinery && selected">
       <b>{{
-        outputMetal === 'aluminium'
-          ? 'Input'
+        refineryRoutes(outputMetal).length === 1
+          ? 'Inputs per batch'
           : settings.allowRegolith
             ? 'Ore first · or wet recovery'
             : 'Ore only'
@@ -504,17 +533,15 @@ function remember(value: string | number | boolean) {
           <WorldBuildIcon name="pipe" />Pipe
         </button>
       </div>
-      <div class="route-row">
-        <ResourceItemIcon :item="outputMetal" decorative /><span
-          >{{ name(outputMetal) }}<small>{{ stock[outputMetal] ?? 0 }} ready</small></span
-        ><button
-          v-if="stock[outputMetal]"
-          :disabled="locked"
-          @click="transfer(outputMetal, stock[outputMetal], 'withdraw')"
+      <b>Output belts</b>
+      <div class="toggle">
+        <button
+          v-for="id in Object.keys(yields)"
+          :key="id"
+          :aria-label="'Send ' + name(id)"
+          @click="$emit('connect', 'belt', true, id)"
         >
-          Collect</button
-        ><button @click="$emit('connect', 'belt', true, outputMetal)">
-          <WorldBuildIcon name="belt" /> Send
+          <WorldBuildIcon name="belt" /> Send {{ name(id) }}
         </button>
       </div>
     </template>
@@ -533,6 +560,34 @@ function remember(value: string | number | boolean) {
   </section>
 </template>
 <style scoped>
+.orders .yield {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  text-align: left;
+  align-items: center;
+  min-height: 44px;
+  gap: 0 4px;
+  padding: 2px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.orders .yield :deep(img) {
+  width: 26px;
+  height: 26px;
+  grid-row: 1/3;
+}
+.yield strong {
+  color: #abc6d0;
+  font-weight: 400;
+}
+button.yield strong {
+  color: #92f3e0;
+  font-weight: 600;
+}
+.toggle.metals {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .orders {
   display: grid;
   gap: 6px;

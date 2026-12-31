@@ -6,9 +6,15 @@ import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { useProductionStore } from '@/stores/productionStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMaterialStore } from '@/stores/materialStore';
+import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{ kind?: Furnishing; siteId?: string; cost?: Record<string, number> }>();
+const props = defineProps<{
+  named?: boolean;
+  kind?: Furnishing;
+  siteId?: string;
+  cost?: Record<string, number>;
+}>();
 const materials = useMaterialStore(),
   buildings = useBuildingStore();
 const spare = computed(() => {
@@ -55,7 +61,7 @@ async function queue() {
 }
 </script>
 <template>
-  <div class="fab" data-testid="fab-cost">
+  <div class="fab" :class="{ named }" data-testid="fab-cost">
     <span v-if="spare || !rows.length" title="Removed pieces stay at this building for future use"
       ><WorldBuildIcon name="undo" />Reuse {{ spare || '' }} · no charge</span
     >
@@ -67,7 +73,8 @@ async function queue() {
         :title="r.name + ' · ' + r.have + ' available · ' + r.n + ' needed'"
         :aria-label="r.name + ' · ' + r.have + ' available · ' + r.n + ' needed'"
       >
-        <ResourceItemIcon :item="r.name" decorative />{{ r.have }} / {{ r.n }}
+        <ResourceItemIcon :item="r.name" decorative />{{ named ? getItemDisplayName(r.name) : '' }}
+        {{ r.have }} / {{ r.n }}
       </span>
       <label
         ><input type="checkbox" v-model="materials.useStorage" />Storage ·
@@ -123,6 +130,18 @@ async function queue() {
   align-items: center;
   gap: 6px;
   min-height: 44px;
+}
+.named button {
+  padding: 6px 10px;
+  font: inherit;
+  background: #18394c;
+  border-radius: 6px;
+  border: 1px solid #42677a;
+  color: #def3ff;
+  cursor: pointer;
+}
+.named button:disabled {
+  opacity: 0.65;
 }
 .fab .status {
   overflow-wrap: anywhere;

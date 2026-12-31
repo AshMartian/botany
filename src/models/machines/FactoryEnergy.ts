@@ -7,6 +7,12 @@ import { wiredSites, type SiteLine } from '../building/SitePlan';
 import type { BayKind, FactoryBelt } from './FactoryBays';
 
 // One simulation step is one second. Dispatch in kW, persist energy in kWh.
+export const GRID_BATTERY = {
+  host: 'power_pylon_01',
+  capacityKwh: 1,
+  rateKw: 12,
+  cost: { lithium: 1, iron: 1, wire: 2 },
+} as const;
 export const BATTERY_KWH = 0.25;
 export const BAY_KW: Record<BayKind, number> = { mill: 5, press: 6, assembler: 8 };
 export const BELT_KW = 0.5;
@@ -31,6 +37,8 @@ export interface FactoryAllocation {
   belt: (id: string, belt: FactoryBelt) => boolean;
   line: (lineId: string) => boolean;
   gridEfficiency: number;
+  /** Positive for discharge, negative for charging, per pylon. */
+  batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
   wireKw?: ReadonlyMap<string, number>;
 }
@@ -94,7 +102,9 @@ export function dispatchFactoryEnergy(
   const running = new Set<string>();
   const wireKw = new Map<string, number>(),
     siteEfficiency = new Map<string, number>();
+  const batteryKw = new Map<string, number>();
   const result: FactoryAllocation = {
+    batteryKw,
     siteEfficiency,
     wireKw,
     bay: (id, i) => !!meters.get(id)?.powered.includes(i),
@@ -103,7 +113,8 @@ export function dispatchFactoryEnergy(
     gridEfficiency: 1,
   };
   const factories = sites.filter((s) => isModular(s)).sort(byId);
-  if (!factories.length && !state.lines?.some((l) => l.kind === 'wire')) return result;
+  if (!factories.length && !hasGridBattery(state) && !state.lines?.some((l) => l.kind === 'wire'))
+    return result;
   const live = new Map(
     sites
       .filter((s) => !disabled[s.id] && state.recovery?.['building:' + s.id]?.phase !== 'reserved')
@@ -147,6 +158,7 @@ export function dispatchFactoryEnergy(
   type Load = { id: string; demandKw: number; inputKw: number };
   const ordinary = new Map<string, Load>();
   const supplies: { available: number; paths: Map<string, SiteLine[]> }[] = [];
+  const banks: { id: string; supply: (typeof supplies)[number] }[] = [];
   for (const site of [...live.values()].sort(byId)) {
     if (isModular(site)) continue;
     const def = MachineRegistry.get(site.blueprintId);
@@ -154,7 +166,9 @@ export function dispatchFactoryEnergy(
     const demandKw = getMachineDemandKw(def) * (wired.has(site.id) ? 0.9 : 1);
     if (demandKw > 0) ordinary.set(site.id, { id: site.id, demandKw, inputKw: 0 });
     const available = getMachineGenerationKw(def);
-    if (available <= 0) continue;
+    const charge =
+      site.blueprintId === GRID_BATTERY.host ? state.units[site.id]?.reserveKwh : undefined;
+    if (available <= 0 && charge === undefined) continue;
     const paths = new Map<string, SiteLine[]>([[site.id, []]]);
     for (const [id, path] of paths) {
       if (id !== site.id && live.get(id)?.blueprintId !== 'power_pylon_01') continue;
@@ -162,21 +176,26 @@ export function dispatchFactoryEnergy(
         if (paths.has(line.to)) continue;
         paths.set(line.to, [...path, line]);
         const meter = meters.get(line.to);
-        if (meter) meter.connected = true;
+        if (meter && (available || charge)) meter.connected = true;
       }
     }
-    supplies.push({ available, paths });
+    if (charge === undefined) supplies.push({ available, paths });
+    else
+      banks.push({
+        id: site.id,
+        supply: { available: Math.min(GRID_BATTERY.rateKw, charge * 3600), paths },
+      });
   }
   // A consumer reachable via a configured fork draws from cable dispatch only.
   // Other loads retain the shared grid. Charge packs only from true surplus.
   const controlled = new Set<string>();
-  for (const { paths } of supplies)
+  for (const { paths } of [...supplies, ...banks.map((b) => b.supply)])
     for (const [id, path] of paths)
       if (ordinary.has(id) && path.some((l) => l.split)) controlled.add(id);
   for (const load of ordinary.values()) if (!controlled.has(load.id)) otherDemand += load.demandKw;
   function share(
     supply: (typeof supplies)[number],
-    mode: 'load' | 'grid' | 'charge',
+    mode: 'load' | 'grid' | 'charge' | 'backup',
     limit: number
   ) {
     if (Math.min(limit, supply.available) <= 1e-9) return;
@@ -193,7 +212,8 @@ export function dispatchFactoryEnergy(
         continue;
       const capacity =
         load.demandKw * (mode === 'grid' ? result.gridEfficiency : 1) -
-        load.inputKw +
+        load.inputKw -
+        (meter && mode === 'backup' ? meter.chargeKwh * 3600 : 0) +
         (meter && mode === 'charge' ? (BATTERY_KWH - meter.chargeKwh) * 3600 : 0);
       sinks.push({
         capacity,
@@ -211,11 +231,22 @@ export function dispatchFactoryEnergy(
     [...s.paths.keys()].filter((id) => meters.has(id) || controlled.has(id)).length;
   supplies.sort((a, b) => count(a) - count(b));
   for (const s of supplies) share(s, 'load', s.available);
+  // Generators and local motor packs take precedence. The bank can only
+  // back a wired factory or a controlled load via its own outgoing cables.
+  let surplus = supplies.reduce((n, s) => n + s.available, 0) - otherDemand;
+  for (const { id, supply } of banks) {
+    const before = supply.available;
+    share(supply, 'backup', before);
+    const shared = Math.max(0, Math.min(-surplus, supply.available));
+    surplus += shared;
+    const draw = before - supply.available + shared;
+    batteryKw.set(id, draw);
+    if (shared > 0) share(supply, 'grid', shared);
+  }
   for (const id of controlled) {
     const load = ordinary.get(id);
     if (load) siteEfficiency.set(id, Math.min(1, load.inputKw / load.demandKw));
   }
-  let surplus = supplies.reduce((n, s) => n + s.available, 0) - otherDemand;
   result.gridEfficiency =
     otherDemand > 1e-8 ? Math.max(0, Math.min(1, 1 + surplus / otherDemand)) : 1;
   for (const s of supplies) share(s, 'grid', s.available);
@@ -223,6 +254,18 @@ export function dispatchFactoryEnergy(
     const before = s.available;
     share(s, 'charge', surplus);
     surplus -= before - s.available;
+  }
+  // Never recharge from another bank. Meter only the remaining surplus
+  // after the factory packs and colony loads have taken their shares.
+  for (const { id } of banks) {
+    const unit = state.units[id];
+    const kwh = unit.reserveKwh ?? 0;
+    const kw =
+      batteryKw.get(id) ||
+      -Math.min(GRID_BATTERY.rateKw, (GRID_BATTERY.capacityKwh - kwh) * 3600, Math.max(0, surplus));
+    if (kw < 0) surplus += kw;
+    batteryKw.set(id, kw);
+    unit.reserveKwh = Math.max(0, Math.min(GRID_BATTERY.capacityKwh, kwh - kw / 3600));
   }
   for (const [id, m] of meters) {
     if (!live.has(id)) continue;
@@ -261,8 +304,13 @@ export function previewEnergy(
   disabled: Readonly<Record<string, boolean>>
 ) {
   const units = { ...state.units };
-  for (const s of sites) if (isModular(s) && units[s.id]) units[s.id] = { ...units[s.id] };
+  for (const s of sites)
+    if ((isModular(s) || s.blueprintId === GRID_BATTERY.host) && units[s.id])
+      units[s.id] = { ...units[s.id] };
   return dispatchFactoryEnergy({ ...state, units }, sites, disabled);
+}
+export function hasGridBattery(state: ProductionState) {
+  return Object.values(state.units).some((unit) => unit.reserveKwh !== undefined);
 }
 export function regulatedPower(lines: readonly SiteLine[] | undefined) {
   return lines?.some((l) => l.kind === 'wire' && l.split);

@@ -3,7 +3,7 @@ import { scheduleOrders } from './ProcessorQueue';
 import type { ProductionUnit } from './Production';
 
 export const REFINERY = 'refinery_01';
-export const metals = ['iron', 'silicon', 'aluminium'] as const;
+export const metals = ['iron', 'silicon', 'aluminium', 'lithium'] as const;
 export type Metal = (typeof metals)[number];
 export interface RefinerySettings {
   goal: Metal;
@@ -33,8 +33,14 @@ export function validAutomation(unit: ProductionUnit) {
 }
 
 export function refineryRoutes(goal: Metal) {
-  if (goal === 'aluminium') return ['recover_aluminium'];
+  if (goal === 'aluminium' || goal === 'lithium') return ['recover_' + goal];
   return [goal === 'iron' ? 'refine_iron_ore' : 'refine_silica_ore', 'refine_' + goal];
+}
+
+// The fallback toggle belongs to ore processing. A dedicated recovery
+// order explicitly requests regolith even if ore mode was previously selected.
+export function isWetFallback(id: string) {
+  return metals.some((metal) => refineryRoutes(metal)[1] === id);
 }
 
 export function refiningRecipe(goal: Metal, stock: Record<string, number>, allowRegolith: boolean) {
@@ -104,19 +110,22 @@ export function refineryIntake(unit: ProductionUnit | undefined, item: string): 
         ? settings.goal
         : undefined;
   if (!goal || unit?.queueSlot === -1) return 0;
+  if (goal === 'aluminium' || goal === 'lithium') {
+    // Leave room for the entire mixed batch in the 64-slot hopper.
+    const recipe = CraftingRegistry.getById(refineryRoutes(goal)[0]);
+    const count =
+      Object.entries(recipe?.inputs ?? {}).find(([key]) => key.toLowerCase() === item)?.[1] ?? 0;
+    return Math.max(0, (goal === 'aluminium' ? 2 : 1) * count - (unit?.stock[item] ?? 0));
+  }
   const limit =
-    goal === 'aluminium'
-      ? item === 'regolith'
-        ? 16
-        : 0
-      : item === (goal === 'iron' ? 'iron_ore' : 'silica_ore')
-        ? 4
-        : !settings.allowRegolith
-          ? 0
-          : item === 'regolith'
-            ? 30
-            : item === 'water'
-              ? 2
-              : 0;
+    item === (goal === 'iron' ? 'iron_ore' : 'silica_ore')
+      ? 4
+      : !settings.allowRegolith
+        ? 0
+        : item === 'regolith'
+          ? 30
+          : item === 'water'
+            ? 2
+            : 0;
   return Math.max(0, limit - (unit?.stock[item] ?? 0));
 }

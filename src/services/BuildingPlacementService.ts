@@ -6,7 +6,11 @@ import {
   type GroundChange,
   type Worksite,
 } from '@/models/machines/Worksite';
-import { structureUpgrade } from '@/models/building/StructureUpgrades';
+import {
+  DEFAULT_FOOTPRINT_RADIUS,
+  previewBoundary,
+  structureConflicts,
+} from '@/models/building/StructureBoundaries';
 import { requestGamePointer } from '@/models/playerSelf/PointerLook';
 import { runClearance } from '@/models/building/RunPath';
 import {
@@ -17,8 +21,6 @@ import {
 } from '@/models/building/UtilityJunction';
 import { freightConflict } from './RoadWorks';
 import { DOME } from '@/models/biology/Biosphere';
-import { domeOverlapIssue } from '@/models/biology/DomeSpacing';
-import { planRadius } from '@/models/building/FloorPlan';
 import { isExcavatedSector, intersectsExcavationSupport } from '@/models/terrain/ExcavationSupport';
 import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
@@ -28,18 +30,15 @@ import {
   foundationDistance,
   foundationContains,
   foundationFootings,
-  foundationRadius,
   foundationSnap,
   rotationYaw,
   footprintPolygon,
-  footprintsOverlap,
   type FoundationFootprint,
 } from '@/models/building/FoundationFootprint';
 import { useMaterialStore } from '@/stores/materialStore';
 import { centerViewRay } from '@/models/scene/ViewRay';
 import { useProductionStore } from '@/stores/productionStore';
 import { localPosition, finitePoint, type Point2 } from '@/models/machines/Spatial';
-import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
 import { useColonyStore } from '@/stores/colonyStore';
 // src/services/BuildingPlacementService.ts
 import {
@@ -92,8 +91,6 @@ const CAMERA_DIR_EPSILON_SQ = 1e-6;
 const GHOST_LERP_SPEED = 18;
 const EARTHWORKS_DEBOUNCE_MS = 160;
 const EARTHWORKS_MOVE_THRESHOLD_SQ = 0.25 * 0.25;
-const DEFAULT_FOOTPRINT_RADIUS = 2.0;
-const BUILDING_CLEARANCE_MARGIN = 0.25;
 export function snapFoundation(
   sites: readonly {
     id: string;
@@ -248,6 +245,40 @@ export default class BuildingPlacementService {
   private playerPosition() {
     const id = usePlayerStore().selfPlayerId;
     return id ? this.scene.getMeshByName('playerFoot_' + id)?.position : undefined;
+  }
+
+  /** Use the snapped pose, including polygon edges, for both steering and the build guard. */
+  droneSite() {
+    const bp = this.currentBlueprint;
+    if (
+      !bp ||
+      !this.hasValidRayHit ||
+      !this.buildingStore.worldAim ||
+      this.lastWorldAim !== this.buildingStore.worldAim
+    )
+      return;
+    const { x, z } = this.lastHitGroundPoint;
+    const radius = Math.max(MIN_PLAYER_PLACEMENT_DIST, (bp.footprintRadius ?? 0) + 0.3);
+    const shape = bp.foundationFootprint;
+    const foot = this.playerPosition();
+    if (!foot) return;
+    const d = Math.hypot(x - foot.x, z - foot.z);
+    const overlap =
+      shape?.shape === 'polygon'
+        ? d < MIN_PLAYER_PLACEMENT_DIST ||
+          foundationDistance(shape, foot.x - x, foot.z - z, this.currentRotationY) < 0.3
+        : d < radius;
+    const reach = placementReach(bp);
+    return { x, z, radius, overlap, reach, outside: d > reach };
+  }
+
+  private refreshDroneRange() {
+    const site = this.droneSite();
+    if (!site) return;
+    this.lastWithinPlayerRange = !site.overlap && !site.outside;
+    if (site.overlap) this.routeConflict = 'Too close to your suit · move the preview away';
+    else if (site.outside)
+      this.routeConflict = 'Outside reach · move inside the dashed ' + site.reach + ' m ring';
   }
 
   // Inspect candidate poses without replacing the active ghost's blocker.
@@ -537,7 +568,7 @@ export default class BuildingPlacementService {
         // Limit placement to a natural radius around the player
         const playerId = usePlayerStore().selfPlayerId;
         const playerFoot = playerId ? this.scene.getMeshByName('playerFoot_' + playerId) : null;
-        if (playerFoot) {
+        if (playerFoot && !world) {
           const dx = targetGroundPoint.x - playerFoot.position.x;
           const dz = targetGroundPoint.z - playerFoot.position.z;
           const distSq = dx * dx + dz * dz;
@@ -551,9 +582,6 @@ export default class BuildingPlacementService {
               ? distSq < MIN_PLAYER_PLACEMENT_DIST ** 2
               : distSq < safeDistance * safeDistance
           ) {
-            withinPlayerRange = false;
-          } else if (world && distSq > reach ** 2) {
-            // A world-space click must stay at its actual location, even outside reach.
             withinPlayerRange = false;
           } else if (distSq > reach * reach) {
             // Clamp ghost smoothly to the outer placement ring around the player
@@ -600,7 +628,7 @@ export default class BuildingPlacementService {
         if (snap) {
           targetGroundPoint = snap.point;
           targetChunkId = null;
-          if (playerFoot) {
+          if (playerFoot && !world) {
             const d = Math.hypot(
               snap.point.x - playerFoot.position.x,
               snap.point.z - playerFoot.position.z
@@ -681,6 +709,8 @@ export default class BuildingPlacementService {
       }
       // Keep immediate footprint feedback during a drag. The drone waits for
       // canPlan (settled fill quote) and shoulder clicks recheck synchronously.
+      // Walking changes reach even when the ghost and fill quote remain stationary.
+      if (world) this.refreshDroneRange();
       const clear = this.lastWithinPlayerRange && this.validatePosition();
       this.buildingStore.canPlan = clear && this.isEarthworksSettled;
       // The pipe graph and available materials can change while the ghost stays
@@ -794,6 +824,7 @@ export default class BuildingPlacementService {
     this.lastScheduledEarthworksChunkId = this.lastHitChunkId;
     this.isEarthworksSettled = true;
 
+    if (this.buildingStore.worldBuild) this.refreshDroneRange();
     this.buildingStore.canPlan = this.lastWithinPlayerRange && this.validatePosition();
     const isValid = this.buildingStore.canPlan && this.cachedCanAffordEarthworks;
     this.syncPlacementFeedback(isValid);
@@ -872,6 +903,38 @@ export default class BuildingPlacementService {
   private blocked(reason: string): false {
     this.routeConflict = reason;
     return false;
+  }
+
+  private placementSites(skip = '') {
+    const works = useProductionStore().data.worksites;
+    return works
+      ? [
+          ...this.buildingStore.placedBuildings.filter((b) => b.id !== skip),
+          ...Object.values(works)
+            .filter((site) => site.building.id !== skip)
+            .map((site) => localBuilding(site, WorldManager.getSpatialOrigin())),
+        ]
+      : skip
+        ? this.buildingStore.placedBuildings.filter((b) => b.id !== skip)
+        : this.buildingStore.placedBuildings;
+  }
+
+  public placementBoundaries() {
+    if (!this.currentBlueprint || !this.hasValidRayHit) return;
+    const candidate = previewBoundary(
+      this.currentBlueprint,
+      this.targetGhostPosition,
+      this.currentRotationY,
+      this.foundationId
+    );
+    const conflicts = structureConflicts(
+      candidate,
+      this.placementSites(this.buildingStore.worldBuild?.moving?.id),
+      useProductionStore().data,
+      WorldManager.getSpatialOrigin(),
+      WorldManager.chunkSize / 127
+    );
+    return { candidate, blockers: Array.from(conflicts, ({ boundary }) => boundary) };
   }
 
   private validatePosition(
@@ -972,17 +1035,7 @@ export default class BuildingPlacementService {
       if (this.routeConflict) return false;
     }
     const skip = probeExclusion ?? (moving ? moving.id : completing);
-    const works = useProductionStore().data.worksites;
-    const placedBuildings = works
-      ? [
-          ...this.buildingStore.placedBuildings.filter((b) => b.id !== skip),
-          ...Object.values(works)
-            .filter((site) => site.building.id !== skip)
-            .map((site) => localBuilding(site, WorldManager.getSpatialOrigin())),
-        ]
-      : skip
-        ? this.buildingStore.placedBuildings.filter((b) => b.id !== skip)
-        : this.buildingStore.placedBuildings;
+    const placedBuildings = this.placementSites(skip);
     this.routeConflict = freightConflict(
       useProductionStore().data,
       bp,
@@ -991,108 +1044,16 @@ export default class BuildingPlacementService {
       placedBuildings
     );
     if (this.routeConflict) return false;
-    const spore =
-      bp.id === DOME
-        ? { position: target, rotation: Quaternion.FromEulerAngles(0, yaw, 0) }
-        : undefined;
-
-    for (let i = 0; i < placedBuildings.length; i++) {
-      const placed = placedBuildings[i];
-      if (placed.id === foundationId) continue;
-      const vehicle =
-        placed.blueprintId === 'hauler_01'
-          ? useProductionStore().data.units[placed.id]?.motion
-          : undefined;
-      const position = vehicle
-        ? localPosition(vehicle.position, WorldManager.getSpatialOrigin())
-        : placed.position;
-      const placedRadius = vehicle
-        ? ROVER_DRIVE.radius
-        : placed.floorPlan
-          ? planRadius(placed.floorPlan)
-          : placed.foundationFootprint
-            ? foundationRadius(placed.foundationFootprint)
-            : (BuildRegistry.getById(placed.blueprintId)?.footprintRadius ??
-                DEFAULT_FOOTPRINT_RADIUS) * (structureUpgrade(placed)?.width ?? 1);
-      // Ground-level modules need one terrain vertex-spacing between their
-      // foundations. Deck modules do not perform earthworks and keep tight spacing.
-      const clearance =
-        foundationId || (completing && vehicle)
-          ? BUILDING_CLEARANCE_MARGIN
-          : WorldManager.chunkSize / 127;
-      if (
-        (candidateX - position.x) ** 2 + (candidateZ - position.z) ** 2 >=
-        (candidateRadius + placedRadius + clearance + 0.02) ** 2
-      )
-        continue;
-      const candidateFootprint = bp.foundationFootprint ?? {
-        shape: 'round' as const,
-        width: candidateRadius * 2,
-        depth: candidateRadius * 2,
-      };
-      const placedFootprint = placed.foundationFootprint ?? {
-        shape: 'round' as const,
-        width: placedRadius * 2,
-        depth: placedRadius * 2,
-      };
-      const overlap = (gap?: number) => {
-        const name = BuildRegistry.getById(placed.blueprintId)?.name ?? 'another structure';
-        const obstacle = works?.[placed.id] ? name + ' blueprint' : name;
-        return this.blocked(
-          'Too close to ' +
-            obstacle +
-            (gap ? ' · move ' + Math.ceil(gap * 10) / 10 + ' m away' : '')
-        );
-      };
-      // Existing machine circles can be smaller than the editable foundation minimum.
-      const circleCollision = !bp.foundationFootprint && !placed.foundationFootprint;
-      if (polygon || placedFootprint.shape === 'polygon') {
-        const candidate = footprintPolygon(candidateFootprint, candidateX, candidateZ, yaw);
-        const other = footprintPolygon(
-          placedFootprint,
-          position.x,
-          position.z,
-          rotationYaw(placed.rotation)
-        );
-        if (touchesOutline(candidate, other, clearance)) return overlap();
-      } else if (circleCollision) {
-        const minDistance = candidateRadius + placedRadius + clearance;
-        if ((candidateX - position.x) ** 2 + (candidateZ - position.z) ** 2 >= minDistance ** 2)
-          continue;
-        // Only living shells can share ground. The regular earthworks quote
-        // still excludes the existing dome's protected support vertices.
-        if (!spore || placed.blueprintId !== DOME)
-          return overlap(
-            minDistance - Math.hypot(candidateX - position.x, candidateZ - position.z)
-          );
-        const state = useProductionStore().data;
-        if (
-          state.biology?.beds[placed.id]?.health === 0 ||
-          state.recovery?.['building:' + placed.id]?.phase === 'reserved'
-        ) {
-          this.routeConflict = 'Choose a living neighbour or dismantle the old shell';
-          return false;
-        }
-        this.routeConflict = domeOverlapIssue(spore, placed, placedBuildings);
-        if (this.routeConflict) return false;
-      } else {
-        const candidateShape = footprintPolygon(
-          candidateFootprint,
-          candidateX,
-          candidateZ,
-          yaw,
-          clearance / 2
-        );
-        const placedShape = footprintPolygon(
-          placedFootprint,
-          position.x,
-          position.z,
-          rotationYaw(placed.rotation),
-          clearance / 2
-        );
-        if (footprintsOverlap(candidateShape, placedShape)) return overlap();
-      }
-    }
+    const candidate = previewBoundary(bp, target, yaw, foundationId);
+    for (const { issue } of structureConflicts(
+      candidate,
+      placedBuildings,
+      useProductionStore().data,
+      WorldManager.getSpatialOrigin(),
+      WorldManager.chunkSize / 127,
+      !!completing
+    ))
+      return this.blocked(issue);
 
     const lines = allLines(useProductionStore().data);
     if (lines?.length && bp.id !== 'hauler_01') {
@@ -1312,6 +1273,10 @@ export default class BuildingPlacementService {
 
   public confirmPlacementAttempt(): void {
     if (this.buildingStore.worldBuild && this.lastWorldAim !== this.buildingStore.worldAim) return;
+    if (this.buildingStore.worldBuild && this.hasValidRayHit) {
+      this.refreshDroneRange();
+      if (!this.lastWithinPlayerRange) return;
+    }
     if (this.buildingStore.worldBuild?.moving && this.hasValidRayHit) {
       const previous = this.lastEarthworks;
       this.clearEarthworksDebounce();

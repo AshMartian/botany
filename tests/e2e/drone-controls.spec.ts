@@ -51,9 +51,7 @@ async function fly(page: Page) {
   await expect(page.getByTestId('build-menu-overlay')).toBeHidden();
 }
 
-test('launch, fly and land from the keyboard without steering the suit or losing a placement', async ({
-  page,
-}) => {
+test('launch, pan and land from the keyboard without losing a placement', async ({ page }) => {
   await spawn(page);
   await page.evaluate(async () => {
     const ip = '/src/stores/inventoryStore.ts',
@@ -101,9 +99,10 @@ test('launch, fly and land from the keyboard without steering the suit or losing
     ahead: (v.x - initial.x) * Math.sin(initial.yaw) + (v.z - initial.z) * Math.cos(initial.yaw),
     right: (v.x - initial.x) * Math.cos(initial.yaw) - (v.z - initial.z) * Math.sin(initial.yaw),
   });
+  // Framing a design leaves Terr-A still. A manual pan can then start a run.
+  expect(initial.held.isMoving).toBe(false);
   await page.keyboard.down('w');
   await expect.poll(async () => delta(await state(page)).ahead).toBeGreaterThan(1);
-  expect((await state(page)).held.front).toBeFalsy();
   await page.keyboard.up('w');
   for (const [key, axis, sign] of [
     ['s', 'ahead', -1],
@@ -124,6 +123,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   await page.evaluate(() => window.dispatchEvent(new Event('blur')));
   await page.waitForTimeout(150);
   const paused = await state(page);
+  expect(paused.held.isMoving).toBe(false);
   await page.waitForTimeout(200);
   expect((await state(page)).z).toBeCloseTo(paused.z, 3);
   await page.keyboard.up('w');
@@ -148,7 +148,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   expect((await state(page)).aim).toEqual(initial.aim);
   await fundDesign(page, 'water_extractor_01');
   await chooseStructure(page, 'water_extractor_01');
-  await expect(page.getByTestId('placement-survey')).toContainText(/Buried ice|Dry lens/);
+  await expect(page.getByTestId('placement-survey')).toContainText('No surveyed cells in reach');
   const atPump = await state(page);
   await chooseWorldTool(page, 'Craft');
   await page.getByRole('searchbox').fill('wire');
@@ -176,7 +176,7 @@ test('launch, fly and land from the keyboard without steering the suit or losing
   await page.getByTestId('world-place').click();
   await expect.poll(async () => (await state(page)).count).toBe(initial.count + 1);
   // The site appears in the store before construction unlocks the controls.
-  await expect(drone(page).getByRole('combobox', { name: 'Building task' })).toBeVisible();
+  await expect(drone(page).getByRole('button', { name: 'Place another' })).toBeEnabled();
   // Build can leave the pointer over a newly mounted inspector help button.
   await page.mouse.move(510, 340);
   await expect(page.locator('.command-tooltip')).toHaveCount(0);
@@ -209,8 +209,7 @@ test.describe('touch navigation', () => {
     await spawn(page);
     await fundDesign(page, 'replicator_01');
     await launchByTouch(page);
-    await page.getByTestId('blueprint-replicator_01').tap();
-    await page.getByTestId('preview-blueprint').tap();
+    await page.getByTestId('build-blueprint-replicator_01').tap();
     await expect(page.getByTestId('world-footprint')).toBeVisible();
     const move = async (
       type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',

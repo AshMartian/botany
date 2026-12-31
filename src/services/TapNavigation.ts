@@ -35,6 +35,28 @@ export interface TapTarget {
   mesh?: AbstractMesh;
   hit?: PickingInfo;
 }
+export function walkingGround(scene: Scene): GroundEnvironment {
+  const env = localGround(sceneGroundNavigation(scene).ground);
+  const origin = WorldManager.getTerrainOrigin();
+  const foot = scene.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
+  const boxes = obstacles(useBuildingStore().placedBuildings);
+  return {
+    ...env,
+    profile: TAP_PROFILE,
+    roads: undefined,
+    obstacles: [
+      ...env.obstacles.filter((o) => o.id !== 'player'),
+      ...boxes
+        .filter((b) => !foot || b.bottom < foot.position.y + 1.8)
+        .map((b) => ({
+          id: b.id,
+          x: b.x + origin.x,
+          z: b.z + origin.z,
+          radius: Math.hypot(b.halfX, b.halfZ),
+        })),
+    ],
+  };
+}
 export const TAP_PROFILE = { radius: 0.45, clearance: 0.15, speed: 3, maxGrade: 0.55 };
 /** Scene.pick already divides by hardware scaling. Supply its expected screen units once. */
 export function tapPickCoordinates(
@@ -204,26 +226,7 @@ export class TapNavigation {
     if (!force && now < this.nextEnvironment && this.cachedEnvironment)
       return this.cachedEnvironment;
     this.nextEnvironment = now + 250;
-    const env = localGround(sceneGroundNavigation(this.scene).ground);
-    const origin = WorldManager.getTerrainOrigin();
-    const foot = this.foot();
-    const boxes = obstacles(useBuildingStore().placedBuildings);
-    return (this.cachedEnvironment = {
-      ...env,
-      profile: TAP_PROFILE,
-      roads: undefined,
-      obstacles: [
-        ...env.obstacles.filter((o) => o.id !== 'player'),
-        ...boxes
-          .filter((b) => !foot || b.bottom < foot.position.y + 1.8)
-          .map((b) => ({
-            id: b.id,
-            x: b.x + origin.x,
-            z: b.z + origin.z,
-            radius: Math.hypot(b.halfX, b.halfZ),
-          })),
-      ],
-    });
+    return (this.cachedEnvironment = walkingGround(this.scene));
   }
   private foot() {
     return this.scene.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);

@@ -371,7 +371,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     {
       blueprintId: 'refinery_01',
       title: 'Refinery',
-      subtitle: 'Refine ore into Iron or Silicon. Switch to Aluminium for dry Regolith recovery.',
+      subtitle: 'Refine Iron or Silicon from ore. Recover Aluminium or Lithium from Regolith.',
       category: 'colony',
       powerDemandKw: 5,
       internalPowerKw: 5,
@@ -384,9 +384,9 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
           label: 'Tank feed',
           type: 'fluid',
           direction: 'in',
-          maxRate: '1 L / batch',
+          maxRate: 'Up to 3 L / batch',
         },
-        { id: 'itemOut', label: 'Refined metal', type: 'item', direction: 'out', maxRate: '3/min' },
+        { id: 'itemOut', label: 'Refined metals', type: 'item', direction: 'out', maxRate: '3 batches/min' },
       ],
       widgets: [
         { type: 'power-grid-panel' },

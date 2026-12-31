@@ -502,3 +502,35 @@ it('fills a tank from an extractor and automatically feeds the connected refiner
   );
   expect(drawn).toBeCloseTo(1.5);
 });
+
+it('meters three litres for lithium across reload without draining a reserve or overflowing the hopper', async () => {
+  await seed((u, line) => {
+    u.refinery = { goal: 'lithium', auto: true, allowRegolith: false };
+    u.stock = { regolith: 45, iron: 17 };
+    line.reserve = 1;
+  });
+  expect(useColonyStore().savePatch({ stored: { tank: 4 } })).toBe(true);
+  for (let i = 0; i < 4; i++) await useProductionStore().tick();
+  expect(useProductionStore().data.units.plant.stock.water).toBe(2);
+  expect(useColonyStore().data.stored.tank).toBe(2);
+  await load();
+  const p = useProductionStore();
+  expect(
+    await p.transact(({ production }) => {
+      production.units.plant.stock.iron--;
+      return '';
+    })
+  ).toBe(true);
+  await p.tick();
+  expect(p.data.units.plant.stock.water).toBe(3);
+  expect(useColonyStore().data.stored.tank).toBe(1);
+  for (let i = 0; i < 24; i++) await p.tick();
+  expect(p.data.units.plant.stock).toEqual({
+    regolith: 0,
+    water: 0,
+    iron: 17,
+    silicon: 1,
+    lithium: 1,
+  });
+  expect(useColonyStore().data.stored.tank).toBe(1);
+});
