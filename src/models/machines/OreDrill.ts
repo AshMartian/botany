@@ -7,7 +7,13 @@ import {
   type OreItemId,
   type OreState,
 } from '@/models/terrain/UndergroundOre';
-import { groundDistance, ROVER_DRIVE, segmentClear, type GroundObstacle } from './GroundNavigation';
+import {
+  groundDistance,
+  ROVER_DRIVE,
+  segmentClear,
+  type GroundObstacle,
+  type GroundEnvironment,
+} from './GroundNavigation';
 import { advanceOreTarget, drillOrigin, ORE_CYCLE_SECONDS } from './OreTargets';
 import { oreItemName } from './OreSurveyPresentation';
 import type {
@@ -124,6 +130,78 @@ function nextStroke(ore: OreState | undefined, id: string, unit: ProductionUnit)
   return (ore?.loose[id] ?? 0) >= ORE_VOLUME_PER_UNIT ? Math.max(0, cursor - 1) : cursor;
 }
 
+/** Read-only check shared by production and the pinned inspector. Range alone
+ * does not promise a driveable approach to the shaft. */
+export function oreApproachIssue(
+  site: ProductionSite,
+  state: ProductionState,
+  unit: ProductionUnit,
+  navigation: ProductionNavigation,
+  live: ReadonlyMap<string, ProductionSite>,
+  from?: { x: number; y: number; z: number },
+  to?: { x: number; y: number; z: number }
+): string {
+  const deposit = unit.oreDepositId && state.ore?.deposits[unit.oreDepositId];
+  if (!deposit) return '';
+  const pose = drillPose(site, deposit, unit);
+  if (!pose) return 'Ore outside drill reach · use Tracks to work 6–24 m beside the vein';
+  const routeName = unit.drill?.phase === 'return' ? 'Home return' : 'Shaft approach';
+  const origin = navigation.engineOrigin;
+  const a = worldPosition({ position: from ?? pose.base }, origin),
+    b = worldPosition({ position: to ?? pose.at(unit.drill?.phase === 'return' ? 0 : 1) }, origin);
+  const obstacles = navigation.ground.obstacles.filter(
+    (o) => o.id !== site.id && o.id !== 'tracks:' + site.id
+  );
+  for (const other of live.values()) {
+    if (
+      other.id === site.id ||
+      state.lineSites?.[other.id] ||
+      other.blueprintId === 'terrain_pad_01'
+    )
+      continue;
+    obstacles.push({
+      ...(state.units[other.id]?.terrC?.position ??
+        state.units[other.id]?.motion?.position ??
+        worldPosition(other, origin)),
+      id: other.id,
+      radius:
+        other.blueprintId === 'hauler_01'
+          ? ROVER_DRIVE.radius
+          : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2),
+    });
+  }
+  const ground: GroundEnvironment = {
+    ...navigation.ground,
+    obstacles,
+    profile: { radius: TRACK_RADIUS, clearance: 0.03, speed: 0.65, maxGrade: 0.55 },
+  };
+  if (segmentClear(a, b, ground)) return '';
+  const flat = {
+    ...ground,
+    roads: undefined,
+    sample: () => 0,
+    loaded: undefined,
+    bounds: undefined,
+  };
+  const blocker = obstacles.find((o) => !segmentClear(a, b, { ...flat, obstacles: [o] }));
+  if (blocker) {
+    const name = live.get(blocker.id);
+    const label = name
+      ? (BuildRegistry.getById(name.blueprintId)?.name ?? 'building')
+      : blocker.id === 'player'
+        ? 'astronaut'
+        : 'obstacle';
+    return (
+      routeName + ' blocked by ' +
+      label +
+      ' · clear the marked track or choose another work position'
+    );
+  }
+  if (navigation.ground.sample(a) === null || navigation.ground.sample(b) === null)
+    return routeName + ' not loaded · move closer to Terr-C';
+  return routeName + ' crosses a steep slope or open cut · clear a safe track to home';
+}
+
 function drive(
   site: ProductionSite,
   state: ProductionState,
@@ -145,37 +223,9 @@ function drive(
     Math.max(0, drill.travel + ((returning ? -1 : 1) * efficiency) / DRILL_TRAVEL_SECONDS)
   );
   const next = pose.at(travel);
-  const origin = navigation.engineOrigin;
-  const obstacles = [...navigation.ground.obstacles];
-  for (const other of live.values()) {
-    if (
-      other.id === site.id ||
-      state.lineSites?.[other.id] ||
-      other.blueprintId === 'terrain_pad_01'
-    )
-      continue;
-    const point = state.units[other.id]?.motion?.position ?? worldPosition(other, origin);
-    obstacles.push({
-      ...point,
-      id: other.id,
-      radius:
-        other.blueprintId === 'hauler_01'
-          ? ROVER_DRIVE.radius
-          : (BuildRegistry.getById(other.blueprintId)?.footprintRadius ?? 2),
-    });
-  }
-  if (
-    !segmentClear(
-      worldPosition({ position: pose.base }, origin),
-      worldPosition({ position: next }, origin),
-      {
-        ...navigation.ground,
-        obstacles,
-        profile: { radius: TRACK_RADIUS, clearance: 0.03, speed: 0.65, maxGrade: 0.55 },
-      }
-    )
-  ) {
-    unit.status = 'Clear the tracks between Terr-C and its shaft · check the ground';
+  const issue = oreApproachIssue(site, state, unit, navigation, live, pose.base, next);
+  if (issue) {
+    unit.status = issue;
     return;
   }
   drill.travel = travel;

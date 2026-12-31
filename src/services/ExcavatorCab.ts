@@ -1,3 +1,4 @@
+import { TERR_C_RADIUS, terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { QUARRY_WORK_CLEARANCE } from '@/models/terrain/QuarryPlan';
 import {
   Color4,
@@ -10,7 +11,6 @@ import {
 } from '@babylonjs/core';
 import { toRaw } from 'vue';
 import { rotationYaw } from '@/models/building/FoundationFootprint';
-import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
 import {
   compassHeading,
   deploymentIssue,
@@ -26,14 +26,9 @@ import { conditionFactor } from '@/models/machines/ServiceJobs';
 import { localPosition, worldPosition } from '@/models/machines/Spatial';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import WorldManager from '@/models/terrain/WorldManager';
-import {
-  saveMovedExcavator,
-  useBuildingStore,
-  type PlacedBuildingData,
-} from '@/stores/buildingStore';
+import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useNavigationStore } from '@/stores/navigationStore';
-import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { sceneGroundNavigation } from './RoverService';
 
@@ -76,6 +71,7 @@ export interface CabReading {
   speed: number;
   heading: number;
   distance: number;
+  homeDistance: number;
   regolith: number;
   warning: string;
   issue: string;
@@ -102,7 +98,26 @@ export function enterExcavator(
     machines = useMachineStore();
   const original = structuredClone(toRaw(site));
   const origin = WorldManager.getGlobalPlayerPosition();
-  const start = worldPosition(original, origin);
+  const home = worldPosition(original, origin);
+  const working = terrCWorkSite(original, production.data.units[id], origin);
+  const start = worldPosition(working, origin);
+  const prior = production.data.units[id]?.terrC;
+  const trail = prior
+    ? structuredClone(
+        toRaw(
+          prior.trail.slice(
+            0,
+            prior.phase === 'working'
+              ? prior.trail.length
+              : prior.phase === 'outbound'
+                ? prior.cursor
+                : prior.cursor + 1
+          )
+        )
+      )
+    : [home];
+  if (Math.hypot(start.x - trail.at(-1)!.x, start.z - trail.at(-1)!.z) > 0.01)
+    trail.push({ ...start });
   const plannedQuarry =
     !!production.data.units[id]?.quarryPlan &&
     production.data.units[id]?.excavationPlan?.mode !== 'tunnel';
@@ -138,7 +153,7 @@ export function enterExcavator(
     position: start,
     pitch: root.rotationQuaternion?.toEulerAngles().x ?? 0,
     roll: root.rotationQuaternion?.toEulerAngles().z ?? 0,
-    heading: rotationYaw(original.rotation),
+    heading: rotationYaw(working.rotation),
     speed: 0,
     blocked: '',
   };
@@ -186,6 +201,26 @@ export function enterExcavator(
     const previousPosition = motion.position;
     floorReference = motion.position.y;
     driveTracks(motion, input, seconds, ground, power);
+    if (Math.hypot(motion.position.x - home.x, motion.position.z - home.z) > TERR_C_RADIUS) {
+      motion.position = previousPosition;
+      motion.speed = 0;
+      motion.blocked = '24 m home radius · reverse or turn';
+    }
+    const last = trail.at(-1)!;
+    if (
+      Math.hypot(
+        motion.position.x - last.x,
+        motion.position.y - last.y,
+        motion.position.z - last.z
+      ) >= 0.7 &&
+      trail.length < 510
+    )
+      trail.push({ ...motion.position });
+    if (trail.length >= 510) {
+      motion.position = previousPosition;
+      motion.speed = 0;
+      motion.blocked = 'Local track limit · return home before extending this route';
+    }
     if (!issue) {
       const { x, y, z } = localPosition(motion.position, origin);
       root.position.set(x, y, z);
@@ -245,6 +280,7 @@ export function enterExcavator(
     );
     read({
       distance,
+      homeDistance: Math.hypot(home.x-motion.position.x,home.z-motion.position.z),
       speed: motion.speed,
       regolith: deposit.left,
       heading: compassHeading(motion.heading),
@@ -253,7 +289,7 @@ export function enterExcavator(
         ? { distance: Math.hypot(dx, dz), angle: Math.atan2(dx, dz) - motion.heading }
         : undefined,
       issue:
-        issue || (motion.speed ? 'Release the throttle or brake to deploy' : (deployBlock ?? '')),
+        issue || (motion.speed ? 'Release the throttle or brake to park' : (deployBlock ?? '')),
     });
   }
   update(0);
@@ -268,8 +304,9 @@ export function enterExcavator(
     for (const trail of dust) trail?.dispose(false);
     if (auger && !auger.isDisposed()) auger.position.y = rest;
     if (root && !root.isDisposed()) {
-      const { x, y, z } = site.position,
-        q = site.rotation;
+      const restSite = terrCWorkSite(site, production.data.units[id], origin);
+      const { x, y, z } = restSite.position,
+        q = restSite.rotation;
       root.position.set(x, y, z);
       root.rotationQuaternion = new Quaternion(q.x, q.y, q.z, q.w);
       root.computeWorldMatrix(true);
@@ -292,36 +329,48 @@ export function enterExcavator(
     saving = true;
     production.pending++;
     try {
-      await withConstructionMutex(usePlayerStore().selfPlayerId || 'local_player', async () => {
-        // Re-read freight, recovery and work orders after acquiring the save lock.
-        const ready = await production.transact(({ production: current }) => {
-          const reason = driveIssue(original, current);
-          if (reason) throw new Error(reason);
-          return '';
-        }, true);
-        if (!ready) throw new Error(production.message);
-        const detached = await saveMovedExcavator(
-          original,
-          target,
-          (sites) =>
-            obstacle() ||
-            deploymentIssue(
-              target.globalPosition,
-              groundAt(sites),
-              toRaw(production.data),
-              plannedQuarry
-            ) ||
-            null
-        );
-        const successor = detached && buildings.placedBuildings.find((b) => b.id === detached);
-        if (successor) delete successor.replacesQuarryId;
-        Object.assign(site, target, { anchorVersion: 2 });
-      });
+      const ready = await production.transact(({ production: current }) => {
+        const reason =
+          driveIssue(original, current) ||
+          obstacle() ||
+          deploymentIssue(
+            target.globalPosition,
+            groundAt(buildings.placedBuildings),
+            current,
+            plannedQuarry
+          );
+        if (reason) throw new Error(reason);
+        const unit = current.units[id];
+        if (!unit) throw new Error('Terr-C save unavailable.');
+        if (
+          Math.hypot(motion.position.x - home.x, motion.position.z - home.z) >
+          TERR_C_RADIUS + 0.01
+        )
+          throw new Error('Keep Terr-C within 24 m of home.');
+        const path = [...trail, { ...motion.position }];
+        unit.terrC = {
+          position: { ...motion.position },
+          work: { ...motion.position },
+          trail: path,
+          cursor: path.length - 1,
+          yaw: motion.heading,
+          phase: 'working',
+        };
+        unit.progress = 0;
+        // The previous cut geometry and reserve debits remain authoritative.
+        // A new working dock needs a fresh access plan, not an old path cursor.
+        delete unit.drill;
+        unit.oreCursor = 0;
+        delete unit.oreCursors;
+        unit.status = 'Work position saved · home unchanged';
+        return 'Terr-C work position saved. Loads return to its home dock.';
+      }, true);
+      if (!ready) throw new Error(production.message);
       close();
     } finally {
       production.pending--;
       saving = false;
     }
   }
-  return { close, deploy, toggleView: () => (survey = !survey) };
+  return { close, deploy, changed: () => Math.hypot(motion.position.x-start.x,motion.position.z-start.z) > .01 || Math.abs(motion.heading-rotationYaw(working.rotation)) > .01, toggleView: () => (survey = !survey) };
 }

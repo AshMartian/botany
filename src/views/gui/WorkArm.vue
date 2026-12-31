@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, onBeforeUnmount, toRaw, watch } from 'vue';
+import { computed, ref, onBeforeUnmount, toRaw, watch, onMounted } from 'vue';
+import { terrCWorkSite } from '@/models/machines/TerrCLocal';
+import WorldManager from '@/models/terrain/WorldManager';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -12,7 +14,8 @@ import { compassHeading, pilotedExcavator } from '@/models/machines/ExcavatorDri
 import { rotationYaw } from '@/models/building/FoundationFootprint';
 import { useDialogFocus } from './useDialogFocus';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{ id: string }>();
+const props = defineProps<{ id: string; embedded?: boolean }>();
+const emit = defineEmits<{ exit: []; feedback: [message: string] }>();
 const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore();
@@ -20,7 +23,10 @@ const site = computed(() => buildings.placedBuildings.find((s) => s.id === props
 const unit = computed(() => production.data.units[props.id]);
 const vein = computed(() => unit.value?.oreDepositId);
 const reserve = computed(() => site.value && quarryReserve(site.value, production.data));
-const anchor = computed(() => site.value && excavationSitePoint(site.value));
+const workingSite = computed(
+  () => site.value && terrCWorkSite(site.value, unit.value, WorldManager.getSpatialOrigin())
+);
+const anchor = computed(() => workingSite.value && excavationSitePoint(workingSite.value));
 const stored = computed(() => (unit.value ? stockSize(unit.value.stock) : 0));
 const max = bufferCapacity('excavator_01');
 const aim = ref<Aim>({ tool: 'bucket', heading: 180, reach: 5, pitch: 30 });
@@ -44,9 +50,13 @@ const depth = computed(() =>
 const progress = computed(() => Math.min(100, Math.floor((unit.value?.progress ?? 0) * 20)));
 const lock = computed(() => {
   if (!production.ready || !site.value) return 'Waiting for rig';
-  if (!machines.isMachineEnabled(props.id) || machines.powerGridStats.efficiency <= 0)
+  if (!machines.isMachineEnabled(props.id) || !machines.isMachinePowered(props.id, 'excavator_01'))
     return 'Restore power to Terr-C';
   if (unit.value?.condition === 0) return 'Repair Terr-C';
+  if (unit.value?.terrC && unit.value.terrC.phase !== 'working')
+    return unit.value.status || 'Returning home';
+  if (unit.value?.drill && unit.value.drill.travel > 0)
+    return 'Returning ore drill to home before changing tools';
   if (stored.value >= max) return 'Empty the output buffer';
   if (reserve.value?.left === 0) return 'Reserve exhausted';
   if (!target.value) return 'End of feed · change the heading';
@@ -54,12 +64,13 @@ const lock = computed(() => {
 });
 let dispose: (() => void) | undefined;
 function enter() {
-  if (!site.value || !anchor.value || operator.value || pilotedExcavator.value) return;
+  if (!site.value || !anchor.value || !production.ready) { emit('feedback', 'Waiting for Terr-C to load · close Drive and move closer if needed'); return; }
+  if (operator.value || pilotedExcavator.value) { emit('feedback', 'Finish the active controls before operating this arm'); return; }
   error.value = '';
   aim.value = {
     ...aim.value,
-    heading: compassHeading(rotationYaw(site.value.rotation)),
-    tool: vein.value ? 'vein' : 'bucket',
+    heading: compassHeading(rotationYaw(workingSite.value!.rotation)),
+    tool: vein.value ? 'vein' : unit.value?.excavationPlan?.mode === 'tunnel' ? 'bore' : 'bucket',
   };
   try {
     dispose = mountWorkArm(
@@ -67,7 +78,8 @@ function enter() {
       props.id,
       anchor.value,
       () => {
-        const t = target.value;
+        const t =
+          !unit.value?.terrC || unit.value.terrC.phase === 'working' ? target.value : undefined;
         return t
           ? {
               target: t.center,
@@ -80,17 +92,18 @@ function enter() {
       },
       leave
     );
-    operator.value = { id: props.id };
+    operator.value = { id: props.id, tool: aim.value.tool };
     open.value = true;
     window.miniMap?.hide();
     window.addEventListener('keydown', key, true);
   } catch (e) {
     error.value = e instanceof Error ? e.message : 'Tool unavailable';
+    emit('feedback', error.value);
   }
 }
 function leave() {
   if (!open.value) return;
-  if (open.value && !buildings.worldBuild) window.miniMap?.show();
+  if (open.value && !buildings.worldBuild && !props.embedded) window.miniMap?.show();
   window.removeEventListener('keydown', key, true);
   open.value = false;
   operator.value = undefined;
@@ -98,18 +111,62 @@ function leave() {
   dispose = undefined;
 }
 onBeforeUnmount(leave);
-watch(vein, leave);
+watch(() => !!unit.value?.terrC, () => { if (!pending.value && props.embedded) { leave(); enter(); } });
+watch(vein, () => {
+  if (!pending.value) {
+    leave();
+    if (props.embedded) enter();
+  }
+});
+onMounted(() => {
+  if (props.embedded) enter();
+});
+watch([lock, pending, () => operator.value?.result?.status], () => {
+  if (props.embedded)
+    emit(
+      'feedback',
+      lock.value ||
+        (pending.value
+          ? 'Finishing cut before changing mode…'
+          : operator.value?.result?.status || '')
+    );
+});
+defineExpose({
+  park: () => {
+    if (pending.value) {
+      emit('feedback', 'Finishing cut before changing mode…');
+      return false;
+    }
+    leave();
+    return true;
+  },
+});
+watch(
+  () => aim.value.tool,
+  (tool) => {
+    if (open.value && operator.value?.id === props.id && !pending.value)
+      operator.value = { ...operator.value, tool };
+  }
+);
 function fire() {
   if (!open.value || pending.value || lock.value) return;
-  operator.value = { id: props.id, shot: { ...aim.value } };
+  operator.value = { id: props.id, tool: aim.value.tool, shot: { ...aim.value } };
 }
 function key(e: KeyboardEvent) {
+  if (
+    e.type === 'keydown' &&
+    e.target instanceof Element &&
+    ((e.target.closest('input,select,textarea') || (e.target.closest('[role=tablist]') && ['ArrowLeft','ArrowRight','Home','End','Space','Enter'].includes(e.code))) ||
+      (e.code === 'Space' && e.target.closest('button')))
+  )
+    return;
   if (!open.value || e.ctrlKey || e.metaKey || e.altKey || e.key === 'Tab') return;
   if (!['Escape', 'Space', 'KeyV', 'KeyA', 'KeyD', 'KeyW', 'KeyS'].includes(e.code)) return;
   e.preventDefault();
   e.stopImmediatePropagation();
   if (e.key === 'Escape') {
-    leave();
+    if (props.embedded) emit('exit');
+    else leave();
     return;
   }
   if (e.code === 'KeyV' && !e.repeat) high.value = !high.value;
@@ -124,35 +181,36 @@ function key(e: KeyboardEvent) {
 }
 </script>
 <template>
-  <button class="arm-launch" data-testid="arm-enter" type="button" @click="enter">
+  <button v-if="!embedded" class="arm-launch" data-testid="arm-enter" type="button" @click="enter">
     <WorldBuildIcon name="build" />Operate {{ vein ? 'ore drill' : 'bucket & drill' }}
   </button>
-  <span v-if="error" role="status">{{ error }}</span>
-  <Teleport to="body">
+  <span v-if="error && !embedded" role="status">{{ error }}</span>
+  <Teleport to="body" :disabled="embedded">
     <section
       v-if="open"
       class="arm-cab"
+      :class="{ embedded }"
       ref="cab"
-      role="dialog"
-      aria-modal="true"
+      :role="embedded ? undefined : 'dialog'"
+      :aria-modal="embedded ? undefined : true"
       aria-label="Terr-C work arm"
       data-testid="excavator-cab"
-      @keydown="trap"
+      @keydown="!embedded && trap($event)"
       @contextmenu.prevent
     >
       <div class="arm-top">
         <div class="arm-meters">
-          <b>Terr-C</b>
+          <b>{{ vein ? 'Ore drill' : aim.tool === 'bucket' ? 'Excavation arm' : 'Rock drill' }}</b>
           <span
             >Buffer <strong>{{ stored }} / {{ max }}</strong></span
-          ><span v-if="reserve"
+          ><span v-if="reserve && !embedded"
             >Reserve <strong>{{ reserve.left }}</strong></span
           >
         </div>
         <div class="arm-view">
           <button type="button" @click="high = !high">
             {{ high ? 'Side view' : 'High view' }} <kbd>V</kbd></button
-          ><button type="button" data-testid="arm-exit" @click="leave">
+          ><button v-if="!embedded" type="button" data-testid="arm-exit" @click="leave">
             Resume auto <kbd>Esc</kbd>
           </button>
         </div>
@@ -167,10 +225,10 @@ function key(e: KeyboardEvent) {
             :disabled="pending"
             @click="aim.tool = m"
           >
-            {{ m === 'bucket' ? 'Bucket' : 'Borer' }}
+            {{ m === 'bucket' ? 'Bucket' : 'Rock drill' }}
           </button>
         </div>
-        <div class="arm-name" v-else>Guided ore drill</div>
+        <div class="arm-name" v-else>Ore drill · follows collection target</div>
         <div v-if="!vein" class="arm-aim">
           <label
             >Heading <kbd>A / D</kbd><strong>{{ aim.heading }}°</strong>
@@ -247,7 +305,7 @@ function key(e: KeyboardEvent) {
           </button>
           <div class="arm-gauge"><i :style="{ width: progress + '%' }"></i></div>
         </div>
-        <div class="arm-feedback" data-testid="arm-result" role="status">
+        <div v-if="!embedded" class="arm-feedback" data-testid="arm-result" role="status">
           {{
             lock ||
             (pending
@@ -260,6 +318,16 @@ function key(e: KeyboardEvent) {
   </Teleport>
 </template>
 <style scoped>
+.arm-cab.embedded .arm-top { flex-wrap: nowrap; }
+.arm-cab.embedded .arm-meters { width: auto; min-width: 0; flex: 1; }
+.arm-cab.embedded .arm-view { width: auto; }
+
+.arm-cab.embedded {
+  position: absolute;
+  z-index: 0;
+  padding-top: 0;
+}
+
 :global(body:has(.arm-cab) #app) {
   visibility: hidden;
 }
@@ -337,7 +405,7 @@ function key(e: KeyboardEvent) {
   border: 1px solid #72909d;
   background: #132b38ef;
   font: inherit;
-  min-height: 43px;
+  min-height: 44px;
   padding: 8px 14px;
   cursor: pointer;
   white-space: nowrap;
@@ -498,7 +566,7 @@ function key(e: KeyboardEvent) {
     padding: 6px 12px;
   }
   .arm-aim input {
-    height: 28px;
+    height: 44px;
   }
   .arm-aim label {
     gap: 1px;

@@ -21,23 +21,11 @@ export function driveIssue(site: ProductionSite, state: ProductionState): string
   if (state.recovery?.['building:' + id]?.phase === 'reserved')
     return 'Finish or cancel dismantling first.';
   if (site.foundationId) return 'Pack this deck-mounted rig and place it on open ground to drive.';
-  if (state.lines?.some((l) => l.from === id || l.to === id))
-    return 'Disconnect this rig’s lines in Site Plan first.';
-  if (
-    state.quarries?.orders.some((o) => o.sourceId === id) ||
-    state.quarryFreight?.some(
-      (h) => h.phase !== 'delivered' && (h.replacementId === id || h.sourceId === id)
-    )
-  )
-    return 'Cancel the quarry order or finish the freight handoff first.';
-  if (
-    Object.values(state.units).some((u) =>
-      [u, u.manualRoute].some((route) => route?.sourceId === id || route?.destinationId === id)
-    )
-  )
-    return 'Finish delivery and clear this stop from Terr-D routes first.';
-  if (unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel')
-    return 'Switch the active order to local quarry before moving.';
+
+  if (unit?.borer) return 'Recover the tunnel-borer kit at home before moving.';
+  if (unit?.drill?.item || unit?.drill?.travel)
+    return 'Wait for the ore drill to return home before driving.';
+  if (unit?.terrC?.cargo) return 'Wait for Terr-C to unload at home before driving.';
   return '';
 }
 

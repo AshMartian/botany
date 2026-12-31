@@ -197,18 +197,9 @@
                 powerGridStats.totalGenerationKw > 0
               "
             />
-            <ExcavatorDrive
-              v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
-              :key="'drive-' + activeBuildingId"
-              :id="activeBuildingId"
-            />
-            <WorkArm
-              v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
-              :key="'arm-' + activeBuildingId"
-              :id="activeBuildingId"
-            />
+            <TerrCDriveToggle v-if="activeBlueprintId === 'excavator_01' && activeBuildingId" :id="activeBuildingId" />
             <QuarryPanel
-              v-if="activeBlueprintId === 'excavator_01' && activeBuildingId"
+              v-if="mode === 'manage' && activeBlueprintId === 'excavator_01' && activeBuildingId"
               :id="activeBuildingId"
               :key="'quarry-' + activeBuildingId"
               @open="machineStore.openMachine($event, 'excavator_01')"
@@ -743,8 +734,8 @@ import OreSurveyPanel from './OreSurveyPanel.vue';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
 import RecoveryActions from './RecoveryActions.vue';
 import OutpostBoard from './OutpostBoard.vue';
-import WorkArm from './WorkArm.vue';
-import ExcavatorDrive from './ExcavatorDrive.vue';
+import TerrCDriveToggle from './TerrCDriveToggle.vue';
+
 import QuarryPanel from './QuarryPanel.vue';
 import ExcavatorWorkPanel from './ExcavatorWorkPanel.vue';
 import TradePanel from './TradePanel.vue';
@@ -1351,7 +1342,7 @@ const closeMenu = () => {
 };
 
 const handleKeyDown = (event: KeyboardEvent) => {
-  if (document.querySelector('[data-testid="excavator-cab"]')) return;
+  if (document.querySelector('[data-testid="excavator-cab"], [data-testid="terr-c-control"]')) return;
   const code = gameplayCode(event);
   if (
     isOpen.value &&

@@ -1,10 +1,5 @@
 import { BORE_TRAINING } from '@/models/machines/Borer';
-import {
-  borerParts,
-  BORER_KIT,
-  BORER_LEVEL,
-  type BorerPartId,
-} from '@/models/machines/BorerCrafting';
+import { borerParts, BORER_KIT, type BorerPartId } from '@/models/machines/BorerCrafting';
 import type { ProductionSite, ProductionState } from '@/models/machines/Production';
 import type { QuestObjective } from './questStore';
 
@@ -50,7 +45,7 @@ export function borerObjectives(
       ...factory,
       id: id === BORER_KIT ? 'borer-kit' : 'borer-' + id.replace('_', '-'),
       title,
-      detail: 'TBM-1 · Level ' + level + '. ' + detail,
+      detail: 'Tunnel borer · Level ' + level + '. ' + detail,
       recipeId: recipe,
       recipeBatches: Math.max(1, amount - count),
       progress: [Math.min(count, amount), amount, label],
@@ -64,8 +59,9 @@ export function borerObjectives(
       ...project,
       ...factory,
       id: 'borer-workshop',
-      title: 'Wire a TBM-1 workshop',
-      detail: `Reach level ${firstLevel} and connect a machine-bay Industrial Factory to a generator by wire. Turn in completed quests for XP. Start fabricating parts as each level unlocks, or use the TBM-1 line in an empty factory at level ${BORER_LEVEL}.`,
+      title: 'Power a tunnel-borer workshop',
+      section: 'automation-ports',
+      detail: `Build a tunnel borer to reach ore beyond Terr-C’s surface drill. At level ${firstLevel}, connect an Industrial Factory with machine bays to a generator by wire to start making its parts.`,
       progress: [Number(level >= firstLevel) + Number(!!connected), 2, 'requirements'],
       complete: !!connected && level >= firstLevel,
     },
@@ -92,7 +88,7 @@ export function borerObjectives(
     ),
     manufacture(
       BORER_KIT,
-      'Assemble the TBM-1',
+      'Assemble the tunnel borer',
       'Feed the discs, drives and array into an assembly cell by belt or from factory stock. Add Iron and Maintenance Kits, then queue the Tunnel Borer Kit. Collect the finished kit into your pack.',
       1,
       'kit'
@@ -102,7 +98,7 @@ export function borerObjectives(
       ...dock,
       id: 'borer-drive',
       title: 'Cut a tunnel entrance',
-      detail: `Collect the Tunnel Borer Kit from factory stock. Aim a powered Terr-C toward a hillside and install the TBM-1. Drive forward with W for ${BORE_TRAINING} cuts. Steer with A/D and pitch the head up with R or down with F. Space stops, S reverses and Esc exits.`,
+      detail: `Collect the Tunnel Borer Kit from factory stock. Aim a powered Terr-C toward a hillside and install the tunnel-borer kit. Drive forward with W for ${BORE_TRAINING} cuts. Steer with A/D and pitch the head up with R or down with F. Space stops, S reverses and Esc exits.`,
       progress: [Math.min(manual, BORE_TRAINING), BORE_TRAINING, 'manual cuts'],
       complete: manual >= BORE_TRAINING,
     },
@@ -110,9 +106,9 @@ export function borerObjectives(
       ...project,
       ...dock,
       id: 'borer-auto',
-      title: 'Guide the TBM-1 to ore',
+      title: 'Guide the tunnel borer to ore',
       detail:
-        'Survey a vein with the Portable Scanner. Choose it at Terr-C and press T in the cab for automatic guidance. Complete an automatic cut and recover ore with the same TBM-1.',
+        'Survey a vein with the Portable Scanner. Choose it at Terr-C and press T in the cab for automatic guidance. Complete an automatic cut and recover ore with the same tunnel borer.',
       complete: rigs.some(({ borer }) => borer.strokes > borer.driven && borer.extracted > 0),
     },
     {
@@ -121,7 +117,7 @@ export function borerObjectives(
       id: 'borer-freight',
       title: 'Ship the first tunnel load',
       detail:
-        'At Terr-C choose a parked Terr-D and a Storage Zone within 80 m. Select Follow TBM-1. Leave the tunnel route clear and keep the rover charged. The delivery counts when ore from the TBM-1 reaches the receiver.',
+        'At Terr-C choose a parked Terr-D and a Storage Zone within 80 m. Select Follow tunnel borer. Leave the tunnel route clear and keep the rover charged. The delivery counts when ore from the tunnel borer reaches the receiver.',
       complete: rigs.some(({ borer }) => borer.delivered > 0),
     },
   ];

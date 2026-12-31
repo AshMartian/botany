@@ -1,3 +1,4 @@
+import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { newAutoBeltIssue } from '@/models/machines/BeltRoutePolicy';
@@ -319,7 +320,15 @@ export const useProductionStore = defineStore('production', {
         const site = this.site(id);
         if (site.blueprintId !== 'excavator_01') throw new Error('Choose a Terr-C excavator.');
         const unit = unitFor(production, id);
-        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (
+          unit.drill?.item ||
+          unit.drill?.travel ||
+          unit.terrC?.cargo ||
+          (unit.terrC && unit.terrC.phase !== 'working')
+        )
+          throw Error(
+            'Wait for Terr-C to return and unload before changing its collection target.'
+          );
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
@@ -331,7 +340,12 @@ export const useProductionStore = defineStore('production', {
           unit.status = 'Local regolith work order saved';
           return 'Local regolith work resumed. Ore reserves and previous excavation retained.';
         }
-        const row = oreTargetAt(site, production.ore, depositId, unit.oreDepositId);
+        const row = oreTargetAt(
+          terrCWorkSite(site, unit),
+          production.ore,
+          depositId,
+          unit.oreDepositId
+        );
         if (!row) throw new Error('Survey the underground deposit first.');
         if (row.state === 'exhausted')
           throw new Error('This ore reserve is exhausted. Survey a replacement vein.');
@@ -361,7 +375,7 @@ export const useProductionStore = defineStore('production', {
     canDismantle(id: string): boolean {
       const unit = this.data.units[id];
       if (goalRemovalBlock(this.data, id)) return false;
-      if (unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
+      if (unit?.terrC || unit?.borer || Object.values(this.data.units).some((u) => u.borer?.truckId === id))
         return false;
       const inTransit = stopInUse(this.data, id);
       return (
@@ -386,7 +400,15 @@ export const useProductionStore = defineStore('production', {
         const error = quarryPlanIssue(plan);
         if (error) throw Error(error);
         const unit = unitFor(production, id);
-        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (
+          unit.drill?.item ||
+          unit.drill?.travel ||
+          unit.terrC?.cargo ||
+          (unit.terrC && unit.terrC.phase !== 'working')
+        )
+          throw Error(
+            'Wait for Terr-C to return and unload before changing its collection target.'
+          );
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw Error('Recover TBM-1 before resuming surface excavation.');
@@ -421,7 +443,15 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a valid work order.');
         const unit = unitFor(production, id);
-        if (unit.drill?.item) throw Error('Wait for Terr-C to unload at the station.');
+        if (
+          unit.drill?.item ||
+          unit.drill?.travel ||
+          unit.terrC?.cargo ||
+          (unit.terrC && unit.terrC.phase !== 'working')
+        )
+          throw Error(
+            'Wait for Terr-C to return and unload before changing its collection target.'
+          );
         if (unit.goalDrill)
           throw Error('Stop the Replicator goal before changing this work order.');
         if (unit.borer) throw new Error('Recover TBM-1 before resuming surface excavation.');
@@ -1106,7 +1136,11 @@ export const useProductionStore = defineStore('production', {
         const selected = recipe;
         if (batches && isRefineryRecipe(recipeId) && site.blueprintId !== 'industrial_factory_01')
           throw Error('Choose Iron, Silicon or Aluminium at a Refinery.');
-        if (batches && (selected?.poweredOnly || selected?.requiresFactory) && !isRefineryRecipe(recipeId))
+        if (
+          batches &&
+          (selected?.poweredOnly || selected?.requiresFactory) &&
+          !isRefineryRecipe(recipeId)
+        )
           throw Error('Requires a powered industrial factory bay.');
         const retired = CraftingRegistry.getById(recipeId)?.retired;
         if (batches && retired) throw Error(retired);
@@ -1391,9 +1425,10 @@ export const useProductionStore = defineStore('production', {
       const colony = useColonyStore();
       const sites = useBuildingStore().placedBuildings;
       if (
-        !sites.some((site) =>
-          (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) ||
-          !!AutomationRegistry.get(site.blueprintId)
+        !sites.some(
+          (site) =>
+            (PRODUCTION_BLUEPRINTS as readonly string[]).includes(site.blueprintId) ||
+            !!AutomationRegistry.get(site.blueprintId)
         ) &&
         !Object.keys(this.data.biology?.stands ?? {}).length &&
         !this.data.biology?.forest &&
@@ -1464,7 +1499,10 @@ export const useProductionStore = defineStore('production', {
         advanceProduction(
           draft.production,
           sites,
-          (site) => driving === site.id || !machines.isMachineEnabled(site.id) ? 0 : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
+          (site) =>
+            driving === site.id || !machines.isMachineEnabled(site.id)
+              ? 0
+              : Math.max(0, basePower(site) - (charge.get(site.id) ?? 0) / 5),
           draft.polarSpent,
           ground,
           useColonyStore().flightTime,
@@ -1503,7 +1541,7 @@ export const useProductionStore = defineStore('production', {
         const result = ground.control.result;
         if (
           !advanced ||
-          result ||
+          (result && !result.pending) ||
           (unit?.status &&
             /^(Paused|Output buffer full|Deposit exhausted|Ore reserve exhausted)/.test(
               unit.status
@@ -1511,6 +1549,7 @@ export const useProductionStore = defineStore('production', {
         )
           operator.value = {
             id: session.id,
+            tool: session.tool,
             result: advanced
               ? (result ?? { status: unit?.status ?? 'Tool stopped' })
               : { status: 'Stroke not saved · try again' },

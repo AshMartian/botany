@@ -17,6 +17,7 @@ export interface ToolResult {
 }
 export interface ToolSession {
   id: string;
+  tool?: Aim['tool'];
   shot?: Aim;
   result?: ToolResult;
 }
@@ -74,6 +75,6 @@ export function toolTarget(anchor: WorldPoint, state: ProductionState, id: strin
     center,
     radius: bucket ? 1.25 : 1.4,
     index,
-    strokeId: bucket ? undefined : strokeKey(index),
+    strokeId: bucket ? ['bucket', id, center.x.toFixed(3), center.y.toFixed(3), center.z.toFixed(3)].join(':') : strokeKey(index),
   };
 }

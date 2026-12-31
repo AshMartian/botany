@@ -1,3 +1,6 @@
+import { terrCWorkSite } from '@/models/machines/TerrCLocal';
+import WorldManager from '@/models/terrain/WorldManager';
+import { Quaternion } from '@babylonjs/core';
 import { quarryAtWorkface } from './QuarryView';
 import { quarryWorkKey, quarryWorkStrokes, type QuarryStroke } from '@/models/terrain/QuarryPlan';
 import { BackhoeSoilView } from './BackhoeSoilView';
@@ -43,6 +46,7 @@ export function startMachineActivity(scene: Scene) {
   const animator = productionAnimator(scene);
   const colony = useColonyStore();
   const pumpCredits = new Map<string, { credit: number; age: number }>();
+  const localPoses = new Set<string>();
   const oreCursors = new Map<string, number | undefined>();
   const clocks = new Map<
     string,
@@ -63,7 +67,7 @@ export function startMachineActivity(scene: Scene) {
       machines.powerDispatch
     );
     const routes = machines.irrigation;
-    for (const site of toRaw(buildings.placedBuildings)) {
+    for (let site of toRaw(buildings.placedBuildings)) {
       if (['replicator_01', 'refinery_01', 'water_extractor_01'].includes(site.blueprintId)) {
         live.add(site.id);
         const unit = data.units[site.id];
@@ -99,6 +103,17 @@ export function startMachineActivity(scene: Scene) {
       const drive = scene.getTransformNodeByName(`placed_${site.id}_auger_drive`);
       if (!drive || drive.isDisposed()) continue;
       const unit = data.units[site.id];
+      if ((unit?.terrC || localPoses.has(site.id)) && pilotedExcavator.value !== site.id) {
+        if (unit?.terrC) localPoses.add(site.id); else localPoses.delete(site.id);
+        site = terrCWorkSite(site, unit, WorldManager.getSpatialOrigin());
+        const root = scene.getTransformNodeByName(`placed_${site.id}_root`);
+        if (root) {
+          root.position.copyFromFloats(site.position.x, site.position.y, site.position.z);
+          const q = site.rotation;
+          root.rotationQuaternion = new Quaternion(q.x, q.y, q.z, q.w);
+          root.computeWorldMatrix(true);
+        }
+      }
       const previousCursor = oreCursors.get(site.id),
         cursor = unit?.oreCursor;
       const oreCursorAdvanced =
@@ -107,6 +122,7 @@ export function startMachineActivity(scene: Scene) {
       const activity = machineActivity({
         enabled:
           !unit?.borer &&
+          (!unit?.terrC || unit.terrC.phase === 'working') &&
           operator.value?.id !== site.id &&
           pilotedExcavator.value !== site.id &&
           machines.isMachineEnabled(site.id),
@@ -121,16 +137,19 @@ export function startMachineActivity(scene: Scene) {
       // The TBM service cradle replaces both surface attachments at the dock.
       // Keep the saved work order so recovering the kit restores the correct tool.
       const boring =
-        !unit?.borer && (!!unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel');
+        !unit?.borer &&
+        (operator.value?.id === site.id
+          ? (operator.value.tool ?? (unit?.oreDepositId ? 'vein' : 'bucket')) !== 'bucket'
+          : !!unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel');
       if (boring) ensureAuger(drive);
       if (rig) {
-        rig.root.setEnabled(!boring && !unit?.borer);
+        rig.root.setEnabled(!boring && !unit?.borer && operator.value?.id !== site.id);
         rig.root.metadata = {
           ...rig.root.metadata,
           mechanismActivity: activity.state,
           mechanismRate: activity.rate,
         };
-        drive.setEnabled(boring);
+        drive.setEnabled(boring && operator.value?.id !== site.id);
         soils.get(site.id)?.pause();
         if (
           !unit?.excavationScoop ||

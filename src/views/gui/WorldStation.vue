@@ -24,9 +24,6 @@ import StorageTransfer from './StorageTransfer.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import RecoveryActions from './RecoveryActions.vue';
-import WorkArm from './WorkArm.vue';
-import ExcavatorDrive from './ExcavatorDrive.vue';
-import QuarryPanel from './QuarryPanel.vue';
 import ProductionFlow from './ProductionFlow.vue';
 import FactoryBays from './FactoryBays.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
@@ -367,9 +364,6 @@ const pauseLabel = computed(
       <InfoTooltip label="Station information" :text="info" />
     </header>
     <div class="station-body">
-      <QuarryPanel v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" @open="emit('console', $event)" />
-      <ExcavatorDrive v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" @deployed="emit('deployed')" />
-      <WorkArm v-if="!feature && site.blueprintId === 'excavator_01'" :id="site.id" />
       <section v-if="!feature && !moving && site.blueprintId === SEEDER" class="station-metrics" :data-testid="embedded ? undefined : 'irrigation'">
         <strong>Bed priming</strong>
         <button v-if="inventory.loadout.hand?.id === 'nutrient_can' && (site.irrigatedLitres ?? 0) < MATURE_LITRES" :disabled="!enabled || !inventory.getItemById('water') || feeding" @click="feedBed">Apply nutrients · 1 water</button>
@@ -611,7 +605,7 @@ const pauseLabel = computed(
           </div>
         </details>
       </template>
-      <RecoveryActions v-if="!moving && !feature" :building-id="site.id" />
+      <RecoveryActions v-if="!moving && !feature && site.blueprintId !== 'excavator_01'" :building-id="site.id" />
       <div v-if="!moving && message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer

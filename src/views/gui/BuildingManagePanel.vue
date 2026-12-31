@@ -19,8 +19,10 @@ import RecoveryPanel from './RecoveryPanel.vue';
 import RecoveryActions from './RecoveryActions.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import QuarryManage from './QuarryManage.vue';
+import QuarryPanel from './QuarryPanel.vue';
 import { district } from '@/services/DistrictRoutes';
 const props = defineProps<{ site: PlacedBuildingData }>();
+const emit = defineEmits<{ console: [id: string] }>();
 const production = useProductionStore();
 const quote = computed(() => recoveryPreview(props.site, production.data));
 const recovery = useRecoveryStore(),
@@ -85,6 +87,7 @@ const pending = ref(false);
       <p v-if="buildings.placementError" role="status">{{ buildings.placementError }}</p>
     </section>
     <QuarryManage v-if="site.blueprintId==='excavator_01'" :site="site" />
+    <QuarryPanel v-if="site.blueprintId === 'excavator_01'" :id="site.id" @open="emit('console', $event)" />
     <TransitDesigner v-if="district(site)" :site="site" />
     <details>
       <summary>Recover and dismantle</summary>
