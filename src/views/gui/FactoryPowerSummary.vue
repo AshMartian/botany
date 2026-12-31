@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
-import { BATTERY_KWH, isModular } from '@/models/machines/FactoryEnergy';
+import { BATTERY_KWH, GRID_BATTERY, isModular } from '@/models/machines/FactoryEnergy';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -13,6 +13,20 @@ const buildings = useBuildingStore(),
   machines = useMachineStore(),
   production = useProductionStore();
 const grid = computed(() => machines.powerGridStats);
+const reserve = computed(() => {
+  let max = 0,
+    stored = 0,
+    kw = 0;
+  for (const site of buildings.placedBuildings) {
+    if (site.blueprintId !== GRID_BATTERY.host) continue;
+    const charge = production.data.units[site.id]?.reserveKwh;
+    if (charge === undefined) continue;
+    max += GRID_BATTERY.capacityKwh;
+    stored += charge;
+    kw += machines.powerDispatch?.batteryKw?.get(site.id) ?? 0;
+  }
+  return { max, stored, kw };
+});
 const batteries = computed(() => {
   const factories = buildings.placedBuildings.filter(isModular);
   let charge = 0,
@@ -63,6 +77,14 @@ const batteries = computed(() => {
       }}</span>
       <b>{{ Math.abs(grid.netPowerKw).toFixed(1) }} kW</b>
     </div>
+    <span v-if="reserve.max" class="battery-charge">
+      <progress aria-label="Grid reserve" :max="reserve.max" :value="reserve.stored" />
+      Grid reserve <b>{{ reserve.stored.toFixed(2) }} / {{ reserve.max }} kWh</b>
+      <small v-if="Math.abs(reserve.kw) >= 0.05"
+        >{{ reserve.kw > 0 ? 'Supplying' : 'Charging' }}
+        {{ Math.abs(reserve.kw).toFixed(1) }} kW</small
+      >
+    </span>
     <template v-if="batteries.max">
       <strong v-if="batteries.limited" class="short">{{ batteries.limited }} short of power</strong>
       <strong v-else-if="batteries.disconnected" class="short"
@@ -125,6 +147,10 @@ progress {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding: 14px;
+}
+.dashboard .battery-charge {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
 }
 .dashboard-heading {
   grid-column: 1 / -1;

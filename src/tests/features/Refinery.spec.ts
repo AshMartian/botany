@@ -6,7 +6,7 @@ import {
   advanceProduction,
   unitFor,
 } from '@/models/machines/Production';
-import { starterRefinery } from '@/models/machines/Refinery';
+import { refineryIntake, starterRefinery } from '@/models/machines/Refinery';
 import { enqueueSupply } from '@/models/machines/ConstructionSupply';
 import { planProcessorOrders } from '@/models/machines/ProcessorPlanning';
 import { productionPower } from '@/models/machines/TransferFlow';
@@ -186,3 +186,42 @@ it.each([true, false])(
     expect(state.units.extra?.batches ?? 0).toBe(0);
   }
 );
+
+it('recovers exactly one Lithium, Iron and Silicon from each complete 45 + 3 batch across reload', () => {
+  const f = setup();
+  f.mill().refinery = { goal: 'lithium', auto: true, allowRegolith: false };
+  f.mill().stock = { regolith: 44, water: 3, iron_ore: 2 };
+  f.tick(25);
+  expect(f.mill().progress).toBe(0);
+  expect(refineryIntake(f.mill(), 'regolith')).toBe(1);
+  expect(refineryIntake(f.mill(), 'water')).toBe(0);
+  expect(refineryIntake(f.mill(), 'iron_ore')).toBe(0);
+  f.mill().stock.regolith++;
+  f.tick(19);
+  f.reload();
+  expect(f.mill().stock).toEqual({ regolith: 45, water: 3, iron_ore: 2 });
+  f.tick(1);
+  f.reload();
+  expect(f.mill().stock).toEqual({
+    regolith: 0,
+    water: 0,
+    lithium: 1,
+    iron: 1,
+    silicon: 1,
+    iron_ore: 2,
+  });
+  expect(refineryIntake(f.mill(), 'regolith')).toBe(45);
+  expect(refineryIntake(f.mill(), 'water')).toBe(3);
+  f.mill().stock.regolith = 45;
+  f.mill().stock.water = 3;
+  f.tick(40);
+  expect(f.data().completed).toEqual({ recover_lithium: 2 });
+  expect(f.mill().stock).toEqual({
+    regolith: 0,
+    water: 0,
+    lithium: 2,
+    iron: 2,
+    silicon: 2,
+    iron_ore: 2,
+  });
+});

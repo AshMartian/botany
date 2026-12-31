@@ -1,3 +1,4 @@
+import { GRID_BATTERY } from './FactoryEnergy';
 import type { WorldPoint } from './Spatial';
 import { structureUpgradeStages } from '@/models/building/StructureUpgrades';
 
@@ -12,6 +13,7 @@ export interface PackedBuilding {
   energyWh?: number;
   expanded?: true;
   chargeKwh?: number;
+  reserveKwh?: number;
   deployedAs?: string;
 }
 
@@ -73,6 +75,9 @@ function validKit(c: RecoveryClaim, kit: PackedBuilding) {
     (kit.energyWh === undefined || c.blueprintId === 'hauler_01') &&
     (kit.expanded === undefined ||
       (kit.expanded === true && c.blueprintId === 'industrial_factory_01')) &&
+    (kit.reserveKwh === undefined ||
+      (c.blueprintId === GRID_BATTERY.host &&
+        optionalAmount(kit.reserveKwh, GRID_BATTERY.capacityKwh))) &&
     (kit.chargeKwh === undefined ||
       (c.blueprintId === 'industrial_factory_01' && optionalAmount(kit.chargeKwh, 0.25))) &&
     (kit.deployedAs === undefined ||

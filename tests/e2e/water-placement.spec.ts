@@ -49,7 +49,8 @@ test('ice overlay tracks live stock and a funded tank explains its blocked footp
   await page.touchscreen.tap(143, 248);
   await expect(build).toBeEnabled();
   await expect(ring).toContainText('Ready');
-  await expect(world.getByTestId('placement-survey')).toContainText('Buried ice');
+  await expect(world.getByTestId('placement-survey')).toContainText('Scan nearby ground for water.');
+  await expect(map).toContainText('Buried ice');
   await expect(world.locator('.ice-reading').first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('ice-map.png') });
   await map.tap();
@@ -80,12 +81,15 @@ test('ice overlay tracks live stock and a funded tank explains its blocked footp
   await page.screenshot({ path: info.outputPath('tank-clearance.png') });
   await page.touchscreen.tap(35, 135);
   await expect(reason).toContainText('Outside reach');
-  await page.touchscreen.tap(270, 284);
-  await expect(reason).toContainText('suit');
   await expect(build).toBeDisabled();
   await world.getByTestId('command-panel').evaluate((el) => (el.scrollTop = el.scrollHeight));
   await expect(reason).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: info.outputPath('tank-blocked.png') });
+  // Terr-A now clears the occupied preview before construction is enabled.
+  await page.touchscreen.tap(270, 284);
+  await expect(reason).toContainText('moving clear');
+  await expect(build).toBeDisabled();
+  await expect(build).toBeEnabled();
   await page.touchscreen.tap(150, 277);
   await expect(build).toBeEnabled();
   await expect(reason).toHaveCount(0);

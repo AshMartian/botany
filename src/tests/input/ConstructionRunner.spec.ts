@@ -1,0 +1,111 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createPinia, setActivePinia } from 'pinia';
+import { Color3, FreeCamera, MeshBuilder, NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { segmentClear, type GroundEnvironment } from '@/models/machines/GroundNavigation';
+import { usePlayerStore } from '@/stores/playerStore';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { ConstructionRunner, runnerPath } from '@/services/ConstructionRunner';
+import { ConstructionView } from '@/services/ConstructionView';
+import { TAP_PROFILE } from '@/services/TapNavigation';
+
+vi.mock('@/services/RoverService', () => ({
+  sceneGroundNavigation: () => ({ ground: { sample: () => 0, obstacles: [] } }),
+}));
+
+const start = { x: 0, y: 0, z: 0 };
+const focus = { x: 12, z: 0 };
+const flat: GroundEnvironment = { sample: () => 0, obstacles: [], profile: TAP_PROFILE };
+
+it('finds a swept route around a building, even when the straight approach is blocked', () => {
+  const ground = { ...flat, obstacles: [{ id: 'depot', x: 6, z: 0, radius: 2 }] };
+  const path = runnerPath(start, focus, ground);
+  expect(path.length).toBeGreaterThan(1);
+  for (let i = 0; i < path.length; i++)
+    expect(segmentClear(i ? path[i - 1] : start, path[i], ground)).toBe(true);
+  const end = path[path.length - 1];
+  expect(Math.hypot(end.x - focus.x, end.z)).toBeCloseTo(1.5);
+});
+it('uses another side of the ghost when the preferred exit is blocked', () => {
+  const ground = { ...flat, obstacles: [{ id: 'rock', x: 2, z: 0, radius: 0.8 }] };
+  const [exit] = runnerPath(start, focus, ground, { ...start, overlap: true, radius: 3 });
+  expect(Math.hypot(exit.x, exit.z)).toBeGreaterThan(3);
+  expect(segmentClear(start, exit, ground)).toBe(true);
+  expect(Math.abs(exit.z)).toBeGreaterThan(1);
+});
+it('stops at missing terrain and does not cross a steep trench', () => {
+  expect(runnerPath(start, focus, { ...flat, sample: () => null })).toEqual([]);
+  expect(
+    runnerPath(start, focus, { ...flat, sample: (p) => (p.x > 4 && p.x < 5 ? -10 : 0) })
+  ).toEqual([]);
+});
+
+let scene: Scene, view: ConstructionView, runner: ConstructionRunner;
+let site: { x: number; z: number; radius: number; overlap: boolean } | undefined;
+const tick = () => scene.onBeforeAnimationsObservable.notifyObservers(scene);
+const moving = () => usePlayerStore().selfPlayer?.move.forward.isMoving;
+beforeEach(() => {
+  setActivePinia(createPinia());
+  scene = new Scene(new NullEngine());
+  scene.activeCamera = new FreeCamera('player', new Vector3(0, 2, 0), scene);
+  const p = usePlayerStore();
+  p.setPlayerId('pilot');
+  p.addPlayer('pilot', Color3.White());
+  MeshBuilder.CreateBox('playerFoot_pilot', {}, scene);
+  useBuildingStore().worldBuild = { focusId: '' };
+  view = new ConstructionView(scene, start);
+  runner = new ConstructionRunner(scene, () => site);
+  view.onPan = runner.pan;
+});
+afterEach(() => {
+  site = undefined;
+  runner.dispose();
+  view.dispose();
+  const engine = scene.getEngine();
+  scene.dispose();
+  engine.dispose();
+});
+it('ignores framing, zoom and orbit, follows a pan and releases movement on recenter', () => {
+  view.frame(focus);
+  view.zoom(0.8);
+  view.orbit(12, 0);
+  tick();
+  expect(moving()).toBe(false);
+  view.pan(140, 0);
+  tick();
+  expect(moving()).toBe(true);
+  expect(scene.getMeshByName('playerFoot_pilot')?.position.length()).toBe(0);
+  view.frame();
+  tick();
+  expect(moving()).toBe(false);
+});
+it('stops clearing when the site moves away or is cancelled', () => {
+  site = { ...start, radius: 2, overlap: true };
+  tick();
+  expect(moving()).toBe(true);
+  expect(runner.clearing.value).toBe(true);
+  site = undefined;
+  tick();
+  expect(moving()).toBe(false);
+  expect(runner.clearing.value).toBe(false);
+});
+it('releases active movement on blur, disposal and leaving the build session', () => {
+  runner.pan(focus);
+  tick();
+  expect(moving()).toBe(true);
+  window.dispatchEvent(new Event('blur'));
+  tick();
+  expect(moving()).toBe(false);
+  runner.pan(focus);
+  tick();
+  expect(moving()).toBe(true);
+  useBuildingStore().worldBuild = null;
+  tick();
+  expect(moving()).toBe(false);
+  useBuildingStore().worldBuild = { focusId: '' };
+  runner.pan(focus);
+  tick();
+  expect(moving()).toBe(true);
+  runner.dispose();
+  tick();
+  expect(moving()).toBe(false);
+});

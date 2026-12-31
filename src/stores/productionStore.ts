@@ -74,7 +74,12 @@ import { DOME, LAB, pickSpore, researchers } from '@/models/biology/Biosphere';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import { useMaterialStore } from './materialStore';
 import { oreTargetAt } from '@/models/machines/OreTargets';
-import { dispatchFactoryEnergy, regulatedPower } from '@/models/machines/FactoryEnergy';
+import {
+  dispatchFactoryEnergy,
+  GRID_BATTERY,
+  hasGridBattery,
+  regulatedPower,
+} from '@/models/machines/FactoryEnergy';
 import { releaseBelt } from '@/models/machines/FactoryFlow';
 import {
   defaultPose,
@@ -560,6 +565,21 @@ export const useProductionStore = defineStore('production', {
         return 'Line installed and queued. Connect power and load the shared buffer.';
       });
     },
+    async installBattery(id: string) {
+      return this.transact((draft) => {
+        const host = useBuildingStore().placedBuildings.find((s) => s.id === id);
+        if (
+          host?.blueprintId !== GRID_BATTERY.host ||
+          draft.production.recovery?.['building:' + id]?.phase === 'reserved'
+        )
+          throw Error('Choose an available Power Pylon.');
+        const unit = unitFor(draft.production, id);
+        if (unit.reserveKwh !== undefined) throw Error('Battery already installed.');
+        payConstruction(draft, GRID_BATTERY.cost);
+        unit.reserveKwh = 0;
+        return 'Battery installed.';
+      });
+    },
     async installBay(
       id: string,
       index: number,
@@ -1002,6 +1022,8 @@ export const useProductionStore = defineStore('production', {
           ]);
           return 'Added to the Refinery queue.';
         }
+        // Don't show the previous recipe's shortage until the next simulation tick.
+        if (!unit.batches) unit.status = unit.refinery.auto ? 'Checking inputs' : 'Ready';
         return unit.progress ? 'Current batch will finish first.' : 'Refinery updated.';
       });
     },
@@ -1350,6 +1372,7 @@ export const useProductionStore = defineStore('production', {
         !Object.keys(this.data.biology?.planters ?? {}).length &&
         !Object.keys(this.data.lineSites ?? {}).length &&
         !Object.keys(this.data.trades ?? {}).length &&
+        !hasGridBattery(this.data) &&
         !this.data.surveyEquipment &&
         !colony.data.refineryDraws
       )
@@ -1391,7 +1414,9 @@ export const useProductionStore = defineStore('production', {
           );
         }
         const energy =
-          sites.some((s) => s.factoryLayout === 1) || regulatedPower(draft.production.lines)
+          sites.some((s) => s.factoryLayout === 1) ||
+          hasGridBattery(draft.production) ||
+          regulatedPower(draft.production.lines)
             ? dispatchFactoryEnergy(draft.production, sites, machines.disabledBuildingIds)
             : undefined;
         const efficiency = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
