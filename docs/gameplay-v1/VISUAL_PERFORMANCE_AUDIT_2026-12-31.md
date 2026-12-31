@@ -9,10 +9,12 @@ The audit starts from public/local main `0d5fd975`. One gameplay owner operates 
 | Locate the player before choosing a destination | Two differently named controls call the same recenter operation. | One **Locate player** control; one input before/after. **Return** still closes the atlas. No movement or waypoint replacement. |
 | Plan hypothetical water while inspecting the colony | Permanently expanded settings and prose push the network below the fold. | Reuse **Planning water** disclosure; one extra input only when wanted. Keep risk outside, shorten the persistent hint, remove the slogan. No Save/Apply. |
 | Find the correct machine for a component | `automationOnly` parts appear as portable crafts claiming pack output. | Exclude them from manual crafting, retain ingredient routes with station/bay and buffer advice; no manual Craft. Ingredient and Back inputs unchanged. |
-| Browse crafts on touch | Recipe book is 422 × 19 px; tiles are 118 px tall. | Content-sized 44 px **Book** in the search row, 88 px tiles/40 px art/two-line captions, 44 px actions. No new row or input. |
+| Browse crafts on touch | Recipe book is 422 × 19 px; tiles are 118 px tall. | Content-sized 44 px **Book** in the search row, 92 px tiles/40 px art/two-line captions, 44 px actions. No new row or input. |
 | Connect occasional gas routes | Six gas commands join Power/Conveyor in four permanent rows. | **Gas pipes** disclosure adds one input per collapsed visit; commands stay direct while open. Power/Conveyor and specialists with only two gas ports remain direct. Browsing spends nothing. |
 
 These controls serve destination selection, machine access and the next production step. None adds resource rules, spending, simulated time or confirmation dialogs.
+
+The 92 px tile is a deliberate four-pixel exception to the 88 px density guide: two independent 44 px interaction regions and a small center-click boundary take priority. It remains 26 px shorter than the original. An initial 88 px candidate let the revealed Craft action intercept the details center; that failed artifact is retained.
 
 ## Live observations
 
@@ -39,6 +41,7 @@ A different 579.45 ms startup task contains ~550 ms of `V8.InvokeApiInterruptCal
 - Initial desktop worker aiming reaches a conveyor instead. Its actual floating line card stays separate from the tool dock; current worker-specific rich statistics remain unverified.
 - Lifecycle 01 queries Connections as a button instead of a tab; 02 tries Done while Craft stays open. Corrected runs use native tab/Close build menu. Failed artifacts remain failed.
 - Touch 01 is interrupted in setup after detecting prior cleanup still active. No paid work occurs; accepted fixed samples precede that brief overlap. Later accepted runs are sequential.
+- Private-preview setup failures (unmapped origin and a `/tmp` user quota) and a stale building selector are retained separately from product findings. Origin-only mapping preserves all inventory/database payloads.
 - Three 404s are QA telemetry probes for source `PersonalStarship.ts`, `WorldManager.ts` and `playerStore.ts`, not missing game textures.
 - Initial connection unit assertions assume jsdom hides closed-details descendants and use an unsupported query option. Corrected tests assert disclosure state/emissions; browser QA owns geometry.
 

@@ -19,22 +19,10 @@ export default (options) => {
           await qa.page.waitForTimeout(1200);
         }
         qa.log(
-          'map-overview-state',
-          await qa.page.evaluate(() => {
-            let C = scene.getEngine().constructor;
-            while (C && !C.Instances) C = Object.getPrototypeOf(C);
-            return (C?.Instances ?? []).flatMap((e) =>
-              (e.scenes ?? []).flatMap((s) =>
-                s.meshes
-                  .filter((m) => m.metadata?.overviewState || /globe/i.test(m.name))
-                  .map((m) => ({
-                    name: m.name,
-                    state: m.metadata?.overviewState,
-                    ready: m.isReady(),
-                  }))
-              )
-            );
-          })
+          'map-overview-diagnostics',
+          await qa.page.evaluate(() =>
+            document.querySelector('.planet-canvas')?.liveMapDiagnostics?.overview ?? null
+          )
         );
       }
 

@@ -238,7 +238,7 @@ async function craft() {
           {{ r.name }}
         </button>
       </div>
-      <p>{{ recipe.description }}</p>
+      <p v-if="!machineOrder">{{ recipe.description }}</p>
       <p v-if="recipe?.requiresBuildingId === 'refinery_01'" role="note">
         Choose the output at a Refinery. Load the inputs there or connect a conveyor.
       </p>

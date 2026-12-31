@@ -392,16 +392,20 @@ button {
   cursor: pointer;
 }
 .recipe-book {
+  min-width: 44px;
+  gap: 6px;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 44px;
+  width: auto;
   height: 44px;
   box-sizing: border-box;
-  padding: 0;
+  padding: 6px;
 }
 .recipe-book :deep(svg) {
+  flex: none;
   width: 16px;
   height: 16px;
 }
@@ -457,9 +461,11 @@ button {
 .selected {
   border-color: #81e4e0;
 }
+/* Two separate 44px targets need a clear details half above the shared
+   action row. The extra 2px keeps the ordinary center click out of Craft. */
 .recipe-select {
   display: grid;
-  grid-template-rows: 44px 42px;
+  grid-template-rows: 46px 44px;
   align-items: center;
   width: 100%;
   padding: 0 3px;
