@@ -1574,6 +1574,7 @@ export const useProductionStore = defineStore('production', {
       const machines = useMachineStore();
       // Keep the same weather as this step's irrigation, before the transaction awaits.
       const factors = machines.renewableFactors;
+      const lightTargets = machines.growLightTargets;
       let dispatchId: string | undefined;
       let ground: ProductionNavigation | undefined;
       const session = operator.value;
@@ -1614,7 +1615,8 @@ export const useProductionStore = defineStore('production', {
             draft.production,
             sites,
             colony.data.disabled,
-            factors
+            factors,
+            lightTargets
           );
           const efficiency = energy.gridEfficiency;
           settleRefineryDraw(state, sites, colony);
@@ -1688,7 +1690,8 @@ export const useProductionStore = defineStore('production', {
               efficiency,
               surplus,
               state,
-              energy.generationKw
+              energy.generationKw,
+              energy.siteEfficiency
             );
           }
           if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)

@@ -251,7 +251,7 @@ const machinePurpose: Record<string, string> = {
   atmosphere_exchange_01:
     'Boost CO₂ capture near active gardens, forests, living domes and moss beds. Requires 6 kW.',
   hydroponics_01:
-    'Soil + soy seeds. Supply 4 kW and 1 L/min for food, biomass and O₂.',
+    'Soil + soy seeds. Supply 1 L/min and 2–4 kW for food, biomass and O₂.',
   industrial_factory_01:
     'Fit empty bays, queue production and connect conveyors or methalox drones.',
   residential_tower_01:
