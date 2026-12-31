@@ -208,6 +208,31 @@ test('two independent players share paid structures, finite stock, terrain and r
       s.items.filter((i: any) => i.id === 'iron').reduce((n: number, i: any) => n + i.quantity, 0);
     expect(iron(await state(first)) + iron(await state(second))).toBe(4);
     console.log('Concurrent withdrawals conserved stock');
+    // An earlier production command and a later direct inventory call share one lock order.
+    const sameClient = await first.evaluate(async (storageId) => {
+      const load = (p: string) => import(/* @vite-ignore */ p);
+      const p = (await load('/src/stores/productionStore.ts')).useProductionStore();
+      const i = (await load('/src/stores/inventoryStore.ts')).useInventoryStore();
+      const { productionItem } = await load('/src/models/machines/Production.ts');
+      let timeout: ReturnType<typeof setTimeout>;
+      try {
+        return await Promise.race([
+          Promise.all([
+            p.transfer(storageId, 'iron', 1, 'withdraw'),
+            i.addItem(i.currentPlayerId, productionItem('water_ice', 1)),
+          ]),
+          new Promise((_, reject) => {
+            timeout = setTimeout(
+              () => reject(Error('Concurrent same-player commands stalled')),
+              10_000
+            );
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout!);
+      }
+    }, storage.id);
+    expect(sameClient).toEqual([false, 1]);
 
     await supply(first, 'shovel', 1);
     await first.evaluate(async () => {

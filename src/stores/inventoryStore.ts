@@ -37,16 +37,20 @@ function markMutation(store: object): void {
   mutationVersions.set(store, (mutationVersions.get(store) ?? 0) + 1);
 }
 function enqueueInventory<T>(store: object, operation: () => Promise<T>): Promise<T> {
-  const previous = mutationQueues.get(store) ?? Promise.resolve();
-  const result = previous.then(() => withSharedMutation(operation));
-  mutationQueues.set(
-    store,
-    result.then(
-      () => undefined,
-      () => undefined
-    )
-  );
-  return result;
+  // Always acquire the colony transaction before joining the local inventory queue.
+  // Registering a local waiter earlier can block the active colony command behind itself.
+  return withSharedMutation(() => {
+    const previous = mutationQueues.get(store) ?? Promise.resolve();
+    const result = previous.then(operation);
+    mutationQueues.set(
+      store,
+      result.then(
+        () => undefined,
+        () => undefined
+      )
+    );
+    return result;
+  });
 }
 
 // Database configuration
@@ -851,16 +855,31 @@ export const useInventoryStore = defineStore('inventory', {
     },
 
     /** Split one stack in a single durable inventory transaction. */
-    async splitStack(playerId: string, stackId: string, mode: 'half' | 'one' = 'half'): Promise<boolean> {
+    async splitStack(
+      playerId: string,
+      stackId: string,
+      mode: 'half' | 'one' = 'half'
+    ): Promise<boolean> {
       return this.withExclusiveAccess(playerId, async (commit) => {
         const item = this.items.find((entry) => entry.stackId === stackId);
         if (!item?.stackable || item.quantity < 2) return false;
-        const index = Array.from({ length: this.maxInventorySize }, (_, i) => i)
-          .find((i) => !this.items.some((entry) => entry.position.type === 'inventory' && entry.position.index === i));
+        const index = Array.from({ length: this.maxInventorySize }, (_, i) => i).find(
+          (i) =>
+            !this.items.some(
+              (entry) => entry.position.type === 'inventory' && entry.position.index === i
+            )
+        );
         if (index === undefined) return false;
         const quantity = mode === 'one' ? 1 : Math.floor(item.quantity / 2);
-        const next = this.items.map((entry) => entry.stackId === stackId ? { ...entry, quantity: entry.quantity - quantity } : entry);
-        next.push({ ...item, stackId: generateUUID(), quantity, position: { type: 'inventory', index } });
+        const next = this.items.map((entry) =>
+          entry.stackId === stackId ? { ...entry, quantity: entry.quantity - quantity } : entry
+        );
+        next.push({
+          ...item,
+          stackId: generateUUID(),
+          quantity,
+          position: { type: 'inventory', index },
+        });
         return commit(next);
       });
     },
