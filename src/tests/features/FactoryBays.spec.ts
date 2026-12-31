@@ -30,6 +30,7 @@ import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { startColonyExperience } from '@/services/ColonyExperience';
+import { factoryRewardUnits } from '@/models/PassiveExperience';
 
 const factory = (id: string, x = 0) => ({
   id,
@@ -132,6 +133,7 @@ it.each(CraftingRegistry.getAllRecipes())(
       for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++) tick(level);
     } else run(state, PRODUCTION_CYCLE_SECONDS, undefined, 1, recipe.level);
     expect(state.completed[recipe.id]).toBe(1);
+    expect(reload(state).factoryExperienceUnits).toBe(factoryRewardUnits(recipe.tier));
     for (const [id, quantity] of Object.entries(recipeOutputs(recipe)))
       expect(reload(state).units.a.stock[id]).toBe(quantity);
   }
@@ -144,6 +146,7 @@ it('powers six concurrent orders, holds progress on standby and prevents double-
   run(state, 20, undefined, 0.5);
   run(state, 40, undefined, 0);
   state = reload(state);
+  expect(state.factoryExperienceUnits ?? 0).toBe(0);
   expect(state.units.a.bays?.map((b) => b?.progress)).toEqual(Array(6).fill(10));
   run(state, 10);
   expect(state.units.a.stock).toEqual({ regolith: 0, water: 0, iron: 6 });
@@ -152,12 +155,14 @@ it('powers six concurrent orders, holds progress on standby and prevents double-
   next.stock = { iron: 2 };
   run(state, 20);
   expect(next.stock).toEqual({ iron: 0, wire: 3 });
+  const fundedWork = state.factoryExperienceUnits;
   expect(next.bays?.[1]?.batches).toBe(1);
   expect(next.bays?.[1]?.status).toMatch(/Waiting/);
   next.stock = { iron: 2, regolith: 190 };
   run(state, 20);
   expect(next.bays?.[1]?.status).toMatch(/full/);
   expect(next.stock.iron).toBe(2);
+  expect(state.factoryExperienceUnits).toBe(fundedWork);
 });
 
 it('moves refined metal to a second factory by belt, then shares finished wire with its assembly cell', () => {
