@@ -11,7 +11,8 @@ export async function assertTerrainAlbedo(page: Page, info: TestInfo, label: str
     const points: { x: number; y: number }[] = [];
     for (let y = rect.top + 100; y < rect.bottom - 90; y += 32)
       for (let x = rect.left + 20; x < rect.right - 20; x += 40) {
-        if (document.elementFromPoint(x, y) !== canvas) continue;
+        const target = document.elementFromPoint(x, y);
+        if (target !== canvas && !target?.closest('#controller_look')) continue;
         const hit = scene.pickWithRay(
           scene.createPickingRay(x - rect.left, y - rect.top, null, scene.activeCamera)
         );
@@ -106,20 +107,30 @@ export async function assertTerrainAlbedo(page: Page, info: TestInfo, label: str
 /** Ordinary diagnostics controls; these inputs are QA setup, not extra digging UI. */
 export async function startTerrainCapture(page: Page, touch: boolean) {
   const perf = page.getByLabel('Open performance panel', { exact: true });
-  if (touch) await perf.tap();
-  else await perf.click();
+  if (touch && !(await perf.isVisible()))
+    await page.getByLabel('Open navigation', { exact: true }).tap({ timeout: 10000 });
+  if (touch) await perf.tap({ timeout: 10000 });
+  else await perf.click({ timeout: 10000 });
   const start = page.getByRole('button', { name: 'Start capture', exact: true });
   if (touch) await start.tap();
   else await start.click();
   const close = page.getByRole('button', { name: 'Close performance panel' });
   if (touch) await close.tap();
   else await close.click();
+  await expect(page.getByRole('dialog', { name: 'Performance', exact: true })).toBeHidden();
+  if (!touch) await page.locator('#canvas').focus();
 }
-export async function stopTerrainCapture(page: Page, info: TestInfo) {
+export async function stopTerrainCapture(
+  page: Page,
+  info: TestInfo,
+  label = 'terrain-performance'
+) {
   const touch = !!info.project.use.hasTouch;
   const perf = page.getByLabel('Open performance panel', { exact: true });
-  if (touch) await perf.tap();
-  else await perf.click();
+  if (touch && !(await perf.isVisible()))
+    await page.getByLabel('Open navigation', { exact: true }).tap({ timeout: 10000 });
+  if (touch) await perf.tap({ timeout: 10000 });
+  else await perf.click({ timeout: 10000 });
   const stop = page.getByRole('button', { name: 'Stop capture', exact: true });
   if (touch) await stop.tap();
   else await stop.click();
@@ -127,8 +138,10 @@ export async function stopTerrainCapture(page: Page, info: TestInfo) {
   const event = page.waitForEvent('download');
   if (touch) await download.tap();
   else await download.click();
-  await (await event).saveAs(info.outputPath('terrain-performance.json'));
+  await (await event).saveAs(info.outputPath(label + '.json'));
   const close = page.getByRole('button', { name: 'Close performance panel' });
   if (touch) await close.tap();
   else await close.click();
+  await expect(page.getByRole('dialog', { name: 'Performance', exact: true })).toBeHidden();
+  if (!touch) await page.locator('#canvas').focus();
 }

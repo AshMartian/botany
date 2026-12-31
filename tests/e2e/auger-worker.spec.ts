@@ -34,7 +34,9 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   const play = page.getByRole('button', { name: /^play/i }).first();
   if (touch) await play.tap();
   else await play.click();
+  console.log('AUGER_QA before ready', info.project.name);
   await ready(page);
+  console.log('AUGER_QA player ready', info.project.name);
   await page.evaluate(async () => {
     const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
       .$pinia._s;
@@ -47,7 +49,10 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   const bore = page.getByRole('button', { name: /^Bore\b/ }).first();
   await expect(bore).toBeVisible();
   await expect(bore).toBeEnabled();
-  await startTerrainCapture(page, touch);
+  console.log('AUGER_QA ready tool', info.project.name);
+  const radius = page.getByRole('slider', { name: 'Dig radius' });
+  if (!(await radius.isVisible())) await page.locator('.tool-title').tap({ timeout: 10000 });
+  await radius.fill('1.5', { timeout: 10000 });
   const before = await snapshot(page);
   await page.screenshot({ path: info.outputPath('auger-before.png') });
   const contact = await page.evaluate(() => {
@@ -62,6 +67,8 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
       worker: structuredClone(w.scene.metadata.excavationWorker),
     };
   });
+  await startTerrainCapture(page, touch);
+  console.log('AUGER_QA capture start', info.project.name);
   if (touch) await bore.tap();
   else await page.keyboard.press('KeyF');
   // Duplicate physical input during pending/cooldown must not be accepted twice.
@@ -79,6 +86,8 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
     )
     .toBeGreaterThan(before.excavation?.removedVolume ?? 0);
   await ready(page);
+  await stopTerrainCapture(page, info, 'terrain-performance-first');
+  console.log('AUGER_QA first cut', info.project.name);
   await assertTerrainAlbedo(page, info, 'auger-cut');
   const first = await snapshot(page);
   const observation = await page.evaluate(() => {
@@ -117,7 +126,32 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
       2
     )
   );
-  await stopTerrainCapture(page, info);
+  // Warm follow-up action: no screenshots, ray-grid sampling or readbacks during capture.
+  await expect(bore).toBeEnabled();
+  await startTerrainCapture(page, touch);
+  if (touch) await bore.tap();
+  else await bore.click({ timeout: 10000 });
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get(
+            'production'
+          ).data.excavation.removedVolume
+      )
+    )
+    .toBeGreaterThan(first.excavation.removedVolume);
+  await ready(page);
+  await stopTerrainCapture(page, info, 'terrain-performance-repeat');
+  await assertTerrainAlbedo(page, info, 'auger-overlap');
+  const final = await snapshot(page);
+  expect(
+    new Set(
+      Object.values(final.excavation.patches).flatMap((p: any) => p.cuts.map((c: any) => c.id))
+    ).size
+  ).toBe(2);
+  fs.writeFileSync(info.outputPath('auger-overlap-state.json'), JSON.stringify(final, null, 2));
+  await page.screenshot({ path: info.outputPath('auger-overlap.png') });
   await page.reload();
   const resume = page.getByRole('button', { name: /^play/i }).first();
   if (touch) await resume.tap();
@@ -125,9 +159,9 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   await ready(page);
   await assertTerrainAlbedo(page, info, 'auger-reload');
   const after = await snapshot(page);
-  expect(after.excavation).toEqual(first.excavation);
-  expect(after.ore).toEqual(first.ore);
-  expect(after.groundSpent).toEqual(first.groundSpent);
+  expect(after.excavation).toEqual(final.excavation);
+  expect(after.ore).toEqual(final.ore);
+  expect(after.groundSpent).toEqual(final.groundSpent);
   await page.screenshot({ path: info.outputPath('auger-reloaded.png') });
   expect(errors).toEqual([]);
 });
