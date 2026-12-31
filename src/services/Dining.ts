@@ -160,14 +160,14 @@ export function advanceMeals(
       }
       if (!trip.served || !trip.takeaway) occupied.add(trip.seat);
     }
-    // A social break occurs every 288 s, while a ration lasts 300 s. Skip an
-    // outing once enough credit has accumulated to last to the next service.
+    // Social breaks follow home daylight. Keep a reserve across the night and
+    // use the pantry if a resident cannot take a normal daytime trip.
     for (const r of d.residents) {
       if (!r.home || r.meal) continue;
-      const { task, phase } = schedule(r, d.clock);
+      const { task, phase, outdoors } = schedule(r, d.clock);
       const balance = r.mealSeconds ?? 0;
       const emergency = d.food * RATION_SECONDS < d.settlers * RETURN && balance <= RETURN;
-      if (!(task === 'gather' && phase === 0) && !emergency) continue;
+      if (!(outdoors && task === 'gather' && phase === 0) && !emergency) continue;
       const home = byId.get(r.home);
       if (!home) continue;
       let best = Infinity;

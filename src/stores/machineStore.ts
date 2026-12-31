@@ -1,3 +1,5 @@
+import { crewPower } from '@/services/Residents';
+import { lampKw, requestedLight } from '@/models/machines/GrowLights';
 import { ColonyDraft } from '@/services/ColonySession';
 import { pendingWater } from '@/models/machines/UtilityTransfers';
 import { gridReserve } from '@/models/machines/GridReserve';
@@ -210,12 +212,23 @@ export const useMachineStore = defineStore('machine', {
       }
       return factors;
     },
+    growLightTargets(): ReadonlyMap<string, number> {
+      const levels = new Map<string, number>();
+      if (!climateActive()) return levels;
+      for (const site of useBuildingStore().placedBuildings) {
+        if (!lampKw(site.blueprintId)) continue;
+        const point = site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin());
+        levels.set(site.id, requestedLight(climateAt(point, false).solarFactor));
+      }
+      return levels;
+    },
     powerDispatch(): GridDispatch {
       return previewEnergy(
         useProductionStore().data,
         useBuildingStore().placedBuildings,
         this.disabledBuildingIds,
-        this.renewableFactors
+        this.renewableFactors,
+        this.growLightTargets
       );
     },
     gridReserve(): ReturnType<typeof gridReserve> {
@@ -223,7 +236,9 @@ export const useMachineStore = defineStore('machine', {
         useProductionStore().data,
         useBuildingStore().placedBuildings,
         this.powerDispatch.batteryKw,
-        this.powerDispatch.demandKw - this.powerDispatch.boostKw
+        this.powerDispatch.demandKw -
+          this.powerDispatch.boostKw +
+          this.powerDispatch.nightLightingKw
       );
     },
     powerGridStats(): PowerGridStats {
@@ -241,6 +256,11 @@ export const useMachineStore = defineStore('machine', {
         generatorCount: [...d.generationKw.values()].filter((kw) => kw > 0).length,
         consumerCount: d.consumers,
       };
+    },
+
+    isCrewPowered(): (id: string) => boolean {
+      const { gridEfficiency, siteEfficiency } = this.powerDispatch;
+      return crewPower(this.disabledBuildingIds, gridEfficiency, siteEfficiency);
     },
 
     isMachineEnabled(state): (buildingId: string) => boolean {

@@ -1,3 +1,6 @@
+import { computed } from 'vue';
+import { useBuildingStore } from '@/stores/buildingStore';
+import { worldPosition } from '@/models/machines/Spatial';
 import type { Scene } from '@babylonjs/core';
 import { bindClimate, windChannel } from '@/models/MarsClimate';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -33,7 +36,13 @@ export function startWeather(scene: Scene, colony: ReturnType<typeof useColonySt
     channels.set(key, { value, refresh: now + (sampled === undefined ? 5 : 30) });
     return value;
   };
+  const buildings = useBuildingStore();
+  const sites = computed(() => new Map(buildings.placedBuildings.map((s) => [s.id, s])));
   const stop = bindClimate({
+    site: (id) => {
+      const site = sites.value.get(id);
+      return site && (site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin()));
+    },
     clock: () => colony.data.clock,
     landing: () => colony.data.waterFrame?.origin ?? WorldManager.getGlobalPlayerPosition(),
     observer: () => {

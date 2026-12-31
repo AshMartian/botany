@@ -1,4 +1,7 @@
-// Colony time advances once per simulation second. One sol lasts 288 seconds.
+import { siteSolar, SOL_SECONDS } from '@/models/MarsClimate';
+
+// Keep the existing 288-second reward and soil clocks independent of
+// the inhabited world's 24-minute sol. Tours without a climate also use this loop.
 export const BLOCK = 48;
 export const SOL = BLOCK * 6;
 export const MEAL_PICKUP = 16;
@@ -200,7 +203,43 @@ export function duty(r: Resident, block: number): Duty {
   if (shift === (r.bed % 2 ? 4 : 3)) return 'rest';
   return 'patrol';
 }
+const wake = SOL_SECONDS / 4; // 06:00 home time
+const awake = (2 * SOL_SECONDS) / 3;
+const sleep = SOL_SECONDS - awake;
+
+// Anchor travel to integer ticks so a 48-second outing starts on phase 0
+// even when longitude gives fractional local minutes. Check the whole
+// window once by its start, never reroute a walker midway through a trip.
+function solarDuty(r: Resident, block: number, start: number) {
+  if (block >= awake / BLOCK) return { task: 'rest' as const, outdoors: false };
+  const sun = siteSolar(r.home, start);
+  const outdoors = !!sun?.daylight && sun.secondsToSunset >= BLOCK;
+  // Two staggered pairs share the grow tray, controls and two commons seats.
+  const shift = (block + (r.bed >= 2 ? 2 : 0)) % 4;
+  const task: Duty = shift < 2 ? r.role : shift === 3 && outdoors ? 'patrol' : 'gather';
+  return { task, outdoors };
+}
 export function schedule(r: Resident, seconds: number) {
+  const sun = siteSolar(r.home, seconds);
+  if (sun) {
+    const offset = Math.round(sun.localHour * (SOL_SECONDS / 24) - seconds);
+    const elapsed = (seconds + offset + SOL_SECONDS - wake - r.bed * 4) % SOL_SECONDS;
+    const resting = elapsed >= awake;
+    const duration = resting ? sleep : BLOCK;
+    const phase = resting ? elapsed - awake : elapsed % BLOCK;
+    const block = Math.floor(elapsed / BLOCK);
+    const start = seconds - phase;
+    return {
+      ...solarDuty(r, block, start),
+      get next() {
+        return solarDuty(r, resting ? 0 : block + 1, start + duration).task;
+      },
+      duration,
+      phase,
+      active: phase >= 11 && phase < duration - 11,
+      solar: true,
+    };
+  }
   const local = seconds + SOL - r.bed * 4;
   const phase = local % BLOCK;
   const block = Math.floor(local / BLOCK) % 6;
@@ -208,17 +247,39 @@ export function schedule(r: Resident, seconds: number) {
     task: duty(r, block),
     next: duty(r, block + 1),
     phase,
-    active: phase >= 11 && phase < 37,
+    duration: BLOCK,
+    active: phase >= 11 && phase < BLOCK - 11,
+    outdoors: true,
+    solar: false,
   };
 }
-export function solTime(seconds: number) {
-  const minutes = Math.floor(((seconds % SOL) * 1440) / SOL);
+export function solTime(seconds: number, home?: string) {
+  const sun = home === undefined ? undefined : siteSolar(home, seconds);
+  const minutes = sun
+    ? Math.floor(sun.localHour * 60 + 1e-7) % 1440
+    : Math.floor(((((seconds % SOL) + SOL) % SOL) * 1440) / SOL);
   return [Math.floor(minutes / 60), minutes % 60].map((n) => String(n).padStart(2, '0')).join(':');
 }
 const limit = (v: number) => Math.min(100, Math.max(0, v));
+export type CrewPower = boolean | ((id: string) => boolean);
+
+// A priority branch can keep a home online in a brownout, or starve it
+// while the rest of the grid is at full power.
+export function crewPower(
+  disabled: Record<string, boolean>,
+  grid: number,
+  site?: ReadonlyMap<string, number>
+) {
+  return (id: string) => !disabled[id] && (site?.get(id) ?? grid) >= 1 - 1e-8;
+}
+
+export function supplied(power: CrewPower, id: string) {
+  return typeof power === 'boolean' ? power : power(id);
+}
+
 export function liveShift(
   d: Population,
-  powered: boolean,
+  powered: CrewPower,
   foodFraction: number,
   waterFraction: number,
   prepaid?: ReadonlySet<number>
@@ -227,11 +288,15 @@ export function liveShift(
     operators: Resident[] = [];
   const tables = new Map<string, Resident>();
   for (const r of d.residents) {
-    const { task, active, phase } = schedule(r, d.clock);
-    const inside = powered && !!r.home && active;
+    const { task, active, phase, solar } = schedule(r, d.clock);
+    const inside = !!r.home && active && supplied(powered, r.home);
     r.nutrition = limit(r.nutrition - 0.32 + 0.36 * (prepaid?.has(r.id) ? 1 : foodFraction));
     r.hydration = limit(r.hydration - 0.45 + 0.5 * waterFraction);
-    r.energy = limit(r.energy + (inside && !r.meal && task === 'rest' ? 1.6 : -0.13));
+    // Sixteen waking hours cost ~39 energy. A full powered night restores
+    // ~69, enough to recover after a previous outage. Rations never pause.
+    const recovering = inside && !r.meal && task === 'rest';
+    const change = solar ? (recovering ? 0.15 : -0.04) : recovering ? 1.6 : -0.13;
+    r.energy = limit(r.energy + change);
     r.social = limit(r.social - 0.08);
     const seated =
       r.meal && !r.meal.takeaway && r.meal.served && d.clock - r.meal.started < MEAL_RETURN;

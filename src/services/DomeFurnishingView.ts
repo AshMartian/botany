@@ -1,3 +1,4 @@
+import { localGrowLight } from '@/models/building/GrowLamps';
 import type { TransformNode } from '@babylonjs/core';
 import { watch } from 'vue';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
@@ -27,6 +28,7 @@ export function mountDomeFurniture(root: TransformNode, current: () => PlacedBui
       model.rotation.y = (item.turn * Math.PI) / 2;
       model.scaling.setAll(domeScale);
       for (const mesh of model.getChildMeshes()) {
+        localGrowLight(root, mesh);
         // These pieces occupy protected alcoves. They provide neither production
         // plots nor new collision surfaces in the crew's walking lanes.
         mesh.metadata = {

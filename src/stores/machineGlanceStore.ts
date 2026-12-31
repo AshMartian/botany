@@ -161,6 +161,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     stored: colony.data.stored,
     disabled: machines.disabledBuildingIds,
     efficiency: machines.powerGridStats.efficiency,
+    growLights: machines.powerDispatch.growLights,
     generationKw: machines.powerDispatch.generationKw,
     wireKw: machines.powerDispatch.wireKw,
     batteryKw: machines.powerDispatch?.batteryKw,

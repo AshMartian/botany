@@ -240,7 +240,7 @@
     <ResidentRoster
       v-if="type === 'habitat_dome_01' || id === 'terr_a'"
       :home="id === 'terr_a' ? undefined : id"
-      :powered="machine.powerGridStats.efficiency >= 1"
+      :powered="machine.isCrewPowered"
     />
     <details v-if="type === 'habitat_dome_01'">
       <summary>Habitat layout</summary>

@@ -98,7 +98,7 @@ export async function placedStructure(blueprint: IBuildObject, prefix: string, s
       // Transparent glass keeps per-object sorting.
       const node =
         child instanceof Mesh
-          ? child.material && child.material.alpha < 1
+          ? child.material && (child.material.alpha < 1 || child.material.metadata?.growLamp)
             ? child.clone(name, parent, true)
             : child.createInstance(name)
           : new TransformNode(name, scene);

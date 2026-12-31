@@ -18,6 +18,7 @@ import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { ROVER_WHEEL_RADIUS } from '@/services/RoverVisualMotion';
 import { SOY_POTS, SOY_SECONDS } from '../biology/Soy';
 import { soySpecimen } from '../biology/Specimen';
+import { registerGrowLight } from './GrowLamps';
 import { ringSlots, type PlanterSpan } from '../biology/HomePlanters';
 
 type XYZ = [number, number, number];
@@ -455,6 +456,9 @@ function greenhouse(p: Parts) {
     for (let j = 0; j < 8; j++)
       p.strut(arc((j * tau) / 32), arc(((j + 1) * tau) / 32), 0.036, porcelain, 6, 'enamel');
     p.box(radial(1.847, 0.29, a), [0.238, 0.385, 0.133], steel, a, 'steel');
+    // Diffused strips sit beneath the ribs, clear of mature soy.
+    const bar = (t: number) => radial(1.795 * Math.cos(t), 0.42 + 1.795 * Math.sin(t), a);
+    p.strut(bar((4 * tau) / 32), bar((5 * tau) / 32), 0.032, '#fff0d2', 6, 'light');
     p.box(radial(1.922, 0.29, a), [0.132, 0.076, 0.025], signal, a, 'light');
   }
   p.drum([0, 2.22, 0], 0.34, 0.136, ink);
@@ -515,7 +519,8 @@ export function soyCanopy(root: TransformNode) {
       mat.backFaceCulling = false;
       mat.twoSidedLighting = true;
       mat.roughness = 0.72;
-      mat.emissiveColor = new Color3(0.016, 0.06, 0.007);
+      mat.emissiveColor = new Color3(0.027, 0.095, 0.011);
+      registerGrowLight(root, mat);
       detailSurface(mat, 'leaf');
       mesh.material = mat;
       mesh.onDisposeObservable.addOnce(() => mat.dispose());
@@ -1012,6 +1017,10 @@ export function buildIndustrial(
       mat.roughness = 0.18;
       mat.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
       detailSurface(mat, 'glazing');
+    } else if (surface === 'light' && type === 'hydroponics') {
+      mat.metadata = { growLamp: true };
+      mat.emissiveColor = Color3.FromHexString('#ffe0f5').toLinearSpace();
+      mat.emissiveIntensity = 1.7;
     } else if (surface === 'light') {
       mat.emissiveColor = Color3.FromHexString(signal).toLinearSpace();
       mat.emissiveIntensity = 1.36;

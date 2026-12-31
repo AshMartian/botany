@@ -94,7 +94,8 @@ class Grove {
   constructor(
     readonly root: TransformNode,
     private trees: readonly Arbor[],
-    private lamps: readonly Emitter[]
+    private lamps: readonly Emitter[],
+    readonly emitters?: PBRMaterial
   ) {
     root.onDisposeObservable.addOnce(() => this.texture?.dispose());
   }
@@ -140,9 +141,10 @@ class GroveLight extends MaterialPluginBase {
       ubo: [
         { name: 'groveFrame', size: 16, type: 'mat4' },
         { name: 'groveDetail', size: 1, type: 'float' },
+        { name: 'grovePower', size: 1, type: 'float' },
       ],
       vertex: 'uniform mat4 groveFrame;',
-      fragment: 'uniform float groveDetail;',
+      fragment: 'uniform float groveDetail; uniform float grovePower;',
     };
   }
   bindForSubMesh(buffer: UniformBuffer) {
@@ -152,6 +154,7 @@ class GroveLight extends MaterialPluginBase {
       'groveDetail',
       getSurfaceQuality(this.grove.root.getScene()) === 'high' ? 1 : 0
     );
+    buffer.updateFloat('grovePower', this.grove.emitters?.emissiveIntensity ?? 1);
     buffer.setTexture('groveMap', map);
   }
   getCustomCode(stage: string): Record<string, string> {
@@ -188,7 +191,7 @@ class GroveLight extends MaterialPluginBase {
           finalDiffuse *= (.72+.28*contact)*vec3(1.68,1.6,1.43);
           // Scattered skylight from the side windows and a warm pool below each emitter.
           vec3 bounce = vec3(.073,.116,.136) * (.72+.28*normalW.y) * visibility;
-          float lamp = field.b/(1.+3.8*(level-.44)*(level-.44));
+          float lamp = grovePower*field.b/(1.+3.8*(level-.44)*(level-.44));
           bounce += vec3(1.63,.59,.148)*lamp*(.5+.5*contact);
           finalDiffuse += surfaceAlbedo*bounce;
           if(groveDetail>.5){
@@ -222,9 +225,10 @@ export function lightGrove(
   root: TransformNode,
   trees: readonly Arbor[],
   lamps: readonly Emitter[],
-  surfaces: readonly AbstractMesh[]
+  surfaces: readonly AbstractMesh[],
+  emitters?: PBRMaterial
 ) {
-  const grove = new Grove(root, trees, lamps);
+  const grove = new Grove(root, trees, lamps, emitters);
   groves.set(toRaw(root), grove);
   for (const mesh of surfaces) light(mesh, grove);
 }

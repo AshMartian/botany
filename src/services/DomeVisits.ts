@@ -4,7 +4,14 @@ import { DOME, type Biosphere } from '@/models/biology/Biosphere';
 import type { ProductionSite } from '@/models/machines/Production';
 import { gardenStop, sowCost } from '@/models/biology/Garden';
 import { smooth, type CrewPose } from './CrewRoute';
-import { BLOCK, schedule, type Population, type Resident } from './Residents';
+import {
+  BLOCK,
+  schedule,
+  supplied,
+  type CrewPower,
+  type Population,
+  type Resident,
+} from './Residents';
 
 export function approach(site: ProductionSite, x: number, z: number) {
   const a = rotationYaw(site.rotation);
@@ -57,23 +64,30 @@ export function assignVisits(
   bio: Biosphere | undefined,
   disabled: Record<string, boolean>,
   studying: Set<number>,
-  online: boolean
+  online: CrewPower
 ) {
   const gardens = sites.filter((s) => {
     const h = bio?.beds[s.id];
-    return online && s.blueprintId === DOME && !disabled[s.id] && h?.growth === 1 && h.health !== 0;
+    return (
+      s.blueprintId === DOME &&
+      supplied(online, s.id) &&
+      !disabled[s.id] &&
+      h?.growth === 1 &&
+      h.health !== 0
+    );
   });
   const occupied = new Set<string>();
   const starting: Resident[] = [];
   for (const person of population.residents) {
     const resume = person.resumeDome;
     if (resume) delete person.resumeDome;
-    if (!gardens.length) {
+    if (!gardens.length || !person.home || !supplied(online, person.home)) {
       if (person.dome) delete person.dome;
       continue;
     }
-    const { task, phase } = schedule(person, population.clock);
+    const { task, phase, outdoors } = schedule(person, population.clock);
     const available =
+      outdoors &&
       person.home &&
       !person.meal &&
       (task === 'tend' || task === 'gather') &&

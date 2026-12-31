@@ -40,10 +40,12 @@ export function furnishHabitat(root: TransformNode) {
     alloy = finish('titanium', '#596675', 0, 0.72),
     linen = finish('quilt', '#244461', 0.012, 0),
     iris = finish('iris', '#af80ff', 0.68),
+    strip = finish('hydro lamp', '#dbbcff', 1.5),
     ice = finish('telemetry', '#62e5fb', 0.65),
     lime = finish('new growth', '#81cf77', 0.11, 0),
     jade = finish('leaves', '#217969', 0.06, 0),
     amber = finish('reading light', '#ffb473', 0.68);
+  strip.metadata = { growLamp: true };
   let angle = 0;
   function place(part: Mesh, m: PBRMaterial, x: number, y: number, z: number) {
     part.position.set(
@@ -274,7 +276,7 @@ export function furnishHabitat(root: TransformNode) {
     slab(ice, 0.727, 2.15, 1.96, 0.016, 0.72);
     for (const side of [-1, 1]) box(alloy, side * 0.84, 1.24, 2.17, 0.065, 1.02, 0.13);
     slab(ceramic, 1.72, 2.12, 1.97, 0.085, 0.53);
-    box(iris, 0, 1.67, 2.12, 1.58, 0.018, 0.34);
+    box(strip, 0, 1.67, 2.12, 1.58, 0.018, 0.34);
     // Paired supply and drain lines follow the rear rail. Collars attach
     // them to the tray and the underside of the lamp service housing.
     for (const side of [-1, 1]) {

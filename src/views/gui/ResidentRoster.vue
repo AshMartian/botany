@@ -1,7 +1,12 @@
 <template>
   <section class="crew">
     <header>
-      Crew log <span>Sol {{ 1 + Math.floor(data.clock / SOL) }} · {{ solTime(data.clock) }}</span>
+      Crew log
+      <span
+        >Sol {{ 1 + Math.floor(data.clock / (sun ? SOL_SECONDS : SOL)) }} ·
+        {{ solTime(data.clock, home ?? '')
+        }}<template v-if="sun"> · {{ sun.daylight ? 'Day' : 'Night' }}</template>
+      </span>
     </header>
     <p v-if="!people.length">
       Four berths available. Residents move in when the settlement can support them.
@@ -12,6 +17,10 @@
         <span>{{ current(r) }}</span>
       </summary>
       <div class="body">
+        <p v-if="r.home">
+          <template v-if="!home && sun">Home {{ solTime(data.clock, r.home) }} · </template>
+          Next · {{ nextTask(r) }}
+        </p>
         <div class="line">
           <strong>{{ r.role === 'tend' ? 'Grower' : 'Operator' }}</strong>
           <button v-if="r.home" :disabled="!!pending" @click="change(r)">
@@ -32,17 +41,9 @@
           /></label>
         </div>
         <p>{{ relationship(r) }}</p>
-        <p v-if="r.home">
-          Next · {{ duties[schedule(r, data.clock).next] }} in
-          {{ BLOCK - schedule(r, data.clock).phase }} s
-        </p>
         <ol v-if="r.home">
-          <li
-            v-for="(_, i) in 6"
-            :key="i"
-            :class="{ now: Math.floor(((data.clock + SOL - 4 * r.bed) % SOL) / BLOCK) === i }"
-          >
-            {{ solTime(i * BLOCK + r.bed * 4) }} · {{ duties[duty(r, i)] }}
+          <li v-for="(slot, i) in upcoming(r)" :key="i" :class="{ now: i === 0 }">
+            {{ slot }}
           </li>
         </ol>
         <p class="credit">
@@ -55,9 +56,9 @@
           >{{
             r.role === 'tend'
               ? 'Growers increase yield on watered farms.'
-              : 'Operators speed up active flights or improve drill charging on surplus power.'
+              : 'Operators speed up flights or help charge drills.'
           }}
-          Work pauses without full power or when food, water or energy falls below 10%.</small
+          Needs full power and 10% food, water and energy.</small
         >
       </div>
     </details>
@@ -65,22 +66,32 @@
 </template>
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { siteSolar, SOL_SECONDS } from '@/models/MarsClimate';
 import { useColonyStore } from '@/stores/colonyStore';
-import {
-  type Resident,
-  BLOCK,
-  MEAL_RETURN,
-  SOL,
-  duty,
-  duties,
-  schedule,
-  solTime,
-  swapRole,
-} from '@/services/Residents';
-const props = defineProps<{ home?: string; powered: boolean }>();
+import { type Resident, type CrewPower, supplied, MEAL_RETURN, SOL, duties, schedule, solTime, swapRole } from '@/services/Residents';
+const props = defineProps<{ home?: string; powered: CrewPower }>();
 const colony = useColonyStore(),
   data = colony.data;
 const people = computed(() => data.residents.filter((r) => !props.home || r.home === props.home));
+const sun = computed(() => siteSolar(props.home ?? '', data.clock));
+function nextTask(r: Resident) {
+  const { next, duration, phase } = schedule(r, data.clock);
+  const remaining = Math.ceil(duration - phase);
+  const time =
+    remaining < 60 ? remaining + 's' : Math.floor(remaining / 60) + 'm ' + (remaining % 60) + 's';
+  return duties[next] + ' in ' + time;
+}
+function upcoming(r: Resident) {
+  const rows = [];
+  let time = data.clock;
+  for (let i = 0; i < 6; ++i) {
+    const plan = schedule(r, time);
+    const start = time - plan.phase;
+    rows.push(solTime(start, r.home) + ' · ' + duties[plan.task]);
+    time = start + plan.duration;
+  }
+  return rows;
+}
 const needs = {
   nutrition: 'Food',
   hydration: 'Water',
@@ -117,7 +128,7 @@ function current(r: Resident) {
           : 'Eating at home';
     return !r.meal.served ? 'To restaurant' : elapsed < MEAL_RETURN ? 'Dining' : 'Returning home';
   }
-  if (!props.powered) return 'Power outage';
+  if (!supplied(props.powered, r.home)) return 'Power outage';
   const { task, active, phase } = schedule(r, data.clock);
   if (task === 'patrol') return duties.patrol;
   if (!active) return phase < 11 ? 'To ' + duties[task] : 'Leaving ' + duties[task];
