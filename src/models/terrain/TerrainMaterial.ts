@@ -200,7 +200,8 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
       const player =
         globalThis.camera?.meshHead?.getAbsolutePosition() ?? _scene.activeCamera?.globalPosition;
       uniformBuffer.updateFloat3('tbHorizon', horizon.r, horizon.g, horizon.b);
-      uniformBuffer.updateFloat3('tbSun', -sunDirection.x, -sunDirection.y, -sunDirection.z);
+      const sun = _scene.metadata?.toSun;
+      uniformBuffer.updateFloat3('tbSun', sun?.x ?? -sunDirection.x, sun?.y ?? -sunDirection.y, sun?.z ?? -sunDirection.z);
       uniformBuffer.updateFloat4(
         'tbZenith',
         zenith.r,
@@ -346,10 +347,9 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
             float tb_far = tbView.z > 500. ? 247. : 123.;
             if (tb_distance > tb_far*.53) {
               vec3 sky = tbHorizon;
-              if (tbView.z > 250.) {
-                vec3 direction = normalize(vPositionW.xyz-vEyePosition.xyz);
-                sky = marsSky(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a);
-              }
+              vec3 direction = normalize(vPositionW.xyz-vEyePosition.xyz);
+              sky = tbView.z > 250. ? marsSky(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a)
+                : marsLight(direction, tbHorizon,tbZenith.rgb,tbSun,tbZenith.a);
               finalColor.rgb = mix(finalColor.rgb, sky, smoothstep(tb_far*.53,tb_far,tb_distance));
             }
           #endif
@@ -358,6 +358,11 @@ export class TerrainBiomePlugin extends MaterialPluginBase {
           metallicRoughness.g = tb_roughness;
         `,
         CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
+          // Low-light adaptation preserves slope, texture and cavity detail
+          // for navigation at night without turning the solar light back on.
+          float tb_night = 1. - smoothstep(-.12, .14, tbSun.y);
+          finalAmbient += tb_night * vec3(.10,.22,.47) * surfaceAlbedo *
+            (.60 + .4 * max(0.,dot(normalW, normalize(vec3(.3,.8,-.5)))));
           finalAmbient *= tb_ao;
           #if defined(REFLECTION) && !defined(UNLIT)
             finalIrradiance *= tb_ao;

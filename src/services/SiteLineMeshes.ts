@@ -122,7 +122,15 @@ export function siteLineMeshes(scene: Scene) {
       const path = deck
         ? deck.path.map((p) => new Vector3(p.x, p.y, p.z))
         : line.kind !== 'belt'
-          ? utilityPath(scene, line.kind, linePoints(line, a.position, b.position), a, b, expanded)
+          ? utilityPath(
+              scene,
+              line.kind,
+              linePoints(line, a.position, b.position),
+              a,
+              b,
+              expanded,
+              gasPipe(line) ? line.item : undefined
+            )
           : undefined;
       if (!path || path.length < 2) continue;
       // Include grounded feet: a lower belt can move without moving this deck.

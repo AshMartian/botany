@@ -19,23 +19,58 @@ float marsSkyline(vec2 p) {
   float bench = smoothstep(.69,.8,cap)*.024;
   return .011 + .047*cap + bench + .005*marsN(p*102.)+.0021*marsN(p*237.);
 }
-vec3 marsSky(vec3 dir,vec3 horizon,vec3 zenith,vec3 toSun,float dust) {
+// Low quality keeps the solar disc and twilight but skips procedural detail.
+// Chord distance resolves the small (~0.35 degree) disc even at high noon.
+vec3 marsAir(vec3 dir,vec3 horizon,vec3 zenith,vec3 toSun,float dust,float clearance) {
   float elevation = max(0.,dir.y);
-  float mu = max(dot(dir, toSun), 0.);
   vec3 sky = mix(horizon, zenith, 1. - exp(-elevation * (3.15 - dust*1.58)));
-  sky += vec3(0.18,0.143,0.115) * pow(mu,5.);
-  sky += vec3(0.6,0.62,0.67) * (0.43*pow(mu,180.) + smoothstep(0.99984,0.99994,mu));
-  vec2 wind = dir.xz*4. + vec2(0.,dir.y*16.);
-  sky += (.68*marsN(wind)+.32*marsN(wind*3.73)-.5)*.04;
+  float twilight = smoothstep(-.15, .02, toSun.y);
+  float air = twilight * (1. - .69*dust);
+  float mu = clamp(dot(dir,toSun), 0., 1.);
+  float blue = 1.-smoothstep(.025, .24, toSun.y);
+  sky += air * mix(vec3(.18,.143,.115),vec3(-.08,.09,.26),blue) * pow(mu,5.);
+  sky += air * mix(vec3(.42,.37,.31),vec3(.06,.28,.58),blue) * pow(mu,130.);
+  float visible = smoothstep(-.001,.001,clearance);
+  sky += visible * air * vec3(.6,.63,.71) * pow(mu,2200.);
+  // Roll off highlights before adding the disc. Clipped glare otherwise
+  // turns into a second white disc many times the apparent solar diameter.
+  vec3 bright = max(vec3(0.), sky - .72);
+  sky -= bright * bright / (bright + .24);
+  float disc = 1.-smoothstep(.0021,.0041,length(dir-toSun));
+  sky += vec3(1.,.96,.87) * disc * visible * (1.-.36*dust);
+  return sky;
+}
+vec3 marsLight(vec3 dir,vec3 horizon,vec3 zenith,vec3 toSun,float dust) {
+  return marsAir(dir,horizon,zenith,toSun,dust,dir.y);
+}
+vec3 marsSky(vec3 dir,vec3 horizon,vec3 zenith,vec3 toSun,float dust) {
+  vec2 az = dir.xz / max(.01,length(dir.xz));
+  float h = 0., outcrop = 0.;
   if (dir.y < .16) {
-    vec2 az = dir.xz / max(.01,length(dir.xz));
-    float h = marsSkyline(az);
-    float veil = smoothstep(0., .075, elevation);
+    h = marsSkyline(az);
+    outcrop = marsSkyline(az + vec2(.19,.36))*.73;
+  }
+  // Foreground ridges hide the disc, while the diffuse twilight remains.
+  vec3 sky = marsAir(dir,horizon,zenith,toSun,dust,dir.y-max(h,outcrop));
+  float elevation = max(0.,dir.y);
+  float day = smoothstep(-.15, .12, toSun.y);
+  if (day < 1. && elevation > .04) {
+    // Stereographic star field, fixed in the sky as the camera pans.
+    vec2 grid = dir.xz/(1.+elevation)*224.;
+    vec2 cell = floor(grid);
+    float seed = marsHash(cell);
+    vec2 offset = .18+.64*vec2(marsHash(cell+1.7), marsHash(cell+6.4));
+    float peak = 1.-smoothstep(0.,.18,length(fract(grid)-offset));
+    sky += peak*smoothstep(.972,1.,seed)*(1.-day)*(1.-dust)*smoothstep(.04,.32,elevation);
+  }
+  vec2 wind = dir.xz*4. + vec2(0.,dir.y*16.);
+  sky += (.68*marsN(wind)+.32*marsN(wind*3.73)-.5)*.04*day;
+  if (dir.y < .16) {
+    float veil = smoothstep(0., .075, elevation) * (.28+.72*day);
     float rim = 1.-smoothstep(h-.001,h+.001,dir.y);
     float bed = dir.y + .014*marsN(az*9.);
     float light = marsN(az*47.+bed*27.)*.21 + marsN(az*192.+bed*72.)*.14;
     light += .12*marsN(vec2(bed*256.,az.x*2.));
-    float outcrop = marsSkyline(az + vec2(.19,.36))*.73;
     sky -= vec3(.086,.075,.062)*(1.-.78*dust)*veil*(1.-smoothstep(outcrop-.002,outcrop,dir.y));
     sky -= vec3(.171,.165,.15)*(1.-.72*dust)*rim*veil*(.97-light);
   }

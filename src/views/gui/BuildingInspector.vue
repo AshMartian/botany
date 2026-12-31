@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { METHANE_GENERATOR, methaneStatus } from '@/models/machines/MethaneGenerator';
 import { waterHubStatus } from '@/models/machines/WaterPresentation';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
 import { computed, nextTick, ref, watch, onMounted, onBeforeUnmount } from 'vue';
@@ -65,6 +66,11 @@ const machineStatus = computed(() =>
     ? 'Loading saved building…'
     : !enabled.value
       ? 'Paused'
+      : props.site.blueprintId === METHANE_GENERATOR.host
+        ? methaneStatus(
+            production.data.units[props.site.id],
+            machines.powerDispatch.generationKw.get(props.site.id) ?? 0
+          )
       : props.site.blueprintId === FARM && production.data.soy?.[props.site.id]?.planted &&
           !machines.isMachinePowered(props.site.id, FARM)
         ? 'No grid power'
@@ -380,7 +386,9 @@ watch(
       <span>{{
         ['water_tank_01', 'pipe_joint_01'].includes(site.blueprintId)
           ? 'Passive · no power required'
-          : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
+          : machines.powerDispatch.generationKw.has(site.id)
+            ? 'Grid output · ' + machines.powerDispatch.generationKw.get(site.id)?.toFixed(1) + ' kW'
+            : 'Power: ' + machines.getMachinePowerMode(site.id, site.blueprintId)
       }}</span
       ><button :disabled="!production.ready" @click="machines.toggleMachineEnabled(site.id)">
         <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />{{

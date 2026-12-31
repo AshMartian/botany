@@ -443,6 +443,9 @@ export const useSitePlanStore = defineStore('sitePlan', {
             )
           )
             throw Error('A port is being dismantled.');
+          if (direction === 'reverse' && useBuildingStore().placedBuildings.some(
+            (s) => s.id === line.to && s.blueprintId === 'methane_generator_01'
+          )) throw Error('Generator gas ports are inputs only.');
           line.gasDirection = direction === 'auto' ? undefined : direction;
           delete line.gasAutoTarget;
           delete line.gasAutoSeen;

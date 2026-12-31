@@ -653,7 +653,7 @@ const starter = computed(
           </div>
         </template>
         <IconSelect
-          v-if="saved && gasPipe(saved)"
+          v-if="saved && gasPipe(saved) && !sites.some(s => s.id === saved?.to && s.blueprintId === 'methane_generator_01')"
           data-testid="gas-direction-control"
           label="Gas direction"
           :model-value="saved.gasDirection ?? 'auto'"

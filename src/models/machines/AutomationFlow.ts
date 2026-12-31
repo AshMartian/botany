@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR, methaneStatus, methanePowerKw } from './MethaneGenerator';
 import { conveyorCargo, conveyorSites, networkSpan } from './ConveyorNetwork';
 import { conveyorSeconds } from './ConveyorRouting';
 import { recoverSoil } from './RegolithRecovery';
@@ -91,6 +92,7 @@ export interface FlowContext {
   disabled: Record<string, boolean>;
   efficiency: number;
   wireKw?: ReadonlyMap<string, number>;
+  generationKw?: ReadonlyMap<string, number>;
   batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
   level: number;
@@ -372,13 +374,17 @@ export function automationFlow({
   disabled,
   efficiency,
   wireKw,
+  generationKw,
   batteryKw,
   siteEfficiency,
   level,
 }: FlowContext) {
   const all = new Map(sites.map((s) => [s.id, s])),
     lines = data.lines ?? [],
-    links = wiredSites(sites, disabled, lines, (id) =>
+    noSupply = generationKw
+      ? Object.fromEntries([...generationKw].filter(([, kw]) => !kw).map(([id]) => [id, true]))
+      : {},
+    links = wiredSites(sites, { ...disabled, ...noSupply }, lines, (id) =>
       (data.units[id]?.reserveKwh ?? 0) > 0 && data.recovery?.['building:' + id]?.phase !== 'reserved'
     );
   for (const s of conveyorSites(data, { x: 0, z: 0 })) if (!all.has(s.id)) all.set(s.id, s);
@@ -441,14 +447,22 @@ export function automationFlow({
     if (!disabled[id] && type !== TANK && type !== PIPE && siteEfficiency?.get(id) === 0)
       return blocked('No allocation', 'Check upstream power split and priority.');
     const demand = spec ? getMachineDemandKw(spec) : 0,
-      generation = spec ? getMachineGenerationKw(spec) : 0;
+      rated = spec ? getMachineGenerationKw(spec) : 0,
+      generation = generationKw?.get(id) ?? (type === METHANE_GENERATOR.host
+        ? methanePowerKw(unit, 1, false) : rated);
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
     if (type === FARM && data.soy && !data.soy[id]?.planted)
       return reading('ready', 'Sow soy', 'Open the garden to plant.');
     if (generation)
-      return reading('running', '+' + generation + ' kW', 'Supplying the shared power grid.');
+      return reading('running', '+' + Number(generation.toFixed(2)) + ' kW', 'Supplying the shared power grid.');
+    if (type === METHANE_GENERATOR.host)
+      return blocked(methaneStatus(unit), 'Load Methane and Oxygen or connect both gas pipes.');
+    if (type === 'solar_array_01')
+      return reading('ready', 'No sunlight', 'Use stored power, wind or methane until sunrise.');
+    if (type === 'wind_turbine_01')
+      return reading('ready', 'Calm wind', 'Output resumes above 3 m/s.');
     if (type === POWERPACK.host) {
       const kw = batteryKw?.get(id) ?? 0;
       const fraction = (unit?.reserveKwh ?? 0) / (POWERPACK.capacityKwh * powerpackModules(unit));

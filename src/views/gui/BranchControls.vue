@@ -71,14 +71,10 @@ const rows = computed(() => {
     off = machines.disabledBuildingIds;
   const kind = first.value.kind,
     water = kind === 'pipe' && !gasPipe(first.value);
-  const energy =
-    kind === 'wire' && pending.value
-      ? previewEnergy(data, sites, off)
-      : (machines.powerDispatch ??
-        (kind === 'wire' || (!water && sites.some((s) => s.factoryLayout === 1))
-          ? previewEnergy(data, sites, off)
-          : undefined));
-  const grid = energy?.gridEfficiency ?? machines.powerGridStats.efficiency;
+  const energy = kind === 'wire' && pending.value
+    ? previewEnergy(data, sites, off, machines.renewableFactors)
+    : machines.powerDispatch;
+  const grid = energy.gridEfficiency;
   const flow = water
     ? waterSpans(
         pending.value ? routeIrrigation(lines, grid, energy?.siteEfficiency) : machines.irrigation

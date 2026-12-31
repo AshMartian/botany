@@ -1,3 +1,4 @@
+import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { AutomationRegistry, type AutomationCapability } from './AutomationSDK';
 import { PLANET_INDUSTRY, industryPurpose, planetIndustry } from './PlanetIndustry';
 import { bioStations } from '../biology/Biosphere';
@@ -446,7 +447,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       blueprintId: 'solar_array_01',
       title: 'Solar Array',
       subtitle:
-        'Photovoltaic collector array converting Martian sunlight into steady colony power.',
+        'Up to 12 kW in clear daylight. Dust reduces output.',
       category: 'colony',
       powerGenerationKw: 12,
       powerProfile: { generationKw: 12 },
@@ -479,7 +480,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     {
       blueprintId: 'wind_turbine_01',
       title: 'Mars Wind Turbine',
-      subtitle: 'High-torque aerodynamic turbine harvesting Martian surface winds day and night.',
+      subtitle: 'Up to 18 kW in strong wind. Calm stops generation.',
       category: 'colony',
       powerGenerationKw: 18,
       powerProfile: { generationKw: 18 },
@@ -507,6 +508,25 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
           type: 'action-buttons',
           actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS],
         },
+      ],
+    },
+    {
+      blueprintId: METHANE_GENERATOR.host,
+      title: METHANE_GENERATOR.name,
+      subtitle: METHANE_GENERATOR.description,
+      category: 'colony',
+      powerGenerationKw: METHANE_GENERATOR.powerKw,
+      ports: [
+        { id: 'powerOut', label: 'Grid output', type: 'power', direction: 'out', maxRate: '12 kW' },
+        { id: 'methaneIn', label: 'Methane', type: 'fluid', direction: 'in', maxRate: '1 / min' },
+        { id: 'oxygenIn', label: 'Oxygen', type: 'fluid', direction: 'in', maxRate: '2 / min' },
+        { id: 'itemIn', label: 'Fuel canisters', type: 'item', direction: 'in' },
+      ],
+      widgets: [
+        { type: 'status-banner', title: 'Generator status' },
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        { type: 'action-buttons', actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS] },
       ],
     },
     {

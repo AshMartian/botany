@@ -225,6 +225,7 @@ export const useRecoveryStore = defineStore('recovery', {
       if (unit?.belts?.length) return 'Remove the factory conveyors first.';
       if (unit?.batches || unit?.continuous) return 'Stop the current production order first.';
       if (usedCapacity(unit)) return 'Empty the stock buffer first.';
+      if (unit?.burnSeconds) return 'Let the generator finish its current fuel charge first.';
       if ((unit?.planetSeconds ?? 0) > 1e-8) return 'Finish the paid atmosphere cycle first.';
       if (unit?.oreDepositId || unit?.excavationPlan?.mode === 'tunnel')
         return 'Switch the excavator to a local quarry first.';

@@ -55,7 +55,7 @@ it('reads generation, exact draw and Terr-B internal power from real catalogs', 
     return blueprintPower(bp);
   };
   expect(power('replicator_01')).toBe('5 kW demand · 5 kW internal RTG');
-  expect(power('solar_array_01')).toBe('12 kW generation');
+  expect(power('solar_array_01')).toBe('12 kW peak');
   expect(power('excavator_01')).toBe('6 kW demand');
   expect(power('water_extractor_01')).toBe('8 kW demand');
   expect(power('rover_pad_01')).toBe('5 kW demand');
