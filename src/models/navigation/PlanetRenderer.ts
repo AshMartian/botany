@@ -51,6 +51,8 @@ import { retainedSurfacePixels, surfaceRetentionEvictions } from './SurfaceTileR
 import { mapTileInView, mapTilesOverlap, mapTilePriority } from './MapViewTiles';
 import { latitudeScale } from './AtlasViewScale';
 import { fromGlobe, toGlobe, type MapPoint } from './AtlasCoordinates';
+import { createFlightTrajectoryLayer, type FlightMapTrajectory } from './FlightTrajectoryLayer';
+import { flightTrajectoryView } from './FlightTrajectoryView';
 import {
   globeFootprint,
   globeRadiusForSpan,
@@ -330,6 +332,7 @@ export default class PlanetRenderer {
   private reliefRequest: AbortController | null = null;
   private orbitLine: Mesh | null = null;
   private orbitShip: Mesh | null = null;
+  private flightTrajectory?: ReturnType<typeof createFlightTrajectoryLayer>;
   private disposed = false;
   private refinementStage: MapRefinementStage = 'coarse';
   private refinementPixels: 64 | 128 | 256 = 64;
@@ -608,6 +611,31 @@ export default class PlanetRenderer {
         dot.position.set(3.05 * Math.cos(t), 1.15 * Math.sin(t), 2.82 * Math.sin(t));
       else this.scene.onBeforeRenderObservable.remove(observer);
     });
+  }
+
+  setFlightTrajectory(data: FlightMapTrajectory | null): void {
+    if (this.initializing || this.disposed) return;
+    if (!data && !this.flightTrajectory) return;
+    this.flightTrajectory ??= createFlightTrajectoryLayer(this.scene, (mesh, diameter) =>
+      this.markerDiameters.set(mesh, diameter)
+    );
+    this.flightTrajectory.update(data);
+  }
+
+  frameFlightTrajectory(data: FlightMapTrajectory): void {
+    if (this.initializing || this.disposed) return;
+    const { verticalFov, aspect } = cameraProjection(this.camera);
+    const view = flightTrajectoryView(data, verticalFov, aspect, GLOBE_RADIUS);
+    this.altitudeZoom.reset();
+    this.camera.inertialAlphaOffset =
+      this.camera.inertialBetaOffset =
+      this.camera.inertialRadiusOffset =
+        0;
+    this.camera.upperRadiusLimit = Math.max(16, view.distance * 2);
+    this.camera.maxZ = Math.max(100, view.distance + view.radius * 3);
+    this.camera.setTarget(Vector3.Zero());
+    this.camera.setPosition(view.position);
+    this.camera.getViewMatrix(true);
   }
 
   private refreshOverview(): void {
@@ -1408,6 +1436,7 @@ export default class PlanetRenderer {
     };
   }
   dispose(): void {
+    this.flightTrajectory?.dispose();
     this.reliefRequest?.abort();
     this.reliefSource = null;
     this.reliefBase = null;

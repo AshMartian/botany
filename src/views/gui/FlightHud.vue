@@ -2,6 +2,7 @@
   <section
     v-if="ship.piloting && ship.flight && !app.mapOpen"
     class="flight-hud no_focus_game"
+    :class="{ 'touch-flight': app.isMobile && app.touchControls }"
     aria-label="Pioneer flight controls"
     @pointerdown.stop
     @pointerup.stop
@@ -11,14 +12,17 @@
   >
     <div class="flight-readout" aria-label="Surface flight telemetry">
       <div class="telemetry">
-        <span>RADAR ALT</span><strong>{{ number(ship.altitude, 0) }} <small>m</small></strong>
+        <span>ALTITUDE</span
+        ><strong>{{ number(telemetry?.altitude ?? ship.altitude, 0) }} <small>m</small></strong>
       </div>
       <div class="telemetry">
         <span>VERTICAL</span
-        ><strong>{{ signed(ship.flight.velocity.y) }} <small>m/s</small></strong>
+        ><strong
+          >{{ signed(telemetry?.radialSpeed ?? ship.flight.velocity.y) }} <small>m/s</small></strong
+        >
       </div>
       <div class="telemetry">
-        <span>GROUND SPEED</span
+        <span>SURFACE SPEED</span
         ><strong>{{ number(horizontalSpeed, 1) }} <small>m/s</small></strong>
       </div>
       <div class="telemetry">
@@ -29,17 +33,21 @@
       </div>
     </div>
     <p class="flight-target">
-      <template v-if="activeTargetDistance !== null">
+      <template v-if="ship.landingPhase">{{ ship.maneuverPhase || ship.status }}</template>
+      <template v-else-if="ship.landed && ship.contactSpeed !== null"
+        >{{ ship.landingOutcome === 'impact' ? 'Hard contact' : 'Touchdown' }} ·
+        {{ number(ship.contactSpeed, 1) }} m/s</template
+      >
+      <template v-else-if="ship.maneuver">{{ ship.maneuverPhase }}</template>
+      <template v-else-if="activeTargetDistance !== null">
         Landing site · {{ number(activeTargetDistance, 0) }} m
       </template>
       <template v-else-if="navigation.waypoint"
-        >{{ autopilotQuote === 0.012 ? 'Autopilot to' : 'Hop to' }} {{ navigation.waypointLabel }} ·
+        >Waypoint {{ navigation.waypointLabel }} ·
         {{
           autopilotQuote === null
             ? 'Fuel quote unavailable'
-            : autopilotQuote === 0.012
-              ? 'Engine fuel'
-              : Number((autopilotQuote * 100).toFixed(1)) + '% fuel'
+            : 'Need ≥' + Number((autopilotQuote * 100).toFixed(1)) + '%'
         }}</template
       >
       <template v-else>Autopilot destination: choose a waypoint in Atlas</template>
@@ -114,6 +122,11 @@
             {{ heading }}°
           </text>
         </svg>
+        <FlightAttitudeStick
+          v-if="app.isMobile && app.touchControls && ship.mode === 'manual'"
+          :active="!app.mapOpen && ship.piloting"
+          @input="service()?.setInput($event)"
+        />
       </div>
       <div class="throttle-control">
         <label for="pioneer-throttle"
@@ -172,7 +185,7 @@
             title="Land on nearby clear ground (L)"
             @click="service()?.land()"
           >
-            Land · 1.2%
+            Autoland
           </button>
           <button type="button" title="Choose a destination (M)" @click="app.setMapOpen(true)">
             Atlas
@@ -188,7 +201,7 @@
           <button v-if="ship.landed" type="button" @click="service()?.exit()">Exit ship</button>
         </div>
         <div
-          v-if="app.isMobile && app.touchControls"
+          v-if="app.isMobile && app.touchControls && ship.mode === 'manual'"
           class="flight-pad"
           role="group"
           aria-label="Manual attitude controls"
@@ -215,13 +228,23 @@
         </div>
       </div>
     </div>
+    <p v-if="telemetry" class="flight-budget" :class="{ low: !telemetry.landingReserve.adequate }">
+      Δv {{ number(telemetry.availableDeltaV, 0) }} m/s · Landing reserve
+      {{ number(telemetry.landingReserve.fuelFraction * 100, 1) }}%
+      <span v-if="!telemetry.landingReserve.adequate"> · Below reserve</span>
+    </p>
     <p v-if="ship.error" class="flight-error" role="alert">{{ ship.error }}</p>
   </section>
 </template>
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue';
-import { Matrix, Quaternion, Vector3 } from '@babylonjs/core';
+import { computed, onBeforeUnmount, onMounted, watch } from 'vue';
+import FlightAttitudeStick from './FlightAttitudeStick.vue';
+import { Vector3 } from '@babylonjs/core';
+import { inverseFlightAttitudeMatrix } from '@/models/starship/FlightAttitude';
 import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
+import { flightTelemetry } from '@/models/starship/FlightPlanning';
+import { flightHeading } from '@/models/starship/FlightHeading';
+import { dot, localPositionToPlanet, unit } from '@/models/starship/PlanetFlight';
 import WorldManager from '@/models/terrain/WorldManager';
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
@@ -233,6 +256,16 @@ const autopilotQuote = computed(() =>
   navigation.waypoint ? (getPersonalStarship()?.quote(navigation.waypoint) ?? null) : null
 );
 const ship = useStarshipStore();
+const telemetry = computed(() =>
+  ship.flight && ship.flightEnvironment
+    ? flightTelemetry(ship.flight, ship.flightEnvironment)
+    : null
+);
+const radialUp = computed(() =>
+  ship.flight && ship.flightEnvironment
+    ? unit(localPositionToPlanet(ship.flight.position, ship.flightEnvironment))
+    : { x: 0, y: 1, z: 0 }
+);
 const service = () => getPersonalStarship();
 const activeTargetDistance = computed(() => {
   if (ship.mode !== 'autopilot' || !ship.landingTarget || !ship.flight) return null;
@@ -241,15 +274,27 @@ const activeTargetDistance = computed(() => {
   );
   return Math.hypot(target.x - ship.flight.position.x, target.z - ship.flight.position.z);
 });
-const number = (value: number, decimals: number) =>
-  Number.isFinite(value) ? value.toFixed(decimals) : '—';
-const signed = (value: number) => (value > 0 ? '+' : '') + number(value, 1);
-const horizontalSpeed = computed(() =>
-  Math.hypot(ship.flight?.velocity.x ?? 0, ship.flight?.velocity.z ?? 0)
+const number = (value: number, decimals: number) => {
+  if (!Number.isFinite(value)) return '—';
+  const rounded = Number(value.toFixed(decimals));
+  return (rounded === 0 ? 0 : rounded).toFixed(decimals);
+};
+const signed = (value: number) => {
+  const rounded = Number(value.toFixed(1));
+  return (rounded > 0 ? '+' : '') + number(rounded === 0 ? 0 : rounded, 1);
+};
+const horizontalSpeed = computed(
+  () =>
+    telemetry.value?.tangentialSpeed ??
+    Math.hypot(ship.flight?.velocity.x ?? 0, ship.flight?.velocity.z ?? 0)
 );
 const nose = computed(() => rocketThrustDirection(ship.flight ?? { pitch: 0, yaw: 0 }));
 const heading = computed(() => {
   const f = ship.flight;
+  if (f && ship.flightEnvironment && ship.flightGeographicAnchor)
+    return String(
+      Math.round(flightHeading(f, ship.flightEnvironment, ship.flightGeographicAnchor)) % 360
+    ).padStart(3, '0');
   const angle =
     Math.hypot(nose.value.x, nose.value.z) > 0.001
       ? Math.atan2(nose.value.x, nose.value.z)
@@ -257,22 +302,16 @@ const heading = computed(() => {
   return String(Math.round(((angle * 180) / Math.PI + 360) % 360) % 360).padStart(3, '0');
 });
 const elevation = computed(
-  () => (Math.asin(Math.max(-1, Math.min(1, nose.value.y))) * 180) / Math.PI
+  () => (Math.asin(Math.max(-1, Math.min(1, dot(nose.value, radialUp.value)))) * 180) / Math.PI
 );
-const inverseAttitude = computed(() => {
-  const q = Quaternion.Identity();
-  Quaternion.FromUnitVectorsToRef(
-    Vector3.Up(),
-    new Vector3(nose.value.x, nose.value.y, nose.value.z),
-    q
-  );
-  const orientation = q.multiply(Quaternion.RotationAxis(Vector3.Up(), ship.flight?.roll ?? 0));
-  const matrix = Matrix.Identity();
-  orientation.conjugate().toRotationMatrix(matrix);
-  return matrix;
-});
+const inverseAttitude = computed(() =>
+  inverseFlightAttitudeMatrix(ship.flight ?? { pitch: 0, yaw: 0, roll: 0 })
+);
 const rollDegrees = computed(() => {
-  const up = Vector3.TransformNormal(Vector3.Up(), inverseAttitude.value);
+  const up = Vector3.TransformNormal(
+    new Vector3(radialUp.value.x, radialUp.value.y, radialUp.value.z),
+    inverseAttitude.value
+  );
   return Math.hypot(up.x, up.z) < 0.001
     ? ((ship.flight?.roll ?? 0) * 180) / Math.PI
     : (Math.atan2(up.x, -up.z) * 180) / Math.PI;
@@ -289,20 +328,13 @@ function velocityMark(sign: number) {
 const prograde = computed(() => velocityMark(1));
 const retrograde = computed(() => velocityMark(-1));
 const axes = [
-  {
-    axis: 'pitch' as const,
-    label: 'Pitch',
-    names: ['Pitch back', 'Pitch forward'],
-    icons: ['↑', '↓'],
-  },
-  { axis: 'yaw' as const, label: 'Yaw', names: ['Yaw left', 'Yaw right'], icons: ['←', '→'] },
   { axis: 'roll' as const, label: 'Roll', names: ['Roll left', 'Roll right'], icons: ['↶', '↷'] },
 ];
 function throttle(event: Event) {
   service()?.setThrottle(Number((event.target as HTMLInputElement).value) / 100);
 }
 function press(event: PointerEvent, axis: 'pitch' | 'yaw' | 'roll', direction: number) {
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
   service()?.setInput({ [axis]: direction });
 }
 function release(axis: 'pitch' | 'yaw' | 'roll') {
@@ -311,8 +343,12 @@ function release(axis: 'pitch' | 'yaw' | 'roll') {
 function reset() {
   service()?.setInput({ pitch: 0, yaw: 0, roll: 0 });
 }
-watch(() => app.mapOpen, reset);
-onBeforeUnmount(reset);
+watch(() => [app.mapOpen, ship.mode, ship.piloting, app.touchControls], reset);
+onMounted(() => window.addEventListener('blur', reset));
+onBeforeUnmount(() => {
+  window.removeEventListener('blur', reset);
+  reset();
+});
 </script>
 <style scoped>
 .flight-hud {
@@ -387,6 +423,9 @@ onBeforeUnmount(reset);
   grid-template-columns: 176px 1fr 230px;
   align-items: center;
   gap: 10px;
+}
+.attitude {
+  position: relative;
 }
 .attitude svg {
   display: block;
@@ -477,6 +516,15 @@ onBeforeUnmount(reset);
   margin: 6px 0 0;
   color: #ffcb83;
 }
+.flight-budget {
+  margin: 4px 0 0;
+  color: #bcd3dc;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.flight-budget.low {
+  color: #ffcb83;
+}
 @media (max-width: 600px) {
   .flight-hud {
     bottom: max(8px, env(safe-area-inset-bottom));
@@ -544,6 +592,89 @@ onBeforeUnmount(reset);
   }
   .flight-command {
     gap: 6px;
+  }
+}
+</style>
+<style scoped>
+.touch-flight .flight-pad {
+  justify-content: flex-end;
+}
+.touch-flight .cut-controls {
+  justify-content: flex-end;
+}
+.touch-flight .axis-pair {
+  grid-template-columns: auto 44px 44px;
+  align-items: center;
+}
+.touch-flight .axis-pair > span {
+  grid-column: auto;
+  padding-right: 4px;
+}
+@media (max-width: 600px) {
+  .touch-flight .flight-instruments {
+    grid-template-columns: 144px minmax(0, 1fr);
+    grid-template-rows: 164px auto;
+    gap: 6px 10px;
+  }
+  .touch-flight .attitude {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .touch-flight .attitude svg {
+    width: 144px;
+    height: 144px;
+  }
+  .touch-flight .flight-command {
+    display: contents;
+  }
+  .touch-flight .flight-actions {
+    grid-column: 1/-1;
+    grid-row: 2;
+    justify-content: flex-end;
+    margin: 0;
+    gap: 6px;
+  }
+  .touch-flight .flight-pad {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: end;
+  }
+  .touch-flight .throttle-control {
+    grid-column: 2;
+    grid-row: 1;
+    align-self: start;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+  .touch-flight .throttle-control label,
+  .touch-flight .throttle-control input,
+  .touch-flight .cut-controls {
+    grid-column: 1/-1;
+  }
+}
+@media (max-height: 540px) and (min-width: 601px) {
+  .touch-flight .flight-instruments {
+    grid-template-columns: 128px minmax(0, 1fr) 144px;
+  }
+  .touch-flight .attitude {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .touch-flight .flight-command {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .touch-flight .throttle-control {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .touch-flight .attitude svg {
+    width: 128px;
+    height: 128px;
+  }
+  .touch-flight .flight-pad {
+    justify-content: flex-end;
   }
 }
 </style>

@@ -22,12 +22,19 @@
       </div>
       <div class="atlas-header-actions">
         <button
+          v-if="starship.piloting && mode === 'planet'"
+          :disabled="transitioning || preparingSurvey || transferring"
+          @click="frameTrajectory"
+        >
+          Fit trajectory
+        </button>
+        <button
           v-if="!arrival"
           data-testid="atlas-return-player"
           :disabled="transitioning || preparingSurvey || transferring"
           @click="focusPlayer"
         >
-          Return to player
+          {{ starship.piloting ? 'Locate shuttle' : 'Return to player' }}
         </button>
         <button
           ref="closeButton"
@@ -35,7 +42,7 @@
           :aria-label="arrival ? 'Exit arrival to main menu' : 'Close atlas'"
           @click="close"
         >
-          {{ arrival ? 'Exit mission' : 'Return' }} <kbd>M / Esc</kbd>
+          {{ arrival ? 'Exit mission' : 'Close' }} <kbd>M / Esc</kbd>
         </button>
       </div>
     </header>
@@ -100,7 +107,7 @@
           <span class="eyebrow"
             >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
           >
-          <p v-if="!arrival">
+          <p v-if="!arrival && !starship.piloting">
             {{
               arrival
                 ? 'Pioneer in orbit · awaiting your landing coordinates'
@@ -108,7 +115,7 @@
             }}
           </p>
           <small v-if="arrival">Drag to orbit · Zoom to inspect · Click to choose</small>
-          <small v-else
+          <small v-else-if="!starship.piloting"
             >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
             survey refines from elevation data, live terrain and saved edits.</small
           >
@@ -118,6 +125,7 @@
         </div>
       </main>
       <aside class="atlas-sidebar">
+        <FlightPlan v-if="starship.piloting" :flight-plan="flightPlan" />
         <section>
           <div v-if="!arrival" class="section-label">01 / DESTINATION</div>
           <template v-if="arrival">
@@ -263,13 +271,13 @@
         </section>
         <section v-if="!arrival" class="prototype-section">
           <div class="section-label">03 / PIONEER SHUTTLE</div>
-          <p class="help">{{ starship.status }} · Fuel {{ Math.round(starship.fuel * 100) }}%</p>
+          <p class="help">{{ starship.status }} · Fuel {{ (starship.fuel * 100).toFixed(1) }}%</p>
           <p class="help">
             Need {{ Number((flightQuote * 100).toFixed(1)) }}% available{{
               starship.piloting || starship.nearby ? '' : ' · Summon and board first'
             }}.
           </p>
-          <p v-if="starship.piloting" class="help">Autopilot burns fuel with thrust.</p>
+          <p class="help">Nearby: live autopilot · Distant: prepaid surface transfer</p>
           <p v-if="!starship.piloting" class="help">
             Summon needs {{ Math.ceil(summonQuote * 100) }}% fuel.
           </p>
@@ -309,10 +317,14 @@
       </aside>
     </div>
     <footer v-if="!arrival" class="atlas-footer">
-      <span
+      <span v-if="starship.piloting"
+        ><i class="cyan"></i> Coast <i class="amber"></i> Selected maneuver
+        <i class="white"></i> Ship · Ap / Pe</span
+      >
+      <span v-else
         ><i class="cyan"></i> Structures <i class="white"></i> Active body
         <i class="green"></i> Moss patches <i class="amber"></i> Destination</span
-      ><span>{{
+      ><span v-if="!starship.piloting">{{
         mode === 'planet'
           ? 'Select a place, then inspect or travel'
           : 'Procedural elevation · saved terrain edits · real foundation outlines'
@@ -371,6 +383,7 @@ import { useNavigationStore } from '@/stores/navigationStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import WorldManager from '@/models/terrain/WorldManager';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
+import { localPositionToPlanet, planetVectorToAddress } from '@/models/starship/PlanetFlight';
 import { entranceMarkers } from '@/models/navigation/EntranceMarkers';
 import { mapStructureFootprint } from '@/models/navigation/MapStructureGeometry';
 import { getMapRuntimeFrame } from '@/models/navigation/MapRuntimeFrame';
@@ -378,6 +391,10 @@ import SurfaceSurvey from './SurfaceSurvey.vue';
 import AtlasLandmarks from './AtlasLandmarks.vue';
 import type { MarsAnnotationFrame } from '@/models/navigation/MarsLandmarkProjection';
 import { toGeographicDegrees } from '@/models/terrain/PlanetTopology';
+import FlightPlan from './FlightPlan.vue';
+import { usePioneerFlightPlan } from './usePioneerFlightPlan';
+const flightPlan = usePioneerFlightPlan();
+watch(flightPlan.trajectory, (data) => renderer?.setFlightTrajectory?.(data));
 
 const app = useAppStore();
 const buildings = useBuildingStore();
@@ -390,6 +407,20 @@ const navigation = useNavigationStore();
 const guidance = useGuidanceStore();
 const origin = WorldManager.getGlobalPlayerPosition();
 function currentPlayerPoint(): MapPoint {
+  if (
+    starship.piloting &&
+    starship.flight &&
+    starship.flightEnvironment &&
+    starship.flightGeographicAnchor
+  ) {
+    return clampPoint(
+      planetVectorToAddress(
+        localPositionToPlanet(starship.flight.position, starship.flightEnvironment),
+        starship.flightGeographicAnchor,
+        starship.flightEnvironment.planet
+      )
+    );
+  }
   return clampPoint(
     SharedPlayerState.getInstance().getVirtualPosition() ?? WorldManager.getGlobalPlayerPosition()
   );
@@ -743,6 +774,11 @@ function focusPlayer(): void {
   surveyFocus.value = { ...point };
   updateSites();
 }
+function frameTrajectory() {
+  if (mode.value !== 'planet' || !flightPlan.trajectory.value) return;
+  renderer?.cancelOrbitGesture?.();
+  renderer?.frameFlightTrajectory?.(flightPlan.trajectory.value);
+}
 function cancelTransitionWork(): void {
   transitionTarget = null;
   releasePreload?.();
@@ -1058,6 +1094,8 @@ onMounted(async () => {
     renderer.setWaterLevel(seaLevel.value, water.value);
     void renderer.setRelief?.(relief.value);
     renderer.setLandingOrbit?.(props.arrival);
+    renderer.setFlightTrajectory?.(flightPlan.trajectory.value);
+    if (starship.piloting) frameTrajectory();
     if (props.arrival) {
       void refreshSuggestions();
       void sampleSelectedHeight();

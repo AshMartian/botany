@@ -168,7 +168,7 @@ async function runtimeShip(existingId?: string, initial?: Vector3) {
   });
   vi.stubGlobal('game', {
     teleportToVirtualPosition: vi.fn(async () => true),
-    savePosition: vi.fn(async () => {}),
+    savePosition: vi.fn(async () => undefined),
   });
   const player = usePlayerStore();
   player.setPlayerId(existingId ?? 'runtime-' + crypto.randomUUID());
@@ -291,7 +291,7 @@ it('lifts under thrust, coasts with engines off, then lands ballistically at emp
     const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
     expect(saved.fuel).toBeCloseTo(burn, 12);
     await r.state.burn(r.state.fuel);
-    for (let i = 0; i < 1200 && !r.state.landed; i++) {
+    for (let i = 0; i < 3600 && !r.state.landed; i++) {
       r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
       await gameSaves().flush();
     }
@@ -957,6 +957,624 @@ it('rearms canceled boarding after a short outward retreat on the stairs', async
     await vi.waitFor(() => expect(r.state.boarding).toBe(false));
     expect(r.state.piloting).toBe(false);
   } finally {
+    r.dispose();
+  }
+});
+
+it('keeps orbital momentum over unloaded fine terrain and durably resumes the same coasting state', async () => {
+  let r = await runtimeShip();
+  const id = r.player.selfPlayerId!;
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(100);
+    expect(r.handle.pilot()).toBe(true);
+    const e = r.state.flightEnvironment!;
+    r.state.flight!.position.y += 8000;
+    r.state.flight!.velocity = { x: 295, y: 0, z: 0 };
+    r.state.landed = false;
+    vi.stubGlobal('terrainManager', {
+      sampleHeightAtEngine: () => undefined,
+      updateChunks: vi.fn(),
+    });
+    const start = r.state.flight!.position.x;
+    let integrated = 0;
+    for (let i = 0; i < 80; i++) {
+      if (!r.state.busy) integrated += 0.1;
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      await gameSaves().flush();
+    }
+    expect(r.state.flight!.position.x - start).toBeGreaterThan(2000);
+    expect(Math.hypot(r.state.flight!.velocity.x, r.state.flight!.velocity.y)).toBeGreaterThan(280);
+    expect(r.state.flightElapsedSeconds).toBeCloseTo(integrated, 8);
+    expect(r.state.fuel).toBeCloseTo(0.3, 12);
+    await r.handle.checkpoint();
+    const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
+    expect(saved.flightSnapshot.environment.planet.id).toBe(e.planet.id);
+    const before = JSON.parse(JSON.stringify(r.state.flight));
+    r.dispose();
+    await reload();
+    r = await runtimeShip(id);
+    expect(r.state.piloting).toBe(true);
+    expect(r.state.landed).toBe(false);
+    expect(r.state.flight!.position.y).toBeCloseTo(before.position.y, 2);
+    expect(r.state.flight!.velocity.x).toBeCloseTo(before.velocity.x, 2);
+    expect(r.state.flight!.velocity.y).toBeCloseTo(before.velocity.y, 2);
+    expect(r.state.flight!.throttle).toBe(0);
+    expect(r.state.mode).toBe('manual');
+    expect(r.state.fuel).toBeCloseTo(0.3, 12);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('autolands from its real altitude using measured burns, without an upfront debit or descent reset', async () => {
+  const r = await runtimeShip();
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+    r.handle.pilot();
+    r.state.flight!.position.y += 180;
+    r.state.flight!.velocity.y = -5;
+    r.state.landed = false;
+    const y = r.state.flight!.position.y,
+      fuel = r.state.fuel;
+    expect(await r.handle.land()).toBe(true);
+    expect(r.state.flight!.position.y).toBe(y);
+    expect(r.state.fuel).toBe(fuel);
+    expect(r.state.piloting).toBe(true);
+    for (let i = 0; i < 2400 && !r.state.landed; i++) {
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      await gameSaves().flush();
+    }
+    expect(r.state.landed, JSON.stringify({ f: r.state.flight, error: r.state.error })).toBe(true);
+    expect(r.state.fuel).toBeLessThan(fuel);
+    expect(r.state.fuel).toBeGreaterThanOrEqual(
+      r.state.flightEnvironment!.vehicle.reserveFraction - 0.002
+    );
+    expect(r.state.airborne).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('rejects a local approach whose measured route budget cannot retain the reserve', async () => {
+  const r = await runtimeShip();
+  try {
+    await r.state.burn(0.288);
+    r.handle.pilot();
+    const target = { x: 3838, z: 3744 },
+      quote = r.handle.quote(target),
+      fuel = r.state.fuel;
+    expect(quote).toBeGreaterThan(0.1);
+    expect(await r.handle.setAutopilot(true, target)).toBe(false);
+    expect(r.state.mode).toBe('manual');
+    expect(r.state.landed).toBe(true);
+    expect(r.state.fuel).toBe(fuel);
+    expect(r.state.error).toContain('propellant');
+  } finally {
+    r.dispose();
+  }
+});
+
+it('executes an admitted launch with finite measured thrust and cancels guidance without granting fuel', async () => {
+  const r = await runtimeShip();
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(50);
+    r.handle.pilot();
+    expect(await r.handle.executeManeuver('launch')).toBe(false);
+    expect(r.state.fuel).toBe(0.3);
+    // Prepared full-tank fixture; resource-funded acceptance is owned by QA.
+    await r.state.write((s) => {
+      s.fuel = 1;
+    });
+    r.state.flight!.fuel = 1;
+    expect(await r.handle.executeManeuver('launch')).toBe(true);
+    expect(r.state.flight!.position.y).toBeCloseTo(20.03, 4);
+    expect(r.state.fuel).toBe(1);
+    for (let i = 0; i < 120; i++) {
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      await gameSaves().flush();
+    }
+    expect(r.state.altitude).toBeGreaterThan(30);
+    expect(r.state.fuel).toBeLessThan(0.95);
+    expect(r.state.maneuver).toBe('launch');
+    await r.handle.setAutopilot(false);
+    r.handle.setThrottle(0);
+    const fuel = r.state.fuel;
+    for (let i = 0; i < 10; i++) {
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      await gameSaves().flush();
+    }
+    expect(r.state.maneuver).toBeNull();
+    expect(r.state.mode).toBe('manual');
+    expect(r.state.fuel).toBeCloseTo(fuel, 12);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('keeps the Game ground streamer out of the live inertial frame at the native polar-transition failure point', async () => {
+  const { streamGroundPlayerTerrain, playerTerrainCheckpointPosition } = await import(
+    '@/services/PlayerTerrainStreaming'
+  );
+  const { default: TerrainManager } = await import('@/models/terrain/TerrainManager');
+  const r = await runtimeShip();
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    const teleport = vi.spyOn(window.game!, 'teleportToVirtualPosition').mockImplementation(() => {
+      throw Error('Unexpected chart rebase during paid flight');
+    });
+    const actualUpdate = vi.fn(TerrainManager.prototype.updateChunks);
+    const terrain = Object.assign(Object.create(TerrainManager.prototype), {
+      initialized: true,
+      _isTeleporting: false,
+      lastUpdateTime: -Infinity,
+      loadingLock: false,
+      scene: r.scene,
+      chunkSize: 128,
+      loadedChunks: new Map(),
+      maxConcurrentChunks: 50,
+      lastPlayerChunkX: -999,
+      lastPlayerChunkY: -999,
+      unloadDistantChunks: vi.fn(),
+      loadSurroundingChunks: vi.fn(),
+      sampleHeightAtEngine: () => ({ y: 20, chunkId: '29_29' }),
+      updateChunks: actualUpdate,
+    });
+    vi.stubGlobal('terrainManager', terrain);
+    const origin = WorldManager.getGlobalPlayerPosition(),
+      chart = WorldManager.terrainChart;
+    expect(r.handle.pilot()).toBe(true);
+    r.state.flight!.position = { x: 14, y: 7215.926, z: 4453.135 };
+    r.state.flight!.velocity = { x: 0, y: 0, z: 249 };
+    r.state.landed = false;
+    // This is the same after-service callback registered by Game.init.
+    r.scene.registerBeforeRender(() => streamGroundPlayerTerrain(r.scene));
+    for (let i = 0; i < 10; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.flight!.position.z).toBeGreaterThan(4490);
+    expect(r.state.flightElapsedSeconds).toBeCloseTo(0.2, 8);
+    expect(actualUpdate).not.toHaveBeenCalled();
+    expect(teleport).not.toHaveBeenCalled();
+    expect(WorldManager.getGlobalPlayerPosition().equals(origin)).toBe(true);
+    expect(WorldManager.terrainChart).toBe(chart);
+    const actor = r.scene.getMeshByName('playerFoot_' + r.player.selfPlayerId)!;
+    expect(playerTerrainCheckpointPosition(actor.position)).toEqual(
+      new Vector3(r.state.anchor!.x, r.state.anchor!.y, r.state.anchor!.z)
+    );
+    // The same real streamer still performs the ordinary ground chart transition.
+    r.state.piloting = false;
+    expect(() => streamGroundPlayerTerrain(r.scene)).toThrow('Unexpected chart rebase');
+    expect(actualUpdate).toHaveBeenCalledOnce();
+    expect(teleport).toHaveBeenCalledOnce();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('streams a piloted near patch without implicitly changing its polar chart', async () => {
+  const { default: TerrainManager } = await import('@/models/terrain/TerrainManager');
+  const r = await runtimeShip();
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    const teleport = vi.spyOn(window.game!, 'teleportToVirtualPosition').mockResolvedValue(false);
+    const update = vi.fn(TerrainManager.prototype.updateChunks),
+      unload = vi.fn();
+    const terrain = Object.assign(Object.create(TerrainManager.prototype), {
+      initialized: true,
+      _isTeleporting: false,
+      lastUpdateTime: -Infinity,
+      loadingLock: false,
+      scene: r.scene,
+      chunkSize: 128,
+      loadedChunks: new Map(),
+      maxConcurrentChunks: 50,
+      lastPlayerChunkX: -999,
+      lastPlayerChunkY: -999,
+      unloadDistantChunks: unload,
+      loadSurroundingChunks: vi.fn(),
+      sampleHeightAtEngine: () => ({ y: 20, chunkId: '29_29' }),
+      updateChunks: update,
+    });
+    vi.stubGlobal('terrainManager', terrain);
+    r.handle.pilot();
+    // Prepared chart boundary fixture, kept inside its 450m tangent patch.
+    r.state.flightEnvironment!.anchor = { x: 14, y: 20.03, z: 4453.135 };
+    r.state.flight!.position = { x: 14, y: 40, z: 4453.135 };
+    r.state.landed = false;
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(update).toHaveBeenCalledWith(expect.any(Vector3), { fixedTangentFrame: true });
+    expect(unload).toHaveBeenCalled();
+    expect(teleport).not.toHaveBeenCalled();
+    expect(WorldManager.terrainChart).toBe('raster');
+  } finally {
+    r.dispose();
+  }
+});
+
+it('preserves the full aerodynamic body frame and physical spin through an actual distant terrain handover', async () => {
+  const { flightAttitudeQuaternion, flightAngularVelocity } = await import(
+    '@/models/starship/FlightAttitude'
+  );
+  const { planetVectorToGlobe } = await import('@/models/starship/PlanetFlight');
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    Object.assign(r.state.flight!, {
+      position: { x: 2000, y: 50, z: 1500 },
+      velocity: { x: 0.12, y: -0.03, z: 0.07 },
+      pitch: 0.8,
+      yaw: 1.1,
+      roll: 0.6,
+      angularVelocity: { x: 0.12, y: -0.08, z: 0.17 },
+    });
+    r.state.landed = false;
+    const before = { ...r.state.flight! },
+      e = r.state.flightEnvironment!,
+      geo = { ...r.state.flightGeographicAnchor! };
+    const oldQ = flightAttitudeQuaternion(before);
+    const globe = (p: { x: number; y: number; z: number }, a = geo, env = e) => {
+      const q = planetVectorToGlobe(p, a, env.planet);
+      return new Vector3(q.x, q.y, q.z);
+    };
+    const oldAxes = [Vector3.Up(), Vector3.Right(), Vector3.Forward()].map((axis) =>
+      globe(axis.applyRotationQuaternion(oldQ))
+    );
+    const spin = globe(flightAngularVelocity(before)),
+      velocity = globe(before.velocity);
+    expect(await r.handle.land()).toBe(true);
+    const f = r.state.flight!,
+      q = flightAttitudeQuaternion(f),
+      next = r.state.flightEnvironment!,
+      anchor = r.state.flightGeographicAnchor!;
+    for (const [index, axis] of [Vector3.Up(), Vector3.Right(), Vector3.Forward()].entries())
+      expect(
+        Vector3.Distance(globe(axis.applyRotationQuaternion(q), anchor, next), oldAxes[index])
+      ).toBeLessThan(1e-8);
+    expect(Vector3.Distance(globe(flightAngularVelocity(f), anchor, next), spin)).toBeLessThan(
+      1e-8
+    );
+    expect(Vector3.Distance(globe(f.velocity, anchor, next), velocity)).toBeLessThan(1e-8);
+    expect(f.fuel).toBe(before.fuel);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('atomically persists a stairs-side avatar recovery at empty-fuel touchdown before Exit or an explicit Game checkpoint', async () => {
+  let r = await runtimeShip();
+  const id = r.player.selfPlayerId!;
+  try {
+    await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
+    await r.state.burn(0.3);
+    r.handle.pilot();
+    const start = r.state.anchor!;
+    r.state.flight!.position = { x: start.x - 3744, y: 20.04, z: start.z - 3744 + 215 };
+    r.state.flight!.velocity = { x: 0, y: -8, z: 0 };
+    r.state.landed = false;
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    await vi.waitFor(() => expect(r.state.landed).toBe(true));
+    const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
+    const player = await gameSaves().database(inventorySchema).readJSON('playerGlobalPosition');
+    expect(saved.anchor.z - start.z).toBeGreaterThan(210);
+    expect(saved.fuel).toBe(0);
+    expect(saved.airborne).toBe(false);
+    expect(player.position.x * 18432 - saved.anchor.x).toBeCloseTo(0, 6);
+    expect(player.position.z * 9216 - saved.anchor.z).toBeCloseTo(9, 6);
+    expect(window.game!.savePosition).not.toHaveBeenCalled();
+    const actor = r.scene.getMeshByName('playerFoot_' + id)!;
+    expect(Math.abs(actor.position.z - (saved.anchor.z - 3744))).toBeLessThan(2);
+    r.dispose();
+    await reload();
+    const restored = usePlayerStore().getPlayerGlobalPosition()!;
+    r = await runtimeShip(
+      id,
+      new Vector3(restored.x * 18432 - 3744, 20.94, restored.z * 9216 - 3744)
+    );
+    const foot = r.scene.getMeshByName('playerFoot_' + id)!;
+    expect(
+      Math.hypot(
+        foot.position.x - (r.state.anchor!.x - 3744),
+        foot.position.z - (r.state.anchor!.z - 3744)
+      )
+    ).toBeLessThan(12);
+    expect(r.state.piloting).toBe(false);
+    expect(r.state.fuel).toBe(0);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('rolls back both the touchdown anchor and avatar recovery if their joint checkpoint cannot be saved', async () => {
+  const r = await runtimeShip();
+  try {
+    const original = { ...r.state.anchor! };
+    await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
+    await r.state.burn(0.3);
+    r.handle.pilot();
+    r.state.flight!.position = { x: original.x - 3744, y: 20.04, z: original.z - 3744 + 215 };
+    r.state.flight!.velocity.y = -8;
+    r.state.landed = false;
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    const fail = failRecord('playerGlobalPosition');
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    await vi.waitFor(() => expect(r.state.error).toContain('Landing checkpoint'));
+    const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY),
+      player = await gameSaves().database(inventorySchema).readJSON('playerGlobalPosition');
+    expect(saved.anchor).toEqual(original);
+    expect(saved.fuel).toBe(0);
+    expect(player.position).toEqual({ x: 3744 / 18432, z: 3744 / 9216 });
+    fail.mockRestore();
+    expect(await finishExit(r)).toBe(true);
+    const retried = await gameSaves().database(inventorySchema).readJSON('playerGlobalPosition');
+    expect(retried.position.z * 9216).toBeGreaterThan(original.z + 210);
+    expect(r.state.fuel).toBe(0);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('recovers the same touchdown and avatar checkpoint after a lost joint commit acknowledgement', async () => {
+  let r = await runtimeShip();
+  const id = r.player.selfPlayerId!;
+  try {
+    const original = { ...r.state.anchor! };
+    await r.player.setPlayerGlobalPosition({ x: 3744 / 18432, z: 3744 / 9216 }, true);
+    await r.state.burn(0.3);
+    r.handle.pilot();
+    r.state.flight!.position = { x: original.x - 3744, y: 20.04, z: original.z - 3744 + 215 };
+    r.state.flight!.velocity.y = -8;
+    r.state.landed = false;
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    loseShipAcknowledgement();
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    await vi.waitFor(() => expect(r.state.error).toContain('Reload'));
+    expect(r.state.anchor).toEqual(original);
+    r.dispose();
+    await reload();
+    const spawn = usePlayerStore().getPlayerGlobalPosition()!;
+    r = await runtimeShip(id, new Vector3(spawn.x * 18432 - 3744, 20.94, spawn.z * 9216 - 3744));
+    expect(r.state.anchor!.z - original.z).toBeGreaterThan(210);
+    expect(spawn.z * 9216 - r.state.anchor!.z).toBeCloseTo(9, 5);
+    expect(r.state.fuel).toBe(0);
+    expect(r.state.airborne).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each([50, 250])(
+  'brakes the recorded orbital return before surveying a site and lands slowly at %ims frames',
+  async (frameMs) => {
+    const r = await runtimeShip();
+    try {
+      vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(frameMs);
+      await r.state.write((s) => {
+        s.fuel = 0.3881886870233177;
+      });
+      r.handle.pilot();
+      // Recorded native return-02 below-4000 state; this is a prepared controller regression.
+      Object.assign(r.state.flight!, {
+        position: { x: 0, y: -43499.70660596919, z: 31084.495798063155 },
+        velocity: { x: 0, y: -273.7192954809521, z: -148.80830274188756 },
+        yaw: 0,
+        pitch: 0.14532766419706095,
+        roll: 0,
+        fuel: 0.3881886870233177,
+        throttle: 0,
+        angularVelocity: { x: 0, y: 0, z: 0 },
+      });
+      r.state.flightEnvironment!.anchor = { x: 0, y: 273.02927258491513, z: 0 };
+      r.state.flightGeographicAnchor = { x: 3758, z: 3744 };
+      r.state.landed = false;
+      const fuel = r.state.fuel,
+        teleport = window.game!.teleportToVirtualPosition;
+      expect(await r.handle.land()).toBe(true);
+      expect(r.state.landingPhase).toBe('braking');
+      expect(teleport).not.toHaveBeenCalled();
+      expect(r.state.landingTarget).toBeNull();
+      const phases = new Set<string>(),
+        trace: any[] = [];
+      for (let i = 0; i < 6000 && !r.state.landed; i++) {
+        phases.add(r.state.landingPhase);
+        if (i % 100 === 0)
+          trace.push({
+            t: r.state.flightElapsedSeconds,
+            h: r.state.altitude,
+            fuel: r.state.fuel,
+            phase: r.state.landingPhase,
+            vy: r.state.flight!.velocity.y,
+            vx: r.state.flight!.velocity.x,
+            vz: r.state.flight!.velocity.z,
+            pitch: r.state.flight!.pitch,
+          });
+        r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+        await gameSaves().flush();
+      }
+      expect(
+        r.state.landed,
+        JSON.stringify({
+          f: r.state.flight,
+          phase: r.state.landingPhase,
+          error: r.state.error,
+          clock: r.state.flightElapsedSeconds,
+        })
+      ).toBe(true);
+      expect(phases.has('braking')).toBe(true);
+      expect(phases.has('descent')).toBe(true);
+      expect(
+        r.state.landingOutcome,
+        JSON.stringify({
+          contact: r.state.contactSpeed,
+          f: r.state.flight,
+          fuel: r.state.fuel,
+          trace,
+        })
+      ).toBe('controlled');
+      expect(r.state.contactSpeed).toBeLessThan(3);
+      expect(r.state.fuel).toBeLessThan(fuel);
+      expect(r.state.fuel).toBeLessThan(r.state.flightEnvironment!.vehicle.reserveFraction);
+      expect(r.state.fuel).toBeGreaterThan(0);
+      expect(r.state.altitude).toBe(0);
+    } finally {
+      r.dispose();
+    }
+  }
+);
+
+it('refuses the late native return without selecting a pad, spending fuel, or presenting a controlled landing', async () => {
+  const r = await runtimeShip();
+  try {
+    await r.state.write((s) => {
+      s.fuel = 0.3881886870233177;
+    });
+    r.handle.pilot();
+    Object.assign(r.state.flight!, {
+      position: { x: 0, y: -59915.947487364, z: -2552.457850176816 },
+      velocity: { x: 0, y: 66.77837538402243, z: -282.79416240406107 },
+      yaw: 0,
+      pitch: 0.14532766419706095,
+      roll: 0,
+      fuel: 0.3881886870233177,
+      throttle: 0,
+    });
+    r.state.flightEnvironment!.anchor = { x: 0, y: 273.02927258491513, z: 0 };
+    r.state.landed = false;
+    const fuel = r.state.fuel;
+    expect(await r.handle.land()).toBe(false);
+    expect(r.state.error).toContain('Too low');
+    expect(r.state.mode).toBe('manual');
+    expect(r.state.landingPhase).toBe('');
+    expect(r.state.landingTarget).toBeNull();
+    expect(r.state.landingOutcome).toBeNull();
+    expect(r.state.fuel).toBe(fuel);
+    expect(window.game!.teleportToVirtualPosition).not.toHaveBeenCalled();
+  } finally {
+    r.dispose();
+  }
+});
+
+it('keeps manual control after cancelling a landing while its braked-site terrain handover awaits completion', async () => {
+  const r = await runtimeShip();
+  let release!: () => void;
+  try {
+    r.handle.pilot();
+    r.state.flight!.position = { x: 2000, y: 50, z: 1500 };
+    r.state.flight!.velocity = { x: 0, y: 0, z: 0 };
+    r.state.landed = false;
+    vi.spyOn(window.game!, 'teleportToVirtualPosition').mockImplementation(
+      () =>
+        new Promise<boolean>((resolve) => {
+          release = () => resolve(true);
+        })
+    );
+    const command = r.handle.land();
+    await vi.waitFor(() => expect(r.state.landingPhase).toBe('loading'));
+    await r.handle.setAutopilot(false);
+    release();
+    expect(await command).toBe(false);
+    expect(r.state.mode).toBe('manual');
+    expect(r.state.landingPhase).toBe('');
+    expect(r.state.landingTarget).toBeNull();
+    expect(r.state.piloting).toBe(true);
+    expect(r.state.fuel).toBe(0.3);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('retains one valid Autoland command behind a pending periodic flight checkpoint instead of silently dropping the first click', async () => {
+  const r = await runtimeShip();
+  let release!: () => void;
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(250);
+    r.handle.pilot();
+    r.state.flight!.position.y += 180;
+    r.state.landed = false;
+    r.state.flightElapsedSeconds = 4.9;
+    r.state.error =
+      'Flight restored at the saved position and velocity. Engines and autopilot are off.';
+    const write = r.state.write.bind(r.state),
+      calls = vi.spyOn(r.state, 'write').mockImplementationOnce(
+        (...args) =>
+          new Promise<boolean>((resolve) => {
+            release = () => {
+              void write(...args).then(resolve);
+            };
+          })
+      );
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.busy).toBe(true);
+    expect(calls).toHaveBeenCalledOnce();
+    let result: boolean | undefined;
+    const first = r.handle.land().then((value) => {
+        result = value;
+        return value;
+      }),
+      second = r.handle.land();
+    await Promise.resolve();
+    expect(result).toBeUndefined();
+    release();
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(r.state.mode).toBe('autopilot');
+    expect(r.state.landingPhase).toBe('braking');
+    expect(r.state.error).toBe('');
+    expect(calls).toHaveBeenCalledOnce();
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each(['cancel', 'replacement', 'save failure'] as const)(
+  'does not engage a checkpoint-queued landing after %s',
+  async (outcome) => {
+    const r = await runtimeShip();
+    let release!: () => void;
+    try {
+      vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(250);
+      r.handle.pilot();
+      r.state.flight!.position.y += 180;
+      r.state.landed = false;
+      r.state.flightElapsedSeconds = 4.9;
+      const write = r.state.write.bind(r.state);
+      vi.spyOn(r.state, 'write').mockImplementationOnce(
+        (...args) =>
+          new Promise<boolean>((resolve) => {
+            release = () => {
+              void write(...args).then(resolve);
+            };
+          })
+      );
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      expect(r.state.busy).toBe(true);
+      const landing = r.handle.land();
+      if (outcome === 'cancel') await r.handle.setAutopilot(false);
+      if (outcome === 'replacement') vi.stubGlobal('game', { ...window.game });
+      if (outcome === 'save failure') failRecord(STARSHIP_STORAGE_KEY);
+      release();
+      expect(await landing).toBe(false);
+      expect(r.state.mode).toBe('manual');
+      expect(r.state.landingPhase).toBe('');
+      expect(r.state.landingTarget).toBeNull();
+      expect(r.state.fuel).toBe(0.3);
+      if (outcome === 'save failure') expect(r.state.error).toMatch(/could not be saved/);
+    } finally {
+      r.dispose();
+    }
+  }
+);
+
+it('explains an Autoland refusal during a different active ship command', async () => {
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    r.state.flight!.position.y += 180;
+    r.state.landed = false;
+    r.state.busy = true;
+    expect(await r.handle.land()).toBe(false);
+    expect(r.state.error).toContain('completing another command');
+    expect(r.state.mode).toBe('manual');
+  } finally {
+    r.state.busy = false;
     r.dispose();
   }
 });

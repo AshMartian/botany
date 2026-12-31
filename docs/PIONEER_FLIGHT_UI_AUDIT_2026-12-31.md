@@ -1,0 +1,86 @@
+# Pioneer flight UI audit · 31 December 2026
+
+**Independent Astra verdict: Pass.** The separate auditor reviewed normal-input captures, reports, code and new files. It stayed read-only and ran no second browser. One QA owner operated all trials. Final follow-ups appear below. The candidate includes local main `b16831df`; source hashes and dirty state are in each run's provenance.
+
+## Evidence
+
+Evidence is retained locally under `playtest-results/colony/`, outside commits.
+
+| Run suffix after `pioneer-orbit-` | Observed coverage |
+| --- | --- |
+| `orbital-02` | 21 checks: full-tank launch, independent apsides, stable coast and reload. |
+| `map-01`, `map-02` | 8 desktop and 10 touch checks: automatic fit, persistent drag, Fit trajectory, free preview selection, portrait/landscape. |
+| `touch-03` | 17 checks: shortage and disabled action visible immediately; disclosure reveals nine readings. |
+| `stick-04` | 20 checks: concurrent stick/throttle and stick/roll, neutral release/cancel, orientation, takeover, landing and reload. |
+| `camera-01` | 14 checks, six native Chase/Orbit/Top views at 844×390 and 390×844: entire horizontal hull clear of controls. |
+| `return-04` | 9 checks: entry, braking, 0.485 m/s controlled contact, 8.8% fuel, stairs exit and persisted landing. |
+| `click-03` | 8 checks: trusted click during the periodic save, exactly one service call, queued acceptance, manual coast and fuel retained on reload. |
+
+Earlier limited, upright, tilted and interruption runs establish reserve stops, atmospheric motion, empty-tank impacts and resets; they are distinct from combined-source repetitions. Prepared and retained saves do not establish fresh-save orbital industry. Physical mobile hardware and gamepad operation remain unverified.
+
+## Three whys and measured inputs
+
+Counts begin after boarding and exclude fixture setup and polling. There is no typing, Save or Apply.
+
+| Task | Immediate decision → next outcome → reason to retain each step | Measured path |
+| --- | --- | --- |
+| Inspect orbit | See the path → decide whether to burn → automatic fitting removes arbitrary preparation. | Earlier edge-on line required repeated drags/zoom. Now M or one Atlas tap opens a fitted path. One optional drag, one Fit trajectory to recover, one Close. |
+| Compare burns | See cost/apsides → choose propulsion → free selection and a separate paid command have distinct purposes. | Picker open → option: two taps per change. One execute click. Optional disclosure open/close: one each. Closing without executing preserves fuel. No required scroll to shortage/action. |
+| Recover from shortage | Understand disabled launch → retain control → visible cost/remedy needs no dismissal. | At 30%, 27.7% estimated burn +10% reserve displays ≥37.7%. One Close and one Exit if parked. Limited guidance stops with manual thrust available. |
+| Steer | Proportional simultaneous input → free the other thumb → no added mode or confirmation. | Four pitch/yaw buttons become one continuous left drag. Concurrent right roll hold or throttle gesture. One Cut. Opposite signs repeat; release/cancel neutralizes input. |
+| Take over | Correct guidance → return to manual → the same toggle reverses it immediately. | Autoland → Autopilot on to disengage → Cut → Autoland to retry, one action each. Atlas Take manual control exists; that alternate native click was not exercised on final source. |
+| Change view | Keep vehicle visible → retain spatial control → cycling replaces three competing buttons. | Three taps: Chase → Orbit → Top → Chase. Orientation preserves controls, no save. |
+| Land/leave | Brake before selecting a pad → resume walking → automatic phases and deliberate exit have distinct purposes. | One Begin deorbit after selection. Return-04 recorded two Autoland attempts, then automatic braking/descent. One Exit, automatic persistence and one QA reload. The first click was investigated separately. |
+
+## Visual inventory
+
+Dimensions below are screenshot estimates except the measured hit areas.
+
+### Atlas and maneuver inspector
+
+| Inventory | Observed evidence | Keep/change | Proposed layout |
+| --- | --- | --- | --- |
+| Text | Four immediate values, two-line shortage, four-word disclosure, nine detailed readings. Repeated legend/prose removed. | Keep assumptions in disclosure. | Maneuver, values, shortage, command, optional data. |
+| Buttons | Picker ≈288×52 desktop; wrapped constrained picker ≈240×55. Other controls ≈44 px high. | Keep wrapping to preserve altitude/atmosphere distinction. | Content-sized execute/recovery. |
+| Stacks | Three maneuvers behind one picker; details behind one disclosure. | Keep two selection taps for distinct paid operations. | No nested modal or generic confirmation. |
+| Navigation | Fit trajectory, Locate shuttle, Close; no competing tab row. | Keep distinct framing, locating and exit. | Stable verbs and M/Escape. |
+| Space | Header ≈95/800 desktop, 55/390 landscape, 120/844 portrait. Sidebar ≈26% desktop/33% landscape width. Both apsides fit. | Keep one scroll region. | Disclosure scrolls into view; globe drag remains intact. |
+| Noise/reuse | Existing OrbitalMap, PlanetRenderer, IconSelect and pixel scaling. Cyan coast, dashed amber plan, Ship/Ap/Pe. | Keep; edge-on clipping and duplicate key fixed. | One footer key and bounded layer; hide unrelated orbital preview during landing. |
+
+### Flight HUD, steering and camera
+
+| Inventory | Observed evidence | Keep/change | Proposed layout |
+| --- | --- | --- | --- |
+| Text | Four telemetry headings, one phase/target, delta-v/reserve line. Restoration message has 12 words and wraps in portrait. | Keep specific state feedback. | Waypoint, active phase or measured contact. |
+| Buttons | Measured stick hit diameter 99.83 px landscape/112.31 px portrait, Roll 44×44, throttle 144×44 or 202×44, Cut/Full ≈45×44. Centers hit. | Keep large analog target; smaller thumb face is inside full hit area. | Transparent left stick, right throttle and Roll pair. |
+| Stacks | Four old attitude buttons removed; two thrust shortcuts and two roll buttons remain. | Keep concurrent inputs direct. | One stick plus propulsion/roll pairs. |
+| Navigation | Five commands airborne, six parked. Exit wraps on constrained landscape. | Keep functional commands rather than peer tabs; Exit only on ground. | Mode, assistance, landing, Atlas, camera, parked exit. |
+| Space | Panel ≈215/390 landscape and 330/844 portrait. Dense because instruments and simultaneous inputs must remain available. Full hull stays above it in three views. | Retain hit areas and world visibility; this justifies the density exception. | Protect world viewport from controls/notices. |
+| Noise/reuse | One FlightHud, existing navball/thrust controls, one transparent overlay. Stick/roll disappear during guidance. | Keep. | Manual takeover restores the same positions. |
+
+### Landing and contact
+
+| Inventory | Observed evidence | Keep/change | Proposed layout |
+| --- | --- | --- | --- |
+| Text | One braking/descent cue, reserve-in-use feedback, then “Touchdown · 0.5 m/s.” Reserve stop explains available manual thrust. | Keep outcome and speed. | Measured contact replaces phase. |
+| Buttons | Same≈44px controls; Exit appears in ordinary command group. | Keep. | No acknowledgment step. |
+| Stacks | Braking, survey and descent require zero further taps. | Keep automatic sequencing. | Manual takeover stays available. |
+| Navigation | No new screen. Atlas Autoland replaces unrelated maneuver selection. | Keep. | Fuel remaining, descent budget, Take manual control. |
+| Space | Return-04 shows entry horizon, braking, loaded ground and stairs. Stick-04 shows full parked vehicle. | Keep subject focus and terrain handover. | Resume ground actions after exit. |
+| Noise/reuse | Landing suppresses unrelated estimates/amber preview; shared HUD restores on takeover. | Keep one readout. | One outcome notification. |
+
+## Corrections and limits
+
+Fixed during review: launch command below prose, stale parked impact forecast, ambiguous Return labels, repeated/hidden path key, active-versus-preview confusion, launch-frame heading, edge-on/clipped paths, small markers, amber hiding cyan, hidden horizontal hull, left-side throttle, negative zero, and unrelated orbital estimates during landing.
+
+Return-04's first Autoland attempt at about 4 km did not engage; its second at 2.2 km succeeded. A real periodic-save regression reproduced the silent refusal. The service now queues/coalesces that command, rechecks ownership/cancellation, preserves failed saves and explains other busy states. Native click-03 delivered during busy and engaged exactly once after it cleared. Native timing does not prove the earlier attempt's cause, so keep both observations distinct.
+
+Keyboard focus through every picker state, physical-device ergonomics, gamepad input and a complete fresh-save orbital economy remain unverified. Construction Move/undo/redo and settings confirmations were not changed and are inapplicable. The first view remains fitted path/key, immediate values/shortage, command, then optional assumptions. Manual flight retains the ship, left stick, right propulsion/roll and direct takeover.
+
+## Final independent confirmation
+
+Astra confirmed Pass after the bounded follow-ups. Native click-03 passed 8/8: one trusted click during a periodic save made one service call and entered braking about 44 ms later. Camera-02 passed 16/16: the full hull stays above the HUD in all three views and both mobile orientations; signed pitch crossing causes no camera flip, and the stick returns to neutral. Cancellation and ownership checks remain intact. No demonstrated release blocker remains.
+
+## Final independent confirmation
+
+Astra confirmed Pass after the bounded follow-ups. Native click-03 passed 8/8: one trusted click during a periodic save made one service call and entered braking about 44 ms later. Camera-02 passed 16/16: the full hull stays above the HUD in all three views and both mobile orientations; signed pitch crossing causes no camera flip, and the stick returns to neutral. Cancellation and ownership checks remain intact. No demonstrated release blocker remains.
