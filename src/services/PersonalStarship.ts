@@ -497,7 +497,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return false;
     }
     if (state.fuel + 1e-8 < cost || state.fuel <= 0) {
-      state.error = `Need ${Math.ceil(cost * 100)}% propellant. Refuel with methane and oxygen beside the landed ship.`;
+      state.error = `Need ${Number((cost * 100).toFixed(1))}% propellant. Refuel with methane and oxygen beside the landed ship.`;
       return false;
     }
     return true;

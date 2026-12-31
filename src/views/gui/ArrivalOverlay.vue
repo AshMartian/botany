@@ -18,6 +18,7 @@
       ><button @click="skipArrivalSequence">
         {{
           ship.arrivalSeen ||
+          ship.title === 'Preparing descent' ||
           ship.title.includes('arrival') ||
           ship.title.includes('Touchdown') ||
           ship.title.includes('entry') ||
