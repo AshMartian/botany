@@ -74,6 +74,26 @@ describe('shared colony persistence boundary', () => {
     expect([...roundTrip.baseGrid]).toEqual([...value.baseGrid]);
     expect(roundTrip.vertices).toEqual(value.vertices);
   });
+  it('keeps conveyor quotes synchronous before and during a write but fences building and returns', async () => {
+    const { sharedActionPlugin } = await import('@/services/shared/SharedActions');
+    const survey = { issue: '', cost: { Iron: 2, Wire: 2 } };
+    const quoteConveyor = () => survey;
+    const store = {
+      $id: 'sitePlan',
+      quoteConveyor,
+      commitConveyor: () => true,
+      returnCargo: () => true,
+    };
+    sharedActionPlugin({ store } as any);
+    // The editor and the commit-time survey comparison both need the immediate value.
+    expect(store.quoteConveyor).toBe(quoteConveyor);
+    for (const writing of [true, false]) {
+      scope.worldScope.writing = writing;
+      expect(store.quoteConveyor()).toBe(survey);
+    }
+    await expect(store.commitConveyor()).rejects.toThrow('Reconnect');
+    await expect(store.returnCargo()).rejects.toThrow('Reconnect');
+  });
   it('gates durable command stores while preserving synchronous queries and the simulation clock', async () => {
     const { sharedActionPlugin } = await import('@/services/shared/SharedActions');
     const fixtures = [
