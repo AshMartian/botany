@@ -1,5 +1,16 @@
 import { expect, type Page } from '@playwright/test';
 
+/** Prepared surface fixtures start after landing. Preserve a saved location on reload. */
+export async function startAtConstructionSite(page: Page) {
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('playerGlobalPosition'))
+      localStorage.setItem(
+        'playerGlobalPosition',
+        JSON.stringify({ position: { x: 3744 / 18432, z: 3744 / 9216 }, timestamp: Date.now() })
+      );
+  });
+}
+
 /** Reveal an occasional command without changing the active tool until chosen. */
 export async function chooseWorldTool(page: Page, name: string, touch = false) {
   const world = page.getByTestId('world-build-view');

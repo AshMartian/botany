@@ -50,6 +50,7 @@ import PlacementSurvey from './PlacementSurvey.vue';
 import ConstructionIce from './ConstructionIce.vue';
 import { EXTRACTOR } from '@/models/machines/Irrigation';
 import { useMaterialQuote } from './useMaterialQuote';
+import { POWERPACK, powerpackModules } from '@/models/machines/Powerpack';
 import { canPlaceOnFoot, useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useSitePlanStore } from '@/stores/sitePlanStore';
@@ -123,7 +124,8 @@ import ProcessorOrders from './ProcessorOrders.vue';
 import { usePlacementHistory } from './usePlacementHistory';
 import BuildingInspector from './BuildingInspector.vue';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
-import { machineSectionTarget } from './hubNavigation';
+import { frameMenuCamera } from '@/services/MenuCamera';
+import { droneMenuOrbit, machineSectionTarget } from './hubNavigation';
 import WorldFlow from './WorldFlow.vue';
 
 const roads = ref<InstanceType<typeof RoadTools>>();
@@ -626,11 +628,17 @@ watch(
   () => buildings.isPlacing && materials.canFund(cost.value),
   () => activePlacement()?.refreshMaterials()
 );
+const stackTarget = computed(() => buildings.powerpackTarget);
+const stackCount = computed(() =>
+  stackTarget.value ? powerpackModules(production.data.units[stackTarget.value.id]) : 0
+);
+const stackFull = computed(() => stackCount.value >= POWERPACK.maxModules);
 const plannable = computed(
   () =>
     !moving.value &&
     !fitting.value &&
     !pipeCuts.value.length &&
+    !stackTarget.value &&
     !buildings.placingFromInventoryStackId &&
     blueprint.value !== 'living_dome_01'
 );
@@ -1323,10 +1331,18 @@ const callouts = computed(() => {
         rx: 6,
         ry: 5,
       });
-  const lower = stacked && !minimized.value && !colonyOverview.value ? h * 0.47 : h - 70;
+  const inspectorTop =
+    !inspectorLayout?.matches && (sharedInspector.value || featureInspector.value)
+      ? commandPanel.value?.getBoundingClientRect().top
+      : undefined;
+  const lower = inspectorTop
+    ? inspectorTop - 6
+    : stacked && !minimized.value && !colonyOverview.value
+      ? h * 0.47
+      : h - 70;
   const toolbarBottom = (toolbar.value?.getBoundingClientRect().bottom ?? (small ? 120 : 76)) + 6;
   const card = colonyOverview.value ? commandPanel.value?.getBoundingClientRect() : undefined;
-  const flow = inspecting.value
+  const flow = inspecting.value && !inspectorTop
     ? surfaceElement.value?.parentElement?.querySelector('.flow-toggle')?.getBoundingClientRect()
     : undefined;
   // Leave the gap below the portrait toolbar for notices. A label above
@@ -1961,7 +1977,7 @@ const footprint = computed(() => {
   const title =
     blockers.length > 1 && buildings.placementBlock?.startsWith('Too close to ')
       ? blockers.length + ' structures too close'
-      : (placementHint.value?.label ?? 'Ready');
+      : (placementHint.value?.label ?? (stackTarget.value ? 'Stack' : 'Ready'));
   const reading = ice.value;
   const suffix = reading
     ? reading.left > 0
@@ -2626,6 +2642,9 @@ const guidance = computed(() => {
         return 'Place a blueprint to supply later.';
       return placementHint.value.reason;
     }
+    if (stackTarget.value) return 'Next capacity · ' + (stackCount.value + 1) * POWERPACK.capacityKwh + ' kWh';
+    if (blueprint.value === POWERPACK.host && !moving.value && !buildings.placingFromInventoryStackId)
+      return 'Tap a Powerpack to stack, or open ground for a new one.';
     if (ice.value)
       return 'Tap a brighter blue cell for more water. Pumps in one cell share its ice.';
     if (fitting.value)
@@ -2828,9 +2847,11 @@ function down(e: PointerEvent) {
   const camera =
     e.button === 1
       ? 'orbit'
-      : e.shiftKey || e.button === 2 || (marketOpen.value && cameraMode.value !== 'orbit')
+      : e.shiftKey || e.button === 2
         ? 'pan'
-        : cameraMode.value;
+        : marketOpen.value && cameraMode.value === 'pick'
+          ? 'orbit'
+          : cameraMode.value;
   if (mode.value === 'road' && camera === 'pick') roads.value?.record();
   if (mode.value === 'structure' && camera === 'pick') draftHistory.begin();
   const start = ground(e);
@@ -2951,6 +2972,9 @@ function move(e: PointerEvent) {
     }
   }
   g.moved = true;
+  // A tap can select a different site. A drag while inspecting rotates in place,
+  // even when it starts on a site label. Keep deliberate pan and edit tools separate.
+  if (g.camera === 'pick' && (sharedInspector.value || featureInspector.value)) g.camera = 'orbit';
   if (g.camera !== 'pick' || (mode.value === 'inspect' && !g.pin && !g.line)) {
     if (g.camera === 'orbit') view.orbit(dx, dy);
     else view.pan(dx, dy, g.x, g.y);
@@ -3127,6 +3151,15 @@ function up(e: PointerEvent, cancel = false) {
       else corners.value.push(mark(p));
       return;
     }
+    if (blueprint.value === POWERPACK.host && !moving.value && !buildings.placingFromInventoryStackId) {
+      const picked = pickTarget(e, hit)?.site;
+      const site = picked && find(picked);
+      if (site && site.blueprintId === POWERPACK.host) {
+        void position({ x: site.position.x, z: site.position.z });
+        draftHistory.finish();
+        return;
+      }
+    }
     if (size) void position(size.point, size.shape);
     else if (p) {
       void position(p);
@@ -3294,6 +3327,37 @@ function workingWidth() {
   return (panel.getBoundingClientRect().left - 12) / innerWidth;
 }
 watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview], resize, { flush: 'post' });
+let resetMenuLens: (() => void) | undefined;
+function frameMenu() {
+  resetMenuLens?.();
+  resetMenuLens = undefined;
+  const camera = window.scene?.activeCamera;
+  if (!view || !camera || flying.value) return;
+  if (buildings.isBuildModeActive) {
+    const edge = document.querySelector('.build-menu-container')?.getBoundingClientRect().top;
+    if (innerWidth <= 540 && edge) resetMenuLens = frameMenuCamera(camera, 0, edge);
+  } else if (
+    !inspectorLayout?.matches &&
+    (marketOpen.value || sharedInspector.value || featureInspector.value)
+  ) {
+    const root = surfaceElement.value?.parentElement;
+    const panel = marketOpen.value ? root?.querySelector('.market-frame') : commandPanel.value;
+    const edge = panel?.getBoundingClientRect().top;
+    const top = toolbar.value?.getBoundingClientRect().bottom ?? 0;
+    if (edge && edge > top) {
+      if (sharedInspector.value && station.value?.blueprintId === POWERPACK.host)
+        view.centerOn(pinPosition(station.value));
+      resetMenuLens = frameMenuCamera(camera, top, edge);
+    }
+  }
+  refresh();
+}
+watch(
+  [flying, marketOpen, sharedInspector, featureInspector, () => buildings.isBuildModeActive,
+    () => sharedInspector.value && station.value?.blueprintId === POWERPACK.host ? station.value.id : undefined],
+  frameMenu,
+  { flush: 'post' }
+);
 async function manageFromFlow(id: string) {
   inspect(id);
   await nextTick();
@@ -3304,6 +3368,7 @@ function resize() {
     dockExpanded.value = minimized.value = false;
   }
   view?.setViewport(workingWidth());
+  frameMenu();
   if (floorOpen.value && station.value) {
     const site = station.value;
     const size =
@@ -3483,6 +3548,12 @@ onMounted(() => {
   }, 100);
   surfaceElement.value?.focus({ preventScroll: true });
   view = new ConstructionView(window.scene, home);
+  droneMenuOrbit.value = (dx, dy) => {
+    if (!buildings.isBuildModeActive || !view || turning.value) return;
+    view.finishFlight();
+    view.orbit(dx, dy);
+    refresh();
+  };
   runner = new ConstructionRunner(window.scene, () => activePlacement()?.droneSite());
   view.onPan = runner.pan;
   window.miniMap?.hide();
@@ -3507,6 +3578,7 @@ onMounted(() => {
   controls = new DroneControls(view, refresh, () => !!gesture || planning.value || locked.value);
   view.flyIn(refresh);
   refresh();
+  frameMenu();
   window.addEventListener('blur', resetControls);
   window.addEventListener('keyup', controls.keyUp, true);
   window.addEventListener('resize', resize);
@@ -3525,6 +3597,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('blur', resetControls);
   if (controls) window.removeEventListener('keyup', controls.keyUp, true);
   controls?.reset();
+  droneMenuOrbit.value = undefined;
+  resetMenuLens?.();
   view?.dispose(true, () => window.miniMap?.show());
   view = undefined;
   if (buildings.worldBuild) buildings.exitWorldBuild();
@@ -3643,7 +3717,7 @@ onBeforeUnmount(() => {
           stroke-dasharray="10 4"
         />
         <PlacementHeading
-          v-if="view"
+          v-if="view && !stackTarget"
           :heading="footprint.heading"
           :view="view"
           :disabled="busy || marketOpen || planning || cameraMode !== 'pick'"
@@ -4894,6 +4968,7 @@ onBeforeUnmount(() => {
       <div
         v-if="
           mode === 'structure' &&
+          !stackFull &&
           (buildings.earthworksPreview.regolithYield ||
             !materials.canFund(cost) ||
             (!moving && packOnly))
@@ -4914,12 +4989,12 @@ onBeforeUnmount(() => {
         </button>
       </div>
       <MaterialSupplySummary
-        v-if="mode === 'structure' && (!moving || !materials.canFund(cost))"
+        v-if="mode === 'structure' && !stackFull && (!moving || !materials.canFund(cost))"
         :cost="cost"
         compact
       />
       <WorldSupply
-        v-if="showSupply && mode === 'structure' && !materials.canFund(cost)"
+        v-if="showSupply && mode === 'structure' && !stackFull && !materials.canFund(cost)"
         :cost="cost"
         :locked="locked"
         @make="craft"
@@ -4934,7 +5009,9 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="warning" />{{ placementHint.reason }}
         </div>
+        <strong v-if="stackTarget">{{ stackCount }} installed · {{ stackCount * POWERPACK.capacityKwh }} kWh</strong>
         <PlacementTurn
+          v-else
           :disabled="!buildings.isPlacing || locked || marketOpen"
           @turn="rotatePreview"
           @editing="angleEdit"
@@ -4942,6 +5019,7 @@ onBeforeUnmount(() => {
         <button
           v-if="
             !moving &&
+            !stackTarget &&
             !fitting &&
             canPlaceOnFoot(blueprint) &&
             (materials.canFund(cost) || buildings.placingFromInventoryStackId)
@@ -4968,16 +5046,20 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="outline" />Plan
         </button>
+        <button v-if="stackFull && stackTarget" class="stacking" :disabled="locked" @click="inspect(stackTarget.id)">
+          <WorldBuildIcon name="console" />Inspect
+        </button>
         <button
+          v-else-if="!drawing"
           class="primary"
-          v-if="!drawing"
           data-testid="world-place"
+          :class="{ stacking: stackTarget }"
           :aria-describedby="placementHint ? 'placement-reason' : undefined"
           :disabled="locked || !readyToBuild"
           @click="activePlacement()?.confirmPlacementAttempt()"
         >
           <WorldBuildIcon name="build" />
-          {{ moving ? 'Place here' : fitting ? 'Install fitting' : 'Build' }}
+          {{ moving ? 'Place here' : fitting ? 'Install fitting' : stackTarget ? 'Stack +' + POWERPACK.capacityKwh + ' kWh' : 'Build' }}
         </button>
       </div>
       <button
@@ -5534,6 +5616,7 @@ footer :deep(.row + .row),
   border-color: #5ce7fe;
   color: #adf6ff;
 }
+.command-panel .construction-actions > button.stacking,
 .command-panel .construction-actions > button[data-testid='world-plan'] {
   min-width: 44px;
   flex: 0 0 auto;
@@ -6554,7 +6637,12 @@ footer :deep(.row + .row),
     top: max(56px, var(--panel-top, 56px));
   }
 }
-@media (orientation: portrait) and (max-width: 820px) {
+@media (orientation: portrait) and (max-width: 820px), (orientation: portrait) and (pointer: coarse) {
+  /* Keep a strip of live terrain accessible above full-width drawers. */
+  #level .world.marketplace > .market-frame,
+  #level .world.has-inspector > footer.command-panel.command-panel {
+    top: calc(var(--panel-top) + clamp(80px, 16dvh, 140px));
+  }
   #level .world.has-inspector:has(.building-inspector:not(.collapsed)) :deep(.flow-toggle),
   #level .world.has-inspector:has(.building-inspector:not(.collapsed)) > .navigation {
     visibility: hidden;

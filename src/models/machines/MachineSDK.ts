@@ -510,6 +510,23 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       ],
     },
     {
+      blueprintId: 'powerpack_01',
+      title: 'Powerpack',
+      powerRelayRadius: 24,
+      powerProfile: { relayRadius: 24 },
+      subtitle: 'Store surplus power and supply the grid during shortages.',
+      category: 'colony',
+      ports: [
+        { id: 'powerIn', label: 'Grid input', type: 'power', direction: 'in', maxRate: '30 kW per module' },
+        { id: 'powerOut', label: 'Grid output', type: 'power', direction: 'out', maxRate: '30 kW per module' },
+      ],
+      widgets: [
+        { type: 'power-grid-panel' },
+        { type: 'automation-ports' },
+        { type: 'action-buttons', actions: [...STANDARD_POWER_AND_DISMANTLE_ACTIONS] },
+      ],
+    },
+    {
       blueprintId: 'power_pylon_01',
       title: 'Power Relay Pylon',
       subtitle:

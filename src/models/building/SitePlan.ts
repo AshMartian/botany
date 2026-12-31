@@ -1,3 +1,4 @@
+import { POWERPACK } from '../machines/Powerpack';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { gasPipe, isGas, gasPorts } from '../machines/PipeMedia';
@@ -36,7 +37,7 @@ export const lineTools = {
     range: 24,
     step: 8,
     guide:
-      'Connect a solar array or wind turbine to a power consumer. Use pylons to extend the run. Factories require a wired supply to charge. Other grid loads save 10%.',
+      'Connect a solar array or wind turbine to a power consumer. Use pylons or Powerpacks to extend the run. Factories require a wired supply to charge. Other grid loads save 10%.',
   },
   pipe: {
     name: 'Pipe',
@@ -95,7 +96,9 @@ export interface SiteLine extends LineDraft {
   gasAutoSeen?: number;
   gasTransit?: 'forward' | 'reverse';
 }
-const pylon = 'power_pylon_01';
+export function wireRelay(id?: string) {
+  return id === 'power_pylon_01' || id === POWERPACK.host;
+}
 export function port(kind: LineKind, id: string, source: boolean, item = 'water') {
   if (kind === 'belt') return allowsConveyorPort(id, source);
   if (kind === 'pipe' && isGas(item)) return gasPorts.includes(id);
@@ -106,7 +109,7 @@ export function port(kind: LineKind, id: string, source: boolean, item = 'water'
     );
   const def = MachineRegistry.get(id);
   return (
-    id === pylon || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
+    wireRelay(id) || (!!def && (source ? getMachineGenerationKw(def) : getMachineDemandKw(def)) > 0)
   );
 }
 /** The automatic mode respects dedicated input ports. */
@@ -396,7 +399,9 @@ export function quoteLine(
 export function wiredSites(
   sites: readonly Pick<ProductionSite, 'id' | 'blueprintId'>[],
   disabled: Record<string, boolean>,
-  lines: readonly SiteLine[]
+  lines: readonly SiteLine[],
+  // Flow diagnostics also show backup power. Only a generator earns the wired demand discount.
+  chargedRelay?: (id: string) => boolean
 ) {
   const live = new Set<string>();
   if (!lines.some((l) => l.kind === 'wire')) return live;
@@ -409,7 +414,11 @@ export function wiredSites(
     }
   const nodes = new Map(sites.map((s) => [s.id, s.blueprintId]));
   const queue = sites
-    .filter((s) => !disabled[s.id] && s.blueprintId !== pylon && port('wire', s.blueprintId, true))
+    .filter(
+      (s) =>
+        !disabled[s.id] &&
+        (wireRelay(s.blueprintId) ? chargedRelay?.(s.id) : port('wire', s.blueprintId, true))
+    )
     .map((s) => s.id);
   for (const id of queue) {
     live.add(id);
@@ -417,7 +426,7 @@ export function wiredSites(
       const type = nodes.get(to);
       if (!type || live.has(to) || !port('wire', type, false)) continue;
       live.add(to);
-      if (type === pylon) queue.push(to);
+      if (wireRelay(type)) queue.push(to);
     }
   }
   return live;

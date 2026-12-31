@@ -154,6 +154,7 @@ export const useMachineGlanceStore = defineStore('machineGlance', () => {
     disabled: machines.disabledBuildingIds,
     efficiency: machines.powerGridStats.efficiency,
     wireKw: machines.powerDispatch?.wireKw,
+    batteryKw: machines.powerDispatch?.batteryKw,
     siteEfficiency: machines.powerDispatch?.siteEfficiency,
     level: colony.level,
   }));

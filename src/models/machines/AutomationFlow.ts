@@ -12,6 +12,7 @@ import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
 import { planetIndustry, TARGET_MET } from './PlanetIndustry';
 import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
+import { POWERPACK, powerpackModules } from './Powerpack';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import {
@@ -90,6 +91,7 @@ export interface FlowContext {
   disabled: Record<string, boolean>;
   efficiency: number;
   wireKw?: ReadonlyMap<string, number>;
+  batteryKw?: ReadonlyMap<string, number>;
   siteEfficiency?: ReadonlyMap<string, number>;
   level: number;
 }
@@ -166,8 +168,8 @@ export function readRoute(
   }
   if (l.kind === 'wire')
     return links.has(l.from)
-      ? reading('running', 'Live', 'This wire carries a live connection from a generator.')
-      : blocked('No supply', 'Connect the upstream pylon to a generator.', l.from);
+      ? reading('running', 'Live', 'Connected to a generator or charged reserve.')
+      : blocked('No supply', 'Connect a generator or charge the upstream reserve.', l.from);
   if (gasPipe(l)) {
     if (l.status === 'Waiting for priority' || l.status === 'Outlet closed')
       return reading('ready', l.status, 'Adjust the gas split.', l.from);
@@ -370,12 +372,15 @@ export function automationFlow({
   disabled,
   efficiency,
   wireKw,
+  batteryKw,
   siteEfficiency,
   level,
 }: FlowContext) {
   const all = new Map(sites.map((s) => [s.id, s])),
     lines = data.lines ?? [],
-    links = wiredSites(sites, disabled, lines);
+    links = wiredSites(sites, disabled, lines, (id) =>
+      (data.units[id]?.reserveKwh ?? 0) > 0 && data.recovery?.['building:' + id]?.phase !== 'reserved'
+    );
   for (const s of conveyorSites(data, { x: 0, z: 0 })) if (!all.has(s.id)) all.set(s.id, s);
   const water = waterSpans(circuits);
   const throughput = new Map<string, number>();
@@ -444,9 +449,22 @@ export function automationFlow({
       return reading('ready', 'Sow soy', 'Open the garden to plant.');
     if (generation)
       return reading('running', '+' + generation + ' kW', 'Supplying the shared power grid.');
+    if (type === POWERPACK.host) {
+      const kw = batteryKw?.get(id) ?? 0;
+      const fraction = (unit?.reserveKwh ?? 0) / (POWERPACK.capacityKwh * powerpackModules(unit));
+      const flow = Math.abs(kw) > 1e-8;
+      return reading(
+        flow ? 'running' : 'ready',
+        flow ? (kw > 0 ? 'Supplying ' : 'Charging ') + Number(Math.abs(kw).toFixed(2)) + ' kW'
+          : fraction >= 1 ? 'Full' : fraction ? 'Ready' : 'Waiting for surplus',
+        Math.round(fraction * 100) + '% stored · Wire to a factory for motor backup.',
+        undefined,
+        fraction
+      );
+    }
     if (type === 'power_pylon_01')
       return links.has(id)
-        ? reading('running', 'Relay live', 'Connected to a generator.')
+        ? reading('running', 'Relay live', 'Connected to a generator or charged reserve.')
         : blocked('Unpowered relay', 'Wire the pylon to a generator.');
     if (/away|region inactive|outside loaded|out of region/i.test(status))
       return reading('paused', 'Away', status);

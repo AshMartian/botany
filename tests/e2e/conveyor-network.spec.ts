@@ -1,7 +1,7 @@
 import { chooseOption } from './helpers/selection';
 import { test, expect, type Page, type Locator, type TestInfo } from '@playwright/test';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
-import { chooseWorldTool } from './helpers/construction';
+import { chooseWorldTool, startAtConstructionSite } from './helpers/construction';
 import { writeFile } from 'node:fs/promises';
 
 async function launch(page: Page) {
@@ -16,6 +16,7 @@ async function launch(page: Page) {
 }
 
 async function seed(page: Page, mode: 'repeat' | 'network' | 'silicon' | 'lost') {
+  await startAtConstructionSite(page);
   await page.route('**/mars/patch_*.raw', (r) =>
     r.fulfill({
       body: Buffer.alloc(128 * 128 * 2, 136),
@@ -1079,6 +1080,19 @@ for (const touch of [false, true])
       else await page.keyboard.press('Escape');
       await expect(page.getByTestId('notifications').locator('article').first()).toBeVisible();
       await ui.capture('planner-resumed');
+      if (touch) {
+        const ship = page.getByRole('region', { name: 'Pioneer shuttle' });
+        for (const name of ['Board ship', /^Refuel/]) {
+          const button = ship.getByRole('button', { name });
+          await reachable(button);
+          expect(
+            await button.evaluate((el) => {
+              const r = el.getBoundingClientRect();
+              return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            })
+          ).toBe(true);
+        }
+      }
       await writeFile(info.outputPath('planner-paid.json'), JSON.stringify({ entry, retry, paid }));
       expect({ entry, retry }).toEqual({ entry: 2, retry: 1 });
       await launch(page);

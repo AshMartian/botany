@@ -181,8 +181,9 @@ export const useMachineStore = defineStore('machine', {
     },
     powerDispatch(): FactoryAllocation | undefined {
       const data = useProductionStore().data;
-      return regulatedPower(data.lines) || hasGridBattery(data)
-        ? previewEnergy(data, useBuildingStore().placedBuildings, this.disabledBuildingIds)
+      const sites = useBuildingStore().placedBuildings;
+      return regulatedPower(data.lines) || hasGridBattery(data, sites)
+        ? previewEnergy(data, sites, this.disabledBuildingIds)
         : undefined;
     },
     powerGridStats(state): PowerGridStats {

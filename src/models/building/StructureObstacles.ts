@@ -44,6 +44,9 @@ const envelopes: Record<ProceduralBuildingPreset, Envelope | null> = {
   solar_array: [1.6, 0.95, 2.45],
   wind_turbine: [2.55, 1.05, 8.75],
   power_pylon: [1.2, 0.75, 5],
+  // Reserve the full column for vertical expansion. The site record alone
+  // carries no battery count, and remains valid while the live stack grows.
+  powerpack: [1.62, 0.98, 5.69],
   habitat_dome: [3.2, 3.4, 5, 0.22],
   water_extractor: [1.4, 1.4, 3.4],
   biology_lab: [4.05, 4.3, 5.65, 0.25],

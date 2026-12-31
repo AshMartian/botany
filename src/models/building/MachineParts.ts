@@ -94,6 +94,16 @@ export class MachineParts {
     );
   }
 
+  // A flush, single-sided marking on an upward-facing panel, in local X/Z.
+  stencil(material: PBRMaterial, at: Point, points: [number, number][], indices: number[]) {
+    const data = new VertexData();
+    data.positions = points.flatMap(([x, z]) => [x, 0, z]);
+    data.normals = points.flatMap(() => [0, 1, 0]);
+    data.uvs = points.flat();
+    data.indices = indices;
+    this.add(material, data, at, Quaternion.Identity());
+  }
+
   // Form the clipped corners from an octagonal section before rotating it into place.
   casing(
     material: PBRMaterial,

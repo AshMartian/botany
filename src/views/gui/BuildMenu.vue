@@ -11,6 +11,7 @@
     data-testid="build-menu-overlay"
     @click.self="closeMenu"
   >
+    <MenuCameraSurface class="catalog-camera" @tap="closeMenu" />
     <div
       v-if="worksiteTarget"
       ref="dialogRef"
@@ -468,6 +469,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import WorksiteRecipe from './WorksiteRecipe.vue';
 import { requestMachineSection, hubCardTarget, finishHubCard, worksiteTarget } from './hubNavigation';
 import BlueprintTurntable from './BlueprintTurntable.vue';
+import MenuCameraSurface from './MenuCameraSurface.vue';
 import { useDialogFocus } from './useDialogFocus';
 import { storeToRefs } from 'pinia';
 import { useQuestPlan, focusQuestRecipe } from './questPlan';
@@ -1598,6 +1600,14 @@ onUnmounted(() => {
   justify-content: flex-end;
   backdrop-filter: none;
   background: linear-gradient(90deg, transparent 35%, #06111b66);
+}
+.catalog-camera {
+  z-index: -1;
+}
+@media (max-width: 540px) {
+  .build-menu-overlay.creation-dock:not(.planning-site) {
+    padding-top: calc(max(6px, env(safe-area-inset-top)) + clamp(80px, 16dvh, 140px));
+  }
 }
 .creation-dock .build-menu-container {
   box-sizing: border-box;

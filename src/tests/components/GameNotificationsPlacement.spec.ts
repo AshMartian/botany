@@ -75,7 +75,7 @@ function articleBounds(view: ReturnType<typeof render>) {
 function overlaps(a: DOMRect, b: DOMRect) {
   return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
 }
-it.each(['catalog-popover', 'icon-select-popup', 'xp-flare'])(
+it.each(['catalog-popover', 'icon-select-popup', 'xp-flare', 'ship-panel'])(
   'keeps a phone quest toast outside %s and preserves its journal action',
   async (surface) => {
     const popup = rect(8, 570, 374, 260);

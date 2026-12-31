@@ -15,6 +15,7 @@ import {
   PRODUCTION_BLUEPRINTS,
   type ProductionSite,
 } from './Production';
+import { POWERPACK, powerpackModules } from './Powerpack';
 import { ROVER_BATTERY_WH } from './ServiceJobs';
 import { TANK } from './Irrigation';
 
@@ -27,7 +28,15 @@ export function indicatorStats(ctx: FlowContext, site: ProductionSite) {
   const circuit = ctx.circuits.get(id),
     def = MachineRegistry.get(type);
   const kw = (n: number) => Number(n.toFixed(2)) + ' kW';
-  if (type === 'hauler_01') {
+  if (type === POWERPACK.host) {
+    const count = powerpackModules(unit);
+    add(
+      'Stored',
+      Number((unit?.reserveKwh ?? 0).toFixed(3)) + ' / ' + POWERPACK.capacityKwh * count + ' kWh'
+    );
+    add('Modules', count + ' / ' + POWERPACK.maxModules);
+    add('Max rate', kw(POWERPACK.rateKw * count));
+  } else if (type === 'hauler_01') {
     add(
       'Battery',
       Math.round(((unit?.energyWh ?? ROVER_BATTERY_WH) * 100) / ROVER_BATTERY_WH) + '%'

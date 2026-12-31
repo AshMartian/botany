@@ -403,8 +403,7 @@ function remember(value: string | number | boolean) {
           @change="change({ allowRegolith: !settings.allowRegolith })"
         />{{ wetOrder ? 'Allow wet recovery' : 'Use Regolith + Water if ore runs short' }}</label
       >
-      <small v-else-if="outputMetal === 'lithium'">Battery dose · 3 wet loads · 60 s</small>
-      <small v-else>Dry recovery · 8 Regolith · no water</small>
+      <small v-else-if="outputMetal === 'aluminium'">Dry recovery · 8 Regolith · no water</small>
       <small v-if="settings.auto && pendingOrders"
         >{{ name(settings.goal) }} after {{ pendingOrders }}
         {{ pendingOrders === 1 ? 'order' : 'orders' }}</small
@@ -487,9 +486,6 @@ function remember(value: string | number | boolean) {
         Stop repeat
       </button>
     </div>
-    <small v-if="refinery" class="carry-hint"
-      >Each 100% makes one item. Extra progress carries over.</small
-    >
     <ProductionFlow
       v-if="live || (showDraft && selected && !stockMode)"
       :recipe-id="live || choice"
@@ -626,8 +622,7 @@ button.yield strong {
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.metal-name small,
-.carry-hint {
+.metal-name small {
   color: #bfdae5;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
