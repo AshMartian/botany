@@ -18,6 +18,7 @@ import CatalogPopover from './CatalogPopover.vue';
 import type { CatalogDrag } from './CatalogDrag';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 
 const props = defineProps<{ current: string; open: boolean; locked: boolean }>();
 const emit = defineEmits<{
@@ -311,7 +312,7 @@ function clear() {
                 <span class="caption">{{ bp.name }}</span>
               </span>
             </CatalogCard>
-            <button
+            <BuildAction
               type="button"
               class="build-action"
               :aria-label="'Build ' + bp.name + ' in 3D'"
@@ -320,7 +321,7 @@ function clear() {
               @click="plan(bp.id)"
             >
               <WorldBuildIcon name="build" />Build
-            </button>
+            </BuildAction>
           </CatalogTile>
         </template>
         <div v-if="!filtered.length" class="empty">
@@ -376,7 +377,7 @@ function clear() {
             <input type="checkbox" v-model="auto" />
             <WorldBuildIcon :name="supply.rover ? 'rover' : 'belt'" />Auto haul
           </label>
-          <button
+          <BuildAction
             v-if="
               !supply.issues.length &&
               (supply.planned.length || (supply.canHaul && !supply.request && auto))
@@ -394,7 +395,7 @@ function clear() {
             <WorldBuildIcon name="supply" />{{
               supply.planned.length ? 'Queue missing materials' : 'Start hauling'
             }}
-          </button>
+          </BuildAction>
           <button
             v-if="
               supply.request ||
@@ -451,13 +452,6 @@ function clear() {
   --build-icon-color: currentColor;
   border: 1px solid #89e6ef;
   border-radius: 6px;
-  background: #75deee;
-  color: #08212e;
-  cursor: pointer;
-}
-.market .structure-tile .build-action:hover:not(:disabled) {
-  background: #9decf5;
-  color: #08212e;
 }
 .market .structure-tile .build-action:disabled {
   filter: saturate(0);
@@ -492,10 +486,6 @@ function clear() {
 .structure-details button :deep(svg) {
   width: 16px;
   height: 16px;
-}
-.structure-details .preview {
-  background: #7cdded;
-  color: #08212e;
 }
 .structure-details p {
   margin: 8px 0;
@@ -557,9 +547,6 @@ function clear() {
 .supply-hint {
   color: #ffd39b;
   font-size: 12px;
-}
-.market .supply-actions .preview :deep(.build-icon) {
-  color: #052232;
 }
 .supply-actions button {
   font-size: 13px;
@@ -830,13 +817,8 @@ function clear() {
   color: #b6cfdd;
 }
 .market button.preview {
-  background: #80e5ff;
-  color: #052232;
-  --build-icon-color: currentColor;
-  border-color: transparent;
   font-weight: 650;
   min-width: 92px;
-  min-height: 40px;
 }
 .market button.expand,
 .market .browse button.filters {
@@ -848,9 +830,6 @@ function clear() {
 .desktop-hint {
   font-size: 13px;
   color: #9edbef;
-}
-.market button.preview:hover {
-  background: #a3eeff;
 }
 .market p {
   margin: 4px 0 8px;

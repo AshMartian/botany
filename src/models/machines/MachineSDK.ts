@@ -1,4 +1,4 @@
-import { STREET_LIGHT } from '../building/StreetLightSpec';
+import { FLOODLIGHT } from '../building/FloodlightSpec';
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { AutomationRegistry, type AutomationCapability } from './AutomationSDK';
 import { PLANET_INDUSTRY, industryPurpose, planetIndustry } from './PlanetIndustry';
@@ -573,13 +573,13 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       ],
     },
     {
-      ...createFallbackMachineDefinition(STREET_LIGHT.id, {
-        title: 'Street Light',
-        subtitle: 'Automatic spotlight. Rotate during placement to aim.',
+      ...createFallbackMachineDefinition(FLOODLIGHT.id, {
+        title: 'Floodlight',
+        subtitle: 'Dims automatically in daylight.',
         category: 'colony',
       }),
-      powerDemandKw: STREET_LIGHT.kw,
-      powerProfile: { demandKw: STREET_LIGHT.kw },
+      powerDemandKw: FLOODLIGHT.kw,
+      powerProfile: { demandKw: FLOODLIGHT.kw },
       ports: [
         { id: 'powerIn', label: 'Grid input', type: 'power', direction: 'in', maxRate: '0.3 kW' },
       ],

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { climateAt } from '@/models/MarsClimate';
 import { localPosition, worldPosition } from '@/models/machines/Spatial';
 import ConveyorHeight from './ConveyorHeight.vue';
@@ -34,6 +35,7 @@ import RecoveryPanel from './RecoveryPanel.vue';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import { projectBoundary, siteBoundary } from '@/models/building/StructureBoundaries';
 import PlacementTurn from './PlacementTurn.vue';
@@ -1310,6 +1312,17 @@ const callouts = computed(() => {
       [0, radius],
       [0, -radius],
     ].map(([dx, dz]) => view?.screenPoint({ x: p.x + dx, z: p.z + dz }, 0, p.y));
+    // A post's footing is much smaller than its silhouette. Reserve the
+    // projected head and beam centre too, especially in an oblique view.
+    if (site.blueprintId === FLOODLIGHT.id) {
+      const { origin, direction } = FLOODLIGHT;
+      const yaw = rotationYaw(site.rotation);
+      const along = (z: number) => ({ x: p.x + Math.sin(yaw) * z, z: p.z + Math.cos(yaw) * z });
+      extent.push(
+        view?.screenPoint(along(origin.z), origin.y + 0.45, p.y),
+        view?.screenPoint(along(origin.z - origin.y * direction.z / direction.y), 0, p.y)
+      );
+    }
     const rx = Math.max(10, ...extent.map((k) => Math.abs((k?.x ?? x) - x)));
     const ry = Math.max(12, ...extent.map((k) => Math.abs((k?.y ?? y) - y)));
     // Reserve the name before hover so expanding an icon never moves its hit target.
@@ -5084,9 +5097,8 @@ onBeforeUnmount(() => {
         <button v-if="stackFull && stackTarget" class="stacking" :disabled="locked" @click="inspect(stackTarget.id)">
           <WorldBuildIcon name="console" />Inspect
         </button>
-        <button
+        <BuildAction
           v-else-if="!drawing"
-          class="primary"
           data-testid="world-place"
           :class="{ stacking: stackTarget }"
           :aria-describedby="placementHint ? 'placement-reason' : undefined"
@@ -5095,7 +5107,7 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="build" />
           {{ moving ? 'Place here' : fitting ? 'Install fitting' : stackTarget ? 'Stack +' + POWERPACK.capacityKwh + ' kWh' : 'Build' }}
-        </button>
+        </BuildAction>
       </div>
       <button
         v-if="mode === 'inspect' && !receipt && !floorOpen && station?.floorPlan"

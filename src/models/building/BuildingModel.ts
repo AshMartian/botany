@@ -1,4 +1,4 @@
-import { previewStreetLight } from './StreetLightModel';
+import { previewFloodlight } from './FloodlightModel';
 import { syncPowerpack } from './PowerpackModel';
 import { printArmFor } from './ProductionRig';
 import { modularTower } from './ModularTower';
@@ -101,7 +101,9 @@ export async function createBuildingModel(
   root.onDisposeObservable.addOnce(() =>
     materials.forEach((material) => material.dispose(false, false))
   );
-  if (type === 'street_light' && prefix.startsWith('ghost_')) previewStreetLight(root);
+  // Turntables also render ghosts, but only world placement needs the throw guide.
+  if (type === 'floodlight' && prefix.startsWith('ghost_' + blueprint.id + '_'))
+    previewFloodlight(root);
   if (blueprint.previewScale && prefix.startsWith('ghost_'))
     root.scaling.set(blueprint.previewScale.width, blueprint.previewScale.height, blueprint.previewScale.width);
   return root;

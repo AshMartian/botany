@@ -194,7 +194,10 @@ describe('BuildMenu.vue', () => {
     inventoryStore.items.push(waterStack(2));
     await waitFor(() => expect(craftButton).not.toBeDisabled());
 
+    const craft = vi.spyOn(buildingStore, 'craftRecipe');
     await fireEvent.click(craftButton);
+    expect(craft).toHaveBeenCalledTimes(1);
+    await craft.mock.results[0].value;
 
     await waitFor(() => {
       expect(buildingStore.getResourceCount('Regolith')).toBe(14);
@@ -266,7 +269,7 @@ describe('BuildMenu.vue', () => {
     expect(buildingStore.isBuildModeActive).toBe(true);
   });
 
-  test('can spend a partial batch on a suggested order while preserving explicit batch sizes', async () => {
+  test('limits both suggested and explicit manual orders to the affordable whole batches', async () => {
     const iron = { ...productionItem('iron', 3), stackId: 'iron-stack', position: { type: 'inventory' as const, index: 0 } };
     const { getByTestId, getByLabelText, buildingStore } = renderBuildMenu({ items: [iron] });
     await fireEvent.click(getByTestId('tab-craft'));
@@ -275,10 +278,12 @@ describe('BuildMenu.vue', () => {
     await fireEvent.click(getByTestId('ingredient-wire'));
     expect(getByTestId('book-craft')).toHaveTextContent('Craft 3 Wire now');
     await fireEvent.click(getByLabelText('More batches'));
-    expect(getByTestId('book-craft')).toBeDisabled();
+    expect(getByTestId('book-craft')).toHaveAttribute('title', '1 of 3 batches → 3 Wire');
     await fireEvent.click(getByLabelText('Fewer batches'));
-    expect(getByTestId('book-craft')).toBeDisabled();
-    await fireEvent.click(getByLabelText('Fewer batches'));
+    expect(getByTestId('book-craft')).toHaveAttribute('title', '1 of 2 batches → 3 Wire');
+    await fireEvent.click(getByLabelText('Reset recipe to one batch'));
+    expect(getByTestId('book-craft')).toHaveAttribute('title', '1 batch → 3 Wire');
+    expect(getByTestId('book-craft')).toBeEnabled();
     await fireEvent.click(getByTestId('book-craft'));
     await waitFor(() => expect(buildingStore.getResourceCount('Wire')).toBe(3));
     expect(buildingStore.getResourceCount('Iron')).toBe(1);

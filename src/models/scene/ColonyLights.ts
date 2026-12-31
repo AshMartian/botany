@@ -7,7 +7,7 @@ import {
   type Scene,
   type TransformNode,
 } from '@babylonjs/core';
-import { STREET_LIGHT } from '../building/StreetLightSpec';
+import { FLOODLIGHT } from '../building/FloodlightSpec';
 
 interface Fixture {
   origin: Vector3;
@@ -17,14 +17,14 @@ interface Fixture {
   range: number;
   intensity: number;
 }
-const { origin, direction } = STREET_LIGHT;
-const street: Fixture = {
+const { origin, direction } = FLOODLIGHT;
+const flood: Fixture = {
   origin: new Vector3(origin.x, origin.y, origin.z),
   axis: new Vector3(direction.x, direction.y, direction.z),
   tint: new Color3(1, 0.76, 0.47),
-  angle: STREET_LIGHT.angle,
-  range: STREET_LIGHT.range,
-  intensity: 24,
+  angle: FLOODLIGHT.angle,
+  range: FLOODLIGHT.range,
+  intensity: 290,
 };
 function canopy(height: number, radius: number, tint: Color3): Fixture {
   return {
@@ -38,7 +38,7 @@ function canopy(height: number, radius: number, tint: Color3): Fixture {
 }
 const home = new Color3(1, 0.68, 0.39);
 const fixtures = new Map<string, Fixture>([
-  [STREET_LIGHT.id, street],
+  [FLOODLIGHT.id, flood],
   ['hydroponics_01', canopy(1.95, 3.3, new Color3(0.59, 0.92, 1))],
   ['mycelium_dome_01', canopy(8.5, 13, new Color3(0.73, 1, 0.68))],
   ['habitat_dome_01', canopy(3.25, 5.1, home)],
@@ -66,11 +66,13 @@ function aim(light: SpotLight, mount: Mount) {
   Vector3.TransformCoordinatesToRef(f.origin, matrix, light.position);
   Vector3.TransformNormalToRef(f.axis, matrix, light.direction);
   light.direction.normalize();
-  light.angle = f.angle;
-  light.innerAngle = f.angle * 0.54;
-  light.range = f.range;
-  light.diffuse.copyFrom(f.tint);
-  f.tint.scaleToRef(0.24, light.specular);
+  if (light.metadata !== mount.id) {
+    light.angle = f.angle;
+    light.innerAngle = f.angle * (f === flood ? 0.69 : 0.54);
+    light.range = f.range;
+    light.diffuse.copyFrom(f.tint);
+    f.tint.scaleToRef(0.24, light.specular);
+  }
   light.intensity = f.intensity * level;
   light.metadata = mount.id;
 }
@@ -105,7 +107,7 @@ export function districtLights(scene: Scene) {
         const d = Vector3.DistanceSquared(eye, mount.root.position);
         if (d > 180 * 180) continue;
         mount.level = level;
-        mount.distance = focus === mount.id ? -1 : d * (mount.fixture === street ? 0.8 : 1);
+        mount.distance = focus === mount.id ? -1 : d * (mount.fixture === flood ? 0.8 : 1);
         candidates.push(mount);
       }
     if (candidates.length > limit) candidates.sort((a, b) => a.distance - b.distance);

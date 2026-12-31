@@ -1,4 +1,4 @@
-import { buildStreetLight } from './StreetLightModel';
+import { buildFloodlight } from './FloodlightModel';
 import { buildBackhoe, deferAuger } from './BackhoeRig';
 import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
 import type { Lineage } from '../biology/Biosphere';
@@ -1016,8 +1016,8 @@ export function createProceduralBuilding(
         })
       );
       break;
-    case 'street_light':
-      buildStreetLight(
+    case 'floodlight':
+      buildFloodlight(
         root,
         palette,
         createMaterial(namePrefix + '_mat_trim', scene, {

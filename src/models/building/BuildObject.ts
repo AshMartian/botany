@@ -10,7 +10,7 @@ export type ProceduralBuildingPreset =
   | 'refinery'
   | 'solar_array'
   | 'wind_turbine'
-  | 'street_light'
+  | 'floodlight'
   | 'power_pylon'
   | 'powerpack'
   | 'habitat_dome'

@@ -1,4 +1,4 @@
-import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { METHANE_GENERATOR, methaneStatus, methanePowerKw } from './MethaneGenerator';
 import { conveyorCargo, conveyorSites, networkSpan } from './ConveyorNetwork';
 import { conveyorSeconds } from './ConveyorRouting';
@@ -457,14 +457,14 @@ export function automationFlow({
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
-    if (type === STREET_LIGHT.id) {
+    if (type === FLOODLIGHT.id) {
       const lamp = growLights?.get(id);
       if (lamp?.demandKw === 0)
         return reading('ready', 'Daylight', 'Switches on automatically at dusk.');
       const supply = siteEfficiency?.get(id) ?? efficiency;
       if (!supply) return blocked('No power', 'Charge a Powerpack or restore grid supply.');
       const kw = lamp?.demandKw ?? demand;
-      return reading('running', 'Spotlight', +(kw * supply).toFixed(2) + ' kW supplied');
+      return reading('running', 'Floodlight', +(kw * supply).toFixed(2) + ' kW supplied');
     }
     if (type === FARM && data.soy) {
       if (!data.soy[id]?.planted)

@@ -8,8 +8,10 @@ import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import { orderRecipes } from '@/models/building/BuildJourney';
 import ResourceItemIcon from './ResourceItemIcon.vue';
+import { manualCraft } from './manualCraft';
 import QuantityControl from './QuantityControl.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 
 /** amount is additional output to make, not a target balance; callers pass their missing quantity. */
 const props = withDefaults(
@@ -89,12 +91,12 @@ const valid = computed(
 const industrial = computed(() => !!(recipe.value?.poweredOnly || recipe.value?.requiresFactory));
 const permission = computed(() =>
   recipe.value && valid.value
-    ? buildings.canCraftRecipe(recipe.value.id, current.value.batches)
-    : { ok: false, reason: 'Choose 1–100 whole batches.' }
+    ? manualCraft(recipe.value, current.value.batches)
+    : { ok: false, amount: 0, title: undefined, reason: 'Choose 1–100 whole batches.' }
 );
 const output = computed(() =>
   recipe.value && current.value && valid.value
-    ? recipeOutputs(recipe.value)[current.value.item] * current.value.batches
+    ? recipeOutputs(recipe.value)[current.value.item] * (permission.value.amount || current.value.batches)
     : 0
 );
 const inputs = computed(() =>
@@ -169,7 +171,7 @@ async function craft() {
     return;
   const context = current.value,
     id = recipe.value.id,
-    batches = context.batches;
+    batches = permission.value.amount;
   saving.value = true;
   message.value = '';
   try {
@@ -237,6 +239,7 @@ async function craft() {
         v-model="current.batches"
         compact
         label="Ingredient batches"
+        :resettable="!industrial"
         :min="1"
         :max="100"
         :disabled="saving"
@@ -285,18 +288,19 @@ async function craft() {
       <p v-if="message || saving || !permission?.ok" role="status">
         {{ saving ? 'Saving craft…' : message || permission?.reason }}
       </p>
-      <button
+      <BuildAction
         v-if="!industrial"
         type="button"
         class="craft"
         :data-testid="'ingredient-craft-' + recipe.id"
+        :title="permission?.title"
         :disabled="saving || !enabled || materials.pending || !permission?.ok"
         @click="craft"
       >
         <WorldBuildIcon name="build" />{{
           saving ? 'Saving craft…' : 'Craft ' + title + ' × ' + (output || '–')
         }}
-      </button>
+      </BuildAction>
     </template>
     <template v-else
       ><strong>Where to find {{ title }}</strong>
@@ -422,7 +426,6 @@ async function craft() {
 }
 .craft {
   justify-content: center;
-  background: #155347 !important;
 }
 .resource-guide :deep(.quantity-control) {
   min-width: 0;

@@ -1,8 +1,8 @@
-import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 // Supplemental fixtures are part of each building's existing nameplate
 // rating. Pumps, environmental controls and other loads still run at noon.
 const lampCapacity = new Map([
-  [STREET_LIGHT.id, STREET_LIGHT.kw],
+  [FLOODLIGHT.id, FLOODLIGHT.kw],
   ['hydroponics_01', 2],
   ['mycelium_dome_01', 2],
   ['habitat_dome_01', 0.5],
@@ -16,7 +16,7 @@ export function lampKw(blueprintId: string) {
 // low sun both reduce the usable light, including during a long polar day.
 export function requestedLight(solarFactor: number, blueprintId?: string) {
   // Streets need less light than crops. Fade up at dusk and in heavy dust.
-  if (blueprintId === STREET_LIGHT.id) return Math.min(1, Math.max(0, 1 - solarFactor / 0.18));
+  if (blueprintId === FLOODLIGHT.id) return Math.min(1, Math.max(0, 1 - solarFactor / 0.18));
   return Math.min(1, Math.max(0, 1 - solarFactor * 2));
 }
 

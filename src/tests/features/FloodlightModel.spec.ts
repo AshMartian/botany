@@ -5,13 +5,13 @@ import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
 import { createBuildingModel } from '@/models/building/BuildingModel';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
-import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import { signalMount } from '@/services/SignalMount';
 
 function blueprint() {
-  const bp = BuildRegistry.getById(STREET_LIGHT.id);
-  if (!bp) throw Error('No street light');
+  const bp = BuildRegistry.getById(FLOODLIGHT.id);
+  if (!bp) throw Error('No floodlight');
   return bp;
 }
 
@@ -19,7 +19,7 @@ it('locates a tier-one spotlight by common names and offers a wire input at its 
   const catalog = new FabricationCatalog();
   const bp = blueprint();
   expect(bp.tier).toBe(1);
-  for (const phrase of ['lamp', 'street light', 'streetlight', 'spotlight'])
+  for (const phrase of ['floodlight', 'lamp', 'street light', 'streetlight', 'spotlight'])
     expect(catalog.matches(bp, phrase)).toBe(true);
   expect(blueprintJourney(bp.id).label).toBe('Power grid');
   expect(blueprintPower(bp)).toContain('0.3 kW');
@@ -36,7 +36,9 @@ it('rotates the preview pool with the lens without reserving or picking the beam
   const scene = new Scene(engine);
   try {
     const bp = blueprint();
-    const preview = await createBuildingModel(bp, 'ghost_lamp', scene);
+    const tile = await createBuildingModel(bp, 'ghost_catalog_' + bp.id, scene);
+    expect(tile.getChildMeshes().some((m) => m.name.endsWith('_pool'))).toBe(false);
+    const preview = await createBuildingModel(bp, 'ghost_' + bp.id + '_123', scene);
     const pole = await createBuildingModel(bp, 'placed_lamp', scene);
     const pool = preview.getChildMeshes().find((m) => m.name.endsWith('_pool'));
     const marker = preview.getChildMeshes().find((m) => m.name.endsWith('_aim'));
@@ -46,11 +48,11 @@ it('rotates the preview pool with the lens without reserving or picking the beam
       pole.getChildMeshes().some((m) => m.name.endsWith('_pool') || m.name.endsWith('_aim'))
     ).toBe(false);
     expect(signalMount(pole, bp.id)).toBeUndefined();
-    const lamp = pole.getChildMeshes().find((m) => m.material?.metadata?.streetLight);
+    const lamp = pole.getChildMeshes().find((m) => m.material?.metadata?.floodlight);
     if (!lamp || !(lamp.material instanceof PBRMaterial)) throw Error('Missing fixture');
     expect(lamp.material.metadata.growLamp).toBe(true);
     expect(lamp.material.emissiveIntensity).toBeCloseTo(2.4);
-    const { origin, direction } = STREET_LIGHT;
+    const { origin, direction } = FLOODLIGHT;
     const axis = new Vector3(direction.x, direction.y, direction.z);
     const source = new Vector3(origin.x, origin.y, origin.z);
     const target = source.add(axis.scale(-origin.y / axis.y));

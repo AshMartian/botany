@@ -1,4 +1,4 @@
-import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { getActivePinia } from 'pinia';
 import { useMachineStore } from './machineStore';
 
@@ -22,7 +22,7 @@ export function lightingReading(id: string, blueprintId?: string) {
       ? 'No power'
       : !light.level
         ? 'Daylight'
-        : (blueprintId === STREET_LIGHT.id ? 'Spotlight ' : 'Grow lights ') +
+        : (blueprintId === FLOODLIGHT.id ? 'Floodlight ' : 'Grow lights ') +
           Math.max(1, Math.round(light.level * 100)) +
           '%';
   const power = limited

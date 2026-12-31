@@ -1,4 +1,4 @@
-import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { crewPower } from '@/services/Residents';
 import { lampKw, requestedLight } from '@/models/machines/GrowLights';
 import { ColonyDraft } from '@/services/ColonySession';
@@ -296,7 +296,7 @@ export const useMachineStore = defineStore('machine', {
         const demandKw = def ? getMachineDemandKw(def) : 0;
         const internalPowerKw = def ? getMachineInternalPowerKw(def) : 0;
 
-        if (demandKw === 0 || (resolvedBlueprintId === STREET_LIGHT.id && this.powerDispatch.growLights.get(buildingId)?.demandKw === 0)) {
+        if (demandKw === 0 || (resolvedBlueprintId === FLOODLIGHT.id && this.powerDispatch.growLights.get(buildingId)?.demandKw === 0)) {
           return 'grid';
         }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { computed, ref } from 'vue';
 import { lightingReading } from '@/stores/growLights';
 import { lampKw } from '@/models/machines/GrowLights';
@@ -90,14 +90,14 @@ async function act(id: string) {
           <dd>{{ lights?.power ?? getMachineDemandKw(def) + ' kW' }}</dd>
         </div>
         <div v-if="lights">
-          <dt>{{ site.blueprintId === STREET_LIGHT.id ? 'Beam' : 'Canopy' }}</dt>
+          <dt>{{ site.blueprintId === FLOODLIGHT.id ? 'Beam' : 'Canopy' }}</dt>
           <dd>{{ lights.label }}</dd>
         </div>
         <div v-if="getMachineInternalPowerKw(def)">
           <dt>Internal supply</dt>
           <dd>{{ getMachineInternalPowerKw(def) }} kW</dd>
         </div>
-        <div v-if="mode !== 'power'">
+        <div v-if="mode !== 'power' && site.blueprintId !== FLOODLIGHT.id">
           <dt>Power source</dt>
           <dd>
             {{
