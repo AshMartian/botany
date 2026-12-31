@@ -102,4 +102,50 @@ Desktop/touch gameplay uses `playwright.terrain-boundary.config.ts`; high-qualit
 DPR-2/supersampled auger validation uses its `high-desktop` project. Seeded RAW,
 tools and legacy cave fixtures are engineering setup; actual input, worker,
 terrain picking/collision, depletion, travel and reload are compiled gameplay.
-Detailed final counts and served identity are added after the final gates.
+The final combined source merges local main `6a2455bd` (including current recovery,
+refining and playtesting changes). Type checking and 119 focused unit regressions
+pass; two pre-existing skips remain. The earlier full diagnostic run retained two
+OrePersistence failures because its mock lacked the new preparation API; that
+mock is corrected and all five persistence cases subsequently pass. A fresh full
+combined suite is still required from the ordinary local publisher.
+
+Desktop keyboard testing exposed a QA-only race: opening Performance clears the
+world target, and its DOM closure can precede the next rendered ray. Programmatic
+radius adjustment can also retain text/slider focus. The harness now restores an
+always-enabled keyboard-eligible trigger and waits two actual render frames before
+sending F. Both first/repeat F must produce exactly two cut IDs; click success is
+not substituted for keyboard acceptance. Earlier failed attempts remain retained.
+
+The final rendered evidence is stored outside Git under
+`Terraform-Together-worktrees/.qa-evidence/terrain-async-cuts-r2/`:
+`critical-final-r2-07` covers desktop/touch deep caves, actual powered backhoe
+strokes, falling-terrain migration, normal material and exact reload;
+`auger-keyboard-r2-08` covers balanced and high/DPR-2 first/repeat F, overlapping
+rough cuts and exact save/finite-ledger reload. Low-quality touch auger acceptance
+is recorded in the former run. That run retains its earlier desktop input failure;
+the separate corrected keyboard replay is the acceptance record.
+
+Nine unique current-runtime browser cases now pass across balanced desktop,
+low-quality touch and high-quality DPR-2 desktop. These comprise three auger
+first/repeat and reload cases, two deep-cave cases, two powered backhoe cases and
+two gravity/reload cases. The eight-case R2-07 run retains its one pre-fix desktop
+QA failure; R2-08 supplies the two clean keyboard replays, rather than rewriting
+that failed run. Runtime source is frozen `3e5462ff`; the combined-main preparation
+checks above are recorded separately.
+
+Independent Astra review found no additional runtime blocker in the frozen
+terrain source. Final review and publisher identity are recorded below when
+complete. No physical iPad performance claim is made.
+
+## Remaining cost and incident limits
+
+The cold compiled-game captures still contain approximately 98–119 ms auger
+publication and 94–155 ms gravity publication, including 33–94 ms AO/rim work.
+Warm touch publication was approximately 49 ms. Shared-host cold captures also
+retain much larger frame gaps; these are not removed or used as calibrated
+performance acceptance. Off-thread solid computation is a bounded improvement,
+not evidence that all visible stalls are eliminated. First-use shader compilation,
+GPU upload, normal stitching and detail generation still require profiling.
+Worker phase totals in Perf are scene-lifetime diagnostics, not render CPU or a
+capture-only latency total. The original 1,365 ms task and transient checkerboard
+remain unattributed without their affected browser context or stack trace.

@@ -130,7 +130,7 @@ test('auger worker cuts irregular ground across a patch corner and restores exac
   await expect(bore).toBeEnabled();
   await startTerrainCapture(page, touch);
   if (touch) await bore.tap();
-  else await bore.click({ timeout: 10000 });
+  else await page.keyboard.press('KeyF');
   await expect
     .poll(() =>
       page.evaluate(

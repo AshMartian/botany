@@ -118,7 +118,20 @@ export async function startTerrainCapture(page: Page, touch: boolean) {
   if (touch) await close.tap();
   else await close.click();
   await expect(page.getByRole('dialog', { name: 'Performance', exact: true })).toBeHidden();
-  if (!touch) await page.locator('#canvas').focus();
+  if (!touch) {
+    // Closing restores the previously focused control. Use the always-enabled
+    // trigger rather than a disabled cooldown action or a nonfocusable canvas.
+    await perf.focus();
+    await expect(perf).toBeFocused();
+  }
+  // The panel blocks and clears the world ray. Let the actual render loop
+  // republish its target before sending a zero-delay synthetic shortcut.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
 }
 export async function stopTerrainCapture(
   page: Page,
@@ -143,5 +156,10 @@ export async function stopTerrainCapture(
   if (touch) await close.tap();
   else await close.click();
   await expect(page.getByRole('dialog', { name: 'Performance', exact: true })).toBeHidden();
-  if (!touch) await page.locator('#canvas').focus();
+  if (!touch) {
+    // Closing restores the previously focused control. Use the always-enabled
+    // trigger rather than a disabled cooldown action or a nonfocusable canvas.
+    await perf.focus();
+    await expect(perf).toBeFocused();
+  }
 }
