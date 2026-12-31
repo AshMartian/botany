@@ -27,6 +27,28 @@ import { beltAccepts } from '../building/SitePlan';
 import { worldPosition, type Point2 } from './Spatial';
 import { tradeOffer } from './Trade';
 
+// A garden's harvest belongs to the tray, not a second machine buffer.
+// Only biomass is available for pickup. Keep seed and soil reserves private.
+export function gardenCargo(
+  state: ProductionState,
+  site: ProductionSite
+): Record<string, number> | undefined {
+  const tray = site.blueprintId === 'hydroponics_01' && state.soy?.[site.id];
+  if (!tray) return;
+  return {
+    get biomass() {
+      return tray.biomass;
+    },
+    set biomass(quantity: number) {
+      tray.biomass = quantity;
+    },
+  };
+}
+
+function freightStock(state: ProductionState, site: ProductionSite) {
+  return gardenCargo(state, site) ?? state.units[site.id]?.stock;
+}
+
 export interface FreightJob extends FreightRoute {
   quantity: number;
   reason: string;
@@ -224,13 +246,14 @@ function commitments(
     )
       continue;
     const dest = live.get(u.destinationId);
-    if (!dest || !live.has(u.sourceId)) continue;
+    const origin = live.get(u.sourceId);
+    if (!dest || !origin) continue;
     const source = key(u.sourceId, u.itemId);
     const q = Math.min(
       u.autopilot
         ? (u.dispatchQuantity ?? 0)
         : Math.min(ROVER_DRIVE.loadSize, manualGoalLimit(state, u) ?? Infinity),
-      (state.units[u.sourceId]?.stock[u.itemId] ?? 0) - (outgoing.get(source) ?? 0),
+      (freightStock(state, origin)?.[u.itemId] ?? 0) - (outgoing.get(source) ?? 0),
       workAt(state, dest.id)
         ? ROVER_DRIVE.loadSize
         : bufferCapacity(dest.blueprintId) -
@@ -254,6 +277,7 @@ function connections(
   const { energy, power, gridEfficiency = 1 } = options;
   const produces = (site: ProductionSite, item: string) =>
     outputs.has(key(site.id, item)) ||
+    (site.blueprintId === 'hydroponics_01' && item === 'biomass' && !!state.soy?.[site.id]) ||
     !!atmosphericProcess(site.blueprintId)?.outputs[item] ||
     (processor(site) && (state.units[site.id]?.produced?.[item] ?? 0) > 0) ||
     (site.blueprintId === 'excavator_01' &&
@@ -412,7 +436,7 @@ export function freightDispatch(
   const { incoming, outgoing, space, goalPickups } = commitments(state, live, hauler.id, power);
   const { inputBelts, downstream, pickup, outlets } = connections(state, live, outputs, options);
   const balance = (site: ProductionSite, item: string) =>
-    (workAt(state, site.id)?.delivered[item] ?? state.units[site.id]?.stock[item] ?? 0) -
+    (workAt(state, site.id)?.delivered[item] ?? freightStock(state, site)?.[item] ?? 0) -
     (outgoing.get(key(site.id, item)) ?? 0);
   const expected = (site: ProductionSite, item: string) =>
     balance(site, item) +
@@ -520,7 +544,7 @@ export function freightDispatch(
     { source: ProductionSite; available: number; scoped: boolean; reserved: number }[]
   >();
   for (const source of active) {
-    for (const item of Object.keys(state.units[source.id]?.stock ?? {})) {
+    for (const item of Object.keys(freightStock(state, source) ?? {})) {
       const slot = key(source.id, item);
       const available =
         balance(source, item) -

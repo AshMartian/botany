@@ -61,3 +61,12 @@ it('opening diagnostics releases held movement and blocks new joystick commands'
     navigation.dispose();
   }
 });
+
+it('keeps atlas shortcuts inactive during an arrival or shuttle flight', () => {
+  setActivePinia(createPinia());
+  const map = new GlobalMap();
+  useAppStore().cinematicActive = true;
+  window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
+  expect(useAppStore().mapOpen).toBe(false);
+  map.dispose();
+});

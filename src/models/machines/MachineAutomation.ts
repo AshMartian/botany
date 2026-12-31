@@ -161,7 +161,7 @@ for (const [id, outputs, inputs] of [
   ['excavator_01', ['regolith', 'soil', 'iron_ore', 'silica_ore'], {}],
   ['polar_harvester_01', ['water_ice', 'frozen_co2'], {}],
   ['biology_lab_01', ['mycelium_culture', 'dome_spore'], {}],
-  ['soil_reclaimer_01', ['soil'], { regolith: 1 }],
+  ['soil_reclaimer_01', ['soil'], { regolith: 1, biomass: 1 }],
   ['mycelium_bed_01', [], { soil: 1, water: 1 }],
   ['mycelium_dome_01', [], { soil: 1 }],
 ] as [string, string[], Record<string, number>][]) AutomationRegistry.register(id, new FixedAutomation(outputs, inputs));

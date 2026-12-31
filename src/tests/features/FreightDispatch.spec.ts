@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { advanceSoy, newSoyTray, SOY_SECONDS } from '@/models/biology/Soy';
 import {
   freightDispatch,
   freightKey,
@@ -269,7 +270,7 @@ it('maps every recipe ingredient to a real producer and only ships unlocked reci
   const recipes = CraftingRegistry.getAllRecipes();
   for (const recipe of recipes) {
     for (const [itemId, quantity] of Object.entries(recipeInputs(recipe.id))) {
-      const { mill, drill, processor, unit, plan } = colony();
+      const { state, mill, drill, processor, unit, plan } = colony();
       mill.recipeId = recipe.id;
       if (recipe.requiresFactory) {
         processor.factoryLayout = 1;
@@ -299,6 +300,12 @@ it('maps every recipe ingredient to a real producer and only ships unlocked reci
             progress: 0,
           };
         }
+      } else if (itemId === 'biomass') {
+        drill.blueprintId = 'hydroponics_01';
+        delete state.units.drill;
+        const tray = newSoyTray(14);
+        state.soy = { drill: tray };
+        for (let i = 0; i < quantity * SOY_SECONDS; i++) advanceSoy(tray, 1);
       } else if (itemId === 'water_ice' || itemId === 'frozen_co2') {
         drill.blueprintId = 'polar_harvester_01';
       }
@@ -439,4 +446,42 @@ it('reserves the extra slot needed when two iron become three wire', () => {
   expect(plan().status).toContain('space');
   mill.stock.water--;
   expect(plan().job).toMatchObject({ itemId: 'iron', quantity: 2 });
+});
+
+it('hauls only harvested biomass from the tray without copying it to a second buffer', () => {
+  const state = newProduction();
+  const sites = [
+    site('garden', 'hydroponics_01', -19),
+    site('mill', 'replicator_01', 20),
+    site('truck', 'hauler_01', 0),
+  ];
+  const tray = newSoyTray(14);
+  state.soy = { garden: tray };
+  Object.assign(unitFor(state, 'mill'), { recipeId: 'sort_soy_seeds', batches: 1 });
+  const truck = unitFor(state, 'truck');
+  truck.autopilot = true;
+  expect(freightDispatch(state, sites, sites[2]).job).toBeUndefined();
+  for (let i = 0; i < 2 * SOY_SECONDS; i++) advanceSoy(tray, 1);
+  for (let i = 0; i < 180; i++) {
+    advanceProduction(
+      state,
+      sites,
+      () => 1,
+      {},
+      {
+        engineOrigin: { x: 0, z: 0 },
+        ground: { sample: () => 0, obstacles: [] },
+      }
+    );
+    expect(
+      tray.biomass +
+        (truck.cargo?.quantity ?? 0) +
+        (state.units.mill.stock.biomass ?? 0) +
+        (state.completed.sort_soy_seeds ?? 0)
+    ).toBe(2);
+  }
+  expect(state.hauled).toBe(1);
+  expect(state.units.mill.stock.soy_seed).toBe(14);
+  expect(tray).toMatchObject({ biomass: 1, planted: 14, soil: true });
+  expect(state.units.garden?.stock.biomass).toBeUndefined();
 });

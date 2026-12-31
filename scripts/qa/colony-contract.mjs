@@ -4,6 +4,11 @@ export function validateScenario(scenario) {
     throw Error('Scenario mode must be fixture or fresh');
   if (!scenario.hypothesis || typeof scenario.run !== 'function')
     throw Error('Provide a hypothesis and async run(qa)');
+  if (
+    scenario.onArrival !== undefined &&
+    (scenario.mode !== 'fresh' || typeof scenario.onArrival !== 'function')
+  )
+    throw Error('onArrival must be an input callback for a fresh save');
   if (scenario.timeout != null && (!Number.isFinite(scenario.timeout) || scenario.timeout < 1000))
     throw Error('Scenario timeout must be at least 1000 ms');
   if ((scenario.layout?.length ?? 0) > 100)

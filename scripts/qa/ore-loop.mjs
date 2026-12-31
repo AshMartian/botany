@@ -535,9 +535,7 @@ export async function runOreLoop(api) {
     await map.waitFor({ state: 'visible' });
     const risk = map.locator('.prototype-section input[type="checkbox"]');
     if (await risk.isVisible()) await risk.check();
-    await map
-      .getByRole('button', { name: 'Prototype transfer to destination', exact: true })
-      .click();
+    await map.getByRole('button', { name: 'Fly shuttle to destination', exact: true }).click();
     await Promise.race([
       map.waitFor({ state: 'hidden', timeout: 90000 }),
       map
@@ -545,11 +543,13 @@ export async function runOreLoop(api) {
         .waitFor({ state: 'visible', timeout: 90000 })
         .then(async () => {
           throw Error(
-            'Prototype transfer: ' +
+            'Shuttle flight: ' +
               (await map.locator('.prototype-section [role="alert"]').innerText())
           );
         }),
     ]);
+    // Closing the atlas begins departure; only the flight overlay ending means landed.
+    await page.locator('.arrival').waitFor({ state: 'hidden', timeout: 90000 });
     await waitState((s) => !s.app.isWorldLoading, 90000);
     const proof = await page.evaluate(() => ({
       transfers: window.__lateAudit?.trustedAtlasTransfers ?? [],

@@ -16,6 +16,7 @@ export function isMovementBlocked(): boolean {
   const app = useAppStore();
   const machine = useMachineStore();
   return (
+    app.cinematicActive ||
     app.mapOpen ||
     app.menuOpen ||
     useGuidanceStore().journalOpen ||

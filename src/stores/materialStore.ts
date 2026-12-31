@@ -139,7 +139,8 @@ export const useMaterialStore = defineStore('materials', {
       commit: (operation: (draft: ProductionDraft) => string) => Promise<ProductionCommitResult>
     ): Promise<boolean> {
       const receipts = Object.values(await useInventoryStore().readConstructionPayments()).filter(
-        (r) => r.playerId === playerId
+        // The ship journal owns its paid propellant receipts, including interruption recovery.
+        (r) => r.playerId === playerId && !r.id.startsWith('starship-refuel-')
       );
       if (!receipts.length) return true;
       const durable = new Set<string>();

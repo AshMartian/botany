@@ -30,7 +30,7 @@ import {
   type ProductionSite,
   type ProductionUnit,
 } from './Production';
-import { PIPE, TANK, type Circuit } from './Irrigation';
+import { FARM, PIPE, TANK, type Circuit } from './Irrigation';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 import { ROVER_BATTERY_WH } from './ServiceJobs';
 import { waterSpans } from './WaterSpans';
@@ -440,6 +440,8 @@ export function automationFlow({
     if (reserved(id))
       return reading('paused', 'Dismantling', 'Finish or cancel dismantling in the console.');
     if (disabled[id]) return reading('paused', 'Standby', 'Enable this station to resume work.');
+    if (type === FARM && data.soy && !data.soy[id]?.planted)
+      return reading('ready', 'Sow soy', 'Open the garden to plant.');
     if (generation)
       return reading('running', '+' + generation + ' kW', 'Supplying the shared power grid.');
     if (type === 'power_pylon_01')

@@ -4,6 +4,7 @@ import DomeConsole from './DomeConsole.vue';
 import PlanterPanel from './PlanterPanel.vue';
 import SeedWorkbench from './SeedWorkbench.vue';
 import BioProgress from './BioProgress.vue';
+import ResourceItemIcon from './ResourceItemIcon.vue';
 import { progress as bioProgress } from '@/models/biology/Botany';
 import {
   LAB,
@@ -50,8 +51,8 @@ async function run(action: () => Promise<boolean>) {
   if (pending.value) return;
   pending.value = true;
   try {
-    await action();
-    message.value = production.message;
+    const ok = await action();
+    message.value = ok && type.value === COMPOSTER ? '' : production.message;
   } finally {
     pending.value = false;
   }
@@ -81,7 +82,7 @@ function collect(item: (typeof samples)[number]) {
               ? 'Surface network'
               : 'Forest ecology'
       }}</span>
-      <strong>{{ status }}</strong>
+      <strong v-if="type !== COMPOSTER">{{ status }}</strong>
     </header>
     <template v-if="type === LAB">
       <BioProgress :id="id" />
@@ -157,32 +158,23 @@ function collect(item: (typeof samples)[number]) {
       <SeedWorkbench :id="id" />
     </template>
     <template v-else-if="type === COMPOSTER">
-      <div class="bio-metrics">
-        <span
-          >Waste <b>{{ (bio?.waste ?? 0).toFixed(1) }} / 24</b></span
-        >
-        <span
-          >Regolith <b>{{ stored('regolith') }}</b></span
-        ><span
-          >Soil <b>{{ stored('soil') }}</b></span
-        >
+      <div class="reclaim">
+        <div v-for="item in ['regolith', 'biomass', 'soil']" :key="item">
+          <div class="bio-metrics">
+            <ResourceItemIcon :item="item" decorative /><b>{{ stored(item) }}</b>
+          </div>
+          <button
+            :disabled="pending || !(item === 'soil' ? stored(item) : carried(item))"
+            :data-quest="item"
+            @click="transfer(item, item === 'soil' ? 'withdraw' : 'deposit')"
+          >
+            {{ item === 'soil' ? 'Take' : 'Load' }} 1 {{ item }}
+          </button>
+        </div>
       </div>
       <progress max="8" :value="unit?.progress ?? 0" aria-label="Reclamation cycle" />
-      <p>
-        Each housed resident supplies one waste every 24 s. One waste and one regolith yield one
-        soil in 8 powered seconds.
-      </p>
-      <div class="bio-actions">
-        <button
-          :disabled="pending || !carried('regolith')"
-          data-quest="regolith" @click="transfer('regolith', 'deposit')"
-        >
-          Load 1 regolith
-        </button>
-        <button :disabled="pending || !stored('soil')" data-quest="soil" @click="transfer('soil', 'withdraw')">
-          Take 1 soil
-        </button>
-      </div>
+      <small>1 regolith + 1 biomass or waste → 1 soil · 8 s</small>
+      <small>Habitat waste {{ (bio?.waste ?? 0).toFixed(1) }} / 24</small>
     </template>
     <template v-else>
       <div class="bio-metrics">
@@ -301,6 +293,21 @@ function collect(item: (typeof samples)[number]) {
   padding: 8px 11px;
   font-weight: 600;
   cursor: pointer;
+}
+.reclaim {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.reclaim .bio-metrics {
+  justify-content: center;
+  margin-bottom: 5px;
+}
+.reclaim button {
+  min-height: 48px;
+  width: 100%;
+  padding: 5px;
+  overflow-wrap: anywhere;
 }
 .biology .harvest {
   background: #554124;

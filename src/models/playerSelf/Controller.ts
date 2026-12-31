@@ -98,6 +98,7 @@ export default class Controller {
     const app = useAppStore();
     const buildings = useBuildingStore();
     if (
+      app.cinematicActive ||
       app.isWorldLoading ||
       app.mapOpen ||
       app.menuOpen ||
