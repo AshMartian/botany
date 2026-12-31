@@ -106,7 +106,7 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   const before = await snapshot();
   await captureUi(page, info, 'manage-before.png');
   const counts: Record<string, number> = {};
-  let counter = await countUiClicks(page, !!info.project.use.hasTouch);
+  let counter = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
   await click(page.getByTestId('quarry-boundary'));
   await expect(page.getByTestId('quarry-editor')).toBeVisible();
   await page.waitForTimeout(900);
@@ -136,8 +136,15 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   await click(page.getByRole('button', { name: 'View quarry slope', exact: true }));
   await captureUi(page, info, 'quarry-slope.png');
   await click(page.getByRole('button', { name: 'View quarry from above', exact: true }));
-  counter = await countUiClicks(page, !!info.project.use.hasTouch);
+  counter = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
   await click(page.getByText('Edit outline', { exact: true }));
+  await expect(page.getByTestId('quarry-editor').locator('details')).toHaveAttribute('open', '');
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      )
+  );
   const c1 = await page.getByRole('button', { name: 'Corner 1', exact: true }).boundingBox();
   const c2 = await page.getByRole('button', { name: 'Corner 2', exact: true }).boundingBox();
   const c4 = await page.getByRole('button', { name: 'Corner 4', exact: true }).boundingBox();
@@ -146,7 +153,16 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   await drag({ x: c2!.x + 22, y: c2!.y + 22 }, { x: c4!.x - 30, y: (c1!.y + c4!.y) / 2 + 22 });
   await expect(page.getByTestId('start-quarry')).toBeDisabled();
   await captureUi(page, info, 'quarry-invalid-expanded.png');
-  counter = await countUiClicks(page, !!info.project.use.hasTouch);
+  for (const handle of await page.locator('[data-corner]').all()) {
+    expect(
+      await handle.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+      })
+    ).toBe(true);
+  }
+
+  counter = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
   await click(page.getByRole('button', { name: 'Undo', exact: true }));
   await expect(page.getByTestId('start-quarry')).toBeEnabled();
   await click(page.getByRole('button', { name: 'Redo', exact: true }));
@@ -162,12 +178,13 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   const from = { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 },
     to = { x: from.x - 22, y: from.y + 18 };
   await drag(from, to);
-  counter = await countUiClicks(page, !!info.project.use.hasTouch);
+  counter = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
   await click(page.getByRole('button', { name: 'Cancel quarry boundary' }));
+  await expect(page.getByTestId('quarry-editor')).toBeHidden();
   counts.cancel = await counter.count();
   await counter.stop();
   expect(await snapshot()).toEqual(before);
-  counter = await countUiClicks(page, !!info.project.use.hasTouch);
+  counter = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
   await click(page.getByTestId('quarry-boundary'));
   await page.waitForTimeout(900);
   await page.evaluate(() => {
@@ -187,7 +204,7 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   await captureUi(page, info, 'quarry-save-failure.png');
   counts.failedSetup = await counter.count();
   await counter.stop();
-  counter = await countUiClicks(page, !!info.project.use.hasTouch);
+  counter = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
   await click(page.getByTestId('start-quarry'));
   await expect(page.getByTestId('quarry-editor')).toBeHidden();
   counts.retry = await counter.count();
@@ -213,7 +230,12 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
   await expect(page.getByTestId('quarry-editor')).toBeVisible();
   await page.waitForTimeout(900);
   await captureUi(page, info, 'quarry-restored.png');
-  await click(page.getByRole('button', { name: 'Cancel quarry boundary' }));
+  const repeat = await countUiClicks(page, info.project.use.hasTouch ? 'pointerup' : false);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('quarry-editor')).toBeHidden();
+  await expect(page.getByTestId('quarry-boundary')).toBeFocused({ timeout: 5000 });
+  counts.repeatEscape = await repeat.count();
+  await repeat.stop();
   await click(page.getByRole('button', { name: 'Resume building', exact: true }));
   await click(page.getByRole('button', { name: 'Close building inspector', exact: true }));
   await page.waitForFunction(

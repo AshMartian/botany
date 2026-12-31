@@ -32,7 +32,10 @@ export function useDialogFocus(open: Readonly<Ref<boolean>>, root: Ref<HTMLEleme
       if (show) {
         previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         await nextTick();
-        if (!cancelled && open.value && root.value) (controls(root.value)[0] ?? root.value).focus();
+        // A child may have focused a requested task during this same opening.
+        // Preserve that destination instead of moving back to the first control.
+        if (!cancelled && open.value && root.value && !root.value.contains(document.activeElement))
+          (controls(root.value)[0] ?? root.value).focus();
       } else if (
         previous?.isConnected &&
         (document.activeElement === document.body || root.value?.contains(document.activeElement))

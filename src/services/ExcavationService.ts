@@ -20,7 +20,7 @@ import {
   backhoeHeading,
   rubbleWorkKey,
 } from '@/models/terrain/BackhoeWorkPlan';
-import type { ExcavationWorkResult } from '@/models/machines/Production';
+import { groundDeposit, type ExcavationWorkResult } from '@/models/machines/Production';
 import {
   copyExcavationTopNormals,
   exposedExcavationIndices,
@@ -660,7 +660,19 @@ export class ExcavationService {
         ? `tunnel-v1:${site.id}:${plan.yaw}:${plan.pitch}`
         : backhoeWorkKey(site.id, p, activeOreFrame(), yawForBench);
     // Legacy loose cubic metres remain spendable at the original four m³ per item.
-    if (this.credit(production, key)) return result(true, false, 'Processing excavated rubble');
+    const legacyReserve = unit?.quarryPlan
+      ? groundDeposit(
+          site,
+          production.groundSpent,
+          production.groundCapacity,
+          production.groundAliases
+        )
+      : undefined;
+    if ((!legacyReserve || legacyReserve.left >= 1) && this.credit(production, key))
+      return {
+        ...result(true, false, 'Processing excavated rubble'),
+        ...(legacyReserve ? { resourceKey: legacyReserve.key } : {}),
+      };
     if (plan?.mode === 'tunnel') {
       const yaw = (plan.yaw * Math.PI) / 180,
         pitch = (plan.pitch * Math.PI) / 180;

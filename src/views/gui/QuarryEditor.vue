@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch } from 'vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useMachineStore } from '@/stores/machineStore';
@@ -29,6 +29,8 @@ import type { Point2 } from '@/models/machines/Spatial';
 import { usePolygonDraft } from './usePolygonDraft';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import { useDialogFocus } from './useDialogFocus';
+import { requestMachineSection } from './hubNavigation';
+import { TouchActionGesture } from './TouchActionGesture';
 const buildings = useBuildingStore(),
   production = useProductionStore(),
   machines = useMachineStore();
@@ -69,11 +71,66 @@ watch(
 const element = ref<HTMLElement | null>(null);
 const dialog = ref<HTMLElement | null>(null);
 const trapFocus = useDialogFocus(ref(true), dialog);
+const touchActions = new TouchActionGesture();
+function buttonInput(token: string, activate: () => void) {
+  return {
+    onPointerdown: (e: PointerEvent) => touchActions.start(e, token),
+    onPointermove: (e: PointerEvent) => touchActions.move(e),
+    onPointerup: (e: PointerEvent) => touchActions.end(e, token, activate),
+    onPointercancel: (e: PointerEvent) => touchActions.cancel(e),
+    onLostpointercapture: (e: PointerEvent) => touchActions.cancel(e),
+    onClick: (e: MouseEvent) => touchActions.click(e, activate),
+  };
+}
+function undo() {
+  draft.undo();
+  refresh();
+}
+function redo() {
+  draft.redo();
+  refresh();
+}
+
 const topView = ref(true);
+function frameDraft() {
+  if (!view || !points.value.length) return;
+  const portrait = innerWidth <= 700;
+  view.setViewport(portrait ? 1 : (innerWidth - 354) / innerWidth);
+  view.frame(quarryCenter(points.value), 38, topView.value);
+  const top = (dialog.value?.querySelector('header')?.getBoundingClientRect().bottom ?? 80) + 28;
+  const bottom = portrait
+    ? (dialog.value?.querySelector('aside')?.getBoundingClientRect().top ?? innerHeight - 230) - 28
+    : innerHeight - 28;
+  const bounds = () => {
+    const projected = points.value
+      .map((p) => view!.screenPoint(p, 0.45))
+      .filter((p): p is NonNullable<typeof p> => !!p);
+    return {
+      left: Math.min(...projected.map((p) => p.x)),
+      right: Math.max(...projected.map((p) => p.x)),
+      top: Math.min(...projected.map((p) => p.y)),
+      bottom: Math.max(...projected.map((p) => p.y)),
+    };
+  };
+  let box = bounds();
+  view.zoom(
+    Math.max(
+      1,
+      (box.right - box.left) / Math.max(100, view.viewportWidth - 64),
+      (box.bottom - box.top) / Math.max(120, bottom - top)
+    )
+  );
+  box = bounds();
+  view.pan(
+    view.viewportWidth / 2 - (box.left + box.right) / 2,
+    (top + bottom) / 2 - (box.top + box.bottom) / 2
+  );
+  refresh();
+}
+
 function changeView() {
   topView.value = !topView.value;
-  view?.frame(quarryCenter(points.value), 38, topView.value);
-  refresh();
+  frameDraft();
 }
 const id = crypto.randomUUID();
 const plan = computed<QuarryPlan>(() => {
@@ -189,9 +246,7 @@ function finish() {
   if (busy.value) return;
   buildings.exitWorldBuild();
   machines.openMachine(site.id, site.blueprintId);
-  void nextTick(() =>
-    document.querySelector<HTMLButtonElement>('[data-testid="quarry-boundary"]')?.focus()
-  );
+  requestMachineSection(site.id, 'quarry-management');
 }
 async function start() {
   if (busy.value || planError.value || !quote.value || quote.value.unloaded) return;
@@ -336,21 +391,22 @@ function key(e: KeyboardEvent) {
 onMounted(() => {
   const home = orePointToEngine({ ...base, y: surfaceY });
   view = new ConstructionView(window.scene, { x: home.x, y: home.y, z: home.z });
-  view.frame(quarryCenter(points.value), 38, true);
+  frameDraft();
   controls = new DroneControls(view, refresh, () => busy.value || !!gesture);
   window.miniMap?.hide();
   window.addEventListener('keydown', key, true);
   window.addEventListener('keyup', controls.keyUp, true);
-  window.addEventListener('resize', refresh);
+  window.addEventListener('resize', frameDraft);
   view.flyIn(refresh);
   refresh();
   element.value?.focus();
   timer = window.setInterval(refresh, 1000);
 });
 onBeforeUnmount(() => {
+  touchActions.dispose();
   window.clearInterval(timer);
   window.removeEventListener('keydown', key, true);
-  window.removeEventListener('resize', refresh);
+  window.removeEventListener('resize', frameDraft);
   if (controls) window.removeEventListener('keyup', controls.keyUp, true);
   controls?.reset();
   view?.dispose(true, () => window.miniMap?.show());
@@ -416,11 +472,16 @@ onBeforeUnmount(() => {
       <button
         type="button"
         :aria-label="topView ? 'View quarry slope' : 'View quarry from above'"
-        @click="changeView"
+        v-bind="buttonInput('changeView', changeView)"
       >
         {{ topView ? 'View slope' : 'Top view' }}
       </button>
-      <button type="button" :disabled="busy" aria-label="Cancel quarry boundary" @click="finish">
+      <button
+        type="button"
+        :disabled="busy"
+        aria-label="Cancel quarry boundary"
+        v-bind="buttonInput('finish', finish)"
+      >
         <WorldBuildIcon name="cancel" />Cancel
       </button>
     </header>
@@ -430,29 +491,20 @@ onBeforeUnmount(() => {
         <b>~{{ quote.regolith }} Regolith</b> in reach
       </p>
       <p>Opening limits the surface. Underground work widens away from the base.</p>
-      <details>
+      <details @toggle="frameDraft">
         <summary>Edit outline</summary>
         <div class="outline-tools">
-          <button type="button" @click="redraw" :disabled="busy">Redraw</button
-          ><button
-            type="button"
-            @click="
-              draft.undo();
-              refresh();
-            "
-            :disabled="!canUndo || busy"
-          >
+          <button type="button" v-bind="buttonInput('redraw', redraw)" :disabled="busy">
+            Redraw</button
+          ><button type="button" v-bind="buttonInput('undo', undo)" :disabled="!canUndo || busy">
             <WorldBuildIcon name="undo" />Undo</button
+          ><button type="button" v-bind="buttonInput('redo', redo)" :disabled="!canRedo || busy">
+            <WorldBuildIcon name="redo" />Redo</button
           ><button
             type="button"
-            @click="
-              draft.redo();
-              refresh();
-            "
-            :disabled="!canRedo || busy"
+            v-bind="buttonInput('remove', remove)"
+            :disabled="selected === undefined || busy"
           >
-            <WorldBuildIcon name="redo" />Redo</button
-          ><button type="button" @click="remove" :disabled="selected === undefined || busy">
             Remove corner
           </button>
         </div>
@@ -475,7 +527,7 @@ onBeforeUnmount(() => {
         data-testid="start-quarry"
         type="button"
         :disabled="busy || !!planError || !quote || quote.unloaded"
-        @click="start"
+        v-bind="buttonInput('start', start)"
       >
         <WorldBuildIcon name="terrain" />{{ busy ? 'Starting…' : 'Start quarry' }}
       </button>
@@ -588,6 +640,7 @@ p {
 }
 button,
 summary {
+  touch-action: manipulation;
   min-height: 44px;
   box-sizing: border-box;
 }

@@ -204,9 +204,7 @@ export function quarryStroke(
     return;
   const top = Math.min(floorY + 1.1, ceiling);
   if (top <= floorY + 0.01) return;
-  const final = Math.abs(floorY - target) < 1e-6;
   const slope = (axis: 'x' | 'z') => {
-    if (!final) return 0;
     const a = { ...p, [axis]: p[axis] - 0.05 },
       b = { ...p, [axis]: p[axis] + 0.05 };
     return Math.max(
