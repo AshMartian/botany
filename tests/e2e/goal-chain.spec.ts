@@ -47,7 +47,8 @@ test('one wafer goal starts the drill, ore belt, refinery and rover', async ({ p
     const mill = debug.placeBuildingNearPlayer('refinery_01', x - 10, z);
     const bench = debug.placeBuildingNearPlayer('replicator_01', x - 24, z);
     const truck = debug.placeBuildingNearPlayer('hauler_01', x - 18, z + 7);
-    await b.saveIrrigation([id, ...wind, mill, bench, truck]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id, ...wind, mill, bench, truck]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       production.ore = core.discoverOre(core.newOreState(), [d]);

@@ -44,10 +44,13 @@ test('follow the mission guide from the field to a marked dome, harvest and spli
       home = put('habitat_dome_01', 6, -10),
       power = put('wind_turbine_01', 18, -3),
       tank = put('water_tank_01', 15, 10);
-    await buildings.saveIrrigation([lab, dome, home, power, tank]);
-    Object.assign(c.data, { settlers: 1, clock: 0, food: 6, stored: { [tank]: 12 } });
-    (await import(residents)).allocateBeds(c.data, [home]);
-    c.save();
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [lab, dome, home, power, tank]);
+    const { allocateBeds } = await import(residents);
+    if (!(await c.edit((d: any) => {
+      Object.assign(d, { settlers: 1, clock: 0, food: 6, stored: { [tank]: 12 } });
+      allocateBeds(d, [home]);
+    }))) throw Error(c.message);
     await p.transact(({ production }: any) => {
       const b = (production.biology = newBiosphere());
       b.research = 96;

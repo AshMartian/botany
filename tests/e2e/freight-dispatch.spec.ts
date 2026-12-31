@@ -45,7 +45,8 @@ test('set up both ends of a freight pipeline, dispatch a truck and follow it thr
       supply: place('solar_array_01', 28, -8),
       grid: place('solar_array_01', -28, -8),
     };
-    await b.saveIrrigation(Object.values(ids));
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, Object.values(ids));
     await p.load();
     for (const item of ['iron', 'wire']) {
       if ((await inv.addItem(inv.currentPlayerId, productionItem(item, 20))) !== 20)

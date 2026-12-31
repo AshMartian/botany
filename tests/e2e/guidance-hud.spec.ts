@@ -1,3 +1,4 @@
+import { savedGameRecord } from './helpers/savedGame';
 import { test, expect, type Page, type Locator } from '@playwright/test';
 import { fixtureAssets, installBenchmarkNetwork } from '../../scripts/bench/browser.mjs';
 import { unprojectTerrain, type TerrainChart } from '../../src/models/terrain/PlanetTopology';
@@ -256,10 +257,10 @@ test('@hud shared guidance, journal navigation and persisted independent visibil
   await info.attach('normal-touch-layout', { body: JSON.stringify(await touchLayout(page, 'Ordinary guidance'), null, 2), contentType: 'application/json' });
   await page.screenshot({ path: info.outputPath('shared-hud.png') });
 
-  const savedWaypoint = await page.evaluate(() => localStorage.getItem('terraform-navigation-v1'));
+  const savedWaypoint = await savedGameRecord(page, 'terraform-navigation-v1');
   await setGuidanceVisibility(page, 'toggle-waypoints', false);
   await expect(hud.getByTestId('guidance-waypoint')).toHaveCount(0);
-  expect(await page.evaluate(() => localStorage.getItem('terraform-navigation-v1'))).toBe(savedWaypoint);
+  expect(await savedGameRecord(page, 'terraform-navigation-v1')).toEqual(savedWaypoint);
   await setGuidanceVisibility(page, 'toggle-waypoints', true);
   await setGuidanceVisibility(page, 'toggle-quest-hud', false);
   await expect(hud.getByTestId('tracked-quest')).toHaveCount(0);
@@ -307,15 +308,14 @@ test('@hud shared guidance, journal navigation and persisted independent visibil
   await expect(hud.getByTestId('tracked-quest')).toContainText('Build a Solar Array');
   await setGuidanceVisibility(page, 'toggle-waypoints', false);
   await setGuidanceVisibility(page, 'toggle-quest-hud', false);
-  const persisted = await page.evaluate(() => JSON.parse(localStorage.getItem('terraform-guidance-v1')!));
-  expect(persisted).toMatchObject({ trackedQuestId: 'power', questsVisible: false, waypointsVisible: false, entrancesVisible: false });
+  await expect.poll(() => savedGameRecord(page, 'terraform-guidance-v1')).toMatchObject({ trackedQuestId: 'power', questsVisible: false, waypointsVisible: false, entrancesVisible: false });
   await expect(hud.getByTestId('open-quest-journal')).toBeVisible();
   if (info.project.name === 'phone') {
     await page.reload(); await play(page);
     const preferences = await journalPreferences(page);
     for (const label of ['Quest tracker', 'Waypoints', 'Entrances'])
       await expect(preferences.getByRole('checkbox', { name: label, exact: true })).not.toBeChecked();
-    expect(await page.evaluate(() => localStorage.getItem('terraform-navigation-v1'))).toBe(savedWaypoint);
+    expect(await savedGameRecord(page, 'terraform-navigation-v1')).toEqual(savedWaypoint);
     await preferences.getByRole('checkbox', { name: 'Quest tracker', exact: true }).check();
     await preferences.getByRole('button', { name: 'Close quest journal' }).click();
     await expect(hud.getByTestId('tracked-quest')).toContainText('Build a Solar Array');
@@ -393,7 +393,7 @@ test('@map actual entrance/waypoint GUI alignment and normal-input return to pla
   await expect.poll(async () => (await markerSnapshot(page))?.markers.filter((row: any) => row.kind === 'entrance').length ?? -1).toBe(0);
   await setGuidanceVisibility(page, 'toggle-entrances', true);
   await expect.poll(async () => (await markerSnapshot(page))?.markers.filter((row: any) => row.kind === 'entrance').length || 0).toBeGreaterThan(0);
-  const waypoint = await page.evaluate(() => localStorage.getItem('terraform-navigation-v1'));
+  const waypoint = await savedGameRecord(page, 'terraform-navigation-v1');
   if (!await page.getByRole('button', { name: 'Open orbital atlas' }).isVisible()) await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
   await page.getByRole('button', { name: 'Open orbital atlas' }).click();
   await atlas.getByRole('button', { name: 'Inspect surface ↗' }).click();
@@ -418,7 +418,7 @@ test('@map actual entrance/waypoint GUI alignment and normal-input return to pla
   expect(after.x).toBeCloseTo(before.x, 5); expect(after.z).toBeCloseTo(before.z, 5);
   expect(Number(await surface.getAttribute('data-center-x'))).toBeCloseTo(bodyGlobal.x, 2);
   expect(Number(await surface.getAttribute('data-center-z'))).toBeCloseTo(bodyGlobal.z, 2);
-  expect(await page.evaluate(() => localStorage.getItem('terraform-navigation-v1'))).toBe(waypoint);
+  expect(await savedGameRecord(page, 'terraform-navigation-v1')).toEqual(waypoint);
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await page.screenshot({ path: info.outputPath('return-to-player.png') });
   await page.keyboard.press('Escape');

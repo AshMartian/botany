@@ -22,7 +22,8 @@ test('pays for two tank upgrades, grows the world model and restores them after 
     const inventory = await import(inventoryPath),
       model = await import(modelPath);
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('water_tank_01', 8, 8);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.transact((draft: any) => {
       draft.items = inventory.planInventoryAddition(
         draft.items,

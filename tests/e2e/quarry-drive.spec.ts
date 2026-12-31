@@ -42,7 +42,9 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
       s.globalPosition = worldPosition(s, origin);
       s.anchorVersion = 2;
     }
-    await buildings.saveIrrigation(buildings.placedBuildings.map((s: any) => s.id));
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    const { seedSites } = await import(seedModule);
+    await seedSites(buildings, buildings.placedBuildings.map((s: any) => s.id));
     const base = excavationSitePoint(site),
       y = base.y;
     const plan = {
@@ -61,8 +63,8 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
         { x: base.x - 8, z: base.z + 35 },
       ],
     };
-    await production.configureQuarry(id, plan);
-    machines.toggleMachineEnabled(id);
+    if (!(await production.configureQuarry(id, plan))) throw Error(production.message);
+    if (!(await machines.toggleMachineEnabled(id))) throw Error('Machine toggle failed');
     const service = (await mod('services/ExcavationService')).excavationService(window.scene);
     // Labeled engineering setup: preworked graded CSG columns, no inventory rewards.
     const prepared = JSON.parse(JSON.stringify(production.data));
@@ -96,7 +98,7 @@ test('drives down real CSG approach, deploys under cover and cuts outward beyond
       state.units[id].progress = 0;
       return 'Engineering ramp prepared';
     });
-    machines.toggleMachineEnabled(id);
+    if (!(await machines.toggleMachineEnabled(id))) throw Error('Machine toggle failed');
     debug.openMachineMenu(id, 'excavator_01');
     return { id, base, plan, removed: production.data.excavation.removedVolume };
   });

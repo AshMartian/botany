@@ -33,7 +33,8 @@ for (const screen of [
         p = (await import(pp)).useProductionStore(),
         pack = (await import(ip)).useInventoryStore();
       const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
-      await b.saveIrrigation([id]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [id]);
       await p.load();
       await pack.addItem(pack.currentPlayerId, (await import(rp)).productionItem('iron', 4));
       m.openMachine(id, 'replicator_01');

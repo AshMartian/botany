@@ -24,7 +24,8 @@ test('queue a blocked order and a ready one, then repeat automatically when idle
       pack = (await import(base + 'inventoryStore.ts')).useInventoryStore();
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
     if (!id) throw Error('Player must spawn before placing a Replicator.');
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     await pack.addItem(pack.currentPlayerId, (await import(model)).productionItem('silicon', 2));
     m.openMachine(id, 'replicator_01');

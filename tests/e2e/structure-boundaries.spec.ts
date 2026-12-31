@@ -67,7 +67,8 @@ for (const touch of [false, true])
           site('rig', 'excavator_01', -3.3),
           site('depot', 'storage_depot_01', 3.3),
         ];
-        await b.saveIrrigation(['rig', 'depot']);
+        const seedModule = '/scripts/qa/seed-sites.ts';
+        await (await import(seedModule)).seedSites(b, ['rig', 'depot']);
         b.enterWorldBuild();
         return { x, z };
       });

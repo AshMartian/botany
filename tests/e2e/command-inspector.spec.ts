@@ -32,8 +32,9 @@ async function start(page: Page) {
     const debug = (window as any).__GAME_DEBUG__;
     const processor = debug.placeBuildingNearPlayer('replicator_01', -7, 12);
     const storage = debug.placeBuildingNearPlayer('storage_depot_01', 7, 12);
-    m.disabledBuildingIds[processor] = true;
-    await b.saveIrrigation([processor, storage]);
+    if (!(await m.toggleMachineEnabled(processor, false))) throw Error('Standby setup failed');
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [processor, storage]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[processor] = {
@@ -220,7 +221,8 @@ test.describe('touch command dock', () => {
       const debug = (window as any).__GAME_DEBUG__;
       const factory = debug.placeBuildingNearPlayer('industrial_factory_01', -5, 6);
       const rover = debug.placeBuildingNearPlayer('hauler_01', 6, 6);
-      await buildings.saveIrrigation([factory, rover]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(buildings, [factory, rover]);
       await production.load();
       debug.openMachineMenu(factory, 'industrial_factory_01');
       return rover;

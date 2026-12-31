@@ -108,7 +108,8 @@ test('reshape a paid bridge, restore the waypoints and deliver in both direction
     const place = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer;
     const docks = [place('storage_depot_01', -35, 14), place('storage_depot_01', 35, 14)];
     const trucks = [place('hauler_01', -30, 11.9), place('hauler_01', 30, 16.1)];
-    await b.saveIrrigation([...docks, ...trucks]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [...docks, ...trucks]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[docks[0]] = { progress: 0, batches: 0, stock: { regolith: 12 } };

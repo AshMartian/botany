@@ -73,9 +73,6 @@ test('expanded guidance, catalog and machine controls remain reachable without c
       };
     }
     b.placedBuildings.find((s: any) => s.id === result.replicator).paidMaterials = { Regolith: 3 };
-    c.data.names[result.source] =
-      'Northern Polar Outpost — component export storage with a deliberately long descriptive name';
-    c.data.names[result.dest] = 'Southern Habitat — emergency utility and maintenance stockpile';
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[result.rover] = {
@@ -125,8 +122,12 @@ test('expanded guidance, catalog and machine controls remain reachable without c
       };
       return '';
     });
-    c.data.stored[result.tank] = 20;
-    c.save();
+    if (!(await c.edit((d: any) => {
+      d.names[result.source] =
+        'Northern Polar Outpost — component export storage with a deliberately long descriptive name';
+      d.names[result.dest] = 'Southern Habitat — emergency utility and maintenance stockpile';
+      d.stored[result.tank] = 20;
+    }))) throw Error(c.message);
     q.completed = q.objectives.filter((o: any) => !o.optional).map((o: any) => o.id);
     return result;
   });

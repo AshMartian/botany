@@ -50,14 +50,15 @@ test('water, funded trade, service, salvage and local playtest controls survive 
       };
       if (site.id === truck) site.paidMaterials = { Iron: 4, Wire: 2, 'Power Core': 1 };
     }
-    await b.saveIrrigation([tank, truck, pad, source, dest, power]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [tank, truck, pad, source, dest, power]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[source] = { stock: { iron: 3, regolith: 3 }, batches: 0, progress: 0 };
       production.units[truck] = { stock: {}, batches: 0, progress: 0, energyWh: 50, condition: 50 };
       return '';
     });
-    m.toggleMachineEnabled(truck);
+    await m.toggleMachineEnabled(truck);
     const player = (await import(pl)).usePlayerStore().selfPlayerId;
     for (const [id, q] of [
       ['water', 3],

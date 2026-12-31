@@ -42,7 +42,8 @@ test('production drives articulated fabrication, refining and water extraction, 
       6
     );
     const wind = debug.placeBuildingNearPlayer('wind_turbine_01', 10, 18);
-    await b.saveIrrigation([printer, refinery, pump, tank, wind]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [printer, refinery, pump, tank, wind]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       production.units[printer] = {
@@ -219,9 +220,9 @@ test('production drives articulated fabrication, refining and water extraction, 
     await view(key);
     await captureUi(page, info, key + '-active.png');
   }
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { m, printer, refinery, pump } = (window as any).animationQA;
-    for (const id of [printer, refinery, pump]) m.toggleMachineEnabled(id);
+    for (const id of [printer, refinery, pump]) await m.toggleMachineEnabled(id);
   });
   await expect
     .poll(sample)
@@ -231,9 +232,9 @@ test('production drives articulated fabrication, refining and water extraction, 
   expect((await sample()).phases).toEqual(paused.phases);
   await view('printer');
   await captureUi(page, info, 'printer-paused.png');
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { m, printer, refinery, pump } = (window as any).animationQA;
-    for (const id of [printer, refinery, pump]) m.toggleMachineEnabled(id);
+    for (const id of [printer, refinery, pump]) await m.toggleMachineEnabled(id);
   });
   await expect
     .poll(sample, { timeout: 35000 })
@@ -251,17 +252,17 @@ test('production drives articulated fabrication, refining and water extraction, 
       { timeout: 35000 }
     )
     .toMatchObject({ wire: 3, iron: 1, water: true });
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { m, wind } = (window as any).animationQA;
-    m.toggleMachineEnabled(wind);
+    await m.toggleMachineEnabled(wind);
   });
   await expect.poll(async () => (await sample()).states).toEqual(['active', 'active', 'unpowered']);
   await view('pump');
   await captureUi(page, info, 'pump-unpowered.png');
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { m, wind, c, tank, capacity } = (window as any).animationQA;
-    m.toggleMachineEnabled(wind);
-    c.savePatch({ stored: { ...c.data.stored, [tank]: capacity } });
+    await m.toggleMachineEnabled(wind);
+    if (!(await c.edit((d: any) => { d.stored[tank] = capacity; }))) throw Error(c.message);
   });
   await expect.poll(async () => (await sample()).states[2]).toBe('idle');
   await page.evaluate(async () => {
@@ -345,7 +346,8 @@ test('print models reuse prefab and procedural sources and a direct refinery pum
       dx = well.position.x - foot.position.x;
     const refinery = d.placeBuildingNearPlayer('refinery_01', dx + 4, 6),
       wind = d.placeBuildingNearPlayer('wind_turbine_01', dx, 16);
-    await b.saveIrrigation([pump, refinery, wind]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [pump, refinery, wind]);
     await p.load();
     if (
       !(await p.transact(({ production }: any) => {

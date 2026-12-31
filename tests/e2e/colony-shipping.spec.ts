@@ -21,7 +21,8 @@ test('schedule an inter-base shipment in the landing pad editor', async ({ page 
       source = place('storage_depot_01', 6, 7),
       pad = place('landing_pad_01', 810, 7),
       destination = place('storage_depot_01', 825, 7);
-    await buildings.saveIrrigation([
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [
       origin,
       source,
       pad,
@@ -30,11 +31,13 @@ test('schedule an inter-base shipment in the landing pad editor', async ({ page 
       place('solar_array_01', 830, 5),
     ]);
     await store.load();
-    Object.assign(colony.data.names, {
-      [source]: 'West foundry',
-      [pad]: 'East colony',
-      [destination]: 'East warehouse',
-    });
+    if (!(await colony.edit((d: any) => {
+      Object.assign(d.names, {
+        [source]: 'West foundry',
+        [pad]: 'East colony',
+        [destination]: 'East warehouse',
+      });
+    }))) throw Error(colony.message);
     await store.transact(({ production }: any) => {
       production.units[source] = { stock: { wire: 9 }, batches: 0, progress: 0 };
       return '';

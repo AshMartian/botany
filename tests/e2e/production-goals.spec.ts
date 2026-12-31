@@ -16,7 +16,8 @@ test('start, inspect and stop a production goal, then supply a wafer batch from 
     const b = (await import(base + 'buildingStore.ts')).useBuildingStore();
     const p = (await import(base + 'productionStore.ts')).useProductionStore();
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     (await import(base + 'machineStore.ts')).useMachineStore().openMachine(id, 'replicator_01');
     return id;
@@ -55,7 +56,8 @@ test('start, inspect and stop a production goal, then supply a wafer batch from 
       -10,
       -7
     );
-    await b.saveIrrigation([r, turbine]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [r, turbine]);
     const { unitFor } = await import(model);
     if (
       !(await p.transact(({ production: s }: any) => {

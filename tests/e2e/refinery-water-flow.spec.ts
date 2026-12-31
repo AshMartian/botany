@@ -32,7 +32,8 @@ test('an extractor feeds a refinery directly and the delivery survives reload', 
     const pump = game.placeBuildingNearPlayer('water_extractor_01', offset, 9);
     const refinery = game.placeBuildingNearPlayer('refinery_01', 7, 9);
     const solar = game.placeBuildingNearPlayer('solar_array_01', 8, -5);
-    await b.saveIrrigation([pump, refinery, solar]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [pump, refinery, solar]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       production.lines = [
@@ -94,9 +95,10 @@ test('connected tanks share water automatically and retain it on reload', async 
     const game = (window as any).__GAME_DEBUG__;
     const a = game.placeBuildingNearPlayer('water_tank_01', -7, 9),
       bId = game.placeBuildingNearPlayer('water_tank_01', 7, 9);
-    await b.saveIrrigation([a, bId]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [a, bId]);
     await p.load();
-    if (!c.savePatch({ stored: { ...c.data.stored, [a]: 12, [bId]: 0 } })) throw Error(c.message);
+    if (!(await c.edit((d: any) => { d.stored[a] = 12; d.stored[bId] = 0; }))) throw Error(c.message);
     return { a, b: bId };
   });
   const balanced = async ({ a, b }: { a: string; b: string }) => {
@@ -142,9 +144,10 @@ test('tank water reaches an empty refinery through a junction and survives reloa
     const tank = game.placeBuildingNearPlayer('water_tank_01', -7, 9),
       junction = game.placeBuildingNearPlayer('pipe_joint_01', 0, 9),
       refinery = game.placeBuildingNearPlayer('refinery_01', 7, 9);
-    await b.saveIrrigation([tank, junction, refinery]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [tank, junction, refinery]);
     await p.load();
-    if (!c.savePatch({ stored: { ...c.data.stored, [tank]: 4 } })) throw Error(c.message);
+    if (!(await c.edit((d: any) => { d.stored[tank] = 4; }))) throw Error(c.message);
     const ok = await p.transact(({ production }: any) => {
       const base = {
         kind: 'pipe',

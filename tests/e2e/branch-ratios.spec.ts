@@ -33,7 +33,8 @@ for (const kind of ['gas', 'belt', 'wire', 'water'] as const)
       const a = place(outlet, 9, 4),
         c = place(outlet, 0, -6);
       if (!wire) place('wind_turbine_01', 10, -6);
-      await b.saveIrrigation(b.placedBuildings.map((s: any) => s.id));
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, b.placedBuildings.map((s: any) => s.id));
       await p.load();
       for (const id of ['iron', 'wire'])
         await inventory.addItem(inventory.currentPlayerId, productionItem(id, 35));

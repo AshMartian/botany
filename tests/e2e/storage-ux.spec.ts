@@ -50,9 +50,10 @@ test('storage inventory and world gauges share stock, capacity and custody witho
         z: site.position.z + origin.z,
       };
     }
-    m.disabledBuildingIds[rover] = true;
-    m.disabledBuildingIds[inbound] = true;
-    await b.saveIrrigation([zone, other, rover, inbound]);
+    if (!(await m.toggleMachineEnabled(rover, false))) throw Error('Standby setup failed');
+    if (!(await m.toggleMachineEnabled(inbound, false))) throw Error('Standby setup failed');
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [zone, other, rover, inbound]);
     await p.load();
     await p.transact(({ production, items }: any) => {
       items.splice(0);

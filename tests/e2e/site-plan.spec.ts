@@ -27,7 +27,8 @@ test('route, pay, reshape and restore a conveyor through the machine console', a
     const solar = debug.placeBuildingNearPlayer('solar_array_01', -6, -4);
     const pump = debug.placeBuildingNearPlayer('water_extractor_01', 6, -4);
     const tank = debug.placeBuildingNearPlayer('water_tank_01', 16, -4);
-    await b.saveIrrigation([a, dest, solar, pump, tank]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [a, dest, solar, pump, tank]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[a] = { stock: { regolith: 5, wire: 12, iron: 12 }, batches: 0, progress: 0 };

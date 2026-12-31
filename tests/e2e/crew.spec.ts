@@ -74,11 +74,11 @@ test('crew imports and legacy player saves leave Terr-A in the workshop chassis'
     await new Promise((resolve) => (tx.oncomplete = resolve));
     db.close();
   });
-  await page.addInitScript(() => {
-    const key = 'terraform-colony-v1';
-    const data = JSON.parse(localStorage.getItem(key) ?? '{}');
-    Object.assign(data, { settlers: 1, stored: { tank: 20 }, food: 10 });
-    localStorage.setItem(key, JSON.stringify(data));
+  await page.evaluate(async () => {
+    const colony = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('colony');
+    if (!(await colony.edit((d: any) => {
+      Object.assign(d, { settlers: 1, stored: { tank: 20 }, food: 10 });
+    }))) throw Error(colony.message);
   });
   await page.reload();
   await enter();

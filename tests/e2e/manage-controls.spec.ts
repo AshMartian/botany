@@ -55,9 +55,10 @@ for (const screen of [
       const processor = debug.placeBuildingNearPlayer('replicator_01', -6, 9),
         solar = debug.placeBuildingNearPlayer('solar_array_01', 5, 11),
         storage = debug.placeBuildingNearPlayer('storage_depot_01', -12, 4);
-      await b.saveIrrigation([processor, solar, storage]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [processor, solar, storage]);
       await p.load();
-      m.disabledBuildingIds[processor] = true;
+      if (!(await m.toggleMachineEnabled(processor, false))) throw Error('Standby setup failed');
       await p.transact(({ production }: any) => {
         production.units[processor] = {
           stock: { iron: 20 },

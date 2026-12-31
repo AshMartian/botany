@@ -30,7 +30,9 @@ for (const touch of [true, false])
         const factory = game.placeBuildingNearPlayer('industrial_factory_01', 10, 8);
         const store = game.placeBuildingNearPlayer('storage_depot_01', -7, -8);
         b.placedBuildings.find((s: any) => s.id === factory).factoryLayout = 1;
-        await b.saveIrrigation([factory, store]);
+        const fixture = '/scripts/qa/seed-sites.ts';
+        const { seedSites } = await import(fixture);
+        await seedSites(b, [factory, store]);
         await p.load();
         const { unitFor } = await import(model);
         if (

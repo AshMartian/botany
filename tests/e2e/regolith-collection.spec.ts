@@ -382,7 +382,7 @@ for (const scenario of [
         }
       // Read the actual native-height IndexedDB transaction, not just the Pinia cache.
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const q = indexedDB.open('game-terrain', 1);
+        const q = indexedDB.open('game-terrain');
         q.onsuccess = () => resolve(q.result);
         q.onerror = () => reject(q.error);
       });

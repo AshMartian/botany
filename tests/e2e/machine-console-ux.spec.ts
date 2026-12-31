@@ -23,7 +23,8 @@ async function start(page: Page) {
       p = stores.get('production'),
       m = stores.get('machine');
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', -6, 9);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     await p.transact((d: any) => {
       d.production.units[id] = {
@@ -35,7 +36,7 @@ async function start(page: Page) {
       };
       return '';
     });
-    if (m.isMachineEnabled(id)) m.toggleMachineEnabled(id);
+    if (m.isMachineEnabled(id)) await m.toggleMachineEnabled(id);
     m.openMachine(id, 'replicator_01');
     return id;
   });
@@ -100,20 +101,20 @@ test('full console keeps running work separate from draft edits and all resource
   await expect(panel.getByTestId('recipe-routes')).toContainText('Draft routing');
   await expect(panel.getByTestId('production-flow')).toContainText('Smelt Iron Ore');
   expect(await state(page, id)).toEqual(before);
-  await page.evaluate((id) => {
+  await page.evaluate(async (id) => {
     const m = (
       document.querySelector('#app') as any
     ).__vue_app__.config.globalProperties.$pinia._s.get('machine');
-    m.toggleMachineEnabled(id);
+    await m.toggleMachineEnabled(id);
   }, id);
   await panel.getByTestId('production-flow').scrollIntoViewIfNeeded();
   await expect(panel.getByTestId('production-flow')).toHaveClass(/is-running/);
   await page.screenshot({ path: path.join(out, 'console-running.png') });
-  await page.evaluate((id) => {
+  await page.evaluate(async (id) => {
     const m = (
       document.querySelector('#app') as any
     ).__vue_app__.config.globalProperties.$pinia._s.get('machine');
-    m.toggleMachineEnabled(id);
+    await m.toggleMachineEnabled(id);
   }, id);
   const geometry = await rows(page);
   await panel.getByTestId('production-flow').scrollIntoViewIfNeeded();
@@ -357,7 +358,7 @@ test('a fresh Replicator suggests carried ore and bulk crafting charges the exac
       return '';
     });
     await inventory.addItem(inventory.currentPlayerId, productionItem('iron_ore', 8));
-    if (!m.isMachineEnabled(id)) m.toggleMachineEnabled(id);
+    if (!m.isMachineEnabled(id)) await m.toggleMachineEnabled(id);
     m.openMachine(id, 'replicator_01');
   }, id);
   const panel = page.getByTestId('production-panel');
@@ -461,7 +462,8 @@ test.describe('Landscape console tabs', () => {
       const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
         .$pinia._s;
       const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 8, 7);
-      await stores.get('building').saveIrrigation([id]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(stores.get('building'), [id]);
       await stores.get('production').load();
       const modulePath = '/src/models/machines/Production.ts';
       const inventory = stores.get('inventory');

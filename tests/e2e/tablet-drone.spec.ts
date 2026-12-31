@@ -29,7 +29,8 @@ test('tablet drone keeps the building, station labels, flow and placement action
     const buildings = (await import(bp)).useBuildingStore(),
       store = (await import(pp)).useProductionStore();
     const id = debug.placeBuildingNearPlayer('replicator_01', 1, 6);
-    await buildings.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [id]);
     await store.load();
     await store.transact(({ production }: any) => {
       production.units[id] = { stock: {}, recipeId: 'refine_iron_ore', batches: 1, progress: 0 };

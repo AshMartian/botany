@@ -74,9 +74,12 @@ test('a reviewed Terr-C proves the route, then a capped unattended replacement s
       site.globalPosition = worldPosition(site, world.getGlobalPlayerPosition());
       rig[id] = site;
     }
-    colony.data.names.depot = 'Foundry Stores';
-    colony.data.names.truck = 'Terr-D 01';
-    await buildings.saveIrrigation(Object.keys(rig));
+    if (!(await colony.edit((d: any) => {
+      d.names.depot = 'Foundry Stores';
+      d.names.truck = 'Terr-D 01';
+    }))) throw Error(colony.message);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, Object.keys(rig));
     const seeded = await p.transact(({ production }: any) => {
       const cell = groundDeposit(rig.mine, {});
       production.groundSpent[cell.key] = cell.capacity - 2;

@@ -20,7 +20,8 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
     const b = (await import(base + 'buildingStore.ts')).useBuildingStore();
     const p = (await import(base + 'productionStore.ts')).useProductionStore();
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     (window as any).__RESTOCK_COMMANDS__ = [];
     for (const method of ['configureProcessor', 'setProductionGoal', 'setStorageGoal'] as const) {
@@ -90,7 +91,8 @@ test('a standing Wire target wakes up after a storage withdrawal', async ({ page
     const store = d.placeBuildingNearPlayer('storage_depot_01', -4, 7);
     const wind = d.placeBuildingNearPlayer('wind_turbine_01', -10, -7);
     const other = d.placeBuildingNearPlayer('storage_depot_01', -9, 0);
-    await b.saveIrrigation([store, wind, other]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [store, wind, other]);
     const { unitFor } = await import(model);
     if (
       !(await p.transact(({ production: s }: any) => {

@@ -17,7 +17,8 @@ test('drone features link storage and a processor on desktop and mobile', async 
     const debug = (window as any).__GAME_DEBUG__;
     const source = debug.placeBuildingNearPlayer('storage_depot_01', -6, 7);
     const destination = debug.placeBuildingNearPlayer('replicator_01', 6, 7);
-    await buildings.saveIrrigation([source, destination]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [source, destination]);
     await store.load();
     await store.transact(({ production }: any) => {
       production.units[source] = {

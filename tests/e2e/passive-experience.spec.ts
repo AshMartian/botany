@@ -26,21 +26,27 @@ for (const screen of [
       const colony = (await import(cp)).useColonyStore(),
         production = (await import(pp)).useProductionStore();
       production.ready = true;
-      production.data.factoryExperienceUnits = 10;
-      colony.data.passiveExperience = {
-        ...colony.data.passiveExperience,
-        seconds: 287,
-        factoryCursor: 0,
-        factoryUnits: 0,
-        healthySeconds: 231,
-        currentlyWell: false,
-      };
+      await production.transact(({ production }: any) => {
+        production.factoryExperienceUnits = 10;
+        return '';
+      });
+      if (!(await colony.edit((d: any) => {
+        Object.assign(d.passiveExperience, {
+          seconds: 287,
+          factoryCursor: 0,
+          factoryUnits: 0,
+          healthySeconds: 231,
+          currentlyWell: false,
+        });
+      }))) throw Error(colony.message);
       const before = colony.data.xp;
-      colony.tick([], new Map(), 0, 0);
+      await colony.tick([], new Map(), 0, 0);
+      const saves = '/src/services/GameSaves.ts';
+      const { gameSaves, inventorySchema } = await import(saves);
       return {
         before,
         after: colony.data.xp,
-        saved: JSON.parse(localStorage.getItem('terraform-colony-v1')!).xp,
+        saved: (await gameSaves().database(inventorySchema).readJSON('terraform-colony-v1')).xp,
       };
     });
     expect(before.after).toBe(before.before + 3);
@@ -49,14 +55,15 @@ for (const screen of [
     await page.evaluate(async () => {
       const cp = '/src/stores/colonyStore.ts';
       const colony = (await import(cp)).useColonyStore();
-      colony.data.passiveExperience = {
-        ...colony.data.passiveExperience,
-        seconds: 231,
-        factoryCursor: 10,
-        factoryUnits: 10,
-        healthySeconds: 231,
-        currentlyWell: false,
-      };
+      if (!(await colony.edit((d: any) => {
+        Object.assign(d.passiveExperience, {
+          seconds: 231,
+          factoryCursor: 10,
+          factoryUnits: 10,
+          healthySeconds: 231,
+          currentlyWell: false,
+        });
+      }))) throw Error(colony.message);
     });
     if (screen.touch) {
       await page.getByRole('button', { name: 'Open navigation', exact: true }).tap();

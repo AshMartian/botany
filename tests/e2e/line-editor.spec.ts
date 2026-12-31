@@ -56,7 +56,8 @@ async function wireDraft(page: Page, auto = false) {
     const pump = debug.placeBuildingNearPlayer('water_extractor_01', 6, -5);
     const tank = debug.placeBuildingNearPlayer('water_tank_01', 16, -5);
     const truck = auto ? debug.placeBuildingNearPlayer('hauler_01', 0, 14) : '';
-    await b.saveIrrigation([source, dest, solar, pump, tank, truck].filter(Boolean));
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [source, dest, solar, pump, tank, truck].filter(Boolean));
     await p.load();
     await p.transact(({ production, items }: any) => {
       items.splice(0);
@@ -167,7 +168,8 @@ test('pins and pickers share a live quote with exact shortages, storage and one 
     const buildings = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('building');
     const source = debug.placeBuildingNearPlayer('refinery_01', -14, -6);
     const destination = debug.placeBuildingNearPlayer('refinery_01', -14, -14);
-    await buildings.saveIrrigation([source, destination]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [source, destination]);
     return { source, destination };
   });
   await chooseOption(source, refineries.source);

@@ -28,7 +28,8 @@ for (const kind of ['pipe', 'wire'] as const)
       const supply = place(water ? 'water_extractor_01' : 'wind_turbine_01', 0, -7);
       const outlet = place(water ? 'moss_seeder_01' : 'water_extractor_01', 6, 13);
       if (water) place('wind_turbine_01', 8, -7);
-      await b.saveIrrigation(b.placedBuildings.map((s: any) => s.id));
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, b.placedBuildings.map((s: any) => s.id));
       await p.load();
       for (const id of ['iron', 'wire', 'regolith'])
         await inventory.addItem(inventory.currentPlayerId, productionItem(id, 40));

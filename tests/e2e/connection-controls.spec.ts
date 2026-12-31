@@ -36,14 +36,17 @@ async function inspectLine(page: Page, kind: string) {
     );
     const solar = build('solar_array_01', 8, -5),
       farm = build('hydroponics_01', -7, -5);
-    await b.saveIrrigation([supply, receiver, solar, farm]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [supply, receiver, solar, farm]);
     await p.load();
-    c.data.names[supply] = 'West';
-    c.data.names[receiver] = 'East';
-    if (kind === 'pipe') {
-      c.data.stored[receiver] = 10;
-      c.data.food = 0;
-    }
+    if (!(await c.edit((d: any) => {
+      d.names[supply] = 'West';
+      d.names[receiver] = 'East';
+      if (kind === 'pipe') {
+        d.stored[receiver] = 10;
+        d.food = 0;
+      }
+    }))) throw Error(c.message);
     if (
       !(await p.transact(({ production }: any) => {
         const line = {
@@ -74,7 +77,7 @@ async function inspectLine(page: Page, kind: string) {
       }))
     )
       throw Error(p.message);
-    if (kind === 'wire') m.toggleMachineEnabled(supply);
+    if (kind === 'wire') await m.toggleMachineEnabled(supply);
     const a = b.placedBuildings.find((s: any) => s.id === supply).position;
     const x = a.x + (kind === 'belt' ? 7.6 : 7),
       z = a.z + (kind === 'belt' ? 0.4 : 0);
@@ -233,7 +236,8 @@ test('inspect the rollers inside a factory and restart the selected belt', async
     const b = (await import(bp)).useBuildingStore(),
       p = (await import(pp)).useProductionStore();
     const id = w.__GAME_DEBUG__.placeBuildingNearPlayer('industrial_factory_01', 0, 1);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     const { bays, belts } = (await import(sp)).starterLine('wire');
     belts[0].off = true;

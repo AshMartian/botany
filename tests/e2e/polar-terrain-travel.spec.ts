@@ -1,3 +1,4 @@
+import { savedGameRecord } from './helpers/savedGame';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, travel, snapshot } from './helpers/excavatorReview';
@@ -85,17 +86,9 @@ for (const pole of ['north', 'south'] as const)
     expect(await snapshot(page)).toEqual(before);
     // The normal position saver must reflect longitude onto the other hemisphere.
     await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () => JSON.parse(localStorage.getItem('playerGlobalPosition') ?? 'null')?.position?.x
-          ),
-        { timeout: 15000 }
-      )
+      .poll(async () => (await savedGameRecord(page, 'playerGlobalPosition'))?.position?.x, { timeout: 15000 })
       .toBeGreaterThan(0.35);
-    const saved = await page.evaluate(() =>
-      JSON.parse(localStorage.getItem('playerGlobalPosition')!)
-    );
+    const saved = await savedGameRecord(page, 'playerGlobalPosition');
     expect(saved.position.x).toBeLessThan(0.65);
     await page.reload();
     if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();

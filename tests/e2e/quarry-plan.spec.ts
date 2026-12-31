@@ -67,19 +67,9 @@ test('plans a quarry in Manage, keeps cancel/failure safe, and resumes real terr
         z: site.position.z + origin.z,
       };
     }
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('game-buildings', 1);
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = () => reject(r.error);
-    });
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('placed-structures', 'readwrite');
-      for (const site of stores.get('building').placedBuildings)
-        tx.objectStore('placed-structures').put(JSON.parse(JSON.stringify(site)));
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    const fixture = '/scripts/qa/seed-sites.ts';
+    const { seedSites } = await import(fixture);
+    await seedSites(stores.get('building'), stores.get('building').placedBuildings.map((s: any) => s.id));
     return id;
   });
   await page.evaluate(

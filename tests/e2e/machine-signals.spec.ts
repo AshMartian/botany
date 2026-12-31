@@ -31,7 +31,8 @@ test('roof lights and upstream warning change back to live cargo without opening
       dst = place('replicator_01', 7, 12),
       solar = place('solar_array_01', 5, 27),
       store = place('storage_depot_01', -4, 30);
-    await b.saveIrrigation([src, dst, solar, store]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [src, dst, solar, store]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       production.units[src] = { stock: { regolith: 15 }, progress: 0, batches: 0 };
@@ -54,7 +55,7 @@ test('roof lights and upstream warning change back to live cargo without opening
       return '';
     });
     if (!ok) throw Error(p.message);
-    m.toggleMachineEnabled(src);
+    await m.toggleMachineEnabled(src);
     w.signals = { src, dst, solar, store, p, b, m, head };
   });
   const sample = () =>
@@ -101,9 +102,9 @@ test('roof lights and upstream warning change back to live cargo without opening
     });
   });
   await expect.poll(sample).toMatchObject({ warning: true, span: false });
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { m, src } = (window as any).signals;
-    m.toggleMachineEnabled(src);
+    await m.toggleMachineEnabled(src);
   });
   await expect.poll(sample).toMatchObject({ warning: false, arrows: 0, cargo: true });
   await expect

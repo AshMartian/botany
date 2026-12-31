@@ -17,7 +17,8 @@ async function openRooms(page: Page, dome: boolean, stock: Record<string, number
       if (!dome)
         b.placedBuildings.find((site: { id: string }) => site.id === id).floorPlan = preset;
       const depot = debug.placeBuildingNearPlayer('storage_depot_01', -15, 0);
-      await b.saveIrrigation([id, depot]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [id, depot]);
       const path = '/src/stores/productionStore.ts',
         model = '/src/models/machines/Production.ts';
       const production = (await import(path)).useProductionStore(),

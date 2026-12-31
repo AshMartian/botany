@@ -9,7 +9,7 @@ import { rendererInfo } from '../../scripts/bench/browser.mjs';
 async function durableExcavation(page: Page) {
   return page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('game-inventory', 3);
+      const request = indexedDB.open('game-inventory');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
@@ -175,13 +175,7 @@ test('@excavation saved CSG pit maps its exposed floor and survives observation 
     (production.groundSpent ??= {})[key] = 17;
     (production.groundCapacity ??= {})[key] = 48;
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('game-inventory', 3);
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('player-inventories'))
-          request.result.createObjectStore('player-inventories');
-        if (!request.result.objectStoreNames.contains('polar-deposits'))
-          request.result.createObjectStore('polar-deposits');
-      };
+      const request = indexedDB.open('game-inventory');
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });

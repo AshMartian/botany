@@ -1,3 +1,4 @@
+import { savedGameRecord } from './helpers/savedGame';
 import { expect, test, type Page } from '@playwright/test';
 
 async function start(page: Page) {
@@ -33,11 +34,8 @@ test('finishing a tracked quest in drone view clears tracking before turn-in and
   await page.getByTestId('quest-row-gather').click();
   await page.getByTestId('quest-track').click();
   await page.getByRole('button', { name: 'Close quest journal' }).click();
-  const savedTrack = () =>
-    page.evaluate(
-      () => JSON.parse(localStorage.getItem('terraform-guidance-v1') ?? '{}').trackedQuestId
-    );
-  expect(await savedTrack()).toBe('gather');
+  const savedTrack = async () => (await savedGameRecord(page, 'terraform-guidance-v1'))?.trackedQuestId;
+  await expect.poll(savedTrack).toBe('gather');
   await page.keyboard.press('KeyN');
   const drone = page.getByTestId('world-build-view');
   await expect(drone).toBeVisible();
@@ -163,7 +161,7 @@ test.describe('Touch notices', () => {
     const cards = await start(page);
     await page.evaluate(async () => {
       const path = '/src/stores/colonyStore.ts';
-      (await import(path)).useColonyStore().earn(10);
+      await (await import(path)).useColonyStore().earn(10);
     });
     const journal = page.getByTestId('quest-journal');
     for (const title of ['Level up', 'Unlocked']) {

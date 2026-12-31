@@ -33,7 +33,8 @@ test('Auto conveyor feeds a planetary receiver and leaves incompatible stock at 
     const source = game.placeBuildingNearPlayer('storage_depot_01', -8, 7);
     const receiver = game.placeBuildingNearPlayer('air_terminal_01', 5, 7);
     const generator = game.placeBuildingNearPlayer('wind_turbine_01', -8, -8);
-    await buildings.saveIrrigation([source, receiver, generator]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [source, receiver, generator]);
     await production.load();
     const saved = await production.transact(({ production: state }: any) => {
       state.units[source] = { stock: { iron: 3, wire: 2 }, batches: 0, progress: 0 };

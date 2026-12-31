@@ -16,15 +16,12 @@ test('phone touch movement, atlas pinch zoom, flood preview and landscape contro
       localStorage.setItem('terraform_together_player_id', 'mobile-navigation-fixture');
   });
   await page.goto('/');
+  await page.locator('.play .button').first().waitFor();
   // Isolated pre-Play catalog fixture: exactly the Replicator's3 Regolith cost.
   // This preserves the layout assertions on production without runtime store imports/grants.
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open('game-inventory', 3);
-      request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains('player-inventories')) request.result.createObjectStore('player-inventories');
-        if (!request.result.objectStoreNames.contains('polar-deposits')) request.result.createObjectStore('polar-deposits');
-      };
+      const request = indexedDB.open('game-inventory');
       request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
     });
     try {

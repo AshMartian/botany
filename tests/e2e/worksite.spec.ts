@@ -36,7 +36,8 @@ test('drop a blueprint and finish it with real Terr-D cargo across a reload', as
       factory: place('refinery_01', 12, 7),
       grid: place('solar_array_01', -20, -8),
     };
-    await b.saveIrrigation(Object.values(ids));
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, Object.values(ids));
     await p.load();
     // 4 ore to the Refinery, then 2 iron and 2 regolith to the site.
     const { productionItem } = await import(files[3]);

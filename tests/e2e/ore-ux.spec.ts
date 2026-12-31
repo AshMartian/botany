@@ -107,8 +107,9 @@ test('ore survey, saved assignments and optional pipeline remain reachable at ev
     site.anchorVersion = 2;
     site.surfaceFrameVersion = 2;
     site.globalPosition = { x: global.x, y: site.position.y, z: global.z };
-    await b.saveIrrigation([id]);
-    m.toggleMachineEnabled(id);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
+    await m.toggleMachineEnabled(id);
     await p.transact(({ production }: any) => {
       production.units[id] = { stock: { [chosen.deposit.itemId]: 32 }, batches: 0, progress: 0 };
       return '';

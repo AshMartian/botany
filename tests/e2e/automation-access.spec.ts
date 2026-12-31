@@ -129,7 +129,8 @@ test('dispatch four Iron Ore to Terr-B, refine two paid batches and preserve cus
     const a = debug.placeBuildingNearPlayer('storage_depot_01', -8, 7);
     const dest = debug.placeBuildingNearPlayer('replicator_01', 8, 7);
     const rover = debug.placeBuildingNearPlayer('hauler_01', -7, -3);
-    await b.saveIrrigation([a, dest, rover]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [a, dest, rover]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[a] = { stock: { iron_ore: 4 }, batches: 0, progress: 0 };
@@ -317,7 +318,8 @@ test.describe('touch dispatch', () => {
       const depot = debug.placeBuildingNearPlayer('storage_depot_01', 0, 4);
       const factory = debug.placeBuildingNearPlayer('industrial_factory_01', 15, 4);
       const truck = debug.placeBuildingNearPlayer('hauler_01', -4, -2);
-      await b.saveIrrigation([mine, depot, factory, truck]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [mine, depot, factory, truck]);
       await p.load();
       debug.openMachineMenu(truck, 'hauler_01');
       return { mine, depot, factory };

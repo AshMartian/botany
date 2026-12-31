@@ -11,7 +11,8 @@ test('gas routes backwards automatically and the player can save a direction loc
     const b = (await import(bp)).useBuildingStore(), p = (await import(pp)).useProductionStore(), model = await import(mp);
     const game = (window as any).__GAME_DEBUG__;
     const a = game.placeBuildingNearPlayer('storage_depot_01', -8, 9), j = game.placeBuildingNearPlayer('pipe_joint_01', 0, 9), receiver = game.placeBuildingNearPlayer('storage_depot_01', 8, 9), solar = game.placeBuildingNearPlayer('solar_array_01', 8, -6);
-    await b.saveIrrigation([a, j, receiver, solar]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [a, j, receiver, solar]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       const line = { kind: 'pipe', item: 'oxygen', bends: [], reserve: 0, paused: false, fast: false, sections: 1, progress: 0 };

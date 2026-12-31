@@ -24,7 +24,8 @@ async function arrive(page: Page) {
     const id = debug.placeBuildingNearPlayer('replicator_01', -0.5, 5),
       far = debug.placeBuildingNearPlayer('replicator_01', 14, 0.5),
       solar = debug.placeBuildingNearPlayer('solar_array_01', -10, -4);
-    await b.saveIrrigation([id, far, solar]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id, far, solar]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       // Wet recovery takes 15 Regolith and one Water. Leave the same two-unit gap on both machines.
@@ -173,9 +174,9 @@ test.describe('touch', () => {
     await arrive(page);
     const card = page.getByTestId('machine-glance');
     await expect(card).toContainText('Need 2 Regolith');
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const { id, m } = (window as any).walk;
-      m.toggleMachineEnabled(id);
+      await m.toggleMachineEnabled(id);
     });
     await expect(card).toContainText('Standby');
     const action = page.locator('.touch-interact').filter({ hasText: 'Enable' });

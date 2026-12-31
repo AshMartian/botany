@@ -74,19 +74,8 @@ test('backhoe executes separate shallow powered strokes, pauses and restores its
       };
     }
     // Persist the explicitly seeded engineering structures, without paying/claiming a build.
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('game-buildings', 1);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('placed-structures', 'readwrite');
-      for (const site of sites)
-        tx.objectStore('placed-structures').put(JSON.parse(JSON.stringify(site)));
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(stores.get('building'), sites.map((s: any) => s.id));
     const site = sites.find((s: any) => s.id === id),
       scene = window.scene,
       V = scene.activeCamera!.position.constructor as any;

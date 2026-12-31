@@ -64,11 +64,12 @@ test('Terr-C drains reachable veins of one selected resource without another ord
     } = pairs.filter((pair) => pair.distance > 4).sort((a, b) => a.distance - b.distance)[0];
     const spent = seams.find((row: any) => row !== a && row !== second);
     const id = debug.placeBuildingNearPlayer('excavator_01', x, z);
-    m.toggleMachineEnabled(id);
+    await m.toggleMachineEnabled(id);
     const wind = [-1, 1].map((sign) =>
       debug.placeBuildingNearPlayer('wind_turbine_01', x + sign * 10, z - 6)
     );
-    await b.saveIrrigation([id, ...wind]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id, ...wind]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       const ore = core.discoverOre(core.newOreState(), [a.d, second.d, spent.d]);

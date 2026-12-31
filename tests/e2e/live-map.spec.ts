@@ -40,29 +40,28 @@ test.afterEach(async ({ page }, info) => {
   await info.attach('failed-tile-state', { body: JSON.stringify(state), contentType: 'application/json' });
 });
 async function enter(page: Page, quality = 'low', ownedShovelFixture = false) {
+  if (ownedShovelFixture) {
+    await page.addInitScript(() => {
+      if (!localStorage.getItem('terraform_together_player_id'))
+        localStorage.setItem('terraform_together_player_id', 'live-map-owned-shovel-fixture');
+    });
+  }
   await page.goto(`/?quality=${quality}`);
   if (ownedShovelFixture) {
     await expect(page.locator('.play .button').first()).toBeVisible();
     await page.evaluate(async () => {
       if ((window as any).__GAME_DEBUG__?.getState().isPlayerSpawned)
         throw Error('Owned shovel fixture must be installed before Play.');
-      if ((await indexedDB.databases()).some((db) => db.name === 'game-inventory'))
-        throw Error('Refusing to overwrite an existing inventory fixture.');
       const playerId = 'live-map-owned-shovel-fixture';
-      localStorage.setItem('terraform_together_player_id', playerId);
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open('game-inventory', 3);
-        request.onupgradeneeded = () => {
-          request.result.createObjectStore('player-inventories');
-          request.result.createObjectStore('polar-deposits');
-        };
+        const request = indexedDB.open('game-inventory');
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
       });
       try {
         await new Promise<void>((resolve, reject) => {
           const tx = db.transaction('player-inventories', 'readwrite');
-          tx.objectStore('player-inventories').put(
+          tx.objectStore('player-inventories').add(
             [
               {
                 id: 'shovel',
@@ -321,7 +320,7 @@ async function shovelAim(page: Page) {
   return page.evaluate(() => {
     const w = window as any,
       camera = w.camera?.babylonCamera;
-    const playerId = localStorage.getItem('terraform_together_player_id');
+    const playerId = w.scene.meshes.find((mesh: any) => mesh.name.startsWith('playerFoot_'))?.name.slice('playerFoot_'.length);
     const foot = playerId && w.scene?.getMeshByName('playerFoot_' + playerId);
     const root = playerId && w.scene?.getMeshById('characterRoot_' + playerId);
     const hit = camera && w.terrainManager?.raycastTerrainFast(camera.getForwardRay(40), 40);

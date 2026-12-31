@@ -59,7 +59,8 @@ for (const screen of [
       const debug = (window as any).__GAME_DEBUG__;
       const id = debug.placeBuildingNearPlayer('replicator_01', -4, 8);
       const solar = debug.placeBuildingNearPlayer('solar_array_01', 6, 8);
-      await b.saveIrrigation([id, solar]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [id, solar]);
       return id;
     });
     await expect(panel.locator('.power-metric').first()).not.toContainText('0.0 kW');

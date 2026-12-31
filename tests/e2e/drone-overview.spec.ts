@@ -51,7 +51,8 @@ test('drone models and their labels share one inspection target as a colony grow
       site('tank', 'water_tank_01', 6, 4),
       site('solar', 'solar_array_01', -4, -5),
     ];
-    await b.saveIrrigation(['pump', 'tank', 'solar']);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, ['pump', 'tank', 'solar']);
     await p.load();
     const line = (kind: string, from: string, to: string) => ({
       id: kind,
@@ -163,10 +164,10 @@ test('drone models and their labels share one inspection target as a colony grow
   } else {
     const touch = await context.newCDPSession(page);
     const toggleTank = () =>
-      page.evaluate(() => {
+      page.evaluate(async () => {
         const stores = (document.querySelector('#app') as any).__vue_app__.config.globalProperties
           .$pinia._s;
-        stores.get('machine').toggleMachineEnabled('tank');
+        await stores.get('machine').toggleMachineEnabled('tank');
       });
     // Long names can wrap the route across two lines on a phone.
     await page.evaluate(() => {

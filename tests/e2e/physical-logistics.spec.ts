@@ -48,7 +48,8 @@ test('Terr-D drives around a building, retains cargo through travel/reload, and 
         z: site.position.z + origin.z,
       };
     }
-    await buildings.saveIrrigation(ids);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, ids);
     await production.load();
     await production.transact(({ production: data }: any) => {
       data.units[source] = { stock: { iron: 8 }, batches: 0, progress: 0 };
@@ -56,9 +57,8 @@ test('Terr-D drives around a building, retains cargo through travel/reload, and 
     });
     const well = buildings.placedBuildings.find((b: any) => b.id === pump),
       lens = colony.surveyWater(well.position);
-    colony.data.spent[lens.key] = lens.capacity - 3;
-    colony.save();
-    machines.toggleMachineEnabled(pump);
+    if (!(await colony.edit((d: any) => { d.spent[lens.key] = lens.capacity - 3; }))) throw Error(colony.message);
+    await machines.toggleMachineEnabled(pump);
     return {
       source,
       destination,

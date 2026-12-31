@@ -39,7 +39,8 @@ for (const screen of [
         p = (await import(pp)).useProductionStore(),
         pack = (await import(ip)).useInventoryStore();
       const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
-      await b.saveIrrigation([id]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [id]);
       await p.load();
       await p.transact(({ production }: any) => {
         production.units[id] = {
@@ -257,7 +258,8 @@ test.describe('native touch audit', () => {
         p = (await import(pp)).useProductionStore(),
         pack = (await import(ip)).useInventoryStore();
       const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
-      await b.saveIrrigation([id]);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, [id]);
       await p.load();
       await pack.addItem(pack.currentPlayerId, (await import(rp)).productionItem('iron', 2));
       (window as any).__inspectorFingerEvents = 0;
@@ -464,7 +466,8 @@ for (const profile of [
         const b = (await import(bp)).useBuildingStore(),
           p = (await import(pp)).useProductionStore();
         const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', 6, 7);
-        await b.saveIrrigation([id]);
+        const seedModule = '/scripts/qa/seed-sites.ts';
+        await (await import(seedModule)).seedSites(b, [id]);
         await p.load();
         (await import(mp)).useMachineStore().openMachine(id, 'replicator_01');
         return id;

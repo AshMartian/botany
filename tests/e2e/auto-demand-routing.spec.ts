@@ -18,7 +18,8 @@ test('shared storage feeds each Replicator only for its current order and stops 
     const wire = game.placeBuildingNearPlayer('replicator_01', -10, 8);
     const wafer = game.placeBuildingNearPlayer('replicator_01', 10, 8);
     const wind = game.placeBuildingNearPlayer('wind_turbine_01', -8, -8);
-    await buildings.saveIrrigation([source, wire, wafer, wind]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [source, wire, wafer, wind]);
     await p.load();
     const saved = await p.transact(({ production: state }: any) => {
       state.units[source] = { stock: { iron: 4, silicon: 4, regolith: 8 }, batches: 0, progress: 0 };

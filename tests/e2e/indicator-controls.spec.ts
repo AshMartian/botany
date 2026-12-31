@@ -24,7 +24,8 @@ async function spawn(page: Page, distance = 5) {
       m = (await import(mp)).useMachineStore(),
       inv = (await import(ip)).useInventoryStore();
     const id = w.__GAME_DEBUG__.placeBuildingNearPlayer('replicator_01', -0.4, distance);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     if (
       !(await p.transact(({ production }: any) => {

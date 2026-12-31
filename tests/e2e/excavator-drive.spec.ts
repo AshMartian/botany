@@ -35,7 +35,8 @@ test('drive one Terr-C, cancel, deploy from the drone, then continue at that anc
       s.globalPosition = worldPosition(s, origin);
       s.anchorVersion = 2;
     }
-    await buildings.saveIrrigation([id, power]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [id, power]);
     await production.transact(({ production }: any) => {
       const u = unitFor(production, id);
       u.stock = { regolith: 32 };

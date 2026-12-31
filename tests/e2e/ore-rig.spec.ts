@@ -46,7 +46,8 @@ test('Terr-C follows the physical ore bore and returns its load to the fixed doc
     const wind = [-1, 1].map((sign) =>
       debug.placeBuildingNearPlayer('wind_turbine_01', x - 7, z + sign * 11)
     );
-    await b.saveIrrigation([id, ...wind]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id, ...wind]);
     await p.load();
     const ok = await p.transact(({ production }: any) => {
       production.ore = core.discoverOre(core.newOreState(), [d]);

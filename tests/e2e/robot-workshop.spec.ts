@@ -297,7 +297,11 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
   await page.getByRole('button', { name: 'Load Terr-A Vermilion', exact: true }).click();
   await expect(core).toHaveValue('Standard');
   await expect.poll(weathered).toBe(false);
-  await page.evaluate(() => localStorage.setItem('terraform-colony-v1', JSON.stringify({ xp: 0 })));
+  const setUnlocks = (fields: typeof earned) => page.evaluate(async (fields) => {
+    const colony = (document.querySelector('#app') as any).__vue_app__.config.globalProperties.$pinia._s.get('colony');
+    if (!(await colony.edit((d: any) => { Object.assign(d, fields); }))) throw Error(colony.message);
+  }, fields);
+  await setUnlocks({ xp: 0, green: false, dug: false, landed: false });
   await openWorkshop(page);
   await expect(texture.locator('option[value=Honeycomb]')).toBeDisabled();
   await expect(core.locator('option:disabled')).toHaveCount(3);
@@ -312,10 +316,7 @@ test('quick favorites keep weathering and recover achievement parts when unlocke
   await expect(dust).toHaveValue('65');
   await expect(page.getByRole('dialog').getByRole('status')).toContainText('Locked modules');
   await expect.poll(tile).toBe('Terr-A Satin normal');
-  await page.evaluate(
-    (colony) => localStorage.setItem('terraform-colony-v1', JSON.stringify(colony)),
-    earned
-  );
+  await setUnlocks(earned);
   await openWorkshop(page);
   await load.click();
   await expect.poll(tile).toBe('Terr-A Honeycomb normal');

@@ -18,7 +18,8 @@ test('set a dry-only goal, queue two products and resume ore-first automation', 
       m = (await import(base + 'machineStore.ts')).useMachineStore(),
       pack = (await import(base + 'inventoryStore.ts')).useInventoryStore();
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('refinery_01', 6, 7);
-    await buildings.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [id]);
     await p.load();
     for (const [item, n] of [
       ['iron_ore', 2],

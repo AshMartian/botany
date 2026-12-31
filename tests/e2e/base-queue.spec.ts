@@ -27,7 +27,8 @@ test('plan a base, change priority and follow Terr-D from two ghosts to a live c
       production = (await import(p)).useProductionStore();
     const place = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer;
     const id = place('storage_depot_01', -15, 9);
-    await b.saveIrrigation([id, place('hauler_01', 0, 13), place('solar_array_01', 13, 13)]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id, place('hauler_01', 0, 13), place('solar_array_01', 13, 13)]);
     await production.load();
     return id;
   });

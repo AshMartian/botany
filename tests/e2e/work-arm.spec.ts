@@ -33,7 +33,8 @@ test('operate a bucket and advance an angled voxel bore one powered stroke at a 
       s.globalPosition = worldPosition(s, origin);
       s.anchorVersion = 2;
     }
-    await buildings.saveIrrigation([id, solar]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [id, solar]);
     w.readArm = () => ({
       stock: production.data.units[id]?.stock?.regolith ?? 0,
       cuts: Object.values(production.data.excavation?.patches ?? {})

@@ -77,7 +77,8 @@ test('build from storage250m away with empty and full unrelated packs, then relo
       surfaceFrameVersion: 2,
     };
     b.placedBuildings.push(site);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     await p.load();
     await p.transact((draft: any) => {
       draft.items = [];

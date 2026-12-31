@@ -33,9 +33,9 @@ test('available liquid agrees between tank console and both world sight gauges a
       y: site.position.y,
       z: site.position.z + origin.z,
     };
-    await b.saveIrrigation([id]);
-    c.data.stored[id] = 0;
-    c.save();
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
+    if (!(await c.edit((d: any) => { d.stored[id] = 0; }))) throw Error(c.message);
     return id;
   });
   const measured: any[] = [],
@@ -70,8 +70,7 @@ test('available liquid agrees between tank console and both world sight gauges a
       async ({ id, litres }) => {
         const cp = '/src/stores/colonyStore.ts',
           c = (await import(cp)).useColonyStore();
-        c.data.stored[id] = litres;
-        c.save();
+        if (!(await c.edit((d: any) => { d.stored[id] = litres; }))) throw Error(c.message);
       },
       { id, litres }
     );

@@ -28,7 +28,8 @@ test('trace a starved recipe in the world, restart its supply and see the actual
       dest = build('replicator_01', 9, 6),
       solar = build('solar_array_01', -9, -5),
       mine = build('excavator_01', 8, -5);
-    await b.saveIrrigation([source, dest, solar, mine]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [source, dest, solar, mine]);
     await p.load();
     // Exercise a three-unit shortage whatever the recipe costs this season.
     const recipes = '/src/models/machines/Production.ts';
@@ -52,7 +53,7 @@ test('trace a starved recipe in the world, restart its supply and see the actual
       return '';
     });
     if (!ok) throw Error(p.message);
-    m.toggleMachineEnabled(source);
+    await m.toggleMachineEnabled(source);
     return { source, dest, solar, mine };
   });
   await page.locator('#canvas').focus();
@@ -202,10 +203,13 @@ test('water indicators follow tank discharge against the drawn direction and sto
       tank = build('water_tank_01', 8, 4),
       solar = build('solar_array_01', 9, -6),
       farm = build('hydroponics_01', -6, -5);
-    await b.saveIrrigation([joint, tank, solar, farm]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [joint, tank, solar, farm]);
     await p.load();
-    c.data.stored[tank] = 10;
-    c.data.food = 0;
+    if (!(await c.edit((d: any) => {
+      d.stored[tank] = 10;
+      d.food = 0;
+    }))) throw Error(c.message);
     const ok = await p.transact(({ production }: any) => {
       const base = {
         kind: 'pipe',
@@ -241,7 +245,7 @@ test('water indicators follow tank discharge against the drawn direction and sto
   await expect(flow).toContainText('Water is moving back');
   await page.evaluate(async (id) => {
     const path = '/src/stores/machineStore.ts';
-    (await import(path)).useMachineStore().toggleMachineEnabled(id);
+    await (await import(path)).useMachineStore().toggleMachineEnabled(id);
   }, ids.farm);
   await expect(pipe).toContainText('No flow');
   await expect.poll(direction).toBe(0);

@@ -427,16 +427,14 @@ export async function runColonyScenario(scenario, options = {}) {
       waitUntil: 'domcontentloaded',
     });
     if (scenario.location) {
-      await page.evaluate(({ latitude, longitude }) => {
-        localStorage.setItem(
-          'playerGlobalPosition',
-          JSON.stringify({
-            position: {
-              x: (longitude + 180) / 360,
-              z: (90 - latitude) / 180,
-            },
-          })
-        );
+      // Boot imports legacy keys only once. Seed after hydration and
+      // before Play, through the same acknowledged position writer.
+      await page.locator('.play .button').first().waitFor();
+      await page.evaluate(async ({ latitude, longitude }) => {
+        const { saveRecord } = await import('/src/services/GameRecords.ts');
+        await saveRecord('playerGlobalPosition', {
+          position: { x: (longitude + 180) / 360, z: (90 - latitude) / 180 },
+        });
       }, scenario.location);
       log('seed-location', scenario.location);
     }
@@ -452,6 +450,7 @@ export async function runColonyScenario(scenario, options = {}) {
             const W = (await import('/src/models/terrain/WorldManager.ts')).default;
             const i = (await import('/src/stores/inventoryStore.ts')).useInventoryStore();
             const { productionItem } = await import('/src/models/machines/Production.ts');
+            const { seedSites } = await import('/scripts/qa/seed-sites.ts');
             const result = {};
             for (const site of layout) {
               if (!b.availableBlueprints.some((bp) => bp.id === site.blueprint))
@@ -476,9 +475,10 @@ export async function runColonyScenario(scenario, options = {}) {
               const global = W.toGlobal(v);
               placed.globalPosition = { x: global.x, y: global.y, z: global.z };
               placed.surfaceFrameVersion = 2;
+              placed.anchorVersion = 2;
               result[site.name] = id;
             }
-            await b.saveIrrigation(Object.values(result));
+            await seedSites(b, Object.values(result));
             for (const [item, quantity] of Object.entries(inventory)) {
               const added = await i.addItem(i.currentPlayerId, productionItem(item, quantity));
               if (added !== quantity) throw Error('Inventory capacity rejected grant ' + item);

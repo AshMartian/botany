@@ -11,7 +11,8 @@ test('building storage moves visible quantities and keeps the player clear of th
     const bp = '/src/stores/buildingStore.ts', mp = '/src/stores/machineStore.ts', pp = '/src/stores/productionStore.ts', ip = '/src/stores/inventoryStore.ts', rp = '/src/models/machines/Production.ts';
     const b = (await import(bp)).useBuildingStore(), m = (await import(mp)).useMachineStore(), p = (await import(pp)).useProductionStore(), inv = (await import(ip)).useInventoryStore();
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 6, 7);
-    await b.saveIrrigation([id]); await p.load();
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]); await p.load();
     await p.transact(({ production }: any) => { production.units[id] = { stock: { iron: 8 }, batches: 0, progress: 0 }; return ''; });
     await inv.addItem(inv.currentPlayerId, (await import(rp)).productionItem('iron', 10));
     (window as any).__storageGesture = { id, p, m, inv };

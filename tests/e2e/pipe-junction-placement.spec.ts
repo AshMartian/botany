@@ -27,7 +27,8 @@ async function setup(page: Page, mode: 'quick' | 'structure') {
       mode === 'quick' ? w.__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 2.4, -3) : '';
     const crossB =
       mode === 'quick' ? w.__GAME_DEBUG__.placeBuildingNearPlayer('storage_depot_01', 2.4, 19) : '';
-    await b.saveIrrigation([source, target, crossA, crossB]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [source, target, crossA, crossB].filter(Boolean));
     await p.load();
     await inv.addItem(inv.currentPlayerId, (await import(mp)).productionItem('iron', 30));
     await inv.addItem(inv.currentPlayerId, (await import(mp)).productionItem('wire', 30));
@@ -109,7 +110,8 @@ test('a selected extractor can join an existing pipe and cancellation preserves 
     const path = '/src/stores/buildingStore.ts';
     const b = (await import(path)).useBuildingStore();
     const id = (window as any).__GAME_DEBUG__.placeBuildingNearPlayer('water_extractor_01', -7, 1);
-    await b.saveIrrigation([id]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [id]);
     return id;
   });
   const ui = page.getByTestId('world-build-view');
@@ -382,7 +384,8 @@ test('walking junction shows the full price and connects the pipe after payment'
       z = aim.z - foot.z;
     const a = w.__GAME_DEBUG__.placeBuildingNearPlayer('water_extractor_01', x - 8, z);
     const d = w.__GAME_DEBUG__.placeBuildingNearPlayer('water_tank_01', x + 10, z);
-    await b.saveIrrigation([a, d]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [a, d]);
     await p.load();
     if (
       !(await plan.commitLine({

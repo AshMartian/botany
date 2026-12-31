@@ -10,7 +10,7 @@ test('XP strip, turn-in, progression and responsive quest groups', async ({ page
   await page.evaluate(async () => {
     const c = '/src/stores/colonyStore.ts',
       q = '/src/stores/questStore.ts';
-    (await import(c)).useColonyStore().earn(9);
+    await (await import(c)).useColonyStore().earn(9);
     (await import(q)).useQuestStore().completed = ['gather'];
   });
   const bar = page.getByTestId('xp-bar'),
@@ -128,7 +128,7 @@ test('notices stay clear of the hotbar and drone controls and expire independent
   await expect(page.getByTestId('world-build-view')).toBeVisible();
   await page.evaluate(async () => {
     const c = '/src/stores/colonyStore.ts';
-    (await import(c)).useColonyStore().earn(10);
+    await (await import(c)).useColonyStore().earn(10);
   });
   await expect(stack.locator('article')).toHaveCount(0);
   await expect(page.getByTestId('xp-flare')).toHaveCount(0);

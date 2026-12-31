@@ -108,10 +108,12 @@ test('drive a graded mine heading, hand over to guidance and ship a physical loa
       const { x, y, z } = site.globalPosition;
       site.globalPosition = { x, y, z };
     }
-    colony.data.levelCredit = (await model('ColonyLevels')).levelStart(7);
-    colony.data.names[truck] = 'Mule';
-    colony.data.names[depot] = 'Ridge stores';
-    colony.save();
+    const credit = (await model('ColonyLevels')).levelStart(7);
+    if (!(await colony.edit((d: any) => {
+      d.levelCredit = credit;
+      d.names[truck] = 'Mule';
+      d.names[depot] = 'Ridge stores';
+    }))) throw Error(colony.message);
     if (
       !(await p.transact((d: any) => {
         // Keep the active surface quarry behind the dock until installation.
@@ -139,19 +141,8 @@ test('drive a graded mine heading, hand over to guidance and ship a physical loa
       }))
     )
       throw Error(p.message);
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('game-buildings', 1);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('placed-structures', 'readwrite');
-      for (const site of buildings.placedBuildings)
-        tx.objectStore('placed-structures').put(JSON.parse(JSON.stringify(site)));
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-    db.close();
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, buildings.placedBuildings.map((s: any) => s.id));
     debug.openMachineMenu(id, 'excavator_01');
     return {
       id,
@@ -230,8 +221,8 @@ test('drive a graded mine heading, hand over to guidance and ship a physical loa
       const colony = (
         document.querySelector('#app') as any
       ).__vue_app__.config.globalProperties.$pinia._s.get('colony');
-      colony.data.levelCredit = (await import(path)).levelStart(8);
-      colony.save();
+      const credit = (await import(path)).levelStart(8);
+      if (!(await colony.edit((d: any) => { d.levelCredit = credit; }))) throw Error(colony.message);
     });
     await expect(starter.getByTestId('install-line')).toBeEnabled();
     await starter.scrollIntoViewIfNeeded();

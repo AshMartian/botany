@@ -28,7 +28,8 @@ test('Auto conveyor sends refinery silicon to a wafer Replicator without moving 
     const mill = game.placeBuildingNearPlayer('refinery_01', -7, 8);
     const bench = game.placeBuildingNearPlayer('replicator_01', 7, 8);
     const wind = game.placeBuildingNearPlayer('wind_turbine_01', -7, -7);
-    await buildings.saveIrrigation([mill, bench, wind]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, [mill, bench, wind]);
     await p.load();
     const saved = await p.transact(({ production: state }: any) => {
       state.units[mill] = {

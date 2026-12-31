@@ -87,10 +87,13 @@ test('manage two colonies on the far side of Mars without streaming their meshes
           placedByPlayerId: player.selfPlayerId,
         });
       }
-      colony.data.names[id + '-depot'] = name;
-      colony.data.names[id + '-truck'] = id === 'east' ? 'Terr-D 02' : 'Terr-D 01';
+      if (!(await colony.edit((d: any) => {
+        d.names[id + '-depot'] = name;
+        d.names[id + '-truck'] = id === 'east' ? 'Terr-D 02' : 'Terr-D 01';
+      }))) throw Error(colony.message);
     }
-    await buildings.saveIrrigation(buildings.placedBuildings.map((s: any) => s.id));
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(buildings, buildings.placedBuildings.map((s: any) => s.id));
     await production.transact(({ production: p }: any) => {
       p.quarries = { orders: [], proven: true };
       for (const { id } of camps) {

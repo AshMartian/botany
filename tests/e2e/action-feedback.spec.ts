@@ -29,7 +29,7 @@ async function aim(page: Page) {
     const w = window as any,
       id =
         w.__GAME_DEBUG__.getState().playerId ??
-        localStorage.getItem('terraform_together_player_id');
+        w.scene.meshes.find((mesh: any) => mesh.name.startsWith('playerFoot_'))?.name.slice('playerFoot_'.length);
     const foot = w.scene.getMeshByName('playerFoot_' + id),
       root = w.scene.getMeshById('characterRoot_' + id);
     const hit = w.terrainManager.raycastTerrainFast(w.camera.babylonCamera.getForwardRay(40), 40);

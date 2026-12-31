@@ -30,7 +30,8 @@ test('route and manage buildings on the live scene', async ({ page }, info) => {
     const pump = debug.placeBuildingNearPlayer('water_extractor_01', 6, -4);
     const tank = debug.placeBuildingNearPlayer('water_tank_01', 16, -4);
     const dome = debug.placeBuildingNearPlayer('habitat_dome_01', 0, 14);
-    await b.saveIrrigation([a, dest, solar, pump, tank, dome]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [a, dest, solar, pump, tank, dome]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[a] = { stock: { regolith: 5, wire: 12, iron: 12 }, batches: 0, progress: 0 };

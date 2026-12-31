@@ -25,7 +25,8 @@ test('recover trace metals, install one pylon battery and store grid surplus', a
       host = game.placeBuildingNearPlayer('power_pylon_01', 6, 7),
       store = game.placeBuildingNearPlayer('storage_depot_01', -7, -8),
       sun = game.placeBuildingNearPlayer('solar_array_01', 8, -8);
-    await b.saveIrrigation([mill, host, store, sun]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [mill, host, store, sun]);
     await p.load();
     const { unitFor } = await import(model);
     if (

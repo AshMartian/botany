@@ -54,9 +54,10 @@ for (const screen of [
         debug.placeBuildingNearPlayer('storage_depot_01', -12, 4),
         debug.placeBuildingNearPlayer('excavator_01', 0, 18),
       ];
-      await b.saveIrrigation(sites);
+      const seedModule = '/scripts/qa/seed-sites.ts';
+      await (await import(seedModule)).seedSites(b, sites);
       await p.load();
-      m.disabledBuildingIds[id] = true;
+      if (!(await m.toggleMachineEnabled(id, false))) throw Error('Standby setup failed');
       await p.transact(({ production }: any) => {
         production.units[id] = {
           stock: { iron: 12 },

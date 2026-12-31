@@ -56,7 +56,8 @@ test('construction supply and machine orders stay readable and reachable in four
     const storage = debug.placeBuildingNearPlayer('storage_depot_01', -6, 7),
       processor = debug.placeBuildingNearPlayer('replicator_01', 6, 7),
       rover = debug.placeBuildingNearPlayer('hauler_01', -7, -3);
-    await b.saveIrrigation([storage, processor, rover]);
+    const seedModule = '/scripts/qa/seed-sites.ts';
+    await (await import(seedModule)).seedSites(b, [storage, processor, rover]);
     await p.load();
     await p.transact(({ production }: any) => {
       production.units[storage] = { stock: { iron: 5, regolith: 2 }, batches: 0, progress: 0 };
@@ -70,8 +71,10 @@ test('construction supply and machine orders stay readable and reachable in four
       return '';
     });
     await pack.addItem(pack.currentPlayerId, (await import(itemp)).productionItem('regolith', 3));
-    colony.data.names[storage] =
-      'North Materials Storage with a deliberately long descriptive name for the receiving and construction district';
+    if (!(await colony.edit((d: any) => {
+      d.names[storage] =
+        'North Materials Storage with a deliberately long descriptive name for the receiving and construction district';
+    }))) throw Error(colony.message);
     b.enterWorldBuild(processor);
     return { storage, processor, rover };
   });
