@@ -38,6 +38,7 @@
     "sim:check": "node scripts/bench/check-sim-audit.mjs test-results/sim-audit.json",
     "test:release-qa": "playwright test --config playwright.release.config.ts",
     "qa:doctor": "node scripts/qa/doctor.mjs",
+    "qa:colony": "node scripts/playtest-colony.mjs",
     "qa:late-game": "node scripts/playtest-progression.mjs --until=late-game --video=true",
     "qa:score": "node scripts/qa/quality-score.mjs",
     "qa:clips": "node scripts/qa/clips.mjs",

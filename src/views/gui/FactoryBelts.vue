@@ -95,10 +95,10 @@ function suggest(a: number, b: number, id: string) {
       ><WorldBuildIcon name="belt" /> Internal belts · {{ BELT_SECONDS }} powered seconds per
       delivery · {{ BELT_KW }} kW each</strong
     >
-    <div class="example">
-      <span><ResourceItemIcon item="regolith" decorative />6 Regolith</span> → Mill × 2 →
-      <span><ResourceItemIcon item="iron" decorative />2 Iron</span> → Press × 1 →
-      <span><ResourceItemIcon item="wire" decorative />3 Wire</span>
+    <div class="example" v-if="!belts.length">
+      Example · Mill →
+      <span><ResourceItemIcon item="iron" decorative />Iron</span> → Press →
+      <span><ResourceItemIcon item="wire" decorative />Wire</span>
     </div>
     <small
       >Queue both machines. Connect another matching port to split or merge. Linked inputs use belts

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import {
   outstanding,
   progressOf,
@@ -15,7 +16,7 @@ import WorksiteMaterials from './WorksiteMaterials.vue';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { worksiteDelivery } from '@/models/machines/WorksiteDelivery';
 import { useMaterialStore } from '@/stores/materialStore';
-import { PRODUCTION_CYCLE_SECONDS, productionItem } from '@/models/machines/Production';
+import { productionItem } from '@/models/machines/Production';
 import { bayCatalog } from '@/models/machines/FactoryBays';
 import InfoTooltip from './InfoTooltip.vue';
 import { getItemDisplayName as name } from '@/models/inventory/ItemIconRegistry';
@@ -418,7 +419,7 @@ async function run(fn: () => Promise<boolean>) {
           v-if="s.progress"
           aria-label="Current batch"
           :value="s.progress"
-          :max="PRODUCTION_CYCLE_SECONDS"
+          :max="cycleSeconds(s.recipeId)"
         />
         <button
           v-if="

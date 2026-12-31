@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import { computed, ref } from 'vue';
 import type { ICraftingRecipe } from '@/models/building/CraftingRecipe';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
 import {
-  PRODUCTION_CYCLE_SECONDS,
   bufferCapacity,
   usedCapacity,
 } from '@/models/machines/Production';
@@ -128,7 +128,7 @@ function collect(id: string, quantity: number) {
   <section aria-label="Production machines" class="machines">
     <div class="line-heading">
       <b>{{ recipe.automationOnly ? 'Required machine' : 'Automate production' }}</b
-      ><small>{{ PRODUCTION_CYCLE_SECONDS }} s per batch at full speed</small>
+      ><small>{{ cycleSeconds(recipe.id) }} s per batch at full speed</small>
     </div>
     <article v-for="{ bp, bay, slots, local, placed } in routes" :key="bp.id">
       <button
@@ -199,7 +199,7 @@ function collect(id: string, quantity: number) {
         </div>
         <template v-if="slot.active && slot.order && slot.load">
           <progress
-            :max="PRODUCTION_CYCLE_SECONDS"
+            :max="cycleSeconds(recipe.id)"
             :value="slot.order.progress"
             :aria-label="recipe.name + ' batch progress'"
           />

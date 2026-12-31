@@ -61,6 +61,10 @@ it('funds and runs a job through normal inventory transfers, then restores and c
   expect(await production.transfer('refinery', 'iron', 1, 'withdraw')).toBe(true);
   expect(inventory.items[0].id).toBe('iron');
   expect(inventory.items[0].quantity).toBe(1);
+  expect(production.canDismantle('refinery')).toBe(false);
+  for (const id of ['silicon', 'aluminium']) {
+    expect(await production.transfer('refinery', id, 1, 'withdraw')).toBe(true);
+  }
   expect(production.canDismantle('refinery')).toBe(true);
 });
 it('rejects unavailable stock and full inventories without losing buffered output', async () => {

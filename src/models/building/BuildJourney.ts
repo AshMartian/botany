@@ -58,7 +58,7 @@ const firstTools =
 const hints: Record<string, string> = {
   replicator_01: firstTools,
   refinery_01:
-    'Choose Iron or Silicon. Load 2 matching ore, or 15 Regolith and 1 Water. Aluminium takes 8 Regolith. The internal RTG runs one batch every 20 seconds.',
+    'Load 2 ore for one metal, or use Regolith to recover four metals together. Dry Aluminium needs no water.',
   wind_turbine_01:
     'First external power: 4 Aluminium + 2 Wire make an Alternator at Terr-B. Blades and wiring use loose Iron and Regolith; no silicon or powered Terr-C needed.',
   solar_array_01:
@@ -140,7 +140,7 @@ const recipeHints: Record<string, string> = {
   craft_auger:
     'Level 3 · Electronic auger build at Terr-B. Keep the shovel for precise surface work.',
   recover_aluminium:
-    '8 Regolith makes 1 Aluminium at Terr-B without water or an external grid. Surface aluminium saves digging.',
+    '8 Regolith at the Refinery starts dry recovery. Collect surface Aluminium to save digging.',
   craft_alternator:
     '4 Aluminium + 2 Wire at Terr-B. Wind power uses this instead of a silicon-based Power Core.',
   craft_scanner:
@@ -168,7 +168,7 @@ export function recipeJourney(recipe: ICraftingRecipe) {
     return {
       stage: 7,
       label: 'Wet recovery fallback',
-      hint: 'Consumes 15 Regolith + 1 Water per metal. Surveyed ore refining is water-free.',
+      hint: '15 Regolith and 1 Water recover mixed metals. Ore saves water.',
     };
   const group = recipeGroups.findIndex((ids) => ids.includes(recipe.id));
   return {

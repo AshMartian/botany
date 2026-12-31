@@ -265,3 +265,18 @@ it('maps tapped and dragged floor points to metres without moving a running mach
   expect(view.queryByTestId('factory-move')).toBeNull();
   expect(move).toHaveBeenCalledTimes(1);
 });
+
+it('keeps a collected trace product accessible between lithium thresholds', async () => {
+  const p = useProductionStore();
+  const unit = unitFor(p.data, site.id);
+  unit.bays = emptyBays();
+  unit.bays[0] = { kind: 'mill', recipeId: 'refine_iron', batches: 0, progress: 0 };
+  unit.stock.lithium = 1;
+  unit.residue = { iron: 240000, silicon: 509000, aluminium: 246400, lithium: 5 };
+  const transfer = vi.spyOn(p, 'transfer').mockResolvedValue(true);
+  const view = render(WorldStation, { props: { site } });
+  const collect = view.getByTestId('factory-collect-lithium');
+  expect(collect.parentElement?.textContent).toContain('Partial · 1 here');
+  await fireEvent.click(collect);
+  expect(transfer).toHaveBeenCalledWith(site.id, 'lithium', 1, 'withdraw');
+});

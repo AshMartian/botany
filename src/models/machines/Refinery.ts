@@ -1,10 +1,10 @@
+import { metals, type Metal } from './RegolithRecovery';
 import { CraftingRegistry, isRefineryRecipe } from '../building/CraftingRecipe';
 import { scheduleOrders } from './ProcessorQueue';
 import type { ProductionUnit } from './Production';
 
 export const REFINERY = 'refinery_01';
-export const metals = ['iron', 'silicon', 'aluminium', 'lithium'] as const;
-export type Metal = (typeof metals)[number];
+export { metals, type Metal } from './RegolithRecovery';
 export interface RefinerySettings {
   goal: Metal;
   auto: boolean;
@@ -85,6 +85,9 @@ export function prepareProcessor(unit: ProductionUnit, refinery: boolean) {
   if (refinery && unit.recipeId && isRefineryRecipe(unit.recipeId)) {
     const metal = CraftingRegistry.getById(unit.recipeId)!.outputItemId as Metal;
     const ore = metal === 'iron' ? 'iron_ore' : 'silica_ore';
+    // A committed wet order promises all of its primary and secondary
+    // products. Newly arrived ore is eligible again in Auto.
+    if (!unit.automatic && settings.allowRegolith && isWetFallback(unit.recipeId)) return;
     // A finite order owns its selected input while deliveries are incomplete.
     // Otherwise an empty wet order changes to ore and never requests its feed.
     // Switch only when a complete alternative is available, or the player

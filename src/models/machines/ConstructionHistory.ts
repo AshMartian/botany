@@ -121,6 +121,7 @@ export function buildUndoIssue(state: ProductionState, id: string) {
     unit.progress ||
     unit.upcoming?.length ||
     unit.repeatRecipe ||
+    unit.residue ||
     unit.produced ||
     unit.cargo ||
     unit.bays?.some(Boolean) ||
