@@ -55,6 +55,7 @@ it('dispatches all retained flight actions against the explicit selected factory
   const view = render(BuildingProductionStatus, {
     props: { site: { ...base, blueprintId: 'industrial_factory_01' } },
   });
+  await fireEvent.click(view.getByText(/District drones/));
   await fireEvent.click(view.getByRole('button', { name: 'Produce methalox' }));
   await fireEvent.click(view.getByRole('button', { name: /Use stored gases/ }));
   await fireEvent.click(view.getByRole('button', { name: 'Enable flights' }));

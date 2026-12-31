@@ -1,7 +1,7 @@
-import { PRODUCTION_CYCLE_SECONDS } from './ProcessorQueue';
+import { cycleSeconds } from './ProcessorQueue';
 import { validSplit, type Split } from './BranchFlow';
 import {
-  recipeOutputs,
+  possibleOutputs,
   CraftingRegistry,
   recipeFitsProcessor,
   type ICraftingRecipe,
@@ -61,7 +61,7 @@ export function validUpcoming(
             (!kind &&
               Number.isFinite(job.progress) &&
               job.progress >= 0 &&
-              job.progress < PRODUCTION_CYCLE_SECONDS)) &&
+              job.progress < cycleSeconds(job.recipeId))) &&
           Number.isInteger(job.batches) &&
           job.batches >= 1 &&
           job.batches <= 100 &&
@@ -184,7 +184,7 @@ export function beltItems(bays: Slots, from: number, to: number): string[] {
     return [];
   const src = bays[from],
     dst = bays[to];
-  const outputs = src ? recipesFor(src).flatMap((r) => Object.keys(recipeOutputs(r))) : null;
+  const outputs = src ? recipesFor(src).flatMap((r) => Object.keys(possibleOutputs(r))) : null;
   const accepted = dst ? recipesFor(dst).flatMap(inputs) : null;
   return [
     ...new Set(outputs?.filter((id) => !accepted || accepted.includes(id)) ?? accepted ?? []),
@@ -198,7 +198,7 @@ export function recipeFitsBelts(
 ) {
   return belts.every(
     (b) =>
-      (b.from !== index || Object.hasOwn(recipeOutputs(recipe), b.item)) &&
+      (b.from !== index || Object.hasOwn(possibleOutputs(recipe), b.item)) &&
       (b.to !== index || inputs(recipe).includes(b.item))
   );
 }
@@ -246,7 +246,7 @@ function validCargo(bays: Slots, belt: FactoryBelt): boolean {
   return CraftingRegistry.getAllRecipes().some((recipe) =>
     source
       ? recipeFitsBay(recipe, source.kind) &&
-        (recipeOutputs(recipe)[belt.item] ?? 0) >= cargo.quantity
+        (possibleOutputs(recipe)[belt.item] ?? 0) >= cargo.quantity
       : recipeFitsBay(recipe, target?.kind) &&
         Object.entries(recipe.inputs).some(
           ([name, q]) => ingredientId(name) === belt.item && q >= cargo.quantity
@@ -283,7 +283,7 @@ export function validBays(
       bay.batches > 100 ||
       !Number.isFinite(bay.progress) ||
       bay.progress < 0 ||
-      bay.progress >= cycle ||
+      bay.progress >= cycleSeconds(bay.recipeId, cycle) ||
       (bay.batches === 0 && bay.progress !== 0) ||
       (bay.status !== undefined && typeof bay.status !== 'string')
     )

@@ -589,13 +589,11 @@ it('meters three litres for lithium across reload without draining a reserve or 
   await p.tick();
   expect(p.data.units.plant.stock.water).toBe(3);
   expect(useColonyStore().data.stored.tank).toBe(1);
-  for (let i = 0; i < 24; i++) await p.tick();
+  for (let i = 0; i < 60; i++) await p.tick();
   expect(p.data.units.plant.stock).toEqual({
     regolith: 0,
     water: 0,
-    iron: 17,
-    silicon: 1,
-    lithium: 1,
+    iron: 19, silicon: 4, aluminium: 5, lithium: 1,
   });
   expect(useColonyStore().data.stored.tank).toBe(1);
 });

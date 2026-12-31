@@ -251,6 +251,7 @@ export function debitConstructionMaterials(
     if (
       kit.condition !== undefined ||
       kit.energyWh !== undefined ||
+      kit.residue ||
       kit.reserveKwh !== undefined ||
       kit.expanded ||
       kit.chargeKwh !== undefined
@@ -258,6 +259,7 @@ export function debitConstructionMaterials(
       const unit = unitFor(draft.production, identity.id);
       if (kit.condition !== undefined) unit.condition = kit.condition;
       if (kit.energyWh !== undefined) unit.energyWh = kit.energyWh;
+      if (kit.residue) unit.residue = { ...kit.residue };
       if (kit.reserveKwh !== undefined) unit.reserveKwh = kit.reserveKwh;
       if (kit.expanded) {
         unit.expanded = true;

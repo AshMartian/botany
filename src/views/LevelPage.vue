@@ -91,6 +91,25 @@
   overflow: hidden;
 }
 
+/* The touch belt and XP target share the bottom edge between the thumb controls. */
+@media (pointer: coarse) {
+  #level {
+    --belt-edge: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --belt-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  #level {
+    --belt-edge: calc(130px + max(12px, env(safe-area-inset-left), env(safe-area-inset-right)));
+  }
+  #level:has(.water-legend.field) {
+    /* Reserve the middle of the top row for scanner readings above its controls. */
+    --survey-right: calc(164px + max(12px, env(safe-area-inset-right)));
+    --survey-room: calc(100vw - var(--survey-right) - max(12px, env(safe-area-inset-left)) - 8px);
+    --survey-quest-width: clamp(128px, var(--survey-room) - 290px, 310px);
+  }
+}
+
 #loading_overlay {
   background: -webkit-gradient(linear, left top, left bottom, from(#035161), to(#010024));
   background: -webkit-linear-gradient(top, #035161 0, #010024 100%);

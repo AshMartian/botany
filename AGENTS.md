@@ -1,5 +1,7 @@
 Treat RESOURCE_INDEX.md as your baseline, not a CAGE. Before building any new system, check the index and read only the 1 to 3 relevant files/sections for the task. If a local resource is outdated, weak, or you know a better approach or open-source tool online, don't force the local file. Pitch the upgrade first, then write code.
 
+For gameplay feature acceptance or strategy experiments, follow [the one-agent playtesting standard](docs/AGENT_PLAYTESTING.md). One QA owner selects the site, tests layouts and distances, inspects the live 3D colony, plays through normal controls, and records outcomes and reload evidence. Keep prepared fixtures distinct from funded fresh-save strategy claims.
+
 ## Ship a verified local game on Ashbox
 
 - The canonical checkout is `/mnt/sammy/code/Terraform-Together`. **Local main** is the only release source for https://ashbox.tailb01c12.ts.net:4175/. A commit in a separate clone, GitHub push, Vite preview or old `ipad-release` branch does not publish here.

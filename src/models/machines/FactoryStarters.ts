@@ -1,4 +1,5 @@
-import { CraftingRegistry } from '@/models/building/CraftingRecipe';
+import { recoverSoil, type Residue } from './RegolithRecovery';
+import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
 import { defaultPose } from '@/models/building/FactoryLayout';
 import {
   bayCatalog,
@@ -15,7 +16,7 @@ import { borerParts, BORER_RECIPE } from './BorerCrafting';
 // Order from raw inputs to final output. Omitting a destination releases the
 // output to shared stock. Each inlet consumes from either a belt or shared
 // stock, exactly as in advanceProduction.
-type Stage = readonly [mount: number, recipe: string, destination?: number];
+type Stage = readonly [mount: number, recipe: string, destination?: number | readonly number[]];
 const plans = {
   wire: [
     [0, 'refine_iron', 3],
@@ -30,9 +31,8 @@ const plans = {
     [3, 'craft_wire'],
   ],
   both: [
-    [0, 'refine_iron', 3],
+    [0, 'refine_iron', [3, 4]],
     [3, 'craft_wire'],
-    [1, 'refine_silicon', 4],
     [4, 'craft_silicon_wafer'],
   ],
   borer: [
@@ -50,14 +50,15 @@ export const starterNames: Record<FactoryStarter, string> = {
   both: 'Wire + wafers · wet regolith',
   borer: 'TBM-1 · Tunnel Borer Kit',
 };
-export function starterLine(id: FactoryStarter, expanded = false) {
+export function starterLine(id: FactoryStarter, expanded = false, residue?: Residue) {
   if (!Object.prototype.hasOwnProperty.call(plans, id)) throw Error('Choose a production line.');
   const stages: readonly Stage[] = plans[id];
   const bays = emptyBays(expanded),
     belts: FactoryBelt[] = [];
   const cost: Record<string, number> = {},
     inputs: Record<string, number> = {},
-    outputs: Record<string, number> = {};
+    outputs: Record<string, number> = {},
+    staged: Record<string, number> = {};
   let power = 0,
     level = 1;
   const add = (totals: Record<string, number>, parts: Record<string, number>, multiple = 1) => {
@@ -68,19 +69,22 @@ export function starterLine(id: FactoryStarter, expanded = false) {
   for (const [i, recipeId, to] of [...stages].reverse()) {
     const recipe = CraftingRegistry.getById(recipeId);
     if (!recipe || bays[i]) throw Error('Check the production line layout.');
-    const item = recipe.outputItemId;
+    const products = recipeOutputs(recipe);
     let batches = 1;
     if (to !== undefined) {
-      const receiver = bays[to];
-      const target = CraftingRegistry.getById(receiver?.recipeId ?? '');
-      const required =
-        target && Object.entries(target.inputs).find(([name]) => ingredientId(name) === item)?.[1];
-      if (!receiver || !required) throw Error('Check the receiving recipe.');
-      batches = Math.ceil((required * receiver.batches) / recipe.outputQuantity);
-      belts.unshift({ from: i, to, item });
-      add(cost, BELT_COST);
-      power += BELT_KW;
-    } else outputs[item] = (outputs[item] ?? 0) + recipe.outputQuantity;
+      for (const dest of typeof to === 'number' ? [to] : to) {
+        const receiver = bays[dest];
+        const target = CraftingRegistry.getById(receiver?.recipeId ?? '');
+        const feed =
+          target && Object.entries(target.inputs).find(([name]) => products[ingredientId(name)]);
+        if (!receiver || !feed) throw Error('Check the receiving recipe.');
+        const item = ingredientId(feed[0]);
+        batches = Math.max(batches, Math.ceil((feed[1] * receiver.batches) / products[item]));
+        belts.unshift({ from: i, to: dest, item });
+        add(cost, BELT_COST);
+        power += BELT_KW;
+      }
+    }
     const kind = bayForRecipe(recipeId);
     bays[i] = {
       kind,
@@ -94,10 +98,30 @@ export function starterLine(id: FactoryStarter, expanded = false) {
     level = Math.max(recipe.level ?? 1, level);
     power += recipe.batchPowerKw ?? BAY_KW[kind];
   }
-  for (const [i, recipeId] of stages) {
+  // Count all products of the shared separator, less the primary goods
+  // routed straight to the next bay. Surplus stays in the factory.
+  let carry = residue;
+  for (const [i, recipeId, to] of stages) {
     const recipe = CraftingRegistry.getById(recipeId);
     const bay = bays[i];
     if (!bay || !recipe) throw Error('Production recipe unavailable.');
+    const recovery = recoverSoil(recipeId, carry, bay.batches);
+    if (recovery) carry = recovery.residue;
+    if (to === undefined) add(outputs, recipeOutputs(recipe), bay.batches);
+    else if (recovery) {
+      for (const [item, count] of Object.entries(recovery.outputs)) {
+        const link = belts.find((b) => b.from === i && b.item === item);
+        if (!link) add(outputs, { [item]: count });
+        else {
+          const receiver = bays[link.to];
+          const next = CraftingRegistry.getById(receiver?.recipeId ?? '');
+          const feed =
+            next && Object.entries(next.inputs).find(([name]) => ingredientId(name) === item);
+          if (receiver && feed && count > feed[1] * receiver.batches)
+            staged[item] = count - feed[1] * receiver.batches;
+        }
+      }
+    }
     for (const [name, quantity] of Object.entries(recipe.inputs)) {
       if (!belts.some((b) => b.to === i && b.item === ingredientId(name)))
         add(inputs, { [name]: quantity }, bay.batches);
@@ -107,5 +131,5 @@ export function starterLine(id: FactoryStarter, expanded = false) {
     const error = beltError(bays, belts.slice(0, i), belt.from, belt.to, belt.item);
     if (error) throw Error(error);
   }
-  return { bays, belts, cost, inputs, outputs, power, level };
+  return { bays, belts, cost, inputs, outputs, staged, power, level };
 }

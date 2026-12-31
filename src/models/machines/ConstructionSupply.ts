@@ -230,9 +230,15 @@ export function constructionSupply(
     }
   }
   const relevant = new Set(Object.keys(needs).filter((id) => (available[id] ?? 0) < needs[id]));
+  // A spare metal is useful, but must not pull an unrelated queued line's
+  // entire input debt into a bill already covered by the primary supplier.
+  const primary: Stock = {};
+  for (const step of steps) add(primary, step.item, step.amount);
   const touches = (step: SupplyStep) => {
     const recipe = CraftingRegistry.getById(step.recipeId);
-    return !!recipe && Object.keys(recipeOutputs(recipe)).some((id) => relevant.has(id));
+    return !!recipe && Object.keys(recipeOutputs(recipe)).some((id) =>
+      relevant.has(id) && (step.item === id || !normalized[id] ||
+        (primary[id] ?? 0) + (available[id] ?? 0) < normalized[id]));
   };
   // Follow existing orders before expanding new work. Only their related shared
   // inputs need replenishing; a remote/unrelated order must not enlarge this bill.
@@ -294,7 +300,7 @@ export function constructionSupply(
       }
       if (!t.bay) return [{ t, rank: line && t.site.blueprintId === 'replicator_01' ? -1 : 1 }];
       if (t.bay.kind !== kind || !recipeFitsBelts(recipe, t.index, belts)) return [];
-      const output = belts.filter((b) => b.from === t.index);
+      const output = belts.filter((b) => b.from === t.index && b.item === item);
       const through = output.some(
         (b) =>
           !b.off &&

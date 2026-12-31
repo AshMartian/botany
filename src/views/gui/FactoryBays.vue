@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
+import { recoverSoil } from '@/models/machines/RegolithRecovery';
 import { machineSectionTarget } from './hubNavigation';
 import { BORER_RECIPE } from '@/models/machines/BorerCrafting';
 import { useBuildingInspectorStore } from '@/stores/buildingInspectorStore';
@@ -34,12 +36,7 @@ import {
   recipeFitsBelts,
 } from '@/models/machines/FactoryBays';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
-import {
-  bufferCapacity,
-  PRODUCTION_CYCLE_SECONDS,
-  recipeInputs,
-  usedCapacity,
-} from '@/models/machines/Production';
+import { bufferCapacity, recipeInputs, usedCapacity } from '@/models/machines/Production';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
@@ -65,22 +62,27 @@ const entry = useBuildingStore().worldBuild;
 const focusBelt = entry?.focusId === props.siteId ? entry.floorBelt : undefined;
 const editing = ref(retained?.editing ?? !!focusBelt);
 const starter = ref<FactoryStarter>(retained?.starter ?? 'ore');
-const line = computed(() => starterLine(starter.value, expanded.value));
+const line = computed(() => starterLine(starter.value, expanded.value, unit.value?.residue));
 const quantities = (record: Record<string, number>, byId = false) =>
   Object.entries(record)
     .map(([id, q]) => q + ' ' + (byId ? name(id) : id))
     .join(' + ');
 const starterOptions = computed<IconSelectOption[]>(() =>
   (Object.keys(starterNames) as FactoryStarter[]).map((value) => {
-    const plan = starterLine(value, expanded.value);
+    const plan = starterLine(value, expanded.value, unit.value?.residue);
     return {
       value,
       label: starterNames[value],
-      item: Object.keys(plan.outputs)[0],
-      description:
-        value === 'borer'
-          ? `${plan.bays.filter(Boolean).length} bays · ${plan.belts.length} belts · ${plan.power} kW · Level ${plan.level}`
-          : `${quantities(plan.inputs)} → ${quantities(plan.outputs, true)} · ${plan.power} kW · Level ${plan.level}`,
+      item: plan.outputs.wire
+        ? 'wire'
+        : value === 'wafer'
+          ? 'silicon_wafer'
+          : Object.keys(plan.outputs)[0],
+      description: [
+        value === 'ore' ? quantities(plan.inputs) : plan.bays.filter(Boolean).length + ' machines',
+        plan.belts.length === 1 ? '1 belt' : plan.belts.length + ' belts',
+        plan.power + ' kW',
+      ].join(' · '),
     };
   })
 );
@@ -157,7 +159,7 @@ const recipeOptions = computed<IconSelectOption[]>(() =>
     value: r.id,
     label: r.name,
     item: r.outputItemId,
-    description: `${quantities(recipeInputs(r.id), true)} → ${quantities(recipeOutputs(r), true)}${
+    description: `${quantities(recipeInputs(r.id), true)} → ${quantities(recoverSoil(r.id, unit.value?.residue)?.outputs ?? recipeOutputs(r), true)}${
       (r.level ?? 1) > colony.level
         ? ' · Requires level ' + r.level
         : !recipeFitsBelts(r, index.value, belts.value)
@@ -168,19 +170,21 @@ const recipeOptions = computed<IconSelectOption[]>(() =>
   }))
 );
 const recipe = computed(() => recipes.value.find((r) => r.id === recipeId.value));
-const outputs = computed(() =>
-  !recipe.value
-    ? []
-    : Object.entries(recipeOutputs(recipe.value)).map(([item, quantity]) => {
-        const outlets = belts.value.filter((b) => b.from === index.value && b.item === item);
-        return {
-          item,
-          quantity,
-          outlets,
-          buffered: !outlets.length || outlets.some((b) => b.to === -1),
-        };
-      })
-);
+const recovery = computed(() => recipe.value && recoverSoil(recipe.value.id, unit.value?.residue));
+const outputs = computed(() => {
+  if (!recipe.value) return [];
+  const due = recovery.value?.outputs ?? recipeOutputs(recipe.value);
+  return Object.keys(recovery.value?.possible ?? due).map((item) => {
+    const quantity = due[item] ?? 0;
+    const outlets = belts.value.filter((b) => b.from === index.value && b.item === item);
+    return {
+      item,
+      quantity,
+      outlets,
+      buffered: !outlets.length || outlets.some((b) => b.to === -1),
+    };
+  });
+});
 const compatible = computed(
   () => !!recipe.value && recipeFitsBelts(recipe.value, index.value, belts.value)
 );
@@ -390,15 +394,17 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
           power by wire.
         </p>
       </template>
-      <p v-else>
-        <b>{{ quantities(line.inputs) }}</b> → Mill → Press →
-        <b>{{ quantities(line.outputs, true) }}</b>
-      </p>
-      <p v-if="starter !== 'borer'">
-        Install {{ line.bays.filter(Boolean).length }} machines and {{ line.belts.length }}
-        {{ line.belts.length === 1 ? 'belt' : 'belts' }}. Queue one run. Needs {{ line.power }} kW
-        while working.
-      </p>
+      <template v-else>
+        <p>
+          Load · <b>{{ quantities(line.inputs) }}</b>
+        </p>
+        <p>
+          Collect · <b>{{ quantities(line.outputs, true) }}</b>
+        </p>
+        <p v-if="Object.keys(line.staged).length">
+          {{ quantities(line.staged, true) }} stays on the line
+        </p>
+      </template>
       <p>Build cost · {{ quantities(line.cost) }}</p>
       <p v-if="line.level > colony.level">Reach level {{ line.level }} first.</p>
       <p v-else-if="Object.keys(missing).length" class="short">Missing {{ quantities(missing) }}</p>
@@ -469,7 +475,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
           <progress
             v-if="bay?.batches"
             :value="bay.progress"
-            :max="PRODUCTION_CYCLE_SECONDS"
+            :max="cycleSeconds(bay.recipeId)"
             aria-label="Current batch"
           />
         </button>
@@ -577,8 +583,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
         <div class="bar">
           <span
             >{{ BAY_KW[selected.kind] }} kW ·
-            {{ ((BAY_KW[selected.kind] * PRODUCTION_CYCLE_SECONDS) / 3600).toFixed(3) }} kWh / batch
-            ·
+            {{ ((BAY_KW[selected.kind] * cycleSeconds(recipeId)) / 3600).toFixed(3) }} kWh / batch ·
             {{
               selected.off
                 ? 'Off'
@@ -637,10 +642,10 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
               aria-label="Batch progress"
               data-testid="factory-progress"
               :value="selected.progress"
-              :max="PRODUCTION_CYCLE_SECONDS"
+              :max="cycleSeconds(recipeId)"
             />
             <small
-              >{{ selected.progress.toFixed(1) }} / {{ PRODUCTION_CYCLE_SECONDS }} powered
+              >{{ selected.progress.toFixed(1) }} / {{ cycleSeconds(recipeId) }} powered
               seconds</small
             >
           </div>
@@ -663,18 +668,18 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
           →
           {{
             quantities(
-              Object.fromEntries(outputs.map((o) => [o.item, o.quantity * batches])),
+              recoverSoil(recipe.id, unit?.residue, batches)?.outputs ??
+                Object.fromEntries(outputs.map((o) => [o.item, o.quantity * batches])),
               true
             )
-          }}. Each batch needs {{ PRODUCTION_CYCLE_SECONDS }} powered seconds; missing inputs wait
-          safely.
+          }}.
         </small>
         <small class="short" v-if="recipe && !compatible"
           >Choose a recipe matching your belts or disconnect them in the floor editor.</small
         >
         <template v-if="recipe">
           <small
-            >Per batch · {{ PRODUCTION_CYCLE_SECONDS }} powered seconds ·
+            >Per batch · {{ cycleSeconds(recipeId) }} powered seconds ·
             {{
               inputs.some((input) => input.inlet) ? 'linked inputs use belts' : 'from shared stock'
             }}</small
@@ -723,8 +728,8 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
             :data-output="output.item"
           >
             <span
-              ><ResourceItemIcon :item="output.item" decorative />{{ output.quantity }}
-              {{ name(output.item) }} ·
+              ><ResourceItemIcon :item="output.item" decorative />{{ name(output.item) }} ·
+              {{ output.quantity ? 'Next +' + output.quantity : 'Partial' }} ·
               {{
                 output.outlets.length
                   ? '→ ' +
@@ -854,6 +859,9 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
   width: 24px;
   height: 24px;
 }
+.starter :deep(.select-label) {
+  display: none;
+}
 .starter summary {
   min-height: 44px;
   box-sizing: border-box;
@@ -863,7 +871,7 @@ function move(item: string, quantity: number, direction: 'deposit' | 'withdraw')
   font-weight: 650;
 }
 .starter button {
-  width: 100%;
+  width: fit-content;
   margin-bottom: 10px;
   min-height: 44px;
 }

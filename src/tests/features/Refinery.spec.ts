@@ -43,11 +43,25 @@ it('spends ore first, retains partial work through standby and reload, then uses
   f.tick(2);
   f.mill().stock.silica_ore = 2;
   f.tick(18);
-  expect(f.mill().stock).toEqual({ silica_ore: 2, silicon: 2, regolith: 15, water: 1 });
+  expect(f.mill().stock).toEqual({
+    silica_ore: 2,
+    silicon: 2,
+    iron: 1,
+    aluminium: 1,
+    regolith: 15,
+    water: 1,
+  });
   f.mill().refinery!.allowRegolith = false;
   f.tick(60);
   f.reload();
-  expect(f.mill().stock).toEqual({ silica_ore: 0, silicon: 3, regolith: 15, water: 1 });
+  expect(f.mill().stock).toEqual({
+    silica_ore: 0,
+    silicon: 3,
+    iron: 1,
+    aluminium: 1,
+    regolith: 15,
+    water: 1,
+  });
   expect(f.data().completed).toEqual({ refine_silica_ore: 2, refine_silicon: 1 });
 });
 
@@ -187,7 +201,7 @@ it.each([true, false])(
   }
 );
 
-it('recovers exactly one Lithium, Iron and Silicon from each complete 45 + 3 batch across reload', () => {
+it('carries trace and bulk remainders through long lithium orders and reload', () => {
   const f = setup();
   f.mill().refinery = { goal: 'lithium', auto: true, allowRegolith: false };
   f.mill().stock = { regolith: 44, water: 3, iron_ore: 2 };
@@ -197,7 +211,7 @@ it('recovers exactly one Lithium, Iron and Silicon from each complete 45 + 3 bat
   expect(refineryIntake(f.mill(), 'water')).toBe(0);
   expect(refineryIntake(f.mill(), 'iron_ore')).toBe(0);
   f.mill().stock.regolith++;
-  f.tick(19);
+  f.tick(59);
   f.reload();
   expect(f.mill().stock).toEqual({ regolith: 45, water: 3, iron_ore: 2 });
   f.tick(1);
@@ -206,22 +220,44 @@ it('recovers exactly one Lithium, Iron and Silicon from each complete 45 + 3 bat
     regolith: 0,
     water: 0,
     lithium: 1,
-    iron: 1,
-    silicon: 1,
+    iron: 3,
+    silicon: 4,
+    aluminium: 5,
     iron_ore: 2,
   });
   expect(refineryIntake(f.mill(), 'regolith')).toBe(45);
   expect(refineryIntake(f.mill(), 'water')).toBe(3);
   f.mill().stock.regolith = 45;
   f.mill().stock.water = 3;
-  f.tick(40);
+  f.tick(60);
   expect(f.data().completed).toEqual({ recover_lithium: 2 });
   expect(f.mill().stock).toEqual({
     regolith: 0,
     water: 0,
     lithium: 2,
-    iron: 2,
-    silicon: 2,
+    iron: 6,
+    silicon: 9,
+    aluminium: 11,
     iron_ore: 2,
   });
+});
+
+it('keeps a committed mixed load on the wet feed when ore arrives before water', () => {
+  const f = setup();
+  enqueueSupply(f.data(), [
+    { id: 'mill', recipeId: 'refine_silicon', batches: 1, index: -1, stage: 'planned' },
+  ]);
+  f.mill().stock = { silica_ore: 2, regolith: 15 };
+  f.tick(20);
+  expect(f.mill().recipeId).toBe('refine_silicon');
+  expect(f.mill().status).toBe('Waiting for ingredients');
+  expect(f.mill().progress).toBe(0);
+  f.reload();
+  f.mill().stock.water = 1;
+  f.tick(20);
+  expect(f.mill().stock).toMatchObject({ silica_ore: 2, iron: 1, silicon: 1, aluminium: 1 });
+  f.mill().refinery = { ...starterRefinery, goal: 'silicon' };
+  f.tick(20);
+  expect(f.mill().stock.silicon).toBe(2);
+  expect(f.mill().stock.silica_ore).toBe(0);
 });

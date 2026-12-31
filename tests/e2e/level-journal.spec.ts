@@ -15,7 +15,7 @@ test('XP strip, turn-in, progression and responsive quest groups', async ({ page
   });
   const bar = page.getByTestId('xp-bar'),
     journal = page.getByTestId('quest-journal');
-  await expect(page.getByRole('button', { name: 'Open quest journal' })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Open quest journal', exact: true })).toHaveCount(1);
   await expect(bar.locator('i')).toHaveCount(10);
   await bar.hover();
   await expect(bar.getByRole('tooltip')).toContainText('9 / 10 XP');

@@ -579,7 +579,7 @@ export const useProductionStore = defineStore('production', {
         const bays = factorySlots(draft.production, site);
         const unit = draft.production.units[id];
         if (bays.some(Boolean) || unit.belts?.length) throw Error('Choose an empty factory floor.');
-        const plan = starterLine(choice, unit.expanded);
+        const plan = starterLine(choice, unit.expanded, unit.residue);
         if (plan.level > useColonyStore().level)
           throw Error('Requires colony level ' + plan.level + '.');
         for (const [i, bay] of plan.bays.entries()) {
@@ -589,6 +589,7 @@ export const useProductionStore = defineStore('production', {
         payConstruction(draft, plan.cost);
         unit.bays = plan.bays;
         unit.belts = plan.belts;
+        unit.status = 'Queued · check inputs and power';
         return 'Line installed and queued. Connect power and load the shared buffer.';
       });
     },

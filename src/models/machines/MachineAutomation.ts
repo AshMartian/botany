@@ -1,4 +1,4 @@
-import { CraftingRegistry, isRefineryRecipe, recipeFitsProcessor, recipeOutputs } from '@/models/building/CraftingRecipe';
+import { CraftingRegistry, isRefineryRecipe, recipeFitsProcessor, recipeOutputs, possibleOutputs } from '@/models/building/CraftingRecipe';
 import { AutomationCapability, AutomationRegistry } from './AutomationSDK';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { PLANET_INDUSTRY, TARGET_MET } from './PlanetIndustry';
@@ -37,7 +37,7 @@ export class ProcessorAutomation extends AutomationCapability {
   protected recipes() {
     return CraftingRegistry.getAllRecipes().filter((r) => recipeFitsProcessor(r, this.blueprint, this.blueprint === 'industrial_factory_01'));
   }
-  outputs() { return [...new Set(this.recipes().flatMap((r) => Object.keys(recipeOutputs(r))))].sort(); }
+  outputs() { return [...new Set(this.recipes().flatMap((r) => Object.keys(possibleOutputs(r))))].sort(); }
   accepts(item: string) { return CraftingRegistry.getAllRecipes().some((r) => Object.keys(r.inputs).some((name) => ingredient(name) === item)); }
   protected orders(unit?: ProductionUnit) {
     if (!unit || unit.queueSlot === -1) return [];

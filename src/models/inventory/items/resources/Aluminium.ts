@@ -17,6 +17,6 @@ export class Aluminium extends Resource implements InventoryItemDefinition {
     return '#cbd7df';
   }
   public override getDescription(): string {
-    return 'Light structural metal for mechanical alternators. Collect pale surface deposits or recover it from 8 regolith at Terr-B without silicon or water.';
+    return 'Light structural metal for mechanical alternators. Collect pale surface deposits or recover it from 8 regolith at the Refinery without silicon or water.';
   }
 }
