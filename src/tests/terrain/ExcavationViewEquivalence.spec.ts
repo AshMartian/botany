@@ -90,7 +90,8 @@ it('preserves exact native texture coordinates, visible indices, AO and nonempty
   const before = JSON.stringify(job);
   const actual = prepareView(structuredClone(job), () => structuredClone(geometry)).parts.pit;
   expect(JSON.stringify(job)).toBe(before);
-  expect(actual.geometry?.positions).toEqual(geometry.positions);
+  expect(Object.prototype.toString.call(actual.geometry?.positions)).toBe('[object Float32Array]');
+  expect(Array.from(actual.geometry!.positions)).toEqual(Array.from(geometry.positions));
   expect(actual.geometry?.indices).toEqual(geometry.indices);
   expect(actual.geometry?.depths).toEqual(depths);
   expect(actual.normals).toEqual(normals);
@@ -99,8 +100,9 @@ it('preserves exact native texture coordinates, visible indices, AO and nonempty
   expect(actual.detail.rim?.indices).toEqual(Uint32Array.from(rim.indices));
   expect(actual.detail.rim?.occlusion).toEqual(Float32Array.from(rim.occlusion));
   const offset = [6, -8, 6];
-  expect(actual.geometry?.native).toEqual(
-    Float32Array.from(geometry.positions, (v, i) => v + offset[i % 3])
+  expect(Object.prototype.toString.call(actual.geometry?.native)).toBe('[object Float32Array]');
+  expect(Array.from(actual.geometry!.native)).toEqual(
+    Array.from(Float32Array.from(geometry.positions, (v, i) => v + offset[i % 3]))
   );
   expect(actual.geometry?.uvs).toEqual(
     Float32Array.from(
@@ -138,7 +140,7 @@ it('keeps lighting and spoil invariant after fractional chart-origin rebase and 
     throw new Error('Unchanged cavity rebuilt');
   }).parts.pit;
   expect(cached.geometry).toBeUndefined();
-  expect(cached.normals).toEqual(baseline.normals);
+  expect(Array.from(cached.normals)).toEqual(Array.from(baseline.normals));
   expect(cached.detail).toEqual(baseline.detail);
 });
 it('returns typed native masks with exact source face identities and order-independent overlapping footprints', () => {

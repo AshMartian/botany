@@ -103,6 +103,7 @@ it('defers a no-room compact popup without losing the queued quest or its visibl
   expect(notices.queue[0].questId).toBe('ore-survey');
   popup.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(9999);
@@ -121,6 +122,7 @@ it('defers a no-room floating reading without losing the queued quest or its vis
   expect(notices.queue[0].questId).toBe('ore-survey');
   popup.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(9999);
@@ -146,6 +148,7 @@ it('keeps both portrait toolbar rows usable and restores the quest beside a wide
   vi.stubGlobal('innerWidth', 1280);
   market.getBoundingClientRect = () => rect(740, 95, 525, 734);
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   expect(overlaps(articleBounds(view), market.getBoundingClientRect())).toBe(false);
@@ -203,6 +206,7 @@ it('keeps a visible quest when the player enters the cab and returns to a crowde
 
   popup.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
   await vi.advanceTimersByTimeAsync(9999);
@@ -238,6 +242,7 @@ it('defers notices behind a full-height building drawer and shows them after it 
   expect(notices.queue).toHaveLength(1);
   drawer.remove();
   window.dispatchEvent(new Event('resize'));
+  vi.advanceTimersToNextFrame();
   await nextTick();
   expect(view.getByRole('button', { name: /Open quest/ })).toBeVisible();
 });
