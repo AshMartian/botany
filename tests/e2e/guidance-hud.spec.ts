@@ -407,7 +407,7 @@ test('@map actual entrance/waypoint GUI alignment and normal-input return to pla
   await pan(page, !!info.project.use.hasTouch, surface.locator('canvas'));
   await expect.poll(async () => Math.hypot(Number(await surface.getAttribute('data-center-x')) - initial.x, Number(await surface.getAttribute('data-center-z')) - initial.z)).toBeGreaterThan(1);
   const span = Number(await surface.getAttribute('data-span'));
-  const returnButton = page.getByRole('button', { name: 'Return to player', exact: true });
+  const returnButton = page.getByRole('button', { name: 'Locate player', exact: true });
   await actionable(returnButton);
   await returnButton.click();
   await expect.poll(async () => Math.hypot(Number(await surface.getAttribute('data-center-x')) - bodyGlobal.x, Number(await surface.getAttribute('data-center-z')) - bodyGlobal.z)).toBeLessThan(.01);

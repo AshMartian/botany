@@ -79,6 +79,11 @@ describe('atlas destination and travel flow', () => {
   });
   it('opens on dry terrain and labels a deliberately enabled future-water scenario', async () => {
     const view = render(OrbitalMap);
+    const planning = view.getByText(/^Planning water ·/).closest('details')!;
+    expect(planning.open).toBe(false);
+    expect(view.getAllByRole('button', { name: 'Locate player' })).toHaveLength(1);
+    expect(view.queryByRole('button', { name: 'Locate my body' })).toBeNull();
+    await fireEvent.click(view.getByText(/^Planning water ·/));
     const preview = view.getByRole('checkbox', { name: 'Show potential inundation' });
     expect((preview as HTMLInputElement).checked).toBe(false);
     await fireEvent.click(preview);
@@ -162,7 +167,7 @@ describe('atlas destination and travel flow', () => {
     try {
       render(OrbitalMap);
       player.mockReturnValue(new Vector3(1000, 0, 4608));
-      await fireEvent.click(screen.getByRole('button', { name: 'Return to player' }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Locate player' }));
       expect(renderer.focus).toHaveBeenLastCalledWith({ x: 1000, z: 4608 });
       expect(renderer.cancelOrbitGesture).toHaveBeenCalled();
       expect(useNavigationStore().waypoint).toEqual({ x: 700, z: 4700 });

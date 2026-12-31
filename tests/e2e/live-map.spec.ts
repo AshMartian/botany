@@ -164,6 +164,7 @@ async function openSurface(page: Page, info?: TestInfo) {
     const stage = await surface.getAttribute('data-map-refinement');
     await captureUi(page, info, `entry-${stage || 'unreported'}-map.png`);
   }
+  await page.locator('.water-settings > summary').click();
   await page.getByRole('checkbox', { name: 'Show potential inundation' }).uncheck();
   for (let i = 0; i < 24 && Number(await surface.getAttribute('data-detail-span')) > 96; i++)
     await page.getByRole('button', { name: 'Zoom in on surface' }).click();
@@ -435,7 +436,7 @@ test('@view cold/warm dwell, rapid pan and roundtrip zoom keep live tiles bounde
       await page.getByRole('button', { name: 'Zoom out on surface' }).click();
       await page.getByRole('button', { name: 'Zoom in on surface' }).click();
     }
-    await page.getByRole('button', { name: 'Return to player', exact: true }).click();
+    await page.getByRole('button', { name: 'Locate player', exact: true }).click();
     await expect(surface).toHaveAttribute('data-map-refinement', finalStage);
     await frames(page, 45);
     const final = await snapshot(page);

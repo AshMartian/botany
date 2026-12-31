@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import { computed } from 'vue';
-import { useBuildingStore } from '@/stores/buildingStore';
+import { manualCraft } from './manualCraft';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -16,7 +17,7 @@ const emit = defineEmits<{
   (e: 'make', recipe: string, batches: number): void;
   (e: 'survey'): void;
 }>();
-const buildings = useBuildingStore(), materials = useMaterialStore(), inventory = useInventoryStore(), production = useProductionStore();
+const materials = useMaterialStore(), inventory = useInventoryStore(), production = useProductionStore();
 const plan = computed(() => {
   const stock = materialCounts(inventory.items, production.data, materials.sources());
   const named = Object.fromEntries(productionItemIds().map(id => [productionItem(id).name, stock[id] ?? 0]));
@@ -27,8 +28,8 @@ const steps = computed(() =>
     const recipe = CraftingRegistry.getById(recipeId);
     if (!recipe) throw Error('Unknown supply recipe ' + recipeId);
     const count = Math.min(100, batches);
-    const amount = buildings.canCraftRecipe(recipeId, count).ok ? count : 1;
-    return { recipe, batches, amount, check: buildings.canCraftRecipe(recipeId, amount) };
+    const check = manualCraft(recipe, count);
+    return { recipe, batches, amount: check.amount, check };
   })
 );
 </script>
@@ -51,10 +52,10 @@ const steps = computed(() =>
         >→ {{ recipe.outputQuantity * batches }}
         {{ productionItem(recipe.outputItemId).name }}</span
       >
-      <button v-if="check.ok" :disabled="locked" @click="emit('make', recipe.id, amount)">
+      <BuildAction v-if="check.ok" :title="check.title" :disabled="locked" @click="emit('make', recipe.id, amount)">
         <WorldBuildIcon name="build" />
         Craft × {{ amount }}
-      </button>
+      </BuildAction>
       <small v-else>{{ check.reason }} Complete the earlier input steps first.</small>
     </div>
   </section>

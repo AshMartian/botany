@@ -1,4 +1,4 @@
-# Local Hermes colony research player
+# Local colony research player
 
 The player joins **EWDSSUWB**, the same saved Ashbox world as the human. Its
 ordinary pack, position and structures belong to one persistent room identity.
@@ -12,20 +12,22 @@ this cannot establish an isolated fresh-save strategy or independent viability.
 
 ## Interface
 
-Hermes uses MCP tools backed by a persistent Chromium player. Observations are
+The CLI and standard MCP server control a persistent Chromium player. Hermes is
+an optional consumer of those tools; another local harness can use the same
+`game_mcp.py` stdio server without changing the game controller. Observations are
 structured data: position, own pack, owned buildings and buffers, nearby designs,
 shared conditions, current UI controls and rolling frame intervals. No screenshot
 is required to observe or act. Inputs use the actual game keyboard, pointer and
 paid UI commands. No model tool can evaluate JavaScript, edit saves, grant goods,
 teleport, replace the clock or inject simulation ticks.
 
-| Tool | Contract |
-| --- | --- |
-| `colony_observe(focus?)` | Read state and current clickable references; optional label filter. |
-| `colony_walk_to(x,z,seconds=15)` | Calibrate actual movement and steer with WASD toward a waypoint, for at most 20 seconds. Return actual progress, arrival, obstruction or timeout. No image needed. |
-| `colony_act(...)` | Press a game key, hold movement up to 3 seconds, click a current UI ref, fill a short field, click ground, pan, scroll, inspect, wait, checkpoint or reload. |
-| `colony_screenshot()` | Optional live image for a vision-capable reviewer; the LFM text player uses structured observations. |
-| `colony_report(category,observed,hypothesis?)` | Queue local evidence, separating reported observations from possible explanations. |
+| Tool                                           | Contract                                                                                                                                                           |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `colony_observe(focus?)`                       | Read state and current clickable references; optional label filter.                                                                                                |
+| `colony_walk_to(x,z,seconds=15)`               | Calibrate actual movement and steer with WASD toward a waypoint, for at most 20 seconds. Return actual progress, arrival, obstruction or timeout. No image needed. |
+| `colony_act(...)`                              | Press a game key, hold movement up to 3 seconds, click a current UI ref, fill a short field, click ground, pan, scroll, inspect, wait, checkpoint or reload.       |
+| `colony_screenshot()`                          | Optional live image for a vision-capable reviewer; the LFM text player uses structured observations.                                                               |
+| `colony_report(category,observed,hypothesis?)` | Queue local evidence, separating reported observations from possible explanations.                                                                                 |
 
 Walking is feedback control, not a pathfinding promise: an obstructed waypoint
 requires another route. The helper releases held keys even on failure. Inspection
@@ -34,7 +36,10 @@ range. Screen coordinates and global map coordinates are different APIs.
 
 Every action invalidates UI references. Observe again before clicking. Existing
 structures are inspection-only. Construction requires reaching the outpost zone
-and being beyond existing depots. This is a cooperative QA guard, not a security
+and being beyond existing depots. Crafting and supply commands use the same spending boundary;
+observations distinguish personal stock from eligible nearby storage. Catalog
+Available counts can include other players’ depots and are not the player’s pack.
+This is a cooperative QA guard, not a security
 boundary against a modified client. The actual room still trusts invited clients.
 
 The same controls have a CLI, from the canonical checkout:
@@ -47,6 +52,26 @@ node scripts/local-agent/manage.mjs inspect BUILDING_ID
 node scripts/local-agent/manage.mjs checkpoint
 node scripts/local-agent/manage.mjs call '{"command":"act","action":"click","ref":"CURRENT:REF"}'
 ```
+
+To attach another local harness, register this standard MCP stdio server (the
+Python interpreter is the existing Ashbox environment with the MCP SDK):
+
+```json
+{
+  "mcpServers": {
+    "terraform": {
+      "command": "/home/ash/.hermes/hermes-agent/venv/bin/python",
+      "args": ["/mnt/sammy/code/Terraform-Together/scripts/local-agent/game_mcp.py"],
+      "env": { "TERRAFORM_AGENT_DATA": "/home/ash/.local/share/terraform-colony-agent" }
+    }
+  }
+}
+```
+
+Start the player service first. All harnesses and the CLI reach the same serialized
+controller and persistent player; do not run competing campaign workers. Supply
+`scripts/local-agent/PLAYER.md` as the playbook and use the existing shared
+llama-swap endpoint. No Hermes gateway or new model host is required.
 
 Screenshots are taken for requested checkpoints and issue reports, not every
 movement or observation. Use them for a visual audit, close 3D inspection and
@@ -80,14 +105,16 @@ has already passed. Promote a lesson only after measured normal play and reload.
 
 ## Offline operation
 
-After setup, game, model, controller, Hermes gateway and worker are local. The
+After setup, game, controller and research worker are local. Inference uses the
+existing shared llama-swap service. The
 game endpoint is loopback port 14175, which reaches the same room database as the
 public invite. A human can still join through the ordinary Ashbox URL.
 
 `prepare` downloads real, hash-recorded Mars tiles for the campaign corridor.
 Runtime requests for those URLs are fulfilled from the private terrain pack;
 other external requests are blocked. systemd also denies non-loopback IP traffic
-for the browser, model, Hermes gateway and campaign. A missing/invalid terrain tile
+for the browser and research worker. The shared inference service retains its
+existing hosting policy. A missing/invalid terrain tile
 blocks actions and records coverage, instead of accepting procedural fallback as
 successful Mars play. This is offline play within prepared coverage, not a claim
 that every planetary destination is already cached.
@@ -106,22 +133,33 @@ node scripts/local-agent/manage.mjs prepare
 node scripts/local-agent/manage.mjs pack
 node scripts/local-agent/manage.mjs profile
 node scripts/local-agent/install.mjs
-systemctl --user start terraform-colony-inference terraform-colony-player terraform-colony-hermes
+node scripts/local-agent/manage.mjs doctor
+systemctl --user start terraform-colony-player
+# Start only after doctor confirms the shared endpoint and configured alias.
 systemctl --user start terraform-colony-research
 ```
 
-The installer expects the already installed Ashbox llama.cpp binary and LFM3 GGUF;
-`TERRAFORM_LLAMA_BIN` and `TERRAFORM_LFM_MODEL` override their paths. Its compatible
-CUDA 12 libraries live privately in `runtime/lib/`; the host's CUDA 13 installation
-and existing gateways are untouched. Installation checks for the 4090 backend so
-an absent library cannot silently turn the campaign into slow CPU inference.
+The installer creates only the player and bounded research-worker units. It does
+not install an inference server, fetch or copy weights, provision CUDA libraries,
+or change the common hosting configuration. The default is the existing FIFO
+queue at `http://127.0.0.1:1235/v1` and its `lfm3-harbor-hermes-3060` alias. The
+common llama-swap configuration owns the existing Hermes LoRA, 65,536-token
+context, NAS model paths and 4090 fallback. Keep that routing policy intact.
+`doctor` checks that the shared endpoint advertises the selected alias; it does
+not establish generation quality or colony-playing competence.
 
-The installed Hermes requires at least a 64K context. The server and profile both
-use 65,536, one inference slot and disabled reasoning. Keep their settings aligned.
-An 8K or 16K server does not pass this Hermes version's admission check.
+If shared inference is unavailable, the worker fails before starting a campaign.
+Restore the common host rather than launching a substitute server. The player
+CLI remains usable without inference. No extra Hermes messaging gateway is needed:
+the worker invokes bounded Hermes CLI turns with the dedicated profile. Existing
+personal gateways and model services are outside this installer's ownership.
 
-Services are bounded: the browser, gateway and model run for at most four hours;
-a research batch runs for at most twenty minutes and a limited number of turns.
+The installed Hermes requires at least a 64K context; the profile matches the
+existing shared alias's 65,536. Changing metadata without matching server capacity
+is not a valid way to satisfy this requirement.
+
+Services are bounded: the browser runs for at most four hours; a research batch
+runs for at most twenty minutes and a limited number of turns.
 Starting another batch resumes the same player, not a new save. No automatic
 startup enablement or unlimited restart loop is installed. Use `systemctl --user
 stop terraform-colony-research` to stop thinking; stop `terraform-colony-player`
@@ -137,16 +175,30 @@ Use the existing [calibrated benchmark](BENCHMARKING.md) in a separate, repeatab
 lane, with inference idle during measurements. Do not infer a game regression
 from GPU contention caused by the model itself.
 
-LFM handles short steps; deterministic helpers handle continuous movement.
-The later Qwen4 role is planning/review when a local run stalls. It should receive
-compact structured evidence and propose a new plan, while the same player tools
-retain action authority. It should not run for every frame or keypress.
+Use the configured local model for short steps; deterministic helpers handle
+continuous movement. A second planning/review model is outside this milestone.
+If commissioned later, it should consume compact evidence through the same
+controls, with its actual memory and latency measured alongside the browser.
+Do not download or host a second model as an implicit fallback.
 
-The Qwen4 35B-A3B Q4 shard files currently occupy approximately 30.6 GiB on disk.
-That is not a measurement of peak VRAM. A Q3 candidate, CPU offload or split GPUs
-must be measured with its actual context/cache plus the browser and LFM resident.
-The host has a 24 GB 4090 and a 12 GB 3060. The large critic is **not commissioned
-by this first controller milestone**; no silent cloud substitute is used.
+## Harness decision and evidence
+
+Keep Hermes provisionally. The controller, CLI, MCP contract and research ledger
+are independent of it. Evaluate another harness only when repeated runs identify
+a concrete limitation, using the same shared model alias, world, starting pack,
+goal, tool contract and turn/time limits. Compare completed objectives, invalid
+calls, recovery from blocked actions, fabricated success claims, inference time,
+token use and process overhead. Change the harness only if that improves measured
+play or reliability enough to justify maintaining it.
+
+Basic normal-input navigation and position/pack persistence after reload have been
+verified with this controller. An early Hermes controls lesson used a temporary,
+base-model inference host. That host and its private CUDA copies were removed;
+those model results do not validate the approved shared LoRA stack or establish
+Hermes as the best harness. The shared-host campaign must be rerun before making
+that claim. Autonomous funded construction, survival and a production loop have
+not yet passed. Retain failed-turn evidence and hosting provenance in the runtime
+ledger rather than treating basic movement as colony-building success.
 
 Graduation: verify navigation and recovery, then paid construction, input/power
 recovery, production and collection, reload, and a repeated resource-limited

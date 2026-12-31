@@ -103,8 +103,8 @@ const relevantStock = computed(() => [
       :disabled="!production.ready"
       @click="machines.toggleMachineEnabled(id)"
     >
-      <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />{{
-        enabled ? 'Pause process' : 'Resume process'
+      <WorldBuildIcon :name="!machines.manuallyDisabled[id] ? 'pause' : 'play'" />{{
+        !machines.manuallyDisabled[id] ? 'Pause process' : 'Resume process'
       }}
     </button>
     <p class="transfer-help">

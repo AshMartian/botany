@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { gases } from '@/models/machines/PipeMedia';
 import { waterHubStatus } from '@/models/machines/WaterPresentation';
 import { computed } from 'vue';
 import { useBuildingStore, type PlacedBuildingData } from '@/stores/buildingStore';
@@ -54,7 +55,11 @@ const sources = computed(() =>
   )
 );
 import { useWaterInlet } from './useWaterInlet';
-const {selected:selected, busy:inletBusy,error:inletError} = useWaterInlet(()=>props.site.id);
+const {
+  selected: selected,
+  busy: inletBusy,
+  error: inletError,
+} = useWaterInlet(() => props.site.id);
 const options = computed<IconSelectOption[]>(() => [
   { value: '', label: 'Automatic · nearest enabled', icon: 'pipe' },
   ...(selected.value && !sources.value.some((s) => s.id === selected.value)
@@ -76,6 +81,13 @@ const options = computed<IconSelectOption[]>(() => [
   })),
 ]);
 const ports = computed(() => buildingConnections(props.site));
+const gasPorts = computed(() =>
+  ports.value.filter((port) => port.kind === 'pipe' && port.item && port.item in gases)
+);
+const groupedGases = computed(() => gasPorts.value.length > 2);
+const directPorts = computed(() =>
+  ports.value.filter((port) => !groupedGases.value || !gasPorts.value.includes(port))
+);
 const refineryFeeds = computed(() =>
   plan.lines.filter((l) => l.kind === 'pipe' && l.item === 'water' && l.to === props.site.id)
 );
@@ -92,7 +104,11 @@ function sourceName(id: string) {
 <template>
   <section aria-label="Building connections">
     <slot />
-    <section v-if="circuit" :data-testid="site.blueprintId === SEEDER ? undefined : 'irrigation'" aria-label="Water network">
+    <section
+      v-if="circuit"
+      :data-testid="site.blueprintId === SEEDER ? undefined : 'irrigation'"
+      aria-label="Water network"
+    >
       <h3>Water network</h3>
       <p v-if="site.blueprintId === TANK">
         {{ (colony.data.stored[site.id] ?? 0).toFixed(2) }} L stored · {{ tankPipes.length }}
@@ -146,13 +162,25 @@ function sourceName(id: string) {
     <p v-else>Choose an inlet or outlet, then connect it in the world.</p>
     <div class="ports">
       <button
-        v-for="(port, index) in ports"
+        v-for="(port, index) in directPorts"
         :key="index"
         @click="$emit('connect', port.kind, port.source, port.item)"
       >
         <WorldBuildIcon :name="port.kind" />{{ port.label }}
       </button>
     </div>
+    <details v-if="groupedGases" class="gas-ports">
+      <summary><WorldBuildIcon name="pipe" />Gas pipes</summary>
+      <div class="ports">
+        <button
+          v-for="port in gasPorts"
+          :key="port.label"
+          @click="$emit('connect', port.kind, port.source, port.item)"
+        >
+          <WorldBuildIcon :name="port.kind" />{{ port.label }}
+        </button>
+      </div>
+    </details>
   </section>
 </template>
 <style scoped>
@@ -165,7 +193,10 @@ p {
   color: #b4ccd8;
   line-height: 1.4;
 }
-button {
+button,
+summary {
+  box-sizing: border-box;
+  cursor: pointer;
   min-width: 44px;
   min-height: 44px;
   display: flex;
@@ -179,8 +210,25 @@ button {
   border-radius: 6px;
 }
 button:hover,
-button:focus-visible {
+button:focus-visible,
+summary:hover,
+summary:focus-visible {
   border-color: #8adbe9;
+}
+.gas-ports {
+  margin-top: 8px;
+}
+.gas-ports summary {
+  width: fit-content;
+}
+.gas-ports summary::after {
+  content: '▾';
+}
+.gas-ports[open] summary::after {
+  content: '▴';
+}
+.gas-ports .ports {
+  margin-top: 8px;
 }
 svg {
   width: 20px;
