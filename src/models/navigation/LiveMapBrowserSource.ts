@@ -229,13 +229,21 @@ export class LiveMapBrowserSource implements LiveMapSource {
     this.maxSnapshotBytes = options.maxSnapshotBytes ?? 8 * 1024 * 1024;
     if (!Number.isSafeInteger(this.maxSnapshotBytes) || this.maxSnapshotBytes < 0)
       throw Error('Invalid map snapshot budget');
-    let prior = { ...this.inventory.polarSpent };
+    // The inventory publishes changed cells after commit. Deep-watching the
+    // ledger would enumerate every historical cell on each production tick.
     this.unwatchPolar = watch(
-      () => this.inventory.polarSpent,
-      (current) => {
-        const keys = new Set([...Object.keys(prior), ...Object.keys(current)]);
+      () => this.inventory.polarRevision,
+      () => {
+        const keys = this.inventory.polarChanges;
+        if (!keys) {
+          for (const listener of this.listeners) {
+            listener('raster', { x: 0, z: 0, width: 18432, height: 9216 });
+            for (const chart of ['north', 'south'] as const)
+              listener(chart, { x: -9216, z: -9216, width: 18432, height: 18432 });
+          }
+          return;
+        }
         for (const key of keys) {
-          if (prior[key] === current[key]) continue;
           const match = /^polar-v1:(?:water_ice|frozen_co2):(\d+):(\d+)$/.exec(key);
           if (!match) continue;
           const col = +match[1],
@@ -265,9 +273,8 @@ export class LiveMapBrowserSource implements LiveMapSource {
           };
           for (const listener of this.listeners) listener(chart, rect);
         }
-        prior = { ...current };
       },
-      { deep: true, flush: 'post' }
+      { flush: 'sync' }
     );
     this.unwatch = watch(
       () => this.terrain.lastUpdated,

@@ -100,8 +100,12 @@ export default class PlayerSpawner {
   /**
    * Teleport player to a global position with proper loading
    */
-  public async teleportToVirtualPosition(globalPos: Vector3): Promise<boolean> {
-    if (!(await useColonyStore().initializeWaterFrame())) return false;
+  public async teleportToVirtualPosition(
+    globalPos: Vector3,
+    current = () => true
+  ): Promise<boolean> {
+    if (!current()) return false;
+    if (!(await useColonyStore().initializeWaterFrame()) || !current()) return false;
     const engine = this.scene.getEngine();
     const defaultLoading = !useAppStore().cinematicActive;
 
@@ -127,7 +131,13 @@ export default class PlayerSpawner {
       }
 
       // Use the unified positioning method
-      const success = await this.positionPlayerOnTerrain(playerMesh, validGlobalPos, false);
+      const success = await this.positionPlayerOnTerrain(
+        playerMesh,
+        validGlobalPos,
+        false,
+        current
+      );
+      if (!current()) return false;
 
       // Ensure minimap is updated
       if (window.miniMap && defaultLoading) {
@@ -139,14 +149,14 @@ export default class PlayerSpawner {
       console.error('Teleportation failed:', error);
 
       // Make sure to unlock terrain manager even on error
-      if (window.terrainManager) {
+      if (current() && window.terrainManager) {
         window.terrainManager.lockForTeleport(false);
       }
 
       return false;
     } finally {
       try {
-        if (defaultLoading) engine.hideLoadingUI();
+        if (current() && defaultLoading) engine.hideLoadingUI();
       } catch (error) {
         console.warn('Teleport loading UI cleanup failed:', error);
       }
@@ -278,7 +288,7 @@ export default class PlayerSpawner {
               }
             }, 100); // Small delay before starting background load
 
-            await this.savePlayerPosition(globalPos);
+            await this.savePlayerPosition(globalPos, true, current);
             return (
               current() &&
               generation === this.placementGeneration &&
@@ -318,7 +328,7 @@ export default class PlayerSpawner {
       terrainManager.hasInitialized = false; // Explicitly set to false on failure
 
       // Update and save position even if we used fallback height
-      await this.savePlayerPosition(globalPos);
+      await this.savePlayerPosition(globalPos, true, current);
 
       if (!current() || window.terrainManager !== terrainManager) return false;
       if (!isInitialSpawn && window.playerController?.enableControls) {
@@ -379,13 +389,18 @@ export default class PlayerSpawner {
     );
   }
 
-  public async savePlayerPosition(globalPos: Vector3, force = true) {
+  public async savePlayerPosition(
+    globalPos: Vector3,
+    force = true,
+    current: () => boolean = () => true
+  ) {
     await usePlayerStore().setPlayerGlobalPosition(
       {
         x: globalPos.x / WorldManager.WORLD_WIDTH,
         z: globalPos.z / WorldManager.WORLD_HEIGHT,
       },
-      force
+      force,
+      current
     );
   }
 

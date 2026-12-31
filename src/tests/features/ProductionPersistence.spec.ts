@@ -189,3 +189,79 @@ it('publishes the normalized staged production record after native completion', 
   expect(await db.get('player-inventories', 'terraform-production-v1')).toEqual(result.production);
   db.close();
 });
+
+it('edits one of 20,000 polar cells without enumerating the paged draft and writes only that row', async () => {
+  const db = await openDB('game-inventory');
+  const seed = db.transaction('polar-deposits', 'readwrite');
+  const cell = (i: number) => 'polar-v1:water_ice:' + (i % 1000) + ':' + (1 + Math.floor(i / 1000));
+  for (let i = 0; i < 20000; i++) {
+    const key = cell(i);
+    void seed.store.put({ key, spent: 2 }, key);
+  }
+  await seed.done;
+  const inventory = useInventoryStore();
+  const writes: unknown[] = [];
+  const put = IDBObjectStore.prototype.put;
+  const watch = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value,
+    key
+  ) {
+    if (this.name === 'polar-deposits') writes.push(key);
+    return put.call(this, value, key);
+  });
+  // Only explicit enumeration of the client-side table joins page keys.
+  // Native getAll and worker validation see ordinary rows and dictionaries.
+  const flatMap = Array.prototype.flatMap;
+  const scans = vi.spyOn(Array.prototype, 'flatMap').mockImplementation(function (
+    this: unknown[],
+    callback,
+    arg
+  ) {
+    if (
+      this.length >= 19 &&
+      this[0] &&
+      typeof this[0] === 'object' &&
+      Object.getPrototypeOf(this[0]) === null
+    )
+      throw Error('Unexpected bulk polar enumeration');
+    return flatMap.call(this, callback, arg);
+  });
+  try {
+    const result = await inventory.productionTransaction(player, (draft) => {
+      draft.polarSpent[cell(19999)]++;
+      draft.polarSpent[cell(10000)] = 2;
+      return '';
+    });
+    expect(result.success).toBe(true);
+    expect(writes).toEqual([cell(19999)]);
+    expect(inventory.polarSpent[cell(19999)]).toBe(3);
+    const revision = inventory.polarRevision;
+    expect((await inventory.productionTransaction(player, () => '')).success).toBe(true);
+    expect(inventory.polarRevision).toBe(revision);
+    expect(
+      (
+        await inventory.productionTransaction(player, (draft) => {
+          draft.polarSpent[cell(19999)] = 1;
+          return '';
+        })
+      ).success
+    ).toBe(false);
+    expect(
+      (
+        await inventory.productionTransaction(player, (draft) => {
+          delete draft.polarSpent[cell(100)];
+          return '';
+        })
+      ).success
+    ).toBe(false);
+    expect(writes).toEqual([cell(19999)]);
+    expect((await db.get('polar-deposits', cell(19999))).spent).toBe(3);
+    expect((await db.get('polar-deposits', cell(100))).spent).toBe(2);
+  } finally {
+    scans.mockRestore();
+    watch.mockRestore();
+    await db.clear('polar-deposits');
+    db.close();
+  }
+}, 30000);

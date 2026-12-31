@@ -1,3 +1,4 @@
+import { validateShip, legacyShip } from '@/models/starship/ShipState';
 import { validBindings, validQuestId } from '@/models/ControlBindings';
 import { equipment, readFrame } from '@/models/common/character/Workshop';
 import { validateColony, restoreLegacyColony } from '@/models/ColonyState';
@@ -62,6 +63,8 @@ const record = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v)
 const strings = (v: unknown) => Array.isArray(v) && v.every((item) => typeof item === 'string');
 
 export const gameValidators: Validators = {
+  starship: validateShip,
+  legacyShip,
   colony: validateColony,
   legacyColony: (v) => validateColony(restoreLegacyColony(v)),
   quality: (v) => check(isQualityMode(v), v),
@@ -183,7 +186,17 @@ export const gameValidators: Validators = {
     return restoreConstructionPayments(value);
   },
   polar,
-  deposits: (value) => (value as unknown[]).map(polar),
+  deposits(value) {
+    const { keys, rows } = value as { keys: unknown[]; rows: unknown[] };
+    if (keys.length !== rows.length) throw Error('Missing polar ledger entries.');
+    const spent: Record<string, number> = {};
+    for (let i = 0; i < rows.length; i++) {
+      const row = polar(rows[i]);
+      if (keys[i] !== row.key) throw Error('Mismatched polar stock record.');
+      spent[row.key] = row.spent;
+    }
+    return spent;
+  },
   buildings(value) {
     const buildings = value as PlacedBuildingData[];
     for (const site of buildings) {

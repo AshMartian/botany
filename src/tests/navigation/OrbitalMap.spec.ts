@@ -20,6 +20,7 @@ const renderer = vi.hoisted(() => ({
   setSites: vi.fn(),
 }));
 const shuttle = vi.hoisted(() => ({
+  current: () => true,
   travel: vi.fn(),
   summon: vi.fn(),
   quote: vi.fn(() => 0.025),

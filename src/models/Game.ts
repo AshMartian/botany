@@ -9,7 +9,7 @@ import { startDistrictTransit } from '@/services/DistrictTransit';
 import { startCrew } from '@/services/CrewService';
 import { startBorerView } from '@/services/BorerView';
 import { startArrivalSequence, stopArrivalSequence } from '@/services/ArrivalSequence';
-import { startPersonalStarship } from '@/services/PersonalStarship';
+import { getPersonalStarship, startPersonalStarship } from '@/services/PersonalStarship';
 import { startLandings } from '@/services/LandingService';
 import {
   Color3,
@@ -107,7 +107,8 @@ export default class Game {
     const buildingStore = useBuildingStore();
     await buildingStore.initializeBuildingStore();
     if (this.disposed) return;
-    if (!(await useProductionStore().load(buildingStore.placedBuildings.slice()))) throw Error('Production unavailable.');
+    if (!(await useProductionStore().load(buildingStore.placedBuildings.slice())))
+      throw Error('Production unavailable.');
     await gameSaves().flush();
     if (this.disposed) return;
     appStore.setWorldLoading(true, 'Initializing scene');
@@ -133,7 +134,10 @@ export default class Game {
 
     window.game = {
       teleportToVirtualPosition: (position: Vector3) =>
-        this.playerSpawner.teleportToVirtualPosition(position),
+        this.playerSpawner.teleportToVirtualPosition(
+          position,
+          () => !this.disposed && currentGameInstance === this
+        ),
       cleanup: () => this.cleanup(),
       savePosition: () => this.saveForUpdate(),
     };
@@ -168,6 +172,8 @@ export default class Game {
 
       if (this.disposed) return;
       const personalShip = startPersonalStarship(this.scene!);
+      await personalShip.ready;
+      if (this.disposed || !personalShip.current()) return;
       await startArrivalSequence(this.scene!, personalShip, !savedPosition && !legacyHome);
       if (this.disposed || this.scene?.isDisposed) return;
       this.startPositionPersistence();
@@ -498,15 +504,26 @@ export default class Game {
       clearInterval(this.positionSaveInterval);
     }
 
+    const client = gameSaves(),
+      store = usePlayerStore(),
+      id = store.selfPlayerId,
+      app = useAppStore();
+    const current = () => !this.disposed && client === gameSaves() && id === store.selfPlayerId;
+    let pending = false;
     const persist = () => {
-      if (useAppStore().cinematicActive || useAppStore().isWorldLoading) return;
-      const store = usePlayerStore();
-      if (!store.selfPlayerId) return;
-      const playerMesh = globalThis.scene?.getMeshByName('playerFoot_' + store.selfPlayerId);
+      if (pending || !current() || app.cinematicActive || app.isWorldLoading) return;
+      if (!id) return;
+      const playerMesh = this.scene?.getMeshByName('playerFoot_' + id);
 
       if (playerMesh) {
         const virtualPos = WorldManager.toGlobal(playerMesh.position);
-        this.playerSpawner.updateGlobalMapPosition(virtualPos);
+        pending = true;
+        void this.playerSpawner
+          .savePlayerPosition(virtualPos, false, current)
+          .catch((error) => console.warn('Position save failed', error))
+          .finally(() => {
+            pending = false;
+          });
       }
     };
     persist();
@@ -514,10 +531,20 @@ export default class Game {
   }
 
   async saveForUpdate(): Promise<void> {
-    const id = usePlayerStore().selfPlayerId;
+    const client = gameSaves();
+    const store = usePlayerStore(),
+      id = store.selfPlayerId;
+    const current = () => !this.disposed && client === gameSaves() && id === store.selfPlayerId;
+    if (this.scene) await getPersonalStarship(this.scene)?.checkpoint();
+    if (!current()) throw Error('Game ended.');
     const avatar = this.scene?.getMeshByName('playerFoot_' + id);
     if (!avatar) throw new Error('Player is not ready');
-    await this.playerSpawner.savePlayerPosition(WorldManager.toGlobal(avatar.position));
+    await this.playerSpawner.savePlayerPosition(
+      WorldManager.toGlobal(avatar.position),
+      true,
+      current
+    );
+    if (!current()) throw Error('Game ended.');
   }
 
   public cleanup(): void {

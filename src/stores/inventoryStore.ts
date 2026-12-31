@@ -1,3 +1,5 @@
+import { newShip, STARSHIP_STORAGE_KEY, type DurableShip } from '@/models/starship/ShipState';
+import { publishRecord } from '@/services/GameRecords';
 import { useColonyStore } from './colonyStore';
 import {
   publishColony,
@@ -131,6 +133,7 @@ export interface ProductionCommitResult {
   success: boolean;
   message: string;
   production?: ProductionState;
+  ship?: DurableShip;
 }
 
 // State interface for the inventory store
@@ -148,6 +151,7 @@ interface InventoryState {
   isInitialized: boolean;
   polarSpent: Record<string, number>;
   polarRevision: number;
+  polarChanges: string[] | null;
   polarReady: boolean;
   lastPolarChange: PolarPoint | null;
   polarMessage: string;
@@ -312,9 +316,39 @@ async function refreshPack(state: InventoryState, player: string) {
   });
   publishPack(state, pack);
 }
-async function readPolar(ledger: SaveObjectStore) {
-  const records = await ledger.getAll<{ key: string; spent: number }>('deposits');
-  return Object.fromEntries(records.map(({ key, spent }) => [key, spent]));
+// The revision distinguishes a local edit from another tab changing arbitrary
+// cells. It is written atomically with the affected rows, never in localStorage.
+const POLAR_REVISION = 'polar-revision-v1';
+const polarVersions = new WeakMap<InventoryState, string | undefined>();
+async function readPolar(tx: SaveTransaction) {
+  const revision = await tx.readJSON<string>(POLAR_REVISION);
+  if (revision !== undefined && (typeof revision !== 'string' || !revision))
+    throw Error('Invalid polar ledger revision.');
+  const spent = await tx.request<Record<string, number>>({
+    op: 'polarLedger',
+    store: POLAR_STORE,
+  });
+  return { revision, spent };
+}
+
+// Only the planner can touch the proxy. Capture the original balance on first
+// assignment and revoke synchronously, before any staging or publication.
+function trackPolar(spent: Record<string, number>) {
+  const originals = new Map<string, number>();
+  const { proxy, revoke } = Proxy.revocable(spent, {
+    set(target, key, value) {
+      if (typeof key !== 'string' || !key.startsWith('polar-v1:'))
+        throw Error('Invalid polar cell.');
+      if (!originals.has(key)) originals.set(key, target[key] ?? 0);
+      target[key] = value;
+      return true;
+    },
+    defineProperty: () => false,
+    deleteProperty: () => false,
+    preventExtensions: () => false,
+    setPrototypeOf: () => false,
+  });
+  return { proxy, revoke, originals };
 }
 
 // Define the Pinia store
@@ -334,6 +368,7 @@ export const useInventoryStore = defineStore('inventory', {
       isInitialized: false,
       polarSpent: {},
       polarRevision: 0,
+      polarChanges: null,
       polarReady: false,
       lastPolarChange: null,
       polarMessage: '',
@@ -443,7 +478,8 @@ export const useInventoryStore = defineStore('inventory', {
     async commitProductionDraft(
       playerId: string,
       operation: (draft: ProductionDraft) => string,
-      includeConstruction = false
+      includeConstruction = false,
+      shipEdit?: (draft: ProductionDraft, ship: DurableShip) => void
     ): Promise<ProductionCommitResult> {
       const owner = owners.get(this.$state);
       if (!owner || owner.client !== gameSaves())
@@ -456,13 +492,14 @@ export const useInventoryStore = defineStore('inventory', {
         const result = await getInventoryDB().transaction(async (tx) => {
           const inventories = tx.objectStore(STORE_NAME);
           const ledger = tx.objectStore(POLAR_STORE);
-          const polarSpent = await readPolar(ledger);
+          const { spent: polarSpent, revision } = await readPolar(tx);
+          const tracked = trackPolar(polarSpent);
           const draft: ProductionDraft = {
             colony: await readColony(tx),
             production:
               (await inventories.get<ProductionState>(PRODUCTION, 'production')) ?? newProduction(),
             items: await readItems(inventories, player, this),
-            polarSpent: { ...polarSpent },
+            polarSpent: tracked.proxy,
             ...(includeConstruction
               ? {
                   constructionPayments:
@@ -473,15 +510,25 @@ export const useInventoryStore = defineStore('inventory', {
                 }
               : {}),
           };
+          const ship = shipEdit
+            ? (await tx.readJSON<DurableShip>(STARSHIP_STORAGE_KEY, 'starship')) ?? newShip()
+            : undefined;
           // Gameplay refusals happen before any staged writes. Return a
           // result instead of poisoning flush with a rejected worker session.
           let message: string;
           try {
             message = performanceService.measure('simulation.production', () => operation(draft));
+            if (ship && shipEdit) {
+              if (shipEdit(draft, ship) !== undefined) throw Error('Invalid refuel plan.');
+              ship.revision = generateUUID();
+            }
           } catch (error) {
             if (!(error instanceof Error)) throw error;
             return { declined: true as const, message: error.message };
+          } finally {
+            tracked.revoke();
           }
+          if (draft.polarSpent !== tracked.proxy) throw Error('Cannot replace polar ledger.');
           if (typeof message !== 'string') throw Error('Production plan must be synchronous.');
           if (
             !draft.colony.data.landed &&
@@ -497,17 +544,17 @@ export const useInventoryStore = defineStore('inventory', {
               CONSTRUCTION_PAYMENTS_KEY,
               'constructionPayments'
             );
-          for (const [key, spent] of Object.entries(draft.polarSpent)) {
-            if (
-              !key.startsWith('polar-v1:') ||
-              !Number.isFinite(spent) ||
-              spent < (polarSpent[key] ?? 0)
-            )
-              throw new Error('Invalid polar depletion.');
-            if (spent !== (polarSpent[key] ?? 0)) await ledger.put({ key, spent }, key, 'polar');
+          if (ship) await tx.saveJSON(STARSHIP_STORAGE_KEY, ship, 'starship');
+          const changes: string[] = [];
+          for (const [key, previous] of tracked.originals) {
+            const spent = polarSpent[key];
+            if (!Number.isFinite(spent) || spent < previous) throw Error('Invalid polar depletion.');
+            if (spent === previous) continue;
+            await ledger.put({ key, spent }, key, 'polar');
+            changes.push(key);
           }
-          for (const key in polarSpent)
-            if (!(key in draft.polarSpent)) throw Error('Missing polar depletion.');
+          const nextRevision = changes.length ? generateUUID() : revision;
+          if (changes.length) await tx.saveJSON(POLAR_REVISION, nextRevision);
           // Worker validation can migrate legacy fields. Publish exactly what
           // the native commit will write, detached from the planner's input.
           const production = await inventories.get<ProductionState>(PRODUCTION);
@@ -517,7 +564,11 @@ export const useInventoryStore = defineStore('inventory', {
             message,
             production,
             pack,
-            polarSpent: draft.polarSpent,
+            polarSpent,
+            changes,
+            revision,
+            nextRevision,
+            ship,
             colony,
           };
         });
@@ -525,16 +576,18 @@ export const useInventoryStore = defineStore('inventory', {
         if (owner.client !== gameSaves()) throw Error('Save connection changed.');
         if (result.colony) publishColony(owner.colony.data, result.colony);
         publishPack(this.$state, result.pack);
-        const polarChanged = Object.entries(result.polarSpent).some(
-          ([key, spent]) => spent !== (this.polarSpent[key] ?? 0)
-        );
-        this.polarSpent = result.polarSpent;
-        this.polarReady = true;
-        if (polarChanged) {
-          this.polarRevision++;
+        const reloaded =
+          !this.polarReady || !polarVersions.has(this.$state) || polarVersions.get(this.$state) !== result.revision;
+        if (reloaded || result.changes.length) {
+          this.polarSpent = result.polarSpent;
+          this.polarChanges = reloaded ? null : result.changes;
           this.lastPolarChange = null;
+          this.polarRevision++;
         }
-        return { success: true, message: result.message, production: result.production };
+        this.polarReady = true;
+        polarVersions.set(this.$state, result.nextRevision);
+        if (result.ship) publishRecord(STARSHIP_STORAGE_KEY, result.ship, owner.client);
+        return { success: true, message: result.message, production: result.production, ship: result.ship };
       } catch (error) {
         return {
           success: false,
@@ -544,6 +597,15 @@ export const useInventoryStore = defineStore('inventory', {
               : 'Production was not saved. Retry after freeing browser storage.',
         };
       }
+    },
+
+    async refuelStarship(
+      player: string,
+      edit: (draft: ProductionDraft, ship: DurableShip) => void
+    ): Promise<ProductionCommitResult> {
+      return enqueueInventory(this.$state, () =>
+        this.commitProductionDraft(player, () => '', true, edit)
+      );
     },
 
     /** Read only inside exclusive construction access, before opening an edit transaction. */
@@ -710,9 +772,10 @@ export const useInventoryStore = defineStore('inventory', {
     async loadPolarDeposits(): Promise<boolean> {
       try {
         return await enqueueInventory(this.$state, async () => {
-          this.polarSpent = await getInventoryDB().transaction((tx) =>
-            readPolar(tx.objectStore(POLAR_STORE))
-          );
+          const { spent, revision } = await getInventoryDB().transaction(readPolar);
+          this.polarSpent = spent;
+          polarVersions.set(this.$state, revision);
+          this.polarChanges = null;
           this.polarReady = true;
           this.lastPolarChange = null;
           this.polarRevision++;
@@ -767,6 +830,7 @@ export const useInventoryStore = defineStore('inventory', {
             const accepted = await stageItems(tx, player, plan.items);
             observed[key] += plan.added;
             await ledger.put({ key, spent: observed[key] }, key, 'polar');
+            await tx.saveJSON(POLAR_REVISION, generateUUID());
             return { added: plan.added, reason: 'collected', accepted };
           });
           if (result.accepted) {
@@ -776,7 +840,8 @@ export const useInventoryStore = defineStore('inventory', {
           if (
             Object.entries(observed).some(([key, value]) => (this.polarSpent[key] ?? 0) !== value)
           ) {
-            this.polarSpent = { ...this.polarSpent, ...observed };
+            Object.assign(this.polarSpent, observed);
+            this.polarChanges = Object.keys(observed);
             this.lastPolarChange = point;
             this.polarRevision++;
           }

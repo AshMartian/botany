@@ -34,7 +34,7 @@ function record(key: string, height = 123): TerrainChunkData {
 }
 beforeEach(() => {
   fixture.records.clear(); fixture.reads = []; fixture.modes = []; fixture.closed = 0;
-  fixture.inventory = reactive({ polarSpent: {} as Record<string, number> });
+  fixture.inventory = reactive({ polarRevision: 0, polarSpent: {} as Record<string, number> });
   fixture.terrain = reactive({ chunks: {}, lastUpdated: 'fixture-1', $onAction: vi.fn(() => vi.fn()) });
   window.terrainManager = undefined;
 });
@@ -115,11 +115,12 @@ it('copies removed-top coverage alongside the live grid without changing or deta
 it.each([0, 575])('invalidates the full canonical pole stock row%s in geographic and native cap views without changing stocks', async (row) => {
   const source = create(), changes: any[] = []; source.subscribe((chart, rect) => changes.push({ chart, rect }));
   const key = `polar-v1:water_ice:0:${row}`; fixture.inventory.polarSpent[key] = 17;
+  fixture.inventory.polarChanges = [key]; fixture.inventory.polarRevision++;
   await nextTick();
   expect(changes).toContainEqual({ chart: 'raster', rect: { x: 0, z: row * 16, width: 18432, height: 16 } });
   expect(changes).toContainEqual({ chart: row === 0 ? 'north' : 'south', rect: { x: -16, z: -16, width: 32, height: 32 } });
   expect(fixture.inventory.polarSpent).toEqual({ [key]: 17 });
-  source.dispose(); const count = changes.length; fixture.inventory.polarSpent[key] = 18; await nextTick(); expect(changes).toHaveLength(count);
+  source.dispose(); const count = changes.length; fixture.inventory.polarSpent[key] = 18; fixture.inventory.polarRevision++; await nextTick(); expect(changes).toHaveLength(count);
 });
 
 it('bounds a copied finite-stock snapshot without allowing caller mutation or silent ledger truncation', () => {

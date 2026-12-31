@@ -8,7 +8,7 @@ Startup waits for `hydrateRecords()`. A dedicated module worker opens the existi
 
 | Database | Current version | Durable records |
 | --- | --- | --- |
-| `game-inventory` | 4 | Player packs, production, construction receipts, polar depletion and `game-json`, including the colony, identity, position, gameplay preferences, revisions and terrain journal |
+| `game-inventory` | 4 | Player packs, production, construction receipts, polar depletion and `game-json`, including the colony, identity, position, personal shuttle, gameplay preferences, revisions and terrain journal |
 | `game-buildings` | 2 | Existing `placed-structures` rows keyed by ID |
 | `game-terrain` | 3 | Terrain chunks and `terrain-metadata`, including the last terrain proof |
 
@@ -22,11 +22,23 @@ Production, inventory, depletion and staged colony changes commit together in th
 
 Navigation checkpoints await position, colony and pending actions. A failed drain keeps the mission open. A successful retry can acknowledge a confirmed quota or abort error if no newer failure intervened. A dead worker or missing commit acknowledgement invalidates its client. Reload to hydrate the actual committed state before continuing. Abrupt tab or process termination cannot guarantee pending writes. Activity rewards outside the terrain journal may be separate follow-up commands.
 
+## Pioneer and harvest recovery
+
+The worker imports the legacy `terraform-personal-starship-v1` row once. A version-one landing starts with 30% fuel. A version-two landing keeps its actual balance, including zero. A paid legacy refuel applies the recorded target and clears its payment together, including when the old client had already applied the target. A pending request with no payment cannot increase fuel. New refuels debit one methane and four oxygen and credit up to 10% of a tank in one native transaction. The ship revision changes with every successful write. A stale pilot cannot debit a newer balance or refund an old reservation.
+
+Manual and local autopilot flight use at most 0.0012 tank (0.12%, or 0.4 seconds of full thrust) of prepaid credit. A single outstanding request fills the gap to that ceiling. Physics and steering keep running while it waits. Only acknowledged credit produces thrust. A normal touchdown, exit, checkpoint or transition to a fixed-price flight settles the unused balance against the same revision. A crash, unconfirmed reply or competing recovery may forfeit up to that ceiling. Reload resumes at the last supported anchor with the committed balance. No per-frame writes or lifetime inventory lock are required.
+
+A live simulation second uses the owned crop state to route water, advance growth and apply pantry receipts. Paid seeds, overflow and the garden's remaining biomass survive the same commit. Recovery checks the current pantry receipt before retiring the garden.
+
 ## Main-thread costs
 
 The one-second update remains scheduled after rendering, with one pending job and no unbounded backlog. Live simulation and UI still run on the main thread. The save transport exchanges one packet at a time. Each packet has at most 1,024 tokens, with an approximate 32 KiB target and a time check every 32 tokens. Geometry uses copied slices of at most 8 KiB so the live buffer remains usable.
 
 The worker marks objects wider than 4,096 enumerable properties during its own traversal. On the client these dictionaries use 1,024-entry pages behind a single proxy. A planner can edit, delete, reinsert or redefine ordinary data properties. The next upload walks each page directly, including through Vue wrappers. This avoids both a whole-table key scan and giant dictionary resizes while receiving a snapshot. Individual random lookups may visit each page. The worker reconstructs plain values and the on-disk record format stays unchanged.
+
+The worker validates the polar ledger against its native row keys and builds a dictionary for the same bounded transport. The synchronous production planner tracks the original balance on first assignment to each cell. It cannot delete cells or replace the ledger. Only increased balances are staged, with a revision in the same transaction. The atlas receives changed cell IDs or invalidates its stock view on a full refresh. This still reads and transfers the ledger per production command. The regression in `ProductionPersistence.spec.ts` exercises 20,000 cells with a one-cell edit and an unrelated command. It checks for accidental full client enumeration and counts writes, without asserting a hardware frame-time bound.
+
+Onboarding submits one periodic measurement at a time. Foreground intervals are capped individually at five seconds and coalesced with the latest observation while a save is outstanding. The next scheduled sample or explicit checkpoint/export drains accumulated time. Completion alone never schedules another sample. Hidden and inactive intervals submit no writes. Explicit notes, feedback and starting a new measurement remain separate commands. Periodic position persistence also skips overlapping samples. Checkpoints explicitly capture the latest position.
 
 Keep drafts owned and stable until staging completes. Avoid spreading or enumerating entire receipt tables in a planner. Explicit `Object.keys`, `Object.entries`, or constructing a huge plain object before calling the API can still materialize a whole key list in a single task. Wide client proxies cannot be passed directly to native `structuredClone`. Use the snapshot transport. Accessors, symbol fields, prototype changes and sealing a virtual table are unsupported. A caller attaching mutable live data must guard against changes during staging.
 

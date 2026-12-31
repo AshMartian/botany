@@ -53,7 +53,11 @@ export async function hydrateRecords() {
           const value = await tx.importJSON(
             key,
             raw,
-            key === COLONY_KEY ? 'legacyColony' : validator
+            key === COLONY_KEY
+              ? 'legacyColony'
+              : validator === 'starship'
+                ? 'legacyShip'
+                : validator
           );
           loaded.set(key, value);
         }
@@ -71,7 +75,8 @@ export async function hydrateRecords() {
 // A deletion remains authoritative because migration is never rerun.
 export async function updateRecord<T>(key: string, edit: (saved?: T) => T | undefined) {
   const validator = validatorFor(key);
-  if (!validator || key === COLONY_KEY) throw Error('Invalid game record key.');
+  if (!validator || key === COLONY_KEY || validator === 'starship')
+    throw Error('Invalid game record key.');
   const client = gameSaves();
   const result = await client.database(inventorySchema).transaction(async (tx) => {
     const previous = await tx.readJSON<T>(key, validator);

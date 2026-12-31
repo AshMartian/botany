@@ -6,6 +6,7 @@ import { playArrivalCinematic } from './ArrivalCinematic';
 import { getPersonalStarship, type startPersonalStarship } from './PersonalStarship';
 
 let controller: AbortController | null = null;
+let resetArrival: (() => void) | null = null;
 let chooseLanding: ((point: MapPoint | null) => void) | null = null;
 export function confirmArrivalLanding(point: MapPoint): void {
   if (![point.x, point.z].every(Number.isFinite)) return;
@@ -17,6 +18,8 @@ export function skipArrivalSequence(): void {
   getPersonalStarship()?.skip();
 }
 export function stopArrivalSequence(): void {
+  resetArrival?.();
+  resetArrival = null;
   controller?.abort();
   controller = null;
   chooseLanding?.(null);
@@ -34,6 +37,15 @@ export async function startArrivalSequence(
   const app = useAppStore();
   const abort = new AbortController();
   controller = abort;
+  const current = () => controller === abort && ship.current() && !scene.isDisposed;
+  resetArrival = () => {
+    if (!current()) return;
+    app.cinematicActive = false;
+    state.selectingLanding = false;
+    app.setMapOpen(false);
+    state.cinematic = false;
+    if (scene.metadata) scene.metadata.arrivalCinematic = false;
+  };
   state.cinematic = true;
   state.title = 'PIONEER / 1986';
   state.detail = 'A robot. A shuttle. The beginning of a human world.';
@@ -42,7 +54,7 @@ export async function startArrivalSequence(
   document.exitPointerLock?.();
   window.dispatchEvent(new Event('blur'));
   const key = (event: KeyboardEvent) => {
-    if (state.selectingLanding) return;
+    if (!current() || state.selectingLanding) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       skipArrivalSequence();
@@ -59,18 +71,19 @@ export async function startArrivalSequence(
         segment,
         signal: abort.signal,
         onPhase(title, detail) {
+          if (!current()) return;
           state.title = title;
           state.detail = detail;
         },
       });
     } finally {
-      if (!scene.isDisposed) scene.metadata.arrivalCinematic = false;
+      if (current()) scene.metadata.arrivalCinematic = false;
     }
   };
   try {
     await movie('launch');
     let entryShown = false;
-    while (!scene.isDisposed) {
+    while (current()) {
       state.title = 'Pioneer in Mars orbit';
       state.detail = 'Choose a landing site. Plan for tomorrow’s shoreline.';
       const selection = new Promise<MapPoint | null>((resolve) => {
@@ -79,32 +92,34 @@ export async function startArrivalSequence(
       state.selectingLanding = true;
       app.setMapOpen(true);
       const point = await selection;
-      if (!point || scene.isDisposed) break;
+      if (!point || !current()) break;
       state.selectingLanding = false;
       app.setMapOpen(false);
       if (!entryShown) {
         await movie('entry');
         entryShown = true;
       }
-      if (scene.isDisposed) break;
+      if (!current()) break;
       if (await ship.arriveAt(point, abort.signal)) {
-        state.markArrivalSeen();
+        if (!current()) break;
+        if (!(await state.markArrivalSeen(current)) && current())
+          throw Error('Arrival receipt could not be confirmed.');
         break;
       }
     }
   } catch (error) {
+    if (!current()) return;
     console.error('Arrival sequence could not finish:', error);
     state.error = 'Arrival interrupted. Open the atlas to summon your shuttle.';
   } finally {
-    if (controller === abort) controller = null;
-    chooseLanding = null;
     window.removeEventListener('keydown', key, true);
-    app.cinematicActive = false;
-    state.selectingLanding = false;
-    app.setMapOpen(false);
-    state.cinematic = false;
-    window.miniMap?.show();
-    if (!scene.isDisposed) scene.metadata.arrivalCinematic = false;
-    document.getElementById('canvas')?.focus({ preventScroll: true });
+    if (current()) {
+      chooseLanding = null;
+      resetArrival?.();
+      resetArrival = null;
+      window.miniMap?.show();
+      document.getElementById('canvas')?.focus({ preventScroll: true });
+      controller = null;
+    }
   }
 }

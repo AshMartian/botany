@@ -1,4 +1,5 @@
-import { savedRecord, saveRecord } from '@/services/GameRecords';
+import { savedRecord, updateRecord } from '@/services/GameRecords';
+import { gameSaves } from '@/services/GameSaves';
 // src/stores/playerStore.ts
 import performanceService from '@/services/PerformanceService';
 import type { DeliveryRow } from '@/models/machines/WorksiteDelivery';
@@ -413,7 +414,11 @@ export const usePlayerStore = defineStore('player', {
     },
 
     // Set player global position
-    async setPlayerGlobalPosition(position: { x: number; z: number }, force = false) {
+    async setPlayerGlobalPosition(
+      position: { x: number; z: number },
+      force = false,
+      current: () => boolean = () => true
+    ) {
       // Validate position data before processing
       if (!Number.isFinite(position.x) || !Number.isFinite(position.z)) {
         throw Error('Cannot save an invalid position.');
@@ -432,11 +437,14 @@ export const usePlayerStore = defineStore('player', {
         Math.abs(this.globalPosition.z - normalizedPosition.z) > 0.001;
 
       if (hasChanged || force) {
+        const client = gameSaves();
         const saveData = { position: normalizedPosition, timestamp: Date.now() };
         await performanceService.measure('save.position', () =>
-          saveRecord('playerGlobalPosition', saveData)
+          updateRecord('playerGlobalPosition', (previous) =>
+            current() && client === gameSaves() ? saveData : previous
+          )
         );
-        this.globalPosition = normalizedPosition;
+        if (current() && client === gameSaves()) this.globalPosition = normalizedPosition;
       }
     },
 

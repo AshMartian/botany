@@ -25,6 +25,9 @@ import {
 import { useNavigationStore } from '@/stores/navigationStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useProductionStore } from '@/stores/productionStore';
+import { gameSaves } from './GameSaves';
+import { clampPoint } from '@/models/navigation/AtlasCoordinates';
+import { consumeItems } from '@/models/machines/MaterialAccess';
 import { watch } from 'vue';
 import type { MapPoint } from '@/models/navigation/AtlasCoordinates';
 
@@ -38,7 +41,10 @@ export interface PersonalStarship {
   setThrottle(value: number): void;
   setInput(value: Partial<Pick<RocketFlightInput, 'pitch' | 'yaw' | 'roll'>>): void;
   setSas(value: boolean): void;
-  exit(): boolean;
+  exit(): Promise<boolean>;
+  ready: Promise<void>;
+  current(): boolean;
+  checkpoint(): Promise<void>;
   watch(enabled?: boolean): void;
   refuel(): Promise<boolean>;
   quote(point?: MapPoint): number;
@@ -46,6 +52,9 @@ export interface PersonalStarship {
   skip(): void;
   dispose(): void;
 }
+// At most 0.4 s of full thrust can be prepaid and unconsumed.
+export const MAX_THRUST_CREDIT = 0.0012;
+const owners = new WeakMap<object, symbol>();
 const services = new WeakMap<Scene, PersonalStarship>();
 export function getPersonalStarship(scene: Scene = globalThis.scene): PersonalStarship | undefined {
   return scene && services.get(scene);
@@ -89,7 +98,24 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   const ship = createStarship(scene);
   const state = useStarshipStore();
   const app = useAppStore();
+  const players = usePlayerStore(),
+    playerId = players.selfPlayerId;
+  const buildings = useBuildingStore(),
+    inventory = useInventoryStore(),
+    production = useProductionStore();
+  const client = gameSaves(),
+    game = window.game;
+  const lifetime = Symbol();
+  owners.set(state.$state, lifetime);
+  state.$reset();
   let disposed = false;
+  const current = () =>
+    !disposed &&
+    !scene.isDisposed &&
+    owners.get(state.$state) === lifetime &&
+    client === gameSaves() &&
+    window.game === game &&
+    players.selfPlayerId === playerId;
   let flying = false;
   let animation: AbortController | null = null;
   const pending = new Set<() => void>();
@@ -98,7 +124,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let activeCamera: FreeCamera | null = null;
   let watchPrior: Scene['activeCamera'] = null;
   let input = { pitch: 0, yaw: 0, roll: 0 };
-  let saveElapsed = 0;
+  let credit = 0;
+  let reserving: Promise<boolean> | undefined;
+  let thrustFailed = false;
+  let landingSave: Promise<boolean> | undefined;
+  let unconfirmedLanding: Vector3 | undefined;
   let autoTarget: Vector3 | null = null;
   let autoDescending = false;
   const keys = new Set<string>();
@@ -129,17 +159,17 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     if (mesh !== hullCollider) registerObjectShadow(mesh, true);
 
   function foot() {
-    return scene.getMeshByName('playerFoot_' + usePlayerStore().selfPlayerId);
+    return scene.getMeshByName('playerFoot_' + playerId);
   }
   function avatar() {
-    return scene.getMeshByName('characterRoot_' + usePlayerStore().selfPlayerId);
+    return scene.getMeshByName('characterRoot_' + playerId);
   }
   function position(anchor: StarshipAnchor) {
     return WorldManager.toEngine(new Vector3(anchor.x, anchor.y, anchor.z));
   }
   function landing(at = foot()?.position) {
     if (!at) return null;
-    const buildings = useBuildingStore().placedBuildings.map((b) => ({
+    const occupied = buildings.placedBuildings.map((b) => ({
       x: b.position.x,
       z: b.position.z,
       radius: BuildRegistry.getById(b.blueprintId)?.footprintRadius ?? 5,
@@ -147,7 +177,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     return findStarshipLanding(
       at,
       (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? null,
-      buildings,
+      occupied,
       (x, z, y) =>
         scene.meshes.some((m) => {
           if (
@@ -172,7 +202,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   }
   function saveLanding(target: Vector3) {
     const global = WorldManager.toGlobal(target);
-    return state.saveAnchor({ x: global.x, y: global.y, z: global.z });
+    return state.saveAnchor({ x: global.x, y: global.y, z: global.z }, current);
   }
   function park() {
     if (!state.anchor) {
@@ -187,16 +217,81 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     ship.setHatch(1);
     ship.setThrust(0);
   }
-  if (!state.anchor) {
-    const target = landing();
-    if (target) saveLanding(target);
-    else
-      state.error =
-        'No clear landing site nearby. Move onto open, level ground and summon the ship.';
+  function reserveThrust() {
+    if (reserving || thrustFailed || credit > MAX_THRUST_CREDIT / 3 || state.fuel <= credit) return;
+    const gap = MAX_THRUST_CREDIT - credit;
+    let debit = 0;
+    reserving = state
+      .write((ship) => {
+        if (ship.refuelPending || !ship.anchor || ship.fuel <= 0) return false;
+        debit = Math.min(gap, ship.fuel);
+        ship.fuel -= debit;
+        ship.airborne = true;
+      }, current)
+      .then((ok) => {
+        if (!current()) return false;
+        if (ok) {
+          credit += debit;
+          state.fuel += credit;
+        } else {
+          thrustFailed = true;
+          if (state.flight) state.flight.throttle = 0;
+        }
+        return ok;
+      })
+      .finally(() => {
+        reserving = undefined;
+      });
   }
-  park();
+  // Freeze consumption before inspecting the outstanding reservation. Settle
+  // the exact remainder, destination and any fixed burn in a single CAS.
+  async function settleFlight(cost = 0, target?: Vector3, airborne = false) {
+    if (!current() || state.busy) return false;
+    state.busy = true;
+    const landingPoint = target ?? unconfirmedLanding;
+    const at = landingPoint && WorldManager.toGlobal(landingPoint);
+    try {
+      if (reserving) await reserving;
+      if (!current()) return false;
+      if (!cost && !at && !state.airborne && !credit) return true;
+      const ok = await state.write((ship) => {
+        const available = ship.fuel + credit;
+        if (ship.refuelPending || !Number.isFinite(cost) || cost < 0 || available + 1e-8 < cost)
+          return false;
+        ship.fuel = Math.max(0, Math.min(1, available - cost));
+        ship.airborne = airborne;
+        if (at) ship.anchor = { ...clampPoint(at), y: at.y };
+      }, current);
+      if (!current()) return false;
+      if (!ok) {
+        // A lost settlement reply can mean this credit is already refunded.
+        thrustFailed = true;
+        return false;
+      }
+      credit = 0;
+      unconfirmedLanding = undefined;
+      thrustFailed = false;
+      return true;
+    } finally {
+      if (current()) state.busy = false;
+    }
+  }
+  function touchdown(at: Vector3) {
+    unconfirmedLanding = at;
+    landingSave = settleFlight(0, at)
+      .then((ok) => {
+        if (current()) {
+          if (ok) state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Touchdown';
+          state.landed = true;
+        }
+        return ok;
+      })
+      .finally(() => {
+        landingSave = undefined;
+      });
+  }
   const sync = scene.onBeforeRenderObservable.add(() => {
-    if (disposed) return;
+    if (!current()) return;
     if (state.cinematic || state.piloting) window.miniMap?.hide();
     const player = foot();
     state.nearby = !!(
@@ -210,6 +305,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       marker.position.y += 0.12;
     } else marker.setEnabled(false);
     if (state.piloting && state.flight && pilotCamera) {
+      if (state.busy || landingSave || unconfirmedLanding) return;
       const dt = Math.min(0.05, scene.getEngine().getDeltaTime() / 1000);
       if (keys.has('ShiftLeft') || keys.has('ShiftRight'))
         state.flight.throttle = Math.min(1, state.flight.throttle + dt * 0.45);
@@ -231,8 +327,14 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         if (!autoDescending) approach.y += 30;
         command = rocketAutopilot(state.flight, approach);
       }
-      state.flight = stepRocketFlight({ ...state.flight, fuel: state.fuel }, command, dt);
-      state.fuel = state.flight.fuel;
+      if (thrustFailed) command.throttle = 0;
+      else if ((command.throttle ?? state.flight.throttle) > 0) reserveThrust();
+      const step = stepRocketFlight({ ...state.flight, fuel: credit }, command, dt);
+      const burned = credit - step.fuel;
+      credit = step.fuel;
+      state.fuel = Math.max(credit, state.fuel - burned);
+      step.fuel = state.fuel;
+      state.flight = step;
       const f = state.flight;
       let floor = window.terrainManager?.sampleHeightAtEngine(f.position.x, f.position.z)?.y;
       // Keep manual flight on loaded terrain; an unavailable edge holds horizontal
@@ -272,19 +374,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           if (at) {
             f.position = { x: at.x, y: at.y, z: at.z };
           }
-          saveLanding(new Vector3(f.position.x, f.position.y, f.position.z));
-          state.saveFlight(false);
-          state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Touchdown';
+          touchdown(new Vector3(f.position.x, f.position.y, f.position.z));
           if (state.mode === 'autopilot') {
             state.mode = 'manual';
             autoTarget = null;
             state.landingTarget = null;
           }
         }
-        state.landed = true;
       } else {
         state.landed = false;
-        if (!state.airborne) state.saveFlight(true);
         state.status = state.fuel <= 0 ? 'Ballistic · fuel empty' : 'Manual flight';
       }
       ship.root.position.set(f.position.x, f.position.y, f.position.z);
@@ -301,21 +399,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       ship.root.setEnabled(true);
       ship.setLanding(state.landed ? 1 : 0);
       ship.setHatch(state.landed ? 1 : 0);
-      ship.setThrust(state.fuel > 0 ? f.throttle : 0);
+      ship.setThrust(burned > 0 ? f.throttle : 0);
       if (player) {
         player.position.copyFrom(ship.root.position.add(new Vector3(0, 2.8, 0)));
         window.terrainManager?.updateChunks(player.position);
       }
       pilotCamera.position.copyFrom(ship.root.position.add(new Vector3(18, 10, -25)));
       pilotCamera.setTarget(ship.root.position.add(new Vector3(0, app.isMobile ? -1 : 4, 0)));
-      saveElapsed += dt;
-      if (saveElapsed > 0.4) {
-        saveElapsed = 0;
-        if (!state.write()) {
-          f.throttle = 0;
-          state.error = 'Fuel save failed. Thrust cut; land before continuing.';
-        }
-      }
       return;
     }
     if (flying || !state.anchor) return;
@@ -325,8 +415,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   });
 
   function animate(seconds: number, draw: (t: number) => void): Promise<void> {
-    if (disposed || animation?.signal.aborted) {
-      if (!disposed) draw(1);
+    if (!current() || animation?.signal.aborted) {
+      if (current()) draw(1);
       return Promise.resolve();
     }
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) seconds = 0.15;
@@ -341,13 +431,14 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         if (observer) scene.onBeforeRenderObservable.remove(observer);
         signal?.removeEventListener('abort', finish);
         pending.delete(finish);
-        if (!disposed) draw(1);
+        if (current()) draw(1);
         resolve();
       };
       pending.add(finish);
       signal?.addEventListener('abort', finish, { once: true });
       draw(0);
       observer = scene.onBeforeRenderObservable.add(() => {
+        if (!current()) return finish();
         elapsed += Math.min(0.1, Math.max(0, scene.getEngine().getDeltaTime() / 1000));
         draw(Math.min(1, elapsed / seconds));
         if (elapsed >= seconds) finish();
@@ -364,7 +455,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     signal?: AbortSignal,
     takeCamera = true
   ): Promise<boolean> {
-    if (disposed || state.busy) return false;
+    if (!current() || state.busy) return false;
     state.busy = true;
     state.error = '';
     ship.root.rotationQuaternion = null;
@@ -393,42 +484,45 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     signal?.addEventListener('abort', abort, { once: true });
     if (signal?.aborted) abort();
     try {
-      return await run(camera);
+      const success = await run(camera);
+      return current() && success;
     } catch (error) {
-      state.error = error instanceof Error ? error.message : 'Ship flight failed. Try again.';
+      if (current())
+        state.error = error instanceof Error ? error.message : 'Ship flight failed. Try again.';
       return false;
     } finally {
       signal?.removeEventListener('abort', abort);
       animation?.abort();
       animation = null;
-      if (!disposed) park();
-      if (takeCamera) avatar()?.setEnabled(true);
-      const player = usePlayerStore();
-      if (takeCamera && player.selfPlayerId) {
-        player.setForward(player.selfPlayerId, {
-          left: false,
-          right: false,
-          front: false,
-          back: false,
-          isMoving: false,
-          sprint: false,
-        });
-        player.setSpeed(player.selfPlayerId, 0);
-        player.setSpeedType(player.selfPlayerId, 'Idle');
-      }
-      if (!disposed && (takeCamera || state.watching)) scene.activeCamera = priorCamera;
-      activeCamera = null;
-      state.watching = false;
-      state.landingTarget = null;
       camera.dispose();
-      flying = false;
-      state.busy = false;
-      state.status = state.error ? 'Flight interrupted' : 'Parked';
-      state.landed = true;
-      state.saveFlight(false);
-      state.cinematic = wasCinematic;
-      if (takeCamera && !wasCinematic && !state.piloting) window.miniMap?.show();
-      app.cinematicActive = wasActive;
+      if (current()) {
+        park();
+        if (takeCamera) avatar()?.setEnabled(true);
+        const player = players;
+        if (takeCamera && player.selfPlayerId) {
+          player.setForward(player.selfPlayerId, {
+            left: false,
+            right: false,
+            front: false,
+            back: false,
+            isMoving: false,
+            sprint: false,
+          });
+          player.setSpeed(player.selfPlayerId, 0);
+          player.setSpeedType(player.selfPlayerId, 'Idle');
+        }
+        if (takeCamera || state.watching) scene.activeCamera = priorCamera;
+        activeCamera = null;
+        state.watching = false;
+        state.landingTarget = null;
+        flying = false;
+        state.busy = false;
+        state.status = state.error ? 'Flight interrupted' : 'Parked';
+        state.landed = true;
+        state.cinematic = wasCinematic;
+        if (takeCamera && !wasCinematic && !state.piloting) window.miniMap?.show();
+        app.cinematicActive = wasActive;
+      }
     }
   }
   function frame(camera: FreeCamera, target: Vector3) {
@@ -458,20 +552,20 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       ship.setLanding(1);
       ship.setThrust(0.5 + (1 - t) * 0.4);
     });
+    if (!current()) return;
     ship.setThrust(0);
     phase(
       'Touchdown',
       disembark ? 'Pioneer-1 · Terra A deployment' : 'Pioneer-1 · rendezvous complete'
     );
     await animate(1.3, (t) => ship.setHatch(t));
-    if (!disembark || !player) return;
+    if (!current() || !disembark || !player) return;
     const start = target.add(new Vector3(0, 1.9 + 0.94, 1.4));
     const exitSample = window.terrainManager?.sampleHeightAtEngine(target.x, target.z + 9);
     const end = new Vector3(target.x, (exitSample?.y ?? target.y) + 0.94, target.z + 9);
     player.position.copyFrom(start);
     player.rotation.y = 0;
     avatar()?.setEnabled(true);
-    const players = usePlayerStore();
     if (players.selfPlayerId) {
       players.setIsFlying(players.selfPlayerId, false);
       players.setSpeed(players.selfPlayerId, 1.25);
@@ -488,7 +582,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       frame(camera, target);
       camera.setTarget(Vector3.Lerp(target.add(new Vector3(0, 3.5, 0)), end, 0.4 + t * 0.3));
     });
-    window.game?.savePosition?.();
+    if (!current()) return;
+    await game?.savePosition?.();
+    if (!current()) return;
     phase('Terra A online', 'Establish the first human foothold.');
   }
   function canPower(cost: number): boolean {
@@ -508,7 +604,6 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       state.error = 'Land before leaving the ship.';
       return false;
     }
-    state.write();
     keys.clear();
     input = { pitch: 0, yaw: 0, roll: 0 };
     state.piloting = false;
@@ -526,12 +621,11 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         player.position.set(at.x, y + 0.94, at.z + 9);
       }
       avatar()?.setEnabled(true);
-      window.game?.savePosition?.();
     }
     return true;
   }
   function flightKey(e: KeyboardEvent) {
-    if (!state.piloting) return;
+    if (!current() || !state.piloting) return;
     const code = e.code;
     if (e.type === 'keyup') {
       keys.delete(code);
@@ -582,32 +676,65 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     }
     if (code === 'Escape' && state.landed) handle.exit();
   }
-  async function settleRefuel(): Promise<boolean> {
-    const pending = state.refuelPending;
-    if (!pending) return true;
-    const pack = useInventoryStore();
-    const id = usePlayerStore().selfPlayerId;
-    if (!id) {
-      state.error = 'Player inventory is not ready.';
-      return false;
-    }
-    return pack.withExclusiveProductionAccess(id, async (commit) => {
-      const receipts = await pack.readConstructionPayments();
-      if (receipts[pending.id]) {
-        if (!pending.applied && !state.saveRefuel({ ...pending, applied: true }, pending.target))
-          return false;
-        const cleared = await commit((draft) => {
-          delete draft.constructionPayments![pending.id];
-          return '';
-        });
-        if (!cleared.success) {
-          state.error = cleared.message;
-          return false;
+  async function refuel(recover: boolean): Promise<boolean> {
+    if (!playerId || !current() || state.busy) return false;
+    const revision = state.revision;
+    state.busy = true;
+    state.error = '';
+    state.status = 'Refueling';
+    try {
+      const result = await inventory.refuelStarship(playerId, (draft, ship) => {
+        if (!current() || ship.revision !== revision || ship.airborne)
+          throw Error('Ship state changed. Reload before refueling.');
+        const pending = ship.refuelPending;
+        if (recover) {
+          if (!pending) throw Error('Missing refuel receipt.');
+          const receipt = draft.constructionPayments![pending.id];
+          if (receipt) {
+            // Legacy payment may already have applied its exact target.
+            const count = (id: string) =>
+              receipt.personal.reduce(
+                (total, item) => total + (item.id === id ? item.quantity : 0),
+                0
+              );
+            if (
+              receipt.playerId !== playerId ||
+              receipt.storage.length ||
+              count('methane') !== 1 ||
+              count('oxygen') !== 4 ||
+              receipt.personal.some((item) => !['methane', 'oxygen'].includes(item.id))
+            )
+              throw Error('Invalid propellant payment. Reload the original player.');
+            ship.fuel = pending.target;
+            delete draft.constructionPayments![pending.id];
+          }
+          ship.refuelPending = null;
+          return;
         }
-        if (cleared.production) useProductionStore().data = cleared.production;
+        if (pending || ship.fuel >= 1 - 1e-8) throw Error('Propellant tank is full.');
+        for (const [id, amount] of [
+          ['methane', 1],
+          ['oxygen', 4],
+        ] as const)
+          if (draft.items.reduce((n, i) => n + (i.id === id ? i.quantity : 0), 0) < amount)
+            throw Error(id === 'methane' ? 'Missing Methane.' : 'Missing Oxygen.');
+        draft.items = consumeItems(draft.items, { methane: 1, oxygen: 4 });
+        ship.fuel = Math.min(1, ship.fuel + 0.1);
+      });
+      if (!current()) return false;
+      if (!result.success || !result.ship || !result.production) {
+        state.error = result.message;
+        return false;
       }
-      return state.saveRefuel(null);
-    });
+      production.data = result.production;
+      Object.assign(state, result.ship);
+      return true;
+    } catch {
+      if (current()) state.error = 'Refuel could not be confirmed. Reload to recover.';
+      return false;
+    } finally {
+      if (current()) state.busy = false;
+    }
   }
   const resetFlightInput = () => {
     keys.clear();
@@ -622,6 +749,17 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   window.addEventListener('keyup', flightKey, true);
 
   const handle: PersonalStarship = {
+    current,
+    ready: Promise.resolve(),
+    async checkpoint() {
+      if (!current() || !state.piloting) return;
+      if (landingSave) await landingSave;
+      if (!current()) throw Error('Flight ended.');
+      keys.clear();
+      handle.setThrottle(0);
+      await handle.setAutopilot(false);
+      if (!(await settleFlight(0, undefined, !state.landed))) throw Error('Flight save failed.');
+    },
     quote(point) {
       if (!point) {
         const target = landing();
@@ -652,6 +790,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return Math.min(0.5, 0.025 + Math.hypot(wrapped, point.z - source.z) / 50000);
     },
     async arriveAt(point, signal) {
+      if (!current() || state.busy) return false;
       if (state.arrivalSeen) {
         state.error = 'Arrival is complete. Use the ship flight controls.';
         return false;
@@ -665,6 +804,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         const transferred = await window.game?.teleportToVirtualPosition(
           new Vector3(point.x, 0, point.z)
         );
+        if (!current()) return false;
         if (!transferred) {
           state.error = 'Landing terrain unavailable. Choose another site.';
           return false;
@@ -674,17 +814,18 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           state.error = 'No supported landing footprint here. Choose open, level terrain.';
           return false;
         }
-        if (!saveLanding(at)) return false;
+        if (!(await saveLanding(at)) || !current()) return false;
         app.setWorldLoading(wasLoading);
         await handle.arrive(signal);
-        return !state.error;
+        return current() && !state.error;
       } finally {
-        app.setWorldLoading(wasLoading);
-        if (!disposed && state.error) avatar()?.setEnabled(true);
+        if (current()) app.setWorldLoading(wasLoading);
+        if (current() && state.error) avatar()?.setEnabled(true);
       }
     },
     pilot() {
-      if (disposed || state.busy || state.piloting || !state.landed || !state.nearby) {
+      if (!current()) return false;
+      if (state.busy || state.piloting || !state.landed || !state.nearby) {
         state.error = 'Approach the landed ship to board.';
         return false;
       }
@@ -708,6 +849,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       pilotCamera.maxZ = 4000;
       pilotCamera.minZ = 0.1;
       scene.activeCamera = pilotCamera;
+      thrustFailed = false;
       state.piloting = true;
       state.mode = 'manual';
       state.error = '';
@@ -718,7 +860,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return true;
     },
     setThrottle(value) {
-      if (state.flight && Number.isFinite(value))
+      if (current() && state.flight && Number.isFinite(value))
         state.flight.throttle = Math.max(0, Math.min(1, value));
     },
     setInput(value) {
@@ -727,16 +869,29 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     setSas(value) {
       state.sas = value;
     },
-    exit() {
-      return endPilot(true);
+    async exit() {
+      if (!current() || !state.piloting) return false;
+      if (landingSave && !(await landingSave)) return false;
+      if (!current() || state.busy) return false;
+      if (!state.landed) return endPilot(true);
+      if (!(await settleFlight()) || !current()) return false;
+      if (!endPilot(true)) return false;
+      try {
+        await game?.savePosition?.();
+        return current();
+      } catch {
+        if (current()) state.error = 'Position could not be saved. Reload to recover.';
+        return false;
+      }
     },
     watch(enabled = !state.watching) {
-      if (!activeCamera || state.piloting) return;
+      if (!current() || !activeCamera || state.piloting) return;
       state.watching = enabled;
       if (enabled) scene.activeCamera = activeCamera;
       else if (watchPrior) scene.activeCamera = watchPrior;
     },
     async setAutopilot(enabled = true, destination?: MapPoint) {
+      if (!current()) return false;
       if (!enabled) {
         state.mode = 'manual';
         autoTarget = null;
@@ -773,7 +928,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       }
       state.mode = 'autopilot';
       const success = await handle.travel(point);
-      if (!success) {
+      if (current() && !success) {
         state.mode = 'manual';
         autoTarget = null;
         state.landingTarget = null;
@@ -781,7 +936,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return success;
     },
     async land() {
-      if (!state.piloting || !state.flight || state.busy) return false;
+      if (!current() || !state.piloting || !state.flight || state.busy) return false;
       if (state.landed) return false;
       const here = new Vector3(
         state.flight.position.x,
@@ -794,88 +949,21 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         return false;
       }
       // Autoland uses a fixed reserved landing burn, charged once before animation.
-      if (!canPower(0.012) || !state.burn(0.012)) return false;
+      if (!canPower(0.012) || !(await settleFlight(0.012, at)) || !current()) return false;
       endPilot(false);
       state.landingTarget = WorldManager.toGlobal(at);
       return withFlight(async (camera) => {
-        if (!saveLanding(at)) return false;
         await descend(at, camera, true);
         return true;
       });
     },
     async refuel() {
-      if (disposed || state.busy || state.piloting || !state.landed || !state.nearby) {
+      if (!current()) return false;
+      if (state.busy || state.piloting || !state.landed || !state.nearby) {
         state.error = 'Refuel beside the landed ship.';
         return false;
       }
-      state.busy = true;
-      state.error = '';
-      state.status = 'Refueling';
-      try {
-        if (state.refuelPending) return await settleRefuel();
-        if (state.fuel >= 1 - 1e-8) {
-          state.error = 'Propellant tank is full.';
-          return false;
-        }
-        const pack = useInventoryStore(),
-          id = usePlayerStore().selfPlayerId;
-        if (!id) {
-          state.error = 'Player inventory is not ready.';
-          return false;
-        }
-        const receipt = {
-          id: 'starship-refuel-' + crypto.randomUUID(),
-          target: Math.min(1, state.fuel + 0.1),
-          applied: false,
-        };
-        if (!state.saveRefuel(receipt)) return false;
-        const result = await pack.withExclusiveProductionAccess(id, async (commit) =>
-          commit((draft) => {
-            for (const [item, amount] of [
-              ['methane', 1],
-              ['oxygen', 4],
-            ] as const) {
-              if (
-                draft.items.filter((i) => i.id === item).reduce((n, i) => n + i.quantity, 0) <
-                amount
-              )
-                throw Error(`Missing ${item === 'methane' ? 'Methane' : 'Oxygen'}.`);
-            }
-            const personal = [];
-            for (const [item, amount] of [
-              ['methane', 1],
-              ['oxygen', 4],
-            ] as const) {
-              let remaining = amount;
-              for (const stack of draft.items) {
-                if (stack.id !== item || remaining <= 0) continue;
-                const take = Math.min(remaining, stack.quantity);
-                personal.push({ ...stack, quantity: take, position: { ...stack.position } });
-                stack.quantity -= take;
-                remaining -= take;
-              }
-            }
-            draft.items = draft.items.filter((i) => i.quantity > 0);
-            draft.constructionPayments![receipt.id] = {
-              id: receipt.id,
-              buildingId: receipt.id,
-              playerId: id,
-              personal,
-              storage: [],
-            };
-            return '';
-          })
-        );
-        if (!result.success) {
-          state.saveRefuel(null);
-          state.error = result.message;
-          return false;
-        }
-        if (result.production) useProductionStore().data = result.production;
-        return await settleRefuel();
-      } finally {
-        state.busy = false;
-      }
+      return refuel(!!state.refuelPending);
     },
 
     async arrive(signal) {
@@ -885,13 +973,14 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           throw new Error(
             'No clear landing site nearby. Move onto open, level ground and summon the ship.'
           );
-        if (!state.anchor && !saveLanding(target)) return false;
+        if (!state.anchor && !(await saveLanding(target))) return false;
+        if (!current()) return false;
         await descend(target, camera, true);
         return true;
       }, signal);
     },
     async summon() {
-      if (state.busy || disposed || state.piloting) return false;
+      if (state.busy || !current() || state.piloting) return false;
       const target = landing();
       if (!target) {
         state.error = 'No clear landing site nearby. Move onto open, level ground and try again.';
@@ -899,7 +988,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       }
       const cost = handle.quote(WorldManager.toGlobal(target));
       if (!canPower(cost)) return false;
-      if (!state.burn(cost)) return false;
+      if (!(await settleFlight(cost)) || !current()) return false;
       state.landingTarget = WorldManager.toGlobal(target);
       state.landed = false;
       return withFlight(
@@ -919,7 +1008,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
             });
           }
           // Persist before committing a new location. A full disk leaves the old ship in place.
-          if (!saveLanding(target)) return false;
+          if (!current() || !(await saveLanding(target)) || !current()) return false;
           phase('Pioneer inbound', 'Autonomous rendezvous · landing beside Terra A');
           await descend(target, camera, false);
           return true;
@@ -929,7 +1018,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       );
     },
     async travel(point) {
-      if (state.busy || disposed) return false;
+      if (state.busy || !current()) return false;
       if (!state.piloting && (!state.landed || !state.nearby)) {
         state.error = 'Board the landed ship before departure.';
         return false;
@@ -949,7 +1038,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           ? new Vector3(originalAnchor.x, originalAnchor.y, originalAnchor.z)
           : WorldManager.toGlobal(foot()!.position);
       const cost = handle.quote(point);
-      if (!canPower(cost) || !state.burn(cost)) return false;
+      if (!canPower(cost) || !(await settleFlight(cost)) || !current()) return false;
       if (state.piloting) endPilot(false);
       state.landed = false;
       return withFlight(async (camera) => {
@@ -969,6 +1058,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           ship.setThrust(1);
           camera.setTarget(ship.root.position.add(new Vector3(0, 4, 0)));
         });
+        if (!current()) return false;
         phase('Surface transfer', 'Loading destination terrain');
         let transferred = false;
         try {
@@ -976,11 +1066,13 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
             new Vector3(point.x, 0, point.z)
           );
         } catch {
+          if (!current()) return false;
           state.error = 'Destination terrain could not be loaded. Try another waypoint.';
         }
-        if (disposed) return false;
+        if (!current()) return false;
         const target = transferred ? landing() : null;
-        if (!target || !saveLanding(target)) {
+        if (!target || !(await saveLanding(target))) {
+          if (!current()) return false;
           const reason =
             state.error ||
             (transferred
@@ -992,7 +1084,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           } catch {
             /* Keep the recovery message below. */
           }
-          if (originalAnchor) state.anchor = originalAnchor;
+          if (!current()) return false;
           state.error = returned
             ? reason
             : `${reason} Return terrain could not load; reopen the atlas to recover.`;
@@ -1007,11 +1099,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     },
     dispose() {
       if (disposed) return;
+      if (owners.get(state.$state) === lifetime) {
+        if (current()) endPilot(false);
+        else pilotCamera?.dispose();
+        owners.delete(state.$state);
+      }
       disposed = true;
       animation?.abort();
       for (const finish of pending) finish();
       scene.onBeforeRenderObservable.remove(sync);
-      endPilot(false);
       onMap();
       window.removeEventListener('blur', resetFlightInput);
       window.removeEventListener('keydown', flightKey, true);
@@ -1023,24 +1119,41 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     },
   };
   services.set(scene, handle);
-  if (state.refuelPending) {
+  handle.ready = (async () => {
+    if (state.refuelPending && !(await refuel(true))) {
+      if (current()) park();
+      return;
+    }
+    if (!current()) return;
     state.busy = true;
-    void settleRefuel().finally(() => {
-      state.busy = false;
-    });
-  }
-  if (state.airborne && state.anchor) {
-    state.busy = true;
-    state.error =
-      'Flight interrupted on reload. Returning to the last supported landing with the same propellant.';
-    void window.game
-      ?.teleportToVirtualPosition(new Vector3(state.anchor.x, 0, state.anchor.z))
-      .finally(() => {
-        state.saveFlight(false);
+    try {
+      if (!state.anchor) {
+        const target = landing();
+        if (target) await saveLanding(target);
+        else
+          state.error =
+            'No clear landing site nearby. Move onto open, level ground and summon the ship.';
+      } else if (state.airborne) {
+        const anchor = state.anchor;
+        const returned = await game?.teleportToVirtualPosition(new Vector3(anchor.x, 0, anchor.z));
+        if (!current()) return;
+        if (
+          !returned ||
+          !(await state.write((ship) => {
+            ship.airborne = false;
+          }, current))
+        )
+          throw Error('Could not recover the interrupted flight.');
+        if (current())
+          state.error = 'Flight interrupted on reload. Returning to the last supported landing.';
+      }
+    } finally {
+      if (current()) {
         state.busy = false;
         park();
-      });
-  }
+      }
+    }
+  })();
   scene.onDisposeObservable.addOnce(() => handle.dispose());
   return handle;
 }

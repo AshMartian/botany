@@ -96,3 +96,54 @@ it('coalesces scheduled foreground samples and lets preferences and checkpoints 
   await gameSaves().flush();
   expect(writes).toHaveLength(before);
 });
+
+it('keeps one position sample behind a slow save and checkpoints the latest owned location', async () => {
+  const { default: Game } = await import('@/models/Game');
+  const { default: PlayerSpawner } = await import('@/models/playerOnline/PlayerSpawner');
+  const { default: WorldManager } = await import('@/models/terrain/WorldManager');
+  const { usePlayerStore } = await import('@/stores/playerStore');
+  const { Vector3 } = await import('@babylonjs/core');
+  setActivePinia(createPinia());
+  const db = gameSaves().database(inventorySchema);
+  const player = usePlayerStore();
+  player.setPlayerId('original');
+  const position = new Vector3(0, 0, 0);
+  const scene = { getMeshByName: () => ({ position }) } as never;
+  WorldManager.initialize(new Vector3(3744, 0, 3744));
+  const spawner = new PlayerSpawner(scene);
+  const save = vi.spyOn(spawner, 'savePlayerPosition');
+  const game = new Game();
+  Object.assign(game, { scene, playerSpawner: spawner });
+  let sample!: () => void, release!: () => void;
+  vi.spyOn(window, 'setInterval').mockImplementation(((fn: () => void) => {
+    sample = fn;
+    return 123;
+  }) as typeof setInterval);
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocked = db.transaction(() => gate);
+  game['startPositionPersistence']();
+  for (let i = 0; i < 40; ++i) {
+    position.x += 2;
+    sample();
+  }
+  expect(save).toHaveBeenCalledTimes(1);
+  const expected = WorldManager.toGlobal(position);
+  const update = game.saveForUpdate();
+  release();
+  await Promise.all([blocked, update]);
+  expect(save).toHaveBeenCalledTimes(2);
+  const location = {
+    x: expected.x / WorldManager.WORLD_WIDTH,
+    z: expected.z / WorldManager.WORLD_HEIGHT,
+  };
+  expect((await db.readJSON('playerGlobalPosition')).position).toEqual(location);
+  expect(player.globalPosition).toEqual(location);
+  position.x += 100;
+  sample();
+  player.setPlayerId('replacement');
+  await gameSaves().flush();
+  expect((await db.readJSON('playerGlobalPosition')).position).toEqual(location);
+  expect(player.globalPosition).toEqual(location);
+}, 120000);

@@ -159,6 +159,10 @@ export class SaveSession {
           command.validator
         );
       }
+      case 'polarLedger': {
+        const [keys, rows] = await Promise.all([this.all(store, true), this.all(store, false)]);
+        return this.validate({ keys, rows }, 'deposits');
+      }
       case 'getAll':
         return this.validate(await this.all(store, false), command.validator);
       case 'getAllKeys':

@@ -336,7 +336,7 @@ async function summonShip(): Promise<void> {
   }
   close();
   const success = await ship.summon();
-  if (!success)
+  if (ship.current() && !success)
     useNotificationStore().notify(
       'info',
       'Shuttle unavailable',
@@ -886,13 +886,14 @@ async function transfer(): Promise<void> {
     const success = starship.piloting
       ? await ship.setAutopilot(true, destination)
       : await ship.travel(destination);
-    if (success) close();
-    else {
+    if (!ship.current()) return;
+    if (!success) {
       transferError.value =
         starship.error || 'Flight could not reach the destination. Reopen the atlas to retry.';
       useNotificationStore().notify('info', 'Flight interrupted', transferError.value);
     }
   } catch (error) {
+    if (!pilot.current()) return;
     console.error('Atlas transfer failed:', error);
     transferError.value = 'Flight interrupted. Reopen the atlas to retry.';
     useNotificationStore().notify('info', 'Flight interrupted', transferError.value);

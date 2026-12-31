@@ -1,3 +1,9 @@
+import { failRecord, freshStorage } from '../persistence/gameStorage';
+import { gameSaves, setGameSaveClient, inventorySchema } from '@/services/GameSaves';
+import { hydrateRecords } from '@/services/GameRecords';
+import { createTestGameClient, TestSavePort } from '../persistence/testTransport';
+import { MAX_THRUST_CREDIT } from '@/services/PersonalStarship';
+import { newShip } from '@/models/starship/ShipState';
 import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
 import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3 } from '@babylonjs/core';
@@ -12,6 +18,12 @@ import { createPinia, setActivePinia } from 'pinia';
 import { useStarshipStore, STARSHIP_STORAGE_KEY } from '@/stores/starshipStore';
 import { findStarshipLanding } from '@/services/PersonalStarship';
 
+freshStorage();
+async function reload() {
+  setGameSaveClient(createTestGameClient());
+  await hydrateRecords();
+  setActivePinia(createPinia());
+}
 beforeEach(() => {
   localStorage.clear();
   setActivePinia(createPinia());
@@ -30,11 +42,11 @@ vi.mock('@/models/starship/StarshipModel', () => ({
   }),
 }));
 
-it('restores the same planetary ship anchor and arrival receipt after reload', () => {
+it('restores the same planetary ship anchor and arrival receipt after reload', async () => {
   const ship = useStarshipStore();
-  expect(ship.saveAnchor({ x: 3744, y: 123.25, z: 3744 })).toBe(true);
-  expect(ship.markArrivalSeen()).toBe(true);
-  setActivePinia(createPinia());
+  expect(await ship.saveAnchor({ x: 3744, y: 123.25, z: 3744 })).toBe(true);
+  expect(await ship.markArrivalSeen()).toBe(true);
+  await reload();
   const restored = useStarshipStore();
   expect(restored.anchor).toEqual({ x: 3744, y: 123.25, z: 3744 });
   expect(restored.arrivalSeen).toBe(true);
@@ -47,30 +59,30 @@ it.each([
   'null',
   JSON.stringify({ version: 1, anchor: { x: 4, z: 5, y: 'bad' } }),
   JSON.stringify({ version: 3, anchor: { x: 4, y: 3, z: 5 }, arrivalSeen: true }),
-])('ignores unsupported or corrupt saves: %s', (value) => {
+])('refuses unsupported or corrupt saves: %s', async (value) => {
   localStorage.setItem(STARSHIP_STORAGE_KEY, value);
-  expect(useStarshipStore().anchor).toBeNull();
+  await expect(hydrateRecords()).rejects.toThrow();
+  expect(localStorage.getItem(STARSHIP_STORAGE_KEY)).toBe(value);
 });
 
-it('keeps the existing anchor and arrival receipt when persistence fails', () => {
+it('keeps the existing anchor and arrival receipt when persistence fails', async () => {
   const ship = useStarshipStore();
-  ship.saveAnchor({ x: 3744, y: 14, z: 3744 });
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-    throw new Error('disk full');
-  });
-  expect(ship.saveAnchor({ x: 4000, y: 50, z: 4000 })).toBe(false);
+  await ship.saveAnchor({ x: 3744, y: 14, z: 3744 });
+  failRecord(STARSHIP_STORAGE_KEY);
+  expect(await ship.saveAnchor({ x: 4000, y: 50, z: 4000 })).toBe(false);
   expect(ship.anchor).toEqual({ x: 3744, y: 14, z: 3744 });
-  expect(ship.markArrivalSeen()).toBe(false);
+  failRecord(STARSHIP_STORAGE_KEY);
+  expect(await ship.markArrivalSeen()).toBe(false);
   expect(ship.arrivalSeen).toBe(false);
   expect(ship.error).toMatch(/could not be saved/);
-  setActivePinia(createPinia());
+  await reload();
   expect(useStarshipStore().anchor).toEqual({ x: 3744, y: 14, z: 3744 });
 });
 
-it('rejects a nonfinite landing without overwriting a valid saved ship', () => {
+it('rejects a nonfinite landing without overwriting a valid saved ship', async () => {
   const ship = useStarshipStore();
-  ship.saveAnchor({ x: 3744, y: 14, z: 3744 });
-  expect(ship.saveAnchor({ x: Infinity, y: 0, z: 0 })).toBe(false);
+  await ship.saveAnchor({ x: 3744, y: 14, z: 3744 });
+  expect(await ship.saveAnchor({ x: Infinity, y: 0, z: 0 })).toBe(false);
   expect(ship.anchor?.x).toBe(3744);
 });
 
@@ -107,39 +119,41 @@ it('requires terrain support beneath the robot exit as well as the landing feet'
   expect(seenExit).toBe(true);
 });
 
-it('migrates a landed version-one ship with a single 30% reserve', () => {
+it('migrates a landed version-one ship with a single 30% reserve', async () => {
   localStorage.setItem(
     STARSHIP_STORAGE_KEY,
     JSON.stringify({ version: 1, anchor: { x: 3744, y: 20, z: 3744 }, arrivalSeen: true })
   );
+  await hydrateRecords();
   const ship = useStarshipStore();
   expect(ship.fuel).toBe(0.3);
-  expect(ship.burn(0.025)).toBe(true);
-  setActivePinia(createPinia());
+  expect(await ship.burn(0.025)).toBe(true);
+  await reload();
   expect(useStarshipStore().fuel).toBeCloseTo(0.275);
 });
 
-it('persists empty propellant without replenishing it on reload or arrival skip receipt', () => {
+it('persists empty propellant without replenishing it on reload or arrival skip receipt', async () => {
   const ship = useStarshipStore();
-  ship.setFuel(0);
-  ship.markArrivalSeen();
-  expect(ship.burn(0.01)).toBe(false);
-  setActivePinia(createPinia());
+  await ship.burn(ship.fuel);
+  await ship.markArrivalSeen();
+  expect(await ship.burn(0.01)).toBe(false);
+  await reload();
   expect(useStarshipStore().fuel).toBe(0);
 });
 
-it('keeps a paid pending refuel receipt and its exact target over reload', () => {
-  const ship = useStarshipStore();
-  ship.setFuel(0.21);
-  ship.saveRefuel({ id: 'paid-refuel-1', target: 0.31, applied: false });
-  setActivePinia(createPinia());
-  const restored = useStarshipStore();
-  expect(restored.refuelPending).toEqual({ id: 'paid-refuel-1', target: 0.31, applied: false });
-  expect(restored.fuel).toBe(0.21);
-  restored.saveRefuel({ ...restored.refuelPending!, applied: true }, 0.31);
-  setActivePinia(createPinia());
-  expect(useStarshipStore().fuel).toBe(0.31);
-  expect(useStarshipStore().refuelPending?.applied).toBe(true);
+it('imports the v2 reserve once and refuses malformed authoritative balances', async () => {
+  const { revision, ...record } = newShip();
+  const legacy = JSON.stringify({ ...record, fuel: 0.21 });
+  localStorage.setItem(STARSHIP_STORAGE_KEY, legacy);
+  await hydrateRecords();
+  expect(await useStarshipStore().burn(0.02)).toBe(true);
+  await reload();
+  expect(useStarshipStore().fuel).toBeCloseTo(0.19);
+  expect(localStorage.getItem(STARSHIP_STORAGE_KEY)).toBe(legacy);
+  await gameSaves()
+    .database(inventorySchema)
+    .saveJSON(STARSHIP_STORAGE_KEY, { ...newShip(), fuel: 1.01 });
+  await expect(reload()).rejects.toThrow();
 });
 
 async function runtimeShip(existingId?: string) {
@@ -160,6 +174,7 @@ async function runtimeShip(existingId?: string) {
   const pack = useInventoryStore();
   await pack.initializeInventory(player.selfPlayerId!);
   const handle = startPersonalStarship(scene);
+  await handle.ready;
   scene.onBeforeRenderObservable.notifyObservers(scene);
   return {
     handle,
@@ -191,7 +206,7 @@ it('atomically charges methane and oxygen once for a refuel and retains it on re
         .reduce((n, i) => n + i.quantity, 0)
     ).toBe(0);
     expect(r.state.refuelPending).toBeNull();
-    setActivePinia(createPinia());
+    await reload();
     expect(useStarshipStore().fuel).toBeCloseTo(0.4);
   } finally {
     r.dispose();
@@ -218,14 +233,14 @@ it('does not debit either ingredient or add fuel if the complete refuel is unfun
 it('rejects powered summon and travel with empty fuel while allowing landed boarding and exit', async () => {
   const r = await runtimeShip();
   try {
-    r.state.setFuel(0);
+    await r.state.burn(r.state.fuel);
     expect(await r.handle.summon()).toBe(false);
     expect(r.state.busy).toBe(false);
     expect(await r.handle.travel({ x: 3800, z: 3800 })).toBe(false);
     expect(r.state.fuel).toBe(0);
     expect(r.handle.pilot()).toBe(true);
     expect(r.state.piloting).toBe(true);
-    expect(r.handle.exit()).toBe(true);
+    expect(await r.handle.exit()).toBe(true);
     expect(r.state.piloting).toBe(false);
   } finally {
     r.dispose();
@@ -238,10 +253,17 @@ it('lifts under thrust, coasts with engines off, then lands ballistically at emp
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(1000 / 60);
     expect(r.handle.pilot()).toBe(true);
     r.handle.setThrottle(1);
-    for (let i = 0; i < 90; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    for (let i = 0; i < 90; i++) {
+      await gameSaves().flush();
+      const balance = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
+      expect(r.state.fuel - balance.fuel).toBeLessThanOrEqual(MAX_THRUST_CREDIT + 1e-12);
+      expect(r.state.fuel - balance.fuel).toBeGreaterThanOrEqual(-1e-12);
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    }
     expect(r.state.altitude).toBeGreaterThan(8);
     expect(r.state.landed).toBe(false);
-    expect(r.handle.exit()).toBe(false);
+    expect(await r.handle.exit()).toBe(false);
     const burn = r.state.fuel;
     expect(burn).toBeLessThan(0.3);
     const vy = r.state.flight!.velocity.y;
@@ -249,12 +271,17 @@ it('lifts under thrust, coasts with engines off, then lands ballistically at emp
     for (let i = 0; i < 60; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
     expect(r.state.flight!.velocity.y).toBeLessThan(vy);
     expect(r.state.fuel).toBeCloseTo(burn);
-    r.state.setFuel(0);
-    for (let i = 0; i < 1200 && !r.state.landed; i++)
+    await r.handle.checkpoint();
+    const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
+    expect(saved.fuel).toBeCloseTo(burn, 12);
+    await r.state.burn(r.state.fuel);
+    for (let i = 0; i < 1200 && !r.state.landed; i++) {
       r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      await gameSaves().flush();
+    }
     expect(r.state.landed).toBe(true);
     expect(r.state.fuel).toBe(0);
-    expect(r.handle.exit()).toBe(true);
+    expect(await r.handle.exit()).toBe(true);
     expect(r.state.airborne).toBe(false);
   } finally {
     r.dispose();
@@ -275,6 +302,7 @@ it('flies local autopilot to its actual support marker and settles without endle
     let airborne = false;
     for (let i = 0; i < 7200; i++) {
       r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      await gameSaves().flush();
       airborne ||= !r.state.landed;
       if (airborne && r.state.landed) break;
     }
@@ -291,58 +319,66 @@ it('flies local autopilot to its actual support marker and settles without endle
     expect(Math.hypot(r.state.anchor!.x - target.x, r.state.anchor!.z - target.z)).toBeLessThan(2);
     expect(r.state.fuel).toBeGreaterThan(0);
     expect(r.state.fuel).toBeLessThan(0.3);
-    expect(r.handle.exit()).toBe(true);
+    expect(await r.handle.exit()).toBe(true);
   } finally {
     r.dispose();
   }
 });
-it('recovers a paid refuel after interruption without paying twice or adding fuel twice', async () => {
-  const r = await runtimeShip();
-  const id = r.player.selfPlayerId!;
-  await r.pack.addItem(id, createCraftedItem('methane', 1));
-  await r.pack.addItem(id, createCraftedItem('oxygen', 4));
-  const original = r.state.saveRefuel.bind(r.state);
-  const interrupted = vi
-    .spyOn(r.state, 'saveRefuel')
-    .mockImplementation((pending, fuel) => (pending?.applied ? false : original(pending, fuel)));
-  expect(await r.handle.refuel()).toBe(false);
-  expect(r.state.fuel).toBe(0.3);
-  expect(r.state.refuelPending?.target).toBeCloseTo(0.4);
-  expect(
-    r.pack.items
-      .filter((i) => i.id === 'methane' || i.id === 'oxygen')
-      .reduce((n, i) => n + i.quantity, 0)
-  ).toBe(0);
-  interrupted.mockRestore();
-  // Normal game startup recovers construction before the ship service runs.
-  // That pass must leave the dedicated propellant receipt for the ship journal.
-  await r.pack.withExclusiveProductionAccess(id, (commit) =>
-    useMaterialStore().recoverConstructionInside(id, async () => false, commit)
-  );
-  expect(
-    r.pack.items
-      .filter((i) => i.id === 'methane' || i.id === 'oxygen')
-      .reduce((n, i) => n + i.quantity, 0)
-  ).toBe(0);
-  expect((await r.pack.readConstructionPayments())[r.state.refuelPending!.id]).toBeDefined();
-  r.dispose();
-  setActivePinia(createPinia());
-  const restored = await runtimeShip(id);
-  try {
-    await vi.waitFor(() => expect(restored.state.busy).toBe(false));
-    expect(restored.state.fuel).toBeCloseTo(0.4);
-    expect(restored.state.refuelPending).toBeNull();
-    expect(
-      restored.pack.items
-        .filter((i) => i.id === 'methane' || i.id === 'oxygen')
-        .reduce((n, i) => n + i.quantity, 0)
-    ).toBe(0);
-    expect(await restored.handle.refuel()).toBe(false);
-    expect(restored.state.fuel).toBeCloseTo(0.4);
-  } finally {
-    restored.dispose();
+it.each([false, true])(
+  'settles an interrupted legacy refuel exactly once (applied %s)',
+  async (applied) => {
+    const r = await runtimeShip();
+    const id = r.player.selfPlayerId!;
+    const key = 'starship-refuel-interrupted';
+    await r.pack.addItem(id, createCraftedItem('methane', 1));
+    await r.pack.addItem(id, createCraftedItem('oxygen', 4));
+    await r.pack.withExclusiveProductionAccess(id, (commit) =>
+      commit((draft) => {
+        draft.constructionPayments![key] = {
+          id: key,
+          buildingId: key,
+          playerId: id,
+          personal: draft.items,
+          storage: [],
+        };
+        draft.items = [];
+        return '';
+      })
+    );
+    await r.pack.withExclusiveProductionAccess(id, (commit) =>
+      useMaterialStore().recoverConstructionInside(id, async () => false, commit)
+    );
+    expect((await r.pack.readConstructionPayments())[key]).toBeDefined();
+    const anchor = { ...r.state.anchor! };
+    r.dispose();
+    localStorage.setItem(
+      STARSHIP_STORAGE_KEY,
+      JSON.stringify({
+        version: 2,
+        anchor,
+        fuel: applied ? 0.4 : 0.3,
+        airborne: false,
+        arrivalSeen: true,
+        refuelPending: { id: key, target: 0.4, applied },
+      })
+    );
+    // Simulate a pre-worker installation, where the receipt already exists in IDB.
+    await gameSaves().database(inventorySchema).deleteJSON(STARSHIP_STORAGE_KEY);
+    await reload();
+    const restored = await runtimeShip(id);
+    try {
+      expect(restored.state.fuel).toBeCloseTo(0.4);
+      expect(restored.state.refuelPending).toBeNull();
+      expect((await restored.pack.readConstructionPayments())[key]).toBeUndefined();
+      expect(restored.pack.items).toEqual([]);
+      expect(await restored.handle.refuel()).toBe(false);
+      await reload();
+      expect(useStarshipStore().fuel).toBeCloseTo(0.4);
+    } finally {
+      restored.dispose();
+    }
   }
-});
+);
 
 it('restores loading controls after a rejected first landing so another site can be selected', async () => {
   const r = await runtimeShip();
@@ -353,6 +389,155 @@ it('restores loading controls after a rejected first landing so another site can
     expect(r.state.error).toContain('Choose another site');
     expect(r.state.fuel).toBe(0.3);
     expect(r.state.arrivalSeen).toBe(false);
+  } finally {
+    r.dispose();
+  }
+});
+
+function loseShipAcknowledgement() {
+  let pending = false,
+    dropped = false;
+  const put = IDBObjectStore.prototype.put;
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value,
+    key
+  ) {
+    if (!dropped && this.name === 'game-json' && key === STARSHIP_STORAGE_KEY) pending = true;
+    return put.call(this, value, key);
+  });
+  const respond = TestSavePort.prototype.respond;
+  vi.spyOn(TestSavePort.prototype, 'respond').mockImplementation(function (
+    this: TestSavePort,
+    frame
+  ) {
+    if (
+      pending &&
+      frame.kind === 'output' &&
+      frame.chunk.tokens.some((t) => t[0] === 'value' && t[2] === 'committed')
+    ) {
+      dropped = true;
+      pending = false;
+      throw Error('lost ship commit reply');
+    }
+    respond.call(this, frame);
+  });
+}
+
+it.each(['quota', 'lost-ack'])(
+  'keeps the gas debit and fuel credit inseparable on %s',
+  async (failure) => {
+    const r = await runtimeShip();
+    const id = r.player.selfPlayerId!;
+    await r.pack.addItem(id, createCraftedItem('methane', 1));
+    await r.pack.addItem(id, createCraftedItem('oxygen', 4));
+    if (failure === 'quota') failRecord(STARSHIP_STORAGE_KEY);
+    else loseShipAcknowledgement();
+    expect(await r.handle.refuel()).toBe(false);
+    expect(r.state.fuel).toBe(0.3);
+    expect(r.pack.items).toHaveLength(2);
+    r.dispose();
+    await reload();
+    const resumed = await runtimeShip(id);
+    try {
+      expect(resumed.pack.items).toHaveLength(failure === 'quota' ? 2 : 0);
+      expect(resumed.state.fuel).toBeCloseTo(failure === 'quota' ? 0.3 : 0.4);
+      expect(await resumed.handle.refuel()).toBe(failure === 'quota');
+      expect(resumed.state.fuel).toBeCloseTo(0.4);
+    } finally {
+      resumed.dispose();
+    }
+  }
+);
+
+it.each(['reserve', 'refund', 'close'])(
+  'bounds interrupted pilot credit across a lost %s and reload',
+  async (phase) => {
+    const r = await runtimeShip();
+    const id = r.player.selfPlayerId!;
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    expect(r.handle.pilot()).toBe(true);
+    if (phase === 'reserve') loseShipAcknowledgement();
+    r.handle.setThrottle(1);
+    for (let i = 0; i < 100; i++) r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    expect(r.state.landed).toBe(true);
+    expect(r.state.fuel).toBe(0.3);
+    if (phase === 'reserve') {
+      await expect(gameSaves().flush()).rejects.toThrow();
+      r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      expect(r.state.landed).toBe(true);
+    } else {
+      await gameSaves().flush();
+      expect(r.state.airborne).toBe(true);
+      if (phase === 'refund') {
+        loseShipAcknowledgement();
+        expect(await r.handle.exit()).toBe(false);
+        r.handle.setThrottle(1);
+        r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+        expect(r.state.landed).toBe(true);
+        expect(r.state.fuel).toBe(0.3);
+        expect(await r.handle.exit()).toBe(false);
+      }
+    }
+    r.dispose();
+    await reload();
+    const restored = await runtimeShip(id);
+    try {
+      expect(restored.state.fuel).toBeCloseTo(
+        phase === 'refund' ? 0.3 : 0.3 - MAX_THRUST_CREDIT,
+        12
+      );
+      expect(restored.state.airborne).toBe(false);
+    } finally {
+      restored.dispose();
+    }
+  }
+);
+
+it('prevents stale pilots from refunding reserve after another owner recovers the landing', async () => {
+  const r = await runtimeShip();
+  try {
+    vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
+    r.handle.pilot();
+    r.handle.setThrottle(1);
+    r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+    await gameSaves().flush();
+    const latest = useStarshipStore(createPinia());
+    expect(latest.airborne).toBe(true);
+    expect(await latest.saveAnchor(latest.anchor!)).toBe(true);
+    expect(await r.handle.exit()).toBe(false);
+    expect(await r.handle.exit()).toBe(false);
+    const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
+    expect(saved.fuel).toBeCloseTo(0.3 - MAX_THRUST_CREDIT, 12);
+  } finally {
+    r.dispose();
+  }
+});
+
+it('does not publish a delayed anchor or restore camera controls into a replacement game', async () => {
+  const r = await runtimeShip();
+  try {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const blocked = gameSaves()
+      .database(inventorySchema)
+      .transaction(() => gate);
+    const arrival = r.handle.arriveAt({ x: 3900, z: 3900 });
+    await Promise.resolve();
+    r.handle.dispose();
+    const app = useAppStore();
+    app.setWorldLoading(true, 'new game');
+    app.setMapOpen(true);
+    const anchor = { x: 4123, y: 20, z: 3900 };
+    r.state.anchor = anchor;
+    release();
+    await blocked;
+    expect(await arrival).toBe(false);
+    expect(r.state.anchor).toEqual(anchor);
+    expect(app.mapOpen).toBe(true);
+    expect(app.isWorldLoading).toBe(true);
   } finally {
     r.dispose();
   }

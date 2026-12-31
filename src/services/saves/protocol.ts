@@ -17,6 +17,7 @@ export type SaveKey = string | number;
 export type Validators = Record<string, (value: unknown) => unknown>;
 export type Operation =
   | { op: 'get'; store: string; key: SaveKey; validator?: string }
+  | { op: 'polarLedger'; store: string }
   | { op: 'getAll'; store: string; validator?: string }
   | { op: 'getAllKeys' | 'clear'; store: string }
   | { op: 'put' | 'add'; store: string; key?: SaveKey; value: unknown; validator?: string }
