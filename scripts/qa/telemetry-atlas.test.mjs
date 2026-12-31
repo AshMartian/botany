@@ -22,7 +22,15 @@ async function fixture(options, withShip = false) {
     if (path === '/src/services/PersonalStarship.ts')
       return route.fulfill({
         contentType: 'application/javascript',
-        body: 'export function getPersonalStarship() { return window.personalShip; }',
+        body: `export function getPersonalStarship() { return window.personalShip; }
+               export function prepareSurface(point) {
+                 return window.game.teleportToVirtualPosition(point, window.personalShip.current);
+               }`,
+      });
+    if (path === '/src/models/starship/PlanetFlight.ts')
+      return route.fulfill({
+        contentType: 'application/javascript',
+        body: 'export const localPositionToPlanet=p=>p, planetVectorToAddress=p=>p;',
       });
     if (path === '/src/models/terrain/WorldManager.ts')
       return route.fulfill({
@@ -344,6 +352,52 @@ test('a shuttle may recover once to the captured original pose after outbound co
       window.invoke();
     });
     assert.deepEqual((await readTelemetry(page)).forbiddenCalls, ['teleport']);
+  } finally {
+    await page.close();
+  }
+});
+
+test('orbital handover needs native service caller, trusted input, active flight and exact subpoint', async () => {
+  const page = await fixture({ allowAtlasTravel: true, allowSurfaceHandover: true }, true);
+  try {
+    await page.evaluate(async () => {
+      const { prepareSurface } = await import('/src/services/PersonalStarship.ts');
+      window.personalShip.current = () => true;
+      const point = { x: 12, y: 0, z: 34 };
+      const ship = {
+        piloting: true,
+        busy: true,
+        landed: false,
+        flightElapsedSeconds: 50,
+        flight: { position: point },
+        flightEnvironment: {},
+        flightGeographicAnchor: {},
+      };
+      window.__colonyStores = () => new Map([['personal-starship', ship]]);
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<div class="flight-plan"><button class="plan-action">Begin deorbit</button></div>'
+      );
+      window.attempt = (mode) => {
+        ship.landed = mode === 'ground';
+        try {
+          if (mode === 'direct')
+            window.game.teleportToVirtualPosition(point, window.personalShip.current);
+          else prepareSurface(mode === 'wrong' ? { ...point, x: 15 } : point);
+        } catch (error) {
+          window.caught.push(error.message);
+        }
+      };
+      document.querySelector('.plan-action').click();
+      window.attempt('untrusted');
+    });
+    await page.locator('.plan-action').click();
+    await page.evaluate(() => ['wrong', 'ground', 'direct', 'real'].forEach(window.attempt));
+    const data = await readTelemetry(page);
+    assert.deepEqual(data.forbiddenCalls, Array(4).fill('teleport'));
+    assert.equal((await page.evaluate(() => window.calls)).length, 1);
+    assert.equal(data.trustedAtlasTransfers[0]?.source, 'native-surface-handover');
+    assert.equal(data.trustedAtlasTransfers[0]?.outcome, 'succeeded');
   } finally {
     await page.close();
   }

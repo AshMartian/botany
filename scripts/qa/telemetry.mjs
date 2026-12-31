@@ -1,7 +1,10 @@
 /** Browser-side observation only: no store, pose, clock or balance writes. */
-export async function installTelemetry(page, { allowAtlasTravel = false } = {}) {
+export async function installTelemetry(
+  page,
+  { allowAtlasTravel = false, allowSurfaceHandover = false } = {}
+) {
   return page.evaluate(
-    async ({ allowAtlasTravel }) => {
+    async ({ allowAtlasTravel, allowSurfaceHandover }) => {
       if (window.__lateAudit?.scene === window.scene) return window.__lateAudit?.capabilities;
       window.__lateAudit?.disposeAtlasGuard?.();
       const Vector3 = window.scene.activeCamera.position.constructor;
@@ -32,6 +35,67 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
       } catch {
         // Older revisions do not expose a personal shuttle service.
       }
+      // Optional diagnostic for a retained orbital fixture on a source build. The
+      // ship streams terrain below itself, never a scenario-selected coordinate.
+      let planet = null;
+      if (allowSurfaceHandover && personalShip)
+        planet = await import('/src/models/starship/PlanetFlight.ts');
+      let surfaceCommand = null;
+      const recordSurfaceCommand = (event) => {
+        const b = event.target instanceof Element ? event.target.closest('button') : null;
+        if (!event.isTrusted || !b?.isConnected || b.disabled) return;
+        const label = b.textContent.trim();
+        if (
+          !(b.matches('.flight-plan .plan-action') && label === 'Begin deorbit') &&
+          !(b.matches('.flight-hud button') && label === 'Autoland')
+        )
+          return;
+        const s = window.__colonyStores().get('personal-starship');
+        if (s?.piloting && !s.landed && s.flight && personalShip.current())
+          surfaceCommand = {
+            label,
+            expires: performance.now() + 900000,
+            flight: s.flightElapsedSeconds,
+          };
+      };
+      const nativeSurface = (point, owner) => {
+        if (
+          !planet ||
+          !surfaceCommand ||
+          performance.now() > surfaceCommand.expires ||
+          owner !== personalShip.current ||
+          !personalShip.current() ||
+          !finitePoint(point) ||
+          point.y !== 0
+        )
+          return false;
+        const s = window.__colonyStores().get('personal-starship');
+        if (
+          !s?.piloting ||
+          s.landed ||
+          !s.busy ||
+          !s.flight ||
+          !s.flightEnvironment ||
+          !s.flightGeographicAnchor ||
+          !(s.flightElapsedSeconds >= surfaceCommand.flight)
+        )
+          return false;
+        const stack = new Error().stack;
+        if (
+          !stack
+            ?.split('\n')
+            .some(
+              (line) =>
+                line.includes('prepareSurface') &&
+                line.includes('/src/services/PersonalStarship.ts')
+            )
+        )
+          return false;
+        const e = s.flightEnvironment,
+          radial = planet.localPositionToPlanet(s.flight.position, e);
+        const address = planet.planetVectorToAddress(radial, s.flightGeographicAnchor, e.planet);
+        return Math.hypot(point.x - address.x, point.z - address.z) < 1e-6;
+      };
       let atlasTicket = null;
       let flightLease = null;
       let restoreTravel = () => {};
@@ -89,10 +153,12 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
         flightLease = null;
         restoreTravel();
         restoreTeleport();
+        document.removeEventListener('click', recordSurfaceCommand, true);
         document.removeEventListener('click', captureAtlasClick, true);
         document.removeEventListener('click', finishAtlasClick);
       };
       if (allowAtlasTravel === true) {
+        if (planet) document.addEventListener('click', recordSurfaceCommand, true);
         document.addEventListener('click', captureAtlasClick, true);
         document.addEventListener('click', finishAtlasClick);
       }
@@ -154,8 +220,13 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
             lease.outboundComplete &&
             !lease.returnUsed &&
             samePoint(point, lease.original);
+          const surface = nativeSurface(point, args[1]);
           if (
-            !(allowAtlasTravel === true && finitePoint(point) && (ticket || outbound || returning))
+            !(
+              allowAtlasTravel === true &&
+              finitePoint(point) &&
+              (ticket || outbound || returning || surface)
+            )
           ) {
             forbidden.push('teleport');
             throw new Error('Teleport prohibited in paid walking playtest');
@@ -165,7 +236,8 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
           if (returning) lease.returnUsed = true;
           const receipt = {
             seconds: (performance.now() - started) / 1000,
-            source: 'trusted-atlas-click',
+            source: surface ? 'native-surface-handover' : 'trusted-atlas-click',
+            ...(surface ? { command: surfaceCommand.label } : {}),
             isTrusted: true,
             trusted: true,
             destination: point ? { x: point.x, y: point.y, z: point.z } : null,
@@ -341,7 +413,10 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
       });
       return a.capabilities;
     },
-    { allowAtlasTravel: allowAtlasTravel === true }
+    {
+      allowAtlasTravel: allowAtlasTravel === true,
+      allowSurfaceHandover: allowSurfaceHandover === true,
+    }
   );
 }
 export async function readTelemetry(page) {

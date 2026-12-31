@@ -1,9 +1,15 @@
-import { FreeCamera, Vector3, type Scene } from '@babylonjs/core';
+import { FreeCamera, Quaternion, Vector3, type Scene } from '@babylonjs/core';
+export interface PioneerCameraSubject {
+  nose: Vector3;
+  up: Vector3;
+  radius?: number;
+}
+export const PIONEER_CAMERA_FRAME = { midpoint: 4.5, radius: 5.6, margin: 12 };
 export type PioneerCameraMode = 'Chase' | 'Orbit' | 'Overhead';
 export interface PioneerFlightCamera {
   camera: FreeCamera;
   readonly mode: PioneerCameraMode;
-  update(position: Vector3, heading?: number, dt?: number): void;
+  update(position: Vector3, heading?: number, dt?: number, subject?: PioneerCameraSubject): void;
   setMode(mode: PioneerCameraMode): void;
   cycle(): PioneerCameraMode;
   setEnabled(enabled: boolean): void;
@@ -139,34 +145,64 @@ export function createPioneerFlightCamera(
       enabled = v;
       if (!v) release();
     },
-    update(p, heading = 0) {
+    update(p, heading = 0, _dt, subject) {
       if (disposed) return;
+      const rotation = Quaternion.Identity();
+      if (subject)
+        Quaternion.FromUnitVectorsToRef(Vector3.Up(), subject.up.normalizeToNew(), rotation);
+      const nose = subject?.nose.normalizeToNew() ?? Vector3.Up();
+      const localNose = nose.applyRotationQuaternion(rotation.conjugate());
+      const followHeading =
+        subject && Math.hypot(localNose.x, localNose.z) > 0.01
+          ? Math.atan2(localNose.x, localNose.z)
+          : heading;
       const v = views[mode],
-        a = v.azimuth + (mode === 'Chase' ? heading : 0),
-        centre = p.add(new Vector3(0, 4, 0));
+        a = v.azimuth + (mode === 'Chase' ? followHeading : 0),
+        centre = p.add(nose.scale(subject ? PIONEER_CAMERA_FRAME.midpoint : 4));
+      const hud = typeof document === 'undefined' ? null : document.querySelector('.flight-hud');
+      const rect = canvas?.getBoundingClientRect();
+      const height = rect?.height || scene.getEngine().getRenderHeight();
+      const width = rect?.width || scene.getEngine().getRenderWidth();
+      const targetHeight =
+        hud?.querySelector('.flight-target')?.getBoundingClientRect().height ?? 0;
+      const reservedPixels = (hud?.getBoundingClientRect().height ?? 0) + targetHeight;
+      const reserved = height > 0 ? clamp(reservedPixels / height, 0, 0.82) : 0;
+      let distance = v.distance;
+      if (hud && height > 0 && width > 0) {
+        const availableHeight = Math.max(
+          48,
+          height - reservedPixels - 2 * PIONEER_CAMERA_FRAME.margin
+        );
+        const availableWidth = Math.max(48, width - 2 * PIONEER_CAMERA_FRAME.margin);
+        const focal = height / (2 * Math.tan(camera.fov / 2));
+        const radius = subject?.radius ?? PIONEER_CAMERA_FRAME.radius;
+        distance = Math.max(
+          distance,
+          radius * (1 + focal / (Math.min(availableHeight, availableWidth) / 2))
+        );
+      }
       camera.position.copyFrom(
         centre.add(
           new Vector3(
             Math.sin(a) * Math.cos(v.elevation),
             Math.sin(v.elevation),
             Math.cos(a) * Math.cos(v.elevation)
-          ).scale(v.distance)
+          )
+            .scale(distance)
+            .applyRotationQuaternion(rotation)
         )
       );
-      const hud = typeof document === 'undefined' ? null : document.querySelector('.flight-hud');
-      const height = canvas?.getBoundingClientRect().height || scene.getEngine().getRenderHeight();
-      const reserved =
-        height > 0 ? clamp((hud?.getBoundingClientRect().height ?? 0) / height, 0, 0.7) : 0;
       // Shift along camera-up so the overhead view also clears the actual HUD.
       const screenUp = new Vector3(
         -Math.sin(a) * Math.sin(v.elevation),
         Math.cos(v.elevation),
         -Math.cos(a) * Math.sin(v.elevation)
-      );
+      ).applyRotationQuaternion(rotation);
       camera.upVector.copyFrom(screenUp);
       camera.setTarget(
-        centre.subtract(screenUp.scale(reserved * v.distance * Math.tan(camera.fov / 2)))
+        centre.subtract(screenUp.scale(reserved * distance * Math.tan(camera.fov / 2)))
       );
+      camera.getViewMatrix(true);
     },
     dispose() {
       if (disposed) return;

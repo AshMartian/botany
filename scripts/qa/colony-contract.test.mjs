@@ -96,3 +96,12 @@ test('declared gas fixtures use the crafting registry and unknown grants fail be
     /Unknown fixture inventory item: methane/
   );
 });
+
+test('starting fuel is a finite fixture-only tank fraction, including empty and full', () => {
+  for (const startingFuel of [0, 0.1, 0.3, 0.6, 1]) {
+    assert.throws(() => validateScenario({ ...fresh(), startingFuel }), /startingFuel/);
+    assert.equal(validateScenario({ ...scenario(), startingFuel }).startingFuel, startingFuel);
+  }
+  for (const startingFuel of [null, '10', -0.1, 1.1, NaN, Infinity])
+    assert.throws(() => validateScenario({ ...scenario(), startingFuel }), /startingFuel/);
+});
