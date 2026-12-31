@@ -222,6 +222,19 @@ on production's duplicate terrain programs and passes on candidate desktop and
 touch; it runs outside the performance capture. Four source gameplay cases pass,
 including the Pioneer fix. Independent source/evidence review passes.
 
-The candidate still needs its compiled combined-main visual gates and normal
-publisher/HTTPS confirmation. Cold driver finalization of genuinely new variants
-remains possible; none of these observations certifies physical iPad performance.
+The clean compiled candidate 85606a9f0a0bbb7ae33e9eecff6d67875776a7a9 passed
+all nine visual/gameplay cases: Balanced desktop and Low touch auger/cache checks,
+deep bench, falling island, notice/Pioneer rotation, plus High desktop auger.
+All first/repeat terrain-cache records have zero targeted duplicates. Six terrain
+textures are ready and exact excavation/depletion reload passes. Independent
+compiled visual review passes; it found no new checkerboard, rectangular material
+border, isolated spike or seam at the reviewed joins. The straight bench edge is
+intentional geometry, not a patch boundary.
+
+Candidate entry assets/index-C2s6tBwO.js SHA-256
+ba65c26191ee1e36e130c75017c490e3c46379969b3b23e7d596fc04e3def51a
+and its complete source/asset manifest are archived. Newer main changes are retained
+through the normal merge. After integrating the newer Terr-C controls, TypeScript,
+all fourteen material tests and the two latest-main touch cut/control/reload cases
+pass again. Normal publisher and final HTTPS confirmation remain pending. Cold driver finalization of genuinely new variants remains possible;
+none of these observations certifies physical iPad performance.
