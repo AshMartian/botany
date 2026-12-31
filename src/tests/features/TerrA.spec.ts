@@ -1,4 +1,4 @@
-import { pigment } from '@/models/common/character/FoundryFinish';
+import { FoundryFinish, LensTint, pigment } from '@/models/common/character/FoundryFinish';
 import { socketFace } from '@/models/common/character/Hardpoints';
 import { shellKit } from '@/models/common/character/ShellKit';
 import {
@@ -19,7 +19,14 @@ import {
 } from '@/models/common/character/BodyParts';
 import { test, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { LoadAssetContainerAsync, NullEngine, Scene } from '@babylonjs/core';
+import {
+  LoadAssetContainerAsync,
+  NullEngine,
+  PBRMaterial,
+  Scene,
+  MaterialDefines,
+  type UniformBuffer,
+} from '@babylonjs/core';
 import '@babylonjs/loaders/glTF';
 import { exportRobot, readRobot } from '@/models/common/character/TerrAExport';
 import {
@@ -33,6 +40,7 @@ import {
   factoryBody,
   readFrame,
   favoriteName,
+  signalLamp,
   paints,
 } from '@/models/common/character/Workshop';
 
@@ -487,6 +495,65 @@ test('opaque caps keep planar normals and every metal layer has independent UVs'
     );
     expect(top.filter((n) => n > 0.99999)).toHaveLength(12);
     expect(top.some((n) => n < 0.95)).toBe(true);
+  }
+});
+
+test('chest emission follows the fitted signal override without changing hull or visor tints', () => {
+  const d = {
+    ...factoryBody(),
+    paint: '#0000ff',
+    chest_light: '#00ff00',
+    light: '#ff0000',
+    brightness: 80,
+  };
+  const mesh = fabricate(d, rigJoints()).get('light');
+  if (!mesh) throw Error('Missing emitter');
+  const first = mesh.parts.indexOf('chest') * 4;
+  const color = () => Array.from(pigment(mesh, 'light', d).slice(first, first + 3));
+  expect(signalLamp(d)).toEqual({ hex: '#00ff00', strength: 0.8 });
+  expect(color()).toEqual([0, 1, 0]);
+  d.chest_light = '';
+  expect(signalLamp(d).hex).toEqual('#ff0000');
+  expect(color()).toEqual([1, 0, 0]);
+  expect(signalLamp({ brightness: 999, chest_light: 'bad' })).toEqual({
+    hex: factoryBody().light,
+    strength: 1.6,
+  });
+  expect(signalLamp({ brightness: NaN }).strength).toBe(1);
+});
+
+test('applies refraction only to covered lenses and tracks sunlight through the existing suit uniforms', () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const visor = new LensTint(new PBRMaterial('glass', scene), true);
+    const diode = new LensTint(new PBRMaterial('light', scene), false);
+    const defines = Object.assign(new MaterialDefines(), { TT_VISOR: false });
+    visor.prepareDefines(defines);
+    expect(defines.TT_VISOR).toBe(true);
+    diode.prepareDefines(defines);
+    expect(defines.TT_VISOR).toBe(false);
+    const coating = new FoundryFinish(new PBRMaterial('paint', scene));
+    const writes: number[][] = [];
+    const buffer = { updateFloat4: (_key: string, ...values: number[]) => writes.push(values) };
+    coating.dust = 0.25;
+    coating.wear = 0.7;
+    coating.signal = 0.8;
+    scene.metadata = { toSun: { y: 1 }, climate: { dust: 0 } };
+    coating.bindForSubMesh(buffer as unknown as UniformBuffer, scene);
+    scene.metadata.climate.dust = 0.5;
+    coating.bindForSubMesh(buffer as unknown as UniformBuffer, scene);
+    scene.metadata.toSun.y = 0;
+    coating.bindForSubMesh(buffer as unknown as UniformBuffer, scene);
+    expect(writes).toEqual([
+      [0.25, 0.7, 0.8, 1],
+      [0.25, 0.7, 0.8, 0.55],
+      [0.25, 0.7, 0.8, 0],
+    ]);
+    expect(scene.lights).toHaveLength(0);
+  } finally {
+    scene.dispose();
+    engine.dispose();
   }
 });
 

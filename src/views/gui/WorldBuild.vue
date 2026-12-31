@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import FloodlightAim from './FloodlightAim.vue';
+import { useFloodlightStore } from '@/stores/floodlightStore';
+import { floodlightPose } from '@/models/building/FloodlightModel';
+import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { climateAt } from '@/models/MarsClimate';
 import { localPosition, worldPosition } from '@/models/machines/Spatial';
 import ConveyorHeight from './ConveyorHeight.vue';
@@ -34,6 +38,7 @@ import RecoveryPanel from './RecoveryPanel.vue';
 import FactoryPowerSummary from './FactoryPowerSummary.vue';
 import InfoTooltip from './InfoTooltip.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
+import BuildAction from './BuildAction.vue';
 import PlacementHeading from './PlacementHeading.vue';
 import { projectBoundary, siteBoundary } from '@/models/building/StructureBoundaries';
 import PlacementTurn from './PlacementTurn.vue';
@@ -139,6 +144,7 @@ const buildings = useBuildingStore(),
   plan = useSitePlanStore(),
   colony = useColonyStore();
 const inspector = useBuildingInspectorStore();
+const beamEditor = useFloodlightStore();
 const dockExpanded = ref(false);
 const flowOpen = ref(false);
 const flowLayer = ref<InstanceType<typeof WorldFlow>>();
@@ -1291,6 +1297,7 @@ watch(
 const callouts = computed(() => {
   revision.value;
   const markers: Marker[] = [];
+  let aiming: {x: number; y: number; rx: number; ry: number} | undefined;
   const width = view?.viewportWidth ?? window.innerWidth;
   const h = window.innerHeight,
     small = window.innerWidth <= 580;
@@ -1310,6 +1317,26 @@ const callouts = computed(() => {
       [0, radius],
       [0, -radius],
     ].map(([dx, dz]) => view?.screenPoint({ x: p.x + dx, z: p.z + dz }, 0, p.y));
+    // A post's footing is much smaller than its silhouette. Reserve the
+    // projected head and beam centre too, especially in an oblique view.
+    if (site.blueprintId === FLOODLIGHT.id) {
+      const { origin, aim } = floodlightPose(beamEditor.settings(site));
+      const yaw = rotationYaw(site.rotation);
+      const along = ({x,z}: Point2) => ({
+        x: p.x + Math.cos(yaw) * x + Math.sin(yaw) * z,
+        z: p.z - Math.sin(yaw) * x + Math.cos(yaw) * z,
+      });
+      const head = view?.screenPoint(along(origin), origin.y, p.y);
+      const target = view?.screenPoint(along(aim), 0, p.y);
+      if (head && target && station.value?.id === site.id && inspectorSession.value?.tab === 'manage') {
+        aiming = {
+          x: (head.x + target.x) / 2, y: (head.y + target.y) / 2,
+          rx: Math.abs(head.x - target.x) / 2 + 24,
+          ry: Math.abs(head.y - target.y) / 2 + 24,
+        };
+      }
+      extent.push(head, target);
+    }
     const rx = Math.max(10, ...extent.map((k) => Math.abs((k?.x ?? x) - x)));
     const ry = Math.max(12, ...extent.map((k) => Math.abs((k?.y ?? y) - y)));
     // Reserve the name before hover so expanding an icon never moves its hit target.
@@ -1371,7 +1398,7 @@ const callouts = computed(() => {
           rx: card.width / 2,
           ry: card.height / 2,
         }
-      : lane,
+      : aiming ?? lane,
     flow?.width
       ? {
           x: flow.x + flow.width / 2,
@@ -3415,6 +3442,7 @@ function resize() {
   refresh();
 }
 function key(e: KeyboardEvent) {
+  if (e.key === 'Escape' && document.querySelector('[data-aiming]')) return;
   if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
   if (toolsOpen.value) {
@@ -3686,10 +3714,11 @@ onBeforeUnmount(() => {
         <polygon
           :data-site-boundary="highlightedBoundary.id"
           :points="highlightedBoundary.path"
-          fill="#66f7ff"
-          fill-opacity="0.1"
+          fill="none"
           stroke="#89f7ff"
-          stroke-width="2.5"
+          stroke-opacity="0.68"
+          stroke-dasharray="4 5"
+          stroke-width="1.5"
         />
       </svg>
       <svg
@@ -3994,6 +4023,13 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </div>
+    <FloodlightAim
+      v-if="sharedInspector && view && station?.blueprintId === FLOODLIGHT.id && inspectorSession?.tab === 'manage' && !inspectorSession.collapsed && !inspectorSession.expanded"
+      :key="station.id"
+      :site="station"
+      :camera="view"
+      :revision="revision"
+    />
     <ConstructionIce
       v-if="surveyingIce"
       :home="home"
@@ -5083,9 +5119,8 @@ onBeforeUnmount(() => {
         <button v-if="stackFull && stackTarget" class="stacking" :disabled="locked" @click="inspect(stackTarget.id)">
           <WorldBuildIcon name="console" />Inspect
         </button>
-        <button
+        <BuildAction
           v-else-if="!drawing"
-          class="primary"
           data-testid="world-place"
           :class="{ stacking: stackTarget }"
           :aria-describedby="placementHint ? 'placement-reason' : undefined"
@@ -5094,7 +5129,7 @@ onBeforeUnmount(() => {
         >
           <WorldBuildIcon name="build" />
           {{ moving ? 'Place here' : fitting ? 'Install fitting' : stackTarget ? 'Stack +' + POWERPACK.capacityKwh + ' kWh' : 'Build' }}
-        </button>
+        </BuildAction>
       </div>
       <button
         v-if="mode === 'inspect' && !receipt && !floorOpen && station?.floorPlan"

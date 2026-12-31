@@ -198,11 +198,11 @@ async function toggle(line: SiteLine) {
         v-if="kind"
         class="tool"
         type="button"
-        :aria-label="enabled ? 'Pause station' : 'Resume station'"
-        :title="enabled ? 'Pause station' : 'Resume station'"
+        :aria-label="!machines.manuallyDisabled[site.id] ? 'Pause station' : 'Resume station'"
+        :title="!machines.manuallyDisabled[site.id] ? 'Pause station' : 'Resume station'"
         @click="machines.toggleMachineEnabled(site.id)"
       >
-        <WorldBuildIcon :name="enabled ? 'pause' : 'play'" />
+        <WorldBuildIcon :name="!machines.manuallyDisabled[site.id] ? 'pause' : 'play'" />
       </button>
     </template>
     <template #before

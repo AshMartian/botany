@@ -358,8 +358,9 @@ const collectOrder = computed(() => liveOrder.value ?? order.value);
 const collectCount = computed(() =>
   collectOrder.value ? (unit.value?.stock[collectOrder.value.outputItemId] ?? 0) : 0
 );
+const masterOn = computed(() => !machines.manuallyDisabled[props.site.id]);
 const pauseLabel = computed(
-  () => (enabled.value ? 'Pause' : 'Resume') + (factory.value ? ' production' : ' station')
+  () => (masterOn.value ? 'Pause' : 'Resume') + (factory.value ? ' production' : ' station')
 );
 </script>
 <template>
@@ -667,13 +668,13 @@ const pauseLabel = computed(
         class="station-pause"
         :label="pauseLabel"
         :text="
-          enabled
+          masterOn
             ? 'Pause this station using standby. Keep the saved order, powered progress and all buffered items.'
             : 'Resume this station from standby.'
         "
         action
         @activate="machines.toggleMachineEnabled(site.id)"
-        ><WorldBuildIcon :name="enabled ? 'pause' : 'play'"
+        ><WorldBuildIcon :name="masterOn ? 'pause' : 'play'"
       /></InfoTooltip>
       <button
         v-if="processor && collectOrder && !moving"

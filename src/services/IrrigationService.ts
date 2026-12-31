@@ -1,3 +1,4 @@
+import { startColonyLighting } from './ColonyLighting';
 import { sceneGroundNavigation } from './RoverService';
 import { startWeather } from './PlanetWeather';
 import { useBorerStore } from '@/stores/borerStore';
@@ -48,6 +49,7 @@ export function startIrrigation(scene: Scene) {
   if (production.ready) void buildings.recoverPipeSplices();
   startWeather(scene, colony);
   const excavation = startExcavation(scene);
+  startColonyLighting(scene);
   startOrePresentation(scene);
   startRovers(scene);
   startWorksites(scene);

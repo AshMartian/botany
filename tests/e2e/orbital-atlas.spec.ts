@@ -70,6 +70,7 @@ test('atlas selects structures, previews flooding, saves waypoints and restores 
   await page.getByLabel('Zoom in on surface').click();
   await page.getByLabel('Zoom in on surface').click();
   await page.screenshot({ path: 'test-results/atlas-surface-detail.png' });
+  await page.locator('.water-settings > summary').click();
   await page.getByRole('checkbox', { name: 'Show potential inundation' }).check();
   await page.getByLabel('Planning level').focus();
   await page.getByLabel('Planning level').press('End');

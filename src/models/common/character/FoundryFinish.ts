@@ -1,4 +1,12 @@
-import { Color3, MaterialPluginBase, PBRMaterial, Texture, UniformBuffer } from '@babylonjs/core';
+import {
+  Color3,
+  MaterialPluginBase,
+  type MaterialDefines,
+  PBRMaterial,
+  Texture,
+  UniformBuffer,
+  type Scene,
+} from '@babylonjs/core';
 import tile from '@/assets/terr-a/BrushedClay.png?url';
 import { partColor, partKeys, tintKey } from './BodyParts';
 import type { Surface, Coating } from './ShellKit';
@@ -32,15 +40,34 @@ export function pigment(batch: Surface, channel: Coating, d: Frame) {
   return buffer;
 }
 
+// Opaque backed visor. Bend the view ray through acrylic (IOR 1.49)
+// into a shallow tinted lining. Its illuminated edge moves relative to
+// the outer Fresnel reflection without sampling the framebuffer or exposing
+// the interior of the helmet. The PBR surface still reflects local lights.
+const visorOptics = `
+  vec3 ttRay = refract(-viewDirectionW, normalW, 1.0 / 1.49);
+  float ttBend = 1.0 - clamp(dot(ttRay, -viewDirectionW), 0.0, 1.0);
+  float ttLip = smoothstep(0.045, 0.14, ttBend);
+  float ttFresnel = pow(1.0 - clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 5.0);
+  vec3 ttLining = mix(sqrt(max(vColor.rgb, vec3(0.0))), vec3(0.21, 0.66, 0.84), 0.19);
+  finalEmissive += ttLining * (0.32 * ttLip + 0.62 * ttFresnel);
+`;
+
 // Babylon applies vertex color to albedo only. Tint emission too, keeping
 // all differently colored lenses and lights in the same two draw calls.
 export class LensTint extends MaterialPluginBase {
-  constructor(material: PBRMaterial) {
-    super(material, 'LensTint', 158, {}, true, true);
+  constructor(
+    material: PBRMaterial,
+    private readonly glass: boolean
+  ) {
+    super(material, 'LensTint', 158, { TT_VISOR: false }, true, true);
     this.doNotSerialize = true;
   }
   getClassName() {
     return 'LensTint';
+  }
+  prepareDefines(defines: MaterialDefines & { TT_VISOR: boolean }) {
+    defines.TT_VISOR = this.glass;
   }
   getCustomCode(stage: string) {
     return stage === 'fragment'
@@ -48,6 +75,9 @@ export class LensTint extends MaterialPluginBase {
           CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
       #ifdef VERTEXCOLOR
         finalEmissive *= vColor.rgb;
+        #ifdef TT_VISOR
+          ${visorOptics}
+        #endif
       #endif
     `,
         }
@@ -61,6 +91,7 @@ export class LensTint extends MaterialPluginBase {
 export class FoundryFinish extends MaterialPluginBase {
   dust = 0;
   wear = 0;
+  signal = 0;
   constructor(material: PBRMaterial) {
     super(material, 'FoundryFinish', 157, {}, true, true);
     this.doNotSerialize = true;
@@ -78,12 +109,14 @@ export class FoundryFinish extends MaterialPluginBase {
   }
   getUniforms() {
     return {
-      ubo: [{ name: 'ttPatina', size: 2, type: 'vec2' }],
-      fragment: 'uniform vec2 ttPatina;',
+      ubo: [{ name: 'ttPatina', size: 4, type: 'vec4' }],
+      fragment: 'uniform vec4 ttPatina;',
     };
   }
-  bindForSubMesh(buffer: UniformBuffer) {
-    buffer.updateFloat2('ttPatina', this.dust, this.wear);
+  bindForSubMesh(buffer: UniformBuffer, scene: Scene) {
+    const sun = scene.metadata?.toSun?.y ?? 1;
+    const dust = scene.metadata?.climate?.dust ?? 0;
+    buffer.updateFloat4('ttPatina', this.dust, this.wear, this.signal, sun * (1 - 0.9 * dust));
   }
   getCustomCode(stage: string): Record<string, string> {
     const defs = 'varying vec2 ttEdgeHeight;';
@@ -101,6 +134,15 @@ export class FoundryFinish extends MaterialPluginBase {
       CUSTOM_FRAGMENT_DEFINITIONS: defs + '\n vec2 ttOxide;',
       CUSTOM_FRAGMENT_BEFORE_FINALCOLORCOMPOSITION: `
         finalEmissive += 0.043*surfaceAlbedo;
+        #ifdef VERTEXCOLOR
+          // Light the enamel from within. Use the local plate pigment and
+          // preserve edge chips and settled dust over the luminous layer.
+          float ttNight = 1.0 - smoothstep(-0.08,0.32,ttPatina.w);
+          float ttRim = 1.0 - clamp(abs(dot(normalW, viewDirectionW)), 0.0, 1.0);
+          float ttEdge = max(ttRim*ttRim*ttRim, 0.46*ttEdgeHeight.x);
+          float ttGlow = mix(0.025,0.18,ttNight) + mix(0.17,0.58,ttNight)*ttEdge;
+          finalEmissive += vColor.rgb * (ttGlow * ttPatina.z * (1.0-ttOxide.y) * (1.0-ttOxide.x));
+        #endif
       `,
       CUSTOM_FRAGMENT_BEFORE_LIGHTS: `
        vec2 grain=vec2(0.5);
