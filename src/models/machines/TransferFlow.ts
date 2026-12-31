@@ -191,7 +191,9 @@ export function transferFlow(
       m.status = 'Waiting for stock';
       continue;
     }
-    if (!l.auto && !automationCapability(b.blueprintId).manualAllows(b, state.units[b.id], selected)) {
+    if (!l.auto && !automationCapability(b.blueprintId).manualAllows(
+      b, state.units[b.id], selected, goalIncoming(state, b.id, selected)
+    )) {
       m.status = 'Check output goal or buffered inputs';
       continue;
     }
@@ -286,7 +288,9 @@ export function transferFlow(
           paths.set(l.to, next);
           if (b.blueprintId === PIPE) continue;
           const accepting = room(b) &&
-            automationCapability(b.blueprintId).manualAllows(b, state.units[b.id], item);
+            automationCapability(b.blueprintId).manualAllows(
+              b, state.units[b.id], item, goalIncoming(state, b.id, item)
+            );
           const capacity = Math.min(
             ...next.map((edge) => {
               const meter = meters.get(edge.id)!;
@@ -378,10 +382,10 @@ export function advanceTransfers(...args: Parameters<typeof transferFlow>) {
       line.drive = 0;
       continue;
     }
+    const reserved = goalIncoming(state, b.id, item);
     if (
-      (line.auto &&
-        target.requested(b, receiver, item, atTarget) <= goalIncoming(state, b.id, item)) ||
-      (!line.auto && !target.manualAllows(b, receiver, item))
+      (line.auto && target.requested(b, receiver, item, atTarget) <= reserved) ||
+      (!line.auto && !target.manualAllows(b, receiver, item, reserved))
     ) {
       line.status = 'Input supplied';
       line.drive = 0;

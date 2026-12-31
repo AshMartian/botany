@@ -27,7 +27,8 @@ export abstract class AutomationCapability {
   readonly conveyorTransit: boolean = false;
   conveyorPorts(_site: ProductionSite): readonly AutomationConveyorPort[] { return [bufferPort]; }
   canConnect(_source: boolean): boolean { return true; }
-  manualAllows(_site: ProductionSite, _unit: ProductionUnit | undefined, _item: string): boolean { return true; }
+  /** Count same-item commitments for new loads only. Physical arrivals use tank room directly. */
+  manualAllows(_site: ProductionSite, _unit: ProductionUnit | undefined, _item: string, _incoming = 0): boolean { return true; }
   /** Only irreversible inlet loss permits returning a load. Temporary gates
    * (power, queue, pause or full stock) keep their physical reservation. */
   permanentClosure(_site: ProductionSite, _state: Readonly<ProductionState>): string | undefined { return; }

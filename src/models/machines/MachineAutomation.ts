@@ -138,8 +138,8 @@ class RestrictedSinkAutomation extends FixedAutomation {
 }
 class GeneratorAutomation extends RestrictedSinkAutomation {
   constructor() { super([], METHANE_GENERATOR.fuel); }
-  manualAllows(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
-    return generatorRoom(unit?.stock, item) > 0;
+  manualAllows(_site: ProductionSite, unit: ProductionUnit | undefined, item: string, incoming = 0) {
+    return generatorRoom(unit?.stock, item) - incoming >= 1;
   }
 }
 class TargetAutomation extends RestrictedSinkAutomation {

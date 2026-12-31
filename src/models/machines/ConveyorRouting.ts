@@ -234,8 +234,11 @@ function destinationIssue(
       ? target.requested(dest, unit, item, atTarget)
       : conveyorDemand(state, dest, item, atTarget);
     if (!target.accepts(item) || !(requested >= 1)) return 'Waiting for demand';
-  } else if (!target.manualAccepts(item) || !target.manualAllows(dest, unit, item))
-    return 'Check receiver';
+  } else {
+    const incoming = delivery ? 0 : goalIncoming(state, dest.id, item);
+    if (!target.manualAccepts(item) || !target.manualAllows(dest, unit, item, incoming))
+      return 'Check receiver';
+  }
 }
 
 // A standing target can be filled externally between pickup and arrival.

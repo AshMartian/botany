@@ -10,6 +10,7 @@ import { freightDispatch } from '@/models/machines/FreightDispatch';
 import { goalBelt, goalIncoming, goalReserve } from '@/models/machines/GoalFreight';
 import { storageBalance } from '@/models/machines/StorageGoals';
 import {
+  advanceProduction,
   newProduction,
   restoreProduction,
   unitFor,
@@ -624,35 +625,32 @@ it.each(['iron', 'water'])(
   }
 );
 
+function startRoverWithParcelInTransit(n: ReturnType<typeof network>, itemId: string) {
+  const sites = [site('truck', 'hauler_01'), n.site('a'), n.site('b'), n.site('x')];
+  sites.forEach((s, i) => (s.position.x = i * 12));
+  n.tick();
+  expect(n.state.conveyorParcels).toHaveLength(1);
+  n.line('jx').paused = true;
+  Object.assign(n.unit('truck'), { sourceId: 'b', destinationId: 'x', itemId });
+  return (seconds: number) => {
+    for (let i = 0; i < seconds; i++)
+      advanceProduction(n.state, sites, () => 1, {}, {
+        engineOrigin: { x: 0, z: 0 },
+        ground: { sample: () => 0, obstacles: [] },
+      });
+  };
+}
+
 it.each(['iron', 'water'])(
   'a parcel reserves the last slot before manual %s pickup, including reload and unload',
-  async (itemId) => {
-    const { advanceProduction } = await import('@/models/machines/Production');
+  (itemId) => {
     const n = network();
-    const truck = site('truck', 'hauler_01');
-    const sites = [truck, n.site('a'), n.site('b'), n.site('x')];
-    sites.forEach((s, i) => (s.position.x = i * 12));
     n.site('x').blueprintId = 'storage_depot_01';
     n.state.lines = [edge('a', 'j'), edge('j', 'x')];
     n.unit('a').stock = { iron: 1 };
     n.unit('b').stock = { [itemId]: 3 };
     n.unit('x').stock = { wire: 239 };
-    n.tick();
-    n.line('jx').paused = true;
-    Object.assign(n.unit('truck'), { sourceId: 'b', destinationId: 'x', itemId });
-    const run = (seconds: number) => {
-      for (let i = 0; i < seconds; i++)
-        advanceProduction(
-          n.state,
-          sites,
-          () => 1,
-          {},
-          {
-            engineOrigin: { x: 0, z: 0 },
-            ground: { sample: () => 0, obstacles: [] },
-          }
-        );
-    };
+    const run = startRoverWithParcelInTransit(n, itemId);
     n.reload();
     run(45);
     expect(n.unit('truck').status).toMatch(/full/);
@@ -668,6 +666,104 @@ it.each(['iron', 'water'])(
     n.line('jx').paused = false;
     run(6);
     expect(n.unit('x').stock.iron).toBe(itemId === 'iron' ? 3 : 1);
+    expect(n.state.conveyorParcels).toHaveLength(0);
+  }
+);
+
+function methaneTank(oxygen = 0) {
+  const n = network();
+  n.site('x').blueprintId = 'methane_generator_01';
+  delete n.unit('x').recipeId;
+  n.unit('x').batches = 0;
+  n.unit('x').stock = { methane: 19, oxygen };
+  n.unit('a').stock = { methane: 1 };
+  n.unit('b').stock = { methane: 1 };
+  const manual = (from: string, to: string) => ({
+    ...edge(from, to),
+    auto: false,
+    item: 'methane',
+  });
+  n.state.lines = [manual('a', 'j'), manual('j', 'x')];
+  return { n, manual };
+}
+
+it('reserves the last fuel slot across disjoint manual paths in one dispatch', () => {
+  const { n, manual } = methaneTank();
+  n.state.lines?.push(manual('b', 'k'), manual('k', 'x'));
+  n.tick();
+  expect(n.state.conveyorParcels).toHaveLength(1);
+  expect(n.unit('a').stock.methane + n.unit('b').stock.methane).toBe(1);
+  n.reload();
+  n.tick(12);
+  expect(n.unit('x').stock.methane).toBe(20);
+  expect(n.state.conveyorParcels).toHaveLength(0);
+});
+
+it('a loaded rover reserves methane while leaving the final oxygen slot free', () => {
+  const { n, manual } = methaneTank(39);
+  Object.assign(n.unit('truck'), {
+    destinationId: 'x',
+    cargo: { itemId: 'methane', quantity: 1, remaining: 0 },
+  });
+  n.unit('b').stock = { oxygen: 1 };
+  n.state.lines?.push(
+    { ...manual('b', 'k'), item: 'oxygen' },
+    { ...manual('k', 'x'), item: 'oxygen' }
+  );
+  n.reload();
+  n.tick(12);
+  expect(n.unit('x').stock).toEqual({ methane: 19, oxygen: 40 });
+  expect(n.unit('a').stock.methane).toBe(1);
+  expect(n.unit('b').stock.oxygen).toBe(0);
+});
+
+it.each(['pipe', 'belt'] as const)(
+  'a direct %s cannot take the methane reserved by a shared pickup on the same tick',
+  (kind) => {
+    const { n, manual } = methaneTank();
+    const direct: SiteLine = { ...manual('b', 'x'), kind, progress: 3 };
+    if (kind === 'pipe') {
+      delete direct.auto;
+      delete direct.fromPort;
+      delete direct.toPort;
+      delete direct.surveyLength;
+    }
+    n.state.lines?.push(direct);
+    n.reload();
+    n.tick();
+    expect(n.state.conveyorParcels).toHaveLength(1);
+    expect(n.unit('b').stock.methane).toBe(1);
+    expect(n.unit('x').stock.methane).toBe(19);
+    n.reload();
+    n.tick(12);
+    expect(n.state.conveyorParcels).toHaveLength(0);
+    expect(n.unit('x').stock.methane).toBe(20);
+    n.unit('x').stock.methane--;
+    n.tick(4);
+    expect(n.unit('b').stock.methane).toBe(0);
+    expect(n.unit('x').stock.methane).toBe(20);
+  }
+);
+
+it.each([0, 40])(
+  'a manual rover respects methane reservations with %i oxygen and unloads its own cargo',
+  (oxygen) => {
+    const { n } = methaneTank(oxygen);
+    const run = startRoverWithParcelInTransit(n, 'methane');
+    n.reload();
+    run(45);
+    expect(n.unit('truck').status).toMatch(/full/);
+    expect(n.unit('b').stock.methane).toBe(1);
+    n.unit('x').stock.methane--;
+    run(1);
+    expect(n.unit('truck').cargo?.quantity).toBe(1);
+    n.reload();
+    run(45);
+    expect(n.unit('truck').cargo).toBeUndefined();
+    expect(n.unit('x').stock.methane).toBe(19);
+    n.line('jx').paused = false;
+    run(8);
+    expect(n.unit('x').stock.methane).toBe(20);
     expect(n.state.conveyorParcels).toHaveLength(0);
   }
 );

@@ -11,7 +11,7 @@ import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
-import { manualGoalLimit, settleGoalDelivery, unreservedSpace } from './GoalFreight';
+import { goalIncoming, manualGoalLimit, settleGoalDelivery, unreservedSpace } from './GoalFreight';
 import { advanceDrill, drillApproaches, validDrill, type OreDrill } from './OreDrill';
 import { chartAt, projectTerrain, unprojectTerrain } from '@/models/terrain/PlanetTopology';
 import { registerSavedGeology } from '@/models/terrain/GeologyRegistration';
@@ -972,8 +972,11 @@ export function advanceProduction(
         continue;
       }
       const receiver = port(destination);
-      if (receiver && destination?.blueprintId === METHANE_GENERATOR.host && itemId)
-        receiver.capacity = stockSize(receiver.stock) + generatorRoom(receiver.stock, itemId);
+      if (receiver && destination?.blueprintId === METHANE_GENERATOR.host && itemId) {
+        const incoming = unit.cargo ? 0 : goalIncoming(state, destination.id, itemId);
+        const room = Math.max(0, generatorRoom(receiver.stock, itemId) - incoming);
+        receiver.capacity = Math.min(receiver.capacity, stockSize(receiver.stock) + room);
+      }
       const context = {
         ...drive,
         source: port(live.get(unit.sourceId ?? '')),
