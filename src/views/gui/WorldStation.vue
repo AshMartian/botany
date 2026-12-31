@@ -15,6 +15,7 @@ import { EXCHANGE } from '@/models/scene/Climate';
 import HaulerDispatch from './HaulerDispatch.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
+import SoyPanel from './SoyPanel.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import AtmosphericPanel from './AtmosphericPanel.vue';
 import { atmosphericProcess } from '@/models/machines/AtmosphericProcessing';
@@ -53,6 +54,7 @@ const props = defineProps<{
   initialBay?: number;
   feature?: 'recipe' | 'cargo';
   embedded?: boolean;
+  hideRecovery?: boolean;
 }>();
 const emit = defineEmits<{
   (e: 'connect', kind: LineKind, source: boolean, item?: string): void;
@@ -377,11 +379,15 @@ const pauseLabel = computed(
         <span>{{ Math.floor(Math.min(1, (site.irrigatedLitres ?? 0) / MATURE_LITRES) * 100) }}% primed · {{ (site.irrigatedLitres ?? 0).toFixed(2) }} / {{ MATURE_LITRES }} L delivered</span>
       </section>
       <OutdoorStandPanel v-if="!feature && !moving && site.blueprintId === SEEDER" :id="site.id" :powered="enabled && machines.powerGridStats.efficiency >= 1 && machines.powerGridStats.totalGenerationKw > 0" />
-      <AtmospherePanel v-if="!feature && !moving && (industry || [EXCHANGE, SEEDER, FARM, LANDER, 'habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId))" :site-id="site.id" />
+      <AtmospherePanel v-if="!feature && !moving && (industry || [EXCHANGE, SEEDER, LANDER, 'habitat_dome_01', 'residential_tower_01'].includes(site.blueprintId))" :site-id="site.id" />
       <slot name="ratios" />
       <slot name="junction" />
       <TransitDesigner v-if="!feature && district(site)" :key="site.id" :site="site" />
-      <BiologyPanel v-if="!feature && !moving" :key="site.id" :id="site.id" />
+      <template v-if="!feature && !moving && site.blueprintId === FARM">
+        <SoyPanel :key="site.id" :id="site.id" />
+        <AtmospherePanel :site-id="site.id" />
+      </template>
+      <BiologyPanel v-else-if="!feature && !moving" :key="site.id" :id="site.id" />
       <AtmosphericPanel
         v-if="atmosphere && !feature && !moving"
         :key="site.id"
@@ -611,7 +617,7 @@ const pauseLabel = computed(
           </div>
         </details>
       </template>
-      <RecoveryActions v-if="!moving && !feature" :building-id="site.id" />
+      <RecoveryActions v-if="!hideRecovery && !moving && !feature" :building-id="site.id" />
       <div v-if="!moving && message" class="station-feedback" role="status">{{ message }}</div>
     </div>
     <footer

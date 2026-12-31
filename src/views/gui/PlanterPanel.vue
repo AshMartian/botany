@@ -1,5 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import IconSelect from './IconSelect.vue';
+import { FARM } from '@/models/machines/Irrigation';
+import { soySlots } from '@/models/biology/Soy';
+import { soyCups } from '@/models/biology/SoyView';
 import { homePlanters, fitsSocket } from '@/models/biology/HomePlanters';
 import { originKinds } from '@/models/biology/FlowerGenes';
 import { indoorClimate } from '@/models/biology/PlantClimate';
@@ -18,6 +22,16 @@ const buildings = useBuildingStore(),
 const site = computed(() => buildings.placedBuildings.find((s) => s.id === props.id));
 const slots = computed(() => (site.value ? homePlanters(site.value) : []));
 const pots = computed(() => production.data.biology?.planters?.[props.id]);
+const farm = computed(() => site.value?.blueprintId === FARM);
+const soy = computed(() => soyCups(production.data.soy?.[props.id]?.planted ?? 0, pots.value));
+const options = computed(() =>
+  slots.value.map((slot, index) => ({
+    label: slot.label,
+    value: slot.id,
+    icon: 'leaf' as const,
+    description: pots.value?.[slot.id]?.genes.name ?? (soy.value.includes(index * 3) ? 'Soy' : 'Empty'),
+  }))
+);
 const key = ref(''),
   packet = ref(''),
   pending = ref(false),
@@ -53,7 +67,7 @@ watch(
   }
 );
 watch(key, () => (message.value = ''));
-async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
+async function act(kind: 'pot' | 'pickPot' | 'fruitPot' | 'liftPot') {
   if (paused.value || pending.value) return;
   const id = props.id,
     slot = key.value;
@@ -74,11 +88,19 @@ async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
 </script>
 <template>
   <section v-if="slots.length" class="pots" aria-label="Indoor planters" :aria-busy="pending">
-    <header>
+    <header v-if="!farm">
       <WorldBuildIcon name="leaf" /><strong>Indoor planters</strong
       ><span>{{ slots.length }} locations</span>
     </header>
-    <fieldset class="locations" :disabled="pending">
+    <IconSelect
+      v-if="farm"
+      label="Small planter"
+      :model-value="key"
+      :options="options"
+      :disabled="pending"
+      @update:model-value="key = String($event)"
+    />
+    <fieldset v-else class="locations" :disabled="pending">
       <legend>Planter location</legend>
       <label v-for="s in slots" :key="s.id" :class="{ selected: key === s.id }">
         <input v-model="key" type="radio" :name="'planter-' + id" :value="s.id" />
@@ -88,10 +110,10 @@ async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
         <WorldBuildIcon v-if="key === s.id" name="check" />
       </label>
     </fieldset>
-    <div v-if="fixture" class="capacity">
+    <div v-if="fixture && !farm" class="capacity">
       <WorldBuildIcon name="grid" /><b>{{ fixture.socket }} capacity</b><span>{{ sizes }}</span>
     </div>
-    <article class="current" aria-label="Current plant">
+    <article v-if="!farm || plot" class="current" aria-label="Current plant">
       <div class="plant-name">
         <ResourceItemIcon item="flower_seed" decorative />
         <div>
@@ -114,11 +136,14 @@ async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
         <button type="button" :disabled="paused || pending || plot.growth < 1 || plot.health === 0" @click="act('pickPot')">
           <WorldBuildIcon name="collect" />Harvest 2 seeds to backpack
         </button>
-        <small v-if="plot.growth < 1">Seeds become available at full maturity.</small>
+        <button v-if="farm" type="button" :disabled="paused || pending" @click="act('liftPot')">
+          <WorldBuildIcon name="collect" />Remove plant · keep 1 seed
+        </button>
+        <small v-else-if="plot.growth < 1">Seeds become available at full maturity.</small>
       </template>
       <small v-else>Plant a seed from your backpack to grow a variety you can harvest.</small>
     </article>
-    <div class="lighting" :class="{ paused: !powered }">
+    <div v-if="!farm || (plot && !powered)" class="lighting" :class="{ paused: !powered }">
       <WorldBuildIcon name="power" />
       <div>
         <b>{{ powered ? 'Grow lights on' : 'Growth paused' }}</b
@@ -132,11 +157,15 @@ async function act(kind: 'pot' | 'pickPot' | 'fruitPot') {
       </div>
     </div>
     <div class="planting">
-      <SeedPicker v-model="packet" :socket="fixture?.socket" :disabled="pending" />
+      <SeedPicker v-model="packet" :specialty="farm" :socket="fixture?.socket" :disabled="pending" />
       <p v-if="packet && plot" class="replacement">
         Replaces {{ plot.genes.name }}. Harvest first if you want to keep its seeds.
       </p>
+      <p v-else-if="farm && packet && soy.length === soySlots(production.data, id)" class="replacement">
+        Returns 1 soy seed.
+      </p>
       <button
+        v-if="!farm || packet"
         type="button"
         class="primary"
         :disabled="!packet || pending || paused"
@@ -310,7 +339,7 @@ button {
   width: 100%;
   min-width: 0;
   cursor: pointer;
-  min-height: 40px;
+  min-height: 44px;
   padding: 9px;
   color: #d3f5e2;
   background: #173a37;

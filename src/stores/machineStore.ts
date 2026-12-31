@@ -1,3 +1,4 @@
+import { soyDemand } from '@/models/biology/Soy';
 import { wiredSites, type SiteLine } from '@/models/building/SitePlan';
 import { planResourceConsumption } from '@/models/inventory/ResourceCost';
 import { SEEDER, MATURE_LITRES } from '@/models/machines/Irrigation';
@@ -475,6 +476,7 @@ export function routeIrrigation(
   siteEfficiency?: ReadonlyMap<string, number>
 ) {
   const d = useColonyStore().data;
+  const production = useProductionStore().data;
   return routeWater(
     useBuildingStore().placedBuildings,
     useMachineStore().disabledBuildingIds,
@@ -482,7 +484,7 @@ export function routeIrrigation(
     d.spent,
     d.stored,
     d.upgrades.includes('pumping') ? 1.25 : 1,
-    planPantry(useBuildingStore().placedBuildings, d, grid, useProductionStore().data.biology).remaining,
+    planPantry(useBuildingStore().placedBuildings, d, grid, production.biology, production.soy).remaining,
     d.inlets,
     useColonyStore().waterContext(),
     Object.values(useProductionStore().data.waterCredits ?? {})
@@ -496,6 +498,7 @@ export function routeIrrigation(
       ),
     useColonyStore().mossRate,
     lines,
-    siteEfficiency
+    siteEfficiency,
+    production.soy ? (id) => soyDemand(production, id) : undefined
   );
 }

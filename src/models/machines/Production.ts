@@ -1,3 +1,4 @@
+import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
@@ -267,6 +268,9 @@ export interface ProductionState {
   lineSites?: Record<string, LineSite>;
   worksites?: Record<string, Worksite>;
   biology?: Biosphere;
+  /** Absent until the first migration of a pre-soy colony. */
+  soy?: Record<string, SoyTray>;
+  soyKits?: Record<string, boolean>;
   version: 1;
   lines?: SiteLine[];
   transitPlans?: RoutePlan[];
@@ -318,6 +322,8 @@ export function productionItemIds(): string[] {
     'survey_scout',
     'regolith',
     'soil',
+    'soy_seed',
+    'biomass',
     'mycelium_culture',
     'dome_spore',
     'iron_ore',
@@ -1201,6 +1207,13 @@ export function restoreProduction(value: unknown): ProductionState {
     throw new Error('Survey equipment save needs recovery. Items and discoveries retained.');
   if (state?.biology !== undefined && !validBiosphere(state.biology))
     throw new Error('Invalid biosphere save. Soil, spores and research retained for recovery.');
+  if (
+    (state?.soy !== undefined &&
+      (!record(state.soy) || !Object.values(state.soy).every(validSoyTray))) ||
+    (state?.soyKits !== undefined &&
+      (!record(state.soyKits) || !Object.values(state.soyKits).every((v) => typeof v === 'boolean')))
+  )
+    throw new Error('Garden save needs recovery. Soil, seeds and harvests retained.');
   if (state?.ore !== undefined && !validOreState(state.ore))
     throw new Error(
       'Invalid underground ore save. Discoveries, reserves and stock retained for recovery.'

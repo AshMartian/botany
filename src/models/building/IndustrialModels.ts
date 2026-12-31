@@ -423,6 +423,13 @@ function harvester(p: Parts) {
   p.drum([0, 1.986, 0], 0.144, 0.083, orange, 'enamel', 10, 0.1);
 }
 
+const cups = Array.from({ length: 14 }, (_, i) => {
+  const outer = i < 9;
+  const yaw = (i * tau) / (outer ? 9 : 5);
+  const [x, y, z] = radial(outer ? 1.19 : 0.55, outer ? 0.68 : 0.92, yaw);
+  return { x, y, z, yaw, outer };
+});
+
 function greenhouse(p: Parts) {
   p.profile([
     [0, 1.76, ink],
@@ -453,50 +460,96 @@ function greenhouse(p: Parts) {
   p.drum([0, 1.91, 0], 0.47, 0.073, steel);
   p.drum([0, 1.862, 0], 0.42, 0.025, yellow, 'light');
   p.ring([0, 0.57, 0], 2.4, 0.125, teal, 24);
-  // Varied rosettes with a raised midrib. All leaves share one double-sided draw.
-  for (let i = 0; i < 14; i++) {
-    const outer = i < 9;
-    const [x, , z] = radial(outer ? 1.19 : 0.55, 0, (i * tau) / (outer ? 9 : 5));
-    const h = outer ? 0.68 : 0.92;
+  for (const { x, y: h, z } of cups) {
     p.drum([x, (h + 0.43) / 2, z], 0.245, h - 0.43, porcelain, 'enamel', 10, 0.283);
     p.drum([x, h, z], 0.29, 0.072, teal, 'enamel', 10);
     p.drum([x, h + 0.04, z], 0.245, 0.03, ink, 'steel', 10);
-    for (let j = 0; j < 9; j++) {
-      const a = j * 2.4 + i * 0.9;
-      const reach = (0.38 - 0.028 * j) * (outer ? 1 : 0.78);
-      const height = 0.2 + j * 0.048 + 0.045 * Math.sin(3.7 * i + j);
-      const v = new VertexData();
-      v.positions = [
-        0,
-        0,
-        0,
-        -0.106,
-        height * 0.68,
-        reach * 0.52,
-        0,
-        height * 0.87,
-        reach * 0.56,
-        0.106,
-        height * 0.68,
-        reach * 0.52,
-        0,
-        height,
-        reach,
-      ];
-      v.uvs = [0.5, 0, 0, 0.5, 0.5, 0.5, 1, 0.5, 0.5, 1];
-      v.indices = [0, 1, 2, 2, 1, 4, 0, 2, 3, 3, 2, 4];
-      const normals: number[] = [];
-      VertexData.ComputeNormals(v.positions, v.indices, normals);
-      v.normals = normals;
-      p.add(
-        v,
-        ['#348248', '#72a43e', '#509337', '#b1c753'][Math.floor(j / 3) + (i % 2)],
-        [x, h + 0.05, z],
-        rotation(a),
-        'leaf'
-      );
-    }
   }
+}
+
+// Keep the shared building template (including previews) empty. One local
+// draw holds the soil and plants, rebuilt only as the crop changes stage.
+export function soyCanopy(root: TransformNode) {
+  let mesh: Mesh | undefined;
+  let key = '';
+  return (stage: number, planted: number[]) => {
+    const next = stage + '/' + planted.join(',');
+    if (key === next) return;
+    key = next;
+    if (!stage) {
+      if (mesh) mesh.isVisible = false;
+      return;
+    }
+    if (!mesh) {
+      mesh = new Mesh(root.name + '_soy', root.getScene());
+      mesh.parent = root;
+      mesh.metadata = { decorative: true };
+      mesh.isPickable = mesh.checkCollisions = false;
+      mesh.receiveShadows = true;
+      const mat = new PBRMaterial(mesh.name + '_mat', root.getScene());
+      mat.backFaceCulling = false;
+      mat.twoSidedLighting = true;
+      mat.roughness = 0.72;
+      mat.emissiveColor = new Color3(0.016, 0.06, 0.007);
+      detailSurface(mat, 'leaf');
+      mesh.material = mat;
+      mesh.onDisposeObservable.addOnce(() => mat.dispose());
+    }
+    mesh.isVisible = true;
+    const p = new Parts(false);
+    for (const { x, y, z } of cups) p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
+    for (const i of planted) {
+      const { x, y: h, z, outer } = cups[i];
+      if (stage === 1) {
+        p.add(
+          CreateSphereVertexData({ diameter: 0.085, segments: 4 }),
+          '#f2cb79',
+          [x, h + 0.08, z],
+          rotation(),
+          'leaf'
+        );
+        continue;
+      }
+      const growth = (stage - 1) / 4;
+      for (let j = 0; j < 1 + growth * 8; j++) {
+        const a = j * 2.4 + i * 0.9;
+        const reach = (0.38 - 0.028 * j) * (outer ? 1 : 0.78) * growth;
+        const height = (0.2 + j * 0.048 + 0.045 * Math.sin(3.7 * i + j)) * growth;
+        const v = new VertexData();
+        v.positions = [
+          0,
+          0,
+          0,
+          -0.106 * growth,
+          height * 0.68,
+          reach * 0.52,
+          0,
+          height * 0.87,
+          reach * 0.56,
+          0.106 * growth,
+          height * 0.68,
+          reach * 0.52,
+          0,
+          height,
+          reach,
+        ];
+        v.uvs = [0.5, 0, 0, 0.5, 0.5, 0.5, 1, 0.5, 0.5, 1];
+        v.indices = [0, 1, 2, 2, 1, 4, 0, 2, 3, 3, 2, 4];
+        const normals: number[] = [];
+        VertexData.ComputeNormals(v.positions, v.indices, normals);
+        v.normals = normals;
+        p.add(
+          v,
+          ['#348248', '#72a43e', '#509337', '#b1c753'][Math.floor(j / 3) + (i % 2)],
+          [x, h + 0.064, z],
+          rotation(a),
+          'leaf'
+        );
+      }
+    }
+    const [base, ...others] = p.batches.get('leaf')!;
+    base.merge(others).applyToMesh(mesh);
+  };
 }
 
 function storage(p: Parts) {
@@ -958,6 +1011,13 @@ export function buildIndustrial(
     const mesh = new Mesh(prefix + '_' + surface, scene);
     data.applyToMesh(mesh);
     mesh.parent = root;
+    if (type === 'hydroponics' && surface === 'steel') {
+      const planters = ringSlots.map(({ id }, i): PlanterSpan => {
+        const { x, y, z, yaw } = cups[i * 3];
+        return { id, x, y: y + 0.065, z, yaw, first: 0, end: 0, height: 0.67, radius: 0.307 };
+      });
+      mesh.metadata = { planters };
+    }
     // The standalone kit uses the same case measured on the service worktop.
     if (type === 'maintenance_kit') mesh.position.y = -0.99;
     const mat = new PBRMaterial(prefix + '_mat_' + surface, scene);
@@ -977,34 +1037,6 @@ export function buildIndustrial(
     } else if (surface === 'light') {
       mat.emissiveColor = Color3.FromHexString(signal).toLinearSpace();
       mat.emissiveIntensity = 1.36;
-    } else if (surface === 'leaf') {
-      if (type === 'hydroponics') {
-        // Each of the fourteen rosettes has the same leaf topology. Reserve
-        // every third cup on the outer ring, clear of the mast and grow lamp.
-        const stride = mesh.getTotalIndices() / 14;
-        const planters = ringSlots.map(({ id }, i): PlanterSpan => {
-          const yaw = (i * tau) / 3;
-          const [x, y, z] = radial(1.19, 0.735, yaw);
-          return {
-            id,
-            first: 3 * i * stride,
-            end: (3 * i + 1) * stride,
-            x,
-            y,
-            z,
-            yaw,
-            height: 0.68,
-            radius: 0.307,
-          };
-        });
-        mesh.metadata = { planters };
-      }
-      mat.backFaceCulling = false;
-      mat.twoSidedLighting = true;
-      mat.roughness = 0.72;
-      // Thin leaves receive indirect skylight even under the canopy.
-      mat.emissiveColor = new Color3(0.016, 0.06, 0.007);
-      detailSurface(mat, 'leaf');
     } else if (type === 'hauler') {
       detailSurface(mat, 'rover');
     } else {

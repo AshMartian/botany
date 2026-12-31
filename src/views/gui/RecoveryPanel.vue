@@ -10,11 +10,10 @@
         {{ BuildRegistry.getById(claim.blueprintId)?.name || 'Former structure' }} ·
         {{ claim.phase === 'reserved' ? 'Pending' : 'Ready' }} ·
         {{
-          claim.kit
-            ? '1 packed kit'
-            : Object.entries(claim.stock)
-                .map(([id, q]) => `${q} ${productionItem(id).name}`)
-                .join(' · ') || 'No whole parts recoverable'
+          [
+            ...(claim.kit ? ['1 packed kit'] : []),
+            ...Object.entries(claim.stock).map(([id, q]) => `${q} ${productionItem(id).name}`),
+          ].join(' · ') || 'No whole parts recoverable'
         }}
       </p>
       <template v-if="claim.phase === 'reserved'"

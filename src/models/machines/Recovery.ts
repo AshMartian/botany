@@ -66,7 +66,14 @@ function validKit(c: RecoveryClaim, kit: PackedBuilding) {
   return (
     !!kit &&
     c.id === 'building:' + c.buildingId &&
-    !Object.keys(c.stock).length &&
+    // A packed garden also returns its contents. Never restore those inputs
+    // a second time when deploying the empty structure.
+    (!Object.keys(c.stock).length ||
+      (c.blueprintId === 'hydroponics_01' &&
+        c.phase !== 'claimed' &&
+        c.stock.soil === 1 &&
+        Object.keys(c.stock).every((id) => ['soil', 'soy_seed', 'biomass'].includes(id)) &&
+        (c.stock.soy_seed ?? 0) <= 14)) &&
     !!kit.paidMaterials &&
     typeof kit.paidMaterials === 'object' &&
     !Array.isArray(kit.paidMaterials) &&

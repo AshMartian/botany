@@ -203,6 +203,7 @@ export function auditLiveRegistries(): RegistryAuditReport {
     for (const inputName of Object.keys(recipe.inputs ?? {})) {
       const normalized = inputName.trim().toLowerCase();
       const isBase = baseGatherableNames.has(normalized);
+      const isHarvest = normalized === 'biomass' && blueprintIds.has('hydroponics_01');
       const isCrafted = Array.from(craftableOutputs).some((out) => {
         try {
           const item = createCraftedItem(out as CraftableItemId, 1);
@@ -214,12 +215,12 @@ export function auditLiveRegistries(): RegistryAuditReport {
           return false;
         }
       });
-      if (!isBase && !isCrafted) {
+      if (!isBase && !isCrafted && !isHarvest) {
         findings.push({
           code: 'registry-unobtainable-input',
           severity: 'warning',
           tick: 0,
-          message: `Recipe "${recipe.id}" requires "${inputName}" which is neither base-gatherable nor crafted by any recipe.`,
+          message: `Recipe "${recipe.id}" requires "${inputName}" which has no gathering, harvest or crafting source.`,
         });
       }
     }
