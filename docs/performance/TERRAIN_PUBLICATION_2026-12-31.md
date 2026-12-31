@@ -117,11 +117,66 @@ TERRAIN_BOUNDARY_URL="$URL" node_modules/.bin/playwright test \
   --project balanced-desktop --project low-tablet --output "$OUT_NOTICES"
 ```
 
-## Release status
+## Publication and actual-host validation
 
-Combined-main TypeScript and all 36 focused regressions pass. A latest-main
-gameplay replay passed notice placement, expiry, actual Bore, terrain textures
-and exact excavation/ore/ground-spent reload. Normal publisher integration and
-final HTTPS verification are pending;
-no manual preview is claimed as production. This section will be closed with the
-merged/served revisions and actual-host results.
+Ready c199a64 was integrated and served as
+b3699ea94558bb2ab8a8521dd4dd9220ff87432c. The normal publisher passed TypeScript,
+461 unit files / 3,229 tests with two existing skips, production build and its
+Chromium touch install/worker/reload/Play/HUD/Perf checks. HTTPS entry
+assets/index-CLuAJpun.js SHA-256
+f0b58bc1d9752829d1ecb4e329f474dcd01fff8d9b6fb4c2501bba1d1935174a
+matches the local published artifact. Excavation.worker-CkHUukAZ.js SHA-256
+23bc1b5d02f5ab01301a9450206cf9016f3ac25bbccebd4fa1ac0a58c85a1918
+is unchanged from the qualified worker-view release.
+
+Eight actual HTTPS cases passed: first/repeat auger cuts, deep benches, unsupported
+island settlement and notice expiry/Bore/reload, on both desktop and touch. The
+before/after served identities were identical. All executed QA/config/fixture
+module bytes were unchanged through the worktree's fast-forward to served main.
+No personal browser profile or shared colony was used.
+
+The shared-host performance samples remain imperfect:
+
+| Public scenario | Main sync first / repeat ms | Main details first / repeat ms |
+| --- | ---: | ---: |
+| Balanced desktop | 32.9 / 12.8 | 1.0 / 1.3 |
+| Low touch emulation | 176.7 / 20.8 | 2.0 / 2.7 |
+
+Desktop windows retained 50–159 ms browser LongTasks; touch first retained a
+392 ms task. These are not smoothness passes. In the touch first-cut CPU profile,
+approximately 157.6 ms of getUniformLocation/getUniformBlockIndex samples are
+under ExcavationService.sync → mesh.isReady → ShaderMaterial.isReadyForSubMesh →
+effect readiness → _fillEffectInformation. This identifies a remaining synchronous
+shader-finalization boundary, rather than worker AO or falling-terrain computation.
+The peak sync frame contains only 0.5 ms attachment / 4.6 ms mask upload / 0 ms
+details. Driver-internal latency and other frame gaps remain unproven. Moving pure
+AO to a worker does not move this WebGL context or its uniform queries off-thread.
+The failed warmup experiment in BORING_AO.md is not included as a fix. Raw proof is
+remaining-shader-boundary.json and public-zone-comparison.json beside the profiles.
+
+## Visual integration correction
+
+Inspection of the actual-host images found a blocker missed by the original
+placement test: the newer Pioneer card overlapped the auger disclosure in portrait
+and both disclosure and Bore in short landscape. Bore's landscape centre could
+hit Refuel. No unintended debit was observed. A new public RED test preserved the
+failure; earlier eight-case correctness results were not relabelled.
+
+The coarse/narrow card now uses the existing guidance/field clearances in the left
+lane, with bounded scroll height; Board/Refuel and their costs are unchanged.
+Notices also reserve the ship panel through the existing coalesced obstacle list.
+There is no additional setting, dismissal or confirmation.
+
+The stronger test checks both orientations, actual disclosure taps, Bore centre
+hit and accepted landscape removal, then portrait removal and exact reload.
+Independent Astra review passes the default landed state in desktop, portrait and
+landscape. Board is 97×46, Refuel 139×46 and touch tool/Bore targets are 44px high.
+The notice stays 318×50 with a 44×44 close control. Text, three global navigation
+peers and action counts are retained: disclosure one tap, Bore one tap, notice
+zero inputs. A new layout system or extra modal would not help the player.
+Long error/busy content combined with a full survey overlay was not newly
+certified; that conditional limit is separate from the repaired default overlap.
+
+The responsive correction passes TypeScript, all 22 notification-placement unit
+cases and both source gameplay cases. Normal publication and final HTTPS replay
+of this correction are pending; the worker/layout runtime above is already live.

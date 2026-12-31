@@ -134,12 +134,25 @@ p {
 }
 @media (pointer: coarse), (max-width: 600px) {
   .ship-panel {
-    top: auto;
-    bottom: calc(220px + env(safe-area-inset-bottom));
-    right: 12px;
+    --ship-top: calc(
+      var(--guidance-bottom, 54px) + var(--field-clearance, 0px) +
+        var(--ship-survey-clearance, 0px) + 8px
+    );
+    top: var(--ship-top);
+    bottom: auto;
+    left: max(12px, env(safe-area-inset-left));
+    right: auto;
+    box-sizing: border-box;
+    max-height: min(180px, max(44px, calc(100dvh - var(--ship-top) - 148px)));
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
   }
   .ship-reading {
     gap: 10px;
+  }
+  :global(body:has(.water-legend.field) .ship-panel) {
+    --ship-survey-clearance: 44px;
   }
 }
 </style>
