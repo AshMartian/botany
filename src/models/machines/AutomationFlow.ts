@@ -42,6 +42,8 @@ export interface MissingInput {
 export interface Reading {
   state: Signal;
   label: string;
+  /** Short form when the resource is already named by the connection. */
+  compact?: { label: string; detail: string };
   detail: string;
   progress?: number;
   /** Single pack deposit offered on foot. */
@@ -274,12 +276,15 @@ export function readRoute(
       source?.status === 'Collecting ' + l.item &&
       stock < bufferCapacity(all.get(l.from)?.blueprintId ?? '')
     )
-      return reading(
-        'ready',
-        'Collecting ' + item(l.item),
-        'Waiting for the next extraction · ' + l.reserve + ' reserved',
-        l.from
-      );
+      return {
+        ...reading(
+          'ready',
+          'Collecting ' + item(l.item),
+          'Waiting for the next extraction · ' + l.reserve + ' reserved',
+          l.from
+        ),
+        compact: { label: 'Collecting', detail: 'Waiting for the next extraction' },
+      };
     const target = data.units[l.to];
     if (
       !l.reserve &&

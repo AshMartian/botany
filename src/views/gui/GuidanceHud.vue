@@ -36,8 +36,8 @@
         </button>
       </template>
       <button class="journal-icon" data-testid="open-quest-journal"
-        :aria-label="app.isMobile ? 'Open quest list' : 'Open quest journal'" :title="ready ? ready+' ready to turn in (J)' : 'Quest journal (J)'" @click="openJournal">
-        <WorldBuildIcon name="supply"/><kbd v-if="!app.isMobile">J</kbd><span class="ready" v-if="ready">{{ready}}</span>
+        :aria-label="app.isMobile ? 'Open quest list' : 'Open quest journal'" :title="journalTitle" @click="openJournal">
+        <WorldBuildIcon name="supply"/><kbd v-if="!app.isMobile && journalShortcut">J</kbd><span class="ready" v-if="ready">{{ready}}</span>
       </button>
     </header>
     <div v-if="!app.isMobile && guidance.questsVisible && objective" id="guidance-controls" class="guidance-body">
@@ -88,6 +88,7 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useMachineStore } from '@/stores/machineStore';
+import { machineKeyInUse } from '@/stores/machineGlanceStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useMaterialStore } from '@/stores/materialStore';
 import { useQuestPlan } from './questPlan';
@@ -111,6 +112,11 @@ const app = useAppStore(),
 const inventory = useInventoryStore(),
   machine = useMachineStore();
 const ready = computed(() => quests.objectives.filter(q => q.complete && !guidance.submittedIds.includes(q.id) && !colony.data.questAwards[q.id]).length);
+const journalShortcut = computed(() => !machineKeyInUse('J'));
+const journalTitle = computed(() => {
+  const label = ready.value ? ready.value + ' ready to turn in' : 'Quest journal';
+  return journalShortcut.value ? label + ' (J)' : label;
+});
 const panel = ref<HTMLElement | null>(null),
   top = ref(68);
 const position = ref<MapPoint | null>(null);
@@ -225,7 +231,7 @@ function shortcut(event: KeyboardEvent) {
   if (guidance.journalOpen) {
     guidance.closeJournal();
     event.preventDefault();
-  } else if (visible.value) {
+  } else if (visible.value && journalShortcut.value) {
     if (!buildings.isPlacementPending) guidance.openJournal();
     event.preventDefault();
   }

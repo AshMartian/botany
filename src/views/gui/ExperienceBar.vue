@@ -65,6 +65,19 @@ const label = computed(
   box-shadow: 0 -1px 4px #07172580;
   overflow: hidden;
 }
+/* Keep the full-width XP track, with its larger tap area between the two thumb controls. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .experience {
+    --thumb-space: min(38vw, calc(130px + max(12px, env(safe-area-inset-left), env(safe-area-inset-right))));
+    left: var(--thumb-space);
+    right: var(--thumb-space);
+    width: auto;
+  }
+  .xp-track {
+    left: calc(-1 * var(--thumb-space));
+    right: calc(-1 * var(--thumb-space));
+  }
+}
 .fill {
   position: absolute;
   left: 0;

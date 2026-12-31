@@ -80,10 +80,11 @@ export async function captureUi(page: Page, info: TestInfo, name: string, qualit
 
 // Count trusted pointer activations from the visible control to the verified effect.
 // Use one event stream for the whole interaction. Never count a tap twice or record field contents.
-export async function countUiClicks(page: Page, touch = false) {
+export async function countUiClicks(page: Page, touch: boolean | 'pointerup' = false) {
   // A terrain gesture consumes its compatibility click to avoid tapping through a new panel.
   const counter = await page.evaluateHandle((touch) => {
-    const input = touch ? 'touchend' : 'click';
+    // A pointerup handler can remove its button before touchend reaches the window.
+    const input = touch === 'pointerup' ? touch : touch ? 'touchend' : 'click';
     let clicks = 0;
     const onClick = (event: UIEvent) => {
       if (event.isTrusted && (touch || event.detail > 0)) clicks++;
