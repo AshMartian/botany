@@ -118,10 +118,10 @@
       >
         Discoveries
       </button>
-      <small>{{ panel.hint }}</small>
+      <small v-if="!glance.card">{{ panel.hint }}</small>
       <div v-if="id !== 'scanner' && panel.status" role="status">{{ panel.status }}</div>
     </div>
-    <small v-if="locked" class="unlock">Q · Show cursor</small>
+    <small v-if="locked" class="unlock">{{ machineKeyInUse('Q') ? 'Esc' : 'Q' }} · Show cursor</small>
   </aside>
 </template>
 <script setup lang="ts">
@@ -134,6 +134,7 @@ import { acceptsShortcut, gameplayCode } from '@/models/playerSelf/GameplayKeybo
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
+import { machineKeyInUse, useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import { useTerraUiStore } from '@/stores/terraUiStore';
 import { toolSettings } from './toolSettings';
 
@@ -166,6 +167,7 @@ const app = useAppStore();
 const expanded = ref(!app.isMobile);
 const moreOpen = ref(false);
 const locked = ref(false);
+const glance = useMachineGlanceStore();
 
 function toggleSettings() {
   if (app.isMobile && !expanded.value) app.touchNavigationOpen = false;
@@ -192,6 +194,7 @@ function shortcut(event: KeyboardEvent) {
     !panel.value ||
     event.repeat ||
     gameplayCode(event) !== 'KeyQ' ||
+    machineKeyInUse('Q') ||
     !acceptsShortcut(event, true)
   )
     return;

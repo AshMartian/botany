@@ -313,6 +313,10 @@ test('actual game preserves radius and unobscured controls through cooldown and 
     ).toBe(true);
     await captureUi(page, info, 'game-' + mode + '.png');
     if (mode === 'indicator' && page.viewportSize()?.width === 320) {
+      await expect(floating).toContainText('None in pack');
+      await expect(floating.locator('.stats')).toBeHidden();
+      await floating.getByRole('button', { name: 'Show details' }).tap();
+      await expect(floating.locator('.stats')).toBeVisible();
       const box = await floating.boundingBox();
       if (!box) throw Error('Missing compact reading');
       const cdp = await page.context().newCDPSession(page);
@@ -333,12 +337,14 @@ test('actual game preserves radius and unobscured controls through cooldown and 
         .poll(() =>
           floating.evaluate((el) => {
             const card = el.getBoundingClientRect();
-            const hint = [...el.querySelectorAll('.hint')].at(-1)?.getBoundingClientRect();
-            return !!hint && hint.top >= card.top && hint.bottom <= card.bottom;
+            const last = el.querySelector('.stats div:last-child')?.getBoundingClientRect();
+            const header = el.querySelector('header')!.getBoundingClientRect();
+            return !!last && last.top >= Math.max(card.top, header.bottom) && last.bottom <= card.bottom + 1;
           })
         )
         .toBe(true);
       await expect(radius).toHaveValue(chosen);
+      await expect(floating.getByRole('button', { name: 'Hide details' })).toBeInViewport();
       await captureUi(page, info, 'game-indicator-scrolled.png');
       const previousScroll = await floating.evaluate((el) => el.scrollTop);
       await page.waitForTimeout(200);
@@ -354,6 +360,7 @@ test('actual game preserves radius and unobscured controls through cooldown and 
         )
         .toBe(true);
       await expect(floating.locator('header')).not.toHaveText(previousHeader);
+      await expect(floating.locator('.stats')).toBeHidden();
       await expect.poll(() => floating.evaluate((el) => el.scrollTop)).toBe(0);
       await captureUi(page, info, 'game-next-target.png');
     }
