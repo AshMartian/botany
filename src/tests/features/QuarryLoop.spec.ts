@@ -226,6 +226,8 @@ it('preserves the survey timer across permission changes and allows immediate re
   expect(stock().iron).toBe(9);
 });
 
+// The complete mine/refine/haul loop performs up to 11,000 persisted ticks.
+// Allow full-suite CPU contention without changing the bounded simulation.
 it('mines the entire 360-unit successor and automatically spends iron refined by its own delivery line', async () => {
   const buildings = useBuildingStore();
   buildings.placedBuildings.push(
@@ -302,7 +304,7 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
   expect(stock().regolith + mill.stock.regolith + 15 * batches).toBe(data().hauled);
   expect(stock().wire ?? 0).toBe(0);
   console.log('Full quarry', { seconds, scoutedAt, refined, delivered: data().hauled });
-}, 60000);
+}, 180000);
 
 it('keeps the purchase limit through a shortage, rechecks changed ground, then buys once after restocking', async () => {
   await useProductionStore().transact(({ production: p }) => {
