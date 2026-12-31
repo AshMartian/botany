@@ -1,25 +1,11 @@
 import { sharedActive } from './shared/WorldScope';
 import { resetRecords } from './GameRecords';
-import { createSaveClient, type SaveClient, type SaveSchema, type SaveTransaction } from './saves';
+import { createSaveClient, type SaveClient, type SaveTransaction } from './saves';
 
-export const inventorySchema: SaveSchema = {
-  name: 'game-inventory',
-  version: 4,
-  stores: { 'player-inventories': {}, 'polar-deposits': {}, 'game-json': {} },
-  jsonStore: 'game-json',
-};
-export const buildingSchema: SaveSchema = {
-  name: 'game-buildings',
-  version: 2,
-  stores: { 'placed-structures': { keyPath: 'id' } },
-};
+export { inventorySchema, buildingSchema, terrainSchema } from './saves/gameSchemas';
+
 // Only a journaled inventory command supplies this one-shot proof writer.
 export type RecordTerrainChange = (tx: SaveTransaction) => Promise<void>;
-export const terrainSchema: SaveSchema = {
-  name: 'game-terrain',
-  version: 3,
-  stores: { 'terrain-chunks': {}, 'terrain-metadata': {} },
-};
 
 let client: SaveClient | undefined;
 export function gameSaves() {

@@ -1,4 +1,6 @@
 import type { IDBPDatabase } from 'idb';
+import { RoomHost } from './roomHost';
+import { RoomNetwork } from './roomNetwork';
 import { acquire } from './mutex';
 import { openSchema, SaveSession } from './session';
 import { chunks, SnapshotReader } from './snapshot';
@@ -13,6 +15,9 @@ export class SaveHost {
   private release?: () => Promise<void>;
   private db?: IDBPDatabase;
   private closed = false;
+  private room?: RoomHost;
+  private used = false;
+  private logicalName = '';
   private readonly locks = new Map<string, () => Promise<void>>();
 
   constructor(
@@ -32,7 +37,7 @@ export class SaveHost {
     this.closed = true;
     const releases = [...this.locks.values()];
     this.locks.clear();
-    await Promise.all([this.end(), ...releases.map((release) => release())]);
+    await Promise.all([this.end(), this.room?.close(), ...releases.map((release) => release())]);
   }
 
   fail() {
@@ -46,20 +51,39 @@ export class SaveHost {
   }
 
   private async execute(command: Command) {
+    if (command.op === 'room') {
+      if (this.session) throw Error('Room control during database session.');
+      if (command.step === 'join') {
+        if (this.used) throw Error('Save scope already selected.');
+        this.used = true;
+        const network = await RoomNetwork.join(command.input);
+        this.room = new RoomHost(network, this.validators, () => this.fail());
+        return network.identity;
+      }
+      if (!this.room) throw Error('Missing room.');
+      return this.room.execute(command);
+    }
+    this.used = true;
     if (command.op === 'begin') {
       if (this.session) throw Error('Save session already active.');
-      this.release = await acquire(command.schema.name, () => this.fail());
+      this.logicalName = command.schema.name;
+      if (!this.room && this.logicalName.startsWith('terraform-room-'))
+        throw Error('Room credentials required.');
+      const schema = this.room ? this.room.schema(command.schema, command.owner) : command.schema;
+      this.release = await acquire(schema.name, () => this.fail());
       if (this.closed) throw Error('Save worker closed.');
-      this.db = await openSchema(command.schema, () => this.fail());
+      this.db = await openSchema(schema, () => this.fail());
       if (this.closed) throw Error('Save worker closed.');
-      this.session = new SaveSession(this.db, command.schema, this.validators);
+      this.session = new SaveSession(this.db, schema, this.validators);
       return;
     }
     if (!this.session) throw Error('Missing save session.');
     if (command.op === 'commit') {
+      await this.room?.capture(this.session, this.logicalName);
       await this.session.commit();
       return 'committed';
     }
+    this.room?.authorize(command);
     return this.session.execute(command);
   }
 
@@ -74,7 +98,10 @@ export class SaveHost {
       try {
         if (!name || name.length > 128 || this.locks.has(name))
           throw Error('Invalid command lock.');
-        release = await acquire('command:' + name, () => this.fail());
+        this.used = true;
+        release = await acquire('command:' + (this.room?.lockName(name) ?? name), () =>
+          this.fail()
+        );
       } catch (error) {
         this.post({ id, kind: 'error', name: 'LockError', message: String(error).slice(0, 2048) });
         return;

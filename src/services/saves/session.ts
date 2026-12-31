@@ -206,6 +206,27 @@ export class SaveSession {
     }
   }
 
+  // Compute tombstones before native clear destroys old keys. The room
+  // worker captures the final value only, even across several DB sessions.
+  async changes() {
+    const rows = new Map<string, { store: string; key: SaveKey; value?: unknown }>();
+    for (const write of this.writes) {
+      if (write.op === 'clear') {
+        for (const row of rows.values()) if (row.store === write.store) delete row.value;
+        for (const key of await this.db.getAllKeys(write.store)) {
+          rows.set(JSON.stringify([write.store, key]), { store: write.store, key: saveKey(key) });
+        }
+      } else {
+        rows.set(JSON.stringify([write.store, write.key]), {
+          store: write.store,
+          key: write.key,
+          value: write.op === 'delete' ? undefined : write.value,
+        });
+      }
+    }
+    return rows.values();
+  }
+
   async commit() {
     if (!this.writes.length) return;
     const names = [...new Set(this.writes.map((write) => write.store))];

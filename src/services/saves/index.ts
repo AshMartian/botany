@@ -1,3 +1,7 @@
+import type { JoinRoom, RoomIdentity, RoomLegacy, RoomKind } from './roomProtocol';
+import { RoomQueue, type RoomOwner, type RoomHydrate } from './roomClient';
+export type { JoinRoom, RoomIdentity, RoomLegacy, RoomKind, RoomChange } from './roomProtocol';
+export { readRoomLegacy, type RoomOwner, type RoomHydrate } from './roomClient';
 import { toRaw } from 'vue';
 import { chunks, SnapshotReader } from './snapshot';
 import type { Command, Operation, ReplyFrame, RequestFrame, SaveSchema, SaveKey } from './protocol';
@@ -99,6 +103,8 @@ export class SaveDatabase extends SaveTransaction {
 
 export class SaveClient {
   private tail = Promise.resolve();
+  private room?: RoomQueue;
+  private used = false;
   private sequence = 0;
   private waiting?: (reply: ReplyFrame) => void;
   private cancel?: (reason: Error) => void;
@@ -133,6 +139,7 @@ export class SaveClient {
   close() {
     if (this.terminal) return;
     this.terminal = Error('Save worker unavailable. Reload saved state before continuing.');
+    this.room?.close(this.terminal);
     for (const finish of this.actions.values()) finish();
     this.cancel?.(this.terminal);
     for (const cancel of this.cancelCommands) cancel(this.terminal);
@@ -147,7 +154,7 @@ export class SaveClient {
     this.port.terminate();
   }
 
-  private exchange(frame: RequestFrame): Promise<ReplyFrame> {
+  private exchange(frame: RequestFrame, native = false): Promise<ReplyFrame> {
     if (this.terminal) return Promise.reject(this.terminal);
     return new Promise((resolve, reject) => {
       // Bounds a lost acknowledgment only. No timeout can transfer ownership:
@@ -159,9 +166,9 @@ export class SaveClient {
         if (this.terminal) reject(this.terminal);
         else if (reply.kind === 'error') {
           const failure = Object.assign(Error(reply.message), { name: reply.name });
-          // The host only replies with an error after a confirmed rollback.
-          // A lost acknowledgement instead closes this client permanently.
-          if (reply.name === 'AbortError' || reply.name === 'QuotaExceededError')
+          // Only a native session can prove a local abort. Room network
+          // faults, including a fetch AbortError, are never evidence of one.
+          if (native && (reply.name === 'AbortError' || reply.name === 'QuotaExceededError'))
             this.confirmedAborts.add(failure);
           reject(failure);
         } else resolve(reply);
@@ -177,7 +184,10 @@ export class SaveClient {
   private async send<T>(command: Command): Promise<T> {
     const reader = new SnapshotReader(true);
     for (const chunk of chunks(command, unwrapRecord)) {
-      let reply = await this.exchange({ id: ++this.sequence, kind: 'input', chunk });
+      let reply = await this.exchange(
+        { id: ++this.sequence, kind: 'input', chunk },
+        command.op !== 'room'
+      );
       if (!chunk.last && reply.kind === 'ack') continue;
       while (chunk.last && reply.kind === 'output') {
         let value: unknown;
@@ -197,7 +207,59 @@ export class SaveClient {
     throw this.terminal;
   }
 
-  private async session<T>(schema: SaveSchema, work: (tx: SaveTransaction) => Promise<T>) {
+  // A join must be the first operation of a fresh worker. Scope cannot
+  // change after any solo DB access, lock acquisition or previous join.
+  async joinRoom(input: JoinRoom = {}): Promise<RoomIdentity> {
+    if (this.used) throw Error('Save scope already selected.');
+    this.used = true;
+    this.room = new RoomQueue(
+      (command) => this.send(command),
+      () => this.close(),
+      (error) => this.recordFailure(error)
+    );
+    try {
+      const id = await this.send<RoomIdentity>({ op: 'room', step: 'join', input });
+      this.room.joined();
+      Object.freeze(id.spawn);
+      return Object.freeze(id);
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+  initializeRoom(legacy: RoomLegacy | undefined, hydrate: RoomHydrate) {
+    if (!this.room) return Promise.reject(Error('Missing room.'));
+    return this.room.initialize(legacy, hydrate);
+  }
+  refreshRoom() {
+    if (!this.room) return Promise.reject(Error('Missing room.'));
+    return this.room.refresh();
+  }
+  get roomRevision() {
+    return this.room?.revision;
+  }
+  // Only this outer promise acknowledges a shared action. Owned child
+  // transactions are provisional until the server confirms the whole set.
+  withRoomCommand<T>(
+    work: (owner: RoomOwner | undefined) => Promise<T>,
+    kind?: 'action'
+  ): Promise<T>;
+  withRoomCommand<T>(
+    work: (owner: RoomOwner | undefined) => Promise<T>,
+    kind: RoomKind
+  ): Promise<T | undefined>;
+  withRoomCommand<T>(
+    work: (owner: RoomOwner | undefined) => Promise<T>,
+    kind: RoomKind = 'action'
+  ): Promise<T> {
+    this.used = true;
+    return this.room ? this.room.run(kind, work) : work(undefined);
+  }
+  private async session<T>(
+    schema: SaveSchema,
+    work: (tx: SaveTransaction) => Promise<T>,
+    owner?: number
+  ) {
     let open = true;
     let pending: Promise<unknown> = Promise.resolve();
     const tx = new SaveTransaction(<U>(command: Operation) => {
@@ -211,7 +273,7 @@ export class SaveClient {
     try {
       // Even a descriptor can span packets. Abort discards a partial
       // upload if traversal fails before the worker starts its session.
-      await this.send({ op: 'begin', schema });
+      await this.send({ op: 'begin', schema, owner });
       const value = await work(tx);
       open = false;
       await pending;
@@ -233,29 +295,44 @@ export class SaveClient {
    * revision guard that throws inside the transaction if the live input
    * changed while staging. Keep inputs stable until their request resolves.
    * Inside work, issue all operations on tx. Another database call queues
-   * behind this transaction. Only its outer promise acknowledges durability.
+   * behind this transaction. In rooms only the enclosing withRoomCommand
+   * acknowledges durability. Use the supplied owner for all child sessions.
    */
-  database(schema: SaveSchema) {
+  database(schema: SaveSchema, owner?: RoomOwner): SaveDatabase {
+    this.used = true;
     return new SaveDatabase(<T>(work: (tx: SaveTransaction) => Promise<T>) => {
-      const result = this.tail.then(async () => {
-        if (this.terminal) throw this.terminal;
-        const lost = new Promise<never>((_, reject) => {
-          this.cancel = reject;
-        });
-        try {
-          return await Promise.race([this.session(schema, work), lost]);
-        } finally {
-          this.cancel = undefined;
-        }
-      });
-      this.tail = result.then(
-        () => undefined,
-        (error) => {
-          this.recordFailure(error);
-        }
-      );
-      return result;
+      if (owner) {
+        if (!this.room) return Promise.reject(Error('Foreign room owner.'));
+        return this.room.owned(owner, (token) => this.transaction(schema, work, token));
+      }
+      if (this.room)
+        return this.room.run('read', (reader) => this.database(schema, reader).transaction(work));
+      return this.transaction(schema, work);
     });
+  }
+  private transaction<T>(
+    schema: SaveSchema,
+    work: (tx: SaveTransaction) => Promise<T>,
+    token?: number
+  ) {
+    const result = this.tail.then(async () => {
+      if (this.terminal) throw this.terminal;
+      const lost = new Promise<never>((_, reject) => {
+        this.cancel = reject;
+      });
+      try {
+        return await Promise.race([this.session(schema, work, token), lost]);
+      } finally {
+        this.cancel = undefined;
+      }
+    });
+    this.tail = result.then(
+      () => undefined,
+      (error) => {
+        this.recordFailure(error);
+      }
+    );
+    return result;
   }
 
   private control(kind: 'acquire' | 'release', name: string) {
@@ -284,7 +361,17 @@ export class SaveClient {
 
   /** Serialize commands across clients, allowing independently durable sessions
    * inside work. Take construction before inventory. Never reenter a held name. */
-  withCommand<T>(name: string, work: () => Promise<T>): Promise<T> {
+  withCommand<T>(name: string, work: () => Promise<T>, owner?: RoomOwner): Promise<T> {
+    this.used = true;
+    if (this.room) {
+      if (!owner || owner.kind === 'read')
+        return Promise.reject(Error('Missing room command owner.'));
+      return this.room.owned(owner, () => this.lock(name, work));
+    }
+    if (owner) return Promise.reject(Error('Foreign room owner.'));
+    return this.lock(name, work);
+  }
+  private lock<T>(name: string, work: () => Promise<T>) {
     if (!name || name.length > 128) return Promise.reject(Error('Invalid command lock.'));
     const previous = this.lockTails.get(name) ?? Promise.resolve();
     const result = previous.then(async () => {
@@ -339,8 +426,15 @@ export class SaveClient {
   async flush() {
     while (!this.terminal) {
       const tail = this.tail;
-      await Promise.all([tail, ...this.lockTails.values(), ...this.actions.keys()]);
-      if (tail === this.tail && !this.lockTails.size && !this.actions.size) break;
+      const room = this.room?.tail;
+      await Promise.all([tail, room, ...this.lockTails.values(), ...this.actions.keys()]);
+      if (
+        room === this.room?.tail &&
+        tail === this.tail &&
+        !this.lockTails.size &&
+        !this.actions.size
+      )
+        break;
     }
     if (this.terminal || this.failure) throw this.terminal ?? this.failure;
   }

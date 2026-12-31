@@ -1,0 +1,218 @@
+import type {
+  RoomIdentity,
+  RoomLegacy,
+  RoomKind,
+  RoomRequest,
+  RoomChange,
+  RoomMode,
+} from './roomProtocol';
+
+// Only run at bootstrap, before saving a new credential. The old unscoped
+// preferences and solo migration are never consulted by a room.
+export function readRoomLegacy(id: RoomIdentity, storage: Storage): RoomLegacy | undefined {
+  const prefix = 'terraform-room-' + id.code + ':';
+  if (
+    storage.getItem('terraform-shared-session-' + id.code) !== id.token ||
+    storage.getItem(prefix + 'terraform_together_player_id') !== id.playerId
+  )
+    return;
+  return {
+    playerId: id.playerId,
+    token: id.token,
+    ship: storage.getItem(prefix + 'terraform-personal-starship-v1'),
+    position: storage.getItem(prefix + 'playerGlobalPosition'),
+    navigation: storage.getItem(prefix + 'terraform-navigation-v1'),
+  };
+}
+
+export interface RoomOwner {
+  readonly kind: RoomKind | 'read';
+  run<T>(work: () => Promise<T>): Promise<T>;
+  fail(error: unknown): void;
+}
+export type RoomHydrate = (change: RoomChange, owner: RoomOwner) => Promise<void>;
+
+class Capability implements RoomOwner {
+  private open = true;
+  private error?: Error;
+  private readonly children = new Set<Promise<void>>();
+  constructor(readonly kind: RoomOwner['kind']) {}
+  fail(error: unknown) {
+    this.error ??= error instanceof Error ? error : Error('Room command failed.');
+  }
+  run<T>(work: () => Promise<T>): Promise<T> {
+    if (!this.open) return Promise.reject(Error('Expired room owner.'));
+    const result = Promise.resolve().then(work);
+    const child = result.then(
+      () => undefined,
+      (error) => this.fail(error)
+    );
+    this.children.add(child);
+    void child.then(() => this.children.delete(child));
+    return result;
+  }
+  async settle() {
+    while (this.children.size) await Promise.all(this.children);
+    this.open = false;
+    if (this.error) throw this.error;
+  }
+  revoke() {
+    this.open = false;
+  }
+}
+
+type Send = <T>(command: RoomRequest) => Promise<T>;
+
+// Serializes room roots. A capability is live for exactly one callback
+// and its registered descendants, never for a later command or hydration.
+export class RoomQueue {
+  private current?: Capability;
+  private token = 0;
+  private hydrate?: RoomHydrate;
+  private serial = Promise.resolve();
+  private connected = false;
+  private closed = false;
+  private cancel?: (error: Error) => void;
+  private saved = 0;
+  constructor(
+    private send: Send,
+    private fatal: () => void,
+    private recordFailure: (error: unknown) => void
+  ) {}
+  joined() {
+    this.connected = true;
+  }
+  get tail() {
+    return this.serial;
+  }
+  get revision() {
+    return this.saved;
+  }
+  close(error: Error) {
+    this.closed = true;
+    this.current?.revoke();
+    this.cancel?.(error);
+  }
+  owned<T>(owner: RoomOwner, work: (token: number) => Promise<T>) {
+    if (owner !== this.current || this.closed) return Promise.reject(Error('Invalid room owner.'));
+    return owner.run(() => work(this.token));
+  }
+  private async callback<T>(kind: RoomOwner['kind'], work: (owner: RoomOwner) => Promise<T>) {
+    const owner = (this.current = new Capability(kind));
+    try {
+      return await owner.run(() => work(owner));
+    } finally {
+      try {
+        await owner.settle();
+      } finally {
+        this.current = undefined;
+      }
+    }
+  }
+  private async publish(change: RoomChange) {
+    if (
+      !change ||
+      !Number.isSafeInteger(change.revision) ||
+      change.revision < this.saved ||
+      typeof change.reset !== 'boolean' ||
+      !Array.isArray(change.stores) ||
+      !Array.isArray(change.terrainKeys)
+    )
+      throw Error('Invalid colony acknowledgement.');
+    const hydrate = this.hydrate;
+    if (!hydrate) throw Error('Missing room hydration.');
+    if (change.reset || change.stores.length)
+      await this.callback('read', (owner) => hydrate(change, owner));
+    this.saved = change.revision;
+  }
+  private async root<T>(
+    mode: RoomMode,
+    work?: (owner: RoomOwner) => Promise<T>,
+    legacy?: RoomLegacy
+  ): Promise<T> {
+    const owner = ++this.token;
+    const control = <U>(step: 'commit' | 'rollback' | 'end' | 'plan') =>
+      this.send<U>({ op: 'room', step, owner });
+    let value: T | undefined;
+    let failure: unknown,
+      failed = false;
+    try {
+      const change = await this.send<RoomChange | 'busy'>({
+        op: 'room',
+        step: 'start',
+        mode,
+        owner,
+        legacy,
+      });
+      if (change === 'busy') {
+        if (mode === 'tick') return undefined as T;
+        if (mode === 'action')
+          return Promise.reject(Error('The colony is busy. Retry this action.'));
+        throw Error('Colony unavailable during initialization.');
+      }
+      await this.publish(change);
+      if ((mode === 'action' || mode === 'tick') && work) {
+        if ((await control('plan')) !== 'planning') throw Error('Lost room lease.');
+        try {
+          value = await this.callback(mode, work);
+        } catch (error) {
+          failed = true;
+          failure = error;
+        }
+        let update: RoomChange | undefined;
+        if (!failed) {
+          try {
+            update = await control<RoomChange>('commit');
+          } catch (error) {
+            if (!(error instanceof Error) || error.name !== 'RoomRejected') throw error;
+            failure = error;
+            failed = true;
+          }
+        }
+        if (failed) update = await control<RoomChange>('rollback');
+        if (!update) throw Error('Missing room acknowledgement.');
+        await this.publish(update);
+      } else if (mode === 'read' && work) {
+        try {
+          value = await this.callback('read', work);
+        } catch (error) {
+          failure = error;
+          failed = true;
+        }
+      }
+      if ((await control('end')) !== 'ended') throw Error('Lost room lock.');
+    } catch (error) {
+      this.fatal();
+      throw error;
+    }
+    if (failed) throw failure;
+    return value as T;
+  }
+  private queue<T>(mode: RoomMode, work?: (owner: RoomOwner) => Promise<T>, legacy?: RoomLegacy) {
+    const result = this.serial.then(async () => {
+      if (this.closed || !this.hydrate) throw Error('Room not available. Reload saved state.');
+      const lost = new Promise<never>((_, reject) => {
+        this.cancel = reject;
+      });
+      try {
+        return await Promise.race([this.root(mode, work, legacy), lost]);
+      } finally {
+        this.cancel = undefined;
+      }
+    });
+    this.serial = result.then(() => undefined, this.recordFailure);
+    return result;
+  }
+  initialize(legacy: RoomLegacy | undefined, hydrate: RoomHydrate) {
+    if (!this.connected || this.hydrate)
+      return Promise.reject(Error('Room not joined or already initialized.'));
+    this.hydrate = hydrate;
+    return this.queue<void>('initialize', undefined, legacy);
+  }
+  refresh() {
+    return this.queue<void>('refresh');
+  }
+  run<T>(kind: RoomKind | 'read', work: (owner: RoomOwner) => Promise<T>) {
+    return this.queue(kind, work);
+  }
+}

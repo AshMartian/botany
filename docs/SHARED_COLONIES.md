@@ -63,3 +63,40 @@ Final focused checks: TypeScript, 14 game persistence/production tests, four HTT
 The Node service lives under `src/server` so the publisher's isolated source archive includes the development API dependency. Loading the configuration from an isolated committed export succeeds. The bundled-host regression also passes, preserving the existing native catalog. Browser QA navigates participants away before trace export so open event streams cannot stall profile shutdown.
 
 A full release run passed 3,231 tests but exceeded the existing 5-second dome and 60-second long-quarry deadlines on the busy host. Focused reruns reproduced the dome overrun and measured the quarry at 57 seconds, then 30 seconds with lighter load. Those two functional deadlines are now 15 and 120 seconds; their geometry, 11,000-step cap and resource-conservation assertions are unchanged. Both files pass all eight tests with those budgets. Dedicated performance measurements remain separate from functional-test wall time.
+
+## Worker save compatibility
+
+The worker backend requires `workerSaves: 2` in both the health and join replies. The first successful v2 join upgrades that room, closes its v1 peers and fences v1 connections across host restarts. Other rooms keep their existing protocol. Upgrading adds SQLite tables for upgraded rooms and payload-bound receipts. Records, journals and old receipts remain intact. The service still trusts invited clients to run the simulation.
+
+Install the committed host from canonical local main **before** publishing a frontend that requires the worker capability. The static publisher changes the web release and leaves the running host bundle alone. Verify health before enabling rooms in the frontend. Keep the upgraded host when switching static releases. A pre-upgrade host cannot enforce the new fences.
+
+### Room routing
+
+The dedicated worker authenticates one connection and player. It upgrades the three existing `terraform-room-<code>-<logical db>` schemas in place to fence old fixed-version callers. Its disposable replicas are `terraform-room-<code>-<playerId>-<logical db>`. Every new connection starts from the server's full authoritative state. No solo gameplay backup or old native replica is a source for this reset.
+
+| Data | Scope and wire address |
+| --- | --- |
+| Structures and terrain | Room, unchanged `game-buildings/placed-structures` and `game-terrain/terrain-chunks` |
+| Polar deposits and revision | Room, `game-inventory/polar-deposits` and `game-inventory/game-json` key `polar-revision-v1` |
+| Production, payments | Room, `game-inventory/player-inventories` keys `terraform-production-v1`, `terraform-construction-payments-v1` |
+| Colony including XP, playtest and guidance | Room, replica `game-json` keys `terraform-colony-v1`, `terraform-playtest-v1`, `terraform-guidance-v1` mapped to existing `local/state`. Legacy colony JSON and the initial water-frame object use legacy validation. New colony writes carry a versioned JSON envelope for strict validation. Historical quest and experience keys stay in SQLite. |
+| Pack | Personal, `game-inventory/player-inventories` keyed by authenticated player ID |
+| Position, ship and navigation | Personal, `game-inventory/game-json` keys `playerGlobalPosition`, `terraform-personal-starship-v1`, `terraform-navigation-v1` |
+| Objectives and levels | Personal, `game-inventory/game-json` keys `terraform-objectives-v1`, `terraform-objectives-v1-active`, `completedLevelsIds`, `lastCompletedLevelsId` |
+| Recipe and storage layout | Personal, `game-inventory/game-json` prefixes `replicator:recipe:`, `terraform.storage.slots.v1.` |
+| Pack revision, shovel claim, import marker | Personal, `game-inventory/game-json` keys `inventory-revision:<playerId>`, `pending-shovel`, `legacy-import-complete-v1` |
+| Terrain receipt | Personal, `game-terrain/terrain-metadata` key `last-shovel` |
+| Local identity and replica generation | Derived from authenticated connection, `game-json` keys `terraform_together_player_id`, `replica-connection-v2`. The resume credential remains a separate browser entry `terraform-shared-session-<code>`. |
+| Device preferences | Local only, unscoped `game-inventory/game-json` allowlist `terraform-performance-v1`, `terraform-supersample-v1`, `terraform-native-resume`, `settings`, `terraform.machine-controls.v1`, `terraform-terr-a-favorites-v1` |
+
+For personal JSON and terrain metadata the wire key adds `<playerId>/` before the listed replica key. The host filters private patches in both full snapshots and incremental responses. Only a resumed player with a matching saved credential and matching room-prefixed player ID can import browser backups. Only room-prefixed position, ship and navigation are eligible. The worker validates missing entries, seeds initial position when necessary and commits the personal marker in the same fenced submission. A later deletion remains authoritative. Browser backups are retained.
+
+### Command contract
+
+Use a fresh `SaveClient` for `joinRoom({code, name, token})`. Omit code and token to create a room. Read `readRoomLegacy(identity, localStorage)` before updating the resume credential, then await `initializeRoom(legacy, hydrate)`. The menu may use a short-lived join client, save the credential and navigate. Gameplay rejoins and initializes before boot. Pulse, leave and SSE carry only compact presence and revision signals. Queue `refreshRoom()` when a newer revision arrives.
+
+Each `withRoomCommand(async owner => …, kind)` queues a root. Solo receives an undefined owner. Pass the room owner explicitly to `database(schema, owner)` and `withCommand(name, work, owner)`. Acquire construction before inventory and avoid reentering either. Register asynchronous child operations with `owner.run(work)` and use `owner.fail(error)` for failures converted to business results. A normal false result alone does not signal an abort. Child commits acknowledge provisional native writes. Only the outer command acknowledges the matching remote commit and successful hydration. A tick denied before planning skips its callback.
+
+The async `hydrate(change, owner)` callback receives a read-only capability. Reread affected stores using this owner. A reset covers all stores and all loaded terrain. Otherwise `change.stores` contains logical store names and `change.terrainKeys` lists up to 64 affected terrain keys. Larger changes request a reset. Use `change.revision` during hydration. The client's `roomRevision` advances only after hydration succeeds. An unowned read, another root, `refreshRoom()` or `flush()` queues behind the active command, so never await those inside a command or hydration callback.
+
+The worker retries an ambiguous commit once using the identical bytes and request ID. The host records a payload digest with each v2 receipt in the write transaction. An explicit initial rejection restores and hydrates the full server state before another writer enters. After an ambiguous attempt only a matching acknowledgement resolves the command. Unresolved outcomes, failed refreshes or worker loss require a fresh connection and authoritative reset. Never automatically repeat the gameplay action. Run `npm run test:shared` and `npx vitest run src/tests/persistence/Room.spec.ts` for isolated host and worker checks.

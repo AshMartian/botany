@@ -1,3 +1,4 @@
+import type { RoomRequest } from './roomProtocol';
 import type { SnapshotChunk } from './snapshot';
 
 export interface SaveSchema {
@@ -26,7 +27,11 @@ export type Operation =
   | { op: 'readJSON'; key: string; validator?: string }
   | { op: 'deleteJSON'; key: string };
 
-export type Command = Operation | { op: 'begin'; schema: SaveSchema } | { op: 'commit' };
+export type Command =
+  | RoomRequest
+  | Operation
+  | { op: 'begin'; schema: SaveSchema; owner?: number }
+  | { op: 'commit' };
 export type RequestFrame = { id: number } & (
   | { kind: 'input'; chunk: SnapshotChunk }
   | { kind: 'pull' | 'abort' }
