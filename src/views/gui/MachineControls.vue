@@ -37,6 +37,7 @@ defineEmits<{ (event: 'back'): void }>();
         :label="device === 'key' ? 'Keyboard' : 'Gamepad'"
         :aria-label="titles[id] + ' ' + (device === 'key' ? 'key' : 'gamepad')"
         :busy="!!controls.saving"
+        group-busy
         :model-value="controls.bindings[device][id]"
         :options="options(device)"
         @change="controls.assign(device, id, String($event))"

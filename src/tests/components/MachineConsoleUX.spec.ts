@@ -502,6 +502,7 @@ it.each(['panel', 'station', 'orders'])(
       try {
         await choose(view, 'craft_rotor_blade');
         expect(picker().textContent).toContain('Saving…');
+        expect(picker().querySelector('b')?.textContent).toMatch(/rotor/i);
         expect(saves).toHaveBeenCalledTimes(1);
         expect(useProductionStore().data.units[site.id]).toBe(before);
       } finally {

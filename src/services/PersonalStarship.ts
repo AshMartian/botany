@@ -217,6 +217,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     ship.setHatch(1);
     ship.setThrust(0);
   }
+  const coastWarning = 'Thrust unavailable. Coast to touchdown, then retry Full.';
   function reserveThrust() {
     if (reserving || thrustFailed || credit > MAX_THRUST_CREDIT / 3 || state.fuel <= credit) return;
     const gap = MAX_THRUST_CREDIT - credit;
@@ -230,10 +231,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           ship.airborne = true;
         },
         current,
-        () =>
-          state.landed
-            ? 'Thrust unavailable. Free storage, exit and reboard.'
-            : 'Thrust unavailable. Coast to touchdown, free storage and reboard.'
+        () => (state.landed ? 'Thrust unavailable. Free storage, exit and reboard.' : coastWarning)
       )
       .then((ok) => {
         if (!current()) return false;
@@ -288,7 +286,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     landingSave = settleFlight(0, at)
       .then((ok) => {
         if (current()) {
-          if (ok) state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Touchdown';
+          if (ok) {
+            if (state.error === coastWarning) state.error = '';
+            state.status = state.fuel <= 0 ? 'Emergency touchdown' : 'Touchdown';
+          }
           state.landed = true;
         }
         return ok;

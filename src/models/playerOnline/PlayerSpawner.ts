@@ -20,6 +20,11 @@ import { RegisterLoadingScreen } from '@babylonjs/core/Loading/loadingScreen';
 // Loading UI methods and their default factory are separate registrations in Babylon 9.
 RegisterLoadingScreen();
 
+// Placement can pass between spawners on the same engine and terrain. Cancellation
+// revokes publication, but only a newer owner can take over cleanup.
+const loadingOwners = new WeakMap<object, symbol>();
+const terrainOwners = new WeakMap<object, symbol>();
+
 /**
  * Handles player spawning and teleportation functionality
  */
@@ -102,6 +107,7 @@ export default class PlayerSpawner {
    * Teleport player to a global position with proper loading
    */
   public async teleportToVirtualPosition(globalPos: Vector3, owner = () => true): Promise<boolean> {
+    const transfer = Symbol();
     const players = usePlayerStore(),
       id = players.selfPlayerId,
       client = gameSaves();
@@ -116,7 +122,10 @@ export default class PlayerSpawner {
     const defaultLoading = !useAppStore().cinematicActive;
 
     try {
-      if (defaultLoading) engine.displayLoadingUI();
+      if (defaultLoading) {
+        loadingOwners.set(engine, transfer);
+        engine.displayLoadingUI();
+      }
       const playerState = SharedPlayerState.getInstance();
       const playerMesh = playerState.findPlayerMesh();
       if (!playerMesh) {
@@ -141,9 +150,16 @@ export default class PlayerSpawner {
         playerMesh,
         validGlobalPos,
         false,
-        current
+        current,
+        transfer
       );
-      if (!current()) return false;
+      if (
+        !current() ||
+        !window.terrainManager ||
+        terrainOwners.get(window.terrainManager) !== transfer ||
+        (defaultLoading && loadingOwners.get(engine) !== transfer)
+      )
+        return false;
 
       // Ensure minimap is updated
       if (window.miniMap && defaultLoading) {
@@ -153,16 +169,13 @@ export default class PlayerSpawner {
       return success;
     } catch (error) {
       console.error('Teleportation failed:', error);
-
-      // Make sure to unlock terrain manager even on error
-      if (current() && window.terrainManager) {
-        window.terrainManager.lockForTeleport(false);
-      }
-
       return false;
     } finally {
       try {
-        if (current() && defaultLoading) engine.hideLoadingUI();
+        if (loadingOwners.get(engine) === transfer) {
+          loadingOwners.delete(engine);
+          engine.hideLoadingUI();
+        }
       } catch (error) {
         console.warn('Teleport loading UI cleanup failed:', error);
       }
@@ -178,16 +191,19 @@ export default class PlayerSpawner {
     playerMesh: AbstractMesh,
     globalPos: Vector3,
     isInitialSpawn = false,
-    owner = () => true
+    owner = () => true,
+    placement = Symbol()
   ): Promise<boolean> {
     console.log(
       `Positioning player at global: ${globalPos.toString()} (Initial Spawn: ${isInitialSpawn})`
     );
     const generation = ++this.placementGeneration;
-    const terrainManager = window.terrainManager; // Cache reference
+    const terrainManager = window.terrainManager;
     const current = () =>
       owner() &&
       generation === this.placementGeneration &&
+      !!terrainManager &&
+      terrainOwners.get(terrainManager) === placement &&
       terrainManager === window.terrainManager;
 
     if (!terrainManager) {
@@ -196,6 +212,14 @@ export default class PlayerSpawner {
       return false;
     }
 
+    let locked = false;
+    let delayed = false;
+    const unlock = () => {
+      if (locked && terrainOwners.get(terrainManager) === placement) {
+        locked = false;
+        terrainManager.lockForTeleport(false);
+      }
+    };
     try {
       // STEP 1: Set global player position in WorldManager
       const previousOrigin = WorldManager.getGlobalPlayerPosition();
@@ -213,6 +237,8 @@ export default class PlayerSpawner {
       const centerChunkKey = terrainManager.getChunkKey(chunkX, chunkY);
 
       // STEP 4: Reuse already-ready center chunk on initial spawn, otherwise clear and reload
+      terrainOwners.set(terrainManager, placement);
+      locked = true;
       terrainManager.lockForTeleport(true);
       const existingCenter = terrainManager.loadedChunks.get(centerChunkKey);
       let centerChunk =
@@ -220,20 +246,14 @@ export default class PlayerSpawner {
 
       if (!centerChunk) {
         await terrainManager.clearAllChunks();
-        if (!current() || window.terrainManager !== terrainManager) return false;
+        if (!current()) return false;
         console.log(`Loading center chunk ${centerChunkKey} with high priority...`);
         centerChunk = await terrainManager.loadChunk(chunkX, chunkY);
       } else {
         console.log(`Reusing preloaded center chunk ${centerChunkKey} for initial spawn.`);
       }
 
-      if (
-        !current() ||
-        generation !== this.placementGeneration ||
-        window.terrainManager !== terrainManager ||
-        !WorldManager.getGlobalPlayerPosition().equals(globalPos)
-      )
-        return false;
+      if (!current() || !WorldManager.getGlobalPlayerPosition().equals(globalPos)) return false;
       console.log('Finished loading center chunk attempt, proceeding with raycast check.');
 
       // STEP 6: Check if center chunk loaded successfully and is ready
@@ -278,32 +298,25 @@ export default class PlayerSpawner {
               `Raycast successful using intersectsMesh. Positioned player at engine height ${playerMesh.position.y}`
             );
 
-            // STEP 7: Load surrounding chunks asynchronously AFTER successful placement
+            // Retain this placement's lock until background streaming starts.
+            delayed = true;
             setTimeout(() => {
-              if (
-                current() &&
-                generation === this.placementGeneration &&
-                window.terrainManager === terrainManager &&
-                WorldManager.getGlobalPlayerPosition().equals(globalPos)
-              ) {
-                console.log('Loading surrounding chunks asynchronously...');
-                // Call the async version which uses the consolidated loadChunk internally
-                window.terrainManager.loadSurroundingChunksAsync(chunkX, chunkY);
-
-                // Unlock terrain manager and mark initialized AFTER starting background load
-                window.terrainManager.lockForTeleport(false);
-                // Mark as initialized - player is placed, background loading started
-                window.terrainManager.hasInitialized = true;
-                console.log('Terrain Manager unlocked and marked initialized.');
+              try {
+                if (
+                  locked &&
+                  current() &&
+                  WorldManager.getGlobalPlayerPosition().equals(globalPos)
+                ) {
+                  terrainManager.loadSurroundingChunksAsync(chunkX, chunkY);
+                  terrainManager.hasInitialized = true;
+                }
+              } finally {
+                unlock();
               }
-            }, 100); // Small delay before starting background load
+            }, 100);
 
             await this.savePlayerPosition(globalPos, true, current);
-            return (
-              current() &&
-              generation === this.placementGeneration &&
-              window.terrainManager === terrainManager
-            );
+            return current();
           } else {
             // Log failure reason
             console.warn(
@@ -333,28 +346,28 @@ export default class PlayerSpawner {
       console.warn('Using fallback height - center chunk load/raycast failed');
       playerMesh.position.y = 100; // Fallback height in engine space
       // Unlock manager here if placement failed before async load started
-      terrainManager.lockForTeleport(false);
+      unlock();
       // Don't mark as initialized if placement failed
       terrainManager.hasInitialized = false; // Explicitly set to false on failure
 
       // Update and save position even if we used fallback height
       await this.savePlayerPosition(globalPos, true, current);
 
-      if (!current() || window.terrainManager !== terrainManager) return false;
+      if (!current()) return false;
       if (!isInitialSpawn && window.playerController?.enableControls) {
         window.playerController.enableControls();
       }
 
       return false; // Indicate placement failed
     } catch (error) {
-      if (!current() || window.terrainManager !== terrainManager) return false;
+      if (!current()) return false;
       console.error('Failed to position player on terrain:', error);
-      if (terrainManager) {
-        terrainManager.lockForTeleport(false); // Ensure unlock on error
-        terrainManager.hasInitialized = false; // Ensure not initialized on error
-      }
+      delayed = false;
+      terrainManager.hasInitialized = false;
       playerMesh.position.y = 100; // Fallback height
       return false; // Indicate placement failed
+    } finally {
+      if (!delayed || !current()) unlock();
     }
   }
 

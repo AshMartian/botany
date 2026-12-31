@@ -107,6 +107,17 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     expect(assign).toHaveBeenCalledExactlyOnceWith('key', 'E', 'F');
     expect(controls.bindings.key).toMatchObject({ E: 'F', F: 'E' });
     expect(gameKey).not.toHaveBeenCalled();
+    const triggers = view.getAllByRole('combobox');
+    expect(triggers.map((el) => el.querySelector('b')?.textContent)).toEqual([
+      'E',
+      'A',
+      'F',
+      'X',
+      'Q',
+      'Off',
+    ]);
+    expect(view.container.textContent?.match(/Saving…/g) ?? []).toHaveLength(1);
+    expect(document.activeElement).toBe(control);
     // The shared picker stays busy until the shortcut swap commits.
     await vi.waitFor(() => expect(controls.saving).toBe(0));
     expect(savedRecord('terraform.machine-controls.v1').key).toMatchObject({ E: 'F', F: 'E' });

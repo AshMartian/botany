@@ -27,6 +27,7 @@ const props = withDefaults(
     placeholder?: string;
     disabled?: boolean;
     busy?: boolean;
+    groupBusy?: boolean;
   }>(),
   { placeholder: 'Choose an option', disabled: false }
 );
@@ -219,9 +220,10 @@ onBeforeUnmount(() => {
       <ResourceItemIcon v-else-if="selected?.item" :item="selected.item" decorative />
       <WorldBuildIcon v-else :name="selected?.icon || 'cargo'" />
       <span class="select-copy"
-        ><b>{{ busy ? 'Saving…' : selected?.label || placeholder }}</b
+        ><b>{{ selected?.label || placeholder }}</b
         ><small v-if="selected?.description">{{ selected.description }}</small></span
       >
+      <span v-if="busy && !groupBusy" class="save-progress" role="status">Saving…</span>
       <svg
         class="select-chevron"
         viewBox="0 0 24 24"
@@ -330,6 +332,10 @@ onBeforeUnmount(() => {
   font-size: 0.78rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
+}
+.save-progress {
+  font-size: 12px;
+  color: #b8d1df;
 }
 .select-chevron {
   width: 18px;

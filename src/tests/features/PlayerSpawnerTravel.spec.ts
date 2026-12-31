@@ -143,7 +143,7 @@ describe('Atlas transfer loading registration and cleanup', () => {
     expect(WorldManager.getGlobalPlayerPosition().asArray()).toEqual([100, 0, 200]);
     expect(terrain.clearAllChunks).not.toHaveBeenCalled();
     expect(terrain.loadChunk).not.toHaveBeenCalled();
-    expect(terrain.lockForTeleport).toHaveBeenCalledWith(false);
+    expect(terrain.lockForTeleport).not.toHaveBeenCalled();
     expect(hide).toHaveBeenCalledOnce();
   });
 
@@ -212,6 +212,7 @@ it.each(['actor', 'service'])(
       resolve = resume;
     });
     terrain.loadChunk.mockImplementationOnce(() => gate);
+    const hide = vi.spyOn(engine, 'hideLoadingUI');
     const saving = vi.spyOn(spawner, 'savePlayerPosition');
     let owned = true;
     const attempt = spawner.teleportToVirtualPosition(new Vector3(500, 0, 600), () => owned);
@@ -221,6 +222,66 @@ it.each(['actor', 'service'])(
     resolve(null);
     expect(await attempt).toBe(false);
     expect(saving).not.toHaveBeenCalled();
+    expect(hide).toHaveBeenCalledOnce();
+    expect(terrain.lockForTeleport.mock.calls).toEqual([[true], [false]]);
     expect(window.miniMap!.show).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['actor', 'service'])(
+  'releases only its lock after %s cancellation during the streaming delay',
+  async (kind) => {
+    const hide = vi.spyOn(engine, 'hideLoadingUI');
+    let owned = true;
+    expect(await spawner.teleportToVirtualPosition(new Vector3(500, 0, 600), () => owned)).toBe(
+      true
+    );
+    if (kind === 'actor') usePlayerStore().setPlayerId('replacement');
+    else owned = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(terrain.loadSurroundingChunksAsync).not.toHaveBeenCalled();
+    expect(terrain.lockForTeleport.mock.calls).toEqual([[true], [false]]);
+    expect(hide).toHaveBeenCalledOnce();
+  }
+);
+
+it.each([
+  [true, true],
+  [false, true],
+  [true, false],
+  [false, false],
+])(
+  'preserves newer terrain and UI ownership (same spawner=%s, during load=%s)',
+  async (same, loading) => {
+    const hide = vi.spyOn(engine, 'hideLoadingUI');
+    let release!: () => void;
+    const gate = new Promise<null>((resolve) => {
+      release = () => resolve(null);
+    });
+    const target = new Vector3(500, 0, 600);
+    if (loading) terrain.loadChunk.mockImplementationOnce(() => gate);
+    const old = spawner.teleportToVirtualPosition(target);
+    if (loading) await vi.waitFor(() => expect(terrain.loadChunk).toHaveBeenCalled());
+    else expect(await old).toBe(true);
+    hide.mockClear();
+    vi.mocked(window.miniMap!.show).mockClear();
+    let complete!: () => void;
+    const nextGate = new Promise<null>((resolve) => {
+      complete = () => resolve(null);
+    });
+    terrain.loadChunk.mockImplementationOnce(() => nextGate);
+    const next = (same ? spawner : new PlayerSpawner(scene)).teleportToVirtualPosition(target);
+    await vi.waitFor(() => expect(terrain.loadChunk).toHaveBeenCalledTimes(2));
+    release();
+    if (loading) expect(await old).toBe(false);
+    await vi.advanceTimersByTimeAsync(120);
+    expect(terrain.lockForTeleport.mock.calls).toEqual([[true], [true]]);
+    expect(hide).not.toHaveBeenCalled();
+    expect(window.miniMap!.show).not.toHaveBeenCalled();
+    expect(terrain.loadSurroundingChunksAsync).not.toHaveBeenCalled();
+    complete();
+    expect(await next).toBe(false);
+    expect(terrain.lockForTeleport.mock.calls).toEqual([[true], [true], [false]]);
+    expect(hide).toHaveBeenCalledOnce();
   }
 );

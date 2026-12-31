@@ -21,7 +21,6 @@
         {{ shared ? 'Shared colony' : 'A new world, together.' }}
       </h1>
       <SharedColonyInfo v-if="shared" />
-      <p v-else>Survey the surface. Build your network. Bring Mars to life.</p>
       <button class="atlas-link" @click="openAtlas">
         <WorldBuildIcon name="orbit" />
         <span>Orbital atlas</span
@@ -158,7 +157,7 @@ async function exit() {
 }
 .mission-card {
   width: min(520px, calc(100% - 32px));
-  padding: clamp(16px, 4vw, 36px);
+  padding: 18px clamp(16px, 4vw, 36px);
   box-sizing: border-box;
   max-height: calc(100dvh - 24px);
   overflow-y: auto;
@@ -188,9 +187,10 @@ button {
   align-items: center;
   gap: 6px 10px;
   width: 100%;
-  margin-top: 12px;
+  margin-top: 8px;
+  min-height: 46px;
   text-align: left;
-  padding: 14px;
+  padding: 8px 14px;
   background: #1a3041;
   color: #e4eff4;
   border: 1px solid #3c5364;
@@ -205,7 +205,7 @@ button:focus-visible {
   outline: 2px solid #a2e9ff;
 }
 .atlas-link {
-  margin: 28px 0 18px;
+  margin: 12px 0 8px;
   border-color: #73bfce;
 }
 .atlas-link small {

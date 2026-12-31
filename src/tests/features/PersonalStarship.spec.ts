@@ -464,6 +464,7 @@ it.each(['reserve', 'refund', 'close'])(
     expect(r.state.fuel).toBe(0.3);
     if (phase === 'reserve') {
       await expect(gameSaves().flush()).rejects.toThrow();
+      await vi.waitFor(() => expect(r.state.error).toContain('Reload'));
       r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
       expect(r.state.landed).toBe(true);
     } else {
@@ -600,9 +601,10 @@ it.each([true, false])(
   }
 );
 
-it.each([true, false])(
-  'reports an actionable confirmed reserve failure on ground=%s and never spends unconfirmed credit',
-  async (ground) => {
+it.each(['ground', 'air', 'settlement'])(
+  'reports actionable reserve failure during %s and never spends unconfirmed credit',
+  async (phase) => {
+    const ground = phase === 'ground';
     const r = await runtimeShip();
     try {
       vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(30);
@@ -617,12 +619,14 @@ it.each([true, false])(
           expect(r.state.landed).toBe(false);
         });
       }
-      failRecord(STARSHIP_STORAGE_KEY);
+      const reserveFailure = failRecord(STARSHIP_STORAGE_KEY);
       for (let i = 0; i < 12; i++) step();
       await expect(gameSaves().flush()).rejects.toThrow();
       await vi.waitFor(() =>
         expect(r.state.error).toContain(ground ? 'exit and reboard' : 'Coast to touchdown')
       );
+      reserveFailure.mockRestore();
+      if (phase === 'settlement') failRecord(STARSHIP_STORAGE_KEY);
       const fuel = r.state.fuel;
       r.handle.setThrottle(1);
       step();
@@ -636,9 +640,23 @@ it.each([true, false])(
       }
       await vi.waitFor(() => expect(r.state.landed).toBe(true));
       expect(r.state.fuel).toBeCloseTo(fuel, 12);
-      expect(await r.handle.exit()).toBe(true);
-      step();
-      expect(r.handle.pilot()).toBe(true);
+      if (phase === 'settlement') {
+        expect(r.state.error).toContain('Ship state could not be saved');
+        r.handle.setThrottle(1);
+        step();
+        expect(r.state.landed).toBe(true);
+        expect(r.state.fuel).toBeCloseTo(fuel, 12);
+        return;
+      }
+      if (ground) {
+        expect(r.state.error).toContain('exit and reboard');
+        expect(await r.handle.exit()).toBe(true);
+        step();
+        expect(r.handle.pilot()).toBe(true);
+      } else {
+        expect(r.state.error).toBe('');
+        expect(r.state.piloting).toBe(true);
+      }
       r.handle.setThrottle(1);
       step();
       await gameSaves()

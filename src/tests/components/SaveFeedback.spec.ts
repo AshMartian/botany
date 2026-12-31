@@ -103,3 +103,56 @@ it('keeps confirmed history across an overlapping rejected preview and a rejecte
     feedback.remove();
   }
 });
+
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])('keeps a pending workshop edit through reopen (reject=%s, newer=%s)', async (reject, newer) => {
+  const feedback = document.createElement('div');
+  feedback.id = 'workshop-feedback';
+  document.body.append(feedback);
+  const colony = useColonyStore();
+  await colony.edit((data) => {
+    data.bevel = 100;
+  });
+  const client = gameSaves();
+  let view = render(RobotWorkshop);
+  const slider = () => view.getByRole('slider', { name: 'Edge rounding' }) as HTMLInputElement;
+  const revise = async (value: number) => {
+    await fireEvent.update(slider(), String(value));
+    await fireEvent.change(slider());
+  };
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocker = client.withCommand('inventory', () => gate);
+  const failure = reject ? failRecord() : undefined;
+  try {
+    await revise(101);
+    view.unmount();
+    view = render(RobotWorkshop);
+    expect(slider().value).toBe('101');
+    expect(view.getByRole('button', { name: 'Favorite' }).hasAttribute('disabled')).toBe(true);
+    if (newer) await revise(102);
+    release();
+    await blocker;
+    await vi.waitFor(() => expect(feedback.textContent).not.toContain('Saving'));
+    const expected = newer ? 102 : reject ? 100 : 101;
+    expect(slider().value).toBe(String(expected));
+    expect(colony.preview?.bevel).toBe(expected);
+    expect(colony.data.bevel).toBe(expected);
+    const db = client.database(inventorySchema);
+    expect((await db.readJSON('terraform-colony-v1')).bevel).toBe(expected);
+    await fireEvent.click(view.getByRole('button', { name: 'Favorite' }));
+    await vi.waitFor(() => expect(feedback.textContent).toMatch(/Saved/));
+    expect((await db.readJSON('terraform-terr-a-favorites-v1'))[0].frame.bevel).toBe(expected);
+  } finally {
+    release();
+    failure?.mockRestore();
+    view.unmount();
+    feedback.remove();
+  }
+});

@@ -179,7 +179,20 @@ it('water inlet commits only chosen sources and preserves automatic routing when
   await fireEvent.keyDown(control, { key: 'Escape' });
   expect(save).not.toHaveBeenCalled();
   expect(colony.data.inlets.farm).toBeUndefined();
-  await choose(view, 'Water inlet', 'tank');
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocker = gameSaves().withCommand('inventory', () => gate);
+  try {
+    await choose(view, 'Water inlet', 'tank');
+    expect(control.textContent).toContain('Cistern');
+    expect(control.textContent).toContain('Saving…');
+    expect(colony.data.inlets.farm).toBeUndefined();
+  } finally {
+    release();
+    await blocker;
+  }
   await gameSaves().flush();
   await flushPromises();
   expect(colony.data.inlets.farm).toBe('tank');

@@ -2,7 +2,7 @@
   <section class="workshop" @change="commit">
     <nav aria-label="Workshop tools">
       <button
-        :disabled="savingFavorite"
+        :disabled="savingFavorite || !!pending"
         class="quick"
         :title="'Save as ' + suggested"
         @click="saveFavorite(true)"
@@ -268,10 +268,11 @@
           type="text"
           maxlength="40"
           aria-label="Design name"
+          @focus="revealFavorite"
           :placeholder="suggested"
           @change.stop
         />
-        <button :disabled="savingFavorite">
+        <button :disabled="savingFavorite || !!pending">
           <WorldBuildIcon name="star" />
           {{ duplicate ? 'Update favorite' : 'Save favorite' }}
         </button>
@@ -303,6 +304,25 @@
     </Teleport>
   </section>
 </template>
+<script lang="ts">
+import { reactive, toRefs } from 'vue';
+import type { Frame } from '@/models/common/character/Workshop';
+
+// A view can be reopened before its last save finishes. Share only unsettled
+// edits on this colony, including their rollback baseline and field revisions.
+function createDraft(preview: Frame) {
+  return reactive({
+    preview,
+    current: { ...preview },
+    history: [] as Frame[],
+    pending: 0,
+    status: '',
+    revision: 0,
+    latest: new Map<keyof Frame, number>(),
+  });
+}
+const pendingDrafts = new WeakMap<object, ReturnType<typeof createDraft>>();
+</script>
 <script setup lang="ts">
 import {
   contours,
@@ -340,13 +360,15 @@ import {
   fittedFrame,
   favoriteName,
   readFrame,
-  type Frame,
 } from '@/models/common/character/Workshop';
 import { useColonyStore } from '@/stores/colonyStore';
 import { savedRecord, updateRecord } from '@/services/GameRecords';
 const store = useColonyStore();
-store.preview = fittedFrame(store.data, store.equipment);
-const d = store.preview;
+const draft =
+  pendingDrafts.get(store.$state) ?? createDraft(fittedFrame(store.data, store.equipment));
+const { pending, status, history } = toRefs(draft);
+const d = draft.preview;
+store.preview = d;
 const machine = useMachineStore();
 const terra = useTerraUiStore();
 if (machine.workshop && terra.workshopCamera) Object.assign(machine.workshop, terra.workshopCamera);
@@ -624,7 +646,6 @@ watch(
   },
   { immediate: true }
 );
-const status = ref('');
 let feedbackTimer: ReturnType<typeof setTimeout>;
 watch(status, (message) => {
   clearTimeout(feedbackTimer);
@@ -640,34 +661,30 @@ function jump(section?: HTMLElement) {
 }
 
 // Keep one snapshot per committed change, not per drag event.
-let current = fittedFrame(d, store.equipment);
-const history = ref<Frame[]>([]);
 function matches(frame: Frame) {
   return (Object.keys(frame) as (keyof Frame)[]).every((key) => d[key] === frame[key]);
 }
-let revision = 0;
-const latest = new Map<keyof Frame, number>();
-const pending = ref(0);
 function commit() {
-  if (matches(current)) return;
-  const before = current;
-  current = fittedFrame(d, store.equipment);
+  if (matches(draft.current)) return;
+  const before = draft.current;
+  draft.current = fittedFrame(d, store.equipment);
   status.value = '';
-  void saveFrame(before, current);
+  void saveFrame(before, draft.current);
 }
 function undo() {
   const previous = history.value.at(-1);
   if (!previous || pending.value) return;
-  const before = current;
-  current = { ...previous };
-  Object.assign(d, current);
-  void saveFrame(before, current, true);
+  const before = draft.current;
+  draft.current = { ...previous };
+  Object.assign(d, draft.current);
+  void saveFrame(before, draft.current, true);
 }
 async function saveFrame(before: Frame, next: Frame, undo = false) {
   const changed = (Object.keys(next) as (keyof Frame)[]).filter((key) => before[key] !== next[key]);
-  const request = ++revision;
-  for (const key of changed) latest.set(key, request);
+  const request = ++draft.revision;
+  for (const key of changed) draft.latest.set(key, request);
   let confirmed: Frame | undefined;
+  pendingDrafts.set(store.$state, draft);
   pending.value++;
   const ok = await store.edit((data) => {
     // Queue order matters. A preceding preview might never have been committed.
@@ -675,22 +692,22 @@ async function saveFrame(before: Frame, next: Frame, undo = false) {
     for (const key of changed) Reflect.set(data, key, next[key]);
   });
   pending.value--;
-  if (store.preview !== d) return;
+  if (!pending.value) pendingDrafts.delete(store.$state);
   if (ok && confirmed) {
     if (undo) history.value.pop();
     else {
       history.value.push(confirmed);
       if (history.value.length > 25) history.value.shift();
     }
-    if (undo && revision === request) status.value = 'Last design change undone.';
+    if (undo && draft.revision === request) status.value = 'Last design change undone.';
     return;
   }
   for (const key of changed)
-    if (latest.get(key) === request && d[key] === next[key]) {
+    if (draft.latest.get(key) === request && d[key] === next[key]) {
       Reflect.set(d, key, store.data[key]);
-      Reflect.set(current, key, store.data[key]);
+      Reflect.set(draft.current, key, store.data[key]);
     }
-  if (revision === request) status.value = 'Design not saved. Try again.';
+  if (draft.revision === request) status.value = 'Design not saved. Try again.';
 }
 function apply(frame: Frame) {
   Object.assign(d, frame);
@@ -725,6 +742,16 @@ try {
   status.value = 'Could not read saved favorites.';
 }
 const savingFavorite = ref(false);
+function revealFavorite() {
+  nameInput.value?.form?.scrollIntoView?.({ block: 'nearest' });
+}
+watch(
+  savingFavorite,
+  () => {
+    if (document.activeElement === nameInput.value || name.value) revealFavorite();
+  },
+  { flush: 'post' }
+);
 async function persist(title: string, frame?: Frame) {
   if (savingFavorite.value) return false;
   savingFavorite.value = true;
@@ -735,14 +762,14 @@ async function persist(title: string, frame?: Frame) {
     }))!;
     return true;
   } catch {
-    status.value = 'Could not save favorites. Check browser storage.';
+    status.value = 'Favorites not saved. Try again.';
     return false;
   } finally {
     savingFavorite.value = false;
   }
 }
 async function saveFavorite(quick: boolean) {
-  if (savingFavorite.value) return;
+  if (savingFavorite.value || pending.value) return;
   const title = quick ? suggested.value : name.value.trim() || suggested.value;
   const existing = quick ? undefined : duplicate.value;
   if (existing && !window.confirm('Replace “' + existing.name + '” with the current design?'))
@@ -755,6 +782,9 @@ async function saveFavorite(quick: boolean) {
       name.value = '';
       nextTick(() => jump(savedSection.value));
     }
+  } else if (!quick) {
+    await nextTick();
+    revealFavorite();
   }
 }
 function loadFavorite(item: Favorite) {
