@@ -19,6 +19,7 @@ export function isMovementBlocked(): boolean {
   const machine = useMachineStore();
   return (
     (sharedActive() && !['connected', 'saving'].includes(sharedStatus.connection)) ||
+    app.cinematicActive ||
     app.mapOpen ||
     app.menuOpen ||
     useGuidanceStore().journalOpen ||

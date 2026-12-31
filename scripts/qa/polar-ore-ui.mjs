@@ -182,7 +182,7 @@ export async function trustedAtlasTransfer(api, selection) {
     map = page.locator('.orbital-map');
   const risk = map.locator('.prototype-section input[type="checkbox"]');
   if (await risk.isVisible()) await risk.check();
-  await map.getByRole('button', { name: 'Prototype transfer to destination', exact: true }).click();
+  await map.getByRole('button', { name: 'Fly shuttle to destination', exact: true }).click();
   await Promise.race([
     map.waitFor({ state: 'hidden', timeout: 90000 }),
     map
@@ -192,6 +192,8 @@ export async function trustedAtlasTransfer(api, selection) {
         throw Error(await map.locator('.prototype-section [role="alert"]').innerText());
       }),
   ]);
+  // Map dismissal precedes the asynchronous shuttle launch and terrain transfer.
+  await page.locator('.arrival').waitFor({ state: 'hidden', timeout: 90000 });
   const snapshot = await waitState((s) => !s.app.isWorldLoading, 90000);
   await waitPolarNativeTerrain(page);
   const proof = await page.evaluate(() => ({

@@ -119,3 +119,31 @@ describe('worker-owned terrain preparation', () => {
     expect(() => jobs.read(input)).toThrow(/closed/);
   });
 });
+
+it('snapshots typed grids once per view and never publishes a late result for a new origin', () => {
+  const worker = new FakeWorker(),
+    jobs = new ExcavationJobs(() => worker);
+  const positions = new Float32Array([0, 11, 0]);
+  const snapshot = vi.fn(() => ({
+    kind: 'view' as const,
+    sectors: [],
+    masks: [],
+    grids: [{ origin: { x: 0, y: 0, z: 0 }, resolution: 2, size: 1, positions }],
+  }));
+  const poll = (key: string) => jobs.readView(key, snapshot);
+  expect(() => poll('before')).toThrow(ExcavationPending);
+  positions[1] = 27;
+  expect(() => poll('before')).toThrow(ExcavationPending);
+  expect(snapshot).toHaveBeenCalledTimes(1);
+  const sent = worker.posts[0].job;
+  if (sent.kind !== 'view') throw new Error('expected a view job');
+  expect(ArrayBuffer.isView(sent.grids[0].positions)).toBe(true);
+  expect(Array.from(sent.grids[0].positions)).toEqual([0, 11, 0]);
+  expect(() => poll('after')).toThrow(ExcavationPending);
+  worker.reply(0, { parts: { stale: true } });
+  expect(() => poll('after')).toThrow(ExcavationPending);
+  worker.reply(1, { parts: { current: true } });
+  expect(poll('after').parts).toEqual({ current: true });
+  expect(snapshot).toHaveBeenCalledTimes(2);
+  jobs.dispose();
+});

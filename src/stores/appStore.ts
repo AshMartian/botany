@@ -8,6 +8,7 @@ export interface AppState {
   currentPage: PageType;
   pendingLevelId: string | null;
   isFirstLoad: boolean;
+  cinematicActive: boolean;
   isWorldLoading: boolean;
   isPlayerSpawned: boolean;
   loadingStatus: string;
@@ -25,6 +26,7 @@ export const useAppStore = defineStore('app', {
     currentPage: 'MainPage',
     pendingLevelId: null,
     isFirstLoad: true,
+    cinematicActive: false,
     isWorldLoading: false,
     isPlayerSpawned: false,
     loadingStatus: 'Loading terrain',

@@ -1,8 +1,10 @@
+import { QUARRY_WORK_CLEARANCE } from '@/models/terrain/QuarryPlan';
 import {
   Color4,
   FreeCamera,
   ParticleSystem,
   Quaternion,
+  Ray,
   Vector3,
   type Scene,
 } from '@babylonjs/core';
@@ -101,14 +103,34 @@ export function enterExcavator(
   const original = structuredClone(toRaw(site));
   const origin = WorldManager.getGlobalPlayerPosition();
   const start = worldPosition(original, origin);
+  const plannedQuarry =
+    !!production.data.units[id]?.quarryPlan &&
+    production.data.units[id]?.excavationPlan?.mode !== 'tunnel';
+  let floorReference = start.y;
   const groundAt = (sites: readonly PlacedBuildingData[]) => {
-    const nav = sceneGroundNavigation(scene);
+    const nav = sceneGroundNavigation(
+      scene,
+      true,
+      plannedQuarry ? () => floorReference : undefined
+    );
     nav.ground.obstacles = nav.ground.obstacles.filter((o) => o.id !== id);
-    return quarryTerrainChecks(
+    const ground = quarryTerrainChecks(
       toRaw(sites).filter((s) => s.id !== id),
       toRaw(production.data),
       nav
     );
+    if (plannedQuarry) {
+      const clear = ground.clearInfrastructure;
+      ground.clearInfrastructure = (p, radius) => {
+        if (!clear(p, radius)) return false;
+        const floor = ground.drive.sample(p);
+        if (floor === null) return false;
+        const e = WorldManager.toEngine(new Vector3(p.x, floor + 0.15, p.z));
+        const roof = new Ray(e, Vector3.Up(), QUARRY_WORK_CLEARANCE);
+        return !scene.pickWithRay(roof, (m) => !!m.metadata?.volumetricTerrain)?.hit;
+      };
+    }
+    return ground;
   };
   let ground = groundAt(buildings.placedBuildings);
   if (ground.drive.sample(start) === null) throw new Error('Move closer to load this terrain.');
@@ -162,6 +184,7 @@ export function enterExcavator(
       : machines.powerGridStats.efficiency * conditionFactor(production.data.units[id]?.condition);
     const oldHeading = motion.heading;
     const previousPosition = motion.position;
+    floorReference = motion.position.y;
     driveTracks(motion, input, seconds, ground, power);
     if (!issue) {
       const { x, y, z } = localPosition(motion.position, origin);
@@ -187,12 +210,20 @@ export function enterExcavator(
       // Pull back on phones to leave the full stopping area above the thumb controls.
       const portrait = innerHeight > innerWidth,
         shoulder = survey || portrait ? 0 : 1.45;
-      const back = survey ? 5 : portrait ? 10.8 : 7.6;
+      const native = window.terrainManager?.sampleHeightAtEngine(x, z)?.y ?? y;
+      const below = plannedQuarry && y < native - 0.75;
+      const back = below ? (survey ? 5.8 : 6.8) : survey ? 5 : portrait ? 10.8 : 7.6;
       const cx = x - Math.sin(yaw) * back + Math.cos(yaw) * shoulder,
         cz = z - Math.cos(yaw) * back - Math.sin(yaw) * shoulder;
       const floor = window.terrainManager?.sampleHeightAtEngine(cx, cz)?.y ?? y;
-      camera.position.set(cx, Math.max(y + (survey ? 15 : portrait ? 7.4 : 5.4), floor + 1.2), cz);
-      const ahead = portrait ? -0.5 : 1.15;
+      camera.position.set(
+        cx,
+        below
+          ? y + (survey ? 6.4 : 4.8)
+          : Math.max(y + (survey ? 15 : portrait ? 7.4 : 5.4), floor + 1.2),
+        cz
+      );
+      const ahead = below ? 4 : portrait ? -0.5 : 1.15;
       camera.setTarget(new Vector3(x + Math.sin(yaw) * ahead, y + 0.9, z + Math.cos(yaw) * ahead));
     }
     // Nine raycasts can hit dense cut geometry. Refresh idle support checks
@@ -201,7 +232,7 @@ export function enterExcavator(
       !motion.speed &&
       (resample || previousPosition !== motion.position || deployBlock === undefined)
     )
-      deployBlock = deploymentIssue(motion.position, ground, toRaw(production.data));
+      deployBlock = deploymentIssue(motion.position, ground, toRaw(production.data), plannedQuarry);
     if (motion.speed) deployBlock = undefined;
     const distance = Math.hypot(start.x - motion.position.x, start.z - motion.position.z);
     const mark = navigation.waypoint;
@@ -274,7 +305,12 @@ export function enterExcavator(
           target,
           (sites) =>
             obstacle() ||
-            deploymentIssue(target.globalPosition, groundAt(sites), toRaw(production.data)) ||
+            deploymentIssue(
+              target.globalPosition,
+              groundAt(sites),
+              toRaw(production.data),
+              plannedQuarry
+            ) ||
             null
         );
         const successor = detached && buildings.placedBuildings.find((b) => b.id === detached);

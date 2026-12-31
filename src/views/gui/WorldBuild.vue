@@ -91,6 +91,7 @@ import WorldManager from '@/models/terrain/WorldManager';
 import type { Point2, WorldPoint } from '@/models/machines/Spatial';
 import { bufferCapacity, usedCapacity, productionItemIds } from '@/models/machines/Production';
 import { getBlueprintIcon, getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
+import { usePolygonDraft } from './usePolygonDraft';
 import { MAX_CORNERS, outlineIssue, outlinePlan } from '@/models/building/PadPolygon';
 import { STORAGE_ACCESS_RADIUS } from '@/models/machines/MaterialAccess';
 import { ROVER_DRIVE } from '@/models/machines/GroundNavigation';
@@ -294,8 +295,9 @@ const pad = computed(() =>
   normalizeFoundation(buildings.worldBuild?.outline ?? buildings.foundationDraft ?? undefined)
 );
 const drawing = ref(false);
-const corners = ref<Point2[]>([]);
-const snapPoints = ref(false);
+const polygonDraft = usePolygonDraft();
+const corners = polygonDraft.points;
+const snapPoints = polygonDraft.snap;
 const outlineError = computed(() => outlineIssue(corners.value));
 const outline = computed(() =>
   drawing.value && !outlineError.value ? outlinePlan(corners.value) : undefined
@@ -303,10 +305,7 @@ const outline = computed(() =>
 const moving = computed(() => buildings.worldBuild?.moving);
 const isPad = computed(() => mode.value === 'structure' && blueprint.value === padId);
 const cornerHandles = computed(() => corners.value.map((p) => project(p, 0.38)));
-function mark(p: Point2) {
-  const scale = snapPoints.value ? 2 : 100;
-  return { x: Math.round(p.x * scale) / scale, z: Math.round(p.z * scale) / scale };
-}
+const mark = polygonDraft.mark;
 function drawPad() {
   if (locked.value) return;
   const aim = buildings.worldAim;

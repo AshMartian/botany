@@ -1,3 +1,8 @@
+import { driveTracks, deploymentIssue, type TrackMotion } from '@/models/machines/ExcavatorDrive';
+import { registerPoint } from '@/models/terrain/GeologyRegistration';
+import { quarryWorkStrokes, type QuarryPlan } from '@/models/terrain/QuarryPlan';
+import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
+import { quarryReserve } from '@/models/terrain/QuarryReserve';
 import { roughBrushScale, roughBrushSeed } from '@/models/terrain/RoughBrush';
 import { BACKHOE_STROKES, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
@@ -1471,6 +1476,185 @@ describe('ExcavationService real NullEngine integration', () => {
     },
     180000
   );
+  it('continues below spent surface reserves and beyond the opening with conserved, powered output', () => {
+    for (const x of [-1, 0, 1])
+      for (const z of [-1, 0, 1])
+        if (!chunks.has(`${x}:${z}`)) chunks.set(`${x}:${z}`, makeChunk(x, z));
+    const state = newProduction(),
+      base = { x: 8, y: 0, z: 0 };
+    const plan: QuarryPlan = {
+      version: 1,
+      id: 'deep-plan',
+      frame: 'raster',
+      registration: registerPoint('deep-plan', base, 'raster', 0),
+      base,
+      surfaceY: 0,
+      yaw: 0,
+      stageDepth: 6,
+      opening: [
+        { x: 1, z: 3 },
+        { x: 15, z: 3 },
+        { x: 15, z: 16 },
+        { x: 1, z: 16 },
+      ],
+    };
+    const site: ProductionSite = {
+      id: 'deep-rig',
+      blueprintId: 'excavator_01',
+      position: { x: 8, y: -12, z: 13 },
+      globalPosition: { x: 8, y: -12, z: 13 },
+    };
+    state.units[site.id] = {
+      stock: {},
+      progress: 0,
+      batches: 0,
+      quarryPlan: plan,
+      excavationPlan: { mode: 'quarry', yaw: 0, pitch: 0 },
+    };
+    // Exhaust actual geographic surface cells, including the pole-wrap fixture.
+    for (const stroke of quarryWorkStrokes(plan, site.position, () => 0)!) {
+      const point = oreGeographicPoint({
+        center: stroke.center,
+        frame: plan.frame,
+        registration: plan.registration,
+      });
+      const reserve = quarryReserve(point, 0, {}, {});
+      state.groundSpent[reserve.key] = 360;
+      (state.groundCapacity ??= {})[reserve.key] = 360;
+    }
+    state.groundSpent['regolith-v1:0:1'] = 360;
+    (state.groundCapacity ??= {})['regolith-v1:0:1'] = 360;
+    state.excavation = { ...newExcavation(), removedVolume: 8, autoRemainder: { '0:1': 8 } };
+    const oldSpent = { ...state.groundSpent };
+    const work = (candidate: ProductionSite, production: typeof state) =>
+      service.automateWork(candidate, production);
+    for (let i = 0; i < 1600; i++)
+      advanceProduction(
+        state,
+        [site],
+        () => 1,
+        {},
+        {
+          engineOrigin: { x: 0, z: 0 },
+          ground: { sample: () => -12, obstacles: [] },
+          excavate: work,
+        }
+      );
+    for (const [key, value] of Object.entries(oldSpent)) expect(state.groundSpent[key]).toBe(value);
+    expect(state.units[site.id].stock.regolith).toBeGreaterThan(0);
+    expect(
+      Object.keys(state.groundSpent).some((key) => key.startsWith('regolith-stratum-v1:'))
+    ).toBe(true);
+    expect(state.excavation?.autoRemainder?.['0:1']).toBe(8);
+    const cuts = Object.values(state.excavation!.patches).flatMap((p) => p.cuts);
+    expect(cuts.some((c) => c.quarryColumn && c.center.z > 16)).toBe(true);
+    expect(cuts.filter((c) => c.quarryColumn).every((c) => c.center.y + c.axis!.y < 0)).toBe(true);
+    const bank = Object.values(state.excavation!.autoRemainder ?? {}).reduce((a, b) => a + b, 0);
+    const ore = Object.values(state.ore?.loose ?? {}).reduce((a, b) => a + b, 0);
+    expect(state.excavation!.removedVolume).toBeCloseTo(
+      (state.units[site.id].stock.regolith ?? 0) * 4 + bank + ore,
+      5
+    );
+    expect(restoreProduction(JSON.parse(JSON.stringify(state)))).toEqual(state);
+  }, 90000);
+
+  it('makes its own completed first bench drivable and deployable on the actual graded CSG floor', () => {
+    for (const x of [-1, 0, 1])
+      for (const z of [-1, 0, 1])
+        if (!chunks.has(`${x}:${z}`)) chunks.set(`${x}:${z}`, makeChunk(x, z));
+    const base = { x: 8, y: 0, z: 8 };
+    const plan: QuarryPlan = {
+      version: 1,
+      id: 'actual-approach',
+      frame: 'raster',
+      registration: registerPoint('actual-approach', base, 'raster', 0),
+      base,
+      surfaceY: 0,
+      yaw: 0,
+      stageDepth: 6,
+      opening: [
+        { x: 1, z: 11 },
+        { x: 15, z: 11 },
+        { x: 15, z: 31 },
+        { x: 1, z: 31 },
+      ],
+    };
+    const site: ProductionSite = {
+      id: 'approach',
+      blueprintId: 'excavator_01',
+      position: base,
+      globalPosition: base,
+    };
+    const state = newProduction();
+    state.units.approach = {
+      stock: {},
+      progress: 0,
+      batches: 0,
+      quarryPlan: plan,
+      excavationPlan: { mode: 'quarry', yaw: 0, pitch: 0 },
+    };
+    let complete = false;
+    for (let i = 0; i < 300; i++) {
+      const result = service.automateWork(site, state);
+      if (result.phase === 'complete') {
+        complete = true;
+        break;
+      }
+    }
+    expect(complete).toBe(true);
+    useProductionStore().data = state;
+    sync();
+    const motion: TrackMotion = {
+      position: { ...base },
+      heading: 0,
+      pitch: 0,
+      roll: 0,
+      speed: 0,
+      blocked: '',
+    };
+    const sample = (p: { x: number; z: number }) =>
+      scene.pickWithRay(
+        new Ray(new Vector3(p.x, motion.position.y + 1.2, p.z), Vector3.Down(), 24),
+        (m) => !!m.metadata?.volumetricTerrain
+      )?.pickedPoint?.y ?? 0;
+    const ground = {
+      drive: { sample, obstacles: [] },
+      clear: () => true,
+      clearInfrastructure: () => true,
+    };
+    for (let frame = 0; frame < 200 && motion.position.z < base.z + 5.7; frame++)
+      driveTracks(motion, { throttle: 1, turn: 0, brake: false }, 0.05, ground);
+    expect(motion.blocked).toBe('');
+    expect(motion.position.z).toBeGreaterThan(base.z + 5.7);
+    expect(motion.position.y).toBeLessThan(-0.5);
+    expect(deploymentIssue(motion.position, ground, state, true)).toBe('');
+  }, 30000);
+
+  it('renders the quarry floor as the planned grade rather than a vertical block', () => {
+    const state = newProduction();
+    const cut = service.cut(
+      state,
+      { x: 5, y: -1.45, z: 5 },
+      0.65,
+      false,
+      'graded-test',
+      { x: 0, y: 0.55, z: 0 },
+      false,
+      false,
+      { quarryColumn: true, floorSlope: { x: 0, z: -0.32 } }
+    );
+    state.excavation = cut.state;
+    state.ore = cut.ore;
+    useProductionStore().data = state;
+    sync();
+    for (const z of [4.8, 5, 5.2]) {
+      const hit = scene.pickWithRay(
+        new Ray(new Vector3(5, -1.1, z), Vector3.Down(), 10),
+        (m) => !!m.metadata?.volumetricTerrain
+      );
+      expect(hit?.pickedPoint?.y).toBeCloseTo(-2 - (z - 5) * 0.32, 3);
+    }
+  });
 });
 
 describe('production excavation callback', () => {

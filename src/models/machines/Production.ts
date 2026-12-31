@@ -1,3 +1,4 @@
+import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
@@ -182,6 +183,7 @@ export interface ExcavationWorkResult {
   /** Transient worker wait: keep the completed powered cycle, no output or wear. */
   pending?: boolean;
   scoop?: BackhoeScoop;
+  resourceKey?: string;
   itemReady: boolean;
   worked: boolean;
   status: string;
@@ -240,6 +242,8 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   status?: string;
   excavationPlan?: { mode: 'quarry' | 'tunnel'; yaw: number; pitch: number };
   excavationScoop?: BackhoeScoop;
+  quarryPlan?: QuarryPlan;
+  excavationResourceKey?: string;
   excavationWorkState?: 'working' | 'blocked' | 'complete';
   excavationWorkKey?: string;
   excavationOrderStamp?: string;
@@ -1057,7 +1061,13 @@ export function advanceProduction(
             : null;
       if (kind === 'regolith' && deposit)
         (state.groundCapacity ??= {})[deposit.key] ??= deposit.capacity;
-      if (!deposit || deposit.left < 1) {
+      const plannedQuarry =
+        kind === 'regolith' &&
+        unit.quarryPlan &&
+        unit.excavationPlan?.mode !== 'tunnel' &&
+        !control?.shot;
+      let resourceKey = deposit?.key;
+      if (!plannedQuarry && (!deposit || deposit.left < 1)) {
         unit.status = 'Deposit exhausted · relocate to fresh stock';
         unit.progress = 0;
         continue;
@@ -1104,6 +1114,8 @@ export function advanceProduction(
           // A cut cannot trigger twelve more cuts on the following one-second tick.
           unit.progress = 0;
           unit.status = work.status;
+          resourceKey = work.resourceKey ?? resourceKey;
+          if (work.resourceKey) unit.excavationResourceKey = work.resourceKey;
           unit.excavationWorkKey = work.key;
           unit.excavationScoop = work.scoop;
           unit.excavationWorkState =
@@ -1122,7 +1134,7 @@ export function advanceProduction(
       storeOutput(unit, output, 1);
       wear(unit, 100 / 720);
       const ledger = kind === 'regolith' ? state.groundSpent : polar;
-      ledger[deposit.key] = (ledger[deposit.key] ?? 0) + 1;
+      if (resourceKey) ledger[resourceKey] = (ledger[resourceKey] ?? 0) + 1;
       unit.progress = 0;
     }
   }
@@ -1364,6 +1376,13 @@ export function restoreProduction(value: unknown): ProductionState {
         unit.excavationPlan.pitch > 60)
     )
       throw new Error('Invalid excavation work order.');
+    if (
+      unit.excavationResourceKey !== undefined &&
+      (typeof unit.excavationResourceKey !== 'string' || unit.excavationResourceKey.length > 256)
+    )
+      throw Error('Invalid excavation resource address.');
+    if (unit.quarryPlan !== undefined && quarryPlanIssue(unit.quarryPlan))
+      throw new Error('Invalid quarry boundary.');
     if (unit.excavationScoop !== undefined && !validBackhoeScoop(unit.excavationScoop))
       throw new Error('Invalid excavation scoop receipt.');
     if (

@@ -53,7 +53,11 @@
         :disabled="!production.ready || busyHere"
         data-testid="excavator-work-mode"
       />
+      <p v-if="mode === 'quarry' && unit?.quarryPlan">
+        Planned quarry · boundary and depth in Manage
+      </p>
       <QuantityControl
+        v-else
         v-model="yaw"
         label="Heading (degrees)"
         :min="0"
@@ -64,7 +68,9 @@
         required
         data-testid="excavator-work-heading"
       />
-      <p>0° north · 90° east · 180° south · 270° west.</p>
+      <p v-if="mode !== 'quarry' || !unit?.quarryPlan">
+        0° north · 90° east · 180° south · 270° west.
+      </p>
       <template v-if="mode === 'tunnel'">
         <label for="excavator-work-pitch"
           >Down angle · {{ pitch }}°<input
@@ -126,7 +132,11 @@ const savedPlan = computed(() => unit.value?.excavationPlan);
 const rubbleCredit = computed(() =>
   site.value
     ? (production.data.excavation?.autoRemainder?.[
-        rubbleWorkKey(excavationSitePoint(site.value), activeOreFrame())
+        unit.value?.quarryPlan &&
+        unit.value.excavationPlan?.mode !== 'tunnel' &&
+        unit.value.excavationResourceKey
+          ? 'quarry:' + unit.value.excavationResourceKey
+          : rubbleWorkKey(excavationSitePoint(site.value), activeOreFrame())
       ] ?? 0)
     : 0
 );
@@ -297,7 +307,8 @@ async function save() {
   try {
     const ok = await production.configureExcavation(id, {
       mode: mode.value,
-      yaw: yaw.value,
+      yaw:
+        mode.value === 'quarry' && unit.value?.quarryPlan ? unit.value.quarryPlan.yaw : yaw.value,
       pitch: pitch.value,
     });
     if (site.value?.id === id)

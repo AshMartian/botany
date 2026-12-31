@@ -26,6 +26,12 @@ export interface ExcavationState {
 export const MAX_EXCAVATION_PATCHES = 4096;
 // A full 360-cell Terr-C workface needs 160 accepted cuts in its busiest sector.
 export const MAX_EXCAVATION_CUTS = 256;
+// Independent bounded compact-column allowance preserves full legacy histories.
+export const MAX_QUARRY_COLUMNS = 256;
+export function withinExcavationCutBudget(cuts: readonly VolumeBrush[]) {
+  const columns = cuts.filter((c) => c?.quarryColumn).length;
+  return columns <= MAX_QUARRY_COLUMNS && cuts.length - columns <= MAX_EXCAVATION_CUTS;
+}
 const MAX_COORDINATE = 1e9;
 export const MAX_EXCAVATION_VOLUME = 1e12;
 const SECTOR_CELLS = 8;
@@ -76,8 +82,26 @@ export function isVolumeBrush(value: unknown): value is VolumeBrush {
   if (value.axis !== undefined) {
     const v = value.axis;
     if (!record(v) || !finite(v.x) || !finite(v.y) || !finite(v.z)) return false;
-    if (!finite(Math.hypot(v.x, v.y, v.z), 0.001, 64)) return false;
+    if (!finite(Math.hypot(v.x, v.y, v.z), 0.001, value.quarryColumn === true ? 2048 : 64))
+      return false;
   }
+  if (
+    value.quarryColumn !== undefined &&
+    (value.quarryColumn !== true ||
+      !value.axis ||
+      (value.axis as { x: number; z: number; y: number }).x !== 0 ||
+      (value.axis as { z: number }).z !== 0 ||
+      (value.axis as { y: number }).y <= 0)
+  )
+    return false;
+  if (
+    value.floorSlope !== undefined &&
+    (!value.quarryColumn ||
+      !record(value.floorSlope) ||
+      !finite(value.floorSlope.x, -1.5, 1.5) ||
+      !finite(value.floorSlope.z, -1.5, 1.5))
+  )
+    return false;
   if (value.protectedColumns === undefined) return true;
   if (!Array.isArray(value.protectedColumns) || value.protectedColumns.length > 256) return false;
   return value.protectedColumns.every(
@@ -162,7 +186,7 @@ export function isSavedVolumePatch(value: unknown): value is SavedVolumePatch {
   }
   return (
     Array.isArray(value.cuts) &&
-    value.cuts.length <= MAX_EXCAVATION_CUTS &&
+    withinExcavationCutBudget(value.cuts as VolumeBrush[]) &&
     value.cuts.every(isVolumeBrush)
   );
 }

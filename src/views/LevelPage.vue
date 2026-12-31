@@ -7,35 +7,43 @@
         @contextmenu.prevent
         id="canvas"
       ></canvas>
-      <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
-        Drag any mouse button to look · Left click to use the crosshair
+      <div :inert="cinematic || undefined" v-show="!cinematic" class="game-hud">
+        <div v-if="!isMobile && !isLoading && !worldBuilding && !boring" class="drag-hint">
+          Drag any mouse button to look · Left click to use the crosshair
+        </div>
+        <BorerCab v-if="boring" />
+        <QuarryEditor v-if="quarryEditing && !isLoading" />
+        <WorldBuild v-else-if="worldBuilding && !isLoading" />
+        <TopBar v-show="!inspecting && !journalOpen" />
+        <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
+        <RewardFlare v-if="!isLoading && !placing" />
+        <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
+        <WaterSurveyOverlay v-if="!isLoading && !boring" />
+        <QuestJournal />
+        <GameNotifications v-if="!isLoading" :defer="boring || placing" />
+        <MenuLevel />
+        <PerformancePanel />
+        <OrbitalMap v-if="mapOpen && !selectingLanding && !piloting" />
+        <Settings />
+
+        <div id="loading_overlay" v-if="isLoading">
+          <div id="loading_overlay_text">{{ loadingStatus || $t('message.loading') }}...</div>
+        </div>
+
+        <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding && !boring"></MobileJoystick>
+
+        <!-- Add our new components -->
+        <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
+        <Inventory />
+        <GameplayActionDock v-if="!isLoading && !inspecting && !journalOpen" />
+        <Crosshair v-show="!inspecting && !journalOpen" />
+        <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
       </div>
-      <BorerCab v-if="boring" />
-      <WorldBuild v-if="worldBuilding && !isLoading" />
-      <TopBar v-show="!inspecting && !journalOpen" />
-      <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
-      <RewardFlare v-if="!isLoading && !placing" />
-      <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
-      <WaterSurveyOverlay v-if="!isLoading && !boring" />
-      <QuestJournal />
-      <GameNotifications v-if="!isLoading" :defer="boring || placementActive" />
-      <MenuLevel />
-      <PerformancePanel />
-      <OrbitalMap v-if="mapOpen" />
-      <Settings />
-
-      <div id="loading_overlay" v-if="isLoading">
-        <div id="loading_overlay_text">{{ loadingStatus || $t('message.loading') }}...</div>
-      </div>
-
-      <MobileJoystick v-if="isMobile && !isLoading && !worldBuilding && !boring"></MobileJoystick>
-
-      <!-- Add our new components -->
-      <Hotbar v-show="!inspecting && !inventoryOpen && !journalOpen" :inInventory="false" />
-      <Inventory />
-      <GameplayActionDock v-if="!isLoading && !inspecting && !journalOpen" />
-      <Crosshair v-show="!inspecting && !journalOpen" />
-      <ReleaseNotice v-if="gameInstance" :save-position="savePosition" />
+      <ArrivalOverlay v-if="cinematic && !selectingLanding && !piloting" />
+      <OrbitalMap v-if="selectingLanding" arrival />
+      <OrbitalMap v-else-if="piloting && mapOpen" />
+      <FlightHud v-if="piloting" />
+      <ShipPanel v-if="!cinematic && !mapOpen" />
     </div>
   </div>
 </template>
@@ -49,6 +57,10 @@
   height: 100%;
   border: 0;
   outline: none;
+}
+
+.game-hud {
+  display: contents;
 }
 
 .drag-hint {
@@ -137,6 +149,10 @@
 <script lang="ts">
 import { defineComponent, markRaw } from 'vue';
 import Game from '@/models/Game';
+import ArrivalOverlay from '@/views/gui/ArrivalOverlay.vue';
+import FlightHud from '@/views/gui/FlightHud.vue';
+import ShipPanel from '@/views/gui/ShipPanel.vue';
+import { useStarshipStore } from '@/stores/starshipStore';
 import FieldSurvey from '@/views/gui/FieldSurvey.vue';
 import WaterSurveyOverlay from '@/views/gui/WaterSurveyOverlay.vue';
 import GameplayActionDock from '@/views/gui/GameplayActionDock.vue';
@@ -149,6 +165,7 @@ import { useGuidanceStore } from '@/stores/guidanceStore';
 import BorerCab from '@/views/gui/BorerCab.vue';
 import { useBorerStore } from '@/stores/borerStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
+import QuarryEditor from '@/views/gui/QuarryEditor.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import PerformancePanel from '@/views/gui/PerformancePanel.vue';
 import MenuLevel from '@/views/gui/MenuLevel.vue';
@@ -209,12 +226,22 @@ export default defineComponent({
   },
   // --- End unmounted hook ---
   computed: {
+    piloting() {
+      return useStarshipStore().piloting;
+    },
+    selectingLanding() {
+      return useStarshipStore().selectingLanding;
+    },
+    cinematic() {
+      return useStarshipStore().cinematic || useStarshipStore().piloting;
+    },
     journalOpen() {
       return useGuidanceStore().journalOpen;
     },
     inventoryOpen() {
       return useInventoryStore().isOpen;
     },
+    quarryEditing() { return !!useBuildingStore().worldBuild?.quarryId; },
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
     },
@@ -251,9 +278,13 @@ export default defineComponent({
     // Removed 'finish' watcher as 'finish' computed property was removed
   },
   components: {
+    FlightHud,
+    ShipPanel,
+    ArrivalOverlay,
     ReleaseNotice,
     BorerCab,
     WorldBuild,
+    QuarryEditor,
     MobileJoystick,
     TopBar,
     GuidanceHud,
