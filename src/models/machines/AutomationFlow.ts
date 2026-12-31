@@ -1105,6 +1105,8 @@ export function automationFlow({
 
 function conveyorWaitDetail(status?: string) {
   switch (status) {
+    case 'Waiting for output':
+      return 'Queue production or wait for finished output at the source.';
     case 'Waiting for stock':
       return 'Add compatible output to the pickup buffer.';
     case 'Orders paused':
@@ -1118,7 +1120,7 @@ function conveyorWaitDetail(status?: string) {
     case 'Inputs en route':
       return 'The next inputs are already travelling to a receiver.';
     case 'Stock held at pickup':
-      return 'Lower Keep at the source or add more stock.';
+      return 'Keep or supply commitments hold this stock at the source.';
     case 'Stock reserved for work':
       return 'Queued work or supply commitments need this stock before overflow.';
     case 'Destination full':

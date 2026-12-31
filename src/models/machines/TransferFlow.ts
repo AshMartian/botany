@@ -120,8 +120,20 @@ export function autoBeltWait(
         'This older buffer has no output record. Choose a filtered conveyor to move a specific item.',
     };
   const stocked = items.filter((id) => beltSourceAvailable(source, unit, id) > 0);
-  if (!stocked.length)
-    return { label: 'Waiting for stock', detail: 'Add compatible output to the pickup buffer.' };
+  if (!stocked.length) {
+    const buffered = items.filter((id) => (unit?.stock[id] ?? 0) > 0);
+    if (!buffered.length)
+      return { label: 'Waiting for stock', detail: 'Add compatible output to the pickup buffer.' };
+    if (outputs && !buffered.some((id) => outputs.includes(id)))
+      return {
+        label: 'Waiting for output',
+        detail: 'Queue production or wait for finished output at the source.',
+      };
+    return {
+      label: 'Stock reserved for work',
+      detail: 'Source orders or supply commitments need this stock.',
+    };
+  }
   if (
     stocked.every(
       (id) =>
@@ -153,7 +165,10 @@ export function autoBeltWait(
       };
     }
   if (stocked.every((id) => (unit?.stock[id] ?? 0) <= line.reserve))
-    return { label: 'Stock held at pickup', detail: 'Lower Keep at A or add more of an item.' };
+    return {
+      label: 'Stock held at pickup',
+      detail: 'Keep or supply commitments hold this stock at the source.',
+    };
   return {
     label: 'Stock reserved for work',
     detail: 'Check the source orders and construction supply.',

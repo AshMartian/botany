@@ -333,16 +333,18 @@ function pickupIssue(state: ProductionState, option: ConveyorChoice, atTarget?: 
   const { keep, supplied } = beltLimits(state, route, goalRoutes(state), source);
   if (supplied) return 'Inputs supplied';
   if (!(unit?.stock[item] >= 1)) return 'Waiting for stock';
+  if (auto) {
+    const outputs = producer.outputs();
+    if (
+      !(producer.exportable(source, unit, item) >= 1) ||
+      (producer.fixedOutputs && outputs && !outputs.includes(item))
+    )
+      return outputs && !outputs.includes(item) ? 'Waiting for output' : 'Stock reserved for work';
+  }
   if (!(unit.stock[item] > keep))
-    return keep >= Math.max(1, reserve) && reserve >= unit.stock[item]
+    return keep === reserve && reserve >= unit.stock[item]
       ? 'Stock held at pickup'
       : 'Stock reserved for work';
-  if (
-    auto &&
-    (!(producer.exportable(source, unit, item) >= 1) ||
-      (producer.fixedOutputs && producer.outputs() && !producer.outputs()?.includes(item)))
-  )
-    return 'Stock reserved for work';
   return destinationIssue(state, destination, item, auto, atTarget);
 }
 
@@ -412,8 +414,11 @@ export function planConveyors(
   const waiting = new Map<string, string>();
   const reasons = [
     'Waiting for stock',
+    'Waiting for output',
     'No compatible output',
     'No work queued',
+    'Orders paused',
+    'No demand for this stock',
     'Inputs supplied',
     'Inputs en route',
     'Stock held at pickup',

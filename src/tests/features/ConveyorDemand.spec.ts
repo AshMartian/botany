@@ -6,8 +6,9 @@ import {
   restoreProduction,
   unitFor,
   type ProductionSite,
+  type ProductionUnit,
 } from '@/models/machines/Production';
-import { advanceTransfers } from '@/models/machines/TransferFlow';
+import { advanceTransfers, autoBeltWait } from '@/models/machines/TransferFlow';
 import { automationCapability, FixedAutomation } from '@/models/machines/MachineAutomation';
 import { AutomationRegistry } from '@/models/machines/AutomationSDK';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
@@ -358,3 +359,62 @@ it('does not call uninstalled goal work supplied before its active batch exists'
     'No demand for this stock'
   );
 });
+
+it.each([false, true])(
+  'names a producer input reservation instead of claiming visible stock is missing (shared=%s)',
+  (shared) => {
+    class LocalWork extends FixedAutomation {
+      constructor() {
+        super(['iron']);
+      }
+      exportable(_site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
+        return Math.max(0, (unit?.stock[item] ?? 0) - 3);
+      }
+    }
+    const id = 'source-with-local-reserve';
+    AutomationRegistry.register(id, new LocalWork());
+    try {
+      const n = factory(shared);
+      n.sites[0].blueprintId = id;
+      const line = n.state.lines!.find((line) => line.from === 'source')!;
+      line.reserve = 2;
+      const label = shared
+        ? planConveyors(
+            n.state,
+            new Map(n.sites.map((site) => [site.id, site])),
+            () => 1,
+            1
+          ).meters.get('source-j')?.status
+        : autoBeltWait(n.state, line, n.sites[2], n.sites[0]).label;
+      expect(label).toBe('Stock reserved for work');
+      n.tick(20);
+      expect(n.unit('source').stock.iron).toBe(2);
+    } finally {
+      AutomationRegistry.unregister(id);
+    }
+  }
+);
+
+it.each(
+  [false, true].flatMap((shared) =>
+    ['refinery_01', 'replicator_01'].map((blueprint) => ({ shared, blueprint }))
+  )
+)(
+  'distinguishes unprocessed $blueprint feed from finished output (shared=$shared)',
+  ({ shared, blueprint }) => {
+    const n = factory(shared);
+    n.sites[0].blueprintId = blueprint;
+    n.unit('source').stock = blueprint === 'refinery_01' ? { silica_ore: 4 } : { iron: 4 };
+    n.unit('work').recipeId = blueprint === 'refinery_01' ? 'craft_silicon_wafer' : 'craft_wire';
+    const line = n.state.lines!.find((line) => line.to === 'work')!;
+    const label = shared
+      ? planConveyors(
+          n.state,
+          new Map(n.sites.map((site) => [site.id, site])),
+          () => 1,
+          1
+        ).meters.get('source-j')?.status
+      : autoBeltWait(n.state, line, n.sites[2], n.sites[0]).label;
+    expect(label).toBe('Waiting for output');
+  }
+);
