@@ -16,6 +16,8 @@ These controls serve destination selection, machine access and the next producti
 
 The 92 px tile is a deliberate four-pixel exception to the 88 px density guide: two independent 44 px interaction regions and a small center-click boundary take priority. It remains 26 px shorter than the original. An initial 88 px candidate let the revealed Craft action intercept the details center; that failed artifact is retained.
 
+The old compact ingredient card required fourteen native swipes. Long ingredient reading now uses the existing available-height clamp when it cannot fit beside the anchor; ordinary tooltips and desktop left docking retain their placement. The tested panel grows from 158 to 400 px and reaches the final prerequisite and Back in four swipes. Gesture length also changes from 61 to 110 px, so this is not a controlled percentage or performance result.
+
 ## Live observations
 
 Desktop is 1280 × 820. Chromium touch uses 844 × 390, then ordinary 390 × 844 and 320 × 568 resizes. Graphics are explicitly **low**. The renderer is ANGLE AMD Ryzen 9 7900X integrated Radeon/radeonsi, HeadlessChrome 158—not SwiftShader, the previous RTX setup or a physical iPad.
@@ -45,4 +47,20 @@ A different 579.45 ms startup task contains ~550 ms of `V8.InvokeApiInterruptCal
 - Three 404s are QA telemetry probes for source `PersonalStarship.ts`, `WorldManager.ts` and `playerStore.ts`, not missing game textures.
 - Initial connection unit assertions assume jsdom hides closed-details descendants and use an unsupported query option. Corrected tests assert disclosure state/emissions; browser QA owns geometry.
 
-Near-ship/Pioneer coexistence, physical devices, calibrated performance, mature-colony stress and exhaustive map detail are outside this bounded pass unless separately evidenced. Final candidate review, tests and publication identity follow after validation.
+Near-ship/Pioneer coexistence, physical devices, calibrated performance, mature-colony stress and exhaustive map detail are outside this bounded pass unless separately evidenced.
+## Source qualification and independent review
+
+Astra passes the bounded source review on `6bc40ee`: Desktop06 passes 32 checks; Touch01 passes 74 at landscape, portrait and compact sizes; lower-gas reach03 passes 14; final reading-compact01 passes 21. These scopes overlap and must not be summed. Exact production, pack, anchors and settled pose survive reload without new material spending.
+
+| Inventory | Observed evidence | Keep / first view |
+| --- | --- | --- |
+| Text | One station/output-buffer instruction; duplicate prose removed. | Route, amount and ingredients together. |
+| Targets | Book about 66 × 44; clear details height 46 px; actions at least 44 × 44. | Keep justified 92 px tiles. |
+| Stacks | Single batch row; occasional gas commands disclosed. | Frequent power/conveyor stay direct. |
+| Navigation | Back preserves recipe/quantity or returns to the same machine without charge. | No new Save/Apply or dialog. |
+| Space | Compact reading panel about 304 × 400; ordinary tooltip unchanged. | Focused reading gets available height. Catalog chrome remains a short-screen density limitation. |
+| Noise / reuse | Shared catalog/popover/route editor; one recenter. | No duplicate manager or new control. |
+
+From an open catalog, tile → ingredient → Back takes three activations; Book → Back takes two. From Connections, Gas pipes → port → Back takes three, one more than direct routing; returning collapses the disclosure, so repeats pay that extra input again. Planning water adds one disclosure activation and a native drag; reopening/reload retain it. Counts derive from executed sequences, not a whole-path click counter; fixture/camera setup is separate.
+
+The lookup regression fails on the original resolver (51 scans) and passes with one fresh registry scan, with all IDs/names, unknowns and dynamic recipe changes covered. Integration preserves latest-main daylight/shared-colony and Mars-landmark/pinch fixes. Release checks, compiled public smoke and merged/served identities are recorded in `playtest-results/visual-performance-20261231/validation-summary.json`.

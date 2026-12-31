@@ -394,7 +394,7 @@ async function trial(spec, artifact, assets, output, hostGuard, onBrowser) {
       async () => {
         await app.page.keyboard.press('m');
         await app.page.locator('.orbital-map').waitFor();
-        if (await app.page.getByRole('checkbox', { name: 'Show potential inundation' }).isChecked())
+        if (await app.page.getByRole('checkbox', { name: 'Show potential inundation', includeHidden: true }).isChecked())
           throw Error(
             'Protocol v2 requires both artifacts to start dry; rebuild the matched control.'
           );

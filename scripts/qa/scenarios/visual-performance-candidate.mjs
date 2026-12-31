@@ -1,4 +1,9 @@
-import { nativeReady, settlePlayerSave, requireContinuation } from './conveyor-common.mjs';
+import {
+  actualEntry,
+  nativeReady,
+  settlePlayerSave,
+  requireContinuation,
+} from './conveyor-common.mjs';
 async function whole(qa, locator, label, min = 0) {
   const r = await locator.evaluate((el) => {
     const r = el.getBoundingClientRect();
@@ -48,19 +53,14 @@ export default (options) => {
     async run(qa) {
       const { page, activate: a } = qa;
       await nativeReady(qa);
+      if (options.url) await actualEntry(qa, 'final-public-entry-before');
       const baseline = await qa.state();
       qa.check(
         'retained-colony-restored',
         Object.values(qa.aliases).every((id) => baseline.sites.some((s) => s.id === id)),
         { aliases: qa.aliases, sites: baseline.sites }
       );
-      const profiles = qa.touch
-        ? [
-            { width: 844, height: 390 },
-            { width: 390, height: 844 },
-            { width: 320, height: 568 },
-          ]
-        : [{ width: 1280, height: 820 }];
+      const profiles = candidateProfiles(qa.touch, options);
       for (const viewport of profiles) {
         await page.setViewportSize(viewport);
         qa.log('candidate-viewport', viewport);
@@ -261,6 +261,7 @@ export default (options) => {
     },
     async afterReload(qa, before, after) {
       await nativeReady(qa);
+      if (options.url) await actualEntry(qa, 'final-public-entry-after-reload');
       after = await qa.state();
       qa.check(
         'candidate-full-production-reload',
@@ -296,3 +297,13 @@ export default (options) => {
     },
   };
 };
+
+export function candidateProfiles(touch, options = {}) {
+  if (!touch) return [{ width: 1280, height: 820 }];
+  if (options['public-smoke'] === 'true') return [{ width: 390, height: 844 }];
+  return [
+    { width: 844, height: 390 },
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+  ];
+}
