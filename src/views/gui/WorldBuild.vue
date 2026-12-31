@@ -6720,7 +6720,7 @@ footer :deep(.row + .row),
   #level .world > footer.command-panel.colony-overview {
     top: max(68px, var(--panel-top, 68px));
     width: 280px;
-    max-height: calc(100dvh - 140px);
+    max-height: calc(100dvh - max(68px, var(--panel-top, 68px)) - 8px - env(safe-area-inset-bottom));
   }
 }
 </style>
