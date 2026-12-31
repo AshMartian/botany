@@ -15,6 +15,8 @@ import {
 } from '@babylonjs/core';
 import { detailSurface } from '@/models/scene/SurfaceMaterials';
 import { ROVER_WHEEL_RADIUS } from '@/services/RoverVisualMotion';
+import { SOY_POTS, SOY_SECONDS } from '../biology/Soy';
+import { soySpecimen } from '../biology/Specimen';
 import { ringSlots, type PlanterSpan } from '../biology/HomePlanters';
 
 type XYZ = [number, number, number];
@@ -423,7 +425,7 @@ function harvester(p: Parts) {
   p.drum([0, 1.986, 0], 0.144, 0.083, orange, 'enamel', 10, 0.1);
 }
 
-const cups = Array.from({ length: 14 }, (_, i) => {
+const cups = Array.from({ length: SOY_POTS }, (_, i) => {
   const outer = i < 9;
   const yaw = (i * tau) / (outer ? 9 : 5);
   const [x, y, z] = radial(outer ? 1.19 : 0.55, outer ? 0.68 : 0.92, yaw);
@@ -467,19 +469,41 @@ function greenhouse(p: Parts) {
   }
 }
 
-// Keep the shared building template (including previews) empty. One local
-// draw holds the soil and plants, rebuilt only as the crop changes stage.
+// Cache only local CPU geometry, bounded to three shapes per growth step.
+// Each placement transforms a copy, leaving the other trays and previews alone.
+const soyShapes = new Map<number, VertexData>();
+function cropShape(second: number, cup: number) {
+  const variant = cup % 3;
+  const key = second * 3 + variant;
+  let shape = soyShapes.get(key);
+  if (!shape) {
+    shape = soySpecimen(second / (SOY_SECONDS - 1), variant);
+    soyShapes.set(key, shape);
+  }
+  const { x, y, z, outer } = cups[cup];
+  // Allow for the thickness of the curved supports inside the glass.
+  const scale = (outer ? 0.46 : 0.45) + 0.018 * Math.sin(3.7 * cup);
+  const frame = Matrix.Compose(
+    new Vector3(scale, scale, scale),
+    rotation(cup * 2.4),
+    new Vector3(x, y + 0.064, z)
+  );
+  return shape.clone().transform(frame);
+}
+
 export function soyCanopy(root: TransformNode) {
   let mesh: Mesh | undefined;
   let key = '';
-  return (stage: number, planted: number[]) => {
-    const next = stage + '/' + planted.join(',');
-    if (key === next) return;
-    key = next;
-    if (!stage) {
+  return (progress: number | undefined, planted: number[]) => {
+    if (progress === undefined) {
       if (mesh) mesh.isVisible = false;
+      key = '';
       return;
     }
+    const second = Math.min(SOY_SECONDS - 1, Math.floor(progress));
+    const next = second + '/' + planted.join(',');
+    if (key === next) return;
+    key = next;
     if (!mesh) {
       mesh = new Mesh(root.name + '_soy', root.getScene());
       mesh.parent = root;
@@ -498,56 +522,8 @@ export function soyCanopy(root: TransformNode) {
     mesh.isVisible = true;
     const p = new Parts(false);
     for (const { x, y, z } of cups) p.drum([x, y + 0.057, z], 0.232, 0.014, '#70442d', 'leaf', 10);
-    for (const i of planted) {
-      const { x, y: h, z, outer } = cups[i];
-      if (stage === 1) {
-        p.add(
-          CreateSphereVertexData({ diameter: 0.085, segments: 4 }),
-          '#f2cb79',
-          [x, h + 0.08, z],
-          rotation(),
-          'leaf'
-        );
-        continue;
-      }
-      const growth = (stage - 1) / 4;
-      for (let j = 0; j < 1 + growth * 8; j++) {
-        const a = j * 2.4 + i * 0.9;
-        const reach = (0.38 - 0.028 * j) * (outer ? 1 : 0.78) * growth;
-        const height = (0.2 + j * 0.048 + 0.045 * Math.sin(3.7 * i + j)) * growth;
-        const v = new VertexData();
-        v.positions = [
-          0,
-          0,
-          0,
-          -0.106 * growth,
-          height * 0.68,
-          reach * 0.52,
-          0,
-          height * 0.87,
-          reach * 0.56,
-          0.106 * growth,
-          height * 0.68,
-          reach * 0.52,
-          0,
-          height,
-          reach,
-        ];
-        v.uvs = [0.5, 0, 0, 0.5, 0.5, 0.5, 1, 0.5, 0.5, 1];
-        v.indices = [0, 1, 2, 2, 1, 4, 0, 2, 3, 3, 2, 4];
-        const normals: number[] = [];
-        VertexData.ComputeNormals(v.positions, v.indices, normals);
-        v.normals = normals;
-        p.add(
-          v,
-          ['#348248', '#72a43e', '#509337', '#b1c753'][Math.floor(j / 3) + (i % 2)],
-          [x, h + 0.064, z],
-          rotation(a),
-          'leaf'
-        );
-      }
-    }
     const [base, ...others] = p.batches.get('leaf')!;
+    for (const i of planted) others.push(cropShape(second, i));
     base.merge(others).applyToMesh(mesh);
   };
 }

@@ -4,7 +4,7 @@ import { DOME, lineage, validLineage } from '@/models/biology/Biosphere';
 import { animateBiosphere } from './BiosphereView';
 import { soyCanopy } from '@/models/building/IndustrialModels';
 import { homePlanters } from '@/models/biology/HomePlanters';
-import { soyCups, soyStage } from '@/models/biology/SoyView';
+import { soyCups } from '@/models/biology/SoyView';
 import { mountHomePlanters } from './HomePlanterView';
 import { toRaw, watch, watchEffect } from 'vue';
 import { registerBuildingBounds } from '@/models/building/BuildingBounds';
@@ -391,7 +391,7 @@ export default class BuildingSpawnService {
           const draw = soyCanopy(instanceRoot);
           const stop = watchEffect(() => {
             const tray = production.data.soy?.[buildingData.id];
-            draw(soyStage(!!tray?.soil, tray?.progress ?? 0), soyCups(tray?.planted ?? 0, plots()));
+            draw(tray?.soil ? tray.progress : undefined, soyCups(tray?.planted ?? 0, plots()));
           });
           instanceRoot.onDisposeObservable.addOnce(stop);
         }
