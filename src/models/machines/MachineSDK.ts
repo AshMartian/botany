@@ -243,6 +243,10 @@ const machinePurpose: Record<string, string> = {
   hauler_01:
     'Moves items between buffers using battery power. A powered Terr-H depot recharges it automatically.',
   polar_harvester_01: 'Collects exposed CO₂ and water ice into buffers for Terr-B processing.',
+  restaurant_01: 'Four seats. Deliver food for shared meals near homes.',
+  grocery_01: 'Neighborhood pickup for take-home meals. Supply food by belt or pack.',
+  freezer_01: 'Stores 48 food. Power the chest for automatic transfers.',
+  digester_01: 'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
   storage_depot_01:
     'Select an item in storage or in your pack to prepare a transfer. Nearby stock can fund building and crafting.',
   rover_pad_01:
@@ -258,7 +262,7 @@ const machinePurpose: Record<string, string> = {
   residential_tower_01:
     'Four berths and a transit station. Place other district buildings within 48 m.',
   biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
-  soil_reclaimer_01: 'Reclaims soil from regolith and biomass or habitat waste.',
+  soil_reclaimer_01: 'Mix regolith with nutrients for 2 soil, or biomass or waste for 1.',
   mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
   living_dome_01:
     'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',
@@ -277,6 +281,10 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     ['excavator_01', 'Terr-C Excavator', 6, 'terrain'],
     ['hauler_01', 'Terr-D Dumptruck Rover', 0, 'vehicles'],
     ['polar_harvester_01', 'Terr-E Polar Harvester', 6, 'terrain'],
+    ['restaurant_01', 'Colony Restaurant', 2, 'colony'],
+    ['grocery_01', 'Grocery', 0, 'colony'],
+    ['freezer_01', 'Freezer Chest', 1, 'colony'],
+    ['digester_01', 'Bio Digester', 4, 'terraforming'],
     ['storage_depot_01', 'Storage Zone', 0, 'colony'],
     ['rover_pad_01', 'Terr-H Service Depot', 5, 'vehicles'],
     ['landing_pad_01', 'Earth Landing Pad', 6, 'vehicles'],
@@ -309,12 +317,22 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
       'excavator_01',
       'hauler_01',
       'polar_harvester_01',
+      'restaurant_01',
+      'grocery_01',
+      'freezer_01',
+      'digester_01',
+      'hydroponics_01',
       'storage_depot_01',
       'rover_pad_01',
     ].includes(String(id))
       ? [
-          { id: 'itemIn', label: 'Local Item Buffer In', type: 'item', direction: 'in' },
-          ...(planetIndustry(String(id))
+          ...(id === 'hydroponics_01' ? [] : [
+            { id: 'itemIn', label: 'Local Item Buffer In', type: 'item' as const, direction: 'in' as const },
+          ]),
+          ...(id === 'digester_01' ? [
+            { id: 'methaneOut', label: 'Methane Output', type: 'fluid' as const, direction: 'out' as const },
+          ] : []),
+          ...(planetIndustry(String(id)) || id === 'restaurant_01' || id === 'grocery_01'
             ? []
             : [
                 {

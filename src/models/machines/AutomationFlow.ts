@@ -8,12 +8,13 @@ import { automationCapability } from './MachineAutomation';
 import { autoBeltWait, beltItem } from './TransferFlow';
 import { beltSourceAvailable } from './BeltSource';
 import { waterHubStatus } from './WaterPresentation';
+import { DIGESTER, DIGEST_SECONDS, digesterFeed, digesterStatus } from './Digester';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
 import { gasPipe, gases } from './PipeMedia';
 import { planetIndustry, TARGET_MET } from './PlanetIndustry';
-import { LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
+import { AWAIT_NUTRIENTS, LAB, DOME, MAT, COMPOSTER, GLASSHOUSE } from '../biology/Biosphere';
 import { POWERPACK, powerpackModules } from './Powerpack';
 import { beltKey, isModular } from './FactoryEnergy';
 import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
@@ -465,8 +466,15 @@ export function automationFlow({
       const kw = lamp?.demandKw ?? demand;
       return reading('running', 'Spotlight', +(kw * supply).toFixed(2) + ' kW supplied');
     }
-    if (type === FARM && data.soy && !data.soy[id]?.planted)
-      return reading('ready', 'Sow soy', 'Open the garden to plant.');
+    if (type === FARM && data.soy) {
+      if (!data.soy[id]?.planted)
+        return reading('ready', 'Sow soy', 'Open the garden to plant.');
+      if (c?.status === 'Pantry full') {
+        if (usedCapacity(unit) >= bufferCapacity(type))
+          return blocked('Outlet full', 'Collect food or clear the belt.');
+        return reading('ready', 'Pantry full', 'Pack food or connect a belt.');
+      }
+    }
     if (generation)
       return reading('running', '+' + Number(generation.toFixed(2)) + ' kW', 'Supplying the shared power grid.');
     if (type === METHANE_GENERATOR.host)
@@ -600,6 +608,42 @@ export function automationFlow({
         value
       );
     }
+    if (['freezer_01', 'restaurant_01', 'grocery_01'].includes(type)) {
+      if (!unit?.stock.food) return {
+        ...blocked('Need food', 'Load from pack or connect a belt.'),
+        need: { itemId: 'food', quantity: 1 },
+      };
+      const cold = type === 'freezer_01';
+      return reading('ready', space + ' food', cold ? 'Stored' : 'Food available', undefined, used / capacity);
+    }
+    if (type === DIGESTER) {
+      const stock = unit?.stock ?? {};
+      const progress = (unit?.progress ?? 0) / DIGEST_SECONDS;
+      const feed = digesterFeed(stock);
+      if (feed && stock.water)
+        return reading('running', 'Digesting ' + feed, 'Methane + nutrients', undefined, progress);
+      const missing: MissingInput[] = [];
+      if (!stock.water) missing.push({ itemId: 'water', quantity: 1 });
+      if (!feed)
+        missing.push(
+          { itemId: 'biomass', quantity: 1 },
+          { itemId: 'food', quantity: 1, alternative: true }
+        );
+      const load = digesterStatus(stock);
+      if (stock.nutrients || stock.methane) {
+        const products = [
+          stock.nutrients && stock.nutrients + ' nutrients',
+          stock.methane && stock.methane + ' methane',
+        ];
+        return reading('ready', products.filter(Boolean).join(' · '), load, undefined, progress);
+      }
+      return {
+        ...blocked(load, 'Supply by belt or pack.'),
+        progress,
+        need: { itemId: stock.water ? 'biomass' : 'water', quantity: 1 },
+        missing,
+      };
+    }
     if (type === COMPOSTER) {
       const soil = unit?.stock.soil ?? 0;
       const r = reading(
@@ -613,6 +657,20 @@ export function automationFlow({
         r.need = { itemId: 'regolith', quantity: 1 };
         r.label = 'Need 1 Regolith';
         r.detail = 'Load from your pack or connect a feed conveyor.';
+      } else if (r.state === 'blocked' && status === AWAIT_NUTRIENTS) {
+        r.label = status;
+        r.detail = 'Pause the nutrient belt to use habitat waste.';
+        r.need = { itemId: 'nutrients', quantity: 1 };
+      } else if (
+        r.state === 'blocked' &&
+        !unit?.stock.nutrients &&
+        !unit?.stock.biomass &&
+        (data.biology?.waste ?? 0) < 1
+      ) {
+        r.label = 'Load nutrients or biomass';
+        r.detail = 'Nutrients yield 2 soil. Biomass or waste yields 1.';
+        r.need = { itemId: 'nutrients', quantity: 1 };
+        r.missing = [r.need, { itemId: 'biomass', quantity: 1, alternative: true }];
       }
       return r;
     }

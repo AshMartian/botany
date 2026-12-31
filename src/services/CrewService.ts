@@ -7,8 +7,9 @@ import { headJoint } from './CrewHelmet';
 import { actor } from './CrewActor';
 import { crewCrowd, rigSlots, type CrewSample } from './CrewCrowd';
 import { isHabitatGlazed } from '@/models/building/HabitatLOD';
+import { diningVenue, mealRoute } from './Dining';
 import { visitRoute } from './DomeVisits';
-import { BLOCK, schedule, type Resident } from './Residents';
+import { BLOCK, MEAL_RETURN, schedule, type Resident } from './Residents';
 import { crewRoute, smooth, turn, type CrewPose } from './CrewRoute';
 import { TOWER, commute, trip } from './DistrictRoutes';
 import { useMachineStore } from '@/stores/machineStore';
@@ -219,6 +220,7 @@ function createCrew(scene: Scene) {
   };
   const homes = new Map<string, Home>();
   const gardens = new Map<string, PlacedBuildingData>();
+  const venues = new Map<string, PlacedBuildingData>();
   let time = colony.data.clock;
   const maxDistance = 120;
   // Only animate a change of state once. Reuse the airlock take-off motion
@@ -233,14 +235,34 @@ function createCrew(scene: Scene) {
     // Four sleep cassettes share one rest bay. Hide the rig once its
     // resident is inside, then walk out at wake-up, not every 48 seconds.
     if (
-      plan.solar &&
+      !person.meal && plan.solar &&
       plan.task === 'rest' &&
       plan.phase >= 10.5 &&
       plan.phase <= plan.duration - 10.5
     )
       return;
     const destination = plan.outdoors && person.dome && gardens.get(person.dome);
-    if (destination) {
+    const venue = person.meal && venues.get(person.meal.site);
+    if (venue && person.meal) {
+      const atHome = person.meal.takeaway && time - person.meal.started >= MEAL_RETURN;
+      if (atHome && building.blueprintId !== TOWER) {
+        // Fit the usual commons visit into the final 16 s of the break.
+        const local = (time - person.meal.started - MEAL_RETURN) * (BLOCK / (BLOCK - MEAL_RETURN));
+        route = crewRoute(
+          time,
+          person.bed,
+          yaw,
+          powered,
+          colony.data.layouts[building.id],
+          person,
+          { ...plan, task: 'gather', phase: local, duration: BLOCK }
+        );
+        if (opaque && route.floor === 1) return;
+      } else {
+        route = mealRoute(building, venue, person, time);
+        y = venue.position.y + 0.15;
+      }
+    } else if (destination) {
       route = visitRoute(building, destination, person, time);
       y = destination.position.y + 0.11;
     } else if (building.blueprintId === TOWER) {
@@ -320,9 +342,11 @@ function createCrew(scene: Scene) {
     }
     homes.clear();
     gardens.clear();
+    venues.clear();
     const camera = scene.activeCamera?.globalPosition;
     if (!camera) return;
     for (const building of toRaw(buildings.placedBuildings)) {
+      if (diningVenue(building)) venues.set(building.id, building);
       if (building.blueprintId === 'living_dome_01') gardens.set(building.id, building);
       if (
         (building.blueprintId !== 'habitat_dome_01' && building.blueprintId !== TOWER) ||
@@ -405,6 +429,7 @@ function createCrew(scene: Scene) {
         resident: person.name,
         bed: person.bed,
         job: route.job,
+        meal: person.meal,
         phase: route.phase,
         activity: route.activity,
         sealed: route.sealed,

@@ -39,13 +39,14 @@ const stages = [
   ['wind_turbine_01', 'solar_array_01', 'power_pylon_01', 'street_light_01', 'powerpack_01'],
   ['water_extractor_01', 'water_tank_01', 'storage_depot_01', 'pipe_joint_01'],
   ['excavator_01', 'hauler_01', 'rover_pad_01', 'polar_harvester_01'],
-  ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01'],
+  ['terrain_pad_01', 'habitat_dome_01', 'hydroponics_01', 'commons_01', 'landing_pad_01', 'restaurant_01', 'grocery_01', 'freezer_01'],
   [
     'industrial_factory_01',
     'moxie_01',
     'sabatier_01',
     'methane_generator_01',
     'moss_seeder_01',
+    'digester_01',
     'soil_reclaimer_01',
     'biology_lab_01',
     'mycelium_bed_01',
@@ -70,6 +71,10 @@ const hints: Record<string, string> = {
     'Choose a blue patch with buried ice. Add a tank within 18 m to start pumping.',
   water_tank_01:
     'Place within 18 m of the extractor for an automatic hose. Wait for 2 L in the tank.',
+  restaurant_01: 'Four seats. Deliver food for shared meals near homes.',
+  grocery_01: 'Neighborhood pickup for take-home meals. Supply food by belt or pack.',
+  freezer_01: 'Stores 48 food. Power the chest for automatic transfers.',
+  digester_01: 'Water + biomass or food → methane and nutrients. Send nutrients to a Soil Reclaimer.',
   storage_depot_01:
     'Store 4 items, then run an automatic batch at Terr-B. Buildings use stock within 300 m. Terr-D hauls up to 80 m.',
   excavator_01:

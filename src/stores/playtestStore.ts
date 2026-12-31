@@ -329,7 +329,8 @@ export const usePlaytestStore = defineStore('playtest', {
       a.href = url;
       a.download = 'terraform-playtest-' + id + '.json';
       a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      // Release through the same URL implementation that created the blob.
+      setTimeout(URL.revokeObjectURL.bind(URL), 1000, url);
     },
   },
 });
