@@ -140,3 +140,13 @@ Use the live [Ashbox game](https://ashbox.tailb01c12.ts.net:4175/), choose **Pla
 Both clients must use the normal gameplay command paths. Declare fixture funding separately; never edit SQLite, localStorage or IndexedDB to simulate a successful shared action. Verify the second browser's structure, finite stock and terrain before reconnecting. Test simultaneous withdrawals of the final item, owner handoff, disconnect/rejoin and a server restart separately. A second tab in the same profile resumes the same player and replaces its connection; use independent contexts for different crew.
 
 `npm run test:shared` checks protocol persistence, fencing and 32 connections. `npm run test:shared:e2e` launches an isolated temporary room service and two real clients through paid construction, contention, terrain and resumption. See [shared colony operation and limits](SHARED_COLONIES.md). An attended QA browser can stay in the same code while the user joins; do not describe a headless test as a permanently autonomous player.
+
+## Local model player
+
+The [offline Hermes player](LOCAL_HERMES_PLAYER.md) exposes structured observations,
+bounded player actions and waypoint walking through MCP or a CLI. Screenshots are
+optional during normal operation and retained for visual checks and incidents.
+Its persistent player joins the existing shared world and must earn its own
+materials. Label it a shared-world campaign: shared XP, power, food and atmosphere
+prevent treating this as an isolated fresh-save strategy test. The same evidence
+and normal-input requirements above still apply.
