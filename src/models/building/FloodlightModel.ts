@@ -1,13 +1,57 @@
 import {
   Color3,
   MeshBuilder,
-  type PBRMaterial,
+  PBRMaterial,
   StandardMaterial,
-  type TransformNode,
+  TransformNode,
   Vector3,
 } from '@babylonjs/core';
 import { MachineParts, type Point } from './MachineParts';
-import { FLOODLIGHT } from './FloodlightSpec';
+import { FLOODLIGHT, type FloodlightSettings, floodlightSettings } from './FloodlightSpec';
+
+const arm = 0.2;
+const pivotY = FLOODLIGHT.origin.y - FLOODLIGHT.direction.y * arm;
+const pivotZ = FLOODLIGHT.origin.z - FLOODLIGHT.direction.z * arm;
+const rad = Math.PI / 180;
+
+// Rotate the arm around the mast, then pitch the head around the cross-bolt.
+// The lens orbits the bolt; using a fixed emitter would shine through the hood.
+export function floodlightPose(settings: FloodlightSettings) {
+  const yaw = settings.yaw * rad,
+    tilt = settings.tilt * rad;
+  const x = Math.sin(yaw),
+    z = Math.cos(yaw);
+  const direction = new Vector3(x * Math.sin(tilt), -Math.cos(tilt), z * Math.sin(tilt));
+  const origin = new Vector3(x * pivotZ, pivotY, z * pivotZ).addInPlace(direction.scale(arm));
+  const aim = origin.add(direction.scale(Math.min(FLOODLIGHT.range, -origin.y / direction.y)));
+  return { origin, direction, aim };
+}
+
+// The projected radius is independent of lens depth along the optical axis.
+export function aimFloodlight(x: number, z: number) {
+  const { yaw, tilt } = floodlightSettings({
+    yaw: Math.atan2(x, z) / rad,
+    tilt: Math.atan2(Math.hypot(x, z) - pivotZ, pivotY) / rad,
+  });
+  return { yaw, tilt };
+}
+
+export function pointFloodlight(root: TransformNode, settings: FloodlightSettings) {
+  for (const joint of root.getChildTransformNodes()) {
+    if (joint.metadata?.floodlightAxis === 'yaw') joint.rotation.y = settings.yaw * rad;
+    if (joint.metadata?.floodlightAxis === 'tilt') joint.rotation.x = -settings.tilt * rad;
+  }
+  const tint = Color3.FromHexString(settings.color).toLinearSpace();
+  // Placed fixtures have per-site lens materials from localGrowLight.
+  for (const mesh of root.getChildMeshes()) {
+    const lens = mesh.material;
+    if (lens instanceof PBRMaterial && lens.metadata?.floodlight) {
+      lens.emissiveColor.copyFrom(tint);
+      lens.albedoColor.copyFrom(tint);
+    }
+  }
+  return { ...floodlightPose(settings), tint };
+}
 
 export function buildFloodlight(
   root: TransformNode,
@@ -34,29 +78,41 @@ export function buildFloodlight(
   p.drum(steel, [0, 2.52, 0], 0.204, 3.2, 0.15);
   for (const y of [1, 1.12, 3.8, 3.92]) p.drum(trim, [0, y, 0], 0.216, 0.065);
   p.drum(hull, [0, 4.09, 0], 0.235, 0.24);
-  // Angled cantilever, brace, cable and double-sided pivot.
-  p.link(hull, [0, 4.1, 0], [0, 4.48, 0.43], 0.205, 0.18);
-  p.link(dark, [0, 3.98, 0], [0, 4.33, 0.7], 0.074);
-  p.link(trim, [0, 4.44, 0.35], [0, 4.44, 0.8], 0.225, 0.145);
   p.link(steel, [-0.07, 0.93, -0.09], [-0.07, 4.08, -0.09], 0.039);
-  p.link(steel, [-0.07, 4.08, -0.09], [-0.07, 4.54, 0.42], 0.039);
-  const { origin, direction } = FLOODLIGHT;
-  const tilt: Point = [-Math.asin(direction.z), 0, 0];
-  const behind = (d: number): Point => [0, origin.y - direction.y * d, origin.z - direction.z * d];
-  p.link(dark, [-0.37, 4.36, 0.78], [0.37, 4.36, 0.78], 0.215);
+  p.finish('mast');
+
+  // Shared batches, independent transforms at each post.
+  const swivel = new TransformNode(root.name + '_swivel', root.getScene());
+  swivel.parent = root;
+  swivel.metadata = { floodlightAxis: 'yaw' };
+  const bracket = new MachineParts(swivel);
+  bracket.link(hull, [0, 4.1, 0], [0, 4.48, 0.43], 0.205, 0.18);
+  bracket.link(dark, [0, 3.98, 0], [0, 4.33, 0.7], 0.074);
+  bracket.link(trim, [0, 4.44, 0.35], [0, 4.44, 0.8], 0.225, 0.145);
+  bracket.link(steel, [0, 4.08, 0], [0, 4.54, 0.42], 0.039);
+  bracket.link(dark, [-0.37, pivotY, pivotZ], [0.37, pivotY, pivotZ], 0.215);
   for (const x of [-0.38, 0.38])
-    p.drum(trim, [x, 4.36, 0.78], 0.14, 0.04, 0.14, 8, [0, 0, Math.PI / 2]);
-  p.box(hull, behind(0.19), [0.67, 0.22, 0.53], tilt);
+    bracket.drum(trim, [x, pivotY, pivotZ], 0.14, 0.04, 0.14, 8, [0, 0, Math.PI / 2]);
+  bracket.finish('bracket');
+
+  const hinge = new TransformNode(root.name + '_hinge', root.getScene());
+  hinge.parent = swivel;
+  hinge.metadata = { floodlightAxis: 'tilt' };
+  hinge.position.set(0, pivotY, pivotZ);
+  hinge.rotation.x = -floodlightSettings().tilt * rad;
+  const head = new MachineParts(hinge);
+  const behind = (d: number): Point => [0, d - arm, 0];
+  head.box(hull, behind(0.19), [0.67, 0.22, 0.53]);
   for (let x = -2; x <= 2; x++) {
     const fin = behind(0.325);
     fin[0] = x * 0.105;
-    p.box(steel, fin, [0.044, 0.055, 0.41], tilt);
+    head.box(steel, fin, [0.044, 0.055, 0.41]);
   }
-  p.box(trim, behind(0.085), [0.69, 0.062, 0.55], tilt);
-  p.box(dark, behind(0.045), [0.65, 0.055, 0.51], tilt);
+  head.box(trim, behind(0.085), [0.69, 0.062, 0.55]);
+  head.box(dark, behind(0.045), [0.65, 0.055, 0.51]);
   lens.metadata = { ...lens.metadata, floodlight: true, growLamp: true };
-  p.box(lens, behind(0.012), [0.564, 0.024, 0.426], tilt);
-  p.finish('luminaire');
+  head.box(lens, behind(0.012), [0.564, 0.024, 0.426]);
+  head.finish('luminaire');
 }
 
 // Project the cone onto the proposed level surface. The mounting angle makes

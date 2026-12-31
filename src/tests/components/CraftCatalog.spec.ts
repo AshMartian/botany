@@ -272,7 +272,9 @@ it.each(['hub', 'craft-b'])(
     expect(craft).not.toHaveBeenCalled();
     await fireEvent.click(button);
     expect(craft).toHaveBeenCalledWith('craft_wire', 6);
-    await fireEvent.click(view.getByRole('button', { name: 'Reset Batches to 1' }));
+    const reset = view.getByRole('button', { name: 'Reset Batches to 1' });
+    expect(input.parentElement?.firstElementChild).toBe(reset);
+    await fireEvent.click(reset);
     expect(input).toHaveValue(1);
     expect(button).toHaveAttribute('title', '1 batch → 3 Wire');
     await fireEvent.click(button);

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import FloodlightAim from './FloodlightAim.vue';
+import { useFloodlightStore } from '@/stores/floodlightStore';
+import { floodlightPose } from '@/models/building/FloodlightModel';
 import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
 import { climateAt } from '@/models/MarsClimate';
 import { localPosition, worldPosition } from '@/models/machines/Spatial';
@@ -141,6 +144,7 @@ const buildings = useBuildingStore(),
   plan = useSitePlanStore(),
   colony = useColonyStore();
 const inspector = useBuildingInspectorStore();
+const beamEditor = useFloodlightStore();
 const dockExpanded = ref(false);
 const flowOpen = ref(false);
 const flowLayer = ref<InstanceType<typeof WorldFlow>>();
@@ -1293,6 +1297,7 @@ watch(
 const callouts = computed(() => {
   revision.value;
   const markers: Marker[] = [];
+  let aiming: {x: number; y: number; rx: number; ry: number} | undefined;
   const width = view?.viewportWidth ?? window.innerWidth;
   const h = window.innerHeight,
     small = window.innerWidth <= 580;
@@ -1315,13 +1320,22 @@ const callouts = computed(() => {
     // A post's footing is much smaller than its silhouette. Reserve the
     // projected head and beam centre too, especially in an oblique view.
     if (site.blueprintId === FLOODLIGHT.id) {
-      const { origin, direction } = FLOODLIGHT;
+      const { origin, aim } = floodlightPose(beamEditor.settings(site));
       const yaw = rotationYaw(site.rotation);
-      const along = (z: number) => ({ x: p.x + Math.sin(yaw) * z, z: p.z + Math.cos(yaw) * z });
-      extent.push(
-        view?.screenPoint(along(origin.z), origin.y + 0.45, p.y),
-        view?.screenPoint(along(origin.z - origin.y * direction.z / direction.y), 0, p.y)
-      );
+      const along = ({x,z}: Point2) => ({
+        x: p.x + Math.cos(yaw) * x + Math.sin(yaw) * z,
+        z: p.z - Math.sin(yaw) * x + Math.cos(yaw) * z,
+      });
+      const head = view?.screenPoint(along(origin), origin.y, p.y);
+      const target = view?.screenPoint(along(aim), 0, p.y);
+      if (head && target && station.value?.id === site.id && inspectorSession.value?.tab === 'manage') {
+        aiming = {
+          x: (head.x + target.x) / 2, y: (head.y + target.y) / 2,
+          rx: Math.abs(head.x - target.x) / 2 + 24,
+          ry: Math.abs(head.y - target.y) / 2 + 24,
+        };
+      }
+      extent.push(head, target);
     }
     const rx = Math.max(10, ...extent.map((k) => Math.abs((k?.x ?? x) - x)));
     const ry = Math.max(12, ...extent.map((k) => Math.abs((k?.y ?? y) - y)));
@@ -1384,7 +1398,7 @@ const callouts = computed(() => {
           rx: card.width / 2,
           ry: card.height / 2,
         }
-      : lane,
+      : aiming ?? lane,
     flow?.width
       ? {
           x: flow.x + flow.width / 2,
@@ -3428,6 +3442,7 @@ function resize() {
   refresh();
 }
 function key(e: KeyboardEvent) {
+  if (e.key === 'Escape' && document.querySelector('[data-aiming]')) return;
   if (document.querySelector('[data-testid="excavator-cab"]')) return;
   if (buildings.isBuildModeActive || e.defaultPrevented) return;
   if (toolsOpen.value) {
@@ -4008,6 +4023,13 @@ onBeforeUnmount(() => {
         </button>
       </template>
     </div>
+    <FloodlightAim
+      v-if="sharedInspector && view && station?.blueprintId === FLOODLIGHT.id && inspectorSession?.tab === 'manage' && !inspectorSession.collapsed && !inspectorSession.expanded"
+      :key="station.id"
+      :site="station"
+      :camera="view"
+      :revision="revision"
+    />
     <ConstructionIce
       v-if="surveyingIce"
       :home="home"

@@ -575,7 +575,7 @@ function createStarterMachineDefinitions(): MachineDefinition[] {
     {
       ...createFallbackMachineDefinition(FLOODLIGHT.id, {
         title: 'Floodlight',
-        subtitle: 'Dims automatically in daylight.',
+        subtitle: 'Auto dims in daylight.',
         category: 'colony',
       }),
       powerDemandKw: FLOODLIGHT.kw,

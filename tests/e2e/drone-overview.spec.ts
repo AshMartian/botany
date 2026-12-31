@@ -18,6 +18,10 @@ test('drone models and their labels share one inspection target as a colony grow
   await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
     r.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
+  // Start this prepared colony on the surface, past the first-landing atlas.
+  await page.addInitScript(() => {
+    localStorage.setItem('playerGlobalPosition', JSON.stringify({ position: { x: 0.2, z: 0.4 } }));
+  });
   await page.goto('/?quality=balanced');
   await page.getByRole('button', { name: /^play/i }).first().click();
   await expect(page.locator('#loading_overlay')).toBeHidden({ timeout: 45000 });

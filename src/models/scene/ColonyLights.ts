@@ -7,7 +7,8 @@ import {
   type Scene,
   type TransformNode,
 } from '@babylonjs/core';
-import { FLOODLIGHT } from '../building/FloodlightSpec';
+import { FLOODLIGHT, type FloodlightSettings } from '../building/FloodlightSpec';
+import { pointFloodlight } from '../building/FloodlightModel';
 
 interface Fixture {
   origin: Vector3;
@@ -45,7 +46,15 @@ const fixtures = new Map<string, Fixture>([
   ['residential_tower_01', { ...canopy(3.2, 5, home), origin: new Vector3(0, 3.2, 3.6) }],
 ]);
 
-type Mount = { id: string; root: TransformNode; fixture: Fixture; distance: number; level: number };
+type Mount = {
+  id: string;
+  root: TransformNode;
+  fixture: Fixture;
+  distance: number;
+  level: number;
+  flood: boolean;
+  previewLevel?: number;
+};
 const districts = new WeakMap<Scene, Set<Mount>>();
 
 // Register placed roots only. Follow relocation, chart rebases and rotation.
@@ -55,9 +64,19 @@ export function mountFixture(root: TransformNode, id: string, type: string) {
   const scene = root.getScene();
   const mounts = districts.get(scene) ?? new Set<Mount>();
   districts.set(scene, mounts);
-  const mount = { root, fixture, id, distance: 0, level: 0 };
+  const mount: Mount = { root, fixture, id, distance: 0, level: 0, flood: type === FLOODLIGHT.id };
   mounts.add(mount);
   root.onDisposeObservable.addOnce(() => mounts.delete(mount));
+  if (!mount.flood) return;
+  return {
+    point(settings: FloodlightSettings) {
+      const { origin, direction, tint } = pointFloodlight(root, settings);
+      mount.fixture = { ...flood, origin, axis: direction, tint };
+    },
+    preview(level?: number) {
+      mount.previewLevel = level;
+    },
+  };
 }
 
 function aim(light: SpotLight, mount: Mount) {
@@ -68,8 +87,11 @@ function aim(light: SpotLight, mount: Mount) {
   light.direction.normalize();
   if (light.metadata !== mount.id) {
     light.angle = f.angle;
-    light.innerAngle = f.angle * (f === flood ? 0.69 : 0.54);
+    light.innerAngle = f.angle * (mount.flood ? 0.69 : 0.54);
     light.range = f.range;
+  }
+  // A colour edit reuses the same slot and site ID.
+  if (!light.diffuse.equals(f.tint)) {
     light.diffuse.copyFrom(f.tint);
     f.tint.scaleToRef(0.24, light.specular);
   }
@@ -102,12 +124,14 @@ export function districtLights(scene: Scene) {
     const mounts = districts.get(scene);
     if (mounts)
       for (const mount of mounts) {
-        const level = levels.get(mount.id)?.level;
+        const supply = levels.get(mount.id);
+        if (!supply) continue;
+        const level = mount.previewLevel ?? supply.level;
         if (!level || !mount.root.isEnabled()) continue;
         const d = Vector3.DistanceSquared(eye, mount.root.position);
         if (d > 180 * 180) continue;
         mount.level = level;
-        mount.distance = focus === mount.id ? -1 : d * (mount.fixture === flood ? 0.8 : 1);
+        mount.distance = focus === mount.id ? -1 : d * (mount.flood ? 0.8 : 1);
         candidates.push(mount);
       }
     if (candidates.length > limit) candidates.sort((a, b) => a.distance - b.distance);

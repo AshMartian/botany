@@ -87,7 +87,7 @@ async function act(id: string) {
         </div>
         <div v-if="getMachineDemandKw(def)">
           <dt>{{ lights ? 'Power supplied' : 'Demand' }}</dt>
-          <dd>{{ lights?.power ?? getMachineDemandKw(def) + ' kW' }}</dd>
+          <dd>{{ lights?.power ?? (machines.isMachineEnabled(site.id) ? getMachineDemandKw(def) : 0) + ' kW' }}</dd>
         </div>
         <div v-if="lights">
           <dt>{{ site.blueprintId === FLOODLIGHT.id ? 'Beam' : 'Canopy' }}</dt>

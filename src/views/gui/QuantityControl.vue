@@ -84,6 +84,16 @@ function isolate(event: KeyboardEvent) {
     <label :for="id">{{ label }}</label>
     <div class="quantity-entry">
       <button
+        v-if="resettable"
+        type="button"
+        :aria-label="'Reset ' + label + ' to ' + min"
+        :title="'Reset ' + label + ' to ' + min"
+        :disabled="disabled || modelValue === min"
+        @click="reset"
+      >
+        <WorldBuildIcon name="cancel" />
+      </button>
+      <button
         type="button"
         :aria-label="`Decrease ${label} by ${step}`"
         :disabled="disabled || modelValue <= min"
@@ -113,16 +123,6 @@ function isolate(event: KeyboardEvent) {
         @click="adjust(step)"
       >
         +{{ step }}
-      </button>
-      <button
-        v-if="resettable"
-        type="button"
-        :aria-label="'Reset ' + label + ' to ' + min"
-        :title="'Reset ' + label + ' to ' + min"
-        :disabled="disabled || modelValue === min"
-        @click="reset"
-      >
-        <WorldBuildIcon name="cancel" />
       </button>
     </div>
     <div v-if="jumps.length" class="quantity-jumps" :aria-label="`${label} shortcuts`">
@@ -179,7 +179,7 @@ function isolate(event: KeyboardEvent) {
   gap: 4px;
 }
 .quantity-control.resettable:not(.compact) .quantity-entry {
-  grid-template-columns: 44px minmax(44px, 1fr) 44px 44px;
+  grid-template-columns: 44px 44px minmax(44px, 1fr) 44px;
 }
 .quantity-control.resettable.compact {
   display: flex;

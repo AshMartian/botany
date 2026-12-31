@@ -382,6 +382,15 @@ function stationLabel(r: ICraftingRecipe) {
             </div>
             <div class="stepper">
               <button
+                type="button"
+                title="Reset to one batch"
+                aria-label="Reset recipe to one batch"
+                :disabled="disabled || batches === 1"
+                @click="changeBatches(1 - batches)"
+              >
+                <WorldBuildIcon name="cancel" />
+              </button>
+              <button
                 @click="changeBatches(-1)"
                 :disabled="disabled || batches === 1"
                 aria-label="Fewer batches"
@@ -402,15 +411,6 @@ function stationLabel(r: ICraftingRecipe) {
                 aria-label="More batches"
               >
                 +
-              </button>
-              <button
-                type="button"
-                title="Reset to one batch"
-                aria-label="Reset recipe to one batch"
-                :disabled="disabled || batches === 1"
-                @click="changeBatches(1 - batches)"
-              >
-                <WorldBuildIcon name="cancel" />
               </button>
             </div>
           </div>

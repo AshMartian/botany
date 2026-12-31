@@ -1,11 +1,15 @@
 import '@/stores/terrainStore';
+import { aimFloodlight, floodlightPose } from '@/models/building/FloodlightModel';
+import { localGrowLight, setGrowLights } from '@/models/building/GrowLamps';
+import { districtLights, mountFixture } from '@/models/scene/ColonyLights';
+import { placedStructure } from '@/services/IndustrialInstances';
 import { expect, it } from 'vitest';
-import { NullEngine, PBRMaterial, Scene, Vector3 } from '@babylonjs/core';
+import { Color3, NullEngine, PBRMaterial, Scene, Vector3 } from '@babylonjs/core';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { blueprintJourney, blueprintPower } from '@/models/building/BuildJourney';
 import { createBuildingModel } from '@/models/building/BuildingModel';
 import { FabricationCatalog } from '@/models/building/FabricationCatalog';
-import { FLOODLIGHT } from '@/models/building/FloodlightSpec';
+import { FLOODLIGHT, floodlightSettings } from '@/models/building/FloodlightSpec';
 import { MachineRegistry } from '@/models/machines/MachineSDK';
 import { signalMount } from '@/services/SignalMount';
 
@@ -79,6 +83,80 @@ it('rotates the preview pool with the lens without reserving or picking the beam
     preview.dispose();
     expect(scene.materials).not.toContain(material);
     expect(pole.isDisposed()).toBe(false);
+  } finally {
+    scene.dispose();
+    engine.dispose();
+  }
+});
+
+it('maps a local ground target back to the head angles, clamped at both stops', () => {
+  for (const yaw of [-179, -90, 0, 50, 179]) {
+    for (const tilt of [0, 21, 65]) {
+      const { aim } = floodlightPose(floodlightSettings({ yaw, tilt }));
+      expect(aim.y).toBeCloseTo(0);
+      const pose = aimFloodlight(aim.x, aim.z);
+      expect(pose.yaw).toBeCloseTo(yaw);
+      expect(pose.tilt).toBeCloseTo(tilt);
+    }
+  }
+  expect(aimFloodlight(0, 0).tilt).toBe(0);
+  expect(aimFloodlight(1000, 0)).toEqual({ yaw: 90, tilt: 65 });
+});
+
+it('points each shared post independently and keeps the visible lens aligned to its live beam', async () => {
+  const engine = new NullEngine();
+  const scene = new Scene(engine);
+  try {
+    const fixture = async (name: string) => {
+      const root = await placedStructure(blueprint(), name, scene);
+      const lens = root.getChildMeshes().find((m) => m.material?.metadata?.floodlight);
+      if (!lens) throw Error('Missing floodlight lens');
+      localGrowLight(root, lens);
+      const mount = mountFixture(root, name, FLOODLIGHT.id);
+      if (!mount || !(lens.material instanceof PBRMaterial))
+        throw Error('Missing floodlight mount');
+      return { root, lens, material: lens.material, mount };
+    };
+    const a = await fixture('a'),
+      b = await fixture('b');
+    expect(a.root.getChildMeshes().some((m) => m.isAnInstance && m.name.includes('_mast_'))).toBe(
+      true
+    );
+    expect(a.material).not.toBe(b.material);
+    const untouched = b.material.emissiveColor.clone();
+    a.root.rotation.y = -Math.PI / 4;
+    a.root.position.set(3, 1, -5);
+    const lights = districtLights(scene);
+    const levels = new Map([['a', { level: 0.25 }]]);
+    const frame = () => lights.frame(Vector3.Zero(), levels, 'a');
+    setGrowLights(a.root, 0.25);
+    for (const [yaw, tilt, color] of [
+      [87, 65, '#ff0066'],
+      [-32, 0, '#1090ff'],
+    ] as const) {
+      const options = floodlightSettings({ yaw, tilt, color, strength: 0.5 });
+      a.mount.point(options);
+      a.root.computeWorldMatrix(true);
+      a.lens.computeWorldMatrix(true);
+      frame();
+      const beam = lights.beams[0];
+      const tint = Color3.FromHexString(color).toLinearSpace();
+      expect(beam.diffuse.equals(tint)).toBe(true);
+      expect(a.material.emissiveColor.equals(tint)).toBe(true);
+      expect(a.material.emissiveIntensity).toBeCloseTo(2.4 * 0.25);
+      expect(beam.intensity).toBeCloseTo(290 * 0.25);
+      const axis = Vector3.TransformNormal(Vector3.Down(), a.lens.getWorldMatrix()).normalize();
+      expect(Vector3.Dot(beam.direction, axis)).toBeCloseTo(1);
+      const face = a.lens.getBoundingInfo().boundingBox.centerWorld.add(axis.scale(0.012));
+      expect(Vector3.Distance(face, beam.position)).toBeLessThan(0.001);
+      expect(b.material.emissiveColor.equals(untouched)).toBe(true);
+    }
+    a.mount.preview(0);
+    frame();
+    expect(lights.beams[0].intensity).toBe(0);
+    a.mount.preview();
+    frame();
+    expect(lights.beams[0].intensity).toBeCloseTo(290 * 0.25);
   } finally {
     scene.dispose();
     engine.dispose();
