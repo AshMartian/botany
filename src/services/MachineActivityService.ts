@@ -1,3 +1,5 @@
+import { quarryAtWorkface } from './QuarryView';
+import { quarryWorkKey, quarryWorkStrokes, type QuarryStroke } from '@/models/terrain/QuarryPlan';
 import { BackhoeSoilView } from './BackhoeSoilView';
 import { backhoeMotion, type ScoopContact } from '@/models/terrain/BackhoeMotion';
 import { productionAnimator } from './ProductionAnimation';
@@ -47,6 +49,10 @@ export function startMachineActivity(scene: Scene) {
     { progress: number; elapsed: number; key: string; rigId: number }
   >();
   const soils = new Map<string, BackhoeSoilView>();
+  const quarryCache = new Map<
+    string,
+    { key: string; progress: number; at: number; strokes: QuarryStroke[] | undefined }
+  >();
   const observer = scene.onBeforeRenderObservable.add(() => {
     if (scene.isDisposed || document.hidden || useAppStore().mapOpen) return;
     const data = toRaw(production.data);
@@ -140,33 +146,60 @@ export function startMachineActivity(scene: Scene) {
           pilotedExcavator.value !== site.id
         ) {
           const source = excavationSitePoint(site),
-            key = backhoeWorkKey(
-              site.id,
-              source,
-              activeOreFrame(),
-              backhoeHeading(site.rotation, unit.excavationPlan)
-            ),
-            index = Math.min(BACKHOE_STROKES - 1, data.excavation?.autoOrdinal[key] ?? 0);
-          const probe = backhoeStroke(
-            source,
-            backhoeHeading(site.rotation, unit.excavationPlan),
-            index,
-            source.y
-          );
+            quarry = unit.quarryPlan && quarryAtWorkface(unit.quarryPlan, source),
+            key = quarry
+              ? quarryWorkKey(quarry, source)
+              : backhoeWorkKey(
+                  site.id,
+                  source,
+                  activeOreFrame(),
+                  backhoeHeading(site.rotation, unit.excavationPlan)
+                ),
+            index = quarry
+              ? (data.excavation?.autoOrdinal[key] ?? 0)
+              : Math.min(BACKHOE_STROKES - 1, data.excavation?.autoOrdinal[key] ?? 0);
+          let quarryProbe: QuarryStroke | undefined;
+          if (quarry) {
+            let cached = quarryCache.get(site.id);
+            if (
+              !cached ||
+              cached.key !== key ||
+              cached.progress !== unit.progress ||
+              (!cached.strokes && performance.now() - cached.at > 1000)
+            ) {
+              const strokes = quarryWorkStrokes(quarry, source, (p) => {
+                const e = orePointToEngine({ x: p.x, y: 0, z: p.z });
+                return window.terrainManager?.sampleHeightAtEngine(e.x, e.z)?.y;
+              });
+              cached = { key, progress: unit.progress, at: performance.now(), strokes };
+              quarryCache.set(site.id, cached);
+            }
+            quarryProbe = cached.strokes?.[Math.min(index, (cached.strokes?.length ?? 1) - 1)];
+          }
+          const probe = quarry
+            ? quarryProbe
+            : backhoeStroke(
+                source,
+                backhoeHeading(site.rotation, unit.excavationPlan),
+                index,
+                source.y
+              );
           const savedScoop = unit.excavationScoop?.key === key ? unit.excavationScoop : undefined;
           if (!savedScoop) soils.get(site.id)?.clear();
-          if (probe) {
-            const point = orePointToEngine(probe.center),
+          if (probe || savedScoop) {
+            const point = orePointToEngine((probe ?? savedScoop!).center),
               top = window.terrainManager?.sampleHeightAtEngine(point.x, point.z)?.y;
             const stroke =
               top === undefined
                 ? undefined
-                : backhoeStroke(
-                    source,
-                    backhoeHeading(site.rotation, unit.excavationPlan),
-                    index,
-                    top
-                  );
+                : quarry
+                  ? quarryProbe
+                  : backhoeStroke(
+                      source,
+                      backhoeHeading(site.rotation, unit.excavationPlan),
+                      index,
+                      top
+                    );
             const targetStroke = stroke?.reachable ? stroke : savedScoop;
             if (
               targetStroke &&
@@ -203,13 +236,15 @@ export function startMachineActivity(scene: Scene) {
                 center: { x: number; y: number; z: number };
                 axis: { x: number; y: number; z: number };
                 radius: number;
+                floorY?: number;
+                drag?: { x: number; y: number; z: number };
               }): ScoopContact => {
                 const point = (direction: number) =>
                   Vector3.TransformCoordinates(
                     orePointToEngine({
-                      x: cut.center.x + direction * cut.axis.x,
-                      y: cut.center.y - cut.radius,
-                      z: cut.center.z + direction * cut.axis.z,
+                      x: cut.center.x + direction * (cut.drag ?? cut.axis).x,
+                      y: cut.floorY ?? cut.center.y - cut.radius,
+                      z: cut.center.z + direction * (cut.drag ?? cut.axis).z,
                     }),
                     inverse
                   );
@@ -264,6 +299,7 @@ export function startMachineActivity(scene: Scene) {
     for (const id of oreCursors.keys())
       if (!live.has(id)) {
         oreCursors.delete(id);
+        quarryCache.delete(id);
         clocks.delete(id);
         soils.get(id)?.dispose();
         soils.delete(id);
@@ -278,6 +314,7 @@ export function startMachineActivity(scene: Scene) {
     clocks.clear();
     for (const soil of soils.values()) soil.dispose();
     soils.clear();
+    quarryCache.clear();
   };
   scene.onDisposeObservable.addOnce(stop);
   return stop;

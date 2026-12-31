@@ -11,14 +11,15 @@
         Drag any mouse button to look · Left click to use the crosshair
       </div>
       <BorerCab v-if="boring" />
-      <WorldBuild v-if="worldBuilding && !isLoading" />
+      <QuarryEditor v-if="quarryEditing && !isLoading" />
+      <WorldBuild v-else-if="worldBuilding && !isLoading" />
       <TopBar v-show="!inspecting && !journalOpen" />
       <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
       <RewardFlare v-if="!isLoading && !placing" />
       <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
       <WaterSurveyOverlay v-if="!isLoading && !boring" />
       <QuestJournal />
-      <GameNotifications v-if="!isLoading" :defer="boring || placementActive" />
+      <GameNotifications v-if="!isLoading" :defer="boring || placing" />
       <MenuLevel />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -149,6 +150,7 @@ import { useGuidanceStore } from '@/stores/guidanceStore';
 import BorerCab from '@/views/gui/BorerCab.vue';
 import { useBorerStore } from '@/stores/borerStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
+import QuarryEditor from '@/views/gui/QuarryEditor.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import PerformancePanel from '@/views/gui/PerformancePanel.vue';
 import MenuLevel from '@/views/gui/MenuLevel.vue';
@@ -215,6 +217,7 @@ export default defineComponent({
     inventoryOpen() {
       return useInventoryStore().isOpen;
     },
+    quarryEditing() { return !!useBuildingStore().worldBuild?.quarryId; },
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
     },
@@ -254,6 +257,7 @@ export default defineComponent({
     ReleaseNotice,
     BorerCab,
     WorldBuild,
+    QuarryEditor,
     MobileJoystick,
     TopBar,
     GuidanceHud,

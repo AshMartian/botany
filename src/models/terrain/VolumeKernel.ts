@@ -177,6 +177,24 @@ function brushShape(brush: VolumeBrush): Manifold {
     }
   };
   if (!brush.axis) return roughen(Solid.sphere(brush.radius, 32), false);
+  if (brush.quarryColumn) {
+    const slope = brush.floorSlope ?? { x: 0, z: 0 },
+      height = brush.axis.y;
+    const pad = brush.radius * Math.hypot(slope.x, slope.z);
+    const cylinder = Solid.cylinder(2 * height + pad, brush.radius, brush.radius, 32, true);
+    let vertical: Manifold | undefined, rotated: Manifold | undefined;
+    try {
+      rotated = cylinder.rotate([-90, 0, 0]);
+      vertical = rotated.translate([0, -pad / 2, 0]);
+      return pad > 1e-9
+        ? vertical.trimByPlane([-slope.x, 1, -slope.z], -height / Math.hypot(slope.x, 1, slope.z))
+        : vertical.translate([0, 0, 0]);
+    } finally {
+      cylinder.delete();
+      vertical?.delete();
+      rotated?.delete();
+    }
+  }
   const { x, y, z } = brush.axis;
   const cylinder = roughen(
     Solid.cylinder(2 * Math.hypot(x, y, z), brush.radius, brush.radius, 32, true),

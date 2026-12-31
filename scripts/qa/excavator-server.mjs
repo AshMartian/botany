@@ -15,7 +15,7 @@ async function main() {
         },
       },
     ],
-    server: { host: '127.0.0.1', port: 4388, strictPort: true },
+    server: { host: '127.0.0.1', port: Number(process.env.EXCAVATOR_QA_PORT || 4388), strictPort: true },
   });
   await server.listen();
   for (const signal of ['SIGINT', 'SIGTERM'])
