@@ -148,7 +148,7 @@ test('launch, pan and land from the keyboard without losing a placement', async 
   expect((await state(page)).aim).toEqual(initial.aim);
   await fundDesign(page, 'water_extractor_01');
   await chooseStructure(page, 'water_extractor_01');
-  await expect(page.getByTestId('placement-survey')).toContainText('No surveyed cells in reach');
+  await expect(page.getByTestId('placement-survey')).toContainText('Scan nearby ground for water.');
   const atPump = await state(page);
   await chooseWorldTool(page, 'Craft');
   await page.getByRole('searchbox').fill('wire');
@@ -209,7 +209,7 @@ test.describe('touch navigation', () => {
     await spawn(page);
     await fundDesign(page, 'replicator_01');
     await launchByTouch(page);
-    await page.getByTestId('build-blueprint-replicator_01').tap();
+    await chooseStructure(page, 'replicator_01');
     await expect(page.getByTestId('world-footprint')).toBeVisible();
     const move = async (
       type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel',

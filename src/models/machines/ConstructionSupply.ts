@@ -337,7 +337,9 @@ export function constructionSupply(
       issues.push(
         'For ' +
           title(item) +
-          ', use a Replicator or connect the buffer to an enabled ' +
+          (recipe.requiresBuildingId === 'refinery_01'
+            ? ', use a Refinery or an enabled '
+            : ', use a Replicator or connect the buffer to an enabled ') +
           bayCatalog[kind].name +
           '.'
       );

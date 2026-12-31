@@ -180,6 +180,7 @@ test('shovel-first crafting, physical held excavation and paid scanner readouts'
     auger: { ok: false, reason: 'Requires colony level 3.' },
   });
   await expect(page.getByTestId('craft-button-craft_shovel')).toBeEnabled();
+  await page.getByTestId('recipe-card-craft_shovel').hover();
   await page.getByTestId('craft-button-craft_shovel').click();
   await expect
     .poll(() =>

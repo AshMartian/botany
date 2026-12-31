@@ -598,6 +598,7 @@ test('rename a paid building and review dismantling without spending or losing t
       await pack.addItem(pack.currentPlayerId, pack.createItemFromId('regolith', 6));
     });
     await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
+    await page.getByTestId('blueprint-replicator_01').tap();
     await page.getByTestId('build-blueprint-replicator_01').tap();
     await page.getByTestId('world-place').tap();
     await page.getByTestId('open-inspector').tap();

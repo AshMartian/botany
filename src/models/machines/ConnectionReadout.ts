@@ -5,7 +5,7 @@ import { gasPipe, gases } from './PipeMedia';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
 import { lineTools, type SiteLine } from '@/models/building/SitePlan';
 import { getItemDisplayName as item } from '@/models/inventory/ItemIconRegistry';
-import type { FlowContext, Reading, RouteReading } from './AutomationFlow';
+import { missingInputs, type FlowContext, type Reading, type RouteReading } from './AutomationFlow';
 import { bayCatalog, inletLimit, type FactoryBelt } from './FactoryBays';
 import { beltKey, BATTERY_KWH } from './FactoryEnergy';
 import {
@@ -70,6 +70,7 @@ export function blockedFlowHint(
   const fix = endpoint ? 'Enable ' + endpoint + '.' : stopped.detail;
   return {
     issueId: issue.id,
+    missing: missingInputs(signal),
     label: line ? issue.title + ' · ' + signal.label : signal.label,
     context: line ? issue.endpoints : cause ? cause.title + ' · ' + stopped.label : undefined,
     detail: fix !== signal.label ? fix : '',

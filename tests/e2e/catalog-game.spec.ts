@@ -1,3 +1,4 @@
+import { captureUi } from './helpers/uiAudit';
 import { expect, test } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import { fundDesign } from './helpers/construction';
@@ -35,7 +36,7 @@ for (const screen of [
       // Funding this layout fixture completes the gather objective. Dismiss its
       // ordinary notice before collecting unobscured catalog captures.
       const fixtureNotice = page.getByRole('button', {
-        name: 'Dismiss Quest complete',
+        name: /^Dismiss (Quest complete|\d+ objectives complete)$/,
         exact: true,
       });
       await expect(fixtureNotice.first()).toBeVisible();
@@ -103,8 +104,17 @@ for (const screen of [
         .toBeLessThanOrEqual(1);
       const tile = market.getByTestId('blueprint-storage_depot_01');
       await tile.scrollIntoViewIfNeeded();
+      const buildStorage = market.getByTestId('build-blueprint-storage_depot_01');
+      await expect(buildStorage).toBeHidden();
+      await captureUi(page, info, 'structure-entry.png');
       if (screen.touch) await tile.tap({ position: { x: 8, y: 8 } });
-      else await tile.focus();
+      else {
+        await tile.hover();
+        await expect(buildStorage).toBeVisible();
+        await page.mouse.move(1, 1);
+        await expect(buildStorage).toBeHidden();
+        await tile.focus();
+      }
       const popover = page.getByRole('dialog', { name: 'Storage Zone', exact: true });
       await expect(popover).toBeVisible();
       await expect(page.getByTestId('blueprint-cost')).toHaveAttribute(
@@ -131,6 +141,20 @@ for (const screen of [
           );
         })
         .toBe(true);
+      if (screen.width >= 800) {
+        await expect(popover).toHaveAttribute('data-placement', 'dock-left');
+        const frame = await market.locator('..').boundingBox();
+        const panel = await popover.boundingBox();
+        expect(panel!.x + panel!.width).toBeLessThanOrEqual(frame!.x - 7);
+      }
+      await expect(buildStorage).toBeVisible();
+      await expect(popover).toContainText('For Iron, use a Refinery');
+      const art = await tile.locator('.stage').boundingBox();
+      const button = await buildStorage.boundingBox();
+      expect(button!.y).toBeGreaterThanOrEqual(art!.y + art!.height - 1);
+      await expect(tile.locator('.caption')).toBeHidden();
+      await measureBuild('storage_depot_01', 'Storage Zone');
+      await captureUi(page, info, 'structure-details.png');
       const a = await tile.boundingBox(),
         p = await popover.boundingBox();
       if (!a || !p) throw Error('Missing catalog geometry');
@@ -146,6 +170,11 @@ for (const screen of [
         ).toBeFocused();
         await page.keyboard.press('Shift+Tab');
         await expect(tile).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(buildStorage).toBeFocused();
+        await page.waitForTimeout(500); // longer than the hover-to-panel grace period
+        await expect(buildStorage).toBeFocused();
+        await page.keyboard.press('Shift+Tab');
       }
       // Follow an actual missing construction input without opening a second dialog.
       const ironRow = popover.getByRole('button', { name: 'How to make Iron', exact: true });
@@ -331,9 +360,9 @@ for (const screen of [
       await page.keyboard.press('Escape');
       await expect(popover).toHaveCount(0);
       await expect(tile).toBeFocused();
+      await captureUi(page, info, 'structure-return.png');
       await expect(market).toBeVisible();
       expect(await stock()).toEqual(before);
-      await measureBuild('storage_depot_01', 'Storage Zone');
       if (!screen.touch) {
         // A pinned inspection can be dismissed normally and must not disable later hover.
         await tile.click({ position: { x: 8, y: 8 } });

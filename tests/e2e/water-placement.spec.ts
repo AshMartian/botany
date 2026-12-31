@@ -49,7 +49,7 @@ test('ice overlay tracks live stock and a funded tank explains its blocked footp
   await page.touchscreen.tap(143, 248);
   await expect(build).toBeEnabled();
   await expect(ring).toContainText('Ready');
-  await expect(world.getByTestId('placement-survey')).toContainText('No surveyed cells in reach');
+  await expect(world.getByTestId('placement-survey')).toContainText('Scan nearby ground for water.');
   await expect(map).toContainText('Buried ice');
   await expect(world.locator('.ice-reading').first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('ice-map.png') });

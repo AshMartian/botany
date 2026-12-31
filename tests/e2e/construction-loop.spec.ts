@@ -80,12 +80,15 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
     await page.locator('#canvas').focus();
     await page.keyboard.press('b');
   }
+  const tile = byId('blueprint-replicator_01');
+  if (hasTouch) await hit(tile);
+  else await tile.hover();
   await hit(byId('build-blueprint-replicator_01'));
   await expect(build).toBeEnabled();
   await captureUi(page, info, 'preview.png');
   await hit(build);
   await expect(receipt).toBeVisible();
-  expect(await counter.count()).toBe((hasTouch ? 3 : 2) + navigationTaps);
+  expect(await counter.count()).toBe((hasTouch ? 4 : 2) + navigationTaps);
   const first = await state(page);
   expect(first.stock).toBe(6);
   expect(first.sites).toHaveLength(1);
@@ -162,6 +165,9 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await expect.poll(() => state(page)).toEqual(moved);
   if (hasTouch) await hit(undo);
   else {
+    // Undo returns to the site receipt. Reopen the processor before testing key ownership.
+    await hit(action('Inspect'));
+    if (!(await recipe.isVisible())) await hit(world.getByRole('tab', { name: 'Operate', exact: true }));
     await recipe.click();
     await expect(recipe).toHaveAttribute('aria-expanded', 'true');
     const prevented = await recipe.evaluate((control) => {
@@ -172,7 +178,7 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
     expect(prevented).toBe(false);
     expect(await state(page)).toEqual(moved);
     await page.keyboard.press('Escape');
-    await move.focus();
+    await undo.focus();
     await page.keyboard.press('Control+z');
   }
   await expect.poll(() => state(page)).toEqual(first);

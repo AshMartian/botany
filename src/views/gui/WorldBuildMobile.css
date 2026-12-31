@@ -333,8 +333,12 @@
     padding-block: 0;
   }
   #level .world .command-panel > .survey {
-    margin: 2px 8px;
+    margin: 0 8px;
     gap: 0;
+  }
+  /* Prioritize the site survey and material controls above the fixed actions. */
+  #level .world .command-panel:not(.expanded) > .survey b + span {
+    display: none;
   }
   #level .world .command-panel .supply-toggle {
     font-size: 12px;

@@ -80,7 +80,10 @@ test('water menus and extractor placement show only recorded survey cells', asyn
     b.isPlacing = true;
     b.selectedBlueprintId = 'water_extractor_01';
   });
-  await expect(page.getByTestId('water-survey-legend')).toBeVisible();
+  // The drone already renders an interactive ice key. Keep a single legend
+  // above the surveyed cells and the real extractor intake outline.
+  await expect(page.getByTestId('ice-map')).toBeVisible();
+  await expect(page.getByTestId('water-survey-legend')).toBeHidden();
   await page.waitForFunction(
     () => !!(window as any).scene.getMeshByName('Extractor intake extent')
   );

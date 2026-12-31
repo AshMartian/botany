@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watchPostEffect } from 'vue';
 import type { blockedFlowHint } from '@/models/machines/ConnectionReadout';
+import FlowShortage from './FlowShortage.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const props = defineProps<{
@@ -76,11 +77,18 @@ watchPostEffect(() => {
   <div ref="panel" id="drone-blockage" role="tooltip" :data-target="target">
     <strong>
       <WorldBuildIcon name="warning" />
-      {{ summaryShown ? hint.context || hint.detail || hint.label : hint.label }}
+      <FlowShortage v-if="hint.missing" :label="hint.label" :missing="hint.missing" />
+      <template v-else>{{
+        summaryShown ? hint.context || hint.detail || hint.label : hint.label
+      }}</template>
       <small v-if="hint.more">+{{ hint.more }} more</small>
     </strong>
-    <div v-if="hint.context && !summaryShown" class="context">{{ hint.context }}</div>
-    <div v-if="hint.detail && (!summaryShown || hint.context)">{{ hint.detail }}</div>
+    <div v-if="hint.context && (!summaryShown || hint.missing)" class="context">
+      {{ hint.context }}
+    </div>
+    <div v-if="hint.detail && (!summaryShown || hint.missing || hint.context)">
+      {{ hint.detail }}
+    </div>
   </div>
 </template>
 <style scoped>

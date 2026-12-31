@@ -1,8 +1,8 @@
 <template>
   <div
-    v-if="legend"
+    v-if="legend && !(building && placingExtractor)"
     class="water-legend"
-    :class="{ field: !building, intake: building && placingExtractor }"
+    :class="{ field: !building }"
     data-testid="water-survey-legend"
   >
     <template v-if="placingExtractor">Intake outline</template>
@@ -346,19 +346,6 @@ watch(
     top: calc(max(8px, env(safe-area-inset-top)) + 138px);
     width: max-content;
     max-width: calc(100vw - 40px);
-  }
-}
-@media (orientation: landscape) and (max-width: 950px) {
-  .water-legend.intake {
-    left: 40%;
-  }
-}
-@media (orientation: landscape) and (max-width: 760px),
-  (orientation: portrait) and (max-width: 580px) {
-  .water-legend.intake {
-    top: calc(max(6px, env(safe-area-inset-top)) + 172px);
-    left: max(8px, env(safe-area-inset-left));
-    transform: none;
   }
 }
 .water-legend span + span {
