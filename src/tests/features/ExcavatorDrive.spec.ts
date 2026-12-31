@@ -112,17 +112,17 @@ it('requires a stable footprint and intact supporting column even above a tunnel
   expect(deploymentIssue({ ...p, x: 5 }, road(), state)).toBe('');
 });
 
-it('keeps disconnected, inactive freight stops and cleared work orders as prerequisites', () => {
+it('preserves connected home freight and ore orders during local movement', () => {
   const state = newProduction();
   const unit = unitFor(state, rig.id);
   unit.stock.regolith = 32;
   expect(driveIssue(rig, state)).toBe('');
   unit.oreDepositId = 'vein';
-  expect(driveIssue(rig, state)).toContain('order');
+  expect(driveIssue(rig, state)).toBe('');
   delete unit.oreDepositId;
   const truck = unitFor(state, 'truck');
   truck.manualRoute = { sourceId: rig.id, destinationId: 'depot', itemId: 'regolith' };
-  expect(driveIssue(rig, state)).toContain('Terr-D');
+  expect(driveIssue(rig, state)).toBe('');
   delete truck.manualRoute;
   state.lines = [
     {
@@ -139,7 +139,9 @@ it('keeps disconnected, inactive freight stops and cleared work orders as prereq
       progress: 0,
     },
   ];
-  expect(driveIssue(rig, state)).toContain('Disconnect');
+  expect(driveIssue(rig, state)).toBe('');
+  unit.drill = { phase: 'return', travel: 1, item: 'iron_ore' };
+  expect(driveIssue(rig,state)).toContain('return home');
 });
 
 it('writes a single anchor after validation and never restores a removed or stale rig', async () => {

@@ -1,3 +1,4 @@
+import '@testing-library/jest-dom';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -79,7 +80,7 @@ it('points from a locked Terr-C dock to the next workshop quest, with no early i
   useBuildingStore().placedBuildings.push(dock);
   useColonyStore().data.xp = levelStart(4);
   const gui = render(BorerPanel, { props: { siteId: 'dock' } });
-  await fireEvent.click(gui.getByRole('button', { name: /TBM-1 · Tunnel borer/ }));
+  await fireEvent.click(gui.getByRole('button', { name: /Tunnel borer/ }));
   expect(gui.queryByTestId('borer-install')).toBeNull();
   const link = gui.getByTestId('borer-project');
   expect(link.textContent).toContain('0 / 8');
@@ -135,4 +136,33 @@ it('clears the previous vein when a kit comes back to the dock', async () => {
   delete s.units.dock.borer;
   await nextTick();
   expect(picker().value).toBe('');
+});
+
+it('persists installed tunnel targets immediately, skips same choice and restores a failed choice', async () => {
+  const { vi } = await import('vitest');
+  const { newBorer } = await import('@/models/machines/Borer');
+  const { candidatesNear, discoverOre, newOreState } = await import('@/models/terrain/UndergroundOre');
+  const { useBorerStore } = await import('@/stores/borerStore');
+  const dock = { ...site, id: 'dock', blueprintId: 'excavator_01' };
+  useBuildingStore().placedBuildings.push(dock);
+  const p = useProductionStore(), cab = useBorerStore();
+  const ore = candidatesNear({x:12,y:0,z:12},48,()=>0).filter(d => Math.hypot(d.center.x,d.center.z)<90).slice(0,2);
+  p.data.ore = discoverOre(newOreState(),ore);
+  unitFor(p.data,'dock').borer = newBorer(dock.position,0);
+  const save = vi.spyOn(cab,'setTarget').mockImplementation(async(id,target)=>{p.data.units[id].borer!.targetId=target||undefined;return true;});
+  const panel=render(BorerPanel,{props:{siteId:'dock',embedded:true}});
+  const picker=panel.getByTestId('borer-target') as HTMLSelectElement;
+  await fireEvent.update(picker,ore[0].id);
+  expect(p.data.units.dock.borer?.targetId).toBe(ore[0].id);
+  expect(save).toHaveBeenCalledTimes(1);
+  await fireEvent.change(picker);
+  expect(save).toHaveBeenCalledTimes(1);
+  save.mockImplementationOnce(async()=>{cab.message='Target save failed · retry';return false;});
+  await fireEvent.update(picker,ore[1].id);
+  expect(picker.value).toBe(ore[0].id);
+  expect(p.data.units.dock.borer?.targetId).toBe(ore[0].id);
+  expect(panel.queryByTestId('borer-save-target')).toBeNull();
+  expect(panel.getByTestId('borer-truck')).toBeVisible();
+  expect(panel.getByTestId('borer-store')).toBeVisible();
+  save.mockRestore();
 });

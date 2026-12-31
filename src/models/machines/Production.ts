@@ -1,3 +1,10 @@
+import {
+  advanceTerrCLocal,
+  holdTerrCOutput,
+  terrCWorkSite,
+  validTerrCLocal,
+  type TerrCLocal,
+} from './TerrCLocal';
 import { METHANE_GENERATOR, generatorRoom, methaneStatus } from '@/models/machines/MethaneGenerator';
 import { validSoyTray, type SoyTray } from '../biology/Soy';
 import { quarryPlanIssue, type QuarryPlan } from '@/models/terrain/QuarryPlan';
@@ -206,6 +213,7 @@ export interface ProductionNavigation {
   excavate?: (site: ProductionSite, state: ProductionState) => boolean | ExcavationWorkResult;
   /** Terrain-backed live simulations move the rig to the shaft and home. */
   mobileDrill?: true;
+  localRigGround?: (height: number) => GroundEnvironment;
   mineOre?: (
     site: ProductionSite,
     state: ProductionState
@@ -256,6 +264,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   oreDepositId?: string;
   oreCursor?: number;
   drill?: OreDrill;
+  terrC?: TerrCLocal;
   oreCursorFrame?: 'raster' | 'north' | 'south';
   oreCursors?: Partial<Record<'raster' | 'north' | 'south', number>>;
   maintenanceTarget?: string;
@@ -462,11 +471,13 @@ function advanceOrder(
     }
   }
   const recovery = recoverSoil(recipe.id, unit.residue);
-  const outputs = Object.entries(recovery?.outputs ?? recipeOutputs(recipe)).map(([id, quantity]) => ({
-    id,
-    quantity,
-    paths: index === undefined ? undefined : outputPaths(unit, index, id),
-  }));
+  const outputs = Object.entries(recovery?.outputs ?? recipeOutputs(recipe)).map(
+    ([id, quantity]) => ({
+      id,
+      quantity,
+      paths: index === undefined ? undefined : outputPaths(unit, index, id),
+    })
+  );
   if (outputs.some((o) => o.paths && !o.paths.length)) {
     order.status = 'Waiting for output belt';
     return;
@@ -633,7 +644,7 @@ export function advanceProduction(
       ((SERVICE_POWER_KW * 1000) / 3600) * Math.max(0, Math.min(1, power(live.get(p.id)!))),
     ])
   );
-  for (const site of [...sites].sort(
+  for (let site of [...sites].sort(
     (a, b) =>
       Number(a.blueprintId === 'rover_pad_01') - Number(b.blueprintId === 'rover_pad_01') ||
       a.id.localeCompare(b.id)
@@ -666,6 +677,18 @@ export function advanceProduction(
       continue;
     }
     const efficiency = Math.max(0, Math.min(1, power(site))) * conditionFactor(unit.condition);
+    if (site.blueprintId === 'excavator_01' && unit.terrC) {
+      if (!efficiency) {
+        unit.status = 'Restore power to Terr-C';
+        continue;
+      }
+      if (navigation?.drivingId === site.id) continue;
+      const trip = advanceTerrCLocal(site, state, unit, navigation, live, efficiency, bufferCapacity('excavator_01'));
+      if (trip.unloaded) storeOutput(unit, trip.unloaded, 1);
+      if (trip.busy) continue;
+      site = terrCWorkSite(site, unit, navigation?.engineOrigin ?? origin);
+    }
+
     // The powered launch dock lends its motor to TBM-1. Never run a
     // surface backhoe cycle in parallel or pay out both kinds of excavation.
     if (site.blueprintId === 'excavator_01' && unit.borer) {
@@ -948,9 +971,13 @@ export function advanceProduction(
         itemId,
         // Preserve climate gating and cap manual storage-target pickups.
         pickupLimit:
-          destination && planetIndustry(destination.blueprintId) && atTarget?.(destination.blueprintId)
+          destination &&
+          planetIndustry(destination.blueprintId) &&
+          atTarget?.(destination.blueprintId)
             ? 0
-            : unit.autopilot ? unit.dispatchQuantity : manualGoalLimit(state, unit),
+            : unit.autopilot
+              ? unit.dispatchQuantity
+              : manualGoalLimit(state, unit),
       };
       // Check the second leg before taking physical custody. A truck can
       // choose a different job while empty, never with a load on board.
@@ -984,8 +1011,7 @@ export function advanceProduction(
       if (delivered) {
         recordQuarryDelivery(state, site.id, unit);
         finishAutoDelivery(unit);
-      }
-      else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
+      } else if (dispatch && !unit.sourceId) unit.status = unit.dispatchReason;
       else if (dispatch && !unit.cargo && motion?.phase === 'to-source' && !motion.path.length)
         deferPickup(unit, unit.status ?? 'Pickup blocked');
       state.hauled += delivered;
@@ -1020,7 +1046,7 @@ export function advanceProduction(
         unit.drill.phase = 'return';
         const unloaded = advanceDrill(site, state, unit, navigation, efficiency, live);
         if (unloaded) {
-          storeOutput(unit, unloaded, 1);
+          if (!holdTerrCOutput(unit, unloaded)) storeOutput(unit, unloaded, 1);
           wear(unit, 100 / 720);
           advanceOreTarget(site, state.ore, unit);
         }
@@ -1048,7 +1074,8 @@ export function advanceProduction(
         const beforeSpent = deposit.spent;
         const result = navigation?.mineOre?.(site, state);
         unit.status = result?.status ?? 'Ore workface unavailable · waiting for terrain';
-        if (control) control.result = { status: unit.status, credited: !!result?.itemId };
+        if (control) control.result = { status: unit.status, credited: !!result?.itemId, pending: result?.pending };
+        if (result?.pending) { unit.progress = ORE_CYCLE_SECONDS; continue; }
         unit.progress = 0;
         if (result?.itemId) {
           if (
@@ -1057,7 +1084,7 @@ export function advanceProduction(
             state.ore?.deposits[deposit.id]?.spent !== beforeSpent + 1
           )
             throw new Error('Ore output requires one committed reserve debit.');
-          storeOutput(unit, result.itemId, 1);
+          if (!holdTerrCOutput(unit, result.itemId)) storeOutput(unit, result.itemId, 1);
           wear(unit, 100 / 720);
           advanceOreTarget(site, state.ore, unit);
         }
@@ -1070,7 +1097,7 @@ export function advanceProduction(
       if (site.blueprintId === 'excavator_01' && unit.oreDepositId) {
         const unloaded = advanceDrill(site, state, unit, navigation, efficiency, live);
         if (unloaded) {
-          storeOutput(unit, unloaded, 1);
+          if (!holdTerrCOutput(unit, unloaded)) storeOutput(unit, unloaded, 1);
           wear(unit, 100 / 720);
           advanceOreTarget(site, state.ore, unit);
         }
@@ -1157,7 +1184,8 @@ export function advanceProduction(
         kind === 'regolith' && splitGround(state.biology, worldPosition(site, origin), 1).soil
           ? 'soil'
           : kind!;
-      storeOutput(unit, output, 1);
+      if (site.blueprintId !== 'excavator_01' || !holdTerrCOutput(unit, output))
+        storeOutput(unit, output, 1);
       wear(unit, 100 / 720);
       const ledger = kind === 'regolith' ? state.groundSpent : polar;
       if (resourceKey) ledger[resourceKey] = (ledger[resourceKey] ?? 0) + 1;
@@ -1391,6 +1419,12 @@ export function restoreProduction(value: unknown): ProductionState {
       (!Number.isSafeInteger(unit.oreCursor) || unit.oreCursor < 0 || unit.oreCursor > 512)
     )
       throw new Error('Invalid ore work cursor.');
+    if (
+      unit.terrC !== undefined &&
+      (!validTerrCLocal(unit.terrC) || !!unit.borer ||
+        (unit.terrC.cargo !== undefined && !productionItemIds().includes(unit.terrC.cargo)))
+    )
+      throw new Error('Invalid Terr-C local trip. Cargo and home retained for recovery.');
     if (unit.drill !== undefined && !validDrill(unit, state.ore, drillLoads))
       throw new Error('Invalid Terr-C drill or ore load. Saved stock retained for recovery.');
     if (

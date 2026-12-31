@@ -32,7 +32,7 @@
           </button>
         </div>
       </div>
-      <p class="home-hint">Your structures and terrain changes are saved on this device.</p>
+      <p class="home-hint">Solo saves stay on this device. Shared colonies save on Ashbox.</p>
     </div>
     <footer>
       <div><b>01 / SURVEY</b><span>Find your place on Mars.</span></div>

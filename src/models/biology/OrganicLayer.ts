@@ -132,13 +132,7 @@ export class Layer {
     const tip = this.point(center, hex, 0.41);
     for (let j = 0; j < n; j++) this.indices.push(first + j, first + ((j + 1) % n), tip);
   }
-  finish(
-    root: TransformNode,
-    name: string,
-    kind: 'wood' | 'leaf' | 'frond' | 'glass' | 'gold' | 'sap' | 'film' | 'tissue' | 'glow'
-  ) {
-    const scene = root.getScene();
-    const mesh = new Mesh(name + '_' + kind, scene);
+  vertexData() {
     const data = new VertexData();
     const normals: number[] = [];
     const p = this.positions;
@@ -167,7 +161,16 @@ export class Layer {
     data.indices = this.indices;
     data.uvs = this.relief ? this.reliefUVs() : this.uvs;
     data.colors = this.colors;
-    data.applyToMesh(mesh);
+    return data;
+  }
+  finish(
+    root: TransformNode,
+    name: string,
+    kind: 'wood' | 'leaf' | 'frond' | 'glass' | 'gold' | 'sap' | 'film' | 'tissue' | 'glow'
+  ) {
+    const scene = root.getScene();
+    const mesh = new Mesh(name + '_' + kind, scene);
+    this.vertexData().applyToMesh(mesh);
     const material = new PBRMaterial(mesh.name + '_surface', scene);
     if (this.relief) new TissueUVs(material);
     material.albedoColor = Color3.White();

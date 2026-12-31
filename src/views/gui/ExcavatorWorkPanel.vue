@@ -1,5 +1,4 @@
 <template>
-  <BorerPanel v-if="site" :key="site.id" :site-id="site.id" />
   <MachineJobPanel
     v-if="site && !unit?.borer"
     data-testid="excavator-work-panel"
@@ -28,6 +27,7 @@
         {{ selectedOre.distance?.toFixed(1) }} m away · {{ selectedOre.burialDepth.toFixed(1) }} m
         deep
       </p>
+      <p v-if="rows.length" class="ore-overlay-key">Terrain outlines: cyan selected · amber in reach · gray out of reach. Blue ring: home.</p>
       <p v-if="targetHint" data-testid="excavator-target-hint">{{ targetHint }}</p>
       <div v-if="selectedOre?.assignable || !props.siteId" class="target-actions">
         <button
@@ -103,7 +103,7 @@ import { computed, ref, watch } from 'vue';
 import { backhoeYaw, rubbleWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { activeOreFrame } from '@/models/terrain/OreCoordinates';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
-import BorerPanel from './BorerPanel.vue';
+
 import MachineJobPanel from './MachineJobPanel.vue';
 import IconSelect, { type IconSelectOption, type IconSelectValue } from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
@@ -115,6 +115,8 @@ import { useProductionStore } from '@/stores/productionStore';
 import { bufferCapacity, stockSize } from '@/models/machines/Production';
 import { oreItemName, oreTargetHint } from '@/models/machines/OreSurveyPresentation';
 import { drillOrigin, groupedOreTargets } from '@/models/machines/OreTargets';
+import { terrCWorkSite } from '@/models/machines/TerrCLocal';
+import WorldManager from '@/models/terrain/WorldManager';
 import { markOreSurface, useKnownOre } from './useOreSurvey';
 import { requestMachineSection } from './hubNavigation';
 const machines = useMachineStore(),
@@ -140,7 +142,11 @@ const rubbleCredit = computed(() =>
       ] ?? 0)
     : 0
 );
-const rows = useKnownOre(() => (site.value ? drillOrigin(site.value) : null));
+const rows = useKnownOre(() =>
+  site.value
+    ? drillOrigin(terrCWorkSite(site.value, unit.value, WorldManager.getSpatialOrigin()))
+    : null
+);
 const mode = ref<'quarry' | 'tunnel'>('quarry'),
   yaw = ref(0),
   pitch = ref(25),
@@ -216,10 +222,10 @@ const targetOptions = computed<IconSelectOption[]>(() => [
       ? remaining +
         ' left · ' +
         count +
-        (count === 1 ? ' reachable vein' : ' reachable veins') +
+        (count === 1 ? ' vein in range' : ' veins in range') +
         restartHint(itemId)
       : target.state === 'exhausted'
-        ? '0 left · 0 reachable veins'
+        ? '0 left · 0 veins in range'
         : 'No veins in reach · 6–24 m',
   })),
 ]);
@@ -237,7 +243,7 @@ const targetHint = computed(() => {
   if (!savedTarget.value) return !rows.value.length ? 'Find ore with a Portable Scanner.' : '';
   if (!selectedOre.value)
     return savedOre.value
-      ? 'Choose a reachable ' + oreItemName(savedOre.value.deposit.itemId) + ' vein.'
+      ? 'Choose another ' + oreItemName(savedOre.value.deposit.itemId) + ' vein in range.'
       : 'Choose another resource or scan nearby.';
   if (selectedOre.value.state === 'exhausted') return 'Switch resources or scan nearby.';
   if (!selectedOre.value.assignable) return oreTargetHint(selectedOre.value);

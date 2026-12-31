@@ -84,7 +84,8 @@ export function quarryReserve(
     return vein && veinReserve(vein);
   }
   if (unit?.excavationPlan?.mode === 'tunnel') return;
-  return { itemId: 'regolith', ...groundDeposit(site, state.groundSpent, state.groundCapacity) };
+  const working = unit?.terrC ? { ...site, globalPosition: unit.terrC.work } : site;
+  return { itemId: 'regolith', ...groundDeposit(working, state.groundSpent, state.groundCapacity) };
 }
 
 function height(ground: GroundEnvironment, p: Point2): number | null {

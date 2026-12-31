@@ -35,11 +35,13 @@ const buildings = useBuildingStore(),
   production = useProductionStore(),
   machines = useMachineStore();
 const site = buildings.placedBuildings.find((s) => s.id === buildings.worldBuild?.quarryId)!;
-const source = excavationSitePoint(site);
+const home = excavationSitePoint(site);
+const work = production.data.units[site.id]?.terrC?.work;
+const source = work ? excavationSitePoint({ ...site, globalPosition: work }) : home;
 const saved = production.data.units[site.id]?.quarryPlan;
 const existing = saved && quarryAtWorkface(toRaw(saved), source);
-const base = existing?.base ?? { x: source.x, y: source.y, z: source.z };
-const surfaceY = existing?.surfaceY ?? source.y;
+const base = existing?.base ?? { x: home.x, y: home.y, z: home.z };
+const surfaceY = existing?.surfaceY ?? home.y;
 const heading = ((existing?.yaw ?? (backhoeYaw(site.rotation) * 180) / Math.PI) * Math.PI) / 180;
 const initial =
   existing?.opening ??

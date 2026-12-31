@@ -19,7 +19,7 @@ const production = useProductionStore(),
 const unit = computed(() => production.data.units[props.site.id]);
 const ground = computed(() =>
   groundDeposit(
-    props.site,
+    unit.value?.terrC ? { ...props.site, globalPosition: unit.value.terrC.work } : props.site,
     production.data.groundSpent,
     production.data.groundCapacity,
     production.data.groundAliases

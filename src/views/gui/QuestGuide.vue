@@ -123,7 +123,7 @@ function openTank() {
 }
 const hasPlan = computed(
   () =>
-    !!plan.value &&
+    !existingWorkshop.value && !!plan.value &&
     (plan.value.steps.length ||
       Object.keys(plan.value.collect).length)
 );
@@ -132,7 +132,9 @@ const consoleAvailable = computed(
     selected.value?.inspectId === 'terr_a' ||
     buildings.placedBuildings.some((site) => site.id === selected.value?.inspectId)
 );
+const existingWorkshop = computed(() => selected.value?.id === 'borer-workshop' && consoleAvailable.value);
 const consoleName = computed(() => {
+  if (selected.value?.id === 'borer-workshop') return 'Open factory Connections';
   const site = buildings.placedBuildings.find(s => s.id === selected.value?.inspectId);
   return 'Open ' + (site && BuildRegistry.getById(site.blueprintId)?.name || 'machine console');
 });
@@ -433,7 +435,7 @@ defineExpose({ dismissInfo });
           <h4>Current colony warnings</h4>
           <p v-for="warning in quests.warnings" :key="warning" role="status">{{ warning }}</p>
         </section>
-        <div v-if="!selected.complete && plan?.collections.length" class="quest-gather">
+        <div v-if="!existingWorkshop && !selected.complete && plan?.collections.length" class="quest-gather">
           <details v-for="row in plan.collections" :key="row.id" :data-testid="'gather-' + row.id" @toggle="revealHint">
             <summary>
               <ResourceItemIcon :item="row.id" decorative />
@@ -451,13 +453,13 @@ defineExpose({ dismissInfo });
           </details>
         </div>
         <div class="objective-actions">
-          <button v-if="plan?.tank && !selected.complete" class="next-step" data-testid="quest-bottle" @click="openTank">
+          <button v-if="!existingWorkshop && plan?.tank && !selected.complete" class="next-step" data-testid="quest-bottle" @click="openTank">
             <ResourceItemIcon item="water" decorative /> {{ plan.task }}
           </button>
-          <button v-else-if="plan?.pickup && !selected.complete" class="next-step" data-testid="quest-pickup" @click="openPickup">
+          <button v-else-if="!existingWorkshop && plan?.pickup && !selected.complete" class="next-step" data-testid="quest-pickup" @click="openPickup">
             <WorldBuildIcon name="collect"/> {{ plan.task }}
           </button>
-          <button v-else-if="plan?.ready && !selected.complete && plan.ready.recipe.id !== selected.recipeId"
+          <button v-else-if="selected.id !== 'borer-workshop' && plan?.ready && !selected.complete && plan.ready.recipe.id !== selected.recipeId"
             type="button" class="next-step" data-testid="quest-ingredient" @click="showRecipe(plan.ready.recipe.id, plan.ready.batches)">
             <ResourceItemIcon :item="plan.ready.recipe.outputItemId" decorative /> {{ plan.task }}
           </button>
@@ -479,7 +481,7 @@ defineExpose({ dismissInfo });
             {{
               selected.inspectId === 'terr_a' ? (selected.section === 'colony-ops' ? 'Open Terr-A' : 'Open ore survey') : consoleName
             }}</template></button
-          ><button v-if="target && !target.recipe" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId && (selected.section === 'factory-bays' || !plan?.ready || plan.ready.recipe.id === selected.recipeId)" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>{{ CraftingRegistry.getById(selected.recipeId)?.requiresFactory ? (consoleAvailable ? 'Open factory' : 'Build factory') : 'Show craft recipe' }}</button><button
+          ><button v-if="target && !target.recipe && !(selected.id === 'borer-workshop' && consoleAvailable)" type="button" @click="showBlueprint"><WorldBuildIcon name="structures"/>Open build menu</button><button v-if="selected.recipeId && (selected.section === 'factory-bays' || !plan?.ready || plan.ready.recipe.id === selected.recipeId)" type="button" @click="showRecipe(selected.recipeId)"><WorldBuildIcon name="build"/>{{ CraftingRegistry.getById(selected.recipeId)?.requiresFactory ? (consoleAvailable ? 'Open factory' : 'Build factory') : 'Show craft recipe' }}</button><button
             v-if="destination"
             type="button"
             data-testid="quest-destination"
@@ -489,7 +491,7 @@ defineExpose({ dismissInfo });
           </button>
         </div>
         </section>
-        <section v-if="target" class="quest-block" :aria-label="target.recipe ? 'Craft recipe requirements' : 'Blueprint resource requirements'">
+        <section v-if="target && !(selected.id === 'borer-workshop' && consoleAvailable)" class="quest-block" :aria-label="target.recipe ? 'Craft recipe requirements' : 'Blueprint resource requirements'">
           <h4>{{ target.name }} · {{ target.recipe ? 'recipe inputs' : 'blueprint resources' }}<span v-if="(selected.recipeBatches ?? 1) > 1"> × {{ selected.recipeBatches }} batches</span></h4>
 
           <div class="resource-requirements">

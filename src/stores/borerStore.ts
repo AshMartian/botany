@@ -95,7 +95,8 @@ export const useBorerStore = defineStore('borer', {
           throw Error('Requires colony level ' + BORER_LEVEL + '.');
         const unit = unitFor(draft.production, id);
         if (unit.borer) throw Error('Already installed.');
-        if (unit.drill?.item || unit.goalDrill)
+        if (unit.terrC) throw Error('Return Terr-C home before installing a tunnel-borer kit.');
+        if (unit.drill?.item || unit.drill?.travel || unit.goalDrill)
           throw Error('Wait for Terr-C to unload and stop its production goal first.');
         delete unit.drill;
         const machines = useMachineStore();
@@ -179,7 +180,7 @@ export const useBorerStore = defineStore('borer', {
         return 'Kit recovered · Terr-C resumed its saved order.';
       });
     },
-    enter(id: string) {
+    enter(id: string, keepInspector = false) {
       const rig = useProductionStore().data.units[id]?.borer;
       if (!rig) return;
       try {
@@ -188,9 +189,9 @@ export const useBorerStore = defineStore('borer', {
         this.message = 'Travel closer to the drill to take control.';
         return;
       }
-      useMachineStore().closeMachine();
+      if (!keepInspector) useMachineStore().closeMachine();
       const builds = useBuildingStore();
-      if (builds.isBuildModeActive) builds.exitBuildMode();
+      if (!keepInspector && builds.isBuildModeActive) builds.exitBuildMode();
       this.yaw = rig.heading;
       this.angle = rig.pitch;
       this.message = '';

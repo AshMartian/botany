@@ -2,7 +2,7 @@
   <section
     ref="root"
     class="arrival no_focus_game"
-    :class="{ preparing: app.isWorldLoading }"
+    :class="{ preparing: app.isWorldLoading, 'camera-enabled': ship.cameraAvailable }"
     :aria-busy="app.isWorldLoading"
     role="dialog"
     aria-modal="true"
@@ -14,9 +14,13 @@
     @click.stop
   >
     <header>
-      <span>TERRA / PIONEER PROGRAM</span
-      ><button @click="skipArrivalSequence">
+      <span v-if="!ship.cameraAvailable">TERRA / PIONEER PROGRAM</span>
+      <button v-if="ship.cameraAvailable" @click="getPersonalStarship()?.cycleCamera()">
+        Camera: {{ ship.cameraMode }}<kbd v-if="!app.isMobile">C</kbd>
+      </button>
+      <button @click="skipArrivalSequence">
         {{
+          ship.cameraAvailable ||
           ship.arrivalSeen ||
           ship.title === 'Preparing descent' ||
           ship.title.includes('arrival') ||
@@ -40,6 +44,7 @@ import { computed, ref } from 'vue';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { useAppStore } from '@/stores/appStore';
 import { skipArrivalSequence } from '@/services/ArrivalSequence';
+import { getPersonalStarship } from '@/services/PersonalStarship';
 import { useDialogFocus } from './useDialogFocus';
 const ship = useStarshipStore();
 const app = useAppStore();
@@ -57,6 +62,12 @@ const trap = useDialogFocus(
   color: #edf3ed;
   background: linear-gradient(#03080dce, transparent 20%, transparent 68%, #03080de8);
   font-family: inherit;
+}
+.arrival.camera-enabled {
+  pointer-events: none;
+}
+.arrival.camera-enabled button {
+  pointer-events: auto;
 }
 .arrival.preparing {
   background: #07101b;

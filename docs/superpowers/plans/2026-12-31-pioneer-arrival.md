@@ -18,6 +18,8 @@ Pioneer begins with 30% reserve. Powered summons and compressed long-range surfa
 
 ## Pilot controls and scope
 
+Drag the flight canvas to rotate the view; use the wheel or a two-finger pinch to zoom. C or the View button cycles Chase, Orbit and Overhead (Top on the compact HUD). These gestures also work during autopilot descent and Watch ship; Return to robot restores walking controls. The deployed stair has a continuous walking surface and ground extension, with foot IK support. Powered approaches lift a brief, bounded dust cloud.
+
 Board ship opens a compact navball, radar altitude, vertical/ground speed, heading, propellant and throttle. W/S pitch, A/D yaw, Q/E roll, Shift/Ctrl increase/decrease throttle, Z full thrust, X cut thrust, T engage/disengage autopilot, L land, M atlas. Touch offers holdable direction pads, a throttle slider and named flight actions. SAS damps angular rates. Manual mode, autopilot, SAS and throttle apply immediately without Save/Apply. Autopilot can take over while airborne using a marked waypoint or the atlas's chosen destination. Land provides a supported recovery; exit is available after touchdown.
 
 The physical integrator models local Mars surface flight with 3.71 m/s² gravity, finite thrust, angular rates, inertia and fuel use. It is not a full orbital propagator. Distant routes use an explicitly compressed surface transfer between animated departure and arrival while terrain streams. The opening transfer diagram compresses months and is not to scale.

@@ -1,3 +1,5 @@
+import { sharedStatus } from '@/services/shared/SharedClient';
+import { sharedActive } from '@/services/shared/WorldScope';
 import { useBorerStore } from '@/stores/borerStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { usePlayerStore, type Forward } from '@/stores/playerStore';
@@ -15,6 +17,7 @@ export function isGameplayInputBlocked(): boolean {
 function fieldInputBlocked(): boolean {
   const app = useAppStore();
   return (
+    (sharedActive() && !['connected', 'saving'].includes(sharedStatus.connection)) ||
     app.cinematicActive ||
     app.mapOpen ||
     app.menuOpen ||

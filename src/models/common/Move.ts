@@ -47,6 +47,8 @@ export default class Move {
   private jumpController: Jump;
   private rotationController: Rotation;
   private disposed = false;
+  private frameRatio = 1;
+  private stairSupport: AbstractMesh | null = null;
 
   constructor(playerId: string) {
     this.scene = globalThis.scene;
@@ -104,7 +106,7 @@ export default class Move {
     }
 
     if (this.speed) {
-      const speed = this.speed * average;
+      const speed = this.speed * this.frameRatio;
 
       if (forward.front) {
         this.nextStep.z = speed;
@@ -126,7 +128,7 @@ export default class Move {
 
   private gravity() {
     const gear = this.playerId === this.store.selfPlayerId ? useInventoryStore() : null;
-    const dt = Math.min(0.1, average / 60);
+    const dt = Math.min(0.1, this.frameRatio / 60);
     const back = gear?.loadout.back?.id;
     const pack = jets(back);
     if (gear) {
@@ -165,14 +167,14 @@ export default class Move {
     if (!this.pointGrounded) {
       const gravityMax = gear?.gliding ? 3 / 60 : this.settings.gravityMax;
       const gravityMin = this.settings.gravityMin;
-      const acceleration = this.settings.accelerationGravity * average;
+      const acceleration = this.settings.accelerationGravity * this.frameRatio;
 
       this.speedGravity = Scalar.Clamp(this.speedGravity + acceleration, gravityMin, gravityMax);
 
       // Preserve the last downward speed through contact. The grounded branch
       // resets the integrator before the animation controller reads it.
       this.store.setSpeedGravity(this.playerId, this.speedGravity);
-      this.nextStep.y = Helpers.numberFixed(-(this.speedGravity * average), 5);
+      this.nextStep.y = Helpers.numberFixed(-(this.speedGravity * this.frameRatio), 5);
     }
   }
 
@@ -238,7 +240,7 @@ export default class Move {
       speed = forward.sprint ? speedSprint : forward.walk ? 1.25 / 60 : speedRun;
     }
 
-    const acceleration = this.settings.acceleration * average;
+    const acceleration = this.settings.acceleration * this.frameRatio;
 
     if (this.speed < speed) {
       this.speed = Scalar.Clamp(this.speed + acceleration, 0, speed);
@@ -296,12 +298,41 @@ export default class Move {
       return;
     }
 
-    this.nextStep = Vector3.Zero();
-    this.setIsFlying();
-    this.mobilePlatform();
-    this.gravity();
-    this.move();
-    this.setNewPosition(this.nextStep);
+    // A slow rendered frame can traverse the ramp's support margin in one
+    // sweep and embed the ellipsoid. Re-probe between nominal physics steps
+    // near deployed stairs; all displacement still goes through collisions.
+    const requested = globalThis.average;
+    const point = this.meshFoot.position;
+    if (!this.stairSupport || this.stairSupport.isDisposed())
+      this.stairSupport = this.scene.getMeshByName('pioneer-walkable-stair');
+    const mesh = this.stairSupport;
+    let nearStair = false;
+    if (mesh?.isEnabled() && mesh.checkCollisions) {
+      mesh.computeWorldMatrix();
+      const b = mesh.getBoundingInfo().boundingBox;
+      nearStair =
+        point.x > b.minimumWorld.x - 1 &&
+        point.x < b.maximumWorld.x + 1 &&
+        point.z > b.minimumWorld.z - 1 &&
+        point.z < b.maximumWorld.z + 1 &&
+        point.y > b.minimumWorld.y - 1 &&
+        point.y < b.maximumWorld.y + 2;
+    }
+    const steps = nearStair ? Math.max(1, Math.ceil(requested)) : 1;
+    this.frameRatio = requested / steps;
+    try {
+      for (let i = 0; i < steps; i++) {
+        if (nearStair) this.meshFoot.computeWorldMatrix(true);
+        this.nextStep = Vector3.Zero();
+        this.setIsFlying();
+        this.mobilePlatform();
+        this.gravity();
+        this.move();
+        this.setNewPosition(this.nextStep);
+      }
+    } finally {
+      this.frameRatio = requested;
+    }
     const roll = this.player.move.rollSpeed;
     if (
       roll &&
