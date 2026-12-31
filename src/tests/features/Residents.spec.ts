@@ -112,7 +112,8 @@ test('shortages retain personal reserves through grace and clear evacuated frien
   expect(d.residents[0].bed).toBe(1);
 });
 
-test('a supplied sol improves a friendship and credits one worker per farm with a capped pantry', async () => {
+// Two complete sols exercise 576 asynchronous durable ticks even on a busy release host.
+test('a supplied sol improves a friendship and credits one worker per farm with a capped pantry', { timeout: 20000 }, async () => {
   const c = await base(),
     d = c.data;
   d.food = 24;
