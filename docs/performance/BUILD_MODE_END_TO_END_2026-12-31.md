@@ -199,3 +199,31 @@ passed; three tests failed across two files; 3,745 tests passed and two were
 already skipped. All three failed cases passed the unchanged isolated retries
 noted above. The local run’s original exit status remains failure. Publisher
 validation, integration and served identity are the final release gate.
+
+
+After the first submission, local main published lighting/crafting changes and
+autonomous mine support. Both were merged without conflicts, retaining the
+common BuildAction component, Floodlight catalog entry, mine preview/return
+handling and this audit’s live-budget and timing changes. The combined source
+candidate is `75845f38dcd2218c0c0bdf05eeeea48176d22623` (main `fa8152e3`).
+Its TypeScript check and 48 focused tests across 11 files passed.
+
+The lighting integration exposed an outdated catalog fixture: its exact first
+seven entries omitted the new Floodlight. The fixture now checks the exact first
+eight entries including Floodlight between Power Pylon and Powerpack, retaining
+all other ordering and duplicate checks. The three original expectation failures
+are retained separately. Earlier compiled timing results remain tied to the
+explicitly identified `1b1d07a6` build; final served-revision gameplay is verified
+separately after publication.
+
+
+All five source UI projects passed again on the integrated `75845f38` candidate
+(5.1 minutes), including the corrected catalog order. Independent follow-up
+review returned **Pass** for that integrated UI diff. The reviewer checked native
+button forwarding and actual commands, measured 44 px action heights with no
+center-hit misses, and confirmed unchanged input counts and visible placement
+feedback. No acceptance of unrelated mine/lighting strategies is implied.
+
+The final publisher outcome and actual served-revision replay are retained in
+`release-verification.json` beside the other archived evidence. Earlier failures,
+retries and source identities remain separate records.
