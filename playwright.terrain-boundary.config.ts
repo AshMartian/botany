@@ -4,6 +4,7 @@ export default defineConfig({
   ...base,
   testMatch: [
     'regolith-collection.spec.ts',
+    'auger-worker.spec.ts',
     'excavator-realism.spec.ts',
     'excavator-seams.spec.ts',
     'excavator-deep.spec.ts',

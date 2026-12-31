@@ -1,3 +1,12 @@
+import { quarryAtWorkface } from './QuarryView';
+import { quarryWorkKey, quarryWorkStrokes } from '@/models/terrain/QuarryPlan';
+import { quarryReserve } from '@/models/terrain/QuarryReserve';
+import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
+import { excavationNeighborhood, neighborhoodState } from '@/models/terrain/ExcavationNeighborhood';
+import { computeExcavation } from '@/models/terrain/ExcavationCompute';
+import { ExcavationJobs, ExcavationPending } from './ExcavationJobs';
+import { performanceService } from './PerformanceService';
+import type { ExcavationJob } from '@/models/terrain/ExcavationJob';
 import { updateExcavationDetails } from './ExcavationDetailService';
 import {
   geologyBounds,
@@ -16,13 +25,13 @@ import {
   backhoeHeading,
   rubbleWorkKey,
 } from '@/models/terrain/BackhoeWorkPlan';
-import type { ExcavationWorkResult } from '@/models/machines/Production';
+import { groundDeposit, type ExcavationWorkResult } from '@/models/machines/Production';
 import {
   copyExcavationTopNormals,
   exposedExcavationIndices,
   stitchExcavationNormals,
 } from '@/models/terrain/ExcavationNormals';
-import { applyExcavation, stabilizeExcavation } from '@/models/terrain/ExcavationOperations';
+import { stabilizeExcavation } from '@/models/terrain/ExcavationOperations';
 import { toolTarget, type Aim, type ToolResult } from '@/models/machines/ToolControl';
 import { remoteHeight, remoteGrid } from './RemoteTerrain';
 import { DOME } from '@/models/biology/Biosphere';
@@ -51,6 +60,7 @@ import {
   ORE_DRILL_RANGE,
 } from '@/models/terrain/OreCoordinates';
 import {
+  NullEngine,
   Color3,
   Mesh,
   PointLight,
@@ -63,13 +73,15 @@ import WorldManager from '@/models/terrain/WorldManager';
 import {
   initVolumeKernel,
   buildVolumePatch,
-  measureCutColumns,
   clearVolumeKernelCache,
   hasDetachedCandidates,
 } from '@/models/terrain/VolumeKernel';
 import {
   newExcavation,
   isVolumeBrush,
+  isExcavation,
+  MAX_EXCAVATION_PATCHES,
+  MAX_EXCAVATION_VOLUME,
   REGOLITH_VOLUME,
   type ExcavationState,
   type SavedVolumePatch,
@@ -100,6 +112,10 @@ const services = new WeakMap<Scene, ExcavationService>();
 
 /** Renderer is a projection of the committed production ledger; never an inventory authority. */
 export class ExcavationService {
+  private jobs = new ExcavationJobs();
+  private get workerEnabled() {
+    return !(this.scene.getEngine() instanceof NullEngine);
+  }
   private ready = false;
   private falling: ExcavationFallView;
   private meshes = new Map<string, { mesh: Mesh; signature: string }>();
@@ -117,6 +133,8 @@ export class ExcavationService {
   private supportRetryAt = 0;
   private supportChecked = new Map<string, string>();
   constructor(private scene: Scene) {
+    scene.metadata ??= {};
+    scene.metadata.excavationWorker = this.jobs.diagnostics;
     this.falling = new ExcavationFallView(scene);
     this.lamp = new PointLight('terr-a-excavation-lamp', Vector3.Zero(), scene);
     this.lamp.diffuse = new Color3(0.85, 0.92, 1);
@@ -150,10 +168,11 @@ export class ExcavationService {
             (useExcavationToolStore().enabled || (top !== undefined && foot.position.y < top - 0.7))
         );
       }
-      this.sync();
+      performanceService.measure('excavation.sync', () => this.sync());
     });
     scene.onDisposeObservable.add(() => {
       this.ready = false;
+      this.jobs.dispose();
       for (const [mesh, indices] of this.originals)
         if (!mesh.isDisposed()) {
           mesh.setIndices(indices);
@@ -236,7 +255,13 @@ export class ExcavationService {
             const frame = activeOreFrame();
             const key = `${frame === 'raster' ? '' : `cap-aeqd-v1:${frame}:`}${cx}:${cz}:${gx}:${gz}`;
             if (state.patches[key]) {
-              patches.push(state.patches[key]);
+              const saved = state.patches[key];
+              const floor = brush.quarryColumn
+                ? Math.min(saved.origin.y, p.y - Math.abs(brush.axis?.y ?? 0) - r * 2 - 8)
+                : saved.origin.y;
+              patches.push(
+                floor < saved.origin.y ? { ...saved, origin: { ...saved.origin, y: floor } } : saved
+              );
               continue;
             }
             const nx = Math.min(SECTOR_CELLS + 1, resolution - gx),
@@ -259,7 +284,12 @@ export class ExcavationService {
               resolution,
               origin: {
                 x: cx * size + gx * step,
-                y: Math.min(...heights) - 32,
+                y: brush.quarryColumn
+                  ? Math.min(
+                      Math.min(...heights) - 32,
+                      p.y - Math.abs(brush.axis?.y ?? 0) - r * 2 - 8
+                    )
+                  : Math.min(...heights) - 32,
                 z: cz * size + gz * step,
               },
               width: (nx - 1) * step,
@@ -421,7 +451,7 @@ export class ExcavationService {
     });
   }
 
-  cut(
+  private cutInput(
     production: ProductionState,
     center: { x: number; y: number; z: number },
     radius: number,
@@ -429,13 +459,16 @@ export class ExcavationService {
     id: string = crypto.randomUUID(),
     axis?: VolumeBrush['axis'],
     preferredOreOrRemote?: string | boolean,
-    remote = false
+    remote = false,
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
   ) {
     const state = production.excavation ?? newExcavation();
     const reach = radius + (axis ? Math.hypot(axis.x, axis.y, axis.z) : 0);
     const brush: VolumeBrush = {
       ...(axis ? { axis } : {}),
+      ...column,
       id,
+      ...(column?.quarryColumn ? {} : { profile: 'rough-v1' as const }),
       center,
       radius,
       protectedColumns: this.supports(undefined, center).filter(
@@ -473,32 +506,104 @@ export class ExcavationService {
       typeof preferredOreOrRemote === 'string' ? bodies.get(preferredOreOrRemote) : regions[0],
       remote || preferredOreOrRemote === true
     );
-    const result = applyExcavation(
-      state,
+    const group = excavationNeighborhood(state, patches);
+    const localState = neighborhoodState(state, patches);
+    if (manual) localState.manualRemainder = state.manualRemainder;
+    const job: Extract<ExcavationJob, { kind: 'cut' }> = {
+      kind: 'cut',
+      state: localState,
       patches,
       brush,
       manual,
+      columns: excavationRoots(production.biology, center, reach),
       regions,
-      (patch) => geologyVoids(state, patch, activeOreFrame(), this.surface),
-      true
-    );
-    const rootVolumes = new Map<string, number>();
-    if (result.removedVolume > 1e-6) {
-      const zones = excavationRoots(production.biology, center, reach);
-      // Measure only sectors that actually changed, against the old solids.
-      // The two occupants of a shared root zone see their own cut volume.
-      if (zones.length)
-        for (const patch of patches) {
-          if (result.state.patches[patch.key] === state.patches[patch.key]) continue;
-          const losses = measureCutColumns(
-            state.patches[patch.key] ?? patch,
-            brush,
-            zones,
-            geologyVoids(state, patch, activeOreFrame(), this.surface)
-          );
-          zones.forEach(({ id }, i) => rootVolumes.set(id, (rootVolumes.get(id) ?? 0) + losses[i]));
-        }
+      voids: Object.fromEntries(
+        group.map((p) => [p.key, geologyVoids(state, p, activeOreFrame(), this.surface)])
+      ),
+    };
+    return { job, bodies, beforeOre, sourceState: state };
+  }
+
+  async prepareCut(
+    production: ProductionState,
+    center: VolumeBrush['center'],
+    radius: number,
+    id: string,
+    options?: {
+      manual?: boolean;
+      axis?: VolumeBrush['axis'];
+      remote?: boolean;
+      column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>;
     }
+  ) {
+    if (!this.workerEnabled) return;
+    const { job } = this.cutInput(
+      production,
+      center,
+      radius,
+      options?.manual ?? true,
+      id,
+      options?.axis,
+      undefined,
+      options?.remote ?? false,
+      options?.column
+    );
+    await this.jobs.prepare(job);
+  }
+
+  cut(
+    production: ProductionState,
+    center: { x: number; y: number; z: number },
+    radius: number,
+    manual: boolean,
+    id: string = crypto.randomUUID(),
+    axis?: VolumeBrush['axis'],
+    preferredOreOrRemote?: string | boolean,
+    remote = false,
+    column?: Pick<VolumeBrush, 'quarryColumn' | 'floorSlope'>
+  ) {
+    const { job, bodies, beforeOre, sourceState } = performanceService.measure(
+      'excavation.request',
+      () =>
+        this.cutInput(
+          production,
+          center,
+          radius,
+          manual,
+          id,
+          axis,
+          preferredOreOrRemote,
+          remote,
+          column
+        )
+    );
+    const { regions } = job;
+    const computed = performanceService.measure('excavation.publish', () =>
+      this.workerEnabled ? this.jobs.read(job, true) : computeExcavation(job)
+    );
+    const state = sourceState;
+    const result = {
+      ...computed,
+      state: {
+        ...state,
+        patches: { ...state.patches, ...computed.state.patches },
+        removedVolume: state.removedVolume + computed.removedVolume,
+        manualRemainder: manual ? computed.state.manualRemainder : state.manualRemainder,
+      },
+    };
+    if (
+      Object.keys(result.state.patches).length > MAX_EXCAVATION_PATCHES ||
+      result.state.removedVolume > MAX_EXCAVATION_VOLUME
+    )
+      throw new Error('Excavation save reached its capacity.');
+    if (!performanceService.measure('excavation.validate', () => isExcavation(result.state)))
+      throw new Error('Terrain settlement save capacity reached.');
+    // This exact result already passed support analysis in the worker. Do not
+    // run a second synchronous migration when the committed snapshot is rendered.
+    for (const p of Object.values(result.state.patches))
+      if (p !== state.patches[p.key] && JSON.stringify(p) !== JSON.stringify(state.patches[p.key]))
+        this.supportChecked.set(p.key, JSON.stringify(p));
+    const rootVolumes = new Map(Object.entries(result.rootVolumes ?? {}));
     const touched = regions
       .filter((d) => (result.removedRegions[d.id] ?? 0) > 1e-6)
       .map((d) => bodies.get(d.id)!);
@@ -509,7 +614,12 @@ export class ExcavationService {
       bankOre(ore, d.id, result.removedRegions[d.id]);
       if (manual) oreItems[d.itemId] = (oreItems[d.itemId] ?? 0) + claimOre(ore, d.id, 48);
     }
-    return { ...result, ore, oreItems, ...(rootVolumes.size ? { rootVolumes } : {}) };
+    const output: Omit<typeof result, 'rootVolumes'> & {
+      ore: typeof ore;
+      oreItems: typeof oreItems;
+      rootVolumes?: ReadonlyMap<string, number>;
+    } = { ...result, ore, oreItems, rootVolumes };
+    return output;
   }
 
   oreRegions(
@@ -602,6 +712,7 @@ export class ExcavationService {
           (credited ? '1 unit buffered' : 'loose spoil saved'),
       };
     } catch (e) {
+      if (e instanceof ExcavationPending) return { status: e.message, pending: true };
       return { status: e instanceof Error ? e.message : 'Cut blocked' };
     }
   }
@@ -643,7 +754,19 @@ export class ExcavationService {
         ? `tunnel-v1:${site.id}:${plan.yaw}:${plan.pitch}`
         : backhoeWorkKey(site.id, p, activeOreFrame(), yawForBench);
     // Legacy loose cubic metres remain spendable at the original four m³ per item.
-    if (this.credit(production, key)) return result(true, false, 'Processing excavated rubble');
+    const legacyReserve = unit?.quarryPlan
+      ? groundDeposit(
+          site,
+          production.groundSpent,
+          production.groundCapacity,
+          production.groundAliases
+        )
+      : undefined;
+    if ((!legacyReserve || legacyReserve.left >= 1) && this.credit(production, key))
+      return {
+        ...result(true, false, 'Processing excavated rubble'),
+        ...(legacyReserve ? { resourceKey: legacyReserve.key } : {}),
+      };
     if (plan?.mode === 'tunnel') {
       const yaw = (plan.yaw * Math.PI) / 180,
         pitch = (plan.pitch * Math.PI) / 180;
@@ -672,6 +795,8 @@ export class ExcavationService {
           const credited = this.bankCut(production, key, cut);
           return result(credited, true, `Boring tunnel · stroke ${n + 1}/40`);
         } catch (error) {
+          if (error instanceof ExcavationPending)
+            return { ...result(false, false, error.message, 'working'), pending: true };
           return result(
             false,
             false,
@@ -681,6 +806,114 @@ export class ExcavationService {
       }
       unit.excavationCursor = Math.min(40, start + 12);
       return result(false, false, 'Tunnel workface complete · reposition or choose a new heading');
+    }
+    if (unit?.quarryPlan) {
+      const quarry = quarryAtWorkface(unit.quarryPlan, p);
+      workKey = quarryWorkKey(quarry, p);
+      const strokes = quarryWorkStrokes(
+        quarry,
+        p,
+        (cell) => workHeight(cell.x, cell.z, remote) ?? undefined
+      );
+      if (!strokes) return result(false, false, 'Quarry paused · load the workface');
+      const count = strokes.length;
+      const start = production.excavation?.autoOrdinal[workKey] ?? 0;
+      let depleted = false;
+      for (let ordinal = start; ordinal < Math.min(count, start + 48); ordinal++) {
+        const stroke = strokes[ordinal];
+        const advance = () => {
+          (production.excavation ??= newExcavation()).autoOrdinal[workKey!] = ordinal + 1;
+        };
+        if (!stroke?.reachable) {
+          advance();
+          continue;
+        }
+        const geographic = oreGeographicPoint({
+          center: stroke.center,
+          frame: quarry.frame,
+          registration: quarry.registration,
+        });
+        const reserve = quarryReserve(
+          geographic,
+          quarry.surfaceY - stroke.floorY - 0.25,
+          production.groundSpent,
+          production.groundCapacity,
+          production.groundAliases
+        );
+        (production.groundCapacity ??= {})[reserve.key] ??= reserve.capacity;
+        if (reserve.left < 1) {
+          depleted = true;
+          advance();
+          continue;
+        }
+        const band = Math.max(0, Math.floor((quarry.surfaceY - stroke.floorY - 0.25 - 1e-6) / 10));
+        const top = Math.min(
+          stroke.center.y + stroke.axis.y,
+          band ? quarry.surfaceY - band * 10 : Infinity
+        );
+        const axis = { x: 0, y: (top - stroke.floorY) / 2, z: 0 };
+        const center = { x: stroke.center.x, y: (top + stroke.floorY) / 2, z: stroke.center.z };
+        const bank = 'quarry:' + reserve.key;
+        if (this.credit(production, bank))
+          return { ...result(true, false, 'Processing quarry rubble'), resourceKey: reserve.key };
+        try {
+          const cut = this.cut(
+            production,
+            center,
+            stroke.radius,
+            false,
+            `terr-c:${workKey}:${ordinal}`,
+            axis,
+            remote,
+            remote,
+            { quarryColumn: true, floorSlope: stroke.floorSlope }
+          );
+          if (cut.removedVolume <= 1e-6) {
+            advance();
+            continue;
+          }
+          cut.state.autoOrdinal = { ...cut.state.autoOrdinal, [workKey]: ordinal + 1 };
+          const credited = this.bankCut(production, bank, cut);
+          return {
+            ...result(
+              credited,
+              true,
+              `Quarry · ${stroke.depth.toFixed(1)} m below opening · ${cut.removedVolume.toFixed(2)} m³`
+            ),
+            resourceKey: reserve.key,
+            scoop: {
+              key: workKey,
+              ordinal,
+              center,
+              axis,
+              radius: stroke.radius,
+              volume: cut.removedVolume,
+              planner: 'quarry-v1',
+              floorY: stroke.floorY,
+              drag: stroke.drag,
+            },
+          };
+        } catch (error) {
+          if (error instanceof ExcavationPending)
+            return { ...result(false, false, error.message, 'working'), pending: true };
+          return result(
+            false,
+            false,
+            `Quarry paused · ${error instanceof Error ? error.message : 'workface blocked'}`
+          );
+        }
+      }
+      const complete = start + 48 >= count;
+      return result(
+        false,
+        false,
+        complete
+          ? depleted
+            ? 'Reachable layer exhausted · drive down or to fresh rock'
+            : 'Bench ready · drive down the approach to continue'
+          : 'Planning the next reachable pass',
+        complete ? 'complete' : 'working'
+      );
     }
     const cursorKey = workKey,
       start = production.excavation?.autoOrdinal[cursorKey] ?? 0,
@@ -729,6 +962,8 @@ export class ExcavationService {
           },
         };
       } catch (error) {
+        if (error instanceof ExcavationPending)
+          return { ...result(false, false, error.message, 'working'), pending: true };
         return result(
           false,
           false,
@@ -751,7 +986,7 @@ export class ExcavationService {
     site: ProductionSite,
     production: ProductionState,
     remote = false
-  ): { itemId?: OreItemId; status: string } {
+  ): { itemId?: OreItemId; status: string; pending?: boolean } {
     if (!this.ready) return { status: 'Ore drilling is preparing · wait for terrain' };
     const unit = production.units[site.id],
       id = unit?.oreDepositId;
@@ -824,6 +1059,7 @@ export class ExcavationService {
             : `Exposing ${name} · work stroke ${index + 1}`,
       };
     } catch (error) {
+      if (error instanceof ExcavationPending) return { status: error.message, pending: true };
       return {
         status: `Ore workface blocked · ${error instanceof Error ? error.message : 'retry after terrain loads'}`,
       };
@@ -870,46 +1106,70 @@ export class ExcavationService {
       }
       const signature = JSON.stringify(patch);
       if (this.supportChecked.get(patch.key) === signature) continue;
-      this.supportChecked.set(patch.key, signature);
-      if (!hasDetachedCandidates(patch)) continue;
-      try {
-        const repaired = stabilizeExcavation(
-          state,
-          [patch.key],
-          `restore:${patch.frame ?? 'raster'}:${patch.key}:${patch.cuts.length}`
-        );
-        if (repaired === state) continue;
-        const before = JSON.stringify(state);
-        this.supportPending = true;
-        useExcavationToolStore().ready = false;
-        void useProductionStore()
-          .transact(({ production }) => {
-            if (JSON.stringify(production.excavation) !== before)
-              throw new Error('Terrain changed before support repair; retrying the new workface.');
-            production.excavation = repaired;
-            return 'Unsupported rock settled; excavation and depletion retained.';
-          })
-          .then((ok) => {
-            if (!ok) {
-              this.supportChecked.delete(patch.key);
-              this.supportRetryAt = Date.now() + 5000;
-              useExcavationToolStore().status =
-                'Terrain support repair could not save; existing excavation retained.';
-            }
-          })
-          .catch((error) => {
-            this.supportChecked.delete(patch.key);
-            this.supportRetryAt = Date.now() + 5000;
-            useExcavationToolStore().status = `Support save failed: ${String(error)}`;
-          })
-          .finally(() => {
-            this.supportPending = false;
-            if (!this.scene.isDisposed) useExcavationToolStore().ready = this.ready;
-          });
-        return true;
-      } catch (error) {
-        useExcavationToolStore().status = `Support repair paused: ${String(error)}`;
+      if (!this.workerEnabled && !hasDetachedCandidates(patch)) {
+        this.supportChecked.set(patch.key, signature);
+        continue;
       }
+      const localState = neighborhoodState(state, [patch]);
+      const before = JSON.stringify(localState),
+        job: Extract<ExcavationJob, { kind: 'support' }> = {
+          kind: 'support',
+          state: localState,
+          seeds: [patch.key],
+          id: `restore:${patch.frame ?? 'raster'}:${patch.key}:${patch.cuts.length}`,
+        };
+      this.supportPending = true;
+      useExcavationToolStore().ready = false;
+      const compute = this.workerEnabled
+        ? this.jobs.prepare(job)
+        : Promise.resolve(stabilizeExcavation(localState, job.seeds, job.id));
+      void compute
+        .then(async (repaired) => {
+          if (this.scene.isDisposed) return;
+          // Worker structured-clones even an unchanged result. Compare content,
+          // not object identity, and never save a no-op migration.
+          const current = useProductionStore().data.excavation;
+          if (
+            !current?.patches[patch.key] ||
+            JSON.stringify(neighborhoodState(current, [current.patches[patch.key]])) !== before
+          )
+            return;
+          if (JSON.stringify(repaired) === before) {
+            this.supportChecked.set(patch.key, signature);
+            return;
+          }
+          const ok = await useProductionStore().transact(({ production }) => {
+            if (
+              !production.excavation?.patches[patch.key] ||
+              JSON.stringify(
+                neighborhoodState(production.excavation, [production.excavation.patches[patch.key]])
+              ) !== before
+            )
+              throw new Error('Terrain changed before support repair; retrying the new workface.');
+            const merged = {
+              ...production.excavation,
+              patches: { ...production.excavation.patches, ...repaired.patches },
+            };
+            if (!performanceService.measure('excavation.validate', () => isExcavation(merged)))
+              throw new Error('Terrain settlement save capacity reached.');
+            production.excavation = merged;
+            return 'Unsupported rock settled; excavation and depletion retained.';
+          });
+          if (!ok) throw new Error('Support repair could not save.');
+          this.supportChecked.set(patch.key, JSON.stringify(repaired.patches[patch.key]));
+          for (const p of Object.values(repaired.patches))
+            if (JSON.stringify(p) !== JSON.stringify(state.patches[p.key]))
+              this.supportChecked.set(p.key, JSON.stringify(p));
+        })
+        .catch((error: unknown) => {
+          this.supportRetryAt = Date.now() + 5000;
+          useExcavationToolStore().status = `Support repair paused · existing terrain retained: ${String(error)}`;
+        })
+        .finally(() => {
+          this.supportPending = false;
+          if (!this.scene.isDisposed) useExcavationToolStore().ready = this.ready;
+        });
+      return true;
     }
     return false;
   }
@@ -968,6 +1228,30 @@ export class ExcavationService {
     }
     if (retrySupport) this.supportRetryAt = 0;
     if (this.restoreSupport(state)) return;
+    this.scene.metadata ??= {};
+    this.scene.metadata.excavationViewPending = true;
+    const rebuild = local.filter(
+      (p) =>
+        this.meshes.get(p.key)?.signature !==
+        JSON.stringify([p, geologyVoids(state, p, activeOreFrame(), this.surface)])
+    );
+    let prepared: Record<string, ReturnType<typeof buildVolumePatch>> | undefined;
+    if (this.workerEnabled && rebuild.length) {
+      try {
+        prepared = this.jobs.read({
+          kind: 'meshes',
+          patches: rebuild,
+          voids: Object.fromEntries(
+            rebuild.map((p) => [p.key, geologyVoids(state, p, activeOreFrame(), this.surface)])
+          ),
+        });
+      } catch (error) {
+        if (!(error instanceof ExcavationPending)) useExcavationToolStore().status = String(error);
+        return; // Keep ALL old colliders/native masks until the complete batch is ready.
+      }
+    }
+    this.scene.metadata ??= {};
+    this.scene.metadata.excavationWorker = this.jobs.diagnostics;
     const live = new Set<string>();
     const nativeTops = new Set<string>();
     const byMesh = new Map<Mesh, SavedVolumePatch[]>();
@@ -1020,7 +1304,9 @@ export class ExcavationService {
       const refreshNativeNormals = !entry || entry.signature !== sig || chunks !== this.lastChunks;
       if (!entry || entry.signature !== sig) {
         // Build first; failure never removes the existing solid surface.
-        const data = buildVolumePatch(patch, voids);
+        const data =
+          prepared?.[patch.key] ??
+          performanceService.measure('excavation.mesh', () => buildVolumePatch(patch, voids));
         const mesh = new Mesh(`volumetric-terrain:${patch.key}`, this.scene);
         const vd = new VertexData();
         vd.positions = data.positions;
@@ -1298,15 +1584,18 @@ export class ExcavationService {
       ...this.scene.metadata,
       excavationSurfaces: [...this.meshes.values()].map((e) => e.mesh),
     };
-    updateExcavationDetails(
-      this.scene,
-      [...this.meshes.values()].map((e) => e.mesh),
-      (x, z) => manager.sampleHeightAtEngine(x, z)?.y
+    performanceService.measure('excavation.details', () =>
+      updateExcavationDetails(
+        this.scene,
+        [...this.meshes.values()].map((e) => e.mesh),
+        (x, z) => manager.sampleHeightAtEngine(x, z)?.y
+      )
     );
     this.lastLedger = state;
     this.lastState = signature;
     this.lastOrigin = originKey;
     this.lastChunks = chunks;
+    this.scene.metadata.excavationViewPending = this.warming.size > 0;
   }
 }
 export function startExcavation(scene: Scene): ExcavationService {

@@ -1,3 +1,9 @@
+import { driveTracks, deploymentIssue, type TrackMotion } from '@/models/machines/ExcavatorDrive';
+import { registerPoint } from '@/models/terrain/GeologyRegistration';
+import { quarryWorkStrokes, type QuarryPlan } from '@/models/terrain/QuarryPlan';
+import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
+import { quarryReserve } from '@/models/terrain/QuarryReserve';
+import { roughBrushScale, roughBrushSeed } from '@/models/terrain/RoughBrush';
 import { BACKHOE_STROKES, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
 import 'fake-indexeddb/auto';
@@ -96,6 +102,15 @@ function sync() {
 }
 function volumes(): Mesh[] {
   return scene.meshes.filter((mesh) => mesh.metadata?.volumetricTerrain) as Mesh[];
+}
+// Expected pole of the saved rough-v1 primitive, before scene conversion.
+function roughPole(x: number, y: number, z: number, radius: number, axis: 'up' | 'down' | 'right') {
+  const direction = axis === 'up' ? [0, 1, 0] : axis === 'down' ? [0, -1, 0] : [1, 0, 0];
+  const scale = roughBrushScale(
+    roughBrushSeed({ id: 'reference', center: { x, y, z }, radius }),
+    ...(direction as [number, number, number])
+  );
+  return (axis === 'right' ? x : y) + (axis === 'down' ? -1 : 1) * radius * scale;
 }
 function commit(x = 4, y = -4, z = 4, radius = 2) {
   const production = useProductionStore();
@@ -411,7 +426,7 @@ describe('ExcavationService real NullEngine integration', () => {
       sync();
       const pit = pickWorldRay(scene, ray, () => true);
       expect(pit?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
-      expect(pit?.pickedPoint?.y).toBeCloseTo(-1, 3);
+      expect(pit?.pickedPoint?.y).toBeCloseTo(roughPole(14.25, 0, 4.15, 1, 'down'), 3);
       const intact = new Ray(new Vector3(18.25, 3, 4.15), Vector3.Down(), 10);
       expect(pickWorldRay(scene, intact, () => true)?.pickedMesh).toBe(native[1]);
     });
@@ -569,7 +584,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(volume.isPickable).toBe(true);
     const hit = scene.pickWithRay(new Ray(new Vector3(4, -4, 4), Vector3.Up(), 10));
     expect(hit?.pickedMesh).toBe(volume);
-    expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 4);
+    expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(4, -4, 4, 2, 'up'), 4);
     expect(hit?.getNormal(true, false)?.length()).toBeCloseTo(1, 6);
     const fromAbove = scene.pickWithRay(new Ray(new Vector3(4, 4, 4), Vector3.Down(), 10));
     expect(fromAbove?.pickedPoint?.y).toBeCloseTo(0, 4);
@@ -586,7 +601,7 @@ describe('ExcavationService real NullEngine integration', () => {
     commit(4, 0, 4);
     const hit = scene.pickWithRay(new Ray(new Vector3(4, 4, 4), Vector3.Down(), 20));
     expect(hit?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
-    expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 4);
+    expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(4, 0, 4, 2, 'down'), 4);
   });
 
   it('shares the native material and marks intact tops separately from cave floors and ceilings', () => {
@@ -612,13 +627,13 @@ describe('ExcavationService real NullEngine integration', () => {
         expect(normals[i + 1]).toBeCloseTo(1, 6);
       }
       if (Math.abs(positions[i] - 4) < 1e-5 && Math.abs(positions[i + 2] - 4) < 1e-5) {
-        if (Math.abs(worldY + 6) < 1e-5) {
+        if (Math.abs(worldY - roughPole(4, -4, 4, 2, 'down')) < 1e-5) {
           floors++;
-          expect(depth).toBeCloseTo(6, 5);
+          expect(depth).toBeCloseTo(-worldY, 5);
         }
-        if (Math.abs(worldY + 2) < 1e-5) {
+        if (Math.abs(worldY - roughPole(4, -4, 4, 2, 'up')) < 1e-5) {
           ceilings++;
-          expect(depth).toBeCloseTo(2, 5);
+          expect(depth).toBeCloseTo(-worldY, 5);
         }
       }
     }
@@ -659,7 +674,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(Object.keys(result.state.patches)).toHaveLength(2);
     for (const x of [7.999, 8.001]) {
       const hit = scene.pickWithRay(new Ray(new Vector3(x, -4, 4), Vector3.Up(), 10));
-      expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 2);
+      expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(8, -4, 4, 2, 'up'), 2);
     }
   });
 
@@ -682,7 +697,7 @@ describe('ExcavationService real NullEngine integration', () => {
       new Ray(new Vector3(14.5, -4, 4), Vector3.Right(), 5),
       () => true
     );
-    expect(wall?.pickedPoint?.x).toBeCloseTo(18, 4);
+    expect(wall?.pickedPoint?.x).toBeCloseTo(roughPole(16, -4, 4, 2, 'right'), 4);
     expect(wall?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
     expect(wall?.getNormal(true, false)?.length()).toBeCloseTo(1, 6);
   });
@@ -700,7 +715,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(volumes()[0].position.x).toBe(-100);
     expect(volumes()[0].position.z).toBe(-200);
     const hit = scene.pickWithRay(new Ray(new Vector3(-96, -4, -196), Vector3.Up(), 10));
-    expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 4);
+    expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(4, -4, 4, 2, 'up'), 4);
     chunks.clear();
     sync();
     expect(volumes()).toHaveLength(0);
@@ -1461,6 +1476,185 @@ describe('ExcavationService real NullEngine integration', () => {
     },
     180000
   );
+  it('continues below spent surface reserves and beyond the opening with conserved, powered output', () => {
+    for (const x of [-1, 0, 1])
+      for (const z of [-1, 0, 1])
+        if (!chunks.has(`${x}:${z}`)) chunks.set(`${x}:${z}`, makeChunk(x, z));
+    const state = newProduction(),
+      base = { x: 8, y: 0, z: 0 };
+    const plan: QuarryPlan = {
+      version: 1,
+      id: 'deep-plan',
+      frame: 'raster',
+      registration: registerPoint('deep-plan', base, 'raster', 0),
+      base,
+      surfaceY: 0,
+      yaw: 0,
+      stageDepth: 6,
+      opening: [
+        { x: 1, z: 3 },
+        { x: 15, z: 3 },
+        { x: 15, z: 16 },
+        { x: 1, z: 16 },
+      ],
+    };
+    const site: ProductionSite = {
+      id: 'deep-rig',
+      blueprintId: 'excavator_01',
+      position: { x: 8, y: -12, z: 13 },
+      globalPosition: { x: 8, y: -12, z: 13 },
+    };
+    state.units[site.id] = {
+      stock: {},
+      progress: 0,
+      batches: 0,
+      quarryPlan: plan,
+      excavationPlan: { mode: 'quarry', yaw: 0, pitch: 0 },
+    };
+    // Exhaust actual geographic surface cells, including the pole-wrap fixture.
+    for (const stroke of quarryWorkStrokes(plan, site.position, () => 0)!) {
+      const point = oreGeographicPoint({
+        center: stroke.center,
+        frame: plan.frame,
+        registration: plan.registration,
+      });
+      const reserve = quarryReserve(point, 0, {}, {});
+      state.groundSpent[reserve.key] = 360;
+      (state.groundCapacity ??= {})[reserve.key] = 360;
+    }
+    state.groundSpent['regolith-v1:0:1'] = 360;
+    (state.groundCapacity ??= {})['regolith-v1:0:1'] = 360;
+    state.excavation = { ...newExcavation(), removedVolume: 8, autoRemainder: { '0:1': 8 } };
+    const oldSpent = { ...state.groundSpent };
+    const work = (candidate: ProductionSite, production: typeof state) =>
+      service.automateWork(candidate, production);
+    for (let i = 0; i < 1600; i++)
+      advanceProduction(
+        state,
+        [site],
+        () => 1,
+        {},
+        {
+          engineOrigin: { x: 0, z: 0 },
+          ground: { sample: () => -12, obstacles: [] },
+          excavate: work,
+        }
+      );
+    for (const [key, value] of Object.entries(oldSpent)) expect(state.groundSpent[key]).toBe(value);
+    expect(state.units[site.id].stock.regolith).toBeGreaterThan(0);
+    expect(
+      Object.keys(state.groundSpent).some((key) => key.startsWith('regolith-stratum-v1:'))
+    ).toBe(true);
+    expect(state.excavation?.autoRemainder?.['0:1']).toBe(8);
+    const cuts = Object.values(state.excavation!.patches).flatMap((p) => p.cuts);
+    expect(cuts.some((c) => c.quarryColumn && c.center.z > 16)).toBe(true);
+    expect(cuts.filter((c) => c.quarryColumn).every((c) => c.center.y + c.axis!.y < 0)).toBe(true);
+    const bank = Object.values(state.excavation!.autoRemainder ?? {}).reduce((a, b) => a + b, 0);
+    const ore = Object.values(state.ore?.loose ?? {}).reduce((a, b) => a + b, 0);
+    expect(state.excavation!.removedVolume).toBeCloseTo(
+      (state.units[site.id].stock.regolith ?? 0) * 4 + bank + ore,
+      5
+    );
+    expect(restoreProduction(JSON.parse(JSON.stringify(state)))).toEqual(state);
+  }, 90000);
+
+  it('makes its own completed first bench drivable and deployable on the actual graded CSG floor', () => {
+    for (const x of [-1, 0, 1])
+      for (const z of [-1, 0, 1])
+        if (!chunks.has(`${x}:${z}`)) chunks.set(`${x}:${z}`, makeChunk(x, z));
+    const base = { x: 8, y: 0, z: 8 };
+    const plan: QuarryPlan = {
+      version: 1,
+      id: 'actual-approach',
+      frame: 'raster',
+      registration: registerPoint('actual-approach', base, 'raster', 0),
+      base,
+      surfaceY: 0,
+      yaw: 0,
+      stageDepth: 6,
+      opening: [
+        { x: 1, z: 11 },
+        { x: 15, z: 11 },
+        { x: 15, z: 31 },
+        { x: 1, z: 31 },
+      ],
+    };
+    const site: ProductionSite = {
+      id: 'approach',
+      blueprintId: 'excavator_01',
+      position: base,
+      globalPosition: base,
+    };
+    const state = newProduction();
+    state.units.approach = {
+      stock: {},
+      progress: 0,
+      batches: 0,
+      quarryPlan: plan,
+      excavationPlan: { mode: 'quarry', yaw: 0, pitch: 0 },
+    };
+    let complete = false;
+    for (let i = 0; i < 300; i++) {
+      const result = service.automateWork(site, state);
+      if (result.phase === 'complete') {
+        complete = true;
+        break;
+      }
+    }
+    expect(complete).toBe(true);
+    useProductionStore().data = state;
+    sync();
+    const motion: TrackMotion = {
+      position: { ...base },
+      heading: 0,
+      pitch: 0,
+      roll: 0,
+      speed: 0,
+      blocked: '',
+    };
+    const sample = (p: { x: number; z: number }) =>
+      scene.pickWithRay(
+        new Ray(new Vector3(p.x, motion.position.y + 1.2, p.z), Vector3.Down(), 24),
+        (m) => !!m.metadata?.volumetricTerrain
+      )?.pickedPoint?.y ?? 0;
+    const ground = {
+      drive: { sample, obstacles: [] },
+      clear: () => true,
+      clearInfrastructure: () => true,
+    };
+    for (let frame = 0; frame < 200 && motion.position.z < base.z + 5.7; frame++)
+      driveTracks(motion, { throttle: 1, turn: 0, brake: false }, 0.05, ground);
+    expect(motion.blocked).toBe('');
+    expect(motion.position.z).toBeGreaterThan(base.z + 5.7);
+    expect(motion.position.y).toBeLessThan(-0.5);
+    expect(deploymentIssue(motion.position, ground, state, true)).toBe('');
+  }, 30000);
+
+  it('renders the quarry floor as the planned grade rather than a vertical block', () => {
+    const state = newProduction();
+    const cut = service.cut(
+      state,
+      { x: 5, y: -1.45, z: 5 },
+      0.65,
+      false,
+      'graded-test',
+      { x: 0, y: 0.55, z: 0 },
+      false,
+      false,
+      { quarryColumn: true, floorSlope: { x: 0, z: -0.32 } }
+    );
+    state.excavation = cut.state;
+    state.ore = cut.ore;
+    useProductionStore().data = state;
+    sync();
+    for (const z of [4.8, 5, 5.2]) {
+      const hit = scene.pickWithRay(
+        new Ray(new Vector3(5, -1.1, z), Vector3.Down(), 10),
+        (m) => !!m.metadata?.volumetricTerrain
+      );
+      expect(hit?.pickedPoint?.y).toBeCloseTo(-2 - (z - 5) * 0.32, 3);
+    }
+  });
 });
 
 describe('production excavation callback', () => {

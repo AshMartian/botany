@@ -248,3 +248,30 @@ describe('gravity support and persisted solid settlement', () => {
     expect(isExcavation(result)).toBe(true);
   });
 });
+
+it('cold-reloads a fractional native-grid cross-sector fall identically from every seed and save-key order', () => {
+  // Compiled-game engineering fixture that exposed a second ~1m fall on reload.
+  // Fractional 128/127 spacing and per-sector floor heights matter here.
+  const patches = JSON.parse(
+    readFileSync('src/tests/fixtures/terrain/fractional-support.json', 'utf8')
+  ) as SavedVolumePatch[];
+  const state = { ...newExcavation(), patches: Object.fromEntries(patches.map((p) => [p.key, p])) };
+  const first = stabilizeExcavation(state, [patches[0].key], 'fractional-first');
+  expect(first.patches[patches[0].key].settlements?.length).toBeGreaterThan(0);
+  const saved = JSON.stringify(first);
+  for (const seed of patches.map((p) => p.key)) {
+    clearVolumeKernelCache();
+    const loaded = JSON.parse(saved);
+    const repaired = stabilizeExcavation(loaded, [seed], 'fractional-reload');
+    expect(repaired).toEqual(loaded);
+    expect(JSON.stringify(repaired)).toBe(saved);
+  }
+  clearVolumeKernelCache();
+  const reversed = {
+    ...first,
+    patches: Object.fromEntries(Object.entries(first.patches).reverse()),
+  };
+  expect(stabilizeExcavation(reversed, patches.map((p) => p.key).reverse(), 'reverse')).toEqual(
+    reversed
+  );
+});
