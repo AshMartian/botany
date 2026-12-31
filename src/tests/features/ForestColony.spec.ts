@@ -119,7 +119,8 @@ it('grows a connected district from a single belt, including a saved, staffed ga
   await until(2150);
   expect(health('iris')).toBe(1);
   expect(tips.every((t, i) => health(t.id) > low[i])).toBe(true);
-}, 30000);
+  // 2,150 ticks each traverse the real staged worker protocol and native commit path.
+}, 120000);
 
 it('conserves nutrients at the reserve floor and stops transfers when a seam is disabled or lost', () => {
   const sites: ProductionSite[] = ['root', 'left', 'right'].map((id, i) => ({

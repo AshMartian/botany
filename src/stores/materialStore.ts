@@ -1,4 +1,4 @@
-import { credit, repay, type Debits, copy } from '@/models/machines/ConstructionHistory';
+import { checkCredit, repay, type Debits, copy } from '@/models/machines/ConstructionHistory';
 import type { ConstructionPaymentReceipt } from '@/models/machines/ConstructionPayment';
 import { defineStore } from 'pinia';
 import { withConstructionMutex } from '@/models/machines/ConstructionMutex';
@@ -225,7 +225,7 @@ export const useMaterialStore = defineStore('materials', {
                 if (replay.undo) {
                   // Reserve the refund without making it spendable until the
                   // separate building database confirms the inverse operation.
-                  credit(copy(draft), receipt, sources, useInventoryStore().maxInventorySize);
+                  checkCredit(draft, receipt, sources, useInventoryStore().maxInventorySize);
                 } else repay(draft, receipt, sources);
                 draft.constructionPayments![payment.id] = receipt;
               } else {

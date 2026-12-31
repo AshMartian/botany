@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { Vector3 } from '@babylonjs/core';
@@ -232,7 +233,9 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
     site('smelter', 'refinery_01', 40, 0),
     site('power2', 'solar_array_01', 40, -20)
   );
-  await buildings.saveIrrigation(['smelter', 'power2']);
+  await seedSites(
+    buildings.placedBuildings.filter((site) => ['smelter', 'power2'].includes(site.id))
+  );
   const production = useProductionStore();
   expect(
     await production.transact(({ production: p }) => {
@@ -315,7 +318,7 @@ it('keeps the purchase limit through a shortage, rechecks changed ground, then b
   const block = site('new-site', 'solar_array_01', 0, 0);
   block.globalPosition = block.position = rejected.position;
   useBuildingStore().placedBuildings.push(block);
-  await useBuildingStore().saveIrrigation([block.id]);
+  await seedSites([block]);
   await useProductionStore().transact(({ production: p }) => {
     p.units.depot.stock.wire = 2;
     return '';

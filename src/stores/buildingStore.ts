@@ -908,50 +908,48 @@ export const useBuildingStore = defineStore('building', {
     },
     async saveIrrigation(ids: string[]) {
       const selected = new Set(ids);
+      const patches = this.placedBuildings
+        .filter((site) => selected.has(site.id))
+        .map(({ id, irrigatedLitres, blueprintId }) => ({ id, irrigatedLitres, blueprintId }));
       await editStructures(async (store) => {
-        for (const current of this.placedBuildings) {
-          if (selected.has(current.id)) {
-            // A queued irrigation save must preserve upgrades, furniture and movement receipts.
-            const latest = await store.get(current.id);
-            if (!latest && this.isPlacementPending) continue;
-            const site = ownSite(current);
-            const moved = latest?.moveReceipt && latest.moveReceipt !== site.moveReceipt;
-            await store.put({
-              ...site,
-              ...(moved
-                ? {
-                    position: latest.position,
-                    globalPosition: latest.globalPosition,
-                    rotation: latest.rotation,
-                    foundationId: latest.foundationId,
-                    anchorVersion: latest.anchorVersion,
-                    moveReceipt: latest.moveReceipt,
-                  }
-                : {}),
-              ...(latest?.paidMaterials || site.paidMaterials
-                ? { paidMaterials: { ...(latest?.paidMaterials ?? site.paidMaterials) } }
-                : {}),
-              ...(latest?.lastRemodelPayment
-                ? { lastRemodelPayment: latest.lastRemodelPayment }
-                : {}),
-              ...(latest?.upgradeLevel !== undefined
-                ? { upgradeLevel: latest.upgradeLevel, upgradeReceipt: latest.upgradeReceipt }
-                : {}),
-              ...(latest?.floorPlan || site.floorPlan
-                ? { floorPlan: copyPlan(latest?.floorPlan ?? site.floorPlan) }
-                : {}),
-              ...(latest?.fabInventory || site.fabInventory
-                ? { fabInventory: { ...(latest?.fabInventory ?? site.fabInventory) } }
-                : {}),
-              ...(latest?.fabReceipt ? { fabReceipt: latest.fabReceipt } : {}),
-              ...(latest?.fabPricing || site.fabPricing
-                ? { fabPricing: latest?.fabPricing ?? site.fabPricing }
-                : {}),
-              ...(site.domeFurniture || latest?.domeFurniture
-                ? { domeFurniture: domeItems(latest ?? site) }
-                : {}),
-            });
+        for (const { id, irrigatedLitres, blueprintId } of patches) {
+          const latest = await store.get<PlacedBuildingData>(id);
+          if (!latest || latest.blueprintId !== blueprintId)
+            throw Error('Structure changed. Reload before irrigating.');
+          if (irrigatedLitres !== undefined && irrigatedLitres > (latest.irrigatedLitres ?? 0))
+            await store.put({ ...latest, irrigatedLitres });
+        }
+      });
+    },
+    async saveAnchor(ids: string[], kind: 'chart' | 'height') {
+      const selected = new Set(ids);
+      const patches = this.placedBuildings.filter((site) => selected.has(site.id)).map(ownSite);
+      await editStructures(async (store) => {
+        for (const site of patches) {
+          const latest = await store.get<PlacedBuildingData>(site.id);
+          if (
+            !latest ||
+            latest.blueprintId !== site.blueprintId ||
+            latest.moveReceipt !== site.moveReceipt ||
+            latest.foundationId !== site.foundationId
+          )
+            throw Error('Structure changed. Reload before repairing anchors.');
+          if (kind === 'chart') {
+            if (
+              !site.globalPosition ||
+              !latest.globalPosition ||
+              latest.legacyCapAnchor?.referenceOrigin
+            )
+              continue;
+            latest.globalPosition = { ...site.globalPosition, y: latest.globalPosition.y };
+            latest.surfaceFrameVersion = site.surfaceFrameVersion;
+            latest.legacyCapAnchor = site.legacyCapAnchor;
+          } else {
+            latest.position.y = site.position.y;
+            if (latest.globalPosition) latest.globalPosition.y = site.position.y;
+            if (site.anchorVersion) latest.anchorVersion = site.anchorVersion;
           }
+          await store.put(latest);
         }
       });
     },

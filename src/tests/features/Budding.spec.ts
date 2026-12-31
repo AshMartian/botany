@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
@@ -48,8 +49,12 @@ function setup() {
 
 it('funds two independent full-size daughters on rotated anchors, keeping spent slots across reload', async () => {
   const { sites, production, bed, run, parent } = setup();
-  await sites.saveIrrigation([parent.id]);
+  await seedSites([parent]);
   vi.stubGlobal('terrainManager', { sampleHeightAtEngine: () => ({ y: 6 }) });
+  const stale = useBuildingStore(createPinia());
+  stale.placedBuildings = [
+    { ...parent, position: { ...parent.position, y: 8 }, irrigatedLitres: 2 },
+  ];
   const spread = () => sites.spreadDomes(() => true);
   run(budSeconds - 1);
   expect(await spread()).toBeUndefined();
@@ -62,13 +67,19 @@ it('funds two independent full-size daughters on rotated anchors, keeping spent 
   expect(await spread()).toBeTruthy();
   expect(sites.placedBuildings).toHaveLength(3);
   expect(parent.expandedBuds).toBe(3);
+  await stale.saveIrrigation([parent.id]);
+  await stale.saveAnchor([parent.id], 'height');
   run(1);
   const buds = sites.placedBuildings.slice(1);
   expect(production.data.biology?.beds[buds[1].id].growth).toBeGreaterThanOrEqual(budStart);
   run(120);
   const saved = restoreProduction(JSON.parse(JSON.stringify(production.data)));
   const db = await openDB('game-buildings');
-  expect((await db.get('placed-structures', parent.id)).expandedBuds).toBe(3);
+  expect(await db.get('placed-structures', parent.id)).toMatchObject({
+    expandedBuds: 3,
+    irrigatedLitres: 2,
+    position: { y: 8 },
+  });
   for (const child of buds) {
     const record = await db.get('placed-structures', child.id);
     expect(record).toMatchObject({ parentDomeId: parent.id, lineage: { generation: 2 } });
@@ -117,4 +128,18 @@ it('leaves a funded bud attached during containment or unsafe terrain and accept
   expect(plan()?.bit).toBe(2);
   bed.health = 0;
   expect(plan()).toBeUndefined();
+});
+
+it('never recreates a dismantled dome from stale irrigation or anchor state', async () => {
+  const { sites, parent } = setup();
+  await seedSites([parent]);
+  const db = await openDB('game-buildings');
+  try {
+    await db.delete('placed-structures', parent.id);
+    await expect(sites.saveIrrigation([parent.id])).rejects.toThrow(/Structure changed/);
+    await expect(sites.saveAnchor([parent.id], 'height')).rejects.toThrow(/Structure changed/);
+    expect(await db.get('placed-structures', parent.id)).toBeUndefined();
+  } finally {
+    db.close();
+  }
 });

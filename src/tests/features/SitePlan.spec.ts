@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { it, expect, vi } from 'vitest';
@@ -401,7 +402,7 @@ it('splices overlapping runs together atomically and rejects stale changes', asy
     return '';
   });
   buildings.placedBuildings.find((item) => item.id === 'j')!.pendingPipeSplice = runs;
-  await buildings.saveIrrigation(buildings.placedBuildings.map((item) => item.id));
+  await seedSites(buildings.placedBuildings);
   const failing = vi.spyOn(production, 'transact').mockResolvedValueOnce(false);
   expect(await buildings.finishPipeSplice('j')).toBe(false);
   failing.mockRestore();
@@ -432,7 +433,7 @@ it('splices overlapping runs together atomically and rejects stale changes', asy
   const hub = buildings.placedBuildings.find((item) => item.id === 'j')!;
   expect(hub.pendingPipeSplice).toBeUndefined();
   hub.pendingPipeSplice = runs; // Crash after the split committed, before receipt cleanup.
-  await buildings.saveIrrigation(['j']);
+  await seedSites([hub]);
   await buildings.initializeBuildingStore();
   await buildings.recoverPipeSplices();
   expect(plan.lines).toHaveLength(4);

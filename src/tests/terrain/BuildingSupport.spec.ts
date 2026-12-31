@@ -7,6 +7,8 @@ import { useBuildingStore } from '@/stores/buildingStore';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import { DOME, newBiosphere, newHabitat } from '@/models/biology/Biosphere';
 import { saveRootStroke } from '@/services/ExcavationRoots';
+import { freshStorage, observeWrites } from '@/tests/persistence/gameStorage';
+freshStorage();
 let engine: NullEngine, scene: Scene, mesh: Mesh;
 const center = (64 * 128) / 127;
 const index = (x: number, z: number) => (z * 128 + x) * 3;
@@ -148,6 +150,15 @@ it('warns at a living skirt, accounts only for lowered samples and reverses a ca
   hit.pickedMesh = mesh;
   hit.pickedPoint = point;
   expect(collector.getInteractionText(hit)[0]).toContain('Risk to living roots');
+  const fault = observeWrites((_db, store) => {
+    if (store === 'terrain-metadata') throw Error('Failed to save terrain proof');
+  });
+  await collector.onInteract(hit);
+  fault.mockRestore();
+  expect(await p.load()).toBe(true);
+  expect(mesh.getVerticesData('position')?.[index(74, 64) + 1]).toBe(10);
+  expect(p.data.biology?.beds.support.rootIntegrity).toBeUndefined();
+  expect(pack.getItemById('regolith')).toBeUndefined();
   await collector.onInteract(hit);
   terrain.flush();
   expect(mesh.getVerticesData('position')?.[index(74, 64) + 1]).toBeCloseTo(9.62);

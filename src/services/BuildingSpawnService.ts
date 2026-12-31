@@ -75,7 +75,7 @@ export default class BuildingSpawnService {
     for (const building of useBuildingStore().placedBuildings) {
       if (this.migrateCapAnchor(building))
         void useBuildingStore()
-          .saveIrrigation([building.id])
+          .saveAnchor([building.id], 'chart')
           .catch((error) => console.warn('Cap anchor save failed', error));
       const { chartAt, projectTerrain, unprojectTerrain } = requireTopology;
       const old = projectTerrain(previousOrigin, chartAt(previousOrigin));
@@ -146,7 +146,7 @@ export default class BuildingSpawnService {
     }
     if (repaired.length)
       void store
-        .saveIrrigation(repaired)
+        .saveAnchor(repaired, 'height')
         .catch((error) => console.warn('Could not save repaired building anchors', error));
   }
 
@@ -179,7 +179,7 @@ export default class BuildingSpawnService {
     }
     if (changed.length)
       void store
-        .saveIrrigation(changed)
+        .saveAnchor(changed, 'height')
         .catch((error) => console.warn('Cap support save failed', error));
   }
 
@@ -283,7 +283,7 @@ export default class BuildingSpawnService {
       }
 
       if (this.migrateCapAnchor(buildingData))
-        void buildingStore.saveIrrigation([buildingData.id]).catch(console.warn);
+        void buildingStore.saveAnchor([buildingData.id], 'chart').catch(console.warn);
       // Planet-anchored saves project into the current local terrain frame.
       if (buildingData.globalPosition) {
         const global = buildingData.globalPosition;
@@ -292,7 +292,7 @@ export default class BuildingSpawnService {
       }
       if (this.repairLegacyAnchor(buildingStore, buildingData)) {
         void buildingStore
-          .saveIrrigation([buildingData.id])
+          .saveAnchor([buildingData.id], 'height')
           .catch((error) => console.warn('Could not save repaired building anchor', error));
       }
       const buildingMetadata = {

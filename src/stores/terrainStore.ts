@@ -2,7 +2,8 @@ import WorldManager from '@/models/terrain/WorldManager';
 // src/stores/terrainStore.ts
 import { toRaw } from 'vue';
 import { defineStore } from 'pinia';
-import { gameSaves, terrainSchema } from '@/services/GameSaves';
+import type { SaveTransaction } from '@/services/saves';
+import { gameSaves, terrainSchema, type RecordShovel } from '@/services/GameSaves';
 import { surfaceResourceNodes } from '@/models/terrain/SurfaceResources';
 import alea from 'alea';
 import { VertexData } from '@babylonjs/core';
@@ -72,24 +73,34 @@ function getTerrainDB() {
   return gameSaves().database(terrainSchema);
 }
 
-// Vertex and splat rows are replaced, never mutated. Writers copy just the
-// array of references before an edit so an in-flight snapshot stays stable.
-// Resource nodes can be changed by spawners, and the fixed 128² grid can
-// belong to a live mesh, so those bounded inputs need their own storage.
-function saveToIndexedDB(chunkId: string, chunkData: TerrainChunkData) {
+export interface TerrainEdits {
+  chunkId: string;
+  updates: Array<{
+    x: number;
+    y: number;
+    properties: Partial<VertexProperties>;
+    expectedHeight?: number;
+  }>;
+  baseGrid?: Float32Array;
+}
+
+function snapshot(chunkData: TerrainChunkData) {
   const chunk = toRaw(chunkData);
-  const snapshot = {
+  const result = {
     ...chunk,
     defaultVertexData: { ...chunk.defaultVertexData },
     resourceNodes: toRaw(chunk.resourceNodes).map((node) => ({ ...toRaw(node) })),
     ...(chunk.baseGrid && { baseGrid: chunk.baseGrid.slice() }),
   };
-  delete snapshot.heightRevision;
-  return getTerrainDB().put(STORE_NAME, snapshot, chunkId);
+  delete result.heightRevision;
+  return result;
 }
 
-async function loadFromIndexedDB(chunkId: string): Promise<TerrainChunkData | null> {
-  const data = await getTerrainDB().get<TerrainChunkData>(STORE_NAME, chunkId);
+async function loadFromIndexedDB(
+  chunkId: string,
+  tx: SaveTransaction = getTerrainDB()
+): Promise<TerrainChunkData | null> {
+  const data = await tx.objectStore(STORE_NAME).get<TerrainChunkData>(chunkId);
   if (data === undefined) return null;
   if (
     !data ||
@@ -99,6 +110,44 @@ async function loadFromIndexedDB(chunkId: string): Promise<TerrainChunkData | nu
   )
     throw Error('Invalid saved terrain chunk.');
   return data;
+}
+
+// Never write a cached whole chunk over a newer one. Each edit starts from
+// the latest row under the worker's database mutex, including the first
+// resource generation racing another page's outpost or mineral migration.
+async function patchChunk(initial: TerrainChunkData, patch: (row: TerrainChunkData) => void) {
+  const fallback = snapshot(initial);
+  return getTerrainDB().transaction(async (tx) => {
+    const row = (await loadFromIndexedDB(fallback.chunkId, tx)) ?? fallback;
+    patch(row);
+    row.updatedAt = new Date().toISOString();
+    await tx.objectStore(STORE_NAME).put(row, row.chunkId);
+    return row;
+  });
+}
+
+function applyVertices(chunk: TerrainChunkData, { updates, baseGrid }: TerrainEdits) {
+  if (baseGrid) chunk.baseGrid = baseGrid;
+  const indexByCoord = new Map<string, number>();
+  chunk.vertexData.forEach((v, index) => indexByCoord.set(v.x + '_' + v.y, index));
+  for (const { x, y, properties, expectedHeight } of updates) {
+    const key = x + '_' + y;
+    const index = indexByCoord.get(key);
+    if (index === undefined) {
+      indexByCoord.set(key, chunk.vertexData.length);
+      chunk.vertexData.push({ x, y, ...chunk.defaultVertexData, ...properties });
+    } else {
+      const existing = chunk.vertexData[index];
+      if (
+        expectedHeight !== undefined &&
+        existing.height !== undefined &&
+        Math.abs(existing.height - expectedHeight) > 0.001
+      )
+        throw Error('Saved terrain changed. Reload before digging.');
+      chunk.vertexData[index] = { ...existing, ...properties };
+    }
+  }
+  chunk.updatedAt = new Date().toISOString();
 }
 
 const aluminiumUpgrades = new WeakMap<TerrainChunkData, Promise<TerrainChunkData>>();
@@ -154,7 +203,7 @@ export const useTerrainStore = defineStore('terrain', {
     },
 
     // Initialize a new chunk with procedurally generated data
-    async generateNewChunk(x: number, y: number): Promise<TerrainChunkData> {
+    async generateNewChunk(x: number, y: number, retain = true): Promise<TerrainChunkData> {
       const chunkId = WorldManager.persistenceKey(`${x}_${y}`);
       const seed = `mars_terrain_${chunkId}`;
       const width = 128;
@@ -174,8 +223,7 @@ export const useTerrainStore = defineStore('terrain', {
         updatedAt: new Date().toISOString(),
       };
 
-      // Save the chunk to state
-      this.chunks[chunkId] = newChunk;
+      if (retain) this.chunks[chunkId] = newChunk;
 
       return newChunk;
     },
@@ -199,45 +247,33 @@ export const useTerrainStore = defineStore('terrain', {
      * Mark a resource node as mined
      */
     async mineResourceNode(chunkId: string, nodeId: string): Promise<void> {
-      const chunk = this.chunks[chunkId];
-      if (!chunk) return;
-
-      const nodeIndex = chunk.resourceNodes.findIndex((node) => node.nodeId === nodeId);
-      if (nodeIndex === -1) return;
-
-      // Update the node
-      chunk.resourceNodes[nodeIndex].mined = true;
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-
-      // Save to IndexedDB
-      await saveToIndexedDB(chunkId, chunk);
+      await this.updateResourceNode(chunkId, nodeId, { mined: true, quantity: 0 });
     },
 
-    /**
-     * Update a resource node's properties
-     */
     async updateResourceNode(
       chunkId: string,
       nodeId: string,
       updates: Partial<ResourceNode>
     ): Promise<void> {
       const chunk = this.chunks[chunkId];
-      if (!chunk) return;
-
-      const nodeIndex = chunk.resourceNodes.findIndex((node) => node.nodeId === nodeId);
-      if (nodeIndex === -1) return;
-
-      // Update the node
-      chunk.resourceNodes[nodeIndex] = {
-        ...chunk.resourceNodes[nodeIndex],
-        ...updates,
-      };
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-
-      // Save to IndexedDB
-      await saveToIndexedDB(chunkId, chunk);
+      const node = chunk?.resourceNodes.find((node) => node.nodeId === nodeId);
+      if (!node) return;
+      const fields = { ...updates };
+      const saved = await patchChunk(chunk, (row) => {
+        const latest = row.resourceNodes.find((entry) => entry.nodeId === nodeId);
+        if (
+          !latest ||
+          (latest.mined && fields.mined === false) ||
+          (fields.quantity !== undefined && fields.quantity > (latest.mined ? 0 : latest.quantity))
+        )
+          throw Error('Resource changed. Reload before mining.');
+        Object.assign(latest, fields);
+      });
+      Object.assign(
+        node,
+        saved.resourceNodes.find((entry) => entry.nodeId === nodeId)
+      );
+      this.lastUpdated = chunk.updatedAt = saved.updatedAt;
     },
 
     /**
@@ -261,16 +297,18 @@ export const useTerrainStore = defineStore('terrain', {
           this.chunks[chunkId] = loadedChunk;
           return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
         }
-        const newChunk = await this.generateNewChunk(chunkX, chunkY);
-        if (loadedChunk) {
-          loadedChunk.resourceNodes = newChunk.resourceNodes;
-          loadedChunk.defaultVertexData = newChunk.defaultVertexData;
-          delete loadedChunk.resourcesPending;
-          this.chunks[chunkId] = loadedChunk;
-        }
-        const result = loadedChunk ?? newChunk;
-        await saveToIndexedDB(chunkId, result);
-        return this.ensureAluminium(result, chunkX, chunkY);
+        const newChunk = await this.generateNewChunk(chunkX, chunkY, false);
+        const nodes = newChunk.resourceNodes.map((node) => ({ ...node }));
+        const defaults = { ...newChunk.defaultVertexData };
+        const result = await patchChunk(newChunk, (row) => {
+          if (row.resourcesPending) {
+            row.resourceNodes = nodes;
+            row.defaultVertexData = defaults;
+            delete row.resourcesPending;
+          }
+        });
+        this.chunks[chunkId] = result;
+        return this.ensureAluminium(this.chunks[chunkId], chunkX, chunkY);
       })();
       loads.set(chunkId, load);
       try {
@@ -292,7 +330,6 @@ export const useTerrainStore = defineStore('terrain', {
       const upgrade = (async () => {
         const { AluminiumSpawner } = await import('@/models/terrain/spawners/AluminiumSpawner');
         const spawner = new AluminiumSpawner(globalThis.scene, 'data');
-        const before = chunk.resourceNodes;
         try {
           const seed = `mars_terrain_${chunk.chunkId}`;
           const nodes = spawner.generateResourceNodes(
@@ -307,14 +344,19 @@ export const useTerrainStore = defineStore('terrain', {
           if (chunk.chunkId.includes(':'))
             for (const node of nodes)
               node.nodeId = node.nodeId.replace(`_${x}_${y}_`, `_${chunk.chunkId}_`);
-          const ids = new Set(before.map((node) => node.nodeId));
-          chunk.resourceNodes = [...before, ...nodes.filter((node) => !ids.has(node.nodeId))];
+          const saved = await patchChunk(chunk, (row) => {
+            if (row.aluminiumVersion === 1) return;
+            const ids = new Set(row.resourceNodes.map((node) => node.nodeId));
+            row.resourceNodes = [
+              ...row.resourceNodes,
+              ...nodes.filter((node) => !ids.has(node.nodeId)),
+            ];
+            row.aluminiumVersion = 1;
+          });
+          chunk.resourceNodes = saved.resourceNodes;
           chunk.aluminiumVersion = 1;
-          await saveToIndexedDB(chunk.chunkId, chunk);
           return chunk;
         } catch (error) {
-          chunk.resourceNodes = before;
-          delete chunk.aluminiumVersion;
           console.warn(
             'Surface aluminium was not saved; keeping existing resources available.',
             error
@@ -341,49 +383,10 @@ export const useTerrainStore = defineStore('terrain', {
       y: number,
       properties: Partial<VertexProperties>
     ): Promise<void> {
-      let chunk = this.chunks[chunkId];
-      if (!chunk) {
-        // Try to load from IndexedDB first
-        const loadedChunk = await this.loadPersistedChunk(chunkId);
-        if (loadedChunk && !loadedChunk.resourcesPending) {
-          this.chunks[chunkId] = loadedChunk;
-          chunk = loadedChunk;
-        } else {
-          console.warn(`Cannot update vertex data: Chunk ${chunkId} not found`);
-          return;
-        }
-      }
-
-      chunk.vertexData = toRaw(chunk.vertexData).slice();
-      // Find existing vertex data or create new
-      const vertexIndex = chunk.vertexData.findIndex((v) => v.x === x && v.y === y);
-
-      if (vertexIndex === -1) {
-        // Create new vertex data with default properties
-        const newVertex = {
-          x,
-          y,
-          ...chunk.defaultVertexData,
-          ...properties,
-        };
-        chunk.vertexData.push(newVertex);
-        console.log(`Created new vertex data at (${x},${y}) in chunk ${chunkId}`, properties);
-      } else {
-        // Update existing vertex data
-        chunk.vertexData[vertexIndex] = {
-          ...chunk.vertexData[vertexIndex],
-          ...properties,
-        };
-        console.log(`Updated vertex data at (${x},${y}) in chunk ${chunkId}`, properties);
-      }
-
-      // Update timestamp
-      if (properties.height !== undefined) chunk.heightRevision = (chunk.heightRevision ?? 0) + 1;
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-
-      // Immediately save to IndexedDB to prevent data loss
-      await saveToIndexedDB(chunkId, chunk);
+      properties = { ...properties };
+      const chunk = await this.loadPersistedChunk(chunkId);
+      if (!chunk || chunk.resourcesPending) throw Error('Missing terrain chunk.');
+      await this.updateVerticesBatch(chunkId, [{ x, y, properties }]);
 
       // CRITICAL: Send an event to notify about this vertex update
       // This enables the TerrainChunk to immediately update the mesh
@@ -432,123 +435,83 @@ export const useTerrainStore = defineStore('terrain', {
         resourcesPending: true,
         updatedAt: new Date().toISOString(),
       };
-      // A paid deployment waits for a durable write. Don't mark the terrain
-      // as retained in memory on a quota or permission failure.
-      await saveToIndexedDB(chunkId, { ...toRaw(chunk), baseGrid });
-      const current = this.chunks[chunkId] ?? chunk;
-      if (!validTerrainBase(current.baseGrid)) current.baseGrid = baseGrid;
+      const pinned = await patchChunk(chunk, (row) => {
+        if (!validTerrainBase(row.baseGrid)) row.baseGrid = baseGrid;
+      });
+      const current = this.chunks[chunkId] ?? pinned;
+      current.baseGrid = pinned.baseGrid;
       this.chunks[chunkId] = current;
     },
 
-    /**
-     * Batch-update multiple vertices in a single chunk and persist once to IndexedDB.
-     * Creates a minimal chunk record if the chunk has not yet been initialized in the store.
-     */
-    async updateVerticesBatch(
-      chunkId: string,
-      updates: Array<{ x: number; y: number; properties: Partial<VertexProperties> }>,
-      baseGrid?: Float32Array
-    ): Promise<void> {
-      if (updates.length === 0) return;
-      baseGrid = baseGrid?.slice();
-
-      let chunk = await this.loadPersistedChunk(chunkId);
-      if (!chunk) {
-        chunk = {
-          chunkId,
-          width: 128,
-          height: 128,
-          defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
-          vertexData: [],
-          resourceNodes: [],
-          updatedAt: new Date().toISOString(),
-        };
-        this.chunks[chunkId] = chunk;
-      }
-
-      // Once a site is graded, preserve its exact base elevations across
-      // network outages and changes between procedural and raster terrain.
-      if (baseGrid && chunk.baseGrid !== baseGrid) chunk.baseGrid = baseGrid;
-
-      chunk.vertexData = toRaw(chunk.vertexData).slice();
-      // Build O(1) lookup index for existing vertex overrides
-      const indexByCoord = new Map<string, number>();
-      for (let i = 0; i < chunk.vertexData.length; i++) {
-        const v = chunk.vertexData[i];
-        indexByCoord.set(`${v.x}_${v.y}`, i);
-      }
-
-      for (const { x, y, properties } of updates) {
-        const key = `${x}_${y}`;
-        const existingIdx = indexByCoord.get(key);
-        if (existingIdx === undefined) {
-          indexByCoord.set(key, chunk.vertexData.length);
-          chunk.vertexData.push({
-            x,
-            y,
-            ...chunk.defaultVertexData,
-            ...properties,
-          });
-        } else {
-          chunk.vertexData[existingIdx] = {
-            ...chunk.vertexData[existingIdx],
-            ...properties,
-          };
-        }
-      }
-
-      chunk.heightRevision = (chunk.heightRevision ?? 0) + 1;
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-      await saveToIndexedDB(chunkId, chunk);
+    emptyChunk(chunkId: string): TerrainChunkData {
+      return {
+        chunkId,
+        width: 128,
+        height: 128,
+        defaultVertexData: this.generateDefaultVertexProperties('mars_terrain_' + chunkId),
+        vertexData: [],
+        resourceNodes: [],
+        updatedAt: new Date().toISOString(),
+      };
     },
 
-    /**
-     * Merge painted splat texel overrides (moss R / dug G) into a chunk and persist to IndexedDB.
-     */
-    async updateSplatBatch(chunkId: string, overrides: SplatOverride[]): Promise<void> {
-      if (overrides.length === 0) return;
+    async updateVerticesBatch(
+      chunkId: string,
+      updates: TerrainEdits['updates'],
+      baseGrid?: Float32Array
+    ) {
+      if (!updates.length) return;
+      await this.saveTerrainEdits([{ chunkId, updates, baseGrid }]);
+    },
 
-      let chunk = await this.loadPersistedChunk(chunkId);
-      if (!chunk) {
-        chunk = {
-          chunkId,
-          width: 128,
-          height: 128,
-          defaultVertexData: this.generateDefaultVertexProperties(`mars_terrain_${chunkId}`),
-          vertexData: [],
-          resourceNodes: [],
-          splatOverrides: [],
-          updatedAt: new Date().toISOString(),
-        };
-        this.chunks[chunkId] = chunk;
-      }
-
-      chunk.splatOverrides = toRaw(chunk.splatOverrides)?.slice() ?? [];
-
-      const indexByTexel = new Map<number, number>();
-      for (let i = 0; i < chunk.splatOverrides.length; i++) {
-        indexByTexel.set(chunk.splatOverrides[i].idx, i);
-      }
-
-      for (const override of overrides) {
-        const existingIdx = indexByTexel.get(override.idx);
-        const cleanEntry: SplatOverride = {
-          idx: override.idx,
-          r: override.r,
-          g: override.g,
-        };
-        if (existingIdx === undefined) {
-          indexByTexel.set(override.idx, chunk.splatOverrides.length);
-          chunk.splatOverrides.push(cleanEntry);
-        } else {
-          chunk.splatOverrides[existingIdx] = cleanEntry;
+    // A shovel stroke can cross up to four chunks. Its receipt must exist
+    // exactly when all affected height overrides committed.
+    async saveTerrainEdits(edits: TerrainEdits[], recordShovel?: RecordShovel) {
+      if (!edits.length || edits.some(({ updates }) => !updates.length))
+        throw Error('Empty terrain edit.');
+      const owned = edits.map(({ chunkId, updates, baseGrid }) => ({
+        chunkId,
+        updates: updates.map((update) => ({ ...update, properties: { ...update.properties } })),
+        baseGrid: baseGrid?.slice(),
+      }));
+      const saved = await getTerrainDB().transaction(async (tx) => {
+        const rows: TerrainChunkData[] = [];
+        for (const edit of owned) {
+          const row = (await loadFromIndexedDB(edit.chunkId, tx)) ?? this.emptyChunk(edit.chunkId);
+          applyVertices(row, edit);
+          await tx.objectStore(STORE_NAME).put(row, row.chunkId);
+          rows.push(row);
         }
+        await recordShovel?.(tx);
+        return rows;
+      });
+      for (const row of saved) {
+        const current = this.chunks[row.chunkId] ?? row;
+        current.vertexData = row.vertexData;
+        current.baseGrid = row.baseGrid;
+        current.heightRevision = (current.heightRevision ?? 0) + 1;
+        this.lastUpdated = current.updatedAt = row.updatedAt;
+        this.chunks[row.chunkId] = current;
       }
+    },
 
-      chunk.updatedAt = new Date().toISOString();
-      this.lastUpdated = chunk.updatedAt;
-      await saveToIndexedDB(chunkId, chunk);
+    async updateSplatBatch(chunkId: string, overrides: SplatOverride[]): Promise<void> {
+      if (!overrides.length) return;
+      const owned = overrides.map(({ idx, r, g }) => ({ idx, r, g }));
+      const saved = await patchChunk(this.chunks[chunkId] ?? this.emptyChunk(chunkId), (row) => {
+        const splats = (row.splatOverrides ?? []).slice();
+        const index = new Map(splats.map(({ idx }, i) => [idx, i]));
+        for (const entry of owned) {
+          const i = index.get(entry.idx) ?? splats.length;
+          index.set(entry.idx, i);
+          splats[i] = entry;
+        }
+        row.splatOverrides = splats;
+      });
+      const current = this.chunks[chunkId] ?? saved;
+      current.splatOverrides = saved.splatOverrides;
+      this.lastUpdated = current.updatedAt = saved.updatedAt;
+      this.chunks[chunkId] = current;
     },
 
     /**

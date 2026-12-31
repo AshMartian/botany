@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -34,7 +35,7 @@ beforeEach(async () => {
   db.close();
   inv.items = [];
   useBuildingStore().placedBuildings = [source];
-  await useBuildingStore().saveIrrigation([source.id]);
+  await seedSites([source]);
   await useProductionStore().load();
 });
 it('reclaims a bounded fraction once without returning a charged Power Core', async () => {

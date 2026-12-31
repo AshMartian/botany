@@ -159,11 +159,37 @@ it('keeps in-flight vertices and native elevations stable during a later edit', 
     grid
   );
   try {
-    await vi.waitFor(() => expect(terrain.chunks['1_1'].vertexData.at(-1)?.height).toBe(9));
+    expect(terrain.chunks['1_1']).toBeUndefined();
+    grid.fill(3);
   } finally {
     resume();
   }
   await Promise.all([first, second]);
   expect(heights).toEqual([3, 1, 9, 2]);
+  expect(terrain.chunks['1_1'].vertexData.at(-1)?.height).toBe(9);
   expect(grid.byteLength).toBe(128 * 128 * 4);
+});
+
+it('preserves spent nodes when a stale tab paints or sculpts the same chunk', async () => {
+  const first = useTerrainStore(createPinia());
+  const chunk = await first.generateNewChunk(4, 3);
+  const key = chunk.chunkId;
+  chunk.resourceNodes = [
+    { nodeId: 'ore', quantity: 2, type: 'iron', x: 1, y: 2, z: 3, loose: true, mined: false },
+  ];
+  await first.updateResourceNode(key, 'ore', { quantity: 1 });
+  const second = useTerrainStore(createPinia());
+  expect((await second.loadPersistedChunk(key))?.resourceNodes[0].mined).toBe(false);
+  await first.mineResourceNode(key, 'ore');
+  await expect(second.updateResourceNode(key, 'ore', { quantity: 1 })).rejects.toThrow(
+    /Resource changed/
+  );
+  await second.updateSplatBatch(key, [{ idx: 1, r: 5, g: 4 }]);
+  await second.updateVerticesBatch(key, [{ x: 1, y: 3, properties: { height: 9 } }]);
+  const durable = await useTerrainStore(createPinia()).loadPersistedChunk(key);
+  expect(durable).toMatchObject({
+    resourceNodes: [{ nodeId: 'ore', mined: true, quantity: 0 }],
+    splatOverrides: [{ idx: 1, r: 5, g: 4 }],
+    vertexData: [{ height: 9 }],
+  });
 });

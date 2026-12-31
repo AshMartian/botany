@@ -51,6 +51,24 @@ function polar(value: unknown) {
 
 export const gameValidators: Validators = {
   inventory,
+  pendingShovel(value) {
+    const claim = value as Record<string, unknown>;
+    const id = (v: unknown) => typeof v === 'string' && !!v;
+    if (
+      !claim ||
+      !id(claim.id) ||
+      !id(claim.player) ||
+      !id(claim.revision) ||
+      (claim.previousProof !== null && !id(claim.previousProof)) ||
+      claim.previousProof === claim.id ||
+      !claim.previousBeds ||
+      typeof claim.previousBeds !== 'object' ||
+      Array.isArray(claim.previousBeds)
+    )
+      throw Error('Invalid shovel claim.');
+    inventory(claim.previousItems);
+    return claim;
+  },
   inventoryLoad(value) {
     const legacy = Array.isArray(value) && value.some((item) => !item?.stackId || !item?.position);
     return { items: inventory(value), legacy };

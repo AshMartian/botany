@@ -1,8 +1,9 @@
-import { it, expect } from 'vitest';
+import { freshStorage, observeWrites, savedInventory } from '@/tests/persistence/gameStorage';
+import { it, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { render, fireEvent } from '@testing-library/vue';
 import Hotbar from '@/views/gui/Hotbar.vue';
-import { Pickaxe } from '@/models/inventory/items';
+import { Pickaxe, Regolith } from '@/models/inventory/items';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 
@@ -31,3 +32,39 @@ it('equips the tapped hotbar tool through the shared inventory selection', async
   expect(inventory.loadout.hand).toBeUndefined();
   expect(inventory.activeHotbarSlot).toBe(-1);
 });
+
+freshStorage();
+
+it.each(['shiftKey', 'ctrlKey', 'failure'])(
+  'splits a raced pickup atomically via hotbar %s',
+  async (action) => {
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const player = 'hotbar';
+    usePlayerStore().setPlayerId(player);
+    const inventory = useInventoryStore();
+    inventory.items = [
+      { ...new Regolith(4).serialize(), stackId: 'source', position: { type: 'hotbar', index: 2 } },
+    ];
+    await inventory.initializeInventory(player);
+    const view = render(Hotbar, { props: { inInventory: true }, global: { plugins: [pinia] } });
+    const split = vi.spyOn(inventory, 'splitStack');
+    const pickup = inventory.addItem(player, new Regolith(1).serialize());
+    let writes = 0;
+    observeWrites((_db, store) => {
+      if (store === 'player-inventories' && ++writes === 2 && action === 'failure')
+        throw new DOMException('Quota reached', 'QuotaExceededError');
+    });
+    const target = view.container.querySelector('[data-inventory-index="2"]');
+    if (!target) throw Error('Missing hotbar slot');
+    await fireEvent.click(target, action === 'ctrlKey' ? { ctrlKey: true } : { shiftKey: true });
+    await pickup;
+    expect(split).toHaveBeenCalledOnce();
+    expect(await split.mock.results[0].value).toBe(action !== 'failure');
+    const expected = action === 'failure' ? [5] : action === 'shiftKey' ? [3, 2] : [4, 1];
+    expect(writes).toBe(2);
+    expect(inventory.items.map((item) => item.quantity)).toEqual(expected);
+    expect((await savedInventory(player))?.map((item) => item.quantity)).toEqual(expected);
+    view.unmount();
+  }
+);

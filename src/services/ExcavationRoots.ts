@@ -1,3 +1,4 @@
+import type { RecordShovel } from '@/services/GameSaves';
 import { Vector3 } from '@babylonjs/core';
 import type { Biosphere } from '@/models/biology/Biosphere';
 import { cutRoots, rootsNear } from '@/models/biology/RootNetwork';
@@ -73,45 +74,23 @@ export async function saveRootStroke(
   playerId: string,
   item: IInventoryItem,
   lowered: readonly LoweredSample[],
-  apply: () => boolean
+  apply: (recordShovel: RecordShovel) => Promise<boolean> | boolean
 ) {
   const pack = useInventoryStore();
   const production = useProductionStore();
-  let previous = pack.items;
-  const beds = new Map<string, Biosphere['beds'][string]>();
-  const saved = await pack.commitProductionDraft(playerId, (draft) => {
-    previous = draft.items;
-    const grant = planInventoryAddition(previous, item, pack.maxInventorySize);
-    if (grant.added !== 1) throw Error('Inventory full.');
-    draft.items = grant.items;
-    const bio = draft.production.biology;
+  const grant = planInventoryAddition(pack.items, item, pack.maxInventorySize);
+  if (grant.added !== 1) return false;
+  const saved = await pack.commitShovel(playerId, grant.items, apply, (state) => {
+    const bio = state.biology;
+    const previous: Biosphere['beds'] = {};
     if (bio) {
       const volumes = shovelRootVolumes(bio, lowered);
-      for (const id of volumes.keys()) beds.set(id, structuredClone(bio.beds[id]));
+      for (const id of volumes.keys()) previous[id] = structuredClone(bio.beds[id]);
       cutRoots(bio, volumes);
     }
-    return '';
+    return previous;
   });
-  if (!saved.success || !saved.production) return false;
-  const reverse = async () => {
-    const reversed = await pack.commitProductionDraft(playerId, (draft) => {
-      draft.items = previous;
-      if (draft.production.biology)
-        for (const [id, bed] of beds) draft.production.biology.beds[id] = bed;
-      return '';
-    });
-    if (!reversed.success || !reversed.production) throw Error('Could not reverse shovel payment.');
-    production.data = reversed.production;
-  };
-  try {
-    if (apply()) {
-      production.data = saved.production;
-      return true;
-    }
-  } catch (error) {
-    await reverse();
-    throw error;
-  }
-  await reverse();
-  return false;
+  if (!saved?.production) return false;
+  production.data = saved.production;
+  return true;
 }

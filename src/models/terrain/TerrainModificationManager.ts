@@ -1,3 +1,4 @@
+import type { RecordShovel } from '@/services/GameSaves';
 import { structureUpgrade } from '@/models/building/StructureUpgrades';
 import { planRadius } from '@/models/building/FloorPlan';
 import { DOME } from '@/models/biology/Biosphere';
@@ -11,7 +12,7 @@ import type { FlattenFootprint } from './TerrainEarthworks';
 import { Mesh, VertexBuffer, Scene as BabylonScene } from '@babylonjs/core';
 import { useBuildingStore } from '@/stores/buildingStore';
 import { BuildRegistry } from '@/models/building/BuildRegistry';
-import { useTerrainStore, VertexProperties } from '@/stores/terrainStore';
+import { useTerrainStore, type TerrainEdits, VertexProperties } from '@/stores/terrainStore';
 import WorldManager from './WorldManager';
 import { computeTerrainSurfaceNormals } from './TerrainNormals';
 import { syncSkirtVertexHeights } from './HeightmapParser';
@@ -196,11 +197,11 @@ export default class TerrainModificationManager {
       cost,
       lowered,
       changed: !!edits.length,
-      apply: () => {
+      apply: async (recordShovel?: RecordShovel) => {
         const blocked = this.protectedSurface(undefined, mode === 'Dig');
-        const touched = new Map<string, Mesh>();
+        const touched = new Map<string, { mesh: Mesh; patch: TerrainEdits }>();
         if (!edits.length || blocked(point.x, point.z)) return false;
-        for (const { v } of edits)
+        for (const { v, delta } of edits)
           for (const { id, mesh, index, x, z } of v.copies) {
             const p = mesh.getVerticesData(VertexBuffer.PositionKind);
             if (
@@ -208,29 +209,60 @@ export default class TerrainModificationManager {
               mesh.isDisposed() ||
               this.findChunkMesh(id) !== mesh ||
               this.modificationLocks.get(id) ||
-              this.pendingUpdates.get(id)?.has(index) ||
+              this.pendingUpdates.get(id)?.size ||
               blocked(mesh.position.x + x * spacing, mesh.position.z + z * spacing) ||
               Math.abs(p[index * 3 + 1] + mesh.position.y - v.height) > 0.001
             )
               return false;
-            touched.set(id, mesh);
+            let target = touched.get(id);
+            if (!target) {
+              const patch: TerrainEdits = {
+                chunkId: WorldManager.persistenceKey(id),
+                baseGrid: mesh.metadata?.terrainChunk?.getBaseGrid?.(),
+                updates: [],
+              };
+              target = { mesh, patch };
+              touched.set(id, target);
+            }
+            const expectedHeight = p[index * 3 + 1];
+            target.patch.updates.push({
+              x,
+              y: z,
+              expectedHeight,
+              properties: { height: Math.fround(expectedHeight + delta) },
+            });
           }
-        for (const { v, delta } of edits)
-          for (const { id, index, x, z } of v.copies) {
-            if (!this.pendingUpdates.has(id)) this.pendingUpdates.set(id, new Map());
-            this.pendingUpdates.get(id)!.set(index, [x, z, delta]);
-          }
-        for (const [id, mesh] of touched) {
-          this.processBatchUpdate(id, 0.0001);
-          mesh.metadata?.terrainChunk?.paintSplatAtLocal?.(
-            point.x - mesh.position.x,
-            point.z - mesh.position.z,
-            radius,
-            'dug',
-            0.65
+
+        // Paid strokes cannot enter the delayed cosmetic brush queue. Keep
+        // meshes unchanged until all seam copies and the proof have committed.
+        for (const id of touched.keys()) this.modificationLocks.set(id, true);
+        try {
+          await useTerrainStore().saveTerrainEdits(
+            [...touched.values()].map(({ patch }) => patch),
+            recordShovel
           );
+          for (const [id, { mesh, patch }] of touched) {
+            if (mesh.isDisposed() || this.findChunkMesh(id) !== mesh) continue;
+            const raw = mesh.getVerticesData(VertexBuffer.PositionKind);
+            const indices = mesh.getIndices();
+            if (!raw || !indices) continue;
+            const positions = raw instanceof Float32Array ? raw : new Float32Array(raw);
+            for (const { x, y, properties } of patch.updates)
+              if (properties.height !== undefined)
+                positions[(y * this.resolution + x) * 3 + 1] = properties.height;
+            this.publishMesh(mesh, positions, indices);
+            mesh.metadata?.terrainChunk?.paintSplatAtLocal?.(
+              point.x - mesh.position.x,
+              point.z - mesh.position.z,
+              radius,
+              'dug',
+              0.65
+            );
+          }
+          return true;
+        } finally {
+          for (const id of touched.keys()) this.modificationLocks.delete(id);
         }
-        return true;
       },
     };
   }
@@ -752,22 +784,7 @@ export default class TerrainModificationManager {
           });
       }
 
-      const chunk: TerrainChunk | undefined = mesh.metadata?.terrainChunk;
-      if (chunk) {
-        chunk.commitStitchedPositions(positions);
-        window.terrainManager?.syncChunkNormals([chunk]);
-      } else {
-        // Also support terrain meshes without a chunk owner (e.g. imported/test grids).
-        syncSkirtVertexHeights(positions, this.resolution);
-        mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false, false);
-        const normals = computeTerrainSurfaceNormals(
-          positions,
-          Array.from(indices),
-          this.resolution
-        );
-        mesh.updateVerticesData(VertexBuffer.NormalKind, normals, false, false);
-        mesh.refreshBoundingInfo();
-      }
+      this.publishMesh(mesh, positions, indices);
       this.pendingUpdates.set(chunkId, new Map());
     } catch (error) {
       console.error(`Error updating terrain chunk ${chunkId}:`, error);
@@ -775,6 +792,21 @@ export default class TerrainModificationManager {
       // Unlock the chunk
       this.isProcessing = false;
       this.modificationLocks.set(chunkId, false);
+    }
+  }
+
+  private publishMesh(mesh: Mesh, positions: Float32Array, indices: ArrayLike<number>) {
+    const chunk: TerrainChunk | undefined = mesh.metadata?.terrainChunk;
+    if (chunk) {
+      chunk.commitStitchedPositions(positions);
+      window.terrainManager?.syncChunkNormals([chunk]);
+    } else {
+      // Also support terrain meshes without a chunk owner (e.g. imported/test grids).
+      syncSkirtVertexHeights(positions, this.resolution);
+      mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false, false);
+      const normals = computeTerrainSurfaceNormals(positions, Array.from(indices), this.resolution);
+      mesh.updateVerticesData(VertexBuffer.NormalKind, normals, false, false);
+      mesh.refreshBoundingInfo();
     }
   }
 
@@ -819,6 +851,5 @@ export default class TerrainModificationManager {
     }
 
     this.updateTimers.clear();
-    this.modificationLocks.clear();
   }
 }

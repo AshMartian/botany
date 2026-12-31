@@ -156,27 +156,11 @@ export default defineComponent({
       }
 
       if ((event.shiftKey || event.ctrlKey) && item.stackable && item.quantity > 1) {
-        const newQuantity = event.shiftKey ? Math.floor(item.quantity / 2) : 1;
-        const remainingQuantity = item.quantity - newQuantity;
-
-        // Find first empty inventory slot
-        let emptySlotIndex = 0;
-        while (
-          getItemAtPosition('inventory', emptySlotIndex) &&
-          emptySlotIndex < inventoryStore.maxInventorySize
-        ) {
-          emptySlotIndex++;
-        }
-
-        if (emptySlotIndex < inventoryStore.maxInventorySize) {
-          await inventoryStore.updateItemQuantity(playerId.value, item.stackId, remainingQuantity);
-
-          await inventoryStore.addSplitStack(playerId.value, item, newQuantity, {
-            type: 'inventory',
-            index: emptySlotIndex,
-          });
-        }
-        return;
+        await inventoryStore.splitStack(
+          playerId.value,
+          item.stackId,
+          event.shiftKey ? 'half' : 'one'
+        );
       }
     };
 

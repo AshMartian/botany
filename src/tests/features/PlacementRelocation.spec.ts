@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import {
@@ -233,7 +234,7 @@ it('keeps a live wire through move, undo and redo and blocks extensions and unre
   const generator = { ...site('solar', -7, -8), blueprintId: 'solar_array_01' };
   const pump = { ...site('pump', 7, -8), blueprintId: 'water_extractor_01' };
   buildings.placedBuildings.push(generator, pump);
-  await buildings.saveIrrigation([generator.id, pump.id]);
+  await seedSites([generator, pump]);
   await BuildingSpawnService.spawnPlacedBuildings(scene, buildings);
   const panel = scene.meshes.find((m) => m.metadata?.buildingId === generator.id)!;
   const originalX = panel.getAbsolutePosition().x;

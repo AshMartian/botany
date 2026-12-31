@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import '@/stores/terrainStore';
 import { DOME, COMPOSTER, LAB, newBiosphere } from '@/models/biology/Biosphere';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -42,7 +43,7 @@ export async function forestColony(regolith = 32) {
     site('east', 'wind_turbine_01', 8, 29),
   ];
   buildings.placedBuildings = sites;
-  await buildings.saveIrrigation(sites.map((s) => s.id));
+  await seedSites(sites);
   const bio = newBiosphere();
   bio.research = 96;
 

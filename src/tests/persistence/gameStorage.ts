@@ -1,3 +1,5 @@
+import { buildingSchema, gameSaves } from '@/services/GameSaves';
+import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { IDBFactory } from 'fake-indexeddb';
 import { openDB } from 'idb';
 import { beforeEach, afterEach, vi } from 'vitest';
@@ -32,4 +34,14 @@ export async function savedInventory(
   } finally {
     db.close();
   }
+}
+
+// Seed fixtures through the real host. Irrigation and anchor patches require
+// existing structures and cannot be used to simulate placement.
+export async function seedSites(sites: PlacedBuildingData[]) {
+  await gameSaves()
+    .database(buildingSchema)
+    .transaction(async (tx) => {
+      for (const site of sites) await tx.objectStore('placed-structures').put(site);
+    });
 }

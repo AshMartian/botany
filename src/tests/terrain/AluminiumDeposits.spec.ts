@@ -1,3 +1,4 @@
+import { gameSaves, terrainSchema } from '@/services/GameSaves';
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { createPinia, setActivePinia } from 'pinia';
@@ -22,9 +23,10 @@ beforeEach(async () => {
   usePlayerStore().setPlayerId(player);
   await useInventoryStore().initializeInventory(player);
   spawner = new AluminiumSpawner(scene);
-  const db = await openDB('game-terrain', 2, {
+  const db = await openDB('game-terrain', 3, {
     upgrade(db) {
       db.createObjectStore('terrain-chunks');
+      db.createObjectStore('terrain-metadata');
     },
   });
   await db.clear('terrain-chunks');
@@ -135,6 +137,7 @@ async function sampleNode(loose = true, quantity = 1) {
   if (!source) throw Error('No generated aluminium');
   const node: ResourceNode = { ...source, loose, quantity };
   chunk.resourceNodes = [node];
+  await gameSaves().database(terrainSchema).put('terrain-chunks', chunk, chunk.chunkId);
   const mesh = await spawner.spawn(node, new Vector3(2, 8, 4));
   if (!mesh) throw Error('Missing aluminium mesh');
   return { node, mesh };

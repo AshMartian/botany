@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
@@ -78,7 +79,7 @@ it('persists a refit on just the selected deck and restores it on Undo', async (
     await inventory.initializeInventory('resident-ResidentPlan');
     for (const item of ['iron', 'water', 'regolith', 'wire', 'silicon_wafer'])
       await inventory.addItem('resident-ResidentPlan', productionItem(item, 15));
-    await useBuildingStore().saveIrrigation([site.id]);
+    await seedSites([site]);
     await BuildingSpawnService.spawnSingleBuilding(scene, useBuildingStore(), site);
     scene.onBeforeRenderObservable.notifyObservers(scene);
     expect(scene.getMeshByName('resident-cutaway')).toBeTruthy();

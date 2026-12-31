@@ -1,7 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
 import { setActivePinia, createPinia } from 'pinia';
-import type { MockInstance } from 'vitest';
-import { render, fireEvent } from '@testing-library/vue';
 import '@testing-library/jest-dom';
 import { v4 as generateUUID } from 'uuid';
 import { useInventoryStore, InventoryItemWithPosition } from '@/stores/inventoryStore';
@@ -26,7 +24,6 @@ describe('Stack Splitting Functionality', () => {
 
     // Spy on store methods to verify they're called correctly
     vi.spyOn(inventoryStore, 'updateItemQuantity');
-    vi.spyOn(inventoryStore, 'addSplitStack');
     vi.spyOn(inventoryStore, 'moveItem');
   });
 
@@ -54,21 +51,7 @@ describe('Stack Splitting Functionality', () => {
     expect(inventoryStore.items[0].quantity).toBe(10);
 
     // Split the stack (simulating shift+click)
-    await inventoryStore.updateItemQuantity(
-      TEST_PLAYER_ID,
-      inventoryStore.items[0].stackId,
-      5 // Reduce original stack to 5
-    );
-
-    await inventoryStore.addSplitStack(
-      TEST_PLAYER_ID,
-      inventoryStore.items[0],
-      5, // New stack gets 5
-      {
-        type: 'inventory' as const, // <--- Add 'as const'
-        index: 1,
-      }
-    );
+    await inventoryStore.splitStack(TEST_PLAYER_ID, inventoryStore.items[0].stackId);
 
     // Verify we now have two stacks
     expect(inventoryStore.items.length).toBe(2);
@@ -103,21 +86,7 @@ describe('Stack Splitting Functionality', () => {
     const originalStackId = inventoryStore.items[0].stackId;
 
     // Split the stack (simulating shift+click)
-    await inventoryStore.updateItemQuantity(
-      TEST_PLAYER_ID,
-      originalStackId,
-      4 // Original keeps 4
-    );
-
-    await inventoryStore.addSplitStack(
-      TEST_PLAYER_ID,
-      inventoryStore.items[0],
-      3, // New stack gets 3 (rounded down from 7/2)
-      {
-        type: 'inventory' as const, // <--- Add 'as const'
-        index: 1,
-      }
-    );
+    await inventoryStore.splitStack(TEST_PLAYER_ID, originalStackId);
 
     // Verify quantities
     expect(inventoryStore.items.length).toBe(2);
@@ -148,12 +117,7 @@ describe('Stack Splitting Functionality', () => {
     const originalStackId = inventoryStore.items[0].stackId;
 
     // Split the stack
-    await inventoryStore.updateItemQuantity(TEST_PLAYER_ID, originalStackId, 3);
-
-    await inventoryStore.addSplitStack(TEST_PLAYER_ID, inventoryStore.items[0], 3, {
-      type: 'inventory' as const, // <--- Add 'as const'
-      index: 1,
-    });
+    await inventoryStore.splitStack(TEST_PLAYER_ID, originalStackId);
 
     // Verify stackIds are different
     expect(inventoryStore.items[0].stackId).toBe(originalStackId);

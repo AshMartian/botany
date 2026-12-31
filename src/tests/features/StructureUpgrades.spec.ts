@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -45,7 +46,7 @@ beforeEach(async () => {
     site('tank', 'water_tank_01', 0),
     site('depot', 'storage_depot_01', 20),
   ];
-  await buildings.saveIrrigation(['tank', 'depot']);
+  await seedSites(buildings.placedBuildings);
 });
 afterEach(() => vi.restoreAllMocks());
 it('pays once per stage, grows storage faster than volume, and restores the stage and stock', async () => {

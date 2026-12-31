@@ -1,3 +1,5 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
+import { checkCredit } from '@/models/machines/ConstructionHistory';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -11,7 +13,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { startColonyExperience } from '@/services/ColonyExperience';
 import { useColonyStore } from '@/stores/colonyStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { productionItem, unitFor } from '@/models/machines/Production';
+import { newProduction, productionItem, unitFor } from '@/models/machines/Production';
 import { CONSTRUCTION_PAYMENTS_KEY } from '@/models/machines/ConstructionPayment';
 const { survey } = vi.hoisted(() => ({ survey: vi.fn(() => '') }));
 vi.mock('@/services/BuildingPlacementService', () => ({ historyPlacementIssue: survey }));
@@ -146,7 +148,7 @@ test('depot and pack get only their own debits back and redo uses the original s
     position: { x: 16, y: 0, z: 0 },
     rotation: { x: 0, y: 0, z: 0, w: 1 },
   });
-  await b.saveIrrigation(['zone']);
+  await seedSites(b.placedBuildings);
   await add(1);
   await p.transact(({ production }) => {
     unitFor(production, 'zone').stock.regolith = 6;
@@ -319,7 +321,7 @@ test('a connected, stocked machine preserves its line and cargo through Move and
     position: { x: 10, y: 0, z: 5 },
     rotation: { x: 0, y: 0, z: 0, w: 1 },
   });
-  await b.saveIrrigation(['feed']);
+  await seedSites(b.placedBuildings.filter((site) => site.id === 'feed'));
   expect(
     await p.transact(({ production }) => {
       unitFor(production, id).stock.iron = 1;
@@ -440,4 +442,30 @@ test('undoing an excavator move cannot orphan a successor paid by another sessio
   expect(await db.get('placed-structures', successor.id)).toEqual(successor);
   expect(b.undoLabel).toMatch(/^Undo move/);
   db.close();
+});
+
+test('undo preflight reads only the affected stock and leaves the live draft untouched', () => {
+  const production = newProduction();
+  const depot = unitFor(production, 'depot');
+  depot.stock.regolith = 4;
+  Object.defineProperty(production.units, 'unrelated', {
+    enumerable: true,
+    get() {
+      throw Error('Unrelated unit traversed');
+    },
+  });
+  const receipt = {
+    id: 'receipt',
+    playerId: player,
+    buildingId: 'building',
+    personal: [],
+    storage: [{ source: 'depot', itemId: 'regolith', quantity: 2 }],
+  };
+  const preview = () =>
+    checkCredit({ production, items: [], polarSpent: {} }, receipt, new Set(['depot']), 10);
+  preview();
+  expect(depot.stock.regolith).toBe(4);
+  depot.stock.regolith = 100000;
+  expect(preview).toThrow(/make room/);
+  expect(depot.stock.regolith).toBe(100000);
 });

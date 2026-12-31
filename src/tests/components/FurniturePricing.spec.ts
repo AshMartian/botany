@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import '@testing-library/jest-dom';
@@ -27,7 +28,7 @@ it('persists either pricing choice, updates the live quote and does not consume 
     rotation: { x: 0, y: 0, z: 0, w: 1 }, placedByPlayerId: 'furniture-pricing-test', domeFurniture: [],
   };
   buildings.placedBuildings = [site];
-  await buildings.saveIrrigation([site.id]);
+  await seedSites([site]);
   const before = JSON.stringify(inventory.items);
   const write = vi.spyOn(buildings, 'setFurniturePricing');
   const ui = render(Harness);

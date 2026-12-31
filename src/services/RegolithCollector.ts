@@ -1,3 +1,4 @@
+import type { RecordShovel } from '@/services/GameSaves';
 import { soilAt } from '@/models/biology/Biosphere';
 import type { ReportResourceChange } from './ActionFeedback';
 import { rootWarning } from '@/models/biology/RootNetwork';
@@ -295,10 +296,10 @@ class RegolithCollector implements InteractionHandler {
       )
         return;
       if (!stillSelected()) return;
-      const done = await inventoryStore.withExclusiveAccess(playerId, async (commit) => {
+      const done = await inventoryStore.withExclusiveAccess(playerId, async () => {
         if (!stillSelected() || outOfReach()) return false;
         if (!cost) return plan.apply();
-        const finish = () => stillSelected() && plan.apply();
+        const finish = (recordShovel: RecordShovel) => stillSelected() && plan.apply(recordShovel);
         if (
           cost < 0 &&
           plan.lowered?.length &&
@@ -315,10 +316,7 @@ class RegolithCollector implements InteractionHandler {
             ? grant.items
             : null
           : planResourceConsumption(before, { Regolith: cost });
-        if (!next || !(await commit(next))) return false;
-        if (finish()) return true;
-        if (!(await commit(before))) throw Error('Could not reverse collection payment');
-        return false;
+        return !!next && !!(await inventoryStore.commitShovel(playerId, next, finish));
       });
       if (!done) return;
       if (cost)
@@ -327,7 +325,7 @@ class RegolithCollector implements InteractionHandler {
       kickSoil(hit);
       this.lastCollectionTime = mode ? Date.now() : startedAt;
     } catch (error) {
-      console.warn('Regolith collection could not be saved; terrain left unchanged:', error);
+      console.warn('Regolith collection requires save recovery:', error);
     } finally {
       this.pending = false;
     }

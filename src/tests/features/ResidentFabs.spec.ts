@@ -1,3 +1,4 @@
+import { seedSites } from '@/tests/persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { afterEach, beforeEach, it, expect, vi } from 'vitest';
@@ -62,7 +63,7 @@ beforeEach(async () => {
     place('away', 'storage_depot_01', 315),
     { ...place('tower', tower, 15), floorPlan: presetPlan() },
   ];
-  await buildings.saveIrrigation(['dome', 'tower', 'local', 'away']);
+  await seedSites(buildings.placedBuildings);
 });
 afterEach(() => {
   cleanup();

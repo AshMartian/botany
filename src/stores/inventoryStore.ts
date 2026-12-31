@@ -13,7 +13,7 @@ import { newProduction, type ProductionState } from '@/models/machines/Productio
 import { packedClaimId } from '@/models/machines/Recovery';
 import { planInventoryAddition } from '@/models/inventory/InventoryAddition';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
-import { gameSaves, inventorySchema } from '@/services/GameSaves';
+import { gameSaves, inventorySchema, terrainSchema, type RecordShovel } from '@/services/GameSaves';
 import type { SaveObjectStore, SaveTransaction } from '@/services/saves';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
@@ -33,8 +33,16 @@ export { planInventoryAddition };
 // The worker holds a world-wide command lock, including external persistence
 // and any compensating transaction. Production and polar deposits are shared.
 const owners = new WeakSet<object>();
-function enqueueInventory<T>(store: object, operation: () => Promise<T>) {
+// All writers of inventory-domain records (including standalone colony
+// commands) enter here. No subsequent writer can pass an unsettled stroke.
+export function withInventoryCommand<T>(operation: () => Promise<T>) {
   return gameSaves().withCommand('inventory', async () => {
+    await settleShovel();
+    return operation();
+  });
+}
+function enqueueInventory<T>(store: object, operation: () => Promise<T>) {
+  return withInventoryCommand(async () => {
     owners.add(store);
     try {
       return await operation();
@@ -145,6 +153,59 @@ async function stageItems(tx: SaveTransaction, player: string, items: InventoryI
   if (!committed) throw Error('Missing staged inventory.');
   return { items: committed, revision };
 }
+const SHOVEL = 'pending-shovel';
+type Beds = NonNullable<ProductionState['biology']>['beds'];
+interface PendingShovel {
+  id: string;
+  player: string;
+  revision: string;
+  previousProof: string | null;
+  previousItems: InventoryItemWithPosition[];
+  previousBeds: Beds;
+}
+async function shovelProof() {
+  const saved = await gameSaves()
+    .database(terrainSchema)
+    .get<string>('terrain-metadata', 'last-shovel');
+  if (saved === undefined) return null;
+  if (typeof saved !== 'string' || !saved) throw Error('Invalid terrain receipt.');
+  return saved;
+}
+
+// Only under the cross-tab inventory lock. The proof slot can change only
+// while this lock is held. An unknown value or failed read is NOT an abort.
+async function settleShovel(expectedId?: string) {
+  const db = getInventoryDB();
+  const pending = await db.readJSON<PendingShovel>(SHOVEL, 'pendingShovel');
+  if (expectedId && pending?.id !== expectedId) throw Error('Shovel receipt changed.');
+  if (!pending) return;
+  const proof = await shovelProof();
+  const committed = proof === pending.id;
+  if (!committed && proof !== pending.previousProof)
+    throw Error('Unrecognized terrain receipt. Recovery required.');
+  return db.transaction(async (tx) => {
+    const revision = await tx.readJSON(revisionKey(pending.player));
+    if (revision !== pending.revision) throw Error('Inventory changed during shovel recovery.');
+    if (!committed) {
+      // The matching revision proves that no other pack edit can be lost.
+      await stageItems(tx, pending.player, pending.previousItems);
+      const beds = Object.entries(pending.previousBeds);
+      if (beds.length) {
+        const store = tx.objectStore(STORE_NAME);
+        const production = await store.get<ProductionState>(PRODUCTION, 'production');
+        if (!production?.biology) throw Error('Missing beds during shovel recovery.');
+        for (const [id, bed] of beds) {
+          if (!Object.hasOwn(production.biology.beds, id)) throw Error('Missing shovel bed.');
+          production.biology.beds[id] = bed;
+        }
+        await store.put(production, PRODUCTION, 'production');
+      }
+    }
+    await tx.deleteJSON(SHOVEL);
+    return committed;
+  });
+}
+
 async function refreshPack(state: InventoryState, player: string) {
   const pack = await getInventoryDB().transaction(async (tx) => {
     const store = tx.objectStore(STORE_NAME);
@@ -432,6 +493,68 @@ export const useInventoryStore = defineStore('inventory', {
       });
     },
 
+    /** Inside withExclusiveAccess. The pack and root edits must be
+     * durable before changing terrain, but remain unpublished until proved.
+     */
+    async commitShovel(
+      player: string,
+      items: InventoryItemWithPosition[],
+      apply: (recordShovel: RecordShovel) => Promise<boolean> | boolean,
+      injure?: (production: ProductionState) => Beds
+    ) {
+      if (!owners.has(this) || this.currentPlayerId !== player)
+        throw Error('Shovel requires inventory ownership.');
+      const next = ownStacks(items);
+      const id = generateUUID();
+      const previousProof = await shovelProof();
+      const result = await getInventoryDB().transaction(async (tx) => {
+        if ((await tx.readJSON(revisionKey(player))) !== revisions.get(this))
+          throw Error('Inventory changed during stroke.');
+        const store = tx.objectStore(STORE_NAME);
+        const previousItems = await readItems(store, player, this);
+        let previousBeds: Beds = {};
+        let production: ProductionState | undefined;
+        if (injure) {
+          production = await store.get<ProductionState>(PRODUCTION, 'production');
+          if (!production) throw Error('Missing production for shovel stroke.');
+          previousBeds = injure(production);
+          await store.put(production, PRODUCTION, 'production');
+          production = await store.get<ProductionState>(PRODUCTION);
+        }
+        const pack = await stageItems(tx, player, next);
+        await tx.saveJSON(
+          SHOVEL,
+          {
+            id,
+            player,
+            previousProof,
+            revision: pack.revision,
+            previousItems,
+            previousBeds,
+          } satisfies PendingShovel,
+          'pendingShovel'
+        );
+        return { pack, production };
+      });
+      let active = true;
+      try {
+        await apply(async (tx) => {
+          if (!active || !owners.has(this)) throw Error('Expired shovel command.');
+          active = false;
+          await tx.objectStore('terrain-metadata').put(id, 'last-shovel');
+        });
+      } catch (error) {
+        // A worker may have committed before reporting an error. Only
+        // settle against durable evidence. A dead worker leaves the claim.
+        console.warn('Checking terrain after a failed stroke:', error);
+      } finally {
+        active = false;
+      }
+      if (!(await settleShovel(id))) return;
+      publishPack(this, result.pack);
+      return { production: result.production };
+    },
+
     /** Reject a stale purchase plan, including one raced by another tab. */
     async commitItems(playerId: string, nextItems: InventoryItemWithPosition[]): Promise<boolean> {
       const expectedRevision = revisions.get(this),
@@ -694,24 +817,6 @@ export const useInventoryStore = defineStore('inventory', {
           position: { type: 'inventory', index },
         });
         return commit(next);
-      });
-    },
-
-    // Create a new stack by splitting an existing one
-    async addSplitStack(
-      playerId: string,
-      originalItem: InventoryItemWithPosition,
-      quantity: number,
-      position: ItemPosition
-    ) {
-      const newStack = {
-        ...ownItem(originalItem),
-        stackId: generateUUID(),
-        quantity,
-        position: { ...position },
-      };
-      return this.withExclusiveAccess(playerId, async (commit) => {
-        await commit([...this.items, newStack]);
       });
     },
 

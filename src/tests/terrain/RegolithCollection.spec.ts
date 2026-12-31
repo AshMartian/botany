@@ -1,3 +1,8 @@
+import { createTestGameClient, TestSavePort } from '@/tests/persistence/testTransport';
+import { observeWrites, savedInventory } from '@/tests/persistence/gameStorage';
+import { gameSaves, inventorySchema, terrainSchema, setGameSaveClient } from '@/services/GameSaves';
+import { SaveClient } from '@/services/saves';
+import { gameValidators } from '@/services/saves/gameValidators';
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { createPinia, setActivePinia } from 'pinia';
@@ -7,7 +12,11 @@ import collector from '@/services/RegolithCollector';
 import * as motion from '@/models/common/character/ToolMotion';
 import TerrainModificationManager from '@/models/terrain/TerrainModificationManager';
 import WorldManager from '@/models/terrain/WorldManager';
-import { useInventoryStore, planInventoryAddition } from '@/stores/inventoryStore';
+import {
+  useInventoryStore,
+  planInventoryAddition,
+  withInventoryCommand,
+} from '@/stores/inventoryStore';
 import { usePlayerStore } from '@/stores/playerStore';
 import { useTerrainStore } from '@/stores/terrainStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -18,7 +27,6 @@ import { newOreState, candidatesNear } from '@/models/terrain/UndergroundOre';
 import { createCraftedItem } from '@/models/building/CraftingRecipe';
 
 let pinia: ReturnType<typeof createPinia>;
-let pendingTerrainWrites: Promise<void>[] = [];
 let engine: NullEngine,
   scene: Scene,
   mesh: Mesh,
@@ -59,14 +67,6 @@ beforeEach(async () => {
   localStorage.clear();
   pinia = createPinia();
   setActivePinia(pinia);
-  pendingTerrainWrites = [];
-  const terrain = useTerrainStore(pinia),
-    update = terrain.updateVerticesBatch.bind(terrain);
-  vi.spyOn(terrain, 'updateVerticesBatch').mockImplementation((...args) => {
-    const write = update(...args);
-    pendingTerrainWrites.push(write);
-    return write;
-  });
   time += 100_000;
   vi.spyOn(Date, 'now').mockImplementation(() => time);
   engine = new NullEngine();
@@ -81,9 +81,10 @@ beforeEach(async () => {
   await useInventoryStore().initializeInventory(player);
   await useInventoryStore().addItem(player, createCraftedItem('shovel'));
   await useInventoryStore().equipItem(player, useInventoryStore().getItemById('shovel')!.stackId);
-  const db = await openDB('game-terrain', 2, {
+  const db = await openDB('game-terrain', 3, {
     upgrade(db) {
       db.createObjectStore('terrain-chunks');
+      db.createObjectStore('terrain-metadata');
     },
   });
   await db.clear('terrain-chunks');
@@ -92,7 +93,6 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   TerrainModificationManager.getInstance().flush();
-  await Promise.all(pendingTerrainWrites);
   scene.dispose();
   engine.dispose();
   vi.restoreAllMocks();
@@ -152,7 +152,7 @@ it('removes actual native ground with an owned shovel, and concurrent clicks can
 it('persists the collected depression and exact inventory through fresh terrain/inventory stores', async () => {
   await collector.onInteract(hit());
   expect(height()).toBeLessThan(10);
-  const db = await openDB('game-terrain', 2);
+  const db = await openDB('game-terrain', 3);
   await vi.waitFor(async () => {
     const saved = await db.get('terrain-chunks', WorldManager.persistenceKey('0_0'));
     expect(saved?.vertexData.find((v: any) => v.x === 64 && v.y === 64)?.height).toBeCloseTo(
@@ -161,7 +161,6 @@ it('persists the collected depression and exact inventory through fresh terrain/
   });
   db.close();
   const expected = height();
-  await Promise.all(pendingTerrainWrites);
   pinia = createPinia();
   setActivePinia(pinia);
   usePlayerStore().setPlayerId(player);
@@ -221,11 +220,14 @@ it('does not grant free material from a protected foundation, unloaded target or
 });
 
 it('a rejected inventory commit leaves geometry untouched and permits a later retry', async () => {
-  const pack = useInventoryStore();
   const report = vi.fn();
-  vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce(async (_id, operation) =>
-    operation(async () => false)
-  );
+  let failed = false;
+  observeWrites((_db, store) => {
+    if (!failed && store === 'player-inventories') {
+      failed = true;
+      throw Error('Rejected shovel inventory write');
+    }
+  });
   const xpBefore = useColonyStore().data.xp;
   await collector.onInteract(hit(), 'F', report);
   expect(height()).toBe(10);
@@ -259,30 +261,21 @@ it('reports only the committed Regolith debit after a real Raise quote applies',
 });
 
 it('refunds a granted scoop if its native quote becomes protected before apply', async () => {
-  const pack = useInventoryStore(),
-    exclusive = pack.withExclusiveAccess.bind(pack);
-  vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce((id, operation) =>
-    exclusive(id, async (commit) =>
-      operation(async (items) => {
-        const ok = await commit(items);
-        if (ok && items.some((i) => i.id === 'regolith'))
-          useBuildingStore().placedBuildings.push({
-            id: 'late-foundation',
-            blueprintId: 'water_tank_01',
-            position: { x: center, y: 10, z: center },
-            rotation: { x: 0, y: 0, z: 0, w: 1 },
-            placedByPlayerId: player,
-          });
-        return ok;
-      })
-    )
-  );
+  observeWrites((_db, store) => {
+    if (store === 'player-inventories' && !useBuildingStore().placedBuildings.length)
+      useBuildingStore().placedBuildings.push({
+        id: 'late-foundation',
+        blueprintId: 'water_tank_01',
+        position: { x: center, y: 10, z: center },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+        placedByPlayerId: player,
+      });
+  });
   const xpBefore = useColonyStore().data.xp;
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
   expect(useColonyStore().data.xp).toBe(xpBefore);
-  await Promise.all(pendingTerrainWrites);
   pinia = createPinia();
   setActivePinia(pinia);
   usePlayerStore().setPlayerId(player);
@@ -331,16 +324,9 @@ it('refunds a shovel stroke when its selected input changes while the inventory 
   const shovel = pack.getItemById('shovel')!;
   await pack.moveItem(player, shovel.stackId, { type: 'hotbar', index: 1 });
   pack.activeHotbarSlot = 1;
-  const exclusive = pack.withExclusiveAccess.bind(pack);
-  vi.spyOn(pack, 'withExclusiveAccess').mockImplementationOnce((id, operation) =>
-    exclusive(id, (commit) =>
-      operation(async (items) => {
-        const saved = await commit(items);
-        if (saved && items.some((i) => i.id === 'regolith')) pack.activeHotbarSlot = -1;
-        return saved;
-      })
-    )
-  );
+  observeWrites((_db, store) => {
+    if (store === 'player-inventories') pack.activeHotbarSlot = -1;
+  });
   await collector.onInteract(hit());
   expect(height()).toBe(10);
   expect(quantity()).toBe(0);
@@ -470,5 +456,148 @@ it.each(['contact', 'cancel', 'switch', 'full'] as const)(
     expect(height()).toBeCloseTo(accepted ? 9.62 : 10);
     expect(quantity()).toBe(accepted ? 1 : 0);
     expect(useColonyStore().data.xp).toBe(xpBefore + (accepted ? 1 : 0));
+  }
+);
+
+const pendingStroke = () => gameSaves().database(inventorySchema).readJSON('pending-shovel');
+
+async function reloadPack() {
+  setGameSaveClient(createTestGameClient());
+  setActivePinia(createPinia());
+  usePlayerStore().setPlayerId(player);
+  await useInventoryStore().initializeInventory(player);
+}
+
+it.each(['immediate', 'reload'])(
+  'aborts an entire seam after pack acknowledgement and compensates on %s',
+  async (recovery) => {
+    const neighbor = grid(1);
+    const terrain = useTerrainStore();
+    const persist = terrain.saveTerrainEdits.bind(terrain);
+    let acknowledged = 0;
+    vi.spyOn(terrain, 'saveTerrainEdits').mockImplementationOnce(async (...args) => {
+      acknowledged =
+        (await savedInventory(player))?.find((item) => item.id === 'regolith')?.quantity ?? 0;
+      await persist(...args);
+    });
+    const before = await gameSaves().database(terrainSchema).get('terrain-metadata', 'last-shovel');
+    let chunks = 0,
+      packs = 0;
+    const fault = observeWrites((_db, store) => {
+      if (
+        (store === 'terrain-chunks' && ++chunks === 2) ||
+        (store === 'player-inventories' && ++packs > 1 && recovery === 'reload')
+      )
+        throw new DOMException('Quota reached', 'QuotaExceededError');
+    });
+    const report = vi.fn();
+    await collector.onInteract(hit(128), 'F', report);
+    expect(acknowledged).toBe(1);
+    expect(chunks).toBe(2);
+    expect(report).not.toHaveBeenCalled();
+    expect(quantity()).toBe(0);
+    expect(mesh.getVerticesData('position')?.[index(127, 64)]).toBe(10);
+    expect(neighbor.getVerticesData('position')?.[index(0, 64)]).toBe(10);
+    const db = gameSaves().database(terrainSchema);
+    expect(await db.getAll('terrain-chunks')).toHaveLength(0);
+    expect(await db.get('terrain-metadata', 'last-shovel')).toBe(before);
+    if (recovery === 'reload') {
+      expect(await pendingStroke()).toMatchObject({ player });
+      // Ordinary edits from another store never replace an unresolved proof.
+      const other = useTerrainStore(createPinia());
+      await other.updateVerticesBatch('other', [{ x: 1, y: 3, properties: { height: 2 } }]);
+      await other.updateSplatBatch('other', [{ idx: 3, r: 4, g: 7 }]);
+      expect(await db.get('terrain-metadata', 'last-shovel')).toBe(before);
+      const later = vi.fn(async () => true);
+      await expect(withInventoryCommand(later)).rejects.toThrow('Quota');
+      expect(later).not.toHaveBeenCalled();
+      expect(await pendingStroke()).toMatchObject({ player });
+    } else expect(await pendingStroke()).toBeUndefined();
+    fault.mockRestore();
+    await reloadPack();
+    expect(quantity()).toBe(0);
+    expect(await pendingStroke()).toBeUndefined();
+    await useInventoryStore().addItem(player, createCraftedItem('regolith'));
+    await reloadPack();
+    expect(quantity()).toBe(1);
+  }
+);
+
+it('uses the terrain receipt after a lost commit acknowledgement without undoing or replaying the stroke', async () => {
+  const port = new TestSavePort(gameValidators);
+  setGameSaveClient(new SaveClient(port));
+  let sentProof = false,
+    lost = false;
+  observeWrites((_db, store) => {
+    if (store === 'terrain-metadata') sentProof = true;
+  });
+  const respond = port.respond.bind(port);
+  vi.spyOn(port, 'respond').mockImplementation((frame) => {
+    if (
+      sentProof &&
+      !lost &&
+      frame.kind === 'output' &&
+      frame.chunk.tokens.some((token) => token[0] === 'value' && token[2] === 'committed')
+    ) {
+      lost = true;
+      throw Error('Lost terrain acknowledgement');
+    }
+    respond(frame);
+  });
+  const report = vi.fn();
+  await collector.onInteract(hit(), 'F', report);
+  expect(lost).toBe(true);
+  expect(report).not.toHaveBeenCalled();
+  expect(port.closed).toBe(true);
+  await reloadPack();
+  expect(quantity()).toBe(1);
+  expect(await pendingStroke()).toBeUndefined();
+  const saved = await useTerrainStore().loadPersistedChunk(WorldManager.persistenceKey('0_0'));
+  expect(saved?.vertexData.find(({ x, y }) => x === 64 && y === 64)?.height).toBeCloseTo(9.62);
+  await reloadPack();
+  expect(quantity()).toBe(1);
+});
+
+it('refuses a stale shovel quote after another page changes the ground', async () => {
+  const key = WorldManager.persistenceKey('0_0');
+  await useTerrainStore(createPinia()).updateVerticesBatch(key, [
+    { x: 64, y: 64, properties: { height: 7 } },
+  ]);
+  setActivePinia(pinia);
+  await collector.onInteract(hit());
+  expect(height()).toBe(10);
+  expect(quantity()).toBe(0);
+  await reloadPack();
+  expect(quantity()).toBe(0);
+  expect((await useTerrainStore().loadPersistedChunk(key))?.vertexData[0].height).toBe(7);
+});
+
+it.each(['revision', 'proof'])(
+  'retains the claim and refuses a mismatched shovel %s on startup',
+  async (fault) => {
+    const saved = gameSaves().database(inventorySchema);
+    const terrain = gameSaves().database(terrainSchema);
+    const previousProof = (await terrain.get('terrain-metadata', 'last-shovel')) ?? null;
+    const revision = await saved.readJSON('inventory-revision:' + player);
+    const claim = {
+      id: 'stroke',
+      player,
+      previousProof,
+      previousItems: [],
+      previousBeds: {},
+      revision: fault === 'revision' ? 'stale' : revision,
+    };
+    await saved.saveJSON('pending-shovel', claim);
+    if (fault === 'proof') await terrain.put('terrain-metadata', 'unrecognized', 'last-shovel');
+    try {
+      await expect(reloadPack()).rejects.toThrow(
+        fault === 'revision' ? /Inventory changed/ : /Unrecognized terrain/
+      );
+      expect(await pendingStroke()).toEqual(claim);
+      expect((await savedInventory(player))?.map((item) => item.id)).toEqual(['shovel']);
+    } finally {
+      await gameSaves().database(inventorySchema).deleteJSON('pending-shovel');
+      await gameSaves().database(terrainSchema).delete('terrain-metadata', 'last-shovel');
+    }
   }
 );

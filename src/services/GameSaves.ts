@@ -1,4 +1,4 @@
-import { createSaveClient, type SaveClient, type SaveSchema } from './saves';
+import { createSaveClient, type SaveClient, type SaveSchema, type SaveTransaction } from './saves';
 
 export const inventorySchema: SaveSchema = {
   name: 'game-inventory',
@@ -11,10 +11,12 @@ export const buildingSchema: SaveSchema = {
   version: 2,
   stores: { 'placed-structures': { keyPath: 'id' } },
 };
+// Only a journaled inventory command supplies this one-shot proof writer.
+export type RecordShovel = (tx: SaveTransaction) => Promise<void>;
 export const terrainSchema: SaveSchema = {
   name: 'game-terrain',
-  version: 2,
-  stores: { 'terrain-chunks': {} },
+  version: 3,
+  stores: { 'terrain-chunks': {}, 'terrain-metadata': {} },
 };
 
 let client: SaveClient | undefined;

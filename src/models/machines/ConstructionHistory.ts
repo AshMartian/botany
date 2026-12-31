@@ -2,7 +2,8 @@ import type { PlacedBuildingData } from '@/stores/buildingStore';
 import type { InventoryItemWithPosition, ProductionDraft } from '@/stores/inventoryStore';
 import type { ConstructionPaymentReceipt } from './ConstructionPayment';
 import type { BuildFreight } from './BuildFreight';
-import type { ProductionState } from './Production';
+import { newProduction, type ProductionState } from './Production';
+import { packedClaimId } from './Recovery';
 import { goalRemovalBlock } from './ProductionGoals';
 import { allLines, type Worksite } from './Worksite';
 import { refundConstructionMaterials } from './MaterialAccess';
@@ -93,6 +94,30 @@ export function credit(
   const refund = { ...draft, constructionPayments: { [receipt.id]: receipt } };
   refundConstructionMaterials(refund, receipt, sources, capacity);
   draft.items = refund.items;
+}
+
+// The refund planner clones the pack and mutates only source stocks,
+// packed-kit deployment flags and the receipt map. Isolate just those rows.
+export function checkCredit(
+  draft: ProductionDraft,
+  receipt: ConstructionPaymentReceipt,
+  sources: ReadonlySet<string>,
+  capacity: number
+) {
+  const production = newProduction();
+  for (const { source } of receipt.storage) {
+    const unit = draft.production.units[source];
+    if (unit) production.units[source] = { ...unit, stock: { ...unit.stock } };
+  }
+  for (const item of receipt.personal) {
+    const key = packedClaimId(item.id);
+    if (!key) continue;
+    const claim = draft.production.recovery?.[key];
+    if (!claim?.kit) continue;
+    production.recovery ??= {};
+    production.recovery[key] = { ...claim, kit: { ...claim.kit } };
+  }
+  credit({ production, items: draft.items, polarSpent: {} }, receipt, sources, capacity);
 }
 
 export function planIssue(state: ProductionState, request?: BuildFreight) {
