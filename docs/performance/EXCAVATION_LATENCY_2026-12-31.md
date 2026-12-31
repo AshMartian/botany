@@ -75,9 +75,57 @@ support-budget probe fails on baseline (11.02 m reach) and passes on the candida
 
 ## Acceptance and remaining limits
 
-Final regression, rendered validation, timings and publication identity are
-recorded below when complete. One QA owner operates desktop and touch engineering
-fixtures; independent visual review is separate from running the gameplay.
+The frozen runtime is draft `533846ee4fff1366db8f2fcc0107e265c1cc9bf4`, based
+on local main `9e20d763`. TypeScript, 23 focused regressions and the production
+build passed. Compiled acceptance and independent visual review are recorded
+below; one QA owner operates all desktop/touch engineering fixtures.
+
+Serial native CPU diagnostics used identical inputs, old histories and retained
+buffers, with three trials per case. Changed geometry and removed-volume hashes
+match in every comparison. These are shared-host diagnostics, not calibrated
+speedup or device FPS claims.
+
+| Fixture | Baseline median (range), ms | Candidate median (range), ms | Sectors refreshed |
+| --- | --- | --- | --- |
+| Dense four-sector pit | 379.1 (355.7–462.3) | 259.1 (80.8–267.9) | 4 → 4 |
+| Spread sixteen-sector workface | 575.0 (506.6–659.2) | 67.0 (47.6–80.5) | 16 → 4 |
+
+Trusted input to an after-render updated mesh on the same AMD WebGL2 host:
+
+| Prepared auger replay | Public baseline first / repeat, ms | Compiled candidate first / repeat, ms |
+| --- | --- | --- |
+| Balanced desktop | 1845 / 308 | 1308 / 225 |
+| Low tablet touch emulation | 1271 / 268 | 982 / 194 |
+
+These individual observations include action acceptance, save/worker scheduling,
+shader readiness and publication. They are not distributions or a physical iPad
+benchmark. First-use shader finalization remains much slower than a repeat cut.
+The original touch click-only instrumentation failure is retained; the table
+uses the corrected pointer-release observer for both sides.
+
+The initial compiled suite passed eight cases: first/repeat/corner auger edits,
+textures and exact reload; deeper saved caves; unsupported-island settlement;
+and patch-seam material continuity, on desktop and touch. The two Terr-C cases
+initially failed because their QA fixture imported an unserved source module.
+The test now uses the existing guarded compiled `savePreparedBuildings` adapter;
+that adapter can append only newly prepared solo fixture sites. The failed
+artifacts remain intact. Both corrected compiled Terr-C cases passed, including
+separate powered strokes, visible cut/lift/carry/unload, pause/resume and exact
+work/stock/depletion reload. Together the ten distinct compiled cases pass.
+After merging local main `f3643f17` (Hermes tooling/docs), TypeScript passed
+again; no game runtime changed in that merge. Independent read-only visual
+review passed the ten bounded paths: no demonstrated new AO grid pattern,
+checkerboard, rectangular material join, obvious isolated spike or floating bank.
+Deep overhead benches remain dark; this is not night-wayfinding certification.
+The compiled entry was `index-B5nNqwlA.js`, SHA-256
+`08527ba692cfbea6cbe2894f09d202705be0a760bd1247c9a3f6eab435e6b56e`.
+The normal publisher validates the merged release separately; final served
+identity and public-host checks are recorded in the release closure below.
+
+A separate build diagnostic found repeated parsing of Babylon's 661 package
+side-effect patterns in Vite's resolver. The original production build passed
+in 21m30s; no compiler, vendor or dependency change is included here. That
+build-time finding does not explain in-game terrain latency.
 
 This host has other active jobs. CPU and input-to-render measurements are
 diagnostics, not calibrated FPS or physical iPad certification. Initial loading
