@@ -95,6 +95,7 @@
           @zoom="zoomFactor"
           @viewchange="surveyViewChanged"
         />
+        <AtlasLandmarks :read-frame="landmarkFrame" :anchors="landmarkAnchors" />
         <div v-if="mode === 'planet' && !renderError" class="planet-caption">
           <span class="eyebrow"
             >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
@@ -361,6 +362,9 @@ import { entranceMarkers } from '@/models/navigation/EntranceMarkers';
 import { mapStructureFootprint } from '@/models/navigation/MapStructureGeometry';
 import { getMapRuntimeFrame } from '@/models/navigation/MapRuntimeFrame';
 import SurfaceSurvey from './SurfaceSurvey.vue';
+import AtlasLandmarks from './AtlasLandmarks.vue';
+import type { MarsAnnotationFrame } from '@/models/navigation/MarsLandmarkProjection';
+import { toGeographicDegrees } from '@/models/terrain/PlanetTopology';
 
 const app = useAppStore();
 const buildings = useBuildingStore();
@@ -394,6 +398,31 @@ const entrySpan = ref(768);
 const preparingSurvey = ref(false);
 const surveyReady = ref(false);
 const surfaceSurvey = ref<InstanceType<typeof SurfaceSurvey>>();
+const landmarkAnchors = computed(() => [
+  selected.value,
+  playerPoint.value,
+  ...(guidance.waypointsVisible && navigation.waypoint ? [navigation.waypoint] : []),
+  ...(structures.value ? sites.value.slice(0, 48).map((site) => site.position) : []),
+  ...(structures.value ? entrances.value.slice(0, 24).map((door) => door.point) : []),
+]);
+function landmarkFrame(): MarsAnnotationFrame | null {
+  const opacity = transitioning.value || preparingSurvey.value ? 0 : 1;
+  if (mode.value === 'surface' && (surfaceCovered.value || !rendererReady.value)) {
+    const survey = surfaceSurvey.value;
+    if (!survey) return null;
+    const center = survey.getViewCenter();
+    return {
+      kind: 'surface',
+      center,
+      span: survey.getSpan(),
+      latitudeScale: latitudeScale(center),
+      opacity,
+    };
+  }
+  if (!rendererReady.value) return null;
+  const globe = renderer?.getAnnotationFrame?.();
+  return globe ? { kind: 'globe', globe, opacity } : null;
+}
 const viewport = ref<HTMLElement>();
 const zoomPointers = new Map<number, { x: number; y: number }>();
 let pinching = false;
@@ -607,12 +636,13 @@ const sites = computed(() =>
 const selectedSite = computed(() => sites.value.find((site) => site.id === selectedSiteId.value));
 const destinationChunk = computed(() => chunkAt(selected.value));
 const latitude = computed(() => {
-  const lat = 90 - (selected.value.z / WorldManager.WORLD_HEIGHT) * 180;
+  const lat = toGeographicDegrees(selected.value).latitude;
   return `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? 'N' : 'S'}`;
 });
-const longitude = computed(
-  () => `${((selected.value.x / WorldManager.WORLD_WIDTH) * 360).toFixed(2)}°E`
-);
+const longitude = computed(() => {
+  const lon = toGeographicDegrees(selected.value).longitude;
+  return `${Math.abs(lon).toFixed(2)}°${lon >= 0 ? 'E' : 'W'}`;
+});
 const waypointTarget = computed(
   () =>
     navigation.waypointTarget?.x === selected.value.x &&

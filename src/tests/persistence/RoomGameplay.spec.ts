@@ -743,11 +743,16 @@ it('exports clean shared feedback read-only, merges unrelated samples and fences
     .spyOn(HTMLAnchorElement.prototype, 'click')
     .mockImplementation(() => undefined);
   const create = vi.fn(() => 'blob:fixture');
+  let finishRevocation!: () => void;
+  const revoked = new Promise<void>((resolve) => {
+    finishRevocation = resolve;
+  });
+  const revoke = vi.fn(() => finishRevocation());
   vi.stubGlobal(
     'URL',
     class extends URL {
       static createObjectURL = create;
-      static revokeObjectURL = () => undefined;
+      static revokeObjectURL = revoke;
     }
   );
   let commits = 0;
@@ -757,6 +762,10 @@ it('exports clean shared feedback read-only, merges unrelated samples and fences
   };
   await play.download();
   expect(clicked).toHaveBeenCalledTimes(1);
+  // Download cleanup is intentionally delayed by one second. Finish that
+  // browser callback before afterEach restores this test's URL implementation.
+  await revoked;
+  expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:fixture');
   expect(commits).toBe(0);
   expect(play.record?.feedback).toBe('Peer text');
   play.editFeedback('My draft');
@@ -826,11 +835,16 @@ it.each(['second', '', 'first'])(
       .spyOn(HTMLAnchorElement.prototype, 'click')
       .mockImplementation(() => undefined);
     const create = vi.fn<(blob: Blob) => string>().mockReturnValue('blob:feedback');
+    let finishRevocation!: () => void;
+    const revoked = new Promise<void>((resolve) => {
+      finishRevocation = resolve;
+    });
+    const revoke = vi.fn(() => finishRevocation());
     vi.stubGlobal(
       'URL',
       class extends URL {
         static createObjectURL = create;
-        static revokeObjectURL = () => undefined;
+        static revokeObjectURL = revoke;
       }
     );
     const earlyExport = text === 'second' ? play.download() : undefined;
@@ -848,6 +862,8 @@ it.each(['second', '', 'first'])(
     expect(await Promise.all([first, second, repeated])).toEqual([true, true, true]);
     await exporting;
     expect(clicked).toHaveBeenCalledTimes(1);
+    await revoked;
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('blob:feedback');
     expect(commits()).toBe(text === 'first' ? 1 : 2);
     expect(play.record?.feedback).toBe(text);
     expect(play.feedbackBase).toBe(text);
