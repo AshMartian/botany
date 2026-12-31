@@ -60,3 +60,10 @@ bounded layout for publication; full public automation UX acceptance still
 requires the touch material loop and busy structure readouts. The compiled
 private game preview is an explicitly separate QA artifact, not a live release.
 Current-main notification changes are retained in the release merge.
+
+The merged current-main candidate also passes types and 50 focused tests
+covering ship controls, notifications, shared persistence and automation flow.
+The actual compiled landscape HUD check passes Scan, radius adjustment,
+44 px ship actions, refuel-error feedback and exact survey/pack reload.
+QA-only follow-ups preserve absent-line resume handling, direction-aware
+native scroll gestures and ES2020-compatible fixture initialization.
