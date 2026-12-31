@@ -80,7 +80,8 @@ import {
 } from '@/models/machines/QuarryOrders';
 import { useQuarryStore, retireQuarries } from './quarryStore';
 import { atClimateTarget } from '@/models/scene/Climate';
-import { bufferMismatch } from '@/models/machines/PlanetIndustry';
+import { organicRoom } from '@/models/machines/OrganicInlet';
+import { bufferMismatch, servesMeals } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
 import * as soy from './soyActions';
 import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
@@ -126,6 +127,7 @@ import {
   normalizedMaterialCost,
   materialId,
 } from '@/models/machines/MaterialAccess';
+import { mealReservations } from '@/services/Dining';
 import { useColonyStore, stageTick } from './colonyStore';
 import { distantPad, servesDepot } from '@/models/machines/TradeRoutes';
 import { newTrade, tradeOffer, type Shipment } from '@/models/machines/Trade';
@@ -1314,6 +1316,8 @@ export const useProductionStore = defineStore('production', {
           !bufferCapacity(this.site(destinationId).blueprintId)
         )
           throw new Error('Choose endpoints with item buffers.');
+        if (servesMeals(this.site(sourceId).blueprintId))
+          throw new Error('Meal stock is for residents. Choose another pickup.');
         const mismatch = bufferMismatch(this.site(destinationId).blueprintId, itemId);
         if (mismatch) throw new Error(mismatch);
         const unit = unitFor(production, id);
@@ -1371,6 +1375,9 @@ export const useProductionStore = defineStore('production', {
         soy.garden(production, id).auto = on;
         return on ? 'Auto-sow on.' : 'Auto-sow off.';
       });
+    },
+    packSoyFood(id: string) {
+      return this.transact((draft) => soy.packSoyFood(draft, id));
     },
     collectSoy(id: string) {
       return this.transact((draft) => soy.collectSoy(draft, id));
@@ -1488,6 +1495,8 @@ export const useProductionStore = defineStore('production', {
             throw Error('This dome has died. Withdraw its remaining supplies.');
           if (usedCapacity(unit) + quantity > bufferCapacity(site.blueprintId))
             throw new Error('Machine buffer full.');
+          if (organicRoom(site.blueprintId, unit.stock, itemId, bufferCapacity(site.blueprintId)) < quantity)
+            throw new Error('Keep room for the other ingredient.');
           if (itemId === 'dome_spore' && draft.items.some((i) => i.id === itemId && i.lineage))
             throw Error('Plant inherited spores directly to preserve their traits.');
           const available = draft.items
@@ -1522,6 +1531,13 @@ export const useProductionStore = defineStore('production', {
             throw new Error('Recover cargo after the truck exits the road.');
           if ((cargo?.quantity ?? unit.stock[itemId] ?? 0) < quantity)
             throw new Error('Not enough stock in this buffer.');
+          if (
+            itemId === 'food' &&
+            !cargo &&
+            !draft.colony.data.disabled[id] &&
+            unit.stock.food - quantity < mealReservations(id, draft.colony.data.residents)
+          )
+            throw new Error('Food reserved for arriving residents.');
           const plan = planInventoryAddition(
             draft.items,
             productionItem(itemId, quantity),
@@ -1691,7 +1707,8 @@ export const useProductionStore = defineStore('production', {
               surplus,
               state,
               energy.generationKw,
-              energy.siteEfficiency
+              energy.siteEfficiency,
+              basePower
             );
           }
           if (colony.data.refineryDraws?.id === state.refineryReceipt && colony.data.refineryDraws)

@@ -300,6 +300,9 @@ it('maps every recipe ingredient to a real producer and only ships unlocked reci
             progress: 0,
           };
         }
+      } else if (itemId === 'food') {
+        drill.blueprintId = 'hydroponics_01';
+        state.soy = { drill: { ...newSoyTray(14), harvests: 10, produce: 10, packed: 10 } };
       } else if (itemId === 'biomass') {
         drill.blueprintId = 'hydroponics_01';
         delete state.units.drill;

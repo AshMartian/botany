@@ -1,3 +1,5 @@
+import { organicRoom } from './OrganicInlet';
+import { bufferCapacity } from './FactoryFlow';
 import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { CraftingRegistry, isRefineryRecipe, recipeFitsProcessor, recipeOutputs, possibleOutputs } from '@/models/building/CraftingRecipe';
 import { AutomationCapability, AutomationRegistry } from './AutomationSDK';
@@ -136,6 +138,32 @@ class RestrictedSinkAutomation extends FixedAutomation {
   manualAccepts(item: string) { return this.accepts(item); }
   canConnect(source: boolean) { return !source; }
 }
+class GardenAutomation extends FixedAutomation {
+  constructor() { super(['food', 'biomass']); }
+  canConnect(source: boolean) { return source; }
+  manualAccepts() { return false; }
+}
+class FoodStorageAutomation extends FixedAutomation {
+  constructor() { super(['food'], { food: 48 }); }
+  manualAccepts(item: string) { return this.accepts(item); }
+}
+// A batch takes one base ingredient plus one of two alternatives.
+// Request at most one of each so a mixed inlet cannot crowd out the base.
+class OrganicAutomation extends FixedAutomation {
+  constructor(output: string[], base: string, private preferred: string, private fallback: string) {
+    super(output, { [base]: 1, [preferred]: 1, [fallback]: 1 });
+  }
+  manualAccepts(item: string) { return this.accepts(item); }
+  manualAllows(site: ProductionSite, unit: ProductionUnit | undefined, item: string, incoming = 0) {
+    return this.accepts(item) &&
+      organicRoom(site.blueprintId, unit?.stock, item, bufferCapacity(site.blueprintId)) > incoming;
+  }
+  requested(site: ProductionSite, unit: ProductionUnit | undefined, item: string) {
+    if (!this.manualAllows(site, unit, item)) return 0;
+    if (item === this.fallback && unit?.stock[this.preferred]) return 0;
+    return super.requested(site, unit, item);
+  }
+}
 class GeneratorAutomation extends RestrictedSinkAutomation {
   constructor() { super([], METHANE_GENERATOR.fuel); }
   manualAllows(_site: ProductionSite, unit: ProductionUnit | undefined, item: string, incoming = 0) {
@@ -163,13 +191,18 @@ export function autoRequested(site: ProductionSite, unit: ProductionUnit | undef
 }
 AutomationRegistry.register(METHANE_GENERATOR.host, new GeneratorAutomation());
 AutomationRegistry.register('storage_depot_01', storage);
+AutomationRegistry.register('hydroponics_01', new GardenAutomation());
+AutomationRegistry.register('freezer_01', new FoodStorageAutomation());
+for (const id of ['restaurant_01', 'grocery_01'])
+  AutomationRegistry.register(id, new RestrictedSinkAutomation([], { food: 8 }));
+AutomationRegistry.register('digester_01', new OrganicAutomation(['methane', 'nutrients'], 'water', 'biomass', 'food'));
+AutomationRegistry.register('soil_reclaimer_01', new OrganicAutomation(['soil'], 'regolith', 'nutrients', 'biomass'));
 for (const id of ['replicator_01', 'industrial_factory_01']) AutomationRegistry.register(id, new ProcessorAutomation(id));
 AutomationRegistry.register('refinery_01', new RefineryAutomation());
 for (const [id, outputs, inputs] of [
   ['excavator_01', ['regolith', 'soil', 'iron_ore', 'silica_ore'], {}],
   ['polar_harvester_01', ['water_ice', 'frozen_co2'], {}],
   ['biology_lab_01', ['mycelium_culture', 'dome_spore'], {}],
-  ['soil_reclaimer_01', ['soil'], { regolith: 1, biomass: 1 }],
   ['mycelium_bed_01', [], { soil: 1, water: 1 }],
   ['mycelium_dome_01', [], { soil: 1 }],
 ] as [string, string[], Record<string, number>][]) AutomationRegistry.register(id, new FixedAutomation(outputs, inputs));

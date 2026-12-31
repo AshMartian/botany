@@ -1,3 +1,4 @@
+import { automationCapability } from '@/models/machines/MachineAutomation';
 import { tankCapacity } from '@/models/building/StructureUpgrades';
 // src/simulation/ColonySimulator.ts
 import { createPinia, setActivePinia, Pinia } from 'pinia';
@@ -140,6 +141,9 @@ export function auditLiveRegistries(): RegistryAuditReport {
 
   const blueprintIds = new Set(blueprints.map((b) => b.id));
   const craftableOutputs = new Set(recipes.flatMap((r) => Object.keys(recipeOutputs(r))));
+  const harvests = blueprintIds.has('hydroponics_01')
+    ? automationCapability('hydroponics_01').outputs() ?? []
+    : [];
   const baseGatherableNames = new Set([
     'regolith',
     'iron',
@@ -183,7 +187,7 @@ export function auditLiveRegistries(): RegistryAuditReport {
     for (const inputName of Object.keys(recipe.inputs ?? {})) {
       const normalized = inputName.trim().toLowerCase();
       const isBase = baseGatherableNames.has(normalized);
-      const isHarvest = normalized === 'biomass' && blueprintIds.has('hydroponics_01');
+      const isHarvest = harvests.includes(normalized);
       const isCrafted = Array.from(craftableOutputs).some((out) => {
         try {
           const item = createCraftedItem(out as CraftableItemId, 1);

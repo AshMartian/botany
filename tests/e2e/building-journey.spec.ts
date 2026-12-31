@@ -1,3 +1,4 @@
+import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
 import { chooseWorldTool } from './helpers/construction';
 import { captureUi } from './helpers/uiAudit';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -66,6 +67,7 @@ for (const profile of profiles) {
       page.setDefaultTimeout(20_000);
       const errors: string[] = [];
       page.on('pageerror', (e) => errors.push(e.stack || e.message));
+      await seedLegacyTerrainLocation(page);
       await page.goto('/?quality=low');
       await page.locator('.play .button').first().click();
       await page.waitForFunction(
@@ -127,14 +129,18 @@ for (const profile of profiles) {
         .evaluateAll((cards) =>
           cards.map((card) => (card.getAttribute('data-testid') ?? '').slice('blueprint-'.length))
         );
-      expect(marketOrder.slice(0, 6)).toEqual([
+      expect(marketOrder.slice(0, 7)).toEqual([
         'replicator_01',
         'refinery_01',
         'wind_turbine_01',
         'solar_array_01',
         'power_pylon_01',
+        'powerpack_01',
         'water_extractor_01',
       ]);
+      for (const id of ['restaurant_01', 'grocery_01', 'freezer_01', 'digester_01']) {
+        expect(marketOrder.indexOf(id)).toBeGreaterThan(marketOrder.indexOf('hydroponics_01'));
+      }
       expect(new Set(marketOrder).size).toBe(marketOrder.length);
       expect(marketOrder.indexOf('water_extractor_01')).toBeLessThan(
         marketOrder.indexOf('terrain_pad_01')
@@ -202,7 +208,7 @@ for (const profile of profiles) {
           .locator('[data-testid^="recipe-card-"]')
           .evaluateAll((cards) =>
             cards
-              .slice(0, 5)
+              .slice(0, 6)
               .map((card) => (card.getAttribute('data-testid') ?? '').slice('recipe-card-'.length))
           )
       ).toEqual([
@@ -210,6 +216,7 @@ for (const profile of profiles) {
         'craft_wire',
         'craft_scanner',
         'craft_alternator',
+        'craft_battery',
         'craft_rotor_blade',
       ]);
       await expect(hub.getByTestId('recipe-card-craft_solar_array_kit')).toHaveCount(0);

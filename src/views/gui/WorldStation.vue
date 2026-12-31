@@ -15,6 +15,7 @@ import { EXCHANGE } from '@/models/scene/Climate';
 import HaulerDispatch from './HaulerDispatch.vue';
 import TransitDesigner from './TransitDesigner.vue';
 import { district } from '@/services/DistrictRoutes';
+import FoodStation from './FoodStation.vue';
 import SoyPanel from './SoyPanel.vue';
 import BiologyPanel from './BiologyPanel.vue';
 import AtmosphericPanel from './AtmosphericPanel.vue';
@@ -401,6 +402,11 @@ const pauseLabel = computed(
         <SoyPanel :key="site.id" :id="site.id" />
         <AtmospherePanel :site-id="site.id" />
       </template>
+      <FoodStation
+        v-else-if="!feature && !moving && ['freezer_01','grocery_01','restaurant_01','digester_01'].includes(site.blueprintId)"
+        :key="site.id"
+        :site="site"
+      />
       <BiologyPanel v-else-if="!feature && !moving" :key="site.id" :id="site.id" />
       <GeneratorFuel
         v-if="generator && !feature && !moving"

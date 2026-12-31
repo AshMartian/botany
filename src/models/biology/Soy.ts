@@ -4,6 +4,9 @@ import { ringSlots } from './HomePlanters';
 export const SOY_POTS = 14;
 export const SOY_SECONDS = 30;
 
+/** Keep a pantry ration per resident plus the next arrival before exporting. */
+export const foodReserve = (settlers: number) => settlers + 1;
+
 export interface SoyTray {
   soil: boolean;
   planted: number;
@@ -13,6 +16,10 @@ export interface SoyTray {
   harvests: number;
   /** Lifetime rations. The colony receipts this counter separately from specialty fruit. */
   produce: number;
+  /** Lifetime whole rations diverted to the outlet, excluded from pantry credits. */
+  packed?: number;
+  /** Uncredited fraction waiting for the next crop on a connected mixed tray. */
+  packing?: number;
   biomass: number;
   /** Unreturned seeds are held here when the backpack has no space. */
   savedSeeds: number;
@@ -55,6 +62,12 @@ export function validSoyTray(tray: SoyTray) {
     Number.isFinite(tray.produce) &&
     tray.produce >= 0 &&
     tray.produce <= tray.harvests &&
+    (tray.packed === undefined || (count(tray.packed) && tray.packed <= tray.produce)) &&
+    (tray.packing === undefined ||
+      (Number.isFinite(tray.packing) &&
+        tray.packing > 0 &&
+        tray.packing < 1 &&
+        tray.packing + (tray.packed ?? 0) <= tray.produce + 1e-9)) &&
     count(tray.biomass) &&
     tray.biomass <= tray.produce &&
     count(tray.lastSeeds) &&

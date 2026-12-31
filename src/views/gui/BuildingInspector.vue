@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { DIGESTER, digesterStatus } from '@/models/machines/Digester';
+import { servesMeals } from '@/models/machines/PlanetIndustry';
 import { METHANE_GENERATOR, methaneStatus } from '@/models/machines/MethaneGenerator';
 import { waterHubStatus } from '@/models/machines/WaterPresentation';
 import { machineSectionTarget, finishMachineSection } from './hubNavigation';
@@ -61,6 +63,16 @@ const title = computed(
     definitionForSite(props.site).title
 );
 const enabled = computed(() => machines.isMachineEnabled(props.site.id));
+const foodStatus = computed(() => {
+  const { id, blueprintId } = props.site;
+  if (blueprintId !== DIGESTER && blueprintId !== 'freezer_01' && !servesMeals(blueprintId)) return;
+  const stock = production.data.units[id]?.stock ?? {};
+  const power = machines.powerDispatch.siteEfficiency?.get(id) ?? machines.powerGridStats.efficiency;
+  if (blueprintId !== 'grocery_01' && (power <= 0 || (blueprintId === 'restaurant_01' && power < 1)))
+    return 'Need power';
+  if (blueprintId === DIGESTER) return digesterStatus(stock);
+  return stock.food ? 'Stocked' : 'Load food or connect a belt';
+});
 const machineStatus = computed(() =>
   !production.ready
     ? 'Loading saved building…'
@@ -74,7 +86,7 @@ const machineStatus = computed(() =>
       : props.site.blueprintId === FARM && production.data.soy?.[props.site.id]?.planted &&
           !machines.isMachinePowered(props.site.id, FARM)
         ? 'No grid power'
-      : (['water_tank_01', 'pipe_joint_01'].includes(props.site.blueprintId)
+      : foodStatus.value || (['water_tank_01', 'pipe_joint_01'].includes(props.site.blueprintId)
           ? waterHubStatus(
               props.site.id,
               props.site.blueprintId,

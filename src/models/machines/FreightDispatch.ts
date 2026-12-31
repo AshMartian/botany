@@ -27,20 +27,26 @@ import { beltAccepts } from '../building/SitePlan';
 import { worldPosition, type Point2 } from './Spatial';
 import { tradeOffer } from './Trade';
 
-// A garden's harvest belongs to the tray, not a second machine buffer.
-// Only biomass is available for pickup. Keep seed and soil reserves private.
+// Project the tray and its belt outlet as one pickup. Both Terr-D and the
+// belt debit the original stores. Seed, soil and pantry balances stay private.
 export function gardenCargo(
   state: ProductionState,
   site: ProductionSite
 ): Record<string, number> | undefined {
   const tray = site.blueprintId === 'hydroponics_01' && state.soy?.[site.id];
   if (!tray) return;
+  const stock = state.units[site.id]?.stock;
   return {
+    get food() {
+      return stock?.food ?? 0;
+    },
     get biomass() {
-      return tray.biomass;
+      return tray.biomass + (stock?.biomass ?? 0);
     },
     set biomass(quantity: number) {
-      tray.biomass = quantity;
+      // Consume the shared outlet before the unallocated harvest.
+      if (stock?.biomass) stock.biomass = Math.max(0, quantity - tray.biomass);
+      tray.biomass = quantity - (stock?.biomass ?? 0);
     },
   };
 }
@@ -277,7 +283,9 @@ function connections(
   const { energy, power, gridEfficiency = 1 } = options;
   const produces = (site: ProductionSite, item: string) =>
     outputs.has(key(site.id, item)) ||
-    (site.blueprintId === 'hydroponics_01' && item === 'biomass' && !!state.soy?.[site.id]) ||
+    (site.blueprintId === 'hydroponics_01' &&
+      (item === 'biomass' || item === 'food') &&
+      !!state.soy?.[site.id]) ||
     !!atmosphericProcess(site.blueprintId)?.outputs[item] ||
     (processor(site) && (state.units[site.id]?.produced?.[item] ?? 0) > 0) ||
     (site.blueprintId === 'excavator_01' &&
@@ -691,9 +699,14 @@ export function freightDispatch(
           continue;
         }
         if (
-          (!goals.length && ranks.size < 2 && truck?.sourceId === source.id &&
-            truck.destinationId === dest.id && truck.itemId === item) ||
-          (handoff && preferredSource === source.id && handoff.destinationId === dest.id &&
+          (!goals.length &&
+            ranks.size < 2 &&
+            truck?.sourceId === source.id &&
+            truck.destinationId === dest.id &&
+            truck.itemId === item) ||
+          (handoff &&
+            preferredSource === source.id &&
+            handoff.destinationId === dest.id &&
             handoff.itemId === item)
         )
           return { job, status: 'Autopilot · ' + job.reason };
