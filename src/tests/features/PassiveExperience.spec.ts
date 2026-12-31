@@ -1,4 +1,4 @@
-import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
+import { seedProduction, seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { createPinia, setActivePinia } from 'pinia';
@@ -124,7 +124,8 @@ describe('passive experience', () => {
       factoryCursor: 0,
       factoryUnits: 0,
     };
-  await seedColony();
+    await seedProduction();
+    await seedColony();
     failRecord();
     await colony.tick([], new Map(), 0, 0);
     expect(colony.data.xp).toBe(0);

@@ -1,4 +1,7 @@
 import 'fake-indexeddb/auto';
+import { ColonyDraft } from '@/services/ColonySession';
+import { initial } from '@/models/ColonyState';
+import { freshStorage, seedSites } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import { expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -19,6 +22,7 @@ import { usePlayerStore } from '@/stores/playerStore';
 import { useProductionStore } from '@/stores/productionStore';
 import { useRecoveryStore } from '@/stores/recoveryStore';
 
+freshStorage();
 const id = 'greenhouse';
 const site = {
   id,
@@ -61,7 +65,7 @@ async function farm(seeds = 48) {
   db.close();
   const buildings = useBuildingStore();
   buildings.placedBuildings = [site];
-  await buildings.saveIrrigation([id]);
+  await seedSites([site]);
   expect(await p.load()).toBe(true);
   expect(
     await p.transact((draft) => {
@@ -198,7 +202,11 @@ it.each(['pack', 'salvage'] as const)('returns garden supplies once on %s', asyn
   await p.tick(undefined, water);
   const r = useRecoveryStore();
   expect(r.blocked(id, mode)).toContain('pantry');
+  // A stale preview must not allow removal before the authoritative pantry receipt.
   useColonyStore().data.gardenReceipts['soy:' + id] = 1;
+  expect(await r.recover(id, mode)).toBe(false);
+  await p.tick(undefined, 'colony');
+  expect(useColonyStore().data.gardenReceipts['soy:' + id]).toBe(1);
   expect(await r.recover(id, mode)).toBe(true);
   expect(p.data.soy?.[id]).toBeUndefined();
   expect(await r.collect('building:' + id)).toBe(true);
@@ -211,6 +219,7 @@ it.each(['pack', 'salvage'] as const)('returns garden supplies once on %s', asyn
 it('issues one starter kit per player, migrates only existing gardens and retries a full pack atomically', async () => {
   const { prepareSoy } = await import('@/stores/soySetup');
   const draft = {
+    colony: new ColonyDraft(initial()),
     production: newProduction(),
     items: [] as ReturnType<typeof planInventoryAddition>['items'],
     polarSpent: {},
@@ -234,22 +243,20 @@ it('issues one starter kit per player, migrates only existing gardens and retrie
 });
 
 it('ties water, air, quest and pantry to actual crops and credits each harvest once across reloads', async () => {
-  const { useMachineStore } = await import('@/stores/machineStore');
   const { useQuestStore } = await import('@/stores/questStore');
   const p = await farm();
   const colony = useColonyStore();
-  const machines = useMachineStore();
   const sites = useBuildingStore().placedBuildings;
   sites.push(
     { ...site, id: 'tank', blueprintId: 'water_tank_01' },
     { ...site, id: 'sun', blueprintId: 'solar_array_01' }
   );
-  colony.data.stored.tank = 8;
+  await colony.edit((d) => {
+    d.stored.tank = 8;
+  });
   const oxygen = colony.data.atmosphere.oxygen;
   const tick = async () => {
-    const routes = machines.irrigation;
-    colony.tick(sites, routes, 1, 0);
-    await p.tick(undefined, routes);
+    await p.tick(undefined, 'colony');
   };
   await tick();
   expect(colony.data.stored.tank).toBe(8);
@@ -265,7 +272,7 @@ it('ties water, air, quest and pantry to actual crops and credits each harvest o
   await tick();
   expect(quest()?.complete).toBe(true);
   expect(colony.data.food).toBe(1);
-  colony.save();
+  await colony.save();
   colony.$reset();
   await p.load(sites);
   await tick();

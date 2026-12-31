@@ -1,4 +1,4 @@
-import { seedColony, freshStorage } from '../persistence/gameStorage';
+import { seedProduction, seedColony, freshStorage } from '../persistence/gameStorage';
 import '@/stores/terrainStore';
 import { beforeEach, expect, it } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
@@ -138,6 +138,7 @@ it('walks to the garden, tends and replants, then takes a leisure shift among th
   d.clock = 47;
   await seedColony();
   const tick = async () => {
+    await seedProduction();
     await colony.tick(sites, new Map(), 1, 0);
     advanceBiology(state, sites, () => 1, origin, d);
   };
@@ -171,6 +172,7 @@ it('credits hand-picked food only once and retains overflow when the pantry is f
   const colony = useColonyStore();
   colony.data.food = 23;
   await seedColony();
+  await seedProduction();
   await colony.tick([dome], new Map(), 1, 0);
   expect(colony.data.gardenReceipts.plant).toBe(1);
   expect(colony.data.food).toBe(24);

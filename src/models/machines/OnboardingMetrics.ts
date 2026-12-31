@@ -42,7 +42,7 @@ export function samplePlaytest(
   previousReason: string
 ): void {
   if (!active || !Number.isFinite(seconds) || seconds < 0) return;
-  const elapsed = Math.min(5, seconds);
+  const elapsed = seconds; // Each source interval is capped before coalescing.
   record.foregroundSeconds += elapsed;
   for (const id of completed)
     if (!record.baseline.includes(id) && record.milestones[id] === undefined) {

@@ -1,5 +1,5 @@
 import { hydrateRecords } from '@/services/GameRecords';
-import { seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
+import { seedProduction, seedColony, failRecord, freshStorage } from '../persistence/gameStorage';
 import { planted } from '../seededFields';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
@@ -219,6 +219,7 @@ it('recovers only covered residents’ water, draws the fullest tank and stops o
     site('reserve', TANK, 850),
   ];
   useProductionStore().data.biology = planted(sites);
+  await seedProduction();
   d.atmosphere.stations = [
     { id: 'exchangeA', seconds: 59 },
     { id: 'copy', seconds: 59 },
@@ -247,6 +248,7 @@ it('commits air, streaks and rewards atomically and restores legacy saves', asyn
   expect(d.atmosphere).toEqual(newAtmosphere());
   const sites = [...district('A', 0), ...district('B', 1000)];
   useProductionStore().data.biology = planted(sites);
+  await seedProduction();
   d.atmosphere.stations = [
     { id: 'exchangeA', seconds: 59 },
     { id: 'exchangeB', seconds: 59 },
@@ -314,6 +316,7 @@ it('reserves hand-picked and passive yield before drawing finite water for hydro
   const machines = useMachineStore();
   expect(machines.irrigation.get('farm')?.litresPerMinute).toBe(0);
   expect(d.gardenReceipts.dome).toBeUndefined();
+  await seedProduction();
   await seedColony();
   await colony.tick(sites, machines.irrigation, 1, 0);
   expect(d.food).toBeCloseTo(24);
@@ -395,6 +398,7 @@ it('unlocks full recovery only at the oxygen network and preserves stock across 
   const bio = planted(sites);
   bio.beds.trees = { ...newHabitat('trees'), forest: AIR.canopy };
   useProductionStore().data.biology = bio;
+  await seedProduction();
   d.food = 24;
   d.settlers = 4;
   d.stored = { waterA: 3, waterB: 3, waterC: 3 };
@@ -816,6 +820,7 @@ it('restores legacy v1 air and commits orbital receipts with the colony snapshot
   const p = useProductionStore();
   p.ready = true;
   p.data.planetCycles = { terminalA: 1.5, vaultA: 1.25 };
+  await seedProduction();
   const sites = equipment('A', 0);
   const spy = failRecord();
   await c.tick(sites, new Map(), 1, 0);

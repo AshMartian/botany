@@ -254,10 +254,10 @@ export const useProductionStore = defineStore('production', {
       }
     },
     async load(savedSites?: readonly Site[]): Promise<boolean> {
+      const player = usePlayerStore().selfPlayerId;
+      const capacity = useInventoryStore().maxInventorySize;
       this.ready = await this.transact((draft) => {
-        const player = usePlayerStore().selfPlayerId;
-        if (savedSites && player)
-          prepareSoy(draft, savedSites, player, useInventoryStore().maxInventorySize);
+        if (savedSites && player) prepareSoy(draft, savedSites, player, capacity);
         for (const site of useBuildingStore().placedBuildings) {
           const unit = draft.production.units[site.id];
           if (site.blueprintId === 'replicator_01' && unit) migrateReplicatorRepeat(unit);
@@ -1484,6 +1484,7 @@ export const useProductionStore = defineStore('production', {
         settleRefineryDraw(state, sites, colony);
         const routes =
           irrigation === 'colony' ||
+          (state.soy && !irrigation) ||
           state.lines?.some((l) => l.kind === 'pipe' && l.item === 'water')
             ? routeIrrigation(state.lines ?? [], efficiency, energy?.siteEfficiency, colony, state)
             : new Map<string, Circuit>();
@@ -1522,7 +1523,7 @@ export const useProductionStore = defineStore('production', {
           ),
           (id) => atClimateTarget(colony.data.atmosphere, id)
         );
-        if (state.soy) soy.growSoy(draft, sites, irrigation ?? machines.irrigation);
+        if (state.soy) soy.growSoy(draft, sites, irrigation && irrigation !== 'colony' ? irrigation : routes);
         if (ground && state.quarries)
           dispatchId = advanceQuarryOrders(state, {
             sites: toRaw(sites),

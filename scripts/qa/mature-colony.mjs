@@ -220,84 +220,48 @@ async function install() {
             });
         if (row.blueprintId === 'water_tank_01') stored[row.id] = 24;
       }
-      const db = await new Promise((ok, no) => {
-        const req = indexedDB.open('game-buildings', 1);
-        req.onsuccess = () => ok(req.result);
-        req.onerror = () => no(req.error);
-      });
-      try {
-        await new Promise((ok, no) => {
-          const tx = db.transaction('placed-structures', 'readwrite');
-          for (const b of rows) tx.objectStore('placed-structures').add(b);
-          tx.oncomplete = ok;
-          tx.onabort = () => no(tx.error);
-        });
-      } finally {
-        db.close();
-      }
-      if (rows.length > 256) {
-        const inv = await new Promise((ok, no) => {
-          const req = indexedDB.open('game-inventory');
-          req.onsuccess = () => ok(req.result);
-          req.onerror = () => no(req.error);
-        });
-        try {
-          await new Promise((ok, no) => {
-            const tx = inv.transaction('player-inventories', 'readwrite');
-            tx.objectStore('player-inventories').put(
-              {
-                version: 1,
-                lines: district?.lines,
-                units: {
-                  ...district?.units,
-                  [rows.some((row) => row.id === 'core-5' && row.factoryLayout)
-                    ? 'core-1'
-                    : 'core-5']: {
-                    stock: { regolith: 100 },
-                    recipeId: 'refine_iron',
-                    batches: 8,
-                    progress: 0,
-                  },
-                },
-                groundSpent: {},
-                groundCapacity: {},
-                completed: {},
-                hauled: 0,
-                flightDeck: { fuel: 60, dispatch: true, flights: 0 },
-              },
-              'terraform-production-v1'
-            );
-            tx.oncomplete = ok;
-            tx.onabort = () => no(tx.error);
-          });
-        } finally {
-          inv.close();
+      // Prepared legacy settlement with productive gardens. Seed the roster,
+      // buffers and production together before reloading the new buildings.
+      const { seedSites } = await import('/scripts/qa/seed-sites.ts');
+      const { restoreResidents } = await import('/src/services/Residents.ts');
+      const { useProductionStore } = await import('/src/stores/productionStore.ts');
+      const { newSoyTray, soySlots } = await import('/src/models/biology/Soy.ts');
+      const production = useProductionStore();
+      await seedSites({ placedBuildings: rows }, rows.map((s) => s.id));
+      const saved = await production.transact(({ production: state, colony }) => {
+        if (rows.length > 256) {
+          if (district) state.lines = district.lines;
+          state.units = {
+            ...district?.units,
+            [rows.some((row) => row.id === 'core-5' && row.factoryLayout) ? 'core-1' : 'core-5']: {
+              stock: { regolith: 100 },
+              recipeId: 'refine_iron',
+              batches: 8,
+              progress: 0,
+            },
+          };
+          state.flightDeck = { fuel: 60, dispatch: true, flights: 0 };
         }
-      }
-      sessionStorage.setItem(
-        'survey-colony',
-        JSON.stringify({
-          ...JSON.parse(localStorage.getItem('terraform-colony-v1') || '{}'),
+        state.soy = {};
+        for (const row of rows)
+          if (row.blueprintId === 'hydroponics_01')
+            state.soy[row.id] = newSoyTray(soySlots(state, row.id));
+        colony.stage({
           xp: 500,
           clock: 7,
           food: rows.length > 256 ? 150 : 24,
           settlers: occupants.length,
           nextResident: occupants.length + 1,
-          residents: occupants,
+          residents: restoreResidents(occupants, occupants.length),
           stored,
           waterFrame: { version: 1, origin: { x: origin[0], z: origin[1] } },
-        })
-      );
+        });
+        return '';
+      });
+      if (!saved) throw Error(production.message);
     },
     { rows, origin, district }
   );
-  await page.addInitScript(() => {
-    const value = sessionStorage.getItem('survey-colony');
-    if (value) {
-      localStorage.setItem('terraform-colony-v1', value);
-      sessionStorage.removeItem('survey-colony');
-    }
-  });
   await recovery?.disconnect(rows);
   const time = Date.now();
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -313,7 +277,10 @@ async function install() {
   console.log(
     'restore ms',
     Date.now() - time,
-    await page.evaluate(() => JSON.parse(localStorage.getItem('terraform-colony-v1')).settlers)
+    await page.evaluate(async () => {
+      const { gameSaves, inventorySchema } = await import('/src/services/GameSaves.ts');
+      return (await gameSaves().database(inventorySchema).readJSON('terraform-colony-v1', 'colony')).settlers;
+    })
   );
 }
 async function walkThroughAirlock() {
@@ -854,7 +821,8 @@ async function capture(name, sample = true) {
       const k = m.metadata?.blueprintId || m.name.split(/[_ ]/)[0];
       counts[k] = (counts[k] || 0) + 1;
     }
-    const colony = JSON.parse(localStorage.getItem('terraform-colony-v1') || '{}');
+    const { gameSaves, inventorySchema } = await import('/src/services/GameSaves.ts');
+    const colony = await gameSaves().database(inventorySchema).readJSON('terraform-colony-v1', 'colony');
     const crew = s.getMeshByName('Crew silhouettes');
     const gl = s.getEngine()._gl;
     // Copy the rolling trace only after the timed window has stopped.
@@ -947,6 +915,28 @@ try {
     recovery = await testPatchRecovery(page, out);
   }
   if (fallback) await page.route('**/mars/patch_*.raw', (r) => r.abort());
+  // Intentional legacy inputs before first boot in the fresh benchmark context.
+  await page.addInitScript(
+    ({ origin, playerId }) => {
+      if (localStorage.getItem('terraform_together_player_id')) return;
+      localStorage.setItem('terraform_together_player_id', playerId);
+      localStorage.setItem(
+        'playerGlobalPosition',
+        JSON.stringify({
+          position: { x: origin[0] / 18432, z: origin[1] / 9216 },
+          timestamp: new Date().toISOString(),
+        })
+      );
+      localStorage.setItem(
+        'settings',
+        JSON.stringify([
+          { name: 'music', value: false },
+          { name: 'sound', value: false },
+        ])
+      );
+    },
+    { origin, playerId }
+  );
   await page.goto(url.href, { waitUntil: 'domcontentloaded' });
   // Give each fresh benchmark profile the same immutable native heightfields.
   // Keep the normal cache lookup, decoder, streaming and mesh generation live.
@@ -968,26 +958,6 @@ try {
       }
     }, tiles);
   }
-  await page.evaluate(
-    ({ origin, playerId }) => {
-      localStorage.setItem('terraform_together_player_id', playerId);
-      localStorage.setItem(
-        'playerGlobalPosition',
-        JSON.stringify({
-          position: { x: origin[0] / 18432, z: origin[1] / 9216 },
-          timestamp: new Date().toISOString(),
-        })
-      );
-      localStorage.setItem(
-        'settings',
-        JSON.stringify([
-          { name: 'music', value: false },
-          { name: 'sound', value: false },
-        ])
-      );
-    },
-    { origin, playerId }
-  );
   await ready();
   console.log('terrain', await page.evaluate(() => __GAME_DEBUG__.getState().loadedChunkCount));
   if (field && !fieldTimings) {
@@ -1064,20 +1034,9 @@ try {
     await capture('drone', false);
     await page.evaluate(() => window.stopSurvey());
     const ledger = await page.evaluate(async () => {
-      const db = await new Promise((ok, no) => {
-        const req = indexedDB.open('game-inventory');
-        req.onsuccess = () => ok(req.result);
-        req.onerror = () => no(req.error);
-      });
-      const data = await new Promise((ok, no) => {
-        const req = db
-          .transaction('player-inventories')
-          .objectStore('player-inventories')
-          .get('terraform-production-v1');
-        req.onsuccess = () => ok(req.result);
-        req.onerror = () => no(req.error);
-      });
-      db.close();
+      const { gameSaves, inventorySchema } = await import('/src/services/GameSaves.ts');
+      const data = await gameSaves().database(inventorySchema)
+        .get('player-inventories', 'terraform-production-v1', 'production');
       return { factory: data.units['core-5'], flightDeck: data.flightDeck };
     });
     assert(ledger.flightDeck.flights > 0);

@@ -8,7 +8,6 @@ import {
 } from '@/models/machines/Production';
 import { useBuildingStore } from './buildingStore';
 import { planInventoryAddition, type ProductionDraft, useInventoryStore } from './inventoryStore';
-import { useMachineStore } from './machineStore';
 
 export function garden(production: ProductionState, id: string): SoyTray {
   if (!useBuildingStore().placedBuildings.some((s) => s.id === id && s.blueprintId === FARM))
@@ -32,7 +31,7 @@ function collect(draft: ProductionDraft, item: 'soy_seed' | 'biomass', quantity:
 export function sowSoy(draft: ProductionDraft, id: string) {
   const tray = garden(draft.production, id);
   if (tray.planted) throw Error('Soy already planted.');
-  if (!useMachineStore().isMachineEnabled(id)) throw Error('Resume garden first.');
+  if (draft.colony.data.disabled[id]) throw Error('Resume garden first.');
   const slots = soySlots(draft.production, id);
   const saved = Math.min(slots, tray.savedSeeds);
   draft.items = consumeItems(draft.items, { soil: tray.soil ? 0 : 1, soy_seed: slots - saved });

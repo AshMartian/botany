@@ -1,4 +1,4 @@
-import { buildingSchema, gameSaves } from '@/services/GameSaves';
+import { buildingSchema, gameSaves, inventorySchema } from '@/services/GameSaves';
 import type { PlacedBuildingData } from '@/stores/buildingStore';
 import { IDBFactory } from 'fake-indexeddb';
 import { openDB } from 'idb';
@@ -70,4 +70,11 @@ export function failRecord(key = 'terraform-colony-v1', skip = 0) {
       throw new DOMException('Full', 'QuotaExceededError');
     return put.call(this, value, id);
   });
+}
+
+export async function seedProduction() {
+  const { useProductionStore } = await import('@/stores/productionStore');
+  await gameSaves()
+    .database(inventorySchema)
+    .put('player-inventories', useProductionStore().data, 'terraform-production-v1', 'production');
 }

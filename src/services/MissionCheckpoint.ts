@@ -1,3 +1,4 @@
+import { usePlaytestStore } from '@/stores/playtestStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import { gameSaves } from './GameSaves';
 
@@ -7,9 +8,13 @@ const retries = new WeakMap<ReturnType<typeof gameSaves>, () => void>();
 // while the position and colony checkpoints were pending, have settled.
 export async function checkpoint(savePosition: () => Promise<void> | void) {
   const client = gameSaves();
+  const colony = useColonyStore(),
+    playtest = usePlaytestStore();
   try {
     await savePosition();
-    if (!(await useColonyStore().save())) throw Error('Colony checkpoint failed.');
+    await playtest.drainSamples();
+    if (client !== gameSaves()) throw Error('Save connection changed.');
+    if (!(await colony.save())) throw Error('Colony checkpoint failed.');
     if (client !== gameSaves()) throw Error('Save connection changed.');
     retries.get(client)?.();
     await client.flush();

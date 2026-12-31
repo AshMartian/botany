@@ -180,9 +180,12 @@ it('credits a waiting harvest before earlier domes refill the pantry with wild f
   const colony = useColonyStore(),
     production = useProductionStore();
   const b = newBiosphere();
-  production.data.biology = b;
   b.beds.first = { ...newHabitat('first'), forest: 1, nutrients: 30 };
   b.beds.last = { ...newHabitat('last'), garden: { plots: [null, null, null], produce: 2 } };
+  await production.transact(({ production: draft }) => {
+    draft.biology = b;
+    return '';
+  });
   await colony.edit((d) => {
     d.food = 23.99;
   });

@@ -736,9 +736,13 @@ export const useColonyStore = defineStore('colony', {
         return result.changed;
       }
       let publish: ReturnType<typeof stageTick> | undefined;
-      const ok = await this.edit((d) => {
-        publish = stageTick(this, new ColonyDraft(d), sites, routes, efficiency, surplus);
-      });
+      const ok = await this.edit(
+        (d, production) => {
+          publish = stageTick(this, new ColonyDraft(d), sites, routes, efficiency, surplus, production);
+        },
+        undefined,
+        true
+      );
       if (!ok || !publish) {
         this.message = 'Colony save failed. Evacuation clock paused. Free storage and retry.';
         return [];

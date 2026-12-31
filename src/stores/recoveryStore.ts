@@ -164,10 +164,10 @@ export const useRecoveryStore = defineStore('recovery', {
     blocked(
       id: string,
       mode: RecoveryMode,
-      state: ProductionState = useProductionStore().data
+      state: ProductionState = useProductionStore().data,
+      c = useColonyStore().data
     ): string {
-      const b = useBuildingStore(),
-        c = useColonyStore().data;
+      const b = useBuildingStore();
       const source = b.placedBuildings.find((s) => s.id === id);
       if (!source) return 'Structure unavailable.';
       const existing = state.recovery?.['building:' + id];
@@ -269,10 +269,10 @@ export const useRecoveryStore = defineStore('recovery', {
           )
             throw new Error('Reload to settle outstanding construction payments first.');
           if (
-            !(await p.transact(({ production }) => {
+            !(await p.transact(({ production, colony }) => {
               if (useColonyStore().busy)
                 throw new Error('Finish the current utility transfer first.');
-              const issue = this.blocked(id, mode, production);
+              const issue = this.blocked(id, mode, production, colony.data);
               if (issue) throw new Error(issue);
               if (!production.recovery?.[key]) {
                 if (
