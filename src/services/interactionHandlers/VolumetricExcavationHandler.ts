@@ -7,7 +7,7 @@ import { PickingInfo } from '@babylonjs/core';
 import type { InteractionHandler } from '../CrosshairService';
 import type { ReportResourceChange, ResourceChange } from '../ActionFeedback';
 import { excavationService } from '../ExcavationService';
-import { engineToOre } from '@/models/terrain/OreCoordinates';
+import { activeOreFrame, engineToOre } from '@/models/terrain/OreCoordinates';
 import { ORE_VOLUME_PER_UNIT } from '@/models/terrain/UndergroundOre';
 import { useExcavationToolStore } from '@/stores/excavationToolStore';
 import { useProductionStore } from '@/stores/productionStore';
@@ -98,7 +98,18 @@ export class VolumetricExcavationHandler implements InteractionHandler {
     let accepted: ResourceChange[] = [];
     let cooling: { readyAt: number; durationMs: number } | undefined;
     try {
+      const cutId = crypto.randomUUID(),
+        chart = activeOreFrame(),
+        origin = JSON.stringify(WorldManager.getTerrainOrigin());
+      await service.prepareCut(production.data, center, radius, cutId);
       const success = await production.transact((draft) => {
+        if (
+          globalThis.scene?.isDisposed ||
+          excavationService(globalThis.scene) !== service ||
+          chart !== activeOreFrame() ||
+          origin !== JSON.stringify(WorldManager.getTerrainOrigin())
+        )
+          throw new Error('Terrain view changed · excavation and reserves retained.');
         if ((draft.production.excavation?.manualReadyAt ?? 0) > Date.now())
           throw new Error('The auger is cooling.');
         // A queued save may outlive a hotbar switch or an inventory transfer.
@@ -116,7 +127,7 @@ export class VolumetricExcavationHandler implements InteractionHandler {
           )
         )
           throw new Error('Select the Field Auger to excavate.');
-        const result = service.cut(draft.production, center, radius, true);
+        const result = service.cut(draft.production, center, radius, true, cutId);
         if (result.removedVolume <= 1e-6)
           throw new Error('No removable rock here. Supports and empty space yield nothing.');
         const grants = {
@@ -176,6 +187,11 @@ export class VolumetricExcavationHandler implements InteractionHandler {
         if (accepted.length) report?.(accepted);
         if (earned > 0) gainExperience({ source: 'terrain.excavation', amount: earned });
       }
+    } catch (error) {
+      tool.status =
+        error instanceof Error
+          ? error.message
+          : 'Terrain calculation failed · existing terrain retained.';
     } finally {
       this.pending = false;
     }

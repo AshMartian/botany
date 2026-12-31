@@ -245,6 +245,10 @@ export function advanceDrill(
   const beforeSpent = deposit.spent;
   const result = navigation?.mineOre?.(site, state);
   unit.status = result?.status ?? 'Ore workface unavailable · load the local terrain';
+  if (result?.pending) {
+    unit.progress = ORE_CYCLE_SECONDS;
+    return;
+  }
   unit.progress = 0;
   if (!result?.itemId) {
     if (unit.drill) unit.drill.stroke = nextStroke(state.ore, deposit.id, unit);

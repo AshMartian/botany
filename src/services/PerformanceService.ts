@@ -42,6 +42,8 @@ export interface PerformanceSnapshot {
   loading: boolean;
   zones: Record<string, { averageMs: number; maxMs: number; calls: number }>;
   longTasks: { count: number; maxMs: number; supported: boolean };
+  terrainWorker?: import('./ExcavationJobs').ExcavationJobs['diagnostics'];
+  terrainAssets?: { expected: number; observed: number; ready: number; failed: number };
 }
 
 /** Explicit local capture. No uploads; bounded samples and no per-frame Vue writes. */
@@ -298,6 +300,10 @@ export class PerformanceService {
         { averageMs: value.total / value.calls, maxMs: value.maxMs, calls: value.calls },
       ])
     );
+    const surface = [...this.captures.values()].find((c) => c.scope === 'surface')?.scene;
+    const assets = surface?.textures.filter((t) =>
+      /\/textures\/mars\/.*\.jpg(?:\?|$)/.test(t.name)
+    );
     this.cached = {
       enabled: this.enabled,
       scope: this.scope,
@@ -308,6 +314,17 @@ export class PerformanceService {
       loading: useAppStore().isWorldLoading,
       zones,
       longTasks: { ...this.longTasks },
+      terrainAssets: assets && {
+        expected: 6,
+        observed: assets.length,
+        ready: assets.filter((t) => t.isReady() && !!t.getInternalTexture()).length,
+        failed: assets.filter((t) => !!(t as unknown as { _loadingError?: boolean })._loadingError)
+          .length,
+      },
+      terrainWorker: structuredClone(
+        [...this.captures.values()].find((c) => c.scope === 'surface')?.scene.metadata
+          ?.excavationWorker
+      ),
     };
     return this.cached;
   }
@@ -324,6 +341,7 @@ export class PerformanceService {
         'Survey scene counters identify a live globe backdrop; paused canvas-only views keep scene counters null.',
         'Frame zones may overlap scene phases; async loading count is context, not measured CPU attribution.',
         'CPU timings measure JavaScript/render submission, not GPU completion.',
+        'Terrain worker phases run off-thread; worker elapsed time is not main-thread frame CPU.',
         'Unsupported or unresolved GPU/long-task metrics remain unavailable.',
       ],
       budgetMs: { fps60: 1000 / 60, fps30: 1000 / 30 },

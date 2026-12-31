@@ -3,6 +3,7 @@ import { registerPoint } from '@/models/terrain/GeologyRegistration';
 import { quarryWorkStrokes, type QuarryPlan } from '@/models/terrain/QuarryPlan';
 import { oreGeographicPoint } from '@/models/terrain/OreCoordinates';
 import { quarryReserve } from '@/models/terrain/QuarryReserve';
+import { roughBrushScale, roughBrushSeed } from '@/models/terrain/RoughBrush';
 import { BACKHOE_STROKES, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
 import 'fake-indexeddb/auto';
@@ -101,6 +102,15 @@ function sync() {
 }
 function volumes(): Mesh[] {
   return scene.meshes.filter((mesh) => mesh.metadata?.volumetricTerrain) as Mesh[];
+}
+// Expected pole of the saved rough-v1 primitive, before scene conversion.
+function roughPole(x: number, y: number, z: number, radius: number, axis: 'up' | 'down' | 'right') {
+  const direction = axis === 'up' ? [0, 1, 0] : axis === 'down' ? [0, -1, 0] : [1, 0, 0];
+  const scale = roughBrushScale(
+    roughBrushSeed({ id: 'reference', center: { x, y, z }, radius }),
+    ...(direction as [number, number, number])
+  );
+  return (axis === 'right' ? x : y) + (axis === 'down' ? -1 : 1) * radius * scale;
 }
 function commit(x = 4, y = -4, z = 4, radius = 2) {
   const production = useProductionStore();
@@ -416,7 +426,7 @@ describe('ExcavationService real NullEngine integration', () => {
       sync();
       const pit = pickWorldRay(scene, ray, () => true);
       expect(pit?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
-      expect(pit?.pickedPoint?.y).toBeCloseTo(-1, 3);
+      expect(pit?.pickedPoint?.y).toBeCloseTo(roughPole(14.25, 0, 4.15, 1, 'down'), 3);
       const intact = new Ray(new Vector3(18.25, 3, 4.15), Vector3.Down(), 10);
       expect(pickWorldRay(scene, intact, () => true)?.pickedMesh).toBe(native[1]);
     });
@@ -574,7 +584,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(volume.isPickable).toBe(true);
     const hit = scene.pickWithRay(new Ray(new Vector3(4, -4, 4), Vector3.Up(), 10));
     expect(hit?.pickedMesh).toBe(volume);
-    expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 4);
+    expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(4, -4, 4, 2, 'up'), 4);
     expect(hit?.getNormal(true, false)?.length()).toBeCloseTo(1, 6);
     const fromAbove = scene.pickWithRay(new Ray(new Vector3(4, 4, 4), Vector3.Down(), 10));
     expect(fromAbove?.pickedPoint?.y).toBeCloseTo(0, 4);
@@ -591,7 +601,7 @@ describe('ExcavationService real NullEngine integration', () => {
     commit(4, 0, 4);
     const hit = scene.pickWithRay(new Ray(new Vector3(4, 4, 4), Vector3.Down(), 20));
     expect(hit?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
-    expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 4);
+    expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(4, 0, 4, 2, 'down'), 4);
   });
 
   it('shares the native material and marks intact tops separately from cave floors and ceilings', () => {
@@ -617,13 +627,13 @@ describe('ExcavationService real NullEngine integration', () => {
         expect(normals[i + 1]).toBeCloseTo(1, 6);
       }
       if (Math.abs(positions[i] - 4) < 1e-5 && Math.abs(positions[i + 2] - 4) < 1e-5) {
-        if (Math.abs(worldY + 6) < 1e-5) {
+        if (Math.abs(worldY - roughPole(4, -4, 4, 2, 'down')) < 1e-5) {
           floors++;
-          expect(depth).toBeCloseTo(6, 5);
+          expect(depth).toBeCloseTo(-worldY, 5);
         }
-        if (Math.abs(worldY + 2) < 1e-5) {
+        if (Math.abs(worldY - roughPole(4, -4, 4, 2, 'up')) < 1e-5) {
           ceilings++;
-          expect(depth).toBeCloseTo(2, 5);
+          expect(depth).toBeCloseTo(-worldY, 5);
         }
       }
     }
@@ -664,7 +674,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(Object.keys(result.state.patches)).toHaveLength(2);
     for (const x of [7.999, 8.001]) {
       const hit = scene.pickWithRay(new Ray(new Vector3(x, -4, 4), Vector3.Up(), 10));
-      expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 2);
+      expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(8, -4, 4, 2, 'up'), 2);
     }
   });
 
@@ -687,7 +697,7 @@ describe('ExcavationService real NullEngine integration', () => {
       new Ray(new Vector3(14.5, -4, 4), Vector3.Right(), 5),
       () => true
     );
-    expect(wall?.pickedPoint?.x).toBeCloseTo(18, 4);
+    expect(wall?.pickedPoint?.x).toBeCloseTo(roughPole(16, -4, 4, 2, 'right'), 4);
     expect(wall?.pickedMesh?.metadata?.volumetricTerrain).toBe(true);
     expect(wall?.getNormal(true, false)?.length()).toBeCloseTo(1, 6);
   });
@@ -705,7 +715,7 @@ describe('ExcavationService real NullEngine integration', () => {
     expect(volumes()[0].position.x).toBe(-100);
     expect(volumes()[0].position.z).toBe(-200);
     const hit = scene.pickWithRay(new Ray(new Vector3(-96, -4, -196), Vector3.Up(), 10));
-    expect(hit?.pickedPoint?.y).toBeCloseTo(-2, 4);
+    expect(hit?.pickedPoint?.y).toBeCloseTo(roughPole(4, -4, 4, 2, 'up'), 4);
     chunks.clear();
     sync();
     expect(volumes()).toHaveLength(0);

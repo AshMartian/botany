@@ -14,7 +14,7 @@ describe('bounded overlapping backhoe benches', () => {
     expect(first.radius).toBeLessThanOrEqual(0.65);
     expect(BACKHOE_STROKES).toBeLessThanOrEqual(256);
     // Transverse/vertical cell corners must lie inside a cut, unlike the old 2 m sphere grid.
-    expect(Math.hypot(0.85 / 2, 0.35 / 2)).toBeLessThan(first.radius);
+    expect(Math.hypot(0.85 / 2, 0.35 / 2)).toBeLessThan(first.radius * 0.82);
     expect(2 * Math.hypot(first.axis.x, first.axis.z)).toBeGreaterThan(0.9);
     const last = backhoeStroke(source, 0, BACKHOE_STROKES - 1, 20)!;
     expect(last.center.y - last.radius).toBeCloseTo(14);
