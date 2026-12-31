@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
 import { machineSectionTarget } from './hubNavigation';
+import { useTerrCControlStore } from '@/stores/terrCControlStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
 import { useMachineStore } from '@/stores/machineStore';
 import { useQuestStore } from '@/stores/questStore';
@@ -25,7 +26,7 @@ import { oreItemName } from '@/models/machines/OreSurveyPresentation';
 import { excavationSitePoint } from '@/services/ExcavationRoots';
 import MachineJobPanel from './MachineJobPanel.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
-const props = defineProps<{ siteId: string }>();
+const props = defineProps<{ siteId: string; embedded?: boolean }>();
 const colony = useColonyStore(),
   p = useProductionStore(),
   cab = useBorerStore(),
@@ -74,7 +75,29 @@ watch(target, () => {
 const linked = computed(
   () => stores.value.find((s) => s.id === vehicle.value?.destinationId)?.name
 );
-const busy = computed(() => cab.saving || !p.ready);
+const targetSaving = ref(false);
+const busy = computed(() => cab.saving || targetSaving.value || !p.ready);
+async function chooseTarget(event: Event) {
+  const value = (event.target as HTMLSelectElement).value;
+  if (!rig.value) {
+    target.value = value;
+    return;
+  }
+  if (value === (rig.value.targetId ?? '') || busy.value) return;
+  target.value = value;
+  targetSaving.value = true;
+  try {
+    if (!(await cab.setTarget(props.siteId, value))) target.value = rig.value?.targetId ?? '';
+  } finally {
+    targetSaving.value = false;
+  }
+}
+watch(
+  () => rig.value?.targetId,
+  (value) => {
+    if (rig.value) target.value = value ?? '';
+  }
+);
 const ready = computed(() => colony.level >= BORER_LEVEL);
 const chapter = computed(() =>
   useQuestStore().objectives.filter((row) => row.chapter === 'tunnel-boring')
@@ -83,12 +106,13 @@ const next = computed(() => chapter.value.find((row) => !row.complete));
 const done = computed(() => chapter.value.filter((row) => row.complete).length);
 function openProject() {
   if (buildings.isPlacementPending) return;
+  useTerrCControlStore().close();
   useMachineStore().closeMachine();
   if (buildings.isBuildModeActive) buildings.exitBuildMode();
   useGuidanceStore().openJournal(next.value?.id ?? 'borer-freight');
   document.exitPointerLock?.();
 }
-const unfolded = ref(!!rig.value || kit.value);
+const unfolded = ref(!!props.embedded || !!rig.value || kit.value);
 watch(
   machineSectionTarget,
   (request) => {
@@ -110,8 +134,13 @@ watch(kit, (hasKit) => {
 </script>
 <template>
   <MachineJobPanel data-testid="borer-panel" class="borer">
-    <button class="heading" :aria-expanded="unfolded" @click="unfolded = !unfolded">
-      <WorldBuildIcon name="terrain" /><strong>TBM-1 · Tunnel borer</strong
+    <button
+      v-if="!embedded"
+      class="heading"
+      :aria-expanded="unfolded"
+      @click="unfolded = !unfolded"
+    >
+      <WorldBuildIcon name="terrain" /><strong>Tunnel borer</strong
       ><span>{{
         rig
           ? 'Installed'
@@ -131,13 +160,13 @@ watch(kit, (hasKit) => {
       >
         <ResourceItemIcon item="borer_kit" decorative />
         <span
-          ><small>TBM-1 quests · {{ done }} / {{ chapter.length }}</small>
+          ><small>Tunnel-borer project · {{ done }} / {{ chapter.length }}</small>
           <strong>{{ next?.title ?? 'Project complete' }}</strong></span
         >
         <span aria-hidden="true">→</span>
       </button>
       <template v-if="!rig">
-        <p>
+        <p v-if="kit">
           <template v-if="!kit"
             >Start making parts at colony level {{ borerParts.cutter_disc.level }}. At level
             {{ BORER_LEVEL }}, assemble the kit in a wired Industrial Factory and collect it into
@@ -148,27 +177,35 @@ watch(kit, (hasKit) => {
             kit pauses surface work at this dock.</template
           >
         </p>
-        <div v-if="!kit" class="bill">
-          <span v-for="(q, label) in borerParts[BORER_KIT].inputs" :key="label"
-            ><ResourceItemIcon :item="String(label)" decorative />{{ q }} × {{ label }}</span
-          >
-        </div>
+        <p v-if="!kit">Build the kit in an Industrial Factory, then bring it home to Terr-C.</p>
+        <details v-if="!kit">
+          <summary>Parts and unlock levels</summary>
+          <p>
+            Parts unlock at level {{ borerParts.cutter_disc.level }}; the completed kit unlocks at
+            level {{ BORER_LEVEL }}.
+          </p>
+          <div class="bill">
+            <span v-for="(q, label) in borerParts[BORER_KIT].inputs" :key="label"
+              ><ResourceItemIcon :item="String(label)" decorative />{{ q }} × {{ label }}</span
+            >
+          </div>
+        </details>
       </template>
       <template v-if="rig">
-        <div class="metrics">
+        <div v-if="!embedded" class="metrics">
           <span>{{ ((rig.trail.length - 1) * BORE_STEP).toFixed(1) }} m / 96 m</span
           ><span>Hold {{ boreLoad(rig) }} / {{ BORE_HOLD }}</span
           ><span>{{ rig.delivered }} delivered</span>
         </div>
-        <p>{{ rig.status }}</p>
-        <div class="controls">
+        <p v-if="!embedded">{{ rig.status }}</p>
+        <div v-if="!embedded" class="controls">
           <button
             class="launch"
             data-testid="borer-enter"
             :disabled="busy"
             @click="cab.enter(siteId)"
           >
-            Drive TBM-1
+            Drive tunnel borer
           </button>
           <button
             data-testid="borer-guide"
@@ -185,7 +222,7 @@ watch(kit, (hasKit) => {
             {{ rig.auto ? 'Stop guidance' : 'Auto to vein' }}
           </button>
         </div>
-        <p v-if="rig.driven < BORE_TRAINING">
+        <p v-if="!embedded && rig.driven < BORE_TRAINING">
           Drive three manual cuts to activate guidance ({{ rig.driven }} / {{ BORE_TRAINING }}).
           Raise the head with R and lower it with F.
         </p>
@@ -193,7 +230,12 @@ watch(kit, (hasKit) => {
       <template v-if="ready || rig">
         <label
           >Surveyed vein {{ rig ? '· from cutter' : '· from dock'
-          }}<select v-model="target" data-testid="borer-target" :disabled="busy || rig?.auto">
+          }}<select
+            :value="target"
+            @change="chooseTarget"
+            data-testid="borer-target"
+            :disabled="busy || rig?.auto"
+          >
             <option value="">Manual steering</option>
             <option v-if="target && !selected" :value="target" disabled>Exhausted vein</option>
             <option v-for="{ d, aim } in candidates" :key="d.id" :value="d.id">
@@ -205,14 +247,6 @@ watch(kit, (hasKit) => {
         <p v-if="!candidates.length">
           Equip a Portable Scanner and press F in the field to survey a new vein.
         </p>
-        <button
-          v-if="rig && target !== (rig.targetId ?? '')"
-          :disabled="busy"
-          data-testid="borer-save-target"
-          @click="cab.setTarget(siteId, target)"
-        >
-          Set target
-        </button>
         <template v-if="!rig">
           <label
             >Launch heading · {{ yaw }}°
@@ -279,7 +313,7 @@ watch(kit, (hasKit) => {
               data-testid="borer-follow"
               @click="cab.escort(siteId, truck, store)"
             >
-              Follow TBM-1
+              Follow tunnel borer
             </button>
           </template>
           <div v-if="rig.trail.length === 1 && !rig.auto" class="controls">
@@ -293,7 +327,7 @@ watch(kit, (hasKit) => {
           <p v-else>Reverse to the entrance and release Terr-D to recover the kit.</p>
         </template>
       </template>
-      <p v-if="cab.message" role="status" class="feedback">{{ cab.message }}</p>
+      <p v-if="!embedded && cab.message" role="status" class="feedback">{{ cab.message }}</p>
     </template>
   </MachineJobPanel>
 </template>

@@ -216,6 +216,7 @@ export function mountWorkArm(
       return;
     }
     const data = pose();
+    pivot.setEnabled(!!data);
     if (!data) return;
     const { target: t, bucket, cutting, overhead } = data;
     const dx = t.x - origin.x,

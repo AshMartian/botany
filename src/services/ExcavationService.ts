@@ -1,3 +1,4 @@
+import { terrCWorkSite } from '@/models/machines/TerrCLocal';
 import { quarryAtWorkface } from './QuarryView';
 import { quarryWorkKey, quarryWorkStrokes } from '@/models/terrain/QuarryPlan';
 import { quarryReserve } from '@/models/terrain/QuarryReserve';
@@ -489,6 +490,14 @@ export class ExcavationService {
         bottom: pos.y - 2,
         radius: 3.5,
       });
+    }
+    // Mobile tracks need bearing ground at the working position too.
+    for (const site of useBuildingStore().placedBuildings) {
+      const unit = production.units[site.id];
+      if (!unit?.terrC) continue;
+      const point = excavationSitePoint(terrCWorkSite(site, unit));
+      const p = orePointInFrame(point, activeOreFrame(), center);
+      brush.protectedColumns!.push({ x: p.x, z: p.z, top: p.y + 3, bottom: p.y - .6, radius: 2 });
     }
     if (!isVolumeBrush(brush)) throw new Error('Invalid excavation brush.');
     const { bodies, regions, beforeOre } = this.oreRegions(
