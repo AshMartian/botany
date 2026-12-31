@@ -120,6 +120,7 @@ export default class Game {
       teleportToVirtualPosition: (position: Vector3) =>
         this.playerSpawner.teleportToVirtualPosition(position),
       cleanup: () => this.cleanup(),
+      savePosition: () => this.saveForUpdate(),
     };
 
     sceneModel.load(async () => {
@@ -525,7 +526,8 @@ export default class Game {
       clearInterval(this.positionSaveInterval);
     }
 
-    this.positionSaveInterval = window.setInterval(() => {
+    const persist = () => {
+      if (useAppStore().cinematicActive || useAppStore().isWorldLoading) return;
       const store = usePlayerStore();
       if (!store.selfPlayerId) return;
       const playerMesh = globalThis.scene?.getMeshByName('playerFoot_' + store.selfPlayerId);
@@ -533,8 +535,11 @@ export default class Game {
       if (playerMesh) {
         const virtualPos = WorldManager.toGlobal(playerMesh.position);
         this.playerSpawner.updateGlobalMapPosition(virtualPos);
+        this.playerSpawner.savePlayerPosition(virtualPos);
       }
-    }, 5000);
+    };
+    persist();
+    this.positionSaveInterval = window.setInterval(persist, 5000);
   }
 
   saveForUpdate(): void {

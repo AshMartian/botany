@@ -1,3 +1,4 @@
+import { useAppStore } from '@/stores/appStore';
 import 'fake-indexeddb/auto';
 import { NullEngine, Scene, MeshBuilder, TransformNode, Vector3, Color3 } from '@babylonjs/core';
 import WorldManager from '@/models/terrain/WorldManager';
@@ -209,7 +210,7 @@ it('does not debit either ingredient or add fuel if the complete refuel is unfun
     expect(r.pack.items.filter((i) => i.id === 'oxygen').reduce((n, i) => n + i.quantity, 0)).toBe(
       3
     );
-    expect(r.state.error).toMatch(/Need 1 Methane/);
+    expect(r.state.error).toMatch(/Missing Oxygen/);
   } finally {
     r.dispose();
   }
@@ -340,5 +341,19 @@ it('recovers a paid refuel after interruption without paying twice or adding fue
     expect(restored.state.fuel).toBeCloseTo(0.4);
   } finally {
     restored.dispose();
+  }
+});
+
+it('restores loading controls after a rejected first landing so another site can be selected', async () => {
+  const r = await runtimeShip();
+  try {
+    window.game!.teleportToVirtualPosition = vi.fn().mockResolvedValue(false);
+    expect(await r.handle.arriveAt({ x: 4000, z: 4000 })).toBe(false);
+    expect(useAppStore().isWorldLoading).toBe(false);
+    expect(r.state.error).toContain('Choose another site');
+    expect(r.state.fuel).toBe(0.3);
+    expect(r.state.arrivalSeen).toBe(false);
+  } finally {
+    r.dispose();
   }
 });

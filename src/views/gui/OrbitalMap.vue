@@ -153,8 +153,8 @@
           <template v-if="arrival">
             <p class="risk" :class="risk" role="status">{{ riskText }}</p>
             <p class="help" v-if="height !== null">
-              Elevation {{ height.toFixed(1) }} · {{ (height - seaLevel).toFixed(1) }} above
-              planning water
+              Elevation {{ height.toFixed(1) }} · {{ Math.abs(height - seaLevel).toFixed(1) }}
+              {{ height >= seaLevel ? 'above' : 'below' }} planning water
             </p>
             <label v-if="risk !== 'highland'" class="toggle"
               ><input type="checkbox" v-model="acceptRisk" />{{
@@ -177,7 +177,7 @@
           </template>
         </section>
         <section>
-          <div class="section-label">02 / FUTURE WATER</div>
+          <div v-if="!arrival" class="section-label">02 / FUTURE WATER</div>
           <component :is="arrival ? 'details' : 'div'" class="water-settings">
             <summary v-if="arrival">Planning water · {{ seaLevel }} / 512</summary>
             <label class="toggle" v-if="mode === 'planet'"
@@ -251,13 +251,16 @@
           <div class="section-label">03 / PIONEER SHUTTLE</div>
           <p class="help">{{ starship.status }} · Fuel {{ Math.round(starship.fuel * 100) }}%</p>
           <p class="help">
-            Need {{ Math.ceil(flightQuote * 100) }}% available{{
-              starship.nearby ? '' : ' · Summon and board first'
+            Need {{ Number((flightQuote * 100).toFixed(1)) }}% available{{
+              starship.piloting || starship.nearby ? '' : ' · Summon and board first'
             }}.
           </p>
           <p v-if="starship.piloting" class="help">Autopilot burns fuel with thrust.</p>
-          <p class="help">Summon needs {{ Math.ceil(summonQuote * 100) }}% fuel.</p>
+          <p v-if="!starship.piloting" class="help">
+            Summon needs {{ Math.ceil(summonQuote * 100) }}% fuel.
+          </p>
           <button
+            v-if="!starship.piloting"
             class="summon-action"
             :disabled="starship.busy || summonQuote > starship.fuel"
             @click="summonShip"
@@ -1193,6 +1196,17 @@ kbd {
   bottom: 30px;
   left: 28px;
   pointer-events: none;
+}
+.planet-caption .eyebrow {
+  display: block;
+  margin-bottom: 6px;
+}
+.water-settings summary::after {
+  content: '▾';
+  margin-left: auto;
+}
+.water-settings[open] summary::after {
+  content: '▴';
 }
 .planet-caption p {
   font-size: 22px;

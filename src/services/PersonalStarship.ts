@@ -307,7 +307,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         window.terrainManager?.updateChunks(player.position);
       }
       pilotCamera.position.copyFrom(ship.root.position.add(new Vector3(18, 10, -25)));
-      pilotCamera.setTarget(ship.root.position.add(new Vector3(0, 4, 0)));
+      pilotCamera.setTarget(ship.root.position.add(new Vector3(0, app.isMobile ? -1 : 4, 0)));
       saveElapsed += dt;
       if (saveElapsed > 0.4) {
         saveElapsed = 0;
@@ -488,6 +488,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       frame(camera, target);
       camera.setTarget(Vector3.Lerp(target.add(new Vector3(0, 3.5, 0)), end, 0.4 + t * 0.3));
     });
+    window.game?.savePosition?.();
     phase('Terra A online', 'Establish the first human foothold.');
   }
   function canPower(cost: number): boolean {
@@ -525,6 +526,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         player.position.set(at.x, y + 0.94, at.z + 9);
       }
       avatar()?.setEnabled(true);
+      window.game?.savePosition?.();
     }
     return true;
   }
@@ -654,21 +656,32 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         state.error = 'Arrival is complete. Use the ship flight controls.';
         return false;
       }
-      const transferred = await window.game?.teleportToVirtualPosition(
-        new Vector3(point.x, 0, point.z)
-      );
-      if (!transferred) {
-        state.error = 'Landing terrain unavailable. Choose another site.';
-        return false;
+      const wasLoading = app.isWorldLoading;
+      state.error = '';
+      phase('Preparing descent', 'Surveying the landing footprint');
+      app.setWorldLoading(true, 'Preparing descent');
+      avatar()?.setEnabled(false);
+      try {
+        const transferred = await window.game?.teleportToVirtualPosition(
+          new Vector3(point.x, 0, point.z)
+        );
+        if (!transferred) {
+          state.error = 'Landing terrain unavailable. Choose another site.';
+          return false;
+        }
+        const at = landing();
+        if (!at) {
+          state.error = 'No supported landing footprint here. Choose open, level terrain.';
+          return false;
+        }
+        if (!saveLanding(at)) return false;
+        app.setWorldLoading(wasLoading);
+        await handle.arrive(signal);
+        return !state.error;
+      } finally {
+        app.setWorldLoading(wasLoading);
+        if (!disposed && state.error) avatar()?.setEnabled(true);
       }
-      const at = landing();
-      if (!at) {
-        state.error = 'No supported landing footprint here. Choose open, level terrain.';
-        return false;
-      }
-      if (!saveLanding(at)) return false;
-      await handle.arrive(signal);
-      return !state.error;
     },
     pilot() {
       if (disposed || state.busy || state.piloting || !state.landed || !state.nearby) {
@@ -826,7 +839,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
                 draft.items.filter((i) => i.id === item).reduce((n, i) => n + i.quantity, 0) <
                 amount
               )
-                throw Error(`Need 1 Methane + 4 Oxygen for +10% propellant.`);
+                throw Error(`Missing ${item === 'methane' ? 'Methane' : 'Oxygen'}.`);
             }
             const personal = [];
             for (const [item, amount] of [

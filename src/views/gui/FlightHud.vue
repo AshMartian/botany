@@ -28,6 +28,22 @@
         >
       </div>
     </div>
+    <p class="flight-target">
+      <template v-if="activeTargetDistance !== null">
+        Landing site · {{ number(activeTargetDistance, 0) }} m
+      </template>
+      <template v-else-if="navigation.waypoint"
+        >{{ autopilotQuote === 0.012 ? 'Autopilot to' : 'Hop to' }} {{ navigation.waypointLabel }} ·
+        {{
+          autopilotQuote === null
+            ? 'Fuel quote unavailable'
+            : autopilotQuote === 0.012
+              ? 'Engine fuel'
+              : Number((autopilotQuote * 100).toFixed(1)) + '% fuel'
+        }}</template
+      >
+      <template v-else>Autopilot destination: choose a waypoint in Atlas</template>
+    </p>
     <div class="flight-instruments">
       <div
         class="attitude"
@@ -198,12 +214,25 @@
 import { computed, onBeforeUnmount, watch } from 'vue';
 import { Matrix, Quaternion, Vector3 } from '@babylonjs/core';
 import { rocketThrustDirection } from '@/models/starship/FlightDynamics';
+import WorldManager from '@/models/terrain/WorldManager';
+import { useNavigationStore } from '@/stores/navigationStore';
 import { useAppStore } from '@/stores/appStore';
 import { useStarshipStore } from '@/stores/starshipStore';
 import { getPersonalStarship } from '@/services/PersonalStarship';
 const app = useAppStore();
+const navigation = useNavigationStore();
+const autopilotQuote = computed(() =>
+  navigation.waypoint ? (getPersonalStarship()?.quote(navigation.waypoint) ?? null) : null
+);
 const ship = useStarshipStore();
 const service = () => getPersonalStarship();
+const activeTargetDistance = computed(() => {
+  if (ship.mode !== 'autopilot' || !ship.landingTarget || !ship.flight) return null;
+  const target = WorldManager.toEngine(
+    new Vector3(ship.landingTarget.x, ship.landingTarget.y, ship.landingTarget.z)
+  );
+  return Math.hypot(target.x - ship.flight.position.x, target.z - ship.flight.position.z);
+});
 const number = (value: number, decimals: number) =>
   Number.isFinite(value) ? value.toFixed(decimals) : '—';
 const signed = (value: number) => (value > 0 ? '+' : '') + number(value, 1);
@@ -299,6 +328,23 @@ onBeforeUnmount(reset);
     sans-serif;
   pointer-events: auto;
   touch-action: none;
+}
+.flight-target {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 6px 8px;
+  background: #102331f5;
+  border: 1px solid #668d9b;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+  color: #bcd3dc;
+  font-size: 12px;
+  line-height: 1.3;
 }
 .flight-readout {
   display: grid;
@@ -461,6 +507,9 @@ onBeforeUnmount(reset);
   }
 }
 @media (max-height: 540px) and (min-width: 601px) {
+  .flight-target {
+    max-width: 38%;
+  }
   .flight-hud {
     width: min(820px, calc(100vw - 24px));
     padding: 6px 10px;
@@ -474,7 +523,9 @@ onBeforeUnmount(reset);
     height: 110px;
   }
   .flight-actions {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
   .flight-pad {
     position: static;

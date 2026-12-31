@@ -63,6 +63,9 @@ const visible = computed(
 </script>
 <style scoped>
 .ship-panel {
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
   position: fixed;
   right: max(12px, env(safe-area-inset-right));
   top: auto;

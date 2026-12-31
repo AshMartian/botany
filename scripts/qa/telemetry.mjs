@@ -15,7 +15,44 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
             forbidden.push(name);
             throw new Error('Developer mutation prohibited in paid playtest: ' + name);
           };
+      // Only the actual service instance receives an asynchronous flight lease.
+      // Mock-free legacy pages retain the synchronous click guard below.
+      let personalShip = null,
+        worldManager = null,
+        playerStore = null;
+      try {
+        const [shipModule, worldModule, playerModule] = await Promise.all([
+          import('/src/services/PersonalStarship.ts'),
+          import('/src/models/terrain/WorldManager.ts'),
+          import('/src/stores/playerStore.ts'),
+        ]);
+        personalShip = shipModule.getPersonalStarship(window.scene);
+        worldManager = worldModule.default;
+        playerStore = playerModule.usePlayerStore();
+      } catch {
+        // Older revisions do not expose a personal shuttle service.
+      }
       let atlasTicket = null;
+      let flightLease = null;
+      let restoreTravel = () => {};
+      let restoreTeleport = () => {};
+      const finitePoint = (point) =>
+        point &&
+        [point.x, point.y, point.z].every(
+          (value) => typeof value === 'number' && Number.isFinite(value)
+        );
+      const samePoint = (a, b) =>
+        finitePoint(a) && finitePoint(b) && a.x === b.x && a.y === b.y && a.z === b.z;
+      const activeTicket = () => {
+        const ticket = atlasTicket;
+        return ticket &&
+          ticket.event.isTrusted &&
+          ticket.event.currentTarget === ticket.button &&
+          (ticket.event.eventPhase === Event.AT_TARGET ||
+            ticket.event.eventPhase === Event.BUBBLING_PHASE)
+          ? ticket
+          : null;
+      };
       const captureAtlasClick = (event) => {
         const button =
           event.target instanceof Element
@@ -49,6 +86,9 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
       };
       const disposeAtlasGuard = () => {
         atlasTicket = null;
+        flightLease = null;
+        restoreTravel();
+        restoreTeleport();
         document.removeEventListener('click', captureAtlasClick, true);
         document.removeEventListener('click', finishAtlasClick);
       };
@@ -56,31 +96,73 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
         document.addEventListener('click', captureAtlasClick, true);
         document.addEventListener('click', finishAtlasClick);
       }
-      if (typeof window.game?.teleportToVirtualPosition === 'function') {
-        const original = window.game.teleportToVirtualPosition;
-        window.game.teleportToVirtualPosition = function (...args) {
-          const ticket = atlasTicket;
-          const point = args[0];
-          const finiteDestination =
-            point &&
-            [point.x, point.y, point.z].every(
-              (value) => typeof value === 'number' && Number.isFinite(value)
-            );
+      if (personalShip && typeof personalShip.travel === 'function') {
+        const originalTravel = personalShip.travel;
+        const guardedTravel = function (point, ...args) {
+          const destination = { x: point?.x, y: 0, z: point?.z };
+          const foot = window.scene.getMeshByName?.('playerFoot_' + playerStore?.selfPlayerId);
+          const original = foot && worldManager?.toGlobal(foot.position);
           if (
             !(
               allowAtlasTravel === true &&
-              finiteDestination &&
-              ticket &&
-              ticket.event.isTrusted &&
-              ticket.event.currentTarget === ticket.button &&
-              (ticket.event.eventPhase === Event.AT_TARGET ||
-                ticket.event.eventPhase === Event.BUBBLING_PHASE)
+              activeTicket() &&
+              finitePoint(destination) &&
+              finitePoint(original) &&
+              !flightLease
             )
+          ) {
+            forbidden.push('starship.travel');
+            throw new Error('Shuttle travel requires the active trusted atlas command');
+          }
+          atlasTicket = null;
+          const lease = (flightLease = {
+            destination,
+            original: { x: original.x, y: original.y, z: original.z },
+            expires: performance.now() + 90000,
+            outboundUsed: false,
+            outboundComplete: false,
+            returnUsed: false,
+          });
+          const clear = () => {
+            if (flightLease === lease) flightLease = null;
+          };
+          try {
+            const result = Reflect.apply(originalTravel, this, [point, ...args]);
+            Promise.resolve(result).then(clear, clear);
+            return result;
+          } catch (error) {
+            clear();
+            throw error;
+          }
+        };
+        personalShip.travel = guardedTravel;
+        restoreTravel = () => {
+          if (personalShip.travel === guardedTravel) personalShip.travel = originalTravel;
+        };
+      }
+      if (typeof window.game?.teleportToVirtualPosition === 'function') {
+        const original = window.game.teleportToVirtualPosition;
+        const game = window.game;
+        const guardedTeleport = function (...args) {
+          const ticket = activeTicket();
+          const point = args[0];
+          const lease =
+            flightLease && performance.now() <= flightLease.expires ? flightLease : null;
+          const outbound = lease && !lease.outboundUsed && samePoint(point, lease.destination);
+          const returning =
+            lease &&
+            lease.outboundComplete &&
+            !lease.returnUsed &&
+            samePoint(point, lease.original);
+          if (
+            !(allowAtlasTravel === true && finitePoint(point) && (ticket || outbound || returning))
           ) {
             forbidden.push('teleport');
             throw new Error('Teleport prohibited in paid walking playtest');
           }
           atlasTicket = null;
+          if (outbound) lease.outboundUsed = true;
+          if (returning) lease.returnUsed = true;
           const receipt = {
             seconds: (performance.now() - started) / 1000,
             source: 'trusted-atlas-click',
@@ -88,16 +170,19 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
             trusted: true,
             destination: point ? { x: point.x, y: point.y, z: point.z } : null,
             outcome: 'pending',
+            ...(lease ? { flightLeg: outbound ? 'outbound' : 'return' } : {}),
           };
           trustedAtlasTransfers.push(receipt);
           try {
             const result = Reflect.apply(original, this, args);
             Promise.resolve(result).then(
               (success) => {
+                if (outbound) lease.outboundComplete = true;
                 receipt.outcome = success === true ? 'succeeded' : 'failed';
                 receipt.completedSeconds = (performance.now() - started) / 1000;
               },
               (error) => {
+                if (outbound) lease.outboundComplete = true;
                 receipt.outcome = 'rejected';
                 receipt.error = String(error);
                 receipt.completedSeconds = (performance.now() - started) / 1000;
@@ -105,11 +190,17 @@ export async function installTelemetry(page, { allowAtlasTravel = false } = {}) 
             );
             return result;
           } catch (error) {
+            if (outbound) lease.outboundComplete = true;
             receipt.outcome = 'rejected';
             receipt.error = String(error);
             receipt.completedSeconds = (performance.now() - started) / 1000;
             throw error;
           }
+        };
+        game.teleportToVirtualPosition = guardedTeleport;
+        restoreTeleport = () => {
+          if (game.teleportToVirtualPosition === guardedTeleport)
+            game.teleportToVirtualPosition = original;
         };
       }
       const scene = window.scene,
