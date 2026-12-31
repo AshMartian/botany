@@ -87,7 +87,7 @@ test('portrait tools flow above thumb actions while landscape follows the map', 
             mapMeetsMenu,
             clearThumb: !overlaps(jump),
             clearQuest: !overlaps(quest),
-            compactHandle: menu.width <= 110 && menu.height >= 44,
+            compactHandle: menu.width <= 156 && menu.height >= 44 && menu.height <= 52,
           };
         })
       )

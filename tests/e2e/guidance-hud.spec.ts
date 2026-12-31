@@ -240,14 +240,17 @@ test('@hud shared guidance, journal navigation and persisted independent visibil
       const r = document.querySelector(s)?.getBoundingClientRect();
       return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom, height: r.height } : null;
     };
-    return { hud: rect('[data-testid="guidance-hud"]'), bar: rect('#top_bar'),
+    return { hud: rect('[data-testid="guidance-hud"]'), bar: rect('#top_bar'), handle: rect('.touch-hud-handle'),
       survey: rect('[data-testid="field-survey"] .readout'), width: innerWidth, height: innerHeight,
       scrollWidth: document.documentElement.scrollWidth };
   });
   expect(geometry.hud!.left).toBeGreaterThanOrEqual(0);
   expect(geometry.hud!.right).toBeLessThanOrEqual(geometry.width + 1);
   expect(geometry.hud!.bottom).toBeLessThanOrEqual(geometry.height + 1);
-  if (geometry.bar?.height) expect(geometry.hud!.top).toBeGreaterThanOrEqual(geometry.bar.bottom);
+  if (geometry.handle?.height) {
+    expect(geometry.hud!.top).toBeCloseTo(geometry.handle.top, 0);
+    expect(geometry.hud!.right).toBeLessThanOrEqual(geometry.handle.left - 8);
+  } else if (geometry.bar?.height) expect(geometry.hud!.top).toBeGreaterThanOrEqual(geometry.bar.bottom);
   if (geometry.survey?.height) expect(geometry.survey.top).toBeGreaterThanOrEqual(geometry.hud!.bottom - 1);
   expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.width + 1);
   await info.attach('normal-touch-layout', { body: JSON.stringify(await touchLayout(page, 'Ordinary guidance'), null, 2), contentType: 'application/json' });

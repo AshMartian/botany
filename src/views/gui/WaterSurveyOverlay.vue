@@ -6,7 +6,7 @@
     data-testid="water-survey-legend"
   >
     <template v-if="placingExtractor">Intake outline</template>
-    <template v-else-if="!readings.length">Scan nearby terrain to reveal deposits</template>
+    <template v-else-if="!readings.length">Scan for deposits</template>
     <template v-else>
       <span v-if="best !== null" class="wet">Water · best {{ best.toFixed(1) }} L</span>
       <span v-if="iron" class="iron">Iron Ore</span>
@@ -335,17 +335,22 @@ watch(
   }
 }
 
-@media (pointer: coarse) and (min-width: 620px) {
+@media (pointer: coarse) {
   .water-legend.field {
-    top: max(12px, env(safe-area-inset-top));
+    top: calc(var(--guidance-bottom, 54px) + var(--field-clearance, 0px) + 8px);
+    left: max(12px, env(safe-area-inset-left));
+    transform: none;
     width: max-content;
+    max-width: calc(100vw - clamp(156px, 40vw, 220px) - 52px);
+    box-sizing: border-box;
   }
 }
-@media (pointer: coarse) and (max-width: 619px) {
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
   .water-legend.field {
-    top: calc(max(8px, env(safe-area-inset-top)) + 138px);
-    width: max-content;
-    max-width: calc(100vw - 40px);
+    top: calc(env(safe-area-inset-top) + 8px);
+    left: auto;
+    right: var(--survey-right);
+    max-width: calc(var(--survey-room) - var(--survey-quest-width));
   }
 }
 .water-legend span + span {

@@ -151,7 +151,7 @@ for (const scenario of [
         JSON.stringify(geometry, null, 2)
       );
       expect(geometry.status.bottom).toBeLessThanOrEqual(geometry.bar.top - 4);
-      expect(geometry.bar.bottom).toBeLessThanOrEqual(geometry.xp.top - 4);
+      expect(geometry.bar.right).toBeLessThanOrEqual(geometry.xp.left - 4);
     }
     const empty = page.getByRole('button', { name: 'Empty hands (0)', exact: true });
     const initialTarget = await empty.evaluate((el) => {
