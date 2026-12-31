@@ -20,6 +20,7 @@ test('portrait and landscape keep the placement editor between tools and actions
   await page.getByRole('button', { name: 'Open construction', exact: true }).tap();
   const world = page.getByTestId('world-build-view'),
     market = world.getByTestId('structure-market');
+  await market.getByTestId('blueprint-water_extractor_01').tap();
   await market.getByTestId('build-blueprint-water_extractor_01').tap();
   const panel = world.getByTestId('command-panel');
   await expect(world.getByTestId('world-plan')).toBeEnabled();

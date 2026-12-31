@@ -25,9 +25,11 @@ export async function chooseStructure(page: Page, id: string) {
     if (await back.isVisible()) await back.click();
     else await ui.getByRole('button', { name: 'Structures', exact: true }).click();
   }
-  const card = market.getByTestId(`build-blueprint-${id}`);
-  await card.scrollIntoViewIfNeeded();
-  await card.click();
+  const tile = market.getByTestId(`blueprint-${id}`);
+  const touch = await page.evaluate(() => matchMedia('(hover: none)').matches);
+  if (touch) await tile.tap();
+  else await tile.hover();
+  await market.getByTestId(`build-blueprint-${id}`)[touch ? 'tap' : 'click']();
   await expect(market).toBeHidden();
   await expect(ui.getByTestId('selected-structure')).toHaveAttribute('data-blueprint-id', id);
 }

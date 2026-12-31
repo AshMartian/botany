@@ -86,6 +86,7 @@ test('polar materials, keyboard harvest, funded crafting, finite depletion and r
   const northHarvest = await inventory(page);
   await page.keyboard.press('Shift+KeyB');
   await page.getByTestId('tab-craft').click();
+  await page.getByTestId('recipe-card-melt_water_ice').hover();
   await page.getByTestId('craft-button-melt_water_ice').click();
   await expect
     .poll(
@@ -232,6 +233,7 @@ test('polar materials, keyboard harvest, funded crafting, finite depletion and r
   const coolingRecipe = page.getByTestId('recipe-card-cryogenic_wafers');
   await coolingRecipe.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(output, '07-funded-cryogenic-crafting.png') });
+  await page.getByTestId('recipe-card-cryogenic_wafers').hover();
   await page.getByTestId('craft-button-cryogenic_wafers').click();
   await expect
     .poll(

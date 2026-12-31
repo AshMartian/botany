@@ -1,5 +1,5 @@
 <template>
-  <div v-if="active" class="water-legend" data-testid="water-survey-legend">
+  <div v-if="active && !(placingExtractor && buildings.worldBuild)" class="water-legend" data-testid="water-survey-legend">
     Surveyed buried water · <span class="dry">dry</span> → <span class="wet">more water</span>
     <small v-if="best !== null">Best nearby surveyed cell: {{ best.toFixed(1) }} L</small>
     <small v-else>Scan nearby ground to reveal water cells</small>

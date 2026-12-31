@@ -62,7 +62,7 @@ test('drag a structure onto the terrain or cancel without spending materials', a
     expect(await stock(page)).toEqual(before);
     await page.getByTestId('back-to-market').click();
   }
-  await market.getByTestId('blueprint-industrial_factory_01').focus();
+  await market.getByTestId('blueprint-industrial_factory_01').hover();
   await expect(page.getByRole('button', { name: /^(Plan|Preview) in 3D$/ })).toHaveCount(0);
   await market.getByTestId('build-blueprint-industrial_factory_01').click();
   await assertPreview(page, 'industrial_factory_01');
@@ -102,6 +102,21 @@ test.describe('touch catalog', () => {
       await expect(quote).toHaveAttribute('data-blueprint-id', 'industrial_factory_01');
       await expect(quote.getByRole('button', { name: /^(Plan|Preview) in 3D$/ })).toHaveCount(0);
       await market.getByTestId('build-blueprint-industrial_factory_01').tap({ trial: true });
+      const firstMaterial = quote.locator('.bill > button').first();
+      await expect(firstMaterial).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() =>
+          firstMaterial.evaluate((el) => {
+            const box = el.getBoundingClientRect();
+            return el.contains(
+              document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            );
+          })
+        )
+        .toBe(true);
+      await page
+        .getByRole('button', { name: 'Close Industrial Factory', exact: true })
+        .tap({ trial: true });
       await page.screenshot({ path: info.outputPath('market-' + width + '.png') });
       await quote.getByRole('button', { name: 'How to supply' }).tap();
       await expect(quote).toContainText('Power Core');

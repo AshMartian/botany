@@ -80,8 +80,16 @@ export function machineGlance(
   if (site.blueprintId === DOME && data.biology?.beds[id]?.pods)
     return { reading, offer: { kind: 'harvest', label: 'Harvest dome spore' } };
   if (reading.need) {
-    const { itemId, quantity } = reading.need;
-    const held = pack.reduce((sum, entry) => sum + (entry.id === itemId ? entry.quantity : 0), 0);
+    const inPack = (id: string) =>
+      pack.reduce((sum, entry) => sum + (entry.id === id ? entry.quantity : 0), 0);
+    const alternative = reading.missing?.find(
+      (input) => input.alternative && input.quantity && inPack(input.itemId) >= input.quantity
+    );
+    const { itemId, quantity } =
+      inPack(reading.need.itemId) < reading.need.quantity && alternative?.quantity
+        ? { itemId: alternative.itemId, quantity: alternative.quantity }
+        : reading.need;
+    const held = inPack(itemId);
     const room = bufferCapacity(site.blueprintId) - usedCapacity(unit);
     const hint =
       held < quantity

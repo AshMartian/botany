@@ -47,7 +47,7 @@ const stock = computed(() => {
         const cell = survey({ x: ice.x + x * CELL, z: ice.z + z * CELL }, colony.data.spent);
         if (known[activeOreFrame() + '/' + cell.key]) cells.push(cell);
       }
-    if (!cells.length) return 'No surveyed cells in reach · Scan nearby ground first.';
+    if (!cells.length) return 'Scan nearby ground for water.';
     const total = cells.reduce((sum, cell) => sum + cell.left, 0);
     const richest = cells.reduce((best, cell) => (cell.left > best.left ? cell : best));
     return (

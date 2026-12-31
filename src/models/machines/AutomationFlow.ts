@@ -33,16 +33,28 @@ import { ROVER_BATTERY_WH } from './ServiceJobs';
 import { waterSpans } from './WaterSpans';
 
 export type Signal = 'running' | 'blocked' | 'ready' | 'paused';
+export interface MissingInput {
+  itemId: string;
+  /** A continuous supply fault (for example, a dry pipe) has no batch size. */
+  quantity?: number;
+  alternative?: boolean;
+}
 export interface Reading {
   state: Signal;
   label: string;
   detail: string;
   progress?: number;
-  /** Next batch shortage, after allocating inputs to earlier bays. */
+  /** Single pack deposit offered on foot. */
   need?: { itemId: string; quantity: number };
+  /** Display-only when more than one input is short or the supply is routed. */
+  missing?: MissingInput[];
   // Follow an upstream supplier, downstream buffer or a stopped port.
   follow?: string;
   heldByReserve?: boolean;
+}
+export function missingInputs(signal: Reading) {
+  if (signal.state !== 'blocked') return;
+  return signal.missing ?? (signal.need && [signal.need]);
 }
 export interface RouteReading extends Reading {
   /** Signed visual travel per second. For conveyors this is the powered production rate. */
@@ -56,8 +68,11 @@ const reading = (
   follow?: string,
   progress?: number
 ): Reading => ({ state, label, detail, follow, progress });
-const blocked = (label: string, detail: string, follow?: string) =>
-  reading('blocked', label, detail, follow);
+const blocked = (label: string, detail: string, follow?: string, resource?: string) => {
+  const result = reading('blocked', label, detail, follow);
+  if (resource) result.missing = [{ itemId: resource }];
+  return result;
+};
 const power = () => blocked('No grid power', 'Enable a generator or reduce demand on the grid.');
 const rate = (n: number) => Number(n.toFixed(2)) + ' L/min';
 type Order = Pick<ProductionUnit, 'recipeId' | 'batches' | 'status' | 'progress'>;
@@ -162,7 +177,8 @@ export function readRoute(
       : blocked(
           gas + ' · ' + (l.status ?? 'Starting'),
           'Supply this gas and leave room at the destination.',
-          l.status === 'Destination full' ? l.to : l.from
+          l.status === 'Destination full' ? l.to : l.from,
+          l.status === 'Waiting for ' + l.item || l.status === 'Waiting for stock' ? l.item : undefined
         );
   }
   if (l.kind === 'pipe') {
@@ -181,7 +197,7 @@ export function readRoute(
           l.from
         );
       if (l.status === 'Need 1 L')
-        return blocked(l.status, 'Check the water supply and its reserve.', l.from);
+        return blocked(l.status, 'Check the water supply and its reserve.', l.from, 'water');
       if (l.status === 'Buffer full') return blocked(l.status, 'Clear a slot for Water.', l.to);
       if (l.status === 'Save failed')
         return blocked(l.status, 'Free browser storage to resume.', l.to);
@@ -207,7 +223,12 @@ export function readRoute(
     for (const id of [l.from, l.to]) {
       const c = circuits.get(id);
       if (c && /Dry|No |offline/.test(c.status))
-        return blocked(c.status, 'Check the water source, power and inlet.', id);
+        return blocked(
+          c.status,
+          'Check the water source, power and inlet.',
+          id,
+          c.status === 'No water' ? 'water' : undefined
+        );
     }
     return reading(
       'ready',
@@ -278,7 +299,12 @@ export function readRoute(
       ? 'Keeping ' + l.reserve + ' at pickup. Lower the reserve or supply more.'
       : 'Supply ' + item(l.item) + ' at the pickup buffer.';
     return {
-      ...blocked(l.reserve ? 'Reserve ' + l.reserve : 'No ' + item(l.item), why, l.from),
+      ...blocked(
+        l.reserve ? 'Reserve ' + l.reserve : 'No ' + item(l.item),
+        why,
+        l.from,
+        l.reserve ? undefined : l.item
+      ),
       heldByReserve: l.reserve > 0,
     };
   }
@@ -406,7 +432,8 @@ export function automationFlow({
             (c.status === 'Dry lens'
               ? 'Relocate the pump to fresh ice.'
               : 'Check power, the water source and selected inlet.'),
-          c.source?.id
+          c.source?.id,
+          c.status === 'No water' ? 'water' : undefined
         );
       const flow = type === PIPE ? (throughput.get(id) ?? 0) : c.litresPerMinute;
       return reading(
@@ -444,17 +471,22 @@ export function automationFlow({
       const h = data.biology?.beds[id];
       if (type === DOME && h?.health === 0)
         return blocked('Dome lost', 'Dismantle and plant a fresh spore.');
-      if (type === DOME && h?.growth === 1 && !h.nutrients) {
+      const unfed = !unit?.stock.soil && (type === GLASSHOUSE || !unit?.stock.water);
+      const soil = { itemId: 'soil', quantity: 1 };
+      const nutrients = () =>
+        type === GLASSHOUSE ? [soil] : [soil, { itemId: 'water', quantity: 1, alternative: true }];
+      if (type === DOME && h?.growth === 1 && !h.nutrients && unfed) {
         const health = h.health ?? 1;
-        const alert = reading(
-          'blocked',
-          Math.ceil(health * 100) + '% health',
-          'Feed soil or water by hand or belt.' + (h.pods ? ' ' + h.pods + ' ripe pods.' : ''),
-          undefined,
-          health
-        );
-        alert.need = { itemId: 'soil', quantity: 1 };
-        return alert;
+        return {
+          ...blocked(
+            'Need 1 Soil',
+            Math.ceil(health * 100) + '% health · Feed by hand or belt.' +
+              (h.pods ? ' ' + h.pods + ' ripe pods.' : '')
+          ),
+          progress: health,
+          need: soil,
+          missing: nutrients(),
+        };
       }
       const patch = data.biology?.patches[id];
       const value =
@@ -470,13 +502,19 @@ export function automationFlow({
             ? ' membrane'
             : ' forest';
       const detail = h?.pods ? h.pods + ' ripe · ' + status : status;
+      const progress = Math.floor((value ?? 0) * 100) + '%' + label;
+      if (
+        unfed && h && !h.pods && !h.nutrients && value !== 1 &&
+        (status === 'Feed soil or water' || status === 'Add soil for plant growth')
+      )
+        return { ...blocked('Need 1 Soil', progress), progress: value, missing: nutrients() };
       return reading(
         h?.pods || value === 1
           ? 'ready'
           : h?.nutrients || (type === DOME && h?.growth !== 1)
             ? 'running'
             : 'blocked',
-        Math.floor((value ?? 0) * 100) + '%' + label,
+        progress,
         detail,
         undefined,
         value
@@ -491,7 +529,11 @@ export function automationFlow({
         undefined,
         (unit?.progress ?? 0) / 8
       );
-      if (!soil && !unit?.stock.regolith) r.need = { itemId: 'regolith', quantity: 1 };
+      if (r.state === 'blocked' && !unit?.stock.regolith) {
+        r.need = { itemId: 'regolith', quantity: 1 };
+        r.label = 'Need 1 Regolith';
+        r.detail = 'Load from your pack or connect a feed conveyor.';
+      }
       return r;
     }
     if (type === 'storage_depot_01')
@@ -559,7 +601,15 @@ export function automationFlow({
             'Choose a recipe available at your colony level.'
           );
         const inputs = Object.entries(recipeInputs(recipe.id));
-        for (const [resource, q] of inputs) {
+        // An attached inlet draws from its own bin. Only free inputs can use
+        // the shared stock remaining after earlier bays have claimed a batch.
+        const missing = inputs.flatMap(([itemId, cost]) => {
+          const linked = unit?.belts?.some((b) => b.to === index && b.item === itemId);
+          const quantity = cost - ((linked ? bay?.received : available)?.[itemId] ?? 0);
+          return quantity > 0 ? [{ itemId, quantity }] : [];
+        });
+        if (missing.length) {
+          const { itemId: resource, quantity: short } = missing[0];
           const feeds = unit?.belts?.filter((b) => b.to === index && b.item === resource) ?? [];
           const live = feeds.filter(
             (b) =>
@@ -569,8 +619,7 @@ export function automationFlow({
           );
           const inlet =
             live.find((b) => b.cargo) ?? live.find((b) => b.from === -1) ?? live[0] ?? feeds[0];
-          const short = q - ((inlet ? bay?.received : available)?.[resource] ?? 0);
-          if (inlet && short > 0) {
+          if (inlet) {
             const powerLost = unit?.meter && !unit.meter.runningBelts.includes(beltKey(inlet));
             if (inlet.off || powerLost)
               return blocked(
@@ -582,12 +631,14 @@ export function automationFlow({
             if (inlet.cargo)
               return reading('ready', 'Incoming ' + item(resource), 'Conveyor load in transit.');
             if (inlet.from !== -1)
-              return blocked(
-                'Awaiting ' + item(resource),
-                'Check machine ' + (inlet.from + 1) + ' and its supply.'
-              );
+              return {
+                ...blocked(
+                  'Awaiting ' + short + ' ' + item(resource),
+                  'Check machine ' + (inlet.from + 1) + ' and its supply.'
+                ),
+                missing,
+              };
           }
-          if (short <= 0) continue;
           const delivery = incomingFreight(data, disabled, id, resource);
           const feed =
             lines.find(
@@ -625,7 +676,8 @@ export function automationFlow({
                   : 'Load from your pack or connect a feed conveyor.'),
               feed?.id
             ),
-            need: { itemId: resource, quantity: short },
+            need: missing[0],
+            missing,
           };
         }
         if (
@@ -726,7 +778,8 @@ export function automationFlow({
             ? unit?.sourceId
             : /buffer full/i.test(status)
               ? unit?.destinationId
-              : unit?.service?.padId
+              : unit?.service?.padId,
+          status === 'Waiting for pickup stock' ? unit?.itemId : undefined
         );
       if (
         status.startsWith('Select pickup') &&
@@ -745,12 +798,17 @@ export function automationFlow({
     }
     const atmosphere = atmosphericProcess(type);
     if (atmosphere) {
-      for (const [resource, q] of Object.entries(atmosphere.inputs))
-        if ((unit?.stock[resource] ?? 0) < q)
+      for (const [resource, q] of Object.entries(atmosphere.inputs)) {
+        const quantity = q - (unit?.stock[resource] ?? 0);
+        if (quantity > 0)
           return {
-            ...blocked('Need water', 'Deliver Water canisters by conveyor, Terr-D or Move items.'),
-            need: { itemId: resource, quantity: q - (unit?.stock[resource] ?? 0) },
+            ...blocked(
+              'Need ' + quantity + ' ' + item(resource),
+              'Deliver by conveyor, Terr-D or Move items.'
+            ),
+            need: { itemId: resource, quantity },
           };
+      }
       const consumed = Object.values(atmosphere.inputs).reduce((n, q) => n + q, 0);
       const made = Object.values(atmosphere.outputs).reduce((n, q) => n + q, 0);
       if (used - consumed + made > capacity)
@@ -800,7 +858,7 @@ export function automationFlow({
         if (delivery) return delivery;
         return {
           ...blocked(
-            'Need ' + item(resource),
+            'Need ' + (quantity - stock) + ' ' + item(resource),
             'Connect a belt, send a hauler or load from your pack.'
           ),
           need: { itemId: resource, quantity: quantity - stock },
@@ -817,7 +875,7 @@ export function automationFlow({
     if (type === 'rover_pad_01') {
       if (unit?.maintenanceTarget && !unit.stock.maintenance_kit)
         return {
-          ...blocked('Need a repair kit', 'Deliver a Maintenance Kit to service nearby machines.'),
+          ...blocked('Need 1 Maintenance Kit', 'Deliver a kit to service nearby machines.'),
           need: { itemId: 'maintenance_kit', quantity: 1 },
         };
       return reading(

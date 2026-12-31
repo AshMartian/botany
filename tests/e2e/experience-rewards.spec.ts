@@ -46,7 +46,9 @@ for (const screen of [
     const batches = inspector.getByRole('spinbutton', { name: 'Batches', exact: true });
     await batches.fill('2');
     const action = inspector.getByTestId('craft-button-craft_wire');
-    await action.scrollIntoViewIfNeeded();
+    const tile = inspector.getByTestId('recipe-card-craft_wire').locator('.recipe-select');
+    if (screen.touch) await tile.tap();
+    else await tile.hover();
     await expect(action).toBeEnabled();
     if (screen.touch) await action.tap();
     else await action.click();

@@ -12,6 +12,8 @@ import {
 } from 'vue';
 import { layoutLabels } from '@/services/DroneLabels';
 import { Matrix, Vector3 } from '@babylonjs/core';
+import { missingInputs } from '@/models/machines/AutomationFlow';
+import FlowShortage from './FlowShortage.vue';
 import WorldBuildIcon from './WorldBuildIcon.vue';
 import ActionFeedback from './ActionFeedback.vue';
 import { actionFeedback, cooldownLabel } from '@/services/ActionFeedback';
@@ -23,6 +25,7 @@ const glance = useMachineGlanceStore(),
   app = useAppStore(),
   player = usePlayerStore();
 const reading = computed(() => glance.card?.reading);
+const missing = computed(() => reading.value && missingInputs(reading.value));
 const controls = useMachineControlsStore();
 const sites = useBuildingStore();
 const residence = computed(
@@ -241,7 +244,10 @@ onBeforeUnmount(() => {
       <div class="endpoints" v-if="glance.connection" data-testid="line-endpoints">
         {{ glance.connection.endpoints }}
       </div>
-      <div class="signal">{{ reading.label }}</div>
+      <div class="signal">
+        <FlowShortage v-if="missing" :label="reading.label" :missing="missing" />
+        <template v-else>{{ reading.label }}</template>
+      </div>
       <progress
         v-if="reading.progress != null"
         :value="reading.progress"
