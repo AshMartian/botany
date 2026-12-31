@@ -36,7 +36,7 @@ vi.mock('@/views/gui/SurfaceSurvey.vue', () => ({
   default: {
     props: ['selected'],
     emits: ['height', 'ready'],
-    mounted() {
+    mounted(this: { $emit: (event: 'ready') => void }) {
       this.$emit('ready');
     },
     methods: {
@@ -178,11 +178,14 @@ it('clears old-room markers on a save switch and ignores a late old-room load', 
 it('requires fresh acceptance when the survey changes the risk classification', async () => {
   vi.spyOn(useInventoryStore(), 'loadWrecks').mockResolvedValue({ version: 1, wrecks: [] });
   const view = render(OrbitalMap, { props: { arrival: true } });
-  await fireEvent.click(screen.getByRole('button', { name: 'Inspect surface' }));
+  await fireEvent.click(screen.getByRole('button', { name: /Inspect surface/ }));
   const low = await view.findByTestId('survey-low');
   const unknown = view.getByTestId('survey-unknown');
   await fireEvent.click(low);
-  const acceptance = () => screen.getByRole('checkbox', { name: /Land with/ }) as HTMLInputElement;
+  const acceptance = () =>
+    screen.getByRole('checkbox', {
+      name: /Accept future flood exposure|Land with unverified elevation/,
+    }) as HTMLInputElement;
   const land = () => screen.getByRole('button', { name: 'Land here' }) as HTMLButtonElement;
   await fireEvent.click(acceptance());
   expect(acceptance().checked).toBe(true);

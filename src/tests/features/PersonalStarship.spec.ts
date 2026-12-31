@@ -263,7 +263,7 @@ it('rejects powered summon and travel with empty fuel while allowing landed boar
   }
 });
 
-it('lifts under thrust, coasts with engines off, then lands ballistically at empty fuel without a grant', async () => {
+it('lifts under thrust, coasts with engines off, then records an empty-fuel crash', async () => {
   const r = await runtimeShip();
   try {
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(1000 / 60);
@@ -296,8 +296,9 @@ it('lifts under thrust, coasts with engines off, then lands ballistically at emp
       await gameSaves().flush();
     }
     expect(r.state.landed).toBe(true);
-    expect(r.state.fuel).toBe(0);
-    expect(await finishExit(r)).toBe(true);
+    expect(r.state.replacementPending).toBe(true);
+    expect(r.state.pendingCrash).toMatch(/^pioneer-crash-/);
+    expect(r.state.fuel).toBe(0.3);
     expect(r.state.airborne).toBe(false);
   } finally {
     r.dispose();
@@ -709,6 +710,14 @@ it.each(['ground', 'air', 'settlement'])(
       r.handle.setThrottle(1);
       step();
       expect(r.state.fuel).toEqual(fuel);
+      // Exercise the original reserve/settlement path with a controlled
+      // touchdown; an unbraked fall is now a separate destructive crash.
+      if (!ground && r.state.flight) {
+        r.state.flight.position.y = 20.04;
+        r.state.flight.velocity = { x: 0, y: -1, z: 0 };
+        r.state.flight.pitch = 0;
+        r.state.flight.roll = 0;
+      }
       for (let i = 0; i < 300 && !r.state.landed; i++) {
         step();
         if (r.state.busy)
@@ -719,7 +728,7 @@ it.each(['ground', 'air', 'settlement'])(
       await vi.waitFor(() => expect(r.state.landed).toBe(true));
       expect(r.state.fuel).toBeCloseTo(fuel, 12);
       if (phase === 'settlement') {
-        expect(r.state.error).toContain('Ship state could not be saved');
+        expect(r.state.error).toContain('Landing checkpoint could not be saved');
         r.handle.setThrottle(1);
         step();
         expect(r.state.landed).toBe(true);
@@ -1247,7 +1256,7 @@ it('atomically persists a stairs-side avatar recovery at empty-fuel touchdown be
     r.handle.pilot();
     const start = r.state.anchor!;
     r.state.flight!.position = { x: start.x - 3744, y: 20.04, z: start.z - 3744 + 215 };
-    r.state.flight!.velocity = { x: 0, y: -8, z: 0 };
+    r.state.flight!.velocity = { x: 0, y: -1, z: 0 };
     r.state.landed = false;
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
     r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
@@ -1291,7 +1300,7 @@ it('rolls back both the touchdown anchor and avatar recovery if their joint chec
     await r.state.burn(0.3);
     r.handle.pilot();
     r.state.flight!.position = { x: original.x - 3744, y: 20.04, z: original.z - 3744 + 215 };
-    r.state.flight!.velocity.y = -8;
+    r.state.flight!.velocity.y = -1;
     r.state.landed = false;
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
     const fail = failRecord('playerGlobalPosition');
@@ -1321,7 +1330,7 @@ it('recovers the same touchdown and avatar checkpoint after a lost joint commit 
     await r.state.burn(0.3);
     r.handle.pilot();
     r.state.flight!.position = { x: original.x - 3744, y: 20.04, z: original.z - 3744 + 215 };
-    r.state.flight!.velocity.y = -8;
+    r.state.flight!.velocity.y = -1;
     r.state.landed = false;
     vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(20);
     loseShipAcknowledgement();
