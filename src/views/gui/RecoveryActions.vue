@@ -67,6 +67,9 @@ async function confirm() {
       Permanently dismantle this structure? Half of each paid material, rounded down, stays here for
       pickup within 8 m. Earthworks are excluded.
     </p>
+    <p v-if="choice && production.data.units[buildingId]?.residue" class="issue">
+      {{ choice === 'pack' ? 'Kit keeps partial metals.' : 'Dismantling loses partial metals.' }}
+    </p>
     <p v-if="choice && production.data.units[buildingId]?.reserveKwh !== undefined" class="issue">
       {{ choice === 'pack' ? 'Kit keeps the battery and its charge.' : 'Dismantling destroys the battery and its charge.' }}
     </p>

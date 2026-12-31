@@ -1,3 +1,4 @@
+import { recoverSoil, validResidue, type Residue } from './RegolithRecovery';
 import { factoryRewardUnits } from '@/models/PassiveExperience';
 import { planGoals, finishGoalBatch, validateGoal } from './ProductionGoals';
 import { manualGoalLimit, settleGoalDelivery } from './GoalFreight';
@@ -27,6 +28,7 @@ import {
 } from './AtmosphericProcessing';
 import {
   BATCH_WEAR,
+  cycleSeconds,
   PRODUCTION_CYCLE_SECONDS,
   validQueueSlot,
   selectReadyOrder,
@@ -222,6 +224,7 @@ export interface ProductionUnit extends ServiceVehicle, FreightOrder {
   supplyFor?: string;
   goalDrill?: { owner: string; deposit?: string; cursor?: number; held?: boolean };
   refinery?: RefinerySettings;
+  residue?: Residue;
   /** Absent until a lithium bank is installed at this Power Pylon. */
   reserveKwh?: number;
   automatic?: true;
@@ -448,7 +451,8 @@ function advanceOrder(
       return;
     }
   }
-  const outputs = Object.entries(recipeOutputs(recipe)).map(([id, quantity]) => ({
+  const recovery = recoverSoil(recipe.id, unit.residue);
+  const outputs = Object.entries(recovery?.outputs ?? recipeOutputs(recipe)).map(([id, quantity]) => ({
     id,
     quantity,
     paths: index === undefined ? undefined : outputPaths(unit, index, id),
@@ -466,7 +470,8 @@ function advanceOrder(
     for (const { id, quantity, linked } of inputs) if (!linked) available[id] -= quantity;
   order.progress += efficiency;
   order.status = 'Processing';
-  if (order.progress + 1e-9 < PRODUCTION_CYCLE_SECONDS) return;
+  if (order.progress + 1e-9 < cycleSeconds(recipe.id)) return;
+  if (recovery) unit.residue = recovery.residue;
   for (const { id, quantity, linked } of inputs) {
     if (linked && order.received) {
       order.received[id] -= quantity;
@@ -483,7 +488,7 @@ function advanceOrder(
         belt.cargo = { quantity: count, progress: 0 };
     } else storeOutput(unit, id, quantity);
   }
-  wear(unit, BATCH_WEAR);
+  wear(unit, BATCH_WEAR * (cycleSeconds(recipe.id) / PRODUCTION_CYCLE_SECONDS));
   state.completed[recipe.id] = (state.completed[recipe.id] ?? 0) + 1;
   if (site.blueprintId === 'industrial_factory_01' && site.factoryLayout === 1) {
     const next = (state.factoryExperienceUnits ?? 0) + factoryRewardUnits(recipe.tier);
@@ -1416,6 +1421,7 @@ export function restoreProduction(value: unknown): ProductionState {
       !amount(unit.progress) ||
       !validUpcoming(unit.upcoming) ||
       !validAutomation(unit) ||
+      !validResidue(unit.residue) ||
       !validateGoal(unit) ||
       !validQueueSlot(unit) ||
       (!!unit.upcoming?.length && (!unit.batches || !unit.recipeId || !!unit.bays)) ||

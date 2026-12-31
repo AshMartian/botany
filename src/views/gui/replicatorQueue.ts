@@ -1,10 +1,12 @@
+import { recoverSoil } from '@/models/machines/RegolithRecovery';
 import { batchReady, nextOrderIndex, replicatorBatch } from '@/models/machines/ReplicatorBatch';
 import { isRefineryRecipe } from '@/models/building/CraftingRecipe';
-import { refiningRecipe, starterRefinery, type Metal } from '@/models/machines/Refinery';
+import { refiningRecipe, isWetFallback, starterRefinery, type Metal } from '@/models/machines/Refinery';
 import { getItemDisplayName } from '@/models/inventory/ItemIconRegistry';
 import { bufferCapacity, stockSize, type ProductionUnit } from '@/models/machines/Production';
 import {
   BATCH_WEAR,
+  cycleSeconds,
   PRODUCTION_CYCLE_SECONDS,
   processorOrders,
   queueStamp,
@@ -38,13 +40,15 @@ export function describeQueue(
   const batches = orders.map((job) => replicatorBatch(job.recipeId, level));
   const remaining = orders.map((job) => ({ ...job }));
   let used = stockSize(stock);
+  let residue = unit?.residue;
   // A Refinery reevaluates ore versus wet feed between cycles, never mid-batch.
   const ready = (i: number) => {
     const job = remaining[i];
     if (refinery && !job.progress && isRefineryRecipe(job.recipeId)) {
       const settings = unit?.refinery ?? starterRefinery;
       const goal = batches[i].recipe?.outputItemId as Metal;
-      batches[i] = replicatorBatch(refiningRecipe(goal, stock, settings.allowRegolith), level);
+      const fixedWet = !unit?.automatic && settings.allowRegolith && isWetFallback(job.recipeId);
+      batches[i] = replicatorBatch(fixedWet ? job.recipeId : refiningRecipe(goal, stock, settings.allowRegolith), level);
     }
     return batchReady(batches[i], stock, used);
   };
@@ -56,11 +60,12 @@ export function describeQueue(
   let total = 0;
   let next = -1;
   function countCycle(index: number) {
+    const duration = cycleSeconds(remaining[index].recipeId);
     const seconds = Math.ceil(
-      (PRODUCTION_CYCLE_SECONDS - (remaining[index].progress ?? 0) - 1e-9) /
+      (duration - (remaining[index].progress ?? 0) - 1e-9) /
         ((power > 0 ? Math.min(1, power) : 1) * conditionFactor(machine.condition))
     );
-    wear(machine, BATCH_WEAR);
+    wear(machine, BATCH_WEAR * (duration / PRODUCTION_CYCLE_SECONDS));
     times[index].seconds += seconds;
     total += seconds;
     remaining[index].progress = 0;
@@ -75,8 +80,11 @@ export function describeQueue(
     remaining[i].batches--;
     if (!remaining[i].batches && !stopped) times[i].eta = duration(total);
     for (const [id, n] of batch.inputs) stock[id] -= n;
-    for (const [id, n] of batch.outputs) stock[id] = (stock[id] ?? 0) + n;
-    used += batch.delta;
+    const recovery = batch.recipe && recoverSoil(batch.recipe.id, residue);
+    if (recovery) residue = recovery.residue;
+    for (const [id, n] of recovery ? Object.entries(recovery.outputs) : batch.outputs)
+      stock[id] = (stock[id] ?? 0) + n;
+    used = stockSize(stock);
   }
   let blocked = '';
   const rows = orders.map((job, index) => {

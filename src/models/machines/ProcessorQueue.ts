@@ -3,6 +3,11 @@ import type { SupplyOrder } from './FactoryBays';
 import { batchReady, nextOrderIndex, replicatorBatch } from './ReplicatorBatch';
 
 export const PRODUCTION_CYCLE_SECONDS = 20;
+// A lithium order processes three standard wet loads. Equal throughput
+// prevents switching the target to bypass the iron and silicon cycle.
+export function cycleSeconds(recipeId?: string, base = PRODUCTION_CYCLE_SECONDS) {
+  return recipeId === 'recover_lithium' ? 3 * base : base;
+}
 export const BATCH_WEAR = 100 / 180;
 export type QueueEdit =
   | { type: 'skipBlocked'; enabled: boolean }

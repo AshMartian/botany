@@ -99,7 +99,7 @@ it('charges fifteen regolith and one litre for each of ten timed fallback batche
     expect(state.units.b.stock.iron).toBe(batch + 1);
     if (batch < 9) Object.assign(state.units.b.stock, { regolith: 15, water: 1 });
   }
-  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 10 });
+  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 10, silicon:15, aluminium:19, lithium:3 });
   expect(state.completed.refine_iron).toBe(10);
   ticks(state, 100);
   expect(state.units.b.stock.iron).toBe(10);

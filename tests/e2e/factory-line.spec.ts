@@ -1,5 +1,5 @@
 import { chooseOption } from './helpers/selection';
-import { chooseStructure, surfaceClick } from './helpers/construction';
+import { chooseStructure, chooseWorldTool, surfaceClick } from './helpers/construction';
 import { test, expect, type Page } from '@playwright/test';
 
 // Structure placements use CSS coordinates within the 14 m construction radius.
@@ -62,7 +62,7 @@ async function setup(page: Page, extra: Record<string, number> = {}) {
     }, blueprint);
   };
   const cable = async (from: string, to: string, n: number) => {
-    await action('Wire').click();
+    await chooseWorldTool(page, 'Wire');
     await pin(from).click();
     await pin(to).click();
     await world.getByTestId('world-connect').click();
@@ -320,21 +320,22 @@ test('paid floor layout, switches and paused cargo survive reload and resume pro
   expect(errors).toEqual([]);
 });
 
-test('install parallel lines in the world and load a mill without opening a console', async ({
+test('install a shared mill in the world and load it without opening a console', async ({
   page,
 }, info) => {
-  const { world, place, cable, pin, control, errors } = await setup(page);
+  const { world, place, cable, pin, control, errors } = await setup(page, { alternator: 1 });
   const id = await place('industrial_factory_01', 305, 410);
   const power = await place('wind_turbine_01', 570, 247);
   await cable(power, id, 1);
   await pin(id).click();
-  await control('starter').locator('summary').click();
+  if (!(await control('starter').evaluate((el) => el.hasAttribute('open'))))
+    await control('starter').locator('summary').click();
   await chooseOption(world.getByLabel('Production line', { exact: true }), 'both');
-  await expect(control('starter')).toContainText('12 Regolith');
+  await expect(control('starter')).toContainText('30 Regolith');
   await expect(control('starter')).toContainText('3 Wire + 2 Silicon Wafer');
   await page.screenshot({ path: info.outputPath('starter.png') });
   await world.getByTestId('install-line').click();
-  await expect(control('bays')).toContainText('4 / 6 fitted');
+  await expect(control('bays')).toContainText('3 / 6 fitted');
   const floor = () =>
     page.evaluate(async (id) => {
       const path = '/src/stores/productionStore.ts';
@@ -345,14 +346,14 @@ test('install parallel lines in the world and load a mill without opening a cons
         stock: unit.stock.regolith,
       };
     }, id);
-  await expect.poll(floor).toMatchObject({ items: ['iron', 'silicon'], orders: [2, 2, 1, 1] });
+  await expect.poll(floor).toMatchObject({ items: expect.arrayContaining(['iron', 'silicon']), orders: [2, 1, 1] });
   await control('load-regolith').click();
-  await expect.poll(floor).toMatchObject({ stock: 6 });
+  await expect.poll(floor).toMatchObject({ stock: 30 });
   await control('floor-toggle').click();
   await expect(control('belts')).toContainText('4 · Component press');
   await expect(control('belts')).toContainText('5 · Component press');
-  await control('belt-power-1-4-silicon').click();
-  await expect(control('belt-power-1-4-silicon')).toContainText('Turn on');
+  await control('belt-power-0-4-silicon').click();
+  await expect(control('belt-power-0-4-silicon')).toContainText('Turn on');
   expect(errors).toEqual([]);
 });
 
