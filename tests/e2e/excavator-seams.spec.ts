@@ -1,3 +1,4 @@
+import { assertTerrainAlbedo } from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, snapshot, intactShading } from './helpers/excavatorReview';
@@ -181,6 +182,7 @@ for (const boundary of ['sector', 'chunk'] as const)
       JSON.stringify(continuity, null, 2)
     );
     const before = await snapshot(page);
+    await assertTerrainAlbedo(page, info, 'cave-seam');
     await page.screenshot({ path: info.outputPath('cave-oblique-before.png') });
     await intactShading(page, info, fixture.center, Buffer.alloc(0), 0, 'close-');
     await page.evaluate((center) => {

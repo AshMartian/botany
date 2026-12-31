@@ -62,7 +62,7 @@ it('does not consume dry regolith or make metal while water is missing', () => {
   run(state, 19, refinery);
   expect(state.units.b.stock).toEqual({ regolith: 15, water: 1 });
   run(state, 1, refinery);
-  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 1 });
+  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 1, silicon:1, aluminium:1 });
 });
 
 it('keeps the more efficient ore route usable without any water', () => {

@@ -1,3 +1,4 @@
+import { ExcavationPending } from './ExcavationJobs';
 import {
   BoreTerrainUnavailable,
   forward,
@@ -85,11 +86,17 @@ export function physicalBore(excavation: ExcavationService, state: ProductionSta
     }
     // A packed kit can be redeployed on the same dock. A stroke number
     // scoped to this rig would collide with the first tunnel's brush IDs.
-    const id = 'tbm:' + crypto.randomUUID();
+    const id = 'tbm-v2:' + JSON.stringify([center.x, center.y, center.z, axis.x, axis.y, axis.z]);
     const brush = { id, center, axis, radius: BORE_RADIUS };
     if (excavation.supports(undefined, center).some((c) => brushHitsColumn(brush, c)))
       throw Error('Protected structure ahead · turn or reverse');
-    const result = excavation.cut(state, center, brush.radius, false, id, axis);
+    let result: ReturnType<ExcavationService['cut']>;
+    try {
+      result = excavation.cut(state, center, brush.radius, false, id, axis);
+    } catch (error) {
+      if (error instanceof ExcavationPending) throw new BoreTerrainUnavailable(error.message);
+      throw error;
+    }
     if (!result.removedVolume) return [];
     const key = rubbleWorkKey(center);
     const loose = { ...result.state.autoRemainder };

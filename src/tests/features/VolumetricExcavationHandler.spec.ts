@@ -11,7 +11,7 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useColonyStore } from '@/stores/colonyStore';
 
-const fake = vi.hoisted(() => ({ cut: vi.fn() }));
+const fake = vi.hoisted(() => ({ cut: vi.fn(), prepareCut: vi.fn() }));
 vi.mock('@/services/ExcavationService', () => ({ excavationService: () => fake }));
 import { VolumetricExcavationHandler } from '@/services/interactionHandlers/VolumetricExcavationHandler';
 
@@ -27,6 +27,7 @@ function hit(volume = true): PickingInfo {
 beforeEach(() => {
   vi.restoreAllMocks();
   fake.cut.mockReset();
+  fake.prepareCut.mockReset().mockResolvedValue(undefined);
   localStorage.clear();
   setActivePinia(createPinia());
   useProductionStore().ready = true;
@@ -209,4 +210,18 @@ describe('manual excavation interaction safeguards', () => {
     expect(useColonyStore().data.xp).toBe(xpBefore);
     expect(production.data.excavation).toBeUndefined();
   });
+});
+
+it('reports worker failure without entering the inventory transaction or modifying terrain', async () => {
+  fake.prepareCut.mockRejectedValueOnce(
+    new Error('Terrain worker failed · existing terrain retained.')
+  );
+  const production = useProductionStore(),
+    before = JSON.stringify(production.data);
+  const save = vi.spyOn(production, 'transact');
+  await new VolumetricExcavationHandler().onInteract(hit());
+  expect(save).not.toHaveBeenCalled();
+  expect(fake.cut).not.toHaveBeenCalled();
+  expect(JSON.stringify(production.data)).toBe(before);
+  expect(useExcavationToolStore().status).toMatch(/retained/);
 });

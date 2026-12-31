@@ -1,3 +1,8 @@
+import {
+  assertTerrainAlbedo,
+  startTerrainCapture,
+  stopTerrainCapture,
+} from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { backhoeStroke, BACKHOE_STROKES } from '../../src/models/terrain/BackhoeWorkPlan';
@@ -37,6 +42,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     await inv.equipItem(inv.currentPlayerId, inv.getItemById('jetpack_mk2').stackId);
   });
   await ready(page);
+  await startTerrainCapture(page, !!info.project.use.hasTouch);
   const fixture = await page.evaluate(() => {
     const m = window.terrainManager!,
       a = m.debugStatus().playerChunk,
@@ -230,6 +236,8 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
     info.outputPath('deep-before-reload.json'),
     JSON.stringify({ fixture, view, before }, null, 2)
   );
+  await assertTerrainAlbedo(page, info, 'deep-cave');
+  await stopTerrainCapture(page, info);
   await page.reload();
   if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
   else await page.getByRole('button', { name: /^play/i }).first().click();

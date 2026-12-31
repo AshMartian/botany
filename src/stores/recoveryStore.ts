@@ -291,6 +291,7 @@ export const useRecoveryStore = defineStore('recovery', {
                         energyWh: unit?.energyWh,
                         chargeKwh: unit?.meter?.chargeKwh,
                         reserveKwh: unit?.reserveKwh,
+                        residue: unit?.residue && { ...unit.residue },
                         ...(unit?.expanded ? { expanded: true as const } : {}),
                       }
                     : undefined;

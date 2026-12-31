@@ -11,14 +11,15 @@
         Drag any mouse button to look · Left click to use the crosshair
       </div>
       <BorerCab v-if="boring" />
-      <WorldBuild v-if="worldBuilding && !isLoading" />
+      <QuarryEditor v-if="quarryEditing && !isLoading" />
+      <WorldBuild v-else-if="worldBuilding && !isLoading" />
       <TopBar v-show="!inspecting && !journalOpen" />
       <GuidanceHud v-if="!isLoading && !worldBuilding && !boring" />
       <RewardFlare v-if="!isLoading && !placing" />
       <FieldSurvey v-if="!isLoading && !worldBuilding && !boring" />
       <WaterSurveyOverlay v-if="!isLoading && !boring" />
       <QuestJournal />
-      <GameNotifications v-if="!isLoading" :defer="boring || placementActive" />
+      <GameNotifications v-if="!isLoading" :defer="boring || placing" />
       <MenuLevel :save-position="savePosition" />
       <PerformancePanel />
       <OrbitalMap v-if="mapOpen" />
@@ -87,6 +88,26 @@
   height: 100dvh;
   overflow: hidden;
 }
+
+/* The touch belt and XP target share the bottom edge between the thumb controls. */
+@media (pointer: coarse) {
+  #level {
+    --belt-edge: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
+    --belt-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 540px) {
+  #level {
+    --belt-edge: calc(130px + max(12px, env(safe-area-inset-left), env(safe-area-inset-right)));
+  }
+  #level:has(.water-legend.field) {
+    /* Reserve the middle of the top row for scanner readings above its controls. */
+    --survey-right: calc(164px + max(12px, env(safe-area-inset-right)));
+    --survey-room: calc(100vw - var(--survey-right) - max(12px, env(safe-area-inset-left)) - 8px);
+    --survey-quest-width: clamp(128px, var(--survey-room) - 290px, 310px);
+  }
+}
+
 </style>
 
 <script lang="ts">
@@ -105,6 +126,7 @@ import { useGuidanceStore } from '@/stores/guidanceStore';
 import BorerCab from '@/views/gui/BorerCab.vue';
 import { useBorerStore } from '@/stores/borerStore';
 import WorldBuild from '@/views/gui/WorldBuild.vue';
+import QuarryEditor from '@/views/gui/QuarryEditor.vue';
 import { useBuildingStore } from '@/stores/buildingStore';
 import PerformancePanel from '@/views/gui/PerformancePanel.vue';
 import MenuLevel from '@/views/gui/MenuLevel.vue';
@@ -182,6 +204,7 @@ export default defineComponent({
     inventoryOpen() {
       return useInventoryStore().isOpen;
     },
+    quarryEditing() { return !!useBuildingStore().worldBuild?.quarryId; },
     worldBuilding() {
       return !!useBuildingStore().worldBuild;
     },
@@ -222,6 +245,7 @@ export default defineComponent({
     ReleaseNotice,
     BorerCab,
     WorldBuild,
+    QuarryEditor,
     MobileJoystick,
     TopBar,
     GuidanceHud,

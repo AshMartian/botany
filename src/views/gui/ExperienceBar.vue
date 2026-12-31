@@ -65,17 +65,30 @@ const label = computed(
   box-shadow: 0 -1px 4px #07172580;
   overflow: hidden;
 }
-/* Keep the full-width XP track, with its larger tap area between the two thumb controls. */
-@media (orientation: landscape) and (max-height: 540px) {
+/* The strip stays tappable across the screen. Its larger target sits beside the tools. */
+@media (pointer: coarse) {
   .experience {
-    --thumb-space: min(38vw, calc(130px + max(12px, env(safe-area-inset-left), env(safe-area-inset-right))));
-    left: var(--thumb-space);
-    right: var(--thumb-space);
-    width: auto;
+    left: auto;
+    right: var(--belt-edge);
+    width: 44px;
+    height: 44px;
+    bottom: env(safe-area-inset-bottom);
   }
-  .xp-track {
-    left: calc(-1 * var(--thumb-space));
-    right: calc(-1 * var(--thumb-space));
+  .experience::before {
+    content: '';
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: env(safe-area-inset-bottom);
+    height: 12px;
+  }
+  .experience .xp-track {
+    position: fixed;
+    bottom: env(safe-area-inset-bottom);
+  }
+  .experience [role='tooltip'] {
+    position: fixed;
+    bottom: calc(var(--belt-bottom) + 60px);
   }
 }
 .fill {

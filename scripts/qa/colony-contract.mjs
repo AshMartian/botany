@@ -1,0 +1,73 @@
+// Pure validation and measurement shared by the runner and its contract tests.
+export function validateScenario(scenario) {
+  if (!scenario || !['fixture', 'fresh'].includes(scenario.mode))
+    throw Error('Scenario mode must be fixture or fresh');
+  if (!scenario.hypothesis || typeof scenario.run !== 'function')
+    throw Error('Provide a hypothesis and async run(qa)');
+  if (scenario.timeout != null && (!Number.isFinite(scenario.timeout) || scenario.timeout < 1000))
+    throw Error('Scenario timeout must be at least 1000 ms');
+  if ((scenario.layout?.length ?? 0) > 100)
+    throw Error('Use the mature-colony runner for more than 100 structures');
+  if (
+    scenario.mode === 'fresh' &&
+    (scenario.location || scenario.layout?.length || Object.keys(scenario.inventory ?? {}).length)
+  )
+    throw Error('Fresh runs cannot seed a location, structures or inventory; use player UI');
+  if (scenario.location) {
+    const { latitude, longitude } = scenario.location;
+    if (
+      !Number.isFinite(latitude) ||
+      Math.abs(latitude) > 90 ||
+      !Number.isFinite(longitude) ||
+      longitude < -180 ||
+      longitude >= 180
+    )
+      throw Error('Location requires latitude [-90,90] and longitude [-180,180)');
+  }
+  const names = new Set();
+  for (const site of scenario.layout ?? []) {
+    if (!/^[a-zA-Z][\w-]*$/.test(site.name) || names.has(site.name))
+      throw Error('Layout names must be unique simple identifiers');
+    names.add(site.name);
+    if (
+      !site.blueprint ||
+      ![site.x, site.z, site.yaw ?? 0].every(Number.isFinite) ||
+      Math.hypot(site.x, site.z) > 512
+    )
+      throw Error(
+        'Layout needs a blueprint, finite metre offsets within 512 m, and optional yaw in degrees'
+      );
+  }
+  for (const quantity of Object.values(scenario.inventory ?? {}))
+    if (!Number.isInteger(quantity) || quantity < 1)
+      throw Error('Inventory grants must be positive integers');
+  return scenario;
+}
+
+export function measureLayout(sites) {
+  const pairs = [];
+  for (let i = 0; i < sites.length; i++)
+    for (let j = i + 1; j < sites.length; j++) {
+      const a = sites[i],
+        b = sites[j];
+      pairs.push({
+        from: a.name ?? a.id,
+        to: b.name ?? b.id,
+        horizontalMetres: Math.hypot(a.position.x - b.position.x, a.position.z - b.position.z),
+        heightDifferenceMetres: b.position.y - a.position.y,
+      });
+    }
+  return pairs;
+}
+
+// Compare durable anchors, not engine coordinates which can rebase on reload.
+export function durableLayout(sites) {
+  return sites
+    .map(({ id, blueprintId, globalPosition, rotation }) => ({
+      id,
+      blueprintId,
+      globalPosition,
+      rotation,
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+}

@@ -39,7 +39,7 @@
       </button>
       <small v-if="!app.isMobile">PgUp / PgDn</small>
     </div>
-    <div v-if="readoutVisible" class="readout">
+    <div v-if="readoutVisible" ref="readout" class="readout">
       <span
         v-if="colony.data.shortage.active"
         class="shortage-alert"
@@ -461,6 +461,21 @@ function updateReadout() {
 }
 watch(scanning, (active) => {
   if (!active) clearMarkers();
+});
+// The scanner legend shares the left column with variable-height field alerts.
+const readout = ref<HTMLElement | null>(null);
+watch(readout, (element, _, cleanup) => {
+  const level = element?.closest<HTMLElement>('#level');
+  if (!element || !level || !app.isMobile) return;
+  const observer = new ResizeObserver(() => {
+    const height = element.offsetHeight;
+    level.style.setProperty('--field-clearance', (height ? height + 8 : 0) + 'px');
+  });
+  observer.observe(element);
+  cleanup(() => {
+    observer.disconnect();
+    level.style.removeProperty('--field-clearance');
+  });
 });
 watch(field, (element) => {
   resize?.disconnect();

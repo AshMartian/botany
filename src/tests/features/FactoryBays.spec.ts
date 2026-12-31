@@ -1,5 +1,6 @@
 import { gameSaves } from '@/services/GameSaves';
 import { freshStorage } from '../persistence/gameStorage';
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import 'fake-indexeddb/auto';
 import '@/stores/terrainStore';
 import { expect, it } from 'vitest';
@@ -133,7 +134,7 @@ it.each(CraftingRegistry.getAllRecipes())(
         expect(unit.bays?.[0]?.progress).toBe(0);
       }
       for (let t = 0; t < PRODUCTION_CYCLE_SECONDS; t++) tick(level);
-    } else run(state, PRODUCTION_CYCLE_SECONDS, undefined, 1, recipe.level);
+    } else run(state, cycleSeconds(recipe.id), undefined, 1, recipe.level);
     expect(state.completed[recipe.id]).toBe(1);
     expect(reload(state).factoryExperienceUnits).toBe(factoryRewardUnits(recipe.tier));
     for (const [id, quantity] of Object.entries(recipeOutputs(recipe)))
@@ -151,7 +152,7 @@ it('powers six concurrent orders, holds progress on standby and prevents double-
   expect(state.factoryExperienceUnits ?? 0).toBe(0);
   expect(state.units.a.bays?.map((b) => b?.progress)).toEqual(Array(6).fill(10));
   run(state, 10);
-  expect(state.units.a.stock).toEqual({ regolith: 0, water: 0, iron: 6 });
+  expect(state.units.a.stock).toEqual({ regolith: 0, water: 0, iron: 6, silicon:9, aluminium:11, lithium:2 });
   expect(state.completed.refine_iron).toBe(6);
   const next = install(state, 'a', line('craft_wire'), line('craft_wire'));
   next.stock = { iron: 2 };
@@ -225,7 +226,7 @@ it('preserves unmarked factory orders and refuses malformed or mixed saves witho
   run(state, 20);
   expect(a.stock).toEqual({ regolith: 15, water: 1 });
   run(state, 20, [{ ...factory('a'), factoryLayout: undefined }]);
-  expect(a.stock).toEqual({ regolith: 0, water: 0, iron: 1 });
+  expect(a.stock).toEqual({ regolith: 0, water: 0, iron: 1, silicon:1, aluminium:1 });
   const b = install(state, 'b', line('craft_wire'));
   b.stock = { iron: 2 };
   for (const bad of [
@@ -565,7 +566,7 @@ it('charges once for expansion and routing, checks clearance, and refunds cargo 
   }
   expect(await p.connectBelt('a', 0, 6, 'iron')).toBe(false);
   expect(await p.removeBay('a', 0)).toBe(false);
-  expect(await p.orderBay('a', 0, 'refine_silicon', 1)).toBe(false);
+  expect(await p.orderBay('a', 0, 'refine_silica_ore', 1)).toBe(false);
   expect(await p.orderBay('a', 0, 'refine_iron', 1)).toBe(true);
   expect(await p.moveBay('a', 0, { x: 4, z: 1.4, turn: 1 })).toBe(false);
   expect(await p.setBeltPower('a', 0, 6, 'iron', false)).toBe(true);
@@ -664,7 +665,13 @@ it.each(['wire', 'ore', 'wafer', 'both'] as const)(
     );
     run(state, 80);
     for (const [item, q] of Object.entries(plan.outputs)) expect(unit.stock[item]).toBe(q);
-    expect(usedCapacity(unit)).toBe(Object.values(plan.outputs).reduce((sum, q) => sum + q, 0));
+    expect(usedCapacity(unit)).toBe([...Object.values(plan.outputs), ...Object.values(plan.staged)].reduce((sum,q) => sum+q,0));
+    if (choice === 'both') {
+      expect(plan.inputs).toEqual({ Regolith: 30, Water: 2 });
+      expect(plan.outputs).toEqual({wire:3, silicon_wafer:2, aluminium:3});
+      expect(plan.staged).toEqual({silicon:1});
+      expect(unit.bays?.filter(Boolean)).toHaveLength(3);
+    }
   }
 );
 

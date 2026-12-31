@@ -213,10 +213,12 @@ it('cannot run powered-only orders without allocated factory power or through a 
   expect(saved.units.b.progress).toBe(19);
 });
 
-it('leaves ordinary wet recovery and ore smelting outputs unchanged', () => {
+it('separates mixed wet recovery from single-metal ore smelting', () => {
   for (const id of ['refine_iron', 'refine_iron_ore', 'refine_silicon', 'refine_silica_ore']) {
     const recipe = required(CraftingRegistry.getById(id));
-    expect(recipeOutputs(recipe)).toEqual({ [recipe.outputItemId]: 1 });
+    expect(recipeOutputs(recipe)).toEqual(recipe.inputs.Regolith
+      ? {iron:1, silicon:1, aluminium:1}
+      : { [recipe.outputItemId]: 1 });
     expect(recipe.poweredOnly).toBeUndefined();
   }
 });

@@ -24,7 +24,6 @@
     }}</span>
     <div v-show="app.touchControls" class="touch-movement">
       <div id="controller_box_move" ref="moveArea" aria-label="Movement joystick"></div>
-      <span v-if="!moved">Push farther to run</span>
     </div>
     <div v-show="app.touchControls" ref="actionsArea" class="touch-actions">
       <button v-if="navigation?.state.active" class="touch-stop" @click="navigation?.cancel()">
@@ -67,8 +66,7 @@ const app = useAppStore();
 const player = usePlayerStore();
 const machine = useMachineStore();
 const blocked = computed(isMovementBlocked);
-const moved = ref(false),
-  looked = ref(false);
+const looked = ref(false);
 const moveArea = ref<HTMLElement | null>(null),
   lookArea = ref<HTMLElement | null>(null),
   actionsArea = ref<HTMLElement | null>(null);
@@ -89,10 +87,7 @@ function createStick(): void {
   joystick = null;
   if (!moveArea.value || blocked.value || !controller) return;
   joystick = nipplejs.create(controller.getOptionsMove(moveArea.value));
-  joystick.on('move', (_event, data) => {
-    if (!moved.value && data.distance > 40) moved.value = true;
-    controller?.setForward(data);
-  });
+  joystick.on('move', (_event, data) => controller?.setForward(data));
   joystick.on('end', () => controller?.moveEnd());
 }
 function jumpStart(event: PointerEvent): void {
@@ -200,13 +195,6 @@ button:disabled {
   height: 130px;
   touch-action: none;
   pointer-events: auto;
-}
-.touch-movement > span {
-  display: block;
-  font-size: 10px;
-  text-align: center;
-  color: #ecfaff;
-  text-shadow: 0 1px 3px #000;
 }
 .touch-actions {
   position: absolute;

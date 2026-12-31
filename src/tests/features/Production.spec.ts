@@ -99,7 +99,7 @@ it('charges fifteen regolith and one litre for each of ten timed fallback batche
     expect(state.units.b.stock.iron).toBe(batch + 1);
     if (batch < 9) Object.assign(state.units.b.stock, { regolith: 15, water: 1 });
   }
-  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 10 });
+  expect(state.units.b.stock).toEqual({ regolith: 0, water: 0, iron: 10, silicon:15, aluminium:19, lithium:3 });
   expect(state.completed.refine_iron).toBe(10);
   ticks(state, 100);
   expect(state.units.b.stock.iron).toBe(10);
@@ -213,4 +213,32 @@ it('pins new quarry capacity without renewing a legacy depleted cell', () => {
     capacity: 120,
     left: 0,
   });
+});
+
+it('retains one completed Terr-C powered cycle while worker terrain is pending, then consumes it once', () => {
+  const state = newProduction(),
+    site = sites[1];
+  state.units.c = { stock: {}, progress: 4, batches: 0 };
+  let calls = 0;
+  const nav = {
+    engineOrigin: { x: 0, z: 0 },
+    ground: { sample: () => 0, obstacles: [] },
+    excavate: () =>
+      ++calls < 3
+        ? { itemReady: false, worked: false, pending: true, status: 'Preparing terrain' }
+        : { itemReady: true, worked: true, status: 'One committed bucket' },
+  };
+  for (let i = 0; i < 2; i++) {
+    advanceProduction(state, [site], power, {}, nav);
+    expect(state.units.c.progress).toBe(5);
+    expect(state.units.c.stock.regolith ?? 0).toBe(0);
+    expect(Object.values(state.groundSpent).reduce((a, b) => a + b, 0)).toBe(0);
+  }
+  advanceProduction(state, [site], power, {}, nav);
+  expect(state.units.c.stock.regolith).toBe(1);
+  expect(state.units.c.progress).toBe(0);
+  expect(Object.values(state.groundSpent).reduce((a, b) => a + b, 0)).toBe(1);
+  advanceProduction(state, [site], power, {}, nav);
+  expect(calls).toBe(3);
+  expect(state.units.c.stock.regolith).toBe(1);
 });

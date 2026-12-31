@@ -64,7 +64,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'refinery_01',
       'Refinery',
-      'Refine ore into Iron or Silicon, or recover Aluminium from Regolith. Add water for Lithium or low-grade Iron and Silicon. Built-in 5 kW RTG · 64 items · 20 seconds per batch.',
+      'Smelt ore or separate four metals from Regolith. Start dry with Aluminium. Add water for higher yields. Built-in 5 kW RTG · 64 items.',
       { Regolith: 5 },
       '',
       Vector3.Zero(),
@@ -167,7 +167,7 @@ function createStarterBlueprints(): IBuildObject[] {
     new BuildObject(
       'excavator_01',
       'Terr-C Excavator',
-      `Takes one overlapping bucket stroke every 5 powered seconds. Four m³ of removed rock yields one regolith; fractional rubble stays saved. Reachable benches descend up to 6 m. New cells hold ${REGOLITH_CELL_CAPACITY} units; existing cells keep their budget. Holds 32 items. Draws 6 kW.`,
+      '4 m³ per Regolith · 32 items · 6 kW. Plan the opening in Manage; drive down to continue.',
       { Iron: 3, Wire: 2, Regolith: 2 },
       '',
       Vector3.Zero(),

@@ -81,6 +81,24 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
         {{ ORE_VOLUME_PER_UNIT }} m³ per raw unit
       </p></template
     >
+    <p
+      v-else-if="
+        unit?.quarryPlan && unit.excavationPlan?.mode !== 'tunnel' && unit.excavationResourceKey
+      "
+    >
+      {{
+        Math.max(
+          0,
+          (production.data.groundCapacity?.[unit.excavationResourceKey] ?? 360) -
+            (production.data.groundSpent[unit.excavationResourceKey] ?? 0)
+        )
+      }}
+      / {{ production.data.groundCapacity?.[unit.excavationResourceKey] ?? 360 }} Regolith in the
+      current rock layer
+    </p>
+    <p v-else-if="unit?.quarryPlan && unit.excavationPlan?.mode !== 'tunnel'">
+      Planned quarry · 4 m³ per Regolith
+    </p>
     <p v-else>{{ ground.left }} / {{ ground.capacity }} regolith remaining · shared 12 m cell</p>
     <p v-if="trip" data-testid="drill-travel">
       {{ trip.label }} · {{ trip.elapsed }} / {{ DRILL_TRAVEL_SECONDS }} powered seconds
@@ -114,8 +132,12 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
     </p>
     <p>One Maintenance Kit repairs 25 condition. Keep dock approaches clear.</p>
   </section>
-  <section v-else-if="site.blueprintId === 'industrial_factory_01'" data-testid="flight-deck">
-    <h3>District drones · {{ transit.fuel }} / 96 flights</h3>
+  <details
+    v-else-if="site.blueprintId === 'industrial_factory_01'"
+    :key="site.id"
+    data-testid="flight-deck"
+  >
+    <summary>District drones · {{ transit.fuel }} / 96 flights</summary>
     <p>
       {{ production.data.flightDeck?.flights ?? 0 }} launches ·
       {{
@@ -128,10 +150,7 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
             : 'Departures paused'
       }}
     </p>
-    <p>
-      One Frozen CO₂ plus 2 Water from your pack supplies 8 flight charges. Stored gases can also
-      fund flights. Each launch spends one charge.
-    </p>
+    <p>1 Frozen CO₂ + 2 Water from your pack fuels 8 flights.</p>
     <div class="actions">
       <button :disabled="pending || !production.ready" @click="flight('refuel')">
         Produce methalox</button
@@ -142,9 +161,33 @@ async function flight(action: 'refuel' | 'refuelGas' | 'toggle') {
       </button>
     </div>
     <p v-if="message" role="status">{{ message }}</p>
-  </section>
+  </details>
 </template>
 <style scoped>
+summary {
+  min-height: 44px;
+  padding: 12px 0;
+  box-sizing: border-box;
+  font-weight: 600;
+  cursor: pointer;
+}
+details {
+  padding-inline: 10px;
+  margin-bottom: 8px;
+  background: #102735;
+  border: 1px solid #35596b;
+  border-radius: 8px;
+}
+details .actions {
+  margin-block: 8px;
+}
+details button {
+  color: #def3ff;
+  background: #18394c;
+  border: 1px solid #42677a;
+  border-radius: 7px;
+  cursor: pointer;
+}
 section {
   display: grid;
   gap: 8px;

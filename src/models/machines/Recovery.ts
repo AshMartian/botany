@@ -1,3 +1,4 @@
+import { validResidue, type Residue } from './RegolithRecovery';
 import { GRID_BATTERY } from './FactoryEnergy';
 import type { WorldPoint } from './Spatial';
 import { structureUpgradeStages } from '@/models/building/StructureUpgrades';
@@ -14,6 +15,7 @@ export interface PackedBuilding {
   expanded?: true;
   chargeKwh?: number;
   reserveKwh?: number;
+  residue?: Residue;
   deployedAs?: string;
 }
 
@@ -75,6 +77,8 @@ function validKit(c: RecoveryClaim, kit: PackedBuilding) {
     (kit.energyWh === undefined || c.blueprintId === 'hauler_01') &&
     (kit.expanded === undefined ||
       (kit.expanded === true && c.blueprintId === 'industrial_factory_01')) &&
+    validResidue(kit.residue) &&
+    (kit.residue === undefined || ['refinery_01','industrial_factory_01','replicator_01'].includes(c.blueprintId)) &&
     (kit.reserveKwh === undefined ||
       (c.blueprintId === GRID_BATTERY.host &&
         optionalAmount(kit.reserveKwh, GRID_BATTERY.capacityKwh))) &&

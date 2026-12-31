@@ -61,15 +61,15 @@ export function touchesOutline(outline: Point2[], path: Point2[], clearance = 0,
   return false;
 }
 
-export function outlineIssue(p: Point2[]) {
+export function outlineIssue(p: Point2[], maxSpan = 18) {
   if (p.length < 3) return 'Tap the ground to mark at least three corners.';
   if (p.length > MAX_CORNERS) return 'Use up to 16 corners.';
   if (p.some((v) => !Number.isFinite(v?.x) || !Number.isFinite(v?.z)))
     return 'Choose valid terrain points.';
   for (const axis of ['x', 'z'] as const) {
     const coords = p.map((v) => v[axis]);
-    if (Math.max(...coords) - Math.min(...coords) > 18 + eps)
-      return 'Keep the outline within 18 × 18 m.';
+    if (Math.max(...coords) - Math.min(...coords) > maxSpan + eps)
+      return `Keep the outline within ${maxSpan} × ${maxSpan} m.`;
   }
   for (let i = 0; i < p.length; i++) {
     const a = p[i],

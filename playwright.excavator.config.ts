@@ -23,6 +23,7 @@ export default defineConfig({
     },
   },
   projects: [
+    { name: 'high-desktop', use: { viewport: { width: 984, height: 773 }, deviceScaleFactor: 2 } },
     { name: 'balanced-desktop', use: { viewport: { width: 1280, height: 800 } } },
     {
       name: 'low-tablet',

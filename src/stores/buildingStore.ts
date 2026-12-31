@@ -201,6 +201,7 @@ export interface BuildingState {
     floorBelt?: string;
     junctionLine?: string;
     drawPad?: boolean;
+    quarryId?: string;
     outline?: PolygonPad;
     floorPlan?: FloorPlan;
     fabPricing?: FabPricing;

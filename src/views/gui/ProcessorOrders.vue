@@ -1,15 +1,13 @@
 <script setup lang="ts">
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
+import { assay } from '@/models/machines/RegolithRecovery';
 import { computed, nextTick, ref, watch } from 'vue';
-import { CraftingRegistry, recipeOutputs } from '@/models/building/CraftingRecipe';
-import {
-  recipeInputs,
-  usedCapacity,
-  bufferCapacity,
-  PRODUCTION_CYCLE_SECONDS,
-} from '@/models/machines/Production';
+import { CraftingRegistry, recipeOutputs, possibleOutputs } from '@/models/building/CraftingRecipe';
+import { recipeInputs, usedCapacity, bufferCapacity } from '@/models/machines/Production';
 import {
   metals,
   refineryRoutes,
+  isWetFallback,
   starterRefinery,
   refiningRecipe,
   REFINERY,
@@ -92,6 +90,9 @@ const choice = computed(() =>
 );
 const selected = computed(() => CraftingRegistry.getById(choice.value));
 const live = computed(() => (unit.value?.batches ? unit.value.recipeId : undefined));
+const wetOrder = computed(
+  () => !!(refinery.value && live.value && !unit.value?.automatic && isWetFallback(live.value))
+);
 const extraOrders = ref(false);
 const hasGoal = computed(() => !!(goal.value?.storage || goal.value?.remaining));
 const stockMode = computed({
@@ -113,9 +114,16 @@ const borrowed = computed(() =>
 const outputMetal = computed(
   () => metals.find((m) => m === borrowed.value?.outputItemId) ?? metal.value
 );
+function savedPercent(id: Metal) {
+  const held = unit.value?.residue?.[id] ?? 0;
+  return Math.floor((held * 1000) / assay[id].item) / 10;
+}
 const yields = computed(() => {
-  const recipe = borrowed.value ?? selected.value;
-  return recipe ? recipeOutputs(recipe) : {};
+  const recipe =
+    wetOrder.value && live.value
+      ? CraftingRegistry.getById(live.value)
+      : (borrowed.value ?? selected.value);
+  return recipe ? possibleOutputs(recipe) : {};
 });
 const routeRecipe = computed(() =>
   !showDraft.value ? live.value || goal.value?.recipeId || choice.value : choice.value
@@ -137,9 +145,12 @@ const { loadLimit, collectLimit } = useStockTransferLimits(
 );
 const feeds = computed(() => {
   if (!routeRecipe.value) return [];
-  const routes = refinery.value
-    ? refineryRoutes(outputMetal.value).slice(0, settings.value.allowRegolith ? 2 : 1)
-    : [routeRecipe.value];
+  const routes =
+    wetOrder.value && live.value
+      ? [live.value]
+      : refinery.value
+        ? refineryRoutes(outputMetal.value).slice(0, settings.value.allowRegolith ? 2 : 1)
+        : [routeRecipe.value];
   return routes
     .flatMap((r) => Object.entries(recipeInputs(r)))
     .map(([id, count]) => ({
@@ -246,7 +257,7 @@ function queue() {
       refinery.value
         ? p.configureRefinery(id, {}, { goal: metal.value, batches: n })
         : p.configureProcessor(id, choice.value, n, 'append'),
-    `Queued ${n} ${n === 1 ? 'batch' : 'batches'} · ${n * selected.value.outputQuantity} ${name(selected.value.outputItemId)}`
+    `Queued ${n} ${n === 1 ? 'batch' : 'batches'} · ${refinery.value ? '' : n * selected.value.outputQuantity + ' '}${name(selected.value.outputItemId)}`
   );
 }
 function transfer(item: string, n: number, dir: 'deposit' | 'withdraw') {
@@ -279,7 +290,7 @@ function remember(value: string | number | boolean) {
         <small v-else-if="!live">{{ inputCost }}</small>
         <small v-else-if="input">Needs {{ input.need }} {{ name(input.id) }}</small>
         <small v-else-if="unit?.status === 'Processing'"
-          >{{ Math.floor(unit.progress) }} / {{ PRODUCTION_CYCLE_SECONDS }} s</small
+          >{{ Math.floor(unit.progress) }} / {{ cycleSeconds(unit.recipeId) }} s</small
         >
         <small v-else>{{ unit?.status || 'Queued' }}</small>
       </span>
@@ -373,6 +384,7 @@ function remember(value: string | number | boolean) {
           v-for="m in metals"
           :key="m"
           :aria-label="name(m)"
+          :aria-description="savedPercent(m) + '% saved. At 100% one item enters the buffer.'"
           :disabled="locked"
           :aria-pressed="metal === m"
           @click="chooseMetal(m)"
@@ -381,7 +393,13 @@ function remember(value: string | number | boolean) {
             ><ResourceItemIcon :item="m" decorative /><WorldBuildIcon
               v-if="metal === m"
               name="check" /></span
-          >{{ name(m) }}
+          ><span class="metal-name"
+            >{{ name(m) }}
+            <small :data-saved="m">{{ savedPercent(m) }}% saved</small>
+          </span>
+          <span class="metal-track" aria-hidden="true"
+            ><i :style="{ width: savedPercent(m) + '%' }"
+          /></span>
         </button>
       </div>
       <label v-if="refineryRoutes(outputMetal).length > 1" class="fallback"
@@ -390,10 +408,10 @@ function remember(value: string | number | boolean) {
           :checked="settings.allowRegolith"
           :disabled="locked"
           @change="change({ allowRegolith: !settings.allowRegolith })"
-        />Use Regolith + Water if ore runs short</label
+        />{{ wetOrder ? 'Allow wet recovery' : 'Use Regolith + Water if ore runs short' }}</label
       >
-      <small v-else-if="outputMetal === 'lithium'">For Power Pylon batteries</small>
-      <small v-else>Dry recovery · 8 Regolith per Aluminium</small>
+      <small v-else-if="outputMetal === 'lithium'">Battery dose · 3 wet loads · 60 s</small>
+      <small v-else>Dry recovery · 8 Regolith · no water</small>
       <small v-if="settings.auto && pendingOrders"
         >{{ name(settings.goal) }} after {{ pendingOrders }}
         {{ pendingOrders === 1 ? 'order' : 'orders' }}</small
@@ -478,6 +496,9 @@ function remember(value: string | number | boolean) {
         Stop repeat
       </button>
     </div>
+    <small v-if="refinery" class="carry-hint"
+      >Each 100% makes one item. Extra progress carries over.</small
+    >
     <ProductionFlow
       v-if="live || (showDraft && selected && !stockMode)"
       :recipe-id="live || choice"
@@ -492,14 +513,21 @@ function remember(value: string | number | boolean) {
           :is="stock[id] ? 'button' : 'div'"
           class="yield"
           :data-output="id"
+          :title="quantity ? 'Next batch · +' + quantity + ' ' + name(id) : undefined"
           :disabled="locked || !collectLimit(id)"
           :aria-label="stock[id] ? 'Collect ' + name(id) : undefined"
           @click="stock[id] && collectLimit(id) && transfer(id, collectLimit(id), 'withdraw')"
         >
           <ResourceItemIcon :item="id" decorative />
-          <span>{{ name(id) }} × {{ quantity }}</span>
+          <span>{{ name(id) }}</span>
           <strong>{{
-            stock[id] ? (collectLimit(id) ? 'Collect ' + collectLimit(id) : 'Pack full') : '0 ready'
+            stock[id]
+              ? collectLimit(id)
+                ? 'Collect ' + collectLimit(id)
+                : 'Pack full'
+              : quantity
+                ? 'Next +' + quantity
+                : 'Partial'
           }}</strong>
         </component>
       </template>
@@ -509,11 +537,13 @@ function remember(value: string | number | boolean) {
     >
     <template v-if="refinery && selected">
       <b>{{
-        refineryRoutes(outputMetal).length === 1
-          ? 'Inputs per batch'
-          : settings.allowRegolith
-            ? 'Ore first · or wet recovery'
-            : 'Ore only'
+        wetOrder
+          ? 'Wet order · Regolith + Water'
+          : refineryRoutes(outputMetal).length === 1
+            ? 'Inputs per batch'
+            : settings.allowRegolith
+              ? 'Ore first · or wet recovery'
+              : 'Ore only'
       }}</b>
       <div v-for="feed in feeds" :key="feed.id" class="route-row" :data-resource="feed.id">
         <ResourceItemIcon :item="feed.id" decorative /><span
@@ -543,6 +573,7 @@ function remember(value: string | number | boolean) {
         </button>
       </div>
       <b>Output belts</b>
+      <small v-if="unit?.residue">Set a belt to Auto to send mixed metals to Storage.</small>
       <div class="toggle">
         <button
           v-for="id in Object.keys(yields)"
@@ -592,6 +623,34 @@ function remember(value: string | number | boolean) {
 button.yield strong {
   color: #92f3e0;
   font-weight: 600;
+}
+.metals button {
+  position: relative;
+  overflow: hidden;
+  padding: 3px 5px 5px;
+}
+.metal-name {
+  display: grid;
+  text-align: left;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.metal-name small,
+.carry-hint {
+  color: #bfdae5;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.metal-track {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: #0c202e;
+}
+.metal-track i {
+  display: block;
+  height: 100%;
+  background: #79edca;
 }
 .toggle.metals {
   display: grid;

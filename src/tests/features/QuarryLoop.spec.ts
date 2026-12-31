@@ -243,7 +243,7 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
     await production.transact(({ production: p }) => {
       p.units.depot.stock = { iron: 3, wire: 4, regolith: 4 };
       const mill = unitFor(p, 'smelter');
-      // The local refinery recovers one iron from 15 regolith and one water.
+      // A mixed return belt clears every finished metal from the refinery.
       // A finite water supply keeps this a fully accounted, unattended loop.
       mill.stock.water = 30;
       const belt = {
@@ -256,7 +256,7 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
       };
       p.lines = [
         { ...belt, id: 'feed', from: 'depot', to: 'smelter', item: 'regolith', reserve: 4 },
-        { ...belt, id: 'return', from: 'smelter', to: 'depot', item: 'iron', reserve: 0 },
+        { ...belt, id: 'return', from: 'smelter', to: 'depot', item: 'iron', auto:true, reserve: 0 },
       ];
       return '';
     })
@@ -297,9 +297,14 @@ it('mines the entire 360-unit successor and automatically spends iron refined by
   // Both deployments are paid. Only the first used the starting iron.
   // At least 22 of the 24 possible batches have completed by delivery.
   expect(refined).toBeGreaterThanOrEqual(22);
-  expect(mill.stock.water).toBe(30 - refined);
+  const batches = data().completed.refine_iron;
+  expect(batches).toBeGreaterThanOrEqual(22);
+  expect(refined).toBe(Math.floor(batches * 108 / 100));
+  expect(mill.stock.water).toBe(30 - batches);
+  for (const id of ['silicon','aluminium','lithium'])
+    expect((stock()[id] ?? 0) + (mill.stock[id] ?? 0)).toBe(mill.produced?.[id]);
   expect(stock().iron + (mill.stock.iron ?? 0)).toBe(refined - 3);
-  expect(stock().regolith + mill.stock.regolith + 15 * refined).toBe(data().hauled);
+  expect(stock().regolith + mill.stock.regolith + 15 * batches).toBe(data().hauled);
   expect(stock().wire ?? 0).toBe(0);
   console.log('Full quarry', { seconds, scoutedAt, refined, delivered: data().hauled });
 }, 120000);

@@ -331,6 +331,8 @@ test('actual game preserves radius and unobscured controls through cooldown and 
       await expect(floating.locator('.stats')).toBeHidden();
       await floating.getByRole('button', { name: 'Show details' }).tap();
       await expect(floating.locator('.stats')).toBeVisible();
+      // Wait for the expanded panel to move into its final position before starting a swipe.
+      await floating.getByRole('button', { name: 'Hide details' }).tap({ trial: true });
       const box = await floating.boundingBox();
       if (!box) throw Error('Missing compact reading');
       const cdp = await page.context().newCDPSession(page);

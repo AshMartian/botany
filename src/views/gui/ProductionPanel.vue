@@ -338,7 +338,7 @@
               description:
                 (r.level ?? 1) > colony.level
                   ? `Unlocks at level ${r.level}`
-                  : `${r.outputQuantity} ${itemName(r.outputItemId)} · ${PRODUCTION_CYCLE_SECONDS} powered seconds`,
+                  : `${r.outputQuantity} ${itemName(r.outputItemId)} · ${cycleSeconds(r.id)} powered seconds`,
               disabled: (r.level ?? 1) > colony.level,
             }))
           "
@@ -377,7 +377,7 @@
           </button>
           <InfoTooltip
             label="Production order information"
-            :text="`Queue adds work after the current order. Save replaces it and resets progress. Each batch takes ${PRODUCTION_CYCLE_SECONDS} powered seconds. Payment and output commit together. Zero stops all queued work and keeps the buffer.`"
+            :text="`Queue adds work after the current order. Save replaces it and resets progress. Each batch takes ${cycleSeconds(recipeId)} powered seconds. Payment and output commit together. Zero stops all queued work and keeps the buffer.`"
           />
         </div>
         <RecipeRoutes
@@ -404,6 +404,7 @@
 </template>
 <script setup lang="ts">
 import { initialRecipe, manualFeed, useRecipePreference } from './replicatorChoice';
+import { cycleSeconds } from '@/models/machines/ProcessorQueue';
 import ProductionFlow from './ProductionFlow.vue';
 import RecipeRoutes from './RecipeRoutes.vue';
 import ResourceItemIcon from './ResourceItemIcon.vue';
@@ -439,7 +440,6 @@ import {
   productionItem,
   productionItemIds,
   PRODUCTION_BLUEPRINTS,
-  PRODUCTION_CYCLE_SECONDS,
   usedCapacity,
   type ProductionSite,
 } from '@/models/machines/Production';

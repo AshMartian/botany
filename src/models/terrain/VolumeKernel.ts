@@ -1,3 +1,5 @@
+import { roughBrushScale, roughBrushSeed } from './RoughBrush';
+import { terrainWork } from './TerrainWork';
 import { terrainDropDistance } from './TerrainGravity';
 import createManifold, { type ManifoldModule } from 'manifold-3d/manifold.js';
 import wasmUrl from 'manifold-3d/manifold.wasm?url';
@@ -99,6 +101,8 @@ function validatePatch(patch: VolumePatch): void {
 }
 
 function validateBrush(brush: VolumeBrush): void {
+  if (brush.profile !== undefined && brush.profile !== 'rough-v1')
+    throw new Error('Invalid excavation profile.');
   assertFinite([brush.center.x, brush.center.y, brush.center.z, brush.radius], 'volume brush');
   if (brush.radius <= 0) throw new Error('Volume brush radius must be positive.');
   if (brush.axis) {
@@ -154,9 +158,48 @@ function createColumn(patch: VolumePatch): Manifold {
 
 function brushShape(brush: VolumeBrush): Manifold {
   const { Manifold: Solid } = runtime();
-  if (!brush.axis) return Solid.sphere(brush.radius, 32);
+  const roughen = (shape: Manifold, cylinder: boolean) => {
+    if (!brush.profile) return shape;
+    try {
+      return shape.warp((v) => {
+        const scale = roughBrushScale(
+          roughBrushSeed(brush),
+          v[0] / brush.radius,
+          v[1] / brush.radius,
+          v[2] / (cylinder ? Math.hypot(brush.axis!.x, brush.axis!.y, brush.axis!.z) : brush.radius)
+        );
+        v[0] *= scale;
+        v[1] *= scale;
+        if (!cylinder) v[2] *= scale;
+      });
+    } finally {
+      shape.delete();
+    }
+  };
+  if (!brush.axis) return roughen(Solid.sphere(brush.radius, 32), false);
+  if (brush.quarryColumn) {
+    const slope = brush.floorSlope ?? { x: 0, z: 0 },
+      height = brush.axis.y;
+    const pad = brush.radius * Math.hypot(slope.x, slope.z);
+    const cylinder = Solid.cylinder(2 * height + pad, brush.radius, brush.radius, 32, true);
+    let vertical: Manifold | undefined, rotated: Manifold | undefined;
+    try {
+      rotated = cylinder.rotate([-90, 0, 0]);
+      vertical = rotated.translate([0, -pad / 2, 0]);
+      return pad > 1e-9
+        ? vertical.trimByPlane([-slope.x, 1, -slope.z], -height / Math.hypot(slope.x, 1, slope.z))
+        : vertical.translate([0, 0, 0]);
+    } finally {
+      cylinder.delete();
+      vertical?.delete();
+      rotated?.delete();
+    }
+  }
   const { x, y, z } = brush.axis;
-  const cylinder = Solid.cylinder(2 * Math.hypot(x, y, z), brush.radius, brush.radius, 32, true);
+  const cylinder = roughen(
+    Solid.cylinder(2 * Math.hypot(x, y, z), brush.radius, brush.radius, 32, true),
+    true
+  );
   try {
     // Manifold cylinders run along local +Z. Pitch before yaw to follow the grade.
     const degrees = 180 / Math.PI;
@@ -685,10 +728,7 @@ export function measureCutColumns(
 
 /** Cheap topology gate: a single positive connected body cannot be a new
  * floating island. Negative enclosed-air shells are not rock fragments. */
-export function hasDetachedCandidates(
-  patch: VolumePatch,
-  voids: readonly VolumeVoid[] = []
-): boolean {
+function detachedCandidates(patch: VolumePatch, voids: readonly VolumeVoid[] = []): boolean {
   const solid = solidWithVoids(patch, voids);
   const parts = solid.decompose();
   try {
@@ -699,25 +739,40 @@ export function hasDetachedCandidates(
   }
 }
 
+export function hasDetachedCandidates(
+  patch: VolumePatch,
+  voids: readonly VolumeVoid[] = []
+): boolean {
+  return terrainWork('topology', () => detachedCandidates(patch, voids));
+}
+
 /** Settle disconnected solids across a complete connected sector group. Outer
  * faces remain attached to unedited terrain. Internal sector faces are NOT support.
  * The whole transaction refuses capacity/geometry failures before publishing credit.
  */
-export function settleVolumePatches(
+function settlePatches(
   patches: readonly VolumePatch[],
   id: string,
   voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => []
 ): VolumePatch[] {
   if (!patches.length) return [];
   if (patches.length > 128) throw new Error('Support workface exceeds 128 sectors.');
-  const origin = patches[0].origin,
+  // Seed selection / JSON key order must not change the union coordinate basis.
+  const ordered = [...patches].sort(
+    (a, b) =>
+      a.origin.x - b.origin.x ||
+      a.origin.z - b.origin.z ||
+      a.origin.y - b.origin.y ||
+      a.key.localeCompare(b.key)
+  );
+  const origin = ordered[0].origin,
     { Manifold: Solid } = runtime();
   const sources: Manifold[] = [],
     parts: Manifold[] = [];
   let combined: Manifold | undefined, ground: Manifold | undefined;
   const events: VolumeSettlement[] = [];
   try {
-    for (const p of patches) {
+    for (const p of ordered) {
       const source = solidWithVoids(p, voidsFor(p));
       try {
         sources.push(
@@ -773,12 +828,14 @@ export function settleVolumePatches(
     }
     detached.sort((a, b) => a.boundingBox().min[1] - b.boundingBox().min[1]);
     for (const part of detached) {
-      const drop = terrainDropDistance(meshFor(part), meshFor(ground));
+      const drop = terrainWork('landing', () =>
+        terrainDropDistance(meshFor(part), meshFor(ground!))
+      );
       if (!Number.isFinite(drop)) throw new Error('Detached rock has no loaded landing surface.');
       // Contact at rest is support, even if two solids share only an edge.
       if (drop <= 0.002) {
-        const next = ground.add(part);
-        ground.delete();
+        const next: Manifold = ground!.add(part);
+        ground!.delete();
         ground = next;
         continue;
       }
@@ -796,8 +853,8 @@ export function settleVolumePatches(
       events.push(event);
       const fallen = part.translate([0, -drop, 0]);
       try {
-        const next = ground.add(fallen);
-        ground.delete();
+        const next: Manifold = ground!.add(fallen);
+        ground!.delete();
         ground = next;
       } finally {
         fallen.delete();
@@ -815,7 +872,16 @@ export function settleVolumePatches(
     }));
     const before = combined.volume();
     let after = 0;
-    for (const p of next) after += buildVolumePatch(p, voidsFor(p)).volume;
+    for (const p of next) {
+      after += terrainWork('conservation', () => {
+        const solid = solidWithVoids(p, voidsFor(p));
+        try {
+          return solid.volume();
+        } finally {
+          solid.delete();
+        }
+      });
+    }
     if (Math.abs(before - after) > Math.max(0.001, before * 1e-6))
       throw new Error(
         `Falling terrain failed mass conservation: ${before} -> ${after}; drops ${events.map((e) => e.drop)}`
@@ -827,4 +893,12 @@ export function settleVolumePatches(
     for (const p of parts) p.delete();
     for (const p of sources) p.delete();
   }
+}
+
+export function settleVolumePatches(
+  patches: readonly VolumePatch[],
+  id: string,
+  voidsFor: (patch: VolumePatch) => readonly VolumeVoid[] = () => []
+): VolumePatch[] {
+  return terrainWork('settlement', () => settlePatches(patches, id, voidsFor));
 }

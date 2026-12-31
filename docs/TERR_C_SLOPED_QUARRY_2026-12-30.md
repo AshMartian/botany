@@ -1,0 +1,49 @@
+# Terr-C sloped quarry
+
+Manage → Dig boundary opens the live terrain polygon editor. The outline limits the surface opening, not the underground footprint. A fixed arrow points away from the original deposit base. Terr-C clears a graded approach, then continues outward and down from each lower deployment. The saved base, opening and original surface datum stay fixed when driving. There is no cavern mode or autonomous chassis movement in this milestone.
+
+The editor shows the actual next reachable depth below the original opening and approximate Regolith in reach. The amber floor grid uses the same ordered, arm-reachable strokes as production. Six metres is an internal planning horizon below the current deployment, not a permanent depth limit. Known saved air, ore, supports and exhausted reserves reduce the estimate. Actual output always requires four measured cubic metres of new regolith. Estimates are not guaranteed inventory awards.
+
+Start quarry is one multi-field work-order command: it saves the outline, restarts the current powered cycle and enables a paused rig. Failure keeps the draft and old order. Cancel/Escape changes no order, terrain, stock or depletion. Corner drag, keyboard selection/arrows, local Undo/Redo and removal edit the draft only; they do not reverse excavation. Top view / View slope shares ConstructionView and DroneControls with existing world construction. The shared polygon draft also supplies pad precision and snapping.
+
+## Terrain, continuation and saves
+
+- Initial approach grade is 0.32; side slopes protect the original surface lip. Work orders run top-down and forward, with overlapping 0.85 m columns and 0.5 m layers. Every layer retains the target grade; intermediate flat bottoms must not overcut the final approach. Below ground the original polygon imposes no lateral-distance stop. Outside it, a retained 1.25 m surface cover prevents a new surface opening.
+- Underground candidates require 7.2 m working clearance. Planned cab driving samples the actual floor below retained roofs, rejects overhead obstruction, and deploys on a stable graded support plane. Chase and High view both remain below cover. The player drives down the approach and deploys to bring fresh rock within reach; the machine never teleports to it.
+- Only compatible new quarry columns compact: same centre/radius/supports, overlapping vertical spans and a deeper containing graded floor. Legacy/manual cuts and fall replay ordering remain intact. Compaction awards no material. Sector native floors extend for deeper cuts without removing prior paid air. Legacy 256-cut capacity remains; compact quarry columns have their own bounded256-column allowance per sector.
+- Existing surface depletion keys and aliases remain authoritative. Deeper 10 m strata use finite 12×12 m reserves of 360 units, matching 1440 m³ at 4 m³ per unit. Every completed item consumes its actual workface reserve. Replaying cuts, editing the boundary and reload cannot manufacture stock.
+- Saved plans carry versioned geology registration; frame changes rotate headings and graded saved-air deductions, and raster seam copies stay near the machine. Ordinary legacy quarry/tunnel orders retain their previous behavior.
+
+## Acceptance and evidence
+
+Claim: a player can configure a predictable sloped quarry, recover safely from editor errors, and drive/deploy lower to resume real work outside the surface polygon while retaining the original order and measured-material accounting.
+
+Prepared fixtures are explicitly engineering setups, not funded fresh-save progression or throughput comparisons. Flat Mars patches, seeded power/rigs and the finished CSG approach bypass construction costs. The approach consists of real graded CSG columns, with no inventory reward for setup. After setup, descent uses actual W/brake and Deploy controls; subsequent new cuts use real-time powered production. The editor test separately injects one failed save to exercise recovery. No live Ashbox player save is used.
+
+Candidate: worker integration b21ec6bc, including local main cc0242e8, worktree `codex/sloped-quarry`. Final evidence stays outside Git under `/tmp/sloped-quarry-worker-final` and `/tmp/sloped-quarry-worker-high`, with per-state PNG/DOM inventories, segmented input counts, exact saved-state comparisons and drive measurements. Earlier `/tmp/sloped-quarry-game-r3`, `-r4`, and editor correction trials retain failed runs and are comparison evidence only. `/tmp/sloped-quarry-final-r4` records the repaired UI before worker integration.
+
+The editor path covers paused → configure → enabled, invalid crossing → Undo/Redo, keyboard corner deletion/restoration, focus containment, Cancel, failed command → retry, exact reload, reopen and real terrain work. The cab path covers a 36 m physical descent to roughly 10 m below the starting surface, distinct covered camera views, stable lower deployment, unchanged plan/base and fresh measured cuts beyond the opening.
+
+Measured editor pointer segments: entry 1; optional Edit outline 1; Undo/Redo correction 3; Cancel 1; reopen plus rejected Start 2; successful retry 1. Two terrain drags and Tab/Shift+Tab/Delete/Undo/Redo keys are recorded separately. From an already selected Manage tab, ordinary setup is Dig boundary → Start quarry (2 commands), then inspector Close to return to play. Polygon gestures vary with the player's outline. Repeat opens the saved outline; it does not require rebuilding the boundary. There was no boundary/depth/yield control before this change. Drive remains a separate deliberate action because each deployment must fit actual terrain.
+
+## Verified candidate
+
+- `npm run check:types` passes; final log `/tmp/sloped-quarry-worker-types-final.log`.
+- 92 relevant checks pass, 2 opt-in checks skipped, across actual excavation, production/activity, bucket UI, graded floor navigation, deep reserves, conservation, worker jobs and legacy rough terrain. `/tmp/sloped-quarry-worker-core-final.log` includes the completed machine-generated approach: actual floor rays, track movement and stable deployment. Long-distance planner regressions retain further reachable cuts at 40/100/300 m beyond the original boundary. These pure checks are not a claim of a fully played 300 m journey.
+- The full pre-worker integration suite passed 445 files / 3099 tests, 2 skipped (`/tmp/sloped-quarry-combined-tests.log`). The release publisher reruns the complete suite on the submitted revision.
+- Worker-integrated gameplay: 8/8 checks passed, with no page errors and worker failed count 0. Prepared geometry also runs through real background jobs. Balanced 1280×800, touch 1024×768 and portrait 390×844 cover correction, one failed save, cancel, Escape/focus return, exact reload, actual powered work, physical descent and lower deployment outside the original opening. A separate actual High graphics run at 984×773 /DPR2 passed both scenarios (`/tmp/sloped-quarry-worker-high.log`); its state is distinct from the earlier inherited high-named project that still selected Balanced.
+- The lower-work fixture drives about 36 m and descends about 10 m; after deployment the worker removes fresh rock beyond the opening and retains the plan/base. Fractional measured removal stays rubble until 4 m³ is available. The original test initially stopped at a fixture entry lip, then exposed an actual declining-cover planning limit; both failures remain recorded. The generated-approach regression additionally exposed flat intermediate overcuts; keeping parallel graded floors fixes the actual produced ramp.
+- Independent UI review: **Pass**, game_ui_auditor, after reviewing worker integration b21ec6bc plus the final unstaged fixes, 8/8 worker gameplay checks, 2/2 actual High checks, 92 relevant tests, measured inputs and the inventory below. No remaining demonstrated UX blocker. Physical-device performance and an extended, entirely player-excavated descent are unverified.
+
+The three whys: boundary/depth/yield turn an unpredictable pit into a supply decision; direct corner editing and disclosed correction protect the next work order; manual Drive/Deploy earn their inputs by validating real terrain and reach. A spatial work order needs one Start command. A second Save/confirmation would add no decision.
+
+| Inventory row | Manage | Terrain editor | Cab / returned inspector |
+| --- | --- | --- | --- |
+| Text | 8-word purpose, one line | Estimate up to 2 lines; 11-word opening rule and 9-word cycle consequence explain different effects | Compact telemetry, Ground clear and measured cut feedback |
+| Button size | Dig boundary 132×44 | 44px handles/commands; Start 122×44 | 44px commands; larger held direction pads are a motor-control exception |
+| Stacks | One quarry command; existing recovery disclosed | Four occasional correction commands behind Edit outline | Spatial direction controls, Brake/Deploy pair |
+| Navigation | Four peer inspector tabs in one row | View/Cancel above; one primary Start below estimate | View/Cancel peers; Deploy primary |
+| Space | Entry above fold | Measured header/footer framing keeps all four handle centres hittable in portrait default, crossed outline and failed-save states; no toast over Start | Two distinct roof-safe views, controls reachable in portrait |
+| Noise/reuse | Existing inspector treatment and terrain glyph | ConstructionView, DroneControls, polygon draft, TouchActionGesture and shared focus helper; no parallel camera/input system | Existing cab and inspector, no additional driving menu |
+
+The first view remains machine/boundary → reachable floor grid → depth/yield → Start, with View/Cancel above. Redraw, Undo, Redo and Remove stay behind Edit outline. Existing inspector card density and full-row recovery styling remain separate pre-existing debt. Draft Undo never rewinds committed terrain.
