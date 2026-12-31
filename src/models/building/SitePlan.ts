@@ -370,7 +370,7 @@ export function quoteLine(
       const bp = BuildRegistry.getById(s.blueprintId);
       if (explicit) {
         const boxes: Obstacle[] = [];
-        addStructure(boxes, localSite(s, context.origin));
+        addStructure(boxes, localSite(s, context.origin), context.expanded?.(s.id));
         if (boxes.some((box) => conveyorIntersects(deck, box)))
           return 'Raise the belt or bend around ' + (bp?.name ?? 'the structure') + '.';
         continue;

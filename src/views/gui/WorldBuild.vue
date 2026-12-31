@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { floorExtension } from '@/models/building/FactoryLayout';
 import FloodlightAim from './FloodlightAim.vue';
 import { useFloodlightStore } from '@/stores/floodlightStore';
 import { floodlightPose } from '@/models/building/FloodlightModel';
@@ -182,6 +183,10 @@ function openSpatial(kind: 'factory' | 'resident' | 'features') {
 function leaveSpatial(index?: number) {
   spatialMode.value = undefined;
   initialBay.value = index;
+  if (index !== undefined && station.value) {
+    const draft = inspector.session(station.value.id).factory;
+    if (draft) { draft.index = index; draft.pose = undefined; }
+  }
   frame(station.value ? pinPosition(station.value) : undefined, 27);
   void nextTick(() => commandPanel.value?.scrollTo(0, 0));
 }
@@ -2772,6 +2777,7 @@ interface Gesture {
   moved: boolean;
 }
 let gesture: Gesture | undefined;
+let lastFactoryTap: { id: string; at: number } | undefined;
 function target(e: PointerEvent) {
   return document
     .elementFromPoint(e.clientX, e.clientY)
@@ -3257,7 +3263,13 @@ function up(e: PointerEvent, cancel = false) {
         : undefined);
     const line = id && layoutLines.value.find((l) => l.id === id);
     if (line) edit(line);
-    else inspect(id);
+    else {
+      const double = id && lastFactoryTap?.id === id && performance.now() - lastFactoryTap.at < 450;
+      const factory = id && find(id)?.factoryLayout === 1;
+      inspect(id);
+      if (double && factory) { lastFactoryTap = undefined; openSpatial('factory'); }
+      else lastFactoryTap = factory && id ? { id, at: performance.now() } : undefined;
+    }
     return;
   }
   const picked = pickTarget(e, hit);
@@ -3390,7 +3402,9 @@ function workingWidth() {
   // The hidden command panel shares the catalog's inset, even during fly-in and drag.
   return (panel.getBoundingClientRect().left - 12) / innerWidth;
 }
-watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview], resize, { flush: 'post' });
+watch([mode, floorOpen, marketOpen, flowOpen, colonyOverview,
+  () => station.value?.factoryLayout === 1 ? production.data.units[station.value.id]?.expanded : undefined,
+], resize, { flush: 'post' });
 let resetMenuLens: (() => void) | undefined;
 function frameMenu() {
   resetMenuLens?.();
@@ -3437,7 +3451,7 @@ function resize() {
     const site = station.value;
     const size =
       spatialMode.value === 'factory'
-        ? 16
+        ? 16 + 2 * floorExtension(production.data.units[site.id]?.expanded)
         : residentSite.value
           ? site.floorPlan
             ? planRadius(site.floorPlan) * 3
@@ -4075,6 +4089,12 @@ onBeforeUnmount(() => {
         <button :aria-pressed="mode === 'inspect'" :disabled="locked" @click="inspect()">
           <WorldBuildIcon name="manage" />Manage
         </button>
+        <button v-if="station?.factoryLayout === 1" class="factory-layout-action"
+          data-testid="open-factory-routing" aria-label="Factory layout" title="Factory layout"
+          :aria-pressed="spatialMode === 'factory'" :disabled="locked"
+          @click="spatialMode === 'factory' ? leaveSpatial() : openSpatial('factory')">
+          <WorldBuildIcon name="factoryFloor" />
+        </button>
         <button
           :aria-pressed="marketOpen || (mode === 'structure' && blueprint !== padId)"
           :disabled="locked"
@@ -4467,6 +4487,7 @@ onBeforeUnmount(() => {
           :surface="surfaceElement"
           :focus="entry.focusId === station.id ? entry.floorBelt : undefined"
           @back="leaveSpatial"
+          @route="(item, inbound) => connect('belt', !inbound, item)"
         />
         <section v-else-if="receipt && station" class="site-receipt" data-testid="site-receipt">
           <div class="receipt-heading">
@@ -4530,17 +4551,7 @@ onBeforeUnmount(() => {
               @repeat="repeatSite"
             />
           </template>
-          <template #spatial>
-            <button
-              v-if="station.factoryLayout === 1"
-              class="primary"
-              data-testid="open-factory-routing"
-              :disabled="!production.data.units[station.id]?.bays?.some(Boolean)"
-              @click="openSpatial('factory')"
-            >
-              <WorldBuildIcon name="belt" />Route belts in 3D
-            </button>
-          </template>
+
           <template #connections>
             <BranchControls
               v-for="group in forks"
@@ -6876,7 +6887,7 @@ footer :deep(.row + .row),
     font-size: 13px;
     padding: 5px 8px;
   }
-  .primary-toolbar > button :deep(.build-icon) {
+  .primary-toolbar > button:not(.factory-layout-action) :deep(.build-icon) {
     display: none;
   }
   .tools-menu {
@@ -6947,4 +6958,8 @@ footer :deep(.row + .row),
     display: none;
   }
 }
+</style>
+
+<style scoped>
+.world-toolbar .primary-toolbar .factory-layout-action { min-width: 44px; width: 44px; padding-inline: 10px; }
 </style>

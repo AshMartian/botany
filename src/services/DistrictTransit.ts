@@ -653,7 +653,7 @@ export function startDistrictTransit(scene: Scene) {
     if (!nodes.length && !network) return;
     const plans = toRaw(production.data.transitPlans) ?? [];
     const utilities = toRaw(production.data.lines) ?? [];
-    const expanded = (id: string) => !!production.data.units[id]?.expanded;
+    const expanded = (id: string) => production.data.units[id]?.expanded ?? false;
     const stamp =
       JSON.stringify(utilities.map((l) => [l.kind, l.from, l.fromPort, l.to, l.toPort, l.bends])) +
       JSON.stringify(plans) +

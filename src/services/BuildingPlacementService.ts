@@ -1,3 +1,4 @@
+import { factoryFootprint } from '@/models/building/FactoryLayout';
 import { type RoomOwner } from '@/services/shared/SharedActions';
 import { conveyorSites } from '@/models/machines/ConveyorNetwork';
 import { moveCost, moveIssue } from '@/models/machines/Relocation';
@@ -93,7 +94,10 @@ export function historyPlacementIssue(site: PlacedBuildingData): string {
 const MAX_CAMERA_RAY_DISTANCE = 35;
 const MIN_PLAYER_PLACEMENT_DIST = 2.0;
 export const MAX_PLAYER_PLACEMENT_DIST = 14.0;
-export const placementReach = (b: IBuildObject) => (b.floorPlan ? 18 : MAX_PLAYER_PLACEMENT_DIST);
+export const placementReach = (b: IBuildObject) => b.floorPlan ? 18
+  : b.id === 'industrial_factory_01' && b.previewFactoryExpansion
+    ? Math.max(MAX_PLAYER_PLACEMENT_DIST, (b.footprintRadius ?? 6.3) + 8)
+    : MAX_PLAYER_PLACEMENT_DIST;
 const RAYCAST_THROTTLE_MS = 50; // Fallback throttle when TerrainManager is unavailable
 const CAMERA_POS_EPSILON_SQ = 1e-5;
 const CAMERA_DIR_EPSILON_SQ = 1e-6;
@@ -345,12 +349,13 @@ export default class BuildingPlacementService {
       return 'Site changed. Reopen Manage.';
     const ground = window.terrainManager?.sampleHeightAtEngine(x, z);
     if (!player || !ground || !Number.isFinite(ground.y)) return 'Return to the construction site';
-    const radius = workRadius(site);
+    const shape = site.factoryLayout === 1 ? factoryFootprint(useProductionStore().data.units[site.id]?.expanded) : site.foundationFootprint;
+    const radius = site.factoryLayout === 1 && shape ? Math.hypot(shape.width, shape.depth) / 2 : workRadius(site);
     const bp = {
       ...source,
       footprintRadius: radius,
       floorPlan: site.floorPlan,
-      foundationFootprint: site.foundationFootprint,
+      foundationFootprint: shape,
     };
     const distance = Math.hypot(x - player.x, z - player.z);
     if (distance > placementReach(bp)) return 'Move closer to the construction site';
@@ -1134,7 +1139,7 @@ export default class BuildingPlacementService {
         });
       const decks = candidate.length
         ? conveyorLayouts(endpoints, lines, {
-            expanded: (id) => useProductionStore().data.units[id]?.expanded === true,
+            expanded: (id) => useProductionStore().data.units[id]?.expanded ?? false,
             ground: (x, z) => window.terrainManager?.sampleHeightAtEngine(x, z)?.y,
           })
         : undefined;

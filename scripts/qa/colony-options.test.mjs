@@ -33,3 +33,15 @@ test('bad target/profile and one-sided continuations fail before opening a brows
     colonyBrowserOptions({}, { resume: 'save.json', 'prior-report': 'report.json' })
   );
 });
+
+test('local source previews are explicit and cannot bypass public release identity checks', () => {
+  assert.equal(
+    colonyBrowserOptions({}, { 'dev-url': 'http://127.0.0.1:4913' }).devUrl.port,
+    '4913'
+  );
+  for (const address of ['https://127.0.0.1:4913', 'http://example.com', 'http://u:p@localhost'])
+    assert.throws(() => colonyBrowserOptions({}, { 'dev-url': address }));
+  assert.throws(() =>
+    colonyBrowserOptions({}, { 'dev-url': 'http://localhost', url: 'https://example.com' })
+  );
+});
