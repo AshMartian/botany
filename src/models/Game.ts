@@ -240,15 +240,15 @@ export default class Game {
     this.buildingWatcher = watch(
       () => [...buildingStore.placedBuildings],
       (newBuildings, oldBuildings) => {
-        // The room hydrator owns model loading, including delayed legacy
-        // structures. A second writable spawn could supersede its token.
-        if (!oldBuildings || gameSaves().roomRevision !== undefined) return;
+        if (!oldBuildings) return;
 
         const newlyAdded = newBuildings.filter(
           (newB) => !oldBuildings.some((oldB) => oldB.id === newB.id)
         );
 
-        if (newlyAdded.length > 0) {
+        // Room hydration owns read-only spawning. Local undo and dismantle can
+        // remove an ID before hydration sees it, so still clean up removals.
+        if (newlyAdded.length > 0 && gameSaves().roomRevision === undefined) {
           console.log(`[Watcher] Detected ${newlyAdded.length} new buildings to spawn.`);
           newlyAdded.forEach((buildingData) => {
             BuildingSpawnService.spawnSingleBuilding(this.scene!, buildingStore, buildingData);

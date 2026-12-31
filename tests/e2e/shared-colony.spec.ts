@@ -365,6 +365,139 @@ test('two independent players share paid structures, finite stock, terrain and r
   }
 });
 
+test('the initiating player keeps a rejected depot and clears its meshes and collisions on undo or dismantle', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  // Flat terrain keeps the paid build independent of any earthworks.
+  const raw = Buffer.alloc(128 * 128 * 2);
+  for (let i = 0; i < 128 * 128; i++) raw.writeUInt16LE(32768, 2 * i);
+  await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
+    route.fulfill({ body: raw, contentType: 'application/octet-stream' })
+  );
+  await page.goto('/');
+  await page.getByRole('button', { name: /play with friends/i }).click();
+  await page
+    .getByRole('button', { name: 'Create colony', exact: true })
+    .click({ noWaitAfter: true });
+  await page.waitForURL(/colony=/, { waitUntil: 'domcontentloaded' });
+  await ready(page);
+  await fundDesign(page, 'storage_depot_01');
+  await page.locator('#canvas').focus();
+  await page.keyboard.press('KeyN');
+  await chooseStructure(page, 'storage_depot_01');
+  await surfaceClick(page, 420, 420);
+  await page.getByTestId('world-place').click();
+  await expect.poll(async () => (await state(page)).sites.length).toBe(1);
+  const id = (await state(page)).sites[0].id;
+
+  let reject = false;
+  await page.route('**/api/colonies/*/commit', (route) => {
+    const { patches } = route.request().postDataJSON();
+    if (
+      reject &&
+      patches.some((p: any) => p.store === 'placed-structures' && p.key === id && p.delete)
+    ) {
+      reject = false;
+      return route.fulfill({ status: 409, json: { rejected: true, error: 'Fixture refusal' } });
+    }
+    return route.continue();
+  });
+  for (const operation of ['undo', 'dismantle'] as const) {
+    if (operation === 'dismantle') await page.getByTestId('construction-redo').click();
+    await page.waitForFunction(
+      (id) =>
+        (window as any).collisions.listCollisions.some(
+          (mesh: any) => mesh.metadata?.buildingId === id
+        ),
+      id
+    );
+    // Babylon clears metadata during disposal. Keep the original references
+    // to catch stale collisions even after they lose their building ID.
+    await page.evaluate(async (id) => {
+      const w = window as any;
+      const load = (path: string) => import(/* @vite-ignore */ path);
+      const { gameSaves, buildingSchema } = await load('/src/services/GameSaves.ts');
+      const belongs = (mesh: any) => mesh.metadata?.buildingId === id;
+      const root = w.scene.transformNodes.find(belongs);
+      const meshes = w.scene.meshes.filter(belongs);
+      const collisions = w.collisions.listCollisions.filter(belongs);
+      w.qaDepot = async () => ({
+        roots: w.scene.transformNodes.filter(belongs).length,
+        liveRoot: !root.isDisposed(),
+        paid:
+          (await gameSaves().database(buildingSchema).get('placed-structures', id))
+            ?.paidMaterials ?? null,
+        visible: meshes.filter(
+          (mesh: any) =>
+            !mesh.isDisposed() && mesh.isEnabled() && mesh.isVisible && mesh.getTotalVertices() > 0
+        ).length,
+        originalMeshes: meshes.filter((mesh: any) => w.scene.meshes.includes(mesh)).length,
+        originalCollisions: collisions.filter((mesh: any) =>
+          w.collisions.listCollisions.includes(mesh)
+        ).length,
+        live: meshes.filter((mesh: any) => !mesh.isDisposed()).length,
+        meshes: w.scene.meshes.filter(belongs).length,
+        collisions: w.collisions.listCollisions.filter(belongs).length,
+      });
+    }, id);
+    const inspect = () => page.evaluate(() => (window as any).qaDepot());
+    const paid = await state(page);
+    const before = await inspect();
+    console.log(operation, 'before', before);
+    expect(before.paid).toEqual({ Iron: 2, Regolith: 2 });
+    expect(before.roots).toBe(1);
+    expect(before.liveRoot).toBe(true);
+    expect(before.visible).toBeGreaterThan(0);
+    expect(before.collisions).toBeGreaterThan(0);
+    expect(before.originalMeshes).toBe(before.meshes);
+    expect(before.originalCollisions).toBe(before.collisions);
+    const remove = () =>
+      page.evaluate(
+        async ({ id, operation }) => {
+          const load = (path: string) => import(/* @vite-ignore */ path);
+          if (operation === 'undo')
+            return (await load('/src/stores/buildingStore.ts'))
+              .useBuildingStore()
+              .undoConstruction();
+          return (await load('/src/stores/recoveryStore.ts')).useRecoveryStore().dismantle(id);
+        },
+        { id, operation }
+      );
+    reject = true;
+    await expect(remove()).rejects.toThrow(/Fixture refusal/);
+    expect(reject).toBe(false);
+    const retained = await state(page);
+    expect(retained.sites).toEqual(paid.sites);
+    expect(retained.items).toEqual(paid.items);
+    expect(retained.production.recovery).toEqual(paid.production.recovery);
+    const rejected = await inspect();
+    console.log(operation, 'rejected', rejected);
+    expect(rejected).toEqual(before);
+    await captureUi(page, info, operation + '-rejected');
+
+    if (operation === 'undo') await page.getByTestId('construction-undo').click();
+    else expect(await remove()).toBe(true);
+    await expect.poll(async () => (await state(page)).sites).toEqual([]);
+    const after = await inspect();
+    console.log(operation, 'accepted', after);
+    await captureUi(page, info, operation + '-accepted');
+    expect(after).toEqual({
+      roots: 0,
+      liveRoot: false,
+      paid: null,
+      visible: 0,
+      originalMeshes: 0,
+      originalCollisions: 0,
+      live: 0,
+      meshes: 0,
+      collisions: 0,
+    });
+  }
+  expect(errors).toEqual([]);
+});
+
 test('touch entry rejects an unknown code and keeps correction and Back available', async ({
   browser,
   baseURL,
