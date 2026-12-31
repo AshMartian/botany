@@ -222,12 +222,19 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
     const gap = MAX_THRUST_CREDIT - credit;
     let debit = 0;
     reserving = state
-      .write((ship) => {
-        if (ship.refuelPending || !ship.anchor || ship.fuel <= 0) return false;
-        debit = Math.min(gap, ship.fuel);
-        ship.fuel -= debit;
-        ship.airborne = true;
-      }, current)
+      .write(
+        (ship) => {
+          if (ship.refuelPending || !ship.anchor || ship.fuel <= 0) return false;
+          debit = Math.min(gap, ship.fuel);
+          ship.fuel -= debit;
+          ship.airborne = true;
+        },
+        current,
+        () =>
+          state.landed
+            ? 'Thrust unavailable. Free storage, exit and reboard.'
+            : 'Thrust unavailable. Coast to touchdown, free storage and reboard.'
+      )
       .then((ok) => {
         if (!current()) return false;
         if (ok) {
@@ -711,6 +718,15 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
           ship.refuelPending = null;
           return;
         }
+        const actor = foot();
+        if (
+          !actor ||
+          !ship.anchor ||
+          !state.landed ||
+          state.piloting ||
+          !(Vector3.Distance(actor.position, position(ship.anchor)) < 17)
+        )
+          throw Error('Refuel beside the landed ship.');
         if (pending || ship.fuel >= 1 - 1e-8) throw Error('Propellant tank is full.');
         for (const [id, amount] of [
           ['methane', 1],
@@ -802,7 +818,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       avatar()?.setEnabled(false);
       try {
         const transferred = await window.game?.teleportToVirtualPosition(
-          new Vector3(point.x, 0, point.z)
+          new Vector3(point.x, 0, point.z),
+          current
         );
         if (!current()) return false;
         if (!transferred) {
@@ -988,34 +1005,39 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       }
       const cost = handle.quote(WorldManager.toGlobal(target));
       if (!canPower(cost)) return false;
-      if (!(await settleFlight(cost)) || !current()) return false;
-      state.landingTarget = WorldManager.toGlobal(target);
-      state.landed = false;
-      return withFlight(
-        async (camera) => {
-          const departure = state.anchor ? position(state.anchor) : null;
-          if (departure && Math.hypot(departure.x - target.x, departure.z - target.z) < 200) {
-            phase('Pioneer rendezvous', 'Autonomous departure · hold clear of the landing zone');
-            frame(camera, departure);
-            await animate(0.8, (t) => {
-              ship.setHatch(1 - t);
-              ship.setLanding(1 - t);
-            });
-            await animate(2, (t) => {
-              ship.root.position.copyFrom(departure.add(new Vector3(0, smooth(t) * 65, 0)));
-              ship.setThrust(0.85);
-              camera.setTarget(ship.root.position.add(new Vector3(0, 4, 0)));
-            });
-          }
-          // Persist before committing a new location. A full disk leaves the old ship in place.
-          if (!current() || !(await saveLanding(target)) || !current()) return false;
-          phase('Pioneer inbound', 'Autonomous rendezvous · landing beside Terra A');
-          await descend(target, camera, false);
-          return true;
-        },
-        undefined,
-        false
-      );
+      const finish = client.trackAction();
+      try {
+        if (!(await settleFlight(cost)) || !current()) return false;
+        state.landingTarget = WorldManager.toGlobal(target);
+        state.landed = false;
+        return await withFlight(
+          async (camera) => {
+            const departure = state.anchor ? position(state.anchor) : null;
+            if (departure && Math.hypot(departure.x - target.x, departure.z - target.z) < 200) {
+              phase('Pioneer rendezvous', 'Autonomous departure · hold clear of the landing zone');
+              frame(camera, departure);
+              await animate(0.8, (t) => {
+                ship.setHatch(1 - t);
+                ship.setLanding(1 - t);
+              });
+              await animate(2, (t) => {
+                ship.root.position.copyFrom(departure.add(new Vector3(0, smooth(t) * 65, 0)));
+                ship.setThrust(0.85);
+                camera.setTarget(ship.root.position.add(new Vector3(0, 4, 0)));
+              });
+            }
+            // Persist before committing a new location. A full disk leaves the old ship in place.
+            if (!current() || !(await saveLanding(target)) || !current()) return false;
+            phase('Pioneer inbound', 'Autonomous rendezvous · landing beside Terra A');
+            await descend(target, camera, false);
+            return true;
+          },
+          undefined,
+          false
+        );
+      } finally {
+        finish();
+      }
     },
     async travel(point) {
       if (state.busy || !current()) return false;
@@ -1063,7 +1085,8 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
         let transferred = false;
         try {
           transferred = await window.game!.teleportToVirtualPosition(
-            new Vector3(point.x, 0, point.z)
+            new Vector3(point.x, 0, point.z),
+            current
           );
         } catch {
           if (!current()) return false;
@@ -1080,7 +1103,7 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
               : 'Destination terrain could not be loaded. Try another waypoint.');
           let returned = false;
           try {
-            returned = await window.game!.teleportToVirtualPosition(original);
+            returned = await window.game!.teleportToVirtualPosition(original, current);
           } catch {
             /* Keep the recovery message below. */
           }
@@ -1135,7 +1158,10 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
             'No clear landing site nearby. Move onto open, level ground and summon the ship.';
       } else if (state.airborne) {
         const anchor = state.anchor;
-        const returned = await game?.teleportToVirtualPosition(new Vector3(anchor.x, 0, anchor.z));
+        const returned = await game?.teleportToVirtualPosition(
+          new Vector3(anchor.x, 0, anchor.z),
+          current
+        );
         if (!current()) return;
         if (
           !returned ||

@@ -203,3 +203,24 @@ it('does not enable controls on a replacement mission after delayed position per
     window.playerController = original;
   }
 });
+
+it.each(['actor', 'service'])(
+  'rejects an in-progress teleport when the %s changes on the same terrain',
+  async (kind) => {
+    let resolve!: (value: null) => void;
+    const gate = new Promise<null>((resume) => {
+      resolve = resume;
+    });
+    terrain.loadChunk.mockImplementationOnce(() => gate);
+    const saving = vi.spyOn(spawner, 'savePlayerPosition');
+    let owned = true;
+    const attempt = spawner.teleportToVirtualPosition(new Vector3(500, 0, 600), () => owned);
+    await vi.waitFor(() => expect(terrain.loadChunk).toHaveBeenCalled());
+    if (kind === 'actor') usePlayerStore().setPlayerId('replacement');
+    else owned = false;
+    resolve(null);
+    expect(await attempt).toBe(false);
+    expect(saving).not.toHaveBeenCalled();
+    expect(window.miniMap!.show).not.toHaveBeenCalled();
+  }
+);

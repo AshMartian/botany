@@ -14,7 +14,7 @@
         <WorldBuildIcon name="grid" />
         Favorites ({{ favorites.length }})
       </button>
-      <button :disabled="!history.length" @click="undo">
+      <button :disabled="!history.length || !!pending" @click="undo">
         <WorldBuildIcon name="undo" />
         Undo
       </button>
@@ -271,7 +271,7 @@
           :placeholder="suggested"
           @change.stop
         />
-        <button>
+        <button :disabled="savingFavorite">
           <WorldBuildIcon name="star" />
           {{ duplicate ? 'Update favorite' : 'Save favorite' }}
         </button>
@@ -291,6 +291,7 @@
         <button
           :aria-label="'Remove ' + item.name"
           title="Remove favorite"
+          :disabled="savingFavorite"
           @click="removeFavorite(item)"
         >
           <WorldBuildIcon name="remove" />
@@ -644,40 +645,52 @@ const history = ref<Frame[]>([]);
 function matches(frame: Frame) {
   return (Object.keys(frame) as (keyof Frame)[]).every((key) => d[key] === frame[key]);
 }
+let revision = 0;
+const latest = new Map<keyof Frame, number>();
+const pending = ref(0);
 function commit() {
   if (matches(current)) return;
-  const previous = current;
-  history.value.push(previous);
-  if (history.value.length > 25) history.value.shift();
+  const before = current;
   current = fittedFrame(d, store.equipment);
   status.value = '';
-  void saveFrame(previous, current);
+  void saveFrame(before, current);
 }
 function undo() {
-  const previous = history.value.pop();
-  if (!previous) return;
+  const previous = history.value.at(-1);
+  if (!previous || pending.value) return;
   const before = current;
-  current = previous;
-  Object.assign(d, previous);
+  current = { ...previous };
+  Object.assign(d, current);
   void saveFrame(before, current, true);
 }
-const pending = ref(0);
 async function saveFrame(before: Frame, next: Frame, undo = false) {
   const changed = (Object.keys(next) as (keyof Frame)[]).filter((key) => before[key] !== next[key]);
+  const request = ++revision;
+  for (const key of changed) latest.set(key, request);
+  let confirmed: Frame | undefined;
   pending.value++;
   const ok = await store.edit((data) => {
+    // Queue order matters. A preceding preview might never have been committed.
+    confirmed = fittedFrame(data, store.equipment);
     for (const key of changed) Reflect.set(data, key, next[key]);
   });
   pending.value--;
-  if (!ok) {
-    for (const key of changed)
-      if (d[key] === next[key]) {
-        Reflect.set(d, key, store.data[key]);
-        Reflect.set(current, key, store.data[key]);
-      }
-    history.value = [];
-    status.value = 'Design not saved. Try again.';
-  } else if (undo) status.value = 'Last design change undone.';
+  if (store.preview !== d) return;
+  if (ok && confirmed) {
+    if (undo) history.value.pop();
+    else {
+      history.value.push(confirmed);
+      if (history.value.length > 25) history.value.shift();
+    }
+    if (undo && revision === request) status.value = 'Last design change undone.';
+    return;
+  }
+  for (const key of changed)
+    if (latest.get(key) === request && d[key] === next[key]) {
+      Reflect.set(d, key, store.data[key]);
+      Reflect.set(current, key, store.data[key]);
+    }
+  if (revision === request) status.value = 'Design not saved. Try again.';
 }
 function apply(frame: Frame) {
   Object.assign(d, frame);
@@ -729,6 +742,7 @@ async function persist(title: string, frame?: Frame) {
   }
 }
 async function saveFavorite(quick: boolean) {
+  if (savingFavorite.value) return;
   const title = quick ? suggested.value : name.value.trim() || suggested.value;
   const existing = quick ? undefined : duplicate.value;
   if (existing && !window.confirm('Replace “' + existing.name + '” with the current design?'))
@@ -752,6 +766,7 @@ function loadFavorite(item: Favorite) {
     (matches(item.frame) ? '' : ' Locked modules use standard parts.');
 }
 async function removeFavorite(item: Favorite) {
+  if (savingFavorite.value) return;
   if (window.confirm('Remove “' + item.name + '” from Favorites?') && (await persist(item.name))) {
     status.value = 'Removed ' + item.name + ' from Favorites.';
   }

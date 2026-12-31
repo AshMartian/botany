@@ -17,7 +17,9 @@
     </div>
     <div class="mission-card" v-else>
       <p v-if="!shared" class="mission-eyebrow">TERRAFORM TOGETHER / MISSION CONTROL</p>
-      <h1 id="mission-menu-title" :class="{ 'shared-title': shared }">{{ shared ? 'Shared colony' : 'A new world, together.' }}</h1>
+      <h1 id="mission-menu-title" :class="{ 'shared-title': shared }">
+        {{ shared ? 'Shared colony' : 'A new world, together.' }}
+      </h1>
       <SharedColonyInfo v-if="shared" />
       <p v-else>Survey the surface. Build your network. Bring Mars to life.</p>
       <button class="atlas-link" @click="openAtlas">
@@ -64,7 +66,7 @@ import { sharedStatus } from '@/services/shared/SharedClient';
 const shared = sharedActive();
 import { usePerformanceStore } from '@/stores/performanceStore';
 import MachineControls from './MachineControls.vue';
-import { ref, watch, nextTick } from 'vue';
+import { ref, watch, nextTick, onBeforeUnmount } from 'vue';
 import SettingsPage from '../SettingsPage.vue';
 import { useAppStore } from '@/stores/appStore';
 import { useGuidanceStore } from '@/stores/guidanceStore';
@@ -89,6 +91,13 @@ watch(
   },
   { immediate: true }
 );
+let exitGeneration = 0;
+function cancelExit() {
+  exitGeneration++;
+  failure.value = false;
+}
+watch([() => app.menuOpen, settings, controls], cancelExit, { flush: 'sync' });
+onBeforeUnmount(cancelExit);
 const performance = usePerformanceStore();
 function closeSettings() {
   settings.value = false;
@@ -107,20 +116,21 @@ function openJournal(): void {
 }
 async function exit() {
   if (saving.value) return;
+  const generation = ++exitGeneration;
   saving.value = true;
   failure.value = false;
   try {
     await checkpoint(props.savePosition);
   } catch {
-    failure.value = true;
+    if (generation === exitGeneration) failure.value = true;
     return;
   } finally {
     saving.value = false;
   }
-  if (!app.menuOpen) return;
+  if (generation !== exitGeneration || !app.menuOpen) return;
   if (shared) {
     const url = new URL(location.href);
-    for (const key of ['colony','crew','play']) url.searchParams.delete(key);
+    for (const key of ['colony', 'crew', 'play']) url.searchParams.delete(key);
     location.assign(url.href);
     return;
   }
@@ -129,7 +139,10 @@ async function exit() {
 }
 </script>
 <style scoped>
-.shared-title { font-size:18px; margin:0 0 8px; }
+.shared-title {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
 .mission-menu {
   text-transform: none;
   letter-spacing: normal;

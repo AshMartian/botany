@@ -107,6 +107,9 @@ it('changes a controller binding only after selection, preserving shortcut swaps
     expect(assign).toHaveBeenCalledExactlyOnceWith('key', 'E', 'F');
     expect(controls.bindings.key).toMatchObject({ E: 'F', F: 'E' });
     expect(gameKey).not.toHaveBeenCalled();
+    // The shared picker stays busy until the shortcut swap commits.
+    await vi.waitFor(() => expect(controls.saving).toBe(0));
+    expect(savedRecord('terraform.machine-controls.v1').key).toMatchObject({ E: 'F', F: 'E' });
     await choose(view, 'Toggle standby gamepad', 'RB');
     expect(controls.bindings.pad.Power).toBe('RB');
     expect(

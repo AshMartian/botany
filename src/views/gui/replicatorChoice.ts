@@ -15,7 +15,9 @@ function key(site: Site) {
 export async function rememberRecipe(site: Site, live: string | undefined, recipe: string) {
   if (site.blueprintId !== 'replicator_01') return;
   try {
-    await saveRecord(key(site),{live,recipe});
+    const prior = savedRecord(key(site));
+    if (prior?.live === live && prior?.recipe === recipe) return true;
+    await saveRecord(key(site), { live, recipe });
     return true;
   } catch {
     return false;

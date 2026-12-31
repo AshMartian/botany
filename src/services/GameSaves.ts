@@ -1,3 +1,4 @@
+import { sharedActive } from './shared/WorldScope';
 import { resetRecords } from './GameRecords';
 import { createSaveClient, type SaveClient, type SaveSchema, type SaveTransaction } from './saves';
 
@@ -22,6 +23,7 @@ export const terrainSchema: SaveSchema = {
 
 let client: SaveClient | undefined;
 export function gameSaves() {
+  if (sharedActive()) throw Error('Shared saves require a room-scoped worker.');
   return (client ??= createSaveClient());
 }
 

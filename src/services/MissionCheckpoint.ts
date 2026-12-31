@@ -10,6 +10,7 @@ export async function checkpoint(savePosition: () => Promise<void> | void) {
   const client = gameSaves();
   const colony = useColonyStore(),
     playtest = usePlaytestStore();
+  const resume = playtest.pauseSamples();
   try {
     await savePosition();
     await playtest.drainSamples();
@@ -22,5 +23,7 @@ export async function checkpoint(savePosition: () => Promise<void> | void) {
   } catch (error) {
     retries.set(client, client.checkpointRetry());
     throw error;
+  } finally {
+    resume();
   }
 }

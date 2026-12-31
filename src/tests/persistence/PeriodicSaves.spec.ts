@@ -8,7 +8,7 @@ import { useAppStore } from '@/stores/appStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { usePlaytestStore } from '@/stores/playtestStore';
 import { useProductionStore } from '@/stores/productionStore';
-import { freshStorage } from './gameStorage';
+import { freshStorage, failRecord } from './gameStorage';
 
 freshStorage();
 
@@ -147,3 +147,70 @@ it('keeps one position sample behind a slow save and checkpoints the latest owne
   expect((await db.readJSON('playerGlobalPosition')).position).toEqual(location);
   expect(player.globalPosition).toEqual(location);
 }, 120000);
+
+it('drains all coalesced observations when stopped before the first reply', async () => {
+  setActivePinia(createPinia());
+  const playtest = usePlaytestStore(),
+    db = gameSaves().database(inventorySchema);
+  let dispose!: () => void, release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const blocker = db.transaction(() => gate);
+  startOnboarding({
+    onDisposeObservable: {
+      addOnce(fn: () => void) {
+        dispose = fn;
+      },
+    },
+  } as never);
+  for (let i = 0; i < 45; i++) playtest.tick(1, true);
+  dispose();
+  release();
+  await blocker;
+  await gameSaves().flush();
+  expect((await db.readJSON('terraform-playtest-v1')).foregroundSeconds).toBe(45);
+});
+
+it('pauses admission during the last delayed drain and resumes on continued play', async () => {
+  setActivePinia(createPinia());
+  const playtest = usePlaytestStore();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const persist = playtest.persist;
+  let calls = 0;
+  vi.spyOn(playtest, 'persist').mockImplementation(async (...args) => {
+    if (++calls === 2) await gate;
+    return persist(...args);
+  });
+  playtest.tick(1, true);
+  playtest.tick(3, true);
+  const saving = checkpoint(() => undefined);
+  await vi.waitFor(() => expect(calls).toBe(2));
+  for (let i = 0; i < 20; i++) playtest.tick(1, true);
+  release();
+  await saving;
+  expect(playtest.record?.foregroundSeconds).toBe(4);
+  await playtest.tick(1, true);
+  expect(playtest.record?.foregroundSeconds).toBe(5);
+});
+
+it.each([true, false])(
+  'restores only confirmed aborted intervals through checkpoint retry (create=%s)',
+  async (first) => {
+    setActivePinia(createPinia());
+    const store = usePlaytestStore(),
+      db = gameSaves().database(inventorySchema);
+    if (!first) await store.tick(1, true);
+    failRecord('terraform-playtest-v1');
+    const attempt = store.tick(2, true);
+    store.tick(3, true);
+    await expect(checkpoint(() => {})).rejects.toThrow();
+    expect(await attempt).toBe(false);
+    await checkpoint(() => {});
+    await checkpoint(() => {});
+    expect((await db.readJSON('terraform-playtest-v1')).foregroundSeconds).toBe(first ? 5 : 6);
+  }
+);

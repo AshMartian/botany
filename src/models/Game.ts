@@ -134,10 +134,10 @@ export default class Game {
     this.setupDebugKeys();
 
     window.game = {
-      teleportToVirtualPosition: (position: Vector3) =>
+      teleportToVirtualPosition: (position: Vector3, current = () => true) =>
         this.playerSpawner.teleportToVirtualPosition(
           position,
-          () => !this.disposed && currentGameInstance === this
+          () => !this.disposed && currentGameInstance === this && current()
         ),
       cleanup: () => this.cleanup(),
       savePosition: () => this.saveForUpdate(),

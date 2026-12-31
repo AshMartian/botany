@@ -185,6 +185,11 @@ const { chooseRecipe, pendingRecipe, recipeError } = useRecipePreference(
   }
 );
 
+function selectRecipe(value: string | number | boolean) {
+  if (recipe.value === String(value)) return;
+  recipe.value = String(value);
+  void chooseRecipe(recipe.value);
+}
 function savedRepeat(id: string) {
   return props.site.blueprintId === 'replicator_01'
     ? !!id && unit.value?.repeatRecipe === id
@@ -530,9 +535,9 @@ const pauseLabel = computed(
           <form class="order-form" @submit.prevent="schedule">
             <IconSelect
               class="recipe-field"
-              v-model="recipe"
+              :model-value="recipe"
               label="Automatic recipe"
-              @change="chooseRecipe(recipe)"
+              @update:model-value="selectRecipe"
               :busy="pendingRecipe"
               :options="
                 recipes.map((r) => ({

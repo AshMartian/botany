@@ -326,9 +326,9 @@
       </template>
       <form class="processor-order" v-if="processor" @submit.prevent="issueOrder(site.id, 'batch')">
         <IconSelect
-          v-model="recipeId"
+          :model-value="recipeId"
           label="Automatic recipe"
-          @change="selectRecipe"
+          @update:model-value="selectRecipe"
           :busy="pendingRecipe"
           :options="
             recipes.map((r) => ({
@@ -691,8 +691,9 @@ const { chooseRecipe, pendingRecipe, recipeError } = useRecipePreference(
     suggestFeed(value);
   }
 );
-function selectRecipe() {
-  if (!site.value) return;
+function selectRecipe(value: string | number | boolean) {
+  if (!site.value || String(value) === recipeId.value) return;
+  recipeId.value = String(value);
   draftEdited.value = true;
   if (replicator.value) repeat.value = unit.value?.repeatRecipe === recipeId.value;
   void chooseRecipe(recipeId.value);

@@ -149,15 +149,15 @@
           </div>
           <button v-if="!arrival" class="primary-action" @click="setWaypoint">
             {{
-              navigation.pending.waypoint
+              waypointTarget && navigation.pending.waypoint
                 ? 'Saving…'
-                : waypointSet && !navigation.errors.waypoint
+                : waypointSet
                   ? 'Waypoint saved ✓'
                   : 'Set waypoint'
             }}
           </button>
-          <small v-if="navigation.storageMessage" role="alert">{{
-            navigation.storageMessage
+          <small v-if="waypointTarget && navigation.errors.waypoint" role="alert">{{
+            navigation.errors.waypoint
           }}</small>
           <template v-if="arrival">
             <p class="risk" :class="risk" role="status">{{ riskText }}</p>
@@ -207,6 +207,10 @@
               step="1"
               v-model.number="seaLevel"
             />
+            <small v-if="navigation.pending.water" role="status">Saving…</small>
+            <small v-else-if="navigation.errors.water" role="alert">{{
+              navigation.errors.water
+            }}</small>
             <p class="help">Hypothetical sea level in terrain units.</p>
             <p v-if="!arrival" class="risk" :class="risk" role="status">{{ riskText }}</p>
             <p v-if="!arrival && height !== null" class="help">
@@ -621,6 +625,11 @@ const latitude = computed(() => {
 });
 const longitude = computed(
   () => `${((selected.value.x / WorldManager.WORLD_WIDTH) * 360).toFixed(2)}°E`
+);
+const waypointTarget = computed(
+  () =>
+    navigation.waypointTarget?.x === selected.value.x &&
+    navigation.waypointTarget?.z === selected.value.z
 );
 const waypointSet = computed(
   () => navigation.waypoint?.x === selected.value.x && navigation.waypoint?.z === selected.value.z

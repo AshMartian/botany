@@ -41,6 +41,7 @@ export const useNavigationStore = defineStore('navigation', {
     ...read(),
     request: { water: 0, waypoint: 0 },
     pending: { water: false, waypoint: false },
+    waypointTarget: null as MapPoint | null,
     errors: { water: '', waypoint: '' },
   }),
   getters: {
@@ -58,6 +59,8 @@ export const useNavigationStore = defineStore('navigation', {
       };
       const request = ++this.request[change];
       this.pending[change] = true;
+      this.errors[change] = '';
+      if (change === 'waypoint') this.waypointTarget = point;
       try {
         await updateRecord<typeof snapshot>(KEY, (previous) => {
           previous ??= {

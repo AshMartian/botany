@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { isGameplayInputBlocked } from '@/models/playerSelf/ControllerJoystick';
 import { useAppStore } from '@/stores/appStore';
 import { useBuildingStore } from '@/stores/buildingStore';
@@ -38,21 +38,26 @@ let timer = 0;
 let active: AbortController | undefined;
 let disposed = false;
 
+function cancelUnavailable() {
+  if (updating.value && (document.hidden || !available.value)) active?.abort();
+}
+watch(available, cancelUnavailable, { flush: 'sync' });
+
 async function check(apply = false) {
   if (disposed || document.hidden || updating.value || (active && !apply)) return;
   active?.abort();
   const request = new AbortController();
   active = request;
-  const timeout = window.setTimeout(() => request.abort(), 8000);
+  const timeout = window.setTimeout(() => request.abort('network-timeout'), 8000);
   updating.value = apply;
-  failure.value = false;
+  if (apply) failure.value = false;
   try {
     if (nativeRuntime) {
       const update = await checkNativeUpdate();
       if (request.signal.aborted) return;
       offer.value = update && update.version !== dismissed ? update.version : '';
       installed.value = update?.installed ?? false;
-      message.value = '';
+      if (!failure.value) message.value = '';
       if (!apply || !update || !available.value || document.hidden) return;
       clearTimeout(timeout);
       message.value = 'Saving…';
@@ -60,6 +65,7 @@ async function check(apply = false) {
         await checkpoint(props.savePosition);
         if (request.signal.aborted || disposed || !available.value || document.hidden) return;
       } catch {
+        if (request.signal.aborted || disposed) return;
         failure.value = true;
         message.value = 'Save failed';
         return;
@@ -72,6 +78,7 @@ async function check(apply = false) {
           installed.value = true;
         }
       } catch {
+        if (request.signal.aborted || disposed) return;
         failure.value = true;
         message.value = 'Update failed. Try again.';
         return;
@@ -88,6 +95,7 @@ async function check(apply = false) {
         await gameSaves().flush();
         if (disposed || request.signal.aborted || !available.value || document.hidden) return;
       } catch {
+        if (request.signal.aborted || disposed) return;
         failure.value = true;
         message.value = 'Save failed';
         return;
@@ -105,7 +113,7 @@ async function check(apply = false) {
     if (typeof revision !== 'string' || !revision) throw new Error();
     if (request.signal.aborted) return;
     offer.value = revision !== running && revision !== dismissed ? revision : '';
-    message.value = '';
+    if (!failure.value) message.value = '';
     if (!apply || !offer.value || !available.value || document.hidden) return;
     // The player explicitly chose to reload. Never navigate on a timer or focus event.
     try {
@@ -114,6 +122,7 @@ async function check(apply = false) {
       await checkpoint(props.savePosition);
       if (request.signal.aborted || disposed || !available.value || document.hidden) return;
     } catch {
+      if (request.signal.aborted || disposed) return;
       failure.value = true;
       message.value = 'Save failed';
       return;
@@ -122,7 +131,7 @@ async function check(apply = false) {
     next.searchParams.set('play', '1');
     location.replace(next.href);
   } catch {
-    if (apply) {
+    if (apply && (!request.signal.aborted || request.signal.reason === 'network-timeout')) {
       failure.value = true;
       message.value =
         nativeRuntime && installed.value ? 'Restart failed. Try again.' : 'Check connection';
@@ -131,6 +140,7 @@ async function check(apply = false) {
     clearTimeout(timeout);
     if (active === request) {
       active = undefined;
+      if (request.signal.aborted && !failure.value) message.value = '';
       updating.value = false;
     }
   }
@@ -164,6 +174,7 @@ onMounted(async () => {
   timer = window.setInterval(poll, 60000);
   window.addEventListener('online', poll);
   window.addEventListener('focus', poll);
+  document.addEventListener('visibilitychange', cancelUnavailable);
   document.addEventListener('visibilitychange', poll);
 });
 onBeforeUnmount(() => {
@@ -172,6 +183,7 @@ onBeforeUnmount(() => {
   active?.abort();
   window.removeEventListener('online', poll);
   window.removeEventListener('focus', poll);
+  document.removeEventListener('visibilitychange', cancelUnavailable);
   document.removeEventListener('visibilitychange', poll);
 });
 </script>

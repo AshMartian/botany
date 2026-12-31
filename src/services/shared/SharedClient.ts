@@ -173,6 +173,7 @@ export function withSharedMutation<T>(
   kind: 'action' | 'tick' = 'action'
 ): Promise<T> {
   if (!sharedActive()) return operation();
+  requireRoomWorker();
   if (worldScope.writing && phase === 'open')
     return trackSharedTask(Promise.resolve().then(operation));
   return enqueue(async () => {
@@ -239,7 +240,12 @@ export function withSharedMutation<T>(
     }
   });
 }
+// Temporary integration fence. Remove only with worker-scoped replica support.
+function requireRoomWorker() {
+  throw Error('Shared saves require a room-scoped worker.');
+}
 export async function connectColony(code?: string, name = 'Explorer') {
+  requireRoomWorker();
   const connection = crypto.randomUUID();
   const saved = code && localStorage.getItem(sessionKey(code));
   const response = await fetch(code ? `/api/colonies/${code}/join` : '/api/colonies', {

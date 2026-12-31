@@ -115,3 +115,31 @@ it('holds Update through pending actions and leaves the player an escape after a
   await fireEvent.click(view.getByRole('button', { name: 'Dismiss update' }));
   expect(view.queryByRole('group', { name: 'Game update' })).toBeNull();
 });
+
+it.each(['menu', 'visibility', 'dismiss'])(
+  'cancels a held Update when interrupted by %s',
+  async (reason) => {
+    revision = 'next';
+    const view = render(ReleaseNotice, { props: { savePosition } });
+    const update = await view.findByRole('button', { name: 'Update' });
+    const finish = gameSaves().trackAction();
+    const flush = vi.spyOn(gameSaves(), 'flush');
+    try {
+      await fireEvent.click(update);
+      await vi.waitFor(() => expect(flush).toHaveBeenCalled());
+      if (reason === 'menu') {
+        useAppStore().menuOpen = true;
+        useAppStore().menuOpen = false;
+      } else if (reason === 'visibility') {
+        const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+        document.dispatchEvent(new Event('visibilitychange'));
+        hidden.mockRestore();
+      } else await fireEvent.click(view.getByRole('button', { name: 'Dismiss update' }));
+    } finally {
+      finish();
+      flush.mockRestore();
+    }
+    await vi.waitFor(() => expect(view.queryByText('Saving…')).toBeNull());
+    expect(view.queryByText('Update ready') !== null).toBe(reason !== 'dismiss');
+  }
+);

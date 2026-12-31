@@ -20,7 +20,7 @@ function reload() {
       >
       <template v-else>{{ status || 'Loading your save' }}…</template>
       <div v-if="failed || (slow && !status)">
-        <button class="button" type="button" @click="reload">Reload</button>
+        <button type="button" @click="reload">Reload</button>
       </div>
     </div>
   </div>
@@ -45,5 +45,16 @@ function reload() {
 button {
   min-height: 44px;
   margin-top: 12px;
+  background: #18394c;
+  color: #e4f6ff;
+  padding: 8px 18px;
+  border: 1px solid #7195a6;
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 2px solid #9ae8ff;
+  outline-offset: 3px;
 }
 </style>

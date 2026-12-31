@@ -360,6 +360,14 @@ export class SaveClient {
     };
   }
 
+  isConfirmedAbort(error: unknown) {
+    return error instanceof Error && this.confirmedAborts.has(error);
+  }
+
+  get unavailable() {
+    return !!this.terminal;
+  }
+
   // Consumers may clear a known failure after recovery. A dead worker always
   // requires a new client and hydration, even if its last commit succeeded.
   acknowledgeFailure() {

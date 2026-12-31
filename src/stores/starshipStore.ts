@@ -44,7 +44,11 @@ export const useStarshipStore = defineStore('personal-starship', {
   actions: {
     // The revision is a one-use fence for debits and refunds. Another tab,
     // even one which parked at the same anchor, invalidates the old quote.
-    async write(edit: (ship: DurableShip) => boolean | void, current: () => boolean = () => true) {
+    async write(
+      edit: (ship: DurableShip) => boolean | void,
+      current: () => boolean = () => true,
+      failed: () => string = () => 'Ship state could not be saved. Free storage and try again.'
+    ) {
       const client = gameSaves();
       const revision = this.revision;
       try {
@@ -67,7 +71,9 @@ export const useStarshipStore = defineStore('personal-starship', {
         return true;
       } catch {
         if (client === gameSaves() && current())
-          this.error = 'Ship state could not be saved. Free storage and try again.';
+          this.error = client.unavailable
+            ? 'Flight save unconfirmed. Reload before continuing.'
+            : failed();
         return false;
       }
     },

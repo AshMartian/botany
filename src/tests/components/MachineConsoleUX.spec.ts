@@ -465,3 +465,52 @@ it('keeps power failure feedback scoped to the original machine', async () => {
   await flushPromises();
   expect(machine.lastActionMessage).toBeNull();
 });
+
+it.each(['panel', 'station', 'orders'])(
+  'leaves unchanged %s recipe and quantity untouched before a delayed preference',
+  async (pane) => {
+    const view =
+      pane === 'panel'
+        ? render(ProductionPanel)
+        : pane === 'station'
+          ? render(WorldStation, { props: { site } })
+          : render(ProcessorOrders, { props: { site } });
+    const picker = () => view.getByRole('combobox', { name: 'Automatic recipe' });
+    const original = picker().getAttribute('data-value')!;
+    const before = useProductionStore().data.units[site.id];
+    const edits = Array.from(
+      view.container.querySelectorAll<HTMLInputElement>('input[type=number]')
+    );
+    for (const element of edits) if (!element.disabled) await fireEvent.update(element, '4');
+    const values = edits.map((el) => el.value);
+    const saves = vi.spyOn(await import('@/services/GameRecords'), 'saveRecord');
+    try {
+      await fireEvent.click(picker());
+      await fireEvent.keyDown(picker(), { key: 'ArrowDown' });
+      await fireEvent.keyDown(picker(), { key: 'Escape' });
+      await choose(view, original);
+      expect(saves).not.toHaveBeenCalled();
+      expect(edits.map((el) => el.value)).toEqual(values);
+      const { inventorySchema } = await import('@/services/GameSaves');
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const blocker = gameSaves()
+        .database(inventorySchema)
+        .transaction(() => gate);
+      try {
+        await choose(view, 'craft_rotor_blade');
+        expect(picker().textContent).toContain('Saving…');
+        expect(saves).toHaveBeenCalledTimes(1);
+        expect(useProductionStore().data.units[site.id]).toBe(before);
+      } finally {
+        release();
+        await blocker;
+        await gameSaves().flush();
+      }
+    } finally {
+      saves.mockRestore();
+    }
+  }
+);

@@ -104,9 +104,11 @@ function close(restore = false) {
   if (restore) nextTick(() => trigger.value?.focus());
 }
 function choose(option?: IconSelectOption) {
-  if (!option || option.disabled) return;
-  emit('update:modelValue', option.value);
-  emit('change', option.value);
+  if (!option || option.disabled || props.disabled || props.busy) return;
+  if (option.value !== props.modelValue) {
+    emit('update:modelValue', option.value);
+    emit('change', option.value);
+  }
   close(true);
 }
 function keydown(event: KeyboardEvent) {
@@ -217,7 +219,7 @@ onBeforeUnmount(() => {
       <ResourceItemIcon v-else-if="selected?.item" :item="selected.item" decorative />
       <WorldBuildIcon v-else :name="selected?.icon || 'cargo'" />
       <span class="select-copy"
-        ><b>{{ selected?.label || placeholder }}</b
+        ><b>{{ busy ? 'Saving…' : selected?.label || placeholder }}</b
         ><small v-if="selected?.description">{{ selected.description }}</small></span
       >
       <svg

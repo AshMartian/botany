@@ -275,6 +275,8 @@ const { chooseRecipe, pendingRecipe, recipeError } = useRecipePreference(
   }
 );
 function remember(value: string | number | boolean) {
+  if (draft.value.recipe === String(value)) return;
+  draft.value.recipe = String(value);
   void chooseRecipe(String(value));
   notice.value = '';
 }
@@ -429,12 +431,12 @@ function remember(value: string | number | boolean) {
     </button>
     <IconSelect
       v-if="!refinery && showDraft"
-      v-model="draft.recipe"
+      :model-value="draft.recipe"
       class="recipe-field"
       label="Automatic recipe"
       :options="recipes"
       :disabled="locked"
-      @change="remember"
+      @update:model-value="remember"
       :busy="pendingRecipe"
     />
     <small v-if="recipeError" role="alert">{{ recipeError }}</small>

@@ -12,6 +12,7 @@ import {
 } from '@babylonjs/core';
 import SharedPlayerState from '@/models/playerOnline/SharedPlayerState';
 import WorldManager from '@/models/terrain/WorldManager';
+import { gameSaves } from '@/services/GameSaves';
 import { usePlayerStore } from '@/stores/playerStore';
 import BuildingSpawnService from '@/services/BuildingSpawnService';
 import { RegisterLoadingScreen } from '@babylonjs/core/Loading/loadingScreen';
@@ -100,10 +101,15 @@ export default class PlayerSpawner {
   /**
    * Teleport player to a global position with proper loading
    */
-  public async teleportToVirtualPosition(
-    globalPos: Vector3,
-    current = () => true
-  ): Promise<boolean> {
+  public async teleportToVirtualPosition(globalPos: Vector3, owner = () => true): Promise<boolean> {
+    const players = usePlayerStore(),
+      id = players.selfPlayerId,
+      client = gameSaves();
+    const current = () =>
+      owner() &&
+      client === gameSaves() &&
+      players.selfPlayerId === id &&
+      players.$state === usePlayerStore().$state;
     if (!current()) return false;
     if (!(await useColonyStore().initializeWaterFrame()) || !current()) return false;
     const engine = this.scene.getEngine();
@@ -172,13 +178,17 @@ export default class PlayerSpawner {
     playerMesh: AbstractMesh,
     globalPos: Vector3,
     isInitialSpawn = false,
-    current = () => true
+    owner = () => true
   ): Promise<boolean> {
     console.log(
       `Positioning player at global: ${globalPos.toString()} (Initial Spawn: ${isInitialSpawn})`
     );
     const generation = ++this.placementGeneration;
     const terrainManager = window.terrainManager; // Cache reference
+    const current = () =>
+      owner() &&
+      generation === this.placementGeneration &&
+      terrainManager === window.terrainManager;
 
     if (!terrainManager) {
       console.error('Terrain manager not available for positioning player.');

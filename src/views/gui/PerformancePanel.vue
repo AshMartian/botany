@@ -22,15 +22,18 @@
           Close
         </button>
       </header>
-      <label class="quality"
-        >Rendering quality
-        <select :value="store.mode" @change="changeQuality">
+      <div class="quality">
+        <label for="performance-quality">Rendering quality</label>
+        <select id="performance-quality" :value="store.mode" @change="changeQuality">
           <option value="auto">Auto ({{ store.quality }})</option>
           <option value="low">Low</option>
           <option value="balanced">Balanced</option>
           <option value="high">High</option>
-        </select></label
-      >
+        </select>
+        <span class="save-status" role="status">{{
+          store.saving ? 'Saving…' : store.storageMessage
+        }}</span>
+      </div>
       <label v-if="store.quality === 'high'" class="quality">
         <input
           type="checkbox"
@@ -43,13 +46,7 @@
         Sharper surface details and smoother railings. Uses more GPU memory and can lower frame
         rate.
       </p>
-      <p>
-        Low reduces pixels, terrain range and effects. Quality changes start a fresh capture.
-        Terrain detail and saved edits are preserved.
-      </p>
-      <p v-if="store.saving || store.storageMessage" role="status">
-        {{ store.saving ? 'Saving…' : store.storageMessage }}
-      </p>
+      <p>Low reduces range and effects. Changing quality restarts capture.</p>
       <div class="actions">
         <button @click="toggle">{{ store.recording ? 'Stop capture' : 'Start capture' }}</button
         ><button @click="download" :disabled="!snapshot.summary.samples">Download report</button>
@@ -65,8 +62,7 @@
       </p>
       <div class="metrics">
         <div>
-          <small>VIEW / QUALITY</small
-          ><strong>{{ snapshot.scope }} / {{ snapshot.quality }}</strong>
+          <small>VIEW / QUALITY</small><strong>{{ snapshot.scope }} / {{ store.quality }}</strong>
         </div>
         <div>
           <small>FPS · {{ snapshot.summary.samples }} FRAMES</small
@@ -312,6 +308,13 @@ button:disabled {
 button:focus-visible,
 select:focus-visible {
   outline: 2px solid #9ae8ff;
+}
+.save-status {
+  flex: 1 0 13em;
+  min-height: 2.6em;
+  display: flex;
+  align-items: center;
+  font-size: 12px;
 }
 .quality,
 .actions {

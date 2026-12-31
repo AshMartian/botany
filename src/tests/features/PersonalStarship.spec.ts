@@ -507,6 +507,7 @@ it('prevents stale pilots from refunding reserve after another owner recovers th
     expect(await latest.saveAnchor(latest.anchor!)).toBe(true);
     expect(await r.handle.exit()).toBe(false);
     expect(await r.handle.exit()).toBe(false);
+    expect(r.state.error).toMatch(/Reload/);
     const saved = await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
     expect(saved.fuel).toBeCloseTo(0.3 - MAX_THRUST_CREDIT, 12);
   } finally {
@@ -542,3 +543,113 @@ it('does not publish a delayed anchor or restore camera controls into a replacem
     r.dispose();
   }
 });
+
+it('checks actual boarding range at refuel commit and accepts a later in-range attempt', async () => {
+  const r = await runtimeShip();
+  try {
+    const id = r.player.selfPlayerId!;
+    await r.pack.addItem(id, createCraftedItem('methane', 1));
+    await r.pack.addItem(id, createCraftedItem('oxygen', 4));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const blocker = gameSaves().withCommand('inventory', () => gate);
+    const pending = r.handle.refuel();
+    const actor = r.scene.getMeshByName('playerFoot_' + id)!;
+    actor.position.x = 90;
+    release();
+    await blocker;
+    expect(await pending).toBe(false);
+    expect(r.state.fuel).toBe(0.3);
+    expect(r.pack.items).toHaveLength(2);
+    actor.position.x = 0;
+    expect(await r.handle.refuel()).toBe(true);
+    expect(r.state.fuel).toBeCloseTo(0.4);
+  } finally {
+    r.dispose();
+  }
+});
+
+it.each([true, false])(
+  'holds checkpoint between summon debit and landing (quota=%s)',
+  async (quota) => {
+    const r = await runtimeShip();
+    try {
+      const { checkpoint } = await import('@/services/MissionCheckpoint');
+      const flight = r.handle.summon();
+      await vi.waitFor(() => expect(r.state.landingTarget).not.toBeNull());
+      if (quota) failRecord(STARSHIP_STORAGE_KEY);
+      let done = false;
+      const update = checkpoint(() => r.handle.checkpoint())
+        .then(
+          () => true,
+          () => false
+        )
+        .finally(() => {
+          done = true;
+        });
+      await gameSaves().database(inventorySchema).readJSON(STARSHIP_STORAGE_KEY);
+      expect(done).toBe(false);
+      r.handle.skip();
+      expect(await flight).toBe(!quota);
+      expect(await update).toBe(!quota);
+    } finally {
+      r.dispose();
+    }
+  }
+);
+
+it.each([true, false])(
+  'reports an actionable confirmed reserve failure on ground=%s and never spends unconfirmed credit',
+  async (ground) => {
+    const r = await runtimeShip();
+    try {
+      vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(30);
+      const step = () => r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+      expect(r.handle.pilot()).toBe(true);
+      r.handle.setThrottle(1);
+      if (!ground) {
+        step();
+        await gameSaves().flush();
+        await vi.waitFor(() => {
+          step();
+          expect(r.state.landed).toBe(false);
+        });
+      }
+      failRecord(STARSHIP_STORAGE_KEY);
+      for (let i = 0; i < 12; i++) step();
+      await expect(gameSaves().flush()).rejects.toThrow();
+      await vi.waitFor(() =>
+        expect(r.state.error).toContain(ground ? 'exit and reboard' : 'Coast to touchdown')
+      );
+      const fuel = r.state.fuel;
+      r.handle.setThrottle(1);
+      step();
+      expect(r.state.fuel).toEqual(fuel);
+      for (let i = 0; i < 300 && !r.state.landed; i++) {
+        step();
+        if (r.state.busy)
+          await gameSaves()
+            .flush()
+            .catch(() => undefined);
+      }
+      await vi.waitFor(() => expect(r.state.landed).toBe(true));
+      expect(r.state.fuel).toBeCloseTo(fuel, 12);
+      expect(await r.handle.exit()).toBe(true);
+      step();
+      expect(r.handle.pilot()).toBe(true);
+      r.handle.setThrottle(1);
+      step();
+      await gameSaves()
+        .flush()
+        .catch(() => undefined);
+      await vi.waitFor(() => {
+        step();
+        expect(r.state.landed).toBe(false);
+      });
+    } finally {
+      r.dispose();
+    }
+  }
+);

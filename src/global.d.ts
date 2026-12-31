@@ -57,7 +57,10 @@ declare global {
     // --- Update type to allow undefined ---
     game?:
       | {
-          teleportToVirtualPosition: (position: Vector3) => Promise<boolean>;
+          teleportToVirtualPosition: (
+            position: Vector3,
+            current?: () => boolean
+          ) => Promise<boolean>;
           savePosition?: () => Promise<void>;
           cleanup?: () => void; // Make cleanup optional
         }
