@@ -1,3 +1,4 @@
+import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { captureUi, countUiClicks } from './helpers/uiAudit';
 
@@ -41,6 +42,8 @@ test('correct, repeat and use a paid Replicator without losing the site or inven
   await page.route('https://ashmartian.com/mars/patch_*.raw', (route) =>
     route.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
+  // Prepared saved-location UI fixture, not a fresh Pioneer landing trial.
+  await seedLegacyTerrainLocation(page);
   await page.goto('/?quality=low');
   await enter(page, hasTouch);
   // Seed starting materials only. Placement, correction and production use the visible controls.
