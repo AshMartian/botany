@@ -5,6 +5,7 @@ import {
   MeshBuilder,
   StandardMaterial,
   Vector3,
+  VertexBuffer,
   type Scene,
 } from '@babylonjs/core';
 
@@ -29,7 +30,37 @@ export function createFlightTrajectoryLayer(
   registerMarker?: (mesh: Mesh, diameter: number) => void
 ) {
   const markers = new Map<string, Mesh>();
-  let coast: Mesh | undefined, planned: Mesh | undefined;
+  // Fixed updatable buffers keep shaders/materials alive between prediction refreshes.
+  // Unused vertices collapse onto the last point, producing zero-length segments.
+  const maxPoints = 513;
+  const coast = MeshBuilder.CreateLines(
+    'pioneer-coast-trajectory',
+    {
+      points: Array.from({ length: maxPoints }, () => Vector3.Zero()),
+      updatable: true,
+    },
+    scene
+  );
+  const planned = MeshBuilder.CreateLineSystem(
+    'pioneer-planned-trajectory',
+    {
+      lines: Array.from({ length: Math.floor(maxPoints / 2) }, () => [
+        Vector3.Zero(),
+        Vector3.Zero(),
+      ]),
+      updatable: true,
+    },
+    scene
+  );
+  coast.color = Color3.FromHexString('#93e9ea');
+  planned.color = Color3.FromHexString('#ffcf72');
+  for (const mesh of [coast, planned]) {
+    mesh.isPickable = false;
+    mesh.setEnabled(false);
+  }
+  const coastPositions = new Float32Array(maxPoints * 3);
+  const plannedPositions = new Float32Array(Math.floor(maxPoints / 2) * 6);
+  let disposed = false;
   const vector = (p: FlightMapVector) => new Vector3(p.x, p.y, p.z);
   function marker(name: string, text: string, color: string) {
     let mesh = markers.get(name);
@@ -63,24 +94,28 @@ export function createFlightTrajectoryLayer(
     markers.set(name, mesh);
     return mesh;
   }
-  function line(name: string, points: FlightMapVector[] | undefined, color: string) {
-    if (!points || points.length < 2) return undefined;
-    const bounded = points.slice(0, 513).map(vector);
-    const segments = [];
-    for (let i = 0; i + 1 < bounded.length; i += 2) segments.push([bounded[i], bounded[i + 1]]);
-    const mesh = name.includes('planned')
-      ? MeshBuilder.CreateLineSystem(name, { lines: segments }, scene)
-      : MeshBuilder.CreateLines(name, { points: bounded }, scene);
-    mesh.color = Color3.FromHexString(color);
-    mesh.isPickable = false;
-    return mesh;
+  function line(mesh: Mesh, positions: Float32Array, points: FlightMapVector[] | undefined) {
+    if (!points || points.length < 2) {
+      mesh.setEnabled(false);
+      return;
+    }
+    const count = Math.min(points.length, maxPoints);
+    for (let i = 0; i < positions.length / 3; i++) {
+      const point = points[Math.min(i, count - 1)];
+      positions[i * 3] = point.x;
+      positions[i * 3 + 1] = point.y;
+      positions[i * 3 + 2] = point.z;
+    }
+    mesh.updateVerticesData(VertexBuffer.PositionKind, positions, false, false);
+    mesh.refreshBoundingInfo();
+    mesh.computeWorldMatrix(true);
+    mesh.setEnabled(true);
   }
   return {
     update(data: FlightMapTrajectory | null) {
-      coast?.dispose();
-      planned?.dispose();
-      coast = line('pioneer-coast-trajectory', data?.points, '#93e9ea');
-      planned = line('pioneer-planned-trajectory', data?.planned, '#ffcf72');
+      if (disposed) return;
+      line(coast, coastPositions, data?.points);
+      line(planned, plannedPositions, data?.planned);
       for (const [key, text, point, color] of [
         ['ship', 'SHIP', data?.ship, '#ffffff'],
         ['apoapsis', 'Ap', data?.apoapsis, '#93e9ea'],
@@ -98,8 +133,10 @@ export function createFlightTrajectoryLayer(
       }
     },
     dispose() {
-      coast?.dispose();
-      planned?.dispose();
+      if (disposed) return;
+      disposed = true;
+      coast.dispose(false, true);
+      planned.dispose(false, true);
       for (const mesh of markers.values()) {
         for (const child of mesh.getChildMeshes()) child.dispose(false, true);
         mesh.dispose(false, true);

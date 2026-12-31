@@ -126,7 +126,7 @@ Reviewed captures 01–13 and recorded braking, surface transition, descent, exi
 
 **Pass · `pioneer-orbit-camera-01`**. All 14 checks passed. The six flight captures 04–09 and recording show the entire vehicle above the controls in Chase, Orbit and Top views at both 844 × 390 and 390 × 844. The ship appeared small and dark against the stars in landscape. The engine stayed off, the tank retained 39.68045% and periapsis remained 6,009.94 m. Reload resumed the same manual coast. These are emulated touch tests. No physical iPad or Android device was tested.
 
-**Scope.** The controlled result spans the original assisted launch and retained continuations across successive builds. It establishes one orbital round trip with an actual deorbit and controlled surface recovery from the retained state. It does not prove a single uninterrupted launch-to-exit run on the final revision, an absolute fuel range, a 60% round trip, an executed circularization adjustment, a funded fresh-save strategy or real-scale Mars flight.
+**Scope.** The controlled result spans the original assisted launch and retained continuations across successive builds. It establishes one orbital round trip with an actual deorbit and controlled surface recovery from the retained state. It does not prove a single uninterrupted launch-to-exit run on the final revision, an absolute fuel range, a 60% round trip, a funded fresh-save strategy or real-scale Mars flight.
 
 ### First-click investigation
 
@@ -144,3 +144,50 @@ npm run qa:colony -- --scenario=scripts/qa/scenarios/pioneer-flight-first-click.
 ### Chase camera through vertical
 
 **Pass · `pioneer-orbit-camera-02`**. All 16 checks passed with PioneerFlightCamera hash `020a52c89`. The same retained orbital state showed the whole hull in all three views in both mobile orientations. Returning to landscape, the pilot held the touch stick down until pitch approached zero and then released. The measured camera position relative to the hull changed by 0.0564 m between the two frames on opposite sides of zero. The largest frame change through the maneuver was 0.0863 m. No camera reversal occurred. Angular speed fell below 0.001 rad/s and the tank retained 39.68045%. Reviewed 04–10, the reload and the video. Immediate reload restored the stable orbit with zero thrust and the preceding periodic snapshot's 1.415 rad pitch. The latest −0.152 rad pitch was sampled at 14.44 seconds before the next automatic save. This verifies the coast and fuel but does not imply every attitude change is saved instantly.
+
+### Atlas landmarks integration
+
+Retained `pioneer-orbit-orbital-02/17-reload-verified-save.json` on port 4263. Draft `f1a9c977` with pending merge `c2cc9e5f`. The pilot opened the atlas, dragged the globe, fitted the orbit, selected the Deorbit preview, closed the atlas and steered in yaw without executing a burn.
+
+**Visual failure despite passing interactions.** In `pioneer-orbit-map-03` all nine automated checks passed. The desktop preview still showed the Ship, Ap and Pe markers, but the Hesperia Planum label touched the Pe marker. Both cyan and dashed amber paths disappeared in 07-desktop-preview even though both mesh entries were present. The trace shows both at 50,880 ms and neither at 50,979 and 52,544 ms. In `pioneer-orbit-map-04` all 12 interaction checks passed. Both paths were visible in the two touch previews. Some faint place names overlapped the trajectory and markers. Reviewed stills, trace and sampled video. On closing the map, landscape and portrait stick input produced 0.313 and 0.269 rad/s yaw, respectively. Release reduced both below 0.001 rad/s. Both runs retained the same orbit and fuel on reload.
+
+**Corrected atlas on desktop.** The corrected `pioneer-orbit-map-05` run used `f1a9c977` with the pending landmark merge and edits. The follow-up touch run `pioneer-orbit-map-06` used `a2241672` with pending `9e20d763`. Both recorded the same source hashes for OrbitalMap (`1a2666814b81`) and FlightTrajectoryLayer (`8786f42cba62`). The new test checks the actual preview screenshot and five further screenshots spaced by at least 380 ms. It counts cyan and amber pixels in the central 38% of the globe canvas, away from the marker clusters, and requires at least 50 cyan and 15 amber pixels in each frame. It also checks that the three marker meshes remain enabled and that the piloted globe has no place-name canvas. This test does not check the surface survey or ground label layer.
+
+Desktop passed 11 checks. The six frames had 1,195–1,219 cyan and 245–279 amber pixels. Both paths were continuously present in these samples. The former Pe overlap was gone. After Close, D produced yaw 0.430 rad/s and release reduced yaw below 0.001 rad/s. Review included 04–08, all five follow-up frames, reload and recorded video.
+
+**Pass · corrected touch atlas.** All 15 checks passed. Across six landscape previews the cyan count was 773–799 and the amber count 94–119. Across six portrait previews those ranges were 439–447 and 76–90. The pilot's globe displayed both paths without the Hesperia Planum overlay. After closing, the stick produced 0.308 and 0.296 rad/s yaw in landscape and portrait, respectively, both falling below 0.001 rad/s on release. Both corrected map runs retained the stable coast, zero throttle and 39.68045% fuel after reload. No burn was executed in the map-only trials.
+
+### Circularization
+
+The actual retained orbit was already within the eccentricity and initial radial-speed tolerances. To test a correction, the pilot let the inward radial speed grow naturally past 2.6 m/s on the unpowered ellipse. No new orbit, propellant or time change was supplied. Acceptance requires a real propellant debit, reduced eccentricity, a periapsis above 6 km, radial speed magnitude below 2 m/s, manual zero-throttle completion and unchanged apsides within one metre after reload.
+
+**Missed input · `pioneer-orbit-circularize-01`**. The coast from the 17-reload-verified export carried inward speed to 2.605 m/s by flight time 45.415 s. The pilot opened M, inspected the circularization forecast and clicked the enabled button. The pre-click observation was at 54.847 s. The first post-click sample was at 55.736 s with the ship busy. Guidance stayed manual for the nine-second observation window. There was no burn and the prior restore message remained. Screens 04–06 and the recording show the preview and unchanged action. This run had no event probe to identify the precise point where the click was lost.
+
+The correction run used the first attempt's unmodified `05-estimate-save.json` snapshot. Its radial speed was −2.768 m/s. The button was pressed normally and a read-only subscription asked the browser to release the mouse on the next naturally occurring busy interval. The observer recorded the trusted event and the native command result, passing through the original call. No artificial delay or forced save was used.
+
+**Corrected busy-window command · `pioneer-orbit-circularize-02`**. The ship was moving inward at 3.359 m/s in the pre-command observation. The pilot pressed Circularize orbit at flight time 22.169 s. At 25.132 s the periodic checkpoint began. The browser delivered one trusted click to the enabled button while busy. The service was called once. It returned true 636 ms later after the save cleared. Automatic guidance matched orbital velocity and stopped thrust. From service entry to first observed manual cutoff took 5.008 simulation seconds and 6.789 wall seconds.
+
+| Measurement  |     Before |      After |
+| ------------ | ---------: | ---------: |
+| Apoapsis     | 7,165.31 m | 7,054.21 m |
+| Periapsis    | 6,009.94 m | 6,563.45 m |
+| Eccentricity |   0.015789 |   0.006666 |
+| Radial speed | −3.359 m/s | −1.545 m/s |
+| Fuel         |  39.68045% |  39.49577% |
+
+The estimate was 4 m/s and 0.3 percentage points. The actual correction used 0.18468 percentage points. The mass ratio and configured exhaust velocity imply 2.235 m/s of propulsive Δv. Guidance finished within tolerance and left a slightly elliptical orbit. The engine stayed off in manual flight. After reload both apsides were within 0.001 m of cutoff and the tank retained 39.49577%. Captures 04–09 show the plan, matching phase, cutoff and new apsides. Captures 11–13 show the restored manual coast.
+
+**Source timing.** Startup recorded PersonalStarship `15de744ff18d`, FlightPlan `35f6f804bcc7` and usePioneerFlightPlan `cce647e49ed1`. The latter two UI files changed during the slow startup. The browser requested both modules at 21:55:40 UTC, after the hook revision `8f07eeab03b6` and before the final FlightPlan revision `2d161b07a6e6`. The maneuver selection was unchanged throughout. The checks cover accepting and executing a correction. They do not verify the final pending-command cancellation label or a selection change during the queue.
+
+```sh
+prior=playtest-results/colony/pioneer-orbit-circularize-01
+npm run qa:colony -- --scenario=scripts/qa/scenarios/pioneer-flight-circularize.mjs --label=pioneer-orbit-circularize-02 --port=4263 --resume="$prior/05-estimate-save.json" --prior-report="$prior/report.json"
+```
+
+## Combined map check after atlas integration
+
+On merged draft `91da93ce`, the retained orbital fixture tested whether coast and selected deorbit paths remained visible through repeated updates, with one shuttle locator and usable flight controls after Close. Source SHA-256 prefixes were `5c172bb694bb` for OrbitalMap, `8786f42cba62` for FlightTrajectoryLayer and `2d1d6a4fc7ef` for the map scenario. No burn was requested.
+
+- `pioneer-orbit-map-07` timed out on initial navigation at 300 seconds before gameplay. The failed setup remains in the evidence directory.
+- `pioneer-orbit-map-08` passed 15/15 checks. An isolated runner copy allowed 600 seconds for initial navigation with a matching overall allowance. Setup took 27.9 seconds. Gameplay and reload deadlines were unchanged. The runner diff is in `playtest-results/colony/pioneer-public-prep/navigation-only.diff`.
+- Six frames in each emulated touch layout showed both traces. Cyan/amber pixel counts ranged from 788–797/98–105 in landscape and 437–445/78–97 in portrait. Captures 04–08 and 10–14 and the recording show clear Ship, Ap and Pe markers and a single Locate shuttle control. After Close, joystick yaw rates reached 0.253 and 0.332 rad/s and fell below 0.0003 rad/s after release. Reload restored the manual coast and retained the fuel. No page errors or developer mutations were recorded.

@@ -20,7 +20,15 @@ import { GLOBE_RADIUS } from '@/models/navigation/AtlasViewScale';
 /** Planning updates on a bounded clock, independent of render/input frame frequency. */
 export function usePioneerFlightPlan() {
   const ship = useStarshipStore();
-  const selected = ref<'launch' | 'circularize' | 'deorbit'>('launch');
+  const preview = ref<'launch' | 'circularize' | 'deorbit'>('launch');
+  // A selection made while a checkpoint is pending must not relabel the
+  // retained command when guidance starts. Active guidance owns its forecast.
+  const selected = computed({
+    get: () => ship.maneuver ?? preview.value,
+    set: (kind: 'launch' | 'circularize' | 'deorbit') => {
+      preview.value = kind;
+    },
+  });
   const snapshot = shallowRef<{
     state: RocketFlightState;
     environment: FlightEnvironment;

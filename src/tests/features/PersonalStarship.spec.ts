@@ -1578,3 +1578,95 @@ it('explains an Autoland refusal during a different active ship command', async 
     r.dispose();
   }
 });
+
+async function maneuverCheckpointFixture() {
+  const r = await runtimeShip();
+  vi.spyOn(r.engine, 'getDeltaTime').mockReturnValue(250);
+  await r.state.write((s) => {
+    s.fuel = 1;
+  });
+  r.handle.pilot();
+  r.state.flight!.position.y += 8000;
+  r.state.flight!.velocity.x = 200;
+  r.state.flight!.pitch = Math.PI / 2;
+  r.state.flight!.yaw = Math.PI / 2;
+  r.state.landed = false;
+  r.state.flightElapsedSeconds = 4.9;
+  let release!: () => void;
+  const write = r.state.write.bind(r.state),
+    calls = vi.spyOn(r.state, 'write').mockImplementationOnce(
+      (...args) =>
+        new Promise<boolean>((resolve) => {
+          release = () => {
+            void write(...args).then(resolve);
+          };
+        })
+    );
+  r.scene.onBeforeRenderObservable.notifyObservers(r.scene);
+  expect(r.state.busy).toBe(true);
+  return { r, release, calls };
+}
+it('retains and coalesces the selected Circularize command behind a periodic checkpoint without charging a duplicate burn', async () => {
+  const { r, release, calls } = await maneuverCheckpointFixture();
+  try {
+    let result: boolean | undefined;
+    const before = { ...r.state.flight!.velocity },
+      fuel = r.state.fuel;
+    const first = r.handle.executeManeuver('circularize').then((ok) => {
+        result = ok;
+        return ok;
+      }),
+      second = r.handle.executeManeuver('circularize');
+    await Promise.resolve();
+    expect(result).toBeUndefined();
+    expect(await r.handle.executeManeuver('deorbit')).toBe(false);
+    expect(r.state.error).toContain('Another maneuver is queued');
+    release();
+    expect(await first).toBe(true);
+    expect(await second).toBe(true);
+    expect(r.state.maneuver).toBe('circularize');
+    expect(r.state.mode).toBe('autopilot');
+    expect(r.state.fuel).toBe(fuel);
+    expect(r.state.flight!.velocity).toEqual(before);
+    expect(calls).toHaveBeenCalledOnce();
+    expect(r.state.error).toBe('');
+  } finally {
+    r.dispose();
+  }
+});
+it.each(['cancel', 'replacement', 'dispose', 'save failure', 'invalid state'] as const)(
+  'does not start a queued orbital burn after %s',
+  async (outcome) => {
+    const { r, release } = await maneuverCheckpointFixture();
+    try {
+      const command = r.handle.executeManeuver('circularize');
+      if (outcome === 'cancel') await r.handle.setAutopilot(false);
+      if (outcome === 'replacement') vi.stubGlobal('game', { ...window.game });
+      if (outcome === 'dispose') r.handle.dispose();
+      if (outcome === 'save failure') failRecord(STARSHIP_STORAGE_KEY);
+      if (outcome === 'invalid state') r.state.flight!.position.y = 100;
+      release();
+      expect(await command).toBe(false);
+      expect(r.state.maneuver).toBeNull();
+      expect(r.state.mode).toBe('manual');
+      expect(r.state.fuel).toBe(1);
+      if (outcome === 'save failure') expect(r.state.error).toMatch(/could not be saved/);
+      if (outcome === 'invalid state') expect(r.state.error).toContain('Insufficient propellant');
+    } finally {
+      r.dispose();
+    }
+  }
+);
+it('explains a maneuver refusal while a different ship command owns the busy state', async () => {
+  const r = await runtimeShip();
+  try {
+    r.handle.pilot();
+    r.state.busy = true;
+    expect(await r.handle.executeManeuver('launch')).toBe(false);
+    expect(r.state.error).toContain('completing another command');
+    expect(r.state.mode).toBe('manual');
+  } finally {
+    r.state.busy = false;
+    r.dispose();
+  }
+});

@@ -53,7 +53,9 @@ Description=Validate and publish the latest local Terraform Together main
 [Service]
 Type=oneshot
 ExecStart=%h/.local/share/terraform-ipad/tools/publish.sh --queued
-TimeoutStartSec=20min
+# Outer supervisor budget for the complete validated release under host load.
+# Individual checks and their deadlines remain in publish.sh and the test runner.
+TimeoutStartSec=45min
 Nice=10
 IOSchedulingClass=idle
 PrivateTmp=true

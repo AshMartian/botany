@@ -2,7 +2,7 @@ import '@/stores/terrainStore';
 import '@testing-library/jest-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
-import { cleanup, fireEvent, render } from '@testing-library/vue';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/vue';
 import { computed, defineComponent, h, ref, shallowRef } from 'vue';
 import FlightPlan from '@/views/gui/FlightPlan.vue';
 import { useStarshipStore } from '@/stores/starshipStore';
@@ -28,7 +28,13 @@ function fixture(fuel = 1) {
     roll: 0,
   };
   const environment = { planet: COMPRESSED_MARS, vehicle: PIONEER_VEHICLE };
-  const selected = ref<'launch' | 'circularize' | 'deorbit'>('circularize');
+  const preview = ref<'launch' | 'circularize' | 'deorbit'>('circularize');
+  const selected = computed({
+    get: () => preview.value,
+    set: (kind: 'launch' | 'circularize' | 'deorbit') => {
+      preview.value = kind;
+    },
+  });
   const flightPlan = {
     selected,
     selectManeuver: (kind: 'launch' | 'circularize' | 'deorbit') => {
@@ -67,6 +73,58 @@ it('keeps the reserve shortage visible, blocks an unfunded burn, and exposes man
   await fireEvent.click(await view.findByRole('button', { name: 'Take manual control' }));
   expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
   expect(service.executeManeuver).not.toHaveBeenCalled();
+});
+
+it('delivers a funded maneuver during a flight checkpoint so the service can retain the command', async () => {
+  const view = fixture();
+  useStarshipStore().busy = true;
+  const command = await view.findByRole('button', { name: 'Circularize orbit' });
+  expect(command).toBeEnabled();
+  await fireEvent.click(command);
+  expect(service.executeManeuver).toHaveBeenCalledExactlyOnceWith('circularize');
+});
+
+it('keeps a queued maneuver cancellable with the same action while its checkpoint completes', async () => {
+  let release!: (result: boolean) => void;
+  service.executeManeuver.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+  const view = fixture();
+  await fireEvent.click(view.getByRole('button', { name: 'Circularize orbit' }));
+  expect(view.getByRole('combobox')).toBeDisabled();
+  await fireEvent.click(view.getByRole('button', { name: 'Cancel maneuver' }));
+  expect(service.setAutopilot).toHaveBeenCalledExactlyOnceWith(false);
+  expect(service.executeManeuver).toHaveBeenCalledExactlyOnceWith('circularize');
+  release(false);
+  await waitFor(() =>
+    expect(view.getByRole('button', { name: 'Circularize orbit' })).toBeEnabled()
+  );
+});
+
+it('shows the retained maneuver when guidance starts after the player changes the preview', () => {
+  const view = fixture();
+  const value = view.flightPlan.snapshot.value;
+  if (!value) throw new Error('Missing flight fixture');
+  view.unmount();
+  const ship = useStarshipStore();
+  Object.assign(ship, {
+    flight: value.state,
+    flightEnvironment: value.environment,
+    flightGeographicAnchor: value.anchor,
+  });
+  let flightPlan!: ReturnType<typeof usePioneerFlightPlan>;
+  render(
+    defineComponent({
+      setup() {
+        flightPlan = usePioneerFlightPlan();
+        return () => h('div');
+      },
+    })
+  );
+  flightPlan.selectManeuver('deorbit');
+  expect(flightPlan.selected.value).toBe('deorbit');
+  ship.maneuver = 'circularize';
+  ship.mode = 'autopilot';
+  expect(flightPlan.selected.value).toBe('circularize');
+  expect(flightPlan.plan.value?.kind).toBe('circularize');
 });
 
 it('shows the active landing without orbital burn fields or a hypothetical amber launch path', async () => {

@@ -47,7 +47,8 @@ async function select(qa, origin, far) {
       }
     }
   } else {
-    await button(page, 'Locate my body').click();
+    // The same header action was Return to player before piloting gained Locate shuttle.
+    await page.getByTestId('atlas-return-player').click();
     await page.waitForTimeout(500);
     await canvas.click({
       position: { x: r.width / 2 + Math.min(r.width, r.height) * 0.26, y: r.height / 2 },

@@ -48,3 +48,9 @@ An unpowered comparison starts at 4 km altitude with 250 m/s tangential and −2
 Use declared starting-tank fixtures for controlled comparisons. Record start/end fuel, measured distance, simulation time and wall time, altitude and speed, normal player actions, touchdown and reload. A fixed-cost assisted transfer is not proof of manual propulsion range. A deterministic physics integration is not a browser flight. Neither emulated touch nor a host GPU establishes physical mobile-device performance.
 
 Check a failed insufficient-reserve plan, manual takeover, empty-tank coast, changed aerodynamic attitude, bounded map resources, canceled planning and reload ownership. Preserve all failed attempts and distinguish implementation limits from verified behavior.
+
+## Local release validation
+
+The first ready candidate encountered three durable-workflow timeouts under host contention and the publisher was terminated by its 20-minute outer limit before completing the suite. Exact committed Biosphere, QuarryLoop and ForestColony cases passed sequentially from a 21 MiB native-filesystem export, with their original assertions and deadlines: 3.204/5 s, 93.733/180 s and 80.895/120 s. Logs and checksums are retained in `playtest-results/colony/pioneer-release-probes-9768069/`, outside commits. These diagnostic results supplement the publisher's required full-suite validation.
+
+The installer now preserves a 45-minute outer validation budget. Status waiting defaults to 3,600 seconds and accepts `TERRAFORM_RELEASE_WAIT_SECONDS` from 1 to 86,400. The existing submission-specific stall checks and individual test deadlines remain in place. The installed 45-minute override was preserved.

@@ -103,12 +103,16 @@
           @zoom="zoomFactor"
           @viewchange="surveyViewChanged"
         />
-        <AtlasLandmarks :read-frame="landmarkFrame" :anchors="landmarkAnchors" />
+        <AtlasLandmarks
+          v-if="!starship.piloting || mode === 'surface'"
+          :read-frame="landmarkFrame"
+          :anchors="landmarkAnchors"
+        />
         <div v-if="mode === 'planet' && !renderError" class="planet-caption">
           <span class="eyebrow"
             >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
           >
-          <small>Drag to orbit · Zoom to inspect · Click to select</small>
+          <small v-if="!starship.piloting">Drag to orbit · Zoom to inspect · Click to select</small>
         </div>
         <div v-if="renderError" class="render-error" role="alert">
           {{ renderError }} <button @click="openSurvey">Open surface survey</button>

@@ -202,6 +202,9 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
   let lastSnapshotSeconds = 0;
   let periodicSave: Promise<boolean> | undefined;
   let pendingLand: Promise<boolean> | undefined;
+  let pendingManeuver:
+    | { kind: 'launch' | 'circularize' | 'deorbit'; promise: Promise<boolean> }
+    | undefined;
   let nextSurfaceAttempt = 0;
   let surfaceBlocked = false;
   let fineFrameValid = true;
@@ -1763,28 +1766,60 @@ export function startPersonalStarship(scene: Scene): PersonalStarship {
       return success;
     },
     async executeManeuver(kind) {
-      if (!current() || !state.piloting || !state.flight || state.busy) return false;
+      if (!current()) return false;
       if (!['launch', 'circularize', 'deorbit'].includes(kind)) return false;
-      const e = environment(),
-        plan = maneuverPlan(state.flight, e, kind === 'launch' ? 'orbit' : kind);
-      if (!plan.feasible || !canPower(plan.fuelRequired + plan.reserveFraction)) {
+      if (pendingManeuver) {
+        if (pendingManeuver.kind === kind) return pendingManeuver.promise;
         state.error =
-          'Insufficient propellant for this ideal burn plus reserve. Refuel or choose a smaller maneuver.';
+          'Another maneuver is queued. Disengage autopilot before choosing a different maneuver.';
         return false;
       }
-      if (kind !== 'launch' && state.landed) {
-        state.error = 'Launch before engaging an orbital maneuver.';
+      if (!state.piloting || !state.flight) {
+        state.error = 'Board the ship before engaging a maneuver.';
         return false;
       }
-      clearManeuver();
-      activeManeuver = plan;
-      autoTarget = null;
-      state.landingTarget = null;
-      state.maneuver = kind;
-      state.maneuverPhase = 'Aligning for burn';
-      state.mode = 'autopilot';
-      state.error = '';
-      return true;
+      const generation = landingGeneration,
+        checkpoint = periodicSave;
+      // Retain this selected command only behind the known periodic save, then
+      // quote the actual post-checkpoint state. A cancelled or replaced pilot
+      // must never start a delayed burn when an old save reply arrives.
+      const promise = (async () => {
+        if (checkpoint && !(await checkpoint)) return false;
+        if (!current() || generation !== landingGeneration) return false;
+        if (!state.piloting || !state.flight) return false;
+        if (state.busy) {
+          state.error = 'The ship is completing another command. Try the maneuver again shortly.';
+          return false;
+        }
+        if (thrustFailed) {
+          state.error ||= coastWarning;
+          return false;
+        }
+        const e = environment(),
+          plan = maneuverPlan(state.flight, e, kind === 'launch' ? 'orbit' : kind);
+        if (!plan.feasible || !canPower(plan.fuelRequired + plan.reserveFraction)) {
+          state.error =
+            'Insufficient propellant for this ideal burn plus reserve. Refuel or choose a smaller maneuver.';
+          return false;
+        }
+        if (kind !== 'launch' && state.landed) {
+          state.error = 'Launch before engaging an orbital maneuver.';
+          return false;
+        }
+        clearManeuver();
+        activeManeuver = plan;
+        autoTarget = null;
+        state.landingTarget = null;
+        state.maneuver = kind;
+        state.maneuverPhase = 'Aligning for burn';
+        state.mode = 'autopilot';
+        state.error = '';
+        return true;
+      })().finally(() => {
+        pendingManeuver = undefined;
+      });
+      pendingManeuver = { kind, promise };
+      return promise;
     },
     async land() {
       if (!current()) return false;
