@@ -24,7 +24,7 @@ import {
   type ProductionSite,
 } from '@/models/machines/Production';
 
-const fake = vi.hoisted(() => ({ cut: vi.fn() }));
+const fake = vi.hoisted(() => ({ cut: vi.fn(), prepareCut: vi.fn() }));
 vi.mock('@/services/ExcavationService', () => ({ excavationService: () => fake }));
 import { VolumetricExcavationHandler } from '@/services/interactionHandlers/VolumetricExcavationHandler';
 
@@ -73,6 +73,7 @@ async function reload() {
 beforeEach(async () => {
   vi.restoreAllMocks();
   fake.cut.mockReset();
+  fake.prepareCut.mockReset().mockResolvedValue(undefined);
   localStorage.clear();
   setActivePinia(createPinia());
   player = `ore-persistence-${++serial}`;

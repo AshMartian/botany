@@ -1,4 +1,4 @@
-import { roughBrushScale } from './RoughBrush';
+import { roughBrushScale, roughBrushSeed } from './RoughBrush';
 import { terrainWork } from './TerrainWork';
 import { terrainDropDistance } from './TerrainGravity';
 import createManifold, { type ManifoldModule } from 'manifold-3d/manifold.js';
@@ -163,7 +163,7 @@ function brushShape(brush: VolumeBrush): Manifold {
     try {
       return shape.warp((v) => {
         const scale = roughBrushScale(
-          JSON.stringify([brush.center, brush.axis, brush.radius]),
+          roughBrushSeed(brush),
           v[0] / brush.radius,
           v[1] / brush.radius,
           v[2] / (cylinder ? Math.hypot(brush.axis!.x, brush.axis!.y, brush.axis!.z) : brush.radius)
@@ -739,14 +739,22 @@ function settlePatches(
 ): VolumePatch[] {
   if (!patches.length) return [];
   if (patches.length > 128) throw new Error('Support workface exceeds 128 sectors.');
-  const origin = patches[0].origin,
+  // Seed selection / JSON key order must not change the union coordinate basis.
+  const ordered = [...patches].sort(
+    (a, b) =>
+      a.origin.x - b.origin.x ||
+      a.origin.z - b.origin.z ||
+      a.origin.y - b.origin.y ||
+      a.key.localeCompare(b.key)
+  );
+  const origin = ordered[0].origin,
     { Manifold: Solid } = runtime();
   const sources: Manifold[] = [],
     parts: Manifold[] = [];
   let combined: Manifold | undefined, ground: Manifold | undefined;
   const events: VolumeSettlement[] = [];
   try {
-    for (const p of patches) {
+    for (const p of ordered) {
       const source = solidWithVoids(p, voidsFor(p));
       try {
         sources.push(

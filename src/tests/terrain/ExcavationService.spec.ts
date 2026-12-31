@@ -1,4 +1,4 @@
-import { roughBrushScale } from '@/models/terrain/RoughBrush';
+import { roughBrushScale, roughBrushSeed } from '@/models/terrain/RoughBrush';
 import { BACKHOE_STROKES, backhoeWorkKey } from '@/models/terrain/BackhoeWorkPlan';
 import { computeTerrainSurfaceNormals } from '@/models/terrain/TerrainNormals';
 import 'fake-indexeddb/auto';
@@ -102,7 +102,7 @@ function volumes(): Mesh[] {
 function roughPole(x: number, y: number, z: number, radius: number, axis: 'up' | 'down' | 'right') {
   const direction = axis === 'up' ? [0, 1, 0] : axis === 'down' ? [0, -1, 0] : [1, 0, 0];
   const scale = roughBrushScale(
-    JSON.stringify([{ x, y, z }, undefined, radius]),
+    roughBrushSeed({ id: 'reference', center: { x, y, z }, radius }),
     ...(direction as [number, number, number])
   );
   return (axis === 'right' ? x : y) + (axis === 'down' ? -1 : 1) * radius * scale;

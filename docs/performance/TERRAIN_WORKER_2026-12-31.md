@@ -1,0 +1,105 @@
+# Excavation responsiveness and irregular cuts
+
+The supplied report records a 1,349.9 ms frame gap and a 1,365 ms browser LongTask.
+The same frame reports 10.2 ms scene CPU, 9.1 ms GPU and no pending terrain chunks.
+It contains no excavation phase timings, call stack or build identity. It proves a
+main-thread stall; it does not identify the exact callback in that player session.
+
+## Five whys and controlled reproduction
+
+1. Augering froze because a main-thread task prevented another visible frame.
+2. Auger and Terr-C cut callbacks ran subtraction, support and material accounting
+   synchronously inside the inventory transaction. A Promise around the transaction
+   did not move its callback to another thread.
+3. Every accepted cut checked connected components. Detached candidates expanded
+   to the connected edited neighborhood, then unioned and decomposed its solids.
+4. Landing calculation and mass-conservation replay added more work. Scene restore
+   could repeat support analysis for already-settled geometry, including after a save.
+5. The old report timed scene terrain updates but not these between-frame phases.
+   The previous tests established mass and replay behavior, not browser responsiveness.
+
+Astra independently ran matching Node/WASM and compiled Chromium fixtures. For a
+16-sector island, the initial browser comparison measured approximately 127 ms
+synchronous calculation and a 134 ms heartbeat gap. The same input on a worker
+used approximately 141 ms CPU while main-thread intervals stayed around 4 ms and
+RAF gaps around 17 ms. All paired outputs matched. A separate 64-sector supplement
+measured 639–668 ms synchronous work versus 646–706 ms worker CPU, with main-thread
+interval gaps at most 4.2 ms and RAF gaps at most 16.9 ms during the worker request.
+
+These are shared-host structural responsiveness diagnostics, not calibrated
+throughput, gameplay FPS or physical iPad results. The 64-sector run explicitly
+occurred alongside build/unit work. Its inputs are synthetic saved workfaces,
+not the player's unavailable save. Legacy radius-1.5 fixtures isolate support;
+new rough-profile measurements are recorded separately.
+
+## Implementation
+
+One bounded module worker owns solid subtraction, mineral/root measurement,
+connected support settlement, legacy support repair and CSG mesh reconstruction.
+At most four jobs can be active/queued and twelve prepared results retained.
+Failures/timeouts retain existing geometry and stock; there is no browser fallback
+that repeats expensive WASM on the interaction thread. Scene disposal terminates
+its worker and rejects pending work. Retry after transient failure is bounded.
+
+Only the relevant connected component, at most 128 sectors, is serialized. Distant
+cave histories and machine ledgers stay out of the payload. Geometry, native-height
+snapshots, protected supports, mineral/root regions and registered foreign voids
+identify a prepared cut. Manual remainder also participates in manual-cut identity;
+unrelated remote counters do not invalidate local support work.
+
+A synchronous inventory transaction consumes only a matching prepared result,
+rechecks equipment/chart/cooldown, validates the fully merged excavation and
+commits terrain, finite depletion and grants together. Global ordinals, rubble,
+remote patches and counters retain their authoritative current values. Prepared
+cut results are consumed once so a failed save cannot reuse a mutated award.
+Terr-C and ore drills retain completed cycle progress during worker preparation.
+TBM guidance treats preparation as transient terrain unavailability.
+
+Existing geometry/colliders remain until the complete replacement batch is ready.
+Native masks, cavity meshes and collision change together. GPU attachment,
+normal stitching and AO/rim presentation still execute on the main thread after
+geometry arrives; `excavation.sync` and `excavation.details` expose those remaining
+costs. This is not per-vertex terrain morphing or general rigid-body fracture.
+The existing conserved falls and their ballistic presentation are retained.
+
+New auger/Terr-C cuts persist `rough-v1`: smooth inward radial variation with a
+minimum 82% core and the original outer bound. The backhoe overlap proof uses
+that minimum core. Geometry derives from explicit saved numeric coordinates,
+axis and radius, independent of object key order, engine origin or wall time.
+Legacy cuts without the field remain exact original spheres/cylinders. Reload
+never retroactively roughens an old cave or refills a deposit.
+
+## Bugs found by validation
+
+The compiled cross-sector gravity case exposed a genuine reload defect: selecting
+a different sector seed changed the union's local origin/operand order, causing
+an already-settled fragment to fall another approximately one metre. A canonical
+numeric sector order now fixes the union basis. The exact fractional-grid fixture
+is retained in the unit suite, including cold caches, all seeds and reversed save
+key order. No reload or support tolerance was loosened.
+
+The user also reported a red/black ground checkerboard. All six live Mars JPEGs
+returned matching bytes; decoded assets contain no such pattern. Fresh live
+Play → atlas → return and candidate desktop/touch cuts did not reproduce it.
+The cause therefore remains unverified, not attributed to a network miss.
+New daylight visual checks combine actual terrain-ray pixel sampling, material
+plugin/debug state and texture readiness. The palette oracle rejects the supplied
+screenshot (29.4% strongly red samples) and accepts the normal candidate capture
+(0%). It is scoped to daylight Mars fixtures, not a universal night/biome color rule.
+Performance exports now retain worker phase totals separately from main-thread
+CPU and report terrain asset readiness/failures.
+
+## Reproduce and validation
+
+Run `node scripts/qa/terrain-worker-benchmark.mjs --root=<task> --out=<new-folder>`.
+Use `--counts=64 --samples=1` for the declared large-component supplement, and
+`--rough=true` for the separate rough-v1 radius-1.8 undercut fixture. Each pair
+uses identical payloads, verifies mass/save/legacy balances and records source,
+WASM, compiled artifact, renderer and raw heartbeat identity. No existing evidence
+folder is overwritten.
+
+Desktop/touch gameplay uses `playwright.terrain-boundary.config.ts`; high-quality
+DPR-2/supersampled auger validation uses its `high-desktop` project. Seeded RAW,
+tools and legacy cave fixtures are engineering setup; actual input, worker,
+terrain picking/collision, depletion, travel and reload are compiled gameplay.
+Detailed final counts and served identity are added after the final gates.

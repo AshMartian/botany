@@ -35,6 +35,7 @@ export class ExcavationJobs {
     pendingJobs: 0,
     completed: 0,
     failed: 0,
+    cancelled: 0,
     maxElapsedMs: 0,
     lastElapsedMs: 0,
     phases: {} as import('@/models/terrain/TerrainWork').TerrainWorkTimings,
@@ -46,14 +47,15 @@ export class ExcavationJobs {
         type: 'module',
       })
   ) {}
-  private fail(error: Error) {
-    this.diagnostics.failed++;
+  private fail(error: Error, cancelled = false) {
     this.diagnostics.pendingJobs = 0;
     this.worker?.terminate();
     this.worker = undefined;
     for (const entry of this.entries.values()) {
       clearTimeout(entry.timer);
       if (entry.value === undefined && !entry.error) {
+        if (cancelled) this.diagnostics.cancelled++;
+        else this.diagnostics.failed++;
         entry.failedAt = Date.now();
         entry.error = error;
         entry.reject(error);
@@ -98,6 +100,7 @@ export class ExcavationJobs {
           }
         }
         if (data.error || data.value === undefined) {
+          this.diagnostics.failed++;
           entry.failedAt = Date.now();
           entry.error = new Error(data.error || 'Invalid terrain worker result.');
           entry.reject(entry.error);
@@ -151,7 +154,7 @@ export class ExcavationJobs {
   }
   dispose() {
     this.disposed = true;
-    this.fail(new Error('Excavation scene closed.'));
+    this.fail(new Error('Excavation scene closed.'), true);
     this.entries.clear();
   }
 }

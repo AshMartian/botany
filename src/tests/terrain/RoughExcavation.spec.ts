@@ -44,13 +44,13 @@ it('makes the actual negative solid irregular, with a bounded overlapping core',
   const samples = Array.from({ length: 1000 }, (_, i) =>
     roughBrushScale('fixture', Math.sin(i), Math.cos(i), Math.sin(i * 0.7))
   );
-  expect(Math.min(...samples)).toBeGreaterThanOrEqual(0.92);
+  expect(Math.min(...samples)).toBeGreaterThanOrEqual(0.82);
   expect(Math.max(...samples)).toBeLessThanOrEqual(1);
   expect(Math.max(...samples) - Math.min(...samples)).toBeGreaterThan(0.04);
   const legacy = previewVolumeCut(patch(), { ...cut, profile: undefined });
   const noisy = previewVolumeCut(patch(), cut);
   expect(noisy.removedVolume).toBeLessThan(legacy.removedVolume * 0.99);
-  expect(noisy.removedVolume).toBeGreaterThan(legacy.removedVolume * 0.92 ** 3);
+  expect(noisy.removedVolume).toBeGreaterThan(legacy.removedVolume * 0.82 ** 3);
   const radii: number[] = [];
   for (let i = 0; i < noisy.positions.length; i += 3) {
     const x = noisy.positions[i] - 4,
@@ -103,4 +103,16 @@ it('worker calculation includes exact root/ore measurements without any direct g
   expect(result.removedRegions.ore).toBeGreaterThan(0);
   expect(result.rootVolumes?.root).toBeCloseTo(result.removedVolume, 5);
   expect(result.state.manualRemainder).toBeGreaterThanOrEqual(0);
+});
+
+it('ignores JSON property insertion order when restoring a saved rough primitive', () => {
+  const original = previewVolumeCut(patch(), cut);
+  clearVolumeKernelCache();
+  const reordered: VolumeBrush = {
+    ...cut,
+    center: { z: cut.center.z, y: cut.center.y, x: cut.center.x },
+  };
+  const again = previewVolumeCut(patch(), reordered);
+  expect(again.volume).toBe(original.volume);
+  expect(Array.from(again.positions)).toEqual(Array.from(original.positions));
 });

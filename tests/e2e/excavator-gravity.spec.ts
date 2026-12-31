@@ -1,3 +1,8 @@
+import {
+  assertTerrainAlbedo,
+  startTerrainCapture,
+  stopTerrainCapture,
+} from './helpers/terrainAlbedo';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import { ready, snapshot, failureState, cutProjectionInvariant } from './helpers/excavatorReview';
@@ -22,6 +27,7 @@ test('a legacy unsupported cross-sector island falls, reforms and restores witho
   if (info.project.use.hasTouch) await play.tap();
   else await play.click();
   await ready(page);
+  await startTerrainCapture(page, !!info.project.use.hasTouch);
   const fixture = await page.evaluate(async () => {
     const m = window.terrainManager!,
       a = m.debugStatus().playerChunk,
@@ -154,6 +160,7 @@ test('a legacy unsupported cross-sector island falls, reforms and restores witho
   await page.waitForFunction(() => !window.scene.meshes.some((m) => m.metadata?.fallingTerrain));
   await ready(page);
   await page.screenshot({ path: info.outputPath('settled.png') });
+  await assertTerrainAlbedo(page, info, 'settled');
   await page.waitForTimeout(5000);
   const observation = await page.evaluate(() => {
     window.scene.onAfterRenderObservable.remove((window as any).__fallObserver);
@@ -184,6 +191,7 @@ test('a legacy unsupported cross-sector island falls, reforms and restores witho
     info.outputPath('gravity-before-reload.json'),
     JSON.stringify({ fixture, cut, before, after, frames: observation }, null, 2)
   );
+  await stopTerrainCapture(page, info);
   await page.reload();
   const again = page.getByRole('button', { name: /^play/i }).first();
   if (info.project.use.hasTouch) await again.tap();
