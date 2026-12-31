@@ -144,6 +144,7 @@ if (command === 'prepare' || command === 'pack') {
     toolsets: { cli: ['mcp-terraform'] },
     platform_toolsets: { cli: ['mcp-terraform'] },
     agent: {
+      system_prompt: await fs.readFile(path.join(root, 'scripts/local-agent/PLAYER.md'), 'utf8'),
       max_turns: 6,
       run_budget_seconds: 180,
       reasoning_effort: 'none',
