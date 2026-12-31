@@ -78,13 +78,11 @@ const starterOptions = computed<IconSelectOption[]>(() =>
         : value === 'wafer'
           ? 'silicon_wafer'
           : Object.keys(plan.outputs)[0],
-      description:
-        plan.bays.filter(Boolean).length +
-        ' machines · ' +
-        plan.belts.length +
-        ' belts · ' +
-        plan.power +
-        ' kW',
+      description: [
+        value === 'ore' ? quantities(plan.inputs) : plan.bays.filter(Boolean).length + ' machines',
+        plan.belts.length === 1 ? '1 belt' : plan.belts.length + ' belts',
+        plan.power + ' kW',
+      ].join(' · '),
     };
   })
 );

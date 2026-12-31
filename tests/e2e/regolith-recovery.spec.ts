@@ -50,6 +50,9 @@ for (const touch of [true, false])
         await starter.locator('summary').click();
       const select = starter.getByTestId('factory-starter-select');
       await select.click();
+      const ore = page.getByRole('option', { name: /^Wire from ore/ });
+      await expect(ore).toContainText('4 Iron Ore');
+      await captureUi(page, info, 'picker.jpg', 85);
       await page.keyboard.press('Escape');
       await expect(starter).toBeVisible();
       await chooseOption(select, 'both');
