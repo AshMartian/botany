@@ -2,6 +2,7 @@ import '@/stores/terrainStore';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { FreeCamera, NullEngine, Scene, TransformNode, Vector3 } from '@babylonjs/core';
 import { createPinia, setActivePinia } from 'pinia';
+import { newSoyTray } from '@/models/biology/Soy';
 import { newBiosphere } from '@/models/biology/Biosphere';
 import { wildPlant, type FlowerPlot } from '@/models/biology/FlowerGenes';
 import { homePlanters, type PlanterSpan } from '@/models/biology/HomePlanters';
@@ -98,6 +99,24 @@ it('fits three hydroponic fruiting cups and never changes another garden sharing
   const twin = await spawn('hydroponics_01', 'twin');
   const [original] = stock(twin);
   const all = original.getTotalIndices();
+  const crop = (r: TransformNode) => r.getChildMeshes().find((m) => m.name.endsWith('_soy'));
+  expect(crop(root)).toBeUndefined();
+  expect(root.getChildMeshes().some((m) => m.name.endsWith('_leaf'))).toBe(false);
+  const production = useProductionStore();
+  production.data.soy = { home: newSoyTray(14) };
+  await nextTick();
+  const batch = crop(root)!;
+  expect(batch.isPickable || batch.checkCollisions).toBe(false);
+  const top = () => batch.getBoundingInfo().boundingBox.maximum.y;
+  const seeds = top();
+  production.data.soy.home.progress = 6;
+  await nextTick();
+  const sprouted = top();
+  expect(sprouted).toBeGreaterThan(seeds);
+  production.data.soy.home.progress = 27;
+  await nextTick();
+  const mature = batch.getTotalIndices();
+  expect(top()).toBeGreaterThan(sprouted);
   const slots = homePlanters({ blueprintId: 'hydroponics_01' });
   plant(Object.fromEntries(slots.map(({ id }, i) => [id, i === 0 ? tree : herb])));
   step();
@@ -105,12 +124,11 @@ it('fits three hydroponic fruiting cups and never changes another garden sharing
   expect(specimens(twin)).toHaveLength(0);
   expect(original.isVisible).toBe(true);
   expect(original.getTotalIndices()).toBe(all);
-  expect(
-    root
-      .getChildMeshes()
-      .find((m) => m.name.endsWith('_remaining'))
-      ?.getTotalIndices()
-  ).toBe((all * 11) / 14);
+  await nextTick();
+  expect(crop(twin)).toBeUndefined();
+  expect(crop(root)).toBe(batch);
+  // Nine leaves of four triangles per occupied soy cup yield to the specialty plants.
+  expect(batch.getTotalIndices()).toBe(mature - 3 * 9 * 4 * 3);
   for (const m of specimens(root)) {
     const world = m.computeWorldMatrix(true);
     const vertices = m.getVerticesData('position') ?? [];
@@ -124,8 +142,14 @@ it('fits three hydroponic fruiting cups and never changes another garden sharing
   plant({});
   step();
   expect(specimens(root)).toHaveLength(0);
+  await nextTick();
+  expect(batch.getTotalIndices()).toBe(mature);
   expect(stock(root)[0].isVisible).toBe(true);
-  expect(root.getChildMeshes().some((m) => m.name.endsWith('_remaining'))).toBe(false);
+  production.data.soy.home.planted = 0;
+  await nextTick();
+  expect(top()).toBeLessThan(seeds);
+  BuildingSpawnService.despawnSingleBuilding(scene, 'home');
+  expect(batch.isDisposed()).toBe(true);
 });
 
 it('swaps only the occupied lobby rosette and restores its exact source indices out of range', async () => {

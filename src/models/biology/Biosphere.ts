@@ -505,14 +505,17 @@ export function advanceBiology(
       continue;
     }
     if (type === COMPOSTER) {
-      if (!stock.regolith) unit.status = 'Load regolith';
-      else if (b.waste < 1) unit.status = 'Waiting for habitat waste';
+      if (!stock.regolith) unit.status = stock.soil ? 'Soil ready' : 'Load regolith';
+      else if (!stock.biomass && b.waste < 1) unit.status = 'Add biomass or wait for waste';
       else {
         unit.status = 'Reclaiming soil';
         if (++unit.progress >= 8) {
-          b.waste--;
+          // Explicitly loaded crop residue replaces one unit of shared habitat waste.
+          if (stock.biomass) stock.biomass--;
+          else b.waste--;
           stock.regolith--;
           stock.soil = (stock.soil ?? 0) + 1;
+          unit.status = 'Soil ready';
           unit.progress = 0;
         }
       }

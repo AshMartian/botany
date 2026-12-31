@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="pod" x1=".1" y1="0" x2=".6" y2="1">
+      <stop stop-color="#d5f987"/><stop offset=".6" stop-color="#78bd57"/><stop offset="1" stop-color="#33794d"/>
+    </linearGradient>
+    <radialGradient id="husk" cx=".38" cy=".29" r=".75">
+      <stop stop-color="#fffbc0"/><stop offset=".52" stop-color="#ffdb70"/><stop offset="1" stop-color="#c17738"/>
+    </radialGradient>
+    <g id="bean">
+      <ellipse rx="22" ry="19" fill="url(#husk)" stroke="#422e25" stroke-width="2"/>
+      <path d="M4-9Q-4-1 4 9" stroke="#95522b" stroke-width="5" stroke-linecap="round" fill="none"/>
+    </g>
+  </defs>
+  <rect width="128" height="128" rx="22" fill="#152738"/>
+  <path fill="url(#pod)" d="M15 96Q18 66 34 51Q42 31 66 28Q83 15 115 18Q111 39 89 51Q88 67 65 70Q55 94 15 96Z"/>
+  <path d="M12 106Q48 49 108 23" fill="none" stroke="#b9f586" stroke-linecap="round" stroke-width="5"/>
+  <use href="#bean" transform="translate(55 54) rotate(39)"/>
+  <use href="#bean" transform="translate(91 73) rotate(-40)"/>
+  <use href="#bean" transform="translate(54 94) rotate(22)"/>
+</svg>

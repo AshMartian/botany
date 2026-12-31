@@ -37,7 +37,7 @@ export function startIrrigation(scene: Scene) {
   const colony = useColonyStore();
   const production = useProductionStore();
   colony.initializeWaterFrame();
-  void production.load().then((ready) => {
+  void production.load(buildings.placedBuildings.slice()).then((ready) => {
     if (ready) void buildings.recoverPipeSplices();
   });
   const excavation = startExcavation(scene);
@@ -137,6 +137,7 @@ export function startIrrigation(scene: Scene) {
     // Keep at most one second of debt while a previous durable commit settles.
     elapsed = Math.min(1000 + delta, elapsed + delta);
     const idleSharedColony = sharedActive() && !buildings.placedBuildings.length && !colony.data.settlers;
-    if (elapsed >= 1000 && !idleSharedColony && sharedSimulationOwner() && scheduleTick()) elapsed -= 1000;
+    // Leave crop transactions exclusive, and advance shared time on just the leased client.
+    if (elapsed >= 1000 && !production.busy && !idleSharedColony && sharedSimulationOwner() && scheduleTick()) elapsed -= 1000;
   });
 }

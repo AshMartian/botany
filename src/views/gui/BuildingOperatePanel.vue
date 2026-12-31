@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { FARM } from '@/models/machines/Irrigation';
+import { COMPOSTER } from '@/models/biology/Biosphere';
 import { recipeInputs } from '@/models/machines/Production';
 import { CraftingRegistry } from '@/models/building/CraftingRecipe';
 import StorageTargets from './StorageTargets.vue';
@@ -37,6 +39,8 @@ const p = useProductionStore(),
   c = useColonyStore(),
   inspector = useBuildingInspectorStore();
 const state = computed(() => inspector.session(props.site.id));
+// Crop panels show their own costs and outputs. Recovery and power details live in Manage.
+const cropPanel = computed(() => [FARM, COMPOSTER].includes(props.site.blueprintId));
 const caps = computed(() => inspectorCapabilities(props.site));
 // Initial charging priority is stable throughout a visit; background ticks do not reorder controls.
 const serviceFirst = ref(
@@ -123,6 +127,7 @@ const queue = computed(() =>
         :site="site"
         :initial-bay="initialBay"
         embedded
+        :hide-recovery="cropPanel"
         @connect="(...args) => $emit('connect', ...args)"
         @rooms="$emit('rooms')"
         @haul="$emit('haul')"
@@ -134,6 +139,7 @@ const queue = computed(() =>
         :site-id="site.id"
       /><ServicePanel v-if="caps.hauler && !serviceFirst" :site-id="site.id" /><BuildingSdkPanel
         :site="site"
+        :mode="cropPanel ? 'actions' : 'overview'"
       />
     </div>
     <BuildingCraftPanel

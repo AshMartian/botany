@@ -86,22 +86,27 @@ export function livingObjectives(): QuestObjective[] {
         : {
             blueprintId: COMPOSTER,
             detail:
-              'Build a Soil Reclaimer. Reserve 2 kW to turn Regolith and habitat waste into Soil.',
+              'Build a Soil Reclaimer. Supply 2 kW, Regolith and Biomass or habitat waste.',
           };
     }
     const loaded = !!units[recycler.id]?.stock.regolith;
+    const needsFeed = !units[recycler.id]?.stock.biomass && (bio?.waste ?? 0) < 1;
     return {
       inspectId: recycler.id,
       section: 'biology-panel',
-      cue: !loaded && has('regolith') ? 'regolith' : undefined,
+      cue: !loaded && has('regolith')
+        ? 'regolith'
+        : loaded && powered && needsFeed && has('biomass') ? 'biomass' : undefined,
       detail: !loaded
         ? has('regolith')
           ? 'Load 1 Regolith into the Soil Reclaimer.'
           : 'Gather 1 Regolith for the Soil Reclaimer.'
         : !powered
           ? 'Restore full power for the Soil Reclaimer.'
-          : (bio?.waste ?? 0) < 1
-            ? 'Wait for habitat waste. Each housed, fed resident supplies 1 every 24 seconds.'
+          : needsFeed
+            ? has('biomass')
+              ? 'Load 1 Biomass into the Soil Reclaimer.'
+              : 'Collect Biomass from a soy harvest or wait for habitat waste.'
             : 'Take 1 Soil after 8 powered seconds.',
     };
   };

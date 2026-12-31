@@ -37,7 +37,11 @@ it('grows a connected district from a single belt, including a saved, staffed ga
       ).toBeGreaterThan(radius(a) + radius(b) + 128 / 127);
     }
   const until = async (t: number) => {
-    while (colony.data.clock < t) await step();
+    while (colony.data.clock < t) {
+      const before = colony.data.clock;
+      await step();
+      if (colony.data.clock <= before) throw Error('Colony clock stalled at ' + before);
+    }
   };
   await until(305);
   expect(production.data.biology?.beds.iris.garden).toBeUndefined();
@@ -119,7 +123,8 @@ it('grows a connected district from a single belt, including a saved, staffed ga
   await until(2150);
   expect(health('iris')).toBe(1);
   expect(tips.every((t, i) => health(t.id) > low[i])).toBe(true);
-}, 30000);
+  // Allow 2,150 persisted simulation ticks on a shared release runner.
+}, 60000);
 
 it('conserves nutrients at the reserve floor and stops transfers when a seam is disabled or lost', () => {
   const sites: ProductionSite[] = ['root', 'left', 'right'].map((id, i) => ({

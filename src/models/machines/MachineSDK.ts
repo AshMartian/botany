@@ -243,13 +243,13 @@ const machinePurpose: Record<string, string> = {
   atmosphere_exchange_01:
     'Boost CO₂ capture near active gardens, forests, living domes and moss beds. Requires 6 kW.',
   hydroponics_01:
-    'Grows food using piped water and power. Keep a drinking-water reserve for residents.',
+    'Soil + soy seeds. Supply 4 kW and 1 L/min for food, biomass and O₂.',
   industrial_factory_01:
     'Fit empty bays, queue production and connect conveyors or methalox drones.',
   residential_tower_01:
     'Four berths and a transit station. Place other district buildings within 48 m.',
   biology_lab_01: 'Resident researchers produce starter cultures and dome spores.',
-  soil_reclaimer_01: 'Each cycle converts one regolith and one unit of habitat waste into soil.',
+  soil_reclaimer_01: 'Reclaims soil from regolith and biomass or habitat waste.',
   mycelium_bed_01: 'Feed soil or water to turn nearby regolith into fertile ground.',
   living_dome_01:
     'Deliver soil or water by hand or belt. Mature domes provide garden jobs and forest recreation.',

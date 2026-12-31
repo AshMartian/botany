@@ -6,6 +6,7 @@ import {
 } from '@/models/PassiveExperience';
 import performanceService from '@/services/PerformanceService';
 import { toRaw } from 'vue';
+import type { SoyTray } from '@/models/biology/Soy';
 import { MAX_TANK_CAPACITY } from '@/models/building/StructureUpgrades';
 import { levelProgress, legacyLevelCredit } from '@/models/ColonyLevels';
 import {
@@ -353,7 +354,8 @@ export function planPantry(
   sites: readonly Site[],
   d: Pick<ReturnType<typeof initial>, 'food' | 'disabled' | 'gardenReceipts'>,
   efficiency: number,
-  bio?: Biosphere
+  bio?: Biosphere,
+  soy?: Record<string, SoyTray>
 ) {
   const pantry = pantryCapacity(sites);
   let food = d.food;
@@ -378,6 +380,20 @@ export function planPantry(
       if (bed?.nutrients) passive += gardenFood(bed);
     }
     food = Math.min(pantry, food + passive);
+  }
+  // Harvest and pantry saves use different databases. Carry overflow until
+  // it fits and keep the receipt independent of hand-picked specialty fruit.
+  if (soy && food < pantry) {
+    for (const s of sites) {
+      if (s.blueprintId !== FARM || d.disabled[s.id]) continue;
+      const key = 'soy:' + s.id;
+      const paid = d.gardenReceipts[key] ?? 0;
+      const credit = Math.min((soy[s.id]?.produce ?? 0) - paid, pantry - food);
+      if (credit > 0) {
+        receipts[key] = paid + credit;
+        food += credit;
+      }
+    }
   }
   return { pantry, food, receipts, remaining: Math.max(0, pantry - food) };
 }
@@ -594,6 +610,7 @@ export const useColonyStore = defineStore('colony', {
       delete d.names[id];
       delete d.stored[id];
       delete d.gardenReceipts[id];
+      delete d.gardenReceipts['soy:' + id];
       delete d.inlets[id];
       for (const [consumer, source] of Object.entries(d.inlets))
         if (source === id) delete d.inlets[consumer];
@@ -728,8 +745,12 @@ export const useColonyStore = defineStore('colony', {
         changed: string[] = [];
       d.charge = Math.min(120, d.charge + Math.max(0, surplus));
       d.clock++;
-      const bio = useProductionStore().data.biology;
-      const { pantry, food, receipts } = planPantry(sites, d, efficiency, bio);
+      const { biology: bio, soy } = useProductionStore().data;
+      const { pantry, food, receipts } = planPantry(sites, d, efficiency, bio, soy);
+      const farms: number[] = [];
+      for (const [key, paid] of Object.entries(receipts)) {
+        if (key.startsWith('soy:')) farms.push(paid - (d.gardenReceipts[key] ?? 0));
+      }
       d.food = food;
       Object.assign(d.gardenReceipts, receipts);
       const homes = sites
@@ -739,7 +760,6 @@ export const useColonyStore = defineStore('colony', {
             !d.disabled[s.id]
         )
         .map((s) => s.id);
-      const farms: number[] = [];
       const pads: string[] = [];
       for (const s of sites) {
         this.identify(s.id, s.blueprintId);
@@ -763,7 +783,9 @@ export const useColonyStore = defineStore('colony', {
           }
           changed.push(s.id);
         }
-        if (c?.litresPerMinute && s.blueprintId === FARM) {
+        // Legacy simulation snapshots model fully sown farms. Migrated games
+        // only credit harvested crops via the durable receipts above.
+        if (!soy && c?.litresPerMinute && s.blueprintId === FARM) {
           const yieldPerTick = (c.litresPerMinute * FOOD_PER_LITRE) / 60;
           if (d.food < pantry) d.food = Math.min(pantry, d.food + yieldPerTick);
           farms.push(yieldPerTick);
