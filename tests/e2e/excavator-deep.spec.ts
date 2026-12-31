@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { backhoeStroke, BACKHOE_STROKES } from '../../src/models/terrain/BackhoeWorkPlan';
 import {
   ready,
+  seedLegacyTerrainLocation,
   snapshot,
   intactShading,
   failureState,
@@ -28,6 +29,7 @@ test('a saved overlapping backhoe bench renders deeply without islands or changi
   await page.route('https://ashmartian.com/mars/patch_*.raw', (r) =>
     r.fulfill({ body: raw, contentType: 'application/octet-stream' })
   );
+  await seedLegacyTerrainLocation(page);
   await page.goto('/?quality=balanced');
   if (info.project.use.hasTouch) await page.getByRole('button', { name: /^play/i }).first().tap();
   else await page.getByRole('button', { name: /^play/i }).first().click();

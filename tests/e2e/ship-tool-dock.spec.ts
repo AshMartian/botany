@@ -4,30 +4,43 @@ import { writeFile } from 'node:fs/promises';
 
 test('shared ship dock preserves tool settings and scroll access', async ({ page }, info) => {
   const touch = !!info.project.use.hasTouch;
-  await page.goto('/tests/fixtures/tool-overlay-layering.html?ship=1&touch=' + (touch ? '1' : '0'),{waitUntil:'domcontentloaded',timeout:180000});
+  await page.goto(
+    '/tests/fixtures/tool-overlay-layering.html?ship=1&touch=' + (touch ? '1' : '0'),
+    { waitUntil: 'domcontentloaded', timeout: 180000 }
+  );
   const dock = page.getByRole('group', { name: 'Tools and target actions', exact: true });
   const ship = page.getByRole('region', { name: 'Pioneer shuttle', exact: true });
   const title = page.locator('.tool-title');
   const activate = (target: Locator) => (touch ? target.tap() : target.click());
   const records: unknown[] = [];
   async function scroll(delta: number) {
-    const beforeScroll = await dock.evaluate(el=>el.scrollTop);
+    const beforeScroll = await dock.evaluate((el) => el.scrollTop);
     const b = await dock.boundingBox();
     if (!b) throw Error('Missing instrument dock');
-    const safe = await dock.evaluate((el) => {
-      const frame=el.getBoundingClientRect();
-      for(const node of el.querySelectorAll('.settings label,.ship-reading,p,.action-feedback')) {
-        const r=node.getBoundingClientRect(), x=r.left+Math.min(14,r.width/4),y=(Math.max(r.top,frame.top+8)+Math.min(r.bottom,frame.bottom-8))/2;
-        const hit=document.elementFromPoint(x,y);
-        if(y>frame.top+8 && y<frame.bottom-8 && hit && (node===hit||node.contains(hit)) && !hit.closest('button,input,summary')) return {x,y};
+    const safe = await dock.evaluate((el, delta) => {
+      const frame = el.getBoundingClientRect();
+      const choices: { x: number; y: number }[] = [];
+      for (const node of el.querySelectorAll('.settings label,.ship-reading,p,.action-feedback')) {
+        const r = node.getBoundingClientRect(),
+          x = r.left + Math.min(14, r.width / 4),
+          y = (Math.max(r.top, frame.top + 8) + Math.min(r.bottom, frame.bottom - 8)) / 2;
+        const hit = document.elementFromPoint(x, y);
+        if (
+          y > frame.top + 8 &&
+          y < frame.bottom - 8 &&
+          hit &&
+          (node === hit || node.contains(hit)) &&
+          !hit.closest('button,input,summary')
+        )
+          choices.push({ x, y });
       }
-      return null;
-    });
+      return choices.sort((a, b) => (delta > 0 ? b.y - a.y : a.y - b.y))[0] ?? null;
+    }, delta);
     const x = safe?.x ?? b.x + b.width / 2;
     if (touch) {
       const cdp = await page.context().newCDPSession(page);
       const from = safe?.y ?? (delta > 0 ? b.y + b.height - 12 : b.y + 12);
-      const to = Math.max(b.y+6,Math.min(b.y+b.height-6,from-Math.sign(delta)*120));
+      const to = Math.max(b.y + 6, Math.min(b.y + b.height - 6, from - Math.sign(delta) * 120));
       try {
         await cdp.send('Input.dispatchTouchEvent', {
           type: 'touchStart',
@@ -49,7 +62,12 @@ test('shared ship dock preserves tool settings and scroll access', async ({ page
       await page.mouse.wheel(0, delta);
     }
     await page.waitForTimeout(200);
-    records.push({scroll:delta,safe,beforeScroll,afterScroll:await dock.evaluate(el=>el.scrollTop)});
+    records.push({
+      scroll: delta,
+      safe,
+      beforeScroll,
+      afterScroll: await dock.evaluate((el) => el.scrollTop),
+    });
   }
   async function geometry(target: Locator) {
     return target.evaluate((el) => {
@@ -109,7 +127,7 @@ test('shared ship dock preserves tool settings and scroll access', async ({ page
     expect(g.visible && g.hit).toBe(true);
     return g;
   }
-  await expect(ship).toBeVisible({timeout:60000});
+  await expect(ship).toBeVisible({ timeout: 60000 });
   expect(
     await ship.evaluate((el) => el.parentElement?.classList.contains('gameplay-action-dock'))
   ).toBe(true);

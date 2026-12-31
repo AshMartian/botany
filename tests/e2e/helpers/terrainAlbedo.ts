@@ -1,3 +1,4 @@
+import { startTerrainCpuProfile, stopTerrainCpuProfile } from './terrainCpuProfile';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import fs from 'node:fs';
 import { terrainPalette } from '../../../scripts/qa/terrain-palette';
@@ -132,12 +133,14 @@ export async function startTerrainCapture(page: Page, touch: boolean) {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       )
   );
+  await startTerrainCpuProfile(page);
 }
 export async function stopTerrainCapture(
   page: Page,
   info: TestInfo,
   label = 'terrain-performance'
 ) {
+  await stopTerrainCpuProfile(page, info, label);
   const touch = !!info.project.use.hasTouch;
   const perf = page.getByLabel('Open performance panel', { exact: true });
   if (touch && !(await perf.isVisible()))

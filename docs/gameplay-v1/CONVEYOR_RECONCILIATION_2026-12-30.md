@@ -52,3 +52,11 @@ Source evidence and official publication output are retained under
 `playtest-results/conveyor-publication/`. Screenshots, videos, saves and caches
 stay outside release commits. Touch uses Chromium emulation; physical-device
 and calibrated performance claims are excluded.
+
+The corrective HUD has passed the component layout matrix at 1280×820,
+390×844, 320×568 and 844×390. Native pointer/touch scrolling reaches the
+44 px ship actions and returns to usable tool settings. Astra approved this
+bounded layout for publication; full public automation UX acceptance still
+requires the touch material loop and busy structure readouts. The compiled
+private game preview is an explicitly separate QA artifact, not a live release.
+Current-main notification changes are retained in the release merge.
