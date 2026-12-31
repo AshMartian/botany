@@ -68,7 +68,8 @@ export class ConstructionRunner {
 
   constructor(
     private scene: Scene,
-    private preview: () => Site | undefined
+    private preview: () => Site | undefined,
+    private followPan: () => boolean = () => true
   ) {
     this.observer = scene.onBeforeAnimationsObservable.add(() => this.tick(), -1, true);
     window.addEventListener('blur', this.blur);
@@ -81,7 +82,7 @@ export class ConstructionRunner {
 
   pan = (point?: Point2) => {
     if (!point) return this.cancel();
-    this.focus = point;
+    this.focus = this.followPan() ? point : undefined;
     this.blocked = undefined;
   };
 
@@ -107,6 +108,9 @@ export class ConstructionRunner {
   private tick() {
     const buildings = useBuildingStore();
     const site = this.preview();
+    // Inspection never resumes a pan started while building. A real preview
+    // can still request the existing movement needed to clear its footprint.
+    if (!this.followPan()) this.focus = undefined;
     if (!site?.overlap) this.blocked = undefined;
     if (!this.focus && !site?.overlap && !this.driving) return;
     const app = useAppStore();
