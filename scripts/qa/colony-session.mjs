@@ -279,8 +279,8 @@ export async function runColonyScenario(scenario, options = {}) {
     // Opening the inspector reserves part of the viewport. Pan through real
     // pointer input so the selected model stays visible beside its controls.
     await page.getByTestId('building-inspector').waitFor({ state: 'visible' });
-    for (let step = 0; step < 6; step++) {
-      const pan = await page.evaluate(async (id) => {
+    for (let step = 0; step < (touch ? 12 : 6); step++) {
+      const pan = await page.evaluate(async ({ id, touch }) => {
         const b = window.__colonyStores().get('building');
         const site = b.placedBuildings.find((s) => s.id === id);
         const s = window.scene,
@@ -296,19 +296,32 @@ export async function runColonyScenario(scenario, options = {}) {
         );
         const width =
           typeof c.workingWidth === 'number' ? c.workingWidth * innerWidth : viewport.width;
-        const x = viewport.x + width / 2,
-          y = innerHeight * 0.55;
-        const dx = Math.max(-150, Math.min(150, x - point.x));
-        const dy = Math.max(-150, Math.min(150, y - point.y));
-        return {
-          x,
-          y,
-          dx,
-          dy,
-          error: Math.hypot(x - point.x, y - point.y),
-          clear: !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
+        let left = viewport.x, top = viewport.y, right = left + width, bottom = innerHeight;
+        if (touch) {
+          const panel = document.querySelector('[data-testid="building-inspector"]').getBoundingClientRect();
+          if (panel.width > innerWidth * 0.6) bottom = Math.min(bottom, panel.top);
+          else if (panel.x > left) right = Math.min(right, panel.x);
+        }
+        const targetX = (left + right) / 2, targetY = top + (bottom - top) * 0.55;
+        const dx = Math.max(-150, Math.min(150, targetX - point.x));
+        const dy = Math.max(-150, Math.min(150, targetY - point.y));
+        const clear = (x, y) => {
+          const offsets = touch ? [[0, 0], [-16, -16], [16, 16]] : [[0, 0]];
+          return offsets.every(([ox, oy]) => !!document.elementFromPoint(x + ox, y + oy)?.closest('[data-testid="world-ground"]'));
         };
-      }, id);
+        if (touch) {
+          // Use a real, unobscured two-finger pan above the bottom sheet.
+          const xs = dx < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.2, 0.35, 0.5, 0.65];
+          const ys = dy < 0 ? [0.8, 0.65, 0.5, 0.35] : [0.35, 0.5, 0.65, 0.8];
+          for (const fx of xs) for (const fy of ys) {
+            const x = left + (right - left) * fx, y = top + (bottom - top) * fy;
+            if (!clear(x, y)) continue;
+            for (const scale of [1, 0.5, 0.25, 0.125]) if (clear(x + dx * scale, y + dy * scale))
+              return { x, y, dx: dx * scale, dy: dy * scale, error: Math.hypot(targetX - point.x, targetY - point.y), clear: true };
+          }
+        }
+        return { x: targetX, y: targetY, dx, dy, error: Math.hypot(targetX - point.x, targetY - point.y), clear: clear(targetX, targetY) };
+      }, { id, touch });
       if (pan.error < 25) break;
       if (!pan.clear) throw Error('Inspection camera pan is covered by another control');
       await drag(pan.x, pan.y, pan.dx, pan.dy, true);
