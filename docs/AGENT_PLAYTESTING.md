@@ -143,9 +143,11 @@ Both clients must use the normal gameplay command paths. Declare fixture funding
 
 ## Local model player
 
-The [offline Hermes player](LOCAL_HERMES_PLAYER.md) exposes structured observations,
+The [offline local player](LOCAL_HERMES_PLAYER.md) exposes structured observations,
 bounded player actions and waypoint walking through MCP or a CLI. Screenshots are
 optional during normal operation and retained for visual checks and incidents.
+Hermes is a provisional harness; retain the same controls and evidence when
+comparing another harness through the existing shared llama-swap model.
 Its persistent player joins the existing shared world and must earn its own
 materials. Label it a shared-world campaign: shared XP, power, food and atmosphere
 prevent treating this as an isolated fresh-save strategy test. The same evidence
