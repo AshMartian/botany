@@ -1,3 +1,4 @@
+import { STREET_LIGHT } from './StreetLightSpec';
 import { METHANE_GENERATOR } from '@/models/machines/MethaneGenerator';
 import { POWERPACK } from '../machines/Powerpack';
 import { PLANET_INDUSTRY, industryPurpose } from '../machines/PlanetIndustry';
@@ -332,6 +333,22 @@ function createStarterBlueprints(): IBuildObject[] {
         proceduralPreset: 'powerpack',
         powerRelayRadius: 24,
         footprintRadius: 1.9,
+      }
+    ),
+    new BuildObject(
+      STREET_LIGHT.id,
+      'Street Light',
+      'Rotate to aim the spotlight. Uses up to 0.3 kW when light fades.',
+      { Iron: 2, Wire: 1, Silicon: 1 },
+      '',
+      Vector3.Zero(),
+      {
+        category: 'colony',
+        tier: 1,
+        tags: ['Power', 'Lighting', 'Spotlight', 'Streetlight', 'Lamp'],
+        proceduralPreset: 'street_light',
+        footprintRadius: 0.55,
+        powerDrawKw: STREET_LIGHT.kw,
       }
     ),
     new BuildObject(

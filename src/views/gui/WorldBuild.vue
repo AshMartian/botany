@@ -3674,10 +3674,11 @@ onBeforeUnmount(() => {
         <polygon
           :data-site-boundary="highlightedBoundary.id"
           :points="highlightedBoundary.path"
-          fill="#66f7ff"
-          fill-opacity="0.1"
+          fill="none"
           stroke="#89f7ff"
-          stroke-width="2.5"
+          stroke-opacity="0.68"
+          stroke-dasharray="4 5"
+          stroke-width="1.5"
         />
       </svg>
       <svg

@@ -1,3 +1,4 @@
+import { buildStreetLight } from './StreetLightModel';
 import { buildBackhoe, deferAuger } from './BackhoeRig';
 import { buildBed, buildLivingDome, models } from '../biology/FungalGeometry';
 import type { Lineage } from '../biology/Biosphere';
@@ -1008,6 +1009,24 @@ export function createProceduralBuilding(
           albedo: '#087b84',
           metallic: 0.22,
           roughness: 0.34,
+        })
+      );
+      break;
+    case 'street_light':
+      buildStreetLight(
+        root,
+        palette,
+        createMaterial(namePrefix + '_mat_trim', scene, {
+          albedo: '#ff8c26',
+          metallic: 0.43,
+          roughness: 0.42,
+        }),
+        createMaterial(namePrefix + '_mat_lens', scene, {
+          albedo: '#f2e2cc',
+          metallic: 0.06,
+          roughness: 0.22,
+          emissive: '#ffe3ae',
+          emissiveIntensity: 2.4,
         })
       );
       break;

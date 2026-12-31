@@ -93,8 +93,10 @@ test('drone models and their labels share one inspection target as a colony grow
     page.evaluate(() => [
       ...new Set(
         window.scene.meshes
-          .filter((m) => m.name === 'drone-glow')
-          .map((m) => m.parent?.metadata?.buildingId)
+          .filter((m) =>
+            window.scene.effectLayers?.some((l) => l.name === 'drone-outline' && l.hasMesh(m))
+          )
+          .map((m) => m.metadata.buildingId)
       ),
     ]);
   await expect(ui).toHaveAttribute('data-camera', 'drone');

@@ -1,3 +1,4 @@
+import { previewStreetLight } from './StreetLightModel';
 import { syncPowerpack } from './PowerpackModel';
 import { printArmFor } from './ProductionRig';
 import { modularTower } from './ModularTower';
@@ -100,6 +101,7 @@ export async function createBuildingModel(
   root.onDisposeObservable.addOnce(() =>
     materials.forEach((material) => material.dispose(false, false))
   );
+  if (type === 'street_light' && prefix.startsWith('ghost_')) previewStreetLight(root);
   if (blueprint.previewScale && prefix.startsWith('ghost_'))
     root.scaling.set(blueprint.previewScale.width, blueprint.previewScale.height, blueprint.previewScale.width);
   return root;

@@ -1,3 +1,4 @@
+import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
 import { crewPower } from '@/services/Residents';
 import { lampKw, requestedLight } from '@/models/machines/GrowLights';
 import { ColonyDraft } from '@/services/ColonySession';
@@ -217,7 +218,7 @@ export const useMachineStore = defineStore('machine', {
       for (const site of useBuildingStore().placedBuildings) {
         if (!lampKw(site.blueprintId)) continue;
         const point = site.globalPosition ?? worldPosition(site, WorldManager.getSpatialOrigin());
-        levels.set(site.id, requestedLight(climateAt(point, false).solarFactor));
+        levels.set(site.id, requestedLight(climateAt(point, false).solarFactor, site.blueprintId));
       }
       return levels;
     },
@@ -294,7 +295,7 @@ export const useMachineStore = defineStore('machine', {
         const demandKw = def ? getMachineDemandKw(def) : 0;
         const internalPowerKw = def ? getMachineInternalPowerKw(def) : 0;
 
-        if (demandKw === 0) {
+        if (demandKw === 0 || (resolvedBlueprintId === STREET_LIGHT.id && this.powerDispatch.growLights.get(buildingId)?.demandKw === 0)) {
           return 'grid';
         }
 

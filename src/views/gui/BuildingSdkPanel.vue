@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { STREET_LIGHT } from '@/models/building/StreetLightSpec';
 import { computed, ref } from 'vue';
 import { lightingReading } from '@/stores/growLights';
 import { lampKw } from '@/models/machines/GrowLights';
@@ -30,7 +31,7 @@ const sky = computed(() => climateAt(
   props.site.globalPosition ?? worldPosition(props.site, WorldManager.getSpatialOrigin())
 ));
 const def = computed(() => definitionForSite(props.site));
-const lights = computed(() => lampKw(props.site.blueprintId) ? lightingReading(props.site.id) : undefined);
+const lights = computed(() => lampKw(props.site.blueprintId) ? lightingReading(props.site.id, props.site.blueprintId) : undefined);
 const visibleStatus = computed(() => {
   const status = production.data.units[props.site.id]?.status;
   return status === 'Select recipe and batches' ? '' : status;
@@ -89,7 +90,7 @@ async function act(id: string) {
           <dd>{{ lights?.power ?? getMachineDemandKw(def) + ' kW' }}</dd>
         </div>
         <div v-if="lights">
-          <dt>Canopy</dt>
+          <dt>{{ site.blueprintId === STREET_LIGHT.id ? 'Beam' : 'Canopy' }}</dt>
           <dd>{{ lights.label }}</dd>
         </div>
         <div v-if="getMachineInternalPowerKw(def)">

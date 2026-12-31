@@ -1169,7 +1169,7 @@ const machinePowerSummary = computed(() => {
     return `Generating ${+kw.toFixed(2)} / ${machineGenerationKw.value} kW`;
   }
   if (activeBuildingId.value && lampKw(activeBlueprintId.value ?? '')) {
-    const lights = lightingReading(activeBuildingId.value);
+    const lights = lightingReading(activeBuildingId.value, activeBlueprintId.value ?? undefined);
     return lights.label + ' · ' + lights.power + ' supplied';
   }
   if (machineDemandKw.value > 0) {

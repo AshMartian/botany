@@ -18,6 +18,7 @@ const anchored = new Set([
   'status_mount',
   'solar_array',
   'wind_turbine',
+  'street_light',
   'power_pylon',
   'storage_depot',
   'pipe_joint',

@@ -12,6 +12,7 @@ const shared = new Set([
   'solar_array',
   'wind_turbine',
   'power_pylon',
+  'street_light',
   'storage_depot',
   'water_tank',
   'pipe_joint',

@@ -438,6 +438,14 @@ export const ITEM_ICON_SPECS: readonly ItemIconSpec[] = [
     source: { kind: 'procedural-building', preset: 'powerpack', yawDeg: 36, pitchDeg: 22 },
   },
   {
+    fileStem: 'street_light',
+    displayName: 'Street Light',
+    itemIds: [],
+    aliases: ['Street Light', 'Streetlight', 'Spotlight'],
+    blueprintIds: ['street_light_01'],
+    source: { kind: 'procedural-building', preset: 'street_light', yawDeg: 56, pitchDeg: 12 },
+  },
+  {
     fileStem: 'power_pylon',
     displayName: 'Power Pylon',
     itemIds: ['power_pylon_kit'],
