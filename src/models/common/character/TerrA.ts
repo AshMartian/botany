@@ -1,4 +1,5 @@
-import { mountToolMotion } from './ToolMotion';
+import { mountToolMotion, settlingCollection } from './ToolMotion';
+import { usePlayerStore } from '@/stores/playerStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { gearId } from '@/models/inventory/Equipment';
 import { watch } from 'vue';
@@ -268,6 +269,14 @@ export function mountTerrA(root: AbstractMesh, skeleton: Skeleton, groups: Anima
     const item = inventory.loadout.hand?.id;
     const held = !!item;
     const landing = finish?.isPlaying ? Math.max(0, finish.weight) : 0;
+    const players = usePlayerStore();
+    const jumping = !!players.getPlayer(players.selfPlayerId!)?.move.jumpRunning;
+    // A freshly scooped depression can briefly lose the foot ray. Finish the
+    // physical action instead of replacing a supported reach with a fall pose.
+    if (!item && !roll && !jumping && fall && !landing && settlingCollection(scene))
+      return toolMotion(item);
+    if (jumping) toolMotion(item, true);
+
     // Excavation can drop the feet into a landing animation. Keep the
     // recovering grip through the brace, before checking ground clearance.
     const carry =

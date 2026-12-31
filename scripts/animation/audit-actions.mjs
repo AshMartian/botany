@@ -45,9 +45,15 @@ try {
                 rig.reset();
                 rig.motion();
                 const state = rig.snapshot();
+                const normal = new Vector3(0, 1, grade).normalize();
+                const forward = new Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+                const tangent = forward
+                  .subtract(normal.scale(Vector3.Dot(forward, normal)))
+                  .normalize();
+                const radial = Vector3.Cross(normal, tangent).normalize();
                 const expected = rig.target.position
-                  .add(new Vector3(Math.cos(yaw), 0, -Math.sin(yaw)).scale(scoop ? 0.085 : 0))
-                  .add(new Vector3(0, 1, grade).normalize().scale(collectionMotion.palmPaddingM));
+                  .add(radial.scale(scoop ? 0.085 : 0))
+                  .add(normal.scale(collectionMotion.palmPaddingM));
                 if (state?.phase === 'recover' && contactErrorM === null)
                   contactErrorM = Vector3.Distance(rig.palm('Right'), expected);
                 for (const [index, name] of ['LeftFoot', 'RightFoot'].entries())
