@@ -1,4 +1,5 @@
-import { NullEngine, Scene, Vector3 } from '@babylonjs/core';
+import { obstacles } from '@/services/DistrictObstacles';
+import { NullEngine, Quaternion, Scene, Vector3, VertexBuffer } from '@babylonjs/core';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { createProceduralBuilding } from '@/models/building/ProceduralBuildingBuilder';
 import { posePrintArm, printArmFor } from '@/models/building/ProductionRig';
@@ -150,4 +151,42 @@ it('shows a finished miniature, replaces recipes and cleans up a pending preview
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(scene.getTransformNodeByName('print_preview_maintenance_kit')).toBeNull();
   animator.dispose();
+});
+
+it('keeps the rotating refinery agitator inside its navigation collision envelope', () => {
+  const root = createProceduralBuilding('refinery', 'placed_refinery', scene);
+  const position = { x: 17, y: 14, z: -6 };
+  const rotation = Quaternion.FromEulerAngles(0, 0.73, 0);
+  root.position.copyFromFloats(position.x, position.y, position.z);
+  root.rotationQuaternion = rotation;
+  const [body] = obstacles([
+    {
+      id: 'refinery',
+      blueprintId: 'refinery_01',
+      position,
+      rotation,
+      placedByPlayerId: 'animation-test',
+    },
+  ]);
+  const drive = scene.getTransformNodeByName('placed_refinery_refinery_drive')!;
+  for (let i = 0; i < 8; i++) {
+    drive.rotation.y = (i * Math.PI) / 4;
+    for (const mesh of drive.getChildMeshes()) {
+      const positions = mesh.getVerticesData(VertexBuffer.PositionKind)!;
+      const matrix = mesh.computeWorldMatrix(true);
+      for (let j = 0; j < positions.length; j += 3) {
+        const v = Vector3.TransformCoordinates(Vector3.FromArray(positions, j), matrix);
+        const dx = v.x - body.x,
+          dz = v.z - body.z;
+        expect(Math.abs(dx * Math.cos(body.yaw) - dz * Math.sin(body.yaw))).toBeLessThanOrEqual(
+          body.halfX
+        );
+        expect(Math.abs(dx * Math.sin(body.yaw) + dz * Math.cos(body.yaw))).toBeLessThanOrEqual(
+          body.halfZ
+        );
+        expect(v.y).toBeLessThanOrEqual(body.top);
+        expect(v.y).toBeGreaterThanOrEqual(body.bottom);
+      }
+    }
+  }
 });

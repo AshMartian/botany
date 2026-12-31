@@ -82,7 +82,7 @@ export function buildRefinery(root: TransformNode, m: RefineryMaterials) {
   rotor.drum(steel, [0, 0, 0], 0.15, 0.36);
   for (let i = 0; i < 3; i++) {
     const angle = (i * Math.PI * 2) / 3;
-    rotor.link(frame, [0, 0, 0], [Math.sin(angle) * 0.58, 0, Math.cos(angle) * 0.58], 0.09);
+    rotor.link(steel, [0, 0, 0], [Math.sin(angle) * 0.58, 0, Math.cos(angle) * 0.58], 0.09);
   }
   rotor.finish('agitator');
 }
