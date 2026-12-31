@@ -1,4 +1,35 @@
-# Conveyor publication and automation verification
+# Final public acceptance
+
+Published and verified on https://ashbox.tailb01c12.ts.net:4175/ at product
+revision `7c3cd618`. Local main includes inspection-only pan repair `14fb422`.
+Official status and the downloaded entry hash match the publisher artifact.
+
+- Full publisher: types and 3,378 tests pass, with two existing skips.
+- Final desktop native pan/reload: 19/19; touch landscape and portrait: 26/26.
+- Camera targets translate while orientation, player position and movement
+  flags stay unchanged. Inspectors remain inside the viewport.
+- Public rich readouts: desktop 36/36 checks; portrait 30/30. The world reading
+  stays separate from the auger and ship dock, with no overflow.
+- Each retained colony ends at eight ore spent/delivered, four Iron batches,
+  two Wire batches and 88 packed Wire. Both additional public cycles used
+  actual extraction/hauling/refining, without packed fixture inputs.
+- Stock, cargo, orders, drill/cursor, ore/CSG, pack and building anchors survive
+  reload. After natural autosave convergence, pose error is below 1 mm.
+- Of 609 model/store/service files compared with material build a79fbee, only
+  ConstructionRunner's intentional inspection-movement policy differs.
+
+Astra approved final bounded public HUD/inspection acceptance. These are
+declared prepared-colony tests using Chromium touch emulation. Map checks
+cover opening/state conservation, not detail quality; all-angle wheel/cargo
+art, physical devices, fresh-save economy and calibrated performance remain
+outside this acceptance. Raw reports/failures/closures/media and publication
+proof are retained in `playtest-results/conveyor-publication/`.
+
+[Reproducible phase commands](CONVEYOR_QA_PHASES.md).
+
+## Earlier evidence and reconciliation history
+
+### Initial conveyor publication
 
 The stale `49154fc` reconciliation is retained in local main through `14ced32`
 and merge `a20e98a7`. The publisher verified the clean 4175 build `d267533b`;
@@ -35,9 +66,9 @@ normal ground click added a bend, yielding a paid 23.9 m route below the 24 m
 limit. Existing payments and reserves were retained. Earlier selector and
 camera-helper failures remain failed artifacts.
 
-Full desktop/touch UI acceptance remains pending touch material flow, busy
-readout checks and final media review. A production counter alone does not
-certify a close view of the moving rover.
+Final bounded desktop/touch HUD acceptance passes. Earlier failed material
+artifacts remain failed; their exact-save continuations qualify the outcomes.
+Rover stills identify the worksite without certifying every wheel or cargo art.
 
 The landscape-touch preflight found a real new-release overlap: the separately
 fixed Pioneer panel intercepted the collapsed scanner title. The retained
