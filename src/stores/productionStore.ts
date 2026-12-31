@@ -81,7 +81,7 @@ import {
 import { useQuarryStore, retireQuarries } from './quarryStore';
 import { atClimateTarget } from '@/models/scene/Climate';
 import { organicRoom } from '@/models/machines/OrganicInlet';
-import { bufferMismatch } from '@/models/machines/PlanetIndustry';
+import { bufferMismatch, servesMeals } from '@/models/machines/PlanetIndustry';
 import * as flowers from './flowerActions';
 import * as soy from './soyActions';
 import type { Dials, Pioneer } from '@/models/biology/FlowerGenes';
@@ -1316,6 +1316,8 @@ export const useProductionStore = defineStore('production', {
           !bufferCapacity(this.site(destinationId).blueprintId)
         )
           throw new Error('Choose endpoints with item buffers.');
+        if (servesMeals(this.site(sourceId).blueprintId))
+          throw new Error('Meal stock is for residents. Choose another pickup.');
         const mismatch = bufferMismatch(this.site(destinationId).blueprintId, itemId);
         if (mismatch) throw new Error(mismatch);
         const unit = unitFor(production, id);

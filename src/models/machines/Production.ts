@@ -64,7 +64,8 @@ import { finishBuildFreight, validBuildFreight, type BuildFreight } from './Buil
 import { validUpcoming, type SupplyOrder } from './FactoryBays';
 import { allocateLoads } from './FactoryJunctions';
 import type { Operate, ToolSession } from './ToolControl';
-import { advanceIndustry, PLANET_INDUSTRY, planetIndustry, bufferMismatch } from './PlanetIndustry';
+import { organicRoom } from './OrganicInlet';
+import { servesMeals, advanceIndustry, PLANET_INDUSTRY, planetIndustry, bufferMismatch } from './PlanetIndustry';
 import { validQuarryOrders, type QuarryOrders } from './QuarryOrders';
 import { bill } from '@/models/building/BuildObject';
 import { validRoads, type RoadNetwork } from '@/models/building/RoadNetwork';
@@ -1003,6 +1004,15 @@ export function advanceProduction(
         continue;
       }
       const receiver = port(destination);
+      const pickup = live.get(unit.sourceId ?? '');
+      if (!unit.cargo && servesMeals(pickup?.blueprintId)) {
+        unit.status = 'Choose a pickup outside meal service';
+        continue;
+      }
+      if (receiver && destination && itemId) {
+        const room = organicRoom(destination.blueprintId, receiver.stock, itemId, receiver.capacity);
+        receiver.capacity = Math.min(receiver.capacity, stockSize(receiver.stock) + room);
+      }
       if (receiver && destination?.blueprintId === METHANE_GENERATOR.host && itemId) {
         const incoming = unit.cargo ? 0 : goalIncoming(state, destination.id, itemId);
         const room = Math.max(0, generatorRoom(receiver.stock, itemId) - incoming);
@@ -1010,7 +1020,7 @@ export function advanceProduction(
       }
       const context = {
         ...drive,
-        source: port(live.get(unit.sourceId ?? '')),
+        source: port(pickup),
         destination: receiver,
         itemId,
         // Preserve climate gating and cap manual storage-target pickups.

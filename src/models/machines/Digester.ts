@@ -1,6 +1,7 @@
 import type { ProductionSite, ProductionState, ProductionUnit } from './Production';
 import { conveyorPaths } from './ConveyorNetwork';
-import { storeOutput } from './FactoryFlow';
+import { organicRoom } from './OrganicInlet';
+import { bufferCapacity, storeOutput } from './FactoryFlow';
 
 export const DIGESTER = 'digester_01';
 export const DIGEST_SECONDS = 30;
@@ -30,19 +31,24 @@ export function digesterFeed(stock: ProductionUnit['stock']) {
   return stock.biomass ? 'biomass' : stock.food ? 'food' : undefined;
 }
 
+// The inspector also reads this between simulation ticks, just after a transfer.
+export function digesterStatus(stock: ProductionUnit['stock']) {
+  const feed = digesterFeed(stock);
+  if (
+    (!feed || !stock.water) &&
+    !organicRoom(DIGESTER, stock, stock.water ? 'biomass' : 'water', bufferCapacity(DIGESTER))
+  )
+    return 'Take outputs';
+  if (!stock.water) return 'Load water';
+  return feed ? 'Digesting ' + feed : 'Load biomass or food';
+}
+
 // A batch replaces two buffered items with two outputs. Settle both together,
 // even when the buffer is full. Inventory remains recoverable during a pause.
 export function advanceDigester(unit: ProductionUnit, efficiency: number) {
   const feed = digesterFeed(unit.stock);
-  if (!unit.stock.water) {
-    unit.status = 'Load water';
-    return;
-  }
-  if (!feed) {
-    unit.status = 'Load biomass or food';
-    return;
-  }
-  unit.status = 'Digesting ' + feed;
+  unit.status = digesterStatus(unit.stock);
+  if (!unit.stock.water || !feed) return;
   unit.progress += efficiency;
   if (unit.progress + 1e-9 < DIGEST_SECONDS) return;
   unit.stock[feed]--;

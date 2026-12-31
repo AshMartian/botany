@@ -257,6 +257,7 @@ header span,
   width: 100%;
   max-width: 40px;
 }
+.soy button img,
 .cost img {
   width: 24px;
   height: 24px;

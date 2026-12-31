@@ -1,3 +1,4 @@
+import { seedLegacyTerrainLocation } from './helpers/excavatorReview';
 import { captureUi } from './helpers/uiAudit';
 import { test, expect } from '@playwright/test';
 // Explicitly funded UI fixture. This checks the common controls and payment APIs,
@@ -20,6 +21,7 @@ for (const screen of [
     const page = await context.newPage(),
       errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
+    await seedLegacyTerrainLocation(page);
     await page.goto('/?quality=low');
     await page.locator('.play .button').first().click();
     await page.waitForFunction(

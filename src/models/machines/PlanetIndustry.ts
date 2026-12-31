@@ -80,9 +80,14 @@ export const industryPurpose = (s: PlanetIndustry) =>
   `${s.effect} Supply ${s.quantity} ${s.item.replaceAll('_', ' ')} every ${s.seconds} s and ${s.kw} kW.`;
 
 /** Specialised receiving buffers accept one item across packs, belts and freight. */
+// Residents reserve meals before pickup. Freight never exports from these counters.
+export function servesMeals(blueprintId?: string) {
+  return blueprintId === 'restaurant_01' || blueprintId === 'grocery_01';
+}
+
 export function requiredBufferItem(blueprintId?: string) {
   if (blueprintId === 'rover_pad_01') return 'maintenance_kit';
-  if (blueprintId && ['freezer_01', 'restaurant_01', 'grocery_01'].includes(blueprintId))
+  if (blueprintId === 'freezer_01' || servesMeals(blueprintId))
     return 'food';
   return blueprintId ? planetIndustry(blueprintId)?.item : undefined;
 }

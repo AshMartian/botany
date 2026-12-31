@@ -7,7 +7,7 @@ import { automationCapability } from './MachineAutomation';
 import { autoBeltWait, beltItem } from './TransferFlow';
 import { beltSourceAvailable } from './BeltSource';
 import { waterHubStatus } from './WaterPresentation';
-import { DIGESTER, DIGEST_SECONDS, digesterFeed } from './Digester';
+import { DIGESTER, DIGEST_SECONDS, digesterFeed, digesterStatus } from './Digester';
 import { atmosphericProcess } from './AtmosphericProcessing';
 import { outputPaths } from './FactoryFlow';
 import { acceptsLoad } from './FactoryJunctions';
@@ -619,7 +619,7 @@ export function automationFlow({
           { itemId: 'biomass', quantity: 1 },
           { itemId: 'food', quantity: 1, alternative: true }
         );
-      const load = !stock.water ? 'Load water' : 'Load biomass or food';
+      const load = digesterStatus(stock);
       if (stock.nutrients || stock.methane) {
         const products = [
           stock.nutrients && stock.nutrients + ' nutrients',

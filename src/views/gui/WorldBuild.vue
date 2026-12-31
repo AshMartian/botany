@@ -25,7 +25,7 @@ import {
 import { useMachineGlanceStore } from '@/stores/machineGlanceStore';
 import IconSelect from './IconSelect.vue';
 import QuantityControl from './QuantityControl.vue';
-import { planetIndustry, requiredBufferItem } from '@/models/machines/PlanetIndustry';
+import { planetIndustry, requiredBufferItem, servesMeals } from '@/models/machines/PlanetIndustry';
 import RoadTools from './RoadTools.vue';
 import FloorDesigner from './FloorDesigner.vue';
 import { copyPlan, planRadius, type FloorPlan } from '@/models/building/FloorPlan';
@@ -2098,6 +2098,7 @@ const haulIssue = computed(() => {
     return 'Build two item buffers, such as a Replicator and Storage Zone.';
   if (!targetPickup.value && !delivery.value) return 'Tap a pin for B · delivery.';
   if (!pickup.value) return 'Tap a pin for A · pickup or drag from pickup to delivery.';
+  if (servesMeals(pickup.value.blueprintId)) return 'Meal stock is for residents. Choose another pickup.';
   if (!delivery.value || pickup.value === delivery.value)
     return 'Tap another pin to change A or choose B to set delivery.';
   return '';
@@ -4524,7 +4525,7 @@ onBeforeUnmount(() => {
                   stop.id,
                 image: getBlueprintIcon(stop.blueprintId),
                 description: `${Math.round(stop.position.x)}, ${Math.round(stop.position.z)} · ${production.data.units[stop.id]?.stock[draft.item] ?? 0} ${getItemDisplayName(draft.item)}`,
-                disabled: stop.id === (from ? draft.to : draft.from),
+                disabled: stop.id === (from ? draft.to : draft.from) || (from ? servesMeals(stop.blueprintId) : stop.blueprintId === 'hydroponics_01'),
               }))
             "
           />

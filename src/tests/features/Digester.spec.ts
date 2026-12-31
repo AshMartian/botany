@@ -4,7 +4,8 @@ import { createPinia, setActivePinia } from 'pinia';
 import { it, expect } from 'vitest';
 import { COMPOSTER, AWAIT_NUTRIENTS, newBiosphere } from '@/models/biology/Biosphere';
 import { type SiteLine, port } from '@/models/building/SitePlan';
-import { DIGESTER, DIGEST_SECONDS } from '@/models/machines/Digester';
+import { bufferCapacity } from '@/models/machines/FactoryFlow';
+import { DIGESTER, DIGEST_SECONDS, digesterStatus } from '@/models/machines/Digester';
 import { automationFlow } from '@/models/machines/AutomationFlow';
 import { emptyBays, beltItems } from '@/models/machines/FactoryBays';
 import { dispatchFactoryEnergy } from '@/models/machines/FactoryEnergy';
@@ -93,6 +94,14 @@ it('holds stock through power loss and reload, paying once for both outputs', ()
     methane: 2,
     nutrients: 2,
   });
+});
+
+it('directs players to make room when outputs block a new batch', () => {
+  const capacity = bufferCapacity(DIGESTER);
+  expect(digesterStatus({ nutrients: capacity })).toBe('Take outputs');
+  expect(digesterStatus({ methane: capacity - 1 })).toBe('Take outputs');
+  expect(digesterStatus({ methane: capacity - 2 })).toBe('Load water');
+  expect(digesterStatus({ nutrients: capacity - 2, water: 1, food: 1 })).toBe('Digesting food');
 });
 
 it('shows water and either feedstock, then switches to progress and collection', () => {

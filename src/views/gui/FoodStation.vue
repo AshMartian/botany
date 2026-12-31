@@ -9,7 +9,6 @@ import { useProductionStore } from '@/stores/productionStore';
 import { useInventoryStore } from '@/stores/inventoryStore';
 import { useColonyStore } from '@/stores/colonyStore';
 import ResourceItemIcon from './ResourceItemIcon.vue';
-import WorldBuildIcon from './WorldBuildIcon.vue';
 
 const props = defineProps<{ site: PlacedBuildingData }>();
 const colony = useColonyStore(),
@@ -77,13 +76,9 @@ async function move(item: string, load: boolean) {
         <span v-if="stats.reserved">{{ stats.reserved }} reserved</span>
       </div>
     </template>
-    <div class="actions">
+    <div class="actions" :class="{ digest }">
       <div v-for="group in groups" :key="String(group.load)" class="group">
-        <span v-if="digest"
-          ><WorldBuildIcon :name="group.load ? 'load' : 'collect'" />{{
-            group.load ? 'Load' : 'Take'
-          }}</span
-        >
+        <span v-if="digest">{{ group.load ? 'Load 1' : 'Take 1' }}</span>
         <button
           v-for="item in group.items"
           :key="item"
@@ -92,11 +87,13 @@ async function move(item: string, load: boolean) {
           :aria-label="(group.load ? 'Load' : 'Take') + ' 1 ' + item"
           @click="move(item, group.load)"
         >
-          <ResourceItemIcon :item="item" decorative />
-          <template v-if="digest"
-            >{{ item }} <b>{{ stored(item) }}</b></template
+          <b v-if="digest"><ResourceItemIcon :item="item" decorative />{{ stored(item) }}</b>
+          <template v-if="digest">{{ item }}</template>
+          <template v-else
+            ><ResourceItemIcon :item="item" decorative />{{
+              group.load ? 'Load 1' : 'Take 1'
+            }}</template
           >
-          <template v-else>{{ group.load ? 'Load 1' : 'Take 1' }}</template>
         </button>
       </div>
     </div>
@@ -120,8 +117,9 @@ async function move(item: string, load: boolean) {
   gap: 6px;
   flex-wrap: wrap;
 }
-.row {
+.food-station .row {
   justify-content: space-between;
+  width: 100%;
 }
 strong {
   color: #f3fcff;
@@ -132,8 +130,25 @@ progress {
   accent-color: #81eac7;
 }
 .group span {
-  width: 63px;
-  font-size: 13px;
+  font-size: 14px;
+}
+.digest .group {
+  display: grid;
+  grid-template-columns: 50px repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+.digest .group:last-child {
+  grid-template-columns: 50px repeat(2, minmax(0, 1fr));
+}
+.food-station .digest button {
+  flex-direction: column;
+  padding: 5px 2px;
+  gap: 2px;
+}
+.digest b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 .group button {
   min-height: 44px;
@@ -152,7 +167,7 @@ progress {
 .food-station .warning {
   color: #ffcc92;
 }
-.group button:disabled {
+.food-station .group button:disabled {
   cursor: default;
   color: #abc1cd;
   opacity: 1;

@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import { organicRoom } from '@/models/machines/OrganicInlet';
+import { bufferMismatch, servesMeals } from '@/models/machines/PlanetIndustry';
+import { mealReservations } from '@/services/Dining';
+import { useColonyStore } from '@/stores/colonyStore';
 import { METHANE_GENERATOR, generatorRoom } from '@/models/machines/MethaneGenerator';
 import { useDepotLayout } from './depotLayout';
 import { useInventoryStore, type InventoryItemWithPosition } from '@/stores/inventoryStore';
@@ -44,9 +48,26 @@ const items = computed(() =>
     : [...new Set(productionItemIds())]
 );
 const warehouse = computed(() => props.site.blueprintId === 'storage_depot_01');
+const colony = useColonyStore();
+const reserved = computed(() =>
+  servesMeals(props.site.blueprintId) && !colony.data.disabled[props.site.id]
+    ? mealReservations(props.site.id, colony.data.residents)
+    : 0
+);
+function blockedTransfer(id: string, direction: Direction) {
+  if (direction === 'deposit') return bufferMismatch(props.site.blueprintId, id);
+  if (id === 'food' && stock.value.food && stock.value.food <= reserved.value)
+    return 'Reserved for residents';
+}
 const { carried, protectedSpores, loadLimit, collectLimit, planDrop } = useStockTransferLimits(
-  () => stock.value,
-  (id) => generator.value ? generatorRoom(stock.value, id) : storage.value.free
+  () => reserved.value
+    ? { ...stock.value, food: Math.max(0, (stock.value.food ?? 0) - reserved.value) }
+    : stock.value,
+  (id) => {
+    if (bufferMismatch(props.site.blueprintId, id)) return 0;
+    if (generator.value) return generatorRoom(stock.value, id);
+    return Math.min(storage.value.free, organicRoom(props.site.blueprintId, stock.value, id, storage.value.capacity));
+  }
 );
 const inventory = useInventoryStore();
 const { layout, filter, arranging, picked, temporary, move, choose, toggle } = useDepotLayout(
@@ -143,7 +164,7 @@ function select(id: string, shelf?: 'pack' | 'here') {
 watch(
   [() => props.site.id, () => production.ready],
   () => {
-    if (!production.ready || (props.draft && (!generator.value || items.value.includes(item.value)))) return;
+    if (!production.ready || (props.draft && items.value.includes(item.value))) return;
     quantity.value = props.compact ? 1 : 3;
     select(
       items.value.find((id) => loadLimit(id)) ??
@@ -181,6 +202,8 @@ function valid(direction: Direction) {
   );
 }
 const hint = computed(() => {
+  const blocked = blockedTransfer(item.value, source.value);
+  if (blocked && (source.value === 'withdraw' || carried.value[item.value])) return blocked;
   if (props.compact) {
     if (source.value === 'deposit' && item.value === 'dome_spore' && protectedSpores.value) return 'Plant inherited spores directly to keep their traits.';
     if (source.value === 'deposit' && storage.value.free > 0 && carried.value[item.value] && !limits.value.deposit) return 'No space here.';
@@ -215,7 +238,7 @@ function drop(id: string, shelf: 'pack' | 'here', { stack, slot, quantity: reque
   const plan = planDrop(id, shelf, requested === undefined ? quantity.value : Math.max(1, requested), stack);
   item.value = id;
   source.value = plan.direction;
-  message.value = plan.reason;
+  message.value = blockedTransfer(id, plan.direction) ?? plan.reason;
   if (!plan.quantity) return;
   quantity.value = plan.quantity;
   void transfer(plan.direction, stack?.stackId, slot, id, plan.quantity);
