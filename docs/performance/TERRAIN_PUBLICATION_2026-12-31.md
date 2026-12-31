@@ -180,3 +180,48 @@ certified; that conditional limit is separate from the repaired default overlap.
 The responsive correction passes TypeScript, all 22 notification-placement unit
 cases and both source gameplay cases. Normal publication and final HTTPS replay
 of this correction are pending; the worker/layout runtime above is already live.
+
+## Proven duplicate shader-key fix
+
+Read-only effect/program instrumentation narrowed the first-cut cost further.
+Native effects 37/57 and surface effects 55/58 had identical active macro sets;
+only the insertion positions of LIGHT1 and POINTLIGHT1 differed around LIGHTCOUNT
+and MAXLIGHTCOUNT. Babylon keys programs by the ordered define string. Initial
+versus later lamp activation therefore produced redundant program identities.
+Repeat cutting reused them; no per-cut material-lifetime eviction was demonstrated.
+
+The TerrainBiome and SurfaceLighting plugins now declare the standard boolean
+light-slot names before first preparation. False defaults emit no shader flags.
+Babylon still selects the actual lights and counts. A public rebuild while dirty
+includes dynamically prepared shadow/type fields. No global macro sorting,
+serializer override, lamp/intensity change or additional light slot is involved.
+Five slots cover existing four-to-five room-light growth; larger requested limits
+are reserved up to sixteen. Later growth beyond the reserved schema and other
+macro families are not universally canonicalized by this targeted fix.
+
+| Structural diagnostic | Public b369 baseline | Candidate source |
+| --- | ---: | ---: |
+| New first-cut effect/program identities | 3 | 1 |
+| Uniform-location lookups | 742 | 256 |
+| Uniform-block lookups | 15 | 5 |
+| Repeat new programs / lookups | 0 / 0 | 0 / 0 |
+
+The remaining new program is the genuine volume variant. An unrelated generic
+macro-order duplicate remains outside this fix. These counts come from the same
+ordinary first/repeat engineering scenario; the public baseline is compiled and
+the candidate diagnostic uses the source server. Instrumentation is not calibrated
+timing. Both runs assert two accepted cuts, normal textures and exact reload.
+The executed diagnostic and its hashes are archived outside Git; no API wrappers
+are installed by the game.
+
+The six real-Babylon regressions verify exact late/initial keys, off/on reuse,
+unchanged four-light semantics, shadows and spotlights, four-to-five growth and
+separation of truly different light/volume features. All fourteen combined
+material tests and TypeScript pass. The new read-only browser cache oracle fails
+on production's duplicate terrain programs and passes on candidate desktop and
+touch; it runs outside the performance capture. Four source gameplay cases pass,
+including the Pioneer fix. Independent source/evidence review passes.
+
+The candidate still needs its compiled combined-main visual gates and normal
+publisher/HTTPS confirmation. Cold driver finalization of genuinely new variants
+remains possible; none of these observations certifies physical iPad performance.
