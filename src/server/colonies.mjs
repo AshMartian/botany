@@ -68,6 +68,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     CREATE TABLE IF NOT EXISTS changes(room TEXT, revision INTEGER, patches TEXT, PRIMARY KEY(room,revision));
     CREATE TABLE IF NOT EXISTS worker_rooms(room TEXT PRIMARY KEY);
     CREATE TABLE IF NOT EXISTS worker_receipts(room TEXT, request_id TEXT, player TEXT, revision INTEGER, payload TEXT, PRIMARY KEY(room,request_id));
+    CREATE INDEX IF NOT EXISTS worker_receipts_by_room ON worker_receipts(room);
     CREATE TABLE IF NOT EXISTS receipts(room TEXT, request_id TEXT, player TEXT, revision INTEGER, PRIMARY KEY(room,request_id));`);
   const sql = (query) => db.prepare(query);
   const rooms = new Map();
@@ -92,6 +93,11 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
     'DELETE FROM records WHERE room=? AND database_name=? AND store_name=? AND record_key=?'
   );
   const receipt = sql('SELECT player,revision FROM receipts WHERE room=? AND request_id=?');
+  // Index entries for a room are ordered by rowid. Several no-op commands
+  // can share one revision, so prune in insertion order, inside the commit.
+  const pruneWorkerReceipts = sql(`DELETE FROM worker_receipts WHERE room=? AND rowid < (
+    SELECT rowid FROM worker_receipts WHERE room=? ORDER BY rowid DESC LIMIT 1 OFFSET 4095
+  )`);
   const journal = sql(
     'SELECT revision,patches FROM changes WHERE room=? AND revision>? ORDER BY revision'
   );
@@ -456,6 +462,7 @@ export function createColonies({ filename, now = Date.now, maxPeers = 32 } = {})
           revision,
           payload
         );
+        pruneWorkerReceipts.run(r.code, r.code);
         return revision;
       }
       sql('INSERT INTO receipts VALUES(?,?,?,?)').run(r.code, input.requestId, p.id, revision);
