@@ -43,6 +43,28 @@ Independent review requested closer loaded-bucket/hopper evidence, smooth real-w
 
 Paused reload reconstructs the cosmetic pose from saved powered progress. Frame interpolation is not persisted and can differ by less than one powered second; terrain, output, depletion and the scoop receipt restore exactly. A paused order-change probe uses the real transaction and verifies that the old receipt/load clears without changing terrain or stock. The following Resume uses real desktop/touch inputs and waits for a fresh physical cut. That engineering probe is separate from player input counts.
 
-The six-row rendered inventory and independent verdict are recorded below after the final captures are reviewed.
+Independent `game_ui_auditor` verdict: **Pass for the scoop-animation milestone**. Reviewed final balanced desktop 1280 × 800 and low-quality touch 1024 × 768 captures and runtime records. No page errors; visible seated load and discharge into the hopper. Shape, polygon editing and balance remain proposals.
+
+| World inventory | Observed evidence | Keep/change | Proposed layout |
+| --- | --- | --- | --- |
+| Text | No new instructions; existing quest/notice groups about 7 words over two lines. Glance repeats status. | Keep animation; shorten duplicate glance separately. | State/capacity once; details in inspector. |
+| Button size | Ordinary desktop controls ≤49 px. Touch minimap 72 px and Jump 64 px are exceptions. | Keep spatial preview and thumb target; no new buttons. | Existing peripheral controls. |
+| Stacks | One 50 px objective notice; no new action stack. | Keep. | One notice; journal history. |
+| Navigation | Three global commands; touch Build/Map/Menu in one row. | Keep existing controls for this milestone. | No animation menu/preference. |
+| Space | Workface, bucket and hopper visible in overview. Existing contextual glance can overlap close observation. | Keep animation placement; card occlusion is pre-existing debt. | World task first; Console for details. |
+| Noise/reuse | Two bounded soil meshes, existing rough stone finish, no badge/panel/input layer. | Keep. | Physical feedback beside work. |
+
+| Paused inspector inventory | Observed evidence | Keep/change | Proposed layout |
+| --- | --- | --- | --- |
+| Text | Clear Paused, demand and condition; no new prose. | Keep. | State near name; command at footer. |
+| Button size | Tabs, Close and Resume approximately 44 px targets; no oversized ordinary button. | Keep shared controls. | Existing inspector. |
+| Stacks | Recovery behind one closed disclosure; no added secondary stack. | Keep. | Recovery details on demand. |
+| Navigation | Four peer tabs, one row; header plus tabs about 120 px. | Keep. | One navigation row. |
+| Space | Inspector about 34% of desktop width / 43% of tablet width; temporarily covers chassis, with bucket/terrain visible. Close/Escape returns immediately. | Keep for focused management. | Close/collapse to observe. |
+| Noise/reuse | One primary Resume action; no added Save/Apply or animation setting. | Keep. | Existing shared inspector. |
+
+First/repeat observation adds zero inputs. Pause and Resume each measured 2 clicks + Escape on desktop, or 3 touch taps including Close, from the already-open inspector. Opening was fixture setup. Terrain, credit and stock survive pause/reload and subsequent work. Retain workface → loaded bucket → receiving hopper → resource progress.
+
+Validation: TypeScript passed; 71 focused tests passed with one separate opt-in benchmark skipped (the quarry stress **was run**). Final two-device gameplay passed; the final merge of current local main also receives a desktop gameplay check and the publisher's full suite/build/PWA checks. Physical iPad performance, mature-colony performance, full construction/driving, world-terrain undo and future polygon interaction remain unverified.
 
 Realism references used for the design recommendation: [Cat digging and trenching guidance](https://www.cat.com/en_US/articles/for-owners/tips-for-digging-and-trenching-with-your-excavator.html) supports working within effective reach and repositioning between passes; [Cat bench-loading guidance](https://www.cat.com/en_US/articles/for-owners/tips-for-truck-loading-from-a-bench.html) informs top-down layers and the visible unload destination. These inform the game choreography, not a claim of engineering accuracy for Martian soil.
