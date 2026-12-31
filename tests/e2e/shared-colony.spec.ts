@@ -343,8 +343,13 @@ test('two independent players share paid structures, finite stock, terrain and r
     await expect(recovery).toBeHidden();
     expect(errors).toEqual([]);
   } finally {
-    await a.close();
-    await b.close();
+    // End streamed responses before Playwright exports traces and closes profiles.
+    await Promise.all(
+      [a, b]
+        .flatMap((context) => context.pages())
+        .map((page) => page.goto('about:blank', { waitUntil: 'commit' }).catch(() => undefined))
+    );
+    await Promise.all([a.close(), b.close()]);
   }
 });
 
