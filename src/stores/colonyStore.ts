@@ -462,6 +462,7 @@ export const useColonyStore = defineStore('colony', {
     },
   },
   actions: {
+    reloadSharedSnapshot() { this.data = load(); },
     // All writes, including staged transactions, must respect the preview's in-memory store.
     writeSnapshot(snapshot: object) {
       // Read raw nested records instead of walking every resident/receipt through

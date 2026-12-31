@@ -4,8 +4,11 @@ import { realpathSync } from 'node:fs';
 import sirv from 'sirv';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createColonies } from '../../shared/colonies.mjs';
 
 const [root, port] = process.argv.slice(2);
+const colonies = createColonies(process.env.TERRAFORM_COLONY_DB ?
+  { filename: process.env.TERRAFORM_COLONY_DB } : Number(port) === 14175 ? {} : { filename: ':memory:' });
 const nativeRoot =
   process.env.TERRAFORM_NATIVE_ROOT || join(homedir(), '.local/share/terraform-native/current');
 const mounts = new Map();
@@ -29,7 +32,8 @@ function mount(link) {
   }
   return mounts.get(link).serve;
 }
-createServer((req, res) => {
+createServer(async (req, res) => {
+  if (await colonies.handle(req,res)) return;
   if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405).end();
   if (req.url === '/native') return res.writeHead(308, { Location: '/native/' }).end();
   if (req.url.startsWith('/native/')) {

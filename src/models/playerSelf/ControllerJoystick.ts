@@ -1,3 +1,5 @@
+import { sharedStatus } from '@/services/shared/SharedClient';
+import { sharedActive } from '@/services/shared/WorldScope';
 import { useBorerStore } from '@/stores/borerStore';
 import { usePerformanceStore } from '@/stores/performanceStore';
 import { usePlayerStore, type Forward } from '@/stores/playerStore';
@@ -16,6 +18,7 @@ export function isMovementBlocked(): boolean {
   const app = useAppStore();
   const machine = useMachineStore();
   return (
+    (sharedActive() && !['connected', 'saving'].includes(sharedStatus.connection)) ||
     app.mapOpen ||
     app.menuOpen ||
     useGuidanceStore().journalOpen ||

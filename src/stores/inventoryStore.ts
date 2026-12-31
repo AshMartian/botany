@@ -14,7 +14,9 @@ import { toRaw } from 'vue';
 import { restoreProduction, type ProductionState } from '@/models/machines/Production';
 import { packedClaimId } from '@/models/machines/Recovery';
 import { IInventoryItem } from '@/models/inventory/InventoryItem';
-import { openDB, IDBPDatabase, type IDBPTransaction } from 'idb';
+import { openDB, type IDBPDatabase } from '@/services/shared/WorldDatabase';
+import type { IDBPTransaction } from 'idb';
+import { withSharedMutation } from '@/services/shared/SharedClient';
 import { v4 as generateUUID } from 'uuid';
 import * as items from '@/models/inventory/items';
 import {
@@ -36,7 +38,7 @@ function markMutation(store: object): void {
 }
 function enqueueInventory<T>(store: object, operation: () => Promise<T>): Promise<T> {
   const previous = mutationQueues.get(store) ?? Promise.resolve();
-  const result = previous.then(operation);
+  const result = previous.then(() => withSharedMutation(operation));
   mutationQueues.set(
     store,
     result.then(
