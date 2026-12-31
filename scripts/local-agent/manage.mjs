@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { request } from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { localURL } from './contract.mjs';
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const data =
+  process.env.TERRAFORM_AGENT_DATA || path.join(homedir(), '.local/share/terraform-colony-agent');
+let [command, ...args] = process.argv.slice(2);
+const commands = {
+  state: () => ({ command: 'observe' }),
+  'walk-to': () => ({
+    command: 'walk_to',
+    x: Number(args[0]),
+    z: Number(args[1]),
+    seconds: Number(args[2] || 15),
+  }),
+  press: () => ({ command: 'act', action: 'key', key: args[0] }),
+  inspect: () => ({ command: 'act', action: 'inspect', id: args[0] }),
+  checkpoint: () => ({ command: 'act', action: 'checkpoint' }),
+};
+if (commands[command]) {
+  args = [JSON.stringify(commands[command]())];
+  command = 'call';
+}
+if (command === 'prepare' || command === 'pack') {
+  await fs.mkdir(data, { recursive: true, mode: 0o700 });
+  if (command === 'prepare')
+    try {
+      await fs.access(path.join(data, 'config.json'));
+      throw Error('Agent already configured; use steer to change its goal.');
+    } catch (e) {
+      if (e.code !== 'ENOENT') throw e;
+    }
+  const config = {
+    game: 'http://127.0.0.1:14175/',
+    code: 'EWDSSUWB',
+    zone: { x: 4256, z: 3744, radius: 64 },
+    modelURL: 'http://127.0.0.1:18881/v1',
+    model: 'terraform-lfm3',
+  };
+  localURL(config.game);
+  localURL(config.modelURL);
+  const terrain = path.join(data, 'terrain');
+  await fs.mkdir(terrain, { recursive: true });
+  const manifest = {};
+  for (let z = 22; z <= 37; z++)
+    for (let x = 22; x <= 40; x++) {
+      const name = `patch_${z}_${x}.raw`,
+        target = path.join(terrain, name);
+      let bytes;
+      try {
+        bytes = await fs.readFile(target);
+      } catch {}
+      if (bytes?.length !== 32768) {
+        const r = await fetch('https://ashmartian.com/mars/' + name, {
+          signal: AbortSignal.timeout(15000),
+        });
+        if (!r.ok) throw Error('Terrain setup HTTP ' + r.status);
+        bytes = Buffer.from(await r.arrayBuffer());
+      }
+      if (bytes.length !== 32768) throw Error('Invalid source Mars tile ' + name);
+      await fs.writeFile(target, bytes);
+      manifest[name] = createHash('sha256').update(bytes).digest('hex');
+    }
+  await fs.writeFile(path.join(terrain, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  if (command === 'prepare') {
+    const goal = {
+      paused: false,
+      objective:
+        'Build a small paid outpost in the marked zone, then establish water, power and basic production. Start by observing your own pack. Walk east to the outpost area using normal controls. Learn the controls from visible UI. Preserve other players’ buildings and supplies. Record missing resources and unavailable automation. No fixture grants.',
+      updated: new Date().toISOString(),
+    };
+    await fs.writeFile(path.join(data, 'config.json'), JSON.stringify(config, null, 2));
+    await fs.writeFile(path.join(data, 'goal.json'), JSON.stringify(goal, null, 2));
+  }
+  console.log(
+    JSON.stringify({
+      prepared: true,
+      data,
+      tiles: Object.keys(manifest).length,
+      code: config.code,
+      zone: config.zone,
+    })
+  );
+} else if (command === 'steer') {
+  const goal = JSON.parse(await fs.readFile(path.join(data, 'goal.json'), 'utf8'));
+  if (!args.length) throw Error('Give an objective, pause, or resume.');
+  if (args[0] === 'pause') goal.paused = true;
+  else if (args[0] === 'resume') goal.paused = false;
+  else goal.objective = args.join(' ');
+  goal.updated = new Date().toISOString();
+  await fs.writeFile(path.join(data, 'goal.json.next'), JSON.stringify(goal, null, 2));
+  await fs.rename(path.join(data, 'goal.json.next'), path.join(data, 'goal.json'));
+  console.log(JSON.stringify(goal));
+} else if (command === 'call') {
+  const body = JSON.parse(args.join(' ') || '{"command":"observe"}');
+  const result = await new Promise((resolve, reject) => {
+    const req = request(
+      {
+        socketPath: path.join(data, 'control.sock'),
+        path: '/command',
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+      },
+      (res) => {
+        let text = '';
+        res.on('data', (b) => (text += b));
+        res.on('end', () => resolve(JSON.parse(text)));
+      }
+    );
+    req.on('error', reject);
+    req.end(JSON.stringify(body));
+  });
+  console.log(JSON.stringify(result, null, 2));
+} else if (command === 'report') {
+  const db = new DatabaseSync(path.join(data, 'research.sqlite'), { readOnly: true });
+  const counts = db.prepare('SELECT kind,count(*) AS count FROM events GROUP BY kind').all();
+  const issues = db
+    .prepare(
+      "SELECT at,run,json(value) AS evidence FROM events WHERE kind IN ('incident','page-error') ORDER BY id DESC LIMIT 20"
+    )
+    .all();
+  console.log(JSON.stringify({ data, counts, issues }, null, 2));
+  db.close();
+} else if (command === 'profile') {
+  // A clean Hermes home, never a clone of messaging gateways or cloud credentials.
+  const config = JSON.parse(await fs.readFile(path.join(data, 'config.json'), 'utf8'));
+  const profile = path.join(data, 'hermes');
+  await fs.mkdir(profile, { recursive: true, mode: 0o700 });
+  await fs.writeFile(path.join(profile, '.no-bundled-skills'), 'Dedicated game tools only.\n');
+  const python = args[0] || '/home/ash/.hermes/hermes-agent/venv/bin/python';
+  const yaml = {
+    model: {
+      default: config.model,
+      provider: 'custom',
+      base_url: config.modelURL,
+      context_length: 65536,
+    },
+    toolsets: { cli: ['mcp-terraform'] },
+    platform_toolsets: { cli: ['mcp-terraform'] },
+    agent: {
+      system_prompt: await fs.readFile(path.join(root, 'scripts/local-agent/PLAYER.md'), 'utf8'),
+      max_turns: 6,
+      run_budget_seconds: 180,
+      reasoning_effort: 'none',
+      disabled_toolsets: [
+        'terminal',
+        'file',
+        'browser',
+        'computer_use',
+        'web',
+        'search',
+        'vision',
+        'image_gen',
+        'video_gen',
+        'tts',
+        'cronjob',
+        'memory',
+        'skills',
+        'session_search',
+        'connections',
+        'kanban',
+        'code_execution',
+        'delegation',
+      ],
+    },
+    compression: { enabled: false },
+    fallback_models: [],
+    fallback_model: null,
+    plugins: { enabled: [] },
+    memory: { memory_enabled: false, user_profile_enabled: false },
+    auxiliary: {
+      title_generation: { enabled: false, model_upgrade_enabled: false },
+      compression: { provider: 'main', model: config.model },
+      vision: { provider: 'main', model: config.model },
+    },
+    mcp_servers: {
+      terraform: {
+        command: python,
+        args: [path.join(root, 'scripts/local-agent/game_mcp.py')],
+        env: { TERRAFORM_AGENT_DATA: data },
+        sampling: { enabled: false },
+        timeout: 180,
+      },
+    },
+  };
+  // JSON is valid YAML and avoids a dependency in the local setup command.
+  await fs.writeFile(path.join(profile, 'config.yaml'), JSON.stringify(yaml, null, 2));
+  await fs.writeFile(
+    path.join(profile, '.env'),
+    '# Isolated local-only QA profile. No cloud credentials.\nOPENAI_API_KEY=local-only\n'
+  );
+  await fs.copyFile(
+    path.join(root, 'scripts/local-agent/PLAYER.md'),
+    path.join(profile, 'SOUL.md')
+  );
+  console.log(
+    JSON.stringify({ profile, model: config.model, game: config.game, tools: ['mcp-terraform'] })
+  );
+} else
+  throw Error(
+    'Use prepare, profile [python], call [JSON], steer <objective|pause|resume>, or report.'
+  );
