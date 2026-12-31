@@ -368,11 +368,25 @@ export function productionItemIds(): string[] {
     'frozen_co2',
   ])];
 }
-export function productionItem(id: string, quantity = 1): IInventoryItem {
+function constructProductionItem(id: string, quantity: number): IInventoryItem {
   if (id === 'water_ice') return new WaterIce(quantity).serialize();
   if (id === 'frozen_co2') return new FrozenCO2(quantity).serialize();
-  if (!productionItemIds().includes(id)) throw new Error('Unsupported production item.');
   return createCraftedItem(id as CraftableItemId, quantity);
+}
+export function productionItem(id: string, quantity = 1): IInventoryItem {
+  if (id !== 'water_ice' && id !== 'frozen_co2' && !productionItemIds().includes(id))
+    throw new Error('Unsupported production item.');
+  return constructProductionItem(id, quantity);
+}
+/** Resolve against one fresh registry snapshot, retaining ID/name precedence.
+ * Construction here uses IDs from that snapshot, avoiding a registry scan for
+ * every candidate. No cache can outlive a registered or edited recipe.
+ */
+export function resolveProductionMaterial(name: string): string | undefined {
+  const key = name.toLowerCase();
+  return productionItemIds().find(
+    (id) => id.toLowerCase() === key || constructProductionItem(id, 1).name.toLowerCase() === key
+  );
 }
 export { stockSize, usedCapacity, bufferCapacity } from './FactoryFlow';
 export function unitFor(state: ProductionState, id: string): ProductionUnit {

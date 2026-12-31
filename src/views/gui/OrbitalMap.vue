@@ -27,7 +27,7 @@
           :disabled="transitioning || preparingSurvey || transferring"
           @click="focusPlayer"
         >
-          Return to player
+          Locate player
         </button>
         <button
           ref="closeButton"
@@ -100,18 +100,7 @@
           <span class="eyebrow"
             >MARS / {{ water ? 'FUTURE SEA-LEVEL PREVIEW' : 'PLANETARY OVERVIEW' }}</span
           >
-          <p v-if="!arrival">
-            {{
-              arrival
-                ? 'Pioneer in orbit · awaiting your landing coordinates'
-                : 'One planet. Every place you build.'
-            }}
-          </p>
-          <small v-if="arrival">Drag to orbit · Zoom to inspect · Click to choose</small>
-          <small v-else
-            >Drag to orbit · Zoom in to continue into the surface · Click to select<br />Surface
-            survey refines from elevation data, live terrain and saved edits.</small
-          >
+          <small>Drag to orbit · Zoom to inspect · Click to select</small>
         </div>
         <div v-if="renderError" class="render-error" role="alert">
           {{ renderError }} <button @click="openSurvey">Open surface survey</button>
@@ -145,8 +134,7 @@
             Legacy save: position estimated from the current world origin.
           </p>
           <div class="destination-actions">
-            <button v-if="!arrival" @click="focusPlayer">Locate my body</button
-            ><button @click="openSurvey">Inspect surface ↗</button>
+            <button @click="openSurvey">Inspect surface ↗</button>
           </div>
           <button v-if="!arrival" class="primary-action" @click="setWaypoint">
             {{
@@ -187,9 +175,8 @@
           </template>
         </section>
         <section>
-          <div v-if="!arrival" class="section-label">02 / FUTURE WATER</div>
-          <component :is="arrival ? 'details' : 'div'" class="water-settings">
-            <summary v-if="arrival">Planning water · {{ seaLevel }} / 512</summary>
+          <details class="water-settings">
+            <summary>Planning water · {{ seaLevel }} / 512</summary>
             <label class="toggle" v-if="mode === 'planet'"
               ><input type="checkbox" v-model="relief" /> 3D elevation
               <small>exaggerated relief</small></label
@@ -213,7 +200,6 @@
               navigation.errors.water
             }}</small>
             <p class="help">Hypothetical sea level in terrain units.</p>
-            <p v-if="!arrival" class="risk" :class="risk" role="status">{{ riskText }}</p>
             <p v-if="!arrival && height !== null" class="help">
               Ground {{ height.toFixed(1) }} · Clearance {{ (height - seaLevel).toFixed(1) }} units
               ·
@@ -223,11 +209,12 @@
               Lowland sites stay selectable. Plan to relocate or develop sealed habitats as water
               rises.
             </p>
-          </component>
+          </details>
+          <p v-if="!arrival" class="risk" :class="risk" role="status">{{ riskText }}</p>
         </section>
         <section v-if="!arrival">
           <div class="section-label">
-            03 / YOUR SURFACE NETWORK <span>{{ sites.length }}</span>
+            02 / YOUR SURFACE NETWORK <span>{{ sites.length }}</span>
           </div>
           <label class="toggle"
             ><input type="checkbox" v-model="structures" /> Structures &amp; footprints</label
@@ -1297,9 +1284,9 @@ h2 {
   margin: 12px 0;
 }
 .destination-actions button {
-  flex: 1;
-  font-size: 11px;
-  padding: 9px 5px;
+  flex: none;
+  font-size: 12px;
+  padding: 9px 12px;
 }
 .primary-action {
   width: 100%;
