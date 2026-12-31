@@ -355,7 +355,7 @@ export async function runColonyScenario(scenario, options = {}) {
     await market.waitFor({ state: 'hidden' });
     const prior = await state();
     // Projection reads the live camera; the actual pick, quote and payment use UI input.
-    const point = await page.evaluate(
+    const project = () => page.evaluate(
       async ({ anchor, x, z }) => {
         const Vector3 = window.scene.activeCamera.position.constructor;
         const Matrix = window.scene.getTransformMatrix().constructor;
@@ -383,10 +383,20 @@ export async function runColonyScenario(scenario, options = {}) {
       },
       { anchor, x, z }
     );
-    const hit = await page.evaluate(
-      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'),
-      point
+    const clear = point => page.evaluate(
+      ({ x, y }) => !!document.elementFromPoint(x, y)?.closest('[data-testid="world-ground"]'), point
     );
+    let point = await project();
+    if (touch && !(await clear(point))) {
+      await activate(ui.getByRole('button', { name: 'Center on player', exact: true }));
+      point = await project();
+      for (let step = 0; step < 8 && !(await clear(point)); step++) {
+        await activate(ui.getByRole('button', { name: 'Zoom out', exact: true }));
+        point = await project();
+        log('placement-reframe', { name, step: step + 1 });
+      }
+    }
+    const hit = await clear(point);
     if (!hit)
       throw Error('Placement point is covered or outside the view; pan/zoom with player controls');
     if (touch) await page.touchscreen.tap(point.x, point.y);
