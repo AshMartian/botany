@@ -49,6 +49,7 @@ import { newExcavation } from '@/models/terrain/ExcavationState';
 import {
   advanceProduction,
   newProduction,
+  unitFor,
   restoreProduction,
   type ProductionSite,
 } from '@/models/machines/Production';
@@ -155,6 +156,67 @@ describe('ExcavationService real NullEngine integration', () => {
     clearVolumeKernelCache();
   });
 
+  it('breaches the surface and joins paid lift sections without a terrain cap or duplicate spoil', () => {
+    const state = newProduction(),
+      unit = unitFor(state, 'shaft');
+    useProductionStore().data = state;
+    const base = { x: 6, y: -0.05, z: -26 };
+    unit.quarryPlan = {
+      version: 1,
+      id: 'shaft',
+      frame: 'raster',
+      base,
+      surfaceY: base.y,
+      yaw: 0,
+      stageDepth: 6,
+      registration: registerPoint('shaft', base, 'raster', base.y),
+      opening: [
+        { x: -1, z: -23 },
+        { x: 13, z: -23 },
+        { x: 13, z: 10 },
+        { x: -1, z: 10 },
+      ],
+      mine: { version: 1, pattern: 'spiral', depth: 60 },
+    };
+    unit.mine = {
+      enabled: true,
+      frontier: 0,
+      lift: { sections: 15, built: 0, assembly: 8, parcels: [] },
+    };
+    const site: ProductionSite = {
+      id: 'shaft',
+      blueprintId: 'excavator_01',
+      position: base,
+      globalPosition: base,
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    };
+    expect(service.extendMineLift(site, state, 0, 4).ready).toBe(true);
+    sync();
+    expect(unit.mine.lift!.parcels).toHaveLength(1);
+    const ray = new Ray(new Vector3(9.4, -3.8, 6), Vector3.Up(), 4);
+    const faces = scene.meshes.filter((m) => m.metadata?.volumetricTerrain);
+    expect(faces.length).toBeGreaterThan(0);
+    expect(faces.some((m) => ray.intersectsMesh(m, false).hit)).toBe(false);
+    const volume = state.excavation!.removedVolume;
+    expect(service.extendMineLift(site, state, 0, 4).ready).toBe(true);
+    expect(state.excavation!.removedVolume).toBeCloseTo(volume);
+    expect(unit.mine.lift!.parcels).toHaveLength(1);
+    const extended = service.extendMineLift(site, state, 4, 8);
+    expect(extended.ready, extended.status).toBe(true);
+    sync();
+    const joined = new Ray(new Vector3(9.4, -7.8, 6), Vector3.Up(), 8);
+    expect(
+      scene.meshes
+        .filter((m) => m.metadata?.volumetricTerrain)
+        .some((m) => joined.intersectsMesh(m, false).hit)
+    ).toBe(false);
+    const saved=restoreProduction(JSON.parse(JSON.stringify(state)));
+    const mergedVolume=saved.excavation!.removedVolume;
+    const loads=saved.units.shaft.mine!.lift!.parcels.length;
+    expect(service.extendMineLift(site,saved,0,4).ready).toBe(true);
+    expect(saved.excavation!.removedVolume).toBeCloseTo(mergedVolume);
+    expect(saved.units.shaft.mine!.lift!.parcels).toHaveLength(loads);
+  });
   it.each(['native', 'registered'] as const)(
     'keeps %s opening scatter exclusions live across repeated cuts and JSON restore',
     (frame) => {

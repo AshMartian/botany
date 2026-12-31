@@ -13,3 +13,10 @@ const control = useTerrCControlStore();
     Drive
   </button>
 </template>
+<style scoped>
+button {
+  white-space: nowrap;
+  min-width: 60px;
+  flex-shrink: 0;
+}
+</style>

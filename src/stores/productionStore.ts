@@ -366,6 +366,13 @@ export const useProductionStore = defineStore('production', {
         const site = this.site(id);
         if (site.blueprintId !== 'excavator_01') throw new Error('Choose a Terr-C excavator.');
         const unit = unitFor(production, id);
+        if (unit.mine && depositId === null) return 'Current mine plan retained.';
+        if (unit.mine && (unit.mine.enabled || unit.mine.lift || unit.terrC))
+          throw Error('Pause the mine, return home and remove its lift before assigning ore.');
+        if (unit.mine) {
+          delete unit.mine;
+          delete unit.quarryPlan;
+        }
         if (
           unit.drill?.item ||
           unit.drill?.travel ||
@@ -422,6 +429,7 @@ export const useProductionStore = defineStore('production', {
       const unit = this.data.units[id];
       if (goalRemovalBlock(this.data, id)) return false;
       if (
+        unit?.mine ||
         unit?.terrC ||
         unit?.borer ||
         Object.values(this.data.units).some((u) => u.borer?.truckId === id)
@@ -450,6 +458,10 @@ export const useProductionStore = defineStore('production', {
         const error = quarryPlanIssue(plan);
         if (error) throw Error(error);
         const unit = unitFor(production, id);
+        if (unit.mine?.lift)
+          throw Error('Return home, empty and remove the lift before changing this mine plan.');
+        if ((plan.mine || unit.mine) && unit.terrC)
+          throw Error('Return Terr-C home before changing its mine plan.');
         if (
           unit.drill?.item ||
           unit.drill?.travel ||
@@ -466,6 +478,8 @@ export const useProductionStore = defineStore('production', {
         delete unit.drill;
         delete unit.oreDepositId;
         unit.quarryPlan = structuredClone(plan);
+        if (plan.mine) unit.mine = { enabled: true, frontier: 0 };
+        else delete unit.mine;
         unit.excavationPlan = { mode: 'quarry', yaw: plan.yaw, pitch: 0 };
         unit.progress = 0;
         unit.excavationWorkState = 'working';
@@ -495,6 +509,7 @@ export const useProductionStore = defineStore('production', {
         )
           throw new Error('Choose a valid work order.');
         const unit = unitFor(production, id);
+        if (unit.mine) throw Error('Use Dig boundary to change or stop this mine plan.');
         if (
           unit.drill?.item ||
           unit.drill?.travel ||
