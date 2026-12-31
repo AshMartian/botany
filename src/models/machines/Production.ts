@@ -138,7 +138,7 @@ import {
   validFreightOrder,
   type FreightOrder,
 } from './FreightOrders';
-import { freightDispatch, freightKey } from './FreightDispatch';
+import { freightDispatch, freightKey, gardenCargo } from './FreightDispatch';
 import { haulDock, haulDrive } from './HaulEnvironment';
 import {
   advanceQuarryFreight,
@@ -829,10 +829,15 @@ export function advanceProduction(
       }
       const drive = haulDrive(state, sites, site, navigation);
       const port = (endpoint?: ProductionSite): CargoPort | undefined => {
+        const harvest =
+          endpoint && endpoint.id === unit.sourceId && unit.itemId === 'biomass'
+            ? gardenCargo(state, endpoint)
+            : undefined;
         if (
           !endpoint ||
           state.recovery?.['building:' + endpoint.id]?.phase === 'reserved' ||
-          (!workAt(state, endpoint.id) &&
+          (!harvest &&
+            !workAt(state, endpoint.id) &&
             !(PRODUCTION_BLUEPRINTS as readonly string[]).includes(endpoint.blueprintId)) ||
           endpoint.blueprintId === 'hauler_01'
         )
@@ -864,9 +869,10 @@ export function advanceProduction(
           id: endpoint.id,
           position: worldPosition(endpoint, navigation.engineOrigin),
           dock: haulDock(endpoint, live, navigation.engineOrigin),
-          stock: unitFor(state, endpoint.id).stock,
-          capacity:
-            bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
+          stock: harvest ?? unitFor(state, endpoint.id).stock,
+          capacity: harvest
+            ? 0
+            : bufferCapacity(endpoint.blueprintId) - internalStock(unitFor(state, endpoint.id)),
         };
       };
       drive.environment.obstacles.push(
